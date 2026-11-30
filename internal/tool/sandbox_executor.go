@@ -32,7 +32,7 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 	if request.Command == "" || request.Workspace == "" {
 		return publictool.CommandResult{}, errors.New("sandbox command and workspace are required")
 	}
-	helper, err := e.helperPath()
+	helper, err := e.helperPath(request.Workspace)
 	if err != nil {
 		return publictool.CommandResult{}, err
 	}
@@ -108,14 +108,11 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 	return publictool.CommandResult{Output: text, ExitCode: commandExitCode(command)}, nil
 }
 
-func (e SandboxedCommandExecutor) helperPath() (string, error) {
+func (e SandboxedCommandExecutor) helperPath(workspace string) (string, error) {
 	if path := strings.TrimSpace(e.HelperPath); path != "" {
-		resolved, err := filepath.Abs(path)
+		resolved, err := resolveSandboxHelper(path)
 		if err != nil {
 			return "", fmt.Errorf("resolve sandbox helper: %w", err)
-		}
-		if info, statErr := os.Stat(resolved); statErr != nil || info.IsDir() {
-			return "", fmt.Errorf("sandbox helper %q is unavailable", resolved)
 		}
 		return resolved, nil
 	}
@@ -125,15 +122,85 @@ func (e SandboxedCommandExecutor) helperPath() (string, error) {
 	}
 	if executable, executableErr := os.Executable(); executableErr == nil {
 		sibling := filepath.Join(filepath.Dir(executable), name)
-		if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
-			return sibling, nil
+		if resolved, resolveErr := resolveSandboxHelper(sibling); resolveErr == nil {
+			return resolved, nil
 		}
 	}
-	path, err := exec.LookPath(name)
+	workspaceRoot, err := canonicalPath(workspace)
 	if err != nil {
-		return "", errors.New("kernel sandbox helper lune-sandbox is unavailable; command execution fails closed")
+		return "", fmt.Errorf("resolve sandbox workspace: %w", err)
 	}
-	return path, nil
+	resolved, foundInWorkspace := findSandboxHelperOnPath(name, workspaceRoot)
+	if resolved == "" && foundInWorkspace {
+		return "", errors.New("kernel sandbox helper was found through PATH only inside the workspace; install it beside lune or lune-core, add a trusted helper to PATH outside the workspace, or pass --sandbox-helper to lune-core; command execution is disabled")
+	}
+	if resolved == "" {
+		return "", errors.New("kernel sandbox helper lune-sandbox is unavailable; install it beside lune or lune-core, add it to PATH outside the workspace, or pass --sandbox-helper to lune-core; command execution fails closed")
+	}
+	return resolved, nil
+}
+
+func findSandboxHelperOnPath(name, workspaceRoot string) (string, bool) {
+	foundInWorkspace := false
+	for _, directory := range filepath.SplitList(os.Getenv("PATH")) {
+		if strings.TrimSpace(directory) == "" {
+			directory = "."
+		}
+		candidate := filepath.Join(directory, name)
+		resolved, err := resolveSandboxHelper(candidate)
+		if err != nil {
+			continue
+		}
+		info, err := os.Stat(resolved)
+		if err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0 {
+			continue
+		}
+		if isPathWithin(workspaceRoot, resolved) {
+			foundInWorkspace = true
+			continue
+		}
+		return resolved, foundInWorkspace
+	}
+	return "", foundInWorkspace
+}
+
+func resolveSandboxHelper(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("sandbox helper %q is not a regular file", resolved)
+	}
+	return resolved, nil
+}
+
+func canonicalPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err == nil {
+		return resolved, nil
+	}
+	return filepath.Clean(abs), nil
+}
+
+func isPathWithin(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return relative == "." || (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))
 }
 
 func sandboxHelperEnvironment() []string {

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	core "github.com/afterlune/luneCore"
+	projectconfig "github.com/afterlune/luneCore/internal/config"
 	"github.com/afterlune/luneCore/internal/rpcserver"
 )
 
@@ -42,6 +43,7 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("lune-core "+mode, flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	configStdin := flags.Bool("config-stdin", false, "read the initial project configuration from the stdio pipe")
+	configFile := flags.String("config", "", "explicit project configuration file (required for serve)")
 	workspace := flags.String("workspace", "", "workspace opened by Core")
 	stateDir := flags.String("state-dir", "", "Core state directory")
 	helperPath := flags.String("sandbox-helper", "", "path to lune-sandbox helper")
@@ -59,15 +61,13 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	var maxPerm core.PermissionMode
-	if strings.TrimSpace(*maxPermissionModeFlag) != "" {
-		maxPerm, err = parsePermissionFlag(*maxPermissionModeFlag)
-		if err != nil {
-			return err
-		}
-		if permissionModeOrder(initialPerm) > permissionModeOrder(maxPerm) {
-			return fmt.Errorf("initial permission mode %q exceeds --max-permission-mode %q", initialPerm, maxPerm)
-		}
+	maxDefault := core.PermissionMode("")
+	if mode == "serve" {
+		maxDefault = initialPerm
+	}
+	maxPerm, err := parseMaxPermissionMode(initialPerm, *maxPermissionModeFlag, maxDefault)
+	if err != nil {
+		return err
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
@@ -78,8 +78,14 @@ func run(args []string) error {
 	if mode == "stdio" && (flags.Lookup("listen").Value.String() != "127.0.0.1:18092" || *tlsCert != "" || *tlsKey != "" || *tokenFile != "" || *webOrigins != "") {
 		return errors.New("serve options cannot be used with stdio")
 	}
+	if mode == "stdio" && *configFile != "" {
+		return errors.New("--config requires serve mode; use --config-stdin with stdio")
+	}
 	if mode != "stdio" && *configStdin {
 		return errors.New("--config-stdin requires stdio mode")
+	}
+	if mode == "serve" && strings.TrimSpace(*configFile) == "" {
+		return errors.New("serve requires an explicit --config <path>")
 	}
 	allowedOrigins, err := parseWebOrigins(*webOrigins)
 	if err != nil {
@@ -106,6 +112,12 @@ func run(args []string) error {
 
 	var projectConfig *core.ProjectConfig
 	var input io.ReadCloser
+	if mode == "serve" {
+		projectConfig, err = loadServeProjectConfig(*configFile)
+		if err != nil {
+			return err
+		}
+	}
 	if *configStdin {
 		pipe, err := runtimePipe(os.Stdin)
 		if err != nil {
@@ -148,6 +160,32 @@ func run(args []string) error {
 	defer cancel()
 	closeErr := client.Shutdown(shutdownCtx)
 	return errors.Join(serveErr, closeErr)
+}
+
+func loadServeProjectConfig(path string) (*core.ProjectConfig, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, errors.New("serve requires an explicit --config <path>")
+	}
+	loaded, err := projectconfig.Load(path)
+	if err != nil {
+		return nil, fmt.Errorf("load explicit serve config: %w", err)
+	}
+	project := loaded.ProjectConfig
+	return &project, nil
+}
+
+func parseMaxPermissionMode(initial core.PermissionMode, raw string, defaultMode core.PermissionMode) (core.PermissionMode, error) {
+	if strings.TrimSpace(raw) == "" {
+		return defaultMode, nil
+	}
+	maxMode, err := parsePermissionFlag(raw)
+	if err != nil {
+		return "", err
+	}
+	if permissionModeOrder(initial) > permissionModeOrder(maxMode) {
+		return "", fmt.Errorf("initial permission mode %q exceeds --max-permission-mode %q", initial, maxMode)
+	}
+	return maxMode, nil
 }
 
 func parseWebOrigins(value string) ([]string, error) {

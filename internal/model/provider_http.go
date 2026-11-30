@@ -43,7 +43,15 @@ func newModelHTTPClient() *http.Client {
 		ResponseHeaderTimeout: 90 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
-	return &http.Client{Timeout: requestTimeout, Transport: transport}
+	return &http.Client{
+		Timeout:   requestTimeout,
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			// Model requests carry provider credentials. Never forward them to a
+			// redirect target, even when it is on a different origin.
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func streamRequestClient(ctx context.Context, client *http.Client) *http.Client {

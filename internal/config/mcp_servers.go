@@ -23,6 +23,7 @@ type MCPServerConfig struct {
 	Command           string            `json:"command,omitempty"`           // Executable for stdio transport; not a shell command.
 	Args              []string          `json:"args,omitempty"`              // Literal arguments passed to the stdio executable.
 	Env               map[string]string `json:"env,omitempty"`               // Literal environment values for stdio; no expansion.
+	InheritEnv        []string          `json:"inheritEnv,omitempty"`        // Explicitly inherited parent environment names for stdio.
 	URL               string            `json:"url,omitempty"`               // HTTP endpoint for streamable-http transport.
 	ClientMetadataURL string            `json:"clientMetadataURL,omitempty"` // Public OAuth Client ID Metadata Document URL.
 }
@@ -64,9 +65,12 @@ func validateMCPServers(servers map[string]MCPServerConfig) error {
 			if err := validateMCPServerEnv(name, server.Env); err != nil {
 				return err
 			}
+			if err := validateMCPServerInheritedEnv(name, server.InheritEnv); err != nil {
+				return err
+			}
 		case MCPTransportStreamableHTTP:
-			if server.Command != "" || server.Args != nil || server.Env != nil {
-				return fmt.Errorf("mcpServers[%q] command, args, and env are only valid for stdio transport", name)
+			if server.Command != "" || server.Args != nil || server.Env != nil || server.InheritEnv != nil {
+				return fmt.Errorf("mcpServers[%q] command, args, env, and inheritEnv are only valid for stdio transport", name)
 			}
 			if err := validateMCPServerURL(server.URL); err != nil {
 				return fmt.Errorf("mcpServers[%q].url: %w", name, err)
@@ -79,6 +83,21 @@ func validateMCPServers(servers map[string]MCPServerConfig) error {
 		default:
 			return fmt.Errorf("mcpServers[%q].transport must be %q or %q", name, MCPTransportStdio, MCPTransportStreamableHTTP)
 		}
+	}
+	return nil
+}
+
+func validateMCPServerInheritedEnv(name string, names []string) error {
+	seen := make(map[string]string, len(names))
+	for index, key := range names {
+		if key == "" || strings.TrimSpace(key) != key || strings.ContainsAny(key, "=\x00") {
+			return fmt.Errorf("mcpServers[%q].inheritEnv[%d] must be a non-empty, unpadded environment name without '=' or NUL", name, index)
+		}
+		folded := strings.ToLower(key)
+		if previous, exists := seen[folded]; exists {
+			return fmt.Errorf("mcpServers[%q].inheritEnv contains duplicate names %q and %q", name, previous, key)
+		}
+		seen[folded] = key
 	}
 	return nil
 }

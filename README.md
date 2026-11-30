@@ -170,7 +170,7 @@ To distinguish between historical replay and subsequent real-time execution, use
 
 ### Standalone Core and cross-process clients
 
-Go frontends can embed the Core package. Foreign-language frontends can launch a bundled `lune-core stdio` child and use JSON-RPC 2.0 over standard input and output. To share one Core across devices, run `lune-core serve` with TLS and a Bearer token, then connect clients over WSS. Browser clients use the native WebSocket API with the documented auth subprotocol and an explicit Origin allowlist. Each request names its session, allowing one Core to serve multiple independent sessions. See the [runtime protocol v1](docs/runtime-protocol-v1.md) for methods, fields, and a Python stdio example.
+Go frontends can embed the Core package. Foreign-language frontends can launch a bundled `lune-core stdio` child and use JSON-RPC 2.0 over standard input and output. To share one Core across devices, run `lune-core serve --config /path/to/config.json` with TLS and a Bearer token, then connect clients over WSS. Serve loads only the named config file. Its RPC permission ceiling defaults to the initial permission mode, and the WSS token still grants runtime API access. Browser clients use the native WebSocket API with the documented auth subprotocol and an explicit Origin allowlist. Each request names its session, allowing one Core to serve multiple independent sessions. See the [runtime protocol v1](docs/runtime-protocol-v1.md) for methods, fields, and a Python stdio example.
 
 ## Submission modes and queue control
 
@@ -404,7 +404,8 @@ Core supports both standard stdio and remote streamable HTTP transports for MCP 
     "transport": "stdio",
     "command": "/usr/local/bin/tools-server",
     "args": ["--listen"],
-    "env": {"DEBUG": "0"}
+    "env": {"DEBUG": "0"},
+    "inheritEnv": ["HOME", "PRIVATE_REGISTRY_TOKEN"]
   },
   "remote-service": {
     "transport": "streamable-http",
@@ -413,6 +414,11 @@ Core supports both standard stdio and remote streamable HTTP transports for MCP 
   }
 }
 ```
+
+Stdio MCP processes receive a small base environment (`PATH`, home and
+temporary-directory settings, locale, and required Windows variables), the
+names listed in `inheritEnv`, and then the literal values in `env`. Values in
+`env` take precedence. Unlisted parent variables are not passed through.
 
 ### OAuth authentication and browser customization
 

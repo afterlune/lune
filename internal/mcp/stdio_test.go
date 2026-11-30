@@ -61,10 +61,11 @@ func TestMCPStdioHelper(t *testing.T) {
 			return
 		}
 		result := map[string]any{
-			"method":   request.Method,
-			"token":    request.Params["token"],
-			"parent":   os.Getenv("LUNE_MCP_STDIO_PARENT"),
-			"override": os.Getenv("LUNE_MCP_STDIO_OVERRIDE"),
+			"method":     request.Method,
+			"token":      request.Params["token"],
+			"parent":     os.Getenv("LUNE_MCP_STDIO_PARENT"),
+			"override":   os.Getenv("LUNE_MCP_STDIO_OVERRIDE"),
+			"unselected": os.Getenv("LUNE_MCP_STDIO_UNSELECTED"),
 		}
 		marker := os.Getenv("LUNE_MCP_STDIO_EXIT_MARKER")
 		exitAfterResponse := false
@@ -184,11 +185,13 @@ func TestManagerRestartsExitedStdioForFutureCallsOnly(t *testing.T) {
 
 func TestStdioTransportUsesJSONLinesAndMergedEnvironment(t *testing.T) {
 	t.Setenv("LUNE_MCP_STDIO_PARENT", "parent")
+	t.Setenv("LUNE_MCP_STDIO_UNSELECTED", "must-not-leak")
 	transport, err := startStdio(projectconfig.MCPServerConfig{
-		Transport: projectconfig.MCPTransportStdio,
-		Command:   os.Args[0],
-		Args:      []string{"-test.run=^TestMCPStdioHelper$"},
-		Env:       map[string]string{"LUNE_MCP_STDIO_HELPER": "1", "LUNE_MCP_STDIO_OVERRIDE": "config"},
+		Transport:  projectconfig.MCPTransportStdio,
+		Command:    os.Args[0],
+		Args:       []string{"-test.run=^TestMCPStdioHelper$"},
+		InheritEnv: []string{"LUNE_MCP_STDIO_PARENT"},
+		Env:        map[string]string{"LUNE_MCP_STDIO_HELPER": "1", "LUNE_MCP_STDIO_OVERRIDE": "config"},
 	}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -198,15 +201,19 @@ func TestStdioTransportUsesJSONLinesAndMergedEnvironment(t *testing.T) {
 		t.Fatalf("stdio request: %v", err)
 	}
 	var response struct {
-		Method   string `json:"method"`
-		Parent   string `json:"parent"`
-		Override string `json:"override"`
+		Method     string `json:"method"`
+		Parent     string `json:"parent"`
+		Override   string `json:"override"`
+		Unselected string `json:"unselected"`
 	}
 	if err := json.Unmarshal(result, &response); err != nil {
 		t.Fatal(err)
 	}
 	if response.Method != "tools/list" || response.Parent != "parent" || response.Override != "config" {
 		t.Fatalf("stdio response = %#v", response)
+	}
+	if response.Unselected != "" {
+		t.Fatalf("unselected inherited environment value leaked to MCP process: %q", response.Unselected)
 	}
 	if err := transport.Close(); err != nil {
 		t.Fatal(err)

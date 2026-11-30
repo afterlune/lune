@@ -57,6 +57,48 @@ func TestParseWebOrigins(t *testing.T) {
 	}
 }
 
+func TestServeRequiresExplicitConfig(t *testing.T) {
+	err := run([]string{"serve"})
+	if err == nil || !strings.Contains(err.Error(), "explicit --config") {
+		t.Fatalf("run serve without config = %v, want explicit --config error", err)
+	}
+}
+
+func TestLoadServeProjectConfigReadsTheNamedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "selected-config.json")
+	data := `{"models":{"providers":{"selected":{"protocol":"responses","baseURL":"https://example.test","apiKey":"key"}},"profiles":{"main":{"provider":"selected","model":"model"}},"defaultProfile":"main"},"runtime":{},"mcpServers":{"selected":{"transport":"stdio","command":"selected-mcp"}}}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := loadServeProjectConfig(path)
+	if err != nil {
+		t.Fatalf("loadServeProjectConfig: %v", err)
+	}
+	if project.Models.DefaultProfile != "main" || project.MCPServers["selected"].Command != "selected-mcp" {
+		t.Fatalf("loaded project config = %#v", project)
+	}
+}
+
+func TestMaxPermissionModeDefaultsToInitialMode(t *testing.T) {
+	for _, test := range []struct {
+		initial     core.PermissionMode
+		raw         string
+		defaultMode core.PermissionMode
+		want        core.PermissionMode
+		wantErr     bool
+	}{
+		{core.PermissionWorkspace, "", core.PermissionWorkspace, core.PermissionWorkspace, false},
+		{core.PermissionWorkspace, "", "", "", false},
+		{core.PermissionWorkspace, "full-access", "", core.PermissionFullAccess, false},
+		{core.PermissionFullAccess, "workspace", "", "", true},
+	} {
+		got, err := parseMaxPermissionMode(test.initial, test.raw, test.defaultMode)
+		if (err != nil) != test.wantErr || got != test.want {
+			t.Errorf("parseMaxPermissionMode(%q, %q, %q) = %q, %v; want %q, err=%v", test.initial, test.raw, test.defaultMode, got, err, test.want, test.wantErr)
+		}
+	}
+}
+
 func TestServeHTTPSContextCancellationClosesWSSListener(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	client, err := core.New(core.Config{

@@ -175,6 +175,69 @@ func TestCommandToolFailsClosedWithoutSandboxHelper(t *testing.T) {
 	}
 }
 
+func TestSandboxHelperPathRejectsPATHCandidateInsideWorkspace(t *testing.T) {
+	workspace := t.TempDir()
+	bin := filepath.Join(workspace, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := sandboxHelperName
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	_, err = (SandboxedCommandExecutor{}).helperPath(workspace)
+	if err == nil || !strings.Contains(err.Error(), "inside the workspace") {
+		t.Fatalf("workspace PATH helper error = %v, want a fail-closed workspace rejection", err)
+	}
+}
+
+func TestSandboxHelperPathResolvesPATHSymlinkBeforeWorkspaceCheck(t *testing.T) {
+	workspace := t.TempDir()
+	bin := filepath.Join(workspace, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := sandboxHelperName
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), name)
+	data, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(outside, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(bin, name)); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	t.Setenv("PATH", bin)
+	got, err := (SandboxedCommandExecutor{}).helperPath(workspace)
+	if err != nil {
+		t.Fatalf("helperPath rejected symlink target outside workspace: %v", err)
+	}
+	if got != outside {
+		t.Fatalf("helperPath = %q, want resolved target %q", got, outside)
+	}
+}
+
 func TestCommandToolHasNoHostToolchainGrantByDefault(t *testing.T) {
 	var received publictool.CommandRequest
 	executor := commandExecutorFunc(func(_ context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {

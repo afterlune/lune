@@ -157,11 +157,16 @@ and special files are excluded. Text previews accept regular UTF-8 files up to 2
 
 ```sh
 lune-core stdio --workspace /path/to/workspace --sandbox-helper /path/to/lune-sandbox
-lune-core serve --workspace /path/to/workspace --listen 0.0.0.0:18092 \
+lune-core serve --workspace /path/to/workspace --config /path/to/config.json --listen 0.0.0.0:18092 \
   --tls-cert /path/to/server.crt --tls-key /path/to/server.key \
   --token-file /path/to/runtime.token \
   --web-origins https://app.example.com
 ```
+
+`serve` requires the explicit configuration file and does not search the
+workspace for one. Its RPC permission-mode ceiling defaults to the initial
+permission mode. The token still grants runtime API access and must be kept
+private.
 
 The standalone process exclusively owns its state directory. It refuses to
 start if an embedded or standalone Core already has that directory open.

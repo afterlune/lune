@@ -3,6 +3,8 @@ package model
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -47,5 +49,47 @@ func TestModelHTTPClientHasStageTimeouts(t *testing.T) {
 	}
 	if transport.DialContext == nil {
 		t.Fatal("model transport must set a bounded dialer")
+	}
+}
+
+func TestModelHTTPClientDoesNotFollowRedirects(t *testing.T) {
+	var redirectTargetCalled atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectTargetCalled.Store(true)
+		if got := r.Header.Get("Authorization"); got != "Bearer provider-secret" {
+			t.Errorf("redirect target Authorization = %q", got)
+		}
+		if got := r.Header.Get("x-api-key"); got != "provider-secret" {
+			t.Errorf("redirect target x-api-key = %q", got)
+		}
+	}))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer provider-secret" {
+			t.Errorf("initial Authorization = %q", got)
+		}
+		if got := r.Header.Get("x-api-key"); got != "provider-secret" {
+			t.Errorf("initial x-api-key = %q", got)
+		}
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redirect.Close()
+
+	response, err := postJSON(context.Background(), newModelHTTPClient(), redirect.URL, map[string]string{
+		"Authorization": "Bearer provider-secret",
+		"x-api-key":     "provider-secret",
+	}, map[string]string{"prompt": "test"})
+	if err != nil {
+		t.Fatalf("postJSON: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusFound {
+		t.Fatalf("response status = %d, want %d", response.StatusCode, http.StatusFound)
+	}
+	if redirectTargetCalled.Load() {
+		t.Fatal("model HTTP client followed a redirect carrying provider credentials")
+	}
+	if got := response.Header.Get("Location"); got != target.URL {
+		t.Fatalf("redirect location = %q, want %q", got, target.URL)
 	}
 }

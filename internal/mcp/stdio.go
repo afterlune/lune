@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ func startStdio(config projectconfig.MCPServerConfig, workspace string) (*stdioT
 	command := resolveStdioCommand(config.Command)
 	cmd := exec.Command(command, config.Args...)
 	cmd.Dir = workspace
-	cmd.Env = mergeEnvironment(os.Environ(), config.Env)
+	cmd.Env = mergeEnvironment(mcpBaseEnvironment(config.InheritEnv), config.Env)
 	cmd.Stderr = io.Discard
 	configureMCPProcess(cmd)
 	stdout, output, err := os.Pipe()
@@ -325,6 +326,50 @@ func mergeEnvironment(parent []string, overrides map[string]string) []string {
 		result = append(result, key+"="+merged[key])
 	}
 	return result
+}
+
+func mcpBaseEnvironment(inheritNames []string) []string {
+	allowed := []string{
+		"PATH", "HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL",
+		"SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "USERPROFILE",
+		"HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramFiles",
+		"ProgramW6432", "ProgramFiles(x86)",
+	}
+	allowed = append(allowed, inheritNames...)
+	values := make(map[string]string, len(allowed))
+	for _, key := range allowed {
+		if value, exists := lookupEnvironment(key); exists {
+			values[key] = value
+		}
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	environment := make([]string, 0, len(keys))
+	for _, key := range keys {
+		environment = append(environment, key+"="+values[key])
+	}
+	return environment
+}
+
+func lookupEnvironment(name string) (string, bool) {
+	if value, exists := os.LookupEnv(name); exists {
+		return value, true
+	}
+	// Windows environment names are case-insensitive. Match the inherited
+	// process block when os.LookupEnv does not recognize the requested case.
+	if runtime.GOOS != "windows" {
+		return "", false
+	}
+	for _, entry := range os.Environ() {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(key, name) {
+			return value, true
+		}
+	}
+	return "", false
 }
 
 func resolveStdioCommand(command string) string {
