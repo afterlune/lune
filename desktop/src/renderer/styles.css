@@ -358,8 +358,8 @@
   /* Effort slider thumb hover & dragging micro-states */
   .effort-track-hit.dragging .effort-track-fill,
   .effort-track-hit.dragging .effort-thumb { transition: none; }
-  .effort-track-hit:hover:not(.disabled) .effort-thumb { transform: translate(-50%, -50%) scale(1.1); }
-  .effort-thumb.grabbing { transform: translate(-50%, -50%) scale(1.18); box-shadow: var(--elev-md); }
+  .effort-track-hit:hover:not(.disabled):not(.dragging) .effort-thumb { transform: scale(1.1); }
+  .effort-thumb.grabbing { transform: scale(1.18); box-shadow: var(--elev-md); }
 
   /* Editorial Markdown Typography & Monochrome Syntax Highlighting */
   .markdown-body { color: var(--ink-primary); font-size: var(--message-font-size, 14px); line-height: 1.75; overflow-wrap: anywhere; }
