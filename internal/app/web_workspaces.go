@@ -845,6 +845,21 @@ func (s *webWorkspaces) listOpened() []core.Workspace {
 	return items
 }
 
+func (s *webWorkspaces) defaultRuntimeHandler() http.Handler {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry := s.entries[s.initial]; entry != nil && !entry.closing && entry.host != nil {
+		return entry.host
+	}
+	for _, id := range s.order {
+		if entry := s.entries[id]; entry != nil && !entry.closing && entry.host != nil {
+			s.initial = id
+			return entry.host
+		}
+	}
+	return nil
+}
+
 func (s *webWorkspaces) listOpenedDetailed(ctx context.Context) []webWorkspaceView {
 	opened := s.listOpened()
 	s.mu.Lock()

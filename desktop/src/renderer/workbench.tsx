@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { useHostLanguage } from './language'
 import {
   clearHostToken, detectWebHost, loadLoopbackToken, loadSavedHostToken,
-  loadSavedWebConnection, saveHostToken, verifyHostToken,
+  saveHostToken, verifyHostToken,
 } from './loopback'
 import type { RuntimeConnection } from './runtime'
 import { createWebHostSettingsAPI, type FrontendSettingsAPI, type SaveConfigResult } from './settings-api'
@@ -179,12 +179,11 @@ function Workbench({ theme }: { theme: ThemePreference }) {
       }
       setHostAuthMode(status.auth)
       if (status.auth === 'token') {
-        const saved = loadSavedHostToken() || loadSavedWebConnection()?.token
+        const saved = loadSavedHostToken()
         if (saved) {
           const check = await verifyHostToken(saved)
           if (check.ok) {
             if (!active) return
-            saveHostToken(saved, true)
             await syncWorkspaces(saved)
             if (!active) return
             setCredential(saved)

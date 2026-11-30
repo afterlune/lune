@@ -724,7 +724,24 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 			oldRef, _ = incomingCat.providers[name]["apiKeyKeyringRef"].(string)
 		}
 		envName, hasEnv := clean["apiKeyEnv"].(string)
-		hasSaved, _ := s.hasWebSecret(normalized, "provider:"+name)
+		hasSaved, err := s.hasWebSecret(normalized, "provider:"+name)
+		if err != nil {
+			return err
+		}
+		if previous := oldCat.providers[name]; previous != nil {
+			oldBaseURL, _ := previous["baseURL"].(string)
+			oldEnvName, _ := previous["apiKeyEnv"].(string)
+			newBaseURL, _ := clean["baseURL"].(string)
+			if providerOriginsDiffer(oldBaseURL, newBaseURL) && (hasSaved || oldEnvName != "") {
+				newCredential := hasRawKey
+				if hasEnv {
+					newCredential = strings.TrimSpace(envName) != "" && envName != oldEnvName
+				}
+				if !newCredential {
+					return errors.New(providerOriginCredentialError)
+				}
+			}
+		}
 		keyStr, _ := rawKey.(string)
 		if oldRef != "" && keyStr == "" && strings.TrimSpace(envName) == "" && !hasSaved {
 			return errors.New("replace the imported keyring reference with an API key or apiKeyEnv")

@@ -11,6 +11,7 @@ import { useLanguage } from './language'
 import type { ActiveDelegationLimits, FrontendSettingsAPI, SaveConfigResult } from './settings-api'
 import { ThemePicker } from './theme'
 import { defaultUiPreferences } from '../shared/ui-preferences'
+import { providerOriginsDiffer } from '../shared/provider-origin'
 import {
   bannerError, bannerStatus, btnIcon, btnPlain, btnPlainDanger, btnPrimaryCompact,
   btnSecondary, btnSubtleIcon, cn, fieldInput, fieldSelect, fieldTextarea, statusPill,
@@ -30,6 +31,8 @@ function normalizeRemoteInput(raw: string): string {
   }
   return value
 }
+
+const providerOriginCredentialMessage = 'Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.'
 
 export type SettingsTab = 'models' | 'providers' | 'mcp' | 'runtime' | 'remote' | 'general'
 
@@ -548,6 +551,12 @@ export function SettingsModal({
       setError(t('Enter a provider ID and Base URL before testing.'))
       return
     }
+    if (providerOriginNeedsCredential(provider)) {
+      setProviderTestOK(false)
+      setProviderTestMessage(t(providerOriginCredentialMessage))
+      return
+    }
+    const previousProvider = catalog.providers[provider]
     setTestingProvider(true)
     setProviderTestMessage('')
     setError('')
@@ -561,7 +570,9 @@ export function SettingsModal({
           baseURL: provBaseURL.trim(),
           ...(provAuthMode === 'env'
             ? { apiKeyEnv: provAPIKeyEnv.trim() }
-            : provClearKey ? { apiKey: '' } : provAPIKey ? { apiKey: provAPIKey } : {}),
+            : provClearKey || (previousProvider?.apiKeyEnv && !provAPIKey)
+              ? { apiKey: provAPIKey }
+              : provAPIKey ? { apiKey: provAPIKey } : {}),
         }
         const result = await api.testProvider(scope, input)
         durationMs = result.durationMs
@@ -657,6 +668,7 @@ export function SettingsModal({
     if (!id) { setError(t('Provider ID is required.')); return }
     if (!provBaseURL.trim()) { setError(t('Enter a valid provider URL.')); return }
     if (provAuthMode === 'env' && !provAPIKeyEnv.trim()) { setError(t('Environment variable name is required.')); return }
+    if (providerOriginNeedsCredential(id)) { setError(t(providerOriginCredentialMessage)); return }
     if (draftModels.some((row) => !row.model.trim() || !row.profileId.trim())) {
       setError(t('Each model row requires a Model ID and Profile ID.'))
       return
@@ -674,7 +686,7 @@ export function SettingsModal({
     }
     if (provAuthMode === 'env') {
       nextEntry.apiKeyEnv = provAPIKeyEnv.trim()
-    } else if (provClearKey) {
+    } else if (provClearKey || (catalog.providers[id]?.apiKeyEnv && !provAPIKey)) {
       nextEntry.apiKey = ''
     } else if (provAPIKey !== '') {
       nextEntry.apiKey = provAPIKey
@@ -859,6 +871,16 @@ export function SettingsModal({
 
   const mcpServers = view?.mcpServers ?? {}
   const mcpServerNames = Object.keys(mcpServers).sort()
+
+  const providerOriginNeedsCredential = (provider: string) => {
+    const previous = catalog.providers[provider]
+    if (!previous || !providerOriginsDiffer(previous.baseURL, provBaseURL)) return false
+    if (!view?.savedKeys.includes(provider) && !previous.apiKeyEnv) return false
+    if (provAuthMode === 'key') {
+      return !provAPIKey.trim() && !provClearKey && !previous.apiKeyEnv
+    }
+    return !provAPIKeyEnv.trim() || provAPIKeyEnv.trim() === previous.apiKeyEnv
+  }
 
   const toMCPPayloadEntry = (summary: MCPServerSummary): Record<string, unknown> => {
     if (summary.transport === 'streamable-http') {

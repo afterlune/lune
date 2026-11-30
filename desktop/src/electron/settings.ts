@@ -4,6 +4,7 @@ import { chmodSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { ConfigDocument, ConfigImport, ConfigView, MCPServerSummary, SavedConnection, WorkspaceRecord, WorkspaceSessionRecord } from '../shared/desktop-settings.js'
+import { providerOriginsDiffer } from '../shared/provider-origin.js'
 import { defaultUiPreferences, normalizeUiPreferences, type UiPreferences } from '../shared/ui-preferences.js'
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
@@ -366,6 +367,15 @@ export class DesktopSettings {
       const { apiKey, apiKeyKeyringRef, ...publicFields } = entry
       const value = apiKey ?? incoming.providers[name]?.apiKey
       const oldReference = apiKeyKeyringRef ?? incoming.providers[name]?.apiKeyKeyringRef
+      const oldProvider = old.providers[name]
+      const oldEnv = typeof oldProvider?.apiKeyEnv === 'string' ? oldProvider.apiKeyEnv : ''
+      const nextEnv = typeof entry.apiKeyEnv === 'string' ? entry.apiKeyEnv : ''
+      if (oldProvider && providerOriginsDiffer(oldProvider.baseURL, entry.baseURL) && (this.hasSecret(scope, 'provider:' + name) || oldEnv !== '')) {
+        const suppliedNewCredential = entry.apiKeyEnv !== undefined
+          ? nextEnv.trim() !== '' && nextEnv !== oldEnv
+          : value !== undefined
+        if (!suppliedNewCredential) throw new Error('Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.')
+      }
       if (oldReference && !value && !entry.apiKeyEnv && !this.hasSecret(scope, 'provider:' + name)) {
         throw new Error('Replace the imported keyring reference with an API key or environment variable.')
       }
@@ -441,16 +451,19 @@ export class DesktopSettings {
     await this.recordConnection('remote', normalized, trimmedName, remember)
   }
 
-  async providerCredentials(scope: string, providerName: string): Promise<{ protocol: string; baseURL: string; apiKey: string }> {
+  async providerCredentials(scope: string, providerName: string): Promise<{ protocol: string; baseURL: string; apiKey: string; apiKeyEnv: string }> {
     const cfg = scope ? await this.effectiveConfig(scope) : await this.resolvedConfig('', this.document(''))
     const models = cfg.models as { providers?: Record<string, { protocol?: string; baseURL?: string; apiKey?: string }> } | undefined
     const entry = models?.providers?.[providerName]
     if (!entry) throw new Error(`Provider "${providerName}" is not saved yet; save it first.`)
     if (!entry.baseURL) throw new Error(`Provider "${providerName}" has no baseURL.`)
+    const rawConfig = scope ? mergeConfig(this.document(''), this.document(scope)) : this.document('')
+    const rawProvider = catalog(rawConfig).providers[providerName]
     return {
       protocol: typeof entry.protocol === 'string' ? entry.protocol : 'responses',
       baseURL: entry.baseURL,
       apiKey: typeof entry.apiKey === 'string' ? entry.apiKey : '',
+      apiKeyEnv: typeof rawProvider?.apiKeyEnv === 'string' ? rawProvider.apiKeyEnv : '',
     }
   }
 
@@ -600,15 +613,13 @@ export class DesktopSettings {
   upsertWorkspaceSessions(
     workspacePathOrID: string,
     sessions: Array<{ id?: unknown; title?: unknown; archived?: unknown; updatedAt?: unknown; createdAt?: unknown }>,
-    pruneMissing = false,
   ) {
-    if (!sessions.length && !pruneMissing) return
+    if (!sessions.length) return
     const now = Date.now()
     this.transaction(() => {
       const row = this.database.prepare('SELECT id FROM workspaces WHERE id = ? OR path = ?').get(workspacePathOrID, workspacePathOrID) as { id?: string } | undefined
       if (!row?.id) return
       const wsId = row.id
-      const keep = new Set<string>()
       let maxUpdated = 0
       const upsert = this.database.prepare(`
         INSERT INTO workspace_sessions(workspace_id, session_id, title, archived, created_at, updated_at, last_opened_at)
@@ -625,21 +636,12 @@ export class DesktopSettings {
       for (const s of sessions) {
         const sid = typeof s.id === 'string' ? s.id.trim() : ''
         if (!sid) continue
-        keep.add(sid)
         const title = typeof s.title === 'string' ? s.title : ''
         const archived = s.archived ? 1 : 0
         const updatedAt = parseTimestampMs(s.updatedAt, now)
         const createdAt = parseTimestampMs(s.createdAt, updatedAt)
         if (updatedAt > maxUpdated) maxUpdated = updatedAt
         upsert.run(wsId, sid, title, archived, createdAt, updatedAt)
-      }
-      if (pruneMissing) {
-        const existing = this.database.prepare('SELECT session_id FROM workspace_sessions WHERE workspace_id = ?').all(wsId) as Array<{ session_id: string }>
-        for (const item of existing) {
-          if (!keep.has(item.session_id)) {
-            this.database.prepare('DELETE FROM workspace_sessions WHERE workspace_id = ? AND session_id = ?').run(wsId, item.session_id)
-          }
-        }
       }
       if (maxUpdated > 0) {
         this.database.prepare('UPDATE workspaces SET updated_at = MAX(updated_at, ?) WHERE id = ?').run(maxUpdated, wsId)

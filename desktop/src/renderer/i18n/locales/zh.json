@@ -362,6 +362,7 @@
   "Provider ID is required.": "请填写模型商 ID。",
   "Provider saved to SQLite database.": "模型商已保存到 SQLite 数据库。",
   "Provider staged. Add at least one model profile and save to persist to SQLite.": "模型商已暂存，请添加一个模型配置后一并保存到 SQLite。",
+  "Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.": "模型商 URL 的来源已变更，请输入新的 API 密钥或环境变量，或明确清除已保存的凭据。",
   "Providers": "模型商",
   "Queue a follow-up": "将后续消息排队",
   "queued": "排队中",

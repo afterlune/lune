@@ -8,6 +8,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import WebSocket from 'ws'
 import { JsonRpcPeer, type JsonRpcNotification } from '../shared/jsonrpc.js'
+import { providerOriginsDiffer } from '../shared/provider-origin.js'
+import { readLimitedResponseBody } from '../shared/response-body.js'
 import { isThemePreference, windowColors } from '../shared/theme.js'
 import type { ConfigDocument, DesktopConnectionOptions, ProviderModelInfo, ProviderTestInput, ProviderTestResult } from '../shared/desktop-settings.js'
 import { configFrame, DesktopSettings, remoteAddress, startupConfigLimit, workspacePath } from './settings.js'
@@ -393,9 +395,11 @@ async function requestProviderModels(protocol: string, baseURL: string, apiKey: 
       if (res.status === 404 && i + 1 < urls.length) { lastError = 'Provider returned HTTP 404.'; continue }
       if (!res.ok) throw new Error(`Provider returned HTTP ${res.status}.`)
       const declaredLength = Number(res.headers.get('content-length') || 0)
-      if (declaredLength > 4 * 1024 * 1024) throw new Error('Provider model response is too large.')
-      const body = await res.text()
-      if (body.length > 4 * 1024 * 1024) throw new Error('Provider model response is too large.')
+      if (declaredLength > 4 * 1024 * 1024) {
+        await res.body?.cancel().catch(() => undefined)
+        throw new Error('Provider model response is too large.')
+      }
+      const body = await readLimitedResponseBody(res, 4 * 1024 * 1024)
       let parsed: {
         data?: Array<{
           id?: string; display_name?: string; name?: string
@@ -458,11 +462,17 @@ ipcMain.handle('settings:test-provider', async (event, scope: unknown, rawInput:
   const input = rawInput as Partial<ProviderTestInput>
   if (typeof input.provider !== 'string' || input.provider.length > 120 || typeof input.baseURL !== 'string' || input.baseURL.length > 2048) throw new Error('Enter a provider name and URL.')
   const normalizedScope = typeof scope === 'string' && scope ? configScope(scope) : ''
-  let saved: { protocol: string; baseURL: string; apiKey: string } | undefined
+  let saved: { protocol: string; baseURL: string; apiKey: string; apiKeyEnv?: string } | undefined
   try { if (input.provider.trim()) saved = await settings.providerCredentials(normalizedScope, input.provider.trim()) } catch { /* a new provider can be tested before saving */ }
   const protocol = input.protocol === 'anthropic-messages' ? input.protocol : input.protocol === 'responses' ? input.protocol : saved?.protocol || 'responses'
   const baseURL = input.baseURL.trim() || saved?.baseURL || ''
-  let apiKey = typeof input.apiKey === 'string' && input.apiKey ? input.apiKey : saved?.apiKey || ''
+  const suppliedAPIKey = typeof input.apiKey === 'string' && !input.apiKeyEnv
+  const suppliedEnv = typeof input.apiKeyEnv === 'string' && input.apiKeyEnv.trim() !== ''
+  if (saved && providerOriginsDiffer(saved.baseURL, baseURL) && (saved.apiKey || saved.apiKeyEnv) &&
+    !suppliedAPIKey && (!suppliedEnv || input.apiKeyEnv === saved.apiKeyEnv)) {
+    return { ok: false, durationMs: 0, error: 'Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.' }
+  }
+  let apiKey = suppliedAPIKey ? input.apiKey! : saved?.apiKey || ''
   if (input.apiKeyEnv) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(input.apiKeyEnv)) throw new Error('Enter a valid environment variable name.')
     const value = process.env[input.apiKeyEnv]
@@ -668,24 +678,26 @@ ipcMain.handle('runtime:reconnect', async (event) => {
 ipcMain.handle('runtime:request', async (event, message: { method?: unknown; params?: unknown }) => {
   assertMainWindow(event)
   if (typeof message?.method !== 'string' || !allowedRuntimeMethods.has(message.method)) throw new Error('This Runtime Protocol method is not available to the frontend.')
-  if (!peer) throw new Error('Connect to Core first.')
-  const result = await peer.request(message.method, message.params ?? {}, message.method === 'session.compact' ? 600_000 : undefined)
-  if (lastConnection?.mode === 'local') {
-    const wsPath = lastConnection.workspace
+  const requestPeer = peer
+  const requestConnection = lastConnection
+  if (!requestPeer) throw new Error('Connect to Core first.')
+  const result = await requestPeer.request(message.method, message.params ?? {}, message.method === 'session.compact' ? 600_000 : undefined)
+  if (requestPeer !== peer || requestConnection !== lastConnection) return result
+  if (requestConnection?.mode === 'local') {
+    const wsPath = requestConnection.workspace
     const params = (message.params && typeof message.params === 'object' ? message.params : {}) as Record<string, unknown>
     try {
       switch (message.method) {
         case 'session.list':
           if (Array.isArray(result)) {
-            const prune = !params.offset && params.includeArchived === true
-            settings.upsertWorkspaceSessions(wsPath, result as Array<{ id?: unknown }>, prune)
+            settings.upsertWorkspaceSessions(wsPath, result as Array<{ id?: unknown }>)
           }
           break
         case 'session.create':
         case 'session.get':
         case 'session.fork':
           if (result && typeof result === 'object' && 'id' in result) {
-            settings.upsertWorkspaceSessions(wsPath, [result as { id?: unknown }], false)
+            settings.upsertWorkspaceSessions(wsPath, [result as { id?: unknown }])
           }
           break
         case 'session.setTitle':

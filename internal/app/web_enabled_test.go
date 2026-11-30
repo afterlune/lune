@@ -23,7 +23,6 @@ func TestLocalWebAdmission(t *testing.T) {
 	handler := &localWebHandler{
 		host: "127.0.0.1:18000", code: "pair-code", token: "runtime-token",
 		assets:     http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }),
-		runtime:    http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusSwitchingProtocols) }),
 		workspaces: &webWorkspaces{token: "runtime-token"},
 	}
 	for _, tc := range []struct {
@@ -38,7 +37,7 @@ func TestLocalWebAdmission(t *testing.T) {
 		{"pair replay", "127.0.0.1:18000", "http://127.0.0.1:18000", "127.0.0.1:18001", "/_lune/pair", http.StatusUnauthorized},
 		{"workspace action wrong origin", "127.0.0.1:18000", "http://other.invalid", "127.0.0.1:18001", "/_lune/open-workspace", http.StatusForbidden},
 		{"workspace action requires token", "127.0.0.1:18000", "http://127.0.0.1:18000", "127.0.0.1:18001", "/_lune/open-workspace", http.StatusUnauthorized},
-		{"same origin runtime", "127.0.0.1:18000", "http://127.0.0.1:18000", "127.0.0.1:18001", "/v1/runtime", http.StatusSwitchingProtocols},
+		{"runtime without open workspace", "127.0.0.1:18000", "http://127.0.0.1:18000", "127.0.0.1:18001", "/v1/runtime", http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, "http://"+tc.host+tc.path, strings.NewReader("pair-code"))
@@ -515,6 +514,18 @@ func TestWebWorkspacePersistenceAndSessionSync(t *testing.T) {
 	}
 	if listPayload.Items[0].LastSessionID != s1.ID || len(listPayload.Items[0].Sessions) < 2 {
 		t.Fatalf("expected sessions & lastSessionId on B, got %+v", listPayload.Items[0])
+	}
+	if runtime := ws.defaultRuntimeHandler(); runtime != entryB.host {
+		t.Fatal("default runtime handler does not match the selected workspace B")
+	}
+	if res := post("/_lune/workspaces/select", map[string]any{"id": viewA.ID}); res.Code != http.StatusOK {
+		t.Fatalf("select workspace A = %d %s", res.Code, res.Body.String())
+	}
+	if runtime := ws.defaultRuntimeHandler(); runtime != entryA.host {
+		t.Fatal("default runtime handler did not follow workspace selection to A")
+	}
+	if res := post("/_lune/workspaces/select", map[string]any{"id": viewB.ID}); res.Code != http.StatusOK {
+		t.Fatalf("reselect workspace B = %d %s", res.Code, res.Body.String())
 	}
 
 	// Shutdown and restore into a brand new webWorkspaces manager using the same SQLite store.

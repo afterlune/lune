@@ -362,6 +362,7 @@
   "Provider ID is required.": "Provider ID is required.",
   "Provider saved to SQLite database.": "Provider saved to SQLite database.",
   "Provider staged. Add at least one model profile and save to persist to SQLite.": "Provider staged. Add at least one model profile and save to persist to SQLite.",
+  "Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.": "Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.",
   "Providers": "Providers",
   "Queue a follow-up": "Queue a follow-up",
   "queued": "queued",

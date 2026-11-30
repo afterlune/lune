@@ -417,6 +417,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [busy, setBusy] = useState(false)
   const [working, setWorking] = useState(false)
   const [actionError, setActionError] = useState('')
+  const actionErrorRef = useRef(actionError)
+  actionErrorRef.current = actionError
+  const [initializationRetry, setInitializationRetry] = useState(0)
+  const [initializedClientRevision, setInitializedClientRevision] = useState(0)
 
   const capabilitiesRef = useRef<string[]>([])
   const submissionRetry = useRef<{ key: string; id: string; mode: string } | null>(null)
@@ -436,7 +440,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const subscriptionRef = useRef('')
   const cursorKeyRef = useRef('')
   const eventHandler = useRef<(event: RuntimeEvent) => void>(() => {})
+  const componentActive = useRef(true)
   const initializedClient = useRef<RuntimeClient | null>(null)
+  const initializingClient = useRef<RuntimeClient | null>(null)
+  const initializationError = useRef('')
+  const initializationAttempts = useRef<{ client: RuntimeClient; count: number } | null>(null)
+  const translateRef = useRef(t)
+  translateRef.current = t
   const activeSessionIdRef = useRef(activeSessionId)
   const [liveContextOverride, setLiveContextOverride] = useState<LiveContextOverride>({ compacting: false })
   const appliedUsageKeysRef = useRef<Set<string>>(new Set())
@@ -448,6 +458,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   activeSessionRef.current = activeSession
   const managedWorkspaceRef = useRef(Boolean(managed))
   managedWorkspaceRef.current = Boolean(managed)
+  const managedRef = useRef(managed)
+  managedRef.current = managed
   const workspacePathRef = useRef(workspaceInfo?.path ?? '')
   workspacePathRef.current = workspaceInfo?.path ?? ''
   const currentDefaultsScopeKey = useCallback(() => {
@@ -474,6 +486,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       return created
     }
   }, [currentDefaultsScopeKey])
+  const createSessionWithDefaultsRef = useRef(createSessionWithDefaults)
+  createSessionWithDefaultsRef.current = createSessionWithDefaults
   const streamingExecution = useRef<string | undefined>(undefined)
   const pendingClearLiveRef = useRef(false)
   const reasoningStartTsRef = useRef(0)
@@ -481,6 +495,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const turnBaselineEntryIdRef = useRef('')
   const streamStore = useMemo(() => new StreamStore((active) => setHasActiveStream(active)), [])
   useEffect(() => () => streamStore.dispose(), [streamStore])
+  useEffect(() => {
+    componentActive.current = true
+    return () => { componentActive.current = false }
+  }, [])
   const subagentStreamBufRef = useRef<Map<string, {
     agentName?: string
     activity?: string
@@ -1200,99 +1218,122 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [])
 
   useEffect(() => {
-    if (!client || initializedClient.current === client) return
-    initializedClient.current = client
-    let cancelled = false
-    void Promise.all([
-      client.request<SessionSummary[]>('session.list', { limit: sessionPageSize, includeArchived: false }),
-      client.request<ModelOption[]>('model.list'),
-    ]).then(async ([nextSessions, nextModels]) => {
-      if (cancelled) return
-      sessionsRef.current = nextSessions ?? []
-      setSessions(sessionsRef.current)
-      modelsRef.current = nextModels ?? []
-      setModels(modelsRef.current)
-      const requestedManaged = managed?.requestedSession
-      if (requestedManaged) handledSessionReqSeqRef.current = requestedManaged.seq
-      const newTokenManaged = managed?.newSessionToken ?? 0
-      if (newTokenManaged > 0) handledNewSessionTokenRef.current = newTokenManaged
+    if (!client || initializedClient.current === client || initializingClient.current === client) return
+    initializingClient.current = client
+    if (initializationAttempts.current?.client !== client) initializationAttempts.current = { client, count: 0 }
+    const targetClient = client
+    void (async () => {
+      try {
+        const [nextSessions, nextModels] = await Promise.all([
+          targetClient.request<SessionSummary[]>('session.list', { limit: sessionPageSize, includeArchived: false }),
+          targetClient.request<ModelOption[]>('model.list'),
+        ])
+        if (!componentActive.current || clientRef.current !== targetClient) return
+        sessionsRef.current = nextSessions ?? []
+        setSessions(sessionsRef.current)
+        modelsRef.current = nextModels ?? []
+        setModels(modelsRef.current)
+        const managedNow = managedRef.current
+        const requestedManaged = managedNow?.requestedSession
+        const newTokenManaged = managedNow?.newSessionToken ?? 0
 
-      const connNow = connectionRef.current
-      const forceNewDesktop = Boolean(
-        window.luneDesktop && connNow?.mode === 'local' && pendingDesktopNewSessionRef.current === connNow.workspace,
-      )
-      if (forceNewDesktop) pendingDesktopNewSessionRef.current = ''
-      const forceNew = forceNewDesktop || newTokenManaged > 0
+        const connNow = connectionRef.current
+        const forceNewDesktop = Boolean(
+          window.luneDesktop && connNow?.mode === 'local' && pendingDesktopNewSessionRef.current === connNow.workspace,
+        )
+        const forceNew = forceNewDesktop || newTokenManaged > 0
 
-      let linkedSession: SessionSummary | undefined
-      if (linkedSessionIdRef.current) {
-        linkedSession = await client.request<SessionSummary>(
-          'session.get',
-          { sessionId: linkedSessionIdRef.current },
-        ).catch(() => undefined)
-        if (cancelled) return
-        if (linkedSession) {
+        let linkedSession: SessionSummary | undefined
+        const linkedSessionID = linkedSessionIdRef.current
+        if (linkedSessionID) {
+          linkedSession = await targetClient.request<SessionSummary>(
+            'session.get',
+            { sessionId: linkedSessionID },
+          ).catch(() => undefined)
+          if (!componentActive.current || clientRef.current !== targetClient) return
+          if (!linkedSession) setActionError(translateRef.current('Linked session was not found in this workspace'))
+        }
+
+        const pendingDesktopSession = window.luneDesktop && connNow?.mode === 'local' && pendingDesktopSessionRef.current?.workspace === connNow.workspace
+          ? pendingDesktopSessionRef.current
+          : null
+        const pendingDesktopSessionId = pendingDesktopSession?.sessionId ?? null
+        const preservedManagedSessionID = managedWorkspaceRef.current && connectionRef.current
+          ? activeSessionRef.current?.id
+          : undefined
+        let previousID: string | null | undefined = linkedSession?.id
+        if (!previousID && !forceNew) {
+          if (requestedManaged?.sessionId) previousID = requestedManaged.sessionId
+          else if (preservedManagedSessionID) previousID = preservedManagedSessionID
+          else if (window.luneDesktop) previousID = pendingDesktopSessionId ?? await window.luneDesktop.lastSession().catch(() => null)
+          else if (connNow?.mode === 'loopback') previousID = managedNow?.workspace.lastSessionId || lastLoopbackSession(workspaceIdRef.current)
+          else if (connNow?.mode === 'remote') {
+            try { previousID = sessionStorage.getItem(webLastSessionKey(connNow.url)) } catch { previousID = null }
+          } else previousID = activeSessionIdRef.current
+        }
+        if (!componentActive.current || clientRef.current !== targetClient) return
+
+        const existing = linkedSession ?? (forceNew
+          ? undefined
+          : ((previousID ? await targetClient.request<SessionSummary>('session.get', { sessionId: previousID }).catch(() => undefined) : undefined) ?? nextSessions?.[0]))
+        if (!componentActive.current || clientRef.current !== targetClient) return
+        let selected: SessionSummary
+        if (existing) {
+          selected = existing
+        } else {
+          selected = await createSessionWithDefaultsRef.current(targetClient, nextModels ?? [])
+          if (!componentActive.current || clientRef.current !== targetClient) return
+          const next = [selected, ...(nextSessions ?? []).filter((item) => item.id !== selected.id)]
+          sessionsRef.current = next
+          setSessions(next)
+          if (workspaceIdRef.current) onSyncSessionsRef.current?.(workspaceIdRef.current)
+        }
+        activeSessionRef.current = selected
+        setActiveSession(selected)
+        setActiveSessionId(selected.id)
+
+        if (linkedSession && linkedSessionIdRef.current === linkedSessionID) {
           linkedSessionIdRef.current = ''
           const target = new URL(window.location.href)
           target.searchParams.delete('sessionId')
           window.history.replaceState(window.history.state, '', target)
-        } else {
-          setActionError(t('Linked session was not found in this workspace'))
         }
-      }
-
-      let pendingDesktopSessionId: string | null = null
-      if (window.luneDesktop && connNow?.mode === 'local' && pendingDesktopSessionRef.current?.workspace === connNow.workspace) {
-        pendingDesktopSessionId = pendingDesktopSessionRef.current.sessionId
-        pendingDesktopSessionRef.current = null
-      }
-
-      const preservedManagedSessionID = managedWorkspaceRef.current && connectionRef.current
-        ? activeSessionRef.current?.id
-        : undefined
-      const previousID = linkedSession?.id ?? (forceNew
-        ? null
-        : requestedManaged?.sessionId || preservedManagedSessionID || (window.luneDesktop
-          ? (pendingDesktopSessionId ?? await window.luneDesktop.lastSession().catch(() => null))
-          : connNow?.mode === 'loopback'
-            ? (managed?.workspace.lastSessionId || lastLoopbackSession(workspaceId))
-            : connNow?.mode === 'remote'
-              ? (() => { try { return sessionStorage.getItem(webLastSessionKey(connNow.url)) } catch { return null } })()
-              : activeSessionIdRef.current))
-      if (cancelled) return
-      const existing = linkedSession ?? (forceNew
-        ? undefined
-        : ((previousID ? await client.request<SessionSummary>('session.get', { sessionId: previousID }).catch(() => undefined) : undefined) ?? nextSessions?.[0]))
-      if (cancelled) return
-      if (existing) {
-        activeSessionRef.current = existing
-        setActiveSession(existing)
-        setActiveSessionId(existing.id)
-      } else {
-        const created = await createSessionWithDefaults(client, nextModels ?? [])
-        if (!cancelled) {
-          activeSessionRef.current = created
-          setActiveSession(created)
-          const next = [created, ...(nextSessions ?? []).filter((item) => item.id !== created.id)]
-          sessionsRef.current = next
-          setSessions(next)
-          setActiveSessionId(created.id)
-          if (workspaceId) onSyncSessionsRef.current?.(workspaceId)
+        if (requestedManaged) handledSessionReqSeqRef.current = requestedManaged.seq
+        if (newTokenManaged > 0) handledNewSessionTokenRef.current = newTokenManaged
+        if (forceNewDesktop) pendingDesktopNewSessionRef.current = ''
+        if (pendingDesktopSession && pendingDesktopSessionRef.current === pendingDesktopSession) pendingDesktopSessionRef.current = null
+        initializedClient.current = targetClient
+        if (initializationError.current) {
+          if (actionErrorRef.current === initializationError.current) setActionError('')
+          initializationError.current = ''
         }
+        setInitializedClientRevision((value) => value + 1)
+        setShowConnection(false)
+      } catch (error: unknown) {
+        if (!componentActive.current || clientRef.current !== targetClient) return
+        const message = errorMessage(error)
+        initializationError.current = message
+        setActionError(message)
+        const attempt = initializationAttempts.current
+        if (attempt?.client === targetClient && attempt.count < 3) {
+          const delay = 500 * 2 ** attempt.count
+          attempt.count += 1
+          window.setTimeout(() => {
+            if (componentActive.current && clientRef.current === targetClient) setInitializationRetry((value) => value + 1)
+          }, delay)
+        }
+      } finally {
+        if (initializingClient.current === targetClient) initializingClient.current = null
       }
-      setShowConnection(false)
-    }).catch((error: unknown) => {
-      if (!cancelled) setActionError(errorMessage(error))
-    })
-    return () => { cancelled = true }
-  }, [client, workspaceId, createSessionWithDefaults, t])
+    })()
+  }, [client, initializationRetry])
 
   useEffect(() => {
     const req = managed?.requestedSession
     if (!req || !client || initializedClient.current !== client || req.seq <= handledSessionReqSeqRef.current) return
     handledSessionReqSeqRef.current = req.seq
     setActiveSessionId(req.sessionId)
-  }, [managed?.requestedSession, client])
+  }, [managed?.requestedSession, client, initializedClientRevision])
 
   useEffect(() => {
     if (!client || !activeSessionId) return

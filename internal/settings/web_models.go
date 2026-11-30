@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,8 @@ import (
 )
 
 const providerModelsResponseLimit = 4 << 20
+
+const providerOriginCredentialError = "Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential."
 
 type ProviderModelInfo struct {
 	ID                  string `json:"id"`
@@ -54,9 +57,15 @@ func (s *Store) TestWebProvider(ctx context.Context, scope string, input Provide
 	if len(input.Provider) > 120 || len(input.BaseURL) > 2048 || len(input.APIKeyEnv) > 128 {
 		return nil, errors.New("provider test input is too long")
 	}
-	protocol, baseURL, apiKey := "", "", ""
+	protocol, baseURL, apiKey, apiKeyEnv := "", "", "", ""
 	if strings.TrimSpace(input.Provider) != "" {
-		protocol, baseURL, apiKey, _ = s.resolveProviderForFetch(scope, input.Provider)
+		protocol, baseURL, apiKey, apiKeyEnv, _ = s.resolveProviderForFetch(scope, input.Provider)
+	}
+	newAPIKey := input.APIKey != nil && input.APIKeyEnv == ""
+	newAPIKeyEnv := input.APIKeyEnv != "" && input.APIKeyEnv != apiKeyEnv
+	if input.BaseURL != "" && providerOriginsDiffer(baseURL, input.BaseURL) &&
+		(apiKey != "" || apiKeyEnv != "") && !newAPIKey && !newAPIKeyEnv {
+		return nil, errors.New(providerOriginCredentialError)
 	}
 	if input.Protocol != "" {
 		protocol = input.Protocol
@@ -87,13 +96,56 @@ func (s *Store) TestWebProvider(ctx context.Context, scope string, input Provide
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.Fragment != "" {
 		return nil, errors.New("use a valid HTTP or HTTPS provider URL without embedded credentials or a fragment")
 	}
-	client := &http.Client{
+	client := providerHTTPClient()
+	return fetchModelsFromEndpoint(ctx, client, protocol, baseURL, apiKey)
+}
+
+func providerHTTPClient() *http.Client {
+	return &http.Client{
 		Timeout: 12 * time.Second,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return errors.New("provider redirects are not followed")
 		},
 	}
-	return fetchModelsFromEndpoint(ctx, client, protocol, baseURL, apiKey)
+}
+
+func providerOrigin(baseURL string) (string, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "" {
+		return "", false
+	}
+	port := parsed.Port()
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return scheme + "://" + net.JoinHostPort(host, port), true
+}
+
+func sameProviderOrigin(left, right string) bool {
+	leftOrigin, leftOK := providerOrigin(left)
+	rightOrigin, rightOK := providerOrigin(right)
+	return leftOK && rightOK && leftOrigin == rightOrigin
+}
+
+func providerOriginsDiffer(left, right string) bool {
+	leftOrigin, leftOK := providerOrigin(left)
+	rightOrigin, rightOK := providerOrigin(right)
+	if !leftOK || !rightOK {
+		return strings.TrimSpace(left) != strings.TrimSpace(right)
+	}
+	return leftOrigin != rightOrigin
 }
 
 func validEnvironmentVariableName(value string) bool {
@@ -127,61 +179,71 @@ func candidateModelListURLs(protocol, baseURL string) []string {
 	return urls
 }
 
-func (s *Store) resolveProviderForFetch(scope, providerName string) (protocol, baseURL, apiKey string, err error) {
+func (s *Store) resolveProviderForFetch(scope, providerName string) (protocol, baseURL, apiKey, apiKeyEnv string, err error) {
 	name := strings.TrimSpace(providerName)
 	if name == "" {
-		return "", "", "", errors.New("provider name is required")
+		return "", "", "", "", errors.New("provider name is required")
 	}
 	normalized, err := normalizeWebScope(scope)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	globalDoc, err := s.webDocument("")
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
+	publicDoc := globalDoc
 	globalResolved, err := s.resolvedWebConfigMap("", globalDoc, nil)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	merged := globalResolved
 	if normalized != "" {
 		localDoc, err := s.webDocument(normalized)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
+		}
+		publicDoc, err = mergeConfigMaps(globalDoc, localDoc)
+		if err != nil {
+			return "", "", "", "", err
 		}
 		localResolved, err := s.resolvedWebConfigMap(normalized, localDoc, nil)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
 		merged, err = mergeConfigMaps(globalResolved, localResolved)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", "", err
 		}
+	}
+	publicCat, err := parseWebCatalog(publicDoc)
+	if err != nil {
+		return "", "", "", "", err
 	}
 	cat, err := parseWebCatalog(merged)
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", "", err
 	}
 	entry, ok := cat.providers[name]
 	if !ok {
-		return "", "", "", fmt.Errorf("provider %q is not saved in SQLite settings yet; save it first", name)
+		return "", "", "", "", fmt.Errorf("provider %q is not saved in SQLite settings yet; save it first", name)
 	}
+	apiKeyEnv, _ = publicCat.providers[name]["apiKeyEnv"].(string)
 	protocol, _ = entry["protocol"].(string)
 	baseURL, _ = entry["baseURL"].(string)
 	apiKey, _ = entry["apiKey"].(string)
 	if strings.TrimSpace(baseURL) == "" {
-		return "", "", "", fmt.Errorf("provider %q has no baseURL", name)
+		return "", "", "", "", fmt.Errorf("provider %q has no baseURL", name)
 	}
-	return protocol, baseURL, apiKey, nil
+	return protocol, baseURL, apiKey, apiKeyEnv, nil
 }
 
 func (s *Store) FetchWebProviderModels(ctx context.Context, scope, providerName string) ([]ProviderModelInfo, error) {
-	protocol, baseURL, apiKey, err := s.resolveProviderForFetch(scope, providerName)
+	protocol, baseURL, apiKey, _, err := s.resolveProviderForFetch(scope, providerName)
 	if err != nil {
 		return nil, err
 	}
-	return fetchModelsFromEndpoint(ctx, &http.Client{Timeout: 12 * time.Second}, protocol, baseURL, apiKey)
+	return fetchModelsFromEndpoint(ctx, providerHTTPClient(), protocol, baseURL, apiKey)
 }
 
 func redactSecret(text, secret string) string {

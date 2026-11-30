@@ -144,6 +144,75 @@ func TestWebConfigUnifiedSQLiteAndInheritance(t *testing.T) {
 	}
 }
 
+func TestWebConfigProviderOriginChangeRequiresCredentialChoice(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	document := func(baseURL string, apiKey ...string) map[string]any {
+		provider := map[string]any{"protocol": "responses", "baseURL": baseURL}
+		if len(apiKey) > 0 {
+			provider["apiKey"] = apiKey[0]
+		}
+		return map[string]any{"models": map[string]any{
+			"providers":      map[string]any{"test": provider},
+			"profiles":       map[string]any{"chat": map[string]any{"provider": "test", "model": "test-model"}},
+			"defaultProfile": "chat",
+		}}
+	}
+	if err := store.SaveWebConfig("", document("https://api.example.test/v1", "saved-key"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWebConfig("", document("https://api.example.test/v2"), ""); err != nil {
+		t.Fatalf("path change on same origin should preserve key: %v", err)
+	}
+	if err := store.SaveWebConfig("", document("https://other.example.test/v1"), ""); err == nil || err.Error() != providerOriginCredentialError {
+		t.Fatalf("changed-origin save error = %v", err)
+	}
+	if err := store.SaveWebConfig("", document("https://other.example.test/v1", ""), ""); err != nil {
+		t.Fatalf("explicit key clear should allow origin change: %v", err)
+	}
+	view, err := store.WebConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.SavedKeys) != 0 {
+		t.Fatalf("explicit clear left a saved key: %#v", view.SavedKeys)
+	}
+	cfg, _, err := store.EffectiveWebConfig("")
+	if err != nil || cfg.Models.Providers["test"].APIKey != "" {
+		t.Fatalf("cleared API key = %q, err=%v", cfg.Models.Providers["test"].APIKey, err)
+	}
+	const oldEnv, newEnv = "LUNE_CONFIG_OLD_PROVIDER_KEY", "LUNE_CONFIG_NEW_PROVIDER_KEY"
+	t.Setenv(oldEnv, "old-env-key")
+	t.Setenv(newEnv, "new-env-key")
+	envDocument := func(baseURL, envName string, apiKey ...string) map[string]any {
+		provider := map[string]any{"protocol": "responses", "baseURL": baseURL, "apiKeyEnv": envName}
+		if len(apiKey) > 0 {
+			provider["apiKey"] = apiKey[0]
+		}
+		return map[string]any{"models": map[string]any{
+			"providers":      map[string]any{"test": provider},
+			"profiles":       map[string]any{"chat": map[string]any{"provider": "test", "model": "test-model"}},
+			"defaultProfile": "chat",
+		}}
+	}
+	if err := store.SaveWebConfig("", envDocument("https://other.example.test/v1", oldEnv), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWebConfig("", envDocument("https://third.example.test/v1", oldEnv, "ignored-key"), ""); err == nil || err.Error() != providerOriginCredentialError {
+		t.Fatalf("same-environment origin change error = %v", err)
+	}
+	if err := store.SaveWebConfig("", envDocument("https://third.example.test/v1", newEnv), ""); err != nil {
+		t.Fatalf("new environment variable should permit origin change: %v", err)
+	}
+	cfg, _, err = store.EffectiveWebConfig("")
+	if err != nil || cfg.Models.Providers["test"].APIKey != "new-env-key" {
+		t.Fatalf("new environment credential = %q, err=%v", cfg.Models.Providers["test"].APIKey, err)
+	}
+}
+
 func TestWebImportAndConnectionsPersistence(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
 	if err != nil {

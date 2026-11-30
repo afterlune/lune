@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readLimitedResponseBody } from '../src/shared/response-body.ts'
+import { providerOriginsDiffer } from '../src/shared/provider-origin.ts'
 
 import {
   applyUsageEvent,
@@ -15,6 +17,28 @@ import {
 } from '../src/renderer/session-defaults.ts'
 import { deriveAgentSnapshots, parseDelegateTeamHistory } from '../src/renderer/agent-state.ts'
 import { restoreHistoryAttachments } from '../src/renderer/attachments.ts'
+
+test('providerOriginsDiffer ignores paths and default ports but detects scheme/host/port changes', () => {
+  assert.equal(providerOriginsDiffer('HTTPS://API.Example.com:443/v1', 'https://api.example.com/v2'), false)
+  assert.equal(providerOriginsDiffer('https://api.example.com/v1', 'http://api.example.com/v1'), true)
+  assert.equal(providerOriginsDiffer('https://api.example.com/v1', 'https://api.example.com:8443/v1'), true)
+  assert.equal(providerOriginsDiffer('https://user:secret@api.example.com/v1', 'https://other.example.com/v1'), true)
+  assert.equal(providerOriginsDiffer('https://user:secret@api.example.com/v1', 'https://user:secret@api.example.com/v1'), false)
+})
+
+test('readLimitedResponseBody decodes within the byte limit', async () => {
+  assert.equal(await readLimitedResponseBody(new Response('hello 🌙'), 16), 'hello 🌙')
+})
+
+test('readLimitedResponseBody cancels a response when streamed bytes exceed the limit', async () => {
+  let cancelled = false
+  const body = new ReadableStream({
+    start(controller) { controller.enqueue(new TextEncoder().encode('too large')) },
+    cancel() { cancelled = true },
+  })
+  await assert.rejects(() => readLimitedResponseBody(new Response(body), 4), /response is too large/)
+  assert.equal(cancelled, true)
+})
 
 test('formatTokenCount handles 0, raw integers, K, M boundary, and rounding', () => {
   assert.equal(formatTokenCount(undefined), '0')

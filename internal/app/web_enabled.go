@@ -38,7 +38,6 @@ type localWebHandler struct {
 	paired     bool
 	mu         sync.Mutex
 	assets     http.Handler
-	runtime    http.Handler
 	workspaces *webWorkspaces
 }
 
@@ -103,11 +102,16 @@ func (h *localWebHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if r.URL.Path == "/v1/runtime" {
-			if h.runtime == nil {
+			if h.workspaces == nil {
 				http.NotFound(w, r)
 				return
 			}
-			h.runtime.ServeHTTP(w, r)
+			runtime := h.workspaces.defaultRuntimeHandler()
+			if runtime == nil {
+				http.NotFound(w, r)
+				return
+			}
+			runtime.ServeHTTP(w, r)
 			return
 		}
 		if !h.useTLS && r.URL.Path == "/_lune/pair" {
@@ -275,17 +279,12 @@ func runWeb(args []string, stdout, stderr io.Writer) (runErr error) {
 	}
 	defer listener.Close()
 
-	var initialRuntime http.Handler
-	if workspaces.initial != "" {
-		initialRuntime = workspaces.entries[workspaces.initial].host
-	}
 	handler := &localWebHandler{
 		host:       listener.Addr().String(),
 		useTLS:     useTLS,
 		token:      token,
 		code:       rand.Text(),
 		assets:     http.FileServerFS(assets),
-		runtime:    initialRuntime,
 		workspaces: workspaces,
 	}
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 90 * time.Second}
