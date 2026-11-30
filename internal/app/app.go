@@ -296,10 +296,6 @@ func enableCoreIntegrations(client *core.Core, config core.Config, diagnostics i
 	}
 }
 
-func loadUserProjectConfig() (core.ProjectConfig, string, error) {
-	return loadUserProjectConfigWithDiagnostics(os.Stderr)
-}
-
 func loadUserProjectConfigWithDiagnostics(diagnostics io.Writer) (core.ProjectConfig, string, error) {
 	configDirectory, err := settings.UserSettingsDirectory()
 	if err != nil {

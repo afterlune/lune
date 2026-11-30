@@ -653,15 +653,6 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	m.view.liveDirty = false
 }
 
-func transcriptNeedsSoftWrap(blocks []string, width int) bool {
-	for _, block := range blocks {
-		if blockNeedsSoftWrap(block, width) {
-			return true
-		}
-	}
-	return false
-}
-
 // blockNeedsSoftWrap reports whether one rendered block has a line wider than the
 // viewport, which is when the viewport's own soft wrap is required.
 func blockNeedsSoftWrap(block string, width int) bool {

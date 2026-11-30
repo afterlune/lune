@@ -548,11 +548,6 @@ export class DesktopSettings {
     return out
   }
 
-  selectWorkspace(id: string) {
-    const now = Date.now()
-    this.database.prepare('UPDATE workspaces SET is_open = 1, last_opened_at = ?, updated_at = ? WHERE id = ?').run(now, now, id)
-  }
-
   closeWorkspace(id: string) {
     this.database.prepare('UPDATE workspaces SET is_open = 0, updated_at = ? WHERE id = ?').run(Date.now(), id)
   }

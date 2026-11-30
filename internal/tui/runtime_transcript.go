@@ -286,13 +286,6 @@ func (m *tuiModel) upsertPlanEntry(executionID, text string, entryIDs ...string)
 	m.view.invalidateContent()
 }
 
-func (m *tuiModel) assistantEntryIndex(executionID string) int {
-	if executionID == "" {
-		return -1
-	}
-	return m.assistantEntryIndexByID(executionID, assistantOutputID(executionID))
-}
-
 func (m *tuiModel) assistantEntryIndexByID(executionID, id string) int {
 	if executionID == "" || id == "" {
 		return -1

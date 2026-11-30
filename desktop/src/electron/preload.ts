@@ -20,7 +20,6 @@ contextBridge.exposeInMainWorld('luneDesktop', {
   lastSession: (): Promise<string | null> => ipcRenderer.invoke('settings:last-session'),
   rememberSession: (mode: string, address: string, session: string): Promise<void> => ipcRenderer.invoke('settings:remember-session', mode, address, session),
   listWorkspaces: () => ipcRenderer.invoke('settings:workspaces'),
-  selectPersistedWorkspace: (id: string): Promise<void> => ipcRenderer.invoke('settings:select-workspace', id),
   closePersistedWorkspace: (id: string): Promise<void> => ipcRenderer.invoke('settings:close-workspace', id),
   saveWorkspacePermission: (workspace: string, mode: string): Promise<void> =>
     ipcRenderer.invoke('settings:save-workspace-permission', workspace, mode),

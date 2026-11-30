@@ -528,12 +528,6 @@ ipcMain.handle('settings:workspaces', (event) => {
   return settings.listWorkspacesWithSessions(true)
 })
 
-ipcMain.handle('settings:select-workspace', (event, id: unknown) => {
-  assertMainWindow(event)
-  if (typeof id !== 'string' || !id.trim()) throw new Error('Workspace id is required.')
-  settings.selectWorkspace(id.trim())
-})
-
 ipcMain.handle('settings:close-workspace', (event, id: unknown) => {
   assertMainWindow(event)
   if (typeof id !== 'string' || !id.trim()) throw new Error('Workspace id is required.')

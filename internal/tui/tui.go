@@ -23,11 +23,6 @@ type LaunchOptions struct {
 	Output         io.Writer
 }
 
-// Run starts the Lune Bubble Tea TUI with default options.
-func Run(client *core.Core) error {
-	return RunWithOptions(client, LaunchOptions{})
-}
-
 // RunWithOptions starts the Lune Bubble Tea TUI with custom launch options.
 func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	ctx := context.Background()

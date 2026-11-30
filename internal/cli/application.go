@@ -19,11 +19,6 @@ type LaunchOptions struct {
 	Stderr         io.Writer
 }
 
-// Run starts the interactive streaming CLI with default options.
-func Run(client *core.Core) error {
-	return RunWithOptions(client, LaunchOptions{})
-}
-
 // RunWithOptions starts the interactive streaming CLI with custom launch options.
 func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	stdin := opts.Stdin

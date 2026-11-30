@@ -19,7 +19,6 @@ declare global {
       lastSession(): Promise<string | null>
       rememberSession(mode: string, address: string, session: string): Promise<void>
       listWorkspaces(): Promise<WorkspaceRecord[]>
-      selectPersistedWorkspace(id: string): Promise<void>
       closePersistedWorkspace(id: string): Promise<void>
       saveWorkspacePermission(workspace: string, mode: string): Promise<void>
       getTheme(): Promise<ThemePreference>

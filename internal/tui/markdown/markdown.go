@@ -833,13 +833,6 @@ type PlanTagRange struct {
 	Open  bool
 }
 
-// HasProposedPlanTag checks for a complete plan marker in a small streaming
-// window. Markdown code protection is applied by ProposedPlanTagRanges.
-func HasProposedPlanTag(text string) bool {
-	_, length, _ := findNextProposedPlanTag(text, 0)
-	return length > 0
-}
-
 // HasProposedPlanTagAfter reports whether a complete marker ends after offset.
 // The offset allows a streaming caller to retain only a short overlap window.
 func HasProposedPlanTagAfter(text string, offset int) bool {

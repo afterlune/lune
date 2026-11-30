@@ -38,9 +38,6 @@ export const fieldTextarea =
 export const subtleCard =
   'border-[0.5px] border-line-subtle rounded-[16px] bg-subtle transition-[border-color] duration-150'
 
-export const surfaceCard =
-  'border-[0.5px] border-line rounded-[16px] bg-canvas'
-
 export const statusPill =
   'inline-flex items-center px-[7px] py-[1px] border-[0.5px] border-line rounded-full bg-subtle text-ink-secondary font-mono text-[11px] tabular-nums whitespace-nowrap'
 

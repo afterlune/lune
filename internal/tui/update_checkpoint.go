@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -85,36 +84,6 @@ func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
 	m.refreshViewportContent()
 	m.updateLayout()
 	return m, nil
-}
-
-// formatCheckpointCard constructs a markdown status block summarizing an interrupted task checkpoint.
-func (m *tuiModel) formatCheckpointCard(cp *PausedCheckpoint, lastToolCmd string) string {
-	if cp == nil {
-		return "Interrupted."
-	}
-	var lines []string
-	lines = append(lines, "**Task Execution Paused (Checkpoint Saved)**")
-	if cp.ExecutionID != "" {
-		lines = append(lines, fmt.Sprintf("• **Execution ID**: `%s`", cp.ExecutionID))
-	}
-	if cp.ToolCount > 0 {
-		toolDesc := fmt.Sprintf("%d tool step(s) completed", cp.ToolCount)
-		if cp.LastToolName != "" {
-			toolDesc += fmt.Sprintf(" (last: `%s`)", cp.LastToolName)
-		}
-		lines = append(lines, "• **Progress**: "+toolDesc)
-		if lastToolCmd != "" && lastToolCmd != cp.LastToolName {
-			cmdPreview := lastToolCmd
-			if len(cmdPreview) > 80 {
-				cmdPreview = cmdPreview[:77] + "..."
-			}
-			lines = append(lines, fmt.Sprintf("• **Last Command**: `%s`", cmdPreview))
-		}
-	} else {
-		lines = append(lines, "• **Progress**: Interrupted during model output generation")
-	}
-	lines = append(lines, "• **Next**: Send a follow-up message to continue the conversation in a new turn. The paused checkpoint will be discarded.")
-	return strings.Join(lines, "\n")
 }
 
 // archivePlan persists the raw markdown content of an approved plan to
