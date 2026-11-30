@@ -4847,7 +4847,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           <>
             <div className="conversation-stage relative flex min-h-0 flex-1 flex-col">
               <div className="conversation-scroll min-h-0 flex-1 overflow-y-auto" ref={messagesScrollRef} onScroll={handleMessagesScroll}>
-                <div className="conversation-column mx-auto flex min-h-full w-[calc(100%-24px)] sm:w-[min(100%-40px,720px)] flex-col items-stretch pt-3.5 pb-6 sm:pt-5 sm:pb-9" ref={conversationColumnRef}>
+                <div className="conversation-column mx-auto flex min-h-full w-[calc(100%-24px)] sm:w-[min(100%-40px,840px)] flex-col items-stretch pt-3.5 pb-6 sm:pt-5 sm:pb-9" ref={conversationColumnRef}>
                   <TimelineView
                     entries={timeline}
                     optimistic={sessionOptimistic}
