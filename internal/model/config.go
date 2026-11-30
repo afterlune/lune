@@ -81,9 +81,6 @@ func (c Config) Validate() error {
 		if !ok {
 			return fmt.Errorf("model profile %q references unconfigured provider %q", name, profile.Provider)
 		}
-		if strings.TrimSpace(provider.APIKey) == "" {
-			return fmt.Errorf("provider %q requires a non-empty apiKey", profile.Provider)
-		}
 		if profile.MaxOutputTokens < 0 {
 			return fmt.Errorf("model profile %q maxOutputTokens must not be negative", name)
 		}

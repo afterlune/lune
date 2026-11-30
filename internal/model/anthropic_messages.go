@@ -68,11 +68,14 @@ func (p *anthropicMessagesProvider) StreamResponse(ctx context.Context, request 
 }
 
 func anthropicHeaders(apiKey, accept string) map[string]string {
-	return map[string]string{
-		"x-api-key":         apiKey,
+	headers := map[string]string{
 		"anthropic-version": anthropicAPIVersion,
 		"Accept":            accept,
 	}
+	if apiKey != "" {
+		headers["x-api-key"] = apiKey
+	}
+	return headers
 }
 
 var _ Provider = (*anthropicMessagesProvider)(nil)

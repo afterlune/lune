@@ -161,6 +161,37 @@ func TestDeepSeekProviderCreateResponse(t *testing.T) {
 	}
 }
 
+func TestProviderCatalogAllowsUnauthenticatedProviders(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("unauthenticated provider sent Authorization %q", got)
+		}
+		_, _ = fmt.Fprint(w, `{"id":"resp-open","object":"response","status":"completed","model":"local-model","output":[]}`)
+	}))
+	defer server.Close()
+	config := Config{
+		Providers:    map[string]ProviderConfig{"local": {Protocol: ProtocolResponses, BaseURL: server.URL}},
+		Models:       map[string]ModelProfile{"main": {Provider: "local", Model: "local-model"}},
+		DefaultModel: "main",
+	}
+	catalog, err := NewProviderCatalog(config)
+	if err != nil {
+		t.Fatalf("create unauthenticated provider catalog: %v", err)
+	}
+	provider := catalog.providers["local"]
+	if provider == nil {
+		t.Fatal("unauthenticated provider was omitted from the catalog")
+	}
+	if _, err := provider.CreateResponse(context.Background(), ResponseRequest{
+		Model: "local-model", Input: NewResponseInputText("hello"),
+	}, ModelProfile{Provider: "local", Model: "local-model"}); err != nil {
+		t.Fatalf("call unauthenticated provider: %v", err)
+	}
+	if _, ok := anthropicHeaders("", "application/json")["x-api-key"]; ok {
+		t.Fatal("unauthenticated Anthropic request would include an empty x-api-key header")
+	}
+}
+
 func TestOpenAIResponsesSendsPromptCacheKey(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request map[string]json.RawMessage

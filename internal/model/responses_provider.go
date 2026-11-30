@@ -39,6 +39,14 @@ func newResponsesProvider(providerID, apiKey, endpoint string, httpClient *http.
 	return &responsesProvider{providerID: providerID, apiKey: apiKey, endpoint: endpoint, httpClient: httpClient}
 }
 
+func responsesHeaders(apiKey, accept string) map[string]string {
+	headers := map[string]string{"Accept": accept}
+	if apiKey != "" {
+		headers["Authorization"] = "Bearer " + apiKey
+	}
+	return headers
+}
+
 func (p *responsesProvider) Name() string { return p.providerID }
 
 func (p *responsesProvider) CreateResponse(ctx context.Context, request ModelRequest, profile ModelProfile) (*ModelResponse, error) {
@@ -49,9 +57,7 @@ func (p *responsesProvider) CreateResponse(ctx context.Context, request ModelReq
 	}
 	request.Stream = false
 	wire := p.wireRequest(request)
-	response, err := postJSON(ctx, p.httpClient, p.endpoint, map[string]string{
-		"Authorization": "Bearer " + p.apiKey,
-	}, wire)
+	response, err := postJSON(ctx, p.httpClient, p.endpoint, responsesHeaders(p.apiKey, "application/json"), wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API: %w", p.providerID, err)
 	}
@@ -80,9 +86,7 @@ func (p *responsesProvider) CompactResponse(ctx context.Context, request ModelRe
 		Input:        request.Input,
 		Instructions: request.Instructions,
 	}
-	response, err := postJSON(ctx, p.httpClient, endpoint, map[string]string{
-		"Authorization": "Bearer " + p.apiKey,
-	}, wire)
+	response, err := postJSON(ctx, p.httpClient, endpoint, responsesHeaders(p.apiKey, "application/json"), wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses compact endpoint: %w", p.providerID, err)
 	}
@@ -114,10 +118,7 @@ func (p *responsesProvider) StreamResponse(ctx context.Context, request ModelReq
 	}
 	request.Stream = true
 	wire := p.wireRequest(request)
-	response, err := postJSON(ctx, streamRequestClient(ctx, p.httpClient), p.endpoint, map[string]string{
-		"Authorization": "Bearer " + p.apiKey,
-		"Accept":        "text/event-stream",
-	}, wire)
+	response, err := postJSON(ctx, streamRequestClient(ctx, p.httpClient), p.endpoint, responsesHeaders(p.apiKey, "text/event-stream"), wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API stream: %w", p.providerID, err)
 	}

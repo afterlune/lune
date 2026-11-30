@@ -29,6 +29,16 @@ func TestValidateRejectsNonFiniteAutoCompactThreshold(t *testing.T) {
 	}
 }
 
+func TestLoadAllowsProviderWithoutAPIKey(t *testing.T) {
+	config, err := Load(writeConfig(t, `{"models":{"providers":{"local":{"protocol":"responses","baseURL":"https://example.com"}},"profiles":{"main":{"provider":"local","model":"model"}},"defaultProfile":"main"},"runtime":{}}`))
+	if err != nil {
+		t.Fatalf("Load unauthenticated provider: %v", err)
+	}
+	if config.Models.Providers["local"].APIKey != "" {
+		t.Fatalf("API key = %q, want empty", config.Models.Providers["local"].APIKey)
+	}
+}
+
 func writeConfig(t *testing.T, data string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), FileName)
@@ -162,7 +172,6 @@ func TestLoadRejectsUnknownAndInvalidFields(t *testing.T) {
 		{"unknown provider field", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key","endpoint":"x"}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"modelId alias", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","modelId":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"unknown attachment field", `{` + base + `,"attachments":{"maxFileSize":12}}`, "unknown field"},
-		{"missing provider key", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":" "}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "non-empty apiKey"},
 		{"missing messages output limit", `{"models":{"providers":{"anthropic":{"protocol":"anthropic-messages","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"anthropic","model":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "requires maxOutputTokens"},
 		{"bad default profile", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"other"},"runtime":{}}`, "does not name"},
 		{"legacy apikey", `{` + base + `,"apikey":"key"}`, "unknown field"},

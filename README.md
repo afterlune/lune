@@ -55,6 +55,8 @@ func main() {
 
 The workspace supplies `config.json` for model profiles, project runtime settings, and tool configurations. Provider credentials and model profiles live under `models`; execution defaults live under `runtime`; attachment limits live under `attachments`; external tool servers live under `mcpServers`:
 
+`apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
+
 ```json
 {
   "models": {

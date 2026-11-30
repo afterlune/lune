@@ -110,9 +110,6 @@ func NewProviderCatalogWithProviders(config Config, overrides map[string]Provide
 			catalog.providers[name] = provider
 			continue
 		}
-		if strings.TrimSpace(providerConfig.APIKey) == "" {
-			continue
-		}
 		apiKey := strings.TrimSpace(providerConfig.APIKey)
 		endpoint, err := providerEndpoint(providerConfig.Protocol, providerConfig.BaseURL)
 		if err != nil {
