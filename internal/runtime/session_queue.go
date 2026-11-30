@@ -93,9 +93,29 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if err := validatePermissionOverride(permissionOverride); err != nil {
 		return TurnSubmission{}, nil, err
 	}
+	if request.PermissionLimit != "" {
+		if err := validatePermissionOverride(string(request.PermissionLimit)); err != nil {
+			return TurnSubmission{}, nil, err
+		}
+	}
 	saved, err := c.GetSession(ctx, sessionID)
 	if err != nil {
 		return TurnSubmission{}, nil, err
+	}
+	if request.PermissionMode == "" {
+		if saved.Settings.PermissionMode != "" {
+			request.PermissionMode = PermissionMode(saved.Settings.PermissionMode)
+		} else {
+			request.PermissionMode = c.PermissionMode()
+		}
+	}
+	permissionOverride = string(request.PermissionMode)
+	if err := validatePermissionOverride(permissionOverride); err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	if request.PermissionLimit != "" {
+		request.PermissionMode = capPermissionMode(request.PermissionMode, request.PermissionLimit)
+		permissionOverride = string(request.PermissionMode)
 	}
 	if request.RequireImageProfile && len(model.TaskInputImages(input)) != 0 {
 		profile, ok := snap.models.Profile(saved.Settings.ModelProfile)
@@ -136,7 +156,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		GoalID: goalID, GoalRevision: goalRevision, AutomaticGoal: request.automaticGoal,
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: request.Execution,
-		PermissionOverride: permissionOverride, PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
+		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
 		NoInteractiveDecisions: request.NoInteractiveDecisions, SteerInput: mode == SteerInput,
 	})
 	if err != nil {

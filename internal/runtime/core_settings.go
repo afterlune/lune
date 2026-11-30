@@ -118,6 +118,33 @@ func (c *Core) SetSessionSettings(ctx context.Context, sessionID string, setting
 	})
 }
 
+// SetSessionPermissionMode changes only the selected session's permission
+// preference. Accepted turns retain the permission mode recorded at enqueue.
+func (c *Core) SetSessionPermissionMode(ctx context.Context, sessionID string, mode PermissionMode) error {
+	if c == nil || ctx == nil || sessionID == "" {
+		return errors.New("core, context, and session id are required")
+	}
+	if err := validatePermissionOverride(string(mode)); err != nil || mode == "" {
+		if err == nil {
+			err = errors.New("permission mode is required")
+		}
+		return err
+	}
+	return c.withSessionLock(sessionID, func() error {
+		saved, err := c.GetSession(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		settings := saved.Settings
+		settings.PermissionMode = string(mode)
+		settings, err = c.normalizeSessionSettings(settings)
+		if err != nil {
+			return err
+		}
+		return c.setSessionSettingsOwned(ctx, sessionID, settings)
+	})
+}
+
 func (c *Core) setSessionSettingsOwned(ctx context.Context, sessionID string, settings SessionSettings) error {
 	data, err := json.Marshal(settings)
 	if err != nil {
@@ -185,6 +212,11 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 		return SessionSettings{}, fmt.Errorf("unsupported reasoning effort %q", settings.ReasoningEffort)
 	}
 	settings.ReasoningEffort = effort
+	if settings.PermissionMode != "" {
+		if err := validatePermissionOverride(settings.PermissionMode); err != nil {
+			return SessionSettings{}, err
+		}
+	}
 	return settings, nil
 }
 
@@ -292,6 +324,33 @@ func validatePermissionOverride(mode string) error {
 		return nil
 	}
 	return fmt.Errorf("unsupported task permission override %q", mode)
+}
+
+func permissionModeRank(mode PermissionMode) int {
+	switch mode {
+	case PermissionReadOnly:
+		return 0
+	case PermissionWorkspace:
+		return 1
+	case PermissionAuto:
+		return 2
+	case PermissionFullAccess:
+		return 3
+	default:
+		return -1
+	}
+}
+
+func capPermissionMode(mode, limit PermissionMode) PermissionMode {
+	modeRank := permissionModeRank(mode)
+	limitRank := permissionModeRank(limit)
+	if modeRank < 0 {
+		return limit
+	}
+	if limitRank >= 0 && modeRank > limitRank {
+		return limit
+	}
+	return mode
 }
 
 func mergeExecutionOptions(defaults, overrides ExecutionOptions) ExecutionOptions {

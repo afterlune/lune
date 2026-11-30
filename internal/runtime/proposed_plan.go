@@ -51,9 +51,10 @@ const (
 
 // PlanImplementationOptions contains the host's context and execution authorization.
 type PlanImplementationOptions struct {
-	Mode           PlanImplementationMode
-	PermissionMode PermissionMode
-	Authorization  PlanAuthorization
+	Mode            PlanImplementationMode
+	PermissionMode  PermissionMode
+	PermissionLimit PermissionMode
+	Authorization   PlanAuthorization
 }
 
 // PlanImplementation identifies the session and queued turn that will execute
@@ -165,6 +166,12 @@ func (r *SessionRuntime) ImplementPlan(ctx context.Context, sourceExecutionID st
 	if err := validatePermissionOverride(string(executionPermission)); err != nil {
 		return PlanImplementation{}, err
 	}
+	if options.PermissionLimit != "" {
+		if err := validatePermissionOverride(string(options.PermissionLimit)); err != nil {
+			return PlanImplementation{}, err
+		}
+		executionPermission = capPermissionMode(executionPermission, options.PermissionLimit)
+	}
 
 	targetSessionID := r.sessionID
 	inputText := "Implement the plan under the active permission mode. Use the normal approval flow whenever an action requires permission."
@@ -183,7 +190,7 @@ func (r *SessionRuntime) ImplementPlan(ctx context.Context, sourceExecutionID st
 		targetSessionID = target.ID
 	}
 	submission, _, err := r.core.submitTurn(ctx, targetSessionID, TurnRequest{
-		Input: input, PermissionMode: executionPermission, PlanAuthorization: authorization,
+		Input: input, PermissionMode: executionPermission, PermissionLimit: options.PermissionLimit, PlanAuthorization: authorization,
 	}, StartIfIdle, false)
 	if err != nil {
 		if targetSessionID != r.sessionID {

@@ -226,8 +226,14 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 		if planParams.Mode != core.PlanImplementSameContext && planParams.Mode != core.PlanImplementNewContext {
 			return nil, &rpcError{Code: -32602, Message: "mode must be same_context or new_context"}
 		}
+		permissionMode, modeErr := c.server.sessionPermissionMode(c.ctx, planParams.SessionID, "")
+		if modeErr != nil {
+			return nil, modeErr
+		}
 		return c.withRuntime(c.ctx, planParams.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return runtime.ImplementPlan(c.ctx, planParams.SourceExecutionID, core.PlanImplementationOptions{Mode: planParams.Mode})
+			return runtime.ImplementPlan(c.ctx, planParams.SourceExecutionID, core.PlanImplementationOptions{
+				Mode: planParams.Mode, PermissionMode: permissionMode, PermissionLimit: c.server.maxPermissionMode,
+			})
 		})
 	}
 	return nil, &rpcError{Code: -32601, Message: "method not found"}

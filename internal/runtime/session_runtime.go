@@ -55,7 +55,10 @@ type TurnRequest struct {
 	automaticGoal bool
 	// PermissionMode pins this turn to a host-selected mode. Empty uses Core defaults.
 	PermissionMode PermissionMode
-	Input          TaskInput
+	// PermissionLimit is an optional host-enforced upper bound that remains in
+	// the durable queue request for any later continuation of this turn.
+	PermissionLimit PermissionMode
+	Input           TaskInput
 	// RequireImageProfile applies the model capability check to frontend attachments.
 	RequireImageProfile    bool
 	Model                  string
@@ -144,6 +147,7 @@ type storedTurnRequest struct {
 	Execution              ExecutionOptions             `json:"execution,omitempty"`
 	ExecutionOverride      bool                         `json:"execution_override,omitempty"`
 	PermissionOverride     string                       `json:"permission_override,omitempty"`
+	PermissionLimit        string                       `json:"permission_limit,omitempty"`
 	PlanMode               bool                         `json:"plan_mode,omitempty"`
 	PlanAuthorization      publictool.PlanAuthorization `json:"plan_authorization,omitempty"`
 	NoInteractiveDecisions bool                         `json:"no_interactive_decisions,omitempty"`

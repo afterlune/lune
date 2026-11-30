@@ -85,6 +85,21 @@ func (r *SessionRuntime) Recover(ctx context.Context, options ...ExecutionOption
 	return submission, err
 }
 
+// RecoverWithPermissionLimit resumes a paused task without exceeding the
+// permission ceiling imposed by the current host. The limit is persisted with
+// the queued recovery so the queue worker cannot lose it between admission
+// and execution.
+func (r *SessionRuntime) RecoverWithPermissionLimit(ctx context.Context, limit PermissionMode, options ...ExecutionOptions) (TurnSubmission, error) {
+	if r == nil || r.core == nil || ctx == nil {
+		return TurnSubmission{}, errors.New("session runtime and context are required")
+	}
+	if err := validatePermissionOverride(string(limit)); err != nil || limit == "" {
+		return TurnSubmission{}, errors.New("a valid permission limit is required")
+	}
+	submission, _, err := r.core.recoverSessionWithPermissionLimit(ctx, r.sessionID, false, limit, options...)
+	return submission, err
+}
+
 func (r *SessionRuntime) DiscardPaused(ctx context.Context) (bool, error) {
 	if r == nil || r.core == nil || ctx == nil {
 		return false, errors.New("session runtime and context are required")

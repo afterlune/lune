@@ -38,6 +38,17 @@ func writeSettingsConfig(t *testing.T, workspace, endpoint string) {
 	writeProjectSettingsConfig(t, workspace, config)
 }
 
+func TestCloneMCPServerMapCopiesInheritedEnvironment(t *testing.T) {
+	source := map[string]projectconfig.MCPServerConfig{
+		"helper": {Transport: projectconfig.MCPTransportStdio, InheritEnv: []string{"PATH", "HOME"}},
+	}
+	clone := cloneMCPServerMap(source)
+	clone["helper"].InheritEnv[0] = "CHANGED"
+	if source["helper"].InheritEnv[0] != "PATH" {
+		t.Fatal("mutating a cloned MCP configuration changed the source inheritance list")
+	}
+}
+
 func writeProjectSettingsConfig(t *testing.T, workspace string, config projectconfig.ProjectConfig) {
 	t.Helper()
 	data, err := json.Marshal(config)

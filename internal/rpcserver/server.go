@@ -34,11 +34,12 @@ type ServerOptions struct {
 }
 
 type Server struct {
-	core              *core.Core
-	workspaceInfo     os.FileInfo
-	token             string
-	origins           []string
-	maxPermissionMode core.PermissionMode
+	core                  *core.Core
+	workspaceInfo         os.FileInfo
+	token                 string
+	origins               []string
+	maxPermissionMode     core.PermissionMode
+	initialPermissionMode core.PermissionMode
 	// writeTimeout is set only by package tests; production uses the protocol
 	// default below.
 	writeTimeout time.Duration
@@ -62,8 +63,19 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 	if err != nil {
 		return nil, err
 	}
+	initialPermissionMode := client.PermissionMode()
+	maxPermissionMode := options.MaxPermissionMode
+	if maxPermissionMode == "" {
+		maxPermissionMode = initialPermissionMode
+	}
+	if permissionRank(maxPermissionMode) < 0 {
+		return nil, errors.New("maximum permission mode is invalid")
+	}
+	if maxPermissionMode != "" && permissionRank(initialPermissionMode) > permissionRank(maxPermissionMode) {
+		initialPermissionMode = maxPermissionMode
+	}
 	return &Server{
-		core: client, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: options.MaxPermissionMode,
+		core: client, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),
 		interactiveSessions: make(map[string]int),
 	}, nil

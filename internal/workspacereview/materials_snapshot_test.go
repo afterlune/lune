@@ -1,6 +1,8 @@
 package workspacereview
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -43,5 +45,21 @@ func TestCollectMaterialsSnapshotDigestsCompleteTruncatedUntrackedText(t *testin
 	}
 	if first.Digest == second.Digest {
 		t.Fatal("digest did not change when content beyond the review prefix changed")
+	}
+}
+
+func TestCollectMaterialsSnapshotContextHonorsCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := CollectMaterialsSnapshotContext(ctx, t.TempDir(), "")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled collection error = %v, want context.Canceled", err)
+	}
+}
+
+func TestCollectMaterialsSnapshotRejectsPathOutsideWorkspace(t *testing.T) {
+	_, err := CollectMaterialsSnapshot(t.TempDir(), "../outside")
+	if err == nil || !strings.Contains(err.Error(), "inside the workspace") {
+		t.Fatalf("outside path error = %v", err)
 	}
 }

@@ -9,17 +9,17 @@ import (
 // resolveAnalysisMetadata restores the durable link for new sessions and
 // validates legacy fields supplied by older clients. Sessions created before
 // analysis metadata was persisted remain readable through the legacy shape.
-func resolveAnalysisMetadata(saved core.Session, kind string, requested core.AnalysisMetadata) (core.AnalysisMetadata, *rpcError) {
+func resolveAnalysisMetadata(saved core.Session, kind string, requested core.AnalysisMetadata) (core.AnalysisMetadata, bool, *rpcError) {
 	if saved.Analysis == nil {
 		if strings.TrimSpace(requested.SourceSessionID) == "" || len(requested.EvidenceDigest) != 64 {
-			return core.AnalysisMetadata{}, &rpcError{Code: -32602, Message: "session has no saved analysis link; sourceSessionId and evidence digest are required"}
+			return core.AnalysisMetadata{}, false, &rpcError{Code: -32602, Message: "session has no saved analysis link; sourceSessionId and evidence digest are required"}
 		}
 		requested.Kind = kind
-		return requested, nil
+		return requested, false, nil
 	}
 	metadata := *saved.Analysis
 	if metadata.Kind != kind {
-		return core.AnalysisMetadata{}, &rpcError{Code: -32602, Message: "session analysis kind does not match request"}
+		return core.AnalysisMetadata{}, false, &rpcError{Code: -32602, Message: "session analysis kind does not match request"}
 	}
 	fields := []struct {
 		name      string
@@ -34,11 +34,18 @@ func resolveAnalysisMetadata(saved core.Session, kind string, requested core.Ana
 	}
 	for _, field := range fields {
 		if field.requested != "" && field.requested != field.stored {
-			return core.AnalysisMetadata{}, &rpcError{Code: -32602, Message: field.name + " does not match saved analysis metadata"}
+			return core.AnalysisMetadata{}, false, &rpcError{Code: -32602, Message: field.name + " does not match saved analysis metadata"}
 		}
 	}
 	if metadata.SourceSessionID == "" || metadata.ExecutionID == "" || len(metadata.EvidenceDigest) != 64 {
-		return core.AnalysisMetadata{}, &rpcError{Code: -32603, Message: "saved analysis metadata is incomplete"}
+		return core.AnalysisMetadata{}, false, &rpcError{Code: -32603, Message: "saved analysis metadata is incomplete"}
 	}
-	return metadata, nil
+	return metadata, true, nil
+}
+
+func verifiedDigest(verified bool, digest string) string {
+	if !verified {
+		return ""
+	}
+	return digest
 }

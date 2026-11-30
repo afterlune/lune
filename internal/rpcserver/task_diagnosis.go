@@ -123,7 +123,7 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	if err != nil {
 		return nil, applicationError(err)
 	}
-	metadata, rpcErr := resolveAnalysisMetadata(diagnosis, "diagnosis", core.AnalysisMetadata{
+	metadata, evidenceVerified, rpcErr := resolveAnalysisMetadata(diagnosis, "diagnosis", core.AnalysisMetadata{
 		SourceSessionID: strings.TrimSpace(params.SourceSessionID), SourceExecutionID: strings.TrimSpace(params.SourceExecutionID),
 		ExecutionID: strings.TrimSpace(params.ExecutionID), EvidenceDigest: strings.TrimSpace(params.EvidenceDigest),
 	})
@@ -165,9 +165,10 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 		"turnResult": turnResult, "report": analysisReport(turnResult),
 		"sourceSessionId": metadata.SourceSessionID, "sourceTitle": source.Title,
 		"sourceAvailable": sourceAvailable, "executionId": metadata.ExecutionID,
-		"sourceExecutionId": metadata.SourceExecutionID, "evidenceDigest": metadata.EvidenceDigest,
+		"sourceExecutionId": metadata.SourceExecutionID, "evidenceDigest": verifiedDigest(evidenceVerified, metadata.EvidenceDigest),
+		"evidenceVerified":      evidenceVerified,
 		"currentEvidenceDigest": currentDigest,
-		"stale":                 !sourceAvailable || currentDigest != metadata.EvidenceDigest,
+		"stale":                 !evidenceVerified || !sourceAvailable || currentDigest != metadata.EvidenceDigest,
 	}, nil
 }
 

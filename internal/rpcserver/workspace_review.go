@@ -45,7 +45,7 @@ func (c *connection) startWorkspaceReview(raw json.RawMessage) (any, *rpcError) 
 	if err != nil {
 		return nil, applicationError(err)
 	}
-	materials, err := workspacereview.CollectMaterialsSnapshot(c.server.core.Workspace(), params.Path)
+	materials, err := workspacereview.CollectMaterialsSnapshotContext(c.ctx, c.server.core.Workspace(), params.Path)
 	if err != nil {
 		return nil, applicationError(err)
 	}
@@ -155,7 +155,7 @@ func (c *connection) getWorkspaceReview(raw json.RawMessage) (any, *rpcError) {
 	if err != nil {
 		return nil, applicationError(err)
 	}
-	metadata, rpcErr := resolveAnalysisMetadata(saved, "review", core.AnalysisMetadata{
+	metadata, evidenceVerified, rpcErr := resolveAnalysisMetadata(saved, "review", core.AnalysisMetadata{
 		SourceSessionID:   strings.TrimSpace(params.SourceSessionID),
 		SourceExecutionID: strings.TrimSpace(params.SourceExecutionID), ExecutionID: strings.TrimSpace(params.ExecutionID),
 		EvidenceDigest: strings.TrimSpace(params.MaterialsDigest), Path: params.Path,
@@ -163,7 +163,7 @@ func (c *connection) getWorkspaceReview(raw json.RawMessage) (any, *rpcError) {
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	materials, err := workspacereview.CollectMaterialsSnapshot(c.server.core.Workspace(), metadata.Path)
+	materials, err := workspacereview.CollectMaterialsSnapshotContext(c.ctx, c.server.core.Workspace(), metadata.Path)
 	if err != nil {
 		return nil, applicationError(err)
 	}
@@ -201,8 +201,9 @@ func (c *connection) getWorkspaceReview(raw json.RawMessage) (any, *rpcError) {
 		"sourceSessionId": metadata.SourceSessionID, "sourceExecutionId": metadata.SourceExecutionID,
 		"sourceTitle": sourceTitle, "sourceAvailable": sourceAvailable,
 		"executionId": metadata.ExecutionID, "path": metadata.Path,
-		"materialsDigest": metadata.EvidenceDigest, "currentMaterialsDigest": currentDigest,
-		"stale": !sourceAvailable || currentDigest != metadata.EvidenceDigest,
+		"evidenceVerified": evidenceVerified,
+		"materialsDigest":  verifiedDigest(evidenceVerified, metadata.EvidenceDigest), "currentMaterialsDigest": currentDigest,
+		"stale": !evidenceVerified || !sourceAvailable || currentDigest != metadata.EvidenceDigest,
 	}, nil
 }
 

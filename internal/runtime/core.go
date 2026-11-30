@@ -399,6 +399,9 @@ func cloneMCPServerMap(servers map[string]projectconfig.MCPServerConfig) map[str
 		if len(v.Args) > 0 {
 			v.Args = append([]string(nil), v.Args...)
 		}
+		if len(v.InheritEnv) > 0 {
+			v.InheritEnv = append([]string(nil), v.InheritEnv...)
+		}
 		if len(v.Env) > 0 {
 			env := make(map[string]string, len(v.Env))
 			for ek, ev := range v.Env {

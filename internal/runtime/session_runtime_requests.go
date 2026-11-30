@@ -148,7 +148,19 @@ func (r *SessionRuntime) ResolveUserQuestion(ctx context.Context, answer UserQue
 	if r == nil || r.core == nil || ctx == nil {
 		return errors.New("session runtime and context are required")
 	}
-	return r.core.resolveUserQuestion(ctx, r.sessionID, answer)
+	return r.core.resolveUserQuestion(ctx, r.sessionID, answer, "")
+}
+
+// ResolveUserQuestionWithPermissionLimit answers a question and keeps any
+// resulting checkpoint continuation within the current host's permission cap.
+func (r *SessionRuntime) ResolveUserQuestionWithPermissionLimit(ctx context.Context, answer UserQuestionAnswer, limit PermissionMode) error {
+	if r == nil || r.core == nil || ctx == nil {
+		return errors.New("session runtime and context are required")
+	}
+	if limit == "" {
+		return errors.New("a valid permission limit is required")
+	}
+	return r.core.resolveUserQuestion(ctx, r.sessionID, answer, limit)
 }
 
 func (r *SessionRuntime) ResolveUserInteraction(id string, response json.RawMessage) error {

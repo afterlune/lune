@@ -13,17 +13,30 @@ import (
 )
 
 func (c *Core) recoverSession(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+	return c.recoverSessionWithPermissionLimit(ctx, sessionID, wait, "", executionOverride...)
+}
+
+func (c *Core) recoverSessionWithPermissionLimit(ctx context.Context, sessionID string, wait bool, permissionLimit PermissionMode, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
+	}
+	if permissionLimit != "" {
+		if err := validatePermissionOverride(string(permissionLimit)); err != nil {
+			return TurnSubmission{}, nil, err
+		}
 	}
 	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	defer c.queueMutationMu.Unlock()
-	return c.recoverSessionAdmitted(ctx, sessionID, wait, executionOverride...)
+	return c.recoverSessionAdmittedWithPermissionLimit(ctx, sessionID, wait, permissionLimit, executionOverride...)
 }
 
 func (c *Core) recoverSessionAdmitted(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+	return c.recoverSessionAdmittedWithPermissionLimit(ctx, sessionID, wait, "", executionOverride...)
+}
+
+func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, sessionID string, wait bool, permissionLimit PermissionMode, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
 	if c == nil || ctx == nil || sessionID == "" {
 		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
 	}
@@ -106,7 +119,7 @@ func (c *Core) recoverSessionAdmitted(ctx context.Context, sessionID string, wai
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, idErr
 		}
-		resumeRequest := storedTurnRequest{Input: json.RawMessage("null"), Resume: true, GoalID: pending.GoalID, GoalRevision: pending.GoalRevision, AutomaticGoal: pending.AutomaticGoal}
+		resumeRequest := storedTurnRequest{Input: json.RawMessage("null"), Resume: true, GoalID: pending.GoalID, GoalRevision: pending.GoalRevision, AutomaticGoal: pending.AutomaticGoal, PermissionLimit: string(permissionLimit)}
 		if len(executionOverride) == 1 {
 			resumeRequest.Execution, resumeRequest.ExecutionOverride = executionOverride[0], true
 		}
@@ -126,6 +139,9 @@ func (c *Core) recoverSessionAdmitted(ctx context.Context, sessionID string, wai
 			return TurnSubmission{}, nil, fmt.Errorf("decode paused turn request: %w", err)
 		}
 		request.Resume = true
+		if permissionLimit != "" && (request.PermissionLimit == "" || permissionModeRank(permissionLimit) < permissionModeRank(PermissionMode(request.PermissionLimit))) {
+			request.PermissionLimit = string(permissionLimit)
+		}
 		if len(executionOverride) == 1 {
 			request.Execution = executionOverride[0]
 			request.ExecutionOverride = true

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -21,12 +22,24 @@ import (
 const (
 	// gitTimeout bounds every git call so a hung repository cannot block a
 	// workspace review forever.
-	gitTimeout = 5 * time.Second
+	gitTimeout = 10 * time.Second
+	// maxCollectionTime bounds the full sequence of Git commands and file reads.
+	maxCollectionTime = 90 * time.Second
+	// maxGitOutput caps stdout and stderr retained from one Git subprocess.
+	maxGitOutput = 8 << 20
 	// maxUntrackedFileBytes caps one untracked file copied into the materials.
 	maxUntrackedFileBytes int64 = 1 << 20
+	// maxUntrackedTotalBytes caps text bytes examined across untracked files.
+	maxUntrackedTotalBytes int64 = 64 << 20
 	// maxMaterialsBytes caps the whole collection so a review cannot flood the
 	// model context.
 	maxMaterialsBytes = 8 << 20
+)
+
+var (
+	ErrGitTimeout         = errors.New("git timed out")
+	ErrGitOutputLimit     = errors.New("git output exceeded 8 MiB")
+	ErrUntrackedReadLimit = errors.New("untracked file review input exceeded the 64 MiB total read limit")
 )
 
 type MaterialsSnapshot struct {
@@ -46,9 +59,24 @@ func CollectMaterials(workspace, requestedPath string) (string, bool, error) {
 // staged/unstaged diffs plus complete non-ignored untracked text files. The
 // digest stays sensitive to content beyond the model prompt's size limits.
 func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapshot, error) {
+	return CollectMaterialsSnapshotContext(context.Background(), workspace, requestedPath)
+}
+
+// CollectMaterialsSnapshotContext adds caller cancellation to the bounded
+// collection used by Core RPC hosts.
+func CollectMaterialsSnapshotContext(parent context.Context, workspace, requestedPath string) (MaterialsSnapshot, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, maxCollectionTime)
+	defer cancel()
 	absWorkspace, err := filepath.Abs(workspace)
 	if err != nil {
 		return MaterialsSnapshot{}, fmt.Errorf("resolve workspace: %w", err)
+	}
+	realWorkspace, err := filepath.EvalSymlinks(absWorkspace)
+	if err != nil {
+		return MaterialsSnapshot{}, fmt.Errorf("resolve workspace symlinks: %w", err)
 	}
 	gitPath := ""
 	if strings.TrimSpace(requestedPath) != "" {
@@ -67,7 +95,7 @@ func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapsho
 	}
 
 	git := func(args ...string) ([]byte, error) {
-		return runGit(context.Background(), absWorkspace, args...)
+		return RunGit(ctx, absWorkspace, args...)
 	}
 	pathArgs := func() []string {
 		if gitPath == "" {
@@ -95,8 +123,8 @@ func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapsho
 		name string
 		args []string
 	}{
-		{name: "Unstaged changes", args: append([]string{"diff", "--no-ext-diff", "--unified=3"}, pathArgs()...)},
-		{name: "Staged changes", args: append([]string{"diff", "--cached", "--no-ext-diff", "--unified=3"}, pathArgs()...)},
+		{name: "Unstaged changes", args: append([]string{"diff", "--no-ext-diff", "--no-textconv", "--unified=3"}, pathArgs()...)},
+		{name: "Staged changes", args: append([]string{"diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=3"}, pathArgs()...)},
 	} {
 		raw, err := git(diff.args...)
 		if err != nil {
@@ -109,7 +137,7 @@ func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapsho
 		// Every file is admitted whole; once the collection is full the rest is
 		// reported instead of silently dropped.
 		var fileDiffs []string
-		for _, fileDiff := range splitDiffFiles(string(raw)) {
+		for _, fileDiff := range splitDiffFiles(sanitizeReviewText(string(raw))) {
 			if strings.Contains(fileDiff, "GIT binary patch") || strings.Contains(fileDiff, "Binary files ") {
 				continue
 			}
@@ -131,12 +159,23 @@ func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapsho
 	if err != nil {
 		return MaterialsSnapshot{}, err
 	}
+	var totalUntrackedRead int64
 	for _, rawPath := range bytes.Split(untracked, []byte{0}) {
+		if err := ctx.Err(); err != nil {
+			return MaterialsSnapshot{}, err
+		}
 		if len(rawPath) == 0 {
 			continue
 		}
 		rel := filepath.FromSlash(string(rawPath))
+		if filepath.IsAbs(rel) {
+			return MaterialsSnapshot{}, errors.New("git returned an absolute untracked path")
+		}
 		fullPath := filepath.Join(absWorkspace, rel)
+		within, relErr := filepath.Rel(absWorkspace, fullPath)
+		if relErr != nil || within == ".." || strings.HasPrefix(within, ".."+string(filepath.Separator)) {
+			return MaterialsSnapshot{}, errors.New("git returned an untracked path outside the workspace")
+		}
 		info, err := os.Lstat(fullPath)
 		if err != nil {
 			return MaterialsSnapshot{}, fmt.Errorf("inspect untracked file %q: %w", string(rawPath), err)
@@ -144,21 +183,35 @@ func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapsho
 		if !info.Mode().IsRegular() {
 			continue
 		}
-		data, truncated, isText, fileDigest, err := readUntrackedFile(fullPath, maxUntrackedFileBytes)
+		realPath, err := filepath.EvalSymlinks(fullPath)
+		if err != nil {
+			return MaterialsSnapshot{}, fmt.Errorf("resolve untracked file %q: %w", string(rawPath), err)
+		}
+		realWithin, relErr := filepath.Rel(realWorkspace, realPath)
+		if relErr != nil || realWithin == ".." || strings.HasPrefix(realWithin, ".."+string(filepath.Separator)) {
+			return MaterialsSnapshot{}, errors.New("git returned an untracked path through a symlink outside the workspace")
+		}
+		info, err = os.Stat(realPath)
+		if err != nil {
+			return MaterialsSnapshot{}, fmt.Errorf("inspect resolved untracked file %q: %w", string(rawPath), err)
+		}
+		remaining := maxUntrackedTotalBytes - totalUntrackedRead
+		data, truncated, isText, fileDigest, bytesRead, err := readUntrackedFile(realPath, info, maxUntrackedFileBytes, remaining)
 		if err != nil {
 			return MaterialsSnapshot{}, fmt.Errorf("read untracked file %q: %w", string(rawPath), err)
 		}
+		totalUntrackedRead += bytesRead
 		if !isText {
 			continue
 		}
 		hasTextChanges = true
-		writeDigestPart(digest, "untracked:"+string(rawPath), fileDigest)
+		writeDigestPart(digest, "untracked:"+sanitizeReviewText(string(rawPath)), fileDigest)
 		fence := codeFence(data)
-		header := "### Untracked text file: " + string(rawPath)
+		header := "### Untracked text file: " + sanitizeReviewText(string(rawPath))
 		if truncated {
 			header += fmt.Sprintf("\n[truncated: first %d KiB shown]", maxUntrackedFileBytes>>10)
 		}
-		section := header + "\n" + fence + "\n" + string(data) + "\n" + fence
+		section := header + "\n" + fence + "\n" + sanitizeReviewText(string(data)) + "\n" + fence
 		if totalBytes+len(section) > maxMaterialsBytes {
 			omitted++
 			continue
@@ -172,6 +225,9 @@ func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapsho
 	if !hasTextChanges {
 		return MaterialsSnapshot{Digest: hex.EncodeToString(digest.Sum(nil))}, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return MaterialsSnapshot{}, err
+	}
 	return MaterialsSnapshot{Text: strings.Join(sections, "\n\n"), Changed: true, Digest: hex.EncodeToString(digest.Sum(nil))}, nil
 }
 
@@ -184,16 +240,31 @@ func writeDigestPart(target interface{ Write([]byte) (int, error) }, name string
 
 // readUntrackedFile reads a bounded prefix and identifies text before hashing
 // the remainder, so ignored binary contents are never read in full.
-func readUntrackedFile(path string, limit int64) ([]byte, bool, bool, []byte, error) {
+func readUntrackedFile(path string, expected os.FileInfo, limit, totalRemaining int64) ([]byte, bool, bool, []byte, int64, error) {
+	if totalRemaining <= 0 {
+		return nil, false, false, nil, 0, ErrUntrackedReadLimit
+	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, false, false, nil, err
+		return nil, false, false, nil, 0, err
 	}
 	defer file.Close()
-	hasher := sha256.New()
-	data, err := io.ReadAll(io.LimitReader(io.TeeReader(file, hasher), limit+1))
+	opened, err := file.Stat()
 	if err != nil {
-		return nil, false, false, nil, err
+		return nil, false, false, nil, 0, err
+	}
+	if !opened.Mode().IsRegular() || expected == nil || !os.SameFile(expected, opened) {
+		return nil, false, false, nil, 0, errors.New("untracked file changed during inspection")
+	}
+	hasher := sha256.New()
+	reader := io.TeeReader(io.LimitReader(file, totalRemaining+1), hasher)
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil {
+		return nil, false, false, nil, 0, err
+	}
+	bytesRead := int64(len(data))
+	if bytesRead > totalRemaining {
+		return nil, false, false, nil, bytesRead, ErrUntrackedReadLimit
 	}
 	truncated := int64(len(data)) > limit
 	sample := data
@@ -202,16 +273,21 @@ func readUntrackedFile(path string, limit int64) ([]byte, bool, bool, []byte, er
 	}
 	isText := isTextFile(sample)
 	if !isText {
-		return data, truncated, false, nil, nil
+		return data, truncated, false, nil, bytesRead, nil
 	}
-	if _, err := io.Copy(hasher, file); err != nil {
-		return nil, false, false, nil, err
+	more, err := io.Copy(io.Discard, reader)
+	if err != nil {
+		return nil, false, false, nil, bytesRead, err
+	}
+	bytesRead += more
+	if bytesRead > totalRemaining {
+		return nil, false, false, nil, bytesRead, ErrUntrackedReadLimit
 	}
 	fileDigest := hasher.Sum(nil)
 	if !truncated {
-		return data, false, true, fileDigest, nil
+		return data, false, true, fileDigest, bytesRead, nil
 	}
-	return trimPartialRune(data[:limit]), true, true, fileDigest, nil
+	return trimPartialRune(data[:limit]), true, true, fileDigest, bytesRead, nil
 }
 
 // trimPartialRune drops a trailing incomplete UTF-8 sequence so a truncated
@@ -228,20 +304,91 @@ func trimPartialRune(data []byte) []byte {
 	return data
 }
 
-// runGit runs one git command bounded by gitTimeout.
-func runGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+// RunGit runs one Git command with bounded duration and captured output.
+func RunGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	capture := &boundedGitOutput{limit: maxGitOutput, cancel: cancel}
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = directory
-	out, err := cmd.CombinedOutput()
+	cmd.WaitDelay = time.Second
+	cmd.Stdout = capture
+	cmd.Stderr = capture
+	err := cmd.Run()
+	if capture.Exceeded() {
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), ErrGitOutputLimit)
+	}
+	out := capture.Bytes()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("git %s timed out after %s", strings.Join(args, " "), gitTimeout)
+			return nil, fmt.Errorf("git %s: %w after %s", strings.Join(args, " "), ErrGitTimeout, gitTimeout)
 		}
-		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, truncateErrorText(sanitizeReviewText(string(out)), 4096))
 	}
 	return out, nil
+}
+
+func runGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	return RunGit(ctx, directory, args...)
+}
+
+type boundedGitOutput struct {
+	mu       sync.Mutex
+	buffer   bytes.Buffer
+	limit    int
+	cancel   context.CancelFunc
+	exceeded bool
+}
+
+func (w *boundedGitOutput) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	remaining := w.limit - w.buffer.Len()
+	if remaining > 0 {
+		if remaining > len(data) {
+			remaining = len(data)
+		}
+		_, _ = w.buffer.Write(data[:remaining])
+	}
+	if remaining < len(data) && !w.exceeded {
+		w.exceeded = true
+		w.cancel()
+	}
+	return len(data), nil
+}
+
+func (w *boundedGitOutput) Bytes() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]byte(nil), w.buffer.Bytes()...)
+}
+
+func (w *boundedGitOutput) Exceeded() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.exceeded
+}
+
+func sanitizeReviewText(value string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' {
+			return '\uFFFD'
+		}
+		return r
+	}, value)
+}
+
+func truncateErrorText(value string, limit int) string {
+	if len(value) <= limit {
+		return strings.TrimSpace(value)
+	}
+	return strings.TrimSpace(value[:limit]) + " [stderr truncated]"
 }
 
 func splitDiffFiles(raw string) []string {
@@ -267,6 +414,7 @@ func splitDiffFiles(raw string) []string {
 
 // Prompt builds the shared, read-only review request used by both frontends.
 func Prompt(materials, targetPath string) string {
+	targetPath = strings.ReplaceAll(sanitizeReviewText(targetPath), "`", "\\`")
 	scope := "all staged and unstaged changes, plus non-ignored untracked text files"
 	if targetPath != "" {
 		scope = fmt.Sprintf("changes under `%s`", targetPath)

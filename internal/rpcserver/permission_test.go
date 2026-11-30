@@ -18,8 +18,8 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 		StateDir:  t.TempDir(),
 		Memory:    core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
-			Providers: map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
-			Profiles:  map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
+			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
+			Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
 		ModelProviders: map[string]model.Provider{"fixture": &rpcBarrierProvider{}},
@@ -53,6 +53,50 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 	}
 	if !slices.Contains(hello.Capabilities, "permission.manage") {
 		t.Fatalf("missing permission.manage capability: %v", hello.Capabilities)
+	}
+	if !slices.Contains(hello.Capabilities, "session.permission") {
+		t.Fatalf("missing session.permission capability: %v", hello.Capabilities)
+	}
+
+	var created struct {
+		ID       string `json:"id"`
+		Settings struct {
+			PermissionMode string `json:"permissionMode"`
+		} `json:"settings"`
+	}
+	decodeResult(t, rpc.call(t, "session.create", map[string]any{}), &created)
+	if created.ID == "" || created.Settings.PermissionMode != "workspace" {
+		t.Fatalf("new session permission settings = %+v", created)
+	}
+
+	var sessionMode struct {
+		Mode        string   `json:"mode"`
+		DefaultMode string   `json:"defaultMode"`
+		MaxMode     string   `json:"maxMode"`
+		Modes       []string `json:"modes"`
+	}
+	decodeResult(t, rpc.call(t, "session.permission.get", map[string]any{"sessionId": created.ID}), &sessionMode)
+	if sessionMode.Mode != "workspace" || sessionMode.DefaultMode != "workspace" || sessionMode.MaxMode != "auto" {
+		t.Fatalf("session.permission.get = %+v", sessionMode)
+	}
+
+	var sessionUpdated struct {
+		Mode string `json:"mode"`
+	}
+	decodeResult(t, rpc.call(t, "session.permission.set", map[string]any{"sessionId": created.ID, "mode": "auto"}), &sessionUpdated)
+	if sessionUpdated.Mode != "auto" {
+		t.Fatalf("session.permission.set = %+v", sessionUpdated)
+	}
+	decodeResult(t, rpc.call(t, "session.setSettings", map[string]any{
+		"sessionId": created.ID,
+		"settings":  map[string]any{"modelProfile": "fixture"},
+	}), new(map[string]bool))
+	decodeResult(t, rpc.call(t, "session.permission.get", map[string]any{"sessionId": created.ID}), &sessionMode)
+	if sessionMode.Mode != "auto" {
+		t.Fatalf("session.setSettings without permissionMode reset the permission: %+v", sessionMode)
+	}
+	if reply := rpc.call(t, "session.permission.set", map[string]any{"sessionId": created.ID, "mode": "full-access"}); reply.Error == nil {
+		t.Fatal("expected session full-access to be rejected when maxMode is auto")
 	}
 
 	var current struct {

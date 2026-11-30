@@ -34,6 +34,7 @@ type sessionSummary struct {
 type sessionSettings struct {
 	ModelProfile         string   `json:"modelProfile"`
 	ReasoningEffort      string   `json:"reasoningEffort,omitempty"`
+	PermissionMode       *string  `json:"permissionMode,omitempty"`
 	ContextWindow        *int64   `json:"contextWindow,omitempty"`
 	ReserveOutputTokens  *int64   `json:"reserveOutputTokens,omitempty"`
 	AutoCompact          *bool    `json:"autoCompact,omitempty"`
@@ -43,7 +44,8 @@ type sessionSettings struct {
 func (s sessionSettings) coreSettings() core.SessionSettings {
 	return core.SessionSettings{
 		ModelProfile: s.ModelProfile, ReasoningEffort: s.ReasoningEffort,
-		ContextWindow: s.ContextWindow, ReserveOutputTokens: s.ReserveOutputTokens,
+		PermissionMode: stringValue(s.PermissionMode),
+		ContextWindow:  s.ContextWindow, ReserveOutputTokens: s.ReserveOutputTokens,
 		AutoCompact: s.AutoCompact, AutoCompactThreshold: s.AutoCompactThreshold,
 	}
 }
@@ -55,7 +57,8 @@ func summarizeSession(session core.Session) sessionSummary {
 		Analysis: session.Analysis,
 		Settings: sessionSettings{
 			ModelProfile: session.Settings.ModelProfile, ReasoningEffort: session.Settings.ReasoningEffort,
-			ContextWindow: session.Settings.ContextWindow, ReserveOutputTokens: session.Settings.ReserveOutputTokens,
+			PermissionMode: optionalString(session.Settings.PermissionMode),
+			ContextWindow:  session.Settings.ContextWindow, ReserveOutputTokens: session.Settings.ReserveOutputTokens,
 			AutoCompact: session.Settings.AutoCompact, AutoCompactThreshold: session.Settings.AutoCompactThreshold,
 		},
 		UsageRequests: session.UsageRequests, AgentUsage: session.AgentUsage,
@@ -90,6 +93,37 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.manageCommand(method, raw)
 	case "mcp.servers", "mcp.enable", "mcp.disable", "mcp.listPrompts", "mcp.getPrompt", "mcp.listResources", "mcp.listResourceTemplates", "mcp.readResource":
 		return c.manageMCP(method, raw)
+	case "session.permission.get":
+		var params struct {
+			SessionID string `json:"sessionId"`
+		}
+		if err := c.readParams(raw, &params); err != nil {
+			return nil, err
+		}
+		mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+		if modeErr != nil {
+			return nil, modeErr
+		}
+		return map[string]any{
+			"mode": string(mode), "defaultMode": string(c.server.initialPermissionMode),
+			"modes": allowedPermissionModes(c.server.maxPermissionMode), "maxMode": string(c.server.maxPermissionMode),
+		}, nil
+	case "session.permission.set":
+		var params struct {
+			SessionID string `json:"sessionId"`
+			Mode      string `json:"mode"`
+		}
+		if err := c.readParams(raw, &params); err != nil {
+			return nil, err
+		}
+		mode, err := checkedPermissionMode(params.Mode, c.server.maxPermissionMode)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.server.core.SetSessionPermissionMode(c.ctx, params.SessionID, mode); err != nil {
+			return nil, applicationError(err)
+		}
+		return map[string]string{"mode": string(mode)}, nil
 	case "permission.get":
 		return map[string]any{
 			"mode":    string(c.server.core.PermissionMode()),
@@ -104,15 +138,9 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		mode := core.PermissionMode(strings.TrimSpace(strings.ToLower(params.Mode)))
-		rank := permissionRank(mode)
-		if rank < 0 {
-			return nil, &rpcError{Code: -32602, Message: "unknown permission mode"}
-		}
-		if c.server.maxPermissionMode != "" {
-			maxRank := permissionRank(c.server.maxPermissionMode)
-			if maxRank >= 0 && rank > maxRank {
-				return nil, &rpcError{Code: -32001, Message: "permission mode exceeds server maximum"}
-			}
+		mode, modeErr := checkedPermissionMode(string(mode), c.server.maxPermissionMode)
+		if modeErr != nil {
+			return nil, modeErr
 		}
 		if err := c.server.core.SetPermissionMode(mode); err != nil {
 			return nil, applicationError(err)
@@ -129,13 +157,13 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			"client":          map[string]string{"name": params.ClientName, "version": params.ClientVersion},
 			"transports":      []string{"stdio", "wss"},
 			"maxMessageBytes": MaxMessageBytes,
-			"permissionMode":  string(c.server.core.PermissionMode()),
+			"permissionMode":  string(c.server.initialPermissionMode),
 			"capabilities": []string{
 				"session.search", "session.fork", "session.rewind", "session.compact",
 				"turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.replaceHistory",
 				"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage",
 				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
-				"permission.manage",
+				"permission.manage", "session.permission",
 				"review.workspace",
 				"task.diagnose",
 			},
@@ -150,6 +178,16 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		session, err := c.server.core.CreateSession(c.ctx, params.History)
 		if err != nil {
 			return nil, applicationError(err)
+		}
+		if c.server.initialPermissionMode != "" {
+			if err := c.server.core.SetSessionPermissionMode(c.ctx, session.ID, c.server.initialPermissionMode); err != nil {
+				_ = c.server.core.DeleteSession(context.Background(), session.ID)
+				return nil, applicationError(err)
+			}
+			session, err = c.server.core.GetSession(c.ctx, session.ID)
+			if err != nil {
+				return nil, applicationError(err)
+			}
 		}
 		return summarizeSession(session), nil
 	case "session.list":
@@ -220,7 +258,22 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		if err := c.server.core.SetSessionSettings(c.ctx, params.SessionID, params.Settings.coreSettings()); err != nil {
+		settings := params.Settings.coreSettings()
+		if params.Settings.PermissionMode == nil {
+			if current, getErr := c.server.core.GetSession(c.ctx, params.SessionID); getErr == nil {
+				settings.PermissionMode = current.Settings.PermissionMode
+			} else {
+				return nil, applicationError(getErr)
+			}
+		}
+		if params.Settings.PermissionMode != nil && settings.PermissionMode != "" {
+			mode, modeErr := checkedPermissionMode(settings.PermissionMode, c.server.maxPermissionMode)
+			if modeErr != nil {
+				return nil, modeErr
+			}
+			settings.PermissionMode = string(mode)
+		}
+		if err := c.server.core.SetSessionSettings(c.ctx, params.SessionID, settings); err != nil {
 			return nil, applicationError(err)
 		}
 		return map[string]bool{"updated": true}, nil
@@ -305,7 +358,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return runtime.Recover(c.ctx, params.Execution)
+			return runtime.RecoverWithPermissionLimit(c.ctx, c.server.maxPermissionMode, params.Execution)
 		})
 	case "turn.discardPaused":
 		var params struct {
@@ -339,7 +392,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"resolved": true}, runtime.ResolveUserQuestion(c.ctx, params.Answer)
+			return map[string]bool{"resolved": true}, runtime.ResolveUserQuestionWithPermissionLimit(c.ctx, params.Answer, c.server.maxPermissionMode)
 		})
 	case "interaction.resolve":
 		var params struct {
@@ -378,6 +431,21 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 	default:
 		return nil, &rpcError{Code: -32601, Message: "method not found", Data: method}
 	}
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
+func optionalString(value string) *string {
+	if value == "" {
+		return nil
+	}
+	copy := value
+	return &copy
 }
 
 type submitParams struct {
@@ -425,6 +493,12 @@ func (c *connection) submitTurn(raw json.RawMessage) (any, *rpcError) {
 		Input: core.TaskInput{Raw: input}, Model: params.Model, PlanMode: params.PlanMode, RequireImageProfile: len(params.Attachments) > 0,
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution,
 	}
+	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+	if modeErr != nil {
+		return nil, modeErr
+	}
+	request.PermissionMode = mode
+	request.PermissionLimit = c.server.maxPermissionMode
 	return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 		return runtime.SubmitTurnWithID(c.ctx, request, params.Mode, params.SubmissionID, digest[:])
 	})
@@ -475,6 +549,12 @@ func (c *connection) replaceHistoryAndSubmitTurn(raw json.RawMessage) (any, *rpc
 		Input: core.TaskInput{Raw: input}, Model: params.Model, PlanMode: params.PlanMode, RequireImageProfile: len(params.Attachments) > 0,
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution,
 	}
+	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+	if modeErr != nil {
+		return nil, modeErr
+	}
+	request.PermissionMode = mode
+	request.PermissionLimit = c.server.maxPermissionMode
 	return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 		return runtime.ReplaceHistoryAndSubmitTurnWithID(c.ctx, params.Turns, params.HistoryDigest, request, params.SubmissionID, digest[:])
 	})
@@ -579,6 +659,55 @@ func permissionRank(mode core.PermissionMode) int {
 	default:
 		return -1
 	}
+}
+
+func checkedPermissionMode(raw string, maxMode core.PermissionMode) (core.PermissionMode, *rpcError) {
+	mode := core.PermissionMode(strings.TrimSpace(strings.ToLower(raw)))
+	rank := permissionRank(mode)
+	if rank < 0 {
+		return "", &rpcError{Code: -32602, Message: "unknown permission mode"}
+	}
+	if maxMode != "" {
+		maxRank := permissionRank(maxMode)
+		if maxRank >= 0 && rank > maxRank {
+			return "", &rpcError{Code: -32001, Message: "permission mode exceeds server maximum"}
+		}
+	}
+	return mode, nil
+}
+
+func cappedPermissionMode(mode, maxMode core.PermissionMode) core.PermissionMode {
+	if permissionRank(mode) < 0 {
+		mode = core.PermissionWorkspace
+	}
+	if maxMode != "" && permissionRank(maxMode) >= 0 && permissionRank(mode) > permissionRank(maxMode) {
+		return maxMode
+	}
+	return mode
+}
+
+func (s *Server) sessionPermissionMode(ctx context.Context, sessionID, requested string) (core.PermissionMode, *rpcError) {
+	if strings.TrimSpace(sessionID) == "" {
+		return "", &rpcError{Code: -32602, Message: "sessionId is required"}
+	}
+	if strings.TrimSpace(requested) != "" {
+		return checkedPermissionMode(requested, s.maxPermissionMode)
+	}
+	saved, err := s.core.GetSession(ctx, sessionID)
+	if err != nil {
+		return "", applicationError(err)
+	}
+	mode := s.initialPermissionMode
+	if saved.Settings.PermissionMode != "" {
+		mode = core.PermissionMode(saved.Settings.PermissionMode)
+	}
+	mode = cappedPermissionMode(mode, s.maxPermissionMode)
+	if saved.Settings.PermissionMode != string(mode) {
+		if err := s.core.SetSessionPermissionMode(ctx, sessionID, mode); err != nil {
+			return "", applicationError(err)
+		}
+	}
+	return mode, nil
 }
 
 func allowedPermissionModes(maxMode core.PermissionMode) []string {

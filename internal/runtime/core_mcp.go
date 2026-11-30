@@ -150,9 +150,14 @@ func (c *Core) resolveUserInteraction(sessionID, id string, response json.RawMes
 	return nil
 }
 
-func (c *Core) resolveUserQuestion(ctx context.Context, sessionID string, answer UserQuestionAnswer) error {
+func (c *Core) resolveUserQuestion(ctx context.Context, sessionID string, answer UserQuestionAnswer, permissionLimit PermissionMode) error {
 	if c == nil || ctx == nil || sessionID == "" || answer.ExecutionID == "" || answer.RunID == "" || answer.InvocationID == "" || answer.CallID == "" {
 		return errors.New("session runtime and exact user question wait identity are required")
+	}
+	if permissionLimit != "" {
+		if err := validatePermissionOverride(string(permissionLimit)); err != nil {
+			return err
+		}
 	}
 	question, pending, err := c.runtime.PendingUserQuestion(ctx, sessionID)
 	if err != nil {
@@ -212,7 +217,7 @@ func (c *Core) resolveUserQuestion(ctx context.Context, sessionID string, answer
 		}
 	}
 
-	if _, _, err := c.recoverSession(ctx, sessionID, false); err != nil {
+	if _, _, err := c.recoverSessionWithPermissionLimit(ctx, sessionID, false, permissionLimit); err != nil {
 		if errors.Is(err, ErrSessionBusy) {
 			return nil
 		}

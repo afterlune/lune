@@ -19,6 +19,7 @@ type taskRunConfig struct {
 	executionOptions       ExecutionOptions
 	executionOverride      bool
 	permissionOverride     string
+	permissionLimit        string
 	planMode               bool
 	authorization          publictool.PlanAuthorization
 	noInteractiveDecisions bool
@@ -94,6 +95,19 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	var taskOptions agentgraph.TaskOptions
 	if request.resume {
 		taskOptions = taskOptionsFromState(pendingState)
+		if taskOptions.PermissionOverride == "" {
+			switch {
+			case request.permissionOverride != "":
+				taskOptions.PermissionOverride = request.permissionOverride
+			case settings.PermissionMode != "":
+				taskOptions.PermissionOverride = settings.PermissionMode
+			default:
+				taskOptions.PermissionOverride = string(c.PermissionMode())
+			}
+		}
+		if request.permissionLimit != "" {
+			taskOptions.PermissionOverride = string(capPermissionMode(PermissionMode(taskOptions.PermissionOverride), PermissionMode(request.permissionLimit)))
+		}
 		if request.executionOverride {
 			taskOptions.Execution = agentExecutionOptions(mergeTeamExecutionDefaults(snap.executionDefaults, request.executionOptions))
 		}
