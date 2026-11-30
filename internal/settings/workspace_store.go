@@ -39,6 +39,8 @@ type WorkspaceRecord struct {
 	Sessions      []WorkspaceSessionRecord `json:"sessions,omitempty"`
 }
 
+const workspaceMigrationKey = "migration.workspaces.v1"
+
 func canonicalWorkspacePath(path string, requireDir bool) (string, error) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -105,14 +107,14 @@ func scanWorkspaceSessionRecord(scanner interface{ Scan(...any) error }) (Worksp
 }
 
 func (s *Store) migrateLegacyWorkspaces() error {
-	var count int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM workspaces`).Scan(&count); err != nil {
-		return fmt.Errorf("count workspaces: %w", err)
-	}
-	if count > 0 {
+	var done string
+	err := s.db.QueryRow(`SELECT value FROM app_settings WHERE key = ?`, workspaceMigrationKey).Scan(&done)
+	if err == nil {
 		return nil
 	}
-
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check workspace migration marker: %w", err)
+	}
 	type candidate struct {
 		path      string
 		name      string
@@ -193,24 +195,34 @@ func (s *Store) migrateLegacyWorkspaces() error {
 		_ = recentRows.Close()
 	}
 
-	if len(byPath) == 0 {
-		return nil
-	}
-
+	var count int
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := tx.QueryRow(`SELECT value FROM app_settings WHERE key = ?`, workspaceMigrationKey).Scan(&done); err == nil {
+		return nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check workspace migration marker: %w", err)
+	}
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM workspaces`).Scan(&count); err != nil {
+		return fmt.Errorf("count workspaces: %w", err)
+	}
 
-	for _, item := range byPath {
-		if _, err := tx.Exec(`
+	if count == 0 {
+		for _, item := range byPath {
+			if _, err := tx.Exec(`
 			INSERT INTO workspaces(id, path, name, is_open, last_session_id, created_at, updated_at, last_opened_at)
 			VALUES (?, ?, ?, 1, ?, ?, ?, ?)
 			ON CONFLICT(path) DO NOTHING
-		`, rand.Text(), item.path, item.name, item.sessionID, item.ts, item.ts, item.ts); err != nil {
-			return fmt.Errorf("insert migrated workspace %s: %w", item.path, err)
+			`, rand.Text(), item.path, item.name, item.sessionID, item.ts, item.ts, item.ts); err != nil {
+				return fmt.Errorf("insert migrated workspace %s: %w", item.path, err)
+			}
 		}
+	}
+	if _, err := tx.Exec(`INSERT INTO app_settings(key, value) VALUES(?, '1')`, workspaceMigrationKey); err != nil {
+		return fmt.Errorf("write workspace migration marker: %w", err)
 	}
 	return tx.Commit()
 }

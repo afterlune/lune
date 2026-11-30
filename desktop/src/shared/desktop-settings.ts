@@ -13,10 +13,11 @@ export type MCPServerSummary = {
 export type ConfigView = {
   document: ConfigDocument
   savedKeys: string[]
+  availableCredentials?: string[]
   hasMCP: boolean
   mcpServers?: Record<string, MCPServerSummary>
   canSaveSecrets: boolean
-  secretStorage?: 'encrypted' | 'memory'
+  secretStorage?: 'encrypted' | 'memory' | 'legacy-plain' | 'sqlite'
   inheritedProfiles: string[]
 }
 

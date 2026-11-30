@@ -104,7 +104,7 @@ Electron 主进程持有远程令牌，并通过 context-isolated preload 暴露
 
 ## Core 版本
 
-桌面本机模式依赖 `luneCore/cmd/lune-core` 和 `luneCore/cmd/lune-sandbox`。根目录 `go.mod` 固定到包含工作区管理与只读文件接口的 `luneCore` revision `888b2e3`。默认构建脚本使用该固定版本，可在独立检出中构建。构建脚本优先使用干净且恰好位于固定 revision 的兄弟 Core 检出，否则从固定 Go module source 构建。不要加入本地路径 `replace`。Runtime Protocol 约定保存在 Core 仓库的 `docs/runtime-protocol-v1.md`。
+桌面本机模式依赖 `luneCore/cmd/lune-core` 和 `luneCore/cmd/lune-sandbox`。根目录 `go.mod` 固定到包含会话级权限和共享工作区审查接口的 `luneCore` revision `de756634c657`。默认构建脚本使用该固定版本，可在独立检出中构建。构建脚本优先使用干净且恰好位于固定 revision 的兄弟 Core 检出，否则从固定 Go module source 构建。不要加入本地路径 `replace`。Runtime Protocol 约定保存在 Core 仓库的 `docs/runtime-protocol-v1.md`。
 
 同一工作区中开发尚未固定到 `go.mod` 的 Core 功能时，使用 `LUNE_CORE_DIR` 显式指定 checkout：
 

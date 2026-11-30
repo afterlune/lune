@@ -199,7 +199,7 @@ export function createRemoteOnlySettingsAPI(): FrontendSettingsAPI {
     kind: 'remote-only',
     supportsModelConfig: false,
     supportsShortcut: false,
-    getConfig: async () => ({ document: {}, savedKeys: [], hasMCP: false, canSaveSecrets: false, inheritedProfiles: [] }),
+    getConfig: async () => ({ document: {}, savedKeys: [], availableCredentials: [], hasMCP: false, canSaveSecrets: false, inheritedProfiles: [] }),
     saveConfig: async () => ({}),
     resetWorkspaceConfig: async () => ({}),
     getUiPreferences: async () => readPreferences(),

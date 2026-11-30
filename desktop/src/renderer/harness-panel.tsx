@@ -560,7 +560,9 @@ function WorkspaceReviewPanel({
               {stale === undefined
                 ? t('Review evidence freshness has not been checked.')
                 : stale
-                  ? t('Workspace evidence changed after this review started.')
+                  ? reviewContext.evidenceVerified === false
+                    ? t('This review’s evidence link cannot be verified. Run a fresh review before using its findings.')
+                    : t('Workspace evidence changed after this review started.')
                   : t('Workspace evidence still matches this review.')}
             </span>
             <button type="button" className={btnPlain} disabled={checking} onClick={() => void checkFreshness()}>
@@ -598,7 +600,9 @@ function WorkspaceReviewPanel({
               {diagnosisStale === undefined
                 ? t('Diagnosis evidence freshness has not been checked.')
                 : diagnosisStale
-                  ? t('Task evidence changed after this diagnosis started.')
+                  ? diagnosisContext.evidenceVerified === false
+                    ? t('This diagnosis’s evidence link cannot be verified. Run a fresh diagnosis before using its next steps.')
+                    : t('Task evidence changed after this diagnosis started.')
                   : t('Task evidence still matches this diagnosis.')}
             </span>
             <button type="button" className={btnPlain} disabled={checkingDiagnosis} onClick={() => void checkDiagnosisFreshness()}>

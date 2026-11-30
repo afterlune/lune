@@ -257,6 +257,32 @@ export class DesktopSettings {
       Boolean(this.database.prepare('SELECT 1 FROM secrets WHERE scope = ? AND name = ?').get(scope, name))
   }
 
+  private async migrateLegacyPlainSecrets(): Promise<void> {
+    if (!canEncrypt()) return
+    const rows = this.database.prepare("SELECT scope, name, encrypted FROM secrets WHERE encoding = 'plain'").all() as Array<{
+      scope: string; name: string; encrypted: Uint8Array
+    }>
+    const updates: Array<{ scope: string; name: string; previous: Buffer; encrypted: Buffer }> = []
+    for (const row of rows) {
+      const previous = Buffer.from(row.encrypted)
+      try {
+        const encrypted = await safeStorage.encryptStringAsync(previous.toString('utf8'))
+        if (encrypted.length) updates.push({ scope: row.scope, name: row.name, previous, encrypted })
+      } catch {
+        // Keep a legacy value intact if the credential store rejects migration.
+      }
+    }
+    if (!updates.length) return
+    this.transaction(() => {
+      const update = this.database.prepare("UPDATE secrets SET encoding = 'safeStorage', encrypted = ? WHERE scope = ? AND name = ? AND encoding = 'plain' AND encrypted = ?")
+      for (const row of updates) update.run(row.encrypted, row.scope, row.name, row.previous)
+    })
+  }
+
+  private hasLegacyPlainSecrets(): boolean {
+    return Boolean(this.database.prepare("SELECT 1 FROM secrets WHERE encoding = 'plain' LIMIT 1").get())
+  }
+
   private async secret(scope: string, name: string): Promise<string | undefined> {
     const transient = this.runSecrets.get(this.secretKey(scope, name))
     if (transient !== undefined) return transient
@@ -278,7 +304,7 @@ export class DesktopSettings {
     try {
       return { text, encrypted: await safeStorage.encryptStringAsync(text) }
     } catch {
-      throw new Error('The system credential store rejected the credential. Re-enter it, or configure an API key environment variable.')
+      throw new Error('The system credential store rejected the credential. It was not saved.')
     }
   }
 
@@ -298,16 +324,27 @@ export class DesktopSettings {
   }
 
   async config(scope: string): Promise<ConfigView> {
+    await this.migrateLegacyPlainSecrets()
     const document = this.document(scope)
+    const providers = catalog(document).providers
+    const savedKeys = Object.keys(providers).filter((name) => this.hasSecret(scope, 'provider:' + name))
+    const availableCredentials = Object.entries(providers)
+      .filter(([name, provider]) => {
+        const envName = typeof provider.apiKeyEnv === 'string' ? provider.apiKeyEnv : ''
+        if (envName) return Boolean(process.env[envName]?.trim())
+        return this.hasSecret(scope, 'provider:' + name)
+      })
+      .map(([name]) => name)
     const mcpRaw = await this.secret(scope, 'mcp')
     const mcpServers = mcpRaw ? summarizeMCPServers(mcpRaw) : undefined
     return {
       document,
-      savedKeys: Object.keys(catalog(document).providers).filter((name) => this.hasSecret(scope, 'provider:' + name)),
+      savedKeys,
+      availableCredentials,
       hasMCP: this.hasSecret(scope, 'mcp'),
       ...(mcpServers ? { mcpServers } : {}),
       canSaveSecrets: true,
-      secretStorage: canEncrypt() ? 'encrypted' : 'memory',
+      secretStorage: this.hasLegacyPlainSecrets() ? 'legacy-plain' : canEncrypt() ? 'encrypted' : 'memory',
       inheritedProfiles: scope ? Object.keys(catalog(this.document('')).profiles) : [],
     }
   }
@@ -334,8 +371,7 @@ export class DesktopSettings {
       let apiKey: string | undefined
       if (apiKeyEnv !== undefined) {
         if (typeof apiKeyEnv !== 'string' || !/^[A-Za-z_][A-Za-z_0-9]*$/.test(apiKeyEnv)) throw new Error('Invalid API key environment variable name.')
-        apiKey = process.env[apiKeyEnv]
-        if (!apiKey?.trim()) throw new Error(`Set ${apiKeyEnv} in the Electron environment before starting Core.`)
+        apiKey = process.env[apiKeyEnv] ?? ''
       } else {
         apiKey = await read('provider:' + name)
       }
@@ -346,6 +382,7 @@ export class DesktopSettings {
   }
 
   async effectiveConfig(workspace: string): Promise<ConfigDocument> {
+    await this.migrateLegacyPlainSecrets()
     const global = this.document('')
     const local = this.document(workspace)
     const hidden = new Set(Object.keys(catalog(local).providers))
@@ -355,6 +392,7 @@ export class DesktopSettings {
   }
 
   async saveConfig(scope: string, value: unknown, importId: string | undefined, validate: (config: ConfigDocument) => Promise<void>): Promise<boolean> {
+    await this.migrateLegacyPlainSecrets()
     const document = asObject(value)
     const imported = importId ? this.importDrafts.get(importId) : undefined
     if (importId && !imported) throw new Error('Select the configuration file again.')
@@ -374,10 +412,10 @@ export class DesktopSettings {
         const suppliedNewCredential = entry.apiKeyEnv !== undefined
           ? nextEnv.trim() !== '' && nextEnv !== oldEnv
           : value !== undefined
-        if (!suppliedNewCredential) throw new Error('Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.')
+        if (!suppliedNewCredential) throw new Error('Provider URL origin changed; enter a new API key or explicitly clear the saved credential.')
       }
       if (oldReference && !value && !entry.apiKeyEnv && !this.hasSecret(scope, 'provider:' + name)) {
-        throw new Error('Replace the imported keyring reference with an API key or environment variable.')
+        throw new Error('Replace the imported keyring reference with an API key.')
       }
       if (entry.apiKeyEnv !== undefined) changes.set('provider:' + name, null)
       else if (value !== undefined) {
@@ -428,7 +466,10 @@ export class DesktopSettings {
     }))
   }
 
-  remoteToken(url: string) { return this.secret('remote:' + url, 'token') }
+  async remoteToken(url: string) {
+    await this.migrateLegacyPlainSecrets()
+    return this.secret('remote:' + url, 'token')
+  }
 
   async recordConnection(mode: SavedConnection['mode'], address: string, name?: string, remember?: { token: string; save: boolean }): Promise<boolean> {
     const scope = 'remote:' + address

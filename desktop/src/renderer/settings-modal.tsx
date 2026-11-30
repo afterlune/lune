@@ -32,7 +32,7 @@ function normalizeRemoteInput(raw: string): string {
   return value
 }
 
-const providerOriginCredentialMessage = 'Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.'
+const providerOriginCredentialMessage = 'Provider URL origin changed; enter a new API key or explicitly clear the saved credential.'
 
 export type SettingsTab = 'models' | 'providers' | 'mcp' | 'runtime' | 'remote' | 'general'
 
@@ -269,11 +269,9 @@ export function SettingsModal({
   const [provId, setProvId] = useState('')
   const [provProtocol, setProvProtocol] = useState<'responses' | 'anthropic-messages'>('responses')
   const [provBaseURL, setProvBaseURL] = useState('')
-  const [provAuthMode, setProvAuthMode] = useState<'key' | 'env'>('key')
   const [provAPIKey, setProvAPIKey] = useState('')
   const [showAPIKey, setShowAPIKey] = useState(false)
   const [provClearKey, setProvClearKey] = useState(false)
-  const [provAPIKeyEnv, setProvAPIKeyEnv] = useState('')
   const [provCompaction, setProvCompaction] = useState(true)
   const [draftModels, setDraftModels] = useState<DraftModelRow[]>([])
   const [draftDefaultProfile, setDraftDefaultProfile] = useState('')
@@ -304,7 +302,6 @@ export function SettingsModal({
   const [mcpCommand, setMcpCommand] = useState('')
   const [mcpArgs, setMcpArgs] = useState<string[]>([])
   const [mcpEnvRows, setMcpEnvRows] = useState<Array<{ id: string; key: string; value: string; saved: boolean }>>([])
-  const [mcpInheritEnv, setMcpInheritEnv] = useState('')
   const [mcpURL, setMcpURL] = useState('')
   const [mcpClientMetadataURL, setMcpClientMetadataURL] = useState('')
 
@@ -414,11 +411,9 @@ export function SettingsModal({
     setProvId(uniqueId)
     setProvProtocol(preset.protocol)
     setProvBaseURL(preset.baseURL)
-    setProvAuthMode('key')
     setProvAPIKey('')
     setShowAPIKey(false)
     setProvClearKey(false)
-    setProvAPIKeyEnv('')
     setProvCompaction(preset.protocol === 'responses')
     setDraftModels([])
     setDraftDefaultProfile('')
@@ -444,11 +439,9 @@ export function SettingsModal({
     setProvId('')
     setProvProtocol('responses')
     setProvBaseURL('')
-    setProvAuthMode('key')
     setProvAPIKey('')
     setShowAPIKey(false)
     setProvClearKey(false)
-    setProvAPIKeyEnv('')
     setProvCompaction(true)
     setDraftModels([])
     setDraftDefaultProfile('')
@@ -468,11 +461,9 @@ export function SettingsModal({
     setProvId(name)
     setProvProtocol(entry.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'responses')
     setProvBaseURL(entry.baseURL || '')
-    setProvAuthMode(entry.apiKeyEnv ? 'env' : 'key')
     setProvAPIKey('')
     setShowAPIKey(false)
     setProvClearKey(false)
-    setProvAPIKeyEnv(entry.apiKeyEnv || '')
     setProvCompaction(Boolean(entry.serverCompaction))
 
     const rows: DraftModelRow[] = Object.entries(catalog.profiles)
@@ -569,11 +560,11 @@ export function SettingsModal({
           provider,
           protocol: provProtocol,
           baseURL: provBaseURL.trim(),
-          ...(provAuthMode === 'env'
-            ? { apiKeyEnv: provAPIKeyEnv.trim() }
-            : provClearKey || (previousProvider?.apiKeyEnv && !provAPIKey)
-              ? { apiKey: provAPIKey }
-              : provAPIKey ? { apiKey: provAPIKey } : {}),
+          ...(provAPIKey.trim()
+            ? { apiKey: provAPIKey.trim() }
+            : previousProvider?.apiKeyEnv && !provClearKey
+              ? { apiKeyEnv: previousProvider.apiKeyEnv }
+              : provClearKey ? { apiKey: '' } : {}),
         }
         const result = await api.testProvider(scope, input)
         durationMs = result.durationMs
@@ -668,7 +659,6 @@ export function SettingsModal({
     const id = (editorMode === 'edit' ? editingProviderId : provId).trim()
     if (!id) { setError(t('Provider ID is required.')); return }
     if (!provBaseURL.trim()) { setError(t('Enter a valid provider URL.')); return }
-    if (provAuthMode === 'env' && !provAPIKeyEnv.trim()) { setError(t('Environment variable name is required.')); return }
     if (providerOriginNeedsCredential(id)) { setError(t(providerOriginCredentialMessage)); return }
     if (draftModels.some((row) => !row.model.trim() || !row.profileId.trim())) {
       setError(t('Each model row requires a Model ID and Profile ID.'))
@@ -685,12 +675,13 @@ export function SettingsModal({
       baseURL: provBaseURL.trim(),
       ...(provProtocol === 'responses' ? { serverCompaction: provCompaction } : {}),
     }
-    if (provAuthMode === 'env') {
-      nextEntry.apiKeyEnv = provAPIKeyEnv.trim()
-    } else if (provClearKey || (catalog.providers[id]?.apiKeyEnv && !provAPIKey)) {
+    const previousProvider = catalog.providers[id]
+    if (provAPIKey.trim()) {
+      nextEntry.apiKey = provAPIKey.trim()
+    } else if (previousProvider?.apiKeyEnv && !provClearKey) {
+      nextEntry.apiKeyEnv = previousProvider.apiKeyEnv
+    } else if (provClearKey) {
       nextEntry.apiKey = ''
-    } else if (provAPIKey !== '') {
-      nextEntry.apiKey = provAPIKey
     }
     nextProviders[id] = nextEntry
 
@@ -876,11 +867,9 @@ export function SettingsModal({
   const providerOriginNeedsCredential = (provider: string) => {
     const previous = catalog.providers[provider]
     if (!previous || !providerOriginsDiffer(previous.baseURL, provBaseURL)) return false
+    if (provAPIKey.trim() || provClearKey) return false
     if (!view?.savedKeys.includes(provider) && !previous.apiKeyEnv) return false
-    if (provAuthMode === 'key') {
-      return !provAPIKey.trim() && !provClearKey && !previous.apiKeyEnv
-    }
-    return !provAPIKeyEnv.trim() || provAPIKeyEnv.trim() === previous.apiKeyEnv
+    return true
   }
 
   const toMCPPayloadEntry = (summary: MCPServerSummary): Record<string, unknown> => {
@@ -911,7 +900,6 @@ export function SettingsModal({
     setMcpCommand('')
     setMcpArgs([])
     setMcpEnvRows([])
-    setMcpInheritEnv('')
     setMcpURL('')
     setMcpClientMetadataURL('')
   }
@@ -929,7 +917,6 @@ export function SettingsModal({
     setMcpCommand(entry.command || '')
     setMcpArgs([...(entry.args ?? [])])
     setMcpEnvRows((entry.envKeys ?? []).map((key) => ({ id: `${name}:${key}`, key, value: '', saved: true })))
-    setMcpInheritEnv((entry.inheritEnv ?? []).join(', '))
     setMcpURL(entry.url || '')
     setMcpClientMetadataURL(entry.clientMetadataURL || '')
   }
@@ -947,13 +934,7 @@ export function SettingsModal({
     if (mcpTransport === 'stdio') {
       if (!mcpCommand.trim()) { setError(t('Command is required for stdio transport.')); return }
       const args = mcpArgs.map((a) => a.trim()).filter(Boolean)
-      const inheritEnv = mcpInheritEnv.split(',').map((name) => name.trim()).filter(Boolean)
-      const inheritedNames = new Set<string>()
-      for (const key of inheritEnv) {
-        const normalized = key.toLowerCase()
-        if (inheritedNames.has(normalized)) { setError(`${t('Duplicate inherited environment variable')}: ${key}`); return }
-        inheritedNames.add(normalized)
-      }
+      const inheritEnv = mcpEditorMode === 'edit' ? (mcpServers[editingMcpName]?.inheritEnv ?? []) : []
       const keepEnvKeys: string[] = []
       const env: Record<string, string> = {}
       const seenKeys = new Set<string>()
@@ -971,7 +952,7 @@ export function SettingsModal({
         transport: 'stdio',
         command: mcpCommand.trim(),
         ...(args.length ? { args } : {}),
-        ...(inheritEnv.length ? { inheritEnv } : {}),
+            ...(inheritEnv.length ? { inheritEnv: [...inheritEnv] } : {}),
         ...(keepEnvKeys.length ? { keepEnvKeys } : {}),
         ...(Object.keys(env).length ? { env } : {}),
       }
@@ -1014,7 +995,11 @@ export function SettingsModal({
   const renderUnifiedEditor = () => {
     const isEdit = editorMode === 'edit'
     const currentId = (isEdit ? editingProviderId : provId).trim()
-    const hasSavedKey = Boolean(currentId && view?.savedKeys.includes(currentId))
+    const editingProvider = isEdit ? catalog.providers[editingProviderId] : undefined
+    const hasSavedKey = Boolean(currentId && !editingProvider?.apiKeyEnv && view?.savedKeys.includes(currentId))
+    const hasAvailableCredential = Boolean(currentId && (editingProvider?.apiKeyEnv
+      ? view?.availableCredentials?.includes(currentId)
+      : hasSavedKey))
     const activePreset = PROVIDER_PRESETS.find((p) => p.id === selectedPreset)
     const filteredDiscovered = discoveredModels.filter((m) =>
       !modelFilter.trim()
@@ -1088,11 +1073,10 @@ export function SettingsModal({
               placeholder="openai / anthropic / deepseek"
             />
           </label>
-          {provAuthMode === 'key' ? (
-            <div className={formFieldCls}>
+          <div className={formFieldCls}>
               <div className="field-label-row flex items-center justify-between gap-2">
                 <span>{t('API key')}</span>
-                {isEdit && hasSavedKey && !provClearKey && (
+                {isEdit && hasSavedKey && !editingProvider?.apiKeyEnv && !provClearKey && (
                   <span className="cred-inline-ok inline-flex items-center gap-1.5 text-[11.5px] text-ok">
                     <span className="cred-dot ok h-2 w-2 rounded-full bg-ok" aria-hidden="true" />
                     {t('Key saved in DB')}
@@ -1107,7 +1091,7 @@ export function SettingsModal({
                   disabled={busy || provClearKey}
                   value={provAPIKey}
                   onChange={(e) => setProvAPIKey(e.target.value)}
-                  placeholder={isEdit && hasSavedKey ? t('Leave blank to keep existing DB key') : (activePreset?.keyPlaceholder || 'sk-...')}
+                  placeholder={isEdit && (hasSavedKey || (editingProvider?.apiKeyEnv && hasAvailableCredential)) ? t('Leave blank to keep existing credential') : (activePreset?.keyPlaceholder || 'sk-...')}
                 />
                 <button
                   type="button"
@@ -1118,13 +1102,16 @@ export function SettingsModal({
                   {showAPIKey ? <EyeOff size={14} /> : <Eye size={14} />}
                 </button>
               </div>
-            </div>
-          ) : (
-            <label className={formFieldCls}>{t('Environment variable name')}
-              <input required className={fieldInput} disabled={busy} value={provAPIKeyEnv} onChange={(e) => setProvAPIKeyEnv(e.target.value)} placeholder="OPENAI_API_KEY" />
-            </label>
-          )}
+          </div>
         </div>
+
+        {isEdit && editingProvider?.apiKeyEnv && (
+          <p className="m-0 text-[11.5px] leading-[1.45] text-ink-muted">
+            {t(hasAvailableCredential
+              ? 'This provider uses a credential configured by the server. Enter an API key above to replace it.'
+              : 'The configured server credential is unavailable. Enter an API key here to use this provider.')}
+          </p>
+        )}
 
         {(isEdit || addKind === 'custom') && (
           <div className={formGridCls}>
@@ -1393,12 +1380,6 @@ export function SettingsModal({
               </div>
             )}
             <div className={formGridCls}>
-              <label className={formFieldCls}>{t('Credential source')}
-                <select className={fieldSelect} value={provAuthMode} disabled={busy} onChange={(e) => setProvAuthMode(e.target.value as 'key' | 'env')}>
-                  <option value="key">{t('API Key (save in SQLite DB)')}</option>
-                  <option value="env">{t('Environment variable (apiKeyEnv)')}</option>
-                </select>
-              </label>
               <div className="settings-checkboxes model-draft-caps flex flex-wrap items-center gap-4 pt-3">
                 {provProtocol === 'responses' && (
                   <ToggleSwitch
@@ -1408,9 +1389,9 @@ export function SettingsModal({
                     onChange={(checked) => setProvCompaction(checked)}
                   />
                 )}
-                {provAuthMode === 'key' && isEdit && hasSavedKey && (
+                {isEdit && (hasSavedKey || Boolean(catalog.providers[editingProviderId]?.apiKeyEnv)) && (
                   <ToggleSwitch
-                    label={t('Remove saved API key')}
+                    label={t('Remove configured credential')}
                     checked={provClearKey}
                     disabled={busy}
                     onChange={(checked) => setProvClearKey(checked)}
@@ -1591,7 +1572,11 @@ export function SettingsModal({
                   <p className="settings-tab-desc mt-[3px] mb-0 text-[12.5px] leading-[1.5] text-ink-muted">
                     {view?.secretStorage === 'encrypted'
                       ? t('API keys are encrypted and stored in this frontend SQLite database.')
-                      : t('API keys stay in memory for this run because the system credential store is unavailable.')}
+                      : view?.secretStorage === 'legacy-plain'
+                        ? t('Some older credentials remain readable in this database because system credential storage is unavailable. They will be encrypted when it becomes available; new credentials stay in memory for this run.')
+                        : view?.secretStorage === 'sqlite'
+                          ? t('API keys are stored in this Web SQLite database and are not encrypted at rest.')
+                          : t('API keys stay in memory for this run because the system credential store is unavailable.')}
                   </p>
                 </div>
                 {editorMode !== 'add' && providerNames.length > 0 && (
@@ -1616,7 +1601,9 @@ export function SettingsModal({
 
                 {providerNames.map((name) => {
                   const entry = catalog.providers[name]
-                  const hasCred = Boolean(view?.savedKeys.includes(name) || entry.apiKeyEnv)
+                  const hasCred = entry.apiKeyEnv
+                    ? Boolean(view?.availableCredentials?.includes(name))
+                    : Boolean(view?.savedKeys.includes(name))
                   const providerProfiles = Object.entries(catalog.profiles).filter(([, p]) => p.provider === name)
                   const isEditingThis = editorMode === 'edit' && editingProviderId === name
 
@@ -1636,7 +1623,7 @@ export function SettingsModal({
                             />
                             <strong className="text-[13.5px] font-semibold text-ink">{name}</strong>
                             <span className={statusPill}>{protocolBadge(entry.protocol)}</span>
-                            {entry.apiKeyEnv && <span className={statusPill}>env:{entry.apiKeyEnv}</span>}
+                            {entry.apiKeyEnv && <span className={statusPill}>{t(hasCred ? 'Server credential' : 'Server credential unavailable')}</span>}
                           </div>
                           <small className="mt-1 block truncate font-mono text-[11.5px] text-ink-muted">{entry.baseURL}</small>
                         </div>
@@ -1862,18 +1849,6 @@ export function SettingsModal({
                           </div>
                         ))}
                       </div>
-                      <label className={formFieldCls}>{t('Inherited environment variables')}
-                        <input
-                          className={cn(fieldInput, 'font-mono text-[12.5px]')}
-                          value={mcpInheritEnv}
-                          disabled={busy}
-                          placeholder="GITHUB_TOKEN, PRIVATE_REGISTRY_TOKEN"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          onChange={(e) => setMcpInheritEnv(e.target.value)}
-                        />
-                        <span className="text-[11.5px] leading-[1.45] text-ink-muted">{t('Comma-separated names; only these extra parent variables are passed to the process.')}</span>
-                      </label>
                     </>
                   ) : (
                     <>

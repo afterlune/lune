@@ -33,13 +33,14 @@ type MCPServerSummary struct {
 }
 
 type WebConfigView struct {
-	Document          map[string]any              `json:"document"`
-	SavedKeys         []string                    `json:"savedKeys"`
-	HasMCP            bool                        `json:"hasMCP"`
-	MCPServers        map[string]MCPServerSummary `json:"mcpServers,omitempty"`
-	CanSaveSecrets    bool                        `json:"canSaveSecrets"`
-	SecretStorage     string                      `json:"secretStorage"`
-	InheritedProfiles []string                    `json:"inheritedProfiles"`
+	Document             map[string]any              `json:"document"`
+	SavedKeys            []string                    `json:"savedKeys"`
+	AvailableCredentials []string                    `json:"availableCredentials"`
+	HasMCP               bool                        `json:"hasMCP"`
+	MCPServers           map[string]MCPServerSummary `json:"mcpServers,omitempty"`
+	CanSaveSecrets       bool                        `json:"canSaveSecrets"`
+	SecretStorage        string                      `json:"secretStorage"`
+	InheritedProfiles    []string                    `json:"inheritedProfiles"`
 }
 
 type WebConfigImport struct {
@@ -345,16 +346,25 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 		return WebConfigView{}, err
 	}
 	savedKeys := make([]string, 0, len(cat.providers))
+	availableCredentials := make([]string, 0, len(cat.providers))
 	for name := range cat.providers {
+		if envName, _ := cat.providers[name]["apiKeyEnv"].(string); envName != "" {
+			if strings.TrimSpace(os.Getenv(envName)) != "" {
+				availableCredentials = append(availableCredentials, name)
+			}
+			continue
+		}
 		ok, err := s.hasWebSecret(normalized, "provider:"+name)
 		if err != nil {
 			return WebConfigView{}, err
 		}
 		if ok {
 			savedKeys = append(savedKeys, name)
+			availableCredentials = append(availableCredentials, name)
 		}
 	}
 	sort.Strings(savedKeys)
+	sort.Strings(availableCredentials)
 	mcpJSON, hasMCP, err := s.readWebSecret(normalized, "mcp")
 	if err != nil {
 		return WebConfigView{}, err
@@ -383,13 +393,14 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 		storage = "encrypted"
 	}
 	return WebConfigView{
-		Document:          doc,
-		SavedKeys:         savedKeys,
-		HasMCP:            hasMCP,
-		MCPServers:        mcpSummaries,
-		CanSaveSecrets:    true,
-		SecretStorage:     storage,
-		InheritedProfiles: inheritedProfiles,
+		Document:             doc,
+		SavedKeys:            savedKeys,
+		AvailableCredentials: availableCredentials,
+		HasMCP:               hasMCP,
+		MCPServers:           mcpSummaries,
+		CanSaveSecrets:       true,
+		SecretStorage:        storage,
+		InheritedProfiles:    inheritedProfiles,
 	}, nil
 }
 
@@ -588,9 +599,6 @@ func (s *Store) resolvedWebConfigMap(scope string, doc map[string]any, pending m
 			}
 			delete(item, "apiKeyEnv")
 			val := os.Getenv(envName)
-			if strings.TrimSpace(val) == "" {
-				return nil, fmt.Errorf("set %s in the lune web environment or provide an API key", envName)
-			}
 			item["apiKey"] = val
 		} else {
 			key, ok, err := readSecret("provider:" + name)

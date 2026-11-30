@@ -242,8 +242,11 @@ func TestMigrateLegacyWorkspacesFromConnectionsAndRecent(t *testing.T) {
 	canon1, _ := canonicalWorkspacePath(dir1, true)
 	canon2, _ := canonicalWorkspacePath(dir2, true)
 
-	// Simulate an older DB before migration ran by clearing workspaces and inserting legacy rows.
+	// Simulate an older DB before migration ran by clearing current rows and its marker.
 	if _, err := store.db.Exec(`DELETE FROM workspaces`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM app_settings WHERE key = ?`, workspaceMigrationKey); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.Exec(`INSERT INTO web_connections(mode, address, name, touched, session) VALUES('local', ?, 'dir1', 1000, 's-1')`, canon1); err != nil {
@@ -266,5 +269,39 @@ func TestMigrateLegacyWorkspacesFromConnectionsAndRecent(t *testing.T) {
 	}
 	if len(list) != 2 || list[0].Path != canon2 || list[1].Path != canon1 || list[0].LastSessionID != "s-2" {
 		t.Fatalf("migrated workspaces = %#v", list)
+	}
+}
+
+func TestWorkspaceMigrationDoesNotRepopulateAfterUserClearsList(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "settings.db")
+	store, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	if _, err := store.EnsureWorkspace(workspace, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO web_connections(mode, address, name, touched, session) VALUES('local', ?, 'legacy', 1000, 'old')`, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM workspaces`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	list, err := reopened.ListWorkspaces(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("cleared workspaces were repopulated: %#v", list)
 	}
 }

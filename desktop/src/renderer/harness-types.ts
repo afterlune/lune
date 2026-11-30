@@ -74,6 +74,7 @@ export interface SessionSummary {
   settings: {
     modelProfile: string
     reasoningEffort?: string
+    permissionMode?: string
     contextWindow?: number
     autoCompact?: boolean
     autoCompactThreshold?: number
@@ -345,6 +346,7 @@ export interface ReviewContext {
   materialsDigest: string
   status?: string
   stale?: boolean
+  evidenceVerified?: boolean
 }
 
 export interface TaskDiagnosisContext {
@@ -355,6 +357,7 @@ export interface TaskDiagnosisContext {
   evidenceDigest: string
   status?: string
   stale?: boolean
+  evidenceVerified?: boolean
 }
 
 export interface HistoryAttachment {

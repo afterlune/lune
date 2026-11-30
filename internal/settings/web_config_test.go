@@ -213,6 +213,60 @@ func TestWebConfigProviderOriginChangeRequiresCredentialChoice(t *testing.T) {
 	}
 }
 
+func TestWebConfigMissingServerCredentialCanBeReplacedInUI(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	const envName = "LUNE_TEST_MISSING_PROVIDER_KEY"
+	t.Setenv(envName, "")
+	document := func(provider map[string]any) map[string]any {
+		return map[string]any{"models": map[string]any{
+			"providers":      map[string]any{"test": provider},
+			"profiles":       map[string]any{"chat": map[string]any{"provider": "test", "model": "test-model"}},
+			"defaultProfile": "chat",
+		}}
+	}
+
+	if err := store.SaveWebConfig("", document(map[string]any{
+		"protocol": "responses", "baseURL": "https://api.example.test/v1", "apiKeyEnv": envName,
+	}), ""); err != nil {
+		t.Fatalf("saving a legacy environment credential with a missing variable = %v", err)
+	}
+	view, err := store.WebConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.AvailableCredentials) != 0 {
+		t.Fatalf("missing server credential reported available: %#v", view.AvailableCredentials)
+	}
+	if len(view.SavedKeys) != 0 {
+		t.Fatalf("legacy environment credential reported as a saved database key: %#v", view.SavedKeys)
+	}
+	if _, _, err := store.EffectiveWebConfig(""); err != nil {
+		t.Fatalf("missing environment credential should not block settings load: %v", err)
+	}
+
+	if err := store.SaveWebConfig("", document(map[string]any{
+		"protocol": "responses", "baseURL": "https://api.example.test/v1", "apiKey": "entered-in-ui",
+	}), ""); err != nil {
+		t.Fatalf("replacing missing server credential with an API key = %v", err)
+	}
+	config, _, err := store.EffectiveWebConfig("")
+	if err != nil || config.Models.Providers["test"].APIKey != "entered-in-ui" {
+		t.Fatalf("replacement API key = %q, err=%v", config.Models.Providers["test"].APIKey, err)
+	}
+	view, err = store.WebConfig("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.AvailableCredentials) != 1 || view.AvailableCredentials[0] != "test" {
+		t.Fatalf("replacement credential availability = %#v", view.AvailableCredentials)
+	}
+}
+
 func TestWebImportAndConnectionsPersistence(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
 	if err != nil {
