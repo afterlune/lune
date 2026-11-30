@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,7 +105,10 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 	}
 
 	if interactive {
-		logPath := filepath.Join(workspace, ".lune", "agent.log")
+		logPath, err := tuiAgentLogPath(workspace)
+		if err != nil {
+			return fmt.Errorf("resolve TUI log path: %w", err)
+		}
 		logFile, err := newRotatingLogWriter(logPath, tuiLogMaxBytes, tuiLogBackupCount)
 		if err != nil {
 			return fmt.Errorf("open TUI log: %w", err)
@@ -257,7 +262,7 @@ func workspaceCoreConfig(workspace string, diagnostics io.Writer) (core.Config, 
 	if err != nil {
 		return core.Config{}, err
 	}
-	helperPath := findSandboxHelper(workspace)
+	helperPath := findSandboxHelper()
 	// Core owns the sandbox decision, including LUNE_SANDBOX/LUNE_NO_SANDBOX, so the
 	// host only forwards the explicit flag.
 	var toolchainRoots []string
@@ -317,20 +322,33 @@ func loadUserProjectConfigWithDiagnostics(diagnostics io.Writer) (core.ProjectCo
 	return projectConfig, configPath, nil
 }
 
-func findSandboxHelper(workspace string) string {
+func findSandboxHelper() string {
 	helperName := "lune-sandbox"
 	if runtime.GOOS == "windows" {
 		helperName += ".exe"
 	}
 	if executablePath, err := os.Executable(); err == nil {
 		installedPath := filepath.Join(filepath.Dir(executablePath), helperName)
-		if info, err := os.Stat(installedPath); err == nil && !info.IsDir() {
+		if info, err := os.Stat(installedPath); err == nil && info.Mode().IsRegular() {
 			return installedPath
 		}
 	}
-	workspacePath := filepath.Join(workspace, "bin", helperName)
-	if info, err := os.Stat(workspacePath); err == nil && !info.IsDir() {
-		return workspacePath
-	}
 	return ""
+}
+
+func tuiAgentLogPath(workspace string) (string, error) {
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return "", err
+	}
+	canonical := filepath.Clean(abs)
+	if resolved, resolveErr := filepath.EvalSymlinks(canonical); resolveErr == nil {
+		canonical = resolved
+	}
+	digest := sha256.Sum256([]byte(canonical))
+	configDirectory, err := settings.UserSettingsDirectory()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(configDirectory, "logs", "tui-"+hex.EncodeToString(digest[:])+".log"), nil
 }

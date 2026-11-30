@@ -703,6 +703,10 @@ function summarizeMCPServers(rawJSON: string): Record<string, MCPServerSummary> 
       const envKeys = Object.keys(entry.env as Record<string, unknown>).sort()
       if (envKeys.length) summary.envKeys = envKeys
     }
+    if (Array.isArray(entry.inheritEnv)) {
+      const inheritEnv = entry.inheritEnv.filter((name): name is string => typeof name === 'string')
+      if (inheritEnv.length) summary.inheritEnv = inheritEnv
+    }
     if (typeof entry.url === 'string' && entry.url) summary.url = entry.url
     if (typeof entry.clientMetadataURL === 'string' && entry.clientMetadataURL) summary.clientMetadataURL = entry.clientMetadataURL
     out[name] = summary
@@ -718,7 +722,7 @@ function mergeMCPServers(incoming: Json, existingJSON?: string): Json {
   const out: Json = Object.create(null)
   for (const [name, rawEntry] of Object.entries(incoming)) {
     const entry = asObject(rawEntry)
-    checkFields(entry, ['transport', 'command', 'args', 'env', 'keepEnvKeys', 'url', 'clientMetadataURL'], `mcpServers[${JSON.stringify(name)}]`)
+    checkFields(entry, ['transport', 'command', 'args', 'env', 'inheritEnv', 'keepEnvKeys', 'url', 'clientMetadataURL'], `mcpServers[${JSON.stringify(name)}]`)
     const clean: Json = { ...entry }
     const keepKeys = Array.isArray(clean.keepEnvKeys) ? clean.keepEnvKeys.filter((k): k is string => typeof k === 'string') : []
     delete clean.keepEnvKeys

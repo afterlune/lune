@@ -37,6 +37,9 @@ func newRotatingLogWriter(path string, maxBytes int64, backups int) (*rotatingLo
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, fmt.Errorf("create log directory: %w", err)
 	}
+	if err := secureLogDirectory(filepath.Dir(path)); err != nil {
+		return nil, fmt.Errorf("secure log directory: %w", err)
+	}
 	w := &rotatingLogWriter{path: path, maxBytes: maxBytes, backups: backups}
 	if err := w.openCurrent(); err != nil {
 		return nil, err
@@ -98,6 +101,11 @@ func (w *rotatingLogWriter) rotate() error {
 }
 
 func (w *rotatingLogWriter) rotateFiles() error {
+	for _, path := range append([]string{w.path}, w.backupPaths()...) {
+		if _, err := checkedRegularLog(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
 	if w.backups == 0 {
 		if err := os.Remove(w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -119,10 +127,21 @@ func (w *rotatingLogWriter) backupPath(index int) string {
 	return fmt.Sprintf("%s.%d", w.path, index)
 }
 
+func (w *rotatingLogWriter) backupPaths() []string {
+	paths := make([]string, 0, w.backups)
+	for index := 1; index <= w.backups; index++ {
+		paths = append(paths, w.backupPath(index))
+	}
+	return paths
+}
+
 func moveIfPresent(source, target string) error {
-	if _, err := os.Stat(source); errors.Is(err, os.ErrNotExist) {
+	if _, err := checkedRegularLog(source); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
+		return err
+	}
+	if _, err := checkedRegularLog(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -139,6 +158,10 @@ func (w *rotatingLogWriter) reopenAfterRotationError() error {
 }
 
 func (w *rotatingLogWriter) openCurrent() error {
+	pathInfo, err := checkedRegularLog(w.path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	file, err := os.OpenFile(w.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -148,7 +171,42 @@ func (w *rotatingLogWriter) openCurrent() error {
 		_ = file.Close()
 		return err
 	}
+	actualPathInfo, err := os.Lstat(w.path)
+	if err != nil {
+		_ = file.Close()
+		return err
+	}
+	if !actualPathInfo.Mode().IsRegular() || !os.SameFile(actualPathInfo, info) || pathInfo != nil && !os.SameFile(pathInfo, info) {
+		_ = file.Close()
+		return fmt.Errorf("log path %q changed or is not a regular file", w.path)
+	}
+	if err := file.Chmod(0600); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("set log file permissions: %w", err)
+	}
 	w.file = file
 	w.size = info.Size()
 	return nil
+}
+
+func secureLogDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return fmt.Errorf("log directory %q must be a real directory", path)
+	}
+	return os.Chmod(path, 0700)
+}
+
+func checkedRegularLog(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("log path %q must be a regular file, not a symlink or special file", path)
+	}
+	return info, nil
 }

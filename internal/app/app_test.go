@@ -26,6 +26,24 @@ func TestUseTUIRequiresBothStreamsToBeTerminals(t *testing.T) {
 	}
 }
 
+func TestTUIAgentLogPathIsPrivateAndWorkspaceScoped(t *testing.T) {
+	workspace := t.TempDir()
+	first, err := tuiAgentLogPath(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := tuiAgentLogPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(first) != filepath.Dir(second) || filepath.Base(first) == filepath.Base(second) {
+		t.Fatalf("workspace log paths = %q and %q, want different names in one private log directory", first, second)
+	}
+	if strings.Contains(first, workspace) || !strings.HasPrefix(filepath.Base(first), "tui-") {
+		t.Fatalf("log path exposes workspace path or has unexpected name: %q", first)
+	}
+}
+
 func TestA2AModeReachesListenerWithoutTTYOrPrompt(t *testing.T) {
 	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"https://example.invalid","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test-model"}},"defaultProfile":"primary"},"runtime":{}}`)
 	// An invalid numeric port exercises server-mode selection and Core setup

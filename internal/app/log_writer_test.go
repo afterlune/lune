@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -133,6 +134,87 @@ func TestNewRotatingLogWriterReturnsOpenErrors(t *testing.T) {
 	}
 	if _, err := newRotatingLogWriter(filepath.Join(t.TempDir(), "agent.log"), 0, 3); err == nil {
 		t.Fatal("newRotatingLogWriter accepted a non-positive size limit")
+	}
+}
+
+func TestRotatingLogWriterRejectsSymlinkAndKeepsTargetUntouched(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.log")
+	link := filepath.Join(dir, "agent.log")
+	if err := os.WriteFile(target, []byte("private target"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := newRotatingLogWriter(link, 1024, 1); err == nil {
+		t.Fatal("newRotatingLogWriter accepted a symlink")
+	}
+	assertLogContents(t, target, "private target")
+}
+
+func TestRotatingLogWriterRejectsSymlinkBackupDuringRotation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.log")
+	target := filepath.Join(t.TempDir(), "outside.log")
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("outside"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path+".1"); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	writer, err := newRotatingLogWriter(path, 2, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte("new")); err == nil {
+		t.Fatal("rotation accepted a symlink backup")
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertLogContents(t, target, "outside")
+}
+
+func TestRotatingLogWriterRejectsSymlinkDirectory(t *testing.T) {
+	parent := t.TempDir()
+	targetDirectory := t.TempDir()
+	logDirectory := filepath.Join(parent, "logs")
+	if err := os.Symlink(targetDirectory, logDirectory); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if _, err := newRotatingLogWriter(filepath.Join(logDirectory, "agent.log"), 1024, 1); err == nil {
+		t.Fatal("newRotatingLogWriter accepted a symlink directory")
+	}
+	if _, err := os.Stat(filepath.Join(targetDirectory, "agent.log")); !os.IsNotExist(err) {
+		t.Fatalf("log was created through symlink directory: stat error = %v", err)
+	}
+}
+
+func TestRotatingLogWriterTightensExistingFilePermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose POSIX permission bits")
+	}
+	path := filepath.Join(t.TempDir(), "agent.log")
+	if err := os.WriteFile(path, []byte("existing"), 0666); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := newRotatingLogWriter(path, 1024, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0600 {
+		t.Fatalf("log permissions = %04o, want 0600", got)
 	}
 }
 

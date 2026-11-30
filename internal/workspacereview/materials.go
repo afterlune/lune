@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -21,12 +22,19 @@ import (
 const (
 	// gitTimeout bounds every git call so a hung repository cannot block a
 	// workspace review forever.
-	gitTimeout = 5 * time.Second
+	gitTimeout = 10 * time.Second
+	// maxGitOutput caps the bytes captured from one Git subprocess.
+	maxGitOutput = 8 << 20
 	// maxUntrackedFileBytes caps one untracked file copied into the materials.
 	maxUntrackedFileBytes int64 = 1 << 20
 	// maxMaterialsBytes caps the whole collection so a review cannot flood the
 	// model context.
 	maxMaterialsBytes = 8 << 20
+)
+
+var (
+	ErrGitTimeout     = errors.New("git timed out")
+	ErrGitOutputLimit = errors.New("git output exceeded 8 MiB")
 )
 
 type MaterialsSnapshot struct {
@@ -95,8 +103,8 @@ func CollectMaterialsSnapshot(workspace, requestedPath string) (MaterialsSnapsho
 		name string
 		args []string
 	}{
-		{name: "Unstaged changes", args: append([]string{"diff", "--no-ext-diff", "--unified=3"}, pathArgs()...)},
-		{name: "Staged changes", args: append([]string{"diff", "--cached", "--no-ext-diff", "--unified=3"}, pathArgs()...)},
+		{name: "Unstaged changes", args: append([]string{"diff", "--no-ext-diff", "--no-textconv", "--unified=3"}, pathArgs()...)},
+		{name: "Staged changes", args: append([]string{"diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=3"}, pathArgs()...)},
 	} {
 		raw, err := git(diff.args...)
 		if err != nil {
@@ -228,20 +236,73 @@ func trimPartialRune(data []byte) []byte {
 	return data
 }
 
-// runGit runs one git command bounded by gitTimeout.
-func runGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+// RunGit runs one Git command with bounded duration and captured output.
+func RunGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	capture := &boundedGitOutput{limit: maxGitOutput, cancel: cancel}
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = directory
-	out, err := cmd.CombinedOutput()
+	cmd.Stdout = capture
+	cmd.Stderr = capture
+	err := cmd.Run()
+	if capture.Exceeded() {
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), ErrGitOutputLimit)
+	}
+	out := capture.Bytes()
 	if err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("git %s timed out after %s", strings.Join(args, " "), gitTimeout)
+			return nil, fmt.Errorf("git %s: %w after %s", strings.Join(args, " "), ErrGitTimeout, gitTimeout)
 		}
 		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return out, nil
+}
+
+func runGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
+	return RunGit(ctx, directory, args...)
+}
+
+type boundedGitOutput struct {
+	mu       sync.Mutex
+	buffer   bytes.Buffer
+	limit    int
+	cancel   context.CancelFunc
+	exceeded bool
+}
+
+func (w *boundedGitOutput) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	remaining := w.limit - w.buffer.Len()
+	if remaining > 0 {
+		if remaining > len(data) {
+			remaining = len(data)
+		}
+		_, _ = w.buffer.Write(data[:remaining])
+	}
+	if remaining < len(data) && !w.exceeded {
+		w.exceeded = true
+		w.cancel()
+	}
+	// Drain the pipe until CommandContext kills git, without retaining bytes
+	// after the cap has been reached.
+	return len(data), nil
+}
+
+func (w *boundedGitOutput) Bytes() []byte {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buffer.Bytes()
+}
+
+func (w *boundedGitOutput) Exceeded() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.exceeded
 }
 
 func splitDiffFiles(raw string) []string {

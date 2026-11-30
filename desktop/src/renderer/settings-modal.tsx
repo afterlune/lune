@@ -304,6 +304,7 @@ export function SettingsModal({
   const [mcpCommand, setMcpCommand] = useState('')
   const [mcpArgs, setMcpArgs] = useState<string[]>([])
   const [mcpEnvRows, setMcpEnvRows] = useState<Array<{ id: string; key: string; value: string; saved: boolean }>>([])
+  const [mcpInheritEnv, setMcpInheritEnv] = useState('')
   const [mcpURL, setMcpURL] = useState('')
   const [mcpClientMetadataURL, setMcpClientMetadataURL] = useState('')
 
@@ -895,6 +896,7 @@ export function SettingsModal({
       command: summary.command || '',
       ...(summary.args?.length ? { args: summary.args } : {}),
       ...(summary.envKeys?.length ? { keepEnvKeys: summary.envKeys } : {}),
+      ...(summary.inheritEnv?.length ? { inheritEnv: summary.inheritEnv } : {}),
     }
   }
 
@@ -909,6 +911,7 @@ export function SettingsModal({
     setMcpCommand('')
     setMcpArgs([])
     setMcpEnvRows([])
+    setMcpInheritEnv('')
     setMcpURL('')
     setMcpClientMetadataURL('')
   }
@@ -926,6 +929,7 @@ export function SettingsModal({
     setMcpCommand(entry.command || '')
     setMcpArgs([...(entry.args ?? [])])
     setMcpEnvRows((entry.envKeys ?? []).map((key) => ({ id: `${name}:${key}`, key, value: '', saved: true })))
+    setMcpInheritEnv((entry.inheritEnv ?? []).join(', '))
     setMcpURL(entry.url || '')
     setMcpClientMetadataURL(entry.clientMetadataURL || '')
   }
@@ -943,6 +947,13 @@ export function SettingsModal({
     if (mcpTransport === 'stdio') {
       if (!mcpCommand.trim()) { setError(t('Command is required for stdio transport.')); return }
       const args = mcpArgs.map((a) => a.trim()).filter(Boolean)
+      const inheritEnv = mcpInheritEnv.split(',').map((name) => name.trim()).filter(Boolean)
+      const inheritedNames = new Set<string>()
+      for (const key of inheritEnv) {
+        const normalized = key.toLowerCase()
+        if (inheritedNames.has(normalized)) { setError(`${t('Duplicate inherited environment variable')}: ${key}`); return }
+        inheritedNames.add(normalized)
+      }
       const keepEnvKeys: string[] = []
       const env: Record<string, string> = {}
       const seenKeys = new Set<string>()
@@ -960,6 +971,7 @@ export function SettingsModal({
         transport: 'stdio',
         command: mcpCommand.trim(),
         ...(args.length ? { args } : {}),
+        ...(inheritEnv.length ? { inheritEnv } : {}),
         ...(keepEnvKeys.length ? { keepEnvKeys } : {}),
         ...(Object.keys(env).length ? { env } : {}),
       }
@@ -1850,6 +1862,18 @@ export function SettingsModal({
                           </div>
                         ))}
                       </div>
+                      <label className={formFieldCls}>{t('Inherited environment variables')}
+                        <input
+                          className={cn(fieldInput, 'font-mono text-[12.5px]')}
+                          value={mcpInheritEnv}
+                          disabled={busy}
+                          placeholder="GITHUB_TOKEN, PRIVATE_REGISTRY_TOKEN"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          onChange={(e) => setMcpInheritEnv(e.target.value)}
+                        />
+                        <span className="text-[11.5px] leading-[1.45] text-ink-muted">{t('Comma-separated names; only these extra parent variables are passed to the process.')}</span>
+                      </label>
                     </>
                   ) : (
                     <>

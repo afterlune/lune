@@ -73,7 +73,7 @@ PowerShell 构建使用 `$env:LUNE_EMBED_WEB = '1'` 后运行 `./scripts/build.p
 部署 Core 的 `serve` 端点和 HTTPS 静态站点。Core 的令牌文件必须包含非空随机令牌，证书应由浏览器信任：
 
 ```sh
-lune-core serve --workspace /path/to/workspace --listen 0.0.0.0:18092 \
+lune-core serve --workspace /path/to/workspace --config /path/to/config.json --listen 0.0.0.0:18092 \
   --tls-cert /path/to/server.crt --tls-key /path/to/server.key \
   --token-file /path/to/runtime.token \
   --web-origins https://app.example.com

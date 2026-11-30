@@ -2,10 +2,12 @@ package workspacereview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -104,6 +106,65 @@ func TestRunGitSurfacesCommandFailures(t *testing.T) {
 		t.Fatal("expected a failure outside a repository")
 	} else if !strings.Contains(err.Error(), "git rev-parse --git-dir") {
 		t.Fatalf("expected the failed command in the error, got %v", err)
+	}
+}
+
+func TestRunGitBoundsCapturedOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script")
+	}
+	bin := t.TempDir()
+	git := filepath.Join(bin, "git")
+	if err := os.WriteFile(git, []byte("#!/bin/sh\nprintf '%09000000d' 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+
+	out, err := RunGit(context.Background(), t.TempDir(), "status")
+	if !errors.Is(err, ErrGitOutputLimit) {
+		t.Fatalf("RunGit output error = %v, want %v", err, ErrGitOutputLimit)
+	}
+	if len(out) != 0 {
+		t.Fatalf("RunGit returned %d output bytes after exceeding the cap", len(out))
+	}
+}
+
+func TestCollectMaterialsDoesNotRunGitTextconv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX textconv script")
+	}
+	workspace := initReviewRepository(t)
+	file := filepath.Join(workspace, "payload.bin")
+	marker := filepath.Join(t.TempDir(), "textconv-ran")
+	textconv := filepath.Join(t.TempDir(), "textconv.sh")
+	if err := os.WriteFile(textconv, []byte("#!/bin/sh\nprintf invoked > '"+marker+"'\ncat \"$1\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, ".gitattributes"), []byte("*.bin diff=unsafe\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte{0, 1, 2}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"config", "diff.unsafe.textconv", textconv},
+		{"add", ".gitattributes", "payload.bin"},
+		{"commit", "-m", "add binary file"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = workspace
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, output)
+		}
+	}
+	if err := os.WriteFile(file, []byte{0, 3, 4}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CollectMaterials(workspace, ""); err != nil {
+		t.Fatalf("CollectMaterials: %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("git textconv ran unexpectedly: marker stat error = %v", err)
 	}
 }
 

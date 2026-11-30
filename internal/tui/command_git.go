@@ -2,24 +2,17 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/afterlune/lune/internal/terminaltext"
 	"github.com/afterlune/lune/internal/workspacereview"
 	core "github.com/afterlune/luneCore"
 )
 
-// workspaceGitTimeout bounds every git call the diff viewer runs. A hung git
-// must never leave the interface without an answer.
-const workspaceGitTimeout = 5 * time.Second
-
-// errWorkspaceGitTimeout reports a git call abandoned because it outlived
-// workspaceGitTimeout.
-var errWorkspaceGitTimeout = errors.New("git timed out")
+// errWorkspaceGitTimeout is the shared timeout sentinel used by Git viewers.
+var errWorkspaceGitTimeout = workspacereview.ErrGitTimeout
 
 // diffLoadedMsg carries the result of the asynchronous workspace diff.
 type diffLoadedMsg struct {
@@ -71,7 +64,7 @@ func (m *tuiModel) openDiffModal(targetPath string) (tea.Model, tea.Cmd) {
 // nothing to show.
 func (m *tuiModel) handleDiffLoaded(msg diffLoadedMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
-		m.addSystemEntry("Failed to run git diff: " + msg.err.Error())
+		m.addSystemEntry("Failed to run git diff: " + terminaltext.Sanitize(msg.err.Error()))
 		m.updateLayout()
 		return m, nil
 	}
@@ -98,7 +91,7 @@ func (m *tuiModel) handleDiffLoaded(msg diffLoadedMsg) (tea.Model, tea.Cmd) {
 // loadWorkspaceDiff reads the working tree diff and falls back to the staged
 // diff when the working tree is clean.
 func loadWorkspaceDiff(ctx context.Context, workspace, targetPath string) ([]DiffFile, error) {
-	args := []string{"diff"}
+	args := []string{"diff", "--no-ext-diff", "--no-textconv"}
 	if targetPath != "" {
 		args = append(args, "--", targetPath)
 	}
@@ -108,7 +101,7 @@ func loadWorkspaceDiff(ctx context.Context, workspace, targetPath string) ([]Dif
 	}
 	diffText := strings.TrimSpace(out)
 	if diffText == "" && targetPath == "" {
-		stagedOut, stagedErr := runWorkspaceGit(ctx, workspace, "diff", "--cached")
+		stagedOut, stagedErr := runWorkspaceGit(ctx, workspace, "diff", "--cached", "--no-ext-diff", "--no-textconv")
 		if stagedErr == nil {
 			diffText = strings.TrimSpace(stagedOut)
 		}
@@ -116,21 +109,14 @@ func loadWorkspaceDiff(ctx context.Context, workspace, targetPath string) ([]Dif
 	if diffText == "" {
 		return nil, nil
 	}
-	return parseGitDiff(diffText), nil
+	return parseGitDiff(terminaltext.Sanitize(diffText)), nil
 }
 
 // runWorkspaceGit runs one git command bounded by workspaceGitTimeout.
 func runWorkspaceGit(ctx context.Context, workspace string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, workspaceGitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = workspace
-	out, err := cmd.CombinedOutput()
+	out, err := workspacereview.RunGit(ctx, workspace, args...)
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("git %s: %w after %s", strings.Join(args, " "), errWorkspaceGitTimeout, workspaceGitTimeout)
-		}
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return string(out), nil
 }
@@ -166,7 +152,7 @@ func (m *tuiModel) handleReviewMaterials(msg reviewMaterialsMsg) (tea.Model, tea
 		return m, nil
 	}
 	if msg.err != nil {
-		m.addSystemEntry("Could not prepare workspace review: " + msg.err.Error())
+		m.addSystemEntry("Could not prepare workspace review: " + terminaltext.Sanitize(msg.err.Error()))
 		m.updateLayout()
 		return m, nil
 	}

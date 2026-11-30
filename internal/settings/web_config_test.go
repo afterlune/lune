@@ -334,9 +334,10 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	err = store.SaveWebConfig("", map[string]any{
 		"mcpServers": map[string]any{
 			"local": map[string]any{
-				"transport": "stdio",
-				"command":   "npx",
-				"args":      []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
+				"transport":  "stdio",
+				"command":    "npx",
+				"args":       []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
+				"inheritEnv": []string{"HOME", "WORK_API_TOKEN"},
 				"env": map[string]any{
 					"API_TOKEN": "s3cr3t-value",
 					"MODE":      "prod",
@@ -364,6 +365,9 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 		len(localSummary.EnvKeys) != 2 || localSummary.EnvKeys[0] != "API_TOKEN" || localSummary.EnvKeys[1] != "MODE" {
 		t.Fatalf("unexpected local summary: %#v", localSummary)
 	}
+	if len(localSummary.InheritEnv) != 2 || localSummary.InheritEnv[0] != "HOME" || localSummary.InheritEnv[1] != "WORK_API_TOKEN" {
+		t.Fatalf("unexpected inherited environment summary: %#v", localSummary.InheritEnv)
+	}
 	rawView, _ := json.Marshal(view)
 	if contains := string(rawView); contains == "" || jsonStringContains(contains, "s3cr3t-value") {
 		t.Fatalf("WebConfig leaked MCP env secret value: %s", contains)
@@ -376,6 +380,7 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 				"transport":   "stdio",
 				"command":     "npx",
 				"args":        []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
+				"inheritEnv":  []string{"HOME", "WORK_API_TOKEN"},
 				"keepEnvKeys": []string{"API_TOKEN"},
 				"env": map[string]any{
 					"NEW_VAR": "1",
@@ -397,6 +402,9 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	gotEnv := cfg.MCPServers["local"].Env
 	if gotEnv["API_TOKEN"] != "s3cr3t-value" || gotEnv["NEW_VAR"] != "1" || len(gotEnv) != 2 {
 		t.Fatalf("merged MCP env = %#v, want API_TOKEN + NEW_VAR only", gotEnv)
+	}
+	if got := cfg.MCPServers["local"].InheritEnv; len(got) != 2 || got[0] != "HOME" || got[1] != "WORK_API_TOKEN" {
+		t.Fatalf("merged MCP inheritEnv = %#v, want preserved selected names", got)
 	}
 
 	// Saving models without mcpServers preserves existing MCP configuration.

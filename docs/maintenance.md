@@ -87,7 +87,7 @@ exec /opt/lune/bin/lune "$@"
 
 ## 生成文件和仓库卫生
 
-`bin/`、`agent.log`、`sessions.db` 与项目工作区下的 `.lune/` 属于构建产物或运行数据，应由 `.gitignore` 排除，不要提交到仓库。
+`bin/`、`sessions.db` 与项目工作区下的 `.lune/` 属于构建产物或运行数据，应由 `.gitignore` 排除，不要提交到仓库。TUI 日志保存在用户配置目录的 `logs/` 中，不写入工作区。
 
 ## 大文件维护
 

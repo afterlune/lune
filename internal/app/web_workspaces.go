@@ -243,7 +243,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		ExclusiveState:        !s.sharedState,
 		Logger:                slog.Default(),
 		PersonalInstructions:  engram.Instructions(projectConfig.MCPServers),
-		SandboxHelperPath:     findSandboxHelper(canonical),
+		SandboxHelperPath:     findSandboxHelper(),
 		ProjectConfig:         &projectConfig,
 		CommandToolchainPaths: toolchainRoots,
 	}

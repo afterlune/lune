@@ -27,6 +27,7 @@ type MCPServerSummary struct {
 	Command           string   `json:"command,omitempty"`
 	Args              []string `json:"args,omitempty"`
 	EnvKeys           []string `json:"envKeys,omitempty"`
+	InheritEnv        []string `json:"inheritEnv,omitempty"`
 	URL               string   `json:"url,omitempty"`
 	ClientMetadataURL string   `json:"clientMetadataURL,omitempty"`
 }
@@ -423,6 +424,13 @@ func summarizeMCPServers(rawJSON string) map[string]MCPServerSummary {
 			sort.Strings(keys)
 			summary.EnvKeys = keys
 		}
+		if rawInherited, ok := entry["inheritEnv"].([]any); ok {
+			for _, value := range rawInherited {
+				if name, ok := value.(string); ok {
+					summary.InheritEnv = append(summary.InheritEnv, name)
+				}
+			}
+		}
 		if u, ok := entry["url"].(string); ok && u != "" {
 			summary.URL = u
 		}
@@ -454,7 +462,7 @@ func mergeIncomingMCPServers(incoming map[string]any, existingJSON string) (map[
 		if err != nil {
 			return nil, err
 		}
-		if err := checkAllowedFields(entry, []string{"transport", "command", "args", "env", "keepEnvKeys", "url", "clientMetadataURL"}, fmt.Sprintf("mcpServers[%q]", name)); err != nil {
+		if err := checkAllowedFields(entry, []string{"transport", "command", "args", "env", "inheritEnv", "keepEnvKeys", "url", "clientMetadataURL"}, fmt.Sprintf("mcpServers[%q]", name)); err != nil {
 			return nil, err
 		}
 		clean := cloneMap(entry)

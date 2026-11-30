@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	core "github.com/afterlune/luneCore"
+	"github.com/coder/websocket"
 )
 
 func TestWebTerminalEndpoint(t *testing.T) {

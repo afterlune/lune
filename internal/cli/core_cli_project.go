@@ -3,11 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
+	"strings"
+
+	"github.com/afterlune/lune/internal/terminaltext"
 	"github.com/afterlune/lune/internal/workspacereview"
 	core "github.com/afterlune/luneCore"
-	"io"
-	"os/exec"
-	"strings"
 )
 
 func handleCoreCLIDiff(workspace, line string, stdout, stderr io.Writer) {
@@ -20,16 +21,14 @@ func handleCoreCLIDiff(workspace, line string, stdout, stderr io.Writer) {
 	for _, diff := range []struct {
 		name string
 		args []string
-	}{{"Unstaged changes", append([]string{"diff", "--no-ext-diff"}, pathArgs...)}, {"Staged changes", append([]string{"diff", "--cached", "--no-ext-diff"}, pathArgs...)}} {
-		cmd := exec.CommandContext(context.Background(), "git", diff.args...)
-		cmd.Dir = workspace
-		out, err := cmd.CombinedOutput()
+	}{{"Unstaged changes", append([]string{"diff", "--no-ext-diff", "--no-textconv"}, pathArgs...)}, {"Staged changes", append([]string{"diff", "--cached", "--no-ext-diff", "--no-textconv"}, pathArgs...)}} {
+		out, err := workspacereview.RunGit(context.Background(), workspace, diff.args...)
 		if err != nil {
-			fmt.Fprintf(stderr, "error: git %s: %v\n", diff.args[0], err)
+			fmt.Fprintf(stderr, "error: git %s: %s\n", diff.args[0], terminaltext.Sanitize(err.Error()))
 			return
 		}
 		if trimmed := strings.TrimSpace(string(out)); trimmed != "" {
-			sections = append(sections, "### "+diff.name+"\n"+trimmed)
+			sections = append(sections, "### "+diff.name+"\n"+terminaltext.Sanitize(trimmed))
 		}
 	}
 	if len(sections) == 0 {
@@ -43,7 +42,7 @@ func handleCoreCLIReview(runtime cliRuntime, workspace, line string, watchKeys k
 	path := strings.TrimSpace(strings.TrimPrefix(line, "/review"))
 	materials, changed, err := workspacereview.CollectMaterials(workspace, path)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: prepare workspace review: %v\n", err)
+		fmt.Fprintf(stderr, "error: prepare workspace review: %s\n", terminaltext.Sanitize(err.Error()))
 		return nil
 	}
 	if !changed {
