@@ -42,8 +42,8 @@ func (t goalTool) Run(ctx context.Context, arguments json.RawMessage) publictool
 
 func (c *Core) registerGoalTools() error {
 	registrations, err := tool.HostToolRegistrations([]publictool.Registration{
-		{Tool:goalTool{core:c}, Metadata:publictool.Metadata{Category:publictool.Category{Name:"goal", Description:"Inspect and complete the current persistent user goal."}, PermissionClass:publictool.PermissionSessionControl, ReadOnly:true, AlwaysVisible:true}},
-		{Tool:goalTool{core:c, update:true}, Metadata:publictool.Metadata{Category:publictool.Category{Name:"goal", Description:"Inspect and complete the current persistent user goal."}, PermissionClass:publictool.PermissionSessionControl, ReadOnly:false, AlwaysVisible:true}},
+		{Tool:goalTool{core:c}, Metadata:publictool.Metadata{Category:publictool.Category{Name:"goal", Description:"Inspect and complete the current persistent user goal."}, PermissionClass:publictool.PermissionSessionControl, ReadOnly:true, AlwaysVisible:false}},
+		{Tool:goalTool{core:c, update:true}, Metadata:publictool.Metadata{Category:publictool.Category{Name:"goal", Description:"Inspect and complete the current persistent user goal."}, PermissionClass:publictool.PermissionSessionControl, ReadOnly:false, AlwaysVisible:false}},
 	})
 	if err != nil { return err }
 	for _, registration := range registrations { if err := c.registry.Register(registration); err != nil { return err } }

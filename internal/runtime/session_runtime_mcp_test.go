@@ -188,7 +188,7 @@ func TestSessionRuntimeMCPHostAPIs(t *testing.T) {
 	if image, ok := readMessage.Content.Parts[1].(publicmodel.InputImage); !ok || !strings.HasSuffix(image.ImageURL, imageData) {
 		t.Fatalf("resource image = %#v", readMessage.Content.Parts[1])
 	}
-	if definitions := client.registry.DefinitionsForCategory("mcp"); len(definitions) != 1 {
+	if definitions := client.registry.DefinitionsForCategory("mcp:docs"); len(definitions) != 1 {
 		t.Fatalf("host prompt/resource APIs changed the registered MCP tools: %#v", definitions)
 	}
 	if _, err := runtime.ListMCPPrompts(context.Background(), "missing"); err == nil {

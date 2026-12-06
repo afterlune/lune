@@ -23,7 +23,7 @@ func (a *Agent) visibleTools(state State, permissionMode string) ([]model.Respon
 		}
 		return definitions
 	}
-	if a.categorized == nil {
+	if len(a.currentCategories()) == 0 {
 		definitions := a.visibleDefinitions(a.tools.Definitions(), permissionMode, state.PlanMode)
 		definitions = addRuntimeTools(definitions)
 		return definitions, toolNames(definitions), nil
@@ -49,15 +49,23 @@ func (a *Agent) visibleTools(state State, permissionMode string) ([]model.Respon
 	return definitions, toolNames(definitions), nil
 }
 
+func (a *Agent) currentCategories() []model.ToolCategory {
+	if a.categorized == nil {
+		return nil
+	}
+	return a.categorized.Categories()
+}
+
 func (a *Agent) visibleCategories(state State, permissionMode string, planMode bool) []model.ToolCategory {
 	categories, _ := a.visibleCategoriesWithDefs(state, permissionMode, planMode)
 	return categories
 }
 
 func (a *Agent) visibleCategoriesWithDefs(state State, permissionMode string, planMode bool) ([]model.ToolCategory, map[string][]model.ResponseTool) {
+	allCategories := a.currentCategories()
 	var categories []model.ToolCategory
-	categoryDefs := make(map[string][]model.ResponseTool, len(a.categories))
-	for _, category := range a.categories {
+	categoryDefs := make(map[string][]model.ResponseTool, len(allCategories))
+	for _, category := range allCategories {
 		deferred := model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category.Name))
 		defs := a.visibleDefinitions(deferred, permissionMode, planMode)
 		if len(defs) == 0 {
@@ -113,7 +121,7 @@ func (a *Agent) categoryForTool(name string) string {
 			return meta.Category.Name
 		}
 	}
-	for _, category := range a.categories {
+	for _, category := range a.currentCategories() {
 		for _, definition := range a.categorized.DefinitionsForCategory(category.Name) {
 			if function, ok := definition.(model.FunctionTool); ok && function.Name == name {
 				return category.Name

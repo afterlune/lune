@@ -103,7 +103,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			"visible_tools", state.VisibleTools,
 			"expected_category", expectedCategory,
 		)
-		message := unavailableToolMessage(call.Name, expectedCategory, a.categorized != nil)
+		message := unavailableToolMessage(call.Name, expectedCategory, len(a.currentCategories()) > 0)
 		if expectedCategory != "" {
 			message = fmt.Sprintf("Tool %q, which is not visible in this request, is unavailable under the current permissions, Plan mode or runtime availability. Do not retry category discovery for this tool while that restriction remains.", call.Name)
 		}
@@ -128,7 +128,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			return transition, nil
 		}
 		output = *result
-	case a.categorized != nil && call.Name == model.CategorySelectorName:
+	case len(a.currentCategories()) > 0 && call.Name == model.CategorySelectorName:
 		permissionMode := state.PermissionOverride
 		if permissionMode == "" && a.options.CurrentPermissionMode != nil {
 			permissionMode = a.options.CurrentPermissionMode()

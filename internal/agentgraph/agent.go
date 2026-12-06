@@ -30,7 +30,6 @@ type Agent struct {
 	requester   Requester
 	tools       model.ToolExecutor
 	categorized model.CategorizedToolExecutor
-	categories  []model.ToolCategory
 	options     AgentOptions
 }
 
@@ -74,10 +73,7 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 
 	agent := &Agent{requester: requester, tools: tools, options: options}
 	if categorized, ok := tools.(model.CategorizedToolExecutor); ok {
-		agent.categories = categorized.Categories()
-		if len(agent.categories) > 0 {
-			agent.categorized = categorized
-		}
+		agent.categorized = categorized
 	}
 
 	workflow := graph.New[State](modelNode)

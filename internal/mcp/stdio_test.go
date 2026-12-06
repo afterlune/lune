@@ -157,7 +157,7 @@ func TestManagerRestartsExitedStdioForFutureCallsOnly(t *testing.T) {
 	if err := manager.Enable("local"); err != nil {
 		t.Fatal(err)
 	}
-	definitions := registry.DefinitionsForCategory("mcp")
+	definitions := registry.DefinitionsForCategory("mcp:local")
 	if len(definitions) != 1 {
 		t.Fatalf("initial tools = %#v", definitions)
 	}
@@ -175,7 +175,7 @@ func TestManagerRestartsExitedStdioForFutureCallsOnly(t *testing.T) {
 	if status := manager.List()[0]; !status.Connected {
 		t.Fatalf("server not restarted for a later call: %#v", status)
 	}
-	definitions = registry.DefinitionsForCategory("mcp")
+	definitions = registry.DefinitionsForCategory("mcp:local")
 	second := definitions[0].(model.FunctionTool)
 	secondResult := registry.ExecuteCall(context.Background(), model.OutputFunctionCall{CallID: "second", Name: second.Name, Arguments: `{}`})
 	if secondResult.Output.Text != nil || !strings.Contains(outputText(secondResult.Output), "call completed") {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	projectconfig "github.com/afterlune/luneCore/internal/config"
@@ -91,12 +92,12 @@ func (manager *Manager) connectServer(ctx context.Context, name string, force bo
 		return fmt.Errorf("MCP server %q has unsupported transport %q", name, config.Transport)
 	}
 	instance := &serverInstance{client: client, config: config, owner: manager, hostOperations: make(map[uint64]context.CancelCauseFunc)}
-	instance.category = model.ToolCategory{Name: "mcp", Description: "Tools provided by enabled MCP servers."}
 	tools, err := manager.listTools(ctx, name, instance)
 	if err != nil {
 		_ = client.Close()
 		return err
 	}
+	instance.category = mcpServerCategory(name, tools)
 	instance.tools = tools
 	manager.mu.Lock()
 	if manager.closed || manager.generations[name] != generation || ctx.Err() != nil {
@@ -164,5 +165,47 @@ func (manager *Manager) unregister(instance *serverInstance) {
 	}
 	for _, remote := range instance.tools {
 		manager.registry.Unregister(remote.registeredID)
+	}
+}
+
+func mcpCategoryName(serverName string) string {
+	return "mcp:" + strings.TrimSpace(serverName)
+}
+
+func mcpServerCategory(serverName string, tools []*remoteTool) model.ToolCategory {
+	name := mcpCategoryName(serverName)
+	if len(tools) == 0 {
+		return model.ToolCategory{
+			Name:        name,
+			Description: fmt.Sprintf("MCP server %q (0 tools).", serverName),
+		}
+	}
+	unit := "tools"
+	if len(tools) == 1 {
+		unit = "tool"
+	}
+	const maxPreviewTools = 6
+	const maxPreviewChars = 140
+	var preview strings.Builder
+	included := 0
+	for _, remote := range tools {
+		if included >= maxPreviewTools {
+			break
+		}
+		if included > 0 && preview.Len()+2+len(remote.remoteName) > maxPreviewChars {
+			break
+		}
+		if included > 0 {
+			preview.WriteString(", ")
+		}
+		preview.WriteString(remote.remoteName)
+		included++
+	}
+	if included < len(tools) {
+		preview.WriteString(", ...")
+	}
+	return model.ToolCategory{
+		Name:        name,
+		Description: fmt.Sprintf("MCP server %q (%d %s): %s.", serverName, len(tools), unit, preview.String()),
 	}
 }

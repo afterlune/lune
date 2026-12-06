@@ -78,7 +78,7 @@ func TestManagerInvalidatesDiscoveryOnDisableOrClose(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("discovery cancellation blocked")
 			}
-			if len(manager.registry.DefinitionsForCategory("mcp")) != 0 {
+			if len(manager.registry.DefinitionsForCategory("mcp:local")) != 0 {
 				t.Fatal("invalidated discovery registered tools")
 			}
 			manager.mu.Lock()
@@ -160,7 +160,7 @@ func TestManagerConcurrentReconnectDoesNotReplayTool(t *testing.T) {
 	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("disconnected calls were replayed")
 	}
-	definition := manager.registry.DefinitionsForCategory("mcp")[0].(model.FunctionTool)
+	definition := manager.registry.DefinitionsForCategory("mcp:local")[0].(model.FunctionTool)
 	output := manager.registry.ExecuteCall(context.Background(), model.OutputFunctionCall{Name: definition.Name, CallID: "next", Arguments: `{}`})
 	if !strings.Contains(outputText(output.Output), "call completed") {
 		t.Fatalf("next call=%s", outputText(output.Output))

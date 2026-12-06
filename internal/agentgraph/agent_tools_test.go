@@ -624,3 +624,97 @@ func TestAgentGraphPlanModeExcludesInactiveCommandCategory(t *testing.T) {
 		t.Fatalf("plan mode category selector should advertise files: %s", selectorFn.Description)
 	}
 }
+
+func TestAgentDiscoversDynamicallyRegisteredCategories(t *testing.T) {
+	readFile := &namedRecordingTool{name: "read_file"}
+	registry, err := tool.NewRegistry(
+		tool.ToolRegistration{
+			Tool: readFile,
+			Metadata: model.ToolMetadata{
+				Category:        model.ToolCategory{Name: "files", Description: "Workspace files."},
+				PermissionClass: model.ToolPermissionWorkspaceRead,
+				ReadOnly:        true,
+				AlwaysVisible:   true,
+			},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"select_alpha","name":"select_tool_category","arguments":"{\"category\":\"mcp:alpha\"}"}]}`),
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"call_alpha","name":"alpha_tool","arguments":"{}"}]}`),
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
+	}}
+	agent, err := New(requester, registry)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	alphaTool := &namedRecordingTool{name: "alpha_tool"}
+	betaTool := &namedRecordingTool{name: "beta_tool"}
+	if err := registry.Register(tool.ToolRegistration{
+		Tool: alphaTool,
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "mcp:alpha", Description: "Alpha MCP server (1 tool): alpha_tool."},
+			PermissionClass: model.ToolPermissionNetwork,
+			ReadOnly:        true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(tool.ToolRegistration{
+		Tool: betaTool,
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "mcp:beta", Description: "Beta MCP server (1 tool): beta_tool."},
+			PermissionClass: model.ToolPermissionNetwork,
+			ReadOnly:        true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := memory.New[State](graph.JSONClone[State])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, result, err := agent.Start(context.Background(), "dynamic-cats", nil, model.NewResponseInputText("use alpha"), TaskOptions{}, store, graph.Options{})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if result.Status != graph.StatusCompleted || alphaTool.calls != 1 || betaTool.calls != 0 {
+		t.Fatalf("status=%v alpha=%d beta=%d", result.Status, alphaTool.calls, betaTool.calls)
+	}
+	req0Tools := toolNames(requester.requests[0].Tools)
+	if !contains(req0Tools, "read_file") || !contains(req0Tools, model.CategorySelectorName) || contains(req0Tools, "alpha_tool") || contains(req0Tools, "beta_tool") {
+		t.Fatalf("request 1 visible tools = %v", req0Tools)
+	}
+	var selectorDef model.FunctionTool
+	for _, rt := range requester.requests[0].Tools {
+		if fn, ok := rt.(model.FunctionTool); ok && fn.Name == model.CategorySelectorName {
+			selectorDef = fn
+		}
+	}
+	if !strings.Contains(selectorDef.Description, "mcp:alpha") || !strings.Contains(selectorDef.Description, "mcp:beta") {
+		t.Fatalf("selector did not expose dynamic MCP categories: %s", selectorDef.Description)
+	}
+	req1Tools := toolNames(requester.requests[1].Tools)
+	if !contains(req1Tools, "alpha_tool") || contains(req1Tools, "beta_tool") {
+		t.Fatalf("request 2 visible tools = %v, want alpha_tool only", req1Tools)
+	}
+
+	registry.Unregister("alpha_tool")
+	afterTools, _, err := agent.visibleTools(State{AgentID: "lead"}, "")
+	if err != nil {
+		t.Fatalf("visibleTools after unregister: %v", err)
+	}
+	for _, rt := range afterTools {
+		if fn, ok := rt.(model.FunctionTool); ok && fn.Name == model.CategorySelectorName {
+			if strings.Contains(fn.Description, "mcp:alpha") || !strings.Contains(fn.Description, "mcp:beta") {
+				t.Fatalf("selector after unregister = %s", fn.Description)
+			}
+		}
+	}
+}

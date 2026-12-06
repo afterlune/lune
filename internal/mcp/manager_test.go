@@ -128,7 +128,7 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 	if err := manager.Enable("docs"); err != nil {
 		t.Fatal(err)
 	}
-	definitions := registry.DefinitionsForCategory("mcp")
+	definitions := registry.DefinitionsForCategory("mcp:docs")
 	if len(definitions) != 1 {
 		t.Fatalf("MCP definitions = %d", len(definitions))
 	}
@@ -184,7 +184,7 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 	if got := manager.List(); len(got) != 1 || !got[0].Connected || !got[0].Enabled || got[0].ToolCount != 1 {
 		t.Fatalf("server status after reconnect = %#v", got)
 	}
-	if definitions := registry.DefinitionsForCategory("mcp"); len(definitions) != 1 {
+	if definitions := registry.DefinitionsForCategory("mcp:docs"); len(definitions) != 1 {
 		t.Fatalf("reconnect registered duplicate definitions: %#v", definitions)
 	}
 	if strings.Join(calls, ",") != "tools/list,tools/call,resources/read,tools/list" {
@@ -193,7 +193,7 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 	if err := manager.Disable("docs"); err != nil {
 		t.Fatal(err)
 	}
-	if definitions := registry.DefinitionsForCategory("mcp"); len(definitions) != 0 {
+	if definitions := registry.DefinitionsForCategory("mcp:docs"); len(definitions) != 0 {
 		t.Fatalf("disabled server left definitions: %#v", definitions)
 	}
 }
@@ -276,7 +276,7 @@ func TestHTTPManagerRetriesMRTRWithNewIDAndOpaqueRequestState(t *testing.T) {
 	if err := manager.Enable("login"); err != nil {
 		t.Fatal(err)
 	}
-	definition := registry.DefinitionsForCategory("mcp")[0].(model.FunctionTool)
+	definition := registry.DefinitionsForCategory("mcp:login")[0].(model.FunctionTool)
 	output := registry.ExecuteCall(model.WithAgentID(context.Background(), "lead"), model.OutputFunctionCall{
 		CallID: "call-login", Name: definition.Name, Arguments: `{}`,
 	})
@@ -285,6 +285,73 @@ func TestHTTPManagerRetriesMRTRWithNewIDAndOpaqueRequestState(t *testing.T) {
 	}
 	if interactions != 1 || toolCalls != 2 {
 		t.Fatalf("round trips: interactions=%d tool calls=%d", interactions, toolCalls)
+	}
+}
+
+func TestManagerRegistersPerServerMCPCategories(t *testing.T) {
+	alphaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var message testRPCRequest
+		if err := json.NewDecoder(request.Body).Decode(&message); err != nil {
+			t.Errorf("decode alpha request: %v", err)
+			return
+		}
+		writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
+			map[string]any{"name": "alpha_ping", "inputSchema": map[string]any{"type": "object"}},
+			map[string]any{"name": "alpha_fetch", "inputSchema": map[string]any{"type": "object"}},
+		}})
+	}))
+	defer alphaServer.Close()
+
+	betaServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var message testRPCRequest
+		if err := json.NewDecoder(request.Body).Decode(&message); err != nil {
+			t.Errorf("decode beta request: %v", err)
+			return
+		}
+		writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
+			map[string]any{"name": "beta_click", "inputSchema": map[string]any{"type": "object"}},
+		}})
+	}))
+	defer betaServer.Close()
+
+	registry := testRegistry(t)
+	manager, err := NewManager(Options{
+		Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: registry,
+		Servers: map[string]projectconfig.MCPServerConfig{
+			"alpha": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: alphaServer.URL},
+			"beta":  {Transport: projectconfig.MCPTransportStreamableHTTP, URL: betaServer.URL},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(context.Background())
+	if err := manager.Enable("alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Enable("beta"); err != nil {
+		t.Fatal(err)
+	}
+	if defs := registry.DefinitionsForCategory("mcp"); len(defs) != 0 {
+		t.Fatalf("monolithic mcp category unexpectedly has definitions: %#v", defs)
+	}
+	if defs := registry.DefinitionsForCategory("mcp:alpha"); len(defs) != 2 {
+		t.Fatalf("mcp:alpha definitions = %d, want 2", len(defs))
+	}
+	if defs := registry.DefinitionsForCategory("mcp:beta"); len(defs) != 1 {
+		t.Fatalf("mcp:beta definitions = %d, want 1", len(defs))
+	}
+	byName := map[string]model.ToolCategory{}
+	for _, cat := range registry.Categories() {
+		byName[cat.Name] = cat
+	}
+	alphaCat, ok := byName["mcp:alpha"]
+	if !ok || !strings.Contains(alphaCat.Description, "2 tools") || !strings.Contains(alphaCat.Description, "alpha_ping") {
+		t.Fatalf("mcp:alpha category = %#v, %v", alphaCat, ok)
+	}
+	betaCat, ok := byName["mcp:beta"]
+	if !ok || !strings.Contains(betaCat.Description, "1 tool") || !strings.Contains(betaCat.Description, "beta_click") {
+		t.Fatalf("mcp:beta category = %#v, %v", betaCat, ok)
 	}
 }
 
