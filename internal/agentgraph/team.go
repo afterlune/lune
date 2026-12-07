@@ -74,14 +74,27 @@ func (a *Agent) mergeTeam(ctx context.Context, _ graph.CallInfo, parent State, b
 		return State{}, errors.New("team join lost its originating tool call")
 	}
 	call := parent.PendingCalls[parent.PendingIndex]
-	output := model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("%s\nDelegation remaining for this agent: %d; maximum depth: %d.", formatTeamResults(results), parent.Execution.MaxTeamChildrenPerAgent-parent.TeamChildrenCreated, parent.Execution.MaxTeamDepth))}
+	output := model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(formatTeamDispatchOutput(parent, results))}
 	parent = appendToolOutput(parent, output)
-	parent.TeamAssignments, parent.TeamDispatchID = nil, ""
-	parent.TeamBranchModes = nil
-	parent.TeamMinimumSuccesses = 0
-	parent.TeamDispatchMode = ""
-	parent.TeamForkBaseInput = nil
+	parent = clearTeamDispatchState(parent)
 	return parent, nil
+}
+
+func formatTeamDispatchOutput(parent State, results []TeamMemberResult) string {
+	return fmt.Sprintf("%s\nDelegation remaining for this agent: %d; maximum depth: %d.",
+		formatTeamResults(results),
+		parent.Execution.MaxTeamChildrenPerAgent-parent.TeamChildrenCreated,
+		parent.Execution.MaxTeamDepth,
+	)
+}
+
+func clearTeamDispatchState(state State) State {
+	state.TeamAssignments, state.TeamDispatchID = nil, ""
+	state.TeamBranchModes = nil
+	state.TeamMinimumSuccesses = 0
+	state.TeamDispatchMode = ""
+	state.TeamForkBaseInput = nil
+	return state
 }
 
 func (a *Agent) teamQuorumReached(parent State, branches []graph.BranchResult[State]) bool {

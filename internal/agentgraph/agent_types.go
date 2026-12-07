@@ -17,6 +17,7 @@ const ModelRecoveryContinuation = "model_recovery"
 const CommandCompletionBlocker = "running_commands"
 const ExecutionBlockerContinuation = "execution_blocker"
 const TokenBudgetContinuation = "token_budget"
+const SubagentDispatchContinuation = "subagent_dispatch"
 
 // CurrentTaskSettingsVersion identifies the task-settings snapshot stored in checkpoints.
 const CurrentTaskSettingsVersion = 13
@@ -53,12 +54,42 @@ type TeamAssignment struct {
 }
 
 type TeamMemberResult struct {
-	ID          string
-	Model       string
-	Provider    string
-	ContextMode string
-	Text        string
-	Error       string
+	ID          string `json:"id"`
+	Model       string `json:"model,omitempty"`
+	Provider    string `json:"provider,omitempty"`
+	ContextMode string `json:"context_mode,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+// PendingSubagentDispatch describes a suspended dispatch_team wait awaiting
+// external or remote subagent completion.
+type PendingSubagentDispatch struct {
+	DispatchID       string           `json:"dispatch_id"`
+	CallID           string           `json:"call_id"`
+	ParentAgentID    string           `json:"parent_agent_id"`
+	DispatchMode     string           `json:"dispatch_mode,omitempty"`
+	MinimumSuccesses int              `json:"minimum_successes,omitempty"`
+	Assignments      []TeamAssignment `json:"assignments"`
+	BranchModes      []string         `json:"branch_modes,omitempty"`
+	Depth            int              `json:"depth"`
+	MaxDepth         int              `json:"max_depth"`
+	PermissionMode   string           `json:"permission_mode,omitempty"`
+	PlanMode         bool             `json:"plan_mode,omitempty"`
+}
+
+// SubagentDispatchResponse is the durable continuation payload supplied when
+// resuming a suspended subagent dispatch wait.
+type SubagentDispatchResponse struct {
+	DispatchID string             `json:"dispatch_id"`
+	Results    []TeamMemberResult `json:"results"`
+}
+
+// AsyncTeamDispatcher may be implemented by TeamExecutor to offload subagent
+// branches asynchronously via SubagentDispatchContinuation instead of running
+// in-process luneGraph branches.
+type AsyncTeamDispatcher interface {
+	DispatchAsync(ctx context.Context, parent State, dispatch PendingSubagentDispatch, branches []State) (bool, error)
 }
 
 type teamCacheIdentity struct {
@@ -234,6 +265,9 @@ type State struct {
 	UserQuestions            []model.UserQuestionItem     `json:"user_questions,omitempty"`
 	UserAnswers              []model.UserQuestionResponse `json:"user_answers,omitempty"`
 	UserAnswerReady          bool                         `json:"user_answer_ready,omitempty"`
+	PendingSubagentDispatch  *PendingSubagentDispatch     `json:"pending_subagent_dispatch,omitempty"`
+	SubagentDispatchResults  []TeamMemberResult           `json:"subagent_dispatch_results,omitempty"`
+	SubagentDispatchReady    bool                         `json:"subagent_dispatch_ready,omitempty"`
 	TaskInput                json.RawMessage              `json:"task_input,omitempty"`
 	PendingSteeringInputs    []SteeringInput              `json:"pending_steering_inputs,omitempty"`
 	SteeringFinalizing       bool                         `json:"pending_steering_finalizing,omitempty"`

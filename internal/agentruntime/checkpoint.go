@@ -35,9 +35,9 @@ func (r *Responder) PendingStateForRunID(ctx context.Context, runID string) (age
 	return pendingStateForRunID(ctx, r.store, runID)
 }
 
-func (r *Responder) PendingUserQuestion(ctx context.Context, sessionID string) (PendingQuestion, bool, error) {
+func (r *Responder) loadPendingWaits(ctx context.Context, sessionID string) (graph.Checkpoint[agentgraph.State], []graph.PendingInvocation, error) {
 	if ctx == nil {
-		return PendingQuestion{}, false, errors.New("context is nil")
+		return graph.Checkpoint[agentgraph.State]{}, nil, errors.New("context is nil")
 	}
 	var cp graph.Checkpoint[agentgraph.State]
 	var pending []graph.PendingInvocation
@@ -46,37 +46,48 @@ func (r *Responder) PendingUserQuestion(ctx context.Context, sessionID string) (
 		var err error
 		cp, err = r.execution.Checkpoint()
 		if err != nil {
-			return PendingQuestion{}, false, err
+			return graph.Checkpoint[agentgraph.State]{}, nil, err
 		}
-	} else {
-		var err error
-		cp, err = r.store.Load(ctx, r.CheckpointID(sessionID))
-		if err != nil {
-			if errors.Is(err, checkpoint.ErrNotFound) {
-				return PendingQuestion{}, false, nil
-			}
-			return PendingQuestion{}, false, err
+		return cp, pending, nil
+	}
+	var err error
+	cp, err = r.store.Load(ctx, r.CheckpointID(sessionID))
+	if err != nil {
+		if errors.Is(err, checkpoint.ErrNotFound) {
+			return graph.Checkpoint[agentgraph.State]{}, nil, nil
 		}
-		for _, invocation := range cp.Invocations {
-			if invocation.Status == graph.InvocationWaiting {
-				pending = append(pending, graph.PendingInvocation{
-					InvocationID: invocation.ID, CallID: invocation.CallID, Node: invocation.Node, Continuation: invocation.Continuation,
-				})
-			}
+		return graph.Checkpoint[agentgraph.State]{}, nil, err
+	}
+	for _, invocation := range cp.Invocations {
+		if invocation.Status == graph.InvocationWaiting {
+			pending = append(pending, graph.PendingInvocation{
+				InvocationID: invocation.ID, CallID: invocation.CallID, Node: invocation.Node, Continuation: invocation.Continuation,
+			})
 		}
+	}
+	return cp, pending, nil
+}
+
+func findWaitInvocationState(cp graph.Checkpoint[agentgraph.State], wait graph.PendingInvocation) *agentgraph.State {
+	for index := range cp.Invocations {
+		invocation := &cp.Invocations[index]
+		if invocation.ID == wait.InvocationID && invocation.CallID == wait.CallID {
+			return &invocation.State
+		}
+	}
+	return nil
+}
+
+func (r *Responder) PendingUserQuestion(ctx context.Context, sessionID string) (PendingQuestion, bool, error) {
+	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
+	if err != nil {
+		return PendingQuestion{}, false, err
 	}
 	for _, wait := range pending {
 		if wait.Continuation != agentgraph.UserQuestionContinuation {
 			continue
 		}
-		var state *agentgraph.State
-		for index := range cp.Invocations {
-			invocation := &cp.Invocations[index]
-			if invocation.ID == wait.InvocationID && invocation.CallID == wait.CallID {
-				state = &invocation.State
-				break
-			}
-		}
+		state := findWaitInvocationState(cp, wait)
 		if state == nil {
 			continue
 		}
@@ -95,48 +106,16 @@ func (r *Responder) PendingUserQuestion(ctx context.Context, sessionID string) (
 // PendingToolApprovals returns all durable tool-approval waits recorded on
 // the session's active checkpoint.
 func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) ([]PendingApproval, error) {
-	if ctx == nil {
-		return nil, errors.New("context is nil")
-	}
-	var cp graph.Checkpoint[agentgraph.State]
-	var pending []graph.PendingInvocation
-	if r.execution != nil && r.runID() == r.CheckpointID(sessionID) {
-		pending = r.execution.Pending()
-		var err error
-		cp, err = r.execution.Checkpoint()
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		var err error
-		cp, err = r.store.Load(ctx, r.CheckpointID(sessionID))
-		if err != nil {
-			if errors.Is(err, checkpoint.ErrNotFound) {
-				return nil, nil
-			}
-			return nil, err
-		}
-		for _, invocation := range cp.Invocations {
-			if invocation.Status == graph.InvocationWaiting {
-				pending = append(pending, graph.PendingInvocation{
-					InvocationID: invocation.ID, CallID: invocation.CallID, Node: invocation.Node, Continuation: invocation.Continuation,
-				})
-			}
-		}
+	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
+	if err != nil {
+		return nil, err
 	}
 	var approvals []PendingApproval
 	for _, wait := range pending {
 		if wait.Continuation != agentgraph.ToolApprovalContinuation {
 			continue
 		}
-		var state *agentgraph.State
-		for index := range cp.Invocations {
-			invocation := &cp.Invocations[index]
-			if invocation.ID == wait.InvocationID && invocation.CallID == wait.CallID {
-				state = &invocation.State
-				break
-			}
-		}
+		state := findWaitInvocationState(cp, wait)
 		if state == nil || state.PendingApproval == nil {
 			continue
 		}
@@ -165,6 +144,41 @@ func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) 
 		})
 	}
 	return approvals, nil
+}
+
+// PendingSubagentDispatches returns all durable async subagent dispatch waits
+// recorded on the session's active checkpoint.
+func (r *Responder) PendingSubagentDispatches(ctx context.Context, sessionID string) ([]PendingSubagentDispatch, error) {
+	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var dispatches []PendingSubagentDispatch
+	for _, wait := range pending {
+		if wait.Continuation != agentgraph.SubagentDispatchContinuation {
+			continue
+		}
+		state := findWaitInvocationState(cp, wait)
+		if state == nil || state.PendingSubagentDispatch == nil {
+			continue
+		}
+		d := *state.PendingSubagentDispatch
+		d.Assignments = append([]agentgraph.TeamAssignment(nil), d.Assignments...)
+		d.BranchModes = append([]string(nil), d.BranchModes...)
+		id := d.DispatchID
+		if id == "" {
+			id = wait.CallID
+		}
+		dispatches = append(dispatches, PendingSubagentDispatch{
+			ID:           id,
+			RunID:        cp.RunID,
+			InvocationID: wait.InvocationID,
+			CallID:       wait.CallID,
+			ExecutionID:  state.ExecutionID,
+			Dispatch:     d,
+		})
+	}
+	return dispatches, nil
 }
 
 // CheckpointForSession uses luneGraph's durable completion contract: Store.Load

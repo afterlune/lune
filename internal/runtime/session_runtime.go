@@ -113,20 +113,22 @@ const (
 	PendingModelRecoveryRequest PendingRequestKind = "model_recovery"
 	PendingApproval             PendingRequestKind = "approval"
 	// PendingUserQuestion is a lead-agent clarification waiting for the host.
-	PendingUserQuestion     PendingRequestKind = "user_question"
-	PendingUserInteraction  PendingRequestKind = "user_interaction"
-	PendingToolRecovery     PendingRequestKind = "tool_recovery"
-	PendingExecutionBlocker PendingRequestKind = "execution_blocker"
+	PendingUserQuestion          PendingRequestKind = "user_question"
+	PendingUserInteraction       PendingRequestKind = "user_interaction"
+	PendingToolRecovery          PendingRequestKind = "tool_recovery"
+	PendingExecutionBlocker      PendingRequestKind = "execution_blocker"
+	PendingSubagentDispatchRequest PendingRequestKind = "subagent_dispatch"
 )
 
 type PendingRequest struct {
-	Kind          PendingRequestKind      `json:"kind"`
-	ModelRecovery *PendingModelRecovery   `json:"modelRecovery,omitempty"`
-	Approval      *ApprovalRequest        `json:"approval,omitempty"`
-	UserQuestion  *UserQuestionRequest    `json:"userQuestion,omitempty"`
-	Interaction   *UserInteractionRequest `json:"interaction,omitempty"`
-	ToolRecovery  *ToolRecoveryRequest    `json:"toolRecovery,omitempty"`
-	Blocker       *ExecutionBlocker       `json:"blocker,omitempty"`
+	Kind             PendingRequestKind      `json:"kind"`
+	ModelRecovery    *PendingModelRecovery   `json:"modelRecovery,omitempty"`
+	Approval         *ApprovalRequest        `json:"approval,omitempty"`
+	UserQuestion     *UserQuestionRequest    `json:"userQuestion,omitempty"`
+	Interaction      *UserInteractionRequest `json:"interaction,omitempty"`
+	ToolRecovery     *ToolRecoveryRequest    `json:"toolRecovery,omitempty"`
+	Blocker          *ExecutionBlocker       `json:"blocker,omitempty"`
+	SubagentDispatch *SubagentDispatchInfo   `json:"subagentDispatch,omitempty"`
 }
 
 // SessionRuntime is a handle to one session's turns, event log and pending

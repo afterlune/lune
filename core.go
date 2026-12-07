@@ -73,15 +73,17 @@ const (
 	EventExecutionBlocked         = coreruntime.EventExecutionBlocked
 	EventConfigReloaded           = coreruntime.EventConfigReloaded
 	EventMCPOverrideChanged       = coreruntime.EventMCPOverrideChanged
+	EventSubagentDispatchRequired = coreruntime.EventSubagentDispatchRequired
 )
 
 const (
-	PendingModelRecoveryRequest = coreruntime.PendingModelRecoveryRequest
-	PendingApproval             = coreruntime.PendingApproval
-	PendingUserQuestion         = coreruntime.PendingUserQuestion
-	PendingUserInteraction      = coreruntime.PendingUserInteraction
-	PendingToolRecovery         = coreruntime.PendingToolRecovery
-	PendingExecutionBlocker     = coreruntime.PendingExecutionBlocker
+	PendingModelRecoveryRequest    = coreruntime.PendingModelRecoveryRequest
+	PendingApproval                = coreruntime.PendingApproval
+	PendingUserQuestion            = coreruntime.PendingUserQuestion
+	PendingUserInteraction         = coreruntime.PendingUserInteraction
+	PendingToolRecovery            = coreruntime.PendingToolRecovery
+	PendingExecutionBlocker        = coreruntime.PendingExecutionBlocker
+	PendingSubagentDispatchRequest = coreruntime.PendingSubagentDispatchRequest
 )
 
 const (
@@ -295,6 +297,11 @@ type SubagentBranchPlan = coreruntime.SubagentBranchPlan
 type SubagentBranchInfo = coreruntime.SubagentBranchInfo
 type SubagentScheduler = coreruntime.SubagentScheduler
 type SubagentProviderResolver = coreruntime.SubagentProviderResolver
+type SubagentResult = coreruntime.SubagentResult
+type SubagentDispatchTask = coreruntime.SubagentDispatchTask
+type SubagentDispatchRequest = coreruntime.SubagentDispatchRequest
+type SubagentDispatchInfo = coreruntime.SubagentDispatchInfo
+type AsyncSubagentDispatcher = coreruntime.AsyncSubagentDispatcher
 
 type ContextCompactionRequest = coreruntime.ContextCompactionRequest
 type ContextCompactor = coreruntime.ContextCompactor

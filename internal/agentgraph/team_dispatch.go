@@ -45,6 +45,7 @@ func (a *Agent) dispatchTeam(ctx context.Context, state State, call model.Output
 	state.TeamDispatchMode = mode
 	state.TeamDispatchID = state.RunID + ":" + state.ExecutionID + ":" + dispatchCallID
 	branches := make([]graph.Branch[State], 0, len(assignments))
+	branchStates := make([]State, 0, len(assignments))
 	taskOptions := TaskOptions{
 		ExecutionID: state.ExecutionID, MaxToolRounds: state.MaxToolRounds,
 		ReasoningEffort: state.ReasoningEffort, PermissionOverride: state.PermissionOverride, PlanMode: state.PlanMode,
@@ -114,10 +115,38 @@ func (a *Agent) dispatchTeam(ctx context.Context, state State, call model.Output
 		branch.PlanMode = state.PlanMode
 		branch.PlanAuthorization = state.PlanAuthorization
 		branch.NoInteractiveDecisions = state.NoInteractiveDecisions
+		branchStates = append(branchStates, branch)
 		branches = append(branches, graph.Branch[State]{Target: teamModelNode, State: branch, EntryTimeout: a.options.Execution.TeamEntryTimeout})
 	}
 	state.TeamChildrenCreated += len(assignments)
 	clearTeamForkBase(&state)
+	if asyncDispatcher, ok := a.options.Team.(AsyncTeamDispatcher); ok {
+		pending := PendingSubagentDispatch{
+			DispatchID:       state.TeamDispatchID,
+			CallID:           call.CallID,
+			ParentAgentID:    state.AgentID,
+			DispatchMode:     mode,
+			MinimumSuccesses: quorum,
+			Assignments:      append([]TeamAssignment(nil), assignments...),
+			BranchModes:      append([]string(nil), state.TeamBranchModes...),
+			Depth:            state.TeamDepth + 1,
+			MaxDepth:         state.Execution.MaxTeamDepth,
+			PermissionMode:   state.PermissionOverride,
+			PlanMode:         state.PlanMode,
+		}
+		async, dispatchErr := asyncDispatcher.DispatchAsync(ctx, state, pending, branchStates)
+		if dispatchErr != nil {
+			return graph.Transition[State]{}, nil, dispatchErr
+		}
+		if async {
+			state.PendingSubagentDispatch = &pending
+			nextNode := toolNode
+			if state.TeamBranch {
+				nextNode = teamToolNode
+			}
+			return graph.Wait(state, SubagentDispatchContinuation, nextNode), nil, nil
+		}
+	}
 	return graph.FanOut(state, branches...), nil, nil
 }
 

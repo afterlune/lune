@@ -61,6 +61,26 @@ func HostToolRegistrations(registrations []publictool.Registration) ([]ToolRegis
 	return hostToolRegistrations(registrations, false, false)
 }
 
+// HostOverrideToolRegistrations converts host tools for runtime registration,
+// allowing built-in tool overrides while enforcing that command, command_status,
+// and command_stop are overridden together.
+func HostOverrideToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
+	commandOverrides := make(map[string]bool, 3)
+	for _, registration := range registrations {
+		if registration.Tool == nil {
+			continue
+		}
+		name := registration.Tool.Definition().Name
+		if name == "command" || name == "command_status" || name == "command_stop" {
+			commandOverrides[name] = true
+		}
+	}
+	if len(commandOverrides) != 0 && len(commandOverrides) != 3 {
+		return nil, fmt.Errorf("%w: command, command_status, and command_stop must be overridden together", publictool.ErrInvalidTool)
+	}
+	return hostToolRegistrations(registrations, false, true)
+}
+
 func MCPToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
 	return hostToolRegistrations(registrations, false, true)
 }

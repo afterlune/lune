@@ -34,6 +34,22 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		state = appendToolOutput(state, output)
 		return a.nextToolTransition(ctx, state)
 	}
+	if state.SubagentDispatchReady {
+		if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
+			return graph.Transition[State]{}, errors.New("subagent dispatch resume lost its originating tool call")
+		}
+		call := state.PendingCalls[state.PendingIndex]
+		output := model.InputFunctionCallOutput{
+			CallID: call.CallID,
+			Output: model.NewToolOutputText(formatTeamDispatchOutput(state, state.SubagentDispatchResults)),
+		}
+		state.PendingSubagentDispatch = nil
+		state.SubagentDispatchResults = nil
+		state.SubagentDispatchReady = false
+		state = clearTeamDispatchState(state)
+		state = appendToolOutput(state, output)
+		return a.nextToolTransition(ctx, state)
+	}
 	if state.PendingIndex == len(state.PendingCalls) && len(state.PendingCalls) > 0 {
 		state.ToolRounds++
 		state.PendingCalls = nil

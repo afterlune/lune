@@ -158,3 +158,43 @@ func (t *teamExecutor) Requester(ctx context.Context, state agentgraph.State) (a
 	requester.SetContextAgentUsageObserver(t.core.onAgentUsageContext)
 	return requester, nil
 }
+
+func (t *teamExecutor) DispatchAsync(ctx context.Context, parent agentgraph.State, dispatch agentgraph.PendingSubagentDispatch, branches []agentgraph.State) (bool, error) {
+	if t.scheduler == nil {
+		return false, nil
+	}
+	dispatcher, ok := t.scheduler.(AsyncSubagentDispatcher)
+	if !ok {
+		return false, nil
+	}
+	tasks := make([]SubagentDispatchTask, len(branches))
+	for i, branch := range branches {
+		tasks[i] = SubagentDispatchTask{
+			ID:                   branch.TeamTaskID,
+			AgentID:              branch.AgentID,
+			ModelProfile:         branch.ModelProfile,
+			Provider:             branch.Provider,
+			Model:                branch.Model,
+			Task:                 branch.TeamTask,
+			DispatchMode:         branch.TeamDispatchMode,
+			MaxToolRounds:        branch.MaxToolRounds,
+			ReasoningEffort:      branch.ReasoningEffort,
+			PersonalInstructions: branch.PersonalInstructions,
+		}
+	}
+	return dispatcher.Dispatch(ctx, SubagentDispatchRequest{
+		SessionID:        branchSessionID(ctx, parent.RunID),
+		RunID:            parent.RunID,
+		ExecutionID:      parent.ExecutionID,
+		DispatchID:       dispatch.DispatchID,
+		CallID:           dispatch.CallID,
+		ParentAgentID:    dispatch.ParentAgentID,
+		DispatchMode:     dispatch.DispatchMode,
+		MinimumSuccesses: dispatch.MinimumSuccesses,
+		Depth:            dispatch.Depth,
+		MaxDepth:         dispatch.MaxDepth,
+		PermissionMode:   dispatch.PermissionMode,
+		PlanMode:         dispatch.PlanMode,
+		Tasks:            tasks,
+	})
+}

@@ -44,6 +44,7 @@ const (
 	EventExecutionBlocked         EventKind = "execution_blocked"
 	EventConfigReloaded           EventKind = "config_reloaded"
 	EventMCPOverrideChanged       EventKind = "mcp_override_changed"
+	EventSubagentDispatchRequired EventKind = "subagent_dispatch_required"
 )
 
 // Event is a structured runtime notification. Arguments and response payloads
@@ -103,6 +104,7 @@ type Event struct {
 	ToolRecovery         *ToolRecoveryRequest      `json:"toolRecovery,omitempty"`
 	BlockerID            string                    `json:"blockerId,omitempty"`
 	BlockerTool          string                    `json:"blockerTool,omitempty"`
+	SubagentDispatch     *SubagentDispatchInfo     `json:"subagentDispatch,omitempty"`
 	MemoryStatus         string                    `json:"memoryStatus,omitempty"`
 	MemoryIDs            []string                  `json:"memoryIds,omitempty"`
 }

@@ -236,6 +236,71 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	return nil
 }
 
+// CompleteSubagentDispatch records results for a suspended async subagent
+// dispatch and schedules resumption of the owning session.
+func (c *Core) CompleteSubagentDispatch(ctx context.Context, sessionID, dispatchID string, results []SubagentResult) error {
+	if c == nil || ctx == nil || sessionID == "" || dispatchID == "" {
+		return errors.New("core, context, session id, and dispatch id are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dispatches, err := c.runtime.PendingSubagentDispatches(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("inspect pending subagent dispatches: %w", err)
+	}
+	var target agentruntime.PendingSubagentDispatch
+	var found bool
+	for _, candidate := range dispatches {
+		if candidate.ID == dispatchID {
+			target = candidate
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("subagent dispatch %q is no longer pending in this session", dispatchID)
+	}
+	payload, err := json.Marshal(agentgraph.SubagentDispatchResponse{
+		DispatchID: dispatchID,
+		Results:    append([]SubagentResult(nil), results...),
+	})
+	if err != nil {
+		return err
+	}
+	input := session.GraphResumeInput{
+		RunID:        target.RunID,
+		InvocationID: target.InvocationID,
+		CallID:       target.CallID,
+		Payload:      payload,
+	}
+	c.mu.Lock()
+	if c.closed || c.closing {
+		c.mu.Unlock()
+		return errors.New("core is closed")
+	}
+	state, known := c.activeTasks[sessionID]
+	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
+		c.mu.Unlock()
+		return fmt.Errorf("subagent dispatch %q is no longer pending in this session", dispatchID)
+	}
+	c.mu.Unlock()
+
+	if _, err := c.sessions.PutGraphResumeInput(c.withSessionLeaseContext(ctx, sessionID), sessionID, input); err != nil {
+		return err
+	}
+	if c.controlChannel != nil {
+		if pubErr := c.controlChannel.PublishControl(ctx, storage.ControlSignal{
+			Kind:      storage.ControlWakeQueue,
+			SessionID: sessionID,
+		}); pubErr != nil {
+			c.logger.Warn("publish subagent completion queue wakeup", "session_id", sessionID, "dispatch_id", dispatchID, "error", pubErr)
+		}
+	}
+	c.scheduleQueueDrain(sessionID)
+	return nil
+}
+
 func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, settings SessionSettings, profile model.ModelProfile, modelName string, taskOptions agentgraph.TaskOptions, expectedUpdatedAt time.Time, cancel context.CancelFunc) (string, error) {
 	if ctx == nil {
 		return "", errors.New("context is nil")

@@ -139,6 +139,17 @@ type PendingApproval struct {
 	Fingerprint      string
 }
 
+// PendingSubagentDispatch describes a durable async subagent dispatch wait
+// captured in a checkpoint.
+type PendingSubagentDispatch struct {
+	ID           string
+	RunID        string
+	InvocationID string
+	CallID       string
+	ExecutionID  string
+	Dispatch     agentgraph.PendingSubagentDispatch
+}
+
 func NewResponder(store graph.Store[agentgraph.State], limiter *graph.Limiter, logger *slog.Logger) *Responder {
 	if logger == nil {
 		logger = slog.Default()

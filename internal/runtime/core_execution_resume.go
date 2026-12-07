@@ -68,5 +68,6 @@ func isSupportedResumeContinuation(continuation string) bool {
 	return continuation == agentgraph.UserQuestionContinuation ||
 		continuation == agentgraph.ToolApprovalContinuation ||
 		continuation == agentgraph.ModelRecoveryContinuation ||
-		continuation == agentgraph.ExecutionBlockerContinuation
+		continuation == agentgraph.ExecutionBlockerContinuation ||
+		continuation == agentgraph.SubagentDispatchContinuation
 }

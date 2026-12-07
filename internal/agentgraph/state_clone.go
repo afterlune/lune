@@ -62,6 +62,13 @@ func cloneState(state State) (State, error) {
 		}
 	}
 	clone.UserAnswers = append([]model.UserQuestionResponse(nil), state.UserAnswers...)
+	if state.PendingSubagentDispatch != nil {
+		dispatch := *state.PendingSubagentDispatch
+		dispatch.Assignments = append([]TeamAssignment(nil), state.PendingSubagentDispatch.Assignments...)
+		dispatch.BranchModes = append([]string(nil), state.PendingSubagentDispatch.BranchModes...)
+		clone.PendingSubagentDispatch = &dispatch
+	}
+	clone.SubagentDispatchResults = append([]TeamMemberResult(nil), state.SubagentDispatchResults...)
 	if state.PendingApproval != nil {
 		approval := *state.PendingApproval
 		approval.Arguments = append(json.RawMessage(nil), state.PendingApproval.Arguments...)

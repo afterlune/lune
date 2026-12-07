@@ -25,6 +25,21 @@ func (c *Core) ReplaceToolGroup(source string, registrations []publictool.Regist
 	return c.registry.ReplaceGroup(source, converted)
 }
 
+// ReplaceToolGroupWithOverrides replaces a source's tools while allowing dynamic
+// overrides of built-in tools (atomically restored when the group is cleared).
+func (c *Core) ReplaceToolGroupWithOverrides(source string, registrations []publictool.Registration) error {
+	converted, err := tool.HostOverrideToolRegistrations(registrations)
+	if err != nil {
+		return err
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(registrations) != 0 && (c.closed || c.closing) {
+		return errors.New("core is closed")
+	}
+	return c.registry.ReplaceGroupWithOverrides(source, converted)
+}
+
 func (c *Core) replaceToolGroup(source string, registrations []publictool.Registration) error {
 	converted, err := tool.HostToolRegistrations(registrations)
 	if err != nil {

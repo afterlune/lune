@@ -40,6 +40,34 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, 
 		}
 		return nil
 	}
+	if len(outcome.SubagentDispatches) > 0 {
+		first := cloneSubagentDispatchInfo(outcome.SubagentDispatches[0])
+		firstEvent := Event{
+			Kind:             EventSubagentDispatchRequired,
+			SessionID:        queued.SessionID,
+			TaskID:           state.TaskID,
+			ExecutionID:      queued.ExecutionID,
+			AgentID:          first.ParentAgentID,
+			SubagentDispatch: &first,
+		}
+		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent)); err != nil {
+			return err
+		}
+		c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
+		c.notifyEventHub(queued.SessionID)
+		for i := 1; i < len(outcome.SubagentDispatches); i++ {
+			extra := cloneSubagentDispatchInfo(outcome.SubagentDispatches[i])
+			c.emitWithContext(ctx, Event{
+				Kind:             EventSubagentDispatchRequired,
+				SessionID:        queued.SessionID,
+				TaskID:           state.TaskID,
+				ExecutionID:      queued.ExecutionID,
+				AgentID:          extra.ParentAgentID,
+				SubagentDispatch: &extra,
+			})
+		}
+		return nil
+	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: state.TaskID, ExecutionID: queued.ExecutionID, QueueID: queued.QueueID, Status: TaskPaused, BudgetReason: outcome.BudgetReason, Err: errorString(outcome.Err), ContextWindow: state.ContextWindow, ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model}
 	failure, err := c.modelFailureArtifact(ctx, queued.SessionID)
 	if err != nil {

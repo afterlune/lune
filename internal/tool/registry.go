@@ -332,10 +332,25 @@ func (r *Registry) registerPrepared(registration ToolRegistration, definition mo
 	return nil
 }
 
+type groupOverrideMode int
+
+const (
+	groupOverrideNone groupOverrideMode = iota
+	groupOverrideMCP
+	groupOverrideHost
+)
+
 // ReplaceGroup validates and publishes a complete set in one registry update.
 // Tools that belong to any other group or were registered individually are reserved.
 func (r *Registry) ReplaceGroup(source string, registrations []ToolRegistration) error {
-	return r.replaceGroup(source, registrations, false)
+	return r.replaceGroup(source, registrations, groupOverrideNone)
+}
+
+// ReplaceGroupWithOverrides validates and publishes a host tool group that may
+// both add new custom tools and dynamically override built-in tools. Removing
+// or emptying the group restores overridden built-in defaults atomically.
+func (r *Registry) ReplaceGroupWithOverrides(source string, registrations []ToolRegistration) error {
+	return r.replaceGroup(source, registrations, groupOverrideHost)
 }
 
 // ReplaceMCPGroup lets an MCP server replace the built-in tools it has
@@ -344,10 +359,10 @@ func (r *Registry) ReplaceMCPGroup(serverName, source string, registrations []To
 	if serverName == "" || serverName != strings.TrimSpace(serverName) {
 		return errors.New("MCP server name must be nonempty and unpadded")
 	}
-	return r.replaceGroup(source, registrations, true)
+	return r.replaceGroup(source, registrations, groupOverrideMCP)
 }
 
-func (r *Registry) replaceGroup(source string, registrations []ToolRegistration, allowMCPOverrides bool) error {
+func (r *Registry) replaceGroup(source string, registrations []ToolRegistration, mode groupOverrideMode) error {
 	if source == "" || source != strings.TrimSpace(source) {
 		return errors.New("tool source must be nonempty and unpadded")
 	}
@@ -390,25 +405,28 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 	}
 	for i, registration := range registrations {
 		name := names[i]
-		if allowMCPOverrides && !strings.HasPrefix(name, "mcp__") {
+		if (mode == groupOverrideMCP && !strings.HasPrefix(name, "mcp__")) || mode == groupOverrideHost {
 			original, allowed := r.mcpDefaults[name]
 			if !allowed {
-				return fmt.Errorf("built-in tool %q is unavailable for MCP override", name)
-			}
-			for otherSource, groupNames := range r.groups {
-				if otherSource != source && slices.Contains(groupNames, name) {
-					return fmt.Errorf("built-in tool %q is already provided by another tool group", name)
+				if mode == groupOverrideMCP {
+					return fmt.Errorf("built-in tool %q is unavailable for MCP override", name)
 				}
+			} else {
+				for otherSource, groupNames := range r.groups {
+					if otherSource != source && slices.Contains(groupNames, name) {
+						return fmt.Errorf("built-in tool %q is already provided by another tool group", name)
+					}
+				}
+				staged.tools[name] = registration.Tool
+				switch name {
+				case "web_search", "web_fetch":
+				default:
+					definitions[i].Parameters = original.definition.Parameters
+					definitions[i].Strict = original.definition.Strict
+				}
+				staged.definitions[name] = definitions[i]
+				continue
 			}
-			staged.tools[name] = registration.Tool
-			switch name {
-			case "web_search", "web_fetch":
-			default:
-				definitions[i].Parameters = original.definition.Parameters
-				definitions[i].Strict = original.definition.Strict
-			}
-			staged.definitions[name] = definitions[i]
-			continue
 		}
 		if err := staged.registerPrepared(registration, definitions[i]); err != nil {
 			return err

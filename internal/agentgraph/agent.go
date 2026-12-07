@@ -131,6 +131,19 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	}); err != nil {
 		return nil, fmt.Errorf("register token budget continuation: %w", err)
 	}
+	if err := graph.RegisterJSONContinuation[State, SubagentDispatchResponse](workflow, SubagentDispatchContinuation, func(_ context.Context, _ graph.CallInfo, state State, response SubagentDispatchResponse) (State, error) {
+		if state.PendingSubagentDispatch == nil {
+			return state, errors.New("no pending subagent dispatch")
+		}
+		if response.DispatchID != "" && response.DispatchID != state.PendingSubagentDispatch.DispatchID {
+			return state, fmt.Errorf("subagent dispatch %q does not match pending dispatch %q", response.DispatchID, state.PendingSubagentDispatch.DispatchID)
+		}
+		state.SubagentDispatchResults = append([]TeamMemberResult(nil), response.Results...)
+		state.SubagentDispatchReady = true
+		return state, nil
+	}); err != nil {
+		return nil, fmt.Errorf("register subagent dispatch continuation: %w", err)
+	}
 	if err := workflow.AddEdge(modelNode, modelNode); err != nil {
 		return nil, fmt.Errorf("add model-to-model edge: %w", err)
 	}

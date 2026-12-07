@@ -20,10 +20,11 @@ type runOutcome struct {
 	ModelContext json.RawMessage
 	ContextKey   string
 	AgentContext json.RawMessage
-	BudgetReason BudgetReason
-	Question     *UserQuestionRequest
-	Approvals    []ApprovalRequest
-	Err          error
+	BudgetReason       BudgetReason
+	Question           *UserQuestionRequest
+	Approvals          []ApprovalRequest
+	SubagentDispatches []SubagentDispatchInfo
+	Err                error
 }
 
 func failedRun(err error) runOutcome {
@@ -46,6 +47,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 	graphCancelled := errors.Is(err, agentruntime.ErrExecutionCancelled)
 	var question *UserQuestionRequest
 	var approvals []ApprovalRequest
+	var dispatches []SubagentDispatchInfo
 	if pausedByGraph && !explicitlyInterrupted {
 		pending, found, questionErr := taskRuntime.PendingUserQuestion(ctx, sessionID)
 		if questionErr != nil {
@@ -61,6 +63,15 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 			approvals = make([]ApprovalRequest, 0, len(durableApprovals))
 			for _, item := range durableApprovals {
 				approvals = append(approvals, approvalRequestFromPending(item))
+			}
+		}
+		durableDispatches, dispatchErr := taskRuntime.PendingSubagentDispatches(ctx, sessionID)
+		if dispatchErr != nil {
+			err = errors.Join(err, dispatchErr)
+		} else if len(durableDispatches) > 0 {
+			dispatches = make([]SubagentDispatchInfo, 0, len(durableDispatches))
+			for _, item := range durableDispatches {
+				dispatches = append(dispatches, subagentDispatchInfoFromPending(item))
 			}
 		}
 	}
@@ -109,7 +120,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 		}
 	}
 	c.mu.Unlock()
-	outcome := runOutcome{Status: status, Response: encoded, Err: err, Question: question, Approvals: approvals, BudgetReason: budgetReasonFromError(err)}
+	outcome := runOutcome{Status: status, Response: encoded, Err: err, Question: question, Approvals: approvals, SubagentDispatches: dispatches, BudgetReason: budgetReasonFromError(err)}
 	if status != TaskCompleted {
 		outcome.Response = nil
 	}

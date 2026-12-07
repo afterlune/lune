@@ -187,6 +187,17 @@ func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool,
 			}
 		}
 	}
+	dispatches, err := c.runtime.PendingSubagentDispatches(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, dispatch := range dispatches {
+		for _, answer := range answers {
+			if answer.InvocationID == dispatch.InvocationID && answer.CallID == dispatch.CallID {
+				return true, nil
+			}
+		}
+	}
 	return false, nil
 }
 
@@ -241,6 +252,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		status := session.QueuedTurnQueued
 		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
 		var approvals []ApprovalRequest
+		var dispatches []SubagentDispatchInfo
 		if found && pending.ExecutionID == item.ExecutionID {
 			durableApprovals, approvalErr := c.runtime.PendingToolApprovals(ctx, sessionID)
 			if approvalErr != nil {
@@ -252,8 +264,18 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 					approvals = append(approvals, approvalRequestFromPending(approval))
 				}
 			} else {
+				durableDispatches, dispatchErr := c.runtime.PendingSubagentDispatches(ctx, sessionID)
+				if dispatchErr != nil {
+					return dispatchErr
+				}
 				status = session.QueuedTurnPaused
-				event.Kind, event.Status = EventTaskFinished, TaskPaused
+				if len(durableDispatches) > 0 {
+					for _, dispatch := range durableDispatches {
+						dispatches = append(dispatches, subagentDispatchInfoFromPending(dispatch))
+					}
+				} else {
+					event.Kind, event.Status = EventTaskFinished, TaskPaused
+				}
 			}
 		}
 		var updateErr error
@@ -265,6 +287,16 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 				ExecutionID: item.ExecutionID,
 				AgentID:     first.AgentID,
 				Approval:    &first,
+			}
+			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent))
+		} else if len(dispatches) > 0 {
+			first := cloneSubagentDispatchInfo(dispatches[0])
+			firstEvent := Event{
+				Kind:             EventSubagentDispatchRequired,
+				SessionID:        sessionID,
+				ExecutionID:      item.ExecutionID,
+				AgentID:          first.ParentAgentID,
+				SubagentDispatch: &first,
 			}
 			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent))
 		} else if status == session.QueuedTurnPaused {
@@ -284,6 +316,16 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 				ExecutionID: item.ExecutionID,
 				AgentID:     extra.AgentID,
 				Approval:    &extra,
+			})
+		}
+		for i := 1; i < len(dispatches); i++ {
+			extra := cloneSubagentDispatchInfo(dispatches[i])
+			c.emitWithContext(ctx, Event{
+				Kind:             EventSubagentDispatchRequired,
+				SessionID:        sessionID,
+				ExecutionID:      item.ExecutionID,
+				AgentID:          extra.ParentAgentID,
+				SubagentDispatch: &extra,
 			})
 		}
 	}
