@@ -30,7 +30,7 @@ func (p *goalProvider) StreamResponse(ctx context.Context, request publicmodel.M
 func newGoalTestCore(t *testing.T, provider *goalProvider) (*Core, *SessionRuntime) {
 	t.Helper()
 	client, err := New(Config{Workspace: t.TempDir(), Memory: MemoryConfig{Disabled: true}, ModelConfig: &publicmodel.Config{
-		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
+		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 		Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
 	}, ModelProviders: map[string]publicmodel.Provider{"host": provider}})
 	if err != nil {
@@ -212,7 +212,7 @@ func TestGoalUsageIsIdempotentAndOldToolsCannotChangeNewGoal(t *testing.T) {
 	state := TaskState{SessionID: runtime.sessionID, ExecutionID: "execution"}
 	usage := Usage{InputTokens: 100, InputTokensDetails: TokenInputDetails{CachedTokens: 90}, OutputTokens: 5}
 	for range 2 {
-		client.accountGoalUsage(state, usage, "lead", 0, model.RequestTrace{ID: "request", Attempt: 1})
+		client.accountGoalUsage(context.Background(), state, usage, "lead", 0, model.RequestTrace{ID: "request", Attempt: 1})
 	}
 	goal, _ = runtime.GetGoal(t.Context())
 	if goal.TokensUsed != 15 {

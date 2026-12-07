@@ -12,6 +12,34 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, 
 		return c.commitQueuedTurn(ctx, queued, outcome.Status, outcome.Response, outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext, errorString(outcome.Err))
 	}
 	state, _ := c.StateForSession(queued.SessionID)
+	if len(outcome.Approvals) > 0 {
+		first := cloneApproval(outcome.Approvals[0])
+		firstEvent := Event{
+			Kind:        EventApprovalRequired,
+			SessionID:   queued.SessionID,
+			TaskID:      state.TaskID,
+			ExecutionID: queued.ExecutionID,
+			AgentID:     first.AgentID,
+			Approval:    &first,
+		}
+		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent)); err != nil {
+			return err
+		}
+		c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
+		c.notifyEventHub(queued.SessionID)
+		for i := 1; i < len(outcome.Approvals); i++ {
+			extra := cloneApproval(outcome.Approvals[i])
+			c.emitWithContext(ctx, Event{
+				Kind:        EventApprovalRequired,
+				SessionID:   queued.SessionID,
+				TaskID:      state.TaskID,
+				ExecutionID: queued.ExecutionID,
+				AgentID:     extra.AgentID,
+				Approval:    &extra,
+			})
+		}
+		return nil
+	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: state.TaskID, ExecutionID: queued.ExecutionID, QueueID: queued.QueueID, Status: TaskPaused, BudgetReason: outcome.BudgetReason, Err: errorString(outcome.Err), ContextWindow: state.ContextWindow, ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model}
 	failure, err := c.modelFailureArtifact(ctx, queued.SessionID)
 	if err != nil {
@@ -23,7 +51,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, 
 	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
 	c.notifyEventHub(queued.SessionID)
 	if outcome.Question != nil {
-		c.emit(Event{Kind: EventUserQuestionRequired, SessionID: queued.SessionID, TaskID: state.TaskID, ExecutionID: queued.ExecutionID, UserQuestion: outcome.Question})
+		c.emitWithContext(ctx, Event{Kind: EventUserQuestionRequired, SessionID: queued.SessionID, TaskID: state.TaskID, ExecutionID: queued.ExecutionID, UserQuestion: outcome.Question})
 	}
 	return nil
 }
@@ -40,7 +68,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued session.QueuedTurn, 
 	}
 	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, status)
 	c.notifyEventHub(queued.SessionID)
-	if err := c.runtime.DeleteCompletedRunForSession(queued.SessionID); err != nil {
+	if err := c.runtime.DeleteCompletedRunForSession(ctx, queued.SessionID); err != nil {
 		c.logger.Warn("delete completed graph checkpoint", "error", err)
 	}
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, queued.SessionID); err != nil {

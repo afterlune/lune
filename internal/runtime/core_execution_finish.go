@@ -22,6 +22,7 @@ type runOutcome struct {
 	AgentContext json.RawMessage
 	BudgetReason BudgetReason
 	Question     *UserQuestionRequest
+	Approvals    []ApprovalRequest
 	Err          error
 }
 
@@ -44,6 +45,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 	pausedByGraph := errors.Is(err, ErrTaskPaused)
 	graphCancelled := errors.Is(err, agentruntime.ErrExecutionCancelled)
 	var question *UserQuestionRequest
+	var approvals []ApprovalRequest
 	if pausedByGraph && !explicitlyInterrupted {
 		pending, found, questionErr := taskRuntime.PendingUserQuestion(ctx, sessionID)
 		if questionErr != nil {
@@ -51,6 +53,15 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 		} else if found {
 			q := publicUserQuestionRequest(pending)
 			question = &q
+		}
+		durableApprovals, approvalErr := taskRuntime.PendingToolApprovals(ctx, sessionID)
+		if approvalErr != nil {
+			err = errors.Join(err, approvalErr)
+		} else if len(durableApprovals) > 0 {
+			approvals = make([]ApprovalRequest, 0, len(durableApprovals))
+			for _, item := range durableApprovals {
+				approvals = append(approvals, approvalRequestFromPending(item))
+			}
 		}
 	}
 	var encoded json.RawMessage
@@ -98,7 +109,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 		}
 	}
 	c.mu.Unlock()
-	outcome := runOutcome{Status: status, Response: encoded, Err: err, Question: question, BudgetReason: budgetReasonFromError(err)}
+	outcome := runOutcome{Status: status, Response: encoded, Err: err, Question: question, Approvals: approvals, BudgetReason: budgetReasonFromError(err)}
 	if status != TaskCompleted {
 		outcome.Response = nil
 	}

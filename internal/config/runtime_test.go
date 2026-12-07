@@ -30,7 +30,7 @@ func TestLoadForRuntimeMergesHostModelsBeforeValidation(t *testing.T) {
 	}`)
 	supplied := &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{
-			"vendor": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
+			"vendor": {Protocol: "responses", BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
 		},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "host-model", ContextWindow: 128000}},
 		DefaultProfile: "main",
@@ -61,7 +61,7 @@ func TestLoadForRuntimeReadsAndValidatesTeamTreeLimits(t *testing.T) {
 	path := writeConfig(t, `{"runtime":{"maxTeamChildrenPerAgent":7,"maxTeamDepth":3}}`)
 	supplied := &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{
-			"vendor": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
+			"vendor": {Protocol: "responses", BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
 		},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "host-model"}},
 		DefaultProfile: "main",
@@ -91,7 +91,7 @@ func TestLoadForRuntimeHostSettingsOverrideMatchingProjectProfiles(t *testing.T)
 	}`)
 	supplied := &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{
-			"vendor": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
+			"vendor": {Protocol: "responses", BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
 		},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "host-model"}},
 		DefaultProfile: "main",
@@ -123,7 +123,7 @@ func TestLoadForRuntimeHostProviderCanCompleteProjectCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadForRuntime: %v", err)
 	}
-	if loaded.Models.Profiles["main"].Provider != "host" || loaded.Models.Providers["host"].APIKey != hostProviderPlaceholder {
+	if loaded.Models.Profiles["main"].Provider != "host" || loaded.Models.Providers["host"] != (publicmodel.ProviderConfig{}) {
 		t.Fatalf("host provider config = %#v", loaded.Models.Providers["host"])
 	}
 }
@@ -151,7 +151,7 @@ func TestLoadForRuntimeStillValidatesProjectRuntimeSchema(t *testing.T) {
 			path := writeConfig(t, test.data)
 			supplied := &publicmodel.Config{
 				Providers: map[string]publicmodel.ProviderConfig{
-					"vendor": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
+					"vendor": {Protocol: "responses", BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
 				},
 				Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "host-model"}},
 				DefaultProfile: "main",
@@ -169,7 +169,7 @@ func TestLoadForRuntimeUsesHostProjectConfigWithoutReadingFile(t *testing.T) {
 	project := DefaultProjectConfig()
 	project.Models = publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{
-			"vendor": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
+			"vendor": {Protocol: "responses", BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
 		},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "host-model"}},
 		DefaultProfile: "main",
@@ -200,7 +200,7 @@ func TestLoadForRuntimeValidatesHostProjectConfig(t *testing.T) {
 	project := DefaultProjectConfig()
 	project.Models = publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{
-			"vendor": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
+			"vendor": {Protocol: "responses", BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
 		},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "host-model"}},
 		DefaultProfile: "main",

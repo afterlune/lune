@@ -1,8 +1,18 @@
 package tool
 
 import (
+	"fmt"
+
 	"github.com/afterlune/luneCore/internal/model"
+	publictool "github.com/afterlune/luneCore/tool"
 )
+
+func DefaultCommandExecutor(helperPath string, allowLocal bool) publictool.CommandExecutor {
+	if IsSandboxDisabled(allowLocal) {
+		return DirectCommandExecutor{}
+	}
+	return SandboxedCommandExecutor{HelperPath: helperPath}
+}
 
 // NewDefaultRegistry creates the built-in workspace and web tools. Call Close
 // when the registry is no longer in use to release its pinned workspace root.
@@ -10,6 +20,17 @@ func NewDefaultRegistry(workspace string, options ...RegistryOptions) (*Registry
 	var registryOptions RegistryOptions
 	if len(options) > 0 {
 		registryOptions = options[0]
+	}
+	overrides := make(map[string]bool, len(registryOptions.Tools))
+	for _, registration := range registryOptions.Tools {
+		definition, err := prepareRegistration(registration)
+		if err != nil {
+			return nil, err
+		}
+		if overrides[definition.Name] {
+			return nil, fmt.Errorf("duplicate startup tool %q", definition.Name)
+		}
+		overrides[definition.Name] = true
 	}
 	rootHandle, err := openWorkspaceRoot(workspace)
 	if err != nil {
@@ -24,7 +45,7 @@ func NewDefaultRegistry(workspace string, options ...RegistryOptions) (*Registry
 	workspaceWrite := model.ToolMetadata{Category: filesCategory, PermissionClass: model.ToolPermissionWorkspaceWrite, AlwaysVisible: true}
 	command := model.ToolMetadata{Category: commandCategory, PermissionClass: model.ToolPermissionCommand, AlwaysVisible: true}
 	network := model.ToolMetadata{Category: webCategory, PermissionClass: model.ToolPermissionNetwork, ReadOnly: true, AlwaysVisible: true}
-	registry, err := newRegistry(registryOptions.Logger,
+	defaults := []ToolRegistration{
 		ToolRegistration{Tool: ListDirTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 		ToolRegistration{Tool: GlobTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 		ToolRegistration{Tool: GrepTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
@@ -35,24 +56,34 @@ func NewDefaultRegistry(workspace string, options ...RegistryOptions) (*Registry
 		ToolRegistration{Tool: CommandTool{Workspace: workspacePath, workspace: workspaceID, Executor: registryOptions.CommandExecutor, SandboxHelperPath: registryOptions.SandboxHelperPath, CommandToolchainPaths: append([]string(nil), registryOptions.CommandToolchainPaths...), AllowLocalCommand: registryOptions.AllowLocalCommands}, Metadata: command},
 		ToolRegistration{Tool: WebSearchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
 		ToolRegistration{Tool: WebFetchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
-	)
+	}
+	registrations := make([]ToolRegistration, 0, len(defaults)+len(registryOptions.Tools))
+	for _, registration := range defaults {
+		if !overrides[registration.Tool.Definition().Name] {
+			registrations = append(registrations, registration)
+		}
+	}
+	registrations = append(registrations, registryOptions.Tools...)
+	registry, err := newRegistry(registryOptions.Logger, registrations...)
 	if err != nil {
 		_ = workspaceID.closeRoot()
 		return nil, err
+	}
+	registry.mcpDefaults = make(map[string]mcpDefaultTool, len(defaults))
+	for _, registration := range defaults {
+		name := registration.Tool.Definition().Name
+		if !overrides[name] {
+			registry.mcpDefaults[name] = mcpDefaultTool{tool: registration.Tool, definition: registry.definitions[name]}
+		}
 	}
 	registry.SetImageMaxBytes(registryOptions.ImageMaxBytes)
 	registry.mu.Lock()
 	if imgTool, ok := registry.tools["read_image"].(ReadImageTool); ok {
 		imgTool.maxFileBytesRef = &registry.imageMaxBytes
 		registry.tools["read_image"] = imgTool
+		registry.mcpDefaults["read_image"] = mcpDefaultTool{tool: imgTool, definition: registry.definitions["read_image"]}
 	}
 	registry.mu.Unlock()
-	for _, registration := range registryOptions.Tools {
-		if err := registry.Register(registration); err != nil {
-			_ = registry.Close()
-			return nil, err
-		}
-	}
 	registry.workspaceRoot = workspaceID
 	registry.allowLocalCommands = registryOptions.AllowLocalCommands
 	if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {

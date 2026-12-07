@@ -6,9 +6,16 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/afterlune/luneCore/internal/mcpapi"
 	"github.com/afterlune/luneCore/internal/session"
 	publictool "github.com/afterlune/luneCore/tool"
 )
+
+type MCPOverrideChange = mcpapi.OverrideChange
+
+func (c *Core) publishMCPOverride(change MCPOverrideChange) {
+	c.publishLiveAll(Event{Kind: EventMCPOverrideChanged, MCPOverride: &change})
+}
 
 func (c *Core) MCPServers() []MCPServerStatus {
 	if c == nil || c.mcpManager == nil {
@@ -20,6 +27,7 @@ func (c *Core) MCPServers() []MCPServerStatus {
 		result = append(result, MCPServerStatus{
 			Name: server.Name, Transport: string(server.Transport), Endpoint: server.Endpoint, Command: server.Command, Enabled: server.Enabled,
 			Connected: server.Connected, ToolCount: server.ToolCount, LastError: server.LastError,
+			OverrideImplementation: server.OverrideImplementation, Retrying: server.Retrying,
 		})
 	}
 	return result
@@ -119,7 +127,7 @@ func (c *Core) requestUserInteraction(ctx context.Context, agentID, serverName s
 	interaction := UserInteractionRequest{ID: id, AgentID: agentID, ServerName: serverName, Request: append(json.RawMessage(nil), request...)}
 	c.interactions[id] = pendingInteraction{response: channel, request: interaction, sessionID: identity.SessionID, taskID: identity.TaskID, executionID: identity.ExecutionID}
 	c.mu.Unlock()
-	c.emit(Event{Kind: EventUserInteractionRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
+	c.emitWithContext(ctx, Event{Kind: EventUserInteractionRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 		AgentID: agentID, Interaction: &interaction})
 	select {
 	case result := <-channel:
@@ -128,7 +136,7 @@ func (c *Core) requestUserInteraction(ctx context.Context, agentID, serverName s
 		c.mu.Lock()
 		delete(c.interactions, id)
 		c.mu.Unlock()
-		c.emit(Event{Kind: EventUserInteractionCancelled, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
+		c.emitWithContext(ctx, Event{Kind: EventUserInteractionCancelled, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 			AgentID: agentID, InteractionID: id})
 		return nil, ctx.Err()
 	}
@@ -176,6 +184,7 @@ func (c *Core) resolveUserQuestion(ctx context.Context, sessionID string, answer
 	input.Payload = payload
 	// Serialize receipt admission with task startup. A graph run ID is reused
 	// by later turns, so the execution ID is part of the host wait identity.
+	ctx = c.withSessionLeaseContext(ctx, sessionID)
 	c.mu.Lock()
 	state, known := c.activeTasks[sessionID]
 	if pending && question.ExecutionID != answer.ExecutionID || known && state.ExecutionID != answer.ExecutionID {

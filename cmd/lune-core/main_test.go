@@ -28,6 +28,7 @@ import (
 	"time"
 
 	core "github.com/afterlune/luneCore"
+	"github.com/afterlune/luneCore/adapters/responses"
 	projectconfig "github.com/afterlune/luneCore/internal/config"
 	"github.com/afterlune/luneCore/internal/rpcserver"
 	publicmodel "github.com/afterlune/luneCore/model"
@@ -103,6 +104,7 @@ func TestServeHTTPSContextCancellationClosesWSSListener(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	client, err := core.New(core.Config{
 		Workspace: workspace, StateDir: stateDir,
+		ProtocolAdapters: []publicmodel.ProtocolAdapter{responses.Adapter(nil)},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses", BaseURL: "https://fixture.invalid", APIKey: "fixture-key"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},

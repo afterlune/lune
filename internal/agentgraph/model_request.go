@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/luneCore/internal/model"
+	publictool "github.com/afterlune/luneCore/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 
@@ -161,7 +162,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		if compactionThreshold <= 0 {
 			return a.failOrPauseModel(ctx, state, errors.New("automatic compaction has no available input-token budget"))
 		}
-		useServerCompaction := state.Protocol == model.ProtocolResponses && state.ServerCompaction && !state.ServerCompactionFallback
+		useServerCompaction := state.ServerCompaction && !state.ServerCompactionFallback
 		if useServerCompaction && compactionThreshold < minimumServerCompactionThreshold {
 			state.ServerCompactionFallback = true
 			a.notifyCompaction(ContextCompactionEvent{
@@ -202,10 +203,14 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		"visible_tools", visibleNames,
 	)
 	sendIndex := 0
+	taskID := publictool.CallIdentityFromContext(ctx).TaskID
 	sendRequest := func(request *model.ModelRequest) (*model.ModelResponse, error) {
 		request.PromptCache = requestPromptCacheHint(state, *request, visibleNames, forkCachePrefixValid)
 		sendIndex++
 		requestID := fmt.Sprintf("%s:%s:%d", state.ExecutionID, call.CallID, sendIndex)
+		if taskID != "" {
+			requestID = fmt.Sprintf("%s:%s:%s:%d", state.ExecutionID, call.CallID, taskID, sendIndex)
+		}
 		trace := traceRequest(state, *request, requestID, permissionMode)
 		state.LastRequest = trace
 		var emit func(model.ModelStreamEvent) error

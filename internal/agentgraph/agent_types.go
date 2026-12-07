@@ -12,6 +12,7 @@ import (
 )
 
 const UserQuestionContinuation = "user_question"
+const ToolApprovalContinuation = "tool_approval"
 const ModelRecoveryContinuation = "model_recovery"
 const CommandCompletionBlocker = "running_commands"
 const ExecutionBlockerContinuation = "execution_blocker"
@@ -93,6 +94,7 @@ type AgentOptions struct {
 	Execution                  ExecutionOptions
 	Team                       TeamExecutor
 	AskUser                    bool
+	DurableApproval            bool
 	ProjectInstructionsForTask func(context.Context, State) ([]ProjectInstruction, error)
 	GoalForTask                func(context.Context, State) (string, error)
 	ProjectInstructionsForTool func(context.Context, State, model.OutputFunctionCall) ([]ProjectInstruction, error)
@@ -115,6 +117,23 @@ type SteeringInput struct {
 	QueueID     string              `json:"queue_id"`
 	ExecutionID string              `json:"execution_id"`
 	Input       model.ResponseInput `json:"input"`
+}
+
+// PendingToolApproval describes a suspended tool call awaiting host approval.
+type PendingToolApproval struct {
+	CallID           string                `json:"call_id"`
+	AgentID          string                `json:"agent_id,omitempty"`
+	Tool             string                `json:"tool"`
+	Arguments        json.RawMessage       `json:"arguments,omitempty"`
+	PathGrant        *publictool.PathGrant `json:"path_grant,omitempty"`
+	AutoReviewReason string                `json:"auto_review_reason,omitempty"`
+	Fingerprint      string                `json:"fingerprint,omitempty"`
+}
+
+// ToolApprovalResponse is the durable continuation payload supplied when
+// resuming a suspended tool approval wait.
+type ToolApprovalResponse struct {
+	Decision publictool.ApprovalDecision `json:"decision"`
 }
 
 type ContextCompactionEvent struct {
@@ -178,6 +197,9 @@ type State struct {
 	ContextAtTaskStart       bool                         `json:"context_at_task_start,omitempty"`
 	ContextInsertIndex       int                          `json:"context_insert_index,omitempty"`
 	SelectedCategories       []string                     `json:"selected_categories,omitempty"`
+	PendingApproval          *PendingToolApproval         `json:"pending_approval,omitempty"`
+	ApprovalDecision         publictool.ApprovalDecision  `json:"approval_decision,omitempty"`
+	ApprovalDecisionReady    bool                         `json:"approval_decision_ready,omitempty"`
 	PendingCalls             []model.OutputFunctionCall   `json:"pending_calls,omitempty"`
 	PendingIndex             int                          `json:"pending_index,omitempty"`
 	VisibleTools             []string                     `json:"visible_tools,omitempty"`

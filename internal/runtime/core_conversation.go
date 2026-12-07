@@ -29,7 +29,7 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.Compac
 	var compacted agentgraph.CompactionResult
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
-		compacted, err = c.compactOwned(ctx, sessionID)
+		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID)
 		return err
 	})
 	return compacted, err
@@ -45,7 +45,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 	if closed {
 		return agentgraph.CompactionResult{}, errors.New("core is closed")
 	}
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.getSession(ctx, sessionID)
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}
@@ -121,10 +121,10 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 	taskRuntime.SetTaskOptions(compactOptions)
 	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
 	startMode := "local"
-	if providerConfig.Protocol == model.ProtocolResponses && providerConfig.ServerCompaction {
+	if providerConfig.ServerCompaction {
 		startMode = "server"
 	}
-	c.emit(Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "started", Mode: startMode, Reason: "manual"}})
+	c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "started", Mode: startMode, Reason: "manual"}})
 	compacted, err := taskRuntime.Compact(ctx)
 	if err == nil {
 		err = c.saveHistoryUsage(ctx, sessionID, taskRuntime)
@@ -142,18 +142,18 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 		if failedMode == "" {
 			failedMode = startMode
 		}
-		c.emit(Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", Mode: failedMode, Reason: "manual", Err: err.Error()}})
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", Mode: failedMode, Reason: "manual", Err: err.Error()}})
 		return compacted, err
 	}
 	if compacted.Fallback {
-		c.emit(Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
 			Stage: "fallback", Mode: startMode, Reason: "manual", BeforeTokens: compacted.Before,
 			AfterTokens: compacted.After, Threshold: compacted.Threshold, Turns: compacted.Turns,
 			Err: compacted.FallbackReason,
 		}})
 	}
 	if compacted.Compacted {
-		c.emit(Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
 			Stage: "completed", Mode: compacted.Backend, Reason: "manual", Strategy: compacted.Mode,
 			BeforeTokens: compacted.Before, AfterTokens: compacted.After, Threshold: compacted.Threshold, Turns: compacted.Turns,
 		}})

@@ -27,10 +27,10 @@ func TestDeepSeekMCPInputProtocolsSmoke(t *testing.T) {
 	modelConfig := &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{
 			"deepseek-responses": {
-				Protocol: publicmodel.ProtocolResponses, BaseURL: "https://api.deepseek.com", APIKey: apiKey,
+				Protocol: "responses", BaseURL: "https://api.deepseek.com", APIKey: apiKey,
 			},
 			"deepseek-anthropic": {
-				Protocol: publicmodel.ProtocolAnthropicMessages, BaseURL: "https://api.deepseek.com/anthropic", APIKey: apiKey,
+				Protocol: "anthropic-messages", BaseURL: "https://api.deepseek.com/anthropic", APIKey: apiKey,
 			},
 		},
 		Profiles: map[string]publicmodel.ModelProfile{
@@ -39,7 +39,7 @@ func TestDeepSeekMCPInputProtocolsSmoke(t *testing.T) {
 		},
 		DefaultProfile: "deepseek-responses",
 	}
-	client, err := New(Config{
+	client, err := newRuntimeTestCore(Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(), ModelConfig: modelConfig,
 		Memory: MemoryConfig{Disabled: true},
 	})

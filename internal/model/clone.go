@@ -33,6 +33,11 @@ func CloneModelResponse(response *ModelResponse) (*ModelResponse, error) {
 		return nil, nil
 	}
 	clone := *response
+	if response.ProviderContext != nil {
+		native := *response.ProviderContext
+		native.Payload = cloneJSON(native.Payload)
+		clone.ProviderContext = &native
+	}
 	if response.Error != nil {
 		errorValue := *response.Error
 		clone.Error = &errorValue
@@ -60,6 +65,10 @@ func CloneModelResponse(response *ModelResponse) (*ModelResponse, error) {
 
 func cloneInputItem(item InputItem) (InputItem, error) {
 	switch item := item.(type) {
+	case ProviderContext:
+		raw, err := cloneRawMessage(item.Payload)
+		item.Payload = raw
+		return item, err
 	case InputMessage:
 		content, err := cloneMessageContent(item.Content)
 		item.Content = content

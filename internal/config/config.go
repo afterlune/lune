@@ -49,19 +49,20 @@ type Config struct {
 
 // DefaultProjectConfig returns the defaults used by config.json.
 func DefaultProjectConfig() ProjectConfig {
+	project := DefaultEmbeddedProjectConfig()
+	project.MCPServers = map[string]MCPServerConfig{
+		"engram": {Transport: MCPTransportStdio, Command: "engram", Args: []string{"mcp", "--tools=agent"}},
+	}
+	return project
+}
+
+func DefaultEmbeddedProjectConfig() ProjectConfig {
 	return ProjectConfig{
 		Models: publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{},
 			Profiles:  map[string]publicmodel.ModelProfile{},
 		},
-		Runtime:    RuntimeConfig{AutoCompact: true, AutoCompactThreshold: DefaultAutoCompactThreshold},
-		MCPServers: map[string]MCPServerConfig{
-			"engram": {
-				Transport: MCPTransportStdio,
-				Command:   "engram",
-				Args:      []string{"mcp", "--tools=agent"},
-			},
-		},
+		Runtime: RuntimeConfig{AutoCompact: true, AutoCompactThreshold: DefaultAutoCompactThreshold},
 	}
 }
 
@@ -74,6 +75,17 @@ func (c ProjectConfig) Validate() error {
 	config := c.toConfig()
 	config.applyDefaults()
 	return config.Validate()
+}
+
+// ValidateEmbedded validates the shared configuration shape before protocol binding.
+func ValidateEmbedded(project ProjectConfig) error {
+	config := project.toConfig()
+	config.applyDefaults()
+	if err := config.ModelConfig().ValidateStructure(); err != nil {
+		return err
+	}
+	config.MCPServers = nil
+	return config.validateRuntimeSettings()
 }
 
 // AttachmentLimits configures image attachments accepted by Core task input.
@@ -113,16 +125,15 @@ func (l AttachmentLimits) ImageMaxBytes() int64 {
 	return min(resolved.MaxFileBytes, resolved.MaxTotalBytes)
 }
 
-
 // Load reads and validates one project config file.
 func Load(path string) (Config, error) {
-	return load(path, true)
+	return load(path, true, true)
 }
 
 // load decodes and validates the project configuration. Hosts that provide
 // model settings or providers defer model-catalog validation until those
 // settings have been merged, while still validating project runtime settings.
-func load(path string, validateModelCatalog bool) (Config, error) {
+func load(path string, validateModelCatalog, legacyMCP bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", path, err)
@@ -138,14 +149,24 @@ func load(path string, validateModelCatalog bool) (Config, error) {
 	if _, nested := topLevel["runtime"]; !nested {
 		return Config{}, fmt.Errorf("decode %s: expected the grouped models/runtime config format; update it using config.example.json", path)
 	}
-	project := DefaultProjectConfig()
+	project := DefaultEmbeddedProjectConfig()
+	if legacyMCP {
+		project = DefaultProjectConfig()
+	}
 	project.Runtime.AutoCompactThreshold = 0
 	if _, hasMCPServers := topLevel["mcpServers"]; hasMCPServers {
 		project.MCPServers = nil
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&project); err != nil {
+	var destination any = &project
+	if !legacyMCP {
+		destination = &struct {
+			*ProjectConfig
+			MCPServers json.RawMessage `json:"mcpServers"`
+		}{ProjectConfig: &project}
+	}
+	if err := decoder.Decode(destination); err != nil {
 		return Config{}, fmt.Errorf("decode %s: %w", path, err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
@@ -180,7 +201,7 @@ func (c Config) Validate() error {
 }
 
 func (c Config) validateRuntimeSettings() error {
-	if err := validateMCPServers(c.MCPServers); err != nil {
+	if err := ValidateMCPServers(c.MCPServers); err != nil {
 		return err
 	}
 	if c.Runtime.MaxParallelAgents < 0 {

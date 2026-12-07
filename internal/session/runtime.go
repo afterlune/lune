@@ -9,31 +9,24 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
 const (
-	QueuedTurnQueued = "queued"
-	QueuedTurnActive = "active"
-	QueuedTurnPaused = "paused"
+	QueuedTurnQueued = storage.QueuedTurnQueued
+	QueuedTurnActive = storage.QueuedTurnActive
+	QueuedTurnPaused = storage.QueuedTurnPaused
 )
 
-type QueuedTurn struct {
-	SessionID   string
-	QueueID     string
-	Position    int64
-	ExecutionID string
-	Request     json.RawMessage
-	Status      string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-}
+type QueuedTurn = storage.QueuedTurn
 
 func (s *Store) EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error) {
 	queued, cursor, _, _, err := s.EnqueueTurnIdempotent(ctx, queued, event, "", nil, nil)
 	return queued, cursor, err
 }
 
-var ErrSubmissionConflict = errors.New("submission id was reused with different content")
+var ErrSubmissionConflict = storage.ErrSubmissionConflict
 
 func (s *Store) TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error) {
 	if s == nil || s.db == nil || sessionID == "" || submissionID == "" || len(digest) == 0 {

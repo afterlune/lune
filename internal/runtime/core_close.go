@@ -264,7 +264,27 @@ func (c *Core) finishClose() {
 		closeMCP = c.mcpManager.Close(context.Background())
 	}
 	c.mu.Lock()
-	c.closeErr = errors.Join(c.shutdownDrainErr, closeMCP, c.checkpoints.Close(), c.sessions.Close(), c.registry.Close(), c.closeSessionLocksLocked(), c.stateLock.Close())
+	stopControl := c.stopControl
+	c.stopControl = nil
+	c.mu.Unlock()
+	if stopControl != nil {
+		stopControl()
+	}
+	c.mu.Lock()
+	var closeCheckpoints, closeSessions, closeRegistry, closeStateLock error
+	if c.ownCheckpoints && c.checkpoints != nil {
+		closeCheckpoints = c.checkpoints.Close()
+	}
+	if c.ownSessions && c.sessions != nil {
+		closeSessions = c.sessions.Close()
+	}
+	if c.registry != nil {
+		closeRegistry = c.registry.Close()
+	}
+	if c.stateLock != nil {
+		closeStateLock = c.stateLock.Close()
+	}
+	c.closeErr = errors.Join(c.shutdownDrainErr, closeMCP, closeCheckpoints, closeSessions, closeRegistry, c.closeSessionLocksLocked(), closeStateLock)
 	c.closed = true
 	c.closing = false
 	close(c.closeDone)

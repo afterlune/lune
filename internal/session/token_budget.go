@@ -6,15 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
-// TokenReservation is one model request's durable share of an execution budget.
-// A nil actual token count remains reserved and is charged at its full estimate.
-type TokenReservation struct {
-	ID               int64
-	OutputLimit      int64
-	OutputWasLimited bool
-}
+type TokenReservation = storage.TokenReservation
 
 // SetExecutionTokenBudget creates or updates the absolute limit without
 // changing reservations already recorded for this execution.

@@ -13,11 +13,12 @@ import (
 // These five fixed ownership groups build their SQL once. They are not caller
 // supplied projections; adding a session field does not change existing groups.
 var (
-	settingsFields  = fieldStatements("settings")
-	usageFields     = fieldStatements("usage_requests", "agent_usage", "task_usage", "session_usage")
-	taskUsageFields = fieldStatements("task_usage")
-	approvalFields  = fieldStatements("approvals")
-	pathGrantFields = fieldStatements("path_grants")
+	settingsFields      = fieldStatements("settings")
+	usageFields         = fieldStatements("usage_requests", "agent_usage", "task_usage", "session_usage")
+	taskUsageFields     = fieldStatements("task_usage")
+	approvalFields      = fieldStatements("approvals")
+	pathGrantFields     = fieldStatements("path_grants")
+	approvalGrantFields = fieldStatements("approvals", "path_grants")
 )
 
 type fieldSQL struct{ selectSQL, updateSQL string }
@@ -70,8 +71,15 @@ func (s *Store) modifyFields(ctx context.Context, id, workspace string, statemen
 		return err
 	}
 	defer tx.Rollback()
+	if err := modifyFieldsTx(ctx, tx, id, workspace, statements, mutate); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func modifyFieldsTx(ctx context.Context, tx *sql.Tx, id, workspace string, statements fieldSQL, mutate func(json.RawMessage) (json.RawMessage, error)) error {
 	var previous []byte
-	err = tx.QueryRowContext(ctx, statements.selectSQL, id, workspace).Scan(&previous)
+	err := tx.QueryRowContext(ctx, statements.selectSQL, id, workspace).Scan(&previous)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("session %q does not exist in workspace", id)
 	}
@@ -87,5 +95,5 @@ func (s *Store) modifyFields(ctx context.Context, id, workspace string, statemen
 	if _, err := tx.ExecContext(ctx, statements.updateSQL, string(updated), time.Now().UnixNano(), id, workspace); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }

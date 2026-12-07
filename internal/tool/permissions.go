@@ -94,6 +94,66 @@ type PermissionApprovalDecisionHandler func(context.Context, PermissionRequest) 
 type PermissionAutoReviewHandler func(context.Context, PermissionRequest) (AutoReviewResult, error)
 
 type permissionModeContextKey struct{}
+type durableApprovalContextKey struct{}
+type preapprovedRequestContextKey struct{}
+
+// ApprovalRequiredError signals that execution must suspend at a durable
+// approval continuation rather than blocking inside the tool call.
+type ApprovalRequiredError struct {
+	Request PermissionRequest
+}
+
+func (e *ApprovalRequiredError) Error() string {
+	if e == nil || e.Request.Tool == "" {
+		return "tool approval required"
+	}
+	return fmt.Sprintf("tool %q requires approval", e.Request.Tool)
+}
+
+// PreapprovedRequest records a resolved durable approval decision for a single
+// resumed tool invocation.
+type PreapprovedRequest struct {
+	Decision    ApprovalDecision
+	Tool        string
+	Arguments   json.RawMessage
+	Fingerprint string
+	PathGrant   *publictool.PathGrant
+}
+
+// WithDurableApproval configures whether authorization suspends via
+// ApprovalRequiredError instead of blocking in-memory on a handler.
+func WithDurableApproval(ctx context.Context, enabled bool) context.Context {
+	if ctx == nil || !enabled {
+		return ctx
+	}
+	return context.WithValue(ctx, durableApprovalContextKey{}, true)
+}
+
+// DurableApprovalFromContext reports whether durable approval suspension is active.
+func DurableApprovalFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	enabled, _ := ctx.Value(durableApprovalContextKey{}).(bool)
+	return enabled
+}
+
+// WithPreapprovedRequest binds a resolved durable approval decision to ctx.
+func WithPreapprovedRequest(ctx context.Context, request PreapprovedRequest) context.Context {
+	if ctx == nil || request.Tool == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, preapprovedRequestContextKey{}, request)
+}
+
+// PreapprovedRequestFromContext returns any resolved approval bound to ctx.
+func PreapprovedRequestFromContext(ctx context.Context) (PreapprovedRequest, bool) {
+	if ctx == nil {
+		return PreapprovedRequest{}, false
+	}
+	request, ok := ctx.Value(preapprovedRequestContextKey{}).(PreapprovedRequest)
+	return request, ok
+}
 
 // WithPermissionMode scopes an execution-only permission override to a tool call.
 // An empty mode leaves the registry's active mode in effect.
@@ -225,6 +285,11 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	if !pathNeedsApproval {
 		approvalRequest.PathGrant = nil
 	}
+	if preapproved, ok := PreapprovedRequestFromContext(ctx); ok && preapprovedRequestMatches(preapproved, approvalRequest, pathNeedsApproval) {
+		if preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession {
+			return ctx.Err()
+		}
+	}
 
 	// In auto mode, try model auto-review first.
 	if mode == PermissionModeAuto && autoReview != nil {
@@ -238,7 +303,28 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		}
 	}
 
+	if DurableApprovalFromContext(ctx) {
+		return &ApprovalRequiredError{Request: approvalRequest}
+	}
+
 	return requestApproval(ctx, approve, approveDecision, approvalRequest)
+}
+
+func preapprovedRequestMatches(preapproved PreapprovedRequest, request PermissionRequest, pathNeedsApproval bool) bool {
+	if preapproved.Tool != request.Tool || preapproved.Fingerprint != request.Fingerprint {
+		return false
+	}
+	if NormalizeArguments(preapproved.Arguments) != NormalizeArguments(request.Arguments) {
+		return false
+	}
+	if !pathNeedsApproval {
+		return true
+	}
+	if preapproved.PathGrant == nil || request.PathGrant == nil {
+		return false
+	}
+	return preapproved.PathGrant.Access == request.PathGrant.Access &&
+		filepath.Clean(preapproved.PathGrant.Path) == filepath.Clean(request.PathGrant.Path)
 }
 
 func planAuthorizes(ctx context.Context, request PermissionRequest) bool {

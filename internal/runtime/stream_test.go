@@ -35,9 +35,9 @@ func TestCoreEmitsLeadTextDeltasWithTaskIdentity(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeProjectSettingsConfig(t, workspace, projectSettingsForTest(
 		map[string]model.ProviderConfig{
-			model.ProviderDeepSeek: {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "test-key"},
+			"provider-a": {Protocol: "responses", BaseURL: server.URL, APIKey: "test-key"},
 		},
-		map[string]model.ModelProfile{"primary": {Provider: model.ProviderDeepSeek, Model: "deepseek-test"}},
+		map[string]model.ModelProfile{"primary": {Provider: "provider-a", Model: "deepseek-test"}},
 		"primary", projectconfig.RuntimeConfig{ContextWindow: 64000},
 	))
 	client := openSettingsCore(t, workspace, stateDir)
@@ -147,9 +147,9 @@ func TestCoreStreamingCancellationFinalizesTask(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeProjectSettingsConfig(t, workspace, projectSettingsForTest(
 		map[string]model.ProviderConfig{
-			model.ProviderDeepSeek: {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "test-key"},
+			"provider-a": {Protocol: "responses", BaseURL: server.URL, APIKey: "test-key"},
 		},
-		map[string]model.ModelProfile{"primary": {Provider: model.ProviderDeepSeek, Model: "deepseek-test"}},
+		map[string]model.ModelProfile{"primary": {Provider: "provider-a", Model: "deepseek-test"}},
 		"primary", projectconfig.RuntimeConfig{},
 	))
 	client := openSettingsCore(t, workspace, stateDir)
@@ -244,9 +244,9 @@ func TestCoreProviderFailureAfterTextDeltaPausesTaskAndEmitsStreamFailure(t *tes
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeProjectSettingsConfig(t, workspace, projectSettingsForTest(
 		map[string]model.ProviderConfig{
-			model.ProviderDeepSeek: {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "test-key"},
+			"provider-a": {Protocol: "responses", BaseURL: server.URL, APIKey: "test-key"},
 		},
-		map[string]model.ModelProfile{"primary": {Provider: model.ProviderDeepSeek, Model: "deepseek-test"}},
+		map[string]model.ModelProfile{"primary": {Provider: "provider-a", Model: "deepseek-test"}},
 		"primary", projectconfig.RuntimeConfig{},
 	))
 	client := openSettingsCore(t, workspace, stateDir)

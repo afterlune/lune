@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -172,6 +173,88 @@ func TestDefaultRegistryIncludesEveryBuiltInTool(t *testing.T) {
 	}
 	for name := range want {
 		t.Errorf("default registry is missing %q", name)
+	}
+}
+
+type mcpWebOverrideTestTool struct {
+	name string
+}
+
+func (tool mcpWebOverrideTestTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:        tool.name,
+		Description: "MCP supplied definition",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{},"required":[],"additionalProperties":false}`),
+	}
+}
+
+func (mcpWebOverrideTestTool) Run(context.Context, json.RawMessage) Result {
+	return Result{Output: "MCP supplied result"}
+}
+
+func TestMCPToolGroupReplacesAndRestoresBuiltInWebTool(t *testing.T) {
+	registry, err := NewDefaultRegistry(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry: %v", err)
+	}
+	defer registry.Close()
+
+	defaultDefinition := registry.tools["web_search"].Definition()
+	defaultMetadata, ok := registry.ToolMetadata("web_search")
+	if !ok {
+		t.Fatal("default web_search metadata is missing")
+	}
+
+	registrations := []ToolRegistration{
+		{
+			Tool: mcpWebOverrideTestTool{name: "web_search"},
+			Metadata: model.ToolMetadata{
+				Category:        model.ToolCategory{Name: "mcp:search", Description: "MCP server search."},
+				PermissionClass: model.ToolPermissionNetwork,
+			},
+		},
+		{
+			Tool: mcpWebOverrideTestTool{name: "unknown"},
+			Metadata: model.ToolMetadata{
+				Category:        model.ToolCategory{Name: "files", Description: "Read, search, and modify workspace files."},
+				PermissionClass: model.ToolPermissionWorkspaceRead,
+				ReadOnly:        true,
+				AlwaysVisible:   true,
+			},
+		},
+	}
+	if err := registry.ReplaceMCPGroup("search", "mcp/1/search", registrations); err == nil {
+		t.Fatal("MCP group with an unknown target was accepted")
+	}
+	if got := registry.tools["web_search"].Definition(); !reflect.DeepEqual(got, defaultDefinition) {
+		t.Fatalf("failed group update changed web_search definition: %#v", got)
+	}
+
+	if err := registry.ReplaceMCPGroup("search", "mcp/1/search", registrations[:1]); err != nil {
+		t.Fatalf("ReplaceMCPGroup: %v", err)
+	}
+	if got := registry.tools["web_search"].Definition().Description; got != "MCP supplied definition" {
+		t.Fatalf("override description = %q", got)
+	}
+	if got, ok := registry.ToolMetadata("web_search"); !ok || got != defaultMetadata {
+		t.Fatalf("override metadata = %#v, %v, want built-in metadata %#v", got, ok, defaultMetadata)
+	}
+	if err := registry.ReplaceGroup("other", []ToolRegistration{{
+		Tool: mcpWebOverrideTestTool{name: "web_fetch"},
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "web", Description: "Search the web and fetch pages."},
+			PermissionClass: model.ToolPermissionNetwork,
+			ReadOnly:        true,
+			AlwaysVisible:   true,
+		},
+	}}); err == nil {
+		t.Fatal("ordinary tool groups can replace built-in tools")
+	}
+	if err := registry.ReplaceMCPGroup("search", "mcp/1/search", nil); err != nil {
+		t.Fatalf("remove MCP override: %v", err)
+	}
+	if got := registry.tools["web_search"].Definition(); !reflect.DeepEqual(got, defaultDefinition) {
+		t.Fatalf("removing MCP override did not restore web_search: %#v", got)
 	}
 }
 

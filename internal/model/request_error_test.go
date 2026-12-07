@@ -56,15 +56,6 @@ func TestProviderRequestErrorClassification(t *testing.T) {
 	}
 }
 
-func TestRetryAfterParsing(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for value, want := range map[string]time.Duration{"2": 2 * time.Second, now.Add(10 * time.Second).Format(http.TimeFormat): 10 * time.Second, "-1": 0, "invalid": 0, now.Add(-time.Hour).Format(http.TimeFormat): 0} {
-		if got := retryAfter(value, now); got != want {
-			t.Fatalf("%q: %v, want %v", value, got, want)
-		}
-	}
-}
-
 func TestTransportRequestErrors(t *testing.T) {
 	for _, cause := range []error{io.ErrUnexpectedEOF, &net.OpError{Op: "read", Net: "tcp", Err: errors.New("reset")}, context.DeadlineExceeded} {
 		var requestErr *publicmodel.RequestError
@@ -79,7 +70,11 @@ func TestTransportRequestErrors(t *testing.T) {
 }
 
 func TestIncompleteStreamsReturnFailureAndPreserveUsage(t *testing.T) {
-	response, err := readAnthropicStream(context.Background(), strings.NewReader("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg\",\"usage\":{\"input_tokens\":12}}}\n\n"), nil, "test", "test")
+	anthropic := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg\",\"usage\":{\"input_tokens\":12}}}\n\n")
+	}))
+	defer anthropic.Close()
+	response, err := newAnthropicMessagesProvider("test", "", anthropic.URL, anthropic.Client()).StreamResponse(context.Background(), ModelRequest{Input: NewResponseInputText("hello")}, ModelProfile{Model: "test", MaxOutputTokens: 100}, nil)
 	var requestErr *publicmodel.RequestError
 	if !errors.As(err, &requestErr) || response == nil || response.Usage.InputTokens != 12 {
 		t.Fatalf("response=%v error=%v", response, err)

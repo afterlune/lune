@@ -5,22 +5,30 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
-// GraphResumeInput is one durable payload addressed to an exact graph wait.
-type GraphResumeInput struct {
-	RunID        string
-	InvocationID string
-	CallID       string
-	Payload      []byte
-}
+type GraphResumeInput = storage.GraphResumeInput
 
 // PutGraphResumeInput stores one answer before its graph continuation runs.
 // Identical retries are idempotent; a different payload for the same wait is rejected.
 func (s *Store) PutGraphResumeInput(ctx context.Context, sessionID string, input GraphResumeInput) (bool, error) {
+	return s.putGraphResumeInput(ctx, sessionID, "", "", input, nil)
+}
+
+func (s *Store) AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input GraphResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
+	if workspace == "" || executionID == "" {
+		return false, errors.New("workspace and execution id are required for tool approval")
+	}
+	return s.putGraphResumeInput(ctx, sessionID, workspace, executionID, input, mutate)
+}
+
+func (s *Store) putGraphResumeInput(ctx context.Context, sessionID, workspace, executionID string, input GraphResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
 	if s == nil || s.db == nil || ctx == nil || sessionID == "" || input.RunID == "" || input.InvocationID == "" || input.CallID == "" || len(input.Payload) == 0 {
 		return false, errors.New("session store, context, wait identity, and payload are required")
 	}
@@ -36,7 +44,7 @@ func (s *Store) PutGraphResumeInput(ctx context.Context, sessionID string, input
 		sessionID, input.RunID, input.InvocationID, input.CallID).Scan(&storedDigest)
 	if err == nil {
 		if !bytes.Equal(storedDigest, digest[:]) {
-			return false, errors.New("a different answer is already recorded for this user question")
+			return false, errors.New("a different answer is already recorded for this wait")
 		}
 		if err := tx.Commit(); err != nil {
 			return false, fmt.Errorf("commit graph resume input check: %w", err)
@@ -45,6 +53,21 @@ func (s *Store) PutGraphResumeInput(ctx context.Context, sessionID string, input
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("inspect graph resume input: %w", err)
+	}
+	if executionID != "" {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM queued_turn_inputs WHERE session_id = ? AND execution_id = ? AND (status IN (?, ?) OR (status = ? AND json_extract(CAST(request AS TEXT), '$.resume') = 1)))`,
+			sessionID, executionID, QueuedTurnActive, QueuedTurnPaused, QueuedTurnQueued).Scan(&pending); err != nil {
+			return false, err
+		}
+		if !pending {
+			return false, errors.New("approval execution is no longer pending in this session")
+		}
+		if mutate != nil {
+			if err := modifyFieldsTx(ctx, tx, sessionID, workspace, approvalGrantFields, mutate); err != nil {
+				return false, err
+			}
+		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO graph_resume_inputs
 		(session_id, run_id, invocation_id, call_id, payload, digest, consumed, created_at)

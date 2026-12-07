@@ -73,6 +73,7 @@ type TaskRequest struct {
 }
 
 type TaskState struct {
+	leaseEpoch    int64
 	GoalID        string     `json:"goalId,omitempty"`
 	GoalRevision  int64      `json:"goalRevision,omitempty"`
 	AutomaticGoal bool       `json:"automaticGoal,omitempty"`

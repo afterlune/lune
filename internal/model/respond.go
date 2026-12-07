@@ -129,7 +129,7 @@ func (c *Client) RespondWithOptions(ctx context.Context, input *ResponseInput, o
 		}
 
 		if len(calls) == 0 {
-			history, err = appendResponseHistory(history, response.Output)
+			history, err = AppendResponseHistory(history, response)
 			if err != nil {
 				return response, err
 			}
@@ -139,7 +139,7 @@ func (c *Client) RespondWithOptions(ctx context.Context, input *ResponseInput, o
 
 		// Model APIs are called statelessly, so append the whole assistant response
 		// and tool outputs to input and resend that history on the next request.
-		history, err = appendResponseHistory(history, response.Output)
+		history, err = AppendResponseHistory(history, response)
 		if err != nil {
 			return response, err
 		}

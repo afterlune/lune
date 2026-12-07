@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
 // RecentRuntimeEvents returns the newest durable runtime events without
@@ -59,7 +61,19 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 	}
 	hub := r.core.eventHub(r.sessionID)
 	live, unsubscribe := hub.subscribeLive()
+	var brokerSub storage.EventSubscription
+	if r.core.eventBroker != nil {
+		var subErr error
+		brokerSub, subErr = r.core.eventBroker.Subscribe(ctx, r.sessionID)
+		if subErr != nil {
+			unsubscribe()
+			return nil, subErr
+		}
+	}
 	if _, err := r.core.GetSession(ctx, r.sessionID); err != nil {
+		if brokerSub != nil {
+			_ = brokerSub.Close()
+		}
 		unsubscribe()
 		return nil, err
 	}
@@ -67,6 +81,15 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 	go func() {
 		defer close(output)
 		defer unsubscribe()
+		if brokerSub != nil {
+			defer func() { _ = brokerSub.Close() }()
+		}
+		var brokerLive <-chan json.RawMessage
+		var brokerChanged <-chan struct{}
+		if brokerSub != nil {
+			brokerLive = brokerSub.Live()
+			brokerChanged = brokerSub.Changed()
+		}
 		cursor := afterCursor
 		replayCompleteSent := !includeReplayComplete
 		for {
@@ -120,7 +143,25 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 				case <-ctx.Done():
 					return
 				}
+			case raw, ok := <-brokerLive:
+				if !ok {
+					brokerLive = nil
+					continue
+				}
+				var event Event
+				if err := json.Unmarshal(raw, &event); err != nil {
+					continue
+				}
+				select {
+				case output <- event:
+				case <-ctx.Done():
+					return
+				}
 			case <-changed:
+			case _, ok := <-brokerChanged:
+				if !ok {
+					brokerChanged = nil
+				}
 			case <-ctx.Done():
 				return
 			}

@@ -19,8 +19,21 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 	defer c.queueMutationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.steeringExecutions[sessionID] != parentExecutionID {
+	activeParent, hasMemoryParent := c.steeringExecutions[sessionID]
+	if hasMemoryParent && activeParent != parentExecutionID {
 		return nil, nil
+	}
+	if !hasMemoryParent {
+		if c.finishingExecutions[parentExecutionID] {
+			return nil, nil
+		}
+		activeTurn, found, turnErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
+		if turnErr != nil {
+			return nil, fmt.Errorf("inspect parent queued turn: %w", turnErr)
+		}
+		if !found || activeTurn.Status != session.QueuedTurnActive {
+			return nil, nil
+		}
 	}
 	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
 	if err != nil {

@@ -17,7 +17,7 @@ func TestRequestPromptCacheHintUsesModelScopedParentLineage(t *testing.T) {
 	}
 	parent := State{
 		RunID: "run", ExecutionID: "execution", AgentID: "lead",
-		Provider: model.ProviderOpenAI, Protocol: model.ProtocolResponses,
+		Provider: "provider-b", Protocol: "responses",
 	}
 	parentHint := requestPromptCacheHint(parent, request, []string{teamDispatchToolName}, true)
 	if parentHint == nil || parentHint.PrefixItems != 1 {
@@ -40,10 +40,10 @@ func TestRequestPromptCacheHintUsesModelScopedParentLineage(t *testing.T) {
 
 	childState := State{
 		RunID: "run", ExecutionID: "execution", AgentID: "lead/worker",
-		Provider: model.ProviderOpenAI, Protocol: model.ProtocolResponses,
+		Provider: "provider-b", Protocol: "responses",
 		TeamRunID: "dispatch", TeamForked: true, TeamForkPrefixItems: 1,
 		TeamForkSourceCache: teamCacheIdentity{
-			Provider: model.ProviderOpenAI, Protocol: model.ProtocolResponses, Model: "shared-model", Key: parentHint.Key,
+			Provider: "provider-b", Protocol: "responses", Model: "shared-model", Key: parentHint.Key,
 		},
 	}
 	childRequest := request

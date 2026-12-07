@@ -16,7 +16,11 @@ import (
 func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
-	client := openSettingsCore(t, workspace, stateDir)
+	client, err := newLegacyTestCore(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 
 	saved, err := client.CreateSession(context.Background(), json.RawMessage("null"))
 	if err != nil {

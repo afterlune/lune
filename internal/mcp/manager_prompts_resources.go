@@ -7,43 +7,15 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/afterlune/luneCore/internal/mcpapi"
 	"github.com/afterlune/luneCore/internal/model"
 )
 
-type PromptArgument struct {
-	Name        string
-	Description string
-	Required    bool
-}
-
-type Prompt struct {
-	Name        string
-	Title       string
-	Description string
-	Arguments   []PromptArgument
-}
-
-type PromptResult struct {
-	Description string
-	Input       *model.ResponseInput
-}
-
-type Resource struct {
-	URI         string
-	Name        string
-	Title       string
-	Description string
-	MIMEType    string
-	Size        int64
-}
-
-type ResourceTemplate struct {
-	URITemplate string
-	Name        string
-	Title       string
-	Description string
-	MIMEType    string
-}
+type PromptArgument = mcpapi.PromptArgument
+type Prompt = mcpapi.Prompt
+type PromptResult = mcpapi.PromptResult
+type Resource = mcpapi.Resource
+type ResourceTemplate = mcpapi.ResourceTemplate
 
 func (manager *Manager) ListPrompts(ctx context.Context, serverName string) ([]Prompt, error) {
 	return withHostOperation(manager, ctx, serverName, func(ctx context.Context, instance *serverInstance) ([]Prompt, error) {
@@ -179,6 +151,10 @@ func (manager *Manager) readResource(ctx context.Context, instance *serverInstan
 }
 
 func withHostOperation[T any](manager *Manager, ctx context.Context, serverName string, run func(context.Context, *serverInstance) (T, error)) (T, error) {
+	return withServerOperation(manager, ctx, serverName, nil, run)
+}
+
+func withServerOperation[T any](manager *Manager, ctx context.Context, serverName string, expected *serverInstance, run func(context.Context, *serverInstance) (T, error)) (T, error) {
 	var zero T
 	if manager == nil {
 		return zero, errors.New("MCP manager is unavailable")
@@ -188,11 +164,15 @@ func withHostOperation[T any](manager *Manager, ctx context.Context, serverName 
 	}
 	manager.mu.Lock()
 	instance := manager.instances[serverName]
+	if expected != nil && (instance != expected || manager.closed || instance.retiring) {
+		manager.mu.Unlock()
+		return zero, ErrServerLifecycleChanged
+	}
 	if manager.closed {
 		manager.mu.Unlock()
 		return zero, errors.New("MCP manager is closed")
 	}
-	if !manager.enabled[serverName] || instance == nil {
+	if !manager.enabled[serverName] || instance == nil || instance.retiring {
 		if _, exists := manager.servers[serverName]; !exists {
 			manager.mu.Unlock()
 			return zero, fmt.Errorf("unknown MCP server %q", serverName)

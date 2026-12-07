@@ -1,7 +1,6 @@
 package agentgraph
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -86,18 +85,6 @@ func cloneResponseInput(input *model.ResponseInput) *model.ResponseInput {
 		return model.NewResponseInputText(*input.Text)
 	}
 	return model.NewResponseInputItems(input.Items...)
-}
-
-func appendResponseHistory(history model.ResponseInput, output []model.ResponseOutputItem) (model.ResponseInput, error) {
-	items := append([]model.InputItem(nil), history.Items...)
-	for _, item := range output {
-		encoded, err := json.Marshal(item)
-		if err != nil {
-			return model.ResponseInput{}, fmt.Errorf("encode response history: %w", err)
-		}
-		items = append(items, model.UnknownInputItem{Raw: encoded})
-	}
-	return *model.NewResponseInputItems(items...), nil
 }
 
 func responseFunctionCalls(items []model.ResponseOutputItem) []model.OutputFunctionCall {

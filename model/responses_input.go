@@ -78,6 +78,21 @@ const (
 // InputItem is implemented by the supported input item types below.
 type InputItem interface{ isInputItem() }
 
+// ProviderContext precedes the portable output items for one reply in
+// provider-specific history. The next ItemCount items are its portable fallback.
+type ProviderContext struct {
+	Protocol  string          `json:"protocol"`
+	ItemCount int             `json:"item_count"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
+func (ProviderContext) isInputItem() {}
+
+func (v ProviderContext) MarshalJSON() ([]byte, error) {
+	type plain ProviderContext
+	return marshalTagged("provider_context", plain(v))
+}
+
 type InputMessage struct {
 	ID      string         `json:"id,omitempty"`
 	Status  string         `json:"status,omitempty"`
@@ -188,6 +203,9 @@ func decodeInputItem(data []byte) (InputItem, error) {
 		itemType = "message"
 	}
 	switch itemType {
+	case "provider_context":
+		var item ProviderContext
+		return item, json.Unmarshal(data, &item)
 	case "message":
 		var item InputMessage
 		return item, json.Unmarshal(data, &item)

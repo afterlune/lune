@@ -4,12 +4,12 @@ import (
 	"context"
 
 	"github.com/afterlune/luneCore/internal/agentruntime"
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/luneCore/storage"
 )
 
 type executionTokenBudget struct {
-	guard func(context.Context) error
-	store       *session.Store
+	guard       func(context.Context) error
+	store       storage.SessionStore
 	executionID string
 }
 

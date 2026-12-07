@@ -61,7 +61,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		if err != nil {
 			return model.InputFunctionCallOutput{}, fmt.Errorf("decode saved tool invocation result: %w", err)
 		}
-		c.emit(Event{Kind: EventToolFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, Tool: ToolCall{
+		c.emitWithContext(ctx, Event{Kind: EventToolFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, Tool: ToolCall{
 			ID: call.CallID, InvocationID: identity.InvocationID, AgentID: identity.AgentID,
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Recovered: true,
 		}})
@@ -76,10 +76,10 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 			return model.InputFunctionCallOutput{}, err
 		}
 		record.Status = session.ToolInvocationUnknown
-		c.emitToolRecoveryRequired(identity, record)
+		c.emitToolRecoveryRequired(ctx, identity, record)
 		return model.InputFunctionCallOutput{}, &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
 	case session.ToolInvocationUnknown:
-		c.emitToolRecoveryRequired(identity, record)
+		c.emitToolRecoveryRequired(ctx, identity, record)
 		return model.InputFunctionCallOutput{}, &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
 	default:
 		return model.InputFunctionCallOutput{}, fmt.Errorf("tool invocation %q has unsupported state %q", record.InvocationID, record.Status)
@@ -98,8 +98,8 @@ func (c *Core) runAndSaveToolCall(ctx context.Context, record session.ToolInvoca
 	return output, nil
 }
 
-func (c *Core) emitToolRecoveryRequired(identity publictool.CallIdentity, record session.ToolInvocation) {
-	c.emit(Event{
+func (c *Core) emitToolRecoveryRequired(ctx context.Context, identity publictool.CallIdentity, record session.ToolInvocation) {
+	c.emitWithContext(ctx, Event{
 		Kind: EventToolRecoveryRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 		AgentID: identity.AgentID, ToolRecovery: &ToolRecoveryRequest{
 			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
@@ -138,7 +138,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 	} else {
 		resolution = session.ToolInvocationRetry
 	}
-	return c.sessions.ResolveToolInvocation(ctx, sessionID, record.RunID, invocationID, resolution, output)
+	return c.sessions.ResolveToolInvocation(c.withSessionLeaseContext(ctx, sessionID), sessionID, record.RunID, invocationID, resolution, output)
 }
 
 func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]ToolRecoveryRequest, error) {
@@ -185,7 +185,7 @@ func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskStat
 			SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID,
 			RunID: record.RunID, AgentID: record.AgentID,
 		}
-		c.emitToolRecoveryRequired(identity, record)
+		c.emitToolRecoveryRequired(ctx, identity, record)
 		if first == nil {
 			first = &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
 		}

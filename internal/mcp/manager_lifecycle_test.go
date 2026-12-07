@@ -16,9 +16,10 @@ import (
 
 	projectconfig "github.com/afterlune/luneCore/internal/config"
 	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/luneCore/internal/tool"
 )
 
-func blockedDiscoveryManager(t *testing.T) (*Manager, <-chan struct{}, func()) {
+func blockedDiscoveryManager(t *testing.T) (*Manager, *tool.Registry, <-chan struct{}, func()) {
 	t.Helper()
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -40,21 +41,22 @@ func blockedDiscoveryManager(t *testing.T) (*Manager, <-chan struct{}, func()) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(func() { unblock(); server.Close() })
+	registry := testRegistry(t)
 	manager, err := NewManager(Options{
-		Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: testRegistry(t),
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
 		Servers: map[string]projectconfig.MCPServerConfig{"local": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = manager.Close(context.Background()) })
-	return manager, entered, unblock
+	return manager, registry, entered, unblock
 }
 
 func TestManagerInvalidatesDiscoveryOnDisableOrClose(t *testing.T) {
 	for _, action := range []string{"disable", "close"} {
 		t.Run(action, func(t *testing.T) {
-			manager, entered, release := blockedDiscoveryManager(t)
+			manager, registry, entered, release := blockedDiscoveryManager(t)
 			result := make(chan error, 1)
 			go func() { result <- manager.Enable("local") }()
 			if !waitUntil(entered, time.Now().Add(5*time.Second)) {
@@ -78,7 +80,7 @@ func TestManagerInvalidatesDiscoveryOnDisableOrClose(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("discovery cancellation blocked")
 			}
-			if len(manager.registry.DefinitionsForCategory("mcp:local")) != 0 {
+			if len(registry.DefinitionsForCategory("mcp:local")) != 0 {
 				t.Fatal("invalidated discovery registered tools")
 			}
 			manager.mu.Lock()
@@ -92,7 +94,7 @@ func TestManagerInvalidatesDiscoveryOnDisableOrClose(t *testing.T) {
 }
 
 func TestManagerConnectionGateHonorsCancellation(t *testing.T) {
-	manager, entered, release := blockedDiscoveryManager(t)
+	manager, _, entered, release := blockedDiscoveryManager(t)
 	result := make(chan error, 1)
 	go func() { result <- manager.Enable("local") }()
 	if !waitUntil(entered, time.Now().Add(5*time.Second)) {
@@ -120,8 +122,9 @@ func TestManagerConcurrentReconnectDoesNotReplayTool(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("initial"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	registry := testRegistry(t)
 	manager, err := NewManager(Options{
-		Workspace: dir, StateDir: t.TempDir(), Registry: testRegistry(t),
+		Workspace: dir, StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
 		Servers: map[string]projectconfig.MCPServerConfig{"local": {
 			Transport: projectconfig.MCPTransportStdio, Command: os.Args[0], Args: []string{"-test.run=^TestMCPStdioHelper$"},
 			Env: map[string]string{"LUNE_MCP_STDIO_HELPER": "1", "LUNE_MCP_STDIO_EXIT_MARKER": marker, "LUNE_MCP_STDIO_STARTS": starts, "LUNE_MCP_STDIO_CALLS": calls},
@@ -160,8 +163,8 @@ func TestManagerConcurrentReconnectDoesNotReplayTool(t *testing.T) {
 	if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("disconnected calls were replayed")
 	}
-	definition := manager.registry.DefinitionsForCategory("mcp:local")[0].(model.FunctionTool)
-	output := manager.registry.ExecuteCall(context.Background(), model.OutputFunctionCall{Name: definition.Name, CallID: "next", Arguments: `{}`})
+	definition := registry.DefinitionsForCategory("mcp:local")[0].(model.FunctionTool)
+	output := registry.ExecuteCall(context.Background(), model.OutputFunctionCall{Name: definition.Name, CallID: "next", Arguments: `{}`})
 	if !strings.Contains(outputText(output.Output), "call completed") {
 		t.Fatalf("next call=%s", outputText(output.Output))
 	}

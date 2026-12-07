@@ -24,8 +24,8 @@ func writeSettingsConfig(t *testing.T, workspace, endpoint string) {
 	config := projectconfig.ProjectConfig{
 		Models: publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{
-				"provider-a": {Protocol: model.ProtocolResponses, BaseURL: endpoint, APIKey: "key-a"},
-				"provider-b": {Protocol: model.ProtocolResponses, BaseURL: endpoint, APIKey: "key-b"},
+				"provider-a": {Protocol: "responses", BaseURL: endpoint, APIKey: "key-a"},
+				"provider-b": {Protocol: "responses", BaseURL: endpoint, APIKey: "key-b"},
 			},
 			Profiles: map[string]publicmodel.ModelProfile{
 				"primary": {Provider: "provider-a", Model: "primary-wire-model"},
@@ -42,7 +42,7 @@ func TestCloneMCPServerMapCopiesInheritedEnvironment(t *testing.T) {
 	source := map[string]projectconfig.MCPServerConfig{
 		"helper": {Transport: projectconfig.MCPTransportStdio, InheritEnv: []string{"PATH", "HOME"}},
 	}
-	clone := cloneMCPServerMap(source)
+	clone := projectconfig.CloneMCPServers(source)
 	clone["helper"].InheritEnv[0] = "CHANGED"
 	if source["helper"].InheritEnv[0] != "PATH" {
 		t.Fatal("mutating a cloned MCP configuration changed the source inheritance list")
@@ -76,7 +76,7 @@ func projectSettingsForTest(providers map[string]model.ProviderConfig, profiles 
 
 func openSettingsCore(t *testing.T, workspace, stateDir string) *Core {
 	t.Helper()
-	client, err := New(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
 	if err != nil {
 		t.Fatalf("New Core: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestCoreTeamTreeLimitPrecedence(t *testing.T) {
 		t.Fatalf("project team limits = %#v", got)
 	}
 
-	hostClient, err := New(Config{
+	hostClient, err := newRuntimeTestCore(Config{
 		Workspace: workspace, StateDir: t.TempDir(), Memory: MemoryConfig{Disabled: true},
 		Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2, MaxTeamDepth: 1},
 	})
@@ -151,7 +151,7 @@ func TestModelProfileContextWindowIsUsedAfterSessionAndProjectSettings(t *testin
 			config := projectconfig.ProjectConfig{
 				Models: publicmodel.Config{
 					Providers: map[string]publicmodel.ProviderConfig{
-						"provider-a": {Protocol: model.ProtocolResponses, BaseURL: "http://127.0.0.1:1", APIKey: "key-a"},
+						"provider-a": {Protocol: "responses", BaseURL: "http://127.0.0.1:1", APIKey: "key-a"},
 					},
 					Profiles: map[string]publicmodel.ModelProfile{
 						"primary": {Provider: "provider-a", Model: "primary-wire-model", ContextWindow: 96000},
@@ -244,8 +244,8 @@ func TestSessionTaskSettingsInheritProjectDefaultsAndPersistOverrides(t *testing
 	project := projectconfig.ProjectConfig{
 		Models: publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{
-				"provider-a": {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "key-a"},
-				"provider-b": {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "key-b"},
+				"provider-a": {Protocol: "responses", BaseURL: server.URL, APIKey: "key-a"},
+				"provider-b": {Protocol: "responses", BaseURL: server.URL, APIKey: "key-b"},
 			},
 			Profiles: map[string]publicmodel.ModelProfile{
 				"primary": {Provider: "provider-a", Model: "primary-wire-model"},
@@ -348,7 +348,7 @@ func TestLegacySessionWithoutTaskOverridesInheritsProjectDefaults(t *testing.T) 
 	project := projectconfig.ProjectConfig{
 		Models: publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{
-				"provider-a": {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "key-a"},
+				"provider-a": {Protocol: "responses", BaseURL: server.URL, APIKey: "key-a"},
 			},
 			Profiles: map[string]publicmodel.ModelProfile{
 				"primary": {Provider: "provider-a", Model: "primary-wire-model"},
@@ -435,7 +435,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	}}
 	config := runtimeTestConfig(workspace, stateDir, provider)
 	config.ModelConfig = &publicmodel.Config{
-		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
+		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 		Profiles: map[string]publicmodel.ModelProfile{
 			"primary": {Provider: "host", Model: "primary-wire-model"},
 			"review":  {Provider: "host", Model: "review-wire-model"},

@@ -4,15 +4,11 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/afterlune/luneCore/internal/mcpapi"
 	"github.com/go-keyring/keyring"
 )
 
-// CredentialStorage abstracts persistence for OAuth tokens and credentials.
-type CredentialStorage interface {
-	Get(service, account string) ([]byte, error)
-	Set(service, account string, data []byte) error
-	Delete(service, account string) error
-}
+type CredentialStorage = mcpapi.CredentialStorage
 
 var ErrCredentialNotFound = errors.New("credential not found")
 

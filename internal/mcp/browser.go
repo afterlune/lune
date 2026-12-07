@@ -4,12 +4,11 @@ import (
 	"context"
 	"os/exec"
 	"runtime"
+
+	"github.com/afterlune/luneCore/internal/mcpapi"
 )
 
-// BrowserOpener controls how interactive authorization URLs are presented to the user.
-type BrowserOpener interface {
-	Open(ctx context.Context, target string) error
-}
+type BrowserOpener = mcpapi.BrowserOpener
 
 // SystemBrowserOpener launches the operating system default browser.
 type SystemBrowserOpener struct{}

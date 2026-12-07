@@ -9,6 +9,7 @@ import (
 
 	"github.com/afterlune/luneCore/internal/agentgraph"
 	"github.com/afterlune/luneCore/internal/model"
+	publictool "github.com/afterlune/luneCore/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 
@@ -121,6 +122,21 @@ type PendingQuestion struct {
 	CallID       string
 	ExecutionID  string
 	Questions    []model.UserQuestionItem
+}
+
+// PendingApproval describes a durable tool approval wait captured in a checkpoint.
+type PendingApproval struct {
+	ID               string
+	AgentID          string
+	RunID            string
+	InvocationID     string
+	CallID           string
+	ExecutionID      string
+	Tool             string
+	Arguments        json.RawMessage
+	PathGrant        *publictool.PathGrant
+	AutoReviewReason string
+	Fingerprint      string
 }
 
 func NewResponder(store graph.Store[agentgraph.State], limiter *graph.Limiter, logger *slog.Logger) *Responder {

@@ -8,6 +8,12 @@ Lune Core is the Go runtime library used by the Lune front ends (TUI, CLI, and A
 go get github.com/afterlune/luneCore@latest
 ```
 
+## Host-managed runtime
+
+Use `core.New` to open a runtime with the default tools, MCP manager, and model adapters for Responses, Anthropic Messages, and Gemini. Supply model profiles in `config.json` or through `core.Config`. Responses and Anthropic provider entries need an explicit `baseURL`. Gemini uses the `gemini-native` protocol, requires an API key, and defaults to Google’s `v1beta` endpoint.
+
+Use `Config.ProtocolAdapters` and `Config.Tools` to add entries or replace defaults by name at startup. A directly supplied `Config.ModelProviders` entry takes precedence for that provider name. It can implement `model.ProtocolCapabilityProvider` to declare optional capabilities. Use `Config.MCPFactory` to supply a manager for Core to own, including reload and shutdown. Hosts managing additional tools can publish or revoke a source’s tools with `Core.ReplaceToolGroup`. Register them before opening or recovering sessions that need them.
+
 ## Quick start
 
 ```go
@@ -123,7 +129,7 @@ The workspace supplies `config.json` for model profiles, project runtime setting
 }
 ```
 
-This grouped shape is required. Core rejects the previous flat config format and points to `config.example.json`; update existing files before upgrading. Providers with the `responses` protocol may enable `serverCompaction: true` to request server-side context compaction.
+This grouped shape is required. Core rejects the previous flat config format and points to `config.example.json`; update existing files before upgrading. A provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
 
 ## Storage and Session Runtime
 
@@ -169,6 +175,8 @@ if result.Status == core.TaskCompleted {
 To distinguish between historical replay and subsequent real-time execution, use `runtime.SubscribeEventsWithReplayComplete(ctx, afterCursor)`. It emits a transient `EventRuntimeReplayComplete` once durable replay catches up, before delivering any new live events. The marker is purely transient and is never stored in the database.
 
 ### Standalone Core and cross-process clients
+
+The standalone `lune-core` and `lune-tokenbench` commands use the same default model adapters as `core.New`. To check a configuration against the same adapters, pass it to `lune-core validate-config` on stdin as a single JSON line.
 
 Go frontends can embed the Core package. Foreign-language frontends can launch a bundled `lune-core stdio` child and use JSON-RPC 2.0 over standard input and output. To share one Core across devices, run `lune-core serve --config /path/to/config.json` with TLS and a Bearer token, then connect clients over WSS. Serve loads only the named config file. Its RPC permission ceiling defaults to the initial permission mode, and the WSS token still grants runtime API access. Browser clients use the native WebSocket API with the documented auth subprotocol and an explicit Origin allowlist. Each request names its session, allowing one Core to serve multiple independent sessions. See the [runtime protocol v1](docs/runtime-protocol-v1.md) for methods, fields, and a Python stdio example.
 
@@ -414,6 +422,34 @@ Core supports both standard stdio and remote streamable HTTP transports for MCP 
   }
 }
 ```
+
+### Replacing built-in execution tools
+
+Map `web_search` or `web_fetch` to an MCP tool name with `toolOverrides`. Call `client.EnableMCPServer("custom-web")` to activate the replacement. Disabling the server restores the built-in tool.
+
+```json
+"mcpServers": {
+  "custom-web": {
+    "transport": "stdio",
+    "command": "python3",
+    "args": ["web_tools.py"],
+    "toolOverrides": {
+      "web_search": "search",
+      "web_fetch": "fetch"
+    }
+  }
+}
+```
+
+The MCP server must advertise every mapped tool before the override is activated. Other tools from that server keep their namespaced MCP names.
+
+- Web tools use the MCP input schema and support both transports.
+- File tools use the built-in input schema and path approvals. Configure a trusted stdio server that starts in the workspace.
+- Map `command`, `command_status`, and `command_stop` together to one trusted stdio server. The service enforces sandbox policy and manages processes and output. The start result must return a connection-unique ID in `structuredContent.command_id`. Core checks command permissions and ownership, and IDs expire when the connection closes.
+
+Core sends `permissionMode` and any approved `pathGrant` in `_meta["lune.dev/toolPolicy"]` for local overrides. The server applies that policy when it executes the operation.
+
+When an enabled override server becomes unavailable, Core restores the built-in tools and reconnects in the background. Overrides resume once the server advertises all mapped tools. Core does not replay a failing call. Clients can subscribe to `mcp_override_changed` or read `overrideImplementation`, `retrying`, and `lastError` from MCP status.
 
 Stdio MCP processes receive a small base environment (`PATH`, home and
 temporary-directory settings, locale, and required Windows variables), the

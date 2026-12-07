@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
 // ErrSessionInUse indicates that another Core instance owns a session.
-var ErrSessionInUse = errors.New("session is already in use by another Core instance")
+var ErrSessionInUse = storage.ErrSessionInUse
 var ErrFileLockInUse = errors.New("file is already locked")
 
 // FileLock owns one file lock across processes.

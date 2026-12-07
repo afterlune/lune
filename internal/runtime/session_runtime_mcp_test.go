@@ -31,7 +31,7 @@ func attachHostMCPServer(t *testing.T, client *Core, name, endpoint string, limi
 		}
 	}
 	options := mcp.Options{
-		Workspace: client.workspace, StateDir: t.TempDir(), Registry: client.registry,
+		Workspace: client.workspace, StateDir: t.TempDir(), ReplaceTools: client.replaceToolGroup,
 		Servers: map[string]projectconfig.MCPServerConfig{
 			name: {Transport: projectconfig.MCPTransportStreamableHTTP, URL: endpoint},
 		},
@@ -536,7 +536,7 @@ func TestMemoryConfigDisabledExcludesDefaultEngramMCPServer(t *testing.T) {
 	provider := &scriptedHostProvider{}
 	enabledConfig := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
 	enabledConfig.Memory = MemoryConfig{Disabled: false}
-	enabledClient, err := New(enabledConfig)
+	enabledClient, err := newLegacyTestCore(enabledConfig)
 	if err != nil {
 		t.Fatalf("New(Memory.Disabled=false): %v", err)
 	}
@@ -547,7 +547,7 @@ func TestMemoryConfigDisabledExcludesDefaultEngramMCPServer(t *testing.T) {
 
 	disabledConfig := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
 	disabledConfig.Memory = MemoryConfig{Disabled: true}
-	disabledClient, err := New(disabledConfig)
+	disabledClient, err := newLegacyTestCore(disabledConfig)
 	if err != nil {
 		t.Fatalf("New(Memory.Disabled=true): %v", err)
 	}

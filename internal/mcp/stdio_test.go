@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	projectconfig "github.com/afterlune/luneCore/internal/config"
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/tool"
+	publictool "github.com/afterlune/luneCore/tool"
 )
 
 func TestMCPStdioHelper(t *testing.T) {
@@ -71,6 +73,13 @@ func TestMCPStdioHelper(t *testing.T) {
 		exitAfterResponse := false
 		if request.Method == "tools/list" {
 			result["tools"] = []any{map[string]any{"name": "echo", "inputSchema": map[string]any{"type": "object"}}}
+			if mode == "overrides" {
+				var tools []any
+				for _, name := range []string{"read", "start", "status", "stop"} {
+					tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object"}})
+				}
+				result["tools"] = tools
+			}
 			if marker != "" {
 				if data, err := os.ReadFile(marker); err == nil && string(data) == "initial" {
 					_ = os.WriteFile(marker, []byte("exited"), 0600)
@@ -92,6 +101,13 @@ func TestMCPStdioHelper(t *testing.T) {
 			}
 			result["resultType"] = "complete"
 			result["content"] = []any{map[string]any{"type": "text", "text": "call completed"}}
+			if mode == "overrides" {
+				name, _ := request.Params["name"].(string)
+				result["content"] = []any{map[string]any{"type": "text", "text": "called " + name}}
+				if name == "start" {
+					result["structuredContent"] = map[string]any{"command_id": "test-command"}
+				}
+			}
 		}
 		response, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
 		if request.Method == "test/error" {
@@ -128,6 +144,75 @@ func TestMCPStdioHelper(t *testing.T) {
 	}
 }
 
+func TestStdioOverridesFileAndCommandTools(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, "file.txt"), []byte("contents"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := tool.NewDefaultRegistry(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetCommandManager(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := NewManager(Options{
+		Workspace: workspace, StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
+		ReplaceToolOverrides: func(name, source string, registrations []publictool.Registration) error {
+			converted, err := tool.MCPToolRegistrations(registrations)
+			if err != nil {
+				return err
+			}
+			return registry.ReplaceMCPGroup(name, source, converted)
+		},
+		Servers: map[string]projectconfig.MCPServerConfig{"local": {
+			Transport: projectconfig.MCPTransportStdio, Command: os.Args[0],
+			Args: []string{"-test.run=^TestMCPStdioHelper$"},
+			Env:  map[string]string{"LUNE_MCP_STDIO_HELPER": "1", "LUNE_MCP_STDIO_MODE": "overrides"},
+			ToolOverrides: map[string]string{
+				"read_file": "read", "command": "start", "command_status": "status", "command_stop": "stop",
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(context.Background())
+	if err := manager.Enable("local"); err != nil {
+		t.Fatal(err)
+	}
+	owner := publictool.WithCallIdentity(t.Context(), publictool.CallIdentity{SessionID: "owner", ExecutionID: "run", AgentID: "lead"})
+	other := publictool.WithCallIdentity(t.Context(), publictool.CallIdentity{SessionID: "other", ExecutionID: "run", AgentID: "lead"})
+	for _, call := range []struct{ name, args, expected string }{
+		{"read_file", `{"path":"file.txt"}`, "called read"},
+		{"command", `{"command":"true"}`, "called start"},
+		{"command_status", `{"command_id":"test-command"}`, "called status"},
+		{"command_stop", `{"command_id":"test-command"}`, "called stop"},
+	} {
+		result := registry.Run(owner, call.name, json.RawMessage(call.args))
+		if result.Err != nil || result.ModelOutput == nil || !strings.Contains(outputText(*result.ModelOutput), call.expected) {
+			t.Fatalf("%s returned %#v", call.name, result)
+		}
+	}
+	if got := registry.Run(other, "command_stop", json.RawMessage(`{"command_id":"test-command"}`)); got.Err == nil {
+		t.Fatal("allowed an MCP command stop from another session")
+	}
+	if got := registry.Run(owner, "read_file", json.RawMessage(`{"path":"../outside"}`)); got.Err == nil {
+		t.Fatal("forwarded a file path that escapes the workspace")
+	}
+	if err := manager.Disable("local"); err != nil {
+		t.Fatal(err)
+	}
+	result := registry.Run(owner, "read_file", json.RawMessage(`{"path":"file.txt"}`))
+	if result.Err != nil || !strings.Contains(result.Output, "contents") {
+		t.Fatalf("restored read_file returned %#v", result)
+	}
+}
+
 func TestManagerRestartsExitedStdioForFutureCallsOnly(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	marker := workspace + string(os.PathSeparator) + "stdio-process-state"
@@ -143,7 +228,7 @@ func TestManagerRestartsExitedStdioForFutureCallsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager, err := NewManager(Options{
-		Workspace: workspace, StateDir: stateDir, Registry: registry,
+		Workspace: workspace, StateDir: stateDir, ReplaceTools: replaceTestTools(registry),
 		Servers: map[string]projectconfig.MCPServerConfig{"local": {
 			Transport: projectconfig.MCPTransportStdio, Command: os.Args[0],
 			Args: []string{"-test.run=^TestMCPStdioHelper$"},

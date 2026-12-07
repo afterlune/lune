@@ -13,6 +13,7 @@ import (
 	"github.com/afterlune/luneCore/internal/agentruntime"
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/luneCore/storage"
 	publictool "github.com/afterlune/luneCore/tool"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
@@ -205,12 +206,12 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 	reconcile := initialize && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID]
 	c.mu.Unlock()
 	if reconcile {
-		if err := c.reconcileQueuedTurns(ctx, sessionID); err != nil {
+		if err := c.reconcileQueuedTurns(c.withSessionLeaseContext(ctx, sessionID), sessionID); err != nil {
 			return nil, err
 		}
 	}
 	if initialize {
-		if err := c.restoreGoal(ctx, sessionID); err != nil {
+		if err := c.restoreGoal(c.withSessionLeaseContext(ctx, sessionID), sessionID); err != nil {
 			return nil, err
 		}
 	}
@@ -574,6 +575,17 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 		return TurnResult{}, err
 	}
 	hub := r.core.eventHub(r.sessionID)
+	var brokerSub storage.EventSubscription
+	var brokerChanged <-chan struct{}
+	if r.core.eventBroker != nil {
+		var subErr error
+		brokerSub, subErr = r.core.eventBroker.Subscribe(ctx, r.sessionID)
+		if subErr != nil {
+			return TurnResult{}, subErr
+		}
+		defer func() { _ = brokerSub.Close() }()
+		brokerChanged = brokerSub.Changed()
+	}
 	r.core.scheduleQueueDrain(r.sessionID)
 	for {
 		changed := hub.changeChannel()
@@ -634,6 +646,10 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 		}
 		select {
 		case <-changed:
+		case _, ok := <-brokerChanged:
+			if !ok {
+				brokerChanged = nil
+			}
 		case <-ctx.Done():
 			return TurnResult{}, ctx.Err()
 		}

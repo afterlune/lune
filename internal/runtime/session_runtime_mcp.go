@@ -4,15 +4,13 @@ import (
 	"context"
 	"errors"
 
-	"github.com/afterlune/luneCore/internal/mcp"
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/luneCore/internal/mcpapi"
 	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
 )
 
 // ErrMCPServerLifecycleChanged identifies a host MCP request canceled because
 // its server was disabled, reconnected, or the Core was closed.
-var ErrMCPServerLifecycleChanged = mcp.ErrServerLifecycleChanged
+var ErrMCPServerLifecycleChanged = mcpapi.ErrServerLifecycleChanged
 
 // MCPPromptArgument describes one argument accepted by an MCP prompt.
 type MCPPromptArgument struct {
@@ -141,30 +139,13 @@ func (r *SessionRuntime) ReadMCPResource(ctx context.Context, serverName, uri st
 	return manager.ReadResource(ctx, serverName, uri)
 }
 
-func (r *SessionRuntime) mcpHostContext(ctx context.Context) (*mcp.Manager, context.Context, error) {
-	if r == nil || r.core == nil || ctx == nil || r.sessionID == "" {
-		return nil, nil, errors.New("session runtime and context are required")
-	}
-	session, err := r.core.GetSession(ctx, r.sessionID)
+func (r *SessionRuntime) mcpHostContext(ctx context.Context) (mcpapi.Manager, context.Context, error) {
+	hostCtx, err := r.HostToolContext(ctx)
 	if err != nil {
 		return nil, nil, err
-	}
-	r.core.mu.RLock()
-	closed := r.core.closed
-	r.core.mu.RUnlock()
-	if closed {
-		return nil, nil, errors.New("core is closed")
 	}
 	if r.core.mcpManager == nil {
 		return nil, nil, errors.New("MCP manager is unavailable")
 	}
-	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{SessionID: r.sessionID, AgentID: "host"})
-	ctx = model.WithAgentID(ctx, "host")
-	var profile model.ModelProfile
-	var configured bool
-	if snap := r.core.currentConfig(); snap != nil && snap.models != nil {
-		profile, configured = snap.models.Profile(session.Settings.ModelProfile)
-	}
-	ctx = model.WithInputAudioSupport(ctx, configured && profile.SupportsInputAudio)
-	return r.core.mcpManager, ctx, nil
+	return r.core.mcpManager, hostCtx, nil
 }

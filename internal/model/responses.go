@@ -14,6 +14,7 @@ type ResponseRequest = publicmodel.ResponseRequest
 type ResponseInput = publicmodel.ResponseInput
 type Role = publicmodel.Role
 type InputItem = publicmodel.InputItem
+type ProviderContext = publicmodel.ProviderContext
 type InputMessage = publicmodel.InputMessage
 type InputFunctionCall = publicmodel.InputFunctionCall
 type InputFunctionCallOutput = publicmodel.InputFunctionCallOutput

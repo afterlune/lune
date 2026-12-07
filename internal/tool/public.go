@@ -10,15 +10,19 @@ import (
 	publictool "github.com/afterlune/luneCore/tool"
 )
 
-type publicToolAdapter struct{ inner publictool.Tool }
+type publicToolAdapter struct {
+	inner      publictool.Tool
+	definition model.FunctionTool
+}
 
-func (t publicToolAdapter) Definition() model.FunctionTool {
-	var definition model.FunctionTool
-	data, err := json.Marshal(t.inner.Definition())
-	if err != nil || json.Unmarshal(data, &definition) != nil {
-		return model.FunctionTool{}
+func (t publicToolAdapter) Definition() model.FunctionTool { return t.definition }
+
+func (t publicToolAdapter) ExecutionFingerprint() string {
+	identified, ok := t.inner.(interface{ ExecutionFingerprint() string })
+	if !ok {
+		return ""
 	}
-	return definition
+	return identified.ExecutionFingerprint()
 }
 
 func (t publicToolAdapter) Run(ctx context.Context, arguments json.RawMessage) Result {
@@ -54,18 +58,34 @@ func publicToolJSONRoundTrip(source, destination any) error {
 }
 
 func HostToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
+	return hostToolRegistrations(registrations, false, false)
+}
+
+func MCPToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
+	return hostToolRegistrations(registrations, false, true)
+}
+
+// StartupToolRegistrations allows replacing the default command tool at startup.
+func StartupToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
+	return hostToolRegistrations(registrations, true, false)
+}
+
+func hostToolRegistrations(registrations []publictool.Registration, startup, mcpOverride bool) ([]ToolRegistration, error) {
 	converted := make([]ToolRegistration, 0, len(registrations))
 	for _, registration := range registrations {
 		if registration.Tool == nil {
 			return nil, fmt.Errorf("%w: tool is nil", publictool.ErrInvalidTool)
 		}
+		definition := registration.Tool.Definition()
+		if !mcpOverride && (definition.Name == "command_status" || definition.Name == "command_stop" || (definition.Name == "command" && !startup)) {
+			return nil, fmt.Errorf("%w: tool name is reserved: %s", publictool.ErrInvalidTool, definition.Name)
+		}
 		if !registration.Metadata.Valid() {
-			return nil, fmt.Errorf("%w: tool %q must declare a valid permission class", publictool.ErrInvalidTool, registration.Tool.Definition().Name)
+			return nil, fmt.Errorf("%w: tool %q must declare a valid permission class", publictool.ErrInvalidTool, definition.Name)
 		}
 		if registration.Metadata.Category.Name == "" {
-			return nil, fmt.Errorf("%w: tool %q must declare a category", publictool.ErrInvalidTool, registration.Tool.Definition().Name)
+			return nil, fmt.Errorf("%w: tool %q must declare a category", publictool.ErrInvalidTool, definition.Name)
 		}
-		definition := publicToolAdapter{inner: registration.Tool}.Definition()
 		if definition.Name == "" || len(definition.Parameters) == 0 || !json.Valid(definition.Parameters) {
 			return nil, fmt.Errorf("%w: tool definition must have a name and valid JSON parameters", publictool.ErrInvalidTool)
 		}
@@ -74,7 +94,7 @@ func HostToolRegistrations(registrations []publictool.Registration) ([]ToolRegis
 			return nil, fmt.Errorf("convert category for host tool: %w", err)
 		}
 		converted = append(converted, ToolRegistration{
-			Tool: publicToolAdapter{inner: registration.Tool},
+			Tool: publicToolAdapter{inner: registration.Tool, definition: cloneFunctionTool(definition)},
 			Metadata: model.ToolMetadata{
 				Category: category, PermissionClass: model.ToolPermissionClass(registration.Metadata.PermissionClass),
 				ReadOnly: registration.Metadata.ReadOnly, AlwaysVisible: registration.Metadata.AlwaysVisible,

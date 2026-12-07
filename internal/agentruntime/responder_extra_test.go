@@ -118,10 +118,10 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 	if waiting, err := r.waitingForTokenBudget(ctx); err != nil || waiting {
 		t.Fatalf("waitingForTokenBudget = %v, %v", waiting, err)
 	}
-	if err := r.DeleteCompletedRunForSession("s1"); err != nil {
+	if err := r.DeleteCompletedRunForSession(context.Background(), "s1"); err != nil {
 		t.Fatalf("DeleteCompletedRunForSession: %v", err)
 	}
-	if err := r.DeleteCompletedRunForSession("s1"); err != nil {
+	if err := r.DeleteCompletedRunForSession(context.Background(), "s1"); err != nil {
 		t.Fatalf("DeleteCompletedRunForSession idempotent: %v", err)
 	}
 }

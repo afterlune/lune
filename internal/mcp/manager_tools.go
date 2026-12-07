@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	projectconfig "github.com/afterlune/luneCore/internal/config"
 	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/tool"
+	runtimetool "github.com/afterlune/luneCore/internal/tool"
+	"github.com/afterlune/luneCore/tool"
 )
 
 var toolNameRunes = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
@@ -20,6 +22,10 @@ var toolNameRunes = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
 func (manager *Manager) listTools(ctx context.Context, serverName string, instance *serverInstance) ([]*remoteTool, error) {
 	var cursor any
 	seen := make(map[string]bool)
+	overrides := make(map[string]string, len(instance.config.ToolOverrides))
+	for builtInName, remoteName := range instance.config.ToolOverrides {
+		overrides[remoteName] = builtInName
+	}
 	tools := make([]*remoteTool, 0)
 	for page := 0; page < 100; page++ {
 		params := map[string]any{}
@@ -66,6 +72,9 @@ func (manager *Manager) listTools(ctx context.Context, serverName string, instan
 				}
 			}
 			publicName := toolName(serverName, definition.Name)
+			if builtInName, ok := overrides[definition.Name]; ok {
+				publicName = builtInName
+			}
 			description := definition.Description
 			if description == "" {
 				description = definition.Title
@@ -75,7 +84,6 @@ func (manager *Manager) listTools(ctx context.Context, serverName string, instan
 				serverName: serverName, remoteName: definition.Name,
 				definition: model.FunctionTool{Name: publicName, Description: description, Parameters: append(json.RawMessage(nil), schema...)},
 				readOnly:   definition.Annotations.ReadOnlyHint, bindings: bindings,
-				registeredID: publicName,
 			})
 		}
 		if response.NextCursor == nil || response.NextCursor == "" {
@@ -88,6 +96,25 @@ func (manager *Manager) listTools(ctx context.Context, serverName string, instan
 		cursor = cursorText
 	}
 	return nil, fmt.Errorf("MCP server %q returned more than 100 tools/list pages", serverName)
+}
+
+func validateToolOverrides(serverName string, config projectconfig.MCPServerConfig, tools []*remoteTool) error {
+	available := make(map[string]bool, len(tools))
+	for _, remote := range tools {
+		available[remote.remoteName] = true
+	}
+	builtInNames := make([]string, 0, len(config.ToolOverrides))
+	for builtInName := range config.ToolOverrides {
+		builtInNames = append(builtInNames, builtInName)
+	}
+	sort.Strings(builtInNames)
+	for _, builtInName := range builtInNames {
+		remoteName := config.ToolOverrides[builtInName]
+		if !available[remoteName] {
+			return fmt.Errorf("MCP server %q cannot override %q because it does not provide tool %q", serverName, builtInName, remoteName)
+		}
+	}
+	return nil
 }
 
 func isObjectSchema(raw json.RawMessage) bool {
@@ -127,10 +154,21 @@ func toolName(serverName, remoteName string) string {
 
 func (remote *remoteTool) Definition() model.FunctionTool { return remote.definition }
 
+func (remote *remoteTool) ExecutionFingerprint() string {
+	if remote.server == nil || remote.server.identity == "" {
+		return ""
+	}
+	return "mcp:" + remote.server.identity + ":" + remote.remoteName
+}
+
 func (remote *remoteTool) Run(ctx context.Context, arguments json.RawMessage) tool.Result {
 	if stdio, ok := instanceClient(remote.server).(*stdioTransport); ok && !stdio.Alive() {
 		if remote.server.owner == nil {
 			return tool.Result{Err: errors.New("MCP stdio server exited and cannot be restarted")}
+		}
+		if len(remote.server.config.ToolOverrides) != 0 {
+			remote.server.owner.failOverride(remote.serverName, remote.server, errOverrideProcessExit)
+			return tool.Result{Err: errors.New("MCP disconnected. Later calls use built-in tools while Core reconnects")}
 		}
 		if err := remote.server.owner.connectServer(ctx, remote.serverName, false); err != nil {
 			remote.server.owner.mu.Lock()
@@ -140,13 +178,46 @@ func (remote *remoteTool) Run(ctx context.Context, arguments json.RawMessage) to
 		}
 		return tool.Result{Err: errors.New("MCP stdio server restarted; retry with the refreshed tool definition")}
 	}
+	result, err := withServerOperation(remote.server.owner, ctx, remote.serverName, remote.server, func(ctx context.Context, _ *serverInstance) (tool.Result, error) {
+		return remote.call(ctx, arguments), nil
+	})
+	if err != nil {
+		if len(remote.server.config.ToolOverrides) != 0 && errors.Is(err, ErrServerLifecycleChanged) && ctx.Err() == nil {
+			return tool.Result{Err: fmt.Errorf("MCP connection changed. Check the operation before retrying; its result may be unknown: %w", err)}
+		}
+		return tool.Result{Err: err}
+	}
+	if stdio, ok := instanceClient(remote.server).(*stdioTransport); ok && len(remote.server.config.ToolOverrides) != 0 &&
+		result.Err != nil && !stdio.Alive() && ctx.Err() == nil {
+		remote.server.owner.failOverride(remote.serverName, remote.server, errOverrideProcessExit)
+		result.Err = fmt.Errorf("MCP disconnected. Later calls use built-in tools while Core reconnects; the operation result may be unknown: %w", result.Err)
+	}
+	if len(remote.server.config.ToolOverrides) != 0 && remote.server.config.Transport == projectconfig.MCPTransportStreamableHTTP &&
+		(errors.Is(result.Err, errHTTPUnavailable) || errors.Is(result.Err, context.DeadlineExceeded)) && !errors.Is(ctx.Err(), context.Canceled) {
+		remote.server.owner.probeOverride(remote.serverName, remote.server)
+		result.Err = fmt.Errorf("MCP connection failed. Core is checking the service; the operation result may be unknown: %w", result.Err)
+	}
+	return result
+}
+
+func (remote *remoteTool) call(ctx context.Context, arguments json.RawMessage) tool.Result {
 	var values map[string]any
 	decoder := json.NewDecoder(strings.NewReader(string(arguments)))
 	decoder.UseNumber()
 	if err := decoder.Decode(&values); err != nil || values == nil {
 		return tool.Result{Err: errors.New("MCP tool arguments must be a JSON object")}
 	}
+	if err := remote.authorizeCommand(ctx, values); err != nil {
+		return tool.Result{Err: err}
+	}
 	params := map[string]any{"name": remote.remoteName, "arguments": values}
+	if _, overrides := remote.server.config.ToolOverrides[remote.definition.Name]; overrides && remote.server.config.Transport == projectconfig.MCPTransportStdio {
+		policy := map[string]any{"permissionMode": runtimetool.PermissionModeFromContext(ctx)}
+		if grant, ok := runtimetool.ApprovedPathGrantFromContext(ctx); ok {
+			policy["pathGrant"] = grant
+		}
+		params["_meta"] = map[string]any{"lune.dev/toolPolicy": policy}
+	}
 	data, err := remote.server.client.Request(ctx, "tools/call", params, remote.remoteName, remote.bindings)
 	if err != nil {
 		return tool.Result{Err: err}
@@ -162,6 +233,8 @@ func (remote *remoteTool) Run(ctx context.Context, arguments json.RawMessage) to
 	result := tool.Result{ModelOutput: &output, TranscriptOnly: transcriptOnly}
 	if isError {
 		result.Err = errors.New("MCP server reported that the tool call failed")
+	} else if remote.definition.Name == "command" {
+		result.Err = remote.recordCommand(ctx, values, data)
 	}
 	return result
 }

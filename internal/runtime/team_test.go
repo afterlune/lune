@@ -88,22 +88,22 @@ func textResponse(text string) *model.ModelResponse {
 func TestTeamBranchesRunConcurrentlyAndJoinInAssignmentOrder(t *testing.T) {
 	probe := &teamGraphProbe{allIn: make(chan struct{}), release: make(chan struct{})}
 	providers := map[string]model.Provider{
-		model.ProviderDeepSeek:  &teamGraphProvider{name: model.ProviderDeepSeek, probe: probe},
-		model.ProviderAnthropic: &teamGraphProvider{name: model.ProviderAnthropic, probe: probe},
+		"provider-a":  &teamGraphProvider{name: "provider-a", probe: probe},
+		"provider-c": &teamGraphProvider{name: "provider-c", probe: probe},
 	}
 	config := model.Config{
 		Providers: map[string]model.ProviderConfig{
-			model.ProviderDeepSeek:  {Protocol: model.ProtocolResponses, BaseURL: "https://deepseek.example", APIKey: "test"},
-			model.ProviderAnthropic: {Protocol: model.ProtocolAnthropicMessages, BaseURL: "https://anthropic.example", APIKey: "test"},
+			"provider-a":  {Protocol: "responses", BaseURL: "https://deepseek.example", APIKey: "test"},
+			"provider-c": {Protocol: "anthropic-messages", BaseURL: "https://anthropic.example", APIKey: "test"},
 		},
 		Models: map[string]model.ModelProfile{
-			"lead":   {Provider: model.ProviderDeepSeek, Model: "lead-model"},
-			"fast":   {Provider: model.ProviderDeepSeek, Model: "fast-model", ContextWindow: 64000},
-			"review": {Provider: model.ProviderAnthropic, Model: "review-model", MaxOutputTokens: 1024},
+			"lead":   {Provider: "provider-a", Model: "lead-model"},
+			"fast":   {Provider: "provider-a", Model: "fast-model", ContextWindow: 64000},
+			"review": {Provider: "provider-c", Model: "review-model", MaxOutputTokens: 1024},
 		},
 		DefaultModel: "lead", MaxParallelAgents: 2,
 	}
-	catalog, err := model.NewProviderCatalogWithProviders(config, providers)
+	catalog, err := model.NewProviderCatalogWithHostProviders(config, providers, testProtocolConfig(Config{}).ProtocolAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestTeamBranchesRunConcurrentlyAndJoinInAssignmentOrder(t *testing.T) {
 	requester := agentruntime.NewUsageTrackingRequester(requesterClient, "lead", "lead", profile.Provider, profile.Model)
 	agent, err := agentgraph.NewWithOptions(requester, registry, agentgraph.AgentOptions{
 		ID: "lead", Name: "Lead", Profile: "lead", Provider: profile.Provider, Model: profile.Model,
-		Protocol: model.ProtocolResponses, Team: team,
+		Protocol: "responses", Team: team,
 		Execution: agentgraph.ExecutionOptions{MaxTeamChildrenPerAgent: 2, MaxTeamDepth: 1},
 		StreamObserverFor: func(agent agentgraph.State, event model.ModelStreamEvent) {
 			core.onModelStreamForTask(TaskState{}, agent.AgentID, agent.AgentName, agent.ModelProfile, agent.Provider, agent.Model, event)
@@ -215,18 +215,18 @@ func TestTeamBranchesRunConcurrentlyAndJoinInAssignmentOrder(t *testing.T) {
 
 func TestTeamContextWindowInheritsParentUnlessProfileOverridesIt(t *testing.T) {
 	providers := map[string]model.Provider{
-		model.ProviderDeepSeek: &teamGraphProvider{name: model.ProviderDeepSeek},
+		"provider-a": &teamGraphProvider{name: "provider-a"},
 	}
-	catalog, err := model.NewProviderCatalogWithProviders(model.Config{
+	catalog, err := model.NewProviderCatalogWithHostProviders(model.Config{
 		Providers: map[string]model.ProviderConfig{
-			model.ProviderDeepSeek: {Protocol: model.ProtocolResponses, BaseURL: "https://deepseek.example", APIKey: "test"},
+			"provider-a": {Protocol: "responses", BaseURL: "https://deepseek.example", APIKey: "test"},
 		},
 		Models: map[string]model.ModelProfile{
-			"inherited":  {Provider: model.ProviderDeepSeek, Model: "worker-model"},
-			"configured": {Provider: model.ProviderDeepSeek, Model: "configured-model", ContextWindow: 128000},
+			"inherited":  {Provider: "provider-a", Model: "worker-model"},
+			"configured": {Provider: "provider-a", Model: "configured-model", ContextWindow: 128000},
 		},
 		DefaultModel: "inherited",
-	}, providers)
+	}, providers, testProtocolConfig(Config{}).ProtocolAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +237,8 @@ func TestTeamContextWindowInheritsParentUnlessProfileOverridesIt(t *testing.T) {
 	defer registry.Close()
 	executor := &teamExecutor{core: &Core{}, models: catalog, tools: registry}
 	parent := agentgraph.State{
-		AgentID: "lead/worker", ContextWindow: 1_000_000, Provider: model.ProviderDeepSeek,
-		Protocol: model.ProtocolResponses,
+		AgentID: "lead/worker", ContextWindow: 1_000_000, Provider: "provider-a",
+		Protocol: "responses",
 	}
 
 	inherited, err := executor.PrepareBranch(context.Background(), parent, agentgraph.TeamAssignment{Model: "inherited"}, agentgraph.TaskOptions{})

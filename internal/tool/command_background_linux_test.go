@@ -229,6 +229,17 @@ func TestCommandControlPermissionModes(t *testing.T) {
 			t.Fatalf("%s status: %v", mode, result.Err)
 		}
 	}
+	// The built-in service may have started while the MCP server was offline.
+	// After recovery, its ID still routes to the Core command manager.
+	if err := registry.ReplaceMCPGroup("commands", "mcp/1/commands", []ToolRegistration{
+		{Tool: mcpWebOverrideTestTool{name: "command_status"}},
+		{Tool: mcpWebOverrideTestTool{name: "command_stop"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if result := registry.Run(ctx, "command_status", args); result.Err != nil || !strings.Contains(result.Output, started.Command.ID) {
+		t.Fatalf("status for built-in command after override restoration: %#v", result)
+	}
 	metadata, _ := registry.ToolMetadata("command_stop")
 	if metadata.ReadOnly || metadata.PermissionClass != model.ToolPermissionCommand {
 		t.Fatal(metadata)

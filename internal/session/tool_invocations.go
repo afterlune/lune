@@ -7,29 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
 const (
-	ToolInvocationRunning   = "running"
-	ToolInvocationUnknown   = "unknown"
-	ToolInvocationRetry     = "retry"
-	ToolInvocationCompleted = "completed"
-	ToolInvocationSkipped   = "skipped"
+	ToolInvocationRunning   = storage.ToolInvocationRunning
+	ToolInvocationUnknown   = storage.ToolInvocationUnknown
+	ToolInvocationRetry     = storage.ToolInvocationRetry
+	ToolInvocationCompleted = storage.ToolInvocationCompleted
+	ToolInvocationSkipped   = storage.ToolInvocationSkipped
 )
 
-type ToolInvocation struct {
-	RunID        string
-	InvocationID string
-	SessionID    string
-	ExecutionID  string
-	AgentID      string
-	CallID       string
-	Name         string
-	Arguments    json.RawMessage
-	Status       string
-	Output       json.RawMessage
-	UpdatedAt    time.Time
-}
+type ToolInvocation = storage.ToolInvocation
 
 // StartToolInvocation records the invocation before it can cause a side effect.
 // A false created result means a prior attempt already has a durable record.

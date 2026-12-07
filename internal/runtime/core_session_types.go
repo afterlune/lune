@@ -47,14 +47,16 @@ type AttachmentLimits struct {
 // MCPServerStatus describes one configured MCP server without exposing its
 // credentials or child-process environment.
 type MCPServerStatus struct {
-	Name      string `json:"name"`
-	Transport string `json:"transport"`
-	Endpoint  string `json:"endpoint,omitempty"`
-	Command   string `json:"command,omitempty"`
-	Enabled   bool   `json:"enabled"`
-	Connected bool   `json:"connected"`
-	ToolCount int    `json:"toolCount"`
-	LastError string `json:"lastError,omitempty"`
+	Name                   string `json:"name"`
+	Transport              string `json:"transport"`
+	Endpoint               string `json:"endpoint,omitempty"`
+	Command                string `json:"command,omitempty"`
+	Enabled                bool   `json:"enabled"`
+	Connected              bool   `json:"connected"`
+	ToolCount              int    `json:"toolCount"`
+	LastError              string `json:"lastError,omitempty"`
+	OverrideImplementation string `json:"overrideImplementation,omitempty"`
+	Retrying               bool   `json:"retrying,omitempty"`
 }
 
 // ModelOption is a model profile exposed to clients without leaking the

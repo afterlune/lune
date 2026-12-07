@@ -43,11 +43,13 @@ const (
 	EventToolRecoveryRequired     EventKind = "tool_recovery_required"
 	EventExecutionBlocked         EventKind = "execution_blocked"
 	EventConfigReloaded           EventKind = "config_reloaded"
+	EventMCPOverrideChanged       EventKind = "mcp_override_changed"
 )
 
 // Event is a structured runtime notification. Arguments and response payloads
 // are transient; clients should not persist or log them without sanitizing.
 type Event struct {
+	MCPOverride     *MCPOverrideChange       `json:"mcpOverride,omitempty"`
 	Goal            *Goal                    `json:"goal,omitempty"`
 	GoalID          string                   `json:"goalId,omitempty"`
 	GoalRevision    int64                    `json:"goalRevision,omitempty"`

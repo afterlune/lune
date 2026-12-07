@@ -7,7 +7,7 @@ import (
 
 	"github.com/afterlune/luneCore/internal/agentgraph"
 	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcp"
+	"github.com/afterlune/luneCore/internal/mcpapi"
 	"github.com/afterlune/luneCore/internal/model"
 )
 
@@ -51,12 +51,12 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		return ConfigReloadResult{}, errors.New("core configuration snapshot is unavailable")
 	}
 
-	resolvedProject, err := projectconfig.LoadForRuntime(c.workspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents)
+	resolvedProject, err := projectconfig.LoadRegistered(c.workspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, c.mcpManager != nil)
 	if err != nil {
 		return ConfigReloadResult{}, err
 	}
 	nextModelConfig := resolvedProject.ModelConfig()
-	models, err := model.NewProviderCatalogWithHostProviders(nextModelConfig, prev.modelProviders)
+	models, err := model.NewProviderCatalogWithHostProviders(nextModelConfig, prev.modelProviders, prev.protocolAdapters)
 	if err != nil {
 		return ConfigReloadResult{}, err
 	}
@@ -75,7 +75,10 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		executionDefaults.MaxTeamDepth = agentgraph.DefaultMaxTeamDepth
 	}
 
-	nextMCP := resolveMCPServers(resolvedProject.MCPServers, prev.memoryDisabled)
+	var nextMCP map[string]projectconfig.MCPServerConfig
+	if c.mcpManager != nil {
+		nextMCP = resolveMCPServers(resolvedProject.MCPServers, prev.memoryDisabled)
+	}
 	nextTaskDefaults := taskSettings{
 		ContextWindow:        resolvedProject.Runtime.ContextWindow,
 		ReserveOutputTokens:  resolvedProject.Runtime.ReserveOutputTokens,
@@ -97,11 +100,12 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		taskDefaults:         nextTaskDefaults,
 		executionDefaults:    executionDefaults,
 		personalInstructions: personalInstructions,
-		mcpServers:           cloneMCPServerMap(prev.mcpServers),
+		mcpServers:           projectconfig.CloneMCPServers(prev.mcpServers),
 		memoryDisabled:       prev.memoryDisabled,
 		modelConfig:          prev.modelConfig,
 		resolvedModelConfig:  nextModelConfig,
 		modelProviders:       prev.modelProviders,
+		protocolAdapters:     prev.protocolAdapters,
 		maxParallelAgents:    prev.maxParallelAgents,
 		hostExecution:        prev.hostExecution,
 	}
@@ -121,14 +125,14 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 						result.MCPWarnings = append(result.MCPWarnings, mcpErr.Error())
 					}
 				}
-				next.mcpServers = cloneMCPServerMap(nextMCP)
+				next.mcpServers = projectconfig.CloneMCPServers(nextMCP)
 				appliedMCP = true
 			}
 			c.runtimeConfigMu.Unlock()
 		}
 		result.MCPPending = !appliedMCP
 	} else {
-		next.mcpServers = cloneMCPServerMap(nextMCP)
+		next.mcpServers = projectconfig.CloneMCPServers(nextMCP)
 	}
 
 	if attachmentsChanged {
@@ -149,9 +153,9 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	return result, nil
 }
 
-func mcpLimitsFromAttachments(attachments projectconfig.AttachmentLimits) mcp.Limits {
+func mcpLimitsFromAttachments(attachments projectconfig.AttachmentLimits) mcpapi.Limits {
 	resolved := attachments.Resolved()
-	return mcp.Limits{
+	return mcpapi.Limits{
 		MaxBinaryBlocks: resolved.MaxFiles,
 		MaxFileBytes:    resolved.MaxFileBytes,
 		MaxTotalBytes:   resolved.MaxTotalBytes,

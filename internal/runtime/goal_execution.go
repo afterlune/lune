@@ -82,7 +82,7 @@ func (c *Core) goalBeforeRequest(ctx context.Context, sessionID, executionID str
 	return nil
 }
 
-func (c *Core) accountGoalUsage(state TaskState, usage Usage, agentID string, estimatedInput int64, trace model.RequestTrace) {
+func (c *Core) accountGoalUsage(ctx context.Context, state TaskState, usage Usage, agentID string, estimatedInput int64, trace model.RequestTrace) {
 	ref := c.goalRun(state.ExecutionID)
 	if ref.ID == "" {
 		return
@@ -92,7 +92,7 @@ func (c *Core) accountGoalUsage(state TaskState, usage Usage, agentID string, es
 		id, _ := newID()
 		key += ":" + id
 	}
-	_, err := c.changeGoal(context.Background(), state.SessionID, key, func(goal *Goal) (*Goal, error) {
+	_, err := c.changeGoal(ctx, state.SessionID, key, func(goal *Goal) (*Goal, error) {
 		if goal == nil || goal.ID != ref.ID {
 			return nil, errStaleGoal
 		}
@@ -113,7 +113,7 @@ func (c *Core) accountGoalUsage(state TaskState, usage Usage, agentID string, es
 	}
 }
 
-func (c *Core) finishGoalExecution(sessionID, executionID string, response json.RawMessage, runErr error, elapsed time.Duration) {
+func (c *Core) finishGoalExecution(ctx context.Context, sessionID, executionID string, response json.RawMessage, runErr error, elapsed time.Duration) {
 	ref := c.goalRun(executionID)
 	if ref.ID == "" {
 		return
@@ -121,7 +121,7 @@ func (c *Core) finishGoalExecution(sessionID, executionID string, response json.
 	state, _ := c.StateForSession(sessionID)
 	// Inspect pending requests before taking goalMu; recovery reads Core state.
 	pending, _ := (&SessionRuntime{core: c, sessionID: sessionID}).PendingRequests(context.Background())
-	_, err := c.changeGoal(context.Background(), sessionID, "", func(goal *Goal) (*Goal, error) {
+	_, err := c.changeGoal(ctx, sessionID, "", func(goal *Goal) (*Goal, error) {
 		if goal == nil || goal.ID != ref.ID {
 			return nil, errStaleGoal
 		}

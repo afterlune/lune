@@ -7,35 +7,21 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
-type GoalStatus string
+type GoalStatus = storage.GoalStatus
 
 const (
-	GoalActive GoalStatus = "active"
-	GoalPaused GoalStatus = "paused"
-	GoalBlocked GoalStatus = "blocked"
-	GoalBudgetLimited GoalStatus = "budget_limited"
-	GoalComplete GoalStatus = "complete"
+	GoalActive        = storage.GoalActive
+	GoalPaused        = storage.GoalPaused
+	GoalBlocked       = storage.GoalBlocked
+	GoalBudgetLimited = storage.GoalBudgetLimited
+	GoalComplete      = storage.GoalComplete
 )
 
-// Goal is the durable objective and accounting for one session. TokenBudget
-// counts uncached input plus output, rather than money or context-window size.
-type Goal struct {
-	ID string `json:"id"`
-	Revision int64 `json:"revision"`
-	Objective string `json:"objective"`
-	Status GoalStatus `json:"status"`
-	TokenBudget *int64 `json:"token_budget,omitempty"`
-	TokensUsed int64 `json:"tokens_used"`
-	CachedTokens int64 `json:"cached_tokens"`
-	Estimated bool `json:"estimated,omitempty"`
-	RunMilliseconds int64 `json:"run_milliseconds"`
-	StopReason string `json:"stop_reason,omitempty"`
-	EmptyTurns int `json:"empty_turns,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
+type Goal = storage.Goal
 
 func (s *Store) Goal(ctx context.Context, sessionID string) (*Goal, error) {
 	var data []byte

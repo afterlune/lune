@@ -2,11 +2,13 @@ package agentruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
 	"github.com/afterlune/luneCore/internal/agentgraph"
 	"github.com/afterlune/luneCore/internal/model"
+	publictool "github.com/afterlune/luneCore/tool"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
@@ -90,6 +92,81 @@ func (r *Responder) PendingUserQuestion(ctx context.Context, sessionID string) (
 	return PendingQuestion{}, false, nil
 }
 
+// PendingToolApprovals returns all durable tool-approval waits recorded on
+// the session's active checkpoint.
+func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) ([]PendingApproval, error) {
+	if ctx == nil {
+		return nil, errors.New("context is nil")
+	}
+	var cp graph.Checkpoint[agentgraph.State]
+	var pending []graph.PendingInvocation
+	if r.execution != nil && r.runID() == r.CheckpointID(sessionID) {
+		pending = r.execution.Pending()
+		var err error
+		cp, err = r.execution.Checkpoint()
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		cp, err = r.store.Load(ctx, r.CheckpointID(sessionID))
+		if err != nil {
+			if errors.Is(err, checkpoint.ErrNotFound) {
+				return nil, nil
+			}
+			return nil, err
+		}
+		for _, invocation := range cp.Invocations {
+			if invocation.Status == graph.InvocationWaiting {
+				pending = append(pending, graph.PendingInvocation{
+					InvocationID: invocation.ID, CallID: invocation.CallID, Node: invocation.Node, Continuation: invocation.Continuation,
+				})
+			}
+		}
+	}
+	var approvals []PendingApproval
+	for _, wait := range pending {
+		if wait.Continuation != agentgraph.ToolApprovalContinuation {
+			continue
+		}
+		var state *agentgraph.State
+		for index := range cp.Invocations {
+			invocation := &cp.Invocations[index]
+			if invocation.ID == wait.InvocationID && invocation.CallID == wait.CallID {
+				state = &invocation.State
+				break
+			}
+		}
+		if state == nil || state.PendingApproval == nil {
+			continue
+		}
+		pa := state.PendingApproval
+		var grant *publictool.PathGrant
+		if pa.PathGrant != nil {
+			g := *pa.PathGrant
+			grant = &g
+		}
+		agentID := pa.AgentID
+		if agentID == "" {
+			agentID = state.AgentID
+		}
+		approvals = append(approvals, PendingApproval{
+			ID:               wait.CallID,
+			AgentID:          agentID,
+			RunID:            cp.RunID,
+			InvocationID:     wait.InvocationID,
+			CallID:           wait.CallID,
+			ExecutionID:      state.ExecutionID,
+			Tool:             pa.Tool,
+			Arguments:        append(json.RawMessage(nil), pa.Arguments...),
+			PathGrant:        grant,
+			AutoReviewReason: pa.AutoReviewReason,
+			Fingerprint:      pa.Fingerprint,
+		})
+	}
+	return approvals, nil
+}
+
 // CheckpointForSession uses luneGraph's durable completion contract: Store.Load
 // returns Completed, Final, Failure, and HadLocalFailures, and Store.Delete
 // removes the checkpoint after the session transaction commits.
@@ -97,8 +174,8 @@ func (r *Responder) CheckpointForSession(ctx context.Context, sessionID string) 
 	return r.store.Load(ctx, r.CheckpointID(sessionID))
 }
 
-func (r *Responder) DeleteCompletedRunForSession(sessionID string) error {
-	err := r.store.Delete(context.Background(), r.CheckpointID(sessionID))
+func (r *Responder) DeleteCompletedRunForSession(ctx context.Context, sessionID string) error {
+	err := r.store.Delete(context.WithoutCancel(ctx), r.CheckpointID(sessionID))
 	if errors.Is(err, checkpoint.ErrNotFound) {
 		return nil
 	}

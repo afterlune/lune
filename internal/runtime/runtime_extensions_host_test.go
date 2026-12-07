@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	projectconfig "github.com/afterlune/luneCore/internal/config"
+	"github.com/afterlune/luneCore/internal/mcp"
 	"github.com/afterlune/luneCore/internal/model"
 	publicmodel "github.com/afterlune/luneCore/model"
 	publictool "github.com/afterlune/luneCore/tool"
@@ -87,8 +88,8 @@ func TestProgrammaticModelConfigOverridesFileAndStateDirOwnsMCPState(t *testing.
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	project := projectSettingsForTest(
 		map[string]model.ProviderConfig{
-			"file-provider": {Protocol: model.ProtocolResponses, BaseURL: "https://file-provider.invalid", APIKey: "file-key"},
-			"host":          {Protocol: model.ProtocolResponses, BaseURL: "https://old-host.invalid", APIKey: "file-key"},
+			"file-provider": {Protocol: "responses", BaseURL: "https://file-provider.invalid", APIKey: "file-key"},
+			"host":          {Protocol: "responses", BaseURL: "https://old-host.invalid", APIKey: "file-key"},
 		},
 		map[string]model.ModelProfile{
 			"file-profile": {Provider: "file-provider", Model: "file-model"},
@@ -98,12 +99,12 @@ func TestProgrammaticModelConfigOverridesFileAndStateDirOwnsMCPState(t *testing.
 	)
 	writeProjectSettingsConfig(t, workspace, project)
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("unused")}}
-	client, err := New(Config{
+	client, err := newLegacyTestCore(Config{
 		Workspace: workspace, StateDir: stateDir,
 		RestoreEnabledMCP: true,
 		Memory:            MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
-			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
+			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host-profile": {Provider: "host", Model: "new-model"}},
 			DefaultProfile: "host-profile",
 		},
@@ -143,7 +144,7 @@ func TestCoreIgnoresMCPEnabledStateByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client, err := New(Config{
+	client, err := newLegacyTestCore(Config{
 		Workspace: workspace,
 		StateDir:  stateDir,
 		Memory:    MemoryConfig{Disabled: true},
@@ -167,7 +168,7 @@ func TestCoreReadsMCPEnabledStateWhenRestoreOptedIn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client, err := New(Config{
+	client, err := newLegacyTestCore(Config{
 		Workspace:         workspace,
 		StateDir:          stateDir,
 		Memory:            MemoryConfig{Disabled: true},
@@ -177,4 +178,9 @@ func TestCoreReadsMCPEnabledStateWhenRestoreOptedIn(t *testing.T) {
 		_ = client.Close(context.Background())
 		t.Fatal("New with opted-in MCP restore accepted malformed state")
 	}
+}
+
+func newLegacyTestCore(config Config) (*Core, error) {
+	config.MCPFactory = mcp.NewForRuntime
+	return New(testProtocolConfig(config))
 }

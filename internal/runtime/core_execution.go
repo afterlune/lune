@@ -77,6 +77,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	if closed {
 		return failedRun(errors.New("core is closed"))
 	}
+	ctx = c.withSessionLeaseContext(ctx, sessionID)
 	setup, err := c.prepareTaskRun(ctx, taskRunConfig{
 		sessionID: sessionID, maxRounds: maxRounds, modelOverride: modelOverride,
 		executionOptions: executionOptions, executionOverride: executionOverride,
@@ -137,7 +138,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
 	taskRuntime.SetTaskOptions(taskOptions)
 	taskRuntime.SetHistorySaver(func(id string, transcript, modelContext *model.ResponseInput, key string, agentContext json.RawMessage) error {
-		return c.setSessionConversation(context.Background(), id, transcript, modelContext, key, agentContext)
+		return c.setSessionConversation(context.WithoutCancel(ctx), id, transcript, modelContext, key, agentContext)
 	})
 	defer taskRuntime.SetHistorySaver(nil)
 	taskRuntime.DeferCompletedCleanup(queueID != "")

@@ -65,7 +65,7 @@ func (c *Core) modelFailureArtifact(ctx context.Context, sessionID string) (json
 	return json.Marshal(state.ModelFailure)
 }
 
-func (c *Core) onModelRecoveryEvent(sessionID string, state agentgraph.State, stage string, failure publicmodel.Failure) {
+func (c *Core) onModelRecoveryEvent(ctx context.Context, sessionID string, state agentgraph.State, stage string, failure publicmodel.Failure) {
 	kind := EventModelRetry
 	if stage == "required" {
 		kind = EventModelRecoveryRequired
@@ -74,5 +74,5 @@ func (c *Core) onModelRecoveryEvent(sessionID string, state agentgraph.State, st
 		kind = EventModelRecoveryResumed
 	}
 	task, _ := c.StateForSession(sessionID)
-	c.emit(Event{Kind: kind, SessionID: sessionID, TaskID: task.TaskID, ExecutionID: state.ExecutionID, AgentID: state.AgentID, Provider: state.Provider, ModelProfile: state.ModelProfile, Model: state.Model, ModelFailure: &failure})
+	c.emitWithContext(ctx, Event{Kind: kind, SessionID: sessionID, TaskID: task.TaskID, ExecutionID: state.ExecutionID, AgentID: state.AgentID, Provider: state.Provider, ModelProfile: state.ModelProfile, Model: state.Model, ModelFailure: &failure})
 }

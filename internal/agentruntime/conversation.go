@@ -40,11 +40,8 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 	}
 
 	request := model.ModelRequest{Model: r.modelName, Input: history}
-	if request.Model == "" {
-		request.Model = model.DeepSeekFlashModel
-	}
 	before := model.EstimateInputTokens(request)
-	if r.taskOptions.Protocol == model.ProtocolResponses && r.taskOptions.ServerCompaction {
+	if r.taskOptions.ServerCompaction {
 		remoteRequest := request
 		remoteRequest.Instructions = "Compact this conversation into a context checkpoint for another LLM that will continue the task. Preserve the current goal, user constraints and preferences, decisions, unresolved work, important paths and IDs, and useful completed tool results. Return the compacted context for continued use."
 		response, err := r.requester.CompactResponse(ctx, remoteRequest)

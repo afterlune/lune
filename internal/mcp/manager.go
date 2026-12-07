@@ -11,17 +11,15 @@ import (
 	"reflect"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	projectconfig "github.com/afterlune/luneCore/internal/config"
+	"github.com/afterlune/luneCore/internal/mcpapi"
 	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/tool"
+	publictool "github.com/afterlune/luneCore/tool"
 )
 
-type Limits struct {
-	MaxBinaryBlocks int
-	MaxFileBytes    int64
-	MaxTotalBytes   int64
-}
+type Limits = mcpapi.Limits
 
 type InteractionHandler func(context.Context, string, string, json.RawMessage) (json.RawMessage, error)
 
@@ -29,51 +27,56 @@ type Options struct {
 	Workspace string
 	StateDir  string
 	// RestoreEnabled loads and persists enabled server state when true.
-	RestoreEnabled     bool
-	Logger             *slog.Logger
-	Servers            map[string]projectconfig.MCPServerConfig
-	Registry           *tool.Registry
-	Limits             Limits
-	RequestInteraction InteractionHandler
-	Browser            BrowserOpener
-	Credentials        CredentialStorage
+	RestoreEnabled         bool
+	restoreEngramByDefault bool
+	Logger                 *slog.Logger
+	Servers                map[string]projectconfig.MCPServerConfig
+	ReplaceTools           func(string, []publictool.Registration) error
+	ReplaceToolOverrides   func(string, string, []publictool.Registration) error
+	OnOverrideChange       func(mcpapi.OverrideChange)
+	Limits                 Limits
+	RequestInteraction     InteractionHandler
+	Browser                BrowserOpener
+	Credentials            CredentialStorage
 }
 
-type ServerStatus struct {
-	Name      string
-	Transport projectconfig.MCPTransport
-	Endpoint  string
-	Command   string
-	Enabled   bool
-	Connected bool
-	ToolCount int
-	LastError string
-}
+type ServerStatus = mcpapi.ServerStatus
+
+var nextManagerID atomic.Uint64
 
 type Manager struct {
-	mu             sync.Mutex
-	connectGate    chan struct{}
-	generations    map[string]uint64
-	connecting     map[string]context.CancelFunc
-	logger         *slog.Logger
-	workspace      string
-	stateFile      string
-	restoreEnabled bool
-	servers        map[string]projectconfig.MCPServerConfig
-	registry       *tool.Registry
-	limits         Limits
-	interact       InteractionHandler
-	browser        BrowserOpener
-	credentials    CredentialStorage
-	enabled        map[string]bool
-	instances      map[string]*serverInstance
-	errors         map[string]string
-	closed         bool
-	closeDone      chan struct{}
-	closeErr       error
+	id                     uint64
+	mu                     sync.Mutex
+	connectGate            chan struct{}
+	generations            map[string]uint64
+	connecting             map[string]context.CancelFunc
+	logger                 *slog.Logger
+	workspace              string
+	stateFile              string
+	restoreEnabled         bool
+	restoreEngramByDefault bool
+	servers                map[string]projectconfig.MCPServerConfig
+	replaceTools           func(string, []publictool.Registration) error
+	replaceToolOverrides   func(string, string, []publictool.Registration) error
+	onOverrideChange       func(mcpapi.OverrideChange)
+	retrying               map[string]context.CancelFunc
+	background             sync.WaitGroup
+	limits                 Limits
+	interact               InteractionHandler
+	browser                BrowserOpener
+	credentials            CredentialStorage
+	enabled                map[string]bool
+	instances              map[string]*serverInstance
+	errors                 map[string]string
+	closed                 bool
+	closeDone              chan struct{}
+	closeErr               error
 }
 
 type serverInstance struct {
+	retiring          bool // guarded by the manager mutex
+	probing           bool // guarded by the manager mutex
+	identity          string
 	client            transport
 	tools             []*remoteTool
 	category          model.ToolCategory
@@ -82,23 +85,32 @@ type serverInstance struct {
 	nextHostOperation uint64
 	hostOperations    map[uint64]context.CancelCauseFunc
 	hostOperationsWG  sync.WaitGroup
+	commandsMu        sync.Mutex
+	commands          map[string]commandOwner
 }
 
-var ErrServerLifecycleChanged = errors.New("MCP server lifecycle changed")
+var ErrServerLifecycleChanged = mcpapi.ErrServerLifecycleChanged
 
 type remoteTool struct {
-	server       *serverInstance
-	serverName   string
-	remoteName   string
-	definition   model.FunctionTool
-	readOnly     bool
-	bindings     []headerBinding
-	registeredID string
+	server     *serverInstance
+	serverName string
+	remoteName string
+	definition model.FunctionTool
+	readOnly   bool
+	bindings   []headerBinding
 }
 
 func NewManager(options Options) (*Manager, error) {
-	if options.Registry == nil {
+	if options.ReplaceTools == nil {
 		return nil, errors.New("MCP manager requires a tool registry")
+	}
+	if err := projectconfig.ValidateMCPServers(options.Servers); err != nil {
+		return nil, err
+	}
+	for _, server := range options.Servers {
+		if len(server.ToolOverrides) > 0 && options.ReplaceToolOverrides == nil {
+			return nil, errors.New("MCP manager requires a built-in tool override registry")
+		}
 	}
 	if options.Workspace == "" || options.StateDir == "" {
 		return nil, errors.New("MCP manager requires workspace and state directory")
@@ -106,15 +118,7 @@ func NewManager(options Options) (*Manager, error) {
 	if options.Logger == nil {
 		options.Logger = slog.Default()
 	}
-	if options.Limits.MaxBinaryBlocks <= 0 {
-		options.Limits.MaxBinaryBlocks = 5
-	}
-	if options.Limits.MaxFileBytes <= 0 {
-		options.Limits.MaxFileBytes = 10 << 20
-	}
-	if options.Limits.MaxTotalBytes <= 0 {
-		options.Limits.MaxTotalBytes = 20 << 20
-	}
+	options.Limits = normalizeLimits(options.Limits)
 	browser := options.Browser
 	if browser == nil {
 		browser = SystemBrowserOpener{}
@@ -124,13 +128,16 @@ func NewManager(options Options) (*Manager, error) {
 		credentials = KeyringStorage{}
 	}
 	manager := &Manager{
+		id:          nextManagerID.Add(1),
 		logger:      options.Logger,
 		connectGate: make(chan struct{}, 1),
 		generations: make(map[string]uint64),
 		connecting:  make(map[string]context.CancelFunc),
 		workspace:   options.Workspace, stateFile: filepath.Join(options.StateDir, "mcp-enabled.json"),
-		restoreEnabled: options.RestoreEnabled,
-		servers:        options.Servers, registry: options.Registry, limits: options.Limits,
+		restoreEnabled: options.RestoreEnabled, restoreEngramByDefault: options.restoreEngramByDefault,
+		servers: projectconfig.CloneMCPServers(options.Servers), replaceTools: options.ReplaceTools,
+		replaceToolOverrides: options.ReplaceToolOverrides, limits: options.Limits,
+		onOverrideChange: options.OnOverrideChange, retrying: make(map[string]context.CancelFunc),
 		interact: options.RequestInteraction, browser: browser, credentials: credentials, enabled: make(map[string]bool),
 		instances: make(map[string]*serverInstance), errors: make(map[string]string),
 	}
@@ -140,6 +147,10 @@ func NewManager(options Options) (*Manager, error) {
 		}
 	}
 	return manager, nil
+}
+
+func (manager *Manager) toolSource(serverName string) string {
+	return fmt.Sprintf("mcp/%d/%s", manager.id, serverName)
 }
 
 func (manager *Manager) RestoreEnabled() []error {
@@ -154,10 +165,7 @@ func (manager *Manager) RestoreEnabled() []error {
 	sort.Strings(names)
 	var failures []error
 	for _, name := range names {
-		if err := manager.connect(name); err != nil {
-			manager.mu.Lock()
-			manager.errors[name] = err.Error()
-			manager.mu.Unlock()
+		if err := manager.activate(name, false, false); err != nil {
 			failures = append(failures, fmt.Errorf("restore MCP server %q: %w", name, err))
 		}
 	}
@@ -165,10 +173,16 @@ func (manager *Manager) RestoreEnabled() []error {
 }
 
 func (manager *Manager) Enable(name string) error {
-	if err := manager.reconnect(name); err != nil {
+	if err := manager.activate(name, true, true); err != nil {
 		manager.mu.Lock()
-		manager.errors[name] = err.Error()
+		_, retrying := manager.retrying[name]
 		manager.mu.Unlock()
+		if retrying {
+			if persistErr := manager.persistEnabled(name, true); persistErr != nil {
+				return errors.Join(err, persistErr, manager.Disable(name))
+			}
+			return fmt.Errorf("%w (using built-in tools while MCP reconnects)", err)
+		}
 		return err
 	}
 	if err := manager.persistEnabled(name, true); err != nil {
@@ -180,6 +194,8 @@ func (manager *Manager) Enable(name string) error {
 func (manager *Manager) Disable(name string) error {
 	manager.mu.Lock()
 	manager.generations[name]++
+	wasEnabled := manager.enabled[name]
+	manager.stopRetryLocked(name)
 	if cancel := manager.connecting[name]; cancel != nil {
 		cancel()
 	}
@@ -188,7 +204,10 @@ func (manager *Manager) Disable(name string) error {
 	delete(manager.instances, name)
 	delete(manager.enabled, name)
 	delete(manager.errors, name)
-	manager.unregister(instance)
+	manager.unregister(name, instance)
+	if wasEnabled {
+		manager.reportOverrideLocked(name, manager.servers[name], "builtin", "disabled")
+	}
 	manager.mu.Unlock()
 	var closeErr error
 	if instance != nil {
@@ -231,10 +250,15 @@ func (manager *Manager) UpdateServers(servers map[string]projectconfig.MCPServer
 		return nil
 	}
 	limits = normalizeLimits(limits)
-	nextServers := make(map[string]projectconfig.MCPServerConfig, len(servers))
-	for k, v := range servers {
-		nextServers[k] = v
+	if err := projectconfig.ValidateMCPServers(servers); err != nil {
+		return []error{err}
 	}
+	for _, server := range servers {
+		if len(server.ToolOverrides) > 0 && manager.replaceToolOverrides == nil {
+			return []error{errors.New("MCP manager requires a built-in tool override registry")}
+		}
+	}
+	nextServers := projectconfig.CloneMCPServers(servers)
 
 	manager.mu.Lock()
 	if manager.closed {
@@ -260,13 +284,14 @@ func (manager *Manager) UpdateServers(servers map[string]projectconfig.MCPServer
 	var toReconnect []string
 	for name := range affected {
 		manager.generations[name]++
+		manager.stopRetryLocked(name)
 		if cancel := manager.connecting[name]; cancel != nil {
 			cancel()
 		}
 		if inst := manager.instances[name]; inst != nil {
 			manager.cancelHostOperationsLocked(inst)
 			delete(manager.instances, name)
-			manager.unregister(inst)
+			manager.unregister(name, inst)
 			toClose = append(toClose, inst)
 			if _, exists := nextServers[name]; exists && manager.enabled[name] {
 				toReconnect = append(toReconnect, name)
@@ -291,10 +316,7 @@ func (manager *Manager) UpdateServers(servers map[string]projectconfig.MCPServer
 	sort.Strings(toReconnect)
 	var failures []error
 	for _, name := range toReconnect {
-		if err := manager.reconnect(name); err != nil {
-			manager.mu.Lock()
-			manager.errors[name] = err.Error()
-			manager.mu.Unlock()
+		if err := manager.activate(name, true, false); err != nil {
 			failures = append(failures, fmt.Errorf("reconnect MCP server %q: %w", name, err))
 		}
 	}
@@ -320,12 +342,19 @@ func (manager *Manager) List() []ServerStatus {
 	for _, name := range names {
 		config := manager.servers[name]
 		instance := manager.instances[name]
-		connected := instance != nil
+		connected := instance != nil && !instance.retiring
 		if stdio, ok := instanceClient(instance).(*stdioTransport); ok {
-			connected = stdio.Alive()
+			connected = connected && stdio.Alive()
 		}
 		status := ServerStatus{Name: name, Transport: config.Transport, Enabled: manager.enabled[name],
 			Connected: connected, LastError: manager.errors[name]}
+		if len(config.ToolOverrides) > 0 {
+			status.OverrideImplementation = "builtin"
+			if instance != nil {
+				status.OverrideImplementation = "mcp"
+			}
+			_, status.Retrying = manager.retrying[name]
+		}
 		if config.Transport == projectconfig.MCPTransportStreamableHTTP {
 			status.Endpoint = safeEndpoint(config.URL)
 		} else {
@@ -361,14 +390,17 @@ func (manager *Manager) Close(ctx context.Context) error {
 	if manager.closeDone == nil {
 		manager.closed = true
 		manager.closeDone = make(chan struct{})
+		for name := range manager.retrying {
+			manager.stopRetryLocked(name)
+		}
 		for _, cancel := range manager.connecting {
 			cancel()
 		}
 		instances := make([]*serverInstance, 0, len(manager.instances))
-		for _, instance := range manager.instances {
+		for name, instance := range manager.instances {
 			instances = append(instances, instance)
 			manager.cancelHostOperationsLocked(instance)
-			manager.unregister(instance)
+			manager.unregister(name, instance)
 		}
 		go manager.finishClose(instances)
 	}
@@ -387,7 +419,6 @@ func (manager *Manager) finishClose(instances []*serverInstance) {
 	// that handoff too, after closing admission and cancelling its context.
 	if manager.connectGate != nil {
 		manager.connectGate <- struct{}{}
-		defer func() { <-manager.connectGate }()
 	}
 	var failures []error
 	for _, instance := range instances {
@@ -396,6 +427,11 @@ func (manager *Manager) finishClose(instances []*serverInstance) {
 			failures = append(failures, err)
 		}
 	}
+	// Workers may be waiting to acquire connectGate, so release it first.
+	if manager.connectGate != nil {
+		<-manager.connectGate
+	}
+	manager.background.Wait()
 	manager.mu.Lock()
 	manager.instances = make(map[string]*serverInstance)
 	manager.closeErr = errors.Join(failures...)

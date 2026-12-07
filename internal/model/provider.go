@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	publicmodel "github.com/afterlune/luneCore/model"
 )
@@ -17,37 +16,6 @@ type Provider = publicmodel.Provider
 type CompactionProvider = publicmodel.CompactionProvider
 
 var ErrCompactionUnsupported = publicmodel.ErrCompactionUnsupported
-
-// ResponsesRequest is the wire request shared by Responses-compatible APIs.
-type ResponsesRequest ModelRequest
-
-func resolveModelID(requestModel string, profile ModelProfile) string {
-	if requestModel != "" {
-		return requestModel
-	}
-	return profile.Model
-}
-
-func providerEndpoint(protocol, baseURL string) (string, error) {
-	if err := validateBaseURL(baseURL); err != nil {
-		return "", err
-	}
-	baseURL = strings.TrimRight(baseURL, "/")
-	switch protocol {
-	case ProtocolResponses:
-		if strings.HasSuffix(baseURL, "/responses") {
-			return baseURL, nil
-		}
-		return baseURL + "/responses", nil
-	case ProtocolAnthropicMessages:
-		if strings.HasSuffix(baseURL, "/v1/messages") {
-			return baseURL, nil
-		}
-		return baseURL + "/v1/messages", nil
-	default:
-		return "", fmt.Errorf("unsupported model API protocol %q", protocol)
-	}
-}
 
 type ModelStreamEventType = publicmodel.ModelStreamEventType
 
@@ -87,42 +55,6 @@ func AgentIDFromContext(ctx context.Context) string {
 	}
 	value, _ := ctx.Value(agentIDContextKey{}).(string)
 	return value
-}
-
-func NewProviderCatalog(config Config) (*ProviderCatalog, error) {
-	return NewProviderCatalogWithProviders(config, nil)
-}
-
-// NewProviderCatalogWithProviders allows the Core to inject provider
-// implementations and keeps catalog orchestration testable without network
-// access.
-func NewProviderCatalogWithProviders(config Config, overrides map[string]Provider) (*ProviderCatalog, error) {
-	if err := config.Validate(); err != nil {
-		return nil, err
-	}
-	httpClient := newModelHTTPClient()
-	catalog := &ProviderCatalog{config: config, providers: make(map[string]Provider)}
-	for name, providerConfig := range config.Providers {
-		if provider, ok := overrides[name]; ok {
-			if provider == nil || provider.Name() != name {
-				return nil, fmt.Errorf("provider override for %q has an invalid name", name)
-			}
-			catalog.providers[name] = provider
-			continue
-		}
-		apiKey := strings.TrimSpace(providerConfig.APIKey)
-		endpoint, err := providerEndpoint(providerConfig.Protocol, providerConfig.BaseURL)
-		if err != nil {
-			return nil, fmt.Errorf("provider %q endpoint: %w", name, err)
-		}
-		switch providerConfig.Protocol {
-		case ProtocolResponses:
-			catalog.providers[name] = newResponsesProvider(name, apiKey, endpoint, httpClient)
-		case ProtocolAnthropicMessages:
-			catalog.providers[name] = newAnthropicMessagesProvider(name, apiKey, endpoint, httpClient)
-		}
-	}
-	return catalog, nil
 }
 
 func (c *ProviderCatalog) DefaultModel() string {

@@ -88,6 +88,7 @@ func (r *SessionRuntime) CreateGoal(ctx context.Context, options GoalCreateOptio
 	if _, err := r.GetGoal(ctx); err != nil {
 		return nil, err
 	}
+	ctx = r.core.withSessionLeaseContext(ctx, r.sessionID)
 	objective := strings.TrimSpace(options.Objective)
 	if objective == "" {
 		return nil, errors.New("goal objective must not be empty")
@@ -141,6 +142,7 @@ func (r *SessionRuntime) pauseGoal(ctx context.Context, wait bool, executionID s
 	if _, err := r.GetGoal(ctx); err != nil {
 		return nil, err
 	}
+	ctx = r.core.withSessionLeaseContext(ctx, r.sessionID)
 	if err := lockContext(ctx, &r.core.queueMutationMu); err != nil {
 		return nil, err
 	}
@@ -232,6 +234,7 @@ func (r *SessionRuntime) ResumeGoal(ctx context.Context, options ...GoalResumeOp
 	if err != nil {
 		return nil, err
 	}
+	ctx = r.core.withSessionLeaseContext(ctx, r.sessionID)
 	if err := lockContext(ctx, &r.core.queueMutationMu); err != nil {
 		return nil, err
 	}
@@ -312,6 +315,7 @@ func (r *SessionRuntime) ResumeGoal(ctx context.Context, options ...GoalResumeOp
 }
 
 func (r *SessionRuntime) EditGoal(ctx context.Context, objective string) (*Goal, error) {
+	ctx = r.core.withSessionLeaseContext(ctx, r.sessionID)
 	objective = strings.TrimSpace(objective)
 	if objective == "" {
 		return nil, errors.New("goal objective must not be empty")
@@ -343,6 +347,7 @@ func (r *SessionRuntime) SetGoalBudget(ctx context.Context, budget *int64) (*Goa
 	if _, err := r.GetGoal(ctx); err != nil {
 		return nil, err
 	}
+	ctx = r.core.withSessionLeaseContext(ctx, r.sessionID)
 	if err := validateGoalBudget(budget); err != nil {
 		return nil, err
 	}
@@ -382,6 +387,7 @@ func (r *SessionRuntime) ClearGoal(ctx context.Context) error {
 	if _, err := r.PauseGoal(ctx); err != nil {
 		return err
 	}
+	ctx = r.core.withSessionLeaseContext(ctx, r.sessionID)
 	if err := lockContext(ctx, &r.core.queueMutationMu); err != nil {
 		return err
 	}

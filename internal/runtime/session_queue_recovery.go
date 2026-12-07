@@ -29,7 +29,7 @@ func (c *Core) recoverSessionWithPermissionLimit(ctx context.Context, sessionID 
 		return TurnSubmission{}, nil, err
 	}
 	defer c.queueMutationMu.Unlock()
-	return c.recoverSessionAdmittedWithPermissionLimit(ctx, sessionID, wait, permissionLimit, executionOverride...)
+	return c.recoverSessionAdmittedWithPermissionLimit(c.withSessionLeaseContext(ctx, sessionID), sessionID, wait, permissionLimit, executionOverride...)
 }
 
 func (c *Core) recoverSessionAdmitted(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
@@ -169,6 +169,47 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 	return TurnSubmission{Status: SubmissionAccepted, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Position: item.Position}, waiter, nil
 }
 
+// hasAnsweredApproval matches durable answers to the current waiting invocation.
+// Inputs for completed or superseded waits cannot wake a session.
+func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
+	answers, err := c.sessions.GraphResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID))
+	if err != nil || len(answers) == 0 {
+		return false, err
+	}
+	approvals, err := c.runtime.PendingToolApprovals(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, approval := range approvals {
+		for _, answer := range answers {
+			if answer.InvocationID == approval.InvocationID && answer.CallID == approval.CallID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) error {
+	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
+		return err
+	}
+	defer c.queueMutationMu.Unlock()
+	ready, err := c.hasAnsweredApproval(ctx, sessionID)
+	if err != nil || !ready {
+		return err
+	}
+	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if len(queued) == 0 || queued[0].Status != session.QueuedTurnPaused {
+		return nil
+	}
+	_, _, err = c.recoverSessionAdmitted(ctx, sessionID, false)
+	return err
+}
+
 func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error {
 	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
 	if err != nil {
@@ -199,12 +240,34 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		}
 		status := session.QueuedTurnQueued
 		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
+		var approvals []ApprovalRequest
 		if found && pending.ExecutionID == item.ExecutionID {
-			status = session.QueuedTurnPaused
-			event.Kind, event.Status = EventTaskFinished, TaskPaused
+			durableApprovals, approvalErr := c.runtime.PendingToolApprovals(ctx, sessionID)
+			if approvalErr != nil {
+				return approvalErr
+			}
+			if len(durableApprovals) > 0 {
+				status = session.QueuedTurnPaused
+				for _, approval := range durableApprovals {
+					approvals = append(approvals, approvalRequestFromPending(approval))
+				}
+			} else {
+				status = session.QueuedTurnPaused
+				event.Kind, event.Status = EventTaskFinished, TaskPaused
+			}
 		}
 		var updateErr error
-		if status == session.QueuedTurnPaused {
+		if len(approvals) > 0 {
+			first := cloneApproval(approvals[0])
+			firstEvent := Event{
+				Kind:        EventApprovalRequired,
+				SessionID:   sessionID,
+				ExecutionID: item.ExecutionID,
+				AgentID:     first.AgentID,
+				Approval:    &first,
+			}
+			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent))
+		} else if status == session.QueuedTurnPaused {
 			_, updateErr = c.sessions.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, string(TaskPaused), mustMarshalEvent(event))
 		} else {
 			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, status, mustMarshalEvent(event))
@@ -213,11 +276,21 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			return updateErr
 		}
 		c.notifyEventHub(sessionID)
+		for i := 1; i < len(approvals); i++ {
+			extra := cloneApproval(approvals[i])
+			c.emitWithContext(ctx, Event{
+				Kind:        EventApprovalRequired,
+				SessionID:   sessionID,
+				ExecutionID: item.ExecutionID,
+				AgentID:     extra.AgentID,
+				Approval:    &extra,
+			})
+		}
 	}
 	// A committed result may survive a crash that happened before checkpoint
 	// deletion. It cannot be resumed and should not block the next turn.
 	if completedCheckpoint, err := c.runtime.CheckpointForSession(ctx, sessionID); err == nil && completedCheckpoint.Completed {
-		if err := c.runtime.DeleteCompletedRunForSession(sessionID); err != nil {
+		if err := c.runtime.DeleteCompletedRunForSession(ctx, sessionID); err != nil {
 			return err
 		}
 	} else if err != nil && !errors.Is(err, checkpoint.ErrNotFound) {
@@ -266,7 +339,7 @@ func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued sess
 			status = TaskCompleted
 		}
 	}
-	saved, err := c.GetSession(ctx, queued.SessionID)
+	saved, err := c.getSession(ctx, queued.SessionID)
 	if err != nil {
 		return true, nil, err
 	}

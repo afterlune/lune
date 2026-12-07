@@ -1,4 +1,4 @@
-package model
+package modeltransport
 
 import (
 	"context"
@@ -14,7 +14,7 @@ func TestStreamRequestClientUsesExecutionDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	streamClient := streamRequestClient(ctx, client)
+	streamClient := StreamClient(ctx, client)
 	if streamClient == client {
 		t.Fatal("stream request should use the longer execution deadline instead of the fallback timeout")
 	}
@@ -28,18 +28,18 @@ func TestStreamRequestClientUsesExecutionDeadline(t *testing.T) {
 
 func TestStreamRequestClientKeepsFallbackWithoutLongDeadline(t *testing.T) {
 	client := &http.Client{Timeout: 2 * time.Minute}
-	if got := streamRequestClient(context.Background(), client); got != client {
+	if got := StreamClient(context.Background(), client); got != client {
 		t.Fatal("stream request without a deadline should retain the fallback client timeout")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if got := streamRequestClient(ctx, client); got != client {
+	if got := StreamClient(ctx, client); got != client {
 		t.Fatal("a shorter execution deadline should keep the client fallback timeout")
 	}
 }
 
 func TestModelHTTPClientHasStageTimeouts(t *testing.T) {
-	client := newModelHTTPClient()
+	client := NewHTTPClient()
 	transport, ok := client.Transport.(*http.Transport)
 	if !ok {
 		t.Fatalf("transport = %T, want *http.Transport", client.Transport)
@@ -75,12 +75,12 @@ func TestModelHTTPClientDoesNotFollowRedirects(t *testing.T) {
 	}))
 	defer redirect.Close()
 
-	response, err := postJSON(context.Background(), newModelHTTPClient(), redirect.URL, map[string]string{
+	response, err := PostJSON(context.Background(), NewHTTPClient(), redirect.URL, map[string]string{
 		"Authorization": "Bearer provider-secret",
 		"x-api-key":     "provider-secret",
 	}, map[string]string{"prompt": "test"})
 	if err != nil {
-		t.Fatalf("postJSON: %v", err)
+		t.Fatalf("PostJSON: %v", err)
 	}
 	_ = response.Body.Close()
 	if response.StatusCode != http.StatusFound {

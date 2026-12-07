@@ -6,9 +6,19 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/afterlune/luneCore/adapters/anthropic"
+	"github.com/afterlune/luneCore/adapters/responses"
+	"github.com/afterlune/luneCore/internal/tool"
 	publicmodel "github.com/afterlune/luneCore/model"
 	publictool "github.com/afterlune/luneCore/tool"
 )
+
+func New(config Config) (*Core, error) {
+	if config.CommandExecutor == nil {
+		config.CommandExecutor = tool.DefaultCommandExecutor(config.SandboxHelperPath, config.AllowLocalCommand)
+	}
+	return NewWithRegistry(config, tool.NewDefaultRegistry)
+}
 
 func subscribeTestEvents(t *testing.T, client *Core, sessionID string) <-chan Event {
 	t.Helper()
@@ -57,7 +67,7 @@ func runtimeTestConfig(workspace, stateDir string, provider publicmodel.Provider
 		Workspace: workspace, StateDir: stateDir,
 		Memory: MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
-			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
+			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
 			DefaultProfile: "host",
 		},
@@ -89,11 +99,11 @@ func (t *hostEchoTool) Run(ctx context.Context, _ json.RawMessage) publictool.Re
 func newProgrammaticCore(t *testing.T, provider publicmodel.Provider, hostTools ...publictool.Registration) *Core {
 	t.Helper()
 	workspace, stateDir := t.TempDir(), t.TempDir()
-	client, err := New(Config{
+	client, err := newRuntimeTestCore(Config{
 		Workspace: workspace, StateDir: stateDir,
 		Memory: MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
-			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
+			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
 			DefaultProfile: "host",
 		},
@@ -110,3 +120,10 @@ func newProgrammaticCore(t *testing.T, provider publicmodel.Provider, hostTools 
 	})
 	return client
 }
+
+func testProtocolConfig(config Config) Config {
+	config.ProtocolAdapters = append([]publicmodel.ProtocolAdapter{responses.Adapter(nil), anthropic.Adapter(nil)}, config.ProtocolAdapters...)
+	return config
+}
+
+func newRuntimeTestCore(config Config) (*Core, error) { return New(testProtocolConfig(config)) }

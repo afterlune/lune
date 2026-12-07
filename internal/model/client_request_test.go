@@ -83,7 +83,7 @@ func TestCreateResponseSendsOneRequestWithoutManagingToolsOrHistory(t *testing.T
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if request.Model != DeepSeekFlashModel || request.Input == nil || len(request.Tools) != 1 {
+		if request.Model != "test-model" || request.Input == nil || len(request.Tools) != 1 {
 			t.Errorf("unexpected request: %#v", request)
 		}
 		_, _ = fmt.Fprint(w, `{"status":"completed","output":[{"type":"function_call","call_id":"call_1","name":"read_file","arguments":"{}"}]}`)
@@ -122,7 +122,7 @@ func TestRespondLogsRequestMetadataWithoutPayloads(t *testing.T) {
 	}
 
 	output := logs.String()
-	for _, expected := range []string{"model request started", "model response received", "model=deepseek-flash", "request=1", "status=completed", "tool_calls=0"} {
+	for _, expected := range []string{"model request started", "model response received", "model=test-model", "request=1", "status=completed", "tool_calls=0"} {
 		if !strings.Contains(output, expected) {
 			t.Errorf("logs %q do not contain %q", output, expected)
 		}

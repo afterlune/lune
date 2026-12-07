@@ -59,11 +59,11 @@ func BenchmarkTeamForkCacheHint(b *testing.B) {
 		TeamForked:          true,
 		TeamForkPrefixItems: 100,
 		TeamRunID:           "benchmark-dispatch",
-		Provider:            model.ProviderOpenAI,
-		Protocol:            model.ProtocolResponses,
+		Provider:            "provider-b",
+		Protocol:            "responses",
 		Model:               "benchmark-model",
 		TeamForkSourceCache: teamCacheIdentity{
-			Provider: model.ProviderOpenAI, Protocol: model.ProtocolResponses,
+			Provider: "provider-b", Protocol: "responses",
 			Model: "benchmark-model", Key: "lune-benchmark-cache",
 		},
 	}

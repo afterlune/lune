@@ -8,6 +8,12 @@ Lune Core 是供 Lune 前端（TUI 终端、行式 CLI 及 A2A 服务端）使�
 go get github.com/afterlune/luneCore@latest
 ```
 
+## 由宿主装配运行时
+
+通过 `core.New` 创建运行时，即可使用默认工具、MCP 管理器以及 Responses、Anthropic Messages 和 Gemini 适配器。模型配置从 `config.json` 读取，也可通过 `core.Config` 提供。Responses 和 Anthropic 需要显式填写 `baseURL`。Gemini 使用 `gemini-native` 协议，需要 API Key，默认连接 Google 的 `v1beta` 端点。
+
+通过 `Config.ProtocolAdapters` 和 `Config.Tools` 在启动时按名称添加或覆盖默认项。`Config.ModelProviders` 中直接传入的 Provider 对同名配置优先，也可通过 `model.ProtocolCapabilityProvider` 声明可选能力。通过 `Config.MCPFactory` 提供自定义管理器，由 Core 负责重载和关闭。宿主也可用 `Core.ReplaceToolGroup` 发布或撤销某个来源的工具，并在打开或恢复相关会话前完成注册。
+
 ## 快速上手
 
 ```go
@@ -120,7 +126,7 @@ func main() {
 }
 ```
 
-此分组配置结构为强制规范。旧版平铺配置已被拒绝，详见附带的 `config.example.json`。`responses` 协议的提供商可配置 `"serverCompaction": true` 启用服务端会话上下文压缩。
+此分组配置结构为强制规范。旧版平铺配置已被拒绝，详见附带的 `config.example.json`。只有注册的适配器声明支持时，Provider 才能配置 `"serverCompaction": true` 启用服务端会话上下文压缩。
 
 ## 存储与会话运行时
 
@@ -165,6 +171,8 @@ if result.Status == core.TaskCompleted {
 - `runtime.SubscribeEventsWithReplayComplete(ctx, afterCursor)`：重放历史事件并在历史回放追平、实时流即将开始的交界处发送一个瞬态标记事件 `core.EventRuntimeReplayComplete`。该标记不会持久化到数据库中。
 
 ### 独立 Core 与跨进程接入
+
+独立命令 `lune-core` 和 `lune-tokenbench` 使用与 `core.New` 相同的默认模型适配器。将配置以单行 JSON 传给 `lune-core validate-config` 的标准输入，即可用同一套适配器校验。
 
 Go 前端可以直接集成 Core 包。异语言前端可启动随应用打包的 `lune-core stdio` 子进程，通过标准输入输出上的 JSON-RPC 2.0 接入。需要多端共享同一个 Core 时，启动配置 TLS 和 Bearer 令牌的 `lune-core serve`，客户端使用 WSS 连接。每个请求明确指定会话 ID，同一 Core 可服务多个独立会话。协议方法、字段和 Python stdio 示例见[运行时协议 v1](docs/runtime-protocol-v1.md)。
 
@@ -379,6 +387,34 @@ Core 支持标准 `stdio` 与远程 `streamable-http` 两种 MCP 传输方式：
   }
 }
 ```
+
+### 覆盖内置执行工具
+
+通过 `toolOverrides` 将 `web_search` 或 `web_fetch` 映射到 MCP 工具名。调用 `client.EnableMCPServer("custom-web")` 启用服务后，映射才生效。停用服务会恢复内置工具。
+
+```json
+"mcpServers": {
+  "custom-web": {
+    "transport": "stdio",
+    "command": "python3",
+    "args": ["web_tools.py"],
+    "toolOverrides": {
+      "web_search": "search",
+      "web_fetch": "fetch"
+    }
+  }
+}
+```
+
+MCP 服务必须先发布所有映射的工具，覆盖才会启用。其余工具仍使用带命名空间的 MCP 名称。
+
+- Web 工具使用 MCP 的参数定义，可通过 `stdio` 或 Streamable HTTP 接入。
+- 文件工具 `list_dir`、`glob`、`grep`、`read_file`、`read_image`、`write_file`、`edit_file` 使用内置参数和路径审批。使用从工作区启动的可信 `stdio` 服务。
+- 将 `command`、`command_status`、`command_stop` 一起映射到同一个可信 `stdio` 服务。服务负责沙箱、进程生命周期和输出。启动结果需要在 `structuredContent.command_id` 返回连接内唯一的 ID。Core 校验命令权限和 ID 归属，连接断开后原 ID 随连接失效。
+
+Core 在本地覆盖调用的 `_meta["lune.dev/toolPolicy"]` 提供 `permissionMode` 和已批准的 `pathGrant`（如有）。服务在实际执行时落实这些限制。
+
+已启用的覆盖服务不可用时，Core 恢复内置工具并在后台重连。服务重新发布全部映射后，覆盖自动恢复。已发出的调用不会重放。客户端可以订阅 `mcp_override_changed`，或读取 MCP 状态中的 `overrideImplementation`、`retrying` 和 `lastError`。
 
 ### OAuth 认证与宿主定制
 

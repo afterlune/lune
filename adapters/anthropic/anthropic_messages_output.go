@@ -1,8 +1,12 @@
-package model
+package anthropic
 
-import "encoding/json"
+import (
+	"encoding/json"
 
-func decodeAnthropicResponse(data []byte) (*ModelResponse, error) {
+	"github.com/afterlune/luneCore/model"
+)
+
+func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 	var wire struct {
 		ID         string            `json:"id"`
 		Type       string            `json:"type"`
@@ -21,11 +25,11 @@ func decodeAnthropicResponse(data []byte) (*ModelResponse, error) {
 		return nil, err
 	}
 	inputTokens := wire.Usage.InputTokens + wire.Usage.CacheReadInputTokens + wire.Usage.CacheCreationInputTokens
-	result := &ModelResponse{
+	result := &model.ModelResponse{
 		ID: wire.ID, Object: "response", Model: wire.Model, Status: "completed",
-		Usage: ResponseUsage{
+		Usage: model.ResponseUsage{
 			InputTokens: inputTokens,
-			InputTokensDetails: TokenInputDetails{
+			InputTokensDetails: model.TokenInputDetails{
 				CachedTokens: wire.Usage.CacheReadInputTokens, CacheCreationTokens: wire.Usage.CacheCreationInputTokens,
 			},
 			OutputTokens: wire.Usage.OutputTokens,
@@ -34,7 +38,7 @@ func decodeAnthropicResponse(data []byte) (*ModelResponse, error) {
 	}
 	if wire.StopReason == "max_tokens" {
 		result.Status = "incomplete"
-		result.IncompleteDetails = &IncompleteDetails{Reason: "max_output_tokens"}
+		result.IncompleteDetails = &model.IncompleteDetails{Reason: "max_output_tokens"}
 	}
 	for _, raw := range wire.Content {
 		var header struct {
@@ -51,7 +55,7 @@ func decodeAnthropicResponse(data []byte) (*ModelResponse, error) {
 			if err := json.Unmarshal(raw, &block); err != nil {
 				return nil, err
 			}
-			result.Output = append(result.Output, OutputMessage{Role: RoleAssistant, Content: []OutputContentPart{OutputText{Text: block.Text}}})
+			result.Output = append(result.Output, model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: block.Text}}})
 		case "tool_use":
 			var block struct {
 				ID    string          `json:"id"`
@@ -61,7 +65,7 @@ func decodeAnthropicResponse(data []byte) (*ModelResponse, error) {
 			if err := json.Unmarshal(raw, &block); err != nil {
 				return nil, err
 			}
-			result.Output = append(result.Output, OutputFunctionCall{CallID: block.ID, Name: block.Name, Arguments: string(block.Input)})
+			result.Output = append(result.Output, model.OutputFunctionCall{CallID: block.ID, Name: block.Name, Arguments: string(block.Input)})
 		case "thinking":
 			var block struct {
 				Thinking  string `json:"thinking"`
@@ -70,10 +74,12 @@ func decodeAnthropicResponse(data []byte) (*ModelResponse, error) {
 			if err := json.Unmarshal(raw, &block); err != nil {
 				return nil, err
 			}
-			result.Output = append(result.Output, OutputReasoning{Content: []ReasoningText{{Text: block.Thinking}}, Signature: block.Signature})
+			result.Output = append(result.Output, model.OutputReasoning{Content: []model.ReasoningText{{Text: block.Thinking}}, Signature: block.Signature})
 		default:
-			result.Output = append(result.Output, UnknownOutputItem{Raw: cloneJSON(raw)})
+			result.Output = append(result.Output, model.UnknownOutputItem{Raw: cloneJSON(raw)})
 		}
 	}
 	return result, nil
 }
+
+func cloneJSON(data []byte) json.RawMessage { return append(json.RawMessage(nil), data...) }

@@ -156,6 +156,10 @@ func (client *httpTransport) Request(ctx context.Context, method string, params 
 		}
 	}
 	defer response.Body.Close()
+	switch response.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return nil, fmt.Errorf("%w: status %d", errHTTPUnavailable, response.StatusCode)
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		if response.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(response.Header.Get("WWW-Authenticate")), "insufficient_scope") {
 			return nil, fmt.Errorf("MCP server requires additional OAuth scopes; run /mcp auth %s", client.serverName)
@@ -167,6 +171,9 @@ func (client *httpTransport) Request(ctx context.Context, method string, params 
 	case strings.Contains(contentType, "application/json"):
 		var rpc rpcResponse
 		if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&rpc); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				err = errors.Join(errHTTPUnavailable, err)
+			}
 			return nil, fmt.Errorf("decode MCP HTTP response: %w", err)
 		}
 		if !rpcIDMatches(rpc.ID, id) {
@@ -210,7 +217,11 @@ func (client *httpTransport) post(ctx context.Context, body []byte, method, name
 			request.Header.Set("Mcp-Param-"+textproto.CanonicalMIMEHeaderKey(binding.headerName), encoded)
 		}
 	}
-	return client.client.Do(request)
+	response, err := client.client.Do(request)
+	if err != nil {
+		return nil, errors.Join(errHTTPUnavailable, err)
+	}
+	return response, nil
 }
 
 func readSSE(reader io.Reader, requestID uint64) (json.RawMessage, error) {
@@ -258,7 +269,7 @@ func readSSE(reader io.Reader, requestID uint64) (json.RawMessage, error) {
 		}
 	}
 	if len(final) == 0 {
-		return nil, errors.New("MCP SSE stream ended without a final response")
+		return nil, fmt.Errorf("%w: SSE stream ended without a final response", errHTTPUnavailable)
 	}
 	return final, nil
 }

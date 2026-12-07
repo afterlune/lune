@@ -10,7 +10,6 @@ import (
 
 	"github.com/afterlune/luneCore/internal/agentgraph"
 	commandruntime "github.com/afterlune/luneCore/internal/command"
-	"github.com/afterlune/luneCore/internal/tool"
 	publictool "github.com/afterlune/luneCore/tool"
 )
 
@@ -31,20 +30,12 @@ const (
 )
 
 func (c *Core) configureCommands(config Config) error {
-	executor := config.CommandExecutor
-	if executor == nil {
-		if tool.IsSandboxDisabled(config.AllowLocalCommand) {
-			executor = tool.DirectCommandExecutor{}
-		} else {
-			executor = tool.SandboxedCommandExecutor{HelperPath: config.SandboxHelperPath}
-		}
-	}
-	manager, err := commandruntime.New(context.Background(), c.sessions, executor, config.Commands, func(info publictool.CommandInfo) {
+	manager, err := commandruntime.New(context.Background(), c.sessions, config.CommandExecutor, config.Commands, func(ctx context.Context, info publictool.CommandInfo) {
 		kind := EventCommandStarted
 		if !info.Status.Active() {
 			kind = EventCommandFinished
 		}
-		c.emit(Event{Kind: kind, SessionID: info.SessionID, ExecutionID: info.ExecutionID, TaskID: info.TaskID, AgentID: info.AgentID, CommandID: info.ID, CommandStatus: info.Status, CommandExitCode: info.ExitCode})
+		c.emitWithContext(ctx, Event{Kind: kind, SessionID: info.SessionID, ExecutionID: info.ExecutionID, TaskID: info.TaskID, AgentID: info.AgentID, CommandID: info.ID, CommandStatus: info.Status, CommandExitCode: info.ExitCode})
 	})
 	if err != nil {
 		return err

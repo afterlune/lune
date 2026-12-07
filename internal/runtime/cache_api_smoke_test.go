@@ -37,7 +37,7 @@ func TestCacheRealAPISmoke(t *testing.T) {
 	profile := project.Models.Profiles[profileID]
 	profile.MaxOutputTokens = 2048
 	project.Models.Profiles = map[string]model.ModelProfile{profileID: profile}
-	catalog, err := model.NewProviderCatalog((projectconfig.Config{ProjectConfig: project}).ModelConfig())
+	catalog, err := model.NewProviderCatalogWithHostProviders((projectconfig.Config{ProjectConfig: project}).ModelConfig(), nil, testProtocolConfig(Config{}).ProtocolAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestCacheRealAPISmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer logFile.Close()
-	client, err := New(Config{Workspace: base, StateDir: filepath.Join(base, "state"), ModelConfig: &project.Models,
+	client, err := newRuntimeTestCore(Config{Workspace: base, StateDir: filepath.Join(base, "state"), ModelConfig: &project.Models,
 		ModelProviders: map[string]model.Provider{profile.Provider: budget}, Memory: MemoryConfig{Disabled: true},
 		Logger: slog.New(slog.NewTextHandler(logFile, nil)), SandboxHelperPath: os.Getenv("LUNE_CACHE_SMOKE_HELPER"),
 		Execution: ExecutionOptions{ModelMaxAttempts: 1, MaxSteps: 64},

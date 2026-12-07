@@ -291,7 +291,7 @@ func TestGraphResponderCompactSummarizesOlderTurnsAndKeepsRecentContext(t *testi
 		t.Fatalf("summary requests = %d, want 1", len(requester.requests))
 	}
 	request := requester.requests[0]
-	if request.Model != model.DeepSeekFlashModel || len(request.Tools) != 0 || request.Input == nil {
+	if request.Model != "test-model" || len(request.Tools) != 0 || request.Input == nil {
 		t.Fatalf("summary request = %#v, want model request without tools", request)
 	}
 	requestJSON, err := json.Marshal(request.Input)
@@ -379,7 +379,7 @@ func newCompactionRuntime(t *testing.T, requester *graphScriptedRequester) (*Res
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Responder{agent: agent, store: store, requester: tracked}, tracked
+	return &Responder{agent: agent, store: store, requester: tracked, modelName: "test-model"}, tracked
 }
 
 func graphResponse(t *testing.T, raw string) *model.Response {
@@ -409,4 +409,3 @@ func responseText(response *model.Response) string {
 	}
 	return text.String()
 }
-

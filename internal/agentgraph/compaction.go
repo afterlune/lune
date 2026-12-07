@@ -217,7 +217,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 	if threshold == 0 {
 		return state, request, false, errors.New("automatic compaction has no available input-token budget")
 	}
-	if !force && state.Protocol == model.ProtocolResponses && state.ServerCompaction && !state.ServerCompactionFallback {
+	if !force && state.ServerCompaction && !state.ServerCompactionFallback {
 		request.ContextManagement = []model.ContextManagementItem{{Type: "compaction", CompactThreshold: threshold}}
 		return state, request, false, nil
 	}

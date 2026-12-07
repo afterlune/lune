@@ -69,9 +69,10 @@ func modelContextKey(providerName, effectiveModel string, providerConfig model.P
 		BaseURL          string `json:"base_url"`
 		Model            string `json:"model"`
 		ServerCompaction bool   `json:"server_compaction"`
+		ContextScope     string `json:"context_scope,omitempty"`
 	}{
 		Provider: providerName, Protocol: providerConfig.Protocol, BaseURL: providerConfig.BaseURL,
-		Model: effectiveModel, ServerCompaction: providerConfig.ServerCompaction,
+		Model: effectiveModel, ServerCompaction: providerConfig.ServerCompaction, ContextScope: providerConfig.ContextScope,
 	})
 	digest := sha256.Sum256(identity)
 	return hex.EncodeToString(digest[:])

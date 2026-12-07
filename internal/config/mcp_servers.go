@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -26,14 +28,31 @@ type MCPServerConfig struct {
 	InheritEnv        []string          `json:"inheritEnv,omitempty"`        // Explicitly inherited parent environment names for stdio.
 	URL               string            `json:"url,omitempty"`               // HTTP endpoint for streamable-http transport.
 	ClientMetadataURL string            `json:"clientMetadataURL,omitempty"` // Public OAuth Client ID Metadata Document URL.
+	ToolOverrides     map[string]string `json:"toolOverrides,omitempty"`     // Maps built-in tool names to MCP tool names.
 }
 
-func validateMCPServers(servers map[string]MCPServerConfig) error {
+func CloneMCPServers(servers map[string]MCPServerConfig) map[string]MCPServerConfig {
+	if len(servers) == 0 {
+		return nil
+	}
+	cloned := make(map[string]MCPServerConfig, len(servers))
+	for name, server := range servers {
+		server.Args = slices.Clone(server.Args)
+		server.InheritEnv = slices.Clone(server.InheritEnv)
+		server.Env = maps.Clone(server.Env)
+		server.ToolOverrides = maps.Clone(server.ToolOverrides)
+		cloned[name] = server
+	}
+	return cloned
+}
+
+func ValidateMCPServers(servers map[string]MCPServerConfig) error {
 	names := make([]string, 0, len(servers))
 	for name := range servers {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	overrideOwners := make(map[string]string)
 
 	for _, name := range names {
 		server := servers[name]
@@ -82,6 +101,44 @@ func validateMCPServers(servers map[string]MCPServerConfig) error {
 			}
 		default:
 			return fmt.Errorf("mcpServers[%q].transport must be %q or %q", name, MCPTransportStdio, MCPTransportStreamableHTTP)
+		}
+		builtInNames := make([]string, 0, len(server.ToolOverrides))
+		commandOverrides := 0
+		for builtInName := range server.ToolOverrides {
+			builtInNames = append(builtInNames, builtInName)
+		}
+		sort.Strings(builtInNames)
+		remoteNames := make(map[string]bool, len(server.ToolOverrides))
+		for _, builtInName := range builtInNames {
+			remoteName := server.ToolOverrides[builtInName]
+			switch builtInName {
+			case "web_search", "web_fetch":
+			case "command", "command_status", "command_stop":
+				commandOverrides++
+				if server.Transport != MCPTransportStdio {
+					return fmt.Errorf("mcpServers[%q].toolOverrides[%q] requires stdio", name, builtInName)
+				}
+			case "list_dir", "glob", "grep", "read_file", "read_image", "write_file", "edit_file":
+				if server.Transport != MCPTransportStdio {
+					return fmt.Errorf("mcpServers[%q].toolOverrides[%q] requires stdio", name, builtInName)
+				}
+			default:
+				return fmt.Errorf("mcpServers[%q].toolOverrides target %q is unsupported", name, builtInName)
+			}
+			if strings.TrimSpace(remoteName) == "" || strings.TrimSpace(remoteName) != remoteName {
+				return fmt.Errorf("mcpServers[%q].toolOverrides[%q] must be a non-empty, unpadded MCP tool name", name, builtInName)
+			}
+			if previous, exists := overrideOwners[builtInName]; exists {
+				return fmt.Errorf("mcpServers[%q] and mcpServers[%q] both override %q", previous, name, builtInName)
+			}
+			if remoteNames[remoteName] {
+				return fmt.Errorf("mcpServers[%q].toolOverrides maps multiple built-in tools to MCP tool %q", name, remoteName)
+			}
+			remoteNames[remoteName] = true
+			overrideOwners[builtInName] = name
+		}
+		if commandOverrides != 0 && commandOverrides != 3 {
+			return fmt.Errorf("mcpServers[%q].toolOverrides must map command, command_status and command_stop together", name)
 		}
 	}
 	return nil

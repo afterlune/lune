@@ -129,7 +129,7 @@ func TestManagerCloseWaitsForTerminalObserver(t *testing.T) {
 	code := 0
 	m, err := New(context.Background(), store, executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 		return publictool.CommandResult{ExitCode: &code}, nil
-	}), publictool.CommandOptions{}, func(info publictool.CommandInfo) {
+	}), publictool.CommandOptions{}, func(_ context.Context, info publictool.CommandInfo) {
 		if info.Status.Active() {
 			return
 		}

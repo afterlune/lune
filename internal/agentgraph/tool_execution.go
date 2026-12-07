@@ -20,6 +20,18 @@ func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model
 	identity.AgentID = state.AgentID
 	identity.InvocationID = callID
 	toolContext = publictool.WithCallIdentity(toolContext, identity)
+	if a.options.DurableApproval {
+		toolContext = runtimepermission.WithDurableApproval(toolContext, true)
+	}
+	if state.ApprovalDecisionReady && state.PendingApproval != nil {
+		toolContext = runtimepermission.WithPreapprovedRequest(toolContext, runtimepermission.PreapprovedRequest{
+			Decision:    state.ApprovalDecision,
+			Tool:        state.PendingApproval.Tool,
+			Arguments:   state.PendingApproval.Arguments,
+			Fingerprint: state.PendingApproval.Fingerprint,
+			PathGrant:   state.PendingApproval.PathGrant,
+		})
+	}
 	if recoverable, ok := a.tools.(interface {
 		ExecuteCallRecoverable(context.Context, model.OutputFunctionCall) (model.InputFunctionCallOutput, error)
 	}); ok {

@@ -6,10 +6,126 @@ import (
 	"fmt"
 
 	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/luneCore/storage"
 )
 
+type sessionLeaseHandle interface {
+	Epoch() int64
+	Lost() <-chan struct{}
+	Close() error
+}
+
+type fileLockLease struct {
+	lock *session.FileLock
+}
+
+func (fileLockLease) Epoch() int64          { return 0 }
+func (fileLockLease) Lost() <-chan struct{} { return nil }
+func (l fileLockLease) Close() error {
+	if l.lock == nil {
+		return nil
+	}
+	return l.lock.Close()
+}
+
+type guardedSessionLease struct {
+	lease storage.Lease
+}
+
+func (l guardedSessionLease) Epoch() int64 {
+	if l.lease == nil {
+		return 0
+	}
+	return l.lease.Epoch()
+}
+
+func (l guardedSessionLease) Lost() <-chan struct{} {
+	if l.lease == nil {
+		return nil
+	}
+	return l.lease.Lost()
+}
+
+func (l guardedSessionLease) Close() error {
+	if l.lease == nil {
+		return nil
+	}
+	return l.lease.Release(context.Background())
+}
+
+func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) {
+	if c.leaseGuard != nil {
+		lease, err := c.leaseGuard.AcquireSession(context.Background(), sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if lease == nil {
+			return nil, errors.New("lease guard returned nil lease")
+		}
+		return guardedSessionLease{lease: lease}, nil
+	}
+	lock, err := session.AcquireSessionLock(c.stateDir, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return fileLockLease{lock: lock}, nil
+}
+
+func (c *Core) sessionLease(sessionID string) sessionLeaseHandle {
+	if c == nil || sessionID == "" {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if entry := c.sessionLocks[sessionID]; entry != nil {
+		return entry.lock
+	}
+	return nil
+}
+
+func (c *Core) withSessionLeaseContext(ctx context.Context, sessionID string) context.Context {
+	if ctx == nil {
+		return nil
+	}
+	if _, bound := storage.LeaseEpochFromContext(ctx); bound {
+		return ctx
+	}
+	lease := c.sessionLease(sessionID)
+	if lease == nil {
+		return ctx
+	}
+	if epoch := lease.Epoch(); epoch > 0 {
+		return storage.WithLeaseEpoch(ctx, epoch)
+	}
+	return ctx
+}
+
+// bindExecutionLease pins the epoch and cancellation to this execution, even
+// if another execution later acquires a lease for the same session.
+func bindExecutionLease(ctx context.Context, lease sessionLeaseHandle) (context.Context, context.CancelFunc) {
+	if lease == nil {
+		return context.WithCancel(ctx)
+	}
+	ctx, cancel := context.WithCancel(storage.WithLeaseEpoch(ctx, lease.Epoch()))
+	if lost := lease.Lost(); lost != nil {
+		select {
+		case <-lost:
+			cancel()
+		default:
+			go func() {
+				select {
+				case <-lost:
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+		}
+	}
+	return ctx, cancel
+}
+
 type sessionLockEntry struct {
-	lock           *session.FileLock
+	lock           sessionLeaseHandle
 	runtimeRefs    int
 	operationRefs  int
 	releasePending bool
@@ -30,7 +146,7 @@ func (c *Core) beginSessionOpen(sessionID string) error {
 		c.sessionOps.Add(1)
 		return nil
 	}
-	lock, err := session.AcquireSessionLock(c.stateDir, sessionID)
+	lock, err := c.acquireSessionLock(sessionID)
 	if err != nil {
 		return fmt.Errorf("acquire session lock: %w", err)
 	}
@@ -153,7 +269,7 @@ func (c *Core) withSessionLock(sessionID string, operation func() error) error {
 	}
 	entry := c.sessionLocks[sessionID]
 	if entry == nil {
-		lock, err := session.AcquireSessionLock(c.stateDir, sessionID)
+		lock, err := c.acquireSessionLock(sessionID)
 		if err != nil {
 			c.mu.Unlock()
 			return fmt.Errorf("acquire session lock: %w", err)

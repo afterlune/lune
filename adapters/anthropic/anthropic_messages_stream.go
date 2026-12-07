@@ -1,4 +1,4 @@
-package model
+package anthropic
 
 import (
 	"context"
@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/afterlune/luneCore/internal/modeltransport"
+	"github.com/afterlune/luneCore/model"
 )
 
 type anthropicStreamBlock struct {
@@ -17,19 +20,19 @@ type anthropicStreamBlock struct {
 	signature strings.Builder
 }
 
-func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int, error) }, emit func(ModelStreamEvent) error, fallbackModel, providerID string) (*ModelResponse, error) {
-	response := &ModelResponse{Object: "response", Status: "in_progress", Model: fallbackModel}
+func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int, error) }, emit func(model.ModelStreamEvent) error, fallbackModel, providerID string) (*model.ModelResponse, error) {
+	response := &model.ModelResponse{Object: "response", Status: "in_progress", Model: fallbackModel}
 	blocks := make(map[int]*anthropicStreamBlock)
 	var stopReason string
-	push := func(event ModelStreamEvent) error {
+	push := func(event model.ModelStreamEvent) error {
 		if emit != nil {
 			return emit(event)
 		}
 		return nil
 	}
-	err := scanSSE(ctx, body, func(eventName, data string) error {
+	err := modeltransport.ScanSSE(ctx, body, func(eventName, data string) error {
 		if eventName == "error" {
-			return providerPayloadError(0, []byte(data))
+			return modeltransport.ProviderPayloadError(0, []byte(data))
 		}
 		var event struct {
 			Type         string          `json:"type"`
@@ -43,7 +46,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			return fmt.Errorf("decode Anthropic stream event: %w", err)
 		}
 		if event.Type == "error" {
-			return providerPayloadError(0, []byte(data))
+			return modeltransport.ProviderPayloadError(0, []byte(data))
 		}
 		switch event.Type {
 		case "message_start":
@@ -63,7 +66,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			}
 			inputTokens := start.Usage.InputTokens + start.Usage.CacheReadInputTokens + start.Usage.CacheCreationInputTokens
 			response.Usage.InputTokens = inputTokens
-			response.Usage.InputTokensDetails = TokenInputDetails{
+			response.Usage.InputTokensDetails = model.TokenInputDetails{
 				CachedTokens: start.Usage.CacheReadInputTokens, CacheCreationTokens: start.Usage.CacheCreationInputTokens,
 			}
 		case "content_block_start":
@@ -84,8 +87,8 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			}
 			blocks[event.Index] = state
 			if block.Type == "tool_use" {
-				return push(ModelStreamEvent{Type: ModelStreamToolStarted, OutputIndex: intPointer(event.Index), ItemID: block.ID,
-					ToolCall: &OutputFunctionCall{CallID: block.ID, Name: block.Name, Arguments: string(block.Input)}})
+				return push(model.ModelStreamEvent{Type: model.ModelStreamToolStarted, OutputIndex: intPointer(event.Index), ItemID: block.ID,
+					ToolCall: &model.OutputFunctionCall{CallID: block.ID, Name: block.Name, Arguments: string(block.Input)}})
 			}
 			return nil
 		case "content_block_delta":
@@ -106,13 +109,13 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			switch delta.Type {
 			case "text_delta":
 				block.text.WriteString(delta.Text)
-				return push(ModelStreamEvent{Type: ModelStreamTextDelta, OutputIndex: intPointer(event.Index), ItemID: block.id, Delta: delta.Text})
+				return push(model.ModelStreamEvent{Type: model.ModelStreamTextDelta, OutputIndex: intPointer(event.Index), ItemID: block.id, Delta: delta.Text})
 			case "input_json_delta":
 				block.arguments.WriteString(delta.PartialJSON)
-				return push(ModelStreamEvent{Type: ModelStreamToolDelta, OutputIndex: intPointer(event.Index), ItemID: block.id, Delta: delta.PartialJSON})
+				return push(model.ModelStreamEvent{Type: model.ModelStreamToolDelta, OutputIndex: intPointer(event.Index), ItemID: block.id, Delta: delta.PartialJSON})
 			case "thinking_delta":
 				block.text.WriteString(delta.Thinking)
-				return push(ModelStreamEvent{Type: ModelStreamReasoningDelta, OutputIndex: intPointer(event.Index), ItemID: block.id, Delta: delta.Thinking})
+				return push(model.ModelStreamEvent{Type: model.ModelStreamReasoningDelta, OutputIndex: intPointer(event.Index), ItemID: block.id, Delta: delta.Thinking})
 			case "signature_delta":
 				block.signature.WriteString(delta.Signature)
 			}
@@ -123,15 +126,15 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			}
 			switch block.typeName {
 			case "text":
-				response.Output = append(response.Output, OutputMessage{Role: RoleAssistant, Content: []OutputContentPart{OutputText{Text: block.text.String()}}})
+				response.Output = append(response.Output, model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: block.text.String()}}})
 			case "tool_use":
 				args := block.arguments.String()
 				if args == "" {
 					args = "{}"
 				}
-				response.Output = append(response.Output, OutputFunctionCall{CallID: block.id, Name: block.name, Arguments: args})
+				response.Output = append(response.Output, model.OutputFunctionCall{CallID: block.id, Name: block.name, Arguments: args})
 			case "thinking":
-				response.Output = append(response.Output, OutputReasoning{Content: []ReasoningText{{Text: block.text.String()}}, Signature: block.signature.String()})
+				response.Output = append(response.Output, model.OutputReasoning{Content: []model.ReasoningText{{Text: block.text.String()}}, Signature: block.signature.String()})
 			}
 		case "message_delta":
 			var delta struct {
@@ -147,11 +150,11 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 		case "message_stop":
 			if stopReason == "max_tokens" {
 				response.Status = "incomplete"
-				response.IncompleteDetails = &IncompleteDetails{Reason: "max_output_tokens"}
+				response.IncompleteDetails = &model.IncompleteDetails{Reason: "max_output_tokens"}
 			} else {
 				response.Status = "completed"
 			}
-			return push(ModelStreamEvent{Type: ModelStreamCompleted, Response: response})
+			return push(model.ModelStreamEvent{Type: model.ModelStreamCompleted, Response: response})
 		case "ping":
 			return nil
 		}
@@ -161,7 +164,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 		return response, err
 	}
 	if response.Status == "in_progress" {
-		return response, transportError(io.ErrUnexpectedEOF)
+		return response, modeltransport.TransportError(io.ErrUnexpectedEOF)
 	}
 	return response, nil
 }

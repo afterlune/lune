@@ -8,27 +8,17 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
-var ErrNotFound = errors.New("session not found")
+var ErrNotFound = storage.ErrNotFound
 
-// Snapshot is the persisted state for one workspace session. Data is owned by
-// the caller so the session package does not depend on the TUI or model layer.
-type Snapshot struct {
-	ID        string
-	Workspace string
-	UpdatedAt time.Time
-	Data      json.RawMessage
-}
+type Snapshot = storage.Snapshot
 
-// IndexEntry contains the metadata needed to enumerate sessions without
-// loading their conversation payloads.
-type IndexEntry struct {
-	ID        string
-	UpdatedAt time.Time
-	Title     string
-	Archived  bool
-}
+type IndexEntry = storage.IndexEntry
+
+var _ storage.SessionStore = (*Store)(nil)
 
 type Store struct{ db *sql.DB }
 

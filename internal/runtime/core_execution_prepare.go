@@ -45,7 +45,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		return taskRunSetup{}, errors.New("core configuration snapshot is unavailable")
 	}
 	request.modelOverride = strings.TrimSpace(request.modelOverride)
-	saved, err := c.GetSession(ctx, request.sessionID)
+	saved, err := c.getSession(ctx, request.sessionID)
 	if err != nil {
 		return taskRunSetup{}, err
 	}
@@ -163,8 +163,12 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		ref := c.goalRun(taskOptions.ExecutionID)
 		if ref.ID != "" {
 			goal, goalErr := c.sessions.Goal(ctx, request.sessionID)
-			if goalErr != nil { return taskRunSetup{}, goalErr }
-			if goal == nil || goal.ID != ref.ID || goal.Revision != ref.Revision { return taskRunSetup{}, errStaleGoal }
+			if goalErr != nil {
+				return taskRunSetup{}, goalErr
+			}
+			if goal == nil || goal.ID != ref.ID || goal.Revision != ref.Revision {
+				return taskRunSetup{}, errStaleGoal
+			}
 			taskOptions.Goal, taskOptions.GoalID, taskOptions.GoalRevision, taskOptions.AutomaticGoal = goalInstructions(goal), goal.ID, goal.Revision, ref.Automatic
 		}
 		instructions, instructionErr := c.initialProjectInstructions(ctx)

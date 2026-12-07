@@ -84,10 +84,14 @@ func (r *Registry) SetCommandManager(manager *command.Manager) error {
 	if ok {
 		existing.Manager = manager
 		r.tools["command"] = existing
+		if original, ok := r.mcpDefaults["command"]; ok {
+			original.tool = existing
+			r.mcpDefaults["command"] = original
+		}
 	}
 	r.mu.Unlock()
 	if !ok {
-		return errors.New("built-in command tool is unavailable")
+		return nil
 	}
 	metadata := model.ToolMetadata{Category: model.ToolCategory{Name: "command", Description: "Run workspace commands."}, PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true}
 	for _, stop := range []bool{false, true} {
@@ -96,9 +100,16 @@ func (r *Registry) SetCommandManager(manager *command.Manager) error {
 		if stop {
 			metadata.PermissionClass = model.ToolPermissionCommand
 		}
-		if err := r.Register(ToolRegistration{Tool: CommandControlTool{Manager: manager, Stop: stop}, Metadata: metadata}); err != nil {
+		control := CommandControlTool{Manager: manager, Stop: stop}
+		if err := r.Register(ToolRegistration{Tool: control, Metadata: metadata}); err != nil {
 			return err
 		}
+		r.mu.Lock()
+		name := control.Definition().Name
+		if r.mcpDefaults != nil {
+			r.mcpDefaults[name] = mcpDefaultTool{tool: control, definition: r.definitions[name]}
+		}
+		r.mu.Unlock()
 	}
 	return nil
 }

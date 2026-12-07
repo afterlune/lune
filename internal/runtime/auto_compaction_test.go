@@ -78,8 +78,8 @@ func TestCoreUsesProtocolSpecificCompactionAndRebuildsContextOnProviderSwitch(t 
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeProjectSettingsConfig(t, workspace, projectSettingsForTest(
 		map[string]model.ProviderConfig{
-			"responses": {Protocol: model.ProtocolResponses, BaseURL: responsesServer.URL, APIKey: "responses-key", ServerCompaction: true},
-			"messages":  {Protocol: model.ProtocolAnthropicMessages, BaseURL: anthropicServer.URL, APIKey: "anthropic-key"},
+			"responses": {Protocol: "responses", BaseURL: responsesServer.URL, APIKey: "responses-key", ServerCompaction: true},
+			"messages":  {Protocol: "anthropic-messages", BaseURL: anthropicServer.URL, APIKey: "anthropic-key"},
 		},
 		map[string]model.ModelProfile{
 			"responses": {Provider: "responses", Model: "shared-model"},

@@ -26,7 +26,7 @@ func TestAgentCanAskUserDuringTask(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I will use staging."}]}]}`),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "main", Provider: model.ProviderDeepSeek, Model: "test-model",
+		ID: "lead", Name: "Lead", Profile: "main", Provider: "provider-a", Model: "test-model",
 		AskUser: true,
 	})
 	if err != nil {
@@ -104,7 +104,7 @@ func TestGreetingDoesNotAskForUserDecision(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hi!"}]}]}`),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "main", Provider: model.ProviderDeepSeek, Model: "test-model",
+		ID: "lead", Name: "Lead", Profile: "main", Provider: "provider-a", Model: "test-model",
 		AskUser: true,
 	})
 	if err != nil {

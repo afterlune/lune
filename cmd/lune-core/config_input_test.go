@@ -1,10 +1,36 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 )
+
+func TestValidateConfigBindsCommandProtocols(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, profileFields, wantError string
+	}{
+		{"responses", `{"protocol":"responses","baseURL":"http://127.0.0.1"}`, "", ""},
+		{"anthropic", `{"protocol":"anthropic-messages","baseURL":"http://127.0.0.1"}`, `,"maxOutputTokens":256`, ""},
+		{"gemini", `{"protocol":"gemini-native","apiKey":"fixture"}`, "", ""},
+		{"unknown", `{"protocol":"unknown"}`, "", "requires a registered adapter"},
+		{"anthropic without output limit", `{"protocol":"anthropic-messages","baseURL":"http://127.0.0.1"}`, "", "requires maxOutputTokens"},
+		{"gemini without key", `{"protocol":"gemini-native"}`, "", "requires an API key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := fmt.Sprintf(`{"models":{"providers":{"fixture":%s},"profiles":{"main":{"provider":"fixture","model":"fixture-model"%s}},"defaultProfile":"main"}}`+"\n", tc.provider, tc.profileFields)
+			err := validateConfig(io.NopCloser(strings.NewReader(frame)))
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("validateConfig error = %v, want %q", err, tc.wantError)
+			}
+		})
+	}
+}
 
 func TestReadStartupConfigPreservesRuntimeFrames(t *testing.T) {
 	const frame = `{"models":{"providers":{"fixture":{"protocol":"responses","baseURL":"http://127.0.0.1","apiKey":"fixture"}},"profiles":{"fixture":{"provider":"fixture","model":"fixture-model"}},"defaultProfile":"fixture"}}`

@@ -1,4 +1,4 @@
-package model
+package modeltransport
 
 import (
 	"bufio"
@@ -13,7 +13,12 @@ import (
 	"time"
 )
 
-func postJSON(ctx context.Context, client *http.Client, endpoint string, headers map[string]string, body any) (*http.Response, error) {
+const (
+	requestTimeout       = 2 * time.Minute
+	maxResponseBodyBytes = 8 * 1024 * 1024
+)
+
+func PostJSON(ctx context.Context, client *http.Client, endpoint string, headers map[string]string, body any) (*http.Response, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return nil, fmt.Errorf("encode model request: %w", err)
@@ -29,12 +34,12 @@ func postJSON(ctx context.Context, client *http.Client, endpoint string, headers
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, transportError(err)
+		return nil, TransportError(err)
 	}
 	return response, nil
 }
 
-func newModelHTTPClient() *http.Client {
+func NewHTTPClient() *http.Client {
 	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -54,7 +59,7 @@ func newModelHTTPClient() *http.Client {
 	}
 }
 
-func streamRequestClient(ctx context.Context, client *http.Client) *http.Client {
+func StreamClient(ctx context.Context, client *http.Client) *http.Client {
 	if ctx == nil || client == nil || client.Timeout <= 0 {
 		return client
 	}
@@ -67,11 +72,11 @@ func streamRequestClient(ctx context.Context, client *http.Client) *http.Client 
 	return &copy
 }
 
-func responseBody(response *http.Response) ([]byte, error) {
+func ResponseBody(response *http.Response) ([]byte, error) {
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBodyBytes+1))
 	if err != nil {
-		return nil, transportError(err)
+		return nil, TransportError(err)
 	}
 	if len(body) > maxResponseBodyBytes {
 		return nil, fmt.Errorf("model response exceeds %d bytes", maxResponseBodyBytes)
@@ -79,11 +84,11 @@ func responseBody(response *http.Response) ([]byte, error) {
 	return body, nil
 }
 
-func httpStatusError(response *http.Response, body []byte, provider string) error {
+func HTTPStatusError(response *http.Response, body []byte, provider string) error {
 	if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
 		return nil
 	}
-	err := providerPayloadError(response.StatusCode, body)
+	err := ProviderPayloadError(response.StatusCode, body)
 	err.RequestID = response.Header.Get("x-request-id")
 	if err.RequestID == "" {
 		err.RequestID = response.Header.Get("request-id")
@@ -92,7 +97,7 @@ func httpStatusError(response *http.Response, body []byte, provider string) erro
 	return err
 }
 
-func scanSSE(ctx context.Context, body io.Reader, handle func(event, data string) error) error {
+func ScanSSE(ctx context.Context, body io.Reader, handle func(event, data string) error) error {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), maxResponseBodyBytes)
 	eventName := ""
@@ -133,12 +138,12 @@ func scanSSE(ctx context.Context, body io.Reader, handle func(event, data string
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return transportError(err)
+		return TransportError(err)
 	}
 	return dispatch()
 }
 
-func decodeSSEJSON(data string, value any) error {
+func DecodeSSEJSON(data string, value any) error {
 	if strings.TrimSpace(data) == "[DONE]" {
 		return errors.New("unexpected [DONE] marker in semantic event stream")
 	}

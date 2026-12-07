@@ -62,6 +62,15 @@ func cloneState(state State) (State, error) {
 		}
 	}
 	clone.UserAnswers = append([]model.UserQuestionResponse(nil), state.UserAnswers...)
+	if state.PendingApproval != nil {
+		approval := *state.PendingApproval
+		approval.Arguments = append(json.RawMessage(nil), state.PendingApproval.Arguments...)
+		if state.PendingApproval.PathGrant != nil {
+			grant := *state.PendingApproval.PathGrant
+			approval.PathGrant = &grant
+		}
+		clone.PendingApproval = &approval
+	}
 	if len(state.TaskInput) > 0 {
 		if !json.Valid(state.TaskInput) {
 			return State{}, errors.New("clone state: task input is invalid JSON")

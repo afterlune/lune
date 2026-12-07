@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"github.com/afterlune/luneCore/internal/agentgraph"
+	"github.com/afterlune/luneCore/internal/agentruntime"
 	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/luneCore/internal/session"
 	"github.com/afterlune/luneCore/internal/tool"
+	"github.com/afterlune/luneCore/storage"
 	publictool "github.com/afterlune/luneCore/tool"
 )
 
@@ -106,6 +109,23 @@ func (c *Core) sessionIsRunningLocked(sessionID string) bool {
 	return c.active.Status == TaskRunning && c.active.SessionID == sessionID
 }
 
+func approvalRequestFromPending(pending agentruntime.PendingApproval) ApprovalRequest {
+	var grant *publictool.PathGrant
+	if pending.PathGrant != nil {
+		copyGrant := *pending.PathGrant
+		grant = &copyGrant
+	}
+	return ApprovalRequest{
+		ID:               pending.ID,
+		AgentID:          pending.AgentID,
+		Tool:             pending.Tool,
+		Arguments:        append(json.RawMessage(nil), pending.Arguments...),
+		PathGrant:        grant,
+		AutoReviewReason: pending.AutoReviewReason,
+		Fingerprint:      pending.Fingerprint,
+	}
+}
+
 func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string, decision publictool.ApprovalDecision) error {
 	if decision != publictool.ApprovalAllowOnce && decision != publictool.ApprovalAllowSession && decision != publictool.ApprovalDeny {
 		return errors.New("invalid approval decision")
@@ -117,37 +137,102 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	pending, ok := c.approvals[id]
 	if ok && pending.sessionID == sessionID {
 		delete(c.approvals, id)
-	} else {
-		ok = false
+		c.mu.Unlock()
+		if decision == publictool.ApprovalAllowSession && pending.request.PathGrant != nil {
+			if err := c.addSessionPathGrant(ctx, sessionID, *pending.request.PathGrant); err != nil {
+				pending.response <- publictool.ApprovalDeny
+				return fmt.Errorf("save session path grant: %w", err)
+			}
+			if pending.pathGrants != nil {
+				pending.pathGrants.Add(*pending.request.PathGrant)
+			}
+		}
+		if decision == publictool.ApprovalAllowSession && pending.request.PathGrant == nil && pending.request.Tool != "" {
+			item := publictool.SessionApproval{
+				Tool:        pending.request.Tool,
+				Arguments:   tool.NormalizeArguments(pending.request.Arguments),
+				Fingerprint: pending.request.Fingerprint,
+			}
+			if err := c.addSessionApproval(ctx, sessionID, item); err != nil {
+				pending.response <- publictool.ApprovalDeny
+				return fmt.Errorf("save session approval: %w", err)
+			}
+			if pending.sessionApprovals != nil {
+				pending.sessionApprovals.Add(item)
+			}
+		}
+		pending.response <- decision
+		return nil
 	}
 	c.mu.Unlock()
-	if !ok {
+
+	durableApprovals, err := c.runtime.PendingToolApprovals(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("inspect pending tool approvals: %w", err)
+	}
+	var target agentruntime.PendingApproval
+	var found bool
+	for _, candidate := range durableApprovals {
+		if candidate.ID == id {
+			target = candidate
+			found = true
+			break
+		}
+	}
+	if !found {
 		return fmt.Errorf("approval request %q is no longer pending in this session", id)
 	}
-	if decision == publictool.ApprovalAllowSession && pending.request.PathGrant != nil {
-		if err := c.addSessionPathGrant(ctx, sessionID, *pending.request.PathGrant); err != nil {
-			pending.response <- publictool.ApprovalDeny
-			return fmt.Errorf("save session path grant: %w", err)
-		}
-		if pending.pathGrants != nil {
-			pending.pathGrants.Add(*pending.request.PathGrant)
+	var mutate func(json.RawMessage) (json.RawMessage, error)
+	if decision == publictool.ApprovalAllowSession {
+		// The store invokes this only for the winning decision. A rejected or
+		// repeated decision must not change the session's grants.
+		mutate = func(previous json.RawMessage) (json.RawMessage, error) {
+			var saved Session
+			if err := json.Unmarshal(previous, &saved); err != nil {
+				return nil, err
+			}
+			if target.PathGrant != nil {
+				grant, err := canonicalSessionPathGrant(*target.PathGrant)
+				if err != nil {
+					return nil, err
+				}
+				grants := tool.NewSessionPathGrantStore(saved.PathGrants)
+				grants.Add(grant)
+				saved.PathGrants = grants.Snapshot()
+			} else {
+				approvals := tool.NewSessionApprovalStore(saved.Approvals)
+				approvals.Add(publictool.SessionApproval{
+					Tool: target.Tool, Arguments: tool.NormalizeArguments(target.Arguments),
+					Fingerprint: target.Fingerprint,
+				})
+				saved.Approvals = approvals.Snapshot()
+			}
+			return json.Marshal(saved)
 		}
 	}
-	if decision == publictool.ApprovalAllowSession && pending.request.PathGrant == nil && pending.request.Tool != "" {
-		item := publictool.SessionApproval{
-			Tool:        pending.request.Tool,
-			Arguments:   tool.NormalizeArguments(pending.request.Arguments),
-			Fingerprint: pending.request.Fingerprint,
-		}
-		if err := c.addSessionApproval(ctx, sessionID, item); err != nil {
-			pending.response <- publictool.ApprovalDeny
-			return fmt.Errorf("save session approval: %w", err)
-		}
-		if pending.sessionApprovals != nil {
-			pending.sessionApprovals.Add(item)
-		}
+	payload, err := json.Marshal(agentgraph.ToolApprovalResponse{Decision: decision})
+	if err != nil {
+		return err
 	}
-	pending.response <- decision
+	input := session.GraphResumeInput{
+		RunID:        target.RunID,
+		InvocationID: target.InvocationID,
+		CallID:       target.CallID,
+		Payload:      payload,
+	}
+	ctx = c.withSessionLeaseContext(ctx, sessionID)
+	c.mu.Lock()
+	state, known := c.activeTasks[sessionID]
+	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
+		c.mu.Unlock()
+		return fmt.Errorf("approval request %q is no longer pending in this session", id)
+	}
+	_, err = c.sessions.AdmitToolApproval(ctx, sessionID, c.workspace, target.ExecutionID, input, mutate)
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	c.scheduleQueueDrain(sessionID)
 	return nil
 }
 
@@ -194,8 +279,10 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		c.mu.Unlock()
 		return "", err
 	}
+	epoch, _ := storage.LeaseEpochFromContext(ctx)
 	state := TaskState{
-		GoalID: taskOptions.GoalID, GoalRevision: taskOptions.GoalRevision, AutomaticGoal: taskOptions.AutomaticGoal,
+		leaseEpoch: epoch,
+		GoalID:     taskOptions.GoalID, GoalRevision: taskOptions.GoalRevision, AutomaticGoal: taskOptions.AutomaticGoal,
 		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
 		ReserveOutputTokens: taskOptions.ReserveOutputTokens, AutoCompact: taskOptions.AutoCompact,
 		AutoCompactThreshold: taskOptions.AutoCompactThreshold, Goal: taskOptions.Goal, MaxToolRounds: taskOptions.MaxToolRounds,
@@ -219,7 +306,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 	c.active = state
 	c.publishTaskSnapshotLocked()
 	c.mu.Unlock()
-	c.emit(Event{Kind: EventTaskStarted, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, SessionID: sessionID, Status: TaskRunning, ContextWindow: taskOptions.ContextWindow,
+	c.emitWithContext(ctx, Event{Kind: EventTaskStarted, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, SessionID: sessionID, Status: TaskRunning, ContextWindow: taskOptions.ContextWindow,
 		GoalID: taskOptions.GoalID, GoalRevision: taskOptions.GoalRevision, AutomaticGoal: taskOptions.AutomaticGoal,
 		ModelProfile: settings.ModelProfile, Provider: profile.Provider, Model: modelName})
 	return id, nil
@@ -257,6 +344,7 @@ func (c *Core) finishTaskState(sessionID string, status TaskStatus, err error) {
 	c.active = state
 	c.publishTaskSnapshotLocked()
 	c.mu.Unlock()
+	ctx := storage.WithLeaseEpoch(context.Background(), state.leaseEpoch)
 	event := Event{Kind: EventTaskFinished, TaskID: state.TaskID, ExecutionID: state.ExecutionID, QueueID: state.QueueID, SessionID: sessionID, Status: status,
 		BudgetReason:  budgetReasonFromError(err),
 		ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model}
@@ -266,19 +354,19 @@ func (c *Core) finishTaskState(sessionID string, status TaskStatus, err error) {
 			// event together after the graph has produced a durable checkpoint.
 			return
 		}
-		persistErr := c.persistQueuedEvent(context.Background(), event, func(payload json.RawMessage) (int64, error) {
-			modelFailure, failureErr := c.modelFailureArtifact(context.Background(), sessionID)
+		persistErr := c.persistQueuedEvent(ctx, event, func(payload json.RawMessage) (int64, error) {
+			modelFailure, failureErr := c.modelFailureArtifact(ctx, sessionID)
 			if failureErr != nil {
 				return 0, failureErr
 			}
-			return c.sessions.PauseQueuedTurnWithReason(context.Background(), sessionID, state.QueueID, state.ExecutionID, string(TaskPaused), string(event.BudgetReason), payload, modelFailure)
+			return c.sessions.PauseQueuedTurnWithReason(ctx, sessionID, state.QueueID, state.ExecutionID, string(TaskPaused), string(event.BudgetReason), payload, modelFailure)
 		})
 		if persistErr != nil {
 			c.logger.Warn("persist paused queued task", "error", persistErr)
 		}
 		return
 	}
-	c.emit(event)
+	c.emitWithContext(ctx, event)
 }
 
 func (c *Core) onToolEvent(event tool.ToolEvent) {
@@ -297,7 +385,7 @@ func (c *Core) onToolEvent(event tool.ToolEvent) {
 	if event.Started {
 		kind = EventToolStarted
 	}
-	c.emit(Event{Kind: kind, SessionID: event.SessionID, TaskID: event.TaskID, ExecutionID: event.ExecutionID, Tool: ToolCall{
+	c.emitWithContext(event.Context, Event{Kind: kind, SessionID: event.SessionID, TaskID: event.TaskID, ExecutionID: event.ExecutionID, Tool: ToolCall{
 		ExecutionID: event.ExecutionID, ID: event.CallID, InvocationID: event.InvocationID, AgentID: event.AgentID, Name: event.Name, Arguments: event.Arguments, Started: event.Started,
 		Details: event.Details, Duration: event.Duration, Recovered: event.Recovered, Failed: event.Failed, Canceled: event.Canceled,
 	}})
@@ -337,6 +425,7 @@ func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsag
 	if !ok {
 		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID}
 	}
+	state.leaseEpoch, _ = storage.LeaseEpochFromContext(ctx)
 	c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelID, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx))
 }
 
@@ -349,7 +438,8 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 		CachedTokens: usage.InputTokensDetails.CachedTokens, CacheCreationTokens: usage.InputTokensDetails.CacheCreationTokens,
 	},
 		OutputTokens: usage.OutputTokens, OutputTokensDetails: TokenOutputDetails{ReasoningTokens: usage.OutputTokensDetails.ReasoningTokens}, TotalTokens: totalTokens}
-	c.accountGoalUsage(state, value, agentID, estimatedInputTokens, trace)
+	ctx := storage.WithLeaseEpoch(context.Background(), state.leaseEpoch)
+	c.accountGoalUsage(ctx, state, value, agentID, estimatedInputTokens, trace)
 	contextWindow := state.ContextWindow
 	if agentID != "" && agentID != "lead" {
 		if snap := c.currentConfig(); snap != nil && snap.models != nil {
@@ -361,11 +451,11 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 		}
 	}
 	if state.SessionID != "" {
-		if err := c.recordUsageForAgent(model.WithRequestTrace(context.Background(), trace), state.SessionID, value, agentID, profile, provider, modelID, contextWindow, estimatedInputTokens, purpose); err != nil {
+		if err := c.recordUsageForAgent(model.WithRequestTrace(ctx, trace), state.SessionID, value, agentID, profile, provider, modelID, contextWindow, estimatedInputTokens, purpose); err != nil {
 			c.logger.Warn("persist token usage", "error", err)
 		}
 	}
-	c.emit(Event{RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, Kind: EventUsage, SessionID: state.SessionID, TaskID: state.TaskID, ExecutionID: state.ExecutionID, Usage: value,
+	c.emitWithContext(ctx, Event{RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, Kind: EventUsage, SessionID: state.SessionID, TaskID: state.TaskID, ExecutionID: state.ExecutionID, Usage: value,
 		AgentID: agentID, UsagePurpose: purpose, ModelProfile: profile, Provider: provider, Model: modelID, ContextWindow: contextWindow,
 		EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens)})
 }
@@ -409,7 +499,7 @@ func (c *Core) requestApprovalDecision(ctx context.Context, request tool.Permiss
 		executionID:      identity.ExecutionID,
 	}
 	c.mu.Unlock()
-	c.emit(Event{Kind: EventApprovalRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
+	c.emitWithContext(ctx, Event{Kind: EventApprovalRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 		AgentID: request.AgentID, Approval: &approval})
 	select {
 	case decision := <-response:
@@ -418,7 +508,7 @@ func (c *Core) requestApprovalDecision(ctx context.Context, request tool.Permiss
 		c.mu.Lock()
 		delete(c.approvals, id)
 		c.mu.Unlock()
-		c.emit(Event{Kind: EventApprovalCancelled, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, ApprovalID: id})
+		c.emitWithContext(ctx, Event{Kind: EventApprovalCancelled, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, ApprovalID: id})
 		return publictool.ApprovalDeny
 	}
 }

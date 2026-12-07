@@ -42,9 +42,17 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 	if err != nil {
 		return Session{}, err
 	}
-	if _, err := c.copyGoal(ctx, sessionID, forked.ID); err != nil {
-		_, _ = c.sessions.Delete(ctx, forked.ID, c.workspace)
-		return Session{}, err
+	lease, err := c.acquireSessionLock(forked.ID)
+	if err != nil {
+		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(ctx), forked.ID, c.workspace)
+		return Session{}, errors.Join(err, cleanupErr)
+	}
+	defer lease.Close()
+	forkCtx, cancelFork := bindExecutionLease(ctx, lease)
+	defer cancelFork()
+	if _, err := c.copyGoal(forkCtx, sessionID, forked.ID); err != nil {
+		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(forkCtx), forked.ID, c.workspace)
+		return Session{}, errors.Join(err, cleanupErr)
 	}
 	return forked, nil
 }
@@ -143,21 +151,29 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, err
 	}
+	forkLease, err := c.acquireSessionLock(forkedSession.ID)
+	if err != nil {
+		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(ctx), forkedSession.ID, c.workspace)
+		return Session{}, errors.Join(err, cleanupErr)
+	}
+	defer forkLease.Close()
+	forkCtx, cancelFork := bindExecutionLease(ctx, forkLease)
+	defer cancelFork()
 	newRunID := c.runtime.CheckpointID(forkedSession.ID)
 	rollback := func(cause error) (Session, error) {
-		cause = errors.Join(cause, c.sessions.DeleteExecutionTokenBudget(context.Background(), newExecutionID))
-		if deleteErr := c.checkpoints.Delete(context.Background(), newRunID); deleteErr != nil && !errors.Is(deleteErr, checkpoint.ErrNotFound) {
+		cause = errors.Join(cause, c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(forkCtx), newExecutionID))
+		if deleteErr := c.checkpoints.Delete(context.WithoutCancel(forkCtx), newRunID); deleteErr != nil && !errors.Is(deleteErr, checkpoint.ErrNotFound) {
 			cause = errors.Join(cause, deleteErr)
 		}
-		cause = errors.Join(cause, c.sessions.DeleteToolInvocationsForSession(context.Background(), forkedSession.ID))
-		cause = errors.Join(cause, c.sessions.DeleteGraphResumeInputs(context.Background(), forkedSession.ID, newRunID))
-		if _, deleteErr := c.sessions.Delete(context.Background(), forkedSession.ID, c.workspace); deleteErr != nil {
+		cause = errors.Join(cause, c.sessions.DeleteToolInvocationsForSession(context.WithoutCancel(forkCtx), forkedSession.ID))
+		cause = errors.Join(cause, c.sessions.DeleteGraphResumeInputs(context.WithoutCancel(forkCtx), forkedSession.ID, newRunID))
+		if _, deleteErr := c.sessions.Delete(context.WithoutCancel(forkCtx), forkedSession.ID, c.workspace); deleteErr != nil {
 			cause = errors.Join(cause, deleteErr)
 		}
 		return Session{}, cause
 	}
 	profileID := pending.ModelProfile
-	forkedGoal, err := c.copyGoal(ctx, sessionID, forkedSession.ID)
+	forkedGoal, err := c.copyGoal(forkCtx, sessionID, forkedSession.ID)
 	if err != nil {
 		return rollback(err)
 	}
@@ -194,10 +210,10 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		}
 		forkedCheckpoint.Final = &state
 	}
-	if err := c.checkpoints.Create(ctx, forkedCheckpoint); err != nil {
+	if err := c.checkpoints.Create(forkCtx, forkedCheckpoint); err != nil {
 		return rollback(fmt.Errorf("save forked task checkpoint: %w", err))
 	}
-	if err := c.sessions.SetExecutionTokenBudget(ctx, forkedSession.ID, newExecutionID, pending.Execution.TokenBudget); err != nil {
+	if err := c.sessions.SetExecutionTokenBudget(forkCtx, forkedSession.ID, newExecutionID, pending.Execution.TokenBudget); err != nil {
 		return rollback(fmt.Errorf("initialize forked task token budget: %w", err))
 	}
 	var budgetReason string

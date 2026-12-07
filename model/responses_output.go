@@ -6,6 +6,9 @@ import (
 )
 
 type ModelResponse struct {
+	// ProviderContext is opaque continuation data for this model reply. Runtimes
+	// store it only in provider history, never in the portable response.
+	ProviderContext    *ProviderContext     `json:"-"`
 	ID                 string               `json:"id"`
 	Object             string               `json:"object"`
 	CreatedAt          int64                `json:"created_at"`

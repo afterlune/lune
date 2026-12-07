@@ -32,7 +32,7 @@ func TestRespondRunsFunctionCallAndSendsFullHistory(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if request.Model != DeepSeekFlashModel {
+		if request.Model != "test-model" {
 			t.Errorf("model = %q", request.Model)
 		}
 		if len(request.Tools) != 1 {

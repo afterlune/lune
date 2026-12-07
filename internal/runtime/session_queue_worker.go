@@ -8,6 +8,7 @@ import (
 
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/luneCore/storage"
 )
 
 func (c *Core) scheduleQueueDrain(sessionID string) {
@@ -25,6 +26,7 @@ func (c *Core) scheduleQueueDrain(sessionID string) {
 
 func (c *Core) drainQueue(sessionID string) (drainErr error) {
 	defer c.queueDrainWG.Done()
+	owned := false
 	defer func() {
 		c.mu.Lock()
 		c.eventHub(sessionID).setDrainError(drainErr)
@@ -34,7 +36,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		delete(c.queueDraining, sessionID)
 		closed := c.closed || c.closing
 		c.mu.Unlock()
-		if closed || drainErr != nil {
+		if closed || drainErr != nil || !owned {
 			return
 		}
 		if err := c.releasePendingSessionLock(sessionID); err != nil {
@@ -49,6 +51,9 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		}
 		for _, item := range queued {
 			if item.Status == session.QueuedTurnPaused {
+				if ready, err := c.hasAnsweredApproval(context.Background(), sessionID); err == nil && ready {
+					c.scheduleQueueDrain(sessionID)
+				}
 				return
 			}
 			if item.Status == session.QueuedTurnActive {
@@ -71,12 +76,30 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 			c.scheduleQueueDrain(sessionID)
 		}
 	}()
-	ctx := context.Background()
+	err := c.withSessionLock(sessionID, func() error {
+		owned = true
+		ctx, cancel := bindExecutionLease(context.Background(), c.sessionLease(sessionID))
+		defer cancel()
+		if err := ctx.Err(); err != nil {
+			return storage.ErrLeaseLost
+		}
+		return c.drainOwnedQueue(ctx, sessionID)
+	})
+	if !owned && errors.Is(err, ErrSessionInUse) {
+		return nil
+	}
+	return err
+}
+
+func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr error) {
 	if err := c.reconcileQueuedTurns(ctx, sessionID); err != nil {
 		c.logger.Warn("reconcile queued turns before draining", "error", err)
 		return err
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		c.mu.RLock()
 		closed := c.closed || c.closing
 		c.mu.RUnlock()
@@ -92,6 +115,9 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 			return err
 		}
 		if found {
+			if err := c.enqueueAnsweredApproval(ctx, sessionID); err != nil {
+				return err
+			}
 			queued, listErr := c.sessions.QueuedTurns(ctx, sessionID)
 			if listErr != nil {
 				return listErr
@@ -191,11 +217,11 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		} else if closing && !preserve && len(outcome.History) == 0 {
 			persistErr = c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, session.QueuedTurnQueued)
 		} else {
-			persistCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			persistErr = c.commitRunOutcome(persistCtx, queued, outcome)
 			cancel()
 			if persistErr == nil {
-				c.finishGoalExecution(sessionID, queued.ExecutionID, outcome.Response, outcome.Err, time.Since(goalStarted))
+				c.finishGoalExecution(context.WithoutCancel(ctx), sessionID, queued.ExecutionID, outcome.Response, outcome.Err, time.Since(goalStarted))
 			}
 		}
 		c.goalMu.Lock()
@@ -223,16 +249,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		}
 		c.resolveTurnWaiter(queued.ExecutionID, turnResult{response: outcome.Response, err: resultErr})
 		if outcome.Status == TaskPaused {
-			// An answer can arrive while the graph commits its wait. Admit it once;
-			// the drain exit handoff picks up the queued resume without guessing a result.
-			inputs, inputErr := c.graphResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID), false)
-			if inputErr != nil {
-				c.logger.Warn("inspect answered graph wait", "error", inputErr)
-			} else if len(inputs) > 0 {
-				if _, _, err := c.recoverSession(ctx, sessionID, false); err != nil && !errors.Is(err, ErrSessionBusy) {
-					c.logger.Warn("queue answered graph wait", "error", err)
-				}
-			}
+
 			return
 		}
 	}
@@ -270,7 +287,7 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued session.QueuedTurn, er
 		return persistErr
 	} else {
 		c.notifyEventHub(queued.SessionID)
-		if cleanupErr := c.sessions.DeleteExecutionTokenBudget(context.Background(), queued.ExecutionID); cleanupErr != nil {
+		if cleanupErr := c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(ctx), queued.ExecutionID); cleanupErr != nil {
 			c.logger.Warn("delete failed execution token budget", "error", cleanupErr)
 		}
 	}

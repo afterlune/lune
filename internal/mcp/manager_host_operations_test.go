@@ -37,7 +37,7 @@ func TestManagerLifecycleChangeCancelsHostOperations(t *testing.T) {
 
 			registry := testRegistry(t)
 			manager, err := NewManager(Options{
-				Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: registry,
+				Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
 				Servers: map[string]projectconfig.MCPServerConfig{
 					"host": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL},
 				},
@@ -109,7 +109,7 @@ func TestManagerHostOperationPreservesCallerCancellation(t *testing.T) {
 	defer server.Close()
 
 	manager, err := NewManager(Options{
-		Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: testRegistry(t),
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(testRegistry(t)),
 		Servers: map[string]projectconfig.MCPServerConfig{
 			"host": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL},
 		},
@@ -145,7 +145,7 @@ func TestManagerHostOperationPreservesCallerCancellation(t *testing.T) {
 func TestManagerDisableDrainsStdioHostOperationBeforeClosing(t *testing.T) {
 	seen := filepath.Join(t.TempDir(), "host-request-seen")
 	manager, err := NewManager(Options{
-		Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: testRegistry(t),
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(testRegistry(t)),
 		Servers: map[string]projectconfig.MCPServerConfig{
 			"stdio": {
 				Transport: projectconfig.MCPTransportStdio, Command: os.Args[0], Args: []string{"-test.run=^TestMCPStdioHelper$"},
@@ -225,7 +225,7 @@ func TestManagerDisableCancelsEveryHostOperationForOnlyThatServer(t *testing.T) 
 	defer servers["shared"].Close()
 	defer servers["other"].Close()
 
-	manager, err := NewManager(Options{Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: testRegistry(t), Servers: configs})
+	manager, err := NewManager(Options{Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(testRegistry(t)), Servers: configs})
 	if err != nil {
 		t.Fatal(err)
 	}

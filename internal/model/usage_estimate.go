@@ -63,6 +63,8 @@ func (estimate *tokenEstimator) addJSON(value any) {
 
 func (estimate *tokenEstimator) addInputItem(item InputItem) {
 	switch item := item.(type) {
+	case ProviderContext:
+		// The portable items already account for the visible text.
 	case InputMessage:
 		estimate.add(string(item.Role))
 		if item.Content.Text != nil {

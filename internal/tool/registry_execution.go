@@ -34,7 +34,13 @@ func (r *Registry) executionFingerprint(registeredTool Tool, mode PermissionMode
 	if commandTool, ok := registeredTool.(CommandTool); ok {
 		toolchains = commandTool.CommandToolchainPaths
 	}
-	return ComputeExecutionFingerprint(workspace, string(mode), executionShell(), toolchains, IsSandboxDisabled(r.allowLocalCommands))
+	fingerprint := ComputeExecutionFingerprint(workspace, string(mode), executionShell(), toolchains, IsSandboxDisabled(r.allowLocalCommands))
+	if identified, ok := registeredTool.(interface{ ExecutionFingerprint() string }); ok {
+		if implementation := identified.ExecutionFingerprint(); implementation != "" {
+			fingerprint += ";implementation=" + implementation
+		}
+	}
+	return fingerprint
 }
 
 // executionShell names the shell commands run under, mirroring directExecutor.
@@ -53,9 +59,22 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	registeredTool, exists := r.tools[name]
 	metadata := r.toolMetadata[name]
 	permissions := r.permissions
+	nativeControl, _ := r.mcpDefaults[name].tool.(CommandControlTool)
+	pathPolicy, _ := registeredTool.(PathAccessTool)
+	if original, ok := r.mcpDefaults[name]; ok {
+		if builtInPolicy, ok := original.tool.(PathAccessTool); ok {
+			pathPolicy = builtInPolicy
+		}
+	}
 	r.mu.RUnlock()
 	if !exists {
 		return nil, ctx, errors.New("unknown tool: " + name)
+	}
+	// Command IDs issued by the built-in backend remain usable after an MCP
+	// override reconnects. Check ownership before selecting the original backend.
+	if _, native := registeredTool.(CommandControlTool); !native && nativeControl.Manager != nil &&
+		nativeControl.authorizeCommand(ctx, arguments) == nil {
+		registeredTool = nativeControl
 	}
 	if name == "command" {
 		var commandRequest struct {
@@ -80,8 +99,8 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 		}
 	}
 	var pathGrant *publictool.PathGrant
-	if pathTool, ok := registeredTool.(PathAccessTool); ok {
-		grant, err := pathTool.PathAccessRequest(ctx, arguments)
+	if pathPolicy != nil {
+		grant, err := pathPolicy.PathAccessRequest(ctx, arguments)
 		if err != nil {
 			return nil, ctx, err
 		}
@@ -153,6 +172,10 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	arguments := json.RawMessage(call.Arguments)
 	registeredTool, ctx, permissionErr := r.authorizedTool(ctx, call.Name, arguments)
 	if permissionErr != nil {
+		var approvalRequired *ApprovalRequiredError
+		if errors.As(permissionErr, &approvalRequired) {
+			return model.InputFunctionCallOutput{}, approvalRequired
+		}
 		var blocker *publictool.ExecutionBlockerError
 		if errors.As(permissionErr, &blocker) {
 			if publictool.NoInteractiveDecisions(ctx) {
@@ -164,7 +187,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	}
 	execute := func() model.InputFunctionCallOutput {
 		r.logger.Info("tool execution started", "tool", call.Name, "call_id", call.CallID)
-		r.observeToolEvent(ToolEvent{CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
+		r.observeToolEvent(ToolEvent{Context: ctx, CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
 		result := registeredTool.Run(ctx, arguments)
 		duration := time.Since(started)
 		if result.Details == nil {
@@ -184,7 +207,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		} else {
 			r.logger.Info("tool execution finished", attributes...)
 		}
-		r.observeToolEvent(ToolEvent{
+		r.observeToolEvent(ToolEvent{Context: ctx,
 			CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: result.Details,
 			Failed: result.Err != nil, Canceled: errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded),

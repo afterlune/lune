@@ -2,17 +2,30 @@ package model
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 
 	publicmodel "github.com/afterlune/luneCore/model"
 )
 
-// NewProviderCatalogWithHostProviders creates a catalog that can mix the
-// built-in protocol adapters with host-provided normalized providers.
-func NewProviderCatalogWithHostProviders(config Config, overrides map[string]publicmodel.Provider) (*ProviderCatalog, error) {
-	providers := make(map[string]Provider, len(overrides))
+// NewProviderCatalogWithHostProviders binds protocol factories and explicit providers.
+func NewProviderCatalogWithHostProviders(config Config, overrides map[string]publicmodel.Provider, adapters []publicmodel.ProtocolAdapter) (*ProviderCatalog, error) {
+	registry := make(map[string]publicmodel.ProtocolAdapter, len(adapters))
+	for _, adapter := range adapters {
+		if adapter.Protocol == "" || strings.TrimSpace(adapter.Protocol) != adapter.Protocol || adapter.NewProvider == nil {
+			return nil, errors.New("protocol adapter requires a valid name and factory")
+		}
+		if _, duplicate := registry[adapter.Protocol]; duplicate {
+			return nil, fmt.Errorf("duplicate model protocol adapter %q", adapter.Protocol)
+		}
+		registry[adapter.Protocol] = adapter
+	}
+	config.Providers = maps.Clone(config.Providers)
+	config.Models = maps.Clone(config.Models)
 	if config.Providers == nil {
 		config.Providers = make(map[string]ProviderConfig)
 	}
@@ -20,24 +33,69 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]pub
 		if provider == nil || provider.Name() != name {
 			return nil, fmt.Errorf("provider override for %q has an invalid name", name)
 		}
-		providerConfig, ok := config.Providers[name]
-		if !ok {
-			providerConfig = ProviderConfig{Protocol: ProtocolResponses, BaseURL: "https://host-provider.invalid", APIKey: "host-provider"}
-		} else {
-			if providerConfig.Protocol == "" {
-				providerConfig.Protocol = ProtocolResponses
+		if _, exists := config.Providers[name]; !exists {
+			config.Providers[name] = ProviderConfig{}
+		}
+	}
+	if err := config.ValidateStructure(); err != nil {
+		return nil, err
+	}
+	catalog := &ProviderCatalog{config: config, providers: make(map[string]Provider, len(config.Providers))}
+	for name, settings := range config.Providers {
+		supplied, hasOverride := overrides[name]
+		if hasOverride {
+			var caps publicmodel.ProtocolCapabilities
+			if described, ok := supplied.(publicmodel.ProtocolCapabilityProvider); ok {
+				caps = described.ProtocolCapabilities()
 			}
-			if providerConfig.BaseURL == "" {
-				providerConfig.BaseURL = "https://host-provider.invalid"
+			if caps.ServerCompaction {
+				if _, ok := supplied.(publicmodel.CompactionProvider); !ok {
+					return nil, fmt.Errorf("provider %q declares server compaction but does not implement CompactionProvider", name)
+				}
 			}
-			if providerConfig.APIKey == "" {
-				providerConfig.APIKey = "host-provider"
+			if err := config.publicConfig().ValidateProtocol(name, caps); err != nil {
+				return nil, err
+			}
+			catalog.providers[name] = hostProvider{inner: supplied}
+			continue
+		}
+		if settings.Protocol == "" {
+			return nil, fmt.Errorf("provider %q requires a protocol adapter registration", name)
+		}
+		adapter, registered := registry[settings.Protocol]
+		if !registered {
+			return nil, fmt.Errorf("provider %q requires a registered adapter for protocol %q", name, settings.Protocol)
+		}
+		if settings.BaseURL == "" {
+			settings.BaseURL = adapter.DefaultBaseURL
+			config.Providers[name] = settings
+		}
+		if err := config.publicConfig().ValidateStructure(); err != nil {
+			return nil, err
+		}
+		if err := config.publicConfig().ValidateProtocol(name, adapter.Capabilities); err != nil {
+			return nil, err
+		}
+		if adapter.Capabilities.CredentialScopedContext {
+			settings.ContextScope = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(settings.APIKey))))
+			config.Providers[name] = settings
+		}
+		provider, err := adapter.NewProvider(name, config.publicConfig().Providers[name])
+		if err != nil {
+			return nil, fmt.Errorf("initialize provider %q: %w", name, err)
+		}
+		if provider == nil || provider.Name() != name {
+			return nil, fmt.Errorf("protocol factory returned an invalid provider for %q", name)
+		}
+		if adapter.Capabilities.ServerCompaction {
+			if _, ok := provider.(publicmodel.CompactionProvider); !ok {
+				return nil, fmt.Errorf("protocol adapter %q declares server compaction but provider %q does not implement CompactionProvider", settings.Protocol, name)
 			}
 		}
-		config.Providers[name] = providerConfig
-		providers[name] = hostProvider{inner: provider}
+		catalog.providers[name] = hostProvider{inner: provider}
 	}
-	return NewProviderCatalogWithProviders(config, providers)
+	catalog.config = config
+	return catalog, nil
 }
 
 // hostProvider keeps mutable runtime values isolated from host implementations.
@@ -59,6 +117,11 @@ func (p hostProvider) CreateResponse(ctx context.Context, request ModelRequest, 
 	responseCopy, err := cloneForHost(response)
 	if err != nil {
 		return nil, fmt.Errorf("copy response from host provider: %w", err)
+	}
+	if response.ProviderContext != nil {
+		native := *response.ProviderContext
+		native.Payload = cloneJSON(native.Payload)
+		responseCopy.ProviderContext = &native
 	}
 	return responseCopy, requestErr
 }
@@ -105,6 +168,11 @@ func (p hostProvider) StreamResponse(ctx context.Context, request ModelRequest, 
 	responseCopy, err := cloneForHost(response)
 	if err != nil {
 		return nil, fmt.Errorf("copy response from host provider: %w", err)
+	}
+	if response.ProviderContext != nil {
+		native := *response.ProviderContext
+		native.Payload = cloneJSON(native.Payload)
+		responseCopy.ProviderContext = &native
 	}
 	return responseCopy, requestErr
 }

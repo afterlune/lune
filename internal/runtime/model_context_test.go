@@ -32,13 +32,13 @@ func TestMigrateSessionDataV2ToV4KeepsTranscriptAndDropsUnkeyedContext(t *testin
 
 func TestModelContextKeyUsesSelectedProtocolAndEndpointCapability(t *testing.T) {
 	responses := modelContextKey("vendor", "same-model", model.ProviderConfig{
-		Protocol: model.ProtocolResponses, BaseURL: "https://gateway.test", ServerCompaction: true,
+		Protocol: "responses", BaseURL: "https://gateway.test", ServerCompaction: true,
 	})
 	anthropic := modelContextKey("vendor", "same-model", model.ProviderConfig{
-		Protocol: model.ProtocolAnthropicMessages, BaseURL: "https://gateway.test",
+		Protocol: "anthropic-messages", BaseURL: "https://gateway.test",
 	})
 	localResponses := modelContextKey("vendor", "same-model", model.ProviderConfig{
-		Protocol: model.ProtocolResponses, BaseURL: "https://gateway.test",
+		Protocol: "responses", BaseURL: "https://gateway.test",
 	})
 	if responses == anthropic || responses == localResponses || anthropic == localResponses {
 		t.Fatalf("protocol/capability did not isolate contexts: %q %q %q", responses, anthropic, localResponses)

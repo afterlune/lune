@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +30,8 @@ type Registry struct {
 	categories      map[string]model.ToolCategory
 	categoryOrder   []string
 	uncategorized   int
+	groups          map[string][]string
+	mcpDefaults     map[string]mcpDefaultTool
 	eventObserver   ToolEventObserver
 	callController  ToolCallController
 	permissions     *permissionSettings
@@ -37,9 +42,15 @@ type Registry struct {
 	imageMaxBytes      atomic.Int64
 }
 
+type mcpDefaultTool struct {
+	tool       Tool
+	definition model.FunctionTool
+}
+
 // ToolEvent describes a tool call. Arguments are transient so clients can build
 // a presentation appropriate to their interface; do not log or persist them.
 type ToolEvent struct {
+	Context      context.Context
 	Details      *publictool.ExecutionDetails `json:"-"`
 	CallID       string
 	InvocationID string
@@ -205,33 +216,47 @@ func (r *Registry) SetPermissionAutoReviewHandler(handler PermissionAutoReviewHa
 
 // Register adds a tool and its discovery and safety metadata.
 func (r *Registry) Register(registration ToolRegistration) error {
+	definition, err := prepareRegistration(registration)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.registerPrepared(registration, definition)
+}
+
+func prepareRegistration(registration ToolRegistration) (model.FunctionTool, error) {
 	category := registration.Metadata.Category
 	registeredTool := registration.Tool
 	if category.Name == "" && category.Description != "" {
-		return errors.New("tool category description requires a category name")
+		return model.FunctionTool{}, errors.New("tool category description requires a category name")
 	}
 	if category.Name != "" && category.Name != strings.TrimSpace(category.Name) {
-		return errors.New("tool category name must not be padded with whitespace")
+		return model.FunctionTool{}, errors.New("tool category name must not be padded with whitespace")
 	}
 	if category.Name != "" && strings.TrimSpace(category.Description) == "" {
-		return errors.New("tool category description must not be empty")
+		return model.FunctionTool{}, errors.New("tool category description must not be empty")
 	}
 	if registeredTool == nil {
-		return errors.New("cannot register a nil tool")
+		return model.FunctionTool{}, errors.New("cannot register a nil tool")
 	}
 	definition := cloneFunctionTool(registeredTool.Definition())
 	if definition.Name == "" {
-		return errors.New("tool name is empty")
+		return model.FunctionTool{}, errors.New("tool name is empty")
 	}
 	if definition.Name == model.UserQuestionToolName || (category.Name != "" && definition.Name == model.CategorySelectorName) {
-		return errors.New("tool name is reserved: " + definition.Name)
+		return model.FunctionTool{}, errors.New("tool name is reserved: " + definition.Name)
 	}
 	if len(definition.Parameters) == 0 {
-		return errors.New("tool parameters schema is empty")
+		return model.FunctionTool{}, errors.New("tool parameters schema is empty")
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	return definition, nil
+}
+
+func (r *Registry) registerPrepared(registration ToolRegistration, definition model.FunctionTool) error {
+	category := registration.Metadata.Category
+
 	if category.Name == "" && len(r.categories) > 0 {
 		return errors.New("cannot add an uncategorized tool to a categorized registry")
 	}
@@ -258,7 +283,7 @@ func (r *Registry) Register(registration ToolRegistration) error {
 	if _, exists := r.tools[definition.Name]; exists {
 		return errors.New("tool is already registered: " + definition.Name)
 	}
-	r.tools[definition.Name] = registeredTool
+	r.tools[definition.Name] = registration.Tool
 	r.toolMetadata[definition.Name] = registration.Metadata
 	r.definitions[definition.Name] = definition
 	index := sort.SearchStrings(r.definitionOrder, definition.Name)
@@ -280,6 +305,103 @@ func (r *Registry) Register(registration ToolRegistration) error {
 	return nil
 }
 
+// ReplaceGroup validates and publishes a complete set in one registry update.
+// Tools that belong to any other group or were registered individually are reserved.
+func (r *Registry) ReplaceGroup(source string, registrations []ToolRegistration) error {
+	return r.replaceGroup(source, registrations, false)
+}
+
+// ReplaceMCPGroup lets an MCP server replace the built-in tools it has
+// explicitly mapped. Removing the group restores those defaults atomically.
+func (r *Registry) ReplaceMCPGroup(serverName, source string, registrations []ToolRegistration) error {
+	if serverName == "" || serverName != strings.TrimSpace(serverName) {
+		return errors.New("MCP server name must be nonempty and unpadded")
+	}
+	return r.replaceGroup(source, registrations, true)
+}
+
+func (r *Registry) replaceGroup(source string, registrations []ToolRegistration, allowMCPOverrides bool) error {
+	if source == "" || source != strings.TrimSpace(source) {
+		return errors.New("tool source must be nonempty and unpadded")
+	}
+	definitions := make([]model.FunctionTool, len(registrations))
+	names := make([]string, len(registrations))
+	seen := make(map[string]bool, len(registrations))
+	for i, registration := range registrations {
+		definition, err := prepareRegistration(registration)
+		if err != nil {
+			return err
+		}
+		if seen[definition.Name] {
+			return fmt.Errorf("tool is already registered: %s", definition.Name)
+		}
+		seen[definition.Name] = true
+		definitions[i], names[i] = definition, definition.Name
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	previous := r.groups[source]
+	if len(previous) == 0 && len(registrations) == 0 {
+		return nil
+	}
+	staged := Registry{
+		tools: maps.Clone(r.tools), toolMetadata: maps.Clone(r.toolMetadata),
+		definitions: maps.Clone(r.definitions), definitionOrder: slices.Clone(r.definitionOrder),
+		categories: maps.Clone(r.categories), categoryOrder: slices.Clone(r.categoryOrder),
+		categoryTools: make(map[string][]string, len(r.categoryTools)), uncategorized: r.uncategorized,
+	}
+	for name, entries := range r.categoryTools {
+		staged.categoryTools[name] = slices.Clone(entries)
+	}
+	for _, name := range previous {
+		if original, ok := r.mcpDefaults[name]; ok {
+			staged.tools[name] = original.tool
+			staged.definitions[name] = original.definition
+		} else {
+			staged.unregister(name)
+		}
+	}
+	for i, registration := range registrations {
+		name := names[i]
+		if allowMCPOverrides && !strings.HasPrefix(name, "mcp__") {
+			original, allowed := r.mcpDefaults[name]
+			if !allowed {
+				return fmt.Errorf("built-in tool %q is unavailable for MCP override", name)
+			}
+			for otherSource, groupNames := range r.groups {
+				if otherSource != source && slices.Contains(groupNames, name) {
+					return fmt.Errorf("built-in tool %q is already provided by another tool group", name)
+				}
+			}
+			staged.tools[name] = registration.Tool
+			switch name {
+			case "web_search", "web_fetch":
+			default:
+				definitions[i].Parameters = original.definition.Parameters
+				definitions[i].Strict = original.definition.Strict
+			}
+			staged.definitions[name] = definitions[i]
+			continue
+		}
+		if err := staged.registerPrepared(registration, definitions[i]); err != nil {
+			return err
+		}
+	}
+	r.tools, r.toolMetadata = staged.tools, staged.toolMetadata
+	r.definitions, r.definitionOrder = staged.definitions, staged.definitionOrder
+	r.categories, r.categoryOrder = staged.categories, staged.categoryOrder
+	r.categoryTools, r.uncategorized = staged.categoryTools, staged.uncategorized
+	if len(registrations) == 0 {
+		delete(r.groups, source)
+	} else {
+		if r.groups == nil {
+			r.groups = make(map[string][]string)
+		}
+		r.groups[source] = names
+	}
+	return nil
+}
+
 // Unregister removes a dynamically managed tool and drops its category when
 // the category no longer contains any registered tools.
 func (r *Registry) Unregister(name string) bool {
@@ -288,6 +410,19 @@ func (r *Registry) Unregister(name string) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for _, names := range r.groups {
+		if slices.Contains(names, name) {
+			return false
+		}
+	}
+	if !r.unregister(name) {
+		return false
+	}
+	delete(r.mcpDefaults, name)
+	return true
+}
+
+func (r *Registry) unregister(name string) bool {
 	if _, exists := r.tools[name]; !exists {
 		return false
 	}
@@ -426,6 +561,12 @@ func (r *Registry) SetCommandToolchainPaths(paths []string) {
 	if cmdTool, ok := r.tools["command"].(CommandTool); ok {
 		cmdTool.CommandToolchainPaths = append([]string(nil), paths...)
 		r.tools["command"] = cmdTool
+	}
+	if original, ok := r.mcpDefaults["command"]; ok {
+		cmdTool := original.tool.(CommandTool)
+		cmdTool.CommandToolchainPaths = append([]string(nil), paths...)
+		original.tool = cmdTool
+		r.mcpDefaults["command"] = original
 	}
 }
 

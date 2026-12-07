@@ -15,7 +15,7 @@ import (
 func (manager *Manager) readEnabled() error {
 	data, err := os.ReadFile(manager.stateFile)
 	if errors.Is(err, os.ErrNotExist) {
-		if _, exists := manager.servers["engram"]; exists {
+		if _, exists := manager.servers["engram"]; exists && manager.restoreEngramByDefault {
 			manager.enabled["engram"] = true
 		}
 		return nil
@@ -40,6 +40,9 @@ func (manager *Manager) readEnabled() error {
 }
 
 func (manager *Manager) writeEnabled(name string, enabled bool) error {
+	if err := os.MkdirAll(filepath.Dir(manager.stateFile), 0700); err != nil {
+		return fmt.Errorf("create MCP state directory: %w", err)
+	}
 	lock, err := session.AcquireFileLockWithTimeout(manager.stateFile+".lock", 5*time.Second)
 	if err != nil {
 		return fmt.Errorf("lock MCP enable state: %w", err)
@@ -76,9 +79,6 @@ func (manager *Manager) writeEnabled(name string, enabled bool) error {
 	}{Enabled: names}, "", "  ")
 	if err != nil {
 		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(manager.stateFile), 0700); err != nil {
-		return fmt.Errorf("create MCP state directory: %w", err)
 	}
 	temporary := manager.stateFile + ".tmp"
 	if err := os.WriteFile(temporary, append(data, '\n'), 0600); err != nil {

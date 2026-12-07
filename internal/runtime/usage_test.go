@@ -6,8 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"github.com/afterlune/luneCore/internal/model"
 )
 
 func TestAgentUsageTotalsOutliveRecentRequestLimit(t *testing.T) {
@@ -63,7 +61,7 @@ func TestForkSessionStartsFreshAgentUsageTotals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if err := client.recordUsageForAgent(context.Background(), parent.ID, Usage{InputTokens: 12, TotalTokens: 12}, "lead", "primary", model.ProviderDeepSeek, "deepseek-main", 64000, 0); err != nil {
+	if err := client.recordUsageForAgent(context.Background(), parent.ID, Usage{InputTokens: 12, TotalTokens: 12}, "lead", "primary", "provider-a", "deepseek-main", 64000, 0); err != nil {
 		t.Fatalf("record parent usage: %v", err)
 	}
 

@@ -21,7 +21,7 @@ func TestDesktopSessionActions(t *testing.T) {
 	runtimeCore, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(), Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
-			Providers: map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
+			Providers: map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles: map[string]model.ModelProfile{
 				"fixture": {Provider: "fixture", Model: "fixture-model"},
 				"vision":  {Provider: "fixture", Model: "fixture-model", SupportsInputImages: true},
@@ -326,7 +326,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 
 	projectCfg := core.DefaultProjectConfig()
 	projectCfg.Models = model.Config{
-		Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
+		Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 		Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 		DefaultProfile: "fixture",
 	}

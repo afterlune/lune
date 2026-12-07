@@ -29,7 +29,7 @@ func TestWorkspaceReviewAndDiagnosisRPCs(t *testing.T) {
 	runtimeCore, err := core.New(core.Config{
 		Workspace: workspace, StateDir: t.TempDir(), Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
-			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
+			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
@@ -147,7 +147,7 @@ func TestAnalysisLinkSurvivesClientsRestartAndFollowup(t *testing.T) {
 		runtimeCore, err := core.New(core.Config{
 			Workspace: workspace, StateDir: stateDir, Memory: core.MemoryConfig{Disabled: true},
 			ModelConfig: &model.Config{
-				Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
+				Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 				Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 				DefaultProfile: "fixture",
 			},
@@ -314,7 +314,7 @@ func TestAnalysisLookupDoesNotInventReportForUnfinishedTurn(t *testing.T) {
 	runtimeCore, err := core.New(core.Config{
 		Workspace: workspace, StateDir: t.TempDir(), Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
-			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
+			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
@@ -360,7 +360,7 @@ func TestTurnReplaceHistoryIsAtomicAndIdempotent(t *testing.T) {
 	runtimeCore, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(), Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
-			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: model.ProtocolResponses}},
+			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},

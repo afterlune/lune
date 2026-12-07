@@ -1,4 +1,4 @@
-package model
+package anthropic
 
 import (
 	"encoding/base64"
@@ -8,6 +8,9 @@ import (
 	"mime"
 	"net/url"
 	"strings"
+
+	"github.com/afterlune/luneCore/internal/modeltransport"
+	"github.com/afterlune/luneCore/model"
 )
 
 type anthropicMessage struct {
@@ -29,8 +32,8 @@ type anthropicRequest struct {
 	Stream      bool               `json:"stream,omitempty"`
 }
 
-func toAnthropicRequest(request ModelRequest, profile ModelProfile, stream bool) (anthropicRequest, error) {
-	modelID := resolveModelID(request.Model, profile)
+func toAnthropicRequest(request model.ModelRequest, profile model.ModelProfile, stream bool) (anthropicRequest, error) {
+	modelID := modeltransport.ModelID(request.Model, profile)
 	maxTokens := profile.MaxOutputTokens
 	if request.MaxOutputTokens != nil {
 		maxTokens = *request.MaxOutputTokens
@@ -71,7 +74,7 @@ func toAnthropicRequest(request ModelRequest, profile ModelProfile, stream bool)
 		wire.System = system
 	}
 	for _, definition := range request.Tools {
-		function, ok := definition.(FunctionTool)
+		function, ok := definition.(model.FunctionTool)
 		if !ok {
 			return anthropicRequest{}, fmt.Errorf("Anthropic Messages does not support tool definition %T", definition)
 		}
@@ -99,13 +102,13 @@ func toAnthropicRequest(request ModelRequest, profile ModelProfile, stream bool)
 		format := request.Text.Format
 		schema := json.RawMessage(format.Schema)
 		switch format.Type {
-		case TextFormatText:
-		case TextFormatJSONObject:
+		case model.TextFormatText:
+		case model.TextFormatJSONObject:
 			if len(schema) == 0 {
 				schema = json.RawMessage(`{"type":"object","additionalProperties":true}`)
 			}
 			wire.Output = map[string]any{"format": map[string]any{"type": "json_schema", "schema": schema}}
-		case TextFormatJSONSchema:
+		case model.TextFormatJSONSchema:
 			if len(schema) == 0 {
 				return anthropicRequest{}, errors.New("Anthropic JSON schema output requires a schema")
 			}
@@ -167,7 +170,7 @@ func markAnthropicCacheBlock(block map[string]any) {
 	block["cache_control"] = map[string]string{"type": "ephemeral"}
 }
 
-func anthropicToolChoice(choice ToolChoice) (map[string]any, error) {
+func anthropicToolChoice(choice model.ToolChoice) (map[string]any, error) {
 	if choice.Mode != nil {
 		switch *choice.Mode {
 		case "auto":
@@ -193,35 +196,35 @@ func anthropicToolChoice(choice ToolChoice) (map[string]any, error) {
 	return nil, nil
 }
 
-func appendAnthropicInput(wire *anthropicRequest, system *[]map[string]any, item InputItem) error {
+func appendAnthropicInput(wire *anthropicRequest, system *[]map[string]any, item model.InputItem) error {
 	switch value := item.(type) {
-	case InputMessage:
+	case model.InputMessage:
 		role := string(value.Role)
 		content, err := anthropicContent(value.Content.Parts, value.Content.Text)
 		if err != nil {
 			return err
 		}
-		if role == string(RoleSystem) || role == string(RoleDeveloper) {
+		if role == string(model.RoleSystem) || role == string(model.RoleDeveloper) {
 			*system = append(*system, content...)
 			return nil
 		}
-		if role != string(RoleUser) && role != string(RoleAssistant) {
+		if role != string(model.RoleUser) && role != string(model.RoleAssistant) {
 			return fmt.Errorf("unsupported Anthropic message role %q", role)
 		}
 		appendAnthropicMessage(wire, role, content)
-	case InputFunctionCall:
+	case model.InputFunctionCall:
 		var input any
 		if err := json.Unmarshal([]byte(value.Arguments), &input); err != nil {
 			return fmt.Errorf("encode Anthropic tool input %q: %w", value.Name, err)
 		}
 		appendAnthropicMessage(wire, "assistant", []map[string]any{{"type": "tool_use", "id": value.CallID, "name": value.Name, "input": input}})
-	case InputFunctionCallOutput:
+	case model.InputFunctionCallOutput:
 		content, err := anthropicToolResultContent(value.Output)
 		if err != nil {
 			return err
 		}
 		appendAnthropicMessage(wire, "user", []map[string]any{{"type": "tool_result", "tool_use_id": value.CallID, "content": content}})
-	case InputReasoning:
+	case model.InputReasoning:
 		block := map[string]any{"type": "thinking"}
 		var text strings.Builder
 		for _, part := range value.Content {
@@ -232,16 +235,16 @@ func appendAnthropicInput(wire *anthropicRequest, system *[]map[string]any, item
 			block["signature"] = value.Signature
 		}
 		appendAnthropicMessage(wire, "assistant", []map[string]any{block})
-	case UnknownInputItem:
-		item, err := decodeInputItem(value.Raw)
+	case model.UnknownInputItem:
+		item, err := modeltransport.DecodeInputItem(value.Raw)
 		if err != nil {
 			return fmt.Errorf("decode Responses history item for Anthropic Messages: %w", err)
 		}
-		if _, unknown := item.(UnknownInputItem); unknown {
+		if _, unknown := item.(model.UnknownInputItem); unknown {
 			return unsupportedAnthropicItem(value.Raw)
 		}
 		return appendAnthropicInput(wire, system, item)
-	case InputCustomToolCall, InputCustomToolCallOutput:
+	case model.InputCustomToolCall, model.InputCustomToolCallOutput:
 		return fmt.Errorf("Anthropic Messages does not support custom tool history item %T", item)
 	default:
 		return fmt.Errorf("Anthropic Messages does not support input item %T", item)
@@ -257,26 +260,26 @@ func appendAnthropicMessage(wire *anthropicRequest, role string, content []map[s
 	wire.Messages = append(wire.Messages, anthropicMessage{Role: role, Content: content})
 }
 
-func anthropicContent(parts []ContentPart, text *string) ([]map[string]any, error) {
+func anthropicContent(parts []model.ContentPart, text *string) ([]map[string]any, error) {
 	if text != nil {
 		return []map[string]any{{"type": "text", "text": *text}}, nil
 	}
 	var content []map[string]any
 	for _, part := range parts {
 		switch value := part.(type) {
-		case InputText:
+		case model.InputText:
 			content = append(content, map[string]any{"type": "text", "text": value.Text})
-		case OutputText:
+		case model.OutputText:
 			content = append(content, map[string]any{"type": "text", "text": value.Text})
-		case InputImage:
+		case model.InputImage:
 			image, err := anthropicImage(value)
 			if err != nil {
 				return nil, err
 			}
 			content = append(content, image)
-		case ReasoningText:
+		case model.ReasoningText:
 			content = append(content, map[string]any{"type": "text", "text": value.Text})
-		case UnknownContentPart:
+		case model.UnknownContentPart:
 			var raw map[string]any
 			if err := json.Unmarshal(value.Raw, &raw); err != nil {
 				return nil, fmt.Errorf("decode unknown content part: %w", err)
@@ -294,7 +297,7 @@ func anthropicContent(parts []ContentPart, text *string) ([]map[string]any, erro
 	return content, nil
 }
 
-func anthropicImage(image InputImage) (map[string]any, error) {
+func anthropicImage(image model.InputImage) (map[string]any, error) {
 	if image.FileID != "" {
 		return nil, errors.New("Anthropic image file IDs require the Files API, which is not configured")
 	}
@@ -336,7 +339,7 @@ func anthropicImage(image InputImage) (map[string]any, error) {
 	return map[string]any{"type": "image", "source": map[string]any{"type": "url", "url": image.ImageURL}}, nil
 }
 
-func anthropicToolResultContent(output ToolOutput) (any, error) {
+func anthropicToolResultContent(output model.ToolOutput) (any, error) {
 	if output.Text != nil {
 		return *output.Text, nil
 	}

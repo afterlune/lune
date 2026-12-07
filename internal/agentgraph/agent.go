@@ -37,8 +37,7 @@ var _ Requester = (*model.Client)(nil)
 
 func New(requester Requester, tools model.ToolExecutor) (*Agent, error) {
 	return NewWithOptions(requester, tools, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: model.DeepSeekFlashModel,
-		Provider: model.ProviderDeepSeek, Model: model.DeepSeekFlashModel,
+		ID: "lead", Name: "Lead",
 	})
 }
 
@@ -64,9 +63,6 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	if options.Name == "" {
 		options.Name = options.ID
 	}
-	if options.Model == "" {
-		options.Model = model.DeepSeekFlashModel
-	}
 	if options.Profile == "" {
 		options.Profile = options.Model
 	}
@@ -83,7 +79,7 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	if err := workflow.AddNode(graph.NodeSpec[State]{Name: toolNode, Run: agent.executeLeadTool, OnError: graph.FailExecution, Timeout: options.Execution.ToolTimeout}); err != nil {
 		return nil, fmt.Errorf("add tool node: %w", err)
 	}
-	
+
 	if err := workflow.AddNode(graph.NodeSpec[State]{Name: teamModelNode, Run: agent.requestTeam, OnError: graph.FailInvocation, Timeout: options.Execution.ModelTimeout}); err != nil {
 		return nil, fmt.Errorf("add team model node: %w", err)
 	}
@@ -101,6 +97,12 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 		return state, nil
 	}); err != nil {
 		return nil, fmt.Errorf("register user question continuation: %w", err)
+	}
+	if err := graph.RegisterJSONContinuation[State, ToolApprovalResponse](workflow, ToolApprovalContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ToolApprovalResponse) (State, error) {
+		state.ApprovalDecision, state.ApprovalDecisionReady = response.Decision, true
+		return state, nil
+	}); err != nil {
+		return nil, fmt.Errorf("register tool approval continuation: %w", err)
 	}
 	if err := graph.RegisterJSONContinuation[State, string](workflow, ModelRecoveryContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (State, error) {
 		if state.ModelFailure != nil && time.Now().Before(state.ModelFailure.RetryNotBefore) {

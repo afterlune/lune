@@ -14,7 +14,7 @@ import (
 func TestValidateRejectsNonFiniteAutoCompactThreshold(t *testing.T) {
 	base := Config{ProjectConfig: ProjectConfig{
 		Models: publicmodel.Config{
-			Providers:      map[string]publicmodel.ProviderConfig{"provider": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://example.test", APIKey: "key"}},
+			Providers:      map[string]publicmodel.ProviderConfig{"provider": {Protocol: "responses", BaseURL: "https://example.test", APIKey: "key"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "provider", Model: "model"}},
 			DefaultProfile: "main",
 		},
@@ -77,6 +77,41 @@ func TestLoadProjectConfigAndApplyDefaults(t *testing.T) {
 	modelConfig := config.ModelConfig()
 	if modelConfig.DefaultModel != "lead" || modelConfig.ParallelLimit() != model.DefaultMaxParallelAgents {
 		t.Fatalf("model config = %#v", modelConfig)
+	}
+}
+
+func TestValidateMCPToolOverrides(t *testing.T) {
+	valid := map[string]MCPServerConfig{
+		"custom-web": {
+			Transport:     MCPTransportStdio,
+			Command:       "custom-web",
+			ToolOverrides: map[string]string{"web_search": "search"},
+		},
+	}
+	if err := ValidateMCPServers(valid); err != nil {
+		t.Fatalf("ValidateMCPServers rejected a valid Web tool override: %v", err)
+	}
+
+	cloned := CloneMCPServers(valid)
+	cloned["custom-web"].ToolOverrides["web_search"] = "changed"
+	if got := valid["custom-web"].ToolOverrides["web_search"]; got != "search" {
+		t.Fatalf("CloneMCPServers shared tool override map, got %q", got)
+	}
+
+	invalid := []map[string]MCPServerConfig{
+		{"custom-web": {Transport: MCPTransportStdio, Command: "custom-web", ToolOverrides: map[string]string{"unknown": "read"}}},
+		{"custom-web": {Transport: MCPTransportStreamableHTTP, URL: "https://example.test", ToolOverrides: map[string]string{"read_file": "read"}}},
+		{"local": {Transport: MCPTransportStdio, Command: "local", ToolOverrides: map[string]string{"command": "start"}}},
+		{"custom-web": {Transport: MCPTransportStdio, Command: "custom-web", ToolOverrides: map[string]string{"web_search": " "}}},
+		{
+			"first":  {Transport: MCPTransportStdio, Command: "first", ToolOverrides: map[string]string{"web_search": "search"}},
+			"second": {Transport: MCPTransportStdio, Command: "second", ToolOverrides: map[string]string{"web_search": "lookup"}},
+		},
+	}
+	for index, servers := range invalid {
+		if err := ValidateMCPServers(servers); err == nil {
+			t.Errorf("ValidateMCPServers accepted invalid tool override case %d", index)
+		}
 	}
 }
 
@@ -175,7 +210,6 @@ func TestLoadRejectsUnknownAndInvalidFields(t *testing.T) {
 		{"unknown provider field", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key","endpoint":"x"}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"modelId alias", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","modelId":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"unknown attachment field", `{` + base + `,"attachments":{"maxFileSize":12}}`, "unknown field"},
-		{"missing messages output limit", `{"models":{"providers":{"anthropic":{"protocol":"anthropic-messages","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"anthropic","model":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "requires maxOutputTokens"},
 		{"bad default profile", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"other"},"runtime":{}}`, "does not name"},
 		{"legacy apikey", `{` + base + `,"apikey":"key"}`, "unknown field"},
 		{"negative context window", runtimeConfig(`"contextWindow":-1`), "runtime.contextWindow must not be negative"},

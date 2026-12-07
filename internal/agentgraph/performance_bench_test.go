@@ -186,8 +186,8 @@ type benchmarkTeamExecutor struct{}
 
 func (benchmarkTeamExecutor) Profiles() map[string]model.ModelProfile {
 	return map[string]model.ModelProfile{
-		"fast":  {Provider: model.ProviderDeepSeek, Model: "deepseek-flash"},
-		"smart": {Provider: model.ProviderAnthropic, Model: "claude-sonnet"},
+		"fast":  {Provider: "provider-a", Model: "deepseek-flash"},
+		"smart": {Provider: "provider-c", Model: "claude-sonnet"},
 	}
 }
 

@@ -42,11 +42,14 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		}
 	}
 
-	state.History, err = appendResponseHistory(state.History, response.Output)
+	if response.ProviderContext != nil && response.ProviderContext.Protocol != state.Protocol {
+		return a.failTask(state, errors.New("provider returned continuation state for a different protocol"))
+	}
+	history, err := model.AppendResponseHistory(append([]model.InputItem(nil), state.History.Items...), response)
 	if err != nil {
 		return a.failTask(state, err)
 	}
-	state.History = pruneHistoryBeforeLatestCompaction(state.History)
+	state.History = pruneHistoryBeforeLatestCompaction(*model.NewResponseInputItems(history...))
 	if responseContainsCompaction(response.Output) {
 		state.TeamForked = false
 		state.TeamForkPrefixItems = 0
@@ -54,6 +57,11 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	state.Transcript, err = appendTranscriptOutput(state.Transcript, response.Output)
 	if err != nil {
 		return a.failTask(state, err)
+	}
+	if response.ProviderContext != nil {
+		publicResponse := *response
+		publicResponse.ProviderContext = nil
+		response = &publicResponse
 	}
 	calls := responseFunctionCalls(response.Output)
 	if len(calls) == 0 {

@@ -9,6 +9,9 @@ import (
 	"io"
 
 	core "github.com/afterlune/luneCore"
+	projectconfig "github.com/afterlune/luneCore/internal/config"
+	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/luneCore/internal/modeldefaults"
 )
 
 const maxStartupConfig = 1 << 20
@@ -16,6 +19,18 @@ const maxStartupConfig = 1 << 20
 type bufferedInput struct {
 	*bufio.Reader
 	io.Closer
+}
+
+func validateConfig(input io.ReadCloser) error {
+	project, _, err := readStartupConfig(input)
+	if err != nil {
+		return err
+	}
+	config := projectconfig.Config{ProjectConfig: *project}
+	if _, err := model.NewProviderCatalogWithHostProviders(config.ModelConfig(), nil, modeldefaults.Adapters()); err != nil {
+		return fmt.Errorf("invalid model configuration: %w", err)
+	}
+	return nil
 }
 
 // readStartupConfig consumes one bounded config frame and keeps any following

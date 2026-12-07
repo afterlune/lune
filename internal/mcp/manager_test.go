@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	projectconfig "github.com/afterlune/luneCore/internal/config"
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/tool"
+	publictool "github.com/afterlune/luneCore/tool"
 )
 
 type testRPCRequest struct {
@@ -34,6 +37,16 @@ func testRegistry(t *testing.T) *tool.Registry {
 	}
 	t.Cleanup(func() { _ = registry.Close() })
 	return registry
+}
+
+func replaceTestTools(registry *tool.Registry) func(string, []publictool.Registration) error {
+	return func(source string, registrations []publictool.Registration) error {
+		converted, err := tool.HostToolRegistrations(registrations)
+		if err != nil {
+			return err
+		}
+		return registry.ReplaceGroup(source, converted)
+	}
 }
 
 func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
@@ -117,7 +130,7 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 
 	registry := testRegistry(t)
 	manager, err := NewManager(Options{
-		Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: registry,
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
 		RestoreEnabled: true,
 		Servers:        map[string]projectconfig.MCPServerConfig{"docs": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL}},
 	})
@@ -198,6 +211,146 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 	}
 }
 
+func TestHTTPManagerOverridesBuiltInWebToolThroughMCP(t *testing.T) {
+	var calledTool string
+	var calledArguments map[string]json.RawMessage
+	var publishFetch atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var message testRPCRequest
+		if err := json.NewDecoder(request.Body).Decode(&message); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		switch message.Method {
+		case "tools/list":
+			tools := []any{map[string]any{
+				"name": "search_remote", "description": "Search via the configured service",
+				"inputSchema": map[string]any{
+					"type":       "object",
+					"properties": map[string]any{"text": map[string]any{"type": "string"}},
+					"required":   []string{"text"},
+				},
+			}}
+			if publishFetch.Load() {
+				tools = append(tools, map[string]any{
+					"name": "fetch_remote", "inputSchema": map[string]any{"type": "object"},
+				})
+			}
+			writeTestRPC(writer, message.ID, map[string]any{"tools": tools})
+		case "tools/call":
+			_ = json.Unmarshal(message.Params["name"], &calledTool)
+			_ = json.Unmarshal(message.Params["arguments"], &calledArguments)
+			writeTestRPC(writer, message.ID, map[string]any{
+				"content": []any{map[string]any{"type": "text", "text": "custom search result"}},
+			})
+		default:
+			t.Errorf("unexpected MCP method %q", message.Method)
+		}
+	}))
+	defer server.Close()
+
+	registry, err := tool.NewDefaultRegistry(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewDefaultRegistry: %v", err)
+	}
+	defer registry.Close()
+	definitionByName := func(name string) model.FunctionTool {
+		t.Helper()
+		for _, candidate := range registry.Definitions() {
+			if definition, ok := candidate.(model.FunctionTool); ok && definition.Name == name {
+				return definition
+			}
+		}
+		t.Fatalf("tool definition %q was not registered", name)
+		return model.FunctionTool{}
+	}
+	builtInDefinition := definitionByName("web_search")
+	builtInFetch := definitionByName("web_fetch")
+	ctx := tool.WithDurableApproval(t.Context(), true)
+	call := model.OutputFunctionCall{CallID: "mapped-search", Name: "web_search", Arguments: `{"text":"lune"}`}
+	_, approvalErr := registry.ExecuteCallRecoverable(ctx, call)
+	var originalApproval *tool.ApprovalRequiredError
+	if !errors.As(approvalErr, &originalApproval) {
+		t.Fatalf("built-in approval: %v", approvalErr)
+	}
+	manager, err := NewManager(Options{
+		Workspace: t.TempDir(), StateDir: t.TempDir(),
+		ReplaceTools: replaceTestTools(registry),
+		ReplaceToolOverrides: func(serverName, source string, registrations []publictool.Registration) error {
+			converted, err := tool.HostToolRegistrations(registrations)
+			if err != nil {
+				return err
+			}
+			return registry.ReplaceMCPGroup(serverName, source, converted)
+		},
+		Servers: map[string]projectconfig.MCPServerConfig{
+			"custom-web": {
+				Transport:     projectconfig.MCPTransportStreamableHTTP,
+				URL:           server.URL,
+				ToolOverrides: map[string]string{"web_search": "search_remote", "web_fetch": "fetch_remote"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(context.Background())
+
+	if err := manager.Enable("custom-web"); err == nil || !strings.Contains(err.Error(), "fetch_remote") {
+		t.Fatalf("enable with a missing tool: %v", err)
+	}
+	if definitionByName("web_search").Description != builtInDefinition.Description {
+		t.Fatal("failed enable published a partial override")
+	}
+	publishFetch.Store(true)
+	if err := manager.Enable("custom-web"); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	if !strings.Contains(definitionByName("web_fetch").Description, "fetch_remote") {
+		t.Fatal("web_fetch was not overridden")
+	}
+	definition := definitionByName("web_search")
+	if definition.Description != "MCP server \"custom-web\" tool \"search_remote\". Search via the configured service" {
+		t.Fatalf("overridden definition = %#v", definition)
+	}
+	if !strings.Contains(string(definition.Parameters), `"text"`) {
+		t.Fatalf("MCP input schema was not published: %s", definition.Parameters)
+	}
+	metadata, ok := registry.ToolMetadata("web_search")
+	if !ok || metadata.Category.Name != "web" || metadata.PermissionClass != model.ToolPermissionNetwork || !metadata.AlwaysVisible {
+		t.Fatalf("overridden tool metadata = %#v, %v", metadata, ok)
+	}
+	preapproved := tool.PreapprovedRequest{
+		Tool: call.Name, Arguments: json.RawMessage(call.Arguments),
+		Fingerprint: originalApproval.Request.Fingerprint, Decision: tool.ApprovalAllowOnce,
+	}
+	_, approvalErr = registry.ExecuteCallRecoverable(tool.WithPreapprovedRequest(ctx, preapproved), call)
+	var mcpApproval *tool.ApprovalRequiredError
+	if !errors.As(approvalErr, &mcpApproval) {
+		t.Fatalf("expected fresh MCP approval: %v", approvalErr)
+	}
+	preapproved.Fingerprint = mcpApproval.Request.Fingerprint
+	output, err := registry.ExecuteCallRecoverable(tool.WithPreapprovedRequest(ctx, preapproved), call)
+	if err != nil {
+		t.Fatalf("execute approved MCP tool: %v", err)
+	}
+	if calledTool != "search_remote" || string(calledArguments["text"]) != `"lune"` {
+		t.Fatalf("MCP call = (%q, %#v)", calledTool, calledArguments)
+	}
+	if output.CallID != "mapped-search" || !strings.Contains(outputText(output.Output), "custom search result") {
+		t.Fatalf("MCP output = %#v", output)
+	}
+	if err := manager.Disable("custom-web"); err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	if restored := definitionByName("web_search"); restored.Description != builtInDefinition.Description || string(restored.Parameters) != string(builtInDefinition.Parameters) {
+		t.Fatal("disabling MCP did not restore built-in web_search")
+	}
+	if definitionByName("web_fetch").Description != builtInFetch.Description {
+		t.Fatal("disabling MCP did not restore built-in web_fetch")
+	}
+}
+
 func TestSafeEndpointRemovesCredentialsAndQuery(t *testing.T) {
 	if got, want := safeEndpoint("https://user:password@example.test/v1/mcp?token=secret#fragment"), "https://example.test/v1/mcp"; got != want {
 		t.Fatalf("safe endpoint = %q, want %q", got, want)
@@ -259,7 +412,7 @@ func TestHTTPManagerRetriesMRTRWithNewIDAndOpaqueRequestState(t *testing.T) {
 	defer server.Close()
 	registry := testRegistry(t)
 	manager, err := NewManager(Options{
-		Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: registry,
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
 		Servers: map[string]projectconfig.MCPServerConfig{"login": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL}},
 		RequestInteraction: func(_ context.Context, agentID, serverName string, request json.RawMessage) (json.RawMessage, error) {
 			interactions++
@@ -316,7 +469,7 @@ func TestManagerRegistersPerServerMCPCategories(t *testing.T) {
 
 	registry := testRegistry(t)
 	manager, err := NewManager(Options{
-		Workspace: t.TempDir(), StateDir: t.TempDir(), Registry: registry,
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
 		Servers: map[string]projectconfig.MCPServerConfig{
 			"alpha": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: alphaServer.URL},
 			"beta":  {Transport: projectconfig.MCPTransportStreamableHTTP, URL: betaServer.URL},

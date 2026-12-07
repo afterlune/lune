@@ -38,8 +38,12 @@ func (c *Core) createSession(ctx context.Context, history json.RawMessage, setti
 	if len(history) == 0 {
 		history = json.RawMessage("null")
 	}
+
 	if !json.Valid(history) {
 		return Session{}, errors.New("session history must be valid JSON")
+	}
+	if hasProviderContinuation(history) {
+		return Session{}, errors.New("session history cannot contain provider continuation state")
 	}
 	id, err := newID()
 	if err != nil {
@@ -65,7 +69,7 @@ func (c *Core) LatestSession(ctx context.Context) (Session, bool, error) {
 		return Session{}, false, err
 	}
 	saved, err := c.decodeSession(ctx, *snapshot)
-	return saved, err == nil, err
+	return publicSession(saved), err == nil, err
 }
 
 func (c *Core) ListSessions(ctx context.Context, limit int, includeArchived bool) ([]Session, error) {
@@ -82,7 +86,7 @@ func (c *Core) ListSessions(ctx context.Context, limit int, includeArchived bool
 		if err != nil {
 			return nil, err
 		}
-		sessions = append(sessions, saved)
+		sessions = append(sessions, publicSession(saved))
 	}
 	return sessions, nil
 }
@@ -102,7 +106,7 @@ func (c *Core) ListSessionPage(ctx context.Context, offset, limit int, includeAr
 		if err != nil {
 			return nil, err
 		}
-		sessions = append(sessions, saved)
+		sessions = append(sessions, publicSession(saved))
 	}
 	return sessions, nil
 }
@@ -153,7 +157,7 @@ func (c *Core) DeleteSession(ctx context.Context, sessionID string) error {
 		return errors.New("core, context, and session id are required")
 	}
 	return c.withSessionLock(sessionID, func() error {
-		return c.deleteSessionOwned(ctx, sessionID)
+		return c.deleteSessionOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID)
 	})
 }
 
@@ -240,7 +244,7 @@ func (c *Core) RewindSessionIfCurrent(ctx context.Context, sessionID string, use
 	var removed int
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
-		removed, err = c.rewindSessionOwned(ctx, sessionID, userTurns, digest)
+		removed, err = c.rewindSessionOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID, userTurns, digest)
 		return err
 	})
 	return removed, err
@@ -290,6 +294,41 @@ func (c *Core) rewindSessionOwned(ctx context.Context, sessionID string, userTur
 }
 
 func (c *Core) GetSession(ctx context.Context, id string) (Session, error) {
+	saved, err := c.getSession(ctx, id)
+	return publicSession(saved), err
+}
+
+func publicSession(saved Session) Session {
+	if bytes.Contains(saved.ModelContext, []byte(`"provider_context"`)) && hasProviderContinuation(saved.ModelContext) {
+		saved.ModelContext = nil
+		saved.ModelContextKey = ""
+	}
+	return saved
+}
+
+func hasProviderContinuation(history json.RawMessage) bool {
+	// Fast path for existing histories and for legacy provider state.
+	if !bytes.Contains(history, []byte("provider_context")) && !bytes.Contains(history, []byte(`\u`)) {
+		return false
+	}
+	// The input is independently validated elsewhere. Decode each header
+	// separately so an unrelated legacy item cannot mask a continuation.
+	var raw []json.RawMessage
+	if json.Unmarshal(history, &raw) != nil {
+		return false
+	}
+	for _, item := range raw {
+		var header struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(item, &header) == nil && header.Type == "provider_context" {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Core) getSession(ctx context.Context, id string) (Session, error) {
 	if c == nil || ctx == nil || id == "" {
 		return Session{}, errors.New("core, context, and session id are required")
 	}
@@ -307,11 +346,14 @@ func (c *Core) SetSessionHistory(ctx context.Context, id string, history json.Ra
 	if len(history) == 0 || !json.Valid(history) {
 		return errors.New("session history must be valid JSON")
 	}
+	if hasProviderContinuation(history) {
+		return errors.New("session history cannot contain provider continuation state")
+	}
 	if _, err := model.NewResponseInput(history); err != nil {
 		return err
 	}
 	return c.withSessionLock(id, func() error {
-		return c.sessions.UpdateHistory(ctx, id, c.workspace, history)
+		return c.sessions.UpdateHistory(c.withSessionLeaseContext(ctx, id), id, c.workspace, history)
 	})
 }
 

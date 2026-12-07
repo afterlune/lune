@@ -606,7 +606,7 @@ func sessionLockTestConfig(workspace, stateDir string) Config {
 		Workspace: workspace, StateDir: stateDir,
 		Memory: MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
-			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
+			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
 			DefaultProfile: "host",
 		},

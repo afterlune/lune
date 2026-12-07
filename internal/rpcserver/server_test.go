@@ -383,6 +383,7 @@ func TestBrowserWSSAuthUsesSubprotocolAndOriginAllowlist(t *testing.T) {
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
+		ModelProviders: map[string]publicmodel.Provider{"fixture": &rpcQuestionProvider{}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -488,6 +489,7 @@ func TestSlowWSSWriteTimeoutDoesNotBlockHealthyConnection(t *testing.T) {
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
+		ModelProviders: map[string]publicmodel.Provider{"fixture": &rpcQuestionProvider{}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -556,6 +558,7 @@ func TestStdioWriteTimeoutClosesBlockedPipe(t *testing.T) {
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
+		ModelProviders: map[string]publicmodel.Provider{"fixture": &rpcQuestionProvider{}},
 	})
 	if err != nil {
 		t.Fatal(err)

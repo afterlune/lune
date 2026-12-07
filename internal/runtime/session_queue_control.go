@@ -8,6 +8,7 @@ import (
 
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/luneCore/storage"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
 
@@ -48,6 +49,13 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 	if queued.Status == session.QueuedTurnActive {
 		c.interruptRequests[executionID] = true
 		c.mu.Unlock()
+		if c.controlChannel != nil {
+			_ = c.controlChannel.PublishControl(ctx, storage.ControlSignal{
+				Kind:        storage.ControlInterrupt,
+				SessionID:   sessionID,
+				ExecutionID: executionID,
+			})
+		}
 		return true, nil
 	}
 	if queued.Status != session.QueuedTurnQueued {
@@ -82,6 +90,13 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 	current, exists, lookupErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, executionID)
 	if lookupErr == nil && exists && current.Status == session.QueuedTurnActive {
 		c.mu.Unlock()
+		if c.controlChannel != nil {
+			_ = c.controlChannel.PublishControl(ctx, storage.ControlSignal{
+				Kind:        storage.ControlInterrupt,
+				SessionID:   sessionID,
+				ExecutionID: executionID,
+			})
+		}
 		return true, nil
 	}
 	delete(c.interruptRequests, executionID)
@@ -122,6 +137,7 @@ func (c *Core) endTaskFinish(executionID string) {
 }
 
 func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error) {
+	ctx = c.withSessionLeaseContext(ctx, sessionID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.closing {
@@ -163,6 +179,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		return false, cleanupErr
 	}
 	parentID := c.runtime.CheckpointID(sessionID)
+	pendingApprovals, _ := c.runtime.PendingToolApprovals(ctx, sessionID)
 	delete(c.liveExecutions, parentID)
 	deletedCheckpoint := false
 	if err := c.checkpoints.Delete(ctx, parentID); err == nil {
@@ -192,6 +209,16 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 			return false, err
 		}
 		c.notifyEventHub(sessionID)
+	}
+	if deletedCheckpoint || deletedQueue {
+		for _, cancelledApproval := range pendingApprovals {
+			c.emitWithContext(ctx, Event{
+				Kind:        EventApprovalCancelled,
+				SessionID:   sessionID,
+				ExecutionID: cancelledApproval.ExecutionID,
+				ApprovalID:  cancelledApproval.ID,
+			})
+		}
 	}
 	if discardedExecutionID != "" && (deletedCheckpoint || deletedQueue) {
 		if err := c.sessions.DeleteExecutionTokenBudget(ctx, discardedExecutionID); err != nil {

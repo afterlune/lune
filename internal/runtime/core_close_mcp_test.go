@@ -38,7 +38,7 @@ func TestCoreCloseTimeoutKeepsStorageUntilMCPOperationExits(t *testing.T) {
 		writeHostMCPResult(w, request.ID, map[string]any{"resultType": "input_required", "requestState": "wait", "inputRequests": map[string]any{"input": map[string]any{"method": "elicitation/create", "params": map[string]any{"mode": "form", "message": "wait", "requestedSchema": map[string]any{"type": "object"}}}}})
 	}))
 	defer server.Close()
-	manager, err := mcp.NewManager(mcp.Options{Workspace: client.workspace, StateDir: t.TempDir(), Registry: client.registry, Servers: map[string]projectconfig.MCPServerConfig{"host": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL}}, RequestInteraction: func(context.Context, string, string, json.RawMessage) (json.RawMessage, error) {
+	manager, err := mcp.NewManager(mcp.Options{Workspace: client.workspace, StateDir: t.TempDir(), ReplaceTools: client.replaceToolGroup, Servers: map[string]projectconfig.MCPServerConfig{"host": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL}}, RequestInteraction: func(context.Context, string, string, json.RawMessage) (json.RawMessage, error) {
 		close(entered)
 		<-release
 		return nil, errors.New("interaction released")

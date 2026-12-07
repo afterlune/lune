@@ -27,8 +27,19 @@ func initialInputHistory(input *ResponseInput) ([]InputItem, error) {
 	return append([]InputItem(nil), input.Items...), nil
 }
 
-func appendResponseHistory(history []InputItem, output []ResponseOutputItem) ([]InputItem, error) {
-	for _, item := range output {
+// AppendResponseHistory stores the provider continuation and normalized output
+// together, while leaving the session transcript independent.
+func AppendResponseHistory(history []InputItem, response *ModelResponse) ([]InputItem, error) {
+	if response.ProviderContext != nil {
+		context := *response.ProviderContext
+		if context.Protocol == "" || !json.Valid(context.Payload) {
+			return nil, fmt.Errorf("invalid provider response context")
+		}
+		context.ItemCount = len(response.Output)
+		context.Payload = cloneJSON(context.Payload)
+		history = append(history, context)
+	}
+	for _, item := range response.Output {
 		encoded, err := json.Marshal(item)
 		if err != nil {
 			return nil, fmt.Errorf("encode response history: %w", err)

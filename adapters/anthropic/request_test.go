@@ -1,0 +1,110 @@
+package anthropic
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/afterlune/luneCore/model"
+)
+
+func TestRuntimeContextUpdatesStayInHistoryOnBothProtocols(t *testing.T) {
+	first := model.ModelRequest{Instructions: "fixed rules", Input: model.NewResponseInputItems(
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("[Lune runtime context]\nPlan mode")},
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("plan this")},
+	)}
+	next := first
+	next.Input = model.NewResponseInputItems(append(append([]model.InputItem(nil), first.Input.Items...),
+		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("plan ready")},
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("[Lune runtime context]\nImplementation mode")},
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("implement")},
+	)...)
+	before, err := toAnthropicRequest(first, model.ModelProfile{Model: "test", MaxOutputTokens: 100}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := toAnthropicRequest(next, model.ModelProfile{Model: "test", MaxOutputTokens: 100}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before.System, after.System) {
+		t.Fatal("context update rewrote Anthropic system")
+	}
+	if !reflect.DeepEqual(before.Messages, after.Messages[:len(before.Messages)]) {
+		t.Fatal("context update rewrote Anthropic message prefix")
+	}
+	var wire struct {
+		Instructions string
+		Input        model.ResponseInput
+	}
+	encoded, err := json.Marshal(model.ModelRequest(next))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(encoded, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if wire.Instructions != first.Instructions || len(wire.Input.Items) != 5 {
+		t.Fatal("Responses lost fixed instructions or history updates")
+	}
+}
+
+func TestAnthropicMessagesRejectsUnsupportedModalitiesExplicitly(t *testing.T) {
+	request := model.ResponseRequest{Input: model.NewResponseInputItems(model.InputMessage{
+		Role:    model.RoleUser,
+		Content: model.NewMessageContentParts(model.UnknownContentPart{Raw: json.RawMessage(`{"type":"input_audio","data":"opaque"}`)}),
+	})}
+	_, err := toAnthropicRequest(request, model.ModelProfile{Model: "claude-test", MaxOutputTokens: 100}, false)
+	if err == nil || !strings.Contains(err.Error(), "cannot map content part") {
+		t.Fatalf("unsupported modality error = %v", err)
+	}
+}
+
+func TestAnthropicPromptCacheBreakpointMarksLastSharedInputItem(t *testing.T) {
+	request := model.ModelRequest{
+		Instructions: "stable instructions",
+		Input: model.NewResponseInputItems(
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("shared one")},
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("shared two")},
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("branch task")},
+		),
+		PromptCache: &model.PromptCacheHint{Key: "provider-agnostic-key", PrefixItems: 2},
+	}
+	wire, err := toAnthropicRequest(request, model.ModelProfile{Model: "claude-test", MaxOutputTokens: 100}, false)
+	if err != nil {
+		t.Fatalf("toAnthropicRequest: %v", err)
+	}
+	if len(wire.Messages) != 1 || len(wire.Messages[0].Content) != 3 {
+		t.Fatalf("Anthropic messages = %#v, want one merged message with three blocks", wire.Messages)
+	}
+	if wire.Messages[0].Content[0]["cache_control"] != nil {
+		t.Fatalf("cache breakpoint was placed before the shared prefix ended: %#v", wire.Messages[0].Content[0])
+	}
+	if control, ok := wire.Messages[0].Content[1]["cache_control"].(map[string]string); !ok || control["type"] != "ephemeral" {
+		t.Fatalf("cache breakpoint = %#v, want ephemeral on the last common block", wire.Messages[0].Content[1]["cache_control"])
+	}
+	if wire.Messages[0].Content[2]["cache_control"] != nil {
+		t.Fatalf("branch-specific task block was cached: %#v", wire.Messages[0].Content[2])
+	}
+}
+
+func TestAnthropicImageDecodesCaseInsensitiveEscapedDataURL(t *testing.T) {
+	image, err := anthropicImage(model.InputImage{ImageURL: "DATA:IMAGE/PNG;BASE64,%2B%2F8%3D"})
+	if err != nil {
+		t.Fatalf("anthropicImage: %v", err)
+	}
+	source, ok := image["source"].(map[string]any)
+	if !ok {
+		t.Fatalf("image source = %#v, want object", image["source"])
+	}
+	if source["media_type"] != "image/png" || source["data"] != "+/8=" {
+		t.Fatalf("image source = %#v, want normalized image/png base64 payload", source)
+	}
+}
+
+func TestUnauthenticatedRequestOmitsAPIKey(t *testing.T) {
+	if _, present := anthropicHeaders("", "application/json")["x-api-key"]; present {
+		t.Fatal("sent an empty API key")
+	}
+}

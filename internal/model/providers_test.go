@@ -18,6 +18,16 @@ type hostProviderProbe struct {
 	response *publicmodel.ModelResponse
 }
 
+type capableHostProviderProbe struct{ hostProviderProbe }
+
+func (capableHostProviderProbe) ProtocolCapabilities() publicmodel.ProtocolCapabilities {
+	return publicmodel.ProtocolCapabilities{ServerCompaction: true, InputAudio: true}
+}
+
+func (capableHostProviderProbe) CompactResponse(context.Context, publicmodel.ModelRequest, publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
+	return &publicmodel.ModelResponse{Status: "completed"}, nil
+}
+
 func (p *hostProviderProbe) Name() string { return "host" }
 
 func (p *hostProviderProbe) CreateResponse(_ context.Context, request publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
@@ -41,9 +51,9 @@ func (p *hostProviderProbe) StreamResponse(ctx context.Context, request publicmo
 func TestHostProviderUsesSharedResponseDTOs(t *testing.T) {
 	probe := &hostProviderProbe{response: &publicmodel.ModelResponse{Status: "completed"}}
 	catalog, err := NewProviderCatalogWithHostProviders(Config{
-		Providers: map[string]ProviderConfig{"host": {Protocol: ProtocolResponses, BaseURL: "https://host.invalid"}},
+		Providers: map[string]ProviderConfig{"host": {}},
 		Models:    map[string]ModelProfile{"main": {Provider: "host", Model: "host-model"}}, DefaultModel: "main",
-	}, map[string]publicmodel.Provider{"host": probe})
+	}, map[string]publicmodel.Provider{"host": probe}, nil)
 	if err != nil {
 		t.Fatalf("create provider catalog: %v", err)
 	}
@@ -86,6 +96,20 @@ func TestHostProviderUsesSharedResponseDTOs(t *testing.T) {
 	}
 }
 
+func TestDirectProviderDeclaresItsOwnProtocolCapabilities(t *testing.T) {
+	provider := capableHostProviderProbe{}
+	_, err := NewProviderCatalogWithHostProviders(Config{
+		Providers: map[string]ProviderConfig{"host": {ServerCompaction: true}},
+		Models: map[string]ModelProfile{"main": {
+			Provider: "host", Model: "host-model", SupportsInputAudio: true,
+		}},
+		DefaultModel: "main",
+	}, map[string]publicmodel.Provider{"host": &provider}, nil)
+	if err != nil {
+		t.Fatalf("bind direct provider without protocol name: %v", err)
+	}
+}
+
 func TestResolveModelIDUsesOverrideAndProfileFallback(t *testing.T) {
 	profile := ModelProfile{Model: "configured-model"}
 	if got := resolveModelID("task-model", profile); got != "task-model" {
@@ -96,29 +120,69 @@ func TestResolveModelIDUsesOverrideAndProfileFallback(t *testing.T) {
 	}
 }
 
-func TestServerCompactionRequiresResponsesProtocol(t *testing.T) {
+func TestServerCompactionRequiresAdapterCapability(t *testing.T) {
 	config := Config{
 		Providers: map[string]ProviderConfig{
-			"claude": {Protocol: ProtocolAnthropicMessages, BaseURL: "https://example.test", APIKey: "key", ServerCompaction: true},
+			"provider": {Protocol: "custom-wire", BaseURL: "https://example.test", APIKey: "key", ServerCompaction: true},
 		},
-		Models:       map[string]ModelProfile{"main": {Provider: "claude", Model: "claude-test", MaxOutputTokens: 512}},
+		Models:       map[string]ModelProfile{"main": {Provider: "provider", Model: "custom-model"}},
 		DefaultModel: "main",
 	}
-	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "does not use the Responses protocol") {
-		t.Fatalf("Validate error = %v, want server compaction protocol error", err)
+	adapter := publicmodel.ProtocolAdapter{Protocol: "custom-wire", NewProvider: func(name string, _ publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+		return &hostProviderProbe{}, nil
+	}}
+	if _, err := NewProviderCatalogWithHostProviders(config, nil, []publicmodel.ProtocolAdapter{adapter}); err == nil || !strings.Contains(err.Error(), "does not support server compaction") {
+		t.Fatalf("catalog error = %v, want missing server compaction capability", err)
 	}
 }
 
-func TestInputAudioCapabilityRequiresResponsesProtocol(t *testing.T) {
+func TestAdapterCompactionCapabilityRequiresProviderImplementation(t *testing.T) {
 	config := Config{
-		Providers: map[string]ProviderConfig{
-			"claude": {Protocol: ProtocolAnthropicMessages, BaseURL: "https://example.test", APIKey: "key"},
-		},
-		Models:       map[string]ModelProfile{"main": {Provider: "claude", Model: "claude-test", MaxOutputTokens: 512, SupportsInputAudio: true}},
+		Providers:    map[string]ProviderConfig{"host": {Protocol: "custom-wire"}},
+		Models:       map[string]ModelProfile{"main": {Provider: "host", Model: "custom-model"}},
 		DefaultModel: "main",
 	}
-	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "supportsInputAudio") {
-		t.Fatalf("Validate error = %v, want input audio protocol error", err)
+	adapter := publicmodel.ProtocolAdapter{
+		Protocol: "custom-wire", Capabilities: publicmodel.ProtocolCapabilities{ServerCompaction: true},
+		NewProvider: func(string, publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+			return &hostProviderProbe{}, nil
+		},
+	}
+	if _, err := NewProviderCatalogWithHostProviders(config, nil, []publicmodel.ProtocolAdapter{adapter}); err == nil || !strings.Contains(err.Error(), "does not implement CompactionProvider") {
+		t.Fatalf("catalog error = %v, want a compaction implementation error", err)
+	}
+}
+
+func TestInputAudioCapabilityRequiresAdapterCapability(t *testing.T) {
+	config := Config{
+		Providers: map[string]ProviderConfig{
+			"provider": {Protocol: "custom-wire", BaseURL: "https://example.test", APIKey: "key"},
+		},
+		Models:       map[string]ModelProfile{"main": {Provider: "provider", Model: "custom-model", SupportsInputAudio: true}},
+		DefaultModel: "main",
+	}
+	adapter := publicmodel.ProtocolAdapter{Protocol: "custom-wire", NewProvider: func(name string, _ publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+		return &hostProviderProbe{}, nil
+	}}
+	if _, err := NewProviderCatalogWithHostProviders(config, nil, []publicmodel.ProtocolAdapter{adapter}); err == nil || !strings.Contains(err.Error(), "supportsInputAudio") {
+		t.Fatalf("catalog error = %v, want input audio capability error", err)
+	}
+}
+
+func TestRequiredOutputLimitComesFromAdapterCapability(t *testing.T) {
+	config := Config{
+		Providers:    map[string]ProviderConfig{"provider": {Protocol: "custom-wire"}},
+		Models:       map[string]ModelProfile{"main": {Provider: "provider", Model: "custom-model"}},
+		DefaultModel: "main",
+	}
+	adapter := publicmodel.ProtocolAdapter{
+		Protocol: "custom-wire", Capabilities: publicmodel.ProtocolCapabilities{RequiresMaxOutputTokens: true},
+		NewProvider: func(name string, _ publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+			return &hostProviderProbe{}, nil
+		},
+	}
+	if _, err := NewProviderCatalogWithHostProviders(config, nil, []publicmodel.ProtocolAdapter{adapter}); err == nil || !strings.Contains(err.Error(), "requires maxOutputTokens") {
+		t.Fatalf("catalog error = %v, want missing maxOutputTokens", err)
 	}
 }
 
@@ -147,8 +211,8 @@ func TestDeepSeekProviderCreateResponse(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":"resp-1","object":"response","status":"completed","model":"deepseek-test","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}}`)
 	}))
 	defer server.Close()
-	provider := newResponsesProvider(ProviderDeepSeek, "ds-key", server.URL+"/responses", server.Client())
-	profile := ModelProfile{Provider: ProviderDeepSeek, Model: "deepseek-test"}
+	provider := newResponsesProvider("provider-a", "ds-key", server.URL+"/responses", server.Client())
+	profile := ModelProfile{Provider: "provider-a", Model: "deepseek-test"}
 	response, err := provider.CreateResponse(context.Background(), ResponseRequest{
 		Model: "deepseek-override", Input: NewResponseInputText("hi"),
 		PromptCache: &PromptCacheHint{Key: "must-not-be-sent"},
@@ -170,7 +234,7 @@ func TestProviderCatalogAllowsUnauthenticatedProviders(t *testing.T) {
 	}))
 	defer server.Close()
 	config := Config{
-		Providers:    map[string]ProviderConfig{"local": {Protocol: ProtocolResponses, BaseURL: server.URL}},
+		Providers:    map[string]ProviderConfig{"local": {Protocol: "responses", BaseURL: server.URL}},
 		Models:       map[string]ModelProfile{"main": {Provider: "local", Model: "local-model"}},
 		DefaultModel: "main",
 	}
@@ -187,9 +251,7 @@ func TestProviderCatalogAllowsUnauthenticatedProviders(t *testing.T) {
 	}, ModelProfile{Provider: "local", Model: "local-model"}); err != nil {
 		t.Fatalf("call unauthenticated provider: %v", err)
 	}
-	if _, ok := anthropicHeaders("", "application/json")["x-api-key"]; ok {
-		t.Fatal("unauthenticated Anthropic request would include an empty x-api-key header")
-	}
+
 }
 
 func TestOpenAIResponsesSendsPromptCacheKey(t *testing.T) {
@@ -205,11 +267,11 @@ func TestOpenAIResponsesSendsPromptCacheKey(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":"resp-cache","object":"response","status":"completed","model":"gpt-test","output":[],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
 	}))
 	defer server.Close()
-	provider := newResponsesProvider(ProviderOpenAI, "openai-key", server.URL, server.Client())
+	provider := newResponsesProvider("openai", "openai-key", server.URL, server.Client())
 	_, err := provider.CreateResponse(context.Background(), ModelRequest{
 		Model: "gpt-test", Input: NewResponseInputText("cached prefix"),
 		PromptCache: &PromptCacheHint{Key: "lune-cache-key", PrefixItems: 1},
-	}, ModelProfile{Provider: ProviderOpenAI, Model: "gpt-test"})
+	}, ModelProfile{Provider: "provider-b", Model: "gpt-test"})
 	if err != nil {
 		t.Fatalf("CreateResponse: %v", err)
 	}
@@ -270,11 +332,11 @@ func TestResponsesProviderCompactResponseUsesStandaloneEndpoint(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":"compact-response","object":"response.compaction","status":"completed","model":"gpt-test","output":[{"type":"compaction","id":"cmp-1","encrypted_content":"opaque-state","created_by":"responses.compact"}],"usage":{"input_tokens":12000,"output_tokens":30,"total_tokens":12030}}`)
 	}))
 	defer server.Close()
-	provider := newResponsesProvider(ProviderOpenAI, "compact-key", server.URL+"/v1/responses", server.Client())
+	provider := newResponsesProvider("provider-b", "compact-key", server.URL+"/v1/responses", server.Client())
 	response, err := provider.CompactResponse(context.Background(), ModelRequest{
 		Input:        NewResponseInputText("continue this work"),
 		Instructions: "Create a context checkpoint.",
-	}, ModelProfile{Provider: ProviderOpenAI, Model: "gpt-test"})
+	}, ModelProfile{Provider: "provider-b", Model: "gpt-test"})
 	if err != nil {
 		t.Fatalf("CompactResponse: %v", err)
 	}
@@ -290,10 +352,10 @@ func TestResponsesProviderCompactResponseUsesStandaloneEndpoint(t *testing.T) {
 func TestResponsesProviderCompactResponseReportsUnsupportedEndpoint(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
-	provider := newResponsesProvider(ProviderOpenAI, "compact-key", server.URL+"/responses", server.Client())
+	provider := newResponsesProvider("provider-b", "compact-key", server.URL+"/responses", server.Client())
 	_, err := provider.CompactResponse(context.Background(), ModelRequest{
 		Model: "gpt-test", Input: NewResponseInputText("continue this work"),
-	}, ModelProfile{Provider: ProviderOpenAI, Model: "gpt-test"})
+	}, ModelProfile{Provider: "provider-b", Model: "gpt-test"})
 	if !errors.Is(err, ErrCompactionUnsupported) {
 		t.Fatalf("CompactResponse error = %v, want ErrCompactionUnsupported", err)
 	}
@@ -313,7 +375,7 @@ func TestDeepSeekProviderStreamsNormalizedEvents(t *testing.T) {
 		_, _ = fmt.Fprint(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":2,\"response\":{\"id\":\"resp-stream\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"deepseek-test\",\"output\":[],\"usage\":{\"input_tokens\":2,\"output_tokens\":1,\"total_tokens\":3}}}\n\n")
 	}))
 	defer server.Close()
-	provider := newResponsesProvider(ProviderDeepSeek, "ds-key", server.URL, server.Client())
+	provider := newResponsesProvider("provider-a", "ds-key", server.URL, server.Client())
 	var events []ModelStreamEvent
 	response, err := provider.StreamResponse(context.Background(), ResponseRequest{Model: "deepseek-stream-override", Input: NewResponseInputText("hi")}, ModelProfile{Model: "deepseek-test"}, func(event ModelStreamEvent) error {
 		events = append(events, event)
@@ -335,7 +397,7 @@ func TestAnthropicMessagesMapsToolsImagesUsageAndErrors(t *testing.T) {
 		if got := r.Header.Get("x-api-key"); got != "anthropic-key" {
 			t.Errorf("x-api-key = %q", got)
 		}
-		if got := r.Header.Get("anthropic-version"); got != anthropicAPIVersion {
+		if got := r.Header.Get("anthropic-version"); got != "2023-06-01" {
 			t.Errorf("anthropic-version = %q", got)
 		}
 		var request map[string]any
@@ -354,8 +416,8 @@ func TestAnthropicMessagesMapsToolsImagesUsageAndErrors(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":"msg-1","type":"message","role":"assistant","model":"claude-test","content":[{"type":"text","text":"reading"},{"type":"tool_use","id":"toolu-1","name":"read_file","input":{"path":"a.go"}}],"stop_reason":"tool_use","usage":{"input_tokens":11,"output_tokens":5,"cache_read_input_tokens":3,"cache_creation_input_tokens":2}}`)
 	}))
 	defer server.Close()
-	provider := newAnthropicMessagesProvider(ProviderAnthropic, "anthropic-key", server.URL+"/v1/messages", server.Client())
-	profile := ModelProfile{Provider: ProviderAnthropic, Model: "claude-test", MaxOutputTokens: 2048}
+	provider := newAnthropicMessagesProvider("provider-c", "anthropic-key", server.URL+"/v1/messages", server.Client())
+	profile := ModelProfile{Provider: "provider-c", Model: "claude-test", MaxOutputTokens: 2048}
 	request := ResponseRequest{
 		Model:        "claude-override",
 		Instructions: "Inspect safely.",
@@ -382,59 +444,6 @@ func TestAnthropicMessagesMapsToolsImagesUsageAndErrors(t *testing.T) {
 	}
 }
 
-func TestAnthropicMessagesRejectsUnsupportedModalitiesExplicitly(t *testing.T) {
-	request := ResponseRequest{Input: NewResponseInputItems(InputMessage{
-		Role:    RoleUser,
-		Content: NewMessageContentParts(UnknownContentPart{Raw: json.RawMessage(`{"type":"input_audio","data":"opaque"}`)}),
-	})}
-	_, err := toAnthropicRequest(request, ModelProfile{Model: "claude-test", MaxOutputTokens: 100}, false)
-	if err == nil || !strings.Contains(err.Error(), "cannot map content part") {
-		t.Fatalf("unsupported modality error = %v", err)
-	}
-}
-
-func TestAnthropicPromptCacheBreakpointMarksLastSharedInputItem(t *testing.T) {
-	request := ModelRequest{
-		Instructions: "stable instructions",
-		Input: NewResponseInputItems(
-			InputMessage{Role: RoleUser, Content: NewMessageText("shared one")},
-			InputMessage{Role: RoleUser, Content: NewMessageText("shared two")},
-			InputMessage{Role: RoleUser, Content: NewMessageText("branch task")},
-		),
-		PromptCache: &PromptCacheHint{Key: "provider-agnostic-key", PrefixItems: 2},
-	}
-	wire, err := toAnthropicRequest(request, ModelProfile{Model: "claude-test", MaxOutputTokens: 100}, false)
-	if err != nil {
-		t.Fatalf("toAnthropicRequest: %v", err)
-	}
-	if len(wire.Messages) != 1 || len(wire.Messages[0].Content) != 3 {
-		t.Fatalf("Anthropic messages = %#v, want one merged message with three blocks", wire.Messages)
-	}
-	if wire.Messages[0].Content[0]["cache_control"] != nil {
-		t.Fatalf("cache breakpoint was placed before the shared prefix ended: %#v", wire.Messages[0].Content[0])
-	}
-	if control, ok := wire.Messages[0].Content[1]["cache_control"].(map[string]string); !ok || control["type"] != "ephemeral" {
-		t.Fatalf("cache breakpoint = %#v, want ephemeral on the last common block", wire.Messages[0].Content[1]["cache_control"])
-	}
-	if wire.Messages[0].Content[2]["cache_control"] != nil {
-		t.Fatalf("branch-specific task block was cached: %#v", wire.Messages[0].Content[2])
-	}
-}
-
-func TestAnthropicImageDecodesCaseInsensitiveEscapedDataURL(t *testing.T) {
-	image, err := anthropicImage(InputImage{ImageURL: "DATA:IMAGE/PNG;BASE64,%2B%2F8%3D"})
-	if err != nil {
-		t.Fatalf("anthropicImage: %v", err)
-	}
-	source, ok := image["source"].(map[string]any)
-	if !ok {
-		t.Fatalf("image source = %#v, want object", image["source"])
-	}
-	if source["media_type"] != "image/png" || source["data"] != "+/8=" {
-		t.Fatalf("image source = %#v, want normalized image/png base64 payload", source)
-	}
-}
-
 func TestAnthropicMessagesStreamsTextAndToolDeltas(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request map[string]any
@@ -458,7 +467,7 @@ func TestAnthropicMessagesStreamsTextAndToolDeltas(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	provider := newAnthropicMessagesProvider(ProviderAnthropic, "anthropic-key", server.URL, server.Client())
+	provider := newAnthropicMessagesProvider("provider-c", "anthropic-key", server.URL, server.Client())
 	var deltas []string
 	response, err := provider.StreamResponse(context.Background(), ResponseRequest{Model: "claude-stream-override", Input: NewResponseInputText("hi")}, ModelProfile{Model: "claude-test", MaxOutputTokens: 128}, func(event ModelStreamEvent) error {
 		if event.Type == ModelStreamTextDelta {

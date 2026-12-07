@@ -19,12 +19,12 @@ func TestModelProfileEffectiveDisplayName(t *testing.T) {
 func TestConfigValidate(t *testing.T) {
 	valid := Config{
 		Providers: map[string]ProviderConfig{
-			"deepseek": {Protocol: ProtocolResponses, BaseURL: DeepSeekResponsesBaseURL, ServerCompaction: true},
+			"gateway": {Protocol: "custom-wire", ServerCompaction: true},
 		},
 		Profiles: map[string]ModelProfile{
-			"flash": {Provider: "deepseek", Model: "deepseek-chat", SupportsInputAudio: true},
+			"primary": {Provider: "gateway", Model: "provider-model", SupportsInputAudio: true},
 		},
-		DefaultProfile: "flash",
+		DefaultProfile: "primary",
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid config failed: %v", err)
@@ -37,31 +37,33 @@ func TestConfigValidate(t *testing.T) {
 		{"empty", Config{}},
 		{"missing default", Config{Providers: valid.Providers, Profiles: valid.Profiles}},
 		{"unknown default", Config{Providers: valid.Providers, Profiles: valid.Profiles, DefaultProfile: "nope"}},
-		{"padded provider", Config{Providers: map[string]ProviderConfig{" ds": {Protocol: ProtocolResponses, BaseURL: DeepSeekResponsesBaseURL}}, Profiles: valid.Profiles, DefaultProfile: "flash"}},
-		{"bad protocol", Config{Providers: map[string]ProviderConfig{"deepseek": {Protocol: "grpc", BaseURL: DeepSeekResponsesBaseURL}}, Profiles: valid.Profiles, DefaultProfile: "flash"}},
-		{"server compaction non-responses", Config{Providers: map[string]ProviderConfig{"deepseek": {Protocol: ProtocolAnthropicMessages, BaseURL: DeepSeekResponsesBaseURL, ServerCompaction: true}}, Profiles: valid.Profiles, DefaultProfile: "flash"}},
-		{"bad base url", Config{Providers: map[string]ProviderConfig{"deepseek": {Protocol: ProtocolResponses, BaseURL: "ftp://bad"}}, Profiles: valid.Profiles, DefaultProfile: "flash"}},
-		{"padded base url", Config{Providers: map[string]ProviderConfig{"deepseek": {Protocol: ProtocolResponses, BaseURL: " https://api.deepseek.com"}}, Profiles: valid.Profiles, DefaultProfile: "flash"}},
-		{"padded profile", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{" flash": {Provider: "deepseek", Model: "m"}}, DefaultProfile: " flash"}},
-		{"empty model id", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"flash": {Provider: "deepseek"}}, DefaultProfile: "flash"}},
-		{"unknown provider", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"flash": {Provider: "other", Model: "m"}}, DefaultProfile: "flash"}},
-		{"negative max output", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"flash": {Provider: "deepseek", Model: "m", MaxOutputTokens: -1}}, DefaultProfile: "flash"}},
-		{"negative context window", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"flash": {Provider: "deepseek", Model: "m", ContextWindow: -1}}, DefaultProfile: "flash"}},
-		{"audio non-responses", Config{
-			Providers:      map[string]ProviderConfig{"anth": {Protocol: ProtocolAnthropicMessages, BaseURL: "https://api.anthropic.com"}},
-			Profiles:       map[string]ModelProfile{"claude": {Provider: "anth", Model: "c", MaxOutputTokens: 100, SupportsInputAudio: true}},
-			DefaultProfile: "claude",
-		}},
-		{"anthropic missing maxOutputTokens", Config{
-			Providers:      map[string]ProviderConfig{"anth": {Protocol: ProtocolAnthropicMessages, BaseURL: "https://api.anthropic.com"}},
-			Profiles:       map[string]ModelProfile{"claude": {Provider: "anth", Model: "c"}},
-			DefaultProfile: "claude",
-		}},
+		{"padded provider", Config{Providers: map[string]ProviderConfig{" gateway": {Protocol: "custom-wire"}}, Profiles: valid.Profiles, DefaultProfile: "primary"}},
+		{"padded protocol", Config{Providers: map[string]ProviderConfig{"gateway": {Protocol: " custom-wire"}}, Profiles: valid.Profiles, DefaultProfile: "primary"}},
+		{"bad base url", Config{Providers: map[string]ProviderConfig{"gateway": {Protocol: "custom-wire", BaseURL: "ftp://bad"}}, Profiles: valid.Profiles, DefaultProfile: "primary"}},
+		{"padded base url", Config{Providers: map[string]ProviderConfig{"gateway": {Protocol: "custom-wire", BaseURL: " https://provider.example"}}, Profiles: valid.Profiles, DefaultProfile: "primary"}},
+		{"padded profile", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{" primary": {Provider: "gateway", Model: "m"}}, DefaultProfile: " primary"}},
+		{"empty model id", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"primary": {Provider: "gateway"}}, DefaultProfile: "primary"}},
+		{"unknown provider", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"primary": {Provider: "other", Model: "m"}}, DefaultProfile: "primary"}},
+		{"negative max output", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"primary": {Provider: "gateway", Model: "m", MaxOutputTokens: -1}}, DefaultProfile: "primary"}},
+		{"negative context window", Config{Providers: valid.Providers, Profiles: map[string]ModelProfile{"primary": {Provider: "gateway", Model: "m", ContextWindow: -1}}, DefaultProfile: "primary"}},
 	}
 	for _, tc := range cases {
 		if err := tc.cfg.Validate(); err == nil {
 			t.Fatalf("%s: expected validation error", tc.name)
 		}
+	}
+}
+
+func TestConfigValidationLeavesCapabilitiesToRegisteredAdapters(t *testing.T) {
+	config := Config{
+		Providers: map[string]ProviderConfig{"provider": {ServerCompaction: true}},
+		Profiles: map[string]ModelProfile{"main": {
+			Provider: "provider", Model: "model", SupportsInputAudio: true,
+		}},
+		DefaultProfile: "main",
+	}
+	if err := config.Validate(); err != nil {
+		t.Fatalf("protocol-independent validation rejected a structurally valid catalog: %v", err)
 	}
 }
 

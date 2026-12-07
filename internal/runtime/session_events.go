@@ -127,6 +127,24 @@ func (c *Core) notifyEventHub(sessionID string) {
 	if hub := c.existingEventHub(sessionID); hub != nil {
 		hub.notifyDurable()
 	}
+	if c.eventBroker != nil {
+		_ = c.eventBroker.NotifyDurable(context.Background(), sessionID)
+	}
+}
+
+func (c *Core) publishLiveEvent(event Event) {
+	if c.eventBroker != nil {
+		encoded, err := json.Marshal(event)
+		if err != nil {
+			c.logger.Warn("encode live runtime event", "error", err, "kind", event.Kind)
+			return
+		}
+		if err := c.eventBroker.PublishLive(context.Background(), event.SessionID, encoded); err != nil {
+			c.logger.Warn("publish live runtime event", "error", err, "kind", event.Kind)
+		}
+		return
+	}
+	c.eventHub(event.SessionID).publishLive(event)
 }
 
 func (c *Core) publishLiveAll(event Event) {
@@ -148,28 +166,35 @@ func (c *Core) publishLiveAll(event Event) {
 }
 
 func (c *Core) emit(event Event) {
+	c.emitWithContext(c.withSessionLeaseContext(context.Background(), event.SessionID), event)
+}
+
+func (c *Core) emitWithContext(ctx context.Context, event Event) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if event.SessionID == "" {
 		return
 	}
 	if event.Kind == EventModelStream || event.Kind == EventToolDetails {
-		c.eventHub(event.SessionID).publishLive(event)
+		c.publishLiveEvent(event)
 		return
 	}
 	if event.Kind == EventToolStarted || event.Kind == EventToolFinished {
 		detail := event
 		detail.Kind = EventToolDetails
-		c.eventHub(event.SessionID).publishLive(detail)
+		c.publishLiveEvent(detail)
 	}
 	encoded, err := json.Marshal(safeEventProjection(event))
 	if err != nil {
 		c.logger.Warn("encode runtime event", "error", err)
 		return
 	}
-	if _, err := c.sessions.AppendRuntimeEvent(context.Background(), event.SessionID, encoded); err != nil {
+	if _, err := c.sessions.AppendRuntimeEvent(context.WithoutCancel(ctx), event.SessionID, encoded); err != nil {
 		c.logger.Warn("persist runtime event", "error", err, "kind", event.Kind)
 		return
 	}
-	c.eventHub(event.SessionID).notifyDurable()
+	c.notifyEventHub(event.SessionID)
 }
 
 func safeEventProjection(event Event) Event {
@@ -214,7 +239,7 @@ func (c *Core) persistQueuedEvent(ctx context.Context, event Event, operation fu
 	if _, err := operation(encoded); err != nil {
 		return err
 	}
-	c.eventHub(event.SessionID).notifyDurable()
+	c.notifyEventHub(event.SessionID)
 	return nil
 }
 

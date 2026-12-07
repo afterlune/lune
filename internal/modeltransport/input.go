@@ -1,0 +1,46 @@
+package modeltransport
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/afterlune/luneCore/model"
+)
+
+func ModelID(requestModel string, profile model.ModelProfile) string {
+	if requestModel != "" {
+		return requestModel
+	}
+	return profile.Model
+}
+
+func DecodeInputItem(data json.RawMessage) (model.InputItem, error) {
+	encoded := make([]byte, 0, len(data)+2)
+	encoded = append(encoded, '[')
+	encoded = append(encoded, data...)
+	encoded = append(encoded, ']')
+	var input model.ResponseInput
+	if err := json.Unmarshal(encoded, &input); err != nil {
+		return nil, err
+	}
+	if len(input.Items) != 1 {
+		return nil, fmt.Errorf("expected one input item, got %d", len(input.Items))
+	}
+	return input.Items[0], nil
+}
+
+// Endpoint validates a base URL before appending the protocol's endpoint path.
+func Endpoint(baseURL, suffix string) (string, error) {
+	parsed, err := url.Parse(baseURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" ||
+		parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.TrimSpace(baseURL) != baseURL {
+		return "", fmt.Errorf("baseURL must be an http or https URL without userinfo, query or fragment")
+	}
+	baseURL = strings.TrimRight(baseURL, "/")
+	if !strings.HasSuffix(baseURL, suffix) {
+		baseURL += suffix
+	}
+	return baseURL, nil
+}

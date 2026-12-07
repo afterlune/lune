@@ -16,7 +16,7 @@ import (
 
 func compactionTestConfig(serverURL string) projectconfig.ProjectConfig {
 	return projectSettingsForTest(
-		map[string]model.ProviderConfig{"vendor": {Protocol: model.ProtocolResponses, BaseURL: serverURL, APIKey: "key"}},
+		map[string]model.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: serverURL, APIKey: "key"}},
 		map[string]model.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)
@@ -171,7 +171,7 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	config := projectSettingsForTest(
-		map[string]model.ProviderConfig{"vendor": {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
+		map[string]model.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
 		map[string]model.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)
@@ -257,7 +257,7 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	config := projectSettingsForTest(
-		map[string]model.ProviderConfig{"vendor": {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
+		map[string]model.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
 		map[string]model.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)

@@ -8,6 +8,7 @@ import (
 	"github.com/afterlune/luneCore/internal/agentgraph"
 	"github.com/afterlune/luneCore/internal/agentruntime"
 	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/luneCore/storage"
 	publicmodel "github.com/afterlune/luneCore/model"
 	publictool "github.com/afterlune/luneCore/tool"
 )
@@ -39,6 +40,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		if current, ok := c.StateForSession(identity.SessionID); ok {
 			state = current
 		}
+		state.leaseEpoch, _ = storage.LeaseEpochFromContext(ctx)
 		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx))
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
@@ -54,10 +56,11 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		},
 		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction,
 		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
-		Team:    snap.team,
-		AskUser: true,
+		Team:            snap.team,
+		AskUser:         true,
+		DurableApproval: true,
 		ModelObserver: func(state agentgraph.State, stage string, failure publicmodel.Failure) {
-			c.onModelRecoveryEvent(taskState.SessionID, state, stage, failure)
+			c.onModelRecoveryEvent(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), taskState.SessionID, state, stage, failure)
 		},
 		ProjectInstructionsForTask: c.projectInstructionsForTask,
 		GoalForTask: func(ctx context.Context, state agentgraph.State) (string, error) {
@@ -91,7 +94,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		OnBranchStarted: func(ctx context.Context, state agentgraph.State) {
 			c.commands.OpenAgent(state.ExecutionID, state.AgentID)
 			identity := publictool.CallIdentityFromContext(ctx)
-			c.emit(Event{Kind: EventAgentStarted, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
+			c.emitWithContext(ctx, Event{Kind: EventAgentStarted, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 				AgentID: state.AgentID, AgentName: state.AgentName, AgentRole: "worker", TeamRunID: state.TeamRunID,
 				AgentTask: state.TeamTask, ContextWindow: state.ContextWindow,
 				ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model, Status: TaskRunning})
@@ -105,7 +108,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 					status = TaskCancelled
 				}
 			}
-			c.emit(Event{Kind: EventAgentFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
+			c.emitWithContext(ctx, Event{Kind: EventAgentFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 				AgentID: state.AgentID, AgentName: state.AgentName, AgentRole: "worker", TeamRunID: state.TeamRunID,
 				AgentTask: state.TeamTask, ContextWindow: state.ContextWindow,
 				ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model, Status: status, Err: errorString(branchErr)})
@@ -120,7 +123,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 				BeforeTokens: event.BeforeTokens, AfterTokens: event.AfterTokens, Threshold: event.Threshold,
 				Turns: event.Turns, Err: errorString(event.Error),
 			}
-			c.emit(Event{Kind: EventContextCompaction, TaskID: currentTask.TaskID, ExecutionID: currentTask.ExecutionID, SessionID: currentTask.SessionID,
+			c.emitWithContext(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), Event{Kind: EventContextCompaction, TaskID: currentTask.TaskID, ExecutionID: currentTask.ExecutionID, SessionID: currentTask.SessionID,
 				Provider: profile.Provider, ModelProfile: profileID, Model: currentTask.Model, Err: errorString(event.Error), Compaction: details})
 		},
 	})
@@ -132,7 +135,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 
 func (c *Core) onExecutionBlocker(ctx context.Context, state agentgraph.State, blockerID, toolName string) {
 	identity := publictool.CallIdentityFromContext(ctx)
-	c.emit(Event{
+	c.emitWithContext(ctx, Event{
 		Kind: EventExecutionBlocked, SessionID: identity.SessionID, TaskID: identity.TaskID,
 		ExecutionID: state.ExecutionID, BlockerID: blockerID, BlockerTool: toolName,
 		Status: TaskPaused,

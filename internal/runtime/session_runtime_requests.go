@@ -19,10 +19,12 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 	}
 	c := r.core
 	var requests []PendingRequest
+	seenApprovals := make(map[string]bool)
 	c.mu.RLock()
 	for _, pending := range c.approvals {
 		if pending.sessionID == r.sessionID {
 			copy := cloneApproval(pending.request)
+			seenApprovals[copy.ID] = true
 			requests = append(requests, PendingRequest{Kind: PendingApproval, Approval: &copy})
 		}
 	}
@@ -33,6 +35,17 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		}
 	}
 	c.mu.RUnlock()
+	durableApprovals, err := c.runtime.PendingToolApprovals(ctx, r.sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range durableApprovals {
+		if seenApprovals[item.ID] {
+			continue
+		}
+		copy := approvalRequestFromPending(item)
+		requests = append(requests, PendingRequest{Kind: PendingApproval, Approval: &copy})
+	}
 	question, hasQuestion, err := c.runtime.PendingUserQuestion(ctx, r.sessionID)
 	if err != nil {
 		return nil, err

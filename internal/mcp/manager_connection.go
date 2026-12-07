@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,16 +10,8 @@ import (
 
 	projectconfig "github.com/afterlune/luneCore/internal/config"
 	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/tool"
+	publictool "github.com/afterlune/luneCore/tool"
 )
-
-func (manager *Manager) connect(name string) error {
-	return manager.connectServer(context.Background(), name, false)
-}
-
-func (manager *Manager) reconnect(name string) error {
-	return manager.connectServer(context.Background(), name, true)
-}
 
 func (manager *Manager) connectServer(ctx context.Context, name string, force bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -35,41 +28,38 @@ func (manager *Manager) connectServer(ctx context.Context, name string, force bo
 	manager.mu.Lock()
 	if manager.closed || manager.generations[name] != generation || (!force && !manager.enabled[name]) {
 		manager.mu.Unlock()
-		return errors.New("MCP server is disabled or its connection attempt was invalidated")
+		return ErrServerLifecycleChanged
 	}
 	if err := ctx.Err(); err != nil {
 		manager.mu.Unlock()
 		return err
 	}
 	existing := manager.instances[name]
-	if existing != nil {
-		stdio, isStdio := existing.client.(*stdioTransport)
-		if !force && (!isStdio || stdio.Alive()) {
-			manager.mu.Unlock()
-			return nil
-		}
-		delete(manager.instances, name)
+	oldStdio, isStdio := instanceClient(existing).(*stdioTransport)
+	if existing != nil && !force && (!isStdio || oldStdio.Alive()) {
+		manager.mu.Unlock()
+		return nil
+	}
+	if isStdio {
+		// Stop the old subprocess before starting a replacement. Retain its
+		// registered tools so a later call can retry discovery after a failure.
+		existing.retiring = true
 		manager.cancelHostOperationsLocked(existing)
-		manager.unregister(existing)
 	}
 	config, exists := manager.servers[name]
 	manager.connecting[name] = cancel
 	manager.mu.Unlock()
 	defer func() { manager.mu.Lock(); delete(manager.connecting, name); manager.mu.Unlock() }()
-	if existing != nil {
+	if isStdio {
 		existing.hostOperationsWG.Wait()
-		if old, ok := existing.client.(*stdioTransport); ok {
-			err := old.Close()
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			select {
-			case <-old.processDone:
-			default:
-				return err
-			}
-		} else {
-			_ = existing.client.Close()
+		err := oldStdio.Close()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		select {
+		case <-oldStdio.processDone:
+		default:
+			return err
 		}
 	}
 	if !exists {
@@ -91,9 +81,13 @@ func (manager *Manager) connectServer(ctx context.Context, name string, force bo
 	default:
 		return fmt.Errorf("MCP server %q has unsupported transport %q", name, config.Transport)
 	}
-	instance := &serverInstance{client: client, config: config, owner: manager, hostOperations: make(map[uint64]context.CancelCauseFunc)}
+	instance := &serverInstance{identity: rand.Text(), client: client, config: config, owner: manager, hostOperations: make(map[uint64]context.CancelCauseFunc)}
 	tools, err := manager.listTools(ctx, name, instance)
 	if err != nil {
+		_ = client.Close()
+		return err
+	}
+	if err := validateToolOverrides(name, config, tools); err != nil {
 		_ = client.Close()
 		return err
 	}
@@ -106,28 +100,48 @@ func (manager *Manager) connectServer(ctx context.Context, name string, force bo
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("MCP connection attempt was invalidated")
+		return ErrServerLifecycleChanged
 	}
-	registered := make([]*remoteTool, 0, len(tools))
+	registrations := make([]publictool.Registration, 0, len(tools))
 	for _, remote := range tools {
 		remote.server = instance
-		metadata := model.ToolMetadata{Category: instance.category, PermissionClass: model.ToolPermissionNetwork, ReadOnly: remote.readOnly}
-		if err := manager.registry.Register(tool.ToolRegistration{Tool: remote, Metadata: metadata}); err != nil {
-			for _, registeredTool := range registered {
-				manager.registry.Unregister(registeredTool.registeredID)
-			}
-			manager.mu.Unlock()
-			_ = client.Close()
-			return fmt.Errorf("register MCP tool %q: %w", remote.remoteName, err)
-		}
-		registered = append(registered, remote)
+		registrations = append(registrations, publictool.Registration{Tool: remote, Metadata: publictool.Metadata{
+			Category: publictool.Category(instance.category), PermissionClass: publictool.PermissionNetwork, ReadOnly: remote.readOnly,
+		}})
 	}
+	source := manager.toolSource(name)
+	var registerErr error
+	if len(config.ToolOverrides) > 0 {
+		registerErr = manager.replaceToolOverrides(name, source, registrations)
+	} else {
+		registerErr = manager.replaceTools(source, registrations)
+	}
+	if registerErr != nil {
+		manager.mu.Unlock()
+		_ = client.Close()
+		return fmt.Errorf("register MCP tools for %q: %w", name, errors.Join(errOverrideRegistration, registerErr))
+	}
+	manager.cancelHostOperationsLocked(existing)
 	manager.instances[name] = instance
 	if force {
 		manager.enabled[name] = true
 	}
 	delete(manager.errors, name)
+	if len(config.ToolOverrides) > 0 {
+		_, recovering := manager.retrying[name]
+		manager.stopRetryLocked(name)
+		if recovering {
+			manager.reportOverrideLocked(name, config, "mcp", "recovered")
+		}
+		if stdio, ok := client.(*stdioTransport); ok {
+			manager.watchOverrideLocked(name, instance, stdio)
+		}
+	}
 	manager.mu.Unlock()
+	if existing != nil && !isStdio {
+		existing.hostOperationsWG.Wait()
+		_ = existing.client.Close()
+	}
 	return nil
 }
 
@@ -159,12 +173,18 @@ func (manager *Manager) Authorize(ctx context.Context, name string) error {
 	return client.Authorize(ctx)
 }
 
-func (manager *Manager) unregister(instance *serverInstance) {
-	if instance == nil {
+func (manager *Manager) unregister(name string, instance *serverInstance) {
+	if instance == nil || len(instance.tools) == 0 {
 		return
 	}
-	for _, remote := range instance.tools {
-		manager.registry.Unregister(remote.registeredID)
+	var err error
+	if len(instance.config.ToolOverrides) > 0 {
+		err = manager.replaceToolOverrides(name, manager.toolSource(name), nil)
+	} else {
+		err = manager.replaceTools(manager.toolSource(name), nil)
+	}
+	if err != nil {
+		manager.logger.Warn("unregister MCP tools", "server", name, "error", err)
 	}
 }
 

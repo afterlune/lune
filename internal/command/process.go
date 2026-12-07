@@ -73,7 +73,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	info := publictool.CommandInfo{Command: request.Command, ID: id, SessionID: identity.SessionID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, InvocationID: identity.InvocationID, TaskID: identity.TaskID, Background: request.Background, Status: publictool.CommandRunning, StartedAt: time.Now()}
 	request.OnOutput = nil
 	j := &job{
-		record: Record{Info: info, Request: request}, cancel: cancel,
+		ctx: commandCtx, record: Record{Info: info, Request: request}, cancel: cancel,
 		done: make(chan struct{}), observerDone: make(chan struct{}), changed: make(chan struct{}),
 	}
 	if err := m.store.SaveCommand(ctx, j.record); err != nil {
@@ -83,7 +83,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	}
 	m.jobs[id] = j
 	m.mu.Unlock()
-	m.observe(info)
+	m.observe(commandCtx, info)
 	go m.run(commandCtx, j)
 	if yield > 0 {
 		timer := time.NewTimer(yield)
@@ -157,7 +157,7 @@ func (m *Manager) run(ctx context.Context, j *job) {
 		j.record.Error = err.Error()
 	}
 	j.record.Info.FinishedAt = time.Now()
-	persistErr := m.store.SaveCommand(context.Background(), j.record)
+	persistErr := m.store.SaveCommand(context.WithoutCancel(ctx), j.record)
 	info := cloneInfo(j.record.Info)
 	close(j.changed)
 	j.mu.Unlock()

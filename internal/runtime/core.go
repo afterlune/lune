@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -15,12 +17,13 @@ import (
 	"github.com/afterlune/luneCore/internal/agentruntime"
 	commandruntime "github.com/afterlune/luneCore/internal/command"
 	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcp"
+	"github.com/afterlune/luneCore/internal/mcpapi"
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/session"
 	"github.com/afterlune/luneCore/internal/stateformat"
 	"github.com/afterlune/luneCore/internal/tool"
 	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/luneCore/storage"
 	publictool "github.com/afterlune/luneCore/tool"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
@@ -46,10 +49,13 @@ type Config struct {
 	// instances. Leave disabled when workspace configuration or state is
 	// controlled by the project rather than the host.
 	RestoreEnabledMCP bool
-	ModelProviders    map[string]publicmodel.Provider
-	Tools             []publictool.Registration
-	CommandExecutor   publictool.CommandExecutor
-	Commands          CommandOptions
+	// MCPFactory replaces the MCP manager supplied by the public constructor.
+	MCPFactory       mcpapi.Factory
+	ModelProviders   map[string]publicmodel.Provider
+	ProtocolAdapters []publicmodel.ProtocolAdapter
+	Tools            []publictool.Registration
+	CommandExecutor  publictool.CommandExecutor
+	Commands         CommandOptions
 	// CommandToolchainPaths grants command sandboxes read and execute access to
 	// host-owned toolchain directories. It is intentionally empty by default and
 	// is not loaded from the shared ProjectConfig.
@@ -68,10 +74,24 @@ type Config struct {
 	MaxConcurrentCallbacks int
 	// BrowserOpener customizes how authorization and interaction URLs are opened.
 	// When nil, Core defaults to the host operating system browser.
-	BrowserOpener mcp.BrowserOpener
+	BrowserOpener mcpapi.BrowserOpener
 	// CredentialStorage customizes where OAuth credentials are saved and loaded.
 	// When nil, Core defaults to the operating system keyring.
-	CredentialStorage mcp.CredentialStorage
+	CredentialStorage mcpapi.CredentialStorage
+
+	// SessionStore overrides the durable session, queue, tool-invocation, and
+	// runtime-event store. When nil, Core defaults to local SQLite in StateDir.
+	SessionStore storage.SessionStore
+	// GraphStore overrides the checkpoint backend. When nil, Core defaults to
+	// local SQLite in StateDir.
+	GraphStore storage.GraphStore
+	// EventBroker overrides cross-instance live delta and durable wakeup
+	// fan-out. When nil, Core uses process-local channels.
+	EventBroker storage.EventBroker
+	// LeaseGuard overrides local file locks for distributed session ownership.
+	LeaseGuard storage.LeaseGuard
+	// ControlChannel delivers cross-instance interrupt and queue wakeups.
+	ControlChannel storage.ControlChannel
 }
 
 // MemoryConfig controls workspace memory integration via the default engram MCP
@@ -93,6 +113,7 @@ type runtimeSnapshot struct {
 	modelConfig          *publicmodel.Config
 	resolvedModelConfig  model.Config
 	modelProviders       map[string]publicmodel.Provider
+	protocolAdapters     []publicmodel.ProtocolAdapter
 	maxParallelAgents    int
 	hostExecution        ExecutionOptions
 }
@@ -105,9 +126,15 @@ type Core struct {
 	registry    *tool.Registry
 	runtime     *agentruntime.Responder
 	configState atomic.Pointer[runtimeSnapshot]
-	mcpManager  *mcp.Manager
-	checkpoints *sqlite.Store[agentgraph.State]
-	sessions    *session.Store
+	mcpManager     mcpapi.Manager
+	checkpoints    graphCheckpointStore
+	sessions       storage.SessionStore
+	ownCheckpoints bool
+	ownSessions    bool
+	eventBroker    storage.EventBroker
+	leaseGuard     storage.LeaseGuard
+	controlChannel storage.ControlChannel
+	stopControl    func()
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
 	callbackLimiter *graph.Limiter
@@ -151,7 +178,13 @@ type Core struct {
 	closeErr              error
 }
 
-func New(config Config) (_ *Core, err error) {
+// RegistryFactory creates a workspace registry with the supplied tools.
+type RegistryFactory func(string, ...tool.RegistryOptions) (*tool.Registry, error)
+
+func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, err error) {
+	factory := config.MCPFactory
+	config.ProtocolAdapters = slices.Clone(config.ProtocolAdapters)
+	config.ModelProviders = maps.Clone(config.ModelProviders)
 	logger := config.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -161,11 +194,6 @@ func New(config Config) (_ *Core, err error) {
 	}
 	if err := validateExecutionOptions(config.Execution); err != nil {
 		return nil, fmt.Errorf("invalid execution defaults: %w", err)
-	}
-	for _, registration := range config.Tools {
-		if registration.Tool != nil && (registration.Tool.Definition().Name == "command" || registration.Tool.Definition().Name == "command_status" || registration.Tool.Definition().Name == "command_stop") {
-			return nil, fmt.Errorf("tool name is reserved: %s", registration.Tool.Definition().Name)
-		}
 	}
 	if config.MaxConcurrentCallbacks < 0 {
 		return nil, errors.New("maximum concurrent callbacks must not be negative")
@@ -204,32 +232,34 @@ func New(config Config) (_ *Core, err error) {
 		return nil, fmt.Errorf("create state directory: %w", err)
 	}
 	var stateLock *session.FileLock
-	if config.ExclusiveState {
-		stateLock, err = stateformat.OpenExclusive(stateDir)
-		if err != nil {
-			return nil, fmt.Errorf("reserve state directory exclusively: %w", err)
-		}
-	} else {
-		stateLock, err = stateformat.Open(stateDir)
-		if err != nil {
-			return nil, err
+	if config.LeaseGuard == nil {
+		if config.ExclusiveState {
+			stateLock, err = stateformat.OpenExclusive(stateDir)
+			if err != nil {
+				return nil, fmt.Errorf("reserve state directory exclusively: %w", err)
+			}
+		} else {
+			stateLock, err = stateformat.Open(stateDir)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	keepStateLock := false
 	defer func() {
-		if !keepStateLock {
+		if !keepStateLock && stateLock != nil {
 			_ = stateLock.Close()
 		}
 	}()
-	projectConfig, err := projectconfig.LoadForRuntime(workspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents)
+	projectConfig, err := projectconfig.LoadRegistered(workspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, factory != nil)
 	if err != nil {
 		return nil, err
 	}
-	hostTools, err := tool.HostToolRegistrations(config.Tools)
+	hostTools, err := tool.StartupToolRegistrations(config.Tools)
 	if err != nil {
 		return nil, err
 	}
-	registry, err := tool.NewDefaultRegistry(workspace, tool.RegistryOptions{
+	registry, err := registryFactory(workspace, tool.RegistryOptions{
 		Tools: hostTools, CommandExecutor: config.CommandExecutor, AllowLocalCommands: config.AllowLocalCommand,
 		SandboxHelperPath: config.SandboxHelperPath, CommandToolchainPaths: config.CommandToolchainPaths,
 		ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(), Logger: logger,
@@ -244,27 +274,44 @@ func New(config Config) (_ *Core, err error) {
 		}
 	}()
 	resolvedModelConfig := projectConfig.ModelConfig()
-	models, err := model.NewProviderCatalogWithHostProviders(resolvedModelConfig, config.ModelProviders)
+	adapters := config.ProtocolAdapters
+	models, err := model.NewProviderCatalogWithHostProviders(resolvedModelConfig, config.ModelProviders, adapters)
 	if err != nil {
 		return nil, err
 	}
-	checkpoints, err := sqlite.Open[agentgraph.State](context.Background(), filepath.Join(stateDir, stateformat.CheckpointFile), checkpoint.JSON[agentgraph.State]{})
-	if err != nil {
-		return nil, fmt.Errorf("open task checkpoints: %w", err)
+	var checkpoints graphCheckpointStore
+	ownCheckpoints := false
+	if config.GraphStore != nil {
+		checkpoints = newJSONGraphStore(config.GraphStore)
+	} else {
+		sqliteCheckpoints, openErr := sqlite.Open[agentgraph.State](context.Background(), filepath.Join(stateDir, stateformat.CheckpointFile), checkpoint.JSON[agentgraph.State]{})
+		if openErr != nil {
+			return nil, fmt.Errorf("open task checkpoints: %w", openErr)
+		}
+		checkpoints = sqliteCheckpoints
+		ownCheckpoints = true
 	}
-	closeCheckpoints := true
+	closeCheckpoints := ownCheckpoints
 	defer func() {
-		if closeCheckpoints {
+		if closeCheckpoints && checkpoints != nil {
 			_ = checkpoints.Close()
 		}
 	}()
-	sessions, err := session.Open(filepath.Join(stateDir, "sessions.db"))
-	if err != nil {
-		return nil, err
+	var sessions storage.SessionStore
+	ownSessions := false
+	if config.SessionStore != nil {
+		sessions = config.SessionStore
+	} else {
+		sqliteSessions, openErr := session.Open(filepath.Join(stateDir, "sessions.db"))
+		if openErr != nil {
+			return nil, openErr
+		}
+		sessions = sqliteSessions
+		ownSessions = true
 	}
-	closeSessions := true
+	closeSessions := ownSessions
 	defer func() {
-		if closeSessions {
+		if closeSessions && sessions != nil {
 			_ = sessions.Close()
 		}
 	}()
@@ -289,6 +336,11 @@ func New(config Config) (_ *Core, err error) {
 		registry:              registry,
 		checkpoints:           checkpoints,
 		sessions:              sessions,
+		ownCheckpoints:        ownCheckpoints,
+		ownSessions:           ownSessions,
+		eventBroker:           config.EventBroker,
+		leaseGuard:            config.LeaseGuard,
+		controlChannel:        config.ControlChannel,
 		callbackLimiter:       callbackLimiter,
 		liveExecutions:        make(map[string]*graph.Execution[agentgraph.State]),
 		active:                TaskState{Status: TaskIdle},
@@ -311,7 +363,10 @@ func New(config Config) (_ *Core, err error) {
 		return nil, err
 	}
 	attachmentLimits := projectConfig.Attachments
-	mcpServers := resolveMCPServers(projectConfig.MCPServers, config.Memory.Disabled)
+	var mcpServers map[string]projectconfig.MCPServerConfig
+	if factory != nil {
+		mcpServers = resolveMCPServers(projectConfig.MCPServers, config.Memory.Disabled)
+	}
 	team := &teamExecutor{core: c, models: models, tools: registry}
 	c.configState.Store(&runtimeSnapshot{
 		models:               models,
@@ -320,37 +375,45 @@ func New(config Config) (_ *Core, err error) {
 		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
 		executionDefaults:    executionDefaults,
 		personalInstructions: config.PersonalInstructions,
-		mcpServers:           cloneMCPServerMap(mcpServers),
+		mcpServers:           projectconfig.CloneMCPServers(mcpServers),
 		memoryDisabled:       config.Memory.Disabled,
 		modelConfig:          config.ModelConfig,
 		resolvedModelConfig:  resolvedModelConfig,
 		modelProviders:       config.ModelProviders,
+		protocolAdapters:     adapters,
 		maxParallelAgents:    config.MaxParallelAgents,
 		hostExecution:        config.Execution,
 	})
-	resolvedLimits := c.ProjectAttachmentLimits()
-	mcpManager, err := mcp.NewManager(mcp.Options{
-		Workspace: workspace, StateDir: stateDir, Servers: mcpServers, Registry: registry,
-		Limits:             mcp.Limits{MaxBinaryBlocks: resolvedLimits.MaxFiles, MaxFileBytes: resolvedLimits.MaxFileBytes, MaxTotalBytes: resolvedLimits.MaxTotalBytes},
-		Logger:             logger,
-		RequestInteraction: c.requestUserInteraction,
-		RestoreEnabled:     config.RestoreEnabledMCP,
-		Browser:            config.BrowserOpener,
-		Credentials:        config.CredentialStorage,
-	})
-	if err != nil {
-		return nil, err
-	}
-	c.mcpManager = mcpManager
 	closeMCPManager := true
 	defer func() {
-		if closeMCPManager {
-			_ = mcpManager.Close(context.Background())
+		if closeMCPManager && c.mcpManager != nil {
+			_ = c.mcpManager.Close(context.Background())
 		}
 	}()
-	if config.RestoreEnabledMCP {
-		for _, restoreErr := range mcpManager.RestoreEnabled() {
-			c.logger.Warn("could not restore enabled MCP server", "error_type", fmt.Sprintf("%T", restoreErr))
+	if factory != nil {
+		resolvedLimits := c.ProjectAttachmentLimits()
+		mcpManager, err := factory(mcpapi.Options{
+			Workspace: workspace, StateDir: stateDir, Servers: mcpServers,
+			Limits:               mcpapi.Limits{MaxBinaryBlocks: resolvedLimits.MaxFiles, MaxFileBytes: resolvedLimits.MaxFileBytes, MaxTotalBytes: resolvedLimits.MaxTotalBytes},
+			ReplaceToolOverrides: c.replaceMCPToolGroup,
+			OnOverrideChange:     c.publishMCPOverride,
+			Logger:               logger,
+			RequestInteraction:   c.requestUserInteraction,
+			RestoreEnabled:       config.RestoreEnabledMCP,
+			Browser:              config.BrowserOpener,
+			Credentials:          config.CredentialStorage,
+		}, c.replaceToolGroup)
+		if err != nil {
+			return nil, err
+		}
+		if mcpManager == nil {
+			return nil, errors.New("MCP factory returned no manager")
+		}
+		c.mcpManager = mcpManager
+		if config.RestoreEnabledMCP {
+			for _, restoreErr := range mcpManager.RestoreEnabled() {
+				c.logger.Warn("could not restore enabled MCP server", "error_type", fmt.Sprintf("%T", restoreErr))
+			}
 		}
 	}
 	c.runtime = agentruntime.NewResponder(checkpoints, callbackLimiter, c.logger)
@@ -361,9 +424,36 @@ func New(config Config) (_ *Core, err error) {
 	registry.SetToolCallController(c.executeToolCall)
 	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)
 	registry.SetPermissionAutoReviewHandler(c.autoReviewToolRequest)
+	if config.ControlChannel != nil {
+		ch, stop, subErr := config.ControlChannel.SubscribeControl(context.Background())
+		if subErr != nil {
+			return nil, fmt.Errorf("subscribe control channel: %w", subErr)
+		}
+		c.stopControl = stop
+		go c.consumeControlSignals(ch)
+	}
 	closeCheckpoints, closeSessions, closeRegistry, closeMCPManager = false, false, false, false
 	keepStateLock = true
 	return c, nil
+}
+
+func (c *Core) consumeControlSignals(ch <-chan storage.ControlSignal) {
+	if ch == nil {
+		return
+	}
+	for sig := range ch {
+		if sig.SessionID == "" {
+			continue
+		}
+		switch sig.Kind {
+		case storage.ControlInterrupt:
+			if sig.ExecutionID != "" {
+				_, _ = c.interruptExecution(context.Background(), sig.SessionID, sig.ExecutionID)
+			}
+		case storage.ControlWakeQueue:
+			c.scheduleQueueDrain(sig.SessionID)
+		}
+	}
 }
 
 // currentConfig returns the active immutable runtime configuration snapshot.
@@ -386,30 +476,6 @@ func resolveMCPServers(servers map[string]projectconfig.MCPServerConfig, memoryD
 		if name != "engram" {
 			cloned[name] = server
 		}
-	}
-	return cloned
-}
-
-func cloneMCPServerMap(servers map[string]projectconfig.MCPServerConfig) map[string]projectconfig.MCPServerConfig {
-	if len(servers) == 0 {
-		return nil
-	}
-	cloned := make(map[string]projectconfig.MCPServerConfig, len(servers))
-	for k, v := range servers {
-		if len(v.Args) > 0 {
-			v.Args = append([]string(nil), v.Args...)
-		}
-		if len(v.InheritEnv) > 0 {
-			v.InheritEnv = append([]string(nil), v.InheritEnv...)
-		}
-		if len(v.Env) > 0 {
-			env := make(map[string]string, len(v.Env))
-			for ek, ev := range v.Env {
-				env[ek] = ev
-			}
-			v.Env = env
-		}
-		cloned[k] = v
 	}
 	return cloned
 }

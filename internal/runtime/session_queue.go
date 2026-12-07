@@ -183,6 +183,16 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	steeringParentID := ""
 	if mode == SteerInput {
 		steeringParentID = c.steeringExecutions[sessionID]
+		if steeringParentID == "" {
+			if activeQueued, queueErr := c.sessions.QueuedTurns(ctx, sessionID); queueErr == nil {
+				for _, item := range activeQueued {
+					if item.Status == session.QueuedTurnActive && !c.finishingExecutions[item.ExecutionID] {
+						steeringParentID = item.ExecutionID
+						break
+					}
+				}
+			}
+		}
 		if steeringParentID != "" {
 			var marshalErr error
 			storedRequest, marshalErr = json.Marshal(storedTurnRequest{

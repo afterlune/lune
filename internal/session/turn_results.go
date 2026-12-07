@@ -7,17 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
-type TurnResult struct {
-	SessionID    string
-	ExecutionID  string
-	Status       string
-	Response     json.RawMessage
-	ModelFailure json.RawMessage
-	BudgetReason string
-	UpdatedAt    time.Time
-}
+type TurnResult = storage.TurnResult
 
 func upsertTurnResultTx(ctx context.Context, tx *sql.Tx, sessionID, executionID, status string, response json.RawMessage, now time.Time, budgetReasons ...string) error {
 	var payload any

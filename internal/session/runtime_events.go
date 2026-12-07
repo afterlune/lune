@@ -7,14 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/luneCore/storage"
 )
 
-type RuntimeEvent struct {
-	Cursor    int64
-	SessionID string
-	Payload   json.RawMessage
-	CreatedAt time.Time
-}
+type RuntimeEvent = storage.RuntimeEvent
 
 func (s *Store) AppendRuntimeEvent(ctx context.Context, sessionID string, payload json.RawMessage) (int64, error) {
 	if s == nil || s.db == nil || sessionID == "" || !json.Valid(payload) {

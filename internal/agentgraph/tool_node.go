@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/luneCore/internal/model"
+	runtimepermission "github.com/afterlune/luneCore/internal/tool"
 	publictool "github.com/afterlune/luneCore/tool"
 	graph "github.com/afterlune/luneGraph"
 )
@@ -66,6 +67,19 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		}
 	}
 	call := state.PendingCalls[state.PendingIndex]
+	if state.ApprovalDecisionReady {
+		if state.ApprovalDecision == publictool.ApprovalDeny {
+			state.PendingApproval = nil
+			state.ApprovalDecision = ""
+			state.ApprovalDecisionReady = false
+			output := model.InputFunctionCallOutput{
+				CallID: call.CallID,
+				Output: model.NewToolOutputText(fmt.Sprintf("Error: permission denied for tool %q", call.Name)),
+			}
+			state = appendToolOutput(state, output)
+			return a.nextToolTransition(ctx, state)
+		}
+	}
 	// Discovery is not authorization. Only recover registered categorized tools
 	// that are allowed through the current mode's normal execution path.
 	if !contains(state.VisibleTools, call.Name) {
@@ -153,12 +167,39 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		var err error
 		output, err = a.executeBusinessTool(ctx, state, call, info.CallID)
 		if err != nil {
+			var approvalErr *runtimepermission.ApprovalRequiredError
+			if errors.As(err, &approvalErr) {
+				var pathGrant *publictool.PathGrant
+				if approvalErr.Request.PathGrant != nil {
+					grant := *approvalErr.Request.PathGrant
+					pathGrant = &grant
+				}
+				state.PendingApproval = &PendingToolApproval{
+					CallID:           call.CallID,
+					AgentID:          approvalErr.Request.AgentID,
+					Tool:             approvalErr.Request.Tool,
+					Arguments:        append(json.RawMessage(nil), approvalErr.Request.Arguments...),
+					PathGrant:        pathGrant,
+					AutoReviewReason: approvalErr.Request.AutoReviewReason,
+					Fingerprint:      approvalErr.Request.Fingerprint,
+				}
+				state.ApprovalDecision = ""
+				state.ApprovalDecisionReady = false
+				nextNode := toolNode
+				if state.TeamBranch {
+					nextNode = teamToolNode
+				}
+				return graph.Wait(state, ToolApprovalContinuation, nextNode), nil
+			}
 			var blocker *publictool.ExecutionBlockerError
 			if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
 				return a.blockExecution(ctx, state, call.CallID, blocker.Tool, blocker.Error()), nil
 			}
 			return graph.Transition[State]{}, err
 		}
+		state.PendingApproval = nil
+		state.ApprovalDecision = ""
+		state.ApprovalDecisionReady = false
 	}
 	if call.Name == teamDispatchToolName {
 		state.TeamForkBaseInput = nil

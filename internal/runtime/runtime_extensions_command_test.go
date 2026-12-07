@@ -20,7 +20,7 @@ func TestCoreRoutesCommandsThroughInjectedExecutor(t *testing.T) {
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
 		Memory: MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
-			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
+			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
 			DefaultProfile: "host",
 		},

@@ -104,7 +104,7 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 	if result.Status == graph.StatusCompleted || result.Status == graph.StatusCompletedWithFailures {
 		if result.Final == nil {
 			if !r.deferCompletedCleanup {
-				if err := r.deleteCompletedRun(); err != nil {
+				if err := r.deleteCompletedRun(ctx); err != nil {
 					runErr = errors.Join(runErr, err)
 				}
 			}
@@ -128,7 +128,7 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 		}
 		if response == nil {
 			if !r.deferCompletedCleanup {
-				if err := r.deleteCompletedRun(); err != nil {
+				if err := r.deleteCompletedRun(ctx); err != nil {
 					runErr = errors.Join(runErr, err)
 				}
 			}
@@ -138,7 +138,7 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 			return nil, errors.Join(runErr, errors.New("agent graph completed without a final response"))
 		}
 		if !r.deferCompletedCleanup {
-			if err := r.deleteCompletedRun(); err != nil {
+			if err := r.deleteCompletedRun(ctx); err != nil {
 				return response, errors.Join(runErr, err)
 			}
 		}
@@ -153,7 +153,7 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 		var recoveryRequired *ToolRecoveryRequiredError
 		preserveCheckpoint := errors.Is(runErr, graph.ErrConflict) || errors.Is(runErr, ErrToolInvocationPersistence) || errors.As(runErr, &recoveryRequired)
 		if result.Header.Failure != nil && !preserveCheckpoint && !r.deferCompletedCleanup {
-			if err := r.deleteCompletedRun(); err != nil {
+			if err := r.deleteCompletedRun(ctx); err != nil {
 				runErr = errors.Join(runErr, err)
 			}
 		}
@@ -206,8 +206,8 @@ func (r *Responder) waitingForTokenBudget(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-func (r *Responder) deleteCompletedRun() error {
-	err := r.store.Delete(context.Background(), r.runID())
+func (r *Responder) deleteCompletedRun(ctx context.Context) error {
+	err := r.store.Delete(context.WithoutCancel(ctx), r.runID())
 	if errors.Is(err, checkpoint.ErrNotFound) {
 		return nil
 	}

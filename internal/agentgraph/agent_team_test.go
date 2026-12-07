@@ -24,8 +24,8 @@ func TestAgentDispatchesTeamProfilesAndSynthesizesPartialResults(t *testing.T) {
 	team := &scriptedTeamExecutor{
 		limit: 3,
 		profiles: map[string]model.ModelProfile{
-			"lead":     {Provider: model.ProviderDeepSeek, Model: "deepseek-test"},
-			"research": {Provider: model.ProviderAnthropic, Model: "claude-test", MaxOutputTokens: 1024},
+			"lead":     {Provider: "provider-a", Model: "deepseek-test"},
+			"research": {Provider: "provider-c", Model: "claude-test", MaxOutputTokens: 1024},
 		},
 	}
 	requester := &scriptedRequester{responses: []*model.Response{
@@ -33,7 +33,7 @@ func TestAgentDispatchesTeamProfilesAndSynthesizesPartialResults(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Combined result."}]}]}`),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a",
 		Model: "deepseek-test", Team: team, Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2},
 	})
 	if err != nil {
@@ -109,14 +109,14 @@ func TestAgentTeamQuorumMergesEarlyAndMarksPendingMembers(t *testing.T) {
 	}
 	defer registry.Close()
 	team := &quorumTeamExecutor{started: make(chan struct{}, 1), profiles: map[string]model.ModelProfile{
-		"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"},
+		"worker": {Provider: "provider-a", Model: "worker-model"},
 	}}
 	requester := &scriptedRequester{responses: []*model.Response{
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"team-1","name":"delegate_team","arguments":"{\"tasks\":[{\"id\":\"fast\",\"model\":\"worker\",\"task\":\"finish quickly\"},{\"id\":\"slow\",\"model\":\"worker\",\"task\":\"wait for cancellation\"}],\"minimum_successes\":null}"}]}`),
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"synthesized"}]}]}`),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a",
 		Model: "lead-model", Team: team, Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2, TeamQuorum: 1},
 	})
 	if err != nil {
@@ -151,7 +151,7 @@ func TestAgentDelegationCanOverrideHostQuorumToWaitForAll(t *testing.T) {
 	}
 	defer registry.Close()
 	team := &quorumTeamExecutor{
-		profiles: map[string]model.ModelProfile{"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"}},
+		profiles: map[string]model.ModelProfile{"worker": {Provider: "provider-a", Model: "worker-model"}},
 		started:  make(chan struct{}, 1), release: make(chan struct{}),
 	}
 	requester := &scriptedRequester{responses: []*model.Response{
@@ -159,7 +159,7 @@ func TestAgentDelegationCanOverrideHostQuorumToWaitForAll(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"synthesized"}]}]}`),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a",
 		Model: "lead-model", Team: team, Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2, TeamQuorum: 1},
 	})
 	if err != nil {
@@ -210,7 +210,7 @@ func TestAgentDelegationCanOverrideHostQuorumToWaitForAll(t *testing.T) {
 
 func TestParseTeamAssignmentsAcceptsPerDispatchQuorum(t *testing.T) {
 	team := &scriptedTeamExecutor{limit: 2, profiles: map[string]model.ModelProfile{
-		"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"},
+		"worker": {Provider: "provider-a", Model: "worker-model"},
 	}}
 	assignments := `"tasks":[{"id":"one","model":"worker","task":"work"}]`
 	_, mode, inherited, err := parseTeamAssignments("{"+assignments+"}", team, 2)
@@ -241,9 +241,9 @@ func TestForkDispatchCopiesPreDispatchHistoryAndScopesCacheByModel(t *testing.T)
 	}
 	team := &forkRecordingTeamExecutor{
 		profiles: map[string]model.ModelProfile{
-			"same-a": {Provider: model.ProviderOpenAI, Model: "shared-model"},
-			"same-b": {Provider: model.ProviderOpenAI, Model: "shared-model"},
-			"other":  {Provider: model.ProviderAnthropic, Model: "different-model"},
+			"same-a": {Provider: "provider-b", Model: "shared-model"},
+			"same-b": {Provider: "provider-b", Model: "shared-model"},
+			"other":  {Provider: "provider-c", Model: "different-model"},
 		},
 		requests: make(map[string]model.ModelRequest),
 		states:   make(map[string]State),
@@ -257,8 +257,8 @@ func TestForkDispatchCopiesPreDispatchHistoryAndScopesCacheByModel(t *testing.T)
 		teamTextResponse("synthesized fork results"),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderOpenAI,
-		Protocol: model.ProtocolResponses, Model: "shared-model", Team: team, Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 3},
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-b",
+		Protocol: "responses", Model: "shared-model", Team: team, Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 3},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +378,7 @@ func TestAgentTeamDelegationIsDisabledByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := &treeTeamExecutor{
-		profiles: map[string]model.ModelProfile{"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"}},
+		profiles: map[string]model.ModelProfile{"worker": {Provider: "provider-a", Model: "worker-model"}},
 		calls:    make(map[string]int),
 		requests: make(map[string][]model.ModelRequest),
 	}
@@ -387,7 +387,7 @@ func TestAgentTeamDelegationIsDisabledByDefault(t *testing.T) {
 		teamTextResponse("completed without delegating"),
 	}}
 	agent, err := NewWithOptions(root, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a",
 		Model: "lead-model", Team: team,
 	})
 	if err != nil {
@@ -416,7 +416,7 @@ func TestAgentTeamTreeUsesConfiguredChildAndDepthLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := &treeTeamExecutor{
-		profiles: map[string]model.ModelProfile{"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"}},
+		profiles: map[string]model.ModelProfile{"worker": {Provider: "provider-a", Model: "worker-model"}},
 		calls:    make(map[string]int),
 		requests: make(map[string][]model.ModelRequest),
 	}
@@ -425,7 +425,7 @@ func TestAgentTeamTreeUsesConfiguredChildAndDepthLimits(t *testing.T) {
 		teamTextResponse("root synthesized all results"),
 	}}
 	agent, err := NewWithOptions(root, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a",
 		Model: "lead-model", Team: team, Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 4, MaxTeamDepth: 2},
 	})
 	if err != nil {
@@ -502,7 +502,7 @@ func TestAgentTeamChildQuotaIsCumulativeAcrossDispatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := &scriptedTeamExecutor{limit: 2, profiles: map[string]model.ModelProfile{
-		"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"},
+		"worker": {Provider: "provider-a", Model: "worker-model"},
 	}}
 	root := &scriptedRequester{responses: []*model.Response{
 		teamDispatchResponse("first-dispatch", "first", 3),
@@ -511,7 +511,7 @@ func TestAgentTeamChildQuotaIsCumulativeAcrossDispatches(t *testing.T) {
 		teamTextResponse("finished after the quota was reached"),
 	}}
 	agent, err := NewWithOptions(root, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a",
 		Model: "lead-model", Team: team, Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 4},
 	})
 	if err != nil {
@@ -559,11 +559,11 @@ func TestAgentTaskTeamLimitsOverrideHostDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := &scriptedTeamExecutor{limit: 2, profiles: map[string]model.ModelProfile{
-		"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"},
+		"worker": {Provider: "provider-a", Model: "worker-model"},
 	}}
 	root := &scriptedRequester{responses: []*model.Response{teamDispatchResponse("override-dispatch", "child", 2), teamTextResponse("done")}}
 	agent, err := NewWithOptions(root, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a",
 		Model: "lead-model", Team: team,
 		Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 8, MaxTeamDepth: 5},
 	})
@@ -617,9 +617,9 @@ func (t *treeTeamExecutor) PrepareBranch(_ context.Context, state State, assignm
 	t.mu.Unlock()
 	profile := t.profiles[assignment.Model]
 	state.ModelProfile, state.Model, state.Provider = assignment.Model, profile.Model, profile.Provider
-	state.Protocol = model.ProtocolResponses
-	if profile.Provider == model.ProviderAnthropic {
-		state.Protocol = model.ProtocolAnthropicMessages
+	state.Protocol = "responses"
+	if profile.Provider == "provider-c" {
+		state.Protocol = "anthropic-messages"
 	}
 	state.TeamModel, state.TeamProvider = profile.Model, profile.Provider
 	return state, nil
@@ -717,7 +717,7 @@ func TestAgentGraphJoinsNestedTeamBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	profiles := map[string]model.ModelProfile{
-		"worker": {Provider: model.ProviderDeepSeek, Model: "worker-model"},
+		"worker": {Provider: "provider-a", Model: "worker-model"},
 	}
 	team := &nestedTeamExecutor{profiles: profiles, requesters: map[string]Requester{
 		"lead/outer-a": &scriptedRequester{responses: []*model.Response{
@@ -736,7 +736,7 @@ func TestAgentGraphJoinsNestedTeamBranches(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"final synthesis"}]}]}`),
 	}}
 	agent, err := NewWithOptions(lead, registry, AgentOptions{
-		ID: "lead", Name: "Lead", Profile: "lead", Provider: model.ProviderDeepSeek, Model: "lead-model", Team: team,
+		ID: "lead", Name: "Lead", Profile: "lead", Provider: "provider-a", Model: "lead-model", Team: team,
 		Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2, MaxTeamDepth: 2},
 	})
 	if err != nil {
@@ -805,7 +805,7 @@ func (t *forkRecordingTeamExecutor) PrepareBranch(_ context.Context, state State
 	t.mu.Unlock()
 	profile := t.profiles[assignment.Model]
 	state.ModelProfile, state.Model, state.Provider = assignment.Model, profile.Model, profile.Provider
-	state.Protocol = model.ProtocolResponses
+	state.Protocol = "responses"
 	state.TeamModel, state.TeamProvider = profile.Model, profile.Provider
 	return state, nil
 }
@@ -850,7 +850,7 @@ func (t *scriptedTeamExecutor) PrepareBranch(_ context.Context, state State, ass
 	t.branchInstructions = append(t.branchInstructions, state.PersonalInstructions)
 	profile := t.profiles[assignment.Model]
 	state.ModelProfile, state.Model, state.Provider = assignment.Model, profile.Model, profile.Provider
-	state.Protocol, state.TeamModel, state.TeamProvider = model.ProtocolResponses, profile.Model, profile.Provider
+	state.Protocol, state.TeamModel, state.TeamProvider = "responses", profile.Model, profile.Provider
 	return state, nil
 }
 
@@ -875,7 +875,7 @@ func (t *quorumTeamExecutor) PrepareBranch(_ context.Context, state State, assig
 	profile := t.profiles[assignment.Model]
 	state.ModelProfile, state.Model, state.Provider = assignment.Model, profile.Model, profile.Provider
 	state.TeamModel, state.TeamProvider = profile.Model, profile.Provider
-	state.Protocol = model.ProtocolResponses
+	state.Protocol = "responses"
 	return state, nil
 }
 
@@ -929,7 +929,7 @@ func (t *nestedTeamExecutor) MaxParallelAgents() int { return 3 }
 func (t *nestedTeamExecutor) PrepareBranch(_ context.Context, state State, assignment TeamAssignment, _ TaskOptions) (State, error) {
 	profile := t.profiles[assignment.Model]
 	state.ModelProfile, state.Provider, state.Model = assignment.Model, profile.Provider, profile.Model
-	state.Protocol = model.ProtocolResponses
+	state.Protocol = "responses"
 	state.TeamModel, state.TeamProvider = profile.Model, profile.Provider
 	return state, nil
 }

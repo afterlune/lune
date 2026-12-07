@@ -380,9 +380,9 @@ func TestHostProjectConfigSkipsWorkspaceConfigFile(t *testing.T) {
 	project := core.DefaultProjectConfig()
 	project.Models = model.Config{
 		Providers: map[string]model.ProviderConfig{
-			"host": {Protocol: model.ProtocolResponses, BaseURL: "https://example.test/v1", APIKey: "test-key"},
+			"personal": {Protocol: model.ProtocolResponses, BaseURL: "https://example.test/v1", APIKey: "test-key"},
 		},
-		Profiles:       map[string]model.ModelProfile{"main": {Provider: "host", Model: "test-model"}},
+		Profiles:       map[string]model.ModelProfile{"main": {Provider: "personal", Model: "test-model"}},
 		DefaultProfile: "main",
 	}
 	project.Runtime.ContextWindow = 32000
@@ -392,7 +392,8 @@ func TestHostProjectConfigSkipsWorkspaceConfigFile(t *testing.T) {
 	}
 	client, err := core.New(core.Config{
 		Workspace: workspace, StateDir: t.TempDir(), ProjectConfig: &project,
-		Memory: core.MemoryConfig{Disabled: true},
+		Memory:         core.MemoryConfig{Disabled: true},
+		ModelProviders: map[string]model.Provider{"personal": &personalInstructionsProvider{}},
 	})
 	if err != nil {
 		t.Fatalf("Core.New with host project config: %v", err)

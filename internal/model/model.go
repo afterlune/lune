@@ -6,17 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
-	"os"
-	"strings"
 	"sync"
-	"time"
-)
-
-const (
-	DeepSeekFlashModel   = "deepseek-flash"
-	requestTimeout       = 2 * time.Minute
-	maxResponseBodyBytes = 8 * 1024 * 1024
 )
 
 type Client struct {
@@ -102,32 +92,4 @@ func (c *Client) StreamResponse(ctx context.Context, request ModelRequest, emit 
 		request.Model = c.profile.Model
 	}
 	return c.provider.StreamResponse(ctx, request, c.profile, emit)
-}
-
-func newClient(apiKey, endpoint string, httpClient *http.Client, tools ToolExecutor) *Client {
-	return &Client{
-		provider:  newResponsesProvider(ProviderDeepSeek, apiKey, endpoint, httpClient),
-		profileID: DeepSeekFlashModel,
-		profile:   ModelProfile{Provider: ProviderDeepSeek, Model: DeepSeekFlashModel},
-		tools:     tools,
-		logger:    slog.Default(),
-	}
-}
-
-func readAPIKey(path string) (string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read %s: %w", path, err)
-	}
-	var config struct {
-		APIKey string `json:"apikey"`
-	}
-	if err := json.Unmarshal(data, &config); err != nil {
-		return "", fmt.Errorf("decode %s: %w", path, err)
-	}
-	apiKey := strings.TrimSpace(config.APIKey)
-	if apiKey == "" {
-		return "", fmt.Errorf("%s must contain a non-empty apikey", path)
-	}
-	return apiKey, nil
 }

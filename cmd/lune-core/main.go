@@ -37,8 +37,7 @@ func run(args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: lune-core validate-config < configuration.json")
 		}
-		_, _, err := readStartupConfig(os.Stdin)
-		return err
+		return validateConfig(os.Stdin)
 	}
 	flags := flag.NewFlagSet("lune-core "+mode, flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)

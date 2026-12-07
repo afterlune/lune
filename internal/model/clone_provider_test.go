@@ -75,7 +75,7 @@ func TestProviderCatalogAndErrors(t *testing.T) {
 
 	cfg := Config{
 		Providers: map[string]ProviderConfig{
-			"deepseek": {Protocol: ProtocolResponses, BaseURL: srv.URL, APIKey: "k1"},
+			"deepseek": {Protocol: "responses", BaseURL: srv.URL, APIKey: "k1"},
 		},
 		Models: map[string]ModelProfile{
 			"flash": {Provider: "deepseek", Model: "deepseek-chat"},

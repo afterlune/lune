@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afterlune/luneCore/storage"
 	publictool "github.com/afterlune/luneCore/tool"
 )
 
@@ -16,13 +17,7 @@ const OutputLimit = 1 << 20
 const ReadLimit = 64 << 10
 const MaxWait = 5 * time.Second
 
-type Record struct {
-	Info    publictool.CommandInfo    `json:"info"`
-	Request publictool.CommandRequest `json:"request"`
-	Output  []byte                    `json:"output,omitempty"`
-	End     int64                     `json:"end"`
-	Error   string                    `json:"error,omitempty"`
-}
+type Record = storage.CommandRecord
 
 type Store interface {
 	SaveCommand(context.Context, Record) error
@@ -36,6 +31,7 @@ type scope struct {
 	closed map[string]bool
 }
 type job struct {
+	ctx             context.Context
 	mu              sync.Mutex
 	record          Record
 	cancel          context.CancelFunc
@@ -53,11 +49,11 @@ type Manager struct {
 	options  publictool.CommandOptions
 	scopes   map[string]*scope
 	jobs     map[string]*job
-	observer func(publictool.CommandInfo)
+	observer func(context.Context, publictool.CommandInfo)
 	closing  bool
 }
 
-func New(ctx context.Context, store Store, executor publictool.CommandExecutor, options publictool.CommandOptions, observer func(publictool.CommandInfo)) (*Manager, error) {
+func New(ctx context.Context, store Store, executor publictool.CommandExecutor, options publictool.CommandOptions, observer func(context.Context, publictool.CommandInfo)) (*Manager, error) {
 	if store == nil || executor == nil {
 		return nil, errors.New("command store and executor are required")
 	}
@@ -153,7 +149,8 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(publictool.Comm
 		case <-j.done:
 		}
 		j.mu.Lock()
-		err := m.store.SaveCommand(ctx, j.record)
+		epoch, _ := storage.LeaseEpochFromContext(j.ctx)
+		err := m.store.SaveCommand(storage.WithLeaseEpoch(ctx, epoch), j.record)
 		info := j.record.Info
 		j.mu.Unlock()
 		if err != nil {
@@ -193,9 +190,9 @@ func (m *Manager) Close(ctx context.Context) error {
 	return err
 }
 
-func (m *Manager) observe(info publictool.CommandInfo) {
+func (m *Manager) observe(ctx context.Context, info publictool.CommandInfo) {
 	if m.observer != nil {
-		m.observer(cloneInfo(info))
+		m.observer(ctx, cloneInfo(info))
 	}
 }
 
@@ -205,7 +202,7 @@ func (m *Manager) observeTerminal(ctx context.Context, j *job, info publictool.C
 		j.observerStarted = true
 		done := j.observerDone
 		j.mu.Unlock()
-		m.observe(info)
+		m.observe(j.ctx, info)
 		close(done)
 		return nil
 	}

@@ -32,7 +32,7 @@ func TestAutomaticCompactionSummarizesOldToolOutputAndKeepsTranscript(t *testing
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"call-old read the requested file; preserve the image reference."}]}]}`),
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
 	}}
-	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: model.ProtocolAnthropicMessages, Model: "claude-test"})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: "anthropic-messages", Model: "claude-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestAutomaticCompactionSummarizesOlderHistoryWhenToolClearingIsInsufficient
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"The user is continuing the established project task."}]}]}`),
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"continued"}]}]}`),
 	}}
-	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "anthropic", Protocol: model.ProtocolAnthropicMessages, Model: "claude-test"})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "anthropic", Protocol: "anthropic-messages", Model: "claude-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestResponsesServerCompactionKeepsOpaqueStateOutOfTranscript(t *testing.T) 
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"compaction","id":"cmp-1","encrypted_content":"opaque-context"},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Profile: "openai", Provider: "openai", Protocol: model.ProtocolResponses,
+		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
 		ServerCompaction: true, Model: "gpt-test",
 	})
 	if err != nil {
@@ -242,7 +242,7 @@ func TestResponsesServerCompactionFallsBackWhenThresholdIsBelowEndpointMinimum(t
 	}}
 	var events []ContextCompactionEvent
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Profile: "openai", Provider: "openai", Protocol: model.ProtocolResponses,
+		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
 		ServerCompaction: true, Model: "gpt-test",
 		CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) },
 	})
@@ -300,7 +300,7 @@ func TestResponsesServerCompactionFallsBackOnlyWhenEndpointRejectsCapability(t *
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
 	}}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Profile: "openai", Provider: "openai", Protocol: model.ProtocolResponses,
+		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
 		ServerCompaction: true, Model: "gpt-test",
 	})
 	if err != nil {
@@ -339,7 +339,7 @@ func TestResponsesServerCompactionBelowThresholdEmitsNoCompactionEvents(t *testi
 	}}
 	var events []ContextCompactionEvent
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Profile: "openai", Provider: "openai", Protocol: model.ProtocolResponses,
+		ID: "lead", Profile: "openai", Provider: "openai", Protocol: "responses",
 		ServerCompaction: true, Model: "gpt-test",
 		CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) },
 	})
@@ -394,7 +394,7 @@ func TestAutomaticCompactionFailureLeavesBothHistoriesUnchanged(t *testing.T) {
 		inner: &scriptedRequester{},
 		err:   errors.New("summary provider unavailable"),
 	}
-	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "anthropic", Protocol: model.ProtocolAnthropicMessages, Model: "claude-test"})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "anthropic", Protocol: "anthropic-messages", Model: "claude-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestAutomaticCompactionWithoutContextWindowSkipsAndSignalsOnce(t *testing.T
 	}}
 	var events []ContextCompactionEvent
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		ID: "lead", Profile: "main", Provider: "vendor", Protocol: model.ProtocolResponses,
+		ID: "lead", Profile: "main", Provider: "vendor", Protocol: "responses",
 		CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) },
 	})
 	if err != nil {
@@ -468,7 +468,7 @@ func TestAutomaticCompactionCancellationLeavesResumableUnmodifiedContext(t *test
 		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(old)},
 	)
 	requester := &cancelOnceRequester{started: make(chan struct{})}
-	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "anthropic", Protocol: model.ProtocolAnthropicMessages, Model: "claude-test"})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "anthropic", Protocol: "anthropic-messages", Model: "claude-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -635,7 +635,7 @@ func TestAutomaticCompactionDoesNotClearToolOutputBeforeFailedSummary(t *testing
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"continued"}]}]}`),
 	}}
 	var events []ContextCompactionEvent
-	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: model.ProtocolAnthropicMessages, Model: "claude-test", CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) }})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: "anthropic-messages", Model: "claude-test", CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -692,7 +692,7 @@ func TestAutomaticCompactionUsesMeasuredInputTokens(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"continued"}]}]}`),
 	}}
 	var events []ContextCompactionEvent
-	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: model.ProtocolAnthropicMessages, Model: "claude-test", CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) }})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: "anthropic-messages", Model: "claude-test", CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -754,7 +754,7 @@ func TestContextOverflowCompactsAndRetriesOnce(t *testing.T) {
 	}}
 	requester := &overflowRequester{inner: scripted}
 	var events []ContextCompactionEvent
-	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: model.ProtocolAnthropicMessages, Model: "claude-test", CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) }})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "main", Provider: "vendor", Protocol: "anthropic-messages", Model: "claude-test", CompactionObserver: func(event ContextCompactionEvent) { events = append(events, event) }})
 	if err != nil {
 		t.Fatal(err)
 	}

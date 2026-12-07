@@ -19,6 +19,13 @@ type AttachmentLimits struct {
 
 // ValidateInputAttachments validates image attachments against file and byte limits.
 func ValidateInputAttachments(input *ResponseInput, limits AttachmentLimits) error {
+	if input != nil {
+		for _, item := range input.Items {
+			if _, ok := item.(ProviderContext); ok {
+				return errors.New("task input cannot contain provider continuation state")
+			}
+		}
+	}
 	images := TaskInputImages(input)
 	maxFiles := limits.MaxFiles
 	if maxFiles <= 0 {

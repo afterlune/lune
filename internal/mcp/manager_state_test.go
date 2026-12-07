@@ -56,7 +56,7 @@ func TestEnabledStateRequiresRestoreOptIn(t *testing.T) {
 		registry := testRegistry(t)
 		manager, err := NewManager(Options{
 			Workspace: t.TempDir(), StateDir: stateDir, RestoreEnabled: restore,
-			Registry: registry,
+			ReplaceTools: replaceTestTools(registry),
 			Servers: map[string]projectconfig.MCPServerConfig{
 				"docs": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: "https://docs.example.test/mcp"},
 			},

@@ -208,7 +208,7 @@ func TestRunTaskPersistsImageDataForSessionReplay(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeProjectSettingsConfig(t, workspace, projectSettingsForTest(
 		map[string]model.ProviderConfig{
-			"main": {Protocol: model.ProtocolResponses, BaseURL: server.URL, APIKey: "test-key"},
+			"main": {Protocol: "responses", BaseURL: server.URL, APIKey: "test-key"},
 		},
 		map[string]model.ModelProfile{"main": {Provider: "main", Model: "vision-model"}},
 		"main", projectconfig.RuntimeConfig{},
