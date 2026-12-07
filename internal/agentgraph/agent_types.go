@@ -109,6 +109,9 @@ type AgentOptions struct {
 	OnBranchFinished      func(context.Context, State, error)
 	StreamObserver        func(model.ModelStreamEvent)
 	CompactionObserver    func(ContextCompactionEvent)
+	Compactor             ContextCompactor
+	ContextBuilder        RuntimeContextBuilder
+	RetryPolicy           ModelRetryPolicy
 }
 
 // SteeringInput is a durable user message that should join an active execution

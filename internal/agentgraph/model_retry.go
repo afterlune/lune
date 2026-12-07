@@ -9,6 +9,7 @@ import (
 
 	"github.com/afterlune/luneCore/internal/model"
 	publicmodel "github.com/afterlune/luneCore/model"
+	publictool "github.com/afterlune/luneCore/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 
@@ -82,49 +83,127 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, ctx.Err()
 		}
-		var requestErr *publicmodel.RequestError
-		if !errors.As(err, &requestErr) {
-			if errors.Is(err, context.DeadlineExceeded) {
-				requestErr = &publicmodel.RequestError{Category: publicmodel.ErrorTimeout, Cause: err}
-			} else if streamStarted {
-				requestErr = &publicmodel.RequestError{Category: publicmodel.ErrorProtocol, Cause: err}
-			} else {
-				return nil, err
+		deadline, hasDeadline := ctx.Deadline()
+		requestErr, decision := defaultRetryDecision(err, attempt, maxAttempts, streamStarted, timing, deadline, hasDeadline)
+		if a.options.RetryPolicy != nil {
+			var policyReqErr *publicmodel.RequestError
+			if requestErr != nil {
+				copied := *requestErr
+				policyReqErr = &copied
+			}
+			identity := publictool.CallIdentityFromContext(ctx)
+			custom := a.options.RetryPolicy.EvaluateRetry(ctx, ModelRetryInput{
+				SessionID:       identity.SessionID,
+				ExecutionID:     state.ExecutionID,
+				AgentID:         state.AgentID,
+				TeamBranch:      state.TeamBranch,
+				Model:           request.Model,
+				Provider:        state.Provider,
+				Attempt:         attempt,
+				MaxAttempts:     maxAttempts,
+				StreamStarted:   streamStarted,
+				Deadline:        deadline,
+				HasDeadline:     hasDeadline,
+				Err:             err,
+				RequestErr:      policyReqErr,
+				DefaultDecision: decision,
+			})
+			if custom.Action == "" {
+				custom.Action = decision.Action
+			}
+			if custom.Delay < 0 {
+				custom.Delay = 0
+			}
+			decision = custom
+			if policyReqErr != nil {
+				requestErr = policyReqErr
 			}
 		}
-		if !requestErr.Retryable() && !streamStarted {
+		if decision.Action == ModelRetryFail {
 			return nil, err
 		}
-		copy := *requestErr
-		copy.Code = failureIdentifier(copy.Code)
-		copy.RequestID = failureIdentifier(copy.RequestID)
-		requestErr = &copy
-		delay := time.Second
-		for n := 1; n < attempt && delay < 8*time.Second; n++ {
-			delay *= 2
+		var effectiveReqErr publicmodel.RequestError
+		if requestErr != nil {
+			effectiveReqErr = *requestErr
+		} else {
+			effectiveReqErr = publicmodel.RequestError{Category: publicmodel.ErrorUnknown, Cause: err}
 		}
-		delay += timing.jitter()
-		if requestErr.RetryAfter > delay {
-			delay = requestErr.RetryAfter
+		if decision.Category != "" {
+			effectiveReqErr.Category = decision.Category
 		}
-		failure := publicmodel.Failure{Category: requestErr.Category, StatusCode: requestErr.StatusCode, Code: requestErr.Code, RequestID: requestErr.RequestID, Attempts: attempt, StreamStarted: streamStarted, RetryNotBefore: timing.now().Add(delay)}
-		stop := attempt >= maxAttempts || streamStarted || delay > 30*time.Second
-		if deadline, ok := ctx.Deadline(); ok && !timing.now().Add(delay).Before(deadline) {
-			stop = true
+		if effectiveReqErr.Category == "" {
+			effectiveReqErr.Category = publicmodel.ErrorUnknown
 		}
-		if stop {
-			return nil, &attemptFailure{failure: failure, cause: requestErr}
+		effectiveReqErr.Code = failureIdentifier(effectiveReqErr.Code)
+		effectiveReqErr.RequestID = failureIdentifier(effectiveReqErr.RequestID)
+		if decision.Action == ModelRetryWait && hasDeadline && !timing.now().Add(decision.Delay).Before(deadline) {
+			decision.Action = ModelRetryPause
+		}
+		failure := publicmodel.Failure{
+			Category:       effectiveReqErr.Category,
+			StatusCode:     effectiveReqErr.StatusCode,
+			Code:           effectiveReqErr.Code,
+			RequestID:      effectiveReqErr.RequestID,
+			Attempts:       attempt,
+			StreamStarted:  streamStarted,
+			RetryNotBefore: timing.now().Add(decision.Delay),
+		}
+		if decision.Action == ModelRetryPause {
+			return nil, &attemptFailure{failure: failure, cause: &effectiveReqErr}
 		}
 		if a.options.ModelObserver != nil {
 			a.options.ModelObserver(state, "retry", failure)
 		}
 		a.options.Logger.InfoContext(ctx, "model request retry", "category", failure.Category, "status", failure.StatusCode, "attempt", attempt)
-		if err := timing.wait(ctx, delay); err != nil {
+		if decision.Delay > 0 {
+			if err := timing.wait(ctx, decision.Delay); err != nil {
+				if errors.Is(err, context.Canceled) {
+					return nil, err
+				}
+				return nil, &attemptFailure{failure: failure, cause: &effectiveReqErr}
+			}
+		} else if err := ctx.Err(); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil, err
 			}
-			return nil, &attemptFailure{failure: failure, cause: requestErr}
+			return nil, &attemptFailure{failure: failure, cause: &effectiveReqErr}
 		}
+	}
+}
+
+func defaultRetryDecision(err error, attempt, maxAttempts int, streamStarted bool, timing *retryTiming, deadline time.Time, hasDeadline bool) (*publicmodel.RequestError, ModelRetryDecision) {
+	var requestErr *publicmodel.RequestError
+	if !errors.As(err, &requestErr) {
+		if errors.Is(err, context.DeadlineExceeded) {
+			requestErr = &publicmodel.RequestError{Category: publicmodel.ErrorTimeout, Cause: err}
+		} else if streamStarted {
+			requestErr = &publicmodel.RequestError{Category: publicmodel.ErrorProtocol, Cause: err}
+		} else {
+			return nil, ModelRetryDecision{Action: ModelRetryFail}
+		}
+	}
+	copied := *requestErr
+	copied.Code = failureIdentifier(copied.Code)
+	copied.RequestID = failureIdentifier(copied.RequestID)
+	if !copied.Retryable() && !streamStarted {
+		return &copied, ModelRetryDecision{Action: ModelRetryFail, Category: copied.Category}
+	}
+	delay := time.Second
+	for n := 1; n < attempt && delay < 8*time.Second; n++ {
+		delay *= 2
+	}
+	delay += timing.jitter()
+	if copied.RetryAfter > delay {
+		delay = copied.RetryAfter
+	}
+	action := ModelRetryWait
+	if attempt >= maxAttempts || streamStarted || delay > 30*time.Second || (hasDeadline && !timing.now().Add(delay).Before(deadline)) {
+		action = ModelRetryPause
+	}
+	return &copied, ModelRetryDecision{
+		Action:   action,
+		Delay:    delay,
+		Category: copied.Category,
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/afterlune/luneCore/internal/model"
+	publictool "github.com/afterlune/luneCore/tool"
 )
 
 // ConversationState is host-owned state saved atomically with the conversation.
@@ -22,8 +23,8 @@ func (s State) ConversationState() ConversationState {
 
 const stableInstructions = `You are Lune, an autonomous coding agent. Use available tools to fulfill the user's request accurately, directly, and efficiently. Reply in the same language as the user's prompt. When the user provides or references specific file or directory paths, inspect them directly using local file tools (e.g. list_dir, read_file) before searching elsewhere or making assumptions.`
 
-func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) State {
-	
+func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) (State, string, error) {
+	systemPrompt := stableInstructions
 	text := taskInstructions(state.Goal, mode, state.PlanMode, a.options.Team != nil)
 	if contains(visible, teamDispatchToolName) {
 		text += fmt.Sprintf("\n\nDelegation is available. This agent may create at most %d children per task. Current depth: %d; maximum depth: %d. Obey the remaining allowance reported in tool results.", state.Execution.MaxTeamChildrenPerAgent, state.TeamDepth, state.Execution.MaxTeamDepth)
@@ -34,6 +35,37 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 	for _, part := range []string{personalInstructionContext(state.PersonalInstructions), projectInstructionContext(state.ProjectInstructions)} {
 		if strings.TrimSpace(part) != "" {
 			text += "\n\n" + part
+		}
+	}
+	if a.options.ContextBuilder != nil {
+		identity := publictool.CallIdentityFromContext(ctx)
+		out, err := a.options.ContextBuilder.BuildContext(ctx, RuntimeContextInput{
+			SessionID:              identity.SessionID,
+			ExecutionID:            state.ExecutionID,
+			AgentID:                state.AgentID,
+			TeamBranch:             state.TeamBranch,
+			TeamDepth:              state.TeamDepth,
+			MaxTeamChildren:        state.Execution.MaxTeamChildrenPerAgent,
+			MaxTeamDepth:           state.Execution.MaxTeamDepth,
+			PermissionMode:         mode,
+			PlanMode:               state.PlanMode,
+			TeamEnabled:            a.options.Team != nil,
+			NoInteractiveDecisions: state.NoInteractiveDecisions,
+			Goal:                   state.Goal,
+			PersonalInstructions:   state.PersonalInstructions,
+			ProjectInstructions:    cloneProjectInstructions(state.ProjectInstructions),
+			VisibleTools:           append([]string(nil), visible...),
+			DefaultSystemPrompt:    systemPrompt,
+			DefaultRuntimeContext:  text,
+		})
+		if err != nil {
+			return state, "", err
+		}
+		if out.SystemPrompt != "" {
+			systemPrompt = out.SystemPrompt
+		}
+		if out.RuntimeContext != "" {
+			text = out.RuntimeContext
 		}
 	}
 	if state.HostContext != text || !hasHostContext(state.History, text) {
@@ -53,7 +85,7 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 		state.HostContext = text
 	}
 	state.ContextAtTaskStart = false
-	return state
+	return state, systemPrompt, nil
 }
 
 func hostContextMessage(text string) model.InputMessage {

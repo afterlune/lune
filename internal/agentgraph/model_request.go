@@ -141,19 +141,38 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	if request.Model == "" {
 		request.Model = a.options.Model
 	}
-	state = a.prepareHostContext(ctx, state, permissionMode, visibleNames)
+	var systemPrompt string
+	state, systemPrompt, err = a.prepareHostContext(ctx, state, permissionMode, visibleNames)
+	if err != nil {
+		return a.failTask(state, fmt.Errorf("build runtime context: %w", err))
+	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
-	request.Instructions = stableInstructions
+	request.Instructions = systemPrompt
 	compactionThreshold := int64(0)
 	serverCompactionRequested := false
 	forkCachePrefixValid := true
-	if state.AutoCompact && state.ContextWindow <= 0 && !state.CompactionWarningEmitted {
+	_, hasCustomTrigger := a.options.Compactor.(ContextCompactionTrigger)
+	if state.AutoCompact && state.ContextWindow <= 0 && !hasCustomTrigger && !state.CompactionWarningEmitted {
 		a.notifyCompaction(ContextCompactionEvent{
 			Stage: "skipped", Mode: "local", Error: errors.New("contextWindow is unset or disabled; automatic compaction is waiting for a positive window"),
 		})
 		state.CompactionWarningEmitted = true
 	}
-	if state.AutoCompact && state.ContextWindow > 0 {
+	if state.AutoCompact && state.ContextWindow <= 0 && hasCustomTrigger {
+		var compacted bool
+		state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", false)
+		forkCachePrefixValid = !compacted
+		if compacted {
+			state.TeamForked = false
+			state.TeamForkPrefixItems = 0
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return graph.Transition[State]{}, ctx.Err()
+			}
+			return a.failOrPauseModel(ctx, state, fmt.Errorf("automatic context compaction: %w", err))
+		}
+	} else if state.AutoCompact && state.ContextWindow > 0 {
 		ratio := state.AutoCompactThreshold
 		if ratio <= 0 {
 			ratio = defaultAutoCompactThreshold

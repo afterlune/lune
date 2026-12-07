@@ -126,6 +126,9 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			c.emitWithContext(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), Event{Kind: EventContextCompaction, TaskID: currentTask.TaskID, ExecutionID: currentTask.ExecutionID, SessionID: currentTask.SessionID,
 				Provider: profile.Provider, ModelProfile: profileID, Model: currentTask.Model, Err: errorString(event.Error), Compaction: details})
 		},
+		Compactor:      c.compactor,
+		ContextBuilder: c.contextBuilder,
+		RetryPolicy:    c.retryPolicy,
 	})
 	if err != nil {
 		return nil, nil, model.ModelProfile{}, err

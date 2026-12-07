@@ -29,14 +29,21 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 
 	history := r.ModelContextHistory()
 	items := responseHistoryItems(history)
-	userTurns := 0
-	for _, item := range items {
-		if message, ok := item.(model.InputMessage); ok && message.Role == model.RoleUser && !agentgraph.IsHostContextMessage(message) {
-			userTurns++
+	hasCustomCompactor := r.agent != nil && r.agent.Compactor() != nil
+	if hasCustomCompactor {
+		if len(items) == 0 {
+			return agentgraph.CompactionResult{}, nil
 		}
-	}
-	if userTurns <= 1 {
-		return agentgraph.CompactionResult{}, nil
+	} else {
+		userTurns := 0
+		for _, item := range items {
+			if message, ok := item.(model.InputMessage); ok && message.Role == model.RoleUser && !agentgraph.IsHostContextMessage(message) {
+				userTurns++
+			}
+		}
+		if userTurns <= 1 {
+			return agentgraph.CompactionResult{}, nil
+		}
 	}
 
 	request := model.ModelRequest{Model: r.modelName, Input: history}
@@ -103,7 +110,25 @@ func (r *Responder) compactLocally(ctx context.Context, request model.ModelReque
 		return summary, nil
 	}
 
-	result, err := agentgraph.CompactHistory(ctx, request, options, summarize)
+	var result agentgraph.CompactionResult
+	var err error
+	if r.agent != nil && r.agent.Compactor() != nil {
+		before := model.EstimateInputTokens(request)
+		threshold := agentgraph.DefaultCompactionThreshold(options.ContextWindow, options.ReserveOutputTokens, options.Ratio, before, true)
+		result, err = r.agent.Compactor().Compact(ctx, agentgraph.ContextCompactionRequest{
+			Request:             request,
+			ContextWindow:       options.ContextWindow,
+			ReserveOutputTokens: options.ReserveOutputTokens,
+			Ratio:               options.Ratio,
+			HostContext:         r.taskOptions.Conversation.HostContext,
+			Force:               true,
+			Reason:              "manual",
+			Summarize:           summarize,
+		})
+		result = agentgraph.NormalizeCompactionResult(request, before, threshold, result)
+	} else {
+		result, err = agentgraph.CompactHistory(ctx, request, options, summarize)
+	}
 	if err != nil {
 		return result, err
 	}

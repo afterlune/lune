@@ -272,6 +272,13 @@ func rekeyTeamRunID(value, oldRunID, oldExecutionID, runID, executionID string) 
 	return value
 }
 
+func (a *Agent) Compactor() ContextCompactor {
+	if a == nil {
+		return nil
+	}
+	return a.options.Compactor
+}
+
 func (a *Agent) MaxConcurrency() int {
 	if a == nil || a.options.Team == nil {
 		return 0

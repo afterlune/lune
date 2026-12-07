@@ -188,11 +188,43 @@ func contextTokenThreshold(window, reserve int64, ratio float64) int64 {
 	return threshold
 }
 
+// DefaultCompactionThreshold computes the input-token compaction threshold for
+// the given context window settings.
+func DefaultCompactionThreshold(window, reserve int64, ratio float64, before int64, force bool) int64 {
+	if ratio <= 0 {
+		ratio = defaultAutoCompactThreshold
+	}
+	threshold := contextTokenThreshold(window, reserve, ratio)
+	if force && window <= 0 {
+		threshold = max(1, before*3/4)
+	}
+	return threshold
+}
+
+// NormalizeCompactionResult populates default metrics and backend metadata on
+// results returned by custom ContextCompactor implementations.
+func NormalizeCompactionResult(request model.ModelRequest, before, threshold int64, result CompactionResult) CompactionResult {
+	if result.Backend == "" {
+		result.Backend = "custom"
+	}
+	if result.Before == 0 {
+		result.Before = before
+	}
+	if result.Threshold == 0 {
+		result.Threshold = threshold
+	}
+	if result.Compacted && result.After == 0 && len(result.Items) > 0 {
+		result.After = model.EstimateInputTokens(withInput(request, result.Items))
+	}
+	return result
+}
+
 func (a *Agent) prepareCompaction(ctx context.Context, state State, request model.ModelRequest, reason string, force bool) (State, model.ModelRequest, bool, error) {
 	if !state.AutoCompact && !force {
 		return state, request, false, nil
 	}
-	if state.ContextWindow <= 0 && !force {
+	trigger, hasCustomTrigger := a.options.Compactor.(ContextCompactionTrigger)
+	if state.ContextWindow <= 0 && !force && !hasCustomTrigger {
 		if !state.CompactionWarningEmitted {
 			a.notifyCompaction(ContextCompactionEvent{
 				Stage: "skipped", Mode: "local", Reason: reason,
@@ -214,12 +246,45 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 	if force && state.ContextWindow <= 0 {
 		threshold = max(1, before*3/4)
 	}
-	if threshold == 0 {
+	if threshold == 0 && !(!force && hasCustomTrigger) {
 		return state, request, false, errors.New("automatic compaction has no available input-token budget")
 	}
-	if !force && state.ServerCompaction && !state.ServerCompactionFallback {
+	if !force && state.ServerCompaction && !state.ServerCompactionFallback && threshold > 0 {
 		request.ContextManagement = []model.ContextManagementItem{{Type: "compaction", CompactThreshold: threshold}}
 		return state, request, false, nil
+	}
+	summarize := func(ctx context.Context, summaryRequest model.ModelRequest) (string, error) {
+		return a.sendSummaryRequest(ctx, state, summaryRequest)
+	}
+	if a.options.Compactor != nil {
+		req := ContextCompactionRequest{
+			Request:             request,
+			ContextWindow:       state.ContextWindow,
+			ReserveOutputTokens: state.ReserveOutputTokens,
+			Ratio:               ratio,
+			MeasuredInputTokens: state.LastInputTokens,
+			HostContext:         state.HostContext,
+			Force:               force,
+			Reason:              reason,
+			Summarize:           summarize,
+		}
+		if !force {
+			if hasCustomTrigger {
+				if !trigger.ShouldCompact(req) {
+					return state, request, false, nil
+				}
+			} else if before < threshold {
+				return state, request, false, nil
+			}
+		}
+		a.notifyCompaction(ContextCompactionEvent{Stage: "started", Mode: "custom", Reason: reason, BeforeTokens: before, Threshold: threshold})
+		result, err := a.options.Compactor.Compact(ctx, req)
+		result = NormalizeCompactionResult(request, before, threshold, result)
+		if err != nil {
+			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: result.Backend, Reason: reason, BeforeTokens: before, AfterTokens: result.After, Threshold: threshold, Error: err})
+			return state, request, false, err
+		}
+		return a.applyCompactionResult(state, request, result.Backend, reason, result)
 	}
 	if !force && before < threshold {
 		return state, request, false, nil
@@ -230,19 +295,21 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		ContextWindow: state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
 		Ratio: ratio, MeasuredInputTokens: state.LastInputTokens, HostContext: state.HostContext,
 		Force: force, Reason: reason,
-	}, func(ctx context.Context, summaryRequest model.ModelRequest) (string, error) {
-		return a.sendSummaryRequest(ctx, state, summaryRequest)
-	})
+	}, summarize)
 	if err != nil {
 		a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "local", Reason: reason, BeforeTokens: before, AfterTokens: result.After, Threshold: threshold, Error: err})
 		return state, request, false, err
 	}
+	return a.applyCompactionResult(state, request, "local", reason, result)
+}
+
+func (a *Agent) applyCompactionResult(state State, request model.ModelRequest, mode, reason string, result CompactionResult) (State, model.ModelRequest, bool, error) {
 	if !result.Compacted {
 		return state, request, false, nil
 	}
 	if result.Fallback {
 		a.notifyCompaction(ContextCompactionEvent{
-			Stage: "fallback", Mode: "local", Reason: reason,
+			Stage: "fallback", Mode: mode, Reason: reason,
 			BeforeTokens: result.Before, AfterTokens: result.After, Threshold: result.Threshold,
 			Turns: result.Turns, Error: errors.New(result.FallbackReason),
 		})
@@ -251,7 +318,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 	request.Input = model.NewResponseInputItems(result.Items...)
 	state.LastInputTokens = 0
 	a.notifyCompaction(ContextCompactionEvent{
-		Stage: "completed", Mode: "local", Reason: reason, Strategy: result.Mode,
+		Stage: "completed", Mode: mode, Reason: reason, Strategy: result.Mode,
 		BeforeTokens: result.Before, AfterTokens: result.After, Threshold: result.Threshold, Turns: result.Turns,
 	})
 	return state, request, true, nil

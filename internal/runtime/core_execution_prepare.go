@@ -171,7 +171,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			}
 			taskOptions.Goal, taskOptions.GoalID, taskOptions.GoalRevision, taskOptions.AutomaticGoal = goalInstructions(goal), goal.ID, goal.Revision, ref.Automatic
 		}
-		instructions, instructionErr := c.initialProjectInstructions(ctx)
+		instructions, instructionErr := c.initialProjectInstructionsForTask(ctx, request.sessionID, taskOptions.ExecutionID)
 		if instructionErr != nil {
 			return taskRunSetup{}, fmt.Errorf("load workspace AGENTS.md: %w", instructionErr)
 		}

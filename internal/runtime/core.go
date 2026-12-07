@@ -101,6 +101,14 @@ type Config struct {
 	// SubagentScheduler overrides subagent concurrency, routing, and optional
 	// per-branch model providers.
 	SubagentScheduler SubagentScheduler
+	// ContextCompactor overrides context compaction (and optionally trigger thresholds).
+	ContextCompactor ContextCompactor
+	// InstructionProvider overrides workspace instruction discovery on task start and tool calls.
+	InstructionProvider InstructionProvider
+	// RuntimeContextBuilder overrides system prompt and runtime context assembly.
+	RuntimeContextBuilder RuntimeContextBuilder
+	// ModelRetryPolicy overrides model failure classification, backoff, and recovery pause rules.
+	ModelRetryPolicy ModelRetryPolicy
 }
 
 // MemoryConfig controls workspace memory integration via the default engram MCP
@@ -142,9 +150,13 @@ type Core struct {
 	ownSessions    bool
 	eventBroker       storage.EventBroker
 	leaseGuard        storage.LeaseGuard
-	controlChannel    storage.ControlChannel
-	stopControl       func()
-	subagentScheduler SubagentScheduler
+	controlChannel      storage.ControlChannel
+	stopControl         func()
+	subagentScheduler   SubagentScheduler
+	compactor           ContextCompactor
+	instructionProvider InstructionProvider
+	contextBuilder      RuntimeContextBuilder
+	retryPolicy         ModelRetryPolicy
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
 	callbackLimiter *graph.Limiter
@@ -352,6 +364,10 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		leaseGuard:            config.LeaseGuard,
 		controlChannel:        config.ControlChannel,
 		subagentScheduler:     config.SubagentScheduler,
+		compactor:             config.ContextCompactor,
+		instructionProvider:   config.InstructionProvider,
+		contextBuilder:        config.RuntimeContextBuilder,
+		retryPolicy:           config.ModelRetryPolicy,
 		callbackLimiter:       callbackLimiter,
 		liveExecutions:        make(map[string]*graph.Execution[agentgraph.State]),
 		active:                TaskState{Status: TaskIdle},

@@ -3,10 +3,12 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/afterlune/luneCore/internal/agentgraph"
 	"github.com/afterlune/luneCore/internal/model"
 	"github.com/afterlune/luneCore/internal/tool"
+	publictool "github.com/afterlune/luneCore/tool"
 )
 
 const (
@@ -15,6 +17,17 @@ const (
 )
 
 func (c *Core) initialProjectInstructions(ctx context.Context) ([]agentgraph.ProjectInstruction, error) {
+	return c.initialProjectInstructionsForTask(ctx, "", "")
+}
+
+func (c *Core) initialProjectInstructionsForTask(ctx context.Context, sessionID, executionID string) ([]agentgraph.ProjectInstruction, error) {
+	if c != nil && c.instructionProvider != nil {
+		return c.instructionProvider.LoadInstructions(ctx, agentgraph.InstructionLoadRequest{
+			SessionID:   sessionID,
+			ExecutionID: executionID,
+			AgentID:     "lead",
+		})
+	}
 	files, err := c.registry.LoadProjectInstructions(ctx, nil, []string{"."})
 	if err != nil {
 		return nil, err
@@ -23,6 +36,16 @@ func (c *Core) initialProjectInstructions(ctx context.Context) ([]agentgraph.Pro
 }
 
 func (c *Core) projectInstructionsForTask(ctx context.Context, state agentgraph.State) ([]agentgraph.ProjectInstruction, error) {
+	if c != nil && c.instructionProvider != nil {
+		identity := publictool.CallIdentityFromContext(ctx)
+		return c.instructionProvider.LoadInstructions(ctx, agentgraph.InstructionLoadRequest{
+			SessionID:   identity.SessionID,
+			ExecutionID: state.ExecutionID,
+			AgentID:     state.AgentID,
+			TeamBranch:  state.TeamBranch,
+			Existing:    slices.Clone(state.ProjectInstructions),
+		})
+	}
 	files, err := c.registry.LoadProjectInstructions(ctx, fromAgentgraphInstructions(state.ProjectInstructions), []string{"."})
 	if err != nil {
 		return nil, err
@@ -31,6 +54,18 @@ func (c *Core) projectInstructionsForTask(ctx context.Context, state agentgraph.
 }
 
 func (c *Core) projectInstructionsForTool(ctx context.Context, state agentgraph.State, call model.OutputFunctionCall) ([]agentgraph.ProjectInstruction, error) {
+	if c != nil && c.instructionProvider != nil {
+		identity := publictool.CallIdentityFromContext(ctx)
+		return c.instructionProvider.LoadInstructions(ctx, agentgraph.InstructionLoadRequest{
+			SessionID:   identity.SessionID,
+			ExecutionID: state.ExecutionID,
+			AgentID:     state.AgentID,
+			TeamBranch:  state.TeamBranch,
+			ToolName:    call.Name,
+			ToolArgs:    json.RawMessage(call.Arguments),
+			Existing:    slices.Clone(state.ProjectInstructions),
+		})
+	}
 	directories, relevant, err := c.registry.InstructionDirectoriesForCall(ctx, call.Name, json.RawMessage(call.Arguments))
 	if err != nil || !relevant {
 		return nil, err

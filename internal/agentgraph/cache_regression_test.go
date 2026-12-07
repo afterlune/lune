@@ -119,11 +119,18 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	agent, _ := NewWithOptions(&scriptedRequester{}, registry, AgentOptions{})
 	state, _ := initialState(nil, nil, model.NewResponseInputText("request"))
 	state.ContextAtTaskStart = true
-	state = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	var err error
+	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	first := state.History.Items[0]
 	state.PlanMode = true
 	state.ProjectInstructions = []ProjectInstruction{{Path: "AGENTS.md", Content: "new rule"}}
-	state = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if countHostMessages(state.History) != 2 || !reflect.DeepEqual(first, state.History.Items[0]) {
 		t.Fatal("snapshot rewrote prefix or reloaded memory")
 	}
@@ -131,14 +138,20 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 		t.Fatal("snapshot lost current guidance")
 	}
 	state.PlanMode = false
-	state = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(state.HostContext, "Current interaction mode: Normal (not Plan).") {
 		t.Fatalf("normal-mode snapshot = %q, want explicit current mode", state.HostContext)
 	}
 	// Simulate compaction losing the newest snapshot while retaining an older
 	// matching snapshot followed by a conflicting mode snapshot.
 	state.History = *model.NewResponseInputItems(hostContextMessage(state.HostContext), hostContextMessage("outdated mode"))
-	state = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !hasHostContext(state.History, state.HostContext) || countHostMessages(state.History) != 3 {
 		t.Fatal("older snapshot suppressed current mode restoration")
 	}

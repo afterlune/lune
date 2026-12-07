@@ -296,6 +296,27 @@ type SubagentBranchInfo = coreruntime.SubagentBranchInfo
 type SubagentScheduler = coreruntime.SubagentScheduler
 type SubagentProviderResolver = coreruntime.SubagentProviderResolver
 
+type ContextCompactionRequest = coreruntime.ContextCompactionRequest
+type ContextCompactor = coreruntime.ContextCompactor
+type ContextCompactionTrigger = coreruntime.ContextCompactionTrigger
+type ProjectInstruction = coreruntime.ProjectInstruction
+type InstructionLoadRequest = coreruntime.InstructionLoadRequest
+type InstructionProvider = coreruntime.InstructionProvider
+type RuntimeContextInput = coreruntime.RuntimeContextInput
+type RuntimeContextOutput = coreruntime.RuntimeContextOutput
+type RuntimeContextBuilder = coreruntime.RuntimeContextBuilder
+type ModelRetryAction = coreruntime.ModelRetryAction
+
+const (
+	ModelRetryFail  = coreruntime.ModelRetryFail
+	ModelRetryWait  = coreruntime.ModelRetryWait
+	ModelRetryPause = coreruntime.ModelRetryPause
+)
+
+type ModelRetryInput = coreruntime.ModelRetryInput
+type ModelRetryDecision = coreruntime.ModelRetryDecision
+type ModelRetryPolicy = coreruntime.ModelRetryPolicy
+
 type UserInteractionRequest = coreruntime.UserInteractionRequest
 type UserQuestionOption = coreruntime.UserQuestionOption
 type UserQuestionItem = coreruntime.UserQuestionItem
