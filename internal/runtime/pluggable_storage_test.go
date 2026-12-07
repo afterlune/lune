@@ -333,6 +333,15 @@ func (g *inMemoryLeaseGuard) WaitReleased(t *testing.T, sessionID string, timeou
 	t.Fatalf("timed out waiting for lease release on session %s", sessionID)
 }
 
+func (g *inMemoryLeaseGuard) ActiveEpoch(sessionID string) int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if cur := g.active[sessionID]; cur != nil {
+		return cur.epoch
+	}
+	return 0
+}
+
 type inMemoryControlChannel struct {
 	mu   sync.Mutex
 	subs map[uint64]chan storage.ControlSignal
@@ -429,6 +438,53 @@ func (p *blockingCancelProvider) CreateResponse(ctx context.Context, _ publicmod
 
 func (p *blockingCancelProvider) StreamResponse(ctx context.Context, req publicmodel.ModelRequest, profile publicmodel.ModelProfile, _ func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
 	return p.CreateResponse(ctx, req, profile)
+}
+
+type blockingOnceThenTextProvider struct {
+	started  chan struct{}
+	canceled chan struct{}
+	once     sync.Once
+	mu       sync.Mutex
+	calls    int
+	gate     chan struct{}
+}
+
+func (*blockingOnceThenTextProvider) Name() string { return "host" }
+
+func (p *blockingOnceThenTextProvider) CreateResponse(ctx context.Context, req publicmodel.ModelRequest, profile publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
+	return p.StreamResponse(ctx, req, profile, nil)
+}
+
+func (p *blockingOnceThenTextProvider) StreamResponse(ctx context.Context, _ publicmodel.ModelRequest, _ publicmodel.ModelProfile, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	p.mu.Lock()
+	p.calls++
+	call := p.calls
+	p.mu.Unlock()
+
+	if call == 1 && p.started != nil {
+		p.once.Do(func() { close(p.started) })
+		<-ctx.Done()
+		if p.canceled != nil {
+			select {
+			case <-p.canceled:
+			default:
+				close(p.canceled)
+			}
+		}
+		return nil, ctx.Err()
+	}
+	if p.gate != nil {
+		select {
+		case <-p.gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	resp := hostTextResponse("recovered-ok")
+	if emit != nil {
+		_ = emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: resp})
+	}
+	return resp, nil
 }
 
 func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel.Provider, ss storage.SessionStore, gs storage.GraphStore, eb storage.EventBroker, lg storage.LeaseGuard, cc storage.ControlChannel, tools ...publictool.Registration) *Core {
@@ -627,6 +683,122 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 			Revision:      1,
 		}); !errors.Is(err, storage.ErrLeaseLost) {
 			t.Fatalf("GraphStore stale epoch err = %v, want ErrLeaseLost", err)
+		}
+	})
+
+	t.Run("original_worker_recovers_after_lease_loss_and_takeover", func(t *testing.T) {
+		workspace := t.TempDir()
+		ss := newFencedSessionStore(t)
+		gs := newSharedGraphStore(t)
+		broker := newInMemoryEventBroker()
+		leases := newInMemoryLeaseGuard()
+
+		providerA := &blockingOnceThenTextProvider{
+			started:  make(chan struct{}),
+			canceled: make(chan struct{}),
+		}
+		gateB := make(chan struct{})
+		startedB := make(chan struct{})
+		providerB := &blockingOnceThenTextProvider{
+			gate: gateB,
+		}
+		// Reuse startedB only as signal via second gated provider? Wrap providerB? No, keep providerB simple and use gate.
+		_ = startedB
+
+		coreA := newPluggableCore(t, workspace, providerA, ss, gs, broker, leases, nil)
+		coreB := newPluggableCore(t, workspace, providerB, ss, gs, broker, leases, nil)
+
+		saved, err := coreA.CreateSession(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rtA, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		sub1, err := rtA.SubmitTurn(context.Background(), TurnRequest{
+			Input: mustSettingsTaskInput(t, "block then lose lease"),
+		}, StartIfIdle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-providerA.started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("providerA did not start")
+		}
+
+		leases.Revoke(saved.ID)
+		select {
+		case <-providerA.canceled:
+		case <-time.After(3 * time.Second):
+			t.Fatal("revoking lease did not cancel Core A")
+		}
+		if res1, err := rtA.WaitTurn(context.Background(), sub1.ExecutionID); err != nil || res1.Status != TaskPaused {
+			t.Fatalf("coreA WaitTurn(sub1) = (%#v, %v), want paused", res1, err)
+		}
+
+		// Core B takes over and resumes sub1, keeping it active while Core A closes rtA.
+		rtB, err := coreB.OpenSessionRuntime(context.Background(), saved.ID)
+		if err != nil {
+			t.Fatalf("coreB.OpenSessionRuntime = %v", err)
+		}
+		epochB := leases.ActiveEpoch(saved.ID)
+		if epochB <= 1 {
+			t.Fatalf("coreB lease epoch = %d, want > 1", epochB)
+		}
+		subB, err := rtB.Recover(context.Background())
+		if err != nil {
+			t.Fatalf("coreB.Recover = %v", err)
+		}
+
+		// Closing rtA while Core B has an active/queued turn in store must still evict Core A's lost lease.
+		if err := rtA.Close(context.Background()); err != nil {
+			t.Fatalf("rtA.Close after lease loss: %v", err)
+		}
+
+		close(gateB)
+		resB, err := rtB.WaitTurn(context.Background(), subB.ExecutionID)
+		if err != nil || resB.Status != TaskCompleted {
+			t.Fatalf("coreB WaitTurn = (%#v, %v), want completed", resB, err)
+		}
+		if err := rtB.Close(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		leases.WaitReleased(t, saved.ID, 3*time.Second)
+
+		// Now Core A opens the same session again without restarting Core A.
+		rtA2, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
+		if err != nil {
+			t.Fatalf("coreA reopen after takeover: %v", err)
+		}
+		epochA2 := leases.ActiveEpoch(saved.ID)
+		if epochA2 <= epochB {
+			t.Fatalf("coreA reopened lease epoch = %d, want > %d", epochA2, epochB)
+		}
+
+		// Also verify refreshing a lost lease in place while an existing SessionRuntime handle remains open.
+		leases.Revoke(saved.ID)
+		rtA3, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
+		if err != nil {
+			t.Fatalf("coreA in-place refresh after lease loss: %v", err)
+		}
+		defer rtA3.Close(context.Background())
+		_ = rtA2.Close(context.Background())
+		if refreshedEpoch := leases.ActiveEpoch(saved.ID); refreshedEpoch <= epochA2 {
+			t.Fatalf("coreA refreshed lease epoch = %d, want > %d", refreshedEpoch, epochA2)
+		}
+
+		subA2, err := rtA3.SubmitTurn(context.Background(), TurnRequest{
+			Input: mustSettingsTaskInput(t, "new turn on original Core A"),
+		}, StartIfIdle)
+		if err != nil {
+			t.Fatalf("submit after recovery: %v", err)
+		}
+		resA2, err := rtA3.WaitTurn(context.Background(), subA2.ExecutionID)
+		if err != nil || resA2.Status != TaskCompleted {
+			t.Fatalf("WaitTurn after Core A recovery = (%#v, %v), want completed (sub1=%s)", resA2, err, sub1.ExecutionID)
 		}
 	})
 }

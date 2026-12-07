@@ -36,11 +36,14 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		delete(c.queueDraining, sessionID)
 		closed := c.closed || c.closing
 		c.mu.Unlock()
-		if closed || drainErr != nil || !owned {
+		if closed || !owned {
 			return
 		}
 		if err := c.releasePendingSessionLock(sessionID); err != nil {
 			c.logger.Warn("release idle session lock", "session_id", sessionID, "error", err)
+		}
+		if drainErr != nil {
+			return
 		}
 		if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
 			return
