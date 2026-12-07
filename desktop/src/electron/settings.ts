@@ -748,6 +748,10 @@ function summarizeMCPServers(rawJSON: string): Record<string, MCPServerSummary> 
       const inheritEnv = entry.inheritEnv.filter((name): name is string => typeof name === 'string')
       if (inheritEnv.length) summary.inheritEnv = inheritEnv
     }
+    if (entry.toolOverrides && typeof entry.toolOverrides === 'object' && !Array.isArray(entry.toolOverrides)) {
+      const toolOverrides = Object.fromEntries(Object.entries(entry.toolOverrides as Record<string, unknown>).filter((item): item is [string, string] => typeof item[1] === 'string'))
+      if (Object.keys(toolOverrides).length) summary.toolOverrides = toolOverrides
+    }
     if (typeof entry.url === 'string' && entry.url) summary.url = entry.url
     if (typeof entry.clientMetadataURL === 'string' && entry.clientMetadataURL) summary.clientMetadataURL = entry.clientMetadataURL
     out[name] = summary
@@ -763,8 +767,15 @@ function mergeMCPServers(incoming: Json, existingJSON?: string): Json {
   const out: Json = Object.create(null)
   for (const [name, rawEntry] of Object.entries(incoming)) {
     const entry = asObject(rawEntry)
-    checkFields(entry, ['transport', 'command', 'args', 'env', 'inheritEnv', 'keepEnvKeys', 'url', 'clientMetadataURL'], `mcpServers[${JSON.stringify(name)}]`)
+    checkFields(entry, ['transport', 'command', 'args', 'env', 'inheritEnv', 'keepEnvKeys', 'toolOverrides', 'url', 'clientMetadataURL'], `mcpServers[${JSON.stringify(name)}]`)
     const clean: Json = { ...entry }
+    if (clean.toolOverrides !== undefined) {
+      const overrides = asObject(clean.toolOverrides)
+      for (const [toolName, remoteName] of Object.entries(overrides)) {
+        if (!toolName.trim()) throw new Error(`mcpServers[${JSON.stringify(name)}].toolOverrides must have non-empty tool names.`)
+        if (typeof remoteName !== 'string' || !remoteName.trim()) throw new Error(`mcpServers[${JSON.stringify(name)}].toolOverrides[${JSON.stringify(toolName)}] must be a non-empty string.`)
+      }
+    }
     const keepKeys = Array.isArray(clean.keepEnvKeys) ? clean.keepEnvKeys.filter((k): k is string => typeof k === 'string') : []
     delete clean.keepEnvKeys
     const mergedEnv: Record<string, string> = Object.create(null)

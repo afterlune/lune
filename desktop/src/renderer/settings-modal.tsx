@@ -304,6 +304,7 @@ export function SettingsModal({
   const [mcpEnvRows, setMcpEnvRows] = useState<Array<{ id: string; key: string; value: string; saved: boolean }>>([])
   const [mcpURL, setMcpURL] = useState('')
   const [mcpClientMetadataURL, setMcpClientMetadataURL] = useState('')
+  const [mcpToolOverridesText, setMcpToolOverridesText] = useState('')
 
   const wasOpen = useRef(false)
   useEffect(() => {
@@ -886,6 +887,7 @@ export function SettingsModal({
       ...(summary.args?.length ? { args: summary.args } : {}),
       ...(summary.envKeys?.length ? { keepEnvKeys: summary.envKeys } : {}),
       ...(summary.inheritEnv?.length ? { inheritEnv: summary.inheritEnv } : {}),
+      ...(summary.toolOverrides && Object.keys(summary.toolOverrides).length ? { toolOverrides: summary.toolOverrides } : {}),
     }
   }
 
@@ -902,6 +904,7 @@ export function SettingsModal({
     setMcpEnvRows([])
     setMcpURL('')
     setMcpClientMetadataURL('')
+    setMcpToolOverridesText('')
   }
 
   const openEditMCP = (name: string) => {
@@ -919,6 +922,7 @@ export function SettingsModal({
     setMcpEnvRows((entry.envKeys ?? []).map((key) => ({ id: `${name}:${key}`, key, value: '', saved: true })))
     setMcpURL(entry.url || '')
     setMcpClientMetadataURL(entry.clientMetadataURL || '')
+    setMcpToolOverridesText(entry.toolOverrides ? JSON.stringify(entry.toolOverrides, null, 2) : '')
   }
 
   const submitMCPServer = async (event: FormEvent) => {
@@ -930,6 +934,20 @@ export function SettingsModal({
       setError(`${t('Duplicate server name')}: ${name}`)
       return
     }
+    let toolOverrides: Record<string, string> | undefined
+    if (mcpToolOverridesText.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(mcpToolOverridesText)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.entries(parsed).some(([key, value]) => !key.trim() || typeof value !== 'string' || !value.trim())) {
+          throw new Error('Tool overrides must be a JSON object with non-empty string values.')
+        }
+        toolOverrides = parsed as Record<string, string>
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Tool overrides must be valid JSON.')
+        return
+      }
+    }
+    const toolOverridesPayload = toolOverrides && Object.keys(toolOverrides).length ? { toolOverrides } : {}
     let nextEntry: Record<string, unknown>
     if (mcpTransport === 'stdio') {
       if (!mcpCommand.trim()) { setError(t('Command is required for stdio transport.')); return }
@@ -951,6 +969,7 @@ export function SettingsModal({
       nextEntry = {
         transport: 'stdio',
         command: mcpCommand.trim(),
+        ...toolOverridesPayload,
         ...(args.length ? { args } : {}),
             ...(inheritEnv.length ? { inheritEnv: [...inheritEnv] } : {}),
         ...(keepEnvKeys.length ? { keepEnvKeys } : {}),
@@ -961,6 +980,7 @@ export function SettingsModal({
       nextEntry = {
         transport: 'streamable-http',
         url: mcpURL.trim(),
+        ...toolOverridesPayload,
         ...(mcpClientMetadataURL.trim() ? { clientMetadataURL: mcpClientMetadataURL.trim() } : {}),
       }
     }
@@ -1879,6 +1899,19 @@ export function SettingsModal({
                       </label>
                     </>
                   )}
+
+                  <label className={formFieldCls}>{t('Built-in tool overrides (JSON)')}
+                    <textarea
+                      className={fieldInput}
+                      disabled={busy}
+                      rows={3}
+                      value={mcpToolOverridesText}
+                      placeholder={'{"web_search":"search","web_fetch":"fetch"}'}
+                      spellCheck={false}
+                      onChange={(e) => setMcpToolOverridesText(e.target.value)}
+                    />
+                    <small className="text-[11px] text-ink-muted">{t('Map built-in tool names to tool names exposed by this MCP server.')}</small>
+                  </label>
 
                   <div className="settings-form-footer flex items-center justify-end gap-2 border-t border-line-subtle pt-3">
                     <button type="button" className={btnSecondary} disabled={busy} onClick={() => setMcpEditorMode('closed')}>{t('Cancel')}</button>

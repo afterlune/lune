@@ -184,6 +184,12 @@ export interface RuntimeEvent {
   commandStatus?: string
   commandExitCode?: number
   goal?: Goal | null
+  mcpOverride?: {
+    server: string
+    tools: string[]
+    implementation: 'builtin' | 'mcp'
+    reason: string
+  }
   error?: string
   modelFailure?: ModelFailure
   tool?: { id?: string; invocationId?: string; agentId?: string; name?: string; arguments?: unknown; failed?: boolean; canceled?: boolean; duration?: number }

@@ -23,13 +23,14 @@ const WebStartupConfigLimit = 1024 * 1024
 var ErrInvalidRemoteURL = errors.New("use a wss:// Core URL without credentials, query, or fragment")
 
 type MCPServerSummary struct {
-	Transport         string   `json:"transport"`
-	Command           string   `json:"command,omitempty"`
-	Args              []string `json:"args,omitempty"`
-	EnvKeys           []string `json:"envKeys,omitempty"`
-	InheritEnv        []string `json:"inheritEnv,omitempty"`
-	URL               string   `json:"url,omitempty"`
-	ClientMetadataURL string   `json:"clientMetadataURL,omitempty"`
+	Transport         string            `json:"transport"`
+	Command           string            `json:"command,omitempty"`
+	Args              []string          `json:"args,omitempty"`
+	EnvKeys           []string          `json:"envKeys,omitempty"`
+	InheritEnv        []string          `json:"inheritEnv,omitempty"`
+	ToolOverrides     map[string]string `json:"toolOverrides,omitempty"`
+	URL               string            `json:"url,omitempty"`
+	ClientMetadataURL string            `json:"clientMetadataURL,omitempty"`
 }
 
 type WebConfigView struct {
@@ -442,6 +443,17 @@ func summarizeMCPServers(rawJSON string) map[string]MCPServerSummary {
 				}
 			}
 		}
+		if rawOverrides, ok := entry["toolOverrides"].(map[string]any); ok {
+			overrides := make(map[string]string, len(rawOverrides))
+			for toolName, remoteName := range rawOverrides {
+				if remoteName, ok := remoteName.(string); ok {
+					overrides[toolName] = remoteName
+				}
+			}
+			if len(overrides) > 0 {
+				summary.ToolOverrides = overrides
+			}
+		}
 		if u, ok := entry["url"].(string); ok && u != "" {
 			summary.URL = u
 		}
@@ -473,10 +485,25 @@ func mergeIncomingMCPServers(incoming map[string]any, existingJSON string) (map[
 		if err != nil {
 			return nil, err
 		}
-		if err := checkAllowedFields(entry, []string{"transport", "command", "args", "env", "inheritEnv", "keepEnvKeys", "url", "clientMetadataURL"}, fmt.Sprintf("mcpServers[%q]", name)); err != nil {
+		if err := checkAllowedFields(entry, []string{"transport", "command", "args", "env", "inheritEnv", "keepEnvKeys", "toolOverrides", "url", "clientMetadataURL"}, fmt.Sprintf("mcpServers[%q]", name)); err != nil {
 			return nil, err
 		}
 		clean := cloneMap(entry)
+		if rawOverrides, ok := clean["toolOverrides"]; ok {
+			overrides, err := asJSONMap(rawOverrides)
+			if err != nil {
+				return nil, fmt.Errorf("mcpServers[%q].toolOverrides must be an object", name)
+			}
+			for toolName, remoteName := range overrides {
+				if strings.TrimSpace(toolName) == "" {
+					return nil, fmt.Errorf("mcpServers[%q].toolOverrides must have non-empty tool names", name)
+				}
+				if remoteName, ok := remoteName.(string); !ok || strings.TrimSpace(remoteName) == "" {
+					return nil, fmt.Errorf("mcpServers[%q].toolOverrides[%q] must be a non-empty string", name, toolName)
+				}
+			}
+			clean["toolOverrides"] = overrides
+		}
 		rawKeep := clean["keepEnvKeys"]
 		delete(clean, "keepEnvKeys")
 

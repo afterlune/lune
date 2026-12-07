@@ -90,7 +90,16 @@ func handleCoreCLIMCP(client cliCore, line string, stdout, stderr io.Writer) {
 			if s.LastError != "" {
 				errInfo = fmt.Sprintf(" (Error: %s)", s.LastError)
 			}
-			fmt.Fprintf(stdout, "  - %-16s [%s, %s] %s (%d tools)%s\n", cleanCLIInlineText(s.Name), status, conn, cleanCLIInlineText(endpoint), s.ToolCount, cleanCLIInlineText(errInfo))
+			overrideInfo := ""
+			if s.OverrideImplementation == "builtin" {
+				overrideInfo = " (using built-in tools)"
+				if s.Retrying {
+					overrideInfo = " (using built-in tools, retrying MCP)"
+				}
+			} else if s.OverrideImplementation == "mcp" {
+				overrideInfo = " (MCP tool overrides active)"
+			}
+			fmt.Fprintf(stdout, "  - %-16s [%s, %s] %s (%d tools)%s%s\n", cleanCLIInlineText(s.Name), status, conn, cleanCLIInlineText(endpoint), s.ToolCount, cleanCLIInlineText(overrideInfo), cleanCLIInlineText(errInfo))
 		}
 	case "enable":
 		if len(fields) < 3 {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/internal/assistanttext"
+	"github.com/afterlune/lune/internal/mcpnotice"
 	"github.com/afterlune/lune/internal/terminaltext"
 	core "github.com/afterlune/luneCore"
 	publictool "github.com/afterlune/luneCore/tool"
@@ -140,6 +141,12 @@ func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, exec
 					_, _ = fmt.Fprintf(stderr, "Retrying model request (attempt %d): %s\n", attempt, reason)
 				} else {
 					_, _ = fmt.Fprintf(stderr, "Retrying model request (attempt %d)...\n", attempt)
+				}
+			case core.EventMCPOverrideChanged:
+				if event.MCPOverride != nil {
+					if message := mcpnotice.Format(*event.MCPOverride); message != "" {
+						_, _ = fmt.Fprintln(stderr, message)
+					}
 				}
 			case core.EventAgentStarted:
 				name := strings.TrimSpace(event.AgentName)

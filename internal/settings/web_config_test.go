@@ -388,10 +388,11 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	err = store.SaveWebConfig("", map[string]any{
 		"mcpServers": map[string]any{
 			"local": map[string]any{
-				"transport":  "stdio",
-				"command":    "npx",
-				"args":       []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
-				"inheritEnv": []string{"HOME", "WORK_API_TOKEN"},
+				"transport":     "stdio",
+				"command":       "npx",
+				"args":          []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
+				"inheritEnv":    []string{"HOME", "WORK_API_TOKEN"},
+				"toolOverrides": map[string]any{"web_search": "search"},
 				"env": map[string]any{
 					"API_TOKEN": "s3cr3t-value",
 					"MODE":      "prod",
@@ -422,6 +423,9 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	if len(localSummary.InheritEnv) != 2 || localSummary.InheritEnv[0] != "HOME" || localSummary.InheritEnv[1] != "WORK_API_TOKEN" {
 		t.Fatalf("unexpected inherited environment summary: %#v", localSummary.InheritEnv)
 	}
+	if localSummary.ToolOverrides["web_search"] != "search" {
+		t.Fatalf("unexpected tool override summary: %#v", localSummary.ToolOverrides)
+	}
 	rawView, _ := json.Marshal(view)
 	if contains := string(rawView); contains == "" || jsonStringContains(contains, "s3cr3t-value") {
 		t.Fatalf("WebConfig leaked MCP env secret value: %s", contains)
@@ -431,11 +435,12 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	err = store.SaveWebConfig("", map[string]any{
 		"mcpServers": map[string]any{
 			"local": map[string]any{
-				"transport":   "stdio",
-				"command":     "npx",
-				"args":        []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
-				"inheritEnv":  []string{"HOME", "WORK_API_TOKEN"},
-				"keepEnvKeys": []string{"API_TOKEN"},
+				"transport":     "stdio",
+				"command":       "npx",
+				"args":          []string{"-y", "@modelcontextprotocol/server-filesystem", "."},
+				"inheritEnv":    []string{"HOME", "WORK_API_TOKEN"},
+				"toolOverrides": map[string]any{"web_search": "search"},
+				"keepEnvKeys":   []string{"API_TOKEN"},
 				"env": map[string]any{
 					"NEW_VAR": "1",
 				},
@@ -459,6 +464,9 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	}
 	if got := cfg.MCPServers["local"].InheritEnv; len(got) != 2 || got[0] != "HOME" || got[1] != "WORK_API_TOKEN" {
 		t.Fatalf("merged MCP inheritEnv = %#v, want preserved selected names", got)
+	}
+	if got := cfg.MCPServers["local"].ToolOverrides["web_search"]; got != "search" {
+		t.Fatalf("merged MCP tool override = %q, want search", got)
 	}
 
 	// Saving models without mcpServers preserves existing MCP configuration.

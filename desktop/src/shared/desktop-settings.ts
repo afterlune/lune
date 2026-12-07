@@ -6,6 +6,7 @@ export type MCPServerSummary = {
   args?: string[]
   envKeys?: string[]
   inheritEnv?: string[]
+  toolOverrides?: Record<string, string>
   url?: string
   clientMetadataURL?: string
 }

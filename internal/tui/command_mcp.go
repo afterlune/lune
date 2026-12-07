@@ -141,6 +141,14 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 			if s.LastError != "" {
 				errStr = fmt.Sprintf(" · *Error: %s*", s.LastError)
 			}
+			if s.OverrideImplementation == "builtin" {
+				errStr += " · Using built-in tools"
+				if s.Retrying {
+					errStr += " while retrying MCP"
+				}
+			} else if s.OverrideImplementation == "mcp" {
+				errStr += " · MCP tool overrides active"
+			}
 			lines = append(lines, fmt.Sprintf("- **`%s`** (`%s`): %s, %s (%d tools)%s\n  Target: `%s`",
 				s.Name, s.Transport, status, conn, s.ToolCount, errStr, endpoint))
 		}

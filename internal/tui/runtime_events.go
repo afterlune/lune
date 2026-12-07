@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/afterlune/lune/internal/mcpnotice"
 	core "github.com/afterlune/luneCore"
 	publictool "github.com/afterlune/luneCore/tool"
 )
@@ -113,6 +114,13 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		return m, nil
 	}
 	switch event.Kind {
+	case core.EventMCPOverrideChanged:
+		if event.MCPOverride != nil {
+			if message := mcpnotice.Format(*event.MCPOverride); message != "" {
+				m.addSystemEntry(message)
+			}
+		}
+		return m, nil
 	case core.EventToolStarted, core.EventToolDetails, core.EventToolFinished:
 		if (event.AgentID == "" || event.AgentID == "lead") && m.run.running && !m.run.restoringSession {
 			m.view.animateTools = true

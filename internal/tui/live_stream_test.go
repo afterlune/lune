@@ -85,6 +85,20 @@ func TestStreamDirtyInvalidatesLiveOutputImmediately(t *testing.T) {
 	}
 }
 
+func TestMCPOverrideChangeIsShownInTranscript(t *testing.T) {
+	m := newTUIModel(nil, nil, "mcp-override")
+	updated, _ := m.handleRuntimeEvent(core.Event{
+		Kind: core.EventMCPOverrideChanged,
+		MCPOverride: &core.MCPOverrideChange{
+			Server: "search", Implementation: "builtin", Reason: "connection_lost",
+		},
+	})
+	current := updated.(*tuiModel)
+	if len(current.entries) != 1 || current.entries[0].Kind != KindSystem || !strings.Contains(current.entries[0].Text, "Built-in tools are active") {
+		t.Fatalf("MCP fallback notification entries = %#v", current.entries)
+	}
+}
+
 func TestSubagentStreamStaysInLiveAreaUntilSettled(t *testing.T) {
 	m := newTUIModel(nil, nil, "subagent-live")
 	m.width, m.height = 100, 30

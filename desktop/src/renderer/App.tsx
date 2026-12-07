@@ -1517,6 +1517,20 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (event.kind === 'model_recovery_required') void refreshLiveState()
       } else if (event.kind === 'model_recovery_resumed') {
         setModelFailure(null)
+      } else if (event.kind === 'mcp_override_changed' && event.mcpOverride) {
+        const change = event.mcpOverride
+        let message = ''
+        if (change.implementation === 'builtin') {
+          if (change.reason === 'startup_failed') message = t('MCP override for {{server}} could not start. Built-in tools are active while Lune retries.', { server: change.server })
+          else if (change.reason === 'connection_lost') message = t('MCP override for {{server}} lost its connection. Built-in tools are active while Lune reconnects.', { server: change.server })
+          else if (change.reason === 'disabled') message = t('MCP override for {{server}} was disabled. Built-in tools are active.', { server: change.server })
+        } else if (change.implementation === 'mcp' && change.reason === 'recovered') {
+          message = t('MCP override for {{server}} recovered. MCP tools are active again.', { server: change.server })
+        }
+        if (message) {
+          setSlashNotice(message)
+          setActivity((items) => [{ id: `mcp-override-${change.server}-${Date.now()}`, label: message, failed: change.implementation === 'builtin' }, ...items].slice(0, 5))
+        }
       } else if (event.kind === 'context_compaction') {
         const stage = event.compaction?.stage
         const afterTokens = event.compaction?.afterTokens

@@ -11,6 +11,7 @@ import (
 
 	"github.com/afterlune/lune/internal/assistanttext"
 	"github.com/afterlune/lune/internal/filemention"
+	"github.com/afterlune/lune/internal/mcpnotice"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
 	core "github.com/afterlune/luneCore"
@@ -230,6 +231,12 @@ func awaitOneShotTurn(ctx context.Context, runtime oneShotTurnRuntime, sessionID
 						status = "failed"
 					}
 					_, writeErr = fmt.Fprintf(stderr, "• %s (%s)\n", terminaltext.Sanitize(event.Tool.Name), status)
+				}
+			case core.EventMCPOverrideChanged:
+				if event.MCPOverride != nil {
+					if message := mcpnotice.Format(*event.MCPOverride); message != "" {
+						_, writeErr = fmt.Fprintln(stderr, message)
+					}
 				}
 			case core.EventApprovalRequired:
 				if event.Approval != nil {
