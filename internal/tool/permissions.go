@@ -191,6 +191,7 @@ type permissionSettings struct {
 	approve         PermissionApprovalHandler
 	approveDecision PermissionApprovalDecisionHandler
 	autoReview      PermissionAutoReviewHandler
+	customPolicy    publictool.PermissionPolicy
 }
 
 func newPermissionSettings(mode PermissionMode) *permissionSettings {
@@ -239,15 +240,132 @@ func (p *permissionSettings) setAutoReviewHandler(handler PermissionAutoReviewHa
 	p.mu.Unlock()
 }
 
+func (p *permissionSettings) setCustomPolicy(policy publictool.PermissionPolicy) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.customPolicy = policy
+	p.mu.Unlock()
+}
+
+func (p *permissionSettings) customPolicyValue() publictool.PermissionPolicy {
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	policy := p.customPolicy
+	p.mu.RUnlock()
+	return policy
+}
+
+func (p *permissionSettings) hasCustomPolicy() bool {
+	return p.customPolicyValue() != nil
+}
+
 func (p *permissionSettings) authorize(ctx context.Context, request PermissionRequest) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	mode, approve, approveDecision, autoReview, disposition := p.policy(request.Metadata)
+	mode, approve, approveDecision, autoReview, customPolicy, disposition := p.policy(request.Metadata)
 	if override, ok := permissionModeFromContext(ctx); ok {
 		mode = override
 		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
 	}
+	planApproved := planAuthorizes(ctx, request)
+	sessionApproved := false
+	if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(request.Tool, request.Arguments, request.Fingerprint) {
+		sessionApproved = true
+	}
+	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess &&
+		!PathGrantAllows(publictool.PlanAuthorizationFromContext(ctx).Paths, *request.PathGrant) &&
+		!SessionPathGrantStoreFromContext(ctx).Allows(*request.PathGrant)
+
+	if customPolicy != nil {
+		if preapproved, ok := PreapprovedRequestFromContext(ctx); ok &&
+			(preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession) &&
+			preapprovedRequestMatches(preapproved, request, preapproved.PathGrant != nil) {
+			return ctx.Err()
+		}
+
+		defaultDecision := publictool.PermissionAllow
+		if disposition == permissionDenied {
+			defaultDecision = publictool.PermissionDeny
+		} else if (disposition == permissionNeedsApproval && !planApproved && !sessionApproved) || pathNeedsApproval {
+			defaultDecision = publictool.PermissionRequireApproval
+		}
+
+		var pathGrantCopy *publictool.PathGrant
+		if request.PathGrant != nil {
+			copyGrant := *request.PathGrant
+			pathGrantCopy = &copyGrant
+		}
+		eval := publictool.PermissionEvaluation{
+			Mode:            string(mode),
+			Tool:            request.Tool,
+			AgentID:         request.AgentID,
+			Arguments:       append(json.RawMessage(nil), request.Arguments...),
+			Metadata:        publicMetadata(request.Metadata),
+			PathGrant:       pathGrantCopy,
+			Fingerprint:     request.Fingerprint,
+			CallIdentity:    publictool.CallIdentityFromContext(ctx),
+			DefaultDecision: defaultDecision,
+			SessionApproved: sessionApproved,
+			PlanApproved:    planApproved,
+			PathApproved:    !pathNeedsApproval,
+		}
+		verdict, err := customPolicy.Authorize(ctx, eval)
+		if err != nil {
+			return err
+		}
+		switch verdict.Decision {
+		case publictool.PermissionAllow:
+			return ctx.Err()
+		case publictool.PermissionDeny:
+			reason := strings.TrimSpace(verdict.Reason)
+			if publictool.NoInteractiveDecisions(ctx) {
+				if reason == "" {
+					reason = fmt.Sprintf("%s is denied by permission policy", request.Tool)
+				}
+				return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
+			}
+			if reason != "" {
+				return fmt.Errorf("permission denied for tool %q: %s", request.Tool, reason)
+			}
+			return fmt.Errorf("permission denied for tool %q", request.Tool)
+		case publictool.PermissionRequireApproval:
+			approvalRequest := request
+			if verdict.PathGrant != nil {
+				copyGrant := *verdict.PathGrant
+				approvalRequest.PathGrant = &copyGrant
+			} else if !pathNeedsApproval {
+				approvalRequest.PathGrant = nil
+			}
+			if reason := strings.TrimSpace(verdict.Reason); reason != "" {
+				approvalRequest.AutoReviewReason = reason
+			}
+			if preapproved, ok := PreapprovedRequestFromContext(ctx); ok &&
+				preapprovedRequestMatches(preapproved, approvalRequest, approvalRequest.PathGrant != nil) {
+				if preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession {
+					return ctx.Err()
+				}
+			}
+			if publictool.NoInteractiveDecisions(ctx) {
+				reason := strings.TrimSpace(verdict.Reason)
+				if reason == "" {
+					reason = fmt.Sprintf("%s requires approval that was not included in the execution plan", request.Tool)
+				}
+				return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
+			}
+			if DurableApprovalFromContext(ctx) {
+				return &ApprovalRequiredError{Request: approvalRequest}
+			}
+			return requestApproval(ctx, approve, approveDecision, approvalRequest)
+		default:
+			return fmt.Errorf("invalid permission verdict %q for tool %q", verdict.Decision, request.Tool)
+		}
+	}
+
 	if disposition == permissionDenied {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: fmt.Sprintf("%s is outside the permissions approved for this plan", request.Tool)}
@@ -258,15 +376,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		return fmt.Errorf("unknown permission mode %q", mode)
 	}
 
-	operationNeedsApproval := disposition == permissionNeedsApproval && !planAuthorizes(ctx, request)
-	if operationNeedsApproval {
-		if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(request.Tool, request.Arguments, request.Fingerprint) {
-			operationNeedsApproval = false
-		}
-	}
-	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess &&
-		!PathGrantAllows(publictool.PlanAuthorizationFromContext(ctx).Paths, *request.PathGrant) &&
-		!SessionPathGrantStoreFromContext(ctx).Allows(*request.PathGrant)
+	operationNeedsApproval := disposition == permissionNeedsApproval && !planApproved && !sessionApproved
 	if !operationNeedsApproval && !pathNeedsApproval {
 		return ctx.Err()
 	}
@@ -342,7 +452,7 @@ func permissionModeFromRegistry(ctx context.Context, permissions *permissionSett
 	if permissions == nil {
 		return PermissionModeFullAccess
 	}
-	mode, _, _, _, _ := permissions.policy(metadata)
+	mode, _, _, _, _, _ := permissions.policy(metadata)
 	return mode
 }
 
@@ -355,14 +465,14 @@ func (p *permissionSettings) setApprovalDecisionHandler(handler PermissionApprov
 	p.mu.Unlock()
 }
 
-func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode, PermissionApprovalHandler, PermissionApprovalDecisionHandler, PermissionAutoReviewHandler, permissionDisposition) {
+func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode, PermissionApprovalHandler, PermissionApprovalDecisionHandler, PermissionAutoReviewHandler, publictool.PermissionPolicy, permissionDisposition) {
 	if p == nil {
-		return PermissionModeFullAccess, nil, nil, nil, permissionAllowed
+		return PermissionModeFullAccess, nil, nil, nil, nil, permissionAllowed
 	}
 	p.mu.RLock()
-	mode, approve, approveDecision, autoReview := p.mode, p.approve, p.approveDecision, p.autoReview
+	mode, approve, approveDecision, autoReview, customPolicy := p.mode, p.approve, p.approveDecision, p.autoReview, p.customPolicy
 	p.mu.RUnlock()
-	return mode, approve, approveDecision, autoReview, permissionPolicy(mode, metadata.PermissionClass)
+	return mode, approve, approveDecision, autoReview, customPolicy, permissionPolicy(mode, metadata.PermissionClass)
 }
 
 func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) permissionDisposition {

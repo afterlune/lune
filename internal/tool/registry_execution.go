@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,7 +21,8 @@ func (r *Registry) Run(ctx context.Context, name string, arguments json.RawMessa
 	if err != nil {
 		return Result{Err: err}
 	}
-	return registeredTool.Run(ctx, arguments)
+	metadata, _ := r.ToolMetadata(name)
+	return r.runWithInterceptors(ctx, registeredTool, callIDFromContext(ctx), name, arguments, metadata)
 }
 
 // executionFingerprint binds a session approval to the workspace, permission mode,
@@ -92,7 +94,7 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 		}
 	}
 	mode := permissionModeFromRegistry(ctx, permissions, metadata)
-	if permissionPolicy(mode, metadata.PermissionClass) == permissionDenied {
+	if !permissions.hasCustomPolicy() && permissionPolicy(mode, metadata.PermissionClass) == permissionDenied {
 		request := PermissionRequest{Tool: name, AgentID: model.AgentIDFromContext(ctx), Arguments: append(json.RawMessage(nil), arguments...), Metadata: metadata}
 		if err := permissions.authorize(ctx, request); err != nil {
 			return nil, ctx, err
@@ -185,10 +187,11 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		}
 		return toolCallOutput(call.CallID, Result{Err: permissionErr}), nil
 	}
+	metadata, _ := r.ToolMetadata(call.Name)
 	execute := func() model.InputFunctionCallOutput {
 		r.logger.Info("tool execution started", "tool", call.Name, "call_id", call.CallID)
 		r.observeToolEvent(ToolEvent{Context: ctx, CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
-		result := registeredTool.Run(ctx, arguments)
+		result := r.runWithInterceptors(ctx, registeredTool, call.CallID, call.Name, arguments, metadata)
 		duration := time.Since(started)
 		if result.Details == nil {
 			output := result.Text()
@@ -225,6 +228,31 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		return output, nil
 	}
 	return execute(), nil
+}
+
+func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool, callID, name string, arguments json.RawMessage, metadata model.ToolMetadata) Result {
+	r.mu.RLock()
+	interceptors := slices.Clone(r.interceptors)
+	r.mu.RUnlock()
+
+	inv := publictool.ToolInvocation{
+		CallID:       callID,
+		Name:         name,
+		Arguments:    append(json.RawMessage(nil), arguments...),
+		Metadata:     publicMetadata(metadata),
+		CallIdentity: publictool.CallIdentityFromContext(ctx),
+	}
+	next := func(execCtx context.Context, execInv publictool.ToolInvocation) Result {
+		return registeredTool.Run(execCtx, execInv.Arguments)
+	}
+	for i := len(interceptors) - 1; i >= 0; i-- {
+		interceptor := interceptors[i]
+		downstream := next
+		next = func(execCtx context.Context, execInv publictool.ToolInvocation) Result {
+			return interceptor(execCtx, execInv, downstream)
+		}
+	}
+	return next(ctx, inv)
 }
 
 func toolCallOutput(callID string, result Result) model.InputFunctionCallOutput {

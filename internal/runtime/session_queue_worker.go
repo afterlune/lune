@@ -17,6 +17,10 @@ func (c *Core) scheduleQueueDrain(sessionID string) {
 		c.mu.Unlock()
 		return
 	}
+	if entry := c.sessionLocks[sessionID]; entry != nil && sessionLeaseLost(entry.lock) {
+		c.mu.Unlock()
+		return
+	}
 	c.eventHub(sessionID).setDrainError(nil)
 	c.queueDraining[sessionID] = true
 	c.queueDrainWG.Add(1)
@@ -36,13 +40,13 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		delete(c.queueDraining, sessionID)
 		closed := c.closed || c.closing
 		c.mu.Unlock()
-		if closed || !owned {
+		if closed {
 			return
 		}
 		if err := c.releasePendingSessionLock(sessionID); err != nil {
 			c.logger.Warn("release idle session lock", "session_id", sessionID, "error", err)
 		}
-		if drainErr != nil {
+		if !owned || drainErr != nil {
 			return
 		}
 		if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
@@ -79,6 +83,15 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 			c.scheduleQueueDrain(sessionID)
 		}
 	}()
+	c.mu.RLock()
+	leaseLost := false
+	if entry := c.sessionLocks[sessionID]; entry != nil {
+		leaseLost = sessionLeaseLost(entry.lock)
+	}
+	c.mu.RUnlock()
+	if leaseLost {
+		return storage.ErrLeaseLost
+	}
 	err := c.withSessionLock(sessionID, func() error {
 		owned = true
 		ctx, cancel := bindExecutionLease(context.Background(), c.sessionLease(sessionID))

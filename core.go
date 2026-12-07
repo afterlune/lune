@@ -11,6 +11,7 @@ import (
 	coreruntime "github.com/afterlune/luneCore/internal/runtime"
 	runtimetool "github.com/afterlune/luneCore/internal/tool"
 	"github.com/afterlune/luneCore/storage"
+	publictool "github.com/afterlune/luneCore/tool"
 )
 
 const (
@@ -272,6 +273,28 @@ const (
 )
 
 var ErrLeaseLost = storage.ErrLeaseLost
+
+type PermissionDecisionKind = publictool.PermissionDecisionKind
+
+const (
+	PermissionAllow           = publictool.PermissionAllow
+	PermissionDeny            = publictool.PermissionDeny
+	PermissionRequireApproval = publictool.PermissionRequireApproval
+)
+
+type PermissionEvaluation = publictool.PermissionEvaluation
+type PermissionVerdict = publictool.PermissionVerdict
+type PermissionPolicy = publictool.PermissionPolicy
+type ToolVisibilityPolicy = publictool.ToolVisibilityPolicy
+type ToolInvocation = publictool.ToolInvocation
+type ToolInvoker = publictool.ToolInvoker
+type ToolInterceptor = publictool.Interceptor
+
+type SubagentAssignment = coreruntime.SubagentAssignment
+type SubagentBranchPlan = coreruntime.SubagentBranchPlan
+type SubagentBranchInfo = coreruntime.SubagentBranchInfo
+type SubagentScheduler = coreruntime.SubagentScheduler
+type SubagentProviderResolver = coreruntime.SubagentProviderResolver
 
 type UserInteractionRequest = coreruntime.UserInteractionRequest
 type UserQuestionOption = coreruntime.UserQuestionOption

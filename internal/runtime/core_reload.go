@@ -95,7 +95,7 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 
 	next := &runtimeSnapshot{
 		models:               models,
-		team:                 &teamExecutor{core: c, models: models, tools: c.registry},
+		team:                 &teamExecutor{core: c, models: models, tools: c.registry, scheduler: c.subagentScheduler},
 		attachmentLimits:     resolvedProject.Attachments,
 		taskDefaults:         nextTaskDefaults,
 		executionDefaults:    executionDefaults,

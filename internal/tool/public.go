@@ -117,3 +117,15 @@ func callIDFromContext(ctx context.Context) string {
 	callID, _ := ctx.Value(invocationIDContextKey{}).(string)
 	return callID
 }
+
+func publicMetadata(meta model.ToolMetadata) publictool.Metadata {
+	return publictool.Metadata{
+		Category: publictool.Category{
+			Name:        meta.Category.Name,
+			Description: meta.Category.Description,
+		},
+		PermissionClass: publictool.PermissionClass(meta.PermissionClass),
+		ReadOnly:        meta.ReadOnly,
+		AlwaysVisible:   meta.AlwaysVisible,
+	}
+}

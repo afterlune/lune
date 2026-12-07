@@ -92,6 +92,15 @@ type Config struct {
 	LeaseGuard storage.LeaseGuard
 	// ControlChannel delivers cross-instance interrupt and queue wakeups.
 	ControlChannel storage.ControlChannel
+	// PermissionPolicy overrides built-in tool authorization decisions while
+	// preserving durable approval continuations and session grants.
+	PermissionPolicy publictool.PermissionPolicy
+	// ToolInterceptors wrap authorized tool executions inside Core's idempotency
+	// boundary.
+	ToolInterceptors []publictool.Interceptor
+	// SubagentScheduler overrides subagent concurrency, routing, and optional
+	// per-branch model providers.
+	SubagentScheduler SubagentScheduler
 }
 
 // MemoryConfig controls workspace memory integration via the default engram MCP
@@ -131,10 +140,11 @@ type Core struct {
 	sessions       storage.SessionStore
 	ownCheckpoints bool
 	ownSessions    bool
-	eventBroker    storage.EventBroker
-	leaseGuard     storage.LeaseGuard
-	controlChannel storage.ControlChannel
-	stopControl    func()
+	eventBroker       storage.EventBroker
+	leaseGuard        storage.LeaseGuard
+	controlChannel    storage.ControlChannel
+	stopControl       func()
+	subagentScheduler SubagentScheduler
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
 	callbackLimiter *graph.Limiter
@@ -341,6 +351,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		eventBroker:           config.EventBroker,
 		leaseGuard:            config.LeaseGuard,
 		controlChannel:        config.ControlChannel,
+		subagentScheduler:     config.SubagentScheduler,
 		callbackLimiter:       callbackLimiter,
 		liveExecutions:        make(map[string]*graph.Execution[agentgraph.State]),
 		active:                TaskState{Status: TaskIdle},
@@ -367,7 +378,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if factory != nil {
 		mcpServers = resolveMCPServers(projectConfig.MCPServers, config.Memory.Disabled)
 	}
-	team := &teamExecutor{core: c, models: models, tools: registry}
+	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: config.SubagentScheduler}
 	c.configState.Store(&runtimeSnapshot{
 		models:               models,
 		team:                 team,
@@ -424,6 +435,12 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	registry.SetToolCallController(c.executeToolCall)
 	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)
 	registry.SetPermissionAutoReviewHandler(c.autoReviewToolRequest)
+	if config.PermissionPolicy != nil {
+		registry.SetPermissionPolicy(config.PermissionPolicy)
+	}
+	if len(config.ToolInterceptors) > 0 {
+		registry.SetToolInterceptors(config.ToolInterceptors)
+	}
 	if config.ControlChannel != nil {
 		ch, stop, subErr := config.ControlChannel.SubscribeControl(context.Background())
 		if subErr != nil {

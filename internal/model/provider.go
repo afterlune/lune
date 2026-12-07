@@ -121,6 +121,34 @@ func (c *ProviderCatalog) NewClient(profileID string, tools ToolExecutor, logger
 	return &Client{provider: provider, profileID: profileID, profile: profile, tools: tools, logger: logger}, nil
 }
 
+// NewClientWithProvider constructs a Client bound to profileID's limits and
+// metadata while dispatching requests through an explicit host provider.
+func (c *ProviderCatalog) NewClientWithProvider(profileID string, provider publicmodel.Provider, tools ToolExecutor, logger *slog.Logger) (*Client, error) {
+	if c == nil {
+		return nil, errors.New("model provider catalog is nil")
+	}
+	if provider == nil {
+		return nil, errors.New("provider is required")
+	}
+	if tools == nil {
+		return nil, errors.New("tool executor is required")
+	}
+	profile, ok := c.config.Models[profileID]
+	if !ok {
+		return nil, fmt.Errorf("unknown model profile %q", profileID)
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Client{
+		provider:  hostProvider{inner: provider},
+		profileID: profileID,
+		profile:   profile,
+		tools:     tools,
+		logger:    logger,
+	}, nil
+}
+
 func (c *Client) ProfileID() string {
 	if c == nil {
 		return ""

@@ -34,6 +34,7 @@ type Registry struct {
 	mcpDefaults     map[string]mcpDefaultTool
 	eventObserver   ToolEventObserver
 	callController  ToolCallController
+	interceptors    []publictool.Interceptor
 	permissions     *permissionSettings
 	workspaceRoot   *workspaceIdentity
 	// allowLocalCommands mirrors the host's sandbox bypass, so approvals granted
@@ -135,6 +136,32 @@ func (r *Registry) SetToolEventObserver(observer ToolEventObserver) {
 	}
 	r.mu.Lock()
 	r.eventObserver = observer
+	r.mu.Unlock()
+}
+
+// SetPermissionPolicy installs a custom PermissionPolicy (and optional
+// ToolVisibilityPolicy).
+func (r *Registry) SetPermissionPolicy(policy publictool.PermissionPolicy) {
+	if r == nil || r.permissions == nil {
+		return
+	}
+	r.permissions.setCustomPolicy(policy)
+}
+
+// SetToolInterceptors replaces the middleware chain invoked around authorized
+// tool executions.
+func (r *Registry) SetToolInterceptors(interceptors []publictool.Interceptor) {
+	if r == nil {
+		return
+	}
+	filtered := make([]publictool.Interceptor, 0, len(interceptors))
+	for _, item := range interceptors {
+		if item != nil {
+			filtered = append(filtered, item)
+		}
+	}
+	r.mu.Lock()
+	r.interceptors = filtered
 	r.mu.Unlock()
 }
 
@@ -491,12 +518,19 @@ func (r *Registry) ToolVisibleForMode(name, mode string) bool {
 	permissions := r.permissions
 	r.mu.RUnlock()
 	var disposition permissionDisposition
+	effectiveMode := mode
 	if mode == "" {
-		_, _, _, _, disposition = permissions.policy(metadata)
+		activeMode, _, _, _, _, disp := permissions.policy(metadata)
+		effectiveMode = string(activeMode)
+		disposition = disp
 	} else {
 		disposition = permissionPolicy(PermissionMode(mode), metadata.PermissionClass)
 	}
-	return disposition != permissionDenied
+	defaultVisible := disposition != permissionDenied
+	if vp, ok := permissions.customPolicyValue().(publictool.ToolVisibilityPolicy); ok {
+		return vp.ToolVisible(name, publicMetadata(metadata), effectiveMode, defaultVisible)
+	}
+	return defaultVisible
 }
 
 // Definitions returns function-tool definitions suitable for ResponseRequest.Tools.
