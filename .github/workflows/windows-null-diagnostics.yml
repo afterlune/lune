@@ -1,0 +1,60 @@
+name: Windows NUL diagnostics
+
+on:
+  push:
+    branches: [standardize-lune]
+    paths:
+      - .github/workflows/windows-null-diagnostics.yml
+      - core/internal/sandbox/**
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: 'off'
+
+jobs:
+  sandbox:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+      - name: Record Windows and Go versions
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture
+          "Runner image: $env:ImageOS $env:ImageVersion"
+          go version
+          go env GOOS GOARCH GOVERSION
+      - name: Compare NUL access on host and in AppContainer
+        env:
+          LUNE_DIAGNOSE_WINDOWS_NULL: '1'
+        run: |
+          go test -trimpath -v -count=1 -run '^TestWindowsNullDeviceProbe$' ./internal/sandbox | Tee-Object -FilePath "$env:RUNNER_TEMP/nul-probe.log"
+          exit $LASTEXITCODE
+      - name: Run the original offline compiler test
+        if: ${{ !cancelled() }}
+        run: |
+          go test -trimpath -v -count=1 -run '^TestGrantedGoToolchainRunsOfflineStandardLibraryTests$' ./internal/sandbox | Tee-Object -FilePath "$env:RUNNER_TEMP/offline-go-test.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -Path "$env:RUNNER_TEMP/offline-go-test.log" -Pattern '^--- PASS: TestGrantedGoToolchainRunsOfflineStandardLibraryTests ')) {
+            throw 'The original Go toolchain test did not run to completion.'
+          }
+      - name: Upload diagnostic results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nul-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/nul-probe.log
+            ${{ runner.temp }}/offline-go-test.log
+          if-no-files-found: warn
