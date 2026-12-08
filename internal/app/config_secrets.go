@@ -12,7 +12,7 @@ import (
 	"runtime"
 
 	"github.com/afterlune/lune/internal/settings"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 	"github.com/go-keyring/keyring"
 )
 

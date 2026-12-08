@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // reasoningEffortOptions returns the selectable reasoning-effort levels in display order.

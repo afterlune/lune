@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func TestApplySessionModelProfilePreservesSettingsAndRejectsUnknownProfile(t *testing.T) {

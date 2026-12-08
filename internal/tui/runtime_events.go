@@ -7,8 +7,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/afterlune/lune/internal/mcpnotice"
-	core "github.com/afterlune/luneCore"
-	publictool "github.com/afterlune/luneCore/tool"
+	core "github.com/afterlune/lune/core"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 // handleRuntimeEvent processes incoming runtime events from Core.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // TestRestoreSuppressesUsageChurn keeps the footer metrics frozen while Core

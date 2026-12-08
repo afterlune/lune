@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"time"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // attentionMinTurnDuration is the shortest completed turn that warrants a

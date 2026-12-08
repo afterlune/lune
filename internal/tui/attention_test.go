@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func newAttentionTestModel(buf *bytes.Buffer) *tuiModel {

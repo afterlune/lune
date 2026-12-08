@@ -20,7 +20,7 @@ import (
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/toolchains"
 	"github.com/afterlune/lune/internal/tui"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // maxPipedStdinBytes limits the maximum data read from standard input pipe (10 MB).

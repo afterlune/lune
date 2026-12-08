@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/internal/a2a"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 var runA2AServer = serveA2A

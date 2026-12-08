@@ -1,36 +1,21 @@
 # 工程维护
 
-本文是 Lune（前端宿主仓）的维护入口。Go 版本以根目录 `go.mod` 的 `go` 指令为准。
+本文是 Lune 应用与 Core 的维护入口。Go 版本以根目录 `go.mod` 的 `go` 指令为准。
 
 ## Go 模块与工作区
 
-`lune` 通过 `go.mod` 固定 `luneCore` 版本。开发者可以在本机使用未跟踪的 `go.work` 联调兄弟目录中的 `luneCore`；提交前用 `GOWORK=off` 验证，确保验证的是 `go.mod` 固定的版本。根目录的 `go test ./...` 只测试当前前端仓库，不会运行 `luneCore` 的测试。
+根目录的 `go.work` 包含应用、Core、PostgreSQL 和 Redis 四个模块。常规开发使用工作区直接联调；根目录的 `go test ./...` 只覆盖应用模块。对各模块分别运行测试：
 
-在 Windows 上运行完整的 Lune 验证：
-
-```powershell
-$env:GOWORK = 'off'
-go vet -unsafeptr=false ./...
+```sh
 go test -trimpath ./...
-./scripts/build.ps1
+go -C core test -trimpath ./...
+go -C core/adapters/postgres test -trimpath ./...
+go -C core/adapters/redis test -trimpath ./...
 ```
 
-Windows 上的 vet 仅关闭 `unsafeptr` 分析器：ConPTY 测试按 Win32 API 契约将不透明 `HPCON` 句柄作为 `lpValue` 传入；其余分析器仍会检查全部 Go 包。
+为 PostgreSQL 集成测试提供 `LUNE_TEST_POSTGRES_DSN` 指向独立测试库。Windows 的 Lune vet 使用 `go vet -unsafeptr=false ./...`，ConPTY 测试按 Win32 API 契约使用不透明句柄。脚本默认使用仓库工作区；设置 `GOWORK=off` 可以验证已发布的固定依赖。
 
-提交前运行 `gofmt -l .` 确认输出为空，需要格式化时运行 `gofmt -w .`。若本机同时检出 `luneCore`，可单独运行其测试：
-
-```powershell
-go -C ..\luneCore test -trimpath -count=1 -p 1 ./...
-```
-
-在 Linux 上验证全部包：
-
-```bash
-GOWORK=off go vet ./...
-GOWORK=off go test -trimpath ./...
-```
-
-Linux 本机运行 `./scripts/build-linux.sh` 会默认使用 `go.mod` 固定的 `luneCore` 版本，在 `bin/` 生成本机程序，并在 `bin/linux-amd64`、`bin/linux-arm64` 生成对应交叉构建产物；需要联调本地 `luneCore` 时，可显式设置 `GOWORK`。如果 Go 不在 `PATH`，可通过 `GO=/path/to/go` 或 `GOROOT=/path/to/go-root` 指定安装位置。
+发布顺序为 Core（`core/vX.Y.Z`）、需要发布的适配器（`core/adapters/<name>/vX.Y.Z`）、Lune（`vX.Y.Z`）。在仓库之外、关闭工作区后消费实际标签；用 `GOWORK=off` 构建发行产物。不要把本地目录写入模块 replace。 在 Linux 上运行 `./scripts/build-release.sh vX.Y.Z` 生成三套 CLI 压缩包和 `SHA256SUMS`。
 
 ## 依赖更新
 
@@ -40,7 +25,7 @@ Linux 本机运行 `./scripts/build-linux.sh` 会默认使用 `go.mod` 固定的
 $env:GOWORK = 'off'
 go list -m -u all
 go get -u ./...
-go get github.com/afterlune/luneCore@main
+go get github.com/afterlune/lune/core@latest
 go mod tidy
 ```
 
@@ -122,9 +107,6 @@ lune migrate --state-dir /absolute/path/to/.lune
 Core 的 `Close(ctx)`、`SessionRuntime.Close(ctx)`、`Interrupt(ctx, id)` 和
 `ResolveApprovalDecision(ctx, id, decision)` 均接收调用上下文。`Interrupt` 返回 `(accepted, error)`；
 布尔授权接口已删除，调用方明确选择本次允许、会话允许或拒绝。进入资源关闭阶段后，超时只结束调用方等待，单一清理过程继续运行；MCP 操作和 transport 退出前保持存储打开，完成后自动关闭存储。可再次调用 Close 等待同一清理结果。关闭期间禁止接受新工作。自定义 provider/tool 仍须配合 context 取消。
-
-发布此跨仓库改动时，先发布 luneCore，再更新 Lune 的固定依赖版本并运行 `GOWORK=off` 检查。
-本地联调允许使用未跟踪的 go.work；不要提交指向本地目录的 replace，也不要伪造未发布的 pseudo-version。
 
 队列协调或结果提交失败时会停止 drain，并通过 WaitTurn 返回临时错误；队列和 checkpoint 保留，
 没有自动重试计时器。修复存储问题后，重新打开会话或重新调用 WaitTurn 触发协调；已完成的

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func runMigration(args []string, stdout, stderr io.Writer) error {

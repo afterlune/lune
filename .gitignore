@@ -14,8 +14,6 @@
 /desktop/out-electron/
 /desktop/release/
 /desktop/resources/bin/
-/go.work
-/go.work.sum
 /go.pinned.mod
 /go.pinned.sum
 /diag

@@ -3,7 +3,7 @@ package tui
 import (
 	"context"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func applySessionModelProfile(ctx context.Context, client *core.Core, sessionID, profile string) error {

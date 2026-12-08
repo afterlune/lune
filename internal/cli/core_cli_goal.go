@@ -7,7 +7,7 @@ import (
 	"io"
 
 	"github.com/afterlune/lune/internal/goalcmd"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 type cliGoalRuntime interface {

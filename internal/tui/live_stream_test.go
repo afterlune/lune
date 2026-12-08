@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func TestRunStateStreamsIntoBoundedTailAndKeepsCanonicalText(t *testing.T) {

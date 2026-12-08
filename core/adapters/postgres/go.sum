@@ -1,3 +1,5 @@
+github.com/afterlune/lune/core v0.1.2 h1:h2pZaioKg2BOyJO9ON5PZqbc226pyd2S+e3VoFVtx3E=
+github.com/afterlune/lune/core v0.1.2/go.mod h1:92WxKgZclH/3R1+pW2MztffkpPN/qHv968wiUSrYt88=
 github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2 h1:1hQcmki2TIYxIITxX5CAl2xdwG2OJGu946sNvpobcsY=
 github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2/go.mod h1:g/zTNsXgAPngolhqeeJVBMEaWuRRVjJgGttDNnAayw0=
 github.com/danieljoos/wincred v1.2.3 h1:v7dZC2x32Ut3nEfRH+vhoZGvN72+dQ/snVXo/vMFLdQ=

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // handleCompactionEvent keeps the footer honest while Core compacts the context:

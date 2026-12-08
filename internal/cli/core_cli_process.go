@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 	"io"
 	"strconv"
 	"strings"

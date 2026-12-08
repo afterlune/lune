@@ -3,7 +3,7 @@ package tui
 import (
 	"testing"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // A mode this build does not know must not preselect read-only: pressing Enter in

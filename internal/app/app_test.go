@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/internal/settings"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func TestUseTUIRequiresBothStreamsToBeTerminals(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // sessionUsage owns every token counter and context-window number the footer,

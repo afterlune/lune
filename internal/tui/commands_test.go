@@ -15,7 +15,7 @@ import (
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/workspacereview"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 	"github.com/charmbracelet/x/ansi"
 )
 

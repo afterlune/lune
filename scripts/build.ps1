@@ -20,7 +20,7 @@ $originalGowork = $env:GOWORK
 New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
 Push-Location $workspaceRoot
 try {
-	if ([string]::IsNullOrWhiteSpace($env:GOWORK)) { $env:GOWORK = 'off' }
+	if ([string]::IsNullOrWhiteSpace($env:GOWORK)) { $env:GOWORK = Join-Path $workspaceRoot 'go.work' }
 	$webTags = @()
 	if ($env:LUNE_EMBED_WEB -eq '1') {
 		Push-Location (Join-Path $workspaceRoot 'desktop')
@@ -36,7 +36,7 @@ try {
 		$webTags = @('-tags', 'lune_web')
 	}
 	$ldflags = '-s -w'
-	& go build -trimpath -ldflags $ldflags -o $helperPath github.com/afterlune/luneCore/cmd/lune-sandbox
+	& go build -trimpath -ldflags $ldflags -o $helperPath github.com/afterlune/lune/core/cmd/lune-sandbox
 	if ($LASTEXITCODE -ne 0) { throw 'Could not build lune-sandbox.' }
 
 	& go build -trimpath @webTags -ldflags $ldflags -o $appPath ./cmd
@@ -49,7 +49,7 @@ try {
 		$targetDirectory = Join-Path $linuxOutputDirectory "linux-$linuxArchitecture"
 		New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null
 
-		& go build -trimpath -ldflags $ldflags -o (Join-Path $targetDirectory 'lune-sandbox') github.com/afterlune/luneCore/cmd/lune-sandbox
+		& go build -trimpath -ldflags $ldflags -o (Join-Path $targetDirectory 'lune-sandbox') github.com/afterlune/lune/core/cmd/lune-sandbox
 		if ($LASTEXITCODE -ne 0) { throw "Could not build Linux lune-sandbox ($linuxArchitecture)." }
 
 		& go build -trimpath @webTags -ldflags $ldflags -o (Join-Path $targetDirectory 'lune') ./cmd

@@ -1,0 +1,58 @@
+name: Lune
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+            core/adapters/*/go.sum
+      - if: runner.os == 'Linux'
+        run: go vet ./...
+      - if: runner.os == 'Windows'
+        run: go vet -unsafeptr=false ./...
+      - run: go test -trimpath -count=1 ./...
+
+  adapters:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: lune
+          POSTGRES_PASSWORD: lune
+          POSTGRES_DB: lune_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U lune -d lune_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            core/go.sum
+            core/adapters/*/go.sum
+      - run: go -C core/adapters/postgres test -trimpath -count=1 ./...
+        env:
+          LUNE_TEST_POSTGRES_DSN: 'postgres://lune:lune@localhost:${{ job.services.postgres.ports[5432] }}/lune_test?sslmode=disable'
+      - run: go -C core/adapters/redis test -trimpath -count=1 ./...

@@ -13,7 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/settings"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // AutocompleteMode distinguishes between slash command suggestions and @ file mentions.

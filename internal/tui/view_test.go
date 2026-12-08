@@ -12,8 +12,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
-	core "github.com/afterlune/luneCore"
-	publictool "github.com/afterlune/luneCore/tool"
+	core "github.com/afterlune/lune/core"
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/charmbracelet/x/ansi"
 )
 

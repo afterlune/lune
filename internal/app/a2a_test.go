@@ -4,7 +4,7 @@ import (
 	"io"
 	"testing"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func TestA2AListenAuthenticationBoundary(t *testing.T) {

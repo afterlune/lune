@@ -3,7 +3,7 @@ package settings
 import (
 	"context"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 const DefaultReasoningEffort = "max"

@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 type coreCLIApplication struct{ *core.Core }

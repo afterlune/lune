@@ -3,7 +3,7 @@ package tui
 import (
 	"context"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // modalKind identifies the single overlay that owns the keyboard. Cards that

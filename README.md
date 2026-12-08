@@ -1,6 +1,9 @@
 # Lune
 
-`Lune` 是 Agent 引擎 [`luneCore`](https://github.com/afterlune/luneCore) 的宿主前端：全屏 TUI、行式 CLI 与 A2A 1.0 JSON-RPC 服务端。前端只负责展示、输入与本地设置；Agent 图编排、模型调用、工具执行、会话持久化与权限沙箱都在 `luneCore` 中完成。
+Lune 是可在终端运行的 Agent，提供交互式 TUI、行式 CLI、Web 工作台及 A2A 服务。任务可以暂停等待审批，在进程重启后继续执行。
+
+- **使用 Lune** · 从 [Releases](https://github.com/afterlune/lune/releases/latest) 下载对应系统和架构的压缩包，将 `lune` 和 `lune-sandbox` 一起解压。复制 [示例配置](config.example.json)，填入模型配置，然后在项目目录运行 `lune`。配置位置见[用户配置与凭证](docs/maintenance.md#用户配置与凭证)。
+- **嵌入 Core** · 运行 `go get github.com/afterlune/lune/core@latest`。从 [Core 快速上手](core/README.md) 查看 Go API、独立运行时和无需密钥的审批恢复演示。
 
 ## 前端与数据位置
 
@@ -41,7 +44,7 @@ go vet -unsafeptr=false ./...
 go test -trimpath ./...
 ```
 
-仓库不配置 CI，提交前请在本机运行上述验证，完整命令见 [`docs/maintenance.md`](docs/maintenance.md)。
+CI 分别运行应用、Core 和适配器测试，完整命令见 [`docs/maintenance.md`](docs/maintenance.md)。
 
 ## 按需 Lune A2A 容器
 

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func isLeadMainUsage(agentID string, purpose core.UsagePurpose) bool {

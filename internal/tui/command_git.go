@@ -8,7 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/afterlune/lune/internal/terminaltext"
 	"github.com/afterlune/lune/internal/workspacereview"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // errWorkspaceGitTimeout is the shared timeout sentinel used by Git viewers.

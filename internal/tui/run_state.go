@@ -6,7 +6,7 @@ import (
 	"time"
 
 	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 const liveMarkdownTailLines = 32

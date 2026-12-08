@@ -13,8 +13,8 @@ import (
 
 	"github.com/afterlune/lune/internal/terminaltext"
 
-	core "github.com/afterlune/luneCore"
-	publictool "github.com/afterlune/luneCore/tool"
+	core "github.com/afterlune/lune/core"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func resolveCLIApproval(ctx context.Context, runtime cliRuntime, request core.ApprovalRequest, workspace string, keys <-chan cliInputEvent, stderr io.Writer) error {

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 const Usage = "/goal [--tokens N] <objective> | edit <objective> | budget <N|off> | pause | resume | clear"

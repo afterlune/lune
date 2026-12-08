@@ -1,12 +1,12 @@
 # Core-backed TUI
 
-The command entry point delegates process setup to `internal/app`. The app selects either the line-oriented CLI (`internal/cli`) or the Bubble Tea interface (`internal/tui`), creates one `luneCore` client, and closes it after the selected frontend exits. Both frontends are hosts for `luneCore`; neither runs an agent loop or owns tool execution.
+The command entry point delegates process setup to `internal/app`. The app selects either the line-oriented CLI (`internal/cli`) or the Bubble Tea interface (`internal/tui`), creates one Core client, and closes it after the selected frontend exits. Both frontends are hosts for Core; neither runs an agent loop or owns tool execution.
 
 For detailed interface design, layout, keyboard shortcuts, and interaction life-cycle, see the root specification [TUI.md](../TUI.md).
 
 ## Runtime boundary
 
-- `internal/tui` uses the `luneCore` client for workspace and session management.
+- `internal/tui` uses the Core client for workspace and session management.
 - `SessionRuntime` handles turn submission, waiting, events, interruption, recovery, and user decisions for one session.
 - `Run` starts a draft session: launching the TUI or running `/new` persists nothing, and the first submitted message creates the Core session (applying deferred title/model/effort choices) before its runtime is opened. Core events are then projected into the Bubble Tea view.
 - The line-oriented CLI owns prompt input, commands, keyboard interruption, and approval prompts in `internal/cli`; it uses the same session runtime API.
@@ -85,4 +85,4 @@ go test -trimpath ./...
 
 The footer's `Cache: … session` is the weighted cumulative cache rate for all usage in the session, while tool categories accumulate across turns and restarts. `/context` shows the latest main-agent request's cached and uncached input, request ID, attempt and locally observed prompt changes. Local changes describe request mutations, not provider cache eviction reasons. Plan and permission toggles still filter visible tools by metadata and may change the tool declarations sent to the provider.
 
-Core keeps fixed rules in Instructions and appends changing runtime guidance as model-only history snapshots. These snapshots never appear as user messages in the transcript. Permissions and approvals remain enforced by Core. The sibling `luneCore` repository includes an opt-in API smoke test (`internal/runtime/cache_api_smoke_test.go`) that runs in an isolated workspace and never copies credentials into reports.
+Core keeps fixed rules in Instructions and appends changing runtime guidance as model-only history snapshots. These snapshots never appear as user messages in the transcript. Permissions and approvals remain enforced by Core. The `core` module includes an opt-in API smoke test (`internal/runtime/cache_api_smoke_test.go`) that runs in an isolated workspace and never copies credentials into reports.

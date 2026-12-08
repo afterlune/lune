@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func (m *tuiModel) markRunningSubagentsAndToolsDone() {

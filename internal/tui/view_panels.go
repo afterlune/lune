@@ -8,7 +8,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 	"github.com/charmbracelet/x/ansi"
 )
 

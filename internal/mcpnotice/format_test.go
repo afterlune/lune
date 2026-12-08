@@ -3,7 +3,7 @@ package mcpnotice
 import (
 	"testing"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func TestFormat(t *testing.T) {

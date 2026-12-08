@@ -14,7 +14,7 @@ import (
 	"github.com/afterlune/lune/internal/mcpnotice"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // RunOneShot executes a single prompt non-interactively, streaming events to stdout/stderr.

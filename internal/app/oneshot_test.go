@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	publicmodel "github.com/afterlune/luneCore/model"
+	core "github.com/afterlune/lune/core"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 type oneShotTestRuntime struct {

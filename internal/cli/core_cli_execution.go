@@ -13,8 +13,8 @@ import (
 	"github.com/afterlune/lune/internal/assistanttext"
 	"github.com/afterlune/lune/internal/mcpnotice"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/luneCore"
-	publictool "github.com/afterlune/luneCore/tool"
+	core "github.com/afterlune/lune/core"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func respondCoreWithKeys(ctx context.Context, runtime cliRuntime, workspace string, request core.TurnRequest, watchKeys keyEventWatcher, stderr io.Writer) (core.TurnResult, error, bool) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/internal/slashcmd"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // AppVersion represents the current application release version.

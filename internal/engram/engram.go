@@ -2,7 +2,7 @@
 // automatic memory workflow.
 package engram
 
-import core "github.com/afterlune/luneCore"
+import core "github.com/afterlune/lune/core"
 
 const ServerName = "engram"
 

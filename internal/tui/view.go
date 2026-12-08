@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/afterlune/lune/internal/terminaltext"
 	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/charmbracelet/x/ansi"
 )
 

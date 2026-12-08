@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func Format(change core.MCPOverrideChange) string {

@@ -5,7 +5,7 @@ import (
 	"io"
 	"os"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // LaunchOptions configures initial CLI session settings.

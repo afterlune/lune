@@ -7,7 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/afterlune/lune/internal/settings"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // bindSessionRuntime loads a complete replacement snapshot before switching session state.

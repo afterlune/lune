@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // TestSessionUsageRestoreIsFinal covers the rule that the footer metrics must be

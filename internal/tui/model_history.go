@@ -8,7 +8,7 @@ import (
 
 	"github.com/afterlune/lune/internal/assistanttext"
 	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // transcriptFromHistory restores conversation transcript entries from stored JSON history.

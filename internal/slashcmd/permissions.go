@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // permissionModes lists the accepted permission modes in display order. The

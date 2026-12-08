@@ -104,17 +104,9 @@ Electron 主进程持有远程令牌，并通过 context-isolated preload 暴露
 
 ## Core 版本
 
-桌面本机模式依赖 `luneCore/cmd/lune-core` 和 `luneCore/cmd/lune-sandbox`。根目录 `go.mod` 固定到包含会话级权限和共享工作区审查接口的 `luneCore` revision `de756634c657`。默认构建脚本使用该固定版本，可在独立检出中构建。构建脚本优先使用干净且恰好位于固定 revision 的兄弟 Core 检出，否则从固定 Go module source 构建。不要加入本地路径 `replace`。Runtime Protocol 约定保存在 Core 仓库的 `docs/runtime-protocol-v1.md`。
+桌面本机模式会同时构建同仓的 `lune-core`、`lune-sandbox` 和 `lune-pty`。`npm run build:core` 默认使用当前检出的 Core 源码；桌面打包会关闭 Go 工作区并从根模块下载固定的 Core 版本。运行时协议见 [Runtime Protocol](../core/docs/runtime-protocol-v1.md)。
 
-同一工作区中开发尚未固定到 `go.mod` 的 Core 功能时，使用 `LUNE_CORE_DIR` 显式指定 checkout：
-
-```sh
-cd desktop
-LUNE_CORE_DIR="$(realpath ../../luneCore)" npm run build:core
-npm run dev
-```
-
-本地打包可对 `package:linux` 或 `package:windows` 设置相同的 `LUNE_CORE_DIR`。远程模式需要连接支持扩展的 Core 才会启用扩展入口。
+远程模式需要连接支持扩展的 Core 才会启用扩展入口。
 
 
 ## 本地验收记录
@@ -143,7 +135,7 @@ Core 的 WSS 测试检查了过期回退预览、Plan 工具筛选、逐项取�
 
 ### 默认 Core 与窄屏会话验收
 
-在没有兄弟 Core 检出的临时目录，以 `GOWORK=off` 从 `go.mod` 下载固定模块并打包 Linux AppImage。随包 Core 和沙箱辅助程序与构建输出一致。本机 stdio 模式已验证 Plan、附件发送和带附件分叉，另用旧版 Core 验证基础聊天和扩展入口的能力协商。
+在独立检出的临时目录，以 `GOWORK=off` 从 `go.mod` 下载固定模块并打包 Linux AppImage。随包 Core 和沙箱辅助程序与构建输出一致。本机 stdio 模式已验证 Plan、附件发送和带附件分叉，另用旧版 Core 验证基础聊天和扩展入口的能力协商。
 
 360px Chromium 页面和 Electron 紧凑窗口均通过会话分页、归档正文搜索、切换和新建、Esc 关闭、焦点返回与深色主题检查。Web 上还验证了列表过期时在抽屉内显示错误，以及抽屉打开时对话继续执行。Electron 重新载入后能恢复紧凑窗口状态并返回宽屏侧栏。Windows 安装包验收挂起。
 

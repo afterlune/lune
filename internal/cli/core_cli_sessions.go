@@ -14,7 +14,7 @@ import (
 
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func handleCoreCLIExport(client cliCore, sessionID, line string, stdout, stderr io.Writer) {

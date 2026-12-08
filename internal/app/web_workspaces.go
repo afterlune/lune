@@ -24,8 +24,8 @@ import (
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/runtimehost"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/runtimehost"
 )
 
 var errWebConfigRequired = errors.New("configure a model provider and default model in Settings before opening a workspace")

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 	"github.com/charmbracelet/x/ansi"
 )
 
