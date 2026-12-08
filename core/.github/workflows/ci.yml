@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - name: Verify approval recovery across processes
+        shell: bash
+        run: |
+          demo_dir=$(mktemp -d)
+          go run ./examples/approval-restart start "$demo_dir"
+          go run ./examples/approval-restart resume "$demo_dir"
+      - run: go test -trimpath ./... -count=1 -p 1
+      - name: Race-check runtime and tool lifecycle
+        if: runner.os == 'Linux'
+        run: go test -race -trimpath -p 1 ./cmd/lune-core ./internal/rpcserver ./internal/runtime ./internal/tool ./internal/command ./internal/mcp
+      - name: Build standalone Core
+        run: go build -trimpath -o "${{ runner.temp }}/lune-core${{ matrix.os == 'windows-latest' && '.exe' || '' }}" ./cmd/lune-core
+      - name: Build sandbox helper
+        run: go build -trimpath -o "${{ runner.temp }}/lune-sandbox${{ matrix.os == 'windows-latest' && '.exe' || '' }}" ./cmd/lune-sandbox
+      - name: Scan Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

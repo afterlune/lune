@@ -1,0 +1,2 @@
+# Preserve the existing CRLF convention in this file during whitespace checks.
+internal/mcp/stdio.go whitespace=cr-at-eol

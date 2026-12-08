@@ -1,0 +1,553 @@
+// Package runtime implements the embedded agent runtime exposed by Core.
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"github.com/afterlune/luneCore/internal/agentgraph"
+	"github.com/afterlune/luneCore/internal/agentruntime"
+	commandruntime "github.com/afterlune/luneCore/internal/command"
+	projectconfig "github.com/afterlune/luneCore/internal/config"
+	"github.com/afterlune/luneCore/internal/mcpapi"
+	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/luneCore/internal/stateformat"
+	"github.com/afterlune/luneCore/internal/tool"
+	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/luneCore/storage"
+	publictool "github.com/afterlune/luneCore/tool"
+	graph "github.com/afterlune/luneGraph"
+	"github.com/afterlune/luneGraph/checkpoint"
+	"github.com/afterlune/luneGraph/checkpoint/sqlite"
+)
+
+// Config constructs an embedded runtime. ProjectConfig, when supplied, is the
+// complete project configuration and prevents config.json from being read.
+// Without it, project settings are loaded from config.json. ModelConfig and
+// MaxParallelAgents overlay the matching catalog and runtime values.
+type Config struct {
+	Workspace string
+	StateDir  string
+	// ExclusiveState reserves StateDir for an independently managed Core process.
+	ExclusiveState bool
+	// Logger receives structured logs from this Core and its internal components.
+	// When nil, New captures slog.Default() for the Core's lifetime.
+	Logger            *slog.Logger
+	ProjectConfig     *projectconfig.ProjectConfig
+	ModelConfig       *publicmodel.Config
+	MaxParallelAgents int
+	// RestoreEnabledMCP restores and persists enabled MCP servers across Core
+	// instances. Leave disabled when workspace configuration or state is
+	// controlled by the project rather than the host.
+	RestoreEnabledMCP bool
+	// MCPFactory replaces the MCP manager supplied by the public constructor.
+	MCPFactory       mcpapi.Factory
+	ModelProviders   map[string]publicmodel.Provider
+	ProtocolAdapters []publicmodel.ProtocolAdapter
+	Tools            []publictool.Registration
+	CommandExecutor  publictool.CommandExecutor
+	Commands         CommandOptions
+	// CommandToolchainPaths grants command sandboxes read and execute access to
+	// host-owned toolchain directories. It is intentionally empty by default and
+	// is not loaded from the shared ProjectConfig.
+	CommandToolchainPaths []string
+	// SandboxHelperPath optionally selects the lune-sandbox companion binary.
+	// When empty, Core searches beside the host executable and then PATH.
+	SandboxHelperPath string
+	// Deprecated: local commands now always run through the kernel sandbox.
+	AllowLocalCommand bool
+	Execution         ExecutionOptions
+	// PersonalInstructions supplies user-level guidance shared by this Core's sessions.
+	// New tasks snapshot the text for recovery; changes require creating a new Core.
+	PersonalInstructions string
+	Memory               MemoryConfig
+	// MaxConcurrentCallbacks caps callback work across all sessions in this Core.
+	MaxConcurrentCallbacks int
+	// BrowserOpener customizes how authorization and interaction URLs are opened.
+	// When nil, Core defaults to the host operating system browser.
+	BrowserOpener mcpapi.BrowserOpener
+	// CredentialStorage customizes where OAuth credentials are saved and loaded.
+	// When nil, Core defaults to the operating system keyring.
+	CredentialStorage mcpapi.CredentialStorage
+
+	// SessionStore overrides the durable session, queue, tool-invocation, and
+	// runtime-event store. When nil, Core defaults to local SQLite in StateDir.
+	SessionStore storage.SessionStore
+	// GraphStore overrides the checkpoint backend. When nil, Core defaults to
+	// local SQLite in StateDir.
+	GraphStore storage.GraphStore
+	// EventBroker overrides cross-instance live delta and durable wakeup
+	// fan-out. When nil, Core uses process-local channels.
+	EventBroker storage.EventBroker
+	// LeaseGuard overrides local file locks for distributed session ownership.
+	LeaseGuard storage.LeaseGuard
+	// ControlChannel delivers cross-instance interrupt and queue wakeups.
+	ControlChannel storage.ControlChannel
+	// PermissionPolicy overrides built-in tool authorization decisions while
+	// preserving durable approval continuations and session grants.
+	PermissionPolicy publictool.PermissionPolicy
+	// ToolInterceptors wrap authorized tool executions inside Core's idempotency
+	// boundary.
+	ToolInterceptors []publictool.Interceptor
+	// SubagentScheduler overrides subagent concurrency, routing, and optional
+	// per-branch model providers.
+	SubagentScheduler SubagentScheduler
+	// ContextCompactor overrides context compaction (and optionally trigger thresholds).
+	ContextCompactor ContextCompactor
+	// InstructionProvider overrides workspace instruction discovery on task start and tool calls.
+	InstructionProvider InstructionProvider
+	// RuntimeContextBuilder overrides system prompt and runtime context assembly.
+	RuntimeContextBuilder RuntimeContextBuilder
+	// ModelRetryPolicy overrides model failure classification, backoff, and recovery pause rules.
+	ModelRetryPolicy ModelRetryPolicy
+}
+
+// MemoryConfig controls workspace memory integration via the default engram MCP
+// server. Memory is enabled by default; set Disabled to exclude the default
+// engram MCP server.
+type MemoryConfig struct {
+	Disabled bool
+}
+
+type runtimeSnapshot struct {
+	models               *model.ProviderCatalog
+	team                 *teamExecutor
+	attachmentLimits     projectconfig.AttachmentLimits
+	taskDefaults         taskSettings
+	executionDefaults    ExecutionOptions
+	personalInstructions string
+	mcpServers           map[string]projectconfig.MCPServerConfig
+	memoryDisabled       bool
+	modelConfig          *publicmodel.Config
+	resolvedModelConfig  model.Config
+	modelProviders       map[string]publicmodel.Provider
+	protocolAdapters     []publicmodel.ProtocolAdapter
+	maxParallelAgents    int
+	hostExecution        ExecutionOptions
+}
+
+type Core struct {
+	commands    *commandruntime.Manager
+	logger      *slog.Logger
+	workspace   string
+	stateDir    string
+	registry    *tool.Registry
+	runtime     *agentruntime.Responder
+	configState atomic.Pointer[runtimeSnapshot]
+	mcpManager     mcpapi.Manager
+	checkpoints    graphCheckpointStore
+	sessions       storage.SessionStore
+	ownCheckpoints bool
+	ownSessions    bool
+	eventBroker       storage.EventBroker
+	leaseGuard        storage.LeaseGuard
+	controlChannel      storage.ControlChannel
+	stopControl         func()
+	subagentScheduler   SubagentScheduler
+	compactor           ContextCompactor
+	instructionProvider InstructionProvider
+	contextBuilder      RuntimeContextBuilder
+	retryPolicy         ModelRetryPolicy
+	// configMu serializes ReloadConfig and initial snapshot transitions.
+	configMu        sync.Mutex
+	callbackLimiter *graph.Limiter
+	// liveExecutions keeps warm Graph handles for Advance; checkpoints remain
+	// the recovery source after process restart.
+	liveExecutions map[string]*graph.Execution[agentgraph.State]
+	sessionLocks   map[string]*sessionLockEntry
+	stateLock      *session.FileLock
+
+	mu                  sync.RWMutex
+	goalMu              sync.Mutex
+	goalSessions        map[string]goalSessionConfig
+	goalRuns            map[string]goalExecution
+	eventHubMu          sync.Mutex
+	runtimeConfigMu     sync.RWMutex
+	stateSnapshot       atomic.Pointer[taskStateSnapshot]
+	active              TaskState
+	activeTasks         map[string]TaskState
+	taskCancels         map[string]context.CancelFunc
+	approvals           map[string]pendingApproval
+	interactions        map[string]pendingInteraction
+	interactiveSessions map[string]bool
+	eventHubs           map[string]*sessionEventHub
+	queueDraining       map[string]bool
+	steeringExecutions  map[string]string
+	queueMutationMu     sync.Mutex
+	turnWaiters         map[string]chan turnResult
+	executionRuns       map[string]chan struct{}
+	interruptRequests   map[string]bool
+	// finishingExecutions records whether cancellation was accepted before finishing.
+	finishingExecutions   map[string]bool
+	commandToolchainPaths []string
+	queueDrainWG          sync.WaitGroup
+	sessionOps            sync.WaitGroup
+	closed                bool
+	closing               bool
+	preserveOnClose       bool
+	shutdownDrainErr      error
+	closeAttempt          chan struct{}
+	closeDone             chan struct{}
+	closeErr              error
+}
+
+// RegistryFactory creates a workspace registry with the supplied tools.
+type RegistryFactory func(string, ...tool.RegistryOptions) (*tool.Registry, error)
+
+func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, err error) {
+	factory := config.MCPFactory
+	config.ProtocolAdapters = slices.Clone(config.ProtocolAdapters)
+	config.ModelProviders = maps.Clone(config.ModelProviders)
+	logger := config.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if config.Commands.Timeout < 0 || config.Commands.MaxConcurrent < 0 {
+		return nil, errors.New("command limits must not be negative")
+	}
+	if err := validateExecutionOptions(config.Execution); err != nil {
+		return nil, fmt.Errorf("invalid execution defaults: %w", err)
+	}
+	if config.MaxConcurrentCallbacks < 0 {
+		return nil, errors.New("maximum concurrent callbacks must not be negative")
+	}
+	var callbackLimiter *graph.Limiter
+	if config.MaxConcurrentCallbacks > 0 {
+		callbackLimiter, err = graph.NewLimiter(config.MaxConcurrentCallbacks)
+		if err != nil {
+			return nil, fmt.Errorf("create callback limiter: %w", err)
+		}
+	}
+	workspace := config.Workspace
+	if workspace == "" {
+		workspace, err = os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("get workspace: %w", err)
+		}
+	}
+	workspace, err = filepath.Abs(workspace)
+	if err != nil {
+		return nil, fmt.Errorf("resolve workspace: %w", err)
+	}
+	config.CommandToolchainPaths, err = normalizeCommandToolchainPaths(config.CommandToolchainPaths)
+	if err != nil {
+		return nil, err
+	}
+	stateDir := config.StateDir
+	if stateDir == "" {
+		stateDir = filepath.Join(workspace, ".lune")
+	}
+	stateDir, err = filepath.Abs(stateDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve state directory: %w", err)
+	}
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		return nil, fmt.Errorf("create state directory: %w", err)
+	}
+	var stateLock *session.FileLock
+	if config.LeaseGuard == nil {
+		if config.ExclusiveState {
+			stateLock, err = stateformat.OpenExclusive(stateDir)
+			if err != nil {
+				return nil, fmt.Errorf("reserve state directory exclusively: %w", err)
+			}
+		} else {
+			stateLock, err = stateformat.Open(stateDir)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	keepStateLock := false
+	defer func() {
+		if !keepStateLock && stateLock != nil {
+			_ = stateLock.Close()
+		}
+	}()
+	projectConfig, err := projectconfig.LoadRegistered(workspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, factory != nil)
+	if err != nil {
+		return nil, err
+	}
+	hostTools, err := tool.StartupToolRegistrations(config.Tools)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := registryFactory(workspace, tool.RegistryOptions{
+		Tools: hostTools, CommandExecutor: config.CommandExecutor, AllowLocalCommands: config.AllowLocalCommand,
+		SandboxHelperPath: config.SandboxHelperPath, CommandToolchainPaths: config.CommandToolchainPaths,
+		ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(), Logger: logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	closeRegistry := true
+	defer func() {
+		if closeRegistry {
+			_ = registry.Close()
+		}
+	}()
+	resolvedModelConfig := projectConfig.ModelConfig()
+	adapters := config.ProtocolAdapters
+	models, err := model.NewProviderCatalogWithHostProviders(resolvedModelConfig, config.ModelProviders, adapters)
+	if err != nil {
+		return nil, err
+	}
+	var checkpoints graphCheckpointStore
+	ownCheckpoints := false
+	if config.GraphStore != nil {
+		checkpoints = newJSONGraphStore(config.GraphStore)
+	} else {
+		sqliteCheckpoints, openErr := sqlite.Open[agentgraph.State](context.Background(), filepath.Join(stateDir, stateformat.CheckpointFile), checkpoint.JSON[agentgraph.State]{})
+		if openErr != nil {
+			return nil, fmt.Errorf("open task checkpoints: %w", openErr)
+		}
+		checkpoints = sqliteCheckpoints
+		ownCheckpoints = true
+	}
+	closeCheckpoints := ownCheckpoints
+	defer func() {
+		if closeCheckpoints && checkpoints != nil {
+			_ = checkpoints.Close()
+		}
+	}()
+	var sessions storage.SessionStore
+	ownSessions := false
+	if config.SessionStore != nil {
+		sessions = config.SessionStore
+	} else {
+		sqliteSessions, openErr := session.Open(filepath.Join(stateDir, "sessions.db"))
+		if openErr != nil {
+			return nil, openErr
+		}
+		sessions = sqliteSessions
+		ownSessions = true
+	}
+	closeSessions := ownSessions
+	defer func() {
+		if closeSessions && sessions != nil {
+			_ = sessions.Close()
+		}
+	}()
+	executionDefaults := config.Execution
+	if executionDefaults.MaxTeamChildrenPerAgent == 0 {
+		executionDefaults.MaxTeamChildrenPerAgent = projectConfig.Runtime.MaxTeamChildrenPerAgent
+	}
+	if executionDefaults.MaxTeamChildrenPerAgent == 0 {
+		executionDefaults.MaxTeamChildrenPerAgent = agentgraph.DefaultMaxTeamChildrenPerAgent
+	}
+	if executionDefaults.MaxTeamDepth == 0 {
+		executionDefaults.MaxTeamDepth = projectConfig.Runtime.MaxTeamDepth
+	}
+	if executionDefaults.MaxTeamDepth == 0 {
+		executionDefaults.MaxTeamDepth = agentgraph.DefaultMaxTeamDepth
+	}
+	c := &Core{
+		logger:                logger,
+		workspace:             workspace,
+		stateDir:              stateDir,
+		stateLock:             stateLock,
+		registry:              registry,
+		checkpoints:           checkpoints,
+		sessions:              sessions,
+		ownCheckpoints:        ownCheckpoints,
+		ownSessions:           ownSessions,
+		eventBroker:           config.EventBroker,
+		leaseGuard:            config.LeaseGuard,
+		controlChannel:        config.ControlChannel,
+		subagentScheduler:     config.SubagentScheduler,
+		compactor:             config.ContextCompactor,
+		instructionProvider:   config.InstructionProvider,
+		contextBuilder:        config.RuntimeContextBuilder,
+		retryPolicy:           config.ModelRetryPolicy,
+		callbackLimiter:       callbackLimiter,
+		liveExecutions:        make(map[string]*graph.Execution[agentgraph.State]),
+		active:                TaskState{Status: TaskIdle},
+		activeTasks:           make(map[string]TaskState),
+		taskCancels:           make(map[string]context.CancelFunc),
+		approvals:             make(map[string]pendingApproval),
+		interactions:          make(map[string]pendingInteraction),
+		interactiveSessions:   make(map[string]bool),
+		eventHubs:             make(map[string]*sessionEventHub),
+		queueDraining:         make(map[string]bool),
+		steeringExecutions:    make(map[string]string),
+		turnWaiters:           make(map[string]chan turnResult),
+		executionRuns:         make(map[string]chan struct{}),
+		interruptRequests:     make(map[string]bool),
+		sessionLocks:          make(map[string]*sessionLockEntry),
+		commandToolchainPaths: config.CommandToolchainPaths,
+	}
+	c.publishTaskSnapshotLocked()
+	if err := c.configureCommands(config); err != nil {
+		return nil, err
+	}
+	attachmentLimits := projectConfig.Attachments
+	var mcpServers map[string]projectconfig.MCPServerConfig
+	if factory != nil {
+		mcpServers = resolveMCPServers(projectConfig.MCPServers, config.Memory.Disabled)
+	}
+	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: config.SubagentScheduler}
+	c.configState.Store(&runtimeSnapshot{
+		models:               models,
+		team:                 team,
+		attachmentLimits:     attachmentLimits,
+		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
+		executionDefaults:    executionDefaults,
+		personalInstructions: config.PersonalInstructions,
+		mcpServers:           projectconfig.CloneMCPServers(mcpServers),
+		memoryDisabled:       config.Memory.Disabled,
+		modelConfig:          config.ModelConfig,
+		resolvedModelConfig:  resolvedModelConfig,
+		modelProviders:       config.ModelProviders,
+		protocolAdapters:     adapters,
+		maxParallelAgents:    config.MaxParallelAgents,
+		hostExecution:        config.Execution,
+	})
+	closeMCPManager := true
+	defer func() {
+		if closeMCPManager && c.mcpManager != nil {
+			_ = c.mcpManager.Close(context.Background())
+		}
+	}()
+	if factory != nil {
+		resolvedLimits := c.ProjectAttachmentLimits()
+		mcpManager, err := factory(mcpapi.Options{
+			Workspace: workspace, StateDir: stateDir, Servers: mcpServers,
+			Limits:               mcpapi.Limits{MaxBinaryBlocks: resolvedLimits.MaxFiles, MaxFileBytes: resolvedLimits.MaxFileBytes, MaxTotalBytes: resolvedLimits.MaxTotalBytes},
+			ReplaceToolOverrides: c.replaceMCPToolGroup,
+			OnOverrideChange:     c.publishMCPOverride,
+			Logger:               logger,
+			RequestInteraction:   c.requestUserInteraction,
+			RestoreEnabled:       config.RestoreEnabledMCP,
+			Browser:              config.BrowserOpener,
+			Credentials:          config.CredentialStorage,
+		}, c.replaceToolGroup)
+		if err != nil {
+			return nil, err
+		}
+		if mcpManager == nil {
+			return nil, errors.New("MCP factory returned no manager")
+		}
+		c.mcpManager = mcpManager
+		if config.RestoreEnabledMCP {
+			for _, restoreErr := range mcpManager.RestoreEnabled() {
+				c.logger.Warn("could not restore enabled MCP server", "error_type", fmt.Sprintf("%T", restoreErr))
+			}
+		}
+	}
+	c.runtime = agentruntime.NewResponder(checkpoints, callbackLimiter, c.logger)
+	if err := c.registerGoalTools(); err != nil {
+		return nil, err
+	}
+	registry.SetToolEventObserver(c.onToolEvent)
+	registry.SetToolCallController(c.executeToolCall)
+	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)
+	registry.SetPermissionAutoReviewHandler(c.autoReviewToolRequest)
+	if config.PermissionPolicy != nil {
+		registry.SetPermissionPolicy(config.PermissionPolicy)
+	}
+	if len(config.ToolInterceptors) > 0 {
+		registry.SetToolInterceptors(config.ToolInterceptors)
+	}
+	if config.ControlChannel != nil {
+		ch, stop, subErr := config.ControlChannel.SubscribeControl(context.Background())
+		if subErr != nil {
+			return nil, fmt.Errorf("subscribe control channel: %w", subErr)
+		}
+		c.stopControl = stop
+		go c.consumeControlSignals(ch)
+	}
+	closeCheckpoints, closeSessions, closeRegistry, closeMCPManager = false, false, false, false
+	keepStateLock = true
+	return c, nil
+}
+
+func (c *Core) consumeControlSignals(ch <-chan storage.ControlSignal) {
+	if ch == nil {
+		return
+	}
+	for sig := range ch {
+		if sig.SessionID == "" {
+			continue
+		}
+		switch sig.Kind {
+		case storage.ControlInterrupt:
+			if sig.ExecutionID != "" {
+				_, _ = c.interruptExecution(context.Background(), sig.SessionID, sig.ExecutionID)
+			}
+		case storage.ControlWakeQueue:
+			c.scheduleQueueDrain(sig.SessionID)
+		}
+	}
+}
+
+// currentConfig returns the active immutable runtime configuration snapshot.
+func (c *Core) currentConfig() *runtimeSnapshot {
+	if c == nil {
+		return nil
+	}
+	return c.configState.Load()
+}
+
+func resolveMCPServers(servers map[string]projectconfig.MCPServerConfig, memoryDisabled bool) map[string]projectconfig.MCPServerConfig {
+	if !memoryDisabled || len(servers) == 0 {
+		return servers
+	}
+	if _, exists := servers["engram"]; !exists {
+		return servers
+	}
+	cloned := make(map[string]projectconfig.MCPServerConfig, len(servers)-1)
+	for name, server := range servers {
+		if name != "engram" {
+			cloned[name] = server
+		}
+	}
+	return cloned
+}
+
+// MaxParallelAgents returns the maximum parallel agent limit for team delegations.
+func (c *Core) MaxParallelAgents() int {
+	snap := c.currentConfig()
+	if snap == nil || snap.team == nil {
+		return 0
+	}
+	return snap.team.MaxParallelAgents()
+}
+
+// ExecutionDefaults returns the resolved host and project execution limits.
+// A running or paused task keeps its own effective limits in TaskState.Execution.
+func (c *Core) ExecutionDefaults() ExecutionOptions {
+	snap := c.currentConfig()
+	if snap == nil {
+		return ExecutionOptions{}
+	}
+	return snap.executionDefaults
+}
+
+func (c *Core) SetCommandToolchainPaths(paths []string) error {
+	normalized, err := normalizeCommandToolchainPaths(paths)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.commandToolchainPaths = normalized
+	c.mu.Unlock()
+	if c.registry != nil {
+		c.registry.SetCommandToolchainPaths(normalized)
+	}
+	return nil
+}
+
+func (c *Core) CommandToolchainPaths() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return append([]string(nil), c.commandToolchainPaths...)
+}

@@ -1,0 +1,196 @@
+package model
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// AttachmentLimits configures accepted input attachment limits.
+type AttachmentLimits struct {
+	MaxFiles      int
+	MaxFileBytes  int64
+	MaxTotalBytes int64
+	// Explicit indicates if limits were explicitly configured, requiring rejection of unverified remote URLs.
+	Explicit bool
+}
+
+// ValidateInputAttachments validates image attachments against file and byte limits.
+func ValidateInputAttachments(input *ResponseInput, limits AttachmentLimits) error {
+	if input != nil {
+		for _, item := range input.Items {
+			if _, ok := item.(ProviderContext); ok {
+				return errors.New("task input cannot contain provider continuation state")
+			}
+		}
+	}
+	images := TaskInputImages(input)
+	maxFiles := limits.MaxFiles
+	if maxFiles <= 0 {
+		maxFiles = 5
+	}
+	if len(images) > maxFiles {
+		return fmt.Errorf("input has %d image attachment(s); attachments.maxFiles allows %d", len(images), maxFiles)
+	}
+	totalBytes := int64(0)
+	for index, image := range images {
+		attachmentNumber := index + 1
+		if image.ImageURL != "" && image.FileID != "" {
+			return fmt.Errorf("attachment %d must use either image_url or file_id, not both", attachmentNumber)
+		}
+		if image.ImageURL == "" && image.FileID == "" {
+			return fmt.Errorf("attachment %d has no image_url or file_id", attachmentNumber)
+		}
+
+		var size int64
+		if HasFoldedPrefix(image.ImageURL, "data:") {
+			maxFileBytes := limits.MaxFileBytes
+			if maxFileBytes <= 0 {
+				maxFileBytes = 10 << 20
+			}
+			maxTotalBytes := limits.MaxTotalBytes
+			if maxTotalBytes <= 0 {
+				maxTotalBytes = 20 << 20
+			}
+			remaining := maxTotalBytes - totalBytes
+			if remaining <= 0 {
+				return fmt.Errorf("image attachments exceed attachments.maxTotalBytes (%d bytes allowed)", maxTotalBytes)
+			}
+			byteLimit := maxFileBytes
+			if remaining < byteLimit {
+				byteLimit = remaining
+			}
+			parsedSize, err := DataURLImageSize(image.ImageURL, byteLimit, true)
+			if err != nil {
+				return fmt.Errorf("attachment %d: %w", attachmentNumber, err)
+			}
+			size = parsedSize
+		} else if limits.Explicit {
+			return fmt.Errorf("attachment %d uses a remote URL or file_id whose size cannot be verified; supply a data:image/...;base64 payload or remove the byte limit", attachmentNumber)
+		}
+
+		maxFileBytes := limits.MaxFileBytes
+		if maxFileBytes <= 0 {
+			maxFileBytes = 10 << 20
+		}
+		maxTotalBytes := limits.MaxTotalBytes
+		if maxTotalBytes <= 0 {
+			maxTotalBytes = 20 << 20
+		}
+		if HasFoldedPrefix(image.ImageURL, "data:") && size > maxFileBytes {
+			return fmt.Errorf("attachment %d is %d bytes; attachments.maxFileBytes allows %d", attachmentNumber, size, maxFileBytes)
+		}
+		if HasFoldedPrefix(image.ImageURL, "data:") && (size > maxTotalBytes || totalBytes > maxTotalBytes-size) {
+			return fmt.Errorf("image attachments exceed attachments.maxTotalBytes (%d bytes allowed)", maxTotalBytes)
+		}
+		totalBytes += size
+	}
+	return nil
+}
+
+// TaskInputImages extracts all image parts from input messages and tool results.
+func TaskInputImages(input *ResponseInput) []InputImage {
+	if input == nil {
+		return nil
+	}
+	var images []InputImage
+	appendParts := func(parts []ContentPart) {
+		for _, part := range parts {
+			if image, ok := part.(InputImage); ok {
+				images = append(images, image)
+			}
+		}
+	}
+	for _, item := range input.Items {
+		switch item := item.(type) {
+		case InputMessage:
+			appendParts(item.Content.Parts)
+		case InputFunctionCallOutput:
+			appendParts(item.Output.Parts)
+		case InputCustomToolCallOutput:
+			appendParts(item.Output.Parts)
+		}
+	}
+	return images
+}
+
+// DataURLImageSize parses a base64 data URL and computes its byte size with optional limit.
+func DataURLImageSize(value string, byteLimit int64, hasByteLimit bool) (int64, error) {
+	header, payload, ok := strings.Cut(value, ",")
+	if !ok || !HasFoldedPrefix(header, "data:image/") || !HasFoldedSuffix(header, ";base64") {
+		return 0, errors.New("image data must use a base64 data:image URL")
+	}
+	if payload == "" {
+		return 0, errors.New("image data is empty")
+	}
+	var reader io.Reader = base64.NewDecoder(base64.StdEncoding.Strict(), &URLPercentReader{value: payload})
+	const maxInt64 = int64(1<<63 - 1)
+	if hasByteLimit && byteLimit < maxInt64 {
+		reader = io.LimitReader(reader, byteLimit+1)
+	}
+	size, err := io.Copy(io.Discard, reader)
+	if err != nil {
+		return 0, fmt.Errorf("image data is not valid base64: %w", err)
+	}
+	return size, nil
+}
+
+// URLPercentReader unescapes percent-encoded sequences in data URLs during decoding.
+type URLPercentReader struct {
+	value  string
+	offset int
+}
+
+func (r *URLPercentReader) Read(destination []byte) (int, error) {
+	if len(destination) == 0 {
+		return 0, nil
+	}
+	read := 0
+	for read < len(destination) && r.offset < len(r.value) {
+		value := r.value[r.offset]
+		if value != '%' {
+			destination[read] = value
+			read++
+			r.offset++
+			continue
+		}
+		if r.offset+2 >= len(r.value) {
+			return read, errors.New("incomplete percent escape")
+		}
+		high, highOK := hexValue(r.value[r.offset+1])
+		low, lowOK := hexValue(r.value[r.offset+2])
+		if !highOK || !lowOK {
+			return read, errors.New("invalid percent escape")
+		}
+		destination[read] = high<<4 | low
+		read++
+		r.offset += 3
+	}
+	if read == 0 {
+		return 0, io.EOF
+	}
+	return read, nil
+}
+
+func hexValue(value byte) (byte, bool) {
+	switch {
+	case value >= '0' && value <= '9':
+		return value - '0', true
+	case value >= 'a' && value <= 'f':
+		return value - 'a' + 10, true
+	case value >= 'A' && value <= 'F':
+		return value - 'A' + 10, true
+	default:
+		return 0, false
+	}
+}
+
+func HasFoldedPrefix(value, prefix string) bool {
+	return len(value) >= len(prefix) && strings.EqualFold(value[:len(prefix)], prefix)
+}
+
+func HasFoldedSuffix(value, suffix string) bool {
+	return len(value) >= len(suffix) && strings.EqualFold(value[len(value)-len(suffix):], suffix)
+}

@@ -1,0 +1,44 @@
+// Package runtimehost lets an application expose the Core Runtime Protocol through its own HTTP server.
+package runtimehost
+
+import (
+	"errors"
+	"strings"
+
+	lunecore "github.com/afterlune/luneCore"
+	"github.com/afterlune/luneCore/internal/rpcserver"
+)
+
+// Server handles authenticated Runtime Protocol WebSocket upgrades at /v1/runtime.
+// The host supplies the listener, transport security, and any additional origin checks.
+type Server = rpcserver.Server
+
+// Options configures the host boundary. When MaxPermissionMode is omitted,
+// the Core's current mode becomes both the initial session mode and the host
+// maximum for remote sessions.
+type Options struct {
+	AllowedOrigins    []string
+	MaxPermissionMode lunecore.PermissionMode
+}
+
+// New creates a host for a single Core. A bearer token is required for every connection.
+func New(client *lunecore.Core, token string) (*Server, error) {
+	return NewWithOptions(client, token, Options{})
+}
+
+// NewWithOptions creates a host for one Core with an optional permission cap.
+func NewWithOptions(client *lunecore.Core, token string, options Options) (*Server, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, errors.New("runtime host requires an access token")
+	}
+	if client == nil {
+		return nil, errors.New("core is required")
+	}
+	maxMode := options.MaxPermissionMode
+	if maxMode == "" {
+		maxMode = client.PermissionMode()
+	}
+	return rpcserver.NewWithOptions(client, token, rpcserver.ServerOptions{
+		AllowedOrigins: options.AllowedOrigins, MaxPermissionMode: maxMode,
+	})
+}
