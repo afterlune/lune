@@ -92,7 +92,6 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	// Simulate an active task: non-MCP updates apply immediately, MCP change is marked pending.
 	client.mu.Lock()
 	client.activeTasks[saved.ID] = TaskState{SessionID: saved.ID, TaskID: "busy-task", Status: TaskRunning}
-	client.publishTaskSnapshotLocked()
 	client.mu.Unlock()
 
 	var wg sync.WaitGroup
@@ -170,7 +169,6 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 
 	client.mu.Lock()
 	delete(client.activeTasks, saved.ID)
-	client.publishTaskSnapshotLocked()
 	client.mu.Unlock()
 
 	idleRes, err := client.ReloadProjectConfig(context.Background(), nextAttachments, "")
@@ -192,7 +190,6 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	// Updating only attachment limits when idle and MCP is already up-to-date must NOT set MCPPending even if busy later.
 	client.mu.Lock()
 	client.activeTasks[saved.ID] = TaskState{SessionID: saved.ID, TaskID: "busy-attach", Status: TaskRunning}
-	client.publishTaskSnapshotLocked()
 	client.mu.Unlock()
 	onlyAttach := nextAttachments
 	onlyAttach.Attachments.MaxFiles = 15
@@ -205,7 +202,6 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	}
 	client.mu.Lock()
 	delete(client.activeTasks, saved.ID)
-	client.publishTaskSnapshotLocked()
 	client.mu.Unlock()
 
 	servers := client.MCPServers()

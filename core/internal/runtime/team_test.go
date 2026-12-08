@@ -132,7 +132,6 @@ func TestTeamBranchesRunConcurrentlyAndJoinInAssignmentOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	core.activeTasks[saved.ID] = TaskState{SessionID: saved.ID, TaskID: "team-task", ExecutionID: "team-execution", Status: TaskRunning}
-	core.publishTaskSnapshotLocked()
 	profile, _ := catalog.Profile("lead")
 	requesterClient, err := catalog.NewClient("lead", registry, nil)
 	if err != nil {

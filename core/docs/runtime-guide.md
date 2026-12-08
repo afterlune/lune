@@ -357,15 +357,6 @@ Workspace memory is decoupled from core database tables and integrated via the s
 - Memory retrieval and storage are exposed as native MCP tools to the agent, providing persistent semantic recall and contextual facts without inflating Core internal dependencies.
 - To disable Engram memory, set `mcpServers.engram` to `null` in `config.json` or configure `Memory.Disabled = true` in `core.Config`.
 
-## Processor-Friendly Architecture and Performance
-
-Guided by Amdahl's Law and flame graph CPU/memory profiling, Lune Core incorporates hardware-conscious optimizations across its execution path:
-
-- **Data-Oriented Graph Workflow**: Built on `luneGraph` v0.0.0-20261110+ with Rust-style flat vertex/edge vectors and CSR (Compressed Sparse Row) adjacency indexing, eliminating recursive pointer structures and achieving 0-allocation step transitions.
-- **RCU Lock-Free State Snapshots**: `Core.State()`, `StateForSession()`, and `ActiveTasks()` read from immutable `atomic.Pointer` snapshots without holding read locks (`c.mu.RLock()`). This completely eliminates cross-core MESI cacheline invalidation storms on `sync/atomic` counters under high concurrency, delivering a **5.17x throughput leap (from 77M to 401M ops in 5s)** and reducing read latency from 80.93 ns to 15.66 ns.
-- **Zero-Redundancy Tool Visibility**: Tool category evaluation reuses filtered definitions across lifecycle checks without duplicate deep clones, and resolves tool category lookups via $O(1)$ metadata index.
-- **Streamlined SQLite Runtime Events**: Event history scans eliminate redundant slice allocations and avoid payload cloning overhead.
-
 ## Offline Execution Storage Upgrade
 
 When upgrading state directories containing earlier execution formats:

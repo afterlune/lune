@@ -172,7 +172,6 @@ type Core struct {
 	goalRuns            map[string]goalExecution
 	eventHubMu          sync.Mutex
 	runtimeConfigMu     sync.RWMutex
-	stateSnapshot       atomic.Pointer[taskStateSnapshot]
 	active              TaskState
 	activeTasks         map[string]TaskState
 	taskCancels         map[string]context.CancelFunc
@@ -385,7 +384,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		sessionLocks:          make(map[string]*sessionLockEntry),
 		commandToolchainPaths: config.CommandToolchainPaths,
 	}
-	c.publishTaskSnapshotLocked()
 	if err := c.configureCommands(config); err != nil {
 		return nil, err
 	}
