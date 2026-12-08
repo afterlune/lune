@@ -1,10 +1,10 @@
 # Lune Core
 
-[简体中文](README_CN.md)
+[简体中文](README_CN.md) · [Lune project](../README.md) · [Runtime guide](docs/runtime-guide.md)
 
 **An embeddable agent runtime that can pause for human approval and resume after a process restart.**
 
-Embed Lune Core in a Go application or connect from another language over [stdio or WebSocket](docs/runtime-protocol-v1.md). Bring your own model provider and tools, or use the included model adapters and MCP integration. [Lune](https://github.com/afterlune/lune) uses it for its terminal and A2A front ends.
+Embed Lune Core in a Go application or connect from another language over [stdio or WebSocket](docs/runtime-protocol-v1.md). Bring your own model provider and tools, or use the included model adapters and MCP integration. [Lune](../README.md) uses it for its terminal and A2A front ends.
 
 ## Try approval recovery
 

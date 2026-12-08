@@ -1,73 +1,123 @@
 # Lune
 
-[English](README.md)
+[English](README.md) · [文档](docs/README.md) · [下载](https://github.com/afterlune/lune/releases/latest) · [嵌入 Core](#嵌入-lune-core)
 
-Lune 是可在终端运行的 Agent，提供交互式 TUI、行式 CLI、Web 工作台及 A2A 服务。任务可以暂停等待审批，在进程重启后继续执行。
+**支持持久会话的终端 Agent，也提供可独立嵌入的 Go 运行时。**
 
-- **使用 Lune** · 从 [Releases](https://github.com/afterlune/lune/releases/latest) 下载对应系统和架构的压缩包，将 `lune` 和 `lune-sandbox` 一起解压。复制 [示例配置](config.example.json)，填入模型配置，然后在项目目录运行 `lune`。配置位置见[用户配置与凭证](docs/maintenance.md#用户配置与凭证)。
-- **嵌入 Core** · 运行 `go get github.com/afterlune/lune/core@latest`。从 [Core 快速上手](core/README.md) 查看 Go API、独立运行时和无需密钥的审批恢复演示。
+在项目里启动 Lune，可以查看文件、制定计划并执行获批的操作。任务停在已持久化的审批时，可以退出进程，重启后继续同一个任务。除了终端界面和命令行，也可以从浏览器、桌面客户端或其他 Agent 接入运行时。
 
-## 前端与数据位置
+![Core 演示：重启后找回同一条审批，工具只执行一次](core/docs/approval-restart.gif)
 
-| 前端 | 入口 | 会话数据 | 配置来源 |
-| --- | --- | --- | --- |
-| TUI（Bubble Tea v2） | `cmd/main.go`，默认在交互终端启动 | 项目内 `.lune/` | `%APPDATA%\lune\config.json` |
-| 行式 CLI | `cmd/main.go`，`--cli` 或非 TTY 环境 | 项目内 `.lune/` | 同上 |
-| A2A 服务端 | `cmd/main.go`，`--a2a-listen <addr>` | 项目内 `.lune/` | 同上 |
+演示中，第一个进程提交任务，在等待审批时退出。第二个进程批准原请求，工具随后执行一次。[无需 API Key 复现演示](core/README_CN.md#体验审批恢复)。
 
-工作区外目录读取、命令执行与 Web 工具的授权规则见 [`AGENTS.md`](AGENTS.md)。本地外观与已授权宿主工具链设置保存在 `%APPDATA%\lune\settings.db`（Linux 为 `${XDG_CONFIG_HOME:-~/.config}/lune/settings.db`）。
+## 安装并运行 Lune
 
-## 快速开始
+1. [下载发布包](https://github.com/afterlune/lune/releases/latest)，选择 Linux amd64、Linux arm64 或 Windows amd64。用 `SHA256SUMS` 核对压缩包。
+2. 解压后把 `lune` 和 `lune-sandbox` 放在同一个目录。Windows 下两个文件都带 `.exe`。把该目录加到 PATH，或用完整路径运行。
+3. 将随包的 [`config.example.json`](config.example.json) 复制到用户配置目录并命名为 `config.json`：
 
-需要 Go 1.27.4。
+   | 平台 | 配置路径 |
+   | --- | --- |
+   | Linux | `$XDG_CONFIG_HOME/lune/config.json`，未设置时为 `~/.config/lune/config.json` |
+   | Windows | `%APPDATA%\lune\config.json` |
 
-```powershell
-# 生成 bin/lune.exe 与 bin/lune-sandbox.exe
-$env:GOWORK = 'off'
-./scripts/build.ps1
-./scripts/install.ps1      # 安装到 %LOCALAPPDATA%\Programs\lune\bin 并加入 PATH
+4. 为 `models.defaultProfile` 选中的模型填写供应商配置。Lune 用户配置支持用 `apiKeyEnv` 从环境变量读取密钥。参见[模型配置](docs/quickstart.zh-CN.md)。
+
+在项目目录任选一条运行：
+
+```sh
+lune
+lune "Summarize this project"
 ```
 
-```bash
-# Linux：本机构建 + amd64/arm64 交叉构建，产物在 bin/ 与 bin/linux-<arch>/
-./scripts/build-linux.sh
-./scripts/install-linux.sh  # 安装到 ~/.local/bin；配置写入 XDG_CONFIG_HOME 或 ~/.config/lune
+第一条打开交互界面，第二条执行一次任务并打印结果。项目会话保存于 `.lune/`，可用 `--session <id>` 继续指定会话。快捷键和控制方式见[终端指南](TUI.md)。
+
+## 可以用 Lune 做什么
+
+| 能力 | 使用场景 | 参考 |
+| --- | --- | --- |
+| 持久会话与审批 | 重新打开等待工具审批的会话，选择仅允许本次、允许本会话或拒绝。 | [会话运行时](core/docs/runtime-guide.zh-CN.md#存储与会话运行时) · [审批决策](core/docs/runtime-guide.zh-CN.md#审批决策与会话授权记忆) |
+| 排队、提问与目标 | Core 宿主可以排队后续任务、引导正在运行的任务、收集结构化答复，或设定有 Token 预算的持久目标。 | [队列控制](core/docs/runtime-guide.zh-CN.md#轮次提交模式与队列精细控制) · [提问](core/docs/runtime-guide.zh-CN.md#澄清问题与审批流) · [目标](core/docs/runtime-guide.zh-CN.md#持久化跨轮次目标-goal) |
+| 规划、权限与沙箱 | 在 Plan 模式用只读工具调查。权限档位控制工作区访问和审批，沙箱约束本地命令。 | [Plan 模式](core/docs/runtime-guide.zh-CN.md#plan-模式与执行阻断) · [权限](core/docs/runtime-guide.zh-CN.md#权限控制显式审批与工具链) · [沙箱](core/docs/runtime-guide.zh-CN.md#长命令执行与沙箱机制) |
+| MCP 工具与覆盖 | 连接 stdio 或 HTTP MCP 服务。受支持的内置工具被覆盖后，服务不可用时 Core 会恢复内置实现并报告变化。 | [Lune MCP](docs/mcp.md) · [覆盖和回退](core/docs/runtime-guide.zh-CN.md#覆盖内置执行工具) |
+| 可注册的模型与工具 | 默认提供 Responses、Anthropic Messages 和 Gemini 适配器。Go 宿主可以注册自己的模型提供方、协议适配器或工具。 | [宿主注册](core/README_CN.md#由宿主装配运行时) · [内置工具](core/docs/runtime-guide.zh-CN.md#内置工具完整参考) |
+
+## 嵌入 Lune Core
+
+Core 是独立发布的 Go 模块。使用 Go 1.27.4 或更高版本，先创建宿主模块：
+
+```sh
+mkdir lune-host
+cd lune-host
+go mod init example.com/lune-host
+go get github.com/afterlune/lune/core@latest
 ```
 
-无桌面服务器可在 provider 中设置 `"apiKeyEnv": "LUNE_DEEPSEEK_API_KEY"`，由启动环境提供密钥；配置文件只保存变量名，无需 Secret Service。配置与启动示例见[用户配置与凭证](docs/maintenance.md#用户配置与凭证)。
+在该目录准备一份 [Core `config.json`](core/config.example.json)，配置可用的模型和供应商。将代码保存为 `main.go`，运行 `go run .`。示例会创建会话、运行一个只读任务，然后打印原始模型响应。
 
-所有会产出仓库二进制文件的 Go 构建都必须传入 `-trimpath`，脚本、文档与测试辅助代码保持一致。
+```go
+package main
 
-## 验证
+import (
+	"context"
+	"fmt"
+	"log"
 
-```powershell
-$env:GOWORK = 'off'
-go vet -unsafeptr=false ./...
-go test -trimpath ./...
+	"github.com/afterlune/lune/core"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := core.New(core.Config{Workspace: "."})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close(ctx)
+	if err := client.SetPermissionMode(core.PermissionReadOnly); err != nil {
+		log.Fatal(err)
+	}
+
+	session, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	input, err := core.NewTaskInput("Summarize this project.")
+	if err != nil {
+		log.Fatal(err)
+	}
+	result, err := client.RunTask(ctx, core.TaskRequest{
+		SessionID: session.ID, Input: input,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if result.Status != core.TaskCompleted {
+		log.Fatalf("task ended with status %s", result.Status)
+	}
+	fmt.Println(string(result.Response))
+}
 ```
 
-CI 分别运行应用、Core 和适配器测试，完整命令见 [`docs/maintenance.md`](docs/maintenance.md)。
+异步轮次、事件重放、自定义工具和模型注册见 [Core 快速上手](core/README_CN.md)与[运行时指南](core/docs/runtime-guide.zh-CN.md)。
 
-## 部署
+Core 默认用本地 SQLite。Go 宿主可以按需安装 [PostgreSQL](core/adapters/postgres) 以共享会话、检查点和租约，或安装 [Redis](core/adapters/redis) 传递跨实例事件和控制信号。各适配器的职责见[分布式运行时指南](core/docs/architecture-distributed-takeover.md)。
 
-见 [A2A 与容器部署](docs/a2a.md)。
+```sh
+go get github.com/afterlune/lune/core/adapters/postgres@latest
+go get github.com/afterlune/lune/core/adapters/redis@latest
+```
 
-## 文档
+## 运行方式
 
-- [`TUI.md`](TUI.md)：TUI 界面、快捷键与交互规范
-- [`docs/tui-core.md`](docs/tui-core.md)：TUI 与 Core 的边界、状态所有权
-- [`docs/desktop-web.md`](docs/desktop-web.md)：Web 与 Electron 前端、Core 连接与打包
-- [`docs/maintenance.md`](docs/maintenance.md)：依赖更新、验证命令、生成文件与发布
-- [`docs/a2a.md`](docs/a2a.md)：A2A 权限、认证、任务生命周期与交互合同
-- [`docs/mcp.md`](docs/mcp.md)：外部 MCP 服务器配置
-- [`AGENTS.md`](AGENTS.md)：设计准则、权限档位与仓库约定
+| 入口 | 适用场景 |
+| --- | --- |
+| [终端界面与 CLI](TUI.md) | 在本地项目中交互，或从 shell 执行一次任务。 |
+| [Web 与 Electron](docs/desktop-web.md) | 使用浏览器工作台或桌面端。指南说明怎样构建 Web 界面并连接 Core。 |
+| [A2A 服务](docs/a2a.md) | 其他 Agent 或服务通过 A2A 提交任务并跟踪状态。 |
+| [Runtime Protocol](core/docs/runtime-protocol-v1.md) | 用其他语言直接控制运行时，通过本地 stdio 或远程 WebSocket 连接。 |
 
-## 非目标
+## 构建与贡献
 
-不实现 skill（技能）机制：没有 `/skill` 命令、没有 skill 加载器、没有 `skills/*.md` 目录约定。能力扩展走既有的工具注册表与工具分类（`select_tool_category`），Plan 模式通过工具元数据把可见工具集裁剪为只读工具。
+Linux 使用 `./scripts/build-linux.sh`，Windows 使用 `./scripts/build.ps1`。两者都会构建 Lune 和沙箱辅助程序。开发和验证见[贡献指南](CONTRIBUTING.md)，完整参考见[文档索引](docs/README.md)，也可以直接[提交问题](https://github.com/afterlune/lune/issues/new/choose)。
 
-旧执行存储升级前请停止所有实例，运行 `lune migrate --state-dir <状态目录>`。升级保留历史、设置和已记录用量，备份后作废旧未完成任务；操作说明见[工程维护指南](docs/maintenance.md#执行存储升级)。
-
-## 开源协议
-
-本项目采用 [Apache-2.0 许可证](LICENSE)。
+Lune 使用 [Apache 2.0 许可证](LICENSE)。
