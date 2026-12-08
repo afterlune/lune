@@ -15,7 +15,7 @@ go -C core/adapters/redis test -trimpath ./...
 
 为 PostgreSQL 集成测试提供 `LUNE_TEST_POSTGRES_DSN` 指向独立测试库。Windows 的 Lune vet 使用 `go vet -unsafeptr=false ./...`，ConPTY 测试按 Win32 API 契约使用不透明句柄。脚本默认使用仓库工作区；设置 `GOWORK=off` 可以验证已发布的固定依赖。
 
-发布顺序为 Core（`core/vX.Y.Z`）、需要发布的适配器（`core/adapters/<name>/vX.Y.Z`）、Lune（`vX.Y.Z`）。在仓库之外、关闭工作区后消费实际标签；用 `GOWORK=off` 构建发行产物。不要把本地目录写入模块 replace。 在 Linux 上运行 `./scripts/build-release.sh vX.Y.Z` 生成三套 CLI 压缩包和 `SHA256SUMS`。
+发布顺序为 Core（`core/vX.Y.Z`）、需要发布的适配器（`core/adapters/<name>/vX.Y.Z`）、Lune（`vX.Y.Z`）。在仓库之外、关闭工作区后消费实际标签；用 `GOWORK=off` 构建发行产物。不要把本地目录写入模块 replace。 在安装了 Python 3 的 Linux 上运行 `./scripts/build-release.sh vX.Y.Z` 生成三套 CLI 压缩包和 `SHA256SUMS`。
 
 ## 依赖更新
 
