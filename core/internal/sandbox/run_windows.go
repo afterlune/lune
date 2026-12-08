@@ -33,7 +33,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 	if _, err := os.Stat(command); err != nil {
 		return fmt.Errorf("PowerShell is unavailable: %w", err)
 	}
-	script := "try { Set-Location -LiteralPath '" + strings.ReplaceAll(workspace, "'", "''") + "' -ErrorAction Stop; [System.Environment]::CurrentDirectory = '" + strings.ReplaceAll(workspace, "'", "''") + "' } catch { Write-Error $_; exit 1 }; " + request.Command
+	script := "try { Set-Location -LiteralPath '" + strings.ReplaceAll(workspace, "'", "''") + "' -ErrorAction Stop; [System.Environment]::CurrentDirectory = '" + strings.ReplaceAll(workspace, "'", "''") + "' } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }; " + request.Command
 	args := []string{command, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script}
 	if request.Sandbox.PermissionMode == "full-access" {
 		if !request.Sandbox.Network {
@@ -120,7 +120,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 	// A workspace-rooted provider drive avoids PowerShell inspecting private
 	// ancestors merely to resolve a location. Native programs use the real cwd.
 	escapedWorkspace := strings.ReplaceAll(workspace, "'", "''")
-	args[len(args)-1] = "try { New-PSDrive -Name LuneWorkspace -PSProvider FileSystem -Root '" + escapedWorkspace + "' -ErrorAction Stop | Out-Null; Set-Location -LiteralPath 'LuneWorkspace:\\' -ErrorAction Stop; [System.Environment]::CurrentDirectory = '" + escapedWorkspace + "' } catch { Write-Error $_; exit 1 }; " + request.Command
+	args[len(args)-1] = "try { Microsoft.PowerShell.Management\\New-PSDrive -Name LuneWorkspace -PSProvider FileSystem -Root '" + escapedWorkspace + "' -ErrorAction Stop | Out-Null; Microsoft.PowerShell.Management\\Set-Location -LiteralPath 'LuneWorkspace:\\' -ErrorAction Stop; [System.Environment]::CurrentDirectory = '" + escapedWorkspace + "' } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }; " + request.Command
 	return runAppContainerProcess(ctx, containerSID, args, workspace, tempDir, request.Sandbox.Network, request.Sandbox.CommandToolchainPaths)
 }
 

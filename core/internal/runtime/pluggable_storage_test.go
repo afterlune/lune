@@ -510,7 +510,11 @@ func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel
 	if err != nil {
 		t.Fatalf("New pluggable Core: %v", err)
 	}
-	t.Cleanup(func() { _ = core.Close(context.Background()) })
+	t.Cleanup(func() {
+		if err := core.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	return core
 }
 

@@ -228,7 +228,9 @@ func TestDurableToolApprovalDenyAndAllowSessionAcrossRestart(t *testing.T) {
 		}
 		approval := waitForApprovalRequest(t, rt, events)
 		_ = rt.Close(context.Background())
-		_ = client.Close(context.Background())
+		if err := client.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 
 		reopened, err := New(cfg)
 		if err != nil {
@@ -291,7 +293,9 @@ func TestDurableToolApprovalDenyAndAllowSessionAcrossRestart(t *testing.T) {
 		}
 		approval := waitForApprovalRequest(t, rt, events)
 		_ = rt.Close(context.Background())
-		_ = client.Close(context.Background())
+		if err := client.Shutdown(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 
 		reopened, err := New(cfg)
 		if err != nil {
@@ -371,7 +375,9 @@ func TestCrashBeforeSecondToolApprovalReusesFirstCompletedTool(t *testing.T) {
 		t.Fatalf("unexpected counts before restart: read=%d net=%d", readTool.calls.Load(), netTool.calls.Load())
 	}
 	_ = rt.Close(context.Background())
-	_ = client.Close(context.Background())
+	if err := client.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	reopened, err := New(cfg)
 	if err != nil {
@@ -445,7 +451,9 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 	cancel1()
 	wg1.Wait()
 	_ = rt.Close(context.Background())
-	_ = client.Close(context.Background())
+	if err := client.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 
 	if paused.ModelFailure != nil {
 		if delay := time.Until(paused.ModelFailure.RetryNotBefore); delay > 0 {

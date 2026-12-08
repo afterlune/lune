@@ -33,7 +33,7 @@ func TestSandboxCommandStreamsOutputAndPreservesExitCode(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var chunks []string
-	request := publictool.CommandRequest{Command: command, Workspace: t.TempDir(), OnOutput: func(data []byte) error { mu.Lock(); chunks = append(chunks, string(data)); mu.Unlock(); return nil }}
+	request := publictool.CommandRequest{Command: command, Workspace: canonicalTestDir(t), OnOutput: func(data []byte) error { mu.Lock(); chunks = append(chunks, string(data)); mu.Unlock(); return nil }}
 	request.Sandbox = publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: request.Workspace}
 	result, err := (SandboxedCommandExecutor{HelperPath: helper}).Execute(context.Background(), request)
 	mu.Lock()
@@ -45,7 +45,7 @@ func TestSandboxCommandStreamsOutputAndPreservesExitCode(t *testing.T) {
 }
 
 func TestSandboxHelperEOFStopsCommandChildren(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalTestDir(t)
 	helper := sandboxHelperForTest(t)
 	command := "(printf started > started; sleep 0.4; printf finished > finished) & wait"
 	if runtime.GOOS == "windows" {
@@ -53,7 +53,7 @@ func TestSandboxHelperEOFStopsCommandChildren(t *testing.T) {
 		finished := strings.ReplaceAll(filepath.Join(workspace, "finished"), "'", "''")
 		command = fmt.Sprintf("$job = Start-Job -ScriptBlock { Set-Content -LiteralPath '%s' started; Start-Sleep -Milliseconds 400; Set-Content -LiteralPath '%s' finished }; Wait-Job $job", started, finished)
 	}
-	request := publictool.CommandRequest{Command: command, Workspace: workspace, Sandbox: publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace, TempDir: t.TempDir()}}
+	request := publictool.CommandRequest{Command: command, Workspace: workspace, Sandbox: publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace, TempDir: canonicalTestDir(t)}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	process := exec.CommandContext(ctx, helper, "run")
@@ -96,7 +96,7 @@ func TestSandboxHelperEOFStopsCommandChildren(t *testing.T) {
 
 func TestSandboxConcurrentCommandsKeepGrants(t *testing.T) {
 	helper := sandboxHelperForTest(t)
-	workspace := t.TempDir()
+	workspace := canonicalTestDir(t)
 	var wg sync.WaitGroup
 	for n := 0; n < 4; n++ {
 		wg.Add(1)
@@ -133,7 +133,7 @@ func TestSandboxHelperRejectsOldProtocol(t *testing.T) {
 }
 
 func TestCommandToolDelegatesToHostExecutorWithStableInvocationID(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalTestDir(t)
 	var received publictool.CommandRequest
 	executor := commandExecutorFunc(func(ctx context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
 		received = request
@@ -155,7 +155,7 @@ func TestCommandToolDelegatesToHostExecutorWithStableInvocationID(t *testing.T) 
 
 func TestCommandToolRejectsUnmanagedBackgroundExecution(t *testing.T) {
 	calls := 0
-	tool := CommandTool{Workspace: t.TempDir(), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+	tool := CommandTool{Workspace: canonicalTestDir(t), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 		calls++
 		return publictool.CommandResult{}, nil
 	})}
@@ -169,14 +169,14 @@ func TestCommandToolRejectsUnmanagedBackgroundExecution(t *testing.T) {
 }
 
 func TestCommandToolFailsClosedWithoutSandboxHelper(t *testing.T) {
-	result := (CommandTool{Workspace: t.TempDir(), SandboxHelperPath: filepath.Join(t.TempDir(), "missing-helper")}).Run(context.Background(), json.RawMessage(`{"command":"echo test"}`))
+	result := (CommandTool{Workspace: canonicalTestDir(t), SandboxHelperPath: filepath.Join(canonicalTestDir(t), "missing-helper")}).Run(context.Background(), json.RawMessage(`{"command":"echo test"}`))
 	if result.Err == nil || !strings.Contains(result.Err.Error(), "sandbox helper") {
 		t.Fatalf("command result = %#v, want missing sandbox helper error", result)
 	}
 }
 
 func TestSandboxHelperPathRejectsPATHCandidateInsideWorkspace(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalTestDir(t)
 	bin := filepath.Join(workspace, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ func TestSandboxHelperPathRejectsPATHCandidateInsideWorkspace(t *testing.T) {
 }
 
 func TestSandboxHelperPathResolvesPATHSymlinkBeforeWorkspaceCheck(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalTestDir(t)
 	bin := filepath.Join(workspace, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestSandboxHelperPathResolvesPATHSymlinkBeforeWorkspaceCheck(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(t.TempDir(), name)
+	outside := filepath.Join(canonicalTestDir(t), name)
 	data, err := os.ReadFile(executable)
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestCommandToolHasNoHostToolchainGrantByDefault(t *testing.T) {
 		received = request
 		return publictool.CommandResult{Output: "ok"}, nil
 	})
-	result := (CommandTool{Workspace: t.TempDir(), Executor: executor}).Run(context.Background(), json.RawMessage(`{"command":"echo ok"}`))
+	result := (CommandTool{Workspace: canonicalTestDir(t), Executor: executor}).Run(context.Background(), json.RawMessage(`{"command":"echo ok"}`))
 	if result.Err != nil {
 		t.Fatal(result.Err)
 	}
@@ -254,9 +254,9 @@ func TestCommandToolHasNoHostToolchainGrantByDefault(t *testing.T) {
 }
 
 func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
-	workspace := t.TempDir()
-	extraPath := t.TempDir()
-	toolchainPath := t.TempDir()
+	workspace := canonicalTestDir(t)
+	extraPath := canonicalTestDir(t)
+	toolchainPath := canonicalTestDir(t)
 	var received publictool.CommandRequest
 	executor := commandExecutorFunc(func(_ context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
 		received = request
@@ -305,7 +305,7 @@ func TestApprovedAutoModeCommandUsesWorkspaceSandbox(t *testing.T) {
 		received = request
 		return publictool.CommandResult{Output: "ok"}, nil
 	})
-	registered := CommandTool{Workspace: t.TempDir(), Executor: executor}
+	registered := CommandTool{Workspace: canonicalTestDir(t), Executor: executor}
 	registry, err := NewRegistry(ToolRegistration{
 		Tool:     registered,
 		Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionCommand},
@@ -347,7 +347,7 @@ func TestHighRiskAndOpaqueCommandsNeedExactPlanApproval(t *testing.T) {
 	}
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {
-			workspace := t.TempDir()
+			workspace := canonicalTestDir(t)
 			calls := 0
 			executor := commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 				calls++
@@ -396,7 +396,7 @@ func TestKnownExtremeDangerCommandSpellingsAreBlocked(t *testing.T) {
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {
 			calls := 0
-			tool := CommandTool{Workspace: t.TempDir(), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+			tool := CommandTool{Workspace: canonicalTestDir(t), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 				calls++
 				return publictool.CommandResult{Output: "ran"}, nil
 			})}
@@ -422,7 +422,7 @@ func TestKnownExtremeDangerCommandSpellingsAreBlocked(t *testing.T) {
 
 func TestInteractiveApprovalAllowsHighRiskButRejectsExtremeCommandBeforePrompt(t *testing.T) {
 	calls, approvals := 0, 0
-	registered := CommandTool{Workspace: t.TempDir(), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+	registered := CommandTool{Workspace: canonicalTestDir(t), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
 		calls++
 		return publictool.CommandResult{Output: "ran"}, nil
 	})}
@@ -478,7 +478,7 @@ func sandboxHelperForTest(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	path := filepath.Join(t.TempDir(), name)
+	path := filepath.Join(canonicalTestDir(t), name)
 	command := exec.Command("go", "build", "-trimpath", "-o", path, "./cmd/lune-sandbox")
 	command.Dir = moduleRoot
 	if output, err := command.CombinedOutput(); err != nil {
