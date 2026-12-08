@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -31,7 +31,7 @@ jobs:
       - name: Verify installed Lune
         shell: bash
         env:
-          EXE_SUFFIX: ${{ matrix.os == 'windows-latest' && '.exe' || '' }}
+          EXE_SUFFIX: ${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           smoke_dir=$(mktemp -d)
           go build -trimpath -o "$smoke_dir/lune$EXE_SUFFIX" ./cmd
@@ -69,5 +69,5 @@ jobs:
             core/adapters/*/go.sum
       - run: go -C core/adapters/postgres test -trimpath -count=1 ./...
         env:
-          LUNE_TEST_POSTGRES_DSN: 'postgres://lune:lune@localhost:${{ job.services.postgres.ports[5432] }}/lune_test?sslmode=disable'
+          LUNE_TEST_POSTGRES_DSN: "postgres://lune:lune@localhost:${{ job.services.postgres.ports['5432'] }}/lune_test?sslmode=disable"
       - run: go -C core/adapters/redis test -trimpath -count=1 ./...

@@ -1,11 +1,7 @@
 name: Windows NUL diagnostics
 
 on:
-  push:
-    branches: [standardize-lune]
-    paths:
-      - .github/workflows/windows-null-diagnostics.yml
-      - core/internal/sandbox/**
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm]
+        os: [windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
