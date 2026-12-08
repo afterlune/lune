@@ -655,6 +655,14 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 			t.Fatal("revoking lease did not cancel active execution")
 		}
 
+		// Lease loss is the outcome being tested. Join the worker before
+		// cleanup so shutdown is not racing its expected cancellation.
+		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := waitContext(ctx, &core.queueDrainWG); err != nil {
+			t.Fatal(err)
+		}
+
 		gs.mu.Lock()
 		graphEpochs := append([]int64(nil), gs.observedEpochs...)
 		gs.mu.Unlock()

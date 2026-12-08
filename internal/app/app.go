@@ -15,12 +15,12 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/cli"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/toolchains"
 	"github.com/afterlune/lune/internal/tui"
-	core "github.com/afterlune/lune/core"
 )
 
 // maxPipedStdinBytes limits the maximum data read from standard input pipe (10 MB).
@@ -127,6 +127,10 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if flags.A2AListen != "" {
+			runErr = errors.Join(runErr, client.Shutdown(cleanupCtx))
+			return
+		}
 		runErr = errors.Join(runErr, client.Close(cleanupCtx))
 	}()
 

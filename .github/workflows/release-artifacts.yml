@@ -1,0 +1,40 @@
+name: Release artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Lune release version (vX.Y.Z)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Build pinned release artifacts
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: ./scripts/build-release.sh "$RELEASE_VERSION"
+      - name: Verify checksums
+        working-directory: bin/release
+        run: sha256sum --check SHA256SUMS
+      - name: Run installed Lune smoke test
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          tar -xzf "bin/release/lune-$RELEASE_VERSION-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
+          python3 scripts/smoke-lune.py "$RUNNER_TEMP/lune-$RELEASE_VERSION-linux-amd64/lune"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lune-${{ inputs.version }}
+          path: bin/release/
+          if-no-files-found: error

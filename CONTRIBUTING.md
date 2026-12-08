@@ -1,0 +1,27 @@
+# Contribute to Lune
+
+Go version comes from the root `go.mod`. The repository workspace combines the Lune application, the independently published Core module, and both storage adapters. The application uses Core's public Go API or Runtime Protocol; Core owns execution, tools, and session state. The optional adapters depend on Core's storage contracts.
+
+## Build and verify
+
+Run `./scripts/build-linux.sh` on Linux or `./scripts/build.ps1` on Windows for the local app and sandbox helper. Use `-trimpath` for Go builds that produce binaries.
+
+Run the same module checks as CI:
+
+```sh
+go test -trimpath ./...
+go -C core test -trimpath -p 1 ./...
+go -C core/adapters/postgres test -trimpath ./...
+go -C core/adapters/redis test -trimpath ./...
+python3 scripts/check-doc-links.py
+```
+
+The PostgreSQL integration tests require `LUNE_TEST_POSTGRES_DSN` pointing to a dedicated test instance. Windows Lune vet uses `go vet -unsafeptr=false ./...` for the ConPTY handle convention. See [engineering maintenance](docs/maintenance.md) for platform and dependency details.
+
+Use a descriptive PR and link relevant changes to user-facing documentation. For a bug, report your operating system, Lune or Core version, the smallest reproduction, and expected and actual output. Remove credentials and private workspace data from logs.
+
+## Release
+
+Run the Linux and Windows suites against the reviewed commit. Publish the Core module first when it changes, then pin its tag in the application. Release adapters with their own version when they change. Use `GOWORK=off` to verify released dependencies in a fresh directory.
+
+Run the **Release artifacts** workflow on the release candidate commit. Verify the checksums, run the Lune and Core smoke paths, then publish the reviewed release with the artifacts from that run. The workflow builds files for review.
