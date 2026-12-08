@@ -12,13 +12,14 @@ The demo starts a task and exits with an approval pending. A second process find
 
 ## Install and run Lune
 
-1. [Download a release](https://github.com/afterlune/lune/releases/latest) for Linux amd64, Linux arm64, or Windows amd64. Check the archive against `SHA256SUMS`.
+1. [Download a release](https://github.com/afterlune/lune/releases/latest) for Linux amd64, Linux arm64, macOS amd64, macOS arm64, or Windows amd64. Check the archive against `SHA256SUMS`.
 2. Extract it and keep `lune` and `lune-sandbox` together. On Windows both end in `.exe`. Add the directory to your PATH or invoke the executable by its path.
 3. Copy the included [`config.example.json`](config.example.json) to your user configuration directory as `config.json`:
 
    | Platform | Configuration path |
    | --- | --- |
    | Linux | `$XDG_CONFIG_HOME/lune/config.json`, or `~/.config/lune/config.json` when unset |
+   | macOS | `~/Library/Application Support/lune/config.json` |
    | Windows | `%APPDATA%\lune\config.json` |
 
 4. Fill in the provider settings for the profile selected by `models.defaultProfile`. Use `apiKeyEnv` in the Lune user config to read the key from an environment variable. See [model configuration](docs/quickstart.md#configure-a-model).
@@ -118,6 +119,6 @@ go get github.com/afterlune/lune/core/adapters/redis@latest
 
 ## Build and contribute
 
-Use `./scripts/build-linux.sh` on Linux or `./scripts/build.ps1` on Windows to build Lune and its sandbox helper. See the [contribution guide](CONTRIBUTING.md) for development and checks, the [documentation index](docs/README.md) for the full reference, or [open an issue](https://github.com/afterlune/lune/issues/new/choose).
+Use `./scripts/build-linux.sh` on Linux, `./scripts/build.ps1` on Windows, or `go build -trimpath` on macOS (`./cmd` and `github.com/afterlune/lune/core/cmd/lune-sandbox`) to build Lune and its sandbox helper. See the [contribution guide](CONTRIBUTING.md) for development and checks, the [documentation index](docs/README.md) for the full reference, or [open an issue](https://github.com/afterlune/lune/issues/new/choose).
 
 Lune is licensed under [Apache 2.0](LICENSE).

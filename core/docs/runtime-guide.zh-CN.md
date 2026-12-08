@@ -236,6 +236,7 @@ go build -trimpath ./cmd/lune-sandbox
 ```
 将其置于宿主二进制同级目录、系统 `PATH` 或由 `core.Config.SandboxHelperPath` 指定。
 - Linux 使用 Landlock 与 seccomp 隔离，持久化 Go 模块与编译缓存至工作区专属目录。
+- macOS 使用 Seatbelt（`/usr/bin/sandbox-exec`）实施工作区、临时目录与持久缓存目录隔离（含符号链接解析与进程组清理）。
 - Windows 使用 AppContainer 隔离，完整访问模式下使用剥离特权的 Medium Integrity Token。
 - 命令输出由系统在内存中保留最近 1 MiB。
 - 传入 `background: true` 可启动持久常驻服务。后台服务归属于会话，任务完成后保持运行，直到被显式停止或会话关闭。

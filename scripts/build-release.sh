@@ -12,7 +12,7 @@ destination=$(cd -- "${2:-$repo/bin/release}" && pwd -P)
 cd -- "$repo"
 export GOWORK=off CGO_ENABLED=0
 
-for target in linux-amd64 linux-arm64 windows-amd64; do
+for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; do
   export GOOS=${target%-*} GOARCH=${target##*-}
   suffix=
   [[ "$GOOS" != windows ]] || suffix=.exe
@@ -31,5 +31,10 @@ done
 
 (
   cd -- "$destination"
-  sha256sum "lune-$version-linux-amd64.tar.gz" "lune-$version-linux-arm64.tar.gz" "lune-$version-windows-amd64.zip" > SHA256SUMS
+  sha256sum \
+    "lune-$version-linux-amd64.tar.gz" \
+    "lune-$version-linux-arm64.tar.gz" \
+    "lune-$version-darwin-amd64.tar.gz" \
+    "lune-$version-darwin-arm64.tar.gz" \
+    "lune-$version-windows-amd64.zip" > SHA256SUMS
 )

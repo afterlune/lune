@@ -12,13 +12,14 @@
 
 ## 安装并运行 Lune
 
-1. [下载发布包](https://github.com/afterlune/lune/releases/latest)，选择 Linux amd64、Linux arm64 或 Windows amd64。用 `SHA256SUMS` 核对压缩包。
+1. [下载发布包](https://github.com/afterlune/lune/releases/latest)，选择 Linux amd64、Linux arm64、macOS amd64、macOS arm64 或 Windows amd64。用 `SHA256SUMS` 核对压缩包。
 2. 解压后把 `lune` 和 `lune-sandbox` 放在同一个目录。Windows 下两个文件都带 `.exe`。把该目录加到 PATH，或用完整路径运行。
 3. 将随包的 [`config.example.json`](config.example.json) 复制到用户配置目录并命名为 `config.json`：
 
    | 平台 | 配置路径 |
    | --- | --- |
    | Linux | `$XDG_CONFIG_HOME/lune/config.json`，未设置时为 `~/.config/lune/config.json` |
+   | macOS | `~/Library/Application Support/lune/config.json` |
    | Windows | `%APPDATA%\lune\config.json` |
 
 4. 为 `models.defaultProfile` 选中的模型填写供应商配置。Lune 用户配置支持用 `apiKeyEnv` 从环境变量读取密钥。参见[模型配置](docs/quickstart.zh-CN.md)。
@@ -118,6 +119,6 @@ go get github.com/afterlune/lune/core/adapters/redis@latest
 
 ## 构建与贡献
 
-Linux 使用 `./scripts/build-linux.sh`，Windows 使用 `./scripts/build.ps1`。两者都会构建 Lune 和沙箱辅助程序。开发和验证见[贡献指南](CONTRIBUTING.md)，完整参考见[文档索引](docs/README.md)，也可以直接[提交问题](https://github.com/afterlune/lune/issues/new/choose)。
+Linux 使用 `./scripts/build-linux.sh`，Windows 使用 `./scripts/build.ps1`，macOS 可直接用 `go build -trimpath` 构建 `./cmd` 和 `github.com/afterlune/lune/core/cmd/lune-sandbox`。开发和验证见[贡献指南](CONTRIBUTING.md)，完整参考见[文档索引](docs/README.md)，也可以直接[提交问题](https://github.com/afterlune/lune/issues/new/choose)。
 
 Lune 使用 [Apache 2.0 许可证](LICENSE)。

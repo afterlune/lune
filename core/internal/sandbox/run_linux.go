@@ -43,11 +43,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 		if command.Process == nil {
 			return os.ErrProcessDone
 		}
-		err := unix.Kill(-command.Process.Pid, unix.SIGKILL)
-		if errors.Is(err, unix.ESRCH) {
-			return os.ErrProcessDone
-		}
-		return err
+		return killProcessGroup(command.Process.Pid)
 	}
 	command.WaitDelay = time.Second
 	if err := command.Start(); err != nil {
@@ -70,44 +66,20 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 func runChild(request publictool.CommandRequest) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	workspace, err := filepath.EvalSymlinks(request.Workspace)
+	paths, err := resolveSandboxPaths(request)
 	if err != nil {
-		return fmt.Errorf("resolve sandbox workspace: %w", err)
+		return err
 	}
-	if err := os.Chdir(workspace); err != nil {
+	if err := os.Chdir(paths.Workspace); err != nil {
 		return fmt.Errorf("enter sandbox workspace: %w", err)
 	}
-	if request.Sandbox.TempDir == "" {
-		return errors.New("sandbox temporary directory is required")
-	}
-	tempDir, err := filepath.EvalSymlinks(request.Sandbox.TempDir)
-	if err != nil {
-		return fmt.Errorf("resolve sandbox temporary directory: %w", err)
-	}
-	homeDir := tempDir
-	if request.Sandbox.PermissionMode == "full-access" && request.Sandbox.HomeDir != "" {
-		homeDir, err = filepath.EvalSymlinks(request.Sandbox.HomeDir)
-		if err != nil {
-			return fmt.Errorf("resolve full-access home directory: %w", err)
-		}
-	}
-	cacheDir := tempDir
-	if request.Sandbox.CacheDir != "" {
-		cacheDir, err = filepath.EvalSymlinks(request.Sandbox.CacheDir)
-		if err != nil {
-			return fmt.Errorf("resolve sandbox cache directory: %w", err)
-		}
-	}
-	if err := prepareSandboxDirectories(tempDir, cacheDir); err != nil {
-		return fmt.Errorf("prepare sandbox cache directories: %w", err)
-	}
-	if err := applyLandlock(request.Sandbox, workspace, tempDir, cacheDir); err != nil {
+	if err := applyLandlock(request.Sandbox, paths.Workspace, paths.TempDir, paths.CacheDir); err != nil {
 		return fmt.Errorf("install Landlock policy: %w", err)
 	}
 	if err := installSeccomp(request.Sandbox.Network); err != nil {
 		return fmt.Errorf("install seccomp policy: %w", err)
 	}
-	if err := unix.Exec("/bin/sh", []string{"/bin/sh", "-c", request.Command}, sandboxEnvironment(tempDir, cacheDir, homeDir, request.Sandbox.CommandToolchainPaths)); err != nil {
+	if err := unix.Exec("/bin/sh", []string{"/bin/sh", "-c", request.Command}, sandboxEnvironment(paths.TempDir, paths.CacheDir, paths.HomeDir, request.Sandbox.CommandToolchainPaths)); err != nil {
 		return fmt.Errorf("execute sandbox command: %w", err)
 	}
 	return nil
@@ -249,32 +221,6 @@ func linuxRuntimeReadPaths() []string {
 		"/etc", "/run", "/var/run", "/mnt/wsl", "/var/lib/apt", "/var/cache",
 		"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom",
 	}
-}
-
-func sandboxEnvironment(tempDir, cacheDir, homeDir string, toolchainRoots []string) []string {
-	if cacheDir == "" {
-		cacheDir = tempDir
-	}
-	path := appendSearchPaths("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", commandToolchainSearchPaths(toolchainRoots), ":")
-	return []string{
-		"PATH=" + path, "HOME=" + homeDir, "TMPDIR=" + tempDir, "TEMP=" + tempDir,
-		"GOCACHE=" + filepath.Join(cacheDir, "go-build"), "GOTMPDIR=" + filepath.Join(tempDir, "go-tmp"), "GOMODCACHE=" + filepath.Join(cacheDir, "go-mod"),
-		"XDG_CACHE_HOME=" + filepath.Join(cacheDir, "xdg"), "LANG=C.UTF-8",
-	}
-}
-
-func prepareSandboxDirectories(tempDir, cacheDir string) error {
-	for _, directory := range []string{
-		filepath.Join(tempDir, "go-tmp"),
-		filepath.Join(cacheDir, "go-build"),
-		filepath.Join(cacheDir, "go-mod"),
-		filepath.Join(cacheDir, "xdg"),
-	} {
-		if err := os.MkdirAll(directory, 0700); err != nil {
-			return fmt.Errorf("create %q: %w", directory, err)
-		}
-	}
-	return nil
 }
 
 func installSeccomp(network bool) error {

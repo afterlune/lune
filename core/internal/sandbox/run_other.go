@@ -1,4 +1,4 @@
-//go:build !windows && !(linux && (amd64 || arm64))
+//go:build !windows && !darwin && !(linux && (amd64 || arm64))
 
 package sandbox
 
@@ -11,7 +11,7 @@ import (
 )
 
 func runPlatform(context.Context, publictool.CommandRequest, io.Writer) error {
-	return errors.New("kernel command sandbox is supported only on Windows and Linux")
+	return errors.New("kernel command sandbox is supported only on Windows, Linux, and macOS")
 }
 
 func runChild(publictool.CommandRequest) error {

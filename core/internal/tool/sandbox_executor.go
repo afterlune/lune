@@ -36,7 +36,7 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 	if err != nil {
 		return publictool.CommandResult{}, err
 	}
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		cacheDir, cacheErr := workspaceSandboxCacheDir(request.Workspace)
 		if cacheErr != nil {
 			return publictool.CommandResult{}, cacheErr
@@ -62,7 +62,7 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 		return publictool.CommandResult{}, fmt.Errorf("open sandbox helper input: %w", err)
 	}
 	defer stdin.Close()
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		// EOF tells the helper to stop its AppContainer child and restore ACLs
 		// before it exits. Killing the helper tree directly could skip cleanup.
 		command.Cancel = func() error {

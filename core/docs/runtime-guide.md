@@ -272,6 +272,7 @@ go build -trimpath ./cmd/lune-sandbox
 ```
 Place it beside the host executable, on `PATH`, or set `core.Config.SandboxHelperPath`. Helper protocol version 2 is required.
 - Linux uses Landlock and seccomp. Go build, module, and XDG caches are placed in a per-workspace persistent cache directory.
+- macOS uses Seatbelt (`/usr/bin/sandbox-exec`) with symlink-resolved workspace, temporary, and persistent cache directories, plus process-group cleanup on cancellation.
 - Windows workspace mode uses AppContainer; Windows full access drops privileges to a medium integrity token.
 - `command` returns output up to 1 MiB. Poll output with `command_status` and stop with `command_stop`.
 - Passing `background: true` keeps services running across turns. Background services are owned by the session and stop when the session is closed or explicitly stopped.

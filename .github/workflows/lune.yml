@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-11-arm]
+        os: [ubuntu-latest, macos-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -23,7 +23,7 @@ jobs:
             go.sum
             core/go.sum
             core/adapters/*/go.sum
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' || runner.os == 'macOS'
         run: go vet ./...
       - if: runner.os == 'Windows'
         run: go vet -unsafeptr=false ./...
@@ -36,7 +36,11 @@ jobs:
           smoke_dir=$(mktemp -d)
           go build -trimpath -o "$smoke_dir/lune$EXE_SUFFIX" ./cmd
           go build -trimpath -o "$smoke_dir/lune-sandbox$EXE_SUFFIX" github.com/afterlune/lune/core/cmd/lune-sandbox
-          python scripts/smoke-lune.py "$smoke_dir/lune$EXE_SUFFIX"
+          py=python
+          if command -v python3 >/dev/null 2>&1; then
+            py=python3
+          fi
+          "$py" scripts/smoke-lune.py "$smoke_dir/lune$EXE_SUFFIX"
 
   docs:
     runs-on: ubuntu-latest

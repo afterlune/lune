@@ -40,7 +40,7 @@ func main() {
 	request := wire.CommandRequest
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		go func() {
 			_, _ = io.Copy(io.Discard, input)
 			cancel()
