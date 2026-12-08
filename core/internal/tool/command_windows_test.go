@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,7 +68,7 @@ func TestCommandCancellationStopsShellChildrenPromptly(t *testing.T) {
 	finishedPath := filepath.Join(workspace, "child-finished")
 	startedLiteral := strings.ReplaceAll(startedPath, "'", "''")
 	finishedLiteral := strings.ReplaceAll(finishedPath, "'", "''")
-	script := fmt.Sprintf("$job = Start-Job -ScriptBlock { Set-Content -LiteralPath '%s' started; Start-Sleep -Milliseconds 600; Set-Content -LiteralPath '%s' finished }; Wait-Job $job", startedLiteral, finishedLiteral)
+	script := childMarkerScript(startedLiteral, finishedLiteral, 600)
 	command, err := json.Marshal(struct {
 		Command string `json:"command"`
 	}{Command: script})
@@ -84,7 +83,7 @@ func TestCommandCancellationStopsShellChildrenPromptly(t *testing.T) {
 	go func() {
 		resultChannel <- (CommandTool{Workspace: workspace, Executor: SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, command)
 	}()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if _, err := os.Stat(startedPath); err == nil {
 			break

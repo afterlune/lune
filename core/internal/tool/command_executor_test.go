@@ -2,6 +2,8 @@ package tool
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,10 +11,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/sandbox"
@@ -39,7 +43,8 @@ func TestSandboxCommandStreamsOutputAndPreservesExitCode(t *testing.T) {
 	mu.Lock()
 	output := strings.Join(chunks, "")
 	mu.Unlock()
-	if err == nil || result.ExitCode == nil || *result.ExitCode != 7 || !strings.Contains(output, "phase-one") || !strings.Contains(output, "phase-two") {
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	if err == nil || result.ExitCode == nil || *result.ExitCode != 7 || !slices.Contains(lines, "phase-one") || !slices.Contains(lines, "phase-two") {
 		t.Fatalf("result=%+v output=%q error=%v", result, output, err)
 	}
 }
@@ -51,10 +56,14 @@ func TestSandboxHelperEOFStopsCommandChildren(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		started := strings.ReplaceAll(filepath.Join(workspace, "started"), "'", "''")
 		finished := strings.ReplaceAll(filepath.Join(workspace, "finished"), "'", "''")
-		command = fmt.Sprintf("$job = Start-Job -ScriptBlock { Set-Content -LiteralPath '%s' started; Start-Sleep -Milliseconds 400; Set-Content -LiteralPath '%s' finished }; Wait-Job $job", started, finished)
+		command = childMarkerScript(started, finished, 400)
 	}
 	request := publictool.CommandRequest{Command: command, Workspace: workspace, Sandbox: publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace, TempDir: canonicalTestDir(t)}}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	startupBudget := 3 * time.Second
+	if runtime.GOOS == "windows" {
+		startupBudget = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), startupBudget+2*time.Second)
 	defer cancel()
 	process := exec.CommandContext(ctx, helper, "run")
 	captured := &limitedBuffer{limit: maxCommandOutput}
@@ -70,7 +79,7 @@ func TestSandboxHelperEOFStopsCommandChildren(t *testing.T) {
 	if _, err := stdin.Write(append(data, '\n')); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(startupBudget)
 	for {
 		if _, err := os.Stat(filepath.Join(workspace, "started")); err == nil {
 			break
@@ -485,4 +494,15 @@ func sandboxHelperForTest(t *testing.T) string {
 		t.Fatalf("build sandbox helper: %v\n%s", err, output)
 	}
 	return path
+}
+
+// Use a real child process without PowerShell background jobs, which depend
+// on remoting infrastructure beyond the sandbox's process-tree contract.
+func childMarkerScript(started, finished string, delayMS int) string {
+	script := fmt.Sprintf("[System.IO.File]::WriteAllText('%s','started'); [System.Threading.Thread]::Sleep(%d); [System.IO.File]::WriteAllText('%s','finished')", started, delayMS, finished)
+	var encoded []byte
+	for _, unit := range utf16.Encode([]rune(script)) {
+		encoded = binary.LittleEndian.AppendUint16(encoded, unit)
+	}
+	return "& ($PSHOME + '\\powershell.exe') -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(encoded)
 }

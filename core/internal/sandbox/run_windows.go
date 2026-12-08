@@ -120,7 +120,9 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 	// A workspace-rooted provider drive avoids PowerShell inspecting private
 	// ancestors merely to resolve a location. Native programs use the real cwd.
 	escapedWorkspace := strings.ReplaceAll(workspace, "'", "''")
-	args[len(args)-1] = "try { Microsoft.PowerShell.Management\\New-PSDrive -Name LuneWorkspace -PSProvider FileSystem -Root '" + escapedWorkspace + "' -ErrorAction Stop | Out-Null; Microsoft.PowerShell.Management\\Set-Location -LiteralPath 'LuneWorkspace:\\' -ErrorAction Stop; [System.Environment]::CurrentDirectory = '" + escapedWorkspace + "' } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }; " + request.Command
+	// This process cannot use PowerShell's user module-analysis cache.
+	// Load cmdlets used by the shell and redirection from trusted system modules.
+	args[len(args)-1] = "try { Import-Module ($PSHOME + '\\Modules\\Microsoft.PowerShell.Utility\\Microsoft.PowerShell.Utility.psd1') -ErrorAction Stop; Import-Module ($PSHOME + '\\Modules\\Microsoft.PowerShell.Management\\Microsoft.PowerShell.Management.psd1') -ErrorAction Stop; Microsoft.PowerShell.Management\\New-PSDrive -Name LuneWorkspace -PSProvider FileSystem -Root '" + escapedWorkspace + "' -ErrorAction Stop | Out-Null; Microsoft.PowerShell.Management\\Set-Location -LiteralPath 'LuneWorkspace:\\' -ErrorAction Stop; [System.Environment]::CurrentDirectory = '" + escapedWorkspace + "' } catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }; " + request.Command
 	return runAppContainerProcess(ctx, containerSID, args, workspace, tempDir, request.Sandbox.Network, request.Sandbox.CommandToolchainPaths)
 }
 
