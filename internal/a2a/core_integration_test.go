@@ -79,7 +79,7 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 			if err := server.Close(cleanup); err != nil {
 				t.Error(err)
 			}
-			if err := client.Close(cleanup); err != nil {
+			if err := client.Shutdown(cleanup); err != nil {
 				t.Error(err)
 			}
 		})
@@ -95,7 +95,7 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 	if err := server.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Close(ctx); err != nil {
+	if err := client.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,7 +118,7 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 	if err := restored.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Close(ctx); err != nil {
+	if err := client.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
 	_, restored = open()

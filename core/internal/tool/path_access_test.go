@@ -13,8 +13,8 @@ import (
 )
 
 func TestExternalFileToolsRequireScopedSessionGrants(t *testing.T) {
-	workspace := t.TempDir()
-	external := t.TempDir()
+	workspace := canonicalTestDir(t)
+	external := canonicalTestDir(t)
 	file := filepath.Join(external, "notes.txt")
 	if err := os.WriteFile(file, []byte("outside workspace"), 0o600); err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestExternalFileToolsRequireScopedSessionGrants(t *testing.T) {
 }
 
 func TestSessionPathGrantStoreCoversOnlyRequestedSubtreeAndAccess(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "private")
+	root := filepath.Join(canonicalTestDir(t), "private")
 	nested := filepath.Join(root, "nested")
 	store := NewSessionPathGrantStore([]publictool.PathGrant{{Path: root, Access: publictool.PathRead}})
 	if !store.Allows(publictool.PathGrant{Path: filepath.Join(nested, "child"), Access: publictool.PathRead}) {
@@ -75,7 +75,7 @@ func TestSessionPathGrantStoreCoversOnlyRequestedSubtreeAndAccess(t *testing.T) 
 }
 
 func TestExternalPathApprovalsFollowPermissionModes(t *testing.T) {
-	workspace, external := t.TempDir(), t.TempDir()
+	workspace, external := canonicalTestDir(t), canonicalTestDir(t)
 	readFile := filepath.Join(external, "read.txt")
 	if err := os.WriteFile(readFile, []byte("readable"), 0o600); err != nil {
 		t.Fatal(err)
@@ -139,8 +139,8 @@ func TestExternalPathApprovalsFollowPermissionModes(t *testing.T) {
 }
 
 func TestExternalDirectoryToolsUseApprovedDirectoryAndReturnScopedPaths(t *testing.T) {
-	workspace := t.TempDir()
-	external := t.TempDir()
+	workspace := canonicalTestDir(t)
+	external := canonicalTestDir(t)
 	if err := os.WriteFile(filepath.Join(external, "hit.txt"), []byte("needle here\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +177,8 @@ func TestExternalDirectoryToolsUseApprovedDirectoryAndReturnScopedPaths(t *testi
 }
 
 func TestRelativeTraversalAndWorkspaceSymlinkEscapeAreRejected(t *testing.T) {
-	workspace := t.TempDir()
-	external := t.TempDir()
+	workspace := canonicalTestDir(t)
+	external := canonicalTestDir(t)
 	secret := filepath.Join(external, "secret.txt")
 	if err := os.WriteFile(secret, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestRelativeTraversalAndWorkspaceSymlinkEscapeAreRejected(t *testing.T) {
 }
 
 func TestReadImageToolReturnsBoundedMultimodalOutput(t *testing.T) {
-	workspace := t.TempDir()
+	workspace := canonicalTestDir(t)
 	imagePath := filepath.Join(workspace, "pixel.webp")
 	data := []byte("RIFF\x04\x00\x00\x00WEBP")
 	if err := os.WriteFile(imagePath, data, 0o600); err != nil {
@@ -233,4 +233,13 @@ func TestReadImageToolReturnsBoundedMultimodalOutput(t *testing.T) {
 func quoteJSON(value string) string {
 	data, _ := json.Marshal(value)
 	return string(data)
+}
+
+func canonicalTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -28,6 +28,21 @@ jobs:
       - if: runner.os == 'Windows'
         run: go vet -unsafeptr=false ./...
       - run: go test -trimpath -count=1 ./...
+      - name: Verify installed Lune
+        shell: bash
+        env:
+          EXE_SUFFIX: ${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: |
+          smoke_dir=$(mktemp -d)
+          go build -trimpath -o "$smoke_dir/lune$EXE_SUFFIX" ./cmd
+          go build -trimpath -o "$smoke_dir/lune-sandbox$EXE_SUFFIX" github.com/afterlune/lune/core/cmd/lune-sandbox
+          python scripts/smoke-lune.py "$smoke_dir/lune$EXE_SUFFIX"
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 scripts/check-doc-links.py
 
   adapters:
     runs-on: ubuntu-latest
@@ -54,5 +69,5 @@ jobs:
             core/adapters/*/go.sum
       - run: go -C core/adapters/postgres test -trimpath -count=1 ./...
         env:
-          LUNE_TEST_POSTGRES_DSN: 'postgres://lune:lune@localhost:${{ job.services.postgres.ports[5432] }}/lune_test?sslmode=disable'
+          LUNE_TEST_POSTGRES_DSN: "postgres://lune:lune@localhost:${{ job.services.postgres.ports['5432'] }}/lune_test?sslmode=disable"
       - run: go -C core/adapters/redis test -trimpath -count=1 ./...

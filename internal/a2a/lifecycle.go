@@ -561,13 +561,15 @@ func (s *Server) Close(ctx context.Context) error {
 			}
 			t.mu.Lock()
 			done := terminal(t.state)
+			// A durable question can be visible before the turn publishes TaskPaused.
+			waitingForQuestion := t.pending != nil && t.pending.Kind == core.PendingUserQuestion
 			t.mu.Unlock()
 			if done || t.detached {
 				t.opMu.Unlock()
 				continue
 			}
 			state, err := t.runtime.State(ctx)
-			if err == nil && state.Task.Status == core.TaskPaused {
+			if waitingForQuestion || (err == nil && state.Task.Status == core.TaskPaused) {
 				t.detached = true
 				t.runtime.SetUserInteractionAvailable(false)
 				closeErr = errors.Join(closeErr, t.runtime.Close(ctx))

@@ -33,3 +33,18 @@ SendMessage 接受按顺序排列的 text 和 JSON data parts。初始 data 作�
 若要从 Lune Web 查看 MoonFei 委派创建的同一会话，在同一工作区启动 `lune web --workspace <工作区> --shared-state`。A2A task 的 `contextId` 就是 Core session ID。Lune Web 使用 `?sessionId=<contextId>` 打开对应会话；两个 Core 共享状态，Core 的会话锁仍会阻止同一会话并发执行。
 
 工作目录固定为 `/workspace`，默认绑定 Windows 宿主的 `D:\WorkSpace`，权限为 `workspace`。容器使用独立 Linux 配置，模型密钥通过 `apiKeyEnv` 提供；不得提交 `.env` 或 `deploy/lune-runtime.config.json`。重启后，已确认交给 Core 的活动或等待交互任务会恢复原 task ID 与 context。Core 尚未确认接收的提交会标记失败，代理不会自动重放，MoonFei 将结果不明任务交给用户判断。
+
+## 按需 Lune A2A 容器
+
+`deploy/docker-compose.a2a.yml` 提供一个常驻轻代理和共享工作区的 Lune Web 工作台。代理在专用内网发布 A2A 1.0 Bearer 端点；收到请求后才启动原生 `lune --a2a-listen` worker。活动或等待交互的任务会保持 worker 运行，所有任务终态后一小时才卸载。Worker 从工作区 `.lune/a2a` 恢复任务索引，并向 Core 重新打开已确认的执行。Core 提交状态不明的任务会标记失败并要求检查会话，代理不会自动重放。
+
+要从 Lune Web 打开同一工作区的 A2A 会话，使用 `lune web --workspace <同一工作区> --shared-state`。Core 共享工作区状态，逐会话锁仍保证同一会话不会被两个执行器同时运行。
+
+先复制 `deploy/lune-runtime.config.example.json` 为被 Git 忽略的 `deploy/lune-runtime.config.json`，再复制 `.env.example` 为 `.env`，设置随机 `LUNE_A2A_TOKEN` 和 `LUNE_DEEPSEEK_API_KEY`。Windows DPAPI 配置不能由 Linux 容器解密，因此此服务使用自己的 Linux provider 配置。默认工作目录绑定为 `D:\WorkSpace:/workspace`，只使用 Lune `workspace` 权限；会话状态写在 `D:\WorkSpace\.lune`，全局设置保存在 Compose named volume。
+
+```powershell
+docker compose --env-file .env -f deploy/docker-compose.a2a.yml up -d --build
+docker compose -f deploy/docker-compose.a2a.yml ps
+```
+
+Compose 创建 `moonfei-lune-a2a` 内部网络，不发布宿主机端口。MoonFei 通过该网络连接 `http://lune-a2a:18091`。Lune Web 在同一网络的 `lune-web:18094` 提供 HTTPS 与独立访问令牌；Cloudflare Tunnel 发布 `lune.paxatra.com` 时将服务设为 `https://lune-web:18094`、Host Header 设为 `lune.paxatra.com`，并关闭 origin TLS 验证以接受容器启动时生成的内网证书。再在 MoonFei 网页「设置 → 外部协议扩展」的 Lune 节点填写工作台地址。两个 Core 共享 `/workspace/.lune`，Lune Web 使用 `--shared-state`，同一会话由 Core 会话锁串行执行。容器带 Git、Bash、Go、Python 3 和 Java 17/Maven；Flutter/Android SDK 未包含。

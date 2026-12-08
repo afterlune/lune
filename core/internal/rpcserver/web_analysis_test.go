@@ -323,7 +323,12 @@ func TestAnalysisLookupDoesNotInventReportForUnfinishedTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { close(provider.release); _ = runtimeCore.Close(context.Background()) })
+	t.Cleanup(func() {
+		close(provider.release)
+		if err := runtimeCore.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
 	service, err := New(runtimeCore, "test-token")
 	if err != nil {
 		t.Fatal(err)

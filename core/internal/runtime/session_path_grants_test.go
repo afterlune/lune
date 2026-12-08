@@ -14,7 +14,7 @@ import (
 )
 
 func TestExternalReadApprovalPersistsAndIsReusedByRuntime(t *testing.T) {
-	workspace, stateDir, external := t.TempDir(), t.TempDir(), t.TempDir()
+	workspace, stateDir, external := canonicalTestDir(t), canonicalTestDir(t), canonicalTestDir(t)
 	file := filepath.Join(external, "private.txt")
 	if err := os.WriteFile(file, []byte("approved content"), 0o600); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func quoteSessionGrantPath(path string) string {
 }
 
 func TestSessionPathGrantDenialRetryPersistenceAndForkIsolation(t *testing.T) {
-	workspace, stateDir, external := t.TempDir(), t.TempDir(), t.TempDir()
+	workspace, stateDir, external := canonicalTestDir(t), canonicalTestDir(t), canonicalTestDir(t)
 	config := runtimeTestConfig(workspace, stateDir, &scriptedHostProvider{})
 	client, err := New(config)
 	if err != nil {
@@ -255,7 +255,7 @@ func TestBooleanDirectoryApprovalDoesNotRememberGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close(context.Background())
-	grant := publictool.PathGrant{Path: t.TempDir(), Access: publictool.PathRead}
+	grant := publictool.PathGrant{Path: canonicalTestDir(t), Access: publictool.PathRead}
 	store := runtimepermission.NewSessionPathGrantStore(nil)
 	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: saved.ID, ExecutionID: "execution", AgentID: "lead"})
 	ctx = runtimepermission.WithSessionPathGrantStore(ctx, store)
@@ -270,4 +270,13 @@ func TestBooleanDirectoryApprovalDoesNotRememberGrant(t *testing.T) {
 	if err != nil || len(session.PathGrants) != 0 || len(session.Approvals) != 0 || store.Allows(grant) {
 		t.Fatalf("single call persisted authorization: %#v, err=%v", session, err)
 	}
+}
+
+func canonicalTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

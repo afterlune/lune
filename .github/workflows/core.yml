@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -31,15 +31,28 @@ jobs:
         shell: bash
         run: |
           demo_dir=$(mktemp -d)
-          go run ./examples/approval-restart start "$demo_dir"
-          go run ./examples/approval-restart resume "$demo_dir"
+          go run -trimpath ./examples/approval-restart start "$demo_dir"
+          go run -trimpath ./examples/approval-restart resume "$demo_dir"
       - run: go test -trimpath ./... -count=1 -p 1
+      - name: Require sandboxed offline compilation on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'offline-go-test.log'
+          go test -trimpath -v -count=1 -run '^TestGrantedGoToolchainRunsOfflineStandardLibraryTests$' ./internal/sandbox | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet -Path $log -Pattern '^--- PASS: TestGrantedGoToolchainRunsOfflineStandardLibraryTests ')) {
+            throw 'The offline Go toolchain test must pass without skipping.'
+          }
       - name: Race-check runtime and tool lifecycle
         if: runner.os == 'Linux'
         run: go test -race -trimpath -p 1 ./cmd/lune-core ./internal/rpcserver ./internal/runtime ./internal/tool ./internal/command ./internal/mcp
       - name: Build standalone Core
-        run: go build -trimpath -o "${{ runner.temp }}/lune-core${{ matrix.os == 'windows-latest' && '.exe' || '' }}" ./cmd/lune-core
+        env:
+          EXE_SUFFIX: ${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: go build -trimpath -o "${{ runner.temp }}/lune-core${{ env.EXE_SUFFIX }}" ./cmd/lune-core
       - name: Build sandbox helper
-        run: go build -trimpath -o "${{ runner.temp }}/lune-sandbox${{ matrix.os == 'windows-latest' && '.exe' || '' }}" ./cmd/lune-sandbox
+        env:
+          EXE_SUFFIX: ${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: go build -trimpath -o "${{ runner.temp }}/lune-sandbox${{ env.EXE_SUFFIX }}" ./cmd/lune-sandbox
       - name: Scan Go vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

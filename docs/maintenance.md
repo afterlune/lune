@@ -31,6 +31,12 @@ go mod tidy
 
 如果所选依赖要求更高的 Go 版本，应同步提高 `go.mod` 的 `go` 指令和 `deploy/Dockerfile.a2a` 的构建镜像版本。
 
+## Windows 验收
+
+Core 和 Lune 的 Windows CI 在 Windows 11 ARM64 上运行。发布 Windows amd64 安装包前，在 Windows 11 x64 上以候选提交验证 Core、Lune 和沙箱内离线 Go 编译。后者须实际通过。解压 Windows amd64 候选包后，使用 `python scripts/smoke-lune.py <lune.exe>` 验证首次任务和重启后恢复会话。
+
+Windows Server 2025 x64 的 GitHub Actions 诊断中，AppContainer 内打开 `NUL` 返回访问拒绝（错误码 `5`），沙箱内离线 Go 编译随之失败。Windows Server 诊断可通过 Actions 中的 **Windows NUL diagnostics** 手动运行，供排查参考。[诊断记录](https://github.com/afterlune/lune/actions/runs/47968163184)
+
 ## 用户配置与凭证
 
 TUI/CLI 的用户配置在 Windows 为 `%APPDATA%\lune\config.json`，Linux 通常为 `~/.config/lune/config.json`（遵循 `XDG_CONFIG_HOME`）。读取时会收紧该文件权限（0600），并按平台保护 provider 的 `apiKey`：

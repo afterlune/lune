@@ -1,0 +1,98 @@
+"""Exercise an installed Lune with a local Responses fixture."""
+
+import http.server
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from contextlib import closing
+import threading
+from pathlib import Path
+
+REPLY = "Lune smoke fixture completed."
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    requests = []
+
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.requests.append(request)
+        response = {
+            "id": f"response-{len(self.requests)}",
+            "status": "completed",
+            "output": [{"type": "message", "role": "assistant", "content": [
+                {"type": "output_text", "text": REPLY},
+            ]}],
+            "usage": {"input_tokens": 4, "output_tokens": 4},
+        }
+        self.send_response(200)
+        if request.get("stream"):
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for event in (
+                {"type": "response.output_text.delta", "delta": REPLY},
+                {"type": "response.completed", "response": response},
+            ):
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+        else:
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode())
+
+
+def main():
+    binary = Path(sys.argv[1]).resolve()
+    suffix = binary.suffix
+    if not binary.with_name(f"lune-sandbox{suffix}").is_file():
+        raise RuntimeError("the sandbox helper must be next to the application")
+    with tempfile.TemporaryDirectory() as temporary, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        root = Path(temporary)
+        settings = root / "settings" / "lune"
+        workspace = root / "project"
+        settings.mkdir(parents=True)
+        workspace.mkdir()
+        config = {
+            "models": {
+                "providers": {"mock": {"protocol": "responses", "baseURL": f"http://127.0.0.1:{server.server_port}"}},
+                "profiles": {"mock": {"provider": "mock", "model": "fixture"}},
+                "defaultProfile": "mock",
+            },
+            "runtime": {},
+            "mcpServers": {},
+        }
+        (settings / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        env = {**os.environ, "APPDATA": str(settings.parent), "XDG_CONFIG_HOME": str(settings.parent)}
+
+        def run(*args):
+            result = subprocess.run(
+                [str(binary), "-C", str(workspace), *args],
+                env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+            if result.returncode != 0 or REPLY not in result.stdout:
+                raise RuntimeError(f"Lune returned {result.returncode}\n{result.stdout}\n{result.stderr}")
+
+        try:
+            run("First task with Lune")
+            dbpath = workspace / ".lune" / "sessions.db"
+            with closing(sqlite3.connect(dbpath)) as db:
+                session, = db.execute("SELECT id FROM sessions").fetchone()
+            run("--session", session, "Reopen the earlier Lune task")
+            if not any("First task with Lune" in json.dumps(item) for item in Model.requests[1:]):
+                raise RuntimeError("the second process did not recover the first task")
+        finally:
+            server.shutdown()
+            worker.join()
+    print("Lune completed a first task and reopened the session after restart.")
+
+
+if __name__ == "__main__":
+    main()

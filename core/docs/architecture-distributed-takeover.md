@@ -1,6 +1,6 @@
 # Lune Core 单机零依赖与集群崩溃接管架构设计
 
-本文档确立 `luneCore` 从“单机嵌入式 Agent 运行时”向“集群可水平扩展且崩溃可完整接管”演进的设计边界与实施路线。
+本文档确立 `Lune Core` 从“单机嵌入式 Agent 运行时”向“集群可水平扩展且崩溃可完整接管”演进的设计边界与实施路线。
 
 ---
 
@@ -31,7 +31,7 @@
 
 ---
 
-## 3. 分层职责与 `luneCore` 四大扩展点
+## 3. 分层职责与 `Lune Core` 四大扩展点
 
 ```text
                        客户端 / TUI / 业务系统
@@ -62,14 +62,14 @@
                |                                               |
                v                                               v
     +-----------------------+                       +-----------------------+
-    | Worker 1 (luneCore)   |                       | Worker N (luneCore)   |
+    | Worker 1 (Lune Core)   |                       | Worker N (Lune Core)   |
     | - 注入 PG + Redis 适配 |                       | - 注入 PG + Redis 适配 |
     | - 仅持本机执行句柄      |                       | - 仅持本机执行句柄      |
     | - 跑 luneGraph 状态机  |                       | - 跑 luneGraph 状态机  |
     +-----------------------+                       +-----------------------+
 ```
 
-`luneCore` 保持“抽象核心 + 默认装配 + 宿主覆盖”，核心包绝不直接引入 PG 或 Redis 客户端，仅在配置装配层暴露 4 个带默认实现的扩展点：
+`Lune Core` 保持“抽象核心 + 默认装配 + 宿主覆盖”，核心包绝不直接引入 PG 或 Redis 客户端，仅在配置装配层暴露 4 个带默认实现的扩展点：
 
 1. **`SessionStore`**：默认本地 SQLite（`sessions.db`）；集群覆盖为 PostgreSQL 实现。
 2. **`GraphStore`（`graph.Store[agentgraph.State]`）**：默认本地 SQLite（`executions-v2.db`）；集群覆盖为与 `SessionStore` 同库同事务的 PostgreSQL 实现。
@@ -80,14 +80,14 @@
 
 ## 4. 实施路线与边界收口
 
-> **`luneCore` 仓库在 Phase 3 收口**：`luneCore` 聚焦嵌入式 Agent 运行时核心（Phase 1）、零依赖公共存储/事件/租约契约（Phase 2）以及独立可选 PostgreSQL / Redis 集群适配器子模块（Phase 3）。外层无状态接入网关、多 Worker 调度、心跳运维与业务流量路由（原 Phase 4）由外层宿主（如 `moonfei/go-host` 或自定义网关服务）按需装配实现。
+> **Core 模块在 Phase 3 收口**：`Lune Core` 聚焦嵌入式 Agent 运行时核心（Phase 1）、零依赖公共存储/事件/租约契约（Phase 2）以及独立可选 PostgreSQL / Redis 集群适配器子模块（Phase 3）。外层无状态接入网关、多 Worker 调度、心跳运维与业务流量路由（原 Phase 4）由外层宿主（如 `moonfei/go-host` 或自定义网关服务）按需装配实现。
 
 | 阶段 | 范围 | 状态 | 交付与验收摘要 |
 | :--- | :--- | :--- | :--- |
-| **Phase 1：单机去内存态（崩溃完整接管）** | 仅 `luneCore` | ✅ 已完成 | 工具审批改为 `ToolApprovalContinuation` + `GraphResumeInputs`（释放执行槽位）；解除 `steeringExecutions` 内存依赖；区分重试请求的 `RequestID`；通过 `internal/runtime/crash_takeover_test.go` 闭环验证 |
-| **Phase 2：`luneCore` 存储与事件接口化** | 仅 `luneCore` | ✅ 已完成 | 抽出零外部依赖公共契约包 `storage`（`SessionStore`、`GraphStore`、`EventBroker`、`LeaseGuard`、`ControlChannel`）并在 `core.Config` 开放注入；保留默认 SQLite + 内存装配；通过 `internal/runtime/pluggable_storage_test.go` 验证 |
+| **Phase 1：单机去内存态（崩溃完整接管）** | 仅 `Lune Core` | ✅ 已完成 | 工具审批改为 `ToolApprovalContinuation` + `GraphResumeInputs`（释放执行槽位）；解除 `steeringExecutions` 内存依赖；区分重试请求的 `RequestID`；通过 `internal/runtime/crash_takeover_test.go` 闭环验证 |
+| **Phase 2：`Lune Core` 存储与事件接口化** | 仅 `Lune Core` | ✅ 已完成 | 抽出零外部依赖公共契约包 `storage`（`SessionStore`、`GraphStore`、`EventBroker`、`LeaseGuard`、`ControlChannel`）并在 `core.Config` 开放注入；保留默认 SQLite + 内存装配；通过 `internal/runtime/pluggable_storage_test.go` 验证 |
 | **Phase 3：独立 PG + Redis 集群适配器** | 独立可选子模块 | ✅ 已完成 | 新增独立 `go.mod` 子模块 `adapters/postgres`（单库全量表 + `lease_epoch` DB 级 Fencing）与 `adapters/redis`（Pub/Sub `EventBroker`/`ControlChannel` + `WorkerRegistry` 热路由），根 `go.mod` 零新增外部依赖，已通过 `-race` 单测与 PostgreSQL 18.4 / Valkey 8.0 真实容器集成测试 |
-| **Phase 4：外层 Gateway / Worker 路由调度** | 外层宿主工程 | ⏭ 交由宿主层 | 不在 `luneCore` 仓内实现；宿主层可直接复用 `adapters/postgres`（持久真相 + `lease_epoch` 强一致保护）与 `adapters/redis`（`WorkerRegistry` + `Broker`）构建自己的多 Worker 网关与调度器 |
+| **Phase 4：外层 Gateway / Worker 路由调度** | 外层宿主工程 | ⏭ 交由宿主层 | 不在 Core 模块内实现；宿主层可直接复用 `adapters/postgres`（持久真相 + `lease_epoch` 强一致保护）与 `adapters/redis`（`WorkerRegistry` + `Broker`）构建自己的多 Worker 网关与调度器 |
 
 ---
 

@@ -9,7 +9,7 @@ import (
 )
 
 func TestDetectWithOnlyLooksUpCandidates(t *testing.T) {
-	root := t.TempDir()
+	root := canonicalTestDir(t)
 	goRoot := filepath.Join(root, "Go")
 	gitRoot := filepath.Join(root, "Git")
 	for _, dir := range []string{filepath.Join(goRoot, "bin"), filepath.Join(gitRoot, "cmd")} {
@@ -49,7 +49,7 @@ func TestDetectWithOnlyLooksUpCandidates(t *testing.T) {
 }
 
 func TestNormalizePathsRequiresDirectoriesAndDeduplicates(t *testing.T) {
-	directory := t.TempDir()
+	directory := canonicalTestDir(t)
 	duplicate := directory
 	if runtime.GOOS == "windows" {
 		duplicate = filepath.ToSlash(directory)
@@ -68,7 +68,16 @@ func TestNormalizePathsRequiresDirectoriesAndDeduplicates(t *testing.T) {
 	if _, err := NormalizePaths([]string{file}); err == nil {
 		t.Fatal("NormalizePaths succeeded on a file")
 	}
-	if _, err := NormalizePaths([]string{filepath.Join(t.TempDir(), "missing")}); err == nil {
+	if _, err := NormalizePaths([]string{filepath.Join(canonicalTestDir(t), "missing")}); err == nil {
 		t.Fatal("NormalizePaths succeeded on a missing directory")
 	}
+}
+
+func canonicalTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }

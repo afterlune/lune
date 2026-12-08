@@ -1,6 +1,6 @@
 # Lune Core Runtime Protocol v1
 
-The protocol connects frontends to one independently running Core process. A
+The protocol connects frontends to one independently running Core process.
 Each Runtime Protocol connection is bound to one workspace and state directory. Each session operation
 names its `sessionId`, so one process can serve different sessions to different
 frontends. Clients that use the same session ID share its history, queue,
