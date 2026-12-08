@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/session"
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
 

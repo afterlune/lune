@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
 )
 
 func TestManagerLifecycleChangeCancelsHostOperations(t *testing.T) {

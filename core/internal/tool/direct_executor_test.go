@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestDirectCommandExecutorRunsCommands(t *testing.T) {

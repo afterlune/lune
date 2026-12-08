@@ -9,10 +9,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/tool"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/tool"
 )
 
 type PermissionMode string

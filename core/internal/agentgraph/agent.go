@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 	graph "github.com/afterlune/luneGraph"
 )
 

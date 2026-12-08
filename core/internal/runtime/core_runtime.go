@@ -1,6 +1,6 @@
 package runtime
 
-import "github.com/afterlune/luneCore/internal/agentruntime"
+import "github.com/afterlune/lune/core/internal/agentruntime"
 
 func publicUserQuestionRequest(question agentruntime.PendingQuestion) UserQuestionRequest {
 	return UserQuestionRequest{

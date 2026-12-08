@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/luneCore/storage"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/storage"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 const OutputLimit = 1 << 20

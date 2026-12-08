@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/afterlune/luneCore/internal/stateformat"
+	"github.com/afterlune/lune/core/internal/stateformat"
 )
 
 type UpgradeReport = stateformat.Report

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 func TestQuestionBatchDraftSurvivesRestartAndOnlyCompleteAnswersResume(t *testing.T) {

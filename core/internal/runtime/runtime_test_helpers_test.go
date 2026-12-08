@@ -6,11 +6,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/afterlune/luneCore/adapters/anthropic"
-	"github.com/afterlune/luneCore/adapters/responses"
-	"github.com/afterlune/luneCore/internal/tool"
-	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/adapters/anthropic"
+	"github.com/afterlune/lune/core/adapters/responses"
+	"github.com/afterlune/lune/core/internal/tool"
+	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func New(config Config) (*Core, error) {

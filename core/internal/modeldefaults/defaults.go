@@ -3,10 +3,10 @@ package modeldefaults
 
 import (
 	"fmt"
-	"github.com/afterlune/luneCore/adapters/anthropic"
-	"github.com/afterlune/luneCore/adapters/gemini"
-	"github.com/afterlune/luneCore/adapters/responses"
-	"github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/adapters/anthropic"
+	"github.com/afterlune/lune/core/adapters/gemini"
+	"github.com/afterlune/lune/core/adapters/responses"
+	"github.com/afterlune/lune/core/model"
 )
 
 func Adapters() []model.ProtocolAdapter {

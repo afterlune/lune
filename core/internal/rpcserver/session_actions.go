@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/internal/agentgraph"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/internal/agentgraph"
 )
 
 type transcriptItem struct {

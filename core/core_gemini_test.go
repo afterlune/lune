@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	runtime "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/adapters/gemini"
-	"github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/tool"
+	runtime "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/adapters/gemini"
+	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/tool"
 )
 
 type portableProvider struct {

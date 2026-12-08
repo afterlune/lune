@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
 )
 
 func TestParseBearerChallenge(t *testing.T) {

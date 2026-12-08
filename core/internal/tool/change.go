@@ -3,7 +3,7 @@ package tool
 import (
 	"strings"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/pmezard/go-difflib/difflib"
 )
 

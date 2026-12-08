@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/mcpapi"
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 type PromptArgument = mcpapi.PromptArgument

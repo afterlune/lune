@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/internal/agentruntime"
-	publicmodel "github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/storage"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentruntime"
+	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type countedHostTool struct {

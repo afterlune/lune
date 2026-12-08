@@ -1,8 +1,8 @@
 package mcp
 
 import (
-	"github.com/afterlune/luneCore/internal/mcpapi"
-	"github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/mcpapi"
+	"github.com/afterlune/lune/core/tool"
 )
 
 // NewForRuntime wires the adapter into the legacy Core constructor.

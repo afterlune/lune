@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/storage"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
 	"github.com/alicebob/miniredis/v2"
 )
 

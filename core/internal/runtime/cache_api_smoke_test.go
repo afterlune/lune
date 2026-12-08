@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/tool"
 )
 
 // Run explicitly with LUNE_CACHE_SMOKE_CONFIG pointing at a private config.json.

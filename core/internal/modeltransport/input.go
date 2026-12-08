@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/model"
 )
 
 func ModelID(requestModel string, profile model.ModelProfile) string {

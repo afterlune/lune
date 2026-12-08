@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, outcome runOutcome) error {

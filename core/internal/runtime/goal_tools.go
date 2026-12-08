@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/tool"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type goalTool struct { core *Core; update bool }

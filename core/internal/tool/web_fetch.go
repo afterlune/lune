@@ -9,7 +9,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 const webFetchSchema = `{"type":"object","properties":{"url":{"type":"string","description":"Absolute HTTP or HTTPS URL to fetch"}},"required":["url"],"additionalProperties":false}`

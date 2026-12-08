@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/storage"
 )
 
 // RecentRuntimeEvents returns the newest durable runtime events without

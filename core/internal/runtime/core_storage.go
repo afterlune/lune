@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 func (c *Core) createSnapshot(ctx context.Context, saved Session) error {

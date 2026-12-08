@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // RequestFailure also handles errors delivered inside a successful HTTP response.

@@ -3,9 +3,9 @@ package agentgraph
 import (
 	"context"
 
-	"github.com/afterlune/luneCore/internal/model"
-	runtimepermission "github.com/afterlune/luneCore/internal/tool"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	runtimepermission "github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model.OutputFunctionCall, callID string) (model.InputFunctionCallOutput, error) {

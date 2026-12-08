@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/tool"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 // ReplaceToolGroup replaces a source's tools while retaining the runtime's

@@ -13,10 +13,10 @@ import (
 	"sync"
 	"sync/atomic"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcpapi"
-	"github.com/afterlune/luneCore/internal/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type Limits = mcpapi.Limits

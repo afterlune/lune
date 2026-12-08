@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

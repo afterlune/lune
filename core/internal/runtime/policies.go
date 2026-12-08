@@ -1,6 +1,6 @@
 package runtime
 
-import "github.com/afterlune/luneCore/internal/agentgraph"
+import "github.com/afterlune/lune/core/internal/agentgraph"
 
 type ContextCompactionRequest = agentgraph.ContextCompactionRequest
 type ContextCompactor = agentgraph.ContextCompactor

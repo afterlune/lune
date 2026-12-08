@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	commandruntime "github.com/afterlune/luneCore/internal/command"
-	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	commandruntime "github.com/afterlune/lune/core/internal/command"
+	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type commandProbe struct {

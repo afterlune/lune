@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/storage"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
 )

@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/session"
-	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/session"
+	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 

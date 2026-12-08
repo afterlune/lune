@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/internal/session"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/session"
+	publicmodel "github.com/afterlune/lune/core/model"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
 )

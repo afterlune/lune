@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/command"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/command"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestGoalsDraftsAndTurnResults(t *testing.T) {

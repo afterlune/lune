@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/internal/session"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/internal/session"
 	"github.com/coder/websocket"
 )
 

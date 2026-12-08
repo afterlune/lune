@@ -3,7 +3,7 @@ package model
 import (
 	"errors"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 const (

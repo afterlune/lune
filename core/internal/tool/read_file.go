@@ -10,8 +10,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 const readFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file path"},"start_line":{"type":["integer","null"],"minimum":1,"description":"One-based first line to read; defaults to 1"},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Maximum lines to return; defaults to 200"}},"required":["path","start_line","limit"],"additionalProperties":false}`

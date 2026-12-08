@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 const teamDispatchToolName = "delegate_team"

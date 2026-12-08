@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 func requestPromptCacheHint(state State, request model.ModelRequest, visibleTools []string, forkPrefixValid bool) *model.PromptCacheHint {

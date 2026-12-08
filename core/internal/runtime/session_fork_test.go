@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/session"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/session"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {

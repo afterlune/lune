@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type pathKind uint8

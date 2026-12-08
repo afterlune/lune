@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/adapters/anthropic"
-	"github.com/afterlune/luneCore/adapters/mcp"
-	"github.com/afterlune/luneCore/adapters/responses"
-	"github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/tool"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/adapters/anthropic"
+	"github.com/afterlune/lune/core/adapters/mcp"
+	"github.com/afterlune/lune/core/adapters/responses"
+	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/tool"
 )
 
 type observedMCPManager struct {

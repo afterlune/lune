@@ -9,7 +9,7 @@ import (
 	"mime"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 func (remote *remoteTool) convertToolResult(ctx context.Context, raw json.RawMessage) (model.ToolOutput, []model.ContentPart, bool, error) {

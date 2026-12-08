@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcp"
-	"github.com/afterlune/luneCore/internal/model"
-	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/mcp"
+	"github.com/afterlune/lune/core/internal/model"
+	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestCoreAcceptsHostProviderAndRegisteredTool(t *testing.T) {

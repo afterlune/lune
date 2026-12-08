@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strings"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/model"
-	runtimetool "github.com/afterlune/luneCore/internal/tool"
-	"github.com/afterlune/luneCore/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/model"
+	runtimetool "github.com/afterlune/lune/core/internal/tool"
+	"github.com/afterlune/lune/core/tool"
 )
 
 var toolNameRunes = regexp.MustCompile(`[^A-Za-z0-9_-]+`)

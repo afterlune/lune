@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 // Tool is an executable function tool exposed through the Responses API.

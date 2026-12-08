@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/sandbox"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/sandbox"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 const sandboxHelperName = "lune-sandbox"

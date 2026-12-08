@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/tool"
 )
 
 func blockedDiscoveryManager(t *testing.T) (*Manager, *tool.Registry, <-chan struct{}, func()) {

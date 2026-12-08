@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	runtime "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/tool"
+	runtime "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/tool"
 )
 
 type hostTool struct {

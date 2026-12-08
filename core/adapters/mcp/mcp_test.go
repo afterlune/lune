@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/adapters/mcp"
-	"github.com/afterlune/luneCore/tool"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/adapters/mcp"
+	"github.com/afterlune/lune/core/tool"
 )
 
 var _ mcp.ToolRegistry = (*core.Core)(nil)

@@ -5,7 +5,7 @@ package workspacereview
 import (
 	"context"
 
-	internal "github.com/afterlune/luneCore/internal/workspacereview"
+	internal "github.com/afterlune/lune/core/internal/workspacereview"
 )
 
 type MaterialsSnapshot = internal.MaterialsSnapshot

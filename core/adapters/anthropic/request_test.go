@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/model"
 )
 
 func TestRuntimeContextUpdatesStayInHistoryOnBothProtocols(t *testing.T) {

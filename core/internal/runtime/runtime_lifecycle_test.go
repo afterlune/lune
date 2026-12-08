@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	internaltool "github.com/afterlune/luneCore/internal/tool"
-	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	internaltool "github.com/afterlune/lune/core/internal/tool"
+	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 const (

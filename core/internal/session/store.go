@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/storage"
 )
 
 var ErrNotFound = storage.ErrNotFound

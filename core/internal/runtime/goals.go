@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 type Goal = session.Goal

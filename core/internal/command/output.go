@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func cloneInfo(info publictool.CommandInfo) publictool.CommandInfo {

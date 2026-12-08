@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type faultHostProvider struct {

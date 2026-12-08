@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 	"golang.org/x/net/html"
 )
 

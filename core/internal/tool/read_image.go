@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/afterlune/luneCore/internal/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 const readImageSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative image file, or an absolute file outside the workspace (which requires a session read grant)"}},"required":["path"],"additionalProperties":false}`

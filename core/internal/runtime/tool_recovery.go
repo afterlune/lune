@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/luneCore/internal/agentruntime"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/session"
-	"github.com/afterlune/luneCore/internal/tool"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/agentruntime"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 var ErrToolInvocationPersistence = agentruntime.ErrToolInvocationPersistence

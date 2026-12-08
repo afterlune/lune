@@ -5,7 +5,7 @@ import (
 	"os/exec"
 	"runtime"
 
-	"github.com/afterlune/luneCore/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/mcpapi"
 )
 
 type BrowserOpener = mcpapi.BrowserOpener

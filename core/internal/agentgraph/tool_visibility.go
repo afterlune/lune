@@ -3,7 +3,7 @@ package agentgraph
 import (
 	"fmt"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 func (a *Agent) visibleTools(state State, permissionMode string) ([]model.ResponseTool, []string, error) {

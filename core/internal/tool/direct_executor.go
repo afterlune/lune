@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"strings"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 // DirectCommandExecutor executes commands directly via the host shell without kernel sandboxing.

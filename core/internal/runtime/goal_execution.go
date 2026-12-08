@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 func (c *Core) goalRun(executionID string) goalExecution {

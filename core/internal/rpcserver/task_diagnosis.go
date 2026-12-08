@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 type taskDiagnosisStartParams struct {

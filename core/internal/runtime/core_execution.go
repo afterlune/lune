@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/afterlune/luneCore/internal/agentruntime"
-	"github.com/afterlune/luneCore/internal/model"
-	runtimepermission "github.com/afterlune/luneCore/internal/tool"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/agentruntime"
+	"github.com/afterlune/lune/core/internal/model"
+	runtimepermission "github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 

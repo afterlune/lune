@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/afterlune/luneCore/internal/mcpapi"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/mcpapi"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // ErrMCPServerLifecycleChanged identifies a host MCP request canceled because

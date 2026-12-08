@@ -1,7 +1,7 @@
 package runtime
 
 import (
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 	"strings"
 )
 

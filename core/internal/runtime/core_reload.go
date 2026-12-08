@@ -5,10 +5,10 @@ import (
 	"errors"
 	"reflect"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcpapi"
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 // ConfigReloadResult reports what ReloadProjectConfig applied immediately and

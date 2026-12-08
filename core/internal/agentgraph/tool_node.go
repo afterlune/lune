@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/luneCore/internal/model"
-	runtimepermission "github.com/afterlune/luneCore/internal/tool"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	runtimepermission "github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 

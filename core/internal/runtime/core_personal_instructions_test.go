@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentgraph"
 )
 
 func TestPersonalInstructionsRestoreFromCheckpointSnapshot(t *testing.T) {

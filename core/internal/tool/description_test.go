@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {

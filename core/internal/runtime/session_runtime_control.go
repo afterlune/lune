@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {

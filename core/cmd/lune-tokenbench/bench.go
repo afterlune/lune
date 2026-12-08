@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	publicmodel "github.com/afterlune/luneCore/model"
+	core "github.com/afterlune/lune/core"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 type benchmarkCase struct {

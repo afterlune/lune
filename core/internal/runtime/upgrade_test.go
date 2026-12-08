@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/session"
-	"github.com/afterlune/luneCore/internal/stateformat"
+	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/internal/stateformat"
 )
 
 func TestOfflineUpgradeKeepsHistoryAndInvalidatesOldWork(t *testing.T) {

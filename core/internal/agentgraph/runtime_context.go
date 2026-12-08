@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 // ConversationState is host-owned state saved atomically with the conversation.

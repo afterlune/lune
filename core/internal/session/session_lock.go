@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/storage"
 )
 
 // ErrSessionInUse indicates that another Core instance owns a session.

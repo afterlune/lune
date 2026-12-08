@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 type partialUsageRequester struct{ response *model.ModelResponse }

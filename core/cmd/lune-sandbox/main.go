@@ -11,7 +11,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/afterlune/luneCore/internal/sandbox"
+	"github.com/afterlune/lune/core/internal/sandbox"
 )
 
 func main() {

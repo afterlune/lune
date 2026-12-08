@@ -4,14 +4,14 @@ package core
 import (
 	"context"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcp"
-	"github.com/afterlune/luneCore/internal/mcpapi"
-	"github.com/afterlune/luneCore/internal/modeldefaults"
-	coreruntime "github.com/afterlune/luneCore/internal/runtime"
-	runtimetool "github.com/afterlune/luneCore/internal/tool"
-	"github.com/afterlune/luneCore/storage"
-	publictool "github.com/afterlune/luneCore/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/mcp"
+	"github.com/afterlune/lune/core/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/modeldefaults"
+	coreruntime "github.com/afterlune/lune/core/internal/runtime"
+	runtimetool "github.com/afterlune/lune/core/internal/tool"
+	"github.com/afterlune/lune/core/storage"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 const (

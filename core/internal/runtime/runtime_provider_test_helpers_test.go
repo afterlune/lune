@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 type scriptedHostProvider struct {

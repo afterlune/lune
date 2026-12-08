@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/luneCore/internal/session"
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
 var errCoreClosed = errors.New("core is closed")

@@ -3,7 +3,7 @@ package runtime
 import (
 	"context"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentgraph"
 	graph "github.com/afterlune/luneGraph"
 )
 

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // ContextCompactionRequest supplies the request state and summarization helper

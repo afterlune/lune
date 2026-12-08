@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
 )
 
 func lifecycleStdio(t *testing.T, env map[string]string) *stdioTransport {

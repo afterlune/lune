@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/agentruntime"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/agentruntime"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type TaskStatus string

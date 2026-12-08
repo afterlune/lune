@@ -8,7 +8,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 const defaultAutoCompactThreshold = 0.8

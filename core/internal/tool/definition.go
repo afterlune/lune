@@ -3,7 +3,7 @@ package tool
 import (
 	"encoding/json"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 // functionDefinition builds a strict function tool definition from a JSON

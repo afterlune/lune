@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 // ExitError preserves the shell's exit code across the helper boundary.

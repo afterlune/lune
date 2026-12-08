@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 	"golang.org/x/sys/windows"
 )
 

@@ -11,7 +11,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 const (

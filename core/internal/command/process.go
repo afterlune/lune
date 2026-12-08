@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, timeout, yield time.Duration) (publictool.CommandOutput, error) {

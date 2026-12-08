@@ -10,8 +10,8 @@ import (
 	"math"
 	"os"
 
-	"github.com/afterlune/luneCore/internal/model"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 const (

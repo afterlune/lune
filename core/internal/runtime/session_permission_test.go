@@ -3,7 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 	"testing"
 )
 

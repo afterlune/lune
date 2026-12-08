@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func BenchmarkRegistryDefinitions(b *testing.B) {

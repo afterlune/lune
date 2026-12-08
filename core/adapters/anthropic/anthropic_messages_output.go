@@ -3,7 +3,7 @@ package anthropic
 import (
 	"encoding/json"
 
-	"github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/model"
 )
 
 func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {

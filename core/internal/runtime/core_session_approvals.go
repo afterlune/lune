@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	runtimepermission "github.com/afterlune/luneCore/internal/tool"
-	publictool "github.com/afterlune/luneCore/tool"
+	runtimepermission "github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func (c *Core) addSessionApproval(ctx context.Context, sessionID string, approval publictool.SessionApproval) error {

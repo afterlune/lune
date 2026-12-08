@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func TestCompareReportsRequiresLowerTokensNoLatencyOrRequestRegression(t *testing.T) {

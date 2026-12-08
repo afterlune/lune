@@ -8,10 +8,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/afterlune/luneCore/adapters/anthropic"
-	"github.com/afterlune/luneCore/adapters/responses"
-	"github.com/afterlune/luneCore/internal/modeltransport"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/adapters/anthropic"
+	"github.com/afterlune/lune/core/adapters/responses"
+	"github.com/afterlune/lune/core/internal/modeltransport"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 var resolveModelID = modeltransport.ModelID

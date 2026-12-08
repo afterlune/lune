@@ -27,11 +27,11 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/adapters/responses"
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/rpcserver"
-	publicmodel "github.com/afterlune/luneCore/model"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/adapters/responses"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/rpcserver"
+	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/coder/websocket"
 )
 

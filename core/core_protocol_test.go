@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	runtime "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/model"
+	runtime "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
 )
 
 func TestRuntimeRegistersProtocolAndRejectsInvalidReload(t *testing.T) {

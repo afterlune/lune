@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // LoadForRuntime selects the project config.json or a host-supplied project

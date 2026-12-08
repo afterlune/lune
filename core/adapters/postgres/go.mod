@@ -1,9 +1,9 @@
-module github.com/afterlune/luneCore/adapters/postgres
+module github.com/afterlune/lune/core/adapters/postgres
 
 go 1.27.4
 
 require (
-	github.com/afterlune/luneCore v0.0.0
+	github.com/afterlune/lune/core v0.1.2
 	github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2
 	github.com/jackc/pgx/v5 v5.7.6
 )
@@ -35,5 +35,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.59.0 // indirect
 )
-
-replace github.com/afterlune/luneCore => ../..

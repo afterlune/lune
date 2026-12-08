@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcp"
-	publicmodel "github.com/afterlune/luneCore/model"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/mcp"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 type hostMCPRequest struct {

@@ -1,8 +1,11 @@
-name: CI
+name: Core
 
 on:
   push:
   pull_request:
+
+env:
+  GOWORK: 'off'
 
 permissions:
   contents: read
@@ -14,11 +17,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: core
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
       - run: go vet ./...
       - name: Verify approval recovery across processes
         shell: bash

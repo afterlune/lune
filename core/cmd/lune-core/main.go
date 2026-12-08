@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/rpcserver"
+	core "github.com/afterlune/lune/core"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/rpcserver"
 )
 
 func main() {

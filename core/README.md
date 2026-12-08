@@ -11,8 +11,8 @@ Embed Lune Core in a Go application or connect from another language over [stdio
 Use Go 1.27.4 or later and a POSIX shell. The example uses a deterministic mock model, a local SQLite state directory, and a tool that returns a fixed string. It needs no API key, Docker, or running service. The first Go build may download dependencies.
 
 ```sh
-git clone https://github.com/afterlune/luneCore.git
-cd luneCore
+git clone https://github.com/afterlune/lune.git
+cd lune/core
 demo_dir=$(mktemp -d)
 go run ./examples/approval-restart start "$demo_dir"
 go run ./examples/approval-restart resume "$demo_dir"
@@ -35,7 +35,7 @@ Next, [connect a real model](#quick-start) or [register your own tool](#host-man
 ## Install
 
 ```sh
-go get github.com/afterlune/luneCore@latest
+go get github.com/afterlune/lune/core@latest
 ```
 
 ## Host-managed runtime
@@ -54,7 +54,7 @@ import (
 	"encoding/json"
 	"log"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func main() {

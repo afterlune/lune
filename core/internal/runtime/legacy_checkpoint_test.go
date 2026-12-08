@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	publicmodel "github.com/afterlune/lune/core/model"
 	graph "github.com/afterlune/luneGraph"
 )
 

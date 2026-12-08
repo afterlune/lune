@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // Provider is the network boundary for one model API. Request/response values

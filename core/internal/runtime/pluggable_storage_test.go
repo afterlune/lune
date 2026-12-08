@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/session"
-	publicmodel "github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/storage"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/session"
+	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
+	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint/memory"
 )

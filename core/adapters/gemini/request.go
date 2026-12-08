@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	wire "github.com/afterlune/luneCore/internal/modeltransport"
-	"github.com/afterlune/luneCore/model"
+	wire "github.com/afterlune/lune/core/internal/modeltransport"
+	"github.com/afterlune/lune/core/model"
 )
 
 type requestBody struct {

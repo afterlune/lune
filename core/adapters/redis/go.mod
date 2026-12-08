@@ -1,9 +1,9 @@
-module github.com/afterlune/luneCore/adapters/redis
+module github.com/afterlune/lune/core/adapters/redis
 
 go 1.27.4
 
 require (
-	github.com/afterlune/luneCore v0.0.0
+	github.com/afterlune/lune/core v0.1.2
 	github.com/alicebob/miniredis/v2 v2.35.0
 	github.com/redis/go-redis/v9 v9.12.1
 )
@@ -33,5 +33,3 @@ require (
 	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.59.0 // indirect
 )
-
-replace github.com/afterlune/luneCore => ../..

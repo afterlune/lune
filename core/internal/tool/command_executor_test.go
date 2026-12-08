@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/sandbox"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/sandbox"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type commandExecutorFunc func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error)

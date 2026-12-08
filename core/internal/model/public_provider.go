@@ -9,7 +9,7 @@ import (
 	"maps"
 	"strings"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // NewProviderCatalogWithHostProviders binds protocol factories and explicit providers.

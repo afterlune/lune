@@ -9,9 +9,9 @@ import (
 	"errors"
 	"strings"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/internal/workspacereview"
-	coremodel "github.com/afterlune/luneCore/model"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/internal/workspacereview"
+	coremodel "github.com/afterlune/lune/core/model"
 )
 
 type workspaceReviewStartParams struct {

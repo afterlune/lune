@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"io"
 
-	core "github.com/afterlune/luneCore"
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/modeldefaults"
+	core "github.com/afterlune/lune/core"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/modeldefaults"
 )
 
 const maxStartupConfig = 1 << 20

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/model"
 )
 
 const maxStreamBytes = 16 << 20

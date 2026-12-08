@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/command"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/command"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func (s *Store) SaveCommand(ctx context.Context, record command.Record) error {

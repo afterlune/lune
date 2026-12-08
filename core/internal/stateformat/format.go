@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 const Version = "2"

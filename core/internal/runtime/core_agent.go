@@ -5,12 +5,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/internal/agentruntime"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/storage"
-	publicmodel "github.com/afterlune/luneCore/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentruntime"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/storage"
+	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState TaskState) (*agentgraph.Agent, *agentruntime.UsageTrackingRequester, model.ModelProfile, error) {

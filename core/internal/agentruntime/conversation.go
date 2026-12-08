@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 // Compact reduces the model context with the same engine as automatic

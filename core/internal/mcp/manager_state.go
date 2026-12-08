@@ -9,7 +9,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 func (manager *Manager) readEnabled() error {

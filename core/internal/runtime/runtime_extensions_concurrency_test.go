@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 func TestCoreRunsDifferentSessionsConcurrentlyAndSerializesEachSession(t *testing.T) {

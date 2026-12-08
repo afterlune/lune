@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	adapter "github.com/afterlune/luneCore/internal/mcp"
-	"github.com/afterlune/luneCore/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	adapter "github.com/afterlune/lune/core/internal/mcp"
+	"github.com/afterlune/lune/core/tool"
 )
 
 type (

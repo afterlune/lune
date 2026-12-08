@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/luneCore/storage"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/storage"
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/jackc/pgx/v5"
 )
 

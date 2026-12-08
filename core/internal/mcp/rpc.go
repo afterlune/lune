@@ -16,7 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
 )
 
 const protocolVersion = "2026-07-28"

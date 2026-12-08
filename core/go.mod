@@ -1,4 +1,4 @@
-module github.com/afterlune/luneCore
+module github.com/afterlune/lune/core
 
 go 1.27.4
 

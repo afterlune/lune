@@ -8,7 +8,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/model"
 )
 
 type PermissionClass string

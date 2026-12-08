@@ -3,9 +3,9 @@ package runtime
 import (
 	"context"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/internal/agentruntime"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentruntime"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // SubagentResult reports one subagent branch's final output or error.

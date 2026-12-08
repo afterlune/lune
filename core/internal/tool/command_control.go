@@ -6,9 +6,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/command"
-	"github.com/afterlune/luneCore/internal/model"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/command"
+	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type CommandControlTool struct {

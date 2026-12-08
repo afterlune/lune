@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"testing"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestSessionApprovalStoreKeepsFingerprintAcrossLoad(t *testing.T) {

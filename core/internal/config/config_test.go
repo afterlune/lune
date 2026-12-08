@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/model"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 func TestValidateRejectsNonFiniteAutoCompactThreshold(t *testing.T) {

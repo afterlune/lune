@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/storage"
 )
 
 type TokenReservation = storage.TokenReservation

@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 	graph "github.com/afterlune/luneGraph"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	commandruntime "github.com/afterlune/luneCore/internal/command"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	commandruntime "github.com/afterlune/lune/core/internal/command"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type CommandOptions = publictool.CommandOptions

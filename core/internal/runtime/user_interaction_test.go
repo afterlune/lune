@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestUserInteractionFailsFastWithoutCapableFrontend(t *testing.T) {

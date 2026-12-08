@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	"github.com/afterlune/luneCore/internal/model"
-	runtimeTool "github.com/afterlune/luneCore/internal/tool"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/model"
+	runtimeTool "github.com/afterlune/lune/core/internal/tool"
 )
 
 func TestProjectInstructionsLoadForBuiltInFileToolScopeAndCache(t *testing.T) {

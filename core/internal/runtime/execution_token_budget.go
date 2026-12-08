@@ -3,8 +3,8 @@ package runtime
 import (
 	"context"
 
-	"github.com/afterlune/luneCore/internal/agentruntime"
-	"github.com/afterlune/luneCore/storage"
+	"github.com/afterlune/lune/core/internal/agentruntime"
+	"github.com/afterlune/lune/core/storage"
 )
 
 type executionTokenBudget struct {

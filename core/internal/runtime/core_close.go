@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func (c *Core) Close(ctx context.Context) error {

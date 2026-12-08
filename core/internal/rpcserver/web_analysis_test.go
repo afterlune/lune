@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/model"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
 )
 
 func TestWorkspaceReviewAndDiagnosisRPCs(t *testing.T) {

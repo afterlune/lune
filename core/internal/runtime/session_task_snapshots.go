@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 // SessionTaskSnapshot summarizes durable and in-memory task state for a

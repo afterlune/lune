@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 type ModelRequest = publicmodel.ModelRequest

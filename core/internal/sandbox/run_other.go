@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 
-	publictool "github.com/afterlune/luneCore/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func runPlatform(context.Context, publictool.CommandRequest, io.Writer) error {

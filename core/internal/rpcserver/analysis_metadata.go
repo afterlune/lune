@@ -3,7 +3,7 @@ package rpcserver
 import (
 	"strings"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 // resolveAnalysisMetadata restores the durable link for new sessions and

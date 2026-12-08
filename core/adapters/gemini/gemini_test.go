@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/model"
 )
 
 func TestGeminiStreamsNativePartsAndMatchesParallelToolResults(t *testing.T) {

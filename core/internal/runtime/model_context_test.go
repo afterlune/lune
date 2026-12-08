@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/session"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/session"
 )
 
 func TestMigrateSessionDataV2ToV4KeepsTranscriptAndDropsUnkeyedContext(t *testing.T) {

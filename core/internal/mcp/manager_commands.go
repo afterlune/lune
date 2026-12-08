@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/tool"
 )
 
 type commandOwner struct {

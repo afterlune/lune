@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/afterlune/luneCore/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/mcpapi"
 	"github.com/go-keyring/keyring"
 )
 

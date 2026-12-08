@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/luneCore/internal/mcpapi"
-	"github.com/afterlune/luneCore/internal/session"
-	publictool "github.com/afterlune/luneCore/tool"
+	"github.com/afterlune/lune/core/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/session"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type MCPOverrideChange = mcpapi.OverrideChange

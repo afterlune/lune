@@ -7,9 +7,9 @@ import (
 	"errors"
 	"log/slog"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/tool"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/tool"
 )
 
 type Limits struct {

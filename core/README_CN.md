@@ -11,8 +11,8 @@
 需要 Go 1.27.4 或更高版本和 POSIX shell。示例使用固定输出的模拟模型、本地 SQLite 和一个返回固定文本的工具。无需 API Key、Docker 或运行中的服务。Go 首次构建时可能下载依赖。
 
 ```sh
-git clone https://github.com/afterlune/luneCore.git
-cd luneCore
+git clone https://github.com/afterlune/lune.git
+cd lune/core
 demo_dir=$(mktemp -d)
 go run ./examples/approval-restart start "$demo_dir"
 go run ./examples/approval-restart resume "$demo_dir"
@@ -35,7 +35,7 @@ Task: completed
 ## 安装
 
 ```sh
-go get github.com/afterlune/luneCore@latest
+go get github.com/afterlune/lune/core@latest
 ```
 
 ## 由宿主装配运行时
@@ -54,7 +54,7 @@ import (
 	"encoding/json"
 	"log"
 
-	core "github.com/afterlune/luneCore"
+	core "github.com/afterlune/lune/core"
 )
 
 func main() {

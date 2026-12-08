@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	publicmodel "github.com/afterlune/luneCore/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 type configTestHostProvider struct{ name string }

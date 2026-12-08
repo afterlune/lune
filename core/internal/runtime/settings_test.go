@@ -12,11 +12,11 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/agentgraph"
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/model"
-	"github.com/afterlune/luneCore/internal/session"
-	publicmodel "github.com/afterlune/luneCore/model"
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/session"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 func writeSettingsConfig(t *testing.T, workspace, endpoint string) {

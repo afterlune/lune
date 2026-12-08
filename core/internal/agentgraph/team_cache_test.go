@@ -3,7 +3,7 @@ package agentgraph
 import (
 	"testing"
 
-	"github.com/afterlune/luneCore/internal/model"
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 func TestRequestPromptCacheHintUsesModelScopedParentLineage(t *testing.T) {

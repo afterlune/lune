@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	core "github.com/afterlune/luneCore"
-	"github.com/afterlune/luneCore/model"
-	"github.com/afterlune/luneCore/tool"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/tool"
 )
 
 // TestReadmeAPISignatures verifies that all public APIs and types shown in README.md

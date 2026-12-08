@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	projectconfig "github.com/afterlune/luneCore/internal/config"
-	"github.com/afterlune/luneCore/internal/mcpapi"
+	projectconfig "github.com/afterlune/lune/core/internal/config"
+	"github.com/afterlune/lune/core/internal/mcpapi"
 )
 
 var errHTTPUnavailable = errors.New("MCP HTTP transport unavailable")
