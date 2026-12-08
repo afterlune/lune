@@ -101,7 +101,8 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		}
 		return c.drainOwnedQueue(ctx, sessionID)
 	})
-	if !owned && errors.Is(err, ErrSessionInUse) {
+	// A scheduled drain can reach the session lock after shutdown closes admission.
+	if !owned && (errors.Is(err, ErrSessionInUse) || errors.Is(err, errCoreClosed)) {
 		return nil
 	}
 	return err

@@ -9,6 +9,8 @@ import (
 	"github.com/afterlune/luneCore/storage"
 )
 
+var errCoreClosed = errors.New("core is closed")
+
 type sessionLeaseHandle interface {
 	Epoch() int64
 	Lost() <-chan struct{}
@@ -332,7 +334,7 @@ func (c *Core) withSessionLock(sessionID string, operation func() error) error {
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
-		return errors.New("core is closed")
+		return errCoreClosed
 	}
 	entry := c.sessionLocks[sessionID]
 	var staleLock sessionLeaseHandle
