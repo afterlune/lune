@@ -1,6 +1,36 @@
 # Lune Core
 
-Lune Core is the Go runtime library used by the Lune front ends (TUI, CLI, and A2A service). Applications can construct `*core.Core` directly in their own process and use the public Go API for sessions, queued turns, persistent goals, approvals, streaming events, usage tracking, MCP integrations, and tools, or connect across processes and devices through the standalone `lune-core stdio` IPC and `lune-core serve` / `runtimehost` WSS runtime protocol. See [DESIGN_PRINCIPLES.md](DESIGN_PRINCIPLES.md) for architectural design principles.
+[简体中文](README_CN.md)
+
+**An embeddable agent runtime that can pause for human approval and resume after a process restart.**
+
+Embed Lune Core in a Go application or connect from another language over [stdio or WebSocket](docs/runtime-protocol-v1.md). Bring your own model provider and tools, or use the included model adapters and MCP integration. [Lune](https://github.com/afterlune/lune) uses it for its terminal and A2A front ends.
+
+## Try approval recovery
+
+Use Go 1.27.4 or later and a POSIX shell. The example uses a deterministic mock model, a local SQLite state directory, and a tool that returns a fixed string. It needs no API key, Docker, or running service. The first Go build may download dependencies.
+
+```sh
+git clone https://github.com/afterlune/luneCore.git
+cd luneCore
+demo_dir=$(mktemp -d)
+go run ./examples/approval-restart start "$demo_dir"
+go run ./examples/approval-restart resume "$demo_dir"
+```
+
+The first command exits with the approval pending. The second process loads that same approval, grants it once, then waits for the original task to complete.
+
+```text
+Waiting for approval c4
+Tool calls: 0
+Recovered approval c4
+Tool calls: 1
+Task: completed
+```
+
+![Terminal replay of approval recovery](docs/approval-restart.gif)
+
+Next, [connect a real model](#quick-start) or [register your own tool](#host-managed-runtime). See the [design principles](DESIGN_PRINCIPLES.md) for the architecture.
 
 ## Install
 

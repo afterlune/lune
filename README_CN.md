@@ -1,6 +1,36 @@
 # Lune Core
 
-Lune Core 是供 Lune 前端（TUI 终端、行式 CLI 及 A2A 服务端）使用的 Go 运行时核心库。宿主应用既可在自身进程内直接构建 `*core.Core`，通过公开 Go API 管理会话、队列轮次、跨轮次持久化目标（Goal）、权限审批、流式事件订阅、Token 预算追踪、MCP 扩展与工具调用；也可通过 `lune-core stdio` 本地跨进程 IPC 或 `lune-core serve` / `runtimehost` 远程 WSS 服务接入。架构与设计准则见 [DESIGN_PRINCIPLES.md](DESIGN_PRINCIPLES.md)。
+[English](README.md)
+
+**可嵌入的 Agent 运行时。任务可以暂停等待人工审批，并在进程重启后继续执行。**
+
+可以在 Go 进程内嵌入 Core，也可以从其他语言通过 [stdio 或 WebSocket](docs/runtime-protocol-v1.md) 接入。模型和工具可以自行注册，也可以使用默认模型适配器和 MCP 集成。[Lune](https://github.com/afterlune/lune) 的终端和 A2A 服务使用这个运行时。
+
+## 体验审批恢复
+
+需要 Go 1.27.4 或更高版本和 POSIX shell。示例使用固定输出的模拟模型、本地 SQLite 和一个返回固定文本的工具。无需 API Key、Docker 或运行中的服务。Go 首次构建时可能下载依赖。
+
+```sh
+git clone https://github.com/afterlune/luneCore.git
+cd luneCore
+demo_dir=$(mktemp -d)
+go run ./examples/approval-restart start "$demo_dir"
+go run ./examples/approval-restart resume "$demo_dir"
+```
+
+第一个进程在等待审批时退出。第二个进程读出同一条审批请求，批准一次，然后等待原任务完成。
+
+```text
+Waiting for approval c4
+Tool calls: 0
+Recovered approval c4
+Tool calls: 1
+Task: completed
+```
+
+![终端演示：重启后恢复审批](docs/approval-restart.gif)
+
+下一步可以[接入真实模型](#快速上手)或[注册自己的工具](#由宿主装配运行时)。架构见[设计准则](DESIGN_PRINCIPLES.md)。
 
 ## 安装
 
