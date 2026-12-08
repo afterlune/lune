@@ -20,13 +20,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test -trimpath ./... -count=1 -p 1
       - name: Verify approval recovery across processes
         shell: bash
         run: |
           demo_dir=$(mktemp -d)
           go run ./examples/approval-restart start "$demo_dir"
           go run ./examples/approval-restart resume "$demo_dir"
+      - run: go test -trimpath ./... -count=1 -p 1
       - name: Race-check runtime and tool lifecycle
         if: runner.os == 'Linux'
         run: go test -race -trimpath -p 1 ./cmd/lune-core ./internal/rpcserver ./internal/runtime ./internal/tool ./internal/command ./internal/mcp
