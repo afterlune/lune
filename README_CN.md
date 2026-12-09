@@ -1,41 +1,83 @@
 # Lune
 
-[English](README.md) · [快速开始](#快速开始) · [能力演示](#能力演示) · [Core 集成](#core-集成) · [文档](#文档)
+[English](README.md)
 
-**可以重启后继续任务的终端 Agent，也提供可独立嵌入的 Go 运行时。**
+## 在终端里用
 
-[安装 Lune](docs/quickstart.zh-CN.md) · [体验审批恢复](core/README_CN.md#体验审批恢复) · [嵌入 Core](core/docs/host-integration.zh-CN.md)
+第一次打开一个项目，可以让 Lune 读一下 README，告诉你从哪个文件看起。
 
-![Lune 终端界面展示本地模拟模型完成的示例任务](docs/images/lune-tui.png)
+[![Lune 在终端里读取文件，并给出了解项目的起点](docs/images/lune-tui.png)](docs/images/lune-tui.png)
 
-## 快速开始
+## 在浏览器里用
 
-1. [下载 Lune](https://github.com/afterlune/lune/releases/latest)。当前发布包含 Linux amd64、Linux arm64 和 Windows amd64 压缩包。
-2. 解压，把 `lune` 和 `lune-sandbox` 放在同一目录。Windows 下两个文件都带 `.exe`。
-3. [配置模型并运行第一个任务](docs/quickstart.zh-CN.md#配置模型)。
+在 Web 工作台里打开项目，左侧切换会话，右侧对照原文看 Lune 的回答。
 
-## 能力演示
+[![Lune Web 工作台中间显示对话，右侧预览 README.md](docs/images/lune-web.png)](docs/images/lune-web.png)
 
-![Core 终端演示：进程重启后找回同一条审批](core/docs/approval-restart.gif)
+## Lune 能做什么
 
-第一个进程在等待审批时退出。第二个进程找回同一条请求，获批后执行工具。[无需 API Key 复现](core/README_CN.md#体验审批恢复)。
+Lune 是一个能在项目里读代码、改文件、跑命令的编程助手。遇到需要你批准的操作，可以先关掉 Lune，下次打开时再处理那条请求。
 
-## Core 集成
+## 在 Go 里使用 Core
 
-Go 宿主可以注册自己的工具和模型提供方。使用 Go 1.27.4 或更高版本，在 Lune 检出目录运行：
+Lune Core 可以嵌进你自己的 Go 程序。下面的例子在当前目录创建会话，提交任务，然后打印回答。给 Go 项目添加依赖 `github.com/afterlune/lune/core`，并在项目目录里准备一份带模型设置的 [config.json](core/config.example.json)。
 
-```sh
-go -C core run -trimpath ./examples/host-integration
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+
+	"github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
+)
+
+func main() {
+	ctx := context.Background()
+	agent, err := core.New(core.Config{Workspace: "."})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer agent.Close(ctx)
+
+	session, err := agent.CreateSession(ctx, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	input, err := core.NewTaskInput("Read README.md and tell me where to start.")
+	if err != nil {
+		log.Fatal(err)
+	}
+	result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if result.Status != core.TaskCompleted {
+		log.Fatalf("task ended with status %s", result.Status)
+	}
+
+	var reply model.ModelResponse
+	if err := json.Unmarshal(result.Response, &reply); err != nil {
+		log.Fatal(err)
+	}
+	for _, item := range reply.Output {
+		if message, ok := item.(model.OutputMessage); ok {
+			for _, part := range message.Content {
+				if text, ok := part.(model.OutputText); ok {
+					fmt.Println(text.Text)
+				}
+			}
+		}
+	}
+}
 ```
 
-```text
-Host tool returned: Lune Docs is a sample project.
-```
+## 相关文档
 
-完整代码、独立安装和接入真实模型见[集成指南](core/docs/host-integration.zh-CN.md)。其他语言的客户端可以通过 stdio 或 WebSocket 使用 [Runtime Protocol](core/docs/runtime-protocol-v1.md)。
-
-## 文档
-
-[文档索引](docs/README.md) · [终端操作](TUI.md) · [Web 和桌面](docs/desktop-web.md) · [A2A](docs/a2a.md) · [贡献指南](CONTRIBUTING.md)
-
-[Apache 2.0](LICENSE)
+- [安装与配置](docs/quickstart.zh-CN.md)
+- [终端操作](TUI.md) · [Web 与桌面](docs/desktop-web.md)
+- [集成 Core 并注册自己的工具](core/docs/host-integration.zh-CN.md) · [运行时协议](core/docs/runtime-protocol-v1.md)
+- [文档索引](docs/README.md) · [Apache 2.0](LICENSE)

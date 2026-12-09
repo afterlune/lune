@@ -1,41 +1,83 @@
 # Lune
 
-[简体中文](README_CN.md) · [Quickstart](#quickstart) · [Demos](#demos) · [Core integration](#core-integration) · [Docs](#documentation)
+[简体中文](README_CN.md)
 
-**A terminal agent that can resume work after a restart, with a Go runtime you can embed.**
+## In your terminal
 
-[Install Lune](docs/quickstart.md) · [Try approval recovery](core/README.md#try-approval-recovery) · [Embed Core](core/docs/host-integration.md)
+Ask Lune where to start in a new project. See what it reads and where it suggests looking next.
 
-![Lune TUI showing the result of a sample task run against a local mock model](docs/images/lune-tui.png)
+[![Lune terminal showing a file read and a suggested starting point](docs/images/lune-tui.png)](docs/images/lune-tui.png)
 
-## Quickstart
+## In your browser
 
-1. [Download Lune](https://github.com/afterlune/lune/releases/latest). The current release has Linux amd64, Linux arm64, and Windows amd64 archives.
-2. Extract both `lune` and `lune-sandbox` into the same directory. On Windows, both end in `.exe`.
-3. [Configure a model and run your first task](docs/quickstart.md#configure-a-model).
+Open the project in the Web workspace to browse conversations and read the file alongside the reply.
 
-## Demos
+[![Lune Web with the conversation in the center and a preview of README.md on the right](docs/images/lune-web.png)](docs/images/lune-web.png)
 
-![Core terminal demo recovering the same approval after a process restart](core/docs/approval-restart.gif)
+## What Lune does
 
-The first process exits with an approval pending. The second recovers the same request and, once approved, runs the tool. [Reproduce it without an API key](core/README.md#try-approval-recovery).
+Lune is a coding agent that can read and edit files and run commands in your project. When a tool needs approval, you can close Lune and come back to the same request later.
 
-## Core integration
+## Use Core from Go
 
-A Go host can register its own tools and model providers. From a Lune checkout, run this demo with Go 1.27.4 or later:
+Lune Core brings the same agent runtime to your Go program. This example opens the current directory, starts a session, and prints the answer. Add `github.com/afterlune/lune/core` to your Go module and put your model settings in the project's [config.json](core/config.example.json).
 
-```sh
-go -C core run -trimpath ./examples/host-integration
+```go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+
+	"github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
+)
+
+func main() {
+	ctx := context.Background()
+	agent, err := core.New(core.Config{Workspace: "."})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer agent.Close(ctx)
+
+	session, err := agent.CreateSession(ctx, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	input, err := core.NewTaskInput("Read README.md and tell me where to start.")
+	if err != nil {
+		log.Fatal(err)
+	}
+	result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if result.Status != core.TaskCompleted {
+		log.Fatalf("task ended with status %s", result.Status)
+	}
+
+	var reply model.ModelResponse
+	if err := json.Unmarshal(result.Response, &reply); err != nil {
+		log.Fatal(err)
+	}
+	for _, item := range reply.Output {
+		if message, ok := item.(model.OutputMessage); ok {
+			for _, part := range message.Content {
+				if text, ok := part.(model.OutputText); ok {
+					fmt.Println(text.Text)
+				}
+			}
+		}
+	}
+}
 ```
-
-```text
-Host tool returned: Lune Docs is a sample project.
-```
-
-[Follow the integration guide](core/docs/host-integration.md) for the full code, independent installation, and use with a real provider. Clients written in other languages can use the [Runtime Protocol](core/docs/runtime-protocol-v1.md) over stdio or WebSocket.
 
 ## Documentation
 
-[Documentation index](docs/README.md) · [Terminal controls](TUI.md) · [Web and desktop](docs/desktop-web.md) · [A2A](docs/a2a.md) · [Contributing](CONTRIBUTING.md)
-
-[Apache 2.0](LICENSE)
+- [Install and configure Lune](docs/quickstart.md)
+- [Terminal controls](TUI.md) · [Web and desktop](docs/desktop-web.md)
+- [Embed Core and register your own tools](core/docs/host-integration.md) · [Runtime API](core/docs/runtime-protocol-v1.md)
+- [All documentation](docs/README.md) · [Apache 2.0](LICENSE)
