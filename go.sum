@@ -8,6 +8,8 @@ github.com/MakeNowJust/heredoc v1.0.0 h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ
 github.com/MakeNowJust/heredoc v1.0.0/go.mod h1:mG5amYoWBHf8vpLOuehzbGGw0EHxpZZ6lCpQ4fNJ8LE=
 github.com/afterlune/lune/core v0.1.3 h1:6ng2XH/Oj5xAoELeVgYvDItQjrCldC/6dvP6wMMzNJk=
 github.com/afterlune/lune/core v0.1.3/go.mod h1:92WxKgZclH/3R1+pW2MztffkpPN/qHv968wiUSrYt88=
+github.com/afterlune/lune/core v0.1.4-0.20261209134515-8e905d1baabe h1:5u+jrttZ1n/hgLKXep7C0KRdDb/0QHMJwkO444l6ELw=
+github.com/afterlune/lune/core v0.1.4-0.20261209134515-8e905d1baabe/go.mod h1:92WxKgZclH/3R1+pW2MztffkpPN/qHv968wiUSrYt88=
 github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2 h1:1hQcmki2TIYxIITxX5CAl2xdwG2OJGu946sNvpobcsY=
 github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2/go.mod h1:g/zTNsXgAPngolhqeeJVBMEaWuRRVjJgGttDNnAayw0=
 github.com/atotto/clipboard v0.1.4 h1:EH0zSVneZPSuFR11BlR9YppQTVDbh5+16AmcJi4g1z4=
