@@ -318,6 +318,7 @@ func (m *tuiModel) upsertSubagentStream(event core.Event) {
 		m.view.invalidateContent()
 	} else if !wasRunning {
 		m.view.invalidateEntry(idx)
+	} else if entry.SubagentExpanded {
+		m.view.invalidateLive()
 	}
-	m.view.invalidateLive()
 }

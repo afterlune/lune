@@ -99,7 +99,7 @@ func TestMCPOverrideChangeIsShownInTranscript(t *testing.T) {
 	}
 }
 
-func TestSubagentStreamStaysInLiveAreaUntilSettled(t *testing.T) {
+func TestSubagentStreamFollowsCardExpansion(t *testing.T) {
 	m := newTUIModel(nil, nil, "subagent-live")
 	m.width, m.height = 100, 30
 	m.run.running = true
@@ -109,7 +109,8 @@ func TestSubagentStreamStaysInLiveAreaUntilSettled(t *testing.T) {
 	}
 	m.refreshViewportContent()
 	cached := m.view.cachedBlocks[0]
-	m.view.liveDirty = false
+	live := m.view.liveContent
+	lineCount, offset := len(m.view.transcriptLines), m.viewport.YOffset()
 
 	for _, delta := range []string{"**live ", "output**"} {
 		m.upsertSubagentStream(core.Event{
@@ -119,32 +120,60 @@ func TestSubagentStreamStaysInLiveAreaUntilSettled(t *testing.T) {
 	}
 	m.upsertSubagentStream(core.Event{
 		AgentID: "b", AgentName: "reviewer",
-		Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: "parallel output"},
+		Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: strings.Repeat("parallel output\n", 80)},
 	})
 	if got := m.entries[0].Text; got != "**live output**" {
 		t.Fatalf("canonical subagent stream = %q", got)
 	}
-	if m.view.transcriptDirty || m.view.cachedBlocks[0] != cached {
-		t.Fatal("subagent deltas must not invalidate the historical transcript")
+	if m.view.liveDirty || m.view.transcriptDirty || m.view.cachedBlocks[0] != cached {
+		t.Fatal("collapsed subagent deltas must not invalidate the viewport")
 	}
-	m.refreshLiveContent(m.width - 4)
-	if !strings.Contains(m.view.liveContent, "**live output**") || !strings.Contains(m.view.liveContent, "parallel output") {
-		t.Fatalf("live area should show the unfinished Markdown literally: %q", m.view.liveContent)
+	m.refreshViewportContent()
+	if m.view.liveContent != live || len(m.view.transcriptLines) != lineCount || m.viewport.YOffset() != offset {
+		t.Fatal("collapsed streams changed the viewport")
 	}
-	if researcher, reviewer := strings.Index(m.view.liveContent, "Subagent researcher"), strings.Index(m.view.liveContent, "Subagent reviewer"); researcher < 0 || reviewer < 0 || researcher > reviewer {
-		t.Fatalf("concurrent subagent tails should stay in stream start order: %q", m.view.liveContent)
+	toggle := func() {
+		m.entries[0].SubagentExpanded = !m.entries[0].SubagentExpanded
+		m.view.invalidateBlocks()
+		m.refreshViewportContent()
 	}
-	m.entries[0].SubagentExpanded = true
+	toggle()
+	if !strings.Contains(m.view.liveContent, "**live output**") || strings.Contains(m.view.liveContent, "parallel output") {
+		t.Fatalf("only the expanded agent should show accumulated output: %q", m.view.liveContent)
+	}
 	if rendered := renderSubagentEntry(m.entries[0], 96); strings.Contains(rendered, "**live output**") || !strings.Contains(rendered, "live output below") {
 		t.Fatalf("expanded running card should point to the live tail instead of rendering full text: %q", rendered)
 	}
+	if rendered := renderRoundChildEntry(m.entries[0], 96); strings.Contains(rendered, "live output**") || !strings.Contains(rendered, "live output below") {
+		t.Fatalf("expanded tool round should leave live text to the live area: %q", rendered)
+	}
+
+	appendDelta := func(delta string) {
+		m.upsertSubagentStream(core.Event{
+			AgentID: "a", AgentName: "researcher",
+			Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: delta},
+		})
+		m.refreshViewportContent()
+	}
+	appendDelta(" plus an update")
+	if !strings.Contains(m.view.liveContent, "plus an update") {
+		t.Fatal("expanded stream did not update")
+	}
+	toggle()
+	appendDelta(" and a hidden update")
+	if strings.Contains(m.view.liveContent, "Subagent researcher") ||
+		!strings.HasSuffix(m.entries[0].Text, "and a hidden update") {
+		t.Fatal("collapsed stream should keep accumulating without rendering")
+	}
+	toggle()
+	appendDelta("\nfinal line")
 
 	m.settleSubagentStream("a")
 	m.upsertSubagentEntry("a", "researcher", "", false, 0)
 	if len(m.run.subagentStreams) != 1 || m.run.subagentStreams["b"] == nil {
 		t.Fatal("settling one agent should keep the other agent's stream active")
 	}
-	if got := m.entries[0].SubagentPreview; got != "**live output**" {
+	if got := m.entries[0].SubagentPreview; got != "final line" {
 		t.Fatalf("settled preview = %q", got)
 	}
 	if !m.view.transcriptDirty {
@@ -152,6 +181,14 @@ func TestSubagentStreamStaysInLiveAreaUntilSettled(t *testing.T) {
 	}
 	if rendered := renderSubagentEntry(m.entries[0], 96); !strings.Contains(rendered, "live output") || strings.Contains(rendered, "**live output**") {
 		t.Fatalf("completed expanded card should render full Markdown: %q", rendered)
+	}
+	m.refreshViewportContent()
+	if strings.Contains(m.view.liveContent, "Subagent researcher") {
+		t.Fatal("completed stream remained in the live area")
+	}
+	toggle()
+	if rendered := renderSubagentEntry(m.entries[0], 96); !strings.Contains(rendered, "final line") || strings.Contains(rendered, "hidden update") {
+		t.Fatalf("completed collapsed card should show only the summary: %q", rendered)
 	}
 }
 
@@ -174,7 +211,7 @@ func BenchmarkLiveStreamFrame_LongResponse(b *testing.B) {
 func BenchmarkSubagentLiveStreamFrame_LongHistory(b *testing.B) {
 	m := benchmarkTranscriptModel(2000)
 	m.entries = append([]TranscriptEntry{{
-		ID: "subagent-bench", Kind: KindSubagent, AgentID: "bench", AgentName: "benchmark", SubagentRunning: true,
+		ID: "subagent-bench", Kind: KindSubagent, AgentID: "bench", AgentName: "benchmark", SubagentRunning: true, SubagentExpanded: true,
 	}}, m.entries...)
 	m.run.running = true
 	m.view.invalidateBlocks()

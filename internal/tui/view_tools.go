@@ -441,7 +441,9 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 			durStyled = styleTextMuted().Render(" · " + formatDuration(entry.SubagentDuration))
 		}
 		header := prefix + action + nameStyled + roleStyled + durStyled
-		if entry.SubagentExpanded && strings.TrimSpace(entry.Text) != "" {
+		if entry.SubagentExpanded && entry.SubagentRunning {
+			header += styleTextMuted().Render(" (live output below; click to collapse)")
+		} else if entry.SubagentExpanded && strings.TrimSpace(entry.Text) != "" {
 			rendered := renderMarkdown(strings.TrimSpace(entry.Text), max(20, width-4))
 			var out []string
 			out = append(out, header)
@@ -450,7 +452,7 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 			}
 			return strings.Join(out, "\n")
 		}
-		if entry.SubagentRunning && strings.TrimSpace(entry.SubagentPreview) != "" {
+		if strings.TrimSpace(entry.SubagentPreview) != "" {
 			preview := sanitizeAndTruncateLine(strings.TrimSpace(entry.SubagentPreview), max(20, width-6))
 			return header + "\n  " + styleTextMuted().Render(preview)
 		}

@@ -646,6 +646,13 @@ func (m *tuiModel) refreshLiveContent(width int) {
 		if stream == nil || stream.tail == nil {
 			continue
 		}
+		idx := stream.entryIndex
+		if !m.validSubagentEntryIndex(idx, agentID) {
+			idx = m.findSubagentEntryIndex(agentID)
+		}
+		if idx < 0 || !m.entries[idx].SubagentExpanded || !m.entries[idx].SubagentRunning {
+			continue
+		}
 		blocks = append(blocks, renderLiveSubagentOutput(stream.agentName, agentID, stream.text.String(), width))
 	}
 	content := strings.Join(blocks, "\n\n")
