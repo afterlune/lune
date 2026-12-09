@@ -54,10 +54,7 @@ def main():
         raise RuntimeError("the sandbox helper must be next to the application")
     with tempfile.TemporaryDirectory() as temporary, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
         root = Path(temporary)
-        if sys.platform == "darwin":
-            settings = root / "Library" / "Application Support" / "lune"
-        else:
-            settings = root / "settings" / "lune"
+        settings = root / ".lune"
         workspace = root / "project"
         settings.mkdir(parents=True)
         workspace.mkdir()
@@ -73,9 +70,8 @@ def main():
         (settings / "config.json").write_text(json.dumps(config), encoding="utf-8")
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
-        env = {**os.environ, "APPDATA": str(settings.parent), "XDG_CONFIG_HOME": str(settings.parent)}
-        if sys.platform == "darwin":
-            env["HOME"] = str(root)
+        env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root),
+               "APPDATA": str(root / "legacy"), "XDG_CONFIG_HOME": str(root / "legacy")}
 
         def run(*args):
             result = subprocess.run(

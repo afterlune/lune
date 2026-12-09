@@ -107,8 +107,8 @@ func TestEffortPickerPersistsWithoutSwitchingModelProfile(t *testing.T) {
 	}
 
 	m.handleSlashCommand("/effort")
-	for i := 0; i < 5; i++ {
-		m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyDown})
+	for i := 0; i < 2; i++ {
+		m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyLeft})
 	}
 	m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
 
@@ -136,10 +136,20 @@ func TestEffortPickerRendering(t *testing.T) {
 	m.reasoningEffort = "high"
 	m.effortPicker = &ActiveEffortPicker{Selected: 4}
 	rendered := ansi.Strip(renderEffortPicker(m, 80))
-	for _, want := range []string{"Reasoning effort", "5. high", "✓ current", "enter apply"} {
+	for _, want := range []string{"Reasoning effort", "●", "high · current", "←/→ adjust", "enter apply"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("expected effort picker to contain %q, got:\n%s", want, rendered)
 		}
+	}
+	if strings.Contains(rendered, "5. high") {
+		t.Fatalf("effort options are still rendered vertically:\n%s", rendered)
+	}
+	theme := activeTheme()
+	if got := effortPickerTrackColor(4, 7, theme); got != theme.AccentBlue {
+		t.Fatalf("regular effort color = %q, want %q", got, theme.AccentBlue)
+	}
+	if got := effortPickerTrackColor(6, 7, theme); got != theme.WarningAmber {
+		t.Fatalf("max effort color = %q, want %q", got, theme.WarningAmber)
 	}
 }
 
@@ -181,9 +191,9 @@ func TestEffortCommandOpensInteractivePicker(t *testing.T) {
 		t.Fatalf("expected no system entry when opening the picker, got: %+v", m.entries)
 	}
 
-	// 3. Navigate down from max to "high" (index 4) and apply with Enter.
-	for i := 0; i < 5; i++ {
-		m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyDown})
+	// 3. Move left from max to "high" (index 4) and apply with Enter.
+	for i := 0; i < 2; i++ {
+		m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyLeft})
 	}
 	if m.effortPicker == nil || m.effortPicker.Selected != 4 {
 		t.Fatalf("expected picker selection at high, got %+v", m.effortPicker)
@@ -225,6 +235,20 @@ func TestEffortCommandOpensInteractivePicker(t *testing.T) {
 	last = m.entries[len(m.entries)-1]
 	if !strings.Contains(last.Text, "Invalid reasoning effort `super-turbo`") {
 		t.Fatalf("expected invalid effort error, got: %q", last.Text)
+	}
+}
+
+func TestEffortPickerHorizontalKeysClampAtEnds(t *testing.T) {
+	m := newTUIModel(nil, nil, "test-sess")
+	m.effortPicker = &ActiveEffortPicker{Selected: 0}
+	m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if m.effortPicker.Selected != 0 {
+		t.Fatalf("left at first level moved to %d", m.effortPicker.Selected)
+	}
+	m.effortPicker.Selected = len(reasoningEffortOptions()) - 1
+	m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.effortPicker.Selected != len(reasoningEffortOptions())-1 {
+		t.Fatalf("right at max moved to %d", m.effortPicker.Selected)
 	}
 }
 

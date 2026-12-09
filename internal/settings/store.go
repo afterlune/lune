@@ -15,9 +15,10 @@ import (
 )
 
 type Store struct {
-	db           *sql.DB
-	importMu     sync.Mutex
-	importDrafts map[string]map[string]any
+	db              *sql.DB
+	modelAccountDir string
+	importMu        sync.Mutex
+	importDrafts    map[string]map[string]any
 }
 
 const tuiThemeKey = "tui.theme"
@@ -25,19 +26,19 @@ const webLanguageKey = "web.language"
 const webThemeKey = "web.theme"
 
 func UserSettingsPath() (string, error) {
-	root, err := os.UserConfigDir()
+	root, err := UserSettingsDirectory()
 	if err != nil {
 		return "", fmt.Errorf("find user config directory: %w", err)
 	}
-	return filepath.Join(root, "lune", "settings.db"), nil
+	return filepath.Join(root, "settings.db"), nil
 }
 
 func UserSettingsDirectory() (string, error) {
-	path, err := UserSettingsPath()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Dir(path), nil
+	return filepath.Join(home, ".lune"), nil
 }
 
 func OpenUser() (*Store, error) {
@@ -60,7 +61,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open settings database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	store := &Store{db: db}
+	store := &Store{db: db, modelAccountDir: filepath.Join(filepath.Dir(path), "model-credentials")}
 	if err := db.PingContext(context.Background()); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("connect to settings database: %w", err)
@@ -76,6 +77,11 @@ PRAGMA foreign_keys = ON;`
 		return nil, fmt.Errorf("configure settings database: %w", err)
 	}
 	const schema = `
+CREATE TABLE IF NOT EXISTS model_accounts (
+  id TEXT PRIMARY KEY,
+  encoding TEXT NOT NULL,
+  credential BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

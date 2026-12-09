@@ -14,16 +14,15 @@ foreach ($sourcePath in @($sourceApp, $sourceHelper)) {
 if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
 	throw 'LOCALAPPDATA is not set; cannot choose a per-user install directory.'
 }
-if ([string]::IsNullOrWhiteSpace($env:APPDATA)) {
-	throw 'APPDATA is not set; cannot choose a per-user config directory.'
+if ([string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+	throw 'USERPROFILE is not set; cannot choose a per-user config directory.'
 }
 
 $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\lune\bin'
-$configDirectory = Join-Path $env:APPDATA 'lune'
+$configDirectory = Join-Path $env:USERPROFILE '.lune'
 $configPath = Join-Path $configDirectory 'config.json'
 
 New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
-New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
 Copy-Item -LiteralPath $sourceApp -Destination (Join-Path $installDirectory 'lune.exe') -Force
 Copy-Item -LiteralPath $sourceHelper -Destination (Join-Path $installDirectory 'lune-sandbox.exe') -Force
 
@@ -57,42 +56,22 @@ try {
 	Write-Warning "Could not build/install engram: $_"
 }
 
-$createdConfig = $false
-if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
-	$workspaceConfig = Join-Path $workspaceRoot 'config.json'
-	if (Test-Path -LiteralPath $workspaceConfig -PathType Leaf) {
-		Copy-Item -LiteralPath $workspaceConfig -Destination $configPath
-	} else {
-		$exampleConfig = Join-Path $workspaceRoot 'config.example.json'
-		if (-not (Test-Path -LiteralPath $exampleConfig -PathType Leaf)) {
-			throw "Neither config.json nor config.example.json was found in $workspaceRoot."
-		}
-		Copy-Item -LiteralPath $exampleConfig -Destination $configPath
-		$createdConfig = $true
-	}
-}
-
-# Ensure existing config has default engram MCP server configuration
-if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-	try {
-		$rawText = [System.IO.File]::ReadAllText($configPath)
-		$configObj = $rawText | ConvertFrom-Json
-		if ($null -eq $configObj.mcpServers) {
-			$configObj | Add-Member -MemberType NoteProperty -Name 'mcpServers' -Value ([PSCustomObject]@{})
-		}
-		if ($null -eq $configObj.mcpServers.engram) {
-			$engramConfig = [PSCustomObject]@{
-				transport = 'stdio'
-				command   = 'engram'
-				args      = @('mcp', '--tools=agent')
+if (-not (Test-Path -LiteralPath $configPath)) {
+	$migrateUserData = $false
+	if ($env:APPDATA) {
+		$legacy = Join-Path $env:APPDATA 'lune'
+		foreach ($name in @('config.json', 'settings.db', 'logs', 'model-credentials')) {
+			if (Test-Path -LiteralPath (Join-Path $legacy $name)) {
+				$migrateUserData = $true
+				break
 			}
-			$configObj.mcpServers | Add-Member -MemberType NoteProperty -Name 'engram' -Value $engramConfig
-			$updatedJson = $configObj | ConvertTo-Json -Depth 10
-			[System.IO.File]::WriteAllText($configPath, $updatedJson + "`r`n")
-			Write-Output "Configured default 'engram' MCP server in $configPath"
 		}
-	} catch {
-		Write-Warning "Could not update $configPath with engram config: $_"
+	}
+	if ($migrateUserData) {
+		Write-Output 'Existing Lune data found. Close Lune, then run lune migrate --user-data.'
+	} else {
+		New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
+		[IO.File]::Copy((Join-Path $workspaceRoot 'config.example.json'), $configPath)
 	}
 }
 
@@ -134,6 +113,3 @@ if ($engramInstalled) {
 	Write-Output "Installed lune.exe and lune-sandbox.exe to $installDirectory"
 }
 Write-Output "User config: $configPath"
-if ($createdConfig) {
-	Write-Output 'Created config.json from config.example.json. Edit it and add your provider API key before starting Lune.'
-}

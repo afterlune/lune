@@ -1,63 +1,50 @@
 # 安装 Lune 并运行第一个任务
 
-[English](quickstart.md) · [文档索引](README.md) · [下载](#下载) · [配置模型](#配置模型) · [运行任务](#运行任务)
+[English](quickstart.md) · [文档索引](README.md) · [安装](#安装) · [配置模型](#配置模型) · [运行任务](#运行任务)
 
-## 下载
+## 安装
 
-从 [Lune Releases](https://github.com/afterlune/lune/releases/latest) 下载 Linux amd64、Linux arm64 或 Windows amd64 压缩包，用 `SHA256SUMS` 核对。解压后保持 `lune` 和 `lune-sandbox` 在同一目录。Windows 下载包中两个文件都带 `.exe`。
+**Linux 和 macOS**
 
-macOS 用户可以[从源码构建两个程序](../CONTRIBUTING.md#build-and-verify)。想先试核心流程，可以运行[无需 API Key 的审批恢复演示](../core/README_CN.md#体验审批恢复)。
+```sh
+curl -fsSL https://raw.githubusercontent.com/afterlune/lune/main/scripts/install.sh | sh
+```
+
+安装完成后重新打开终端。脚本将程序放到 `~/.local/bin`，并按需为 Bash、Zsh、Fish 添加 PATH。
+
+**Windows x64**（Windows PowerShell 5.1 或更新版本）
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/afterlune/lune/main/scripts/install-release.ps1').Content))
+```
+
+安装完成后，可以在当前 PowerShell 窗口运行 `lune`。
+
+脚本下载最新稳定版并校验 SHA-256，保留已有的 `config.json`。升级时再运行一次相同的命令。
 
 ## 配置模型
 
-运行对应平台的命令，首次复制随包的 `config.example.json`。已有配置会保留。Linux 和 Windows 用户在解压目录运行，macOS 用户从源码构建后在仓库根目录运行。
+运行 `lune` 打开终端界面。还没有可用模型时，选择 **Use ChatGPT plan** 或 **Connect OpenRouter**，在浏览器里授权后回到终端选模型。之后也可随时用 `/login` 打开连接页面。
 
-### Linux
+ChatGPT 需要可用的套餐，并由你授权使用额度。OpenRouter 使用你自己的账户余额。用 `/model` 切换模型，用 `/logout` 退出登录。Lune 会记住已连接的账号。在 Linux 和 macOS 上，如果系统凭据库无法保存新连接，Lune 会将授权保存到用户配置目录下、仅当前用户可读写的文件中，由文件权限保护。
 
-```sh
-config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/lune"
-mkdir -p "$config_dir"
-[ -f "$config_dir/config.json" ] || cp config.example.json "$config_dir/config.json"
-lune_bin="$PWD/lune"
-```
+已经在用 API Key 的用户可以继续使用原来的 `config.json`。手工配置时，在 `models.profiles` 中找到 `models.defaultProfile` 对应的模型，然后在 `models.providers` 里填写对应供应商的设置。可用 `apiKeyEnv` 从环境变量读取密钥。见[凭证配置](maintenance.md#用户配置与凭证)。
 
-### macOS
-
-```sh
-config_dir="$HOME/Library/Application Support/lune"
-mkdir -p "$config_dir"
-[ -f "$config_dir/config.json" ] || cp config.example.json "$config_dir/config.json"
-lune_bin="$PWD/bin/lune"
-```
-
-### Windows
-
-```powershell
-$configDir = Join-Path $env:APPDATA 'lune'
-$config = Join-Path $configDir 'config.json'
-New-Item -ItemType Directory -Force $configDir | Out-Null
-if (-not (Test-Path $config)) { Copy-Item config.example.json $config }
-$luneBin = (Resolve-Path .\lune.exe).Path
-```
-
-打开刚才的 `config.json`。先选 `models.defaultProfile`，在 `models.profiles` 找到该档案对应的 `provider`，再填好 `models.providers` 中的供应商配置和密钥。可以用 `apiKeyEnv` 引用环境变量。见[凭证配置](maintenance.md#用户配置与凭证)。
+浏览器登录目前在本机终端界面可用。Web 和桌面继续在各自的设置里配置模型密钥。
 
 ## 运行任务
 
-在同一个终端切换到你的项目目录，任选交互或单次执行：
+进入项目目录，运行 `lune` 开始对话，或运行 `lune "Summarize this project"` 直接得到一次回复。会话保存在项目的 `.lune/` 目录。见[终端操作指南](../TUI.md)。
 
-### Linux 和 macOS
+## 手动安装
 
-```sh
-"$lune_bin"
-"$lune_bin" "Summarize this project"
-```
+从 [Lune Releases](https://github.com/afterlune/lune/releases/latest) 选择压缩包，用 `SHA256SUMS` 校验。解压后保持 `lune` 和 `lune-sandbox` 在同一目录。Windows 下两个程序都带 `.exe`。将目录加入 PATH，或用完整路径运行 Lune。
 
-### Windows
+v0.1.1 提供 Linux x64/ARM64 和 Windows x64 安装包。macOS 用户可选择含 macOS 包的版本，或[从源码构建](../CONTRIBUTING.md#build-and-verify)。
 
-```powershell
-& $luneBin
-& $luneBin 'Summarize this project'
-```
+首次通过脚本安装时，安装器会创建 `config.json` 并打印路径。手动安装时，把随包的 `config.example.json` 复制到下列位置。如果安装器检测到旧数据，退出 Lune 后运行 `lune migrate --user-data`。
 
-单次执行应打印任务结果。项目会话保存在 `.lune/`。将程序目录加入 PATH 后，可直接运行 `lune`。见[终端操作指南](../TUI.md)。
+| 系统 | 配置文件路径 |
+| --- | --- |
+| Linux / macOS | `~/.lune/config.json` |
+| Windows | `%USERPROFILE%\.lune\config.json` |

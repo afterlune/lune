@@ -100,6 +100,11 @@ func (c *ProviderCatalog) Profiles() map[string]ModelProfile {
 	return profiles
 }
 
+func (c *ProviderCatalog) SupportsFastMode(profile ModelProfile) bool {
+	provider, ok := c.providers[profile.Provider].(publicmodel.FastModeProvider)
+	return ok && provider.SupportsFastMode(profile)
+}
+
 func (c *ProviderCatalog) NewClient(profileID string, tools ToolExecutor, logger *slog.Logger) (*Client, error) {
 	if c == nil {
 		return nil, errors.New("model provider catalog is nil")

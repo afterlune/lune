@@ -129,8 +129,9 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		return a.failTask(state, err)
 	}
 	request := model.ModelRequest{
-		Model: state.Model,
-		Tools: visibleTools,
+		Model:    state.Model,
+		Tools:    visibleTools,
+		FastMode: state.FastMode && !state.TeamBranch,
 	}
 	if state.ModelOverride != "" {
 		request.Model = state.ModelOverride

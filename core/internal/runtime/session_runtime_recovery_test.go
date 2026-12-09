@@ -5,11 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/core/adapters/responses"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -245,6 +248,49 @@ func TestSessionRuntimeWaitTurnPersistsFailureStatusWithoutErrorDetails(t *testi
 	for _, event := range events {
 		if strings.Contains(string(event.Payload), "scripted provider ran out of responses") {
 			t.Fatalf("free-form failure detail was persisted: %s", event.Payload)
+		}
+	}
+}
+
+func TestSessionRuntimeWaitTurnPersistsSafeResponsesFailure(t *testing.T) {
+	const parameter = "input[0].content[0].annotations"
+	const code = "missing_required_parameter"
+	const private = "response body must stay private"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"` + code + `","param":"` + parameter + `","message":"` + private + `"}}`))
+	}))
+	defer server.Close()
+	client := newProgrammaticCore(t, responses.New("host", "", server.URL, server.Client()))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := client.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submission, err := runtime.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "inspect the directory")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := runtime.WaitTurn(ctx, submission.ExecutionID)
+	if err != nil || result.Status != TaskFailed || result.ModelFailure == nil {
+		t.Fatalf("WaitTurn = %+v, %v", result, err)
+	}
+	failure := result.ModelFailure
+	if failure.StatusCode != http.StatusBadRequest || failure.Code != code || failure.Parameter != parameter {
+		t.Fatalf("durable model failure = %+v", failure)
+	}
+	events, err := client.sessions.RuntimeEventsAfter(ctx, saved.ID, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if strings.Contains(string(event.Payload), private) {
+			t.Fatal("provider message was persisted")
 		}
 	}
 }

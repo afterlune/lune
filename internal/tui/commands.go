@@ -9,8 +9,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/internal/slashcmd"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/slashcmd"
 )
 
 // builtinCommands is the TUI view of the shared slash command registry.
@@ -30,12 +30,10 @@ func filterCommands(prefix string) []AutocompleteItem {
 
 func (m *tuiModel) commandsForAutocomplete(prefix string) []AutocompleteItem {
 	items := filterCommands(prefix)
-	if !m.taskBusy() {
-		return items
-	}
 	available := make([]AutocompleteItem, 0, len(items))
 	for _, item := range items {
-		if spec := lookupBuiltinCommand(item.Command); spec != nil && spec.AvailableDuringTask {
+		if spec := lookupBuiltinCommand(item.Command); spec != nil && (!m.taskBusy() || spec.AvailableDuringTask) &&
+			(item.Command != "/fast" || m.supportsFastMode()) {
 			available = append(available, item)
 		}
 	}
@@ -148,6 +146,9 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		var lines []string
 		lines = append(lines, "**Available slash commands:**")
 		for _, item := range builtinCommands {
+			if item.Name == "/fast" && !m.supportsFastMode() {
+				continue
+			}
 			lines = append(lines, fmt.Sprintf("- `%s`: %s", item.Name, item.Summary))
 		}
 		lines = append(lines, "\nPress `?` when composer is empty to view the keyboard shortcut cheat sheet.")
@@ -230,6 +231,10 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m.handlePermissionsCommand(parts)
 	case "/toolchains":
 		return m.handleToolchainsCommand(parts)
+	case "/login":
+		return m.openModelConnections(false)
+	case "/logout":
+		return m.openModelConnections(true)
 	case "/model":
 		return m.handleModelCommand(parts)
 	case "/export":
@@ -251,6 +256,9 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 
 	case "/effort":
 		return m.handleEffortCommand(parts)
+
+	case "/fast":
+		return m.handleFastCommand(parts)
 
 	case "/context":
 		contextText := m.renderContextDiagnostics()

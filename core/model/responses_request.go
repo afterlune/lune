@@ -21,6 +21,8 @@ type ModelRequest struct {
 	Tools             []ResponseTool          `json:"tools,omitempty"`
 	ToolChoice        *ToolChoice             `json:"tool_choice,omitempty"`
 	User              string                  `json:"user,omitempty"`
+	// FastMode asks the provider for its fast service tier when supported.
+	FastMode bool `json:"-"`
 	// PromptCache is an advisory hint for provider adapters. It is not part of
 	// the wire request because cache controls differ between model protocols.
 	PromptCache *PromptCacheHint `json:"-"`

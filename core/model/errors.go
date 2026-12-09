@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -27,13 +28,27 @@ type RequestError struct {
 	Category   ErrorCategory
 	StatusCode int
 	Code       string
+	Parameter  string
 	RequestID  string
 	RetryAfter time.Duration
 	Cause      error
 }
 
 func (e *RequestError) Error() string {
-	return fmt.Sprintf("model request failed: %s (status=%d code=%s)", e.Category, e.StatusCode, e.Code)
+	details := make([]string, 0, 3)
+	if e.StatusCode > 0 {
+		details = append(details, fmt.Sprintf("HTTP %d", e.StatusCode))
+	}
+	if e.Code != "" {
+		details = append(details, e.Code)
+	}
+	if e.Parameter != "" {
+		details = append(details, "field "+e.Parameter)
+	}
+	if len(details) == 0 {
+		return fmt.Sprintf("model request failed: %s", e.Category)
+	}
+	return fmt.Sprintf("model request failed: %s (%s)", e.Category, strings.Join(details, "; "))
 }
 
 func (e *RequestError) Unwrap() error { return e.Cause }
@@ -52,6 +67,7 @@ type Failure struct {
 	Category       ErrorCategory `json:"category"`
 	StatusCode     int           `json:"status_code,omitempty"`
 	Code           string        `json:"code,omitempty"`
+	Parameter      string        `json:"parameter,omitempty"`
 	RequestID      string        `json:"request_id,omitempty"`
 	Attempts       int           `json:"attempts"`
 	StreamStarted  bool          `json:"stream_started,omitempty"`

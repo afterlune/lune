@@ -12,6 +12,7 @@ import (
 type SessionSettings struct {
 	ModelProfile         string   `json:"model_profile"`
 	ReasoningEffort      string   `json:"reasoning_effort,omitempty"`
+	FastMode             bool     `json:"fast_mode,omitempty"`
 	PermissionMode       string   `json:"permission_mode,omitempty"`
 	ContextWindow        *int64   `json:"context_window,omitempty"`
 	ReserveOutputTokens  *int64   `json:"reserve_output_tokens,omitempty"`
@@ -68,6 +69,7 @@ type ModelOption struct {
 	DisplayName         string `json:"displayName,omitempty"`
 	ContextWindow       int64  `json:"contextWindow,omitempty"`
 	SupportsInputImages bool   `json:"supportsInputImages,omitempty"`
+	SupportsFastMode    bool   `json:"supportsFastMode,omitempty"`
 }
 
 type SessionApproval = publictool.SessionApproval

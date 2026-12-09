@@ -9,18 +9,20 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/internal/settings"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/settings"
 )
 
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
-	SessionID      string
-	ModelProfile   string
-	PermissionMode core.PermissionMode
-	PlanMode       bool
-	Input          io.Reader
-	Output         io.Writer
+	ModelConnections      ModelConnections
+	ModelConnectionNotice string
+	SessionID             string
+	ModelProfile          string
+	PermissionMode        core.PermissionMode
+	PlanMode              bool
+	Input                 io.Reader
+	Output                io.Writer
 }
 
 // RunWithOptions starts the Lune Bubble Tea TUI with custom launch options.
@@ -128,8 +130,17 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 
 	model := newTUIModel(client, runtime, sessionID)
 	model.terminalTitle = terminalTitle
+	model.modelConnections = opts.ModelConnections
+	defer func() {
+		if model.connectionScreen != nil {
+			model.connectionScreen.cancel()
+		}
+	}()
 	model.settingsStore = userSettings
 	model.pendingModelProfile = pendingModelProfile
+	if opts.ModelConnectionNotice != "" {
+		model.addSystemEntry(opts.ModelConnectionNotice)
+	}
 	if settingsErr != nil {
 		model.addSystemEntry("Could not load the saved TUI theme; using `auto`: " + settingsErr.Error())
 	}

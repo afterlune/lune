@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/afterlune/lune/internal/terminaltext"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/terminaltext"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -282,33 +282,48 @@ func renderEffortPicker(m *tuiModel, width int) string {
 	current := strings.TrimSpace(m.reasoningEffort)
 
 	options := reasoningEffortOptions()
-	var rows []string
-	for i, opt := range options {
-		marker := "  "
-		if i == m.effortPicker.Selected {
-			marker = "› "
+	selected := max(0, min(m.effortPicker.Selected, len(options)-1))
+	th := activeTheme()
+	trackColor := effortPickerTrackColor(selected, len(options), th)
+	activeTrack := lipgloss.NewStyle().Foreground(lipgloss.Color(trackColor)).Bold(true)
+	inactiveTrack := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted))
+	innerWidth := max(20, width) - 4
+	dashes := strings.Repeat("─", max(1, min(4, (innerWidth-len(options))/(len(options)-1))))
+	var track strings.Builder
+	for i := range options {
+		if i > 0 {
+			connector := inactiveTrack.Render(dashes)
+			if i <= selected {
+				connector = activeTrack.Render(dashes)
+			}
+			track.WriteString(connector)
 		}
-		label := fmt.Sprintf("%d. %-8s", i+1, opt.Label)
-		suffix := ""
-		if opt.Value == current {
-			suffix = "  ✓ current"
+		tick := inactiveTrack.Render("○")
+		if i == selected {
+			tick = activeTrack.Render("●")
 		}
-		raw := fmt.Sprintf("%s%-42s %s%s", marker, label, opt.Description, suffix)
-		if i == m.effortPicker.Selected {
-			pad := max(0, width-lipgloss.Width(raw)-4)
-			rows = append(rows, styleSelectedRow().Render(raw+strings.Repeat(" ", pad)))
-		} else {
-			labelStyled := styleTextPrimary().Render(marker + label)
-			descStyled := styleTextMuted().Render(opt.Description + suffix)
-			rows = append(rows, labelStyled+descStyled)
-		}
+		track.WriteString(tick)
 	}
 
-	footer := styleTextMuted().Render("↑/↓ or 1-7 select · enter apply · esc cancel")
-	content := title + "\n\n" + strings.Join(rows, "\n") + "\n\n" + footer
+	selectedOption := options[selected]
+	level := activeTrack.Render(selectedOption.Label)
+	if selectedOption.Value == current {
+		level += styleTextMuted().Render(" · current")
+	} else if current != "" {
+		level += styleTextMuted().Render(" · current " + current)
+	}
+	footer := styleTextMuted().Render(ansi.Wrap("←/→ adjust · 1–7 apply · enter apply · esc cancel", innerWidth, " "))
+	content := title + "\n\n" + track.String() + "\n" + level + "\n\n" + footer
 
 	cardStyle := panelCardStyle(width)
 	return renderCardSurface(cardStyle, content)
+}
+
+func effortPickerTrackColor(selected, optionCount int, theme Theme) string {
+	if selected == optionCount-1 {
+		return theme.WarningAmber
+	}
+	return theme.AccentBlue
 }
 
 // renderPlanReviewPanel renders the plan implementation options.
@@ -380,6 +395,9 @@ func renderRecoveryPanel(recovery *ActiveRecovery, width int) string {
 		reason = "Model request was interrupted or failed retry deadline."
 	}
 	lines = append(lines, styleTextPrimary().Render("Reason: "+terminaltext.Sanitize(reason)))
+	if recovery.ReconnectAccountID != "" {
+		lines = append(lines, styleTextMuted().Render("Ctrl+L Reconnect ChatGPT"))
+	}
 
 	if !recovery.RetryNotBefore.IsZero() {
 		lines = append(lines, "")

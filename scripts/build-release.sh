@@ -22,6 +22,7 @@ for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; d
   go build -trimpath -ldflags='-s -w' -o "$staging/lune$suffix" ./cmd
   go build -trimpath -ldflags='-s -w' -o "$staging/lune-sandbox$suffix" github.com/afterlune/lune/core/cmd/lune-sandbox
   cp -- LICENSE NOTICE README.md config.example.json "$staging/"
+  printf '%s\n' 'home-dot-lune' > "$staging/user-data-layout"
   if [[ "$GOOS" == windows ]]; then
     (cd -- "$(dirname -- "$staging")" && python3 -m zipfile -c "$destination/$archive.zip" "$archive")
   else

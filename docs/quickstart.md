@@ -1,63 +1,50 @@
 # Install and run Lune
 
-[简体中文](quickstart.zh-CN.md) · [Documentation](README.md) · [Download](#download) · [Configure a model](#configure-a-model) · [Run a task](#run-a-task)
+[简体中文](quickstart.zh-CN.md) · [Documentation](README.md) · [Install](#install) · [Configure a model](#configure-a-model) · [Run a task](#run-a-task)
 
-## Download
+## Install
 
-Download the Linux amd64, Linux arm64, or Windows amd64 archive from [Lune Releases](https://github.com/afterlune/lune/releases/latest) and check it against `SHA256SUMS`. Extract the archive and keep `lune` and `lune-sandbox` together. Both filenames end in `.exe` on Windows.
+**Linux and macOS**
 
-On macOS, [build both binaries from source](../CONTRIBUTING.md#build-and-verify). To try the core workflow without an API key, run the [approval recovery demo](../core/README.md#try-approval-recovery).
+```sh
+curl -fsSL https://raw.githubusercontent.com/afterlune/lune/main/scripts/install.sh | sh
+```
+
+Open a new terminal after installation. The script installs into `~/.local/bin` and adds it to PATH for Bash, Zsh, and Fish when needed.
+
+**Windows x64** (Windows PowerShell 5.1 or newer)
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/afterlune/lune/main/scripts/install-release.ps1').Content))
+```
+
+You can run `lune` in the same PowerShell session after installation.
+
+The installers download the latest stable release, check its SHA-256 checksum, and keep any existing `config.json`. Run the same command to update.
 
 ## Configure a model
 
-Run the command for your system to copy the bundled `config.example.json` while preserving an existing config. On Linux and Windows, run it from the extracted directory. On macOS, run it from the repository root after building.
+Run `lune` to open the terminal. If you have no usable model yet, choose **Use ChatGPT plan** or **Connect OpenRouter**, authorize Lune in your browser, and pick a model. You can also open this screen later with `/login`.
 
-### Linux
+ChatGPT needs an eligible plan and consent to use its allowance. OpenRouter charges your OpenRouter balance. `/model` changes the active model and `/logout` disconnects an account. Lune remembers connected accounts. On Linux and macOS, when the system keyring cannot save a new connection, Lune saves it in an owner-only file under the user configuration directory. The file is protected by filesystem permissions.
 
-```sh
-config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/lune"
-mkdir -p "$config_dir"
-[ -f "$config_dir/config.json" ] || cp config.example.json "$config_dir/config.json"
-lune_bin="$PWD/lune"
-```
+If you already use an API key, keep your existing `config.json`. For manual setup, look up `models.defaultProfile` in `models.profiles`, then fill in the matching provider under `models.providers`. Use `apiKeyEnv` to read the key from an environment variable. See the [credential guide](maintenance.md#用户配置与凭证).
 
-### macOS
-
-```sh
-config_dir="$HOME/Library/Application Support/lune"
-mkdir -p "$config_dir"
-[ -f "$config_dir/config.json" ] || cp config.example.json "$config_dir/config.json"
-lune_bin="$PWD/bin/lune"
-```
-
-### Windows
-
-```powershell
-$configDir = Join-Path $env:APPDATA 'lune'
-$config = Join-Path $configDir 'config.json'
-New-Item -ItemType Directory -Force $configDir | Out-Null
-if (-not (Test-Path $config)) { Copy-Item config.example.json $config }
-$luneBin = (Resolve-Path .\lune.exe).Path
-```
-
-Open `config.json`. Choose `models.defaultProfile`, look up that profile's `provider` in `models.profiles`, and fill in the matching entry under `models.providers`. Use `apiKeyEnv` to read credentials from an environment variable. See the [credential guide](maintenance.md#用户配置与凭证).
+Browser login is available in the local terminal interface. Configure model keys separately in Web or desktop settings.
 
 ## Run a task
 
-In the same terminal, change to your project directory and choose interactive mode or a single task:
+Open a terminal in your project and run `lune` to start a conversation or `lune "Summarize this project"` for a single reply. Sessions are saved in the project's `.lune/` directory. See the [terminal guide](../TUI.md).
 
-### Linux and macOS
+## Manual installation
 
-```sh
-"$lune_bin"
-"$lune_bin" "Summarize this project"
-```
+Choose your archive from [Lune Releases](https://github.com/afterlune/lune/releases/latest) and verify it against `SHA256SUMS`. Keep `lune` and `lune-sandbox` together after extraction. Both binaries end in `.exe` on Windows. Add their directory to PATH or run Lune by its full path.
 
-### Windows
+The v0.1.1 release includes Linux x64/ARM64 and Windows x64 packages. For macOS, use a release with a macOS package or [build from source](../CONTRIBUTING.md#build-and-verify).
 
-```powershell
-& $luneBin
-& $luneBin 'Summarize this project'
-```
+The installer creates the configuration on a fresh install and prints its path. If you install manually, copy the bundled `config.example.json` to that path. If the installer detects old data, exit Lune and run `lune migrate --user-data`.
 
-The single-task command prints a reply. Sessions are stored in the project's `.lune/` directory. After adding the executable directory to PATH, you can run `lune` directly. See the [terminal guide](../TUI.md) for controls.
+| System | Configuration path |
+| --- | --- |
+| Linux / macOS | `~/.lune/config.json` |
+| Windows | `%USERPROFILE%\.lune\config.json` |

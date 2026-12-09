@@ -177,13 +177,14 @@ type ActiveApproval struct {
 
 // ActiveRecovery holds the state of a pending model recovery request.
 type ActiveRecovery struct {
-	RunID          string
-	ExecutionID    string
-	InvocationID   string
-	CallID         string
-	Reason         string
-	RetryNotBefore time.Time
-	Selected       int // 0: retry/resume, 1: discard
+	ReconnectAccountID string
+	RunID              string
+	ExecutionID        string
+	InvocationID       string
+	CallID             string
+	Reason             string
+	RetryNotBefore     time.Time
+	Selected           int // 0: retry/resume, 1: discard
 }
 
 // PausedCheckpoint holds execution metadata for an interrupted or paused task.

@@ -36,6 +36,8 @@ type ModelProfile struct {
 	MaxOutputTokens     int64  `json:"maxOutputTokens,omitempty"`
 	SupportsInputImages bool   `json:"supportsInputImages,omitempty"`
 	SupportsInputAudio  bool   `json:"supportsInputAudio,omitempty"`
+	// FastServiceTier is host-supplied catalog metadata for authenticated accounts.
+	FastServiceTier string `json:"-"`
 }
 
 // EffectiveDisplayName returns the friendly display name, falling back to Model.

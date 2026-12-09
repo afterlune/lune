@@ -62,10 +62,25 @@ func (c *Core) ListModelProfiles() []ModelOption {
 			DisplayName:         profile.DisplayName,
 			ContextWindow:       profile.ContextWindow,
 			SupportsInputImages: profile.SupportsInputImages,
+			SupportsFastMode:    snap.models.SupportsFastMode(profile),
 		})
 	}
 	sort.Slice(options, func(i, j int) bool { return options[i].Profile < options[j].Profile })
 	return options
+}
+
+// ModelSupportsFastMode reports the capability of the profile, or of the
+// configured default when no session profile has been chosen yet.
+func (c *Core) ModelSupportsFastMode(profileID string) bool {
+	snap := c.currentConfig()
+	if snap == nil || snap.models == nil {
+		return false
+	}
+	if profileID == "" {
+		profileID = snap.models.DefaultModel()
+	}
+	profile, found := snap.models.Profile(profileID)
+	return found && snap.models.SupportsFastMode(profile)
 }
 
 // DefaultModel returns the default configured model name or profile.
@@ -295,7 +310,8 @@ func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 		Conversation:  state.ConversationState(),
 		ExecutionID:   state.ExecutionID,
 		MaxToolRounds: state.MaxToolRounds, Model: state.ModelOverride, ReasoningEffort: state.ReasoningEffort,
-		Goal: state.Goal, PersonalInstructions: state.PersonalInstructions,
+		FastMode: state.FastMode,
+		Goal:     state.Goal, PersonalInstructions: state.PersonalInstructions,
 		GoalID: state.GoalID, GoalRevision: state.GoalRevision, AutomaticGoal: state.AutomaticGoal,
 		ProjectInstructionsReady: state.ProjectInstructionsReady,
 		ProjectInstructions:      append([]agentgraph.ProjectInstruction(nil), state.ProjectInstructions...),

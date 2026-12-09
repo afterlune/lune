@@ -201,6 +201,7 @@ type State struct {
 	Model                    string                       `json:"model,omitempty"`
 	ModelOverride            string                       `json:"model_override,omitempty"`
 	ReasoningEffort          string                       `json:"reasoning_effort,omitempty"`
+	FastMode                 bool                         `json:"fast_mode,omitempty"`
 	TaskSettingsVersion      int                          `json:"task_settings_version,omitempty"`
 	Execution                ExecutionOptions             `json:"execution,omitempty"`
 	PermissionOverride       string                       `json:"permission_override,omitempty"`
@@ -281,6 +282,7 @@ type TaskOptions struct {
 	// Model optionally overrides the configured profile's model identifier for this task.
 	Model                    string
 	ReasoningEffort          string
+	FastMode                 bool
 	Goal                     string
 	GoalID                   string
 	GoalRevision             int64

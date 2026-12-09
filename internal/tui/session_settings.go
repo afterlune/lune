@@ -12,6 +12,9 @@ func applySessionModelProfile(ctx context.Context, client *core.Core, sessionID,
 		return err
 	}
 	settings := saved.Settings
+	if settings.ModelProfile != profile {
+		settings.FastMode = false
+	}
 	settings.ModelProfile = profile
 	return client.SetSessionSettings(ctx, sessionID, settings)
 }

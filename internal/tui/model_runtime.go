@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 
-	"github.com/afterlune/lune/internal/settings"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/settings"
 )
 
 // bindSessionRuntime loads a complete replacement snapshot before switching session state.
@@ -164,6 +165,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 	title := m.pendingTitle
 	profile := m.pendingModelProfile
 	effort := m.reasoningEffort
+	fast := m.fastMode
 
 	created, err := m.client.CreateSession(ctx, json.RawMessage("null"))
 	if err != nil {
@@ -172,7 +174,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 	// Write the deferred choices before anything binds the session. A failure here
 	// deletes the session and keeps the pending values, so the next attempt still
 	// applies them; binding first would silently drop them on later attempts.
-	if err := m.applyDraftSettings(ctx, created.ID, title, profile, effort); err != nil {
+	if err := m.applyDraftSettings(ctx, created.ID, title, profile, effort, fast); err != nil {
 		_ = m.client.DeleteSession(ctx, created.ID)
 		return err
 	}
@@ -189,7 +191,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 // applyDraftSettings stores the /title, model and effort choices made while the
 // session was still a draft. It runs before the session is bound, so a rejected
 // value cannot leave a half-applied session behind.
-func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, profile, effort string) error {
+func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, profile, effort string, fast bool) error {
 	if title != "" {
 		if err := m.client.SetSessionTitle(ctx, sessionID, title); err != nil {
 			return fmt.Errorf("apply session title: %w", err)
@@ -200,11 +202,12 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, pro
 			return fmt.Errorf("apply session model profile: %w", err)
 		}
 	}
-	if effort != "" {
+	if effort != "" || fast {
 		if err := m.applySessionSettings(ctx, sessionID, func(settings *core.SessionSettings) {
 			settings.ReasoningEffort = effort
+			settings.FastMode = fast
 		}); err != nil {
-			return fmt.Errorf("apply session reasoning effort: %w", err)
+			return fmt.Errorf("apply session model settings: %w", err)
 		}
 	}
 	return nil
@@ -297,14 +300,28 @@ func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
 			if foundRecovery.Failure.StatusCode > 0 {
 				reason = fmt.Sprintf("%s (status=%d, attempts=%d)", foundRecovery.Failure.Category, foundRecovery.Failure.StatusCode, foundRecovery.Failure.Attempts)
 			}
+			var reconnectAccount string
+			switch foundRecovery.Failure.Code {
+			case "model_login_required":
+				reason = "The model account could not be used. Check your login."
+				if m.modelConnections.Manager != nil {
+					parts := strings.Split(m.currentModelProfile, ":")
+					if len(parts) == 3 && parts[0] == "chatgpt" {
+						reconnectAccount = parts[1]
+					}
+				}
+			case "subscription_sharing_usage_limit_exceeded", "subscription_sharing_usage_unavailable":
+				reason = "ChatGPT plan usage is unavailable. Manage your quota at https://chatgpt.com/settings/usage."
+			}
 			m.activeRecovery = &ActiveRecovery{
-				RunID:          foundRecovery.RunID,
-				ExecutionID:    foundRecovery.ExecutionID,
-				InvocationID:   foundRecovery.InvocationID,
-				CallID:         foundRecovery.CallID,
-				Reason:         reason,
-				RetryNotBefore: foundRecovery.Failure.RetryNotBefore,
-				Selected:       0,
+				ReconnectAccountID: reconnectAccount,
+				RunID:              foundRecovery.RunID,
+				ExecutionID:        foundRecovery.ExecutionID,
+				InvocationID:       foundRecovery.InvocationID,
+				CallID:             foundRecovery.CallID,
+				Reason:             reason,
+				RetryNotBefore:     foundRecovery.Failure.RetryNotBefore,
+				Selected:           0,
 			}
 		}
 	} else {

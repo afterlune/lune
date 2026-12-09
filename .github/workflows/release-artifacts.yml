@@ -27,14 +27,30 @@ jobs:
       - name: Verify checksums
         working-directory: bin/release
         run: sha256sum --check SHA256SUMS
-      - name: Run installed Lune smoke test
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          tar -xzf "bin/release/lune-$RELEASE_VERSION-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
-          python3 scripts/smoke-lune.py "$RUNNER_TEMP/lune-$RELEASE_VERSION-linux-amd64/lune"
+      - name: Verify Unix installer package selection and run the Linux smoke test
+        run: python3 scripts/smoke-installers.py bin/release linux-amd64 linux-arm64 darwin-amd64 darwin-arm64
       - uses: actions/upload-artifact@v7
         with:
           name: lune-${{ inputs.version }}
           path: bin/release/
           if-no-files-found: error
+
+  native-installers:
+    needs: artifacts
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            python: python3
+          - os: windows-2025
+            python: python
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: lune-${{ inputs.version }}
+          path: bin/release
+      - name: Verify installer and run Lune from the installed directory
+        run: ${{ matrix.python }} scripts/smoke-installers.py bin/release

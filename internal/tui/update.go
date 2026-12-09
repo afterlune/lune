@@ -9,7 +9,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/terminaltext"
 )
+
+const taskFailureWithoutDetails = "Task failed. Check the Lune TUI log in your user config directory."
 
 type planImplementedMsg struct {
 	impl              core.PlanImplementation
@@ -31,6 +34,9 @@ type clearCopyFeedbackMsg struct {
 
 // Update handles all incoming Bubble Tea messages and key events.
 func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
+	if handled, command := m.updateModelConnections(msg); handled {
+		return m, command
+	}
 	wasSelecting := m.input.selecting || m.input.composerSelecting
 	defer func() {
 		if current, ok := updated.(*tuiModel); ok {
@@ -91,6 +97,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m.finishGoalAction(msg)
 	case exportResultMsg:
 		return m.handleExportResult(msg)
+	case modelCatalogResult:
+		m.applyModelCatalog(msg)
+		m.updateLayout()
+		return m, nil
 	case planArchivedMsg:
 		return m.handlePlanArchived(msg)
 	case fileMentionResultsMsg:
@@ -701,23 +711,31 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 	}
 	m.finalizeTurnOutput(planText, msg.result.Response, executionID, !queuedFollowup)
 	if msg.err != nil {
-		m.addSystemEntry("Task failed: " + msg.err.Error())
+		m.recordTaskFailure(executionID, msg.err.Error())
 	} else if msg.result.Status == core.TaskFailed {
 		if msg.result.ModelFailure != nil {
 			reason := string(msg.result.ModelFailure.Category)
-			if msg.result.ModelFailure.Code != "" {
-				reason += " (" + msg.result.ModelFailure.Code + ")"
-			} else if msg.result.ModelFailure.StatusCode > 0 {
-				reason += fmt.Sprintf(" (HTTP %d)", msg.result.ModelFailure.StatusCode)
-			}
 			if reason == "" {
 				reason = "model request failed"
 			}
-			m.addSystemEntry("Task failed: " + reason)
+			var details []string
+			if msg.result.ModelFailure.StatusCode > 0 {
+				details = append(details, fmt.Sprintf("HTTP %d", msg.result.ModelFailure.StatusCode))
+			}
+			if msg.result.ModelFailure.Code != "" {
+				details = append(details, msg.result.ModelFailure.Code)
+			}
+			if msg.result.ModelFailure.Parameter != "" {
+				details = append(details, "field "+msg.result.ModelFailure.Parameter)
+			}
+			if len(details) > 0 {
+				reason += " (" + strings.Join(details, ", ") + ")"
+			}
+			m.recordTaskFailure(executionID, reason)
 		} else if msg.result.BudgetReason != "" {
 			m.addSystemEntry(fmt.Sprintf("Task stopped: execution budget limit reached (`%s`).", msg.result.BudgetReason))
 		} else {
-			m.addSystemEntry("Task failed: model request completed without a response. Check the Lune TUI log in your user config directory.")
+			m.recordTaskFailure(executionID, "")
 		}
 	}
 	if m.run.runningExecution == executionID {
@@ -741,8 +759,41 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 	return nil
 }
 
+func (m *tuiModel) taskFailureEntry(executionID string) int {
+	for i := len(m.entries) - 1; i >= 0; i-- {
+		entry := m.entries[i]
+		if entry.Kind == KindSystem && entry.ExecutionID == executionID &&
+			(entry.Text == taskFailureWithoutDetails || strings.HasPrefix(entry.Text, "Task failed: ")) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *tuiModel) recordTaskFailure(executionID, reason string) {
+	reason = strings.TrimSpace(terminaltext.Sanitize(reason))
+	if i := m.taskFailureEntry(executionID); i >= 0 {
+		if reason != "" && m.entries[i].Text == taskFailureWithoutDetails {
+			m.entries[i].Text = "Task failed: " + reason
+			m.view.invalidateEntry(i)
+		}
+		return
+	}
+	text := taskFailureWithoutDetails
+	if reason != "" {
+		text = "Task failed: " + reason
+	}
+	m.addSystemEntry(text)
+	m.entries[len(m.entries)-1].ExecutionID = executionID
+}
+
 func (m *tuiModel) finishTurnEvent(event core.Event) {
 	executionID := event.ExecutionID
+	if event.Status == core.TaskFailed && executionID != "" && event.Err != "" && !m.staleTaskAttempt(executionID, event.TaskID) {
+		if executionID == m.run.runningExecution || m.taskFailureEntry(executionID) >= 0 {
+			m.recordTaskFailure(executionID, event.Err)
+		}
+	}
 	if event.Status == core.TaskPaused && m.run.wasInterrupted(executionID) {
 		return
 	}

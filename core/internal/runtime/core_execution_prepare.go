@@ -125,6 +125,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		}
 		taskOptions = agentgraph.TaskOptions{
 			MaxToolRounds: request.maxRounds, ReasoningEffort: settings.ReasoningEffort,
+			FastMode: settings.FastMode,
 			PlanMode: request.planMode,
 			Model:    request.modelOverride, PersonalInstructions: snap.personalInstructions,
 			Goal: effective.Goal, ContextWindow: effective.ContextWindow,

@@ -1,24 +1,27 @@
 package tui
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/internal/slashcmd"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/modelauth"
+	"github.com/afterlune/lune/internal/slashcmd"
 )
 
-type modelProfileChoice struct {
-	Profile     string
-	Provider    string
-	Model       string
-	DisplayName string
+type ActiveModelPicker struct {
+	Items    []core.ModelOption
+	Selected int
 }
 
-type ActiveModelPicker struct {
-	Items    []modelProfileChoice
-	Selected int
+type modelCatalogResult struct {
+	picker   *ActiveModelPicker
+	accounts []modelauth.Account
+	err      error
 }
 
 type ActivePermissionPicker struct {
@@ -50,26 +53,128 @@ func (m *tuiModel) openModelPicker() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.modals.open()
-	m.modals.model = &ActiveModelPicker{}
-	active := m.currentModelProfile
-	if strings.TrimSpace(active) == "" {
-		active = m.currentModel
-	}
-	for _, profile := range profiles {
-		choice := modelProfileChoice{
-			Profile:     profile.Profile,
-			Provider:    profile.Provider,
-			Model:       profile.Model,
-			DisplayName: profile.DisplayName,
-		}
-		m.modals.model.Items = append(m.modals.model.Items, choice)
-		if strings.EqualFold(profile.Profile, active) || (strings.TrimSpace(m.currentModelProfile) == "" && strings.EqualFold(profile.Model, active)) {
-			m.modals.model.Selected = len(m.modals.model.Items) - 1
+	picker := &ActiveModelPicker{Items: profiles}
+	for i, profile := range profiles {
+		if strings.EqualFold(profile.Model, m.currentModel) {
+			picker.Selected = i
+			break
 		}
 	}
+	for i, profile := range profiles {
+		if strings.EqualFold(profile.Profile, m.currentModelProfile) {
+			picker.Selected = i
+			break
+		}
+	}
+	m.modals.model = picker
 	m.input.autocompleteOpen = false
 	m.updateLayout()
-	return m, nil
+	if m.modelConnections.Manager == nil {
+		return m, nil
+	}
+	manager := m.modelConnections.Manager
+	return m, func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		accounts, err := manager.Accounts(ctx)
+		return modelCatalogResult{picker: picker, accounts: accounts, err: err}
+	}
+}
+
+func (m *tuiModel) applyModelCatalog(result modelCatalogResult) {
+	if result.err != nil || m.modals.model != result.picker || len(result.accounts) == 0 {
+		return
+	}
+	selectedProfile := ""
+	if result.picker.Selected >= 0 && result.picker.Selected < len(result.picker.Items) {
+		selectedProfile = result.picker.Items[result.picker.Selected].Profile
+	}
+	result.picker.Items = orderModelProfiles(result.picker.Items, result.accounts)
+	for index, profile := range result.picker.Items {
+		if profile.Profile == selectedProfile {
+			result.picker.Selected = index
+			return
+		}
+	}
+}
+
+func orderModelProfiles(profiles []core.ModelOption, accounts []modelauth.Account) []core.ModelOption {
+	byProfile := make(map[string]core.ModelOption, len(profiles))
+	for _, profile := range profiles {
+		byProfile[profile.Profile] = profile
+	}
+	ordered := make([]core.ModelOption, 0, len(profiles))
+	added := make(map[string]struct{}, len(profiles))
+	for _, account := range accounts {
+		for _, model := range account.Models {
+			profileID := account.ProfileID(model.ID)
+			if _, found := added[profileID]; found {
+				continue
+			}
+			profile, found := byProfile[profileID]
+			if !found {
+				continue
+			}
+			ordered = append(ordered, profile)
+			added[profileID] = struct{}{}
+		}
+	}
+	for _, profile := range profiles {
+		if _, found := added[profile.Profile]; found {
+			continue
+		}
+		ordered = append(ordered, profile)
+	}
+	return ordered
+}
+
+func modelPickerLabel(profile core.ModelOption) string {
+	name := modelProfileLabel(profile)
+	provider := profile.Provider
+	alias := profile.Profile
+	if prefix, account, found := strings.Cut(provider, ":"); found && account != "" {
+		kind := modelauth.Kind(prefix)
+		if kind == modelauth.ChatGPT && strings.HasPrefix(alias, provider+":") {
+			label := chatGPTModelLabel(profile.Model, name)
+			if strings.HasPrefix(name, "Signed out · ") {
+				return "Signed out · " + label
+			}
+			return label
+		}
+		if kind == modelauth.OpenRouter && strings.HasPrefix(alias, provider+":") {
+			provider = kind.Label()
+			name = strings.TrimPrefix(name, modelauth.OpenRouter.Label()+" · ")
+			if modelName, signedOut := strings.CutPrefix(name, "Signed out · "); signedOut {
+				name, provider = modelName, provider+" (signed out)"
+			}
+			alias = ""
+		}
+	}
+	parts := []string{name}
+	for _, detail := range []string{provider, profile.Model, alias} {
+		if detail != "" && !slices.ContainsFunc(parts, func(part string) bool { return strings.EqualFold(part, detail) }) {
+			parts = append(parts, detail)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func chatGPTModelLabel(modelID, fallback string) string {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(modelID)), "-")
+	if len(parts) >= 3 && parts[0] == "gpt" {
+		label := "GPT-" + parts[1]
+		for _, part := range parts[2:] {
+			if part == "" {
+				continue
+			}
+			label += "-" + strings.ToUpper(part[:1]) + part[1:]
+		}
+		return label
+	}
+	if _, name, found := strings.Cut(fallback, " · "); found {
+		return name
+	}
+	return fallback
 }
 
 func (m *tuiModel) openPermissionPicker() (tea.Model, tea.Cmd) {

@@ -35,6 +35,9 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modalDiff:
 		return m.handleDiffModalKeyPress(msg, keyStr)
 	}
+	if keyStr == "ctrl+l" && m.activeRecovery != nil && m.activeRecovery.ReconnectAccountID != "" {
+		return m.reconnectChatGPTForRecovery()
+	}
 	if m.activeCardKind() == cardQuestion && m.activeQuestion.Submitting && keyStr != "ctrl+c" {
 		return m, nil
 	}
@@ -370,19 +373,15 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.effortPicker = nil
 			m.updateLayout()
 			return m, nil
-		case "up", "k", "ctrl+p":
+		case "left":
 			if m.effortPicker.Selected > 0 {
 				m.effortPicker.Selected--
-			} else {
-				m.effortPicker.Selected = len(options) - 1
 			}
 			m.updateLayout()
 			return m, nil
-		case "down", "j", "ctrl+n":
+		case "right":
 			if m.effortPicker.Selected < len(options)-1 {
 				m.effortPicker.Selected++
-			} else {
-				m.effortPicker.Selected = 0
 			}
 			m.updateLayout()
 			return m, nil

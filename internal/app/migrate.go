@@ -8,20 +8,30 @@ import (
 	"io"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/settings"
 )
 
 func runMigration(args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("lune migrate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	stateDir := flags.String("state-dir", "", "existing Lune state directory (all Lune instances must be stopped)")
+	userData := flags.Bool("user-data", false, "copy existing user data to ~/.lune (all Lune instances must be stopped)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if *stateDir == "" || flags.NArg() != 0 {
-		return errors.New("usage: lune migrate --state-dir <directory>; unfinished tasks will be discarded after backup")
+	if flags.NArg() != 0 || *userData == (*stateDir != "") {
+		return errors.New("usage: lune migrate --user-data or lune migrate --state-dir <directory>; state migration discards unfinished tasks after backup")
+	}
+	if *userData {
+		target, err := settings.MigrateUserData(context.Background())
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "User data copied to %s. The old data remains available as a backup.\n", target)
+		return err
 	}
 	report, err := core.UpgradeState(context.Background(), *stateDir)
 	if err != nil {

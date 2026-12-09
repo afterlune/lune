@@ -14,16 +14,17 @@ import (
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.
 type runOutcome struct {
-	Status       TaskStatus
-	Response     json.RawMessage
-	History      json.RawMessage
-	ModelContext json.RawMessage
-	ContextKey   string
-	AgentContext json.RawMessage
+	Status             TaskStatus
+	Response           json.RawMessage
+	History            json.RawMessage
+	ModelContext       json.RawMessage
+	ContextKey         string
+	AgentContext       json.RawMessage
 	BudgetReason       BudgetReason
 	Question           *UserQuestionRequest
 	Approvals          []ApprovalRequest
 	SubagentDispatches []SubagentDispatchInfo
+	ModelFailure       *ModelFailure
 	Err                error
 }
 
@@ -139,6 +140,9 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 		outcome.Status = TaskFailed
 		outcome.Response = nil
 		outcome.Err = errors.Join(outcome.Err, fmt.Errorf("snapshot task conversation: %w", snapshotErr))
+	}
+	if final, found := taskRuntime.LastState(); outcome.Status == TaskFailed && found && final.TaskError != "" {
+		outcome.ModelFailure = final.ModelFailure
 	}
 	return outcome
 }

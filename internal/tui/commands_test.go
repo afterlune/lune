@@ -12,10 +12,10 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/workspacereview"
-	core "github.com/afterlune/lune/core"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -837,6 +837,7 @@ func TestToolchainsCommand(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", userConfig)
 	t.Setenv("AppData", userConfig)
 	t.Setenv("HOME", userConfig)
+	t.Setenv("USERPROFILE", userConfig)
 	tmpDir := t.TempDir()
 	projectConfig := `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"https://example.invalid","apiKey":"test-key"}},"profiles":{"primary":{"provider":"host","model":"test-model"}},"defaultProfile":"primary"},"runtime":{}}`
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
@@ -895,6 +896,7 @@ func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", blocked)
 	t.Setenv("AppData", blocked)
 	t.Setenv("HOME", blocked)
+	t.Setenv("USERPROFILE", blocked)
 
 	m.handleSlashCommand("/toolchains refresh")
 	last := m.entries[len(m.entries)-1].Text

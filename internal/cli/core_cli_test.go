@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/internal/slashcmd"
 	core "github.com/afterlune/lune/core"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/internal/slashcmd"
 )
 
 type fakeCLICore struct {
@@ -668,6 +668,9 @@ func TestCLIPermissionsCommandSupportsAutoMode(t *testing.T) {
 }
 
 func TestCLIToolchainsCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	client := &fakeCLICore{workspace: t.TempDir()}
 	var stdout, stderr bytes.Buffer
 

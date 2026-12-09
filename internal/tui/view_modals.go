@@ -141,11 +141,7 @@ func renderModelPicker(m *tuiModel, width int) string {
 	end := min(len(m.modals.model.Items), start+visible)
 	for i := start; i < end; i++ {
 		item := m.modals.model.Items[i]
-		modelName := item.Model
-		if item.DisplayName != "" && item.DisplayName != item.Model {
-			modelName = item.DisplayName + " · " + item.Model
-		}
-		label := fmt.Sprintf("%s · %s · %s", item.Profile, item.Provider, modelName)
+		label := modelPickerLabel(item)
 		if strings.EqualFold(item.Profile, m.currentModelProfile) {
 			label += " · current"
 		}

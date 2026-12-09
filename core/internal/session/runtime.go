@@ -504,6 +504,17 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, exec
 	if err := upsertTurnResultTx(ctx, tx, sessionID, executionID, status, response, time.Now()); err != nil {
 		return 0, err
 	}
+	if status == "failed" {
+		var finished struct {
+			ModelFailure json.RawMessage `json:"modelFailure"`
+		}
+		if json.Unmarshal(event, &finished) == nil && len(finished.ModelFailure) > 0 {
+			if _, err := tx.ExecContext(ctx, `UPDATE turn_results SET model_failure = ? WHERE session_id = ? AND execution_id = ?`,
+				[]byte(finished.ModelFailure), sessionID, executionID); err != nil {
+				return 0, fmt.Errorf("persist terminal model failure: %w", err)
+			}
+		}
+	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ? AND queue_id = ? AND execution_id = ?`, sessionID, queueID, executionID)
 	if err != nil {
 		return 0, fmt.Errorf("remove completed turn from queue: %w", err)

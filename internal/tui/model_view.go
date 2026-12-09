@@ -847,6 +847,9 @@ func (m *tuiModel) renderViewportWithSelection() string {
 
 // View implements tea.Model and renders the complete screen frame.
 func (m *tuiModel) View() tea.View {
+	if m.connectionScreen != nil {
+		return m.connectionScreen.View()
+	}
 	if m.width > 0 && m.height > 0 && (m.width < 24 || m.height < 10) {
 		width := max(1, m.width)
 		message := ansi.Truncate("Terminal too small; resize to continue", width, "…")

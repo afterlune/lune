@@ -7,11 +7,18 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
 	publicmodel "github.com/afterlune/lune/core/model"
+)
+
+var (
+	requestParameterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:(?:\.[A-Za-z_][A-Za-z0-9_]*)|(?:\[[0-9]+\]))*$`)
+	missingParameterPattern = regexp.MustCompile(`(?i)missing required parameter:\s*['"]([^'"]+)['"]`)
+	requestCodePattern      = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
 )
 
 // RequestFailure also handles errors delivered inside a successful HTTP response.
@@ -67,7 +74,14 @@ func ProviderPayloadError(status int, body []byte) *publicmodel.RequestError {
 	if code == "" {
 		code = payload.Error.Type
 	}
+	code = safeRequestCode(code)
 	err := RequestFailure(status, code)
+	err.Parameter = safeRequestParameter(payload.Error.Param)
+	if err.Parameter == "" {
+		if match := missingParameterPattern.FindStringSubmatch(payload.Error.Message); len(match) == 2 {
+			err.Parameter = safeRequestParameter(match[1])
+		}
+	}
 	if err.Category == publicmodel.ErrorInvalidRequest && isContextWindowMessage(payload.Error.Message) {
 		err.Category = publicmodel.ErrorContextWindow
 	}
@@ -79,6 +93,22 @@ func ProviderPayloadError(status int, body []byte) *publicmodel.RequestError {
 		err.Cause = errors.New("unsupported context_management")
 	}
 	return err
+}
+
+func safeRequestCode(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 256 || !requestCodePattern.MatchString(value) {
+		return ""
+	}
+	return value
+}
+
+func safeRequestParameter(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) > 256 || !requestParameterPattern.MatchString(value) {
+		return ""
+	}
+	return value
 }
 
 func retryAfter(value string, now time.Time) time.Duration {

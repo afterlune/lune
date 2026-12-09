@@ -340,7 +340,7 @@ func TestFinishTurnReportsTaskFailedWithoutModelFailure(t *testing.T) {
 
 	var found bool
 	for _, entry := range m.entries {
-		if entry.Kind == KindSystem && strings.Contains(entry.Text, "Task failed:") {
+		if entry.Kind == KindSystem && entry.Text == taskFailureWithoutDetails {
 			found = true
 			break
 		}
@@ -350,6 +350,49 @@ func TestFinishTurnReportsTaskFailedWithoutModelFailure(t *testing.T) {
 	}
 	if m.run.running {
 		t.Fatal("expected running=false after task failure")
+	}
+}
+
+func TestFailedTurnShowsTheProviderErrorInEitherEventOrder(t *testing.T) {
+	for _, eventFirst := range []bool{true, false} {
+		m := newTUIModel(nil, nil, "session")
+		m.run.running = true
+		m.run.runningExecution = "failed-execution"
+		event := core.Event{Kind: core.EventTaskFinished, ExecutionID: "failed-execution", Status: core.TaskFailed,
+			Err: "model request failed: invalid_request (HTTP 400; invalid_function_parameters; field input[0].content[0].annotations)"}
+		result := turnFinishedMsg{executionID: event.ExecutionID, result: core.TurnResult{ExecutionID: event.ExecutionID, Status: core.TaskFailed}}
+		if eventFirst {
+			m.finishTurnEvent(event)
+			m.finishTurn(result)
+		} else {
+			m.finishTurn(result)
+			m.finishTurnEvent(event)
+		}
+		if len(m.entries) != 1 || !strings.Contains(m.entries[0].Text, "invalid_function_parameters") ||
+			!strings.Contains(m.entries[0].Text, "input[0].content[0].annotations") {
+			t.Fatalf("eventFirst=%v, expected one entry with the model error, got %+v", eventFirst, m.entries)
+		}
+	}
+}
+
+func TestFailedTurnResultShowsModelFailureParameter(t *testing.T) {
+	m := newTUIModel(nil, nil, "session")
+	m.run.running = true
+	m.run.runningExecution = "failed-execution"
+	m.finishTurn(turnFinishedMsg{
+		executionID: "failed-execution",
+		result: core.TurnResult{
+			ExecutionID: "failed-execution", Status: core.TaskFailed,
+			ModelFailure: &core.ModelFailure{
+				Category: "invalid_request", StatusCode: 400, Code: "missing_required_parameter",
+				Parameter: "input[0].content[0].annotations",
+			},
+		},
+	})
+	if len(m.entries) != 1 || !strings.Contains(m.entries[0].Text, "HTTP 400") ||
+		!strings.Contains(m.entries[0].Text, "missing_required_parameter") ||
+		!strings.Contains(m.entries[0].Text, "input[0].content[0].annotations") {
+		t.Fatalf("task result omitted provider failure details: %+v", m.entries)
 	}
 }
 

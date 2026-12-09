@@ -50,3 +50,13 @@ docker compose -f deploy/docker-compose.a2a.yml ps
 ```
 
 Compose 创建 `moonfei-lune-a2a` 内部网络，不发布宿主机端口。MoonFei 通过该网络连接 `http://lune-a2a:18091`。Lune Web 在同一网络的 `lune-web:18094` 提供 HTTPS 与独立访问令牌；Cloudflare Tunnel 发布 `lune.paxatra.com` 时将服务设为 `https://lune-web:18094`、Host Header 设为 `lune.paxatra.com`，并关闭 origin TLS 验证以接受容器启动时生成的内网证书。再在 MoonFei 网页「设置 → 外部协议扩展」的 Lune 节点填写工作台地址。两个 Core 共享 `/workspace/.lune`，Lune Web 使用 `--shared-state`，同一会话由 Core 会话锁串行执行。容器带 Git、Bash、Go、Python 3 和 Java 17/Maven；Flutter/Android SDK 未包含。
+
+
+升级已经使用持久卷的部署时，先停止 Lune 服务，再在挂载同一个用户卷的容器里运行迁移命令。
+
+```sh
+docker compose -f deploy/docker-compose.a2a.yml stop
+docker compose -f deploy/docker-compose.a2a.yml build lune-a2a
+docker compose -f deploy/docker-compose.a2a.yml run --rm --no-deps --entrypoint /usr/local/bin/lune lune-a2a migrate --user-data
+docker compose -f deploy/docker-compose.a2a.yml up -d
+```

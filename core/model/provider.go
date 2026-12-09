@@ -20,6 +20,11 @@ type Provider interface {
 	StreamResponse(context.Context, ModelRequest, ModelProfile, func(ModelStreamEvent) error) (*ModelResponse, error)
 }
 
+// FastModeProvider reports whether a profile supports an explicit fast tier.
+type FastModeProvider interface {
+	SupportsFastMode(ModelProfile) bool
+}
+
 // ErrCompactionUnsupported indicates that a provider does not expose the
 // standalone Responses compaction endpoint. Callers may fall back to local
 // compaction when they receive this error.

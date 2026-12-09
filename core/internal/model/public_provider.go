@@ -104,8 +104,24 @@ type hostProvider struct{ inner publicmodel.Provider }
 
 func (p hostProvider) Name() string { return p.inner.Name() }
 
+func (p hostProvider) SupportsFastMode(profile ModelProfile) bool {
+	capability, ok := p.inner.(publicmodel.FastModeProvider)
+	return ok && capability.SupportsFastMode(profile)
+}
+
+func (p hostProvider) filterFastMode(request ModelRequest, profile ModelProfile) ModelRequest {
+	if request.FastMode {
+		if request.Model != "" && request.Model != profile.Model {
+			profile.Model = request.Model
+			profile.FastServiceTier = ""
+		}
+		request.FastMode = p.SupportsFastMode(profile)
+	}
+	return request
+}
+
 func (p hostProvider) CreateResponse(ctx context.Context, request ModelRequest, profile ModelProfile) (*ModelResponse, error) {
-	hostRequest, err := cloneModelRequestForHost(request)
+	hostRequest, err := cloneModelRequestForHost(p.filterFastMode(request, profile))
 	if err != nil {
 		return nil, fmt.Errorf("copy request for host provider: %w", err)
 	}
@@ -147,7 +163,7 @@ func (p hostProvider) CompactResponse(ctx context.Context, request ModelRequest,
 }
 
 func (p hostProvider) StreamResponse(ctx context.Context, request ModelRequest, profile ModelProfile, emit func(ModelStreamEvent) error) (*ModelResponse, error) {
-	hostRequest, err := cloneModelRequestForHost(request)
+	hostRequest, err := cloneModelRequestForHost(p.filterFastMode(request, profile))
 	if err != nil {
 		return nil, fmt.Errorf("copy request for host provider: %w", err)
 	}
@@ -186,6 +202,7 @@ func cloneModelRequestForHost(request ModelRequest) (publicmodel.ModelRequest, e
 		hint := *request.PromptCache
 		hostRequest.PromptCache = &hint
 	}
+	hostRequest.FastMode = request.FastMode
 	return hostRequest, nil
 }
 

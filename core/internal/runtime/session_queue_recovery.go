@@ -404,10 +404,14 @@ func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued sess
 		response = nil
 	}
 	taskError := ""
+	var modelFailure *ModelFailure
 	if state != nil {
 		taskError = state.TaskError
+		if status == TaskFailed && taskError != "" {
+			modelFailure = state.ModelFailure
+		}
 	}
-	if err := c.commitQueuedTurn(ctx, queued, status, response, history, modelContext, contextKey, agentContext, taskError); err != nil {
+	if err := c.commitQueuedTurn(ctx, queued, status, response, history, modelContext, contextKey, agentContext, taskError, modelFailure); err != nil {
 		return true, nil, err
 	}
 	return true, response, nil

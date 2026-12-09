@@ -5,6 +5,7 @@ import (
 	cryptorand "crypto/rand"
 	"errors"
 	"math/rand/v2"
+	"regexp"
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -36,6 +37,8 @@ type attemptFailure struct {
 	failure publicmodel.Failure
 	cause   error
 }
+
+var failureParameterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(?:(?:\.[A-Za-z_][A-Za-z0-9_]*)|(?:\[[0-9]+\]))*$`)
 
 func (e *attemptFailure) Error() string { return e.cause.Error() }
 func (e *attemptFailure) Unwrap() error { return e.cause }
@@ -143,6 +146,7 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 			Category:       effectiveReqErr.Category,
 			StatusCode:     effectiveReqErr.StatusCode,
 			Code:           effectiveReqErr.Code,
+			Parameter:      safeFailureParameter(effectiveReqErr.Parameter),
 			RequestID:      effectiveReqErr.RequestID,
 			Attempts:       attempt,
 			StreamStarted:  streamStarted,
@@ -169,6 +173,13 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 			return nil, &attemptFailure{failure: failure, cause: &effectiveReqErr}
 		}
 	}
+}
+
+func safeFailureParameter(value string) string {
+	if len(value) > 256 || !failureParameterPattern.MatchString(value) {
+		return ""
+	}
+	return value
 }
 
 func defaultRetryDecision(err error, attempt, maxAttempts int, streamStarted bool, timing *retryTiming, deadline time.Time, hasDeadline bool) (*publicmodel.RequestError, ModelRetryDecision) {
@@ -215,6 +226,23 @@ func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (g
 			a.options.ModelObserver(state, "required", failure.failure)
 		}
 		return graph.Wait(state, ModelRecoveryContinuation, modelNode), nil
+	}
+	var requestErr *publicmodel.RequestError
+	if !state.TeamBranch && errors.As(err, &requestErr) {
+		state.ModelFailure = &publicmodel.Failure{
+			Category:   requestErr.Category,
+			StatusCode: requestErr.StatusCode,
+			Code:       failureIdentifier(requestErr.Code),
+			Parameter:  safeFailureParameter(requestErr.Parameter),
+			RequestID:  failureIdentifier(requestErr.RequestID),
+		}
+		// Format the validated fields without the provider's underlying error.
+		err = &publicmodel.RequestError{
+			Category:   state.ModelFailure.Category,
+			StatusCode: state.ModelFailure.StatusCode,
+			Code:       state.ModelFailure.Code,
+			Parameter:  state.ModelFailure.Parameter,
+		}
 	}
 	return a.failTask(state, err)
 }

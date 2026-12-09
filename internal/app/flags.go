@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/afterlune/lune/internal/slashcmd"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/slashcmd"
 )
 
 // AppVersion represents the current application release version.
@@ -216,6 +216,7 @@ Usage:
   lune [flags] [prompt]
   lune web [--workspace DIR] [--no-open]  Start the embedded local Web interface
   lune migrate --state-dir <directory>  Back up and upgrade old execution storage
+  lune migrate --user-data              Copy old user settings and credentials to ~/.lune
 
 Flags:
   -C, --workspace <dir>      Set working directory (default: current directory)

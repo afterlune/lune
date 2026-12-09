@@ -11,9 +11,9 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/settings"
-	core "github.com/afterlune/lune/core"
 )
 
 // AutocompleteMode distinguishes between slash command suggestions and @ file mentions.
@@ -25,10 +25,12 @@ const (
 )
 
 type tuiModel struct {
-	client    *core.Core
-	runtime   *core.SessionRuntime
-	workspace string
-	sessionID string
+	modelConnections ModelConnections
+	connectionScreen *connectionScreen
+	client           *core.Core
+	runtime          *core.SessionRuntime
+	workspace        string
+	sessionID        string
 	// bindingGeneration disambiguates delayed work across A→B→A session switches.
 	bindingGeneration uint64
 	boundContext      context.Context
@@ -76,6 +78,7 @@ type tuiModel struct {
 	usage sessionUsage
 
 	reasoningEffort string
+	fastMode        bool
 
 	agentMetrics map[string]*agentRuntimeMetrics
 
@@ -168,6 +171,7 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 		m.currentModelProfile = m.currentModel
 	}
 	m.reasoningEffort = saved.Settings.ReasoningEffort
+	m.fastMode = saved.Settings.FastMode
 	if m.reasoningEffort == "" {
 		m.reasoningEffort = settings.DefaultReasoningEffort
 	}
@@ -242,6 +246,7 @@ func (m *tuiModel) resetSessionState() {
 	m.usage.reset()
 	m.run.reset()
 	m.reasoningEffort = ""
+	m.fastMode = false
 	m.entries = []TranscriptEntry{}
 	m.input.history = nil
 	m.input.historyIndex = 0

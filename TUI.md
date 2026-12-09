@@ -109,6 +109,7 @@
 | **`/goal [subcmd]`** | 查看或管理跨回合持续目标：无参数显示当前目标、状态与用量预算；`/goal [--tokens N] <目标>` 创建并立即执行；`/goal edit [目标]` 编辑暂停的目标；`/goal budget <N|off>` 设置 Token 预算或取消限制；`/goal pause` 暂停；`/goal resume` 恢复执行；`/goal clear` 清除目标 |
 | **`/permissions [mode]`** | 无参数时打开权限模式选择器；带参数时直接设置（`read-only`、`workspace`、`auto`、`full-access`）。旧的 `ask` 档位已移除并统一为 `auto`。Plan 模式下档位照常可调——只读裁剪由 Plan 模式独立保证，权限档位只决定授权边界 |
 | **`/model [name]`** | 无参数时打开模型 profile 选择器；带参数时直接切换会话绑定的 profile |
+| **`/fast [on\|off]`** | 当前模型支持时显示。无参数时切换 Fast，带参数时明确开启或关闭。对新一轮请求生效，供应商可能按更高费率或额度计量。 |
 | **`/effort [level]`** | **交互式选择思考等级**：无参数时唤起选择器并默认选中 `max`，`↑`/`↓`（或 `j`/`k`、`1`-`7`）移动、`Enter` 应用、`Esc` 取消；带参数时直接设置 |
 | **`/theme [dark\|light\|auto]`** | 无参数时打开交互式主题选择器；带参数时直接切换。选择保存在跨工作区的用户级 TUI 设置中 |
 | **`/sessions [query]`** | 查看或关键词模糊检索当前工作区的所有历史会话列表（显示短 ID、标题、更新时间，当前会话标有 `›`） |

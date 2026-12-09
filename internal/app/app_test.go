@@ -6,12 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/internal/settings"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/settings"
 )
 
 func TestUseTUIRequiresBothStreamsToBeTerminals(t *testing.T) {
@@ -114,14 +113,10 @@ func newModelProfileTestCore(t *testing.T) *core.Core {
 func writeUserProjectConfigForTest(t *testing.T, config string) {
 	t.Helper()
 	userConfigRoot := t.TempDir()
-	switch runtime.GOOS {
-	case "windows":
-		t.Setenv("APPDATA", userConfigRoot)
-	case "darwin":
-		t.Setenv("HOME", userConfigRoot)
-	default:
-		t.Setenv("XDG_CONFIG_HOME", userConfigRoot)
-	}
+	t.Setenv("HOME", userConfigRoot)
+	t.Setenv("USERPROFILE", userConfigRoot)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(userConfigRoot, "legacy"))
+	t.Setenv("APPDATA", filepath.Join(userConfigRoot, "legacy"))
 	configDirectory, err := settings.UserSettingsDirectory()
 	if err != nil {
 		t.Fatalf("get test user config directory: %v", err)

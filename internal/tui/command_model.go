@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
-	core "github.com/afterlune/lune/core"
 )
 
 // handlePlanCommand handles the /plan command.
@@ -191,11 +191,13 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 		targetProfile := parts[1]
 		profiles := m.client.ListModelProfiles()
 		valid := false
+		label := targetProfile
 		// Prefer an exact profile ID match; model IDs may be shared by profiles.
 		for _, p := range profiles {
 			if strings.EqualFold(p.Profile, targetProfile) {
 				valid = true
 				targetProfile = p.Profile
+				label = modelPickerLabel(p)
 				break
 			}
 		}
@@ -204,24 +206,34 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				if strings.EqualFold(p.Model, targetProfile) {
 					valid = true
 					targetProfile = p.Profile
+					label = modelPickerLabel(p)
 					break
 				}
 			}
 		}
 		if valid {
 			if m.sessionID == "" {
+				if m.pendingModelProfile != targetProfile {
+					m.fastMode = false
+				}
 				m.pendingModelProfile = targetProfile
 				m.currentModelProfile = targetProfile
-				m.addSystemEntry(fmt.Sprintf("Model `%s` will be used when the session starts with your first message.", targetProfile))
+				m.addSystemEntry(fmt.Sprintf("Model `%s` will be used when the session starts with your first message.", label))
 				m.updateLayout()
 				return m, nil
 			}
+			fast := m.fastMode
 			err := m.mutateSessionSettings(func(settings *core.SessionSettings) {
+				if settings.ModelProfile != targetProfile {
+					settings.FastMode = false
+				}
 				settings.ModelProfile = targetProfile
+				fast = settings.FastMode
 			})
 			if err != nil {
 				m.addSystemEntry("Failed to set model: " + err.Error())
 			} else {
+				m.fastMode = fast
 				m.currentModelProfile = targetProfile
 				m.currentModel = m.client.ModelForSession(context.Background(), m.sessionID)
 				m.refreshMainContextWindow()

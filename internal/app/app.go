@@ -16,8 +16,10 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/internal/cli"
 	"github.com/afterlune/lune/internal/engram"
+	"github.com/afterlune/lune/internal/modelauth"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/toolchains"
 	"github.com/afterlune/lune/internal/tui"
@@ -54,6 +56,9 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 	if flags.Version {
 		PrintVersion(stdout)
 		return nil
+	}
+	if err := settings.CheckUserDataMigration(); err != nil {
+		return err
 	}
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
@@ -120,7 +125,53 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 		defer slog.SetDefault(previousLogger)
 	}
 
-	client, err := newCoreWithDiagnostics(workspace, stderr, flags.NoSandbox)
+	var client *core.Core
+	var connections tui.ModelConnections
+	var connectionNotice string
+	if flags.A2AListen != "" {
+		client, err = newCoreWithDiagnostics(workspace, stderr, flags.NoSandbox)
+	} else {
+		userStore, storeErr := settings.OpenUser()
+		if storeErr == nil {
+			defer userStore.Close()
+		}
+		manager := modelauth.New(userStore)
+		connections.Manager = manager
+		ctx := context.Background()
+		project, ready, configErr := terminalModelConfig(ctx, manager, stderr)
+		if configErr != nil {
+			return configErr
+		}
+		if !ready {
+			if !interactive {
+				return errors.New("no model is connected; run lune in a terminal and use /login, or configure a provider in config.json")
+			}
+			notice, setupErr := tui.RunModelSetup(connections, stdin, stdout)
+			if setupErr != nil || notice == "" {
+				return setupErr
+			}
+			connectionNotice = notice
+			project, ready, configErr = terminalModelConfig(ctx, manager, stderr)
+			if configErr != nil {
+				return configErr
+			}
+			if !ready {
+				return errors.New("no model connection could be loaded; reopen lune and use /login")
+			}
+		}
+		config := workspaceProjectCoreConfig(workspace, project)
+		config.AllowLocalCommand = flags.NoSandbox
+		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
+		client, err = startCore(config, stderr)
+		connections.Reload = func(ctx context.Context) error {
+			project, _, err := terminalModelConfig(ctx, manager, stderr)
+			if err != nil {
+				return err
+			}
+			_, err = client.ReloadProjectConfig(ctx, project, engram.Instructions(project.MCPServers))
+			return err
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -163,12 +214,14 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 
 	if interactive {
 		return tui.RunWithOptions(client, tui.LaunchOptions{
-			SessionID:      flags.SessionID,
-			ModelProfile:   flags.ModelProfile,
-			PermissionMode: flags.PermissionMode,
-			PlanMode:       flags.PlanMode,
-			Input:          stdin,
-			Output:         stdout,
+			ModelConnections:      connections,
+			ModelConnectionNotice: connectionNotice,
+			SessionID:             flags.SessionID,
+			ModelProfile:          flags.ModelProfile,
+			PermissionMode:        flags.PermissionMode,
+			PlanMode:              flags.PlanMode,
+			Input:                 stdin,
+			Output:                stdout,
 		})
 	}
 
@@ -253,6 +306,10 @@ func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclus
 	}
 	config.AllowLocalCommand = allowLocalCommand
 	config.ExclusiveState = exclusive
+	return startCore(config, diagnostics)
+}
+
+func startCore(config core.Config, diagnostics io.Writer) (*core.Core, error) {
 	client, err := core.New(config)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Lune: %w", err)
@@ -266,6 +323,10 @@ func workspaceCoreConfig(workspace string, diagnostics io.Writer) (core.Config, 
 	if err != nil {
 		return core.Config{}, err
 	}
+	return workspaceProjectCoreConfig(workspace, projectConfig), nil
+}
+
+func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig) core.Config {
 	helperPath := findSandboxHelper()
 	// Core owns the sandbox decision, including LUNE_SANDBOX/LUNE_NO_SANDBOX, so the
 	// host only forwards the explicit flag.
@@ -296,7 +357,7 @@ func workspaceCoreConfig(workspace string, diagnostics io.Writer) (core.Config, 
 		SandboxHelperPath:     helperPath,
 		ProjectConfig:         &projectConfig,
 		CommandToolchainPaths: toolchainRoots,
-	}, nil
+	}
 }
 
 func enableCoreIntegrations(client *core.Core, config core.Config, diagnostics io.Writer) {

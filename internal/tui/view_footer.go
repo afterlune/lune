@@ -189,6 +189,9 @@ func renderFooter(m *tuiModel, width int) string {
 	modelLabel := ""
 	if modelName != "" {
 		modelLabel = fmt.Sprintf("%s . %s", modelName, m.currentReasoningEffortLabel())
+		if m.fastMode && m.supportsFastMode() {
+			modelLabel += " · Fast"
+		}
 	}
 	maxSubs := m.maxParallelAgents()
 	activeSubs := m.activeSubagentsCount()

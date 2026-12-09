@@ -41,7 +41,11 @@ Windows Server 2025 x64 的 GitHub Actions 诊断中，AppContainer 内打开 `N
 
 ## 用户配置与凭证
 
-TUI/CLI 的用户配置在 Windows 为 `%APPDATA%\lune\config.json`，Linux 通常为 `~/.config/lune/config.json`（遵循 `XDG_CONFIG_HOME`）。读取时会收紧该文件权限（0600），并按平台保护 provider 的 `apiKey`：
+TUI、CLI 和原生 Web 共用 `~/.lune/`。Windows 对应 `%USERPROFILE%\.lune\`。配置文件为 `config.json`，应用设置数据库为 `settings.db`，日志和 OAuth 文件凭证分别放在 `logs/` 和 `model-credentials/`。安装脚本会为首次安装创建配置文件，已有配置原样保留。
+
+升级时如果发现旧数据，关闭 Lune 的 TUI、CLI 和 Web 进程，再执行 `lune migrate --user-data`。迁移命令从原平台配置目录复制数据，Linux 旧目录仍按 `XDG_CONFIG_HOME` 查找。旧目录保留作备份，系统凭证库里的密钥和账号引用继续可用。仅使用 OAuth 的用户也会得到一份可编辑的 `config.json`。如果本机 Web 服务通过启动参数指定了已迁移的证书或令牌文件，可将路径改为 `~/.lune/web-host/` 下对应的文件。
+
+读取配置时会收紧该文件权限（0600），并按平台保护 provider 的 `apiKey`。
 
 - Windows：明文 `apiKey` 会被 DPAPI 加密为 `apiKeyEncrypted` 后写回，启动时在内存中解密再交给 Core，文件本身不再保存明文密钥。
 - Linux：Secret Service 可用时，密钥保存在系统凭证库中，配置文件只保存随机引用；启动时在内存中恢复密钥再交给 Core。无桌面凭证服务或写入失败时，保留明文配置并在 stderr 提示风险，文件权限仍限制为当前用户。

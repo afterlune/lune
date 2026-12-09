@@ -34,4 +34,4 @@ Use a descriptive PR and link relevant changes to user-facing documentation. For
 
 Run the Linux and Windows suites against the reviewed commit. Publish the Core module first when it changes, then pin its tag in the application. Release adapters with their own version when they change. Use `GOWORK=off` to verify released dependencies in a fresh directory.
 
-Run the **Release artifacts** workflow on the release candidate commit. Verify the checksums, run the Lune and Core smoke paths, then publish the reviewed release with the artifacts from that run. The workflow builds files for review.
+Run the **Release artifacts** workflow on the release candidate commit. It verifies checksums and exercises the one-command installers with the candidate archives. Run the Core smoke paths and complete the [Windows acceptance checks](docs/maintenance.md#windows-验收) before publishing the reviewed artifacts. Once the release is public, run the commands from the [installation guide](docs/quickstart.md#install) in a clean environment.

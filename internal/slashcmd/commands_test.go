@@ -37,9 +37,9 @@ func TestCLICommandsCarryUsageAndDescription(t *testing.T) {
 }
 
 // TestTargetDifferenceMatchesFrontends pins the only place the two frontends
-// diverge: four TUI-only commands.
+// diverge: TUI-only commands.
 func TestTargetDifferenceMatchesFrontends(t *testing.T) {
-	wantTUIOnly := []string{"/cancel-queue", "/shortcuts", "/theme", "/thought"}
+	wantTUIOnly := []string{"/cancel-queue", "/fast", "/login", "/logout", "/shortcuts", "/theme", "/thought"}
 	if got := names(difference(For(TargetTUI), For(TargetCLI))); !equal(got, wantTUIOnly) {
 		t.Fatalf("TUI-only commands = %v, want %v", got, wantTUIOnly)
 	}
@@ -50,7 +50,7 @@ func TestTargetDifferenceMatchesFrontends(t *testing.T) {
 
 func TestNeedsSessionSetIsStable(t *testing.T) {
 	want := []string{
-		"/agents", "/compact", "/detail", "/effort", "/export",
+		"/agents", "/compact", "/detail", "/effort", "/export", "/fast",
 		"/fork", "/logs", "/model", "/ps", "/review", "/rewind", "/stop", "/title",
 	}
 	var got []string
@@ -89,7 +89,7 @@ func TestDraftCommandsMatchTUIDraftGate(t *testing.T) {
 
 func TestAvailableDuringTaskSetIsStable(t *testing.T) {
 	want := []string{
-		"/agents", "/cancel-queue", "/context", "/detail", "/diff", "/effort", "/goal", "/help",
+		"/agents", "/cancel-queue", "/context", "/detail", "/diff", "/effort", "/fast", "/goal", "/help",
 		"/logs", "/mcp", "/model", "/permissions", "/ps", "/sessions",
 		"/shortcuts", "/status", "/stop", "/theme", "/thought", "/title", "/toolchains",
 	}

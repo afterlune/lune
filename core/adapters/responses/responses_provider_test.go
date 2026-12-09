@@ -1,0 +1,208 @@
+package responses
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	internalmodel "github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/model"
+)
+
+func TestWireRequestUsesFastOnlyForSupportedOpenAIModels(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		url     string
+		modelID string
+		enabled bool
+		want    string
+	}{
+		{"enabled", "https://api.openai.com/v1/responses", "gpt-6.2-sol", true, "fast"},
+		{"disabled", "https://api.openai.com/v1/responses", "gpt-6.2-sol", false, ""},
+		{"unsupported model", "https://api.openai.com/v1/responses", "gpt-6.2-unknown", true, ""},
+		{"compatible endpoint", "https://api.deepseek.com/responses", "gpt-6.2-sol", true, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			provider := New("configured-name", "", test.url, nil)
+			request := model.ModelRequest{Model: test.modelID, FastMode: test.enabled}
+			if got := provider.wireRequest(request).ServiceTier; got != test.want {
+				t.Fatalf("service tier = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestWireRequestAddsEmptyOutputTextAnnotationsToAssistantHistory(t *testing.T) {
+	request := model.ModelRequest{Input: model.NewResponseInputItems(
+		model.UnknownInputItem{Raw: json.RawMessage(`{"type":"message","role":"user","content":[{"type":"input_text","text":"look this dir"}]}`)},
+		model.UnknownInputItem{Raw: json.RawMessage(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"I will inspect it."}]}`)},
+	)}
+
+	wire := New("openai", "", "", nil).wireRequest(request)
+	raw, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Input []map[string]any `json:"input"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := decoded.Input[0]["content"].([]any)[0].(map[string]any)["annotations"]; exists {
+		t.Fatal("user input received output annotations")
+	}
+	annotations := decoded.Input[1]["content"].([]any)[0].(map[string]any)["annotations"]
+	if got, ok := annotations.([]any); !ok || len(got) != 0 {
+		t.Fatalf("assistant annotations = %#v, want empty array", annotations)
+	}
+	if strings.Contains(string(request.Input.Items[1].(model.UnknownInputItem).Raw), "annotations") {
+		t.Fatal("wire normalization mutated the stored history item")
+	}
+}
+
+func TestWireRequestPreservesExistingOutputTextAnnotations(t *testing.T) {
+	request := model.ModelRequest{Input: model.NewResponseInputItems(model.UnknownInputItem{
+		Raw: json.RawMessage(`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"linked","annotations":[{"type":"url_citation","url":"https://example.com"}]}]}`),
+	})}
+	wire := New("openai", "", "", nil).wireRequest(request)
+	raw, err := json.Marshal(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Input []struct {
+			Content []struct {
+				Annotations []json.RawMessage `json:"annotations"`
+			} `json:"content"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Input) != 1 || len(decoded.Input[0].Content) != 1 || len(decoded.Input[0].Content[0].Annotations) != 1 {
+		t.Fatalf("annotations were not preserved: %s", raw)
+	}
+}
+
+func TestResponsesProviderContinuesHistoryWithRequiredArrays(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var request struct {
+			Input json.RawMessage `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request %d: %v", calls, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if calls == 1 {
+			if string(request.Input) != `"look this dir"` {
+				t.Errorf("first request input = %s", request.Input)
+			}
+			_, _ = io.WriteString(w, `{"id":"resp_1","status":"completed","output":[{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"opaque"},{"type":"message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"I will inspect the directory."}]}]}`)
+			return
+		}
+		var items []struct {
+			Type             string          `json:"type"`
+			ID               string          `json:"id"`
+			Role             string          `json:"role"`
+			Content          json.RawMessage `json:"content"`
+			Summary          json.RawMessage `json:"summary"`
+			EncryptedContent string          `json:"encrypted_content"`
+		}
+		if err := json.Unmarshal(request.Input, &items); err != nil {
+			t.Errorf("decode follow-up history: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		foundAssistantOutput := false
+		foundReasoning := false
+		for _, item := range items {
+			if item.Type == "reasoning" {
+				foundReasoning = true
+				if item.ID != "rs_1" || string(item.Summary) != "[]" || item.EncryptedContent != "opaque" {
+					t.Errorf("replayed reasoning item = %+v", item)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+			}
+			if item.Role != "assistant" {
+				continue
+			}
+			var parts []struct {
+				Type        string          `json:"type"`
+				Annotations json.RawMessage `json:"annotations"`
+			}
+			if err := json.Unmarshal(item.Content, &parts); err != nil {
+				t.Errorf("decode assistant content: %v", err)
+				continue
+			}
+			for _, part := range parts {
+				if part.Type == "output_text" {
+					foundAssistantOutput = true
+					if string(part.Annotations) != "[]" {
+						t.Errorf("assistant annotations = %s, want []", part.Annotations)
+					}
+				}
+			}
+		}
+		if !foundAssistantOutput {
+			t.Errorf("follow-up request did not include assistant output: %s", request.Input)
+		}
+		if !foundReasoning {
+			t.Error("follow-up request did not include reasoning")
+		}
+		_, _ = io.WriteString(w, `{"id":"resp_2","status":"completed","output":[]}`)
+	}))
+	defer server.Close()
+
+	provider := New("openai", "", server.URL, server.Client())
+	first, err := provider.CreateResponse(context.Background(), model.ModelRequest{
+		Model: "test-model", Input: model.NewResponseInputText("look this dir"),
+	}, model.ModelProfile{})
+	if err != nil {
+		t.Fatalf("first response: %v", err)
+	}
+	history, err := internalmodel.AppendResponseHistory([]internalmodel.InputItem{
+		internalmodel.InputMessage{Role: internalmodel.RoleUser, Content: internalmodel.NewMessageText("look this dir")},
+	}, first)
+	if err != nil {
+		t.Fatalf("append assistant response to history: %v", err)
+	}
+	history = append(history, internalmodel.InputMessage{Role: internalmodel.RoleUser, Content: internalmodel.NewMessageText("continue")})
+	second, err := provider.CreateResponse(context.Background(), model.ModelRequest{
+		Model: "test-model", Input: model.NewResponseInputItems(history...),
+	}, model.ModelProfile{})
+	if err != nil {
+		t.Fatalf("follow-up response: %v", err)
+	}
+	if second.Status != "completed" || calls != 2 {
+		t.Fatalf("follow-up status = %q after %d requests", second.Status, calls)
+	}
+}
+
+func TestWireRequestPreservesReasoningSummariesAfterReload(t *testing.T) {
+	var reloaded model.ResponseInput
+	if err := json.Unmarshal([]byte(`[{"type":"reasoning","id":"rs_saved","summary":[{"type":"summary_text","text":"Existing summary"}],"encrypted_content":"opaque"},{"type":"reasoning","id":"rs_legacy","summary":null,"encrypted_content":"legacy"}]`), &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(normalizeHistoryInput(&reloaded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var items []struct {
+		Summary json.RawMessage `json:"summary"`
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || !strings.Contains(string(items[0].Summary), "Existing summary") || string(items[1].Summary) != "[]" {
+		t.Fatalf("unexpected reloaded reasoning items: %s", raw)
+	}
+}
