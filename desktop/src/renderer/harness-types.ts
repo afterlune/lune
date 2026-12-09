@@ -28,6 +28,7 @@ export interface UsageTotals {
   total: number
   cached: number
   cache_creation?: number
+  cache_write?: number
 }
 
 export interface ModelUsage {
@@ -35,6 +36,7 @@ export interface ModelUsage {
   input_tokens_details?: {
     cached_tokens?: number
     cache_creation_tokens?: number
+    cache_write_tokens?: number
   }
   output_tokens?: number
   output_tokens_details?: {

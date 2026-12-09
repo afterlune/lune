@@ -36,15 +36,41 @@ type responsesCompactWireRequest struct {
 }
 
 func (p *Provider) wireRequest(request model.ModelRequest) responsesWireRequest {
-	request.Input = normalizeHistoryInput(request.Input)
+	request.Input = normalizeHistoryInput(request.Input, p.supportsAppendOnlyTools(request.Model))
 	wire := responsesWireRequest{ResponsesRequest: ResponsesRequest(request)}
-	if p.providerID == "openai" && request.PromptCache != nil {
+	if p.supportsPromptCacheKey() && request.PromptCache != nil {
 		wire.PromptCacheKey = request.PromptCache.Key
 	}
 	if request.FastMode && p.supportsFastModel(request.Model) {
 		wire.ServiceTier = "fast"
 	}
 	return wire
+}
+
+func (p *Provider) PromptCacheCapabilities(profile model.ModelProfile) model.PromptCacheCapabilities {
+	cacheKey := p.supportsPromptCacheKey()
+	affinity := cacheKey && p.supportsOpenAIAffinity()
+	return model.PromptCacheCapabilities{
+		Key:             cacheKey,
+		SessionAffinity: affinity,
+		AppendOnlyTools: affinity && supportsAppendOnlyToolsModel(profile.Model),
+	}
+}
+
+func (p *Provider) supportsPromptCacheKey() bool {
+	return p.providerID == "openai" || strings.HasPrefix(p.providerID, "chatgpt:")
+}
+
+func (p *Provider) supportsOpenAIAffinity() bool {
+	return p.supportsPromptCacheKey()
+}
+
+func (p *Provider) supportsAppendOnlyTools(modelID string) bool {
+	return p.supportsOpenAIAffinity() && supportsAppendOnlyToolsModel(modelID)
+}
+
+func supportsAppendOnlyToolsModel(modelID string) bool {
+	return strings.HasPrefix(modelID, "gpt-6") || strings.HasPrefix(modelID, "gpt-5.6")
 }
 
 func (p *Provider) SupportsFastMode(profile model.ModelProfile) bool {
@@ -66,33 +92,57 @@ func (p *Provider) supportsFastModel(modelID string) bool {
 	}
 }
 
-func normalizeHistoryInput(source *model.ResponseInput) *model.ResponseInput {
+func normalizeHistoryInput(source *model.ResponseInput, includeAdditionalTools bool) *model.ResponseInput {
 	if source == nil || len(source.Items) == 0 {
 		return source
 	}
-	input := *source
+	items := make([]model.InputItem, 0, len(source.Items))
 	copied := false
-	for index, item := range source.Items {
+	for _, item := range source.Items {
+		if !includeAdditionalTools {
+			switch item.(type) {
+			case model.InputAdditionalTools, *model.InputAdditionalTools:
+				copied = true
+				continue
+			case model.UnknownInputItem:
+				value := item.(model.UnknownInputItem)
+				var header struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(value.Raw, &header) == nil && header.Type == "additional_tools" {
+					copied = true
+					continue
+				}
+			}
+		}
 		switch item := item.(type) {
 		case model.InputMessage:
 			if item.Role != model.RoleAssistant || len(item.Content.Parts) == 0 {
+				items = append(items, item)
 				continue
 			}
 		case *model.InputMessage:
 			if item == nil || item.Role != model.RoleAssistant || len(item.Content.Parts) == 0 {
+				items = append(items, item)
 				continue
 			}
 		case model.InputReasoning, *model.InputReasoning, model.UnknownInputItem, *model.UnknownInputItem:
 			// Previously received output may be replayed as raw JSON.
+		case model.InputAdditionalTools, *model.InputAdditionalTools:
+			items = append(items, item)
+			continue
 		default:
+			items = append(items, item)
 			continue
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {
+			items = append(items, item)
 			continue
 		}
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err != nil {
+			items = append(items, item)
 			continue
 		}
 		var itemType string
@@ -103,26 +153,32 @@ func normalizeHistoryInput(source *model.ResponseInput) *model.ResponseInput {
 			// contained only encrypted content.
 			summary := strings.TrimSpace(string(fields["summary"]))
 			if summary != "" && summary != "null" {
+				items = append(items, item)
 				continue
 			}
 			fields["summary"] = json.RawMessage("[]")
 		case "", "message":
 			if !normalizeAssistantMessage(fields) {
+				items = append(items, item)
 				continue
 			}
 		default:
+			items = append(items, item)
 			continue
 		}
 		encoded, err := json.Marshal(fields)
 		if err != nil {
+			items = append(items, item)
 			continue
 		}
-		if !copied {
-			input.Items = append([]model.InputItem(nil), source.Items...)
-			copied = true
-		}
-		input.Items[index] = model.UnknownInputItem{Raw: encoded}
+		items = append(items, model.UnknownInputItem{Raw: encoded})
+		copied = true
 	}
+	if !copied {
+		return source
+	}
+	input := *source
+	input.Items = items
 	return &input
 }
 
@@ -172,10 +228,22 @@ func New(providerID, apiKey, endpoint string, httpClient *http.Client) *Provider
 	return &Provider{providerID: providerID, apiKey: apiKey, endpoint: endpoint, httpClient: httpClient}
 }
 
-func responsesHeaders(apiKey, accept string) map[string]string {
+func responsesHeaders(apiKey, accept string, cache *model.PromptCacheHint, sessionAffinity bool) map[string]string {
 	headers := map[string]string{"Accept": accept}
 	if apiKey != "" {
 		headers["Authorization"] = "Bearer " + apiKey
+	}
+	if sessionAffinity && cache != nil {
+		if cache.Key != "" {
+			headers["session-id"] = cache.Key
+		}
+		if cache.ThreadID != "" {
+			headers["thread-id"] = cache.ThreadID
+			headers["x-client-request-id"] = cache.ThreadID
+		}
+		if cache.TurnState != "" {
+			headers["x-codex-turn-state"] = cache.TurnState
+		}
 	}
 	return headers
 }
@@ -190,7 +258,7 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 	}
 	request.Stream = false
 	wire := p.wireRequest(request)
-	response, err := modeltransport.PostJSON(ctx, p.httpClient, p.endpoint, responsesHeaders(p.apiKey, "application/json"), wire)
+	response, err := modeltransport.PostJSON(ctx, p.httpClient, p.endpoint, responsesHeaders(p.apiKey, "application/json", request.PromptCache, p.supportsOpenAIAffinity()), wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API: %w", p.providerID, err)
 	}
@@ -208,6 +276,7 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 	if decoded.Status == "failed" && decoded.Error != nil {
 		return &decoded, modeltransport.AnnotateRequestError(response, modeltransport.ResponseFailure(decoded.Error))
 	}
+	decoded.PromptCacheTurnState = response.Header.Get("x-codex-turn-state")
 	return &decoded, nil
 }
 
@@ -216,10 +285,10 @@ func (p *Provider) CompactResponse(ctx context.Context, request model.ModelReque
 	endpoint := strings.TrimRight(p.endpoint, "/") + "/compact"
 	wire := responsesCompactWireRequest{
 		Model:        request.Model,
-		Input:        normalizeHistoryInput(request.Input),
+		Input:        normalizeHistoryInput(request.Input, false),
 		Instructions: request.Instructions,
 	}
-	response, err := modeltransport.PostJSON(ctx, p.httpClient, endpoint, responsesHeaders(p.apiKey, "application/json"), wire)
+	response, err := modeltransport.PostJSON(ctx, p.httpClient, endpoint, responsesHeaders(p.apiKey, "application/json", nil, false), wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses compact endpoint: %w", p.providerID, err)
 	}
@@ -251,7 +320,7 @@ func (p *Provider) StreamResponse(ctx context.Context, request model.ModelReques
 	}
 	request.Stream = true
 	wire := p.wireRequest(request)
-	response, err := modeltransport.PostJSON(ctx, modeltransport.StreamClient(ctx, p.httpClient), p.endpoint, responsesHeaders(p.apiKey, "text/event-stream"), wire)
+	response, err := modeltransport.PostJSON(ctx, modeltransport.StreamClient(ctx, p.httpClient), p.endpoint, responsesHeaders(p.apiKey, "text/event-stream", request.PromptCache, p.supportsOpenAIAffinity()), wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API stream: %w", p.providerID, err)
 	}
@@ -298,6 +367,7 @@ func (p *Provider) StreamResponse(ctx context.Context, request model.ModelReques
 	if final == nil || !terminal {
 		return final, modeltransport.AnnotateRequestError(response, modeltransport.TransportError(io.ErrUnexpectedEOF))
 	}
+	final.PromptCacheTurnState = response.Header.Get("x-codex-turn-state")
 	return final, nil
 }
 

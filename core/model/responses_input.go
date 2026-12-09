@@ -184,6 +184,42 @@ func (v InputReasoning) MarshalJSON() ([]byte, error) {
 	return marshalTagged("reasoning", plain(v))
 }
 
+// InputAdditionalTools adds tool definitions at this point in the conversation.
+// Replaying the item in place keeps earlier tool definitions cacheable.
+type InputAdditionalTools struct {
+	ID    string         `json:"id,omitempty"`
+	Role  Role           `json:"role"`
+	Tools []ResponseTool `json:"tools"`
+}
+
+func (InputAdditionalTools) isInputItem() {}
+
+func (v InputAdditionalTools) MarshalJSON() ([]byte, error) {
+	type plain InputAdditionalTools
+	return marshalTagged("additional_tools", plain(v))
+}
+
+func (v *InputAdditionalTools) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		ID    string            `json:"id"`
+		Role  Role              `json:"role"`
+		Tools []json.RawMessage `json:"tools"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	v.ID, v.Role = wire.ID, wire.Role
+	v.Tools = make([]ResponseTool, 0, len(wire.Tools))
+	for _, raw := range wire.Tools {
+		tool, err := decodeResponseTool(raw)
+		if err != nil {
+			return err
+		}
+		v.Tools = append(v.Tools, tool)
+	}
+	return nil
+}
+
 // UnknownInputItem retains an unrecognized item as raw JSON.
 type UnknownInputItem struct{ Raw json.RawMessage }
 
@@ -224,6 +260,9 @@ func decodeInputItem(data []byte) (InputItem, error) {
 		return item, json.Unmarshal(data, &item)
 	case "reasoning":
 		var item InputReasoning
+		return item, json.Unmarshal(data, &item)
+	case "additional_tools":
+		var item InputAdditionalTools
 		return item, json.Unmarshal(data, &item)
 	default:
 		return UnknownInputItem{Raw: cloneJSON(data)}, nil

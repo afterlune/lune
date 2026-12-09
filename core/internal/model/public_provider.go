@@ -109,6 +109,14 @@ func (p hostProvider) SupportsFastMode(profile ModelProfile) bool {
 	return ok && capability.SupportsFastMode(profile)
 }
 
+func (p hostProvider) PromptCacheCapabilities(profile ModelProfile) publicmodel.PromptCacheCapabilities {
+	capability, ok := p.inner.(publicmodel.PromptCacheProvider)
+	if !ok {
+		return publicmodel.PromptCacheCapabilities{}
+	}
+	return capability.PromptCacheCapabilities(profile)
+}
+
 func (p hostProvider) filterFastMode(request ModelRequest, profile ModelProfile) ModelRequest {
 	if request.FastMode {
 		if request.Model != "" && request.Model != profile.Model {
@@ -139,6 +147,7 @@ func (p hostProvider) CreateResponse(ctx context.Context, request ModelRequest, 
 		native.Payload = cloneJSON(native.Payload)
 		responseCopy.ProviderContext = &native
 	}
+	responseCopy.PromptCacheTurnState = response.PromptCacheTurnState
 	return responseCopy, requestErr
 }
 
@@ -190,6 +199,7 @@ func (p hostProvider) StreamResponse(ctx context.Context, request ModelRequest, 
 		native.Payload = cloneJSON(native.Payload)
 		responseCopy.ProviderContext = &native
 	}
+	responseCopy.PromptCacheTurnState = response.PromptCacheTurnState
 	return responseCopy, requestErr
 }
 

@@ -107,6 +107,16 @@ func (p *accountProvider) SupportsFastMode(profile model.ModelProfile) bool {
 	return p.kind == ChatGPT && (profile.FastServiceTier == "priority" || profile.FastServiceTier == "fast")
 }
 
+func (p *accountProvider) PromptCacheCapabilities(profile model.ModelProfile) model.PromptCacheCapabilities {
+	if p.kind != ChatGPT {
+		return model.PromptCacheCapabilities{}
+	}
+	return model.PromptCacheCapabilities{
+		Key: true, SessionAffinity: true,
+		AppendOnlyTools: strings.HasPrefix(profile.Model, "gpt-6") || strings.HasPrefix(profile.Model, "gpt-5.6"),
+	}
+}
+
 func (p *accountProvider) CreateResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
 	return p.StreamResponse(ctx, request, profile, nil)
 }
@@ -125,6 +135,7 @@ func (p *accountProvider) StreamResponse(ctx context.Context, request model.Mode
 		// tools also accept omitted arguments, including nested optional fields.
 		// Opt out explicitly so Responses does not normalize those schemas.
 		request.Tools = chatGPTTools(request.Tools)
+		request.Input = chatGPTInput(request.Input)
 		transport := chatGPTTransport{next: http.DefaultTransport}
 		if request.FastMode && p.SupportsFastMode(profile) && (request.Model == "" || request.Model == profile.Model) {
 			transport.serviceTier = profile.FastServiceTier
@@ -178,6 +189,28 @@ func chatGPTTools(tools []model.ResponseTool) []model.ResponseTool {
 		}
 	}
 	return adapted
+}
+
+func chatGPTInput(input *model.ResponseInput) *model.ResponseInput {
+	if input == nil || len(input.Items) == 0 {
+		return input
+	}
+	adapted := *input
+	adapted.Items = append([]model.InputItem(nil), input.Items...)
+	changed := false
+	for index, item := range adapted.Items {
+		additional, ok := item.(model.InputAdditionalTools)
+		if !ok {
+			continue
+		}
+		additional.Tools = chatGPTTools(additional.Tools)
+		adapted.Items[index] = additional
+		changed = true
+	}
+	if !changed {
+		return input
+	}
+	return &adapted
 }
 
 // Keep subscription-specific wire fields in the host. Core retains the ordinary Responses API behavior.

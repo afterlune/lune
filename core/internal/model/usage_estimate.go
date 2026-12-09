@@ -87,6 +87,8 @@ func (estimate *tokenEstimator) addInputItem(item InputItem) {
 		for _, part := range item.Content {
 			estimate.add(part.Text)
 		}
+	case InputAdditionalTools:
+		estimate.addJSON(item.Tools)
 		// Unknown items may contain image or other non-text payloads.
 	}
 }

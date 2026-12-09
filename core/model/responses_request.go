@@ -35,6 +35,12 @@ type ModelRequest struct {
 type PromptCacheHint struct {
 	Key         string
 	PrefixItems int
+	// ThreadID is the stable identifier for one agent thread. Key is shared by
+	// all agent threads in a session and is also used for session affinity.
+	ThreadID string
+	// TurnState is an ephemeral sticky-routing token returned by the provider.
+	// It is replayed only within the current task.
+	TurnState string
 }
 
 // ContextManagementItem configures server-side Responses API compaction.
@@ -108,13 +114,19 @@ const (
 
 // ToolChoice represents either a mode such as "auto" or a named function.
 type ToolChoice struct {
-	Mode  *string
-	Named *NamedToolChoice
-	Raw   json.RawMessage
+	Mode    *string
+	Named   *NamedToolChoice
+	Allowed *AllowedToolsChoice
+	Raw     json.RawMessage
 }
 
 type NamedToolChoice struct {
 	Name string `json:"name"`
+}
+
+type AllowedToolsChoice struct {
+	Mode  string            `json:"mode"`
+	Tools []NamedToolChoice `json:"tools"`
 }
 
 func (v NamedToolChoice) MarshalJSON() ([]byte, error) {
@@ -130,6 +142,9 @@ func (v ToolChoice) MarshalJSON() ([]byte, error) {
 	if v.Named != nil {
 		branches++
 	}
+	if v.Allowed != nil {
+		branches++
+	}
 	if len(v.Raw) != 0 {
 		branches++
 	}
@@ -141,6 +156,8 @@ func (v ToolChoice) MarshalJSON() ([]byte, error) {
 		return json.Marshal(*v.Mode)
 	case v.Named != nil:
 		return json.Marshal(v.Named)
+	case v.Allowed != nil:
+		return marshalTagged("allowed_tools", v.Allowed)
 	case len(v.Raw) != 0:
 		return rawJSON(v.Raw), nil
 	default:
@@ -174,6 +191,12 @@ func (v *ToolChoice) UnmarshalJSON(data []byte) error {
 			return err
 		}
 		*v = ToolChoice{Named: &named}
+	} else if header.Type == "allowed_tools" {
+		var allowed AllowedToolsChoice
+		if err := json.Unmarshal(data, &allowed); err != nil {
+			return err
+		}
+		*v = ToolChoice{Allowed: &allowed}
 	} else {
 		*v = ToolChoice{Raw: cloneJSON(data)}
 	}

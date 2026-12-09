@@ -11,9 +11,14 @@ import (
 )
 
 type scriptedRequester struct {
-	responses []*model.Response
-	requests  []model.ResponseRequest
-	next      int
+	responses         []*model.Response
+	requests          []model.ResponseRequest
+	next              int
+	cacheCapabilities model.PromptCacheCapabilities
+}
+
+func (r *scriptedRequester) PromptCacheCapabilities() model.PromptCacheCapabilities {
+	return r.cacheCapabilities
 }
 
 func (r *scriptedRequester) CreateResponse(_ context.Context, request model.ResponseRequest) (*model.Response, error) {

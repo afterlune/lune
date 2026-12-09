@@ -33,7 +33,8 @@ function extractEventUsageNumbers(event: RuntimeEvent) {
   const input = u.input_tokens ?? u.input ?? 0
   const output = u.output_tokens ?? u.output ?? 0
   const cached = u.input_tokens_details?.cached_tokens ?? u.cached ?? 0
-  const cacheCreation = u.input_tokens_details?.cache_creation_tokens ?? u.cache_creation ?? 0
+  const cacheCreation = (u.input_tokens_details?.cache_creation_tokens ?? u.cache_creation ?? 0) +
+    (u.input_tokens_details?.cache_write_tokens ?? u.cache_write ?? 0)
   const reasoning = u.output_tokens_details?.reasoning_tokens ?? u.reasoning ?? 0
   const rawTotal = u.total_tokens ?? u.total ?? 0
   const total = rawTotal > 0 ? rawTotal : input + output

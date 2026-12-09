@@ -315,7 +315,10 @@ func (a *Agent) applyCompactionResult(state State, request model.ModelRequest, m
 		})
 	}
 	state.History = *model.NewResponseInputItems(result.Items...)
-	request.Input = model.NewResponseInputItems(result.Items...)
+	if state.AppendOnlyTools {
+		a.ensureToolAdditions(&state, a.permissionMode(state))
+	}
+	request.Input = model.NewResponseInputItems(state.History.Items...)
 	state.LastInputTokens = 0
 	a.notifyCompaction(ContextCompactionEvent{
 		Stage: "completed", Mode: mode, Reason: reason, Strategy: result.Mode,

@@ -20,6 +20,16 @@ type UsageTrackingRequester struct {
 	maxOutputTokens int64
 }
 
+func (r *UsageTrackingRequester) PromptCacheCapabilities() model.PromptCacheCapabilities {
+	capability, ok := r.inner.(interface {
+		PromptCacheCapabilities() model.PromptCacheCapabilities
+	})
+	if !ok {
+		return model.PromptCacheCapabilities{}
+	}
+	return capability.PromptCacheCapabilities()
+}
+
 func (r *UsageTrackingRequester) CreateResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {
 	request, reservation, budgetLimited, err := r.reserveTokens(ctx, request)
 	if err != nil {

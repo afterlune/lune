@@ -192,7 +192,7 @@ func TestWireRequestPreservesReasoningSummariesAfterReload(t *testing.T) {
 	if err := json.Unmarshal([]byte(`[{"type":"reasoning","id":"rs_saved","summary":[{"type":"summary_text","text":"Existing summary"}],"encrypted_content":"opaque"},{"type":"reasoning","id":"rs_legacy","summary":null,"encrypted_content":"legacy"}]`), &reloaded); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(normalizeHistoryInput(&reloaded))
+	raw, err := json.Marshal(normalizeHistoryInput(&reloaded, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,5 +204,90 @@ func TestWireRequestPreservesReasoningSummariesAfterReload(t *testing.T) {
 	}
 	if len(items) != 2 || !strings.Contains(string(items[0].Summary), "Existing summary") || string(items[1].Summary) != "[]" {
 		t.Fatalf("unexpected reloaded reasoning items: %s", raw)
+	}
+}
+
+func TestChatGPTResponsesCacheAffinityAndTurnState(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		var cacheKey string
+		if err := json.Unmarshal(body["prompt_cache_key"], &cacheKey); err != nil || cacheKey != "session-id" {
+			t.Fatalf("prompt_cache_key = %q, error=%v", cacheKey, err)
+		}
+		if got := r.Header.Get("session-id"); got != "session-id" {
+			t.Fatalf("session-id = %q", got)
+		}
+		if got := r.Header.Get("thread-id"); got != "thread-id" {
+			t.Fatalf("thread-id = %q", got)
+		}
+		if got := r.Header.Get("x-client-request-id"); got != "thread-id" {
+			t.Fatalf("x-client-request-id = %q", got)
+		}
+		w.Header().Set("x-codex-turn-state", "turn-state-2")
+		_, _ = io.WriteString(w, `{"id":"resp-cache","object":"response","status":"completed","model":"gpt-test","output":[],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
+	}))
+	defer server.Close()
+
+	provider := New("chatgpt:account", "token", server.URL, server.Client())
+	capabilities := provider.PromptCacheCapabilities(model.ModelProfile{Model: "gpt-6-luna"})
+	if !capabilities.Key || !capabilities.SessionAffinity || !capabilities.AppendOnlyTools {
+		t.Fatalf("capabilities = %#v", capabilities)
+	}
+	response, err := provider.CreateResponse(context.Background(), model.ModelRequest{
+		Model: "gpt-test", Input: model.NewResponseInputText("cached prefix"),
+		PromptCache: &model.PromptCacheHint{
+			Key: "session-id", ThreadID: "thread-id", TurnState: "turn-state-1",
+		},
+	}, model.ModelProfile{Model: "gpt-6-luna"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.PromptCacheTurnState != "turn-state-2" {
+		t.Fatalf("turn state = %q", response.PromptCacheTurnState)
+	}
+}
+
+func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("session-id") != "" || r.Header.Get("thread-id") != "" || r.Header.Get("x-codex-turn-state") != "" {
+			t.Fatalf("unexpected affinity headers: %#v", r.Header)
+		}
+		var body struct {
+			PromptCacheKey json.RawMessage `json:"prompt_cache_key"`
+			Input          json.RawMessage `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if len(body.PromptCacheKey) != 0 {
+			t.Fatalf("DeepSeek received prompt_cache_key: %s", body.PromptCacheKey)
+		}
+		if strings.Contains(string(body.Input), `"additional_tools"`) || strings.Contains(string(body.Input), `"read_file"`) {
+			t.Fatalf("DeepSeek received OpenAI-only tool additions: %s", body.Input)
+		}
+		_, _ = io.WriteString(w, `{"id":"resp-deepseek","object":"response","status":"completed","model":"deepseek-flash","output":[],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
+	}))
+	defer server.Close()
+
+	provider := New("deepseek", "token", server.URL, server.Client())
+	capabilities := provider.PromptCacheCapabilities(model.ModelProfile{})
+	if capabilities != (model.PromptCacheCapabilities{}) {
+		t.Fatalf("DeepSeek capabilities = %#v", capabilities)
+	}
+	_, err := provider.CreateResponse(context.Background(), model.ModelRequest{
+		Model: "deepseek-flash",
+		Input: model.NewResponseInputItems(
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("hello")},
+			model.InputAdditionalTools{Role: model.RoleDeveloper, Tools: []model.ResponseTool{
+				model.FunctionTool{Name: "read_file", Parameters: json.RawMessage(`{"type":"object"}`)},
+			}},
+		),
+		PromptCache: &model.PromptCacheHint{Key: "must-not-leak", ThreadID: "must-not-leak"},
+	}, model.ModelProfile{})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"github.com/afterlune/lune/core/internal/model"
 )
 
-func TestRequestPromptCacheHintUsesModelScopedParentLineage(t *testing.T) {
+func TestRequestPromptCacheHintUsesSessionScopedParentLineage(t *testing.T) {
 	request := model.ModelRequest{
 		Model:        "shared-model",
 		Instructions: "shared instructions",
@@ -28,14 +28,23 @@ func TestRequestPromptCacheHintUsesModelScopedParentLineage(t *testing.T) {
 	if hint := requestPromptCacheHint(nextTurn, request, nil, true); hint == nil || hint.Key != parentHint.Key {
 		t.Fatal("task boundary changed cache key")
 	}
+	child := parent
+	child.AgentID = "lead/worker"
+	childHint := requestPromptCacheHint(child, request, nil, true)
+	if childHint == nil || childHint.Key != parentHint.Key {
+		t.Fatalf("subagent cache lineage = %#v, parent = %#v", childHint, parentHint)
+	}
+	if childHint.ThreadID == parentHint.ThreadID {
+		t.Fatal("subagent reused the parent thread identity")
+	}
 	if hint := requestPromptCacheHint(parent, request, nil, true); hint == nil {
 		t.Fatal("ordinary parent request is missing cache hint")
 	}
 	if hint := requestPromptCacheHint(parent, model.ModelRequest{
 		Model: "shared-model", Input: request.Input,
 		ContextManagement: []model.ContextManagementItem{{Type: "compaction", CompactThreshold: 1000}},
-	}, []string{teamDispatchToolName}, true); hint != nil {
-		t.Fatalf("server compaction request received cache hint %#v", hint)
+	}, []string{teamDispatchToolName}, true); hint == nil || hint.Key != parentHint.Key {
+		t.Fatalf("server compaction request cache hint = %#v, want parent key %q", hint, parentHint.Key)
 	}
 
 	childState := State{
@@ -65,7 +74,7 @@ func TestRequestPromptCacheHintUsesModelScopedParentLineage(t *testing.T) {
 	source := differentModel.TeamForkSourceCache
 	source.Model = "other-model"
 	differentModel.TeamForkSourceCache = source
-	if hint := requestPromptCacheHint(differentModel, childRequest, nil, true); hint == nil || hint.Key == parentHint.Key {
-		t.Fatalf("different model reused parent cache: %#v", hint)
+	if hint := requestPromptCacheHint(differentModel, childRequest, nil, true); hint == nil || hint.Key != parentHint.Key {
+		t.Fatalf("different model did not retain session cache accounting: %#v", hint)
 	}
 }

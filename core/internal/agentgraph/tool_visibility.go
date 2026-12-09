@@ -49,6 +49,30 @@ func (a *Agent) visibleTools(state State, permissionMode string) ([]model.Respon
 	return definitions, toolNames(definitions), nil
 }
 
+func (a *Agent) requestTools(state State, permissionMode string, appendOnly bool) ([]model.ResponseTool, []string, error) {
+	visible, names, err := a.visibleTools(state, permissionMode)
+	if err != nil || !appendOnly || len(a.currentCategories()) == 0 {
+		return visible, names, err
+	}
+	categories, _ := a.visibleCategoriesWithDefs(state, permissionMode, state.PlanMode)
+	definitions := a.visibleDefinitions(model.AlwaysVisibleDefinitions(a.tools), permissionMode, state.PlanMode)
+	if len(categories) > 0 {
+		selector, err := model.CategorySelectorDefinition(categories)
+		if err != nil {
+			return nil, nil, fmt.Errorf("build category selector: %w", err)
+		}
+		definitions = append(definitions, selector)
+	}
+	if a.options.Team != nil && len(a.options.Team.Profiles()) > 0 &&
+		state.TeamDepth < state.Execution.MaxTeamDepth && state.Execution.MaxTeamChildrenPerAgent > 0 {
+		definitions = append(definitions, teamDispatchDefinition(a.options.Team))
+	}
+	if a.options.AskUser && !state.NoInteractiveDecisions && !state.TeamBranch {
+		definitions = append(definitions, askUserDefinition())
+	}
+	return definitions, names, nil
+}
+
 func (a *Agent) currentCategories() []model.ToolCategory {
 	if a.categorized == nil {
 		return nil

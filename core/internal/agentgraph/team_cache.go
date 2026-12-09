@@ -9,7 +9,7 @@ import (
 )
 
 func requestPromptCacheHint(state State, request model.ModelRequest, visibleTools []string, forkPrefixValid bool) *model.PromptCacheHint {
-	if request.Input == nil || len(request.ContextManagement) > 0 {
+	if request.Input == nil {
 		return nil
 	}
 	prefixItems := responseInputItemCount(request.Input)
@@ -32,11 +32,16 @@ func teamForkCacheHint(state State, request model.ModelRequest) *model.PromptCac
 	// decide whether the fully rendered prompt prefix is actually reusable.
 	if source := state.TeamForkSourceCache; source.Key != "" &&
 		state.Provider == source.Provider && state.Protocol == source.Protocol && request.Model == source.Model {
-		return &model.PromptCacheHint{Key: source.Key, PrefixItems: state.TeamForkPrefixItems}
+		return &model.PromptCacheHint{
+			Key: source.Key, PrefixItems: state.TeamForkPrefixItems,
+			ThreadID: threadCacheID(state), TurnState: state.PromptCacheTurnState,
+		}
 	}
 	return &model.PromptCacheHint{
-		Key:         cacheKey("fork", state.TeamRunID, state.Provider, request.Model),
+		Key:         sessionCacheID(state),
 		PrefixItems: state.TeamForkPrefixItems,
+		ThreadID:    threadCacheID(state),
+		TurnState:   state.PromptCacheTurnState,
 	}
 }
 
@@ -45,9 +50,19 @@ func agentPromptCacheHint(state State, request model.ModelRequest, prefixItems i
 		return nil
 	}
 	return &model.PromptCacheHint{
-		Key:         cacheKey("agent", state.RunID, state.AgentID, state.Provider, state.Protocol, request.Model),
+		Key:         sessionCacheID(state),
 		PrefixItems: prefixItems,
+		ThreadID:    threadCacheID(state),
+		TurnState:   state.PromptCacheTurnState,
 	}
+}
+
+func sessionCacheID(state State) string {
+	return cacheKey("session", state.RunID)
+}
+
+func threadCacheID(state State) string {
+	return cacheKey("thread", state.RunID, state.AgentID)
 }
 
 func responseInputItemCount(input *model.ResponseInput) int {

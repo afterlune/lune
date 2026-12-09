@@ -124,13 +124,18 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	if permissionMode == "" && a.options.CurrentPermissionMode != nil {
 		permissionMode = a.options.CurrentPermissionMode()
 	}
-	visibleTools, visibleNames, err := a.visibleTools(state, permissionMode)
+	promptCacheCapabilities := model.PromptCacheCapabilities{}
+	if capability, ok := requester.(PromptCacheRequester); ok {
+		promptCacheCapabilities = capability.PromptCacheCapabilities()
+	}
+	state.AppendOnlyTools = promptCacheCapabilities.AppendOnlyTools
+	topLevelTools, visibleNames, err := a.requestTools(state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
 	if err != nil {
 		return a.failTask(state, err)
 	}
 	request := model.ModelRequest{
 		Model:    state.Model,
-		Tools:    visibleTools,
+		Tools:    topLevelTools,
 		FastMode: state.FastMode && !state.TeamBranch,
 	}
 	if state.ModelOverride != "" {
@@ -146,6 +151,10 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	state, systemPrompt, err = a.prepareHostContext(ctx, state, permissionMode, visibleNames)
 	if err != nil {
 		return a.failTask(state, fmt.Errorf("build runtime context: %w", err))
+	}
+	if promptCacheCapabilities.AppendOnlyTools {
+		a.ensureToolAdditions(&state, permissionMode)
+		request.ToolChoice = allowedToolsChoice(visibleNames)
 	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
 	request.Instructions = systemPrompt

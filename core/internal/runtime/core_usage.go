@@ -20,6 +20,7 @@ type Usage struct {
 type TokenInputDetails struct {
 	CachedTokens        int64 `json:"cached_tokens"`
 	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
+	CacheWriteTokens    int64 `json:"cache_write_tokens,omitempty"`
 }
 
 type TokenOutputDetails struct {
@@ -60,6 +61,7 @@ type UsageTotals struct {
 	Total          int64 `json:"total"`
 	Cached         int64 `json:"cached"`
 	CacheCreation  int64 `json:"cache_creation,omitempty"`
+	CacheWrite     int64 `json:"cache_write,omitempty"`
 }
 
 func modelContextKey(providerName, effectiveModel string, providerConfig model.ProviderConfig) string {
@@ -87,7 +89,7 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	}
 	available := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.OutputTokensDetails.ReasoningTokens != 0 || usage.TotalTokens != 0 ||
-		usage.InputTokensDetails.CachedTokens != 0 || usage.InputTokensDetails.CacheCreationTokens != 0
+		usage.InputTokensDetails.CachedTokens != 0 || usage.InputTokensDetails.CacheCreationTokens != 0 || usage.InputTokensDetails.CacheWriteTokens != 0
 	var purpose UsagePurpose
 	if len(purposes) > 0 {
 		purpose = purposes[0]
@@ -149,6 +151,7 @@ func addUsage(totals *UsageTotals, usage Usage, available bool) {
 	totals.Total += usage.TotalTokens
 	totals.Cached += usage.InputTokensDetails.CachedTokens
 	totals.CacheCreation += usage.InputTokensDetails.CacheCreationTokens
+	totals.CacheWrite += usage.InputTokensDetails.CacheWriteTokens
 }
 
 // latestLeadInputTokens returns the provider-measured input size of the latest

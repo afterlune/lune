@@ -49,7 +49,7 @@ func (p *hostProviderProbe) StreamResponse(ctx context.Context, request publicmo
 }
 
 func TestHostProviderUsesSharedResponseDTOs(t *testing.T) {
-	probe := &hostProviderProbe{response: &publicmodel.ModelResponse{Status: "completed"}}
+	probe := &hostProviderProbe{response: &publicmodel.ModelResponse{Status: "completed", PromptCacheTurnState: "turn-state"}}
 	catalog, err := NewProviderCatalogWithHostProviders(Config{
 		Providers: map[string]ProviderConfig{"host": {}},
 		Models:    map[string]ModelProfile{"main": {Provider: "host", Model: "host-model"}}, DefaultModel: "main",
@@ -71,6 +71,9 @@ func TestHostProviderUsesSharedResponseDTOs(t *testing.T) {
 	}
 	if response == probe.response || response.Status != probe.response.Status {
 		t.Fatalf("host provider response = %#v, want an isolated copy of %#v", response, probe.response)
+	}
+	if response.PromptCacheTurnState != "turn-state" {
+		t.Fatalf("host response turn state = %q", response.PromptCacheTurnState)
 	}
 	if probe.request.PromptCache == nil || *probe.request.PromptCache != *request.PromptCache || probe.request.PromptCache == request.PromptCache {
 		t.Fatalf("host prompt-cache hint = %#v, want an isolated copy of %#v", probe.request.PromptCache, request.PromptCache)
@@ -256,6 +259,12 @@ func TestProviderCatalogAllowsUnauthenticatedProviders(t *testing.T) {
 
 func TestOpenAIResponsesSendsPromptCacheKey(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("session-id"); got != "lune-cache-key" {
+			t.Errorf("session-id = %q", got)
+		}
+		if got := r.Header.Get("thread-id"); got != "lune-thread" {
+			t.Errorf("thread-id = %q", got)
+		}
 		var request map[string]json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Fatal(err)
@@ -270,7 +279,7 @@ func TestOpenAIResponsesSendsPromptCacheKey(t *testing.T) {
 	provider := newResponsesProvider("openai", "openai-key", server.URL, server.Client())
 	_, err := provider.CreateResponse(context.Background(), ModelRequest{
 		Model: "gpt-test", Input: NewResponseInputText("cached prefix"),
-		PromptCache: &PromptCacheHint{Key: "lune-cache-key", PrefixItems: 1},
+		PromptCache: &PromptCacheHint{Key: "lune-cache-key", PrefixItems: 1, ThreadID: "lune-thread"},
 	}, ModelProfile{Provider: "provider-b", Model: "gpt-test"})
 	if err != nil {
 		t.Fatalf("CreateResponse: %v", err)

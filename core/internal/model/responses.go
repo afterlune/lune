@@ -9,6 +9,8 @@ import (
 
 type ModelRequest = publicmodel.ModelRequest
 type PromptCacheHint = publicmodel.PromptCacheHint
+type PromptCacheCapabilities = publicmodel.PromptCacheCapabilities
+type PromptCacheProvider = publicmodel.PromptCacheProvider
 type ContextManagementItem = publicmodel.ContextManagementItem
 type ResponseRequest = publicmodel.ResponseRequest
 type ResponseInput = publicmodel.ResponseInput
@@ -21,6 +23,7 @@ type InputFunctionCallOutput = publicmodel.InputFunctionCallOutput
 type InputCustomToolCall = publicmodel.InputCustomToolCall
 type InputCustomToolCallOutput = publicmodel.InputCustomToolCallOutput
 type InputReasoning = publicmodel.InputReasoning
+type InputAdditionalTools = publicmodel.InputAdditionalTools
 type UnknownInputItem = publicmodel.UnknownInputItem
 type MessageContent = publicmodel.MessageContent
 type ContentPart = publicmodel.ContentPart
@@ -42,6 +45,7 @@ type CustomTool = publicmodel.CustomTool
 type UnknownResponseTool = publicmodel.UnknownResponseTool
 type ToolChoice = publicmodel.ToolChoice
 type NamedToolChoice = publicmodel.NamedToolChoice
+type AllowedToolsChoice = publicmodel.AllowedToolsChoice
 type ModelResponse = publicmodel.ModelResponse
 type Response = publicmodel.Response
 type ResponseError = publicmodel.ResponseError

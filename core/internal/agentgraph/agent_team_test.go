@@ -350,8 +350,8 @@ func TestForkDispatchCopiesPreDispatchHistoryAndScopesCacheByModel(t *testing.T)
 	if differentRequest.Input == nil || strings.Contains(string(differentInput), "initial user request") || !strings.Contains(string(differentInput), "task two") {
 		t.Fatalf("different-model member inherited parent history instead of receiving a fresh task: %#v", differentRequest.Input)
 	}
-	if differentRequest.PromptCache == nil || differentRequest.PromptCache.Key == parentCache.Key {
-		t.Errorf("different-model member should have an isolated cache key, got %#v (parent %#v)", differentRequest.PromptCache, parentCache)
+	if differentRequest.PromptCache == nil || differentRequest.PromptCache.Key != parentCache.Key {
+		t.Errorf("different-model member should retain session cache accounting, got %#v (parent %#v)", differentRequest.PromptCache, parentCache)
 	}
 	differentState := branchStates["lead/fork-2"]
 	if differentState.TeamForked || differentState.TeamDispatchMode != TeamDispatchTask || differentState.TeamForkPrefixItems != 0 {

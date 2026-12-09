@@ -466,6 +466,7 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 	}
 	value := Usage{InputTokens: usage.InputTokens, InputTokensDetails: TokenInputDetails{
 		CachedTokens: usage.InputTokensDetails.CachedTokens, CacheCreationTokens: usage.InputTokensDetails.CacheCreationTokens,
+		CacheWriteTokens: usage.InputTokensDetails.CacheWriteTokens,
 	},
 		OutputTokens: usage.OutputTokens, OutputTokensDetails: TokenOutputDetails{ReasoningTokens: usage.OutputTokensDetails.ReasoningTokens}, TotalTokens: totalTokens}
 	ctx := storage.WithLeaseEpoch(context.Background(), state.leaseEpoch)

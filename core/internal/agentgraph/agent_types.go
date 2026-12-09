@@ -37,6 +37,10 @@ type Requester interface {
 	CreateResponse(context.Context, model.ModelRequest) (*model.ModelResponse, error)
 }
 
+type PromptCacheRequester interface {
+	PromptCacheCapabilities() model.PromptCacheCapabilities
+}
+
 type StreamingRequester interface {
 	StreamResponse(context.Context, model.ModelRequest, func(model.ModelStreamEvent) error) (*model.ModelResponse, error)
 }
@@ -228,6 +232,8 @@ type State struct {
 	Transcript               model.ResponseInput          `json:"transcript,omitempty"`
 	CompactionWarningEmitted bool                         `json:"compaction_warning_emitted,omitempty"`
 	LastRequest              model.RequestTrace           `json:"last_request,omitzero"`
+	PromptCacheTurnState     string                       `json:"prompt_cache_turn_state,omitempty"`
+	AppendOnlyTools          bool                         `json:"append_only_tools,omitempty"`
 	HostContext              string                       `json:"host_context,omitempty"`
 	ContextAtTaskStart       bool                         `json:"context_at_task_start,omitempty"`
 	ContextInsertIndex       int                          `json:"context_insert_index,omitempty"`

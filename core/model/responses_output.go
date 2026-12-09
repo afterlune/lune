@@ -8,19 +8,20 @@ import (
 type ModelResponse struct {
 	// ProviderContext is opaque continuation data for this model reply. Runtimes
 	// store it only in provider history, never in the portable response.
-	ProviderContext    *ProviderContext     `json:"-"`
-	ID                 string               `json:"id"`
-	Object             string               `json:"object"`
-	CreatedAt          int64                `json:"created_at"`
-	Status             string               `json:"status"`
-	Error              *ResponseError       `json:"error"`
-	IncompleteDetails  *IncompleteDetails   `json:"incomplete_details"`
-	Model              string               `json:"model"`
-	Output             []ResponseOutputItem `json:"output"`
-	Usage              ResponseUsage        `json:"usage"`
-	Store              bool                 `json:"store"`
-	ParallelToolCalls  bool                 `json:"parallel_tool_calls"`
-	PreviousResponseID *string              `json:"previous_response_id"`
+	ProviderContext      *ProviderContext     `json:"-"`
+	PromptCacheTurnState string               `json:"-"`
+	ID                   string               `json:"id"`
+	Object               string               `json:"object"`
+	CreatedAt            int64                `json:"created_at"`
+	Status               string               `json:"status"`
+	Error                *ResponseError       `json:"error"`
+	IncompleteDetails    *IncompleteDetails   `json:"incomplete_details"`
+	Model                string               `json:"model"`
+	Output               []ResponseOutputItem `json:"output"`
+	Usage                ResponseUsage        `json:"usage"`
+	Store                bool                 `json:"store"`
+	ParallelToolCalls    bool                 `json:"parallel_tool_calls"`
+	PreviousResponseID   *string              `json:"previous_response_id"`
 }
 
 func (r *ModelResponse) UnmarshalJSON(data []byte) error {
@@ -69,6 +70,7 @@ type ResponseUsage struct {
 type TokenInputDetails struct {
 	CachedTokens        int64 `json:"cached_tokens"`
 	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
+	CacheWriteTokens    int64 `json:"cache_write_tokens,omitempty"`
 }
 
 type TokenOutputDetails struct {

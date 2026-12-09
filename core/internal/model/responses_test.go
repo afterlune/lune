@@ -141,6 +141,29 @@ func TestResponseRequestToolsAndUnionFields(t *testing.T) {
 	}
 }
 
+func TestAllowedToolsChoiceRoundTrip(t *testing.T) {
+	request := ResponseRequest{ToolChoice: &ToolChoice{Allowed: &AllowedToolsChoice{
+		Mode:  "auto",
+		Tools: []NamedToolChoice{{Name: "read_file"}, {Name: "select_tool_category"}},
+	}}}
+	encoded, err := json.Marshal(&request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(encoded), `"type":"allowed_tools"`) ||
+		!strings.Contains(string(encoded), `"name":"read_file"`) ||
+		!strings.Contains(string(encoded), `"type":"function"`) {
+		t.Fatalf("allowed tools wire shape = %s", encoded)
+	}
+	var decoded ResponseRequest
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.ToolChoice == nil || decoded.ToolChoice.Allowed == nil || len(decoded.ToolChoice.Allowed.Tools) != 2 {
+		t.Fatalf("decoded tool choice = %#v", decoded.ToolChoice)
+	}
+}
+
 func TestMessageContentAndToolOutputStringOrParts(t *testing.T) {
 	for _, raw := range []string{
 		`"plain text"`,
@@ -188,7 +211,7 @@ func TestResponseOutputItemsAndUsage(t *testing.T) {
 			{"type":"custom_tool_call","call_id":"call_2","name":"apply_patch","input":"patch"},
 			{"type":"future_output","payload":true}
 		],
-		"usage":{"input_tokens":22,"input_tokens_details":{"cached_tokens":3},"output_tokens":29,"output_tokens_details":{"reasoning_tokens":27},"total_tokens":51},
+		"usage":{"input_tokens":22,"input_tokens_details":{"cached_tokens":3,"cache_write_tokens":4},"output_tokens":29,"output_tokens_details":{"reasoning_tokens":27},"total_tokens":51},
 		"store":false,
 		"parallel_tool_calls":true,
 		"previous_response_id":null
@@ -222,7 +245,7 @@ func TestResponseOutputItemsAndUsage(t *testing.T) {
 	if _, ok := response.Output[4].(UnknownOutputItem); !ok {
 		t.Fatalf("unknown output decoded as %T", response.Output[4])
 	}
-	if response.Usage.InputTokensDetails.CachedTokens != 3 || response.Usage.OutputTokensDetails.ReasoningTokens != 27 {
+	if response.Usage.InputTokensDetails.CachedTokens != 3 || response.Usage.InputTokensDetails.CacheWriteTokens != 4 || response.Usage.OutputTokensDetails.ReasoningTokens != 27 {
 		t.Fatalf("usage details lost: %#v", response.Usage)
 	}
 

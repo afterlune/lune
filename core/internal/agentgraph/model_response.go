@@ -11,6 +11,9 @@ import (
 
 func (a *Agent) handleModelResponse(ctx context.Context, state State, request model.ModelRequest, response *model.ModelResponse, visibleNames []string, compactionThreshold int64, serverCompactionRequested bool) (graph.Transition[State], error) {
 	var err error
+	if state.PromptCacheTurnState == "" && response.PromptCacheTurnState != "" {
+		state.PromptCacheTurnState = response.PromptCacheTurnState
+	}
 	clearTeamForkBase(&state)
 	if measured := response.Usage.InputTokens; measured > state.LastInputTokens {
 		state.LastInputTokens = measured

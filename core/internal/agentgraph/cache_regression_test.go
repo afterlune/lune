@@ -157,6 +157,115 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	}
 }
 
+func TestAppendOnlyToolDiscoveryKeepsTopLevelPrefixStable(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	web := &namedRecordingTool{name: "web_search"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(web, model.ToolCategory{Name: "web", Description: "Web"}, model.ToolPermissionNetwork, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"select","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`),
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"read","name":"read_file","arguments":"{}"}]}`),
+			teamTextResponse("done"),
+		},
+	}
+	requester.responses[0].PromptCacheTurnState = "turn-1"
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, _ := memory.New[State](graph.JSONClone[State])
+	_, result, err := agent.Start(context.Background(), "cache-tools", nil, model.NewResponseInputText("read a file"), TaskOptions{ExecutionID: "cache-tools"}, store, graph.Options{})
+	if err != nil || result.Status != graph.StatusCompleted {
+		t.Fatalf("run: status=%s error=%v", result.Status, err)
+	}
+	if len(requester.requests) != 3 {
+		t.Fatalf("requests=%d", len(requester.requests))
+	}
+	firstTools := toolNames(requester.requests[0].Tools)
+	for index, request := range requester.requests {
+		if got := toolNames(request.Tools); !reflect.DeepEqual(got, firstTools) {
+			t.Fatalf("request %d changed top-level tools: %v != %v", index+1, got, firstTools)
+		}
+		if request.ToolChoice == nil || request.ToolChoice.Allowed == nil {
+			t.Fatalf("request %d missing allowed_tools", index+1)
+		}
+	}
+	if len(requester.requests[1].Input.Items) < 2 {
+		t.Fatal("second request did not append tool discovery context")
+	}
+	if requester.requests[1].PromptCache == nil || requester.requests[1].PromptCache.TurnState != "turn-1" {
+		t.Fatalf("second request turn state = %#v", requester.requests[1].PromptCache)
+	}
+	additional, ok := requester.requests[1].Input.Items[len(requester.requests[1].Input.Items)-1].(model.InputAdditionalTools)
+	if !ok || len(additional.Tools) != 1 || additional.Tools[0].(model.FunctionTool).Name != "read_file" {
+		t.Fatalf("additional tools = %#v", requester.requests[1].Input.Items)
+	}
+	additionalCount := 0
+	for _, item := range requester.requests[2].Input.Items {
+		if _, ok := item.(model.InputAdditionalTools); ok {
+			additionalCount++
+		}
+	}
+	if additionalCount != 1 {
+		t.Fatalf("additional tool item count = %d, want 1", additionalCount)
+	}
+	allowed := requester.requests[1].ToolChoice.Allowed.Tools
+	if len(allowed) != 2 || allowed[0].Name != model.CategorySelectorName || allowed[1].Name != "read_file" {
+		t.Fatalf("allowed tools = %#v", allowed)
+	}
+}
+
+func TestCompactionRestoresAppendOnlyToolAdditions(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	agent, err := NewWithOptions(&scriptedRequester{}, registry, AgentOptions{
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := State{
+		RunID: "compact-tools", AgentID: "lead", SelectedCategories: []string{"files"},
+		AppendOnlyTools: true, PermissionOverride: string(tool.PermissionModeFullAccess),
+		History: model.ResponseInput{Items: []model.InputItem{
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("read")},
+		}},
+	}
+	request := model.ModelRequest{Input: &state.History}
+	compacted, updated, changed, err := agent.applyCompactionResult(state, request, "local", "threshold", CompactionResult{
+		Compacted: true, Items: state.History.Items,
+	})
+	if err != nil || !changed {
+		t.Fatalf("compaction changed=%v error=%v", changed, err)
+	}
+	if len(updated.Input.Items) != 2 {
+		t.Fatalf("compacted request items = %#v", updated.Input.Items)
+	}
+	additional, ok := compacted.History.Items[1].(model.InputAdditionalTools)
+	if !ok || len(additional.Tools) != 1 {
+		t.Fatalf("restored additions = %#v", compacted.History.Items)
+	}
+}
+
 func countHostMessages(input model.ResponseInput) int {
 	count := 0
 	for _, item := range input.Items {

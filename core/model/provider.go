@@ -25,6 +25,20 @@ type FastModeProvider interface {
 	SupportsFastMode(ModelProfile) bool
 }
 
+// PromptCacheCapabilities describes provider-specific cache request support.
+// SessionAffinity and AppendOnlyTools are only enabled for OpenAI Responses
+// endpoints that implement the corresponding wire conventions.
+type PromptCacheCapabilities struct {
+	Key             bool
+	SessionAffinity bool
+	AppendOnlyTools bool
+}
+
+// PromptCacheProvider reports cache-related request capabilities for a profile.
+type PromptCacheProvider interface {
+	PromptCacheCapabilities(ModelProfile) PromptCacheCapabilities
+}
+
 // ErrCompactionUnsupported indicates that a provider does not expose the
 // standalone Responses compaction endpoint. Callers may fall back to local
 // compaction when they receive this error.

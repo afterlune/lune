@@ -19,6 +19,19 @@ type Client struct {
 	history   []InputItem
 }
 
+// PromptCacheCapabilities reports the cache behavior for this client's
+// configured provider and profile.
+func (c *Client) PromptCacheCapabilities() PromptCacheCapabilities {
+	if c == nil || c.provider == nil {
+		return PromptCacheCapabilities{}
+	}
+	capability, ok := c.provider.(PromptCacheProvider)
+	if !ok {
+		return PromptCacheCapabilities{}
+	}
+	return capability.PromptCacheCapabilities(c.profile)
+}
+
 // NewResponseInput encodes any JSON-serializable Responses input value. Pass a
 // string for simple text or an item slice for structured and multimodal input.
 func NewResponseInput[T any](value T) (*ResponseInput, error) {

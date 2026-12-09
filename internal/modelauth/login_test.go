@@ -124,6 +124,7 @@ func TestTerminalModelConnections(t *testing.T) {
 			var refreshed, revoked, runs atomic.Int32
 			var quota atomic.Bool
 			var omitScope bool
+			var firstCacheKey, firstSessionID, firstThreadID string
 			var server *httptest.Server
 			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -178,11 +179,12 @@ func TestTerminalModelConnections(t *testing.T) {
 					fmt.Fprint(w, `{"data":[{"id":"fixture-model","name":"Fixture","supported_parameters":["tools"]}]}`)
 				case "/v1/responses", "/api/v1/responses":
 					var body struct {
-						Store       *bool
-						Stream      bool
-						Input       json.RawMessage
-						ServiceTier string `json:"service_tier"`
-						Tools       []struct {
+						Store          *bool
+						Stream         bool
+						Input          json.RawMessage
+						ServiceTier    string `json:"service_tier"`
+						PromptCacheKey string `json:"prompt_cache_key"`
+						Tools          []struct {
 							Type       string
 							Name       string
 							Strict     *bool
@@ -218,6 +220,20 @@ func TestTerminalModelConnections(t *testing.T) {
 					}
 					if !body.Stream || r.Header.Get("Authorization") != expected {
 						t.Error("invalid inference request")
+					}
+					isInference := len(body.Input) > 0 && string(body.Input) != "null"
+					if kind == ChatGPT && isInference {
+						if body.PromptCacheKey == "" || r.Header.Get("session-id") == "" ||
+							r.Header.Get("thread-id") == "" || r.Header.Get("x-client-request-id") != r.Header.Get("thread-id") {
+							t.Errorf("missing ChatGPT cache affinity: body=%+v headers=%#v", body, r.Header)
+						}
+						if firstCacheKey == "" {
+							firstCacheKey, firstSessionID, firstThreadID = body.PromptCacheKey, r.Header.Get("session-id"), r.Header.Get("thread-id")
+						} else if body.PromptCacheKey != firstCacheKey || r.Header.Get("session-id") != firstSessionID || r.Header.Get("thread-id") != firstThreadID {
+							t.Errorf("cache identity changed across tool rounds: key=%q session=%q thread=%q", body.PromptCacheKey, r.Header.Get("session-id"), r.Header.Get("thread-id"))
+						}
+					} else if kind == OpenRouter && isInference && (body.PromptCacheKey != "" || r.Header.Get("session-id") != "" || r.Header.Get("thread-id") != "") {
+						t.Errorf("OpenRouter received OpenAI cache fields: key=%q headers=%#v", body.PromptCacheKey, r.Header)
 					}
 					w.Header().Set("Content-Type", "text/event-stream")
 					if quota.Load() {
@@ -399,5 +415,24 @@ func TestModelLoginCancellationAndSessionOnlyStorage(t *testing.T) {
 	}
 	if token, _ := manager.accessToken(context.Background(), "session", OpenRouter); token != "fixture" {
 		t.Fatal("session-only token was lost")
+	}
+}
+
+func TestChatGPTAccountPromptCacheCapabilitiesAndToolInput(t *testing.T) {
+	provider := &accountProvider{kind: ChatGPT}
+	capabilities := provider.PromptCacheCapabilities(model.ModelProfile{Model: "gpt-6-luna"})
+	if !capabilities.Key || !capabilities.SessionAffinity || !capabilities.AppendOnlyTools {
+		t.Fatalf("ChatGPT cache capabilities = %#v", capabilities)
+	}
+	input := model.NewResponseInputItems(model.InputAdditionalTools{
+		Role: model.RoleDeveloper,
+		Tools: []model.ResponseTool{model.FunctionTool{
+			Name: "read_file", Parameters: json.RawMessage(`{"type":"object"}`),
+		}},
+	})
+	adapted := chatGPTInput(input)
+	tool := adapted.Items[0].(model.InputAdditionalTools).Tools[0].(model.FunctionTool)
+	if tool.Strict == nil || *tool.Strict {
+		t.Fatalf("additional tool strict = %#v, want false", tool.Strict)
 	}
 }
