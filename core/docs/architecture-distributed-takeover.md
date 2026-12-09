@@ -1,5 +1,7 @@
 # Lune Core 单机零依赖与集群崩溃接管架构设计
 
+[文档索引](../../docs/README.md) · [宿主装配示例](#5-宿主装配示例)
+
 本文档确立 `Lune Core` 从“单机嵌入式 Agent 运行时”向“集群可水平扩展且崩溃可完整接管”演进的设计边界与实施路线。
 
 ---
@@ -103,6 +105,13 @@ engine, err := core.New(core.Config{
 ```
 
 2. **集群 Worker 模式**（引入 `adapters/postgres` + `adapters/redis`）：
+
+在宿主的 Go 模块中安装适配器：
+
+```sh
+go get github.com/afterlune/lune/core/adapters/postgres@latest
+go get github.com/afterlune/lune/core/adapters/redis@latest
+```
 
 ```go
 pgStore, err := postgres.Open(ctx, postgres.Config{

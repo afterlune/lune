@@ -2,6 +2,8 @@
 
 [English](README.md) · [Lune 首页](../README_CN.md) · [运行时指南](docs/runtime-guide.zh-CN.md)
 
+[运行审批恢复演示](#体验审批恢复) · [在 Go 中嵌入 Core](docs/host-integration.zh-CN.md) · [文档索引](../docs/README.md)
+
 **可嵌入的 Agent 运行时。任务可以暂停等待人工审批，并在进程重启后继续执行。**
 
 可以在 Go 进程内嵌入 Core，也可以从其他语言通过 [stdio 或 WebSocket](docs/runtime-protocol-v1.md) 接入。模型和工具可以自行注册，也可以使用默认模型适配器和 MCP 集成。[Lune](../README_CN.md) 的终端和 A2A 服务使用这个运行时。

@@ -1,10 +1,20 @@
 # Contribute to Lune
 
+[Documentation](docs/README.md) · [Build and verify](#build-and-verify) · [Release](#release)
+
 Go version comes from the root `go.mod`. The repository workspace combines the Lune application, the independently published Core module, and both storage adapters. The application uses Core's public Go API or Runtime Protocol; Core owns execution, tools, and session state. The optional adapters depend on Core's storage contracts.
 
 ## Build and verify
 
 Run `./scripts/build-linux.sh` on Linux or `./scripts/build.ps1` on Windows for the local app and sandbox helper. Use `-trimpath` for Go builds that produce binaries.
+
+On macOS, build both binaries from the repository root:
+
+```sh
+mkdir -p bin
+go build -trimpath -o bin/lune ./cmd
+go build -trimpath -o bin/lune-sandbox github.com/afterlune/lune/core/cmd/lune-sandbox
+```
 
 Run the same module checks as CI:
 

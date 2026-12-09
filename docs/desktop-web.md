@@ -1,5 +1,7 @@
 # Web 与 Electron 前端
 
+[文档索引](README.md) · [本地 Web](#单命令启动本机-web) · [连接远程 Core](#连接-web-core) · [桌面打包](#electron-打包)
+
 `desktop/` 使用一套 React/TypeScript 聊天界面，连接独立运行的 `lune-core` Runtime Protocol v1。Web 页面只连接远程 WSS Core；Electron 可以启动本机 Core 的 stdio 子进程，也可以连接远程 WSS Core。Core 拥有工作区、配置、权限、会话和执行状态；前端为每个 RPC 明确传入 `sessionId`。
 
 一个 Core 可供多个前端和设备连接。新建会话会得到独立的历史与任务队列；在另一设备选择同一会话 ID 时，两端会共享历史、待处理请求和运行事件。

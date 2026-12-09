@@ -1,5 +1,7 @@
 # MCP 客户端
 
+[文档索引](README.md) · [管理](#管理) · [OAuth](#oauth) · [交互和结果](#交互和结果)
+
 项目配置中的 `mcpServers` 描述候选服务器；Core 读取配置本身不会启动进程或访问网络。Lune 会自动连接已配置的 `engram` 服务器，并仅在该服务器配置存在时向 Agent 提供自动记忆指引；其它 MCP 服务器仍需通过 `/mcp enable` 显式启用。
 
 ```json

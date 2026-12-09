@@ -2,6 +2,8 @@
 
 [Core quickstart](../README.md) · [Runtime Protocol v1](runtime-protocol-v1.md)
 
+[Documentation](../../docs/README.md) · [Sessions](#storage-and-session-runtime) · [Approvals and permissions](#tool-permissions-approvals-and-toolchains) · [MCP](#model-context-protocol-mcp) · [Storage upgrades](#offline-execution-storage-upgrade)
+
 ## Host-managed runtime
 
 Use `core.New` to open a runtime with the default tools, MCP manager, and model adapters for Responses, Anthropic Messages, and Gemini. Supply model profiles in `config.json` or through `core.Config`. Responses and Anthropic provider entries need an explicit `baseURL`. Gemini uses the `gemini-native` protocol, requires an API key, and defaults to Google’s `v1beta` endpoint.

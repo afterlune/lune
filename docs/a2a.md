@@ -1,5 +1,7 @@
 # A2A 服务
 
+[文档索引](README.md) · [按需代理](#按需-docker-代理) · [容器部署](#按需-lune-a2a-容器)
+
 `lune --a2a-listen 127.0.0.1:18091` 默认使用 workspace 权限。`--permission read-only|workspace|auto|full-access` 在监听前生效。只有数字 loopback 地址可不设置 token；通配地址、普通主机名和非 loopback 地址必须设置 `LUNE_A2A_TOKEN`。客户端使用 Bearer token。远程服务通过可信反向代理提供 HTTPS。
 
 SendMessage 接受按顺序排列的 text 和 JSON data parts。初始 data 作为标记为 JSON 的用户内容传给模型，不作为控制命令解析。新任务返回 Core session ID 作为 contextId；使用有效 contextId 的后续任务继续同一工作区会话，未知 ID 报错。同一上下文同时只运行一个 A2A task。

@@ -1,5 +1,7 @@
 # Lune Core Runtime Protocol v1
 
+[Documentation](../../docs/README.md) · [Connections](#connections) · [Methods](#methods) · [Service setup](#starting-the-service) · [Python example](#python-stdio-example) · [Restart](#disconnect-and-restart)
+
 The protocol connects frontends to one independently running Core process.
 Each Runtime Protocol connection is bound to one workspace and state directory. Each session operation
 names its `sessionId`, so one process can serve different sessions to different

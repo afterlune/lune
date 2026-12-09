@@ -1,5 +1,7 @@
 # Core-backed TUI
 
+[Documentation](README.md) · [Runtime boundary](#runtime-boundary) · [State ownership](#state-ownership) · [Build and run](#build-and-run)
+
 The command entry point delegates process setup to `internal/app`. The app selects either the line-oriented CLI (`internal/cli`) or the Bubble Tea interface (`internal/tui`), creates one Core client, and closes it after the selected frontend exits. Both frontends are hosts for Core; neither runs an agent loop or owns tool execution.
 
 For detailed interface design, layout, keyboard shortcuts, and interaction life-cycle, see the root specification [TUI.md](../TUI.md).
