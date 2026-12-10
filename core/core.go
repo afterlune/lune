@@ -163,12 +163,14 @@ type CommandOutput = coreruntime.CommandOutput
 type CommandReadOptions = coreruntime.CommandReadOptions
 type CommandStatus = coreruntime.CommandStatus
 type Config = coreruntime.Config
+type Capability = coreruntime.Capability
 type ConfigReloadResult = coreruntime.ConfigReloadResult
 type ContextCompactionDetails = coreruntime.ContextCompactionDetails
 type CompactionResult = coreruntime.CompactionResult
 type ContextDefaults = coreruntime.ContextDefaults
 type Core = coreruntime.Core
 type Event = coreruntime.Event
+type ExtensionDiagnostic = coreruntime.ExtensionDiagnostic
 type EventKind = coreruntime.EventKind
 type ExecutionBlocker = coreruntime.ExecutionBlocker
 type ExecutionOptions = coreruntime.ExecutionOptions
@@ -343,9 +345,6 @@ func New(config Config) (*Core, error) {
 	config.ProtocolAdapters = adapters
 	if config.MCPFactory == nil {
 		config.MCPFactory = mcp.NewForRuntime
-	}
-	if config.CommandExecutor == nil {
-		config.CommandExecutor = runtimetool.DefaultCommandExecutor(config.SandboxHelperPath, config.AllowLocalCommand)
 	}
 	return coreruntime.NewWithRegistry(config, runtimetool.NewDefaultRegistry)
 }

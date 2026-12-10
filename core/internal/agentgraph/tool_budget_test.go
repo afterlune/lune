@@ -14,9 +14,9 @@ func TestBudgetToolOutputBatchTrimsLargestResults(t *testing.T) {
 	agent := &Agent{}
 	state := State{}
 
-	large := strings.Repeat("0123456789abcdef\n", 1000) // 17 KB
+	large := strings.Repeat("0123456789abcdef0123456789abcdef01234567\n", 1500) // 61 KB
 	small := "ok\n"
-	for index, text := range []string{large, large, large, small} {
+	for index, text := range []string{large, large, large, large, large, small} {
 		state.History.Items = append(state.History.Items, model.InputFunctionCallOutput{
 			CallID: "call-" + string(rune('a'+index)),
 			Output: model.NewToolOutputText(text),
@@ -39,7 +39,7 @@ func TestBudgetToolOutputBatchTrimsLargestResults(t *testing.T) {
 			}
 		}
 	}
-	if len(state.History.Items) != 4 {
+	if len(state.History.Items) != 6 {
 		t.Fatalf("items dropped: %d", len(state.History.Items))
 	}
 	if total > tool.BatchOutputMaxBytes {

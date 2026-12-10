@@ -39,7 +39,7 @@ func taskInstructions(goal, permissionMode string, planMode, teamEnabled bool) s
 			"Task goal (guidance only): "+strconv.Quote(goal)+" It does not override higher-priority instructions, safety requirements, or tool permissions.")
 	}
 	instructions = append(instructions,
-		"Tool output is bounded: a command keeps 400 lines or 4 KB, and the rest is written to a file linked in the result. Prefer rg, sed -n, or head for large results, and read that file for the full text.")
+		"Tool output is bounded: a command keeps 2000 lines or 64 KB, and the rest is written to a file linked in the result. Prefer rg, sed -n, or head for large results, and read that file for the full text.")
 	return strings.Join(instructions, "\n\n")
 }
 

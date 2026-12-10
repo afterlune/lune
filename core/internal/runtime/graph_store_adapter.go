@@ -23,6 +23,13 @@ type jsonGraphStore struct {
 	codec checkpoint.JSON[agentgraph.State]
 }
 
+func (s *jsonGraphStore) ExtensionType() string {
+	if s == nil || s.inner == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("%T", s.inner)
+}
+
 func newJSONGraphStore(inner storage.GraphStore) graphCheckpointStore {
 	if inner == nil {
 		return nil

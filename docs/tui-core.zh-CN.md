@@ -97,7 +97,7 @@ Core 把固定规则放进 Instructions，把变化的运行时指引作为仅�
 
 ## Provider 能力
 
-各 provider 的传输与缓存特性不同。未列出的部分与 provider 无关：工具输出预算、每轮 24 KB 批量预算、上下文窗口核算、压缩以及 `task cache summary` 行。
+各 provider 的传输与缓存特性不同。未列出的部分与 provider 无关：工具输出预算、每轮 256 KB 批量预算、上下文窗口核算、压缩以及 `task cache summary` 行。
 
 | Provider | 传输 | 续接 | `prompt_cache_key` | 工具加载 | Fast 模式 |
 |---|---|---|---|---|---|
@@ -121,6 +121,6 @@ Core 把固定规则放进 Instructions，把变化的运行时指引作为仅�
 
 ## 工具输出上限
 
-命令输出在到达模型前就被限制：400 行或 4 KB，先到者为准，并保留尾部，因为命令输出的结尾通常才是关键。一轮并行工具调用共享 24 KB 预算：最大的结果先被裁剪，每个都保留尾部。文件读取保留自己的 500 行与 20k 字符预算，分页仍然可用。
+命令输出在到达模型前就被限制：2000 行或 64 KB，先到者为准，并保留尾部，因为命令输出的结尾通常才是关键。一轮并行工具调用共享 256 KB 预算：最大的结果先被裁剪，每个都保留尾部。文件读取保留自己的 500 行与 20k 字符预算，分页仍然可用。
 
 超出预算时，完整文本写入 `~/.cache/lune/tool-output/<invocation>.log`（可用 `LUNE_TOOL_OUTPUT_DIR` 覆盖），工具结果以 `Warning: truncated output` 加 `Full output: <path>` 结尾，模型可以用 `read_file` 或 `grep` 读取其余部分，而不必重放全部内容。批量裁剪会记录 `tool output truncated` 以及原始与保留字节数。宿主 UI 仍可通过 `ExecutionDetails` 拿到未截断的文本。

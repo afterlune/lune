@@ -19,7 +19,7 @@
 - **C6 历史只追加。** 压缩是唯一允许改写历史的路径，且改写后必须使版本前进。位置：[compaction.go](core/internal/agentgraph/compaction.go)。
 - **C7 已声明的工具定义只增不减。** 这里指**已经进入历史与请求前缀的工具定义**不得消失或改写；**当前可调用集合**仍可因权限收紧或 Plan 模式切换而缩小。客户端只能保证收缩体现在本次请求的可调用集合里；它是否影响缓存复用，取决于供应商如何构造前缀（见 C11、C12），因此这类收缩必须作为显式变更说明，不得静默发生。`SelectedTools` 必须跨任务保留，否则新任务会重新展开整类工具并击穿前缀。位置：[tool_visibility.go](core/internal/agentgraph/tool_visibility.go)、[runtime_context.go](core/internal/agentgraph/runtime_context.go)。守护：[cache_regression_test.go](core/internal/agentgraph/cache_regression_test.go)。
 - **C8 指令与系统消息在会话内字节稳定。** 改动这类文本必须附 `first_request_miss_tokens` 的前后对比。位置：[model_node.go](core/internal/agentgraph/model_node.go)。
-- **C9 输出预算不可绕过。** 命令输出 4 KB / 400 行、每轮批量 24 KB 是硬约束，新增工具与调用路径必须复用同一套裁剪逻辑。位置：[truncate.go](core/internal/tool/truncate.go)、[tool_budget.go](core/internal/agentgraph/tool_budget.go)。守护：[truncate_test.go](core/internal/tool/truncate_test.go)（`TestTruncateOutput*`）、[tool_budget_test.go](core/internal/agentgraph/tool_budget_test.go)（`TestBudgetToolOutputBatch*`）。
+- **C9 输出预算不可绕过。** 命令输出 64 KB / 2,000 行、每轮批量 256 KB 是硬约束，新增工具与调用路径必须复用同一套裁剪逻辑。位置：[truncate.go](core/internal/tool/truncate.go)、[tool_budget.go](core/internal/agentgraph/tool_budget.go)。守护：[truncate_test.go](core/internal/tool/truncate_test.go)（`TestTruncateOutput*`）、[tool_budget_test.go](core/internal/agentgraph/tool_budget_test.go)（`TestBudgetToolOutputBatch*`）。
 
 ## 3. Provider 能力边界
 
@@ -61,6 +61,7 @@
 | C11、C12 | [docs/tui-core.md](docs/tui-core.md) 的能力矩阵（文档约束，靠评审守） |
 | C18 | [sse_fuzz_test.go](core/internal/modeltransport/sse_fuzz_test.go) |
 | C19 | [core.yml](.github/workflows/core.yml)、[lune.yml](.github/workflows/lune.yml) |
+| C20 | [extensions_test.go](core/internal/runtime/extensions_test.go)、[slot_test.go](core/internal/ext/slot_test.go) |
 
 ## 8. 变更记录
 

@@ -97,7 +97,7 @@ Core keeps fixed rules in Instructions and appends changing runtime guidance as 
 
 ## Provider capabilities
 
-Model transports and cache features differ per provider. Anything not listed here is provider-independent: tool output budgets, the per-round 24 KB batch budget, context-window accounting, compaction, and the `task cache summary` line.
+Model transports and cache features differ per provider. Anything not listed here is provider-independent: tool output budgets, the per-round 256 KB batch budget, context-window accounting, compaction, and the `task cache summary` line.
 
 | Provider | Transport | Continuation | `prompt_cache_key` | Tool loading | Fast mode |
 |---|---|---|---|---|---|
@@ -121,6 +121,6 @@ A new session starts with the model profile, reasoning effort, and Fast mode the
 
 ## Tool output limits
 
-Command output is bounded before it reaches the model: 400 lines or 4 KB, whichever comes first, keeping the tail because the end of a command's output is usually what matters. A round of parallel tool calls shares a 24 KB budget: the largest results are trimmed first, each one keeping its tail. File reads keep their own 500-line and 20k-rune budgets so paging still works.
+Command output is bounded before it reaches the model: 2000 lines or 64 KB, whichever comes first, keeping the tail because the end of a command's output is usually what matters. A round of parallel tool calls shares a 256 KB budget: the largest results are trimmed first, each one keeping its tail. File reads keep their own 500-line and 20k-rune budgets so paging still works.
 
 When a budget is exceeded, the full text is written to `~/.cache/lune/tool-output/<invocation>.log` (override with `LUNE_TOOL_OUTPUT_DIR`) and the tool result ends with `Warning: truncated output` plus `Full output: <path>`, so the model can read the rest with `read_file` or `grep` instead of replaying everything. Batch trims log `tool output truncated` with the original and kept byte counts. The host UI still receives the untruncated text through `ExecutionDetails`.

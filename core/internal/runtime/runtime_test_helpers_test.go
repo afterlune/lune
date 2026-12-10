@@ -14,9 +14,6 @@ import (
 )
 
 func New(config Config) (*Core, error) {
-	if config.CommandExecutor == nil {
-		config.CommandExecutor = tool.DefaultCommandExecutor(config.SandboxHelperPath, config.AllowLocalCommand)
-	}
 	return NewWithRegistry(config, tool.NewDefaultRegistry)
 }
 

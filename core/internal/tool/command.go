@@ -66,7 +66,7 @@ var extremeDangerCommandPatterns = []*regexp.Regexp{
 }
 
 func (CommandTool) Definition() model.FunctionTool {
-	return functionDefinition("command", "Run a non-interactive workspace command with bounded output (400 lines / 4 KB; the rest is written to a file and linked). For large results prefer rg, head, or sed -n, or write to a file and read the slices you need. For a service the user wants to keep running, set background=true and keep the process in the foreground; it remains managed by this session after the task ends. Poll command_status for readiness, or stop it with command_stop.", commandSchema)
+	return functionDefinition("command", "Run a non-interactive workspace command with bounded output (2000 lines / 64 KB; the rest is written to a file and linked). For large results prefer rg, head, or sed -n, or write to a file and read the slices you need. For a service the user wants to keep running, set background=true and keep the process in the foreground; it remains managed by this session after the task ends. Poll command_status for readiness, or stop it with command_stop.", commandSchema)
 }
 
 func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {

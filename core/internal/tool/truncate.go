@@ -22,13 +22,13 @@ const (
 
 	// Commands are the usual source of runaway output, and a batch of parallel
 	// calls multiplies it, so they get a tighter budget than the generic one.
-	commandOutputMaxLines = 400
-	commandOutputMaxBytes = 4 * 1024
+	commandOutputMaxLines = 2000
+	commandOutputMaxBytes = 64 * 1024
 
 	// File reads keep their own 500-line and 20k-rune budgets so paging works.
 
 	// Every tool result added between two model requests shares this budget.
-	batchOutputMaxBytes  = 24 * 1024
+	batchOutputMaxBytes  = 256 * 1024
 	batchOutputTrimBytes = 8 * 1024
 )
 

@@ -15,10 +15,10 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
+	"github.com/afterlune/lune/core/internal/cachewire"
 	commandruntime "github.com/afterlune/lune/core/internal/command"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/mcpapi"
-	"github.com/afterlune/lune/core/internal/cachewire"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
 	"github.com/afterlune/lune/core/internal/stateformat"
@@ -110,6 +110,11 @@ type Config struct {
 	RuntimeContextBuilder RuntimeContextBuilder
 	// ModelRetryPolicy overrides model failure classification, backoff, and recovery pause rules.
 	ModelRetryPolicy ModelRetryPolicy
+	// Require lists capabilities each replaceable slot must declare at startup.
+	// A slot that cannot meet a requirement fails construction instead of
+	// silently running degraded. Providers may declare capabilities with a
+	// Capabilities() []Capability method.
+	Require map[string][]Capability
 }
 
 // MemoryConfig controls workspace memory integration via the default engram MCP
@@ -137,21 +142,21 @@ type runtimeSnapshot struct {
 }
 
 type Core struct {
-	commands    *commandruntime.Manager
-	logger      *slog.Logger
-	cacheWire   cachewire.History
-	workspace   string
-	stateDir    string
-	registry    *tool.Registry
-	runtime     *agentruntime.Responder
-	configState atomic.Pointer[runtimeSnapshot]
-	mcpManager     mcpapi.Manager
-	checkpoints    graphCheckpointStore
-	sessions       storage.SessionStore
-	ownCheckpoints bool
-	ownSessions    bool
-	eventBroker       storage.EventBroker
-	leaseGuard        storage.LeaseGuard
+	commands            *commandruntime.Manager
+	logger              *slog.Logger
+	cacheWire           cachewire.History
+	workspace           string
+	stateDir            string
+	registry            *tool.Registry
+	runtime             *agentruntime.Responder
+	configState         atomic.Pointer[runtimeSnapshot]
+	mcpManager          mcpapi.Manager
+	checkpoints         graphCheckpointStore
+	sessions            storage.SessionStore
+	ownCheckpoints      bool
+	ownSessions         bool
+	eventBroker         storage.EventBroker
+	leaseGuard          storage.LeaseGuard
 	controlChannel      storage.ControlChannel
 	stopControl         func()
 	subagentScheduler   SubagentScheduler
@@ -159,6 +164,7 @@ type Core struct {
 	instructionProvider InstructionProvider
 	contextBuilder      RuntimeContextBuilder
 	retryPolicy         ModelRetryPolicy
+	extensions          *extensionSet
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
 	callbackLimiter *graph.Limiter
@@ -254,8 +260,21 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		return nil, fmt.Errorf("create state directory: %w", err)
 	}
+	extensions, err := newExtensionSet(config)
+	if err != nil {
+		return nil, err
+	}
+	executor, hasExecutor := extensions.executor.Get()
+	if !hasExecutor {
+		executor = tool.DefaultCommandExecutor(config.SandboxHelperPath, config.AllowLocalCommand)
+		if err := extensions.provideDefaultExecutor(executor); err != nil {
+			return nil, err
+		}
+	}
+	config.CommandExecutor = executor
+	leaseGuard, _ := extensions.lease.Get()
 	var stateLock *session.FileLock
-	if config.LeaseGuard == nil {
+	if leaseGuard == nil {
 		if config.ExclusiveState {
 			stateLock, err = stateformat.OpenExclusive(stateDir)
 			if err != nil {
@@ -283,7 +302,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		return nil, err
 	}
 	registry, err := registryFactory(workspace, tool.RegistryOptions{
-		Tools: hostTools, CommandExecutor: config.CommandExecutor, AllowLocalCommands: config.AllowLocalCommand,
+		Tools: hostTools, CommandExecutor: executor, AllowLocalCommands: config.AllowLocalCommand,
 		SandboxHelperPath: config.SandboxHelperPath, CommandToolchainPaths: config.CommandToolchainPaths,
 		ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(), Logger: logger,
 	})
@@ -302,16 +321,19 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if err != nil {
 		return nil, err
 	}
-	var checkpoints graphCheckpointStore
+	checkpoints, hasCheckpoints := extensions.graph.Get()
 	ownCheckpoints := false
-	if config.GraphStore != nil {
-		checkpoints = newJSONGraphStore(config.GraphStore)
-	} else {
+	if !hasCheckpoints {
 		sqliteCheckpoints, openErr := sqlite.Open[agentgraph.State](context.Background(), filepath.Join(stateDir, stateformat.CheckpointFile), checkpoint.JSON[agentgraph.State]{})
 		if openErr != nil {
 			return nil, fmt.Errorf("open task checkpoints: %w", openErr)
 		}
-		checkpoints = sqliteCheckpoints
+		var defaultCheckpoints graphCheckpointStore = sqliteCheckpoints
+		if err := provide(extensions.graph, "default", defaultCheckpoints, "durable"); err != nil {
+			_ = sqliteCheckpoints.Close()
+			return nil, err
+		}
+		checkpoints, _ = extensions.graph.Get()
 		ownCheckpoints = true
 	}
 	closeCheckpoints := ownCheckpoints
@@ -320,16 +342,19 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 			_ = checkpoints.Close()
 		}
 	}()
-	var sessions storage.SessionStore
+	sessions, hasSessions := extensions.sessions.Get()
 	ownSessions := false
-	if config.SessionStore != nil {
-		sessions = config.SessionStore
-	} else {
+	if !hasSessions {
 		sqliteSessions, openErr := session.Open(filepath.Join(stateDir, "sessions.db"))
 		if openErr != nil {
 			return nil, openErr
 		}
-		sessions = sqliteSessions
+		var defaultSessions storage.SessionStore = sqliteSessions
+		if err := provide(extensions.sessions, "default", defaultSessions, "durable"); err != nil {
+			_ = sqliteSessions.Close()
+			return nil, err
+		}
+		sessions, _ = extensions.sessions.Get()
 		ownSessions = true
 	}
 	closeSessions := ownSessions
@@ -351,6 +376,18 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if executionDefaults.MaxTeamDepth == 0 {
 		executionDefaults.MaxTeamDepth = agentgraph.DefaultMaxTeamDepth
 	}
+	if err := extensions.checkRequirements(config.Require); err != nil {
+		return nil, err
+	}
+	eventBroker, _ := extensions.broker.Get()
+	controlChannel, _ := extensions.control.Get()
+	permissionPolicy, _ := extensions.permission.Get()
+	scheduler, _ := extensions.scheduler.Get()
+	compactor, _ := extensions.compactor.Get()
+	instructionProvider, _ := extensions.instructions.Get()
+	contextBuilder, _ := extensions.context.Get()
+	retryPolicy, _ := extensions.retry.Get()
+
 	c := &Core{
 		logger:                logger,
 		workspace:             workspace,
@@ -361,14 +398,15 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		sessions:              sessions,
 		ownCheckpoints:        ownCheckpoints,
 		ownSessions:           ownSessions,
-		eventBroker:           config.EventBroker,
-		leaseGuard:            config.LeaseGuard,
-		controlChannel:        config.ControlChannel,
-		subagentScheduler:     config.SubagentScheduler,
-		compactor:             config.ContextCompactor,
-		instructionProvider:   config.InstructionProvider,
-		contextBuilder:        config.RuntimeContextBuilder,
-		retryPolicy:           config.ModelRetryPolicy,
+		eventBroker:           eventBroker,
+		leaseGuard:            leaseGuard,
+		controlChannel:        controlChannel,
+		subagentScheduler:     scheduler,
+		compactor:             compactor,
+		instructionProvider:   instructionProvider,
+		contextBuilder:        contextBuilder,
+		retryPolicy:           retryPolicy,
+		extensions:            extensions,
 		callbackLimiter:       callbackLimiter,
 		liveExecutions:        make(map[string]*graph.Execution[agentgraph.State]),
 		active:                TaskState{Status: TaskIdle},
@@ -394,7 +432,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if factory != nil {
 		mcpServers = resolveMCPServers(projectConfig.MCPServers, config.Memory.Disabled)
 	}
-	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: config.SubagentScheduler}
+	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: scheduler}
 	c.configState.Store(&runtimeSnapshot{
 		models:               models,
 		team:                 team,
@@ -451,14 +489,14 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	registry.SetToolCallController(c.executeToolCall)
 	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)
 	registry.SetPermissionAutoReviewHandler(c.autoReviewToolRequest)
-	if config.PermissionPolicy != nil {
-		registry.SetPermissionPolicy(config.PermissionPolicy)
+	if permissionPolicy != nil {
+		registry.SetPermissionPolicy(permissionPolicy)
 	}
 	if len(config.ToolInterceptors) > 0 {
 		registry.SetToolInterceptors(config.ToolInterceptors)
 	}
-	if config.ControlChannel != nil {
-		ch, stop, subErr := config.ControlChannel.SubscribeControl(context.Background())
+	if controlChannel != nil {
+		ch, stop, subErr := controlChannel.SubscribeControl(context.Background())
 		if subErr != nil {
 			return nil, fmt.Errorf("subscribe control channel: %w", subErr)
 		}
