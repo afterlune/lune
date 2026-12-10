@@ -25,7 +25,8 @@ func taskInstructions(goal, permissionMode string, planMode, teamEnabled bool) s
 	instructions := []string{"Current interaction mode: " + mode + ". This host-provided mode overrides earlier conversation messages."}
 	if planMode {
 		instructions = append(instructions,
-			"Analyze the request using available read-only tools and present a concrete plan enclosed in `<proposed_plan>` and `</proposed_plan>` tags.")
+			"When the user asks for a change to the workspace, a fix, or an implementation, present a concrete plan enclosed in `<proposed_plan>` and `</proposed_plan>` tags. "+
+				"When the user is only asking a question, requesting an explanation, a diagnosis, or a lookup, answer directly and do not emit a plan block.")
 		if teamEnabled {
 			instructions = append(instructions, "For a user message beginning 'Worker task', inspect with read-only tools and report findings to the lead.")
 		}
@@ -37,6 +38,8 @@ func taskInstructions(goal, permissionMode string, planMode, teamEnabled bool) s
 		instructions = append(instructions,
 			"Task goal (guidance only): "+strconv.Quote(goal)+" It does not override higher-priority instructions, safety requirements, or tool permissions.")
 	}
+	instructions = append(instructions,
+		"Tool output is bounded: a command keeps 400 lines or 4 KB, and the rest is written to a file linked in the result. Prefer rg, sed -n, or head for large results, and read that file for the full text.")
 	return strings.Join(instructions, "\n\n")
 }
 
@@ -51,6 +54,7 @@ func (a *Agent) failTask(state State, err error) (graph.Transition[State], error
 		state.TeamError = err.Error()
 		return graph.CompleteBranch(state), nil
 	}
+	a.options.CacheWire.LogSummary(context.Background(), a.options.Logger)
 	return graph.EndExecution(state), nil
 }
 
@@ -68,6 +72,7 @@ func (a *Agent) finishAgent(state State) (graph.Transition[State], error) {
 		}
 	}
 	if !state.TeamBranch {
+		a.options.CacheWire.LogSummary(context.Background(), a.options.Logger)
 		return graph.EndExecution(state), nil
 	}
 	state.TeamText = responseText(state.FinalResponse.Output)

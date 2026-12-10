@@ -21,7 +21,7 @@ type Client struct {
 
 // PromptCacheCapabilities reports the cache behavior for this client's
 // configured provider and profile.
-func (c *Client) PromptCacheCapabilities() PromptCacheCapabilities {
+func (c *Client) PromptCacheCapabilities(modelID string) PromptCacheCapabilities {
 	if c == nil || c.provider == nil {
 		return PromptCacheCapabilities{}
 	}
@@ -29,7 +29,11 @@ func (c *Client) PromptCacheCapabilities() PromptCacheCapabilities {
 	if !ok {
 		return PromptCacheCapabilities{}
 	}
-	return capability.PromptCacheCapabilities(c.profile)
+	profile := c.profile
+	if modelID != "" {
+		profile.Model = modelID
+	}
+	return capability.PromptCacheCapabilities(profile)
 }
 
 // NewResponseInput encodes any JSON-serializable Responses input value. Pass a

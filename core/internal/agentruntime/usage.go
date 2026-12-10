@@ -20,14 +20,12 @@ type UsageTrackingRequester struct {
 	maxOutputTokens int64
 }
 
-func (r *UsageTrackingRequester) PromptCacheCapabilities() model.PromptCacheCapabilities {
-	capability, ok := r.inner.(interface {
-		PromptCacheCapabilities() model.PromptCacheCapabilities
-	})
+func (r *UsageTrackingRequester) PromptCacheCapabilities(modelID string) model.PromptCacheCapabilities {
+	capability, ok := r.inner.(agentgraph.PromptCacheRequester)
 	if !ok {
 		return model.PromptCacheCapabilities{}
 	}
-	return capability.PromptCacheCapabilities()
+	return capability.PromptCacheCapabilities(modelID)
 }
 
 func (r *UsageTrackingRequester) CreateResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {

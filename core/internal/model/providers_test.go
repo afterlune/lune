@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -257,13 +258,17 @@ func TestProviderCatalogAllowsUnauthenticatedProviders(t *testing.T) {
 
 }
 
+type fixtureRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f fixtureRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 func TestOpenAIResponsesSendsPromptCacheKey(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("session-id"); got != "lune-cache-key" {
-			t.Errorf("session-id = %q", got)
-		}
-		if got := r.Header.Get("thread-id"); got != "lune-thread" {
-			t.Errorf("thread-id = %q", got)
+	transport := fixtureRoundTripper(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		if r.Header.Get("session-id") != "" || r.Header.Get("thread-id") != "" {
+			t.Error("the official API request carried ChatGPT affinity headers")
 		}
 		var request map[string]json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -273,10 +278,11 @@ func TestOpenAIResponsesSendsPromptCacheKey(t *testing.T) {
 		if err := json.Unmarshal(request["prompt_cache_key"], &key); err != nil || key != "lune-cache-key" {
 			t.Errorf("prompt_cache_key = %q, error=%v", key, err)
 		}
-		_, _ = fmt.Fprint(w, `{"id":"resp-cache","object":"response","status":"completed","model":"gpt-test","output":[],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
-	}))
-	defer server.Close()
-	provider := newResponsesProvider("openai", "openai-key", server.URL, server.Client())
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			`{"id":"resp-cache","object":"response","status":"completed","model":"gpt-test","output":[],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`,
+		))}, nil
+	})
+	provider := newResponsesProvider("openai-responses", "openai-key", "https://api.openai.com/v1", &http.Client{Transport: transport})
 	_, err := provider.CreateResponse(context.Background(), ModelRequest{
 		Model: "gpt-test", Input: NewResponseInputText("cached prefix"),
 		PromptCache: &PromptCacheHint{Key: "lune-cache-key", PrefixItems: 1, ThreadID: "lune-thread"},

@@ -20,6 +20,11 @@ func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model
 	identity.AgentID = state.AgentID
 	identity.InvocationID = callID
 	toolContext = publictool.WithCallIdentity(toolContext, identity)
+	if a.options.CacheWire != nil {
+		toolContext = publictool.WithOutputObserver(toolContext, func(int) {
+			a.options.CacheWire.RecordToolTruncation()
+		})
+	}
 	if a.options.DurableApproval {
 		toolContext = runtimepermission.WithDurableApproval(toolContext, true)
 	}

@@ -1,0 +1,307 @@
+package cachewire
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"math"
+	"net/http"
+	"sync"
+
+	"github.com/afterlune/lune/core/model"
+)
+
+const (
+	cacheTraceThreads = 32
+	cacheTraceItems   = 4096
+)
+
+var cacheWireFields = []string{
+	"model", "instructions", "tools", "tool_choice", "reasoning", "text",
+	"service_tier", "parallel_tool_calls", "context_management", "prompt_cache_key", "prompt_cache_options",
+}
+
+var cacheWireHeaders = []string{"session-id", "thread-id", "x-client-request-id", "x-codex-turn-state"}
+
+type cacheDigest = [sha256.Size]byte
+
+type cacheWireSnapshot struct {
+	thread cacheDigest
+	fields map[string]cacheDigest
+	input  []cacheDigest
+	count  int
+}
+
+// History keeps bounded fingerprints of recent agent threads.
+type History struct {
+	mu      sync.Mutex
+	entries [cacheTraceThreads]cacheWireSnapshot
+	next    int
+	task    taskTotals
+}
+
+// taskTotals accumulates one task's cache usage so a run can be summarized in a
+// single line instead of being reconstructed from individual requests.
+type taskTotals struct {
+	requests  int
+	input     int64
+	cached    int64
+	miss      int64
+	continued int
+	sentBytes int
+	maxSent   int
+	trims     int
+	firstMiss int64
+	firstSeen bool
+}
+
+func (h *History) recordUsage(input, cached int64) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.task.requests++
+	h.task.input += input
+	h.task.cached += cached
+	if input > cached {
+		h.task.miss += input - cached
+	}
+	if !h.task.firstSeen {
+		h.task.firstSeen = true
+		if input > cached {
+			h.task.firstMiss = input - cached
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *History) recordTransport(continued bool, sent int) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if continued {
+		h.task.continued++
+	}
+	if sent > h.task.maxSent {
+		h.task.maxSent = sent
+	}
+	h.task.sentBytes += sent
+	h.mu.Unlock()
+}
+
+// RecordToolTruncation counts one tool result that was shortened before it
+// reached the model.
+func (h *History) RecordToolTruncation() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.task.trims++
+	h.mu.Unlock()
+}
+
+// LogSummary writes one line per task and resets the counters.
+func (h *History) LogSummary(ctx context.Context, logger *slog.Logger) {
+	if h == nil || logger == nil {
+		return
+	}
+	h.mu.Lock()
+	totals := h.task
+	h.task = taskTotals{}
+	h.mu.Unlock()
+	if totals.requests == 0 {
+		return
+	}
+	ratio := 0.0
+	if totals.input > 0 {
+		ratio = float64(totals.cached) / float64(totals.input)
+	}
+	logger.InfoContext(ctx, "task cache summary",
+		"requests", totals.requests,
+		"input_tokens", totals.input,
+		"cached_tokens", totals.cached,
+		"miss_tokens", totals.miss,
+		"hit_ratio", math.Round(ratio*1000)/1000,
+		"continued", totals.continued,
+		"truncated_tool_outputs", totals.trims,
+		"first_request_miss_tokens", totals.firstMiss,
+		"max_sent_bytes", totals.maxSent,
+	)
+}
+
+func (h *History) swap(snapshot cacheWireSnapshot) (cacheWireSnapshot, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i, entry := range h.entries {
+		if entry.fields != nil && entry.thread == snapshot.thread {
+			h.entries[i] = snapshot
+			return entry, true
+		}
+	}
+	h.entries[h.next] = snapshot
+	h.next = (h.next + 1) % len(h.entries)
+	return cacheWireSnapshot{}, false
+}
+
+type cacheWireTraceKey struct{}
+
+type Attempt struct {
+	logger   *slog.Logger
+	history  *History
+	id       string
+	number   int
+	purpose  string
+	thread   string
+	provider string
+	model    string
+	seen     bool
+}
+
+// SetIdentity records which provider and model produced this attempt so the
+// usage line names them.
+func (a *Attempt) SetIdentity(provider, model string) {
+	if a == nil {
+		return
+	}
+	a.provider = provider
+	a.model = model
+}
+
+func (h *History) WithAttempt(ctx context.Context, logger *slog.Logger, id string, number int, purpose, thread string) (context.Context, *Attempt) {
+	if h == nil || !logger.Enabled(ctx, slog.LevelInfo) {
+		return ctx, nil
+	}
+	attempt := &Attempt{logger: logger, history: h, id: id, number: number, purpose: purpose, thread: thread}
+	return context.WithValue(ctx, cacheWireTraceKey{}, attempt), attempt
+}
+
+func ObserveRequest(request *http.Request, body map[string]json.RawMessage) {
+	ObserveRequestHeaders(request.Context(), request.Header, body)
+}
+
+// ObserveRequestHeaders traces a request from its context, headers, and JSON
+// body, so a provider can be observed without holding the transport request.
+func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[string]json.RawMessage) {
+	attempt, _ := ctx.Value(cacheWireTraceKey{}).(*Attempt)
+	if attempt == nil || attempt.seen {
+		return
+	}
+	thread := headers.Get("thread-id")
+	if thread == "" {
+		thread = attempt.thread
+	}
+	if thread == "" {
+		return
+	}
+	snapshot := cacheWireSnapshot{
+		thread: sha256.Sum256([]byte(thread + "\x00" + attempt.purpose)),
+		fields: make(map[string]cacheDigest, len(cacheWireFields)+len(cacheWireHeaders)),
+	}
+	for _, field := range cacheWireFields {
+		snapshot.fields[field] = sha256.Sum256(body[field])
+	}
+	for _, header := range cacheWireHeaders {
+		snapshot.fields[header] = sha256.Sum256([]byte(headers.Get(header)))
+	}
+	var items []json.RawMessage
+	if input := body["input"]; len(input) > 0 && input[0] == '[' {
+		if json.Unmarshal(input, &items) != nil {
+			return
+		}
+	} else if len(input) > 0 && string(input) != "null" {
+		items = []json.RawMessage{input}
+	}
+	snapshot.count = len(items)
+	snapshot.input = make([]cacheDigest, 0, min(len(items), cacheTraceItems))
+	for _, item := range items[:min(len(items), cacheTraceItems)] {
+		snapshot.input = append(snapshot.input, sha256.Sum256(item))
+	}
+	previous, compared := attempt.history.swap(snapshot)
+	var changes []string
+	common := 0
+	if compared {
+		for _, fields := range [][]string{cacheWireFields, cacheWireHeaders} {
+			for _, field := range fields {
+				if previous.fields[field] != snapshot.fields[field] {
+					changes = append(changes, field)
+				}
+			}
+		}
+		for common < min(len(previous.input), len(snapshot.input)) &&
+			previous.input[common] == snapshot.input[common] {
+			common++
+		}
+	}
+	attempt.seen = true
+	attempt.logger.InfoContext(ctx, "model cache wire request",
+		"request_id", attempt.id, "attempt", attempt.number,
+		"purpose", attempt.purpose,
+		"compared", compared, "changed", changes, "input_items", snapshot.count,
+		"previous_input_items", previous.count, "common_input_items", common,
+		"turn_state", shortDigest(snapshot.fields["x-codex-turn-state"]),
+		"cache_key", shortDigest(snapshot.fields["prompt_cache_key"]),
+		"prefix_comparison_limited", common == cacheTraceItems && min(previous.count, snapshot.count) > cacheTraceItems)
+}
+
+// shortDigest renders a stable short fingerprint so transport evidence can be
+// correlated without logging header values.
+func shortDigest(digest cacheDigest) string {
+	return hex.EncodeToString(digest[:4])
+}
+
+func (a *Attempt) LogUsage(ctx context.Context, response *model.ModelResponse) {
+	if a == nil || !a.seen || response == nil || response.Usage.InputTokens <= 0 {
+		return
+	}
+	usage := response.Usage
+	a.history.recordUsage(usage.InputTokens, usage.InputTokensDetails.CachedTokens)
+	a.logger.InfoContext(ctx, "model cache wire usage",
+		"request_id", a.id, "attempt", a.number,
+		"provider", a.provider, "model", a.model,
+		"input_tokens", usage.InputTokens, "cached_tokens", usage.InputTokensDetails.CachedTokens,
+		"cache_write_tokens", usage.InputTokensDetails.CacheWriteTokens)
+}
+
+// ObservePayload records the size of the request components so an oversized
+// body can be attributed to the input, the tool declarations, or the prompt.
+func ObservePayload(request *http.Request, inputBytes, toolsBytes, instructionsBytes int) {
+	ObservePayloadHeaders(request.Context(), inputBytes, toolsBytes, instructionsBytes)
+}
+
+// ObservePayloadHeaders reports component sizes without holding the transport
+// request.
+func ObservePayloadHeaders(ctx context.Context, inputBytes, toolsBytes, instructionsBytes int) {
+	attempt, _ := ctx.Value(cacheWireTraceKey{}).(*Attempt)
+	if attempt == nil {
+		return
+	}
+	attempt.logger.InfoContext(ctx, "model cache payload",
+		"request_id", attempt.id, "attempt", attempt.number,
+		"input_bytes", inputBytes, "tools_bytes", toolsBytes, "instructions_bytes", instructionsBytes)
+}
+
+func ObserveTransport(request *http.Request, transport string, continued bool, items, bytes int) {
+	ObserveTransportHeaders(request.Context(), transport, continued, items, bytes,
+		request.Header.Get("x-codex-turn-state"))
+}
+
+// ObserveTransportHeaders records the transport without holding the request.
+func ObserveTransportHeaders(ctx context.Context, transport string, continued bool, items, bytes int, turnState string) {
+	attempt, _ := ctx.Value(cacheWireTraceKey{}).(*Attempt)
+	if attempt == nil {
+		return
+	}
+	attempt.history.recordTransport(continued, bytes)
+	attrs := []slog.Attr{
+		slog.String("request_id", attempt.id), slog.Int("attempt", attempt.number),
+		slog.String("transport", transport), slog.Bool("continued", continued), slog.Int("sent_bytes", bytes),
+		slog.String("turn_state", shortDigest(sha256.Sum256([]byte(turnState)))),
+	}
+	if items >= 0 {
+		attrs = append(attrs, slog.Int("sent_items", items))
+	}
+	attempt.logger.LogAttrs(ctx, slog.LevelInfo, "model cache transport", attrs...)
+}

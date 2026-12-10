@@ -12,13 +12,25 @@ import (
 // ConversationState is host-owned state saved atomically with the conversation.
 // It is never inferred from user-authored message text.
 type ConversationState struct {
-	Categories  []string           `json:"categories,omitempty"`
-	HostContext string             `json:"host_context,omitempty"`
-	LastRequest model.RequestTrace `json:"last_request,omitzero"`
+	Categories    []string            `json:"categories,omitempty"`
+	SelectedTools map[string][]string `json:"selected_tools,omitempty"`
+	HostContext   string              `json:"host_context,omitempty"`
+	LastRequest   model.RequestTrace  `json:"last_request,omitzero"`
 }
 
 func (s State) ConversationState() ConversationState {
-	return ConversationState{Categories: append([]string(nil), s.SelectedCategories...), HostContext: s.HostContext, LastRequest: s.LastRequest}
+	out := ConversationState{
+		Categories:  append([]string(nil), s.SelectedCategories...),
+		HostContext: s.HostContext,
+		LastRequest: s.LastRequest,
+	}
+	if len(s.SelectedTools) > 0 {
+		out.SelectedTools = make(map[string][]string, len(s.SelectedTools))
+		for category, names := range s.SelectedTools {
+			out.SelectedTools[category] = append([]string(nil), names...)
+		}
+	}
+	return out
 }
 
 const stableInstructions = `You are Lune, an autonomous coding agent. Use available tools to fulfill the user's request accurately, directly, and efficiently. Reply in the same language as the user's prompt. When the user provides or references specific file or directory paths, inspect them directly using local file tools (e.g. list_dir, read_file) before searching elsewhere or making assumptions.`

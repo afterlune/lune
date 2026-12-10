@@ -414,13 +414,13 @@ type cacheCapableRequester struct {
 	*graphScriptedRequester
 }
 
-func (cacheCapableRequester) PromptCacheCapabilities() model.PromptCacheCapabilities {
+func (cacheCapableRequester) PromptCacheCapabilities(string) model.PromptCacheCapabilities {
 	return model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true}
 }
 
 func TestUsageTrackingRequesterForwardsPromptCacheCapabilities(t *testing.T) {
 	tracked := NewUsageTrackingRequester(cacheCapableRequester{graphScriptedRequester: &graphScriptedRequester{}}, "lead", "profile", "chatgpt:account", "gpt-6-luna")
-	capabilities := tracked.PromptCacheCapabilities()
+	capabilities := tracked.PromptCacheCapabilities("gpt-6-luna")
 	if !capabilities.Key || !capabilities.SessionAffinity || !capabilities.AppendOnlyTools {
 		t.Fatalf("capabilities = %#v", capabilities)
 	}

@@ -66,7 +66,7 @@ var extremeDangerCommandPatterns = []*regexp.Regexp{
 }
 
 func (CommandTool) Definition() model.FunctionTool {
-	return functionDefinition("command", "Run a non-interactive workspace command with bounded output. For a service the user wants to keep running, set background=true and keep the process in the foreground; it remains managed by this session after the task ends. Poll command_status for readiness, or stop it with command_stop.", commandSchema)
+	return functionDefinition("command", "Run a non-interactive workspace command with bounded output (400 lines / 4 KB; the rest is written to a file and linked). For large results prefer rg, head, or sed -n, or write to a file and read the slices you need. For a service the user wants to keep running, set background=true and keep the process in the foreground; it remains managed by this session after the task ends. Poll command_status for readiness, or stop it with command_stop.", commandSchema)
 }
 
 func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
@@ -149,6 +149,11 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if err != nil {
 			return Result{Err: err}
 		}
+		budgeted, truncated := budgetOutput(ctx, output.Output, commandOutputLimit, true)
+		if truncated {
+			publictool.NotifyOutputTruncated(ctx, len(output.Output))
+		}
+		output.Output = budgeted
 		data, err := json.Marshal(output)
 		return Result{Output: string(data), Err: err, Details: &publictool.ExecutionDetails{Command: &output}}
 	}
@@ -174,17 +179,23 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		status = publictool.CommandFailed
 	}
 	details := &publictool.ExecutionDetails{Command: &publictool.CommandOutput{Command: publictool.CommandInfo{Command: args.Command, InvocationID: publictool.InvocationID(ctx), Status: status, ExitCode: result.ExitCode}, Output: result.Output}}
+	modelOutput, truncated := budgetOutput(ctx, result.Output, commandOutputLimit, true)
+	details.Truncated = truncated
+	if truncated {
+		details.OriginalBytes = len(result.Output)
+		publictool.NotifyOutputTruncated(ctx, len(result.Output))
+	}
 	if commandCtx.Err() != nil {
-		return Result{Details: details, Output: result.Output, Err: fmt.Errorf("command stopped: %w", commandCtx.Err())}
+		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("command stopped: %w", commandCtx.Err())}
 	}
 	if err != nil {
 		var blocker *publictool.ExecutionBlockerError
 		if errors.As(err, &blocker) {
 			return Result{Err: blocker}
 		}
-		return Result{Details: details, Output: result.Output, Err: fmt.Errorf("run sandboxed command: %w", err)}
+		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("run sandboxed command: %w", err)}
 	}
-	return Result{Output: result.Output, Details: details}
+	return Result{Output: modelOutput, Details: details}
 }
 
 func highRiskCommandReason(command string) string {

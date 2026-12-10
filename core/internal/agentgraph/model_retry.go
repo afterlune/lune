@@ -65,6 +65,8 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		}
 		trace.Attempt = attempt
 		attemptCtx := model.WithRequestTrace(ctx, trace)
+		attemptCtx, cacheWire := a.options.CacheWire.WithAttempt(attemptCtx, a.options.Logger, trace.ID, trace.Attempt, string(model.UsagePurposeFromContext(ctx)), threadCacheID(state))
+		cacheWire.SetIdentity(state.Provider, request.Model)
 		a.options.Logger.InfoContext(ctx, "model request attempt", "session_run_id", state.RunID, "execution_id", state.ExecutionID, "agent_id", state.AgentID, "request_id", trace.ID, "attempt", attempt, "instructions_hash", trace.Instructions, "tools_hash", trace.Tools, "history_hash", trace.History, "local_changes", trace.Changes)
 		var response *model.ModelResponse
 		var err error
@@ -73,6 +75,7 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		} else {
 			response, err = requester.CreateResponse(attemptCtx, request)
 		}
+		cacheWire.LogUsage(attemptCtx, response)
 		if err == nil && response != nil && response.Status == "failed" {
 			if response.Error != nil {
 				err = model.ResponseFailure(response.Error)

@@ -3,9 +3,11 @@ package responses
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -231,7 +233,7 @@ func TestChatGPTResponsesCacheAffinityAndTurnState(t *testing.T) {
 	}))
 	defer server.Close()
 
-	provider := New("chatgpt:account", "token", server.URL, server.Client())
+	provider := NewChatGPT("chatgpt:account", "token", server.URL, server.Client())
 	capabilities := provider.PromptCacheCapabilities(model.ModelProfile{Model: "gpt-6-luna"})
 	if !capabilities.Key || !capabilities.SessionAffinity || !capabilities.AppendOnlyTools {
 		t.Fatalf("capabilities = %#v", capabilities)
@@ -250,6 +252,48 @@ func TestChatGPTResponsesCacheAffinityAndTurnState(t *testing.T) {
 	}
 }
 
+func TestOfficialOpenAICacheUsesEndpointAndActualModel(t *testing.T) {
+	request := model.ModelRequest{
+		Model: "gpt-6.2-sol", Instructions: "fixed instructions",
+		Input:       model.NewResponseInputText("user input"),
+		PromptCache: &model.PromptCacheHint{Key: "stable"},
+	}
+	for _, test := range []struct {
+		name, endpoint string
+		official       bool
+	}{
+		{"openai-responses", "https://api.openai.com/v1/responses", true},
+		{"profile-alias", "https://API.OPENAI.COM:443/v1/responses", true},
+		{"openai", "https://api.openai.com.example.test/v1/responses", false},
+		{"openai", "http://api.openai.com/v1/responses", false},
+		{"chatgpt:looks-native", "https://example.test/responses", false},
+	} {
+		provider := New(test.name, "", test.endpoint, nil)
+		capabilities := provider.PromptCacheCapabilities(model.ModelProfile{Model: request.Model})
+		if capabilities.SessionAffinity || capabilities.Key != test.official || capabilities.AppendOnlyTools != test.official {
+			t.Fatalf("%s: unexpected capabilities: %+v", test.endpoint, capabilities)
+		}
+		wire := provider.wireRequest(request)
+		if !test.official {
+			if wire.PromptCacheKey != "" || wire.Instructions != request.Instructions || wire.Input != request.Input {
+				t.Fatalf("%s: changed a third-party request: %+v", test.endpoint, wire)
+			}
+			continue
+		}
+		prefix, err := json.Marshal(wire.Input.Items[0])
+		if err != nil || wire.Instructions != "" || wire.PromptCacheKey != "stable" ||
+			!strings.Contains(string(prefix), `"role":"developer"`) ||
+			!strings.Contains(string(prefix), `"type":"input_text"`) || len(wire.Input.Items) != 2 || *request.Input.Text != "user input" {
+			t.Fatalf("%s: unexpected wire prefix %s: %+v, %v", test.endpoint, prefix, wire, err)
+		}
+		older := request
+		older.Model = "gpt-5.5"
+		if wire := provider.wireRequest(older); wire.Instructions != older.Instructions || wire.PromptCacheKey != "stable" {
+			t.Fatalf("%s: unexpected older model request: %+v", test.endpoint, wire)
+		}
+	}
+}
+
 func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("session-id") != "" || r.Header.Get("thread-id") != "" || r.Header.Get("x-codex-turn-state") != "" {
@@ -258,6 +302,7 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 		var body struct {
 			PromptCacheKey json.RawMessage `json:"prompt_cache_key"`
 			Input          json.RawMessage `json:"input"`
+			Instructions   string
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
@@ -265,10 +310,13 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 		if len(body.PromptCacheKey) != 0 {
 			t.Fatalf("DeepSeek received prompt_cache_key: %s", body.PromptCacheKey)
 		}
+		if body.Instructions != "fixed instructions" {
+			t.Fatalf("DeepSeek instructions = %q", body.Instructions)
+		}
 		if strings.Contains(string(body.Input), `"additional_tools"`) || strings.Contains(string(body.Input), `"read_file"`) {
 			t.Fatalf("DeepSeek received OpenAI-only tool additions: %s", body.Input)
 		}
-		_, _ = io.WriteString(w, `{"id":"resp-deepseek","object":"response","status":"completed","model":"deepseek-flash","output":[],"usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}`)
+		_, _ = io.WriteString(w, `{"id":"resp-deepseek","object":"response","status":"completed","model":"deepseek-flash","output":[],"usage":{"input_tokens":256,"input_tokens_details":{"cached_tokens":192},"output_tokens":1,"total_tokens":257}}`)
 	}))
 	defer server.Close()
 
@@ -277,8 +325,8 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 	if capabilities != (model.PromptCacheCapabilities{}) {
 		t.Fatalf("DeepSeek capabilities = %#v", capabilities)
 	}
-	_, err := provider.CreateResponse(context.Background(), model.ModelRequest{
-		Model: "deepseek-flash",
+	response, err := provider.CreateResponse(context.Background(), model.ModelRequest{
+		Model: "deepseek-flash", Instructions: "fixed instructions",
 		Input: model.NewResponseInputItems(
 			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("hello")},
 			model.InputAdditionalTools{Role: model.RoleDeveloper, Tools: []model.ResponseTool{
@@ -289,5 +337,24 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 	}, model.ModelProfile{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if response.Usage.InputTokensDetails.CachedTokens != 192 {
+		t.Fatalf("DeepSeek usage = %+v", response.Usage)
+	}
+}
+
+func TestCompactEndpointServerErrorFallsBackToLocal(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented, 550, http.StatusBadGateway} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Error(w, "no compact route", status)
+			}))
+			defer server.Close()
+			provider := New("vendor", "key", server.URL, server.Client())
+			_, err := provider.CompactResponse(context.Background(), internalmodel.ModelRequest{Model: "m", Instructions: "compact"}, internalmodel.ModelProfile{Model: "m"})
+			if !errors.Is(err, internalmodel.ErrCompactionUnsupported) {
+				t.Fatalf("status %d error = %v, want ErrCompactionUnsupported", status, err)
+			}
+		})
 	}
 }

@@ -114,6 +114,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			if !contains(state.SelectedCategories, category) {
 				state.SelectedCategories = append(state.SelectedCategories, category)
 			}
+			rememberSelectedTool(&state, category, call.Name)
 			state.VisibleTools = append(state.VisibleTools, call.Name)
 			a.options.Logger.InfoContext(ctx, "tool category automatically discovered", "tool", call.Name, "category", category, "call_id", call.CallID)
 		}
@@ -164,7 +165,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			permissionMode = a.options.CurrentPermissionMode()
 		}
 		categories := a.visibleCategories(state, permissionMode, state.PlanMode)
-		category, err := model.ParseCategorySelection(call.Arguments, categories)
+		category, requested, err := model.ParseCategorySelection(call.Arguments, categories)
 		text := "Category selected. Its tools will be available in the next request."
 		if err != nil {
 			a.options.Logger.WarnContext(ctx, "tool category selection rejected",
@@ -176,7 +177,8 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			if !contains(state.SelectedCategories, category) {
 				state.SelectedCategories = append(state.SelectedCategories, category)
 			}
-			a.options.Logger.InfoContext(ctx, "tool category selected", "selected_category", category)
+			text = a.recordToolSelection(&state, category, requested)
+			a.options.Logger.InfoContext(ctx, "tool category selected", "selected_category", category, "requested_tools", requested)
 		}
 		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(text)}
 	default:

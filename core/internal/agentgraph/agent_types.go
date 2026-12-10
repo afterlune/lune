@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/afterlune/lune/core/internal/cachewire"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -38,7 +39,7 @@ type Requester interface {
 }
 
 type PromptCacheRequester interface {
-	PromptCacheCapabilities() model.PromptCacheCapabilities
+	PromptCacheCapabilities(modelID string) model.PromptCacheCapabilities
 }
 
 type StreamingRequester interface {
@@ -118,6 +119,7 @@ type AgentOptions struct {
 	ID                         string
 	Name                       string
 	Logger                     *slog.Logger
+	CacheWire                  *cachewire.History
 	ModelObserver              func(State, string, publicmodel.Failure)
 	retry                      *retryTiming
 	Profile                    string
@@ -238,6 +240,7 @@ type State struct {
 	ContextAtTaskStart       bool                         `json:"context_at_task_start,omitempty"`
 	ContextInsertIndex       int                          `json:"context_insert_index,omitempty"`
 	SelectedCategories       []string                     `json:"selected_categories,omitempty"`
+	SelectedTools            map[string][]string          `json:"selected_tools,omitempty"`
 	PendingApproval          *PendingToolApproval         `json:"pending_approval,omitempty"`
 	ApprovalDecision         publictool.ApprovalDecision  `json:"approval_decision,omitempty"`
 	ApprovalDecisionReady    bool                         `json:"approval_decision_ready,omitempty"`

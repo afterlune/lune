@@ -130,6 +130,7 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 		"This host-provided mode overrides earlier conversation messages.",
 		"<proposed_plan>",
 		"</proposed_plan>",
+		"do not emit a plan block",
 	} {
 		if !strings.Contains(instructions, expected) {
 			t.Errorf("Plan mode instructions missing %q: %s", expected, instructions)

@@ -30,6 +30,12 @@ func cloneState(state State) (State, error) {
 	}
 	clone.LastRequest.Changes = append([]string(nil), state.LastRequest.Changes...)
 	clone.SelectedCategories = append([]string(nil), state.SelectedCategories...)
+	if state.SelectedTools != nil {
+		clone.SelectedTools = make(map[string][]string, len(state.SelectedTools))
+		for category, names := range state.SelectedTools {
+			clone.SelectedTools[category] = append([]string(nil), names...)
+		}
+	}
 	clone.PendingCalls = append([]model.OutputFunctionCall(nil), state.PendingCalls...)
 	clone.VisibleTools = append([]string(nil), state.VisibleTools...)
 	clone.PendingSteeringInputs = make([]SteeringInput, len(state.PendingSteeringInputs))

@@ -149,7 +149,7 @@ Lead Agent 可使用内置的 `ask_user` 工具暂停当前任务，向用户发
 
 Core 支持只读架构规划（Plan）与非交互式计划执行的分离：
 
-1. 规划阶段，模型输出被包裹在 `<proposed_plan>...</proposed_plan>`（或兼容的 `<proposed_plan_end/>`）中的计划内容。
+1. 规划阶段，模型用只读工具调查。只有当请求需要改动工作区时，才输出被包裹在 `<proposed_plan>...</proposed_plan>`（或兼容的 `<proposed_plan_end/>`）中的计划；单纯提问、解释或查资料时直接回答，不产出计划块。
 2. 任务完成后，`TaskResult.ProposedPlan` 提供结构化计划内容。
 3. 宿主确认后通过 `runtime.ImplementPlan` 执行计划：
 

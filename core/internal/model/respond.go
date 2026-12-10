@@ -167,7 +167,7 @@ func (c *Client) RespondWithOptions(ctx context.Context, input *ResponseInput, o
 				return response, ctx.Err()
 			}
 			if isCategorized && call.Name == CategorySelectorName {
-				category, err := ParseCategorySelection(call.Arguments, categories)
+				category, _, err := ParseCategorySelection(call.Arguments, categories)
 				output := ""
 				if err != nil {
 					output = "Category was not changed: " + err.Error()

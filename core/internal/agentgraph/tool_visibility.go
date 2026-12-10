@@ -39,11 +39,19 @@ func (a *Agent) visibleTools(state State, permissionMode string) ([]model.Respon
 	}
 	selectedCategories := state.SelectedCategories
 	for _, cat := range categories {
-		if contains(selectedCategories, cat.Name) {
-			if defs, ok := categoryDefs[cat.Name]; ok {
-				definitions = append(definitions, defs...)
-			}
+		if !contains(selectedCategories, cat.Name) {
+			continue
 		}
+		defs, ok := categoryDefs[cat.Name]
+		if !ok {
+			continue
+		}
+		// A provider that keeps tool declarations in the top-level list still
+		// honours the requested subset, so on-demand loading is not GPT-only.
+		if subset, restricted := state.SelectedTools[cat.Name]; restricted {
+			defs = filterDefinitions(defs, subset)
+		}
+		definitions = append(definitions, defs...)
 	}
 	definitions = addRuntimeTools(definitions)
 	return definitions, toolNames(definitions), nil

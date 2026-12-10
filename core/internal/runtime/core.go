@@ -18,6 +18,7 @@ import (
 	commandruntime "github.com/afterlune/lune/core/internal/command"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/mcpapi"
+	"github.com/afterlune/lune/core/internal/cachewire"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
 	"github.com/afterlune/lune/core/internal/stateformat"
@@ -138,6 +139,7 @@ type runtimeSnapshot struct {
 type Core struct {
 	commands    *commandruntime.Manager
 	logger      *slog.Logger
+	cacheWire   cachewire.History
 	workspace   string
 	stateDir    string
 	registry    *tool.Registry

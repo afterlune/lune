@@ -17,7 +17,7 @@ type scriptedRequester struct {
 	cacheCapabilities model.PromptCacheCapabilities
 }
 
-func (r *scriptedRequester) PromptCacheCapabilities() model.PromptCacheCapabilities {
+func (r *scriptedRequester) PromptCacheCapabilities(string) model.PromptCacheCapabilities {
 	return r.cacheCapabilities
 }
 

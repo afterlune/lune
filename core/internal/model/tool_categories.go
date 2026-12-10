@@ -131,7 +131,7 @@ const (
 )
 
 // CategorySelectorDefinition builds the virtual tool used to reveal one
-// category at a time.
+// category at a time, optionally limited to the named tools.
 func CategorySelectorDefinition(categories []ToolCategory) (FunctionTool, error) {
 	names := make([]string, 0, len(categories))
 	descriptions := make([]string, 0, len(categories))
@@ -148,8 +148,13 @@ func CategorySelectorDefinition(categories []ToolCategory) (FunctionTool, error)
 		Type: "object",
 		Properties: map[string]any{
 			"category": map[string]any{"type": "string", "enum": names},
+			"tools": map[string]any{
+				"type":        "array",
+				"items":       map[string]any{"type": "string"},
+				"description": "Names of tools in this category to reveal. Pass an empty array to reveal every tool in the category.",
+			},
 		},
-		Required:             []string{"category"},
+		Required:             []string{"category", "tools"},
 		AdditionalProperties: false,
 	})
 	if err != nil {
@@ -158,32 +163,47 @@ func CategorySelectorDefinition(categories []ToolCategory) (FunctionTool, error)
 	strict := true
 	return FunctionTool{
 		Name:        CategorySelectorName,
-		Description: "Choose a tool category to reveal its tools. Available categories: " + strings.Join(descriptions, "; "),
+		Description: "Choose a tool category and reveal the tools you need. Pass only the tool names required for the next step; every revealed tool adds to the request. MCP tool names may omit the server prefix. Pass an empty list to reveal the whole category. Available categories: " + strings.Join(descriptions, "; "),
 		Parameters:  parameters,
 		Strict:      &strict,
 	}, nil
 }
 
 // ParseCategorySelection validates the arguments returned for the virtual
-// category selector.
-func ParseCategorySelection(arguments string, categories []ToolCategory) (string, error) {
+// category selector. An empty tool list means the whole category.
+func ParseCategorySelection(arguments string, categories []ToolCategory) (string, []string, error) {
 	var input struct {
-		Category string `json:"category"`
+		Category string   `json:"category"`
+		Tools    []string `json:"tools"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(arguments))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		return "", fmt.Errorf("invalid category selection: %w", err)
+		return "", nil, fmt.Errorf("invalid category selection: %w", err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return "", errors.New("invalid category selection: expected one JSON object")
+		return "", nil, errors.New("invalid category selection: expected one JSON object")
 	}
 	for _, category := range categories {
-		if input.Category == category.Name {
-			return input.Category, nil
+		if input.Category != category.Name {
+			continue
 		}
+		tools := make([]string, 0, len(input.Tools))
+		seen := make(map[string]struct{}, len(input.Tools))
+		for _, name := range input.Tools {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			tools = append(tools, name)
+		}
+		return input.Category, tools, nil
 	}
-	return "", fmt.Errorf("unknown category %q", input.Category)
+	return "", nil, fmt.Errorf("unknown category %q", input.Category)
 }
 
 func responseToolNames(tools []ResponseTool) map[string]struct{} {

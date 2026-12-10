@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/afterlune/lune/core/internal/cachewire"
 	"github.com/afterlune/lune/core/internal/modeltransport"
 	"github.com/afterlune/lune/core/model"
 )
@@ -18,6 +19,7 @@ type Provider struct {
 	apiKey     string
 	endpoint   string
 	httpClient *http.Client
+	chatGPT    bool
 }
 
 // Protocol is the identifier configured for the Responses API adapter.
@@ -36,7 +38,13 @@ type responsesCompactWireRequest struct {
 }
 
 func (p *Provider) wireRequest(request model.ModelRequest) responsesWireRequest {
-	request.Input = normalizeHistoryInput(request.Input, p.supportsAppendOnlyTools(request.Model))
+	appendOnly := p.supportsAppendOnlyTools(request.Model)
+	request.Input = normalizeHistoryInput(request.Input, appendOnly)
+	if appendOnly && request.Instructions != "" &&
+		(request.Input == nil || request.Input.Text == nil || request.Input.Items == nil) {
+		request.Input = prependInstructions(request.Input, request.Instructions)
+		request.Instructions = ""
+	}
 	wire := responsesWireRequest{ResponsesRequest: ResponsesRequest(request)}
 	if p.supportsPromptCacheKey() && request.PromptCache != nil {
 		wire.PromptCacheKey = request.PromptCache.Key
@@ -49,24 +57,26 @@ func (p *Provider) wireRequest(request model.ModelRequest) responsesWireRequest 
 
 func (p *Provider) PromptCacheCapabilities(profile model.ModelProfile) model.PromptCacheCapabilities {
 	cacheKey := p.supportsPromptCacheKey()
-	affinity := cacheKey && p.supportsOpenAIAffinity()
 	return model.PromptCacheCapabilities{
 		Key:             cacheKey,
-		SessionAffinity: affinity,
-		AppendOnlyTools: affinity && supportsAppendOnlyToolsModel(profile.Model),
+		SessionAffinity: p.chatGPT,
+		AppendOnlyTools: p.supportsAppendOnlyTools(profile.Model),
 	}
 }
 
 func (p *Provider) supportsPromptCacheKey() bool {
-	return p.providerID == "openai" || strings.HasPrefix(p.providerID, "chatgpt:")
+	return p.chatGPT || p.isOfficialOpenAI()
 }
 
-func (p *Provider) supportsOpenAIAffinity() bool {
-	return p.supportsPromptCacheKey()
+func (p *Provider) isOfficialOpenAI() bool {
+	endpoint, err := url.Parse(p.endpoint)
+	return err == nil && endpoint.Scheme == "https" && endpoint.User == nil &&
+		strings.EqualFold(endpoint.Hostname(), "api.openai.com") &&
+		(endpoint.Port() == "" || endpoint.Port() == "443")
 }
 
 func (p *Provider) supportsAppendOnlyTools(modelID string) bool {
-	return p.supportsOpenAIAffinity() && supportsAppendOnlyToolsModel(modelID)
+	return p.supportsPromptCacheKey() && supportsAppendOnlyToolsModel(modelID)
 }
 
 func supportsAppendOnlyToolsModel(modelID string) bool {
@@ -78,8 +88,7 @@ func (p *Provider) SupportsFastMode(profile model.ModelProfile) bool {
 }
 
 func (p *Provider) supportsFastModel(modelID string) bool {
-	endpoint, err := url.Parse(p.endpoint)
-	if err != nil || endpoint.Scheme != "https" || !strings.EqualFold(endpoint.Host, "api.openai.com") {
+	if !p.isOfficialOpenAI() {
 		return false
 	}
 	switch modelID {
@@ -90,6 +99,22 @@ func (p *Provider) supportsFastModel(modelID string) bool {
 	default:
 		return false
 	}
+}
+
+// Build a separate wire input so the fixed instructions never enter session history.
+func prependInstructions(input *model.ResponseInput, instructions string) *model.ResponseInput {
+	items := []model.InputItem{model.InputMessage{
+		Role:    model.RoleDeveloper,
+		Content: model.NewMessageContentParts(model.InputText{Text: instructions}),
+	}}
+	if input != nil {
+		if input.Text != nil {
+			items = append(items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(*input.Text)})
+		} else {
+			items = append(items, input.Items...)
+		}
+	}
+	return model.NewResponseInputItems(items...)
 }
 
 func normalizeHistoryInput(source *model.ResponseInput, includeAdditionalTools bool) *model.ResponseInput {
@@ -228,6 +253,13 @@ func New(providerID, apiKey, endpoint string, httpClient *http.Client) *Provider
 	return &Provider{providerID: providerID, apiKey: apiKey, endpoint: endpoint, httpClient: httpClient}
 }
 
+// NewChatGPT creates a Responses provider for an authenticated ChatGPT host adapter.
+func NewChatGPT(providerID, accessToken, endpoint string, httpClient *http.Client) *Provider {
+	provider := New(providerID, accessToken, endpoint, httpClient)
+	provider.chatGPT = true
+	return provider
+}
+
 func responsesHeaders(apiKey, accept string, cache *model.PromptCacheHint, sessionAffinity bool) map[string]string {
 	headers := map[string]string{"Accept": accept}
 	if apiKey != "" {
@@ -248,6 +280,31 @@ func responsesHeaders(apiKey, accept string, cache *model.PromptCacheHint, sessi
 	return headers
 }
 
+// marshalWire encodes the request once and, for providers Lune does not trace
+// through a custom transport, records the same cache diagnostics that the
+// ChatGPT sign-in path produces.
+func (p *Provider) marshalWire(ctx context.Context, headers map[string]string, wire responsesWireRequest) (json.RawMessage, error) {
+	data, err := json.Marshal(wire)
+	if err != nil {
+		return nil, fmt.Errorf("encode %s Responses request: %w", p.providerID, err)
+	}
+	if p.chatGPT {
+		return data, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return data, nil
+	}
+	traced := make(http.Header, len(headers))
+	for name, value := range headers {
+		traced.Set(name, value)
+	}
+	cachewire.ObserveRequestHeaders(ctx, traced, fields)
+	cachewire.ObservePayloadHeaders(ctx, len(fields["input"]), len(fields["tools"]), len(fields["instructions"]))
+	cachewire.ObserveTransportHeaders(ctx, "sse", false, -1, len(data), traced.Get("x-codex-turn-state"))
+	return data, nil
+}
+
 func (p *Provider) Name() string { return p.providerID }
 
 func (p *Provider) CreateResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
@@ -258,11 +315,16 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 	}
 	request.Stream = false
 	wire := p.wireRequest(request)
-	response, err := modeltransport.PostJSON(ctx, p.httpClient, p.endpoint, responsesHeaders(p.apiKey, "application/json", request.PromptCache, p.supportsOpenAIAffinity()), wire)
+	headers := responsesHeaders(p.apiKey, "application/json", request.PromptCache, p.chatGPT)
+	body, err := p.marshalWire(ctx, headers, wire)
+	if err != nil {
+		return nil, err
+	}
+	response, err := modeltransport.PostJSON(ctx, p.httpClient, p.endpoint, headers, body)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API: %w", p.providerID, err)
 	}
-	body, err := modeltransport.ResponseBody(response)
+	body, err = modeltransport.ResponseBody(response)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +358,11 @@ func (p *Provider) CompactResponse(ctx context.Context, request model.ModelReque
 	if err != nil {
 		return nil, err
 	}
-	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented {
+	// Endpoints that do not implement the compact route answer with 404/405/501,
+	// and gateways in front of them often answer 5xx. Either way the runtime can
+	// fall back to local compaction, so neither is fatal.
+	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed ||
+		response.StatusCode == http.StatusNotImplemented || response.StatusCode >= http.StatusInternalServerError {
 		return nil, fmt.Errorf("%w: %s Responses compact endpoint returned HTTP %d", model.ErrCompactionUnsupported, p.providerID, response.StatusCode)
 	}
 	if err := modeltransport.HTTPStatusError(response, body, p.providerID+" Responses compact endpoint"); err != nil {
@@ -320,7 +386,12 @@ func (p *Provider) StreamResponse(ctx context.Context, request model.ModelReques
 	}
 	request.Stream = true
 	wire := p.wireRequest(request)
-	response, err := modeltransport.PostJSON(ctx, modeltransport.StreamClient(ctx, p.httpClient), p.endpoint, responsesHeaders(p.apiKey, "text/event-stream", request.PromptCache, p.supportsOpenAIAffinity()), wire)
+	headers := responsesHeaders(p.apiKey, "text/event-stream", request.PromptCache, p.chatGPT)
+	body, err := p.marshalWire(ctx, headers, wire)
+	if err != nil {
+		return nil, err
+	}
+	response, err := modeltransport.PostJSON(ctx, modeltransport.StreamClient(ctx, p.httpClient), p.endpoint, headers, body)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API stream: %w", p.providerID, err)
 	}

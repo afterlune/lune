@@ -3,9 +3,11 @@ package tool
 // ExecutionDetails carries transient execution facts for hosts. It is not part
 // of model output and must not be written to the runtime event log.
 type ExecutionDetails struct {
-	Output  string
-	Command *CommandOutput
-	Changes []FileChange
+	Output        string
+	Command       *CommandOutput
+	Changes       []FileChange
+	Truncated     bool
+	OriginalBytes int
 }
 
 type FileChange struct {

@@ -172,7 +172,7 @@ Each question requires a unique nonempty ID and question text; an empty options 
 
 Core supports separating read-only architectural planning from plan execution:
 
-1. During planning, the model outputs an approved plan wrapped in `<proposed_plan>...</proposed_plan>` (or `<proposed_plan>...<proposed_plan_end/>`).
+1. During planning, the model investigates with read-only tools. When the request needs a workspace change it outputs an approved plan wrapped in `<proposed_plan>...</proposed_plan>` (or `<proposed_plan>...<proposed_plan_end/>`); for pure questions, explanations, or lookups it answers directly and emits no plan block.
 2. When the turn completes, `TaskResult.ProposedPlan` contains `*core.ProposedPlan{Text: "..."}`.
 3. The host presents the plan for review and executes it via `runtime.ImplementPlan`:
 

@@ -72,6 +72,30 @@ type Result struct {
 	Err            error
 }
 
+// OutputObserver receives one callback when a tool shortens its model-visible
+// output. Hosts use it to count truncations without parsing tool results.
+type OutputObserver func(originalBytes int)
+
+type outputObserverKey struct{}
+
+func WithOutputObserver(ctx context.Context, observer OutputObserver) context.Context {
+	if observer == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, outputObserverKey{}, observer)
+}
+
+// NotifyOutputTruncated reports that a tool trimmed its output before the
+// result reached the model.
+func NotifyOutputTruncated(ctx context.Context, originalBytes int) {
+	if ctx == nil {
+		return
+	}
+	if observer, ok := ctx.Value(outputObserverKey{}).(OutputObserver); ok && observer != nil {
+		observer(originalBytes)
+	}
+}
+
 func (r Result) Text() string {
 	if r.Err == nil {
 		return r.Output

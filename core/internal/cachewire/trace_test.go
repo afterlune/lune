@@ -1,0 +1,99 @@
+package cachewire
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"testing"
+
+	"github.com/afterlune/lune/core/model"
+)
+
+func TestWireTraceRecognizesRebuiltHistory(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	var history History
+	observe := func(id, thread, input string) {
+		t.Helper()
+		ctx, _ := history.WithAttempt(context.Background(), logger, id, 1, "main", thread)
+		request, err := http.NewRequestWithContext(ctx, "POST", "http://localhost/responses", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("thread-id", thread)
+		ObserveRequest(request, map[string]json.RawMessage{"input": json.RawMessage(input)})
+	}
+	observe("original", "lead", `[{"type":"message","content":"fixed"},{"type":"message","content":"old"}]`)
+	observe("child", "child", `[{"type":"message","content":"unrelated"}]`)
+	observe("compacted", "lead", `[{"type":"message","content":"fixed"},{"type":"compaction","encrypted_content":"replacement"}]`)
+
+	lines := bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n"))
+	if len(lines) != 3 {
+		t.Fatalf("got %d entries, want 3", len(lines))
+	}
+	var trace struct {
+		ID       string `json:"request_id"`
+		Compared bool   `json:"compared"`
+		Previous int    `json:"previous_input_items"`
+		Common   int    `json:"common_input_items"`
+	}
+	if err := json.Unmarshal(lines[2], &trace); err != nil {
+		t.Fatal(err)
+	}
+	if trace.ID != "compacted" || !trace.Compared || trace.Previous != 2 || trace.Common != 1 {
+		t.Fatalf("compaction did not show a shortened prefix: %+v", trace)
+	}
+}
+
+func TestTaskSummaryAggregatesOneTask(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	var history History
+	ctx, attempt := history.WithAttempt(context.Background(), logger, "req-1", 1, "main", "lead")
+	if attempt == nil {
+		t.Fatal("attempt was not created")
+	}
+	request, err := http.NewRequestWithContext(ctx, "POST", "http://localhost/responses", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("thread-id", "lead")
+	ObserveRequest(request, map[string]json.RawMessage{"input": json.RawMessage(`[{"type":"message"}]`)})
+	attempt.LogUsage(ctx, &model.ModelResponse{Usage: model.ResponseUsage{
+		InputTokens: 1000, InputTokensDetails: model.TokenInputDetails{CachedTokens: 750},
+	}})
+	ObserveTransport(request, "websocket", true, 2, 4096)
+	history.RecordToolTruncation()
+	logs.Reset()
+
+	history.LogSummary(context.Background(), logger)
+	line := bytes.TrimSpace(logs.Bytes())
+	var summary struct {
+		Message   string  `json:"msg"`
+		Requests  int     `json:"requests"`
+		Input     int64   `json:"input_tokens"`
+		Cached    int64   `json:"cached_tokens"`
+		Miss      int64   `json:"miss_tokens"`
+		Ratio     float64 `json:"hit_ratio"`
+		Continued int     `json:"continued"`
+		Trims     int     `json:"truncated_tool_outputs"`
+		FirstMiss int64   `json:"first_request_miss_tokens"`
+		MaxSent   int     `json:"max_sent_bytes"`
+	}
+	if err := json.Unmarshal(line, &summary); err != nil {
+		t.Fatalf("summary line %q: %v", line, err)
+	}
+	if summary.Message != "task cache summary" || summary.Requests != 1 || summary.Input != 1000 ||
+		summary.Cached != 750 || summary.Miss != 250 || summary.Ratio != 0.75 ||
+		summary.Continued != 1 || summary.Trims != 1 || summary.MaxSent != 4096 || summary.FirstMiss != 250 {
+		t.Fatalf("summary = %+v", summary)
+	}
+
+	logs.Reset()
+	history.LogSummary(context.Background(), logger)
+	if bytes.TrimSpace(logs.Bytes()) != nil {
+		t.Fatalf("counters were not reset: %s", logs.Bytes())
+	}
+}

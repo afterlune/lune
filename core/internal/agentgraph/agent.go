@@ -191,6 +191,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 		return nil, graph.Result[State]{Status: graph.StatusFailed}, err
 	}
 	state.SelectedCategories = append([]string(nil), taskOptions.Conversation.Categories...)
+	a.restoreSelectedTools(&state, taskOptions.Conversation.SelectedTools)
 	state.HostContext = taskOptions.Conversation.HostContext
 	state.LastRequest = taskOptions.Conversation.LastRequest
 	state.ContextAtTaskStart = true

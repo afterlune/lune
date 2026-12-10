@@ -48,6 +48,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 	agent, err := agentgraph.NewWithOptions(requester, c.registry, agentgraph.AgentOptions{
 		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
 		Logger: c.logger, ActiveCommands: activeCommands, StopCommands: stopCommands,
+		CacheWire: &c.cacheWire,
 		LoadSteeringInputs: func(ctx context.Context, executionID string, finalizing bool) ([]agentgraph.SteeringInput, error) {
 			return c.loadSteeringInputs(ctx, taskState.SessionID, executionID, finalizing)
 		},

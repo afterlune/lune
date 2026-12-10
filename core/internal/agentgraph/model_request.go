@@ -124,9 +124,16 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	if permissionMode == "" && a.options.CurrentPermissionMode != nil {
 		permissionMode = a.options.CurrentPermissionMode()
 	}
+	activeModel := state.ModelOverride
+	if activeModel == "" {
+		activeModel = state.Model
+	}
+	if activeModel == "" {
+		activeModel = a.options.Model
+	}
 	promptCacheCapabilities := model.PromptCacheCapabilities{}
 	if capability, ok := requester.(PromptCacheRequester); ok {
-		promptCacheCapabilities = capability.PromptCacheCapabilities()
+		promptCacheCapabilities = capability.PromptCacheCapabilities(activeModel)
 	}
 	state.AppendOnlyTools = promptCacheCapabilities.AppendOnlyTools
 	topLevelTools, visibleNames, err := a.requestTools(state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
@@ -134,18 +141,12 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		return a.failTask(state, err)
 	}
 	request := model.ModelRequest{
-		Model:    state.Model,
+		Model:    activeModel,
 		Tools:    topLevelTools,
 		FastMode: state.FastMode && !state.TeamBranch,
 	}
-	if state.ModelOverride != "" {
-		request.Model = state.ModelOverride
-	}
 	if state.ReasoningEffort != "" {
 		request.Reasoning = &model.ReasoningConfig{Effort: state.ReasoningEffort}
-	}
-	if request.Model == "" {
-		request.Model = a.options.Model
 	}
 	var systemPrompt string
 	state, systemPrompt, err = a.prepareHostContext(ctx, state, permissionMode, visibleNames)
@@ -154,8 +155,8 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	}
 	if promptCacheCapabilities.AppendOnlyTools {
 		a.ensureToolAdditions(&state, permissionMode)
-		request.ToolChoice = allowedToolsChoice(visibleNames)
 	}
+	a.budgetToolOutputBatch(ctx, &state)
 	request.Input = model.NewResponseInputItems(state.History.Items...)
 	request.Instructions = systemPrompt
 	compactionThreshold := int64(0)
@@ -234,6 +235,9 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	sendIndex := 0
 	taskID := publictool.CallIdentityFromContext(ctx).TaskID
 	sendRequest := func(request *model.ModelRequest) (*model.ModelResponse, error) {
+		if promptCacheCapabilities.AppendOnlyTools {
+			request.ToolChoice = appendOnlyToolChoice(request.Input, visibleNames)
+		}
 		request.PromptCache = requestPromptCacheHint(state, *request, visibleNames, forkCachePrefixValid)
 		sendIndex++
 		requestID := fmt.Sprintf("%s:%s:%d", state.ExecutionID, call.CallID, sendIndex)

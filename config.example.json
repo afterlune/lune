@@ -4,8 +4,7 @@
       "deepseek": {
         "protocol": "responses",
         "baseURL": "https://api.deepseek.com",
-        "apiKey": "",
-        "serverCompaction": true
+        "apiKey": ""
       },
       "openai-responses": {
         "protocol": "responses",
