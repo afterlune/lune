@@ -28,7 +28,7 @@ Run `lune` to open the terminal. If you have no usable model yet, choose **Use C
 
 ChatGPT needs an eligible plan and consent to use its allowance. OpenRouter charges your OpenRouter balance. `/model` changes the active model and `/logout` disconnects an account. Lune remembers connected accounts. On Linux and macOS, when the system keyring cannot save a new connection, Lune saves it in an owner-only file under the user configuration directory. The file is protected by filesystem permissions.
 
-If you already use an API key, keep your existing `config.json`. For manual setup, look up `models.defaultProfile` in `models.profiles`, then fill in the matching provider under `models.providers`. Use `apiKeyEnv` to read the key from an environment variable. See the [credential guide](maintenance.md#用户配置与凭证).
+If you already use an API key, keep your existing `config.json`. For manual setup, look up `models.defaultProfile` in `models.profiles`, then fill in the matching provider under `models.providers`. Use `apiKeyEnv` to read the key from an environment variable. See the [credential guide](maintenance.md#user-configuration-and-credentials).
 
 Browser login is available in the local terminal interface. Configure model keys separately in Web or desktop settings.
 

@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/afterlune/lune/main/scripts/install
 
 ChatGPT 需要可用的套餐，并由你授权使用额度。OpenRouter 使用你自己的账户余额。用 `/model` 切换模型，用 `/logout` 退出登录。Lune 会记住已连接的账号。在 Linux 和 macOS 上，如果系统凭据库无法保存新连接，Lune 会将授权保存到用户配置目录下、仅当前用户可读写的文件中，由文件权限保护。
 
-已经在用 API Key 的用户可以继续使用原来的 `config.json`。手工配置时，在 `models.profiles` 中找到 `models.defaultProfile` 对应的模型，然后在 `models.providers` 里填写对应供应商的设置。可用 `apiKeyEnv` 从环境变量读取密钥。见[凭证配置](maintenance.md#用户配置与凭证)。
+已经在用 API Key 的用户可以继续使用原来的 `config.json`。手工配置时，在 `models.profiles` 中找到 `models.defaultProfile` 对应的模型，然后在 `models.providers` 里填写对应供应商的设置。可用 `apiKeyEnv` 从环境变量读取密钥。见[凭证配置](maintenance.zh-CN.md#用户配置与凭证)。
 
 浏览器登录目前在本机终端界面可用。Web 和桌面继续在各自的设置里配置模型密钥。
 

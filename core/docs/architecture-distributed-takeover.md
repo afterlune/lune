@@ -1,60 +1,61 @@
-# Lune Core 单机零依赖与集群崩溃接管架构设计
+# Lune Core: zero-dependency single node and cluster crash takeover
 
-[文档索引](../../docs/README.md) · [宿主装配示例](#5-宿主装配示例)
+[简体中文](architecture-distributed-takeover.zh-CN.md) · [Documentation](../../docs/README.md) · [Host assembly example](#5-host-assembly-example)
 
-本文档确立 `Lune Core` 从“单机嵌入式 Agent 运行时”向“集群可水平扩展且崩溃可完整接管”演进的设计边界与实施路线。
-
----
-
-## 1. 两条不可动摇的架构基线
-
-1. **单机形态保留二进制 0 外部依赖**：不配置任何外部数据库或中间件时，`core.New` 默认装配本地 SQLite、内存事件总线和进程内执行锁，单个二进制即可开箱即用，并在本机进程崩溃重启后完整恢复运行。
-2. **集群形态以“Worker 崩溃后可完整接管、不丢信息”为基础**：无论 Worker 崩溃后在本节点重启，还是由另一台健康 Worker 接替推进，会话历史、队列状态、工具审批、Graph 检查点、工具调用幂等记录、用量和持久事件均不丢失、不重复执行副作用、不发生旧 Worker 脑裂覆盖。
+This document sets the design boundaries and rollout path for moving `Lune Core` from an embedded single-node agent runtime to a horizontally scalable cluster that can fully take over after a crash.
 
 ---
 
-## 2. 保证“崩溃可完整接管”的 5 条硬不变量
+## 1. Two non-negotiable baselines
 
-1. **零内存真相源（All Durable State in Store）**
-   - 队列（`queued_turn_inputs`）、steering 注入、**工具审批（`ToolApprovalContinuation` + `graph_resume_inputs`）**、用户问答（`UserQuestionContinuation`）、Graph 检查点、工具调用幂等记录（`tool_invocations`）、带单调 `cursor` 的持久事件、会话授权与路径授权、Goal、用量以及模型协议私有恢复状态（如 Gemini 签名），全部持久化在存储层。
-   - **Redis/Valkey 绝不持有唯一副本**：即使 Redis 与 Worker 同时崩溃重启，任务信息零丢失——Worker 重报心跳，网关由持久租约重建路由，客户端凭 DB `cursor` 回放补齐所有持久事件。
-2. **审批与长等待彻底 Checkpoint 化**
-   - 工具审批与用户问答一样通过 `luneGraph` `graph.Wait` + Continuation 挂起并持久化，不再用 goroutine 和进程内存 map 阻塞等待。
-   - 等待审批期间 Worker 立即退出释放并发槽位；无论审批发生在本机重启后，还是跨小时由网关路由至另一台健康 Worker，均能无缝从检查点续跑。
-3. **单一真相源 + `lease_epoch` Fencing（防僵尸 Worker 脏写）**
-   - 集群模式下，会话状态与 `luneGraph` Checkpoint 共用同一个支持 ACID 事务的 PostgreSQL 数据库。每次任务所有权被接管时单调递增 `lease_epoch`。
-   - 所有持久写路径（队列推进、Checkpoint Commit、工具结果落盘、持久事件追加）均校验 `lease_epoch`，从数据库层面拒绝对失权旧 Worker 的迟到写回，而不依赖 Redis 锁的超时假设。
-4. **工具副作用幂等边界与流式 Attempt 隔离**
-   - `Completed` 工具直接复用已持久化的输出（`Recovered: true`），绝不重复执行；崩溃时尚处于 `Running` 的工具转入 `Unknown` 并交由恢复策略决断。
-   - 模型流式输出中途 Worker 崩溃后，接管方重试发起的新一次模型请求携带独立的 `RequestID`（区分 `TaskID` / attempt），避免前端混淆前后两次半截流。
-5. **明确区分 `stateless` 与 `workspace-bound` 的接管边界**
-   - **`stateless`（纯模型 + 远程 API / 远程 MCP）**：无本地文件状态，任意 Worker 崩溃后可由任意健康 Worker 接管并水平扩缩容。
-   - **`workspace-bound`（涉及本地工作树/命令沙箱/stdio MCP）**：跨节点接管的前提是工作区位于共享持久化卷或外置 Sandbox；若依赖单机本地磁盘，则按 `workspace_affinity` 路由等待同节点重启接管，不做虚假的无盘漂移。
+1. **The single-node shape keeps zero external binary dependencies**: with no external database or middleware configured, `core.New` assembles local SQLite, an in-memory event bus, and in-process execution locks, so one binary works out of the box and fully recovers after a local process crash and restart.
+2. **The cluster shape rests on "a crashed worker can be fully taken over without losing information"**: whether a worker restarts on the same node or another healthy worker takes over, session history, queue state, tool approvals, Graph checkpoints, tool-invocation idempotency records, usage, and durable events are never lost, never executed twice, and never overwritten by a split-brained old worker.
 
 ---
 
-## 3. 分层职责与 `Lune Core` 四大扩展点
+## 2. The five hard invariants behind "a crash can be fully taken over"
+
+1. **No in-memory source of truth (all durable state in the store)**
+   - The queue (`queued_turn_inputs`), steering injections, **tool approvals (`ToolApprovalContinuation` + `graph_resume_inputs`)**, user questions (`UserQuestionContinuation`), Graph checkpoints, tool-invocation idempotency records (`tool_invocations`), durable events with a monotonic `cursor`, session and path grants, goals, usage, and provider-private recovery state (such as Gemini signatures) all live in the storage layer.
+   - **Redis/Valkey never holds the only copy**: even if Redis and the worker crash and restart together, no task information is lost — the worker re-reports its heartbeat, the gateway rebuilds routing from durable leases, and clients replay by DB `cursor` to catch up on every durable event.
+2. **Approvals and long waits become checkpoints**
+   - Tool approvals, like user questions, suspend and persist through `luneGraph` `graph.Wait` + Continuation instead of blocking on goroutines and in-process maps.
+   - While waiting for approval the worker exits immediately and frees its concurrency slot; whether the approval happens after a local restart or hours later on another healthy worker routed by the gateway, the run resumes seamlessly from the checkpoint.
+3. **Single source of truth plus `lease_epoch` fencing (no zombie writes)**
+   - In cluster mode, session state and `luneGraph` checkpoints share one PostgreSQL database that supports ACID transactions. Every transfer of task ownership increments `lease_epoch` monotonically.
+   - Every durable write path (queue advancement, checkpoint commit, tool-result persistence, durable event append) verifies `lease_epoch`, so late writes from a worker that lost ownership are rejected at the database level instead of relying on Redis lock-timeout assumptions.
+4. **Idempotent tool side effects and streaming attempt isolation**
+   - A `Completed` tool reuses its persisted output (`Recovered: true`) and never runs twice; a tool still `Running` at crash time becomes `Unknown` and is decided by the recovery policy.
+   - When a worker crashes mid-stream, the takeover's retry carries an independent `RequestID` (distinct from `TaskID`/attempt) so frontends never confuse the two half-streams.
+5. **An explicit split between `stateless` and `workspace-bound` takeover**
+   - **`stateless` (model plus remote API / remote MCP)**: no local file state, so any healthy worker can take over after a crash and the cluster scales horizontally.
+   - **`workspace-bound` (local working tree, command sandbox, stdio MCP)**: cross-node takeover requires the workspace to live on a shared durable volume or an external sandbox; when it depends on local disk, routing waits for the same node to restart by `workspace_affinity` rather than pretending a diskless migration is possible.
+
+---
+
+## 3. Layering and the four `Lune Core` extension points
 
 ```text
-                       客户端 / TUI / 业务系统
-                                 |
-                                 v
+                        clients / TUI / business systems
+                                     |
+                                     v
         +--------------------------------------------------+
-        |          Gateway（无状态接入与路由层）              |
-        |  - 查 Redis 热路由表 & Worker 水位做状态路由与 LB    |
-        |  - 订阅 Redis 流式 Delta + DB Cursor 回放持久事件  |
-        |  - 写审批/问答结果至 DB，发送 Interrupt/Steer 信号  |
+        |        Gateway (stateless ingress and routing)   |
+        |  - state routing and LB from Redis routing table |
+        |    and worker load                              |
+        |  - streaming deltas + durable replay by cursor   |
+        |  - write approvals/questions to DB, interrupt    |
         +-------------------+------------------+-----------+
                             |                  |
-           热协调面（可丢可重建） |                  | 持久真相面（强一致）
+       hot coordination (disposable) |          | durable truth (strong)
                             v                  v
               +----------------------+  +-----------------------------+
-              |  Redis / Valkey      |  |  PostgreSQL（集群）/ SQLite |
-              |  - worker 心跳/负载   |  |  - sessions / queued_turns  |
+              |  Redis / Valkey      |  |  PostgreSQL (cluster)/SQLite|
+              |  - worker heartbeat  |  |  - sessions / queued_turns  |
               |  - session->worker   |  |  - graph_checkpoints        |
-              |  - 流式 delta PubSub  |  |  - tool_invocations         |
-              |  - 持久事件唤醒信号    |  |  - graph_resume_inputs(审批) |
-              |  - interrupt 实时通知 |  |  - runtime_events(cursor)   |
+              |  - streaming pub/sub |  |  - tool_invocations         |
+              |  - durable wakeups   |  |  - graph_resume_inputs      |
+              |  - realtime interrupt|  |  - runtime_events (cursor)  |
               +----------+-----------+  |  - lease_epoch (fencing)    |
                          ^              +--------------+--------------+
                          |                             ^
@@ -64,38 +65,38 @@
                |                                               |
                v                                               v
     +-----------------------+                       +-----------------------+
-    | Worker 1 (Lune Core)   |                       | Worker N (Lune Core)   |
-    | - 注入 PG + Redis 适配 |                       | - 注入 PG + Redis 适配 |
-    | - 仅持本机执行句柄      |                       | - 仅持本机执行句柄      |
-    | - 跑 luneGraph 状态机  |                       | - 跑 luneGraph 状态机  |
+    | Worker 1 (Lune Core)  |                       | Worker N (Lune Core)  |
+    | - PG + Redis adapters |                       | - PG + Redis adapters |
+    | - local exec handles  |                       | - local exec handles  |
+    | - luneGraph state     |                       | - luneGraph state     |
     +-----------------------+                       +-----------------------+
 ```
 
-`Lune Core` 保持“抽象核心 + 默认装配 + 宿主覆盖”，核心包绝不直接引入 PG 或 Redis 客户端，仅在配置装配层暴露 4 个带默认实现的扩展点：
+`Lune Core` keeps the "abstract core + default assembly + host override" shape. The core package never imports a PG or Redis client directly; the configuration layer exposes four extension points that all have defaults:
 
-1. **`SessionStore`**：默认本地 SQLite（`sessions.db`）；集群覆盖为 PostgreSQL 实现。
-2. **`GraphStore`（`graph.Store[agentgraph.State]`）**：默认本地 SQLite（`executions-v2.db`）；集群覆盖为与 `SessionStore` 同库同事务的 PostgreSQL 实现。
-3. **`EventBroker`**：默认进程内 `sessionEventHub`；集群覆盖为 Redis Pub/Sub（实时模型 delta + 持久事件落盘唤醒）。
-4. **`LeaseGuard` / `ControlChannel`**：默认本地 `FileLock` + 内存 `taskCancels`；集群覆盖为 `lease_epoch` 写校验与跨进程取消/steering 实时通知。
+1. **`SessionStore`**: local SQLite (`sessions.db`) by default; clusters override it with the PostgreSQL implementation.
+2. **`GraphStore` (`graph.Store[agentgraph.State]`)**: local SQLite (`executions-v2.db`) by default; clusters override it with a PostgreSQL implementation sharing the `SessionStore` database and transactions.
+3. **`EventBroker`**: the in-process `sessionEventHub` by default; clusters override it with Redis Pub/Sub (live model deltas plus durable-event wakeups).
+4. **`LeaseGuard` / `ControlChannel`**: local `FileLock` plus in-memory `taskCancels` by default; clusters override them with `lease_epoch` write validation and cross-process cancel/steering notifications.
 
 ---
 
-## 4. 实施路线与边界收口
+## 4. Rollout path and boundary closure
 
-> **Core 模块在 Phase 3 收口**：`Lune Core` 聚焦嵌入式 Agent 运行时核心（Phase 1）、零依赖公共存储/事件/租约契约（Phase 2）以及独立可选 PostgreSQL / Redis 集群适配器子模块（Phase 3）。外层无状态接入网关、多 Worker 调度、心跳运维与业务流量路由（原 Phase 4）由外层宿主（如 `moonfei/go-host` 或自定义网关服务）按需装配实现。
+> **The Core module closes out at Phase 3**: `Lune Core` focuses on the embedded agent runtime core (Phase 1), the zero-dependency public storage/event/lease contracts (Phase 2), and the separately versioned PostgreSQL / Redis cluster adapter submodules (Phase 3). The outer stateless gateway, multi-worker scheduling, heartbeat operations, and business traffic routing (the original Phase 4) belong to an outer host such as `moonfei/go-host` or a custom gateway service.
 
-| 阶段 | 范围 | 状态 | 交付与验收摘要 |
+| Phase | Scope | Status | Delivery and acceptance summary |
 | :--- | :--- | :--- | :--- |
-| **Phase 1：单机去内存态（崩溃完整接管）** | 仅 `Lune Core` | ✅ 已完成 | 工具审批改为 `ToolApprovalContinuation` + `GraphResumeInputs`（释放执行槽位）；解除 `steeringExecutions` 内存依赖；区分重试请求的 `RequestID`；通过 `internal/runtime/crash_takeover_test.go` 闭环验证 |
-| **Phase 2：`Lune Core` 存储与事件接口化** | 仅 `Lune Core` | ✅ 已完成 | 抽出零外部依赖公共契约包 `storage`（`SessionStore`、`GraphStore`、`EventBroker`、`LeaseGuard`、`ControlChannel`）并在 `core.Config` 开放注入；保留默认 SQLite + 内存装配；通过 `internal/runtime/pluggable_storage_test.go` 验证 |
-| **Phase 3：独立 PG + Redis 集群适配器** | 独立可选子模块 | ✅ 已完成 | 新增独立 `go.mod` 子模块 `adapters/postgres`（单库全量表 + `lease_epoch` DB 级 Fencing）与 `adapters/redis`（Pub/Sub `EventBroker`/`ControlChannel` + `WorkerRegistry` 热路由），根 `go.mod` 零新增外部依赖，已通过 `-race` 单测与 PostgreSQL 18.4 / Valkey 8.0 真实容器集成测试 |
-| **Phase 4：外层 Gateway / Worker 路由调度** | 外层宿主工程 | ⏭ 交由宿主层 | 不在 Core 模块内实现；宿主层可直接复用 `adapters/postgres`（持久真相 + `lease_epoch` 强一致保护）与 `adapters/redis`（`WorkerRegistry` + `Broker`）构建自己的多 Worker 网关与调度器 |
+| **Phase 1: remove in-memory state (full crash takeover)** | `Lune Core` only | ✅ Done | Tool approvals became `ToolApprovalContinuation` + `GraphResumeInputs` (freeing execution slots); the `steeringExecutions` memory dependency was removed; retried requests carry a distinct `RequestID`; verified end to end by `internal/runtime/crash_takeover_test.go` |
+| **Phase 2: storage and event interfaces** | `Lune Core` only | ✅ Done | Extracted the zero-dependency public contract package `storage` (`SessionStore`, `GraphStore`, `EventBroker`, `LeaseGuard`, `ControlChannel`) and exposed injection through `core.Config`; kept the default SQLite plus in-memory assembly; verified by `internal/runtime/pluggable_storage_test.go` |
+| **Phase 3: standalone PG + Redis cluster adapters** | Separate optional submodules | ✅ Done | Added the standalone `go.mod` submodules `adapters/postgres` (single-database schema plus `lease_epoch` fencing at the DB level) and `adapters/redis` (Pub/Sub `EventBroker`/`ControlChannel` plus `WorkerRegistry` hot routing); the root `go.mod` gained no external dependency; verified with `-race` unit tests and integration tests against real PostgreSQL 18.4 / Valkey 8.0 containers |
+| **Phase 4: outer gateway and worker routing** | Outer host project | ⏭ Host-owned | Not implemented inside Core; a host can reuse `adapters/postgres` (durable truth plus `lease_epoch` enforcement) and `adapters/redis` (`WorkerRegistry` + `Broker`) to build its own multi-worker gateway and scheduler |
 
 ---
 
-## 5. 宿主装配示例
+## 5. Host assembly example
 
-1. **单机零依赖模式**（不引入 PG / Redis 子模块，单二进制运行）：
+1. **Single-node zero-dependency mode** (no PG / Redis submodules, one binary):
 
 ```go
 engine, err := core.New(core.Config{
@@ -104,9 +105,9 @@ engine, err := core.New(core.Config{
 })
 ```
 
-2. **集群 Worker 模式**（引入 `adapters/postgres` + `adapters/redis`）：
+2. **Cluster worker mode** (with `adapters/postgres` + `adapters/redis`):
 
-在宿主的 Go 模块中安装适配器：
+Install the adapters in the host's Go module:
 
 ```sh
 go get github.com/afterlune/lune/core/adapters/postgres@latest
@@ -133,4 +134,4 @@ engine, err := core.New(core.Config{
 })
 ```
 
-外层网关与节点调度器可使用 `redis.NewWorkerRegistry(...)` 维护 Worker 心跳/负载选址与 `epoch` CAS 热路由缓存，并通过 `broker.Subscribe` / `SessionRuntime.SubscribeEvents(ctx, cursor)` 组合实时流与按库回放。
+An outer gateway and node scheduler can use `redis.NewWorkerRegistry(...)` to maintain worker heartbeat/load placement and the `epoch` CAS hot-routing cache, and combine `broker.Subscribe` with `SessionRuntime.SubscribeEvents(ctx, cursor)` for live streams plus database replay.

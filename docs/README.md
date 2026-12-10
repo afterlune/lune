@@ -7,7 +7,7 @@
 ## Install and run
 
 - [Install and run Lune](quickstart.md) · [中文快速上手](quickstart.zh-CN.md)
-- [Terminal controls](../TUI.md) · [Model configuration](quickstart.md#configure-a-model) · [Permissions and approvals](../core/docs/runtime-guide.md#tool-permissions-approvals-and-toolchains) · [MCP configuration](mcp.md)
+- [Terminal controls](../TUI.md) · [Model configuration](quickstart.md#configure-a-model) · [Permissions and approvals](../core/docs/runtime-guide.md#tool-permissions-approvals-and-toolchains) · [MCP configuration](mcp.md) · [中文](mcp.zh-CN.md)
 
 ## Embed Core
 
@@ -20,15 +20,16 @@
 
 - [Runtime Protocol v1](../core/docs/runtime-protocol-v1.md) for local stdio and remote WebSocket.
 - [Web and Electron](desktop-web.md) for browser and desktop clients.
-- [A2A](a2a.md) for requests from another agent or service.
+- [A2A](a2a.md) · [中文](a2a.zh-CN.md) for requests from another agent or service.
 
 ## Deploy
 
-- [A2A deployment](a2a.md#按需-docker-代理) and [Web deployment](desktop-web.md#连接-web-core).
-- [Storage, leases, and distributed execution](../core/docs/architecture-distributed-takeover.md) · [Install PostgreSQL and Redis adapters](../core/docs/architecture-distributed-takeover.md#5-宿主装配示例).
+- [A2A deployment](a2a.md#on-demand-docker-proxy) · [中文](a2a.zh-CN.md#按需-docker-代理) and [Web deployment](desktop-web.md#connect-a-web-core) · [中文](desktop-web.zh-CN.md#连接-web-core).
+- [Storage, leases, and distributed execution](../core/docs/architecture-distributed-takeover.md) · [中文](../core/docs/architecture-distributed-takeover.zh-CN.md) · [Install PostgreSQL and Redis adapters](../core/docs/architecture-distributed-takeover.md#5-host-assembly-example).
 
 ## Contribute
 
-- [Contribution guide](../CONTRIBUTING.md) and [engineering maintenance](maintenance.md).
+- [Contribution guide](../CONTRIBUTING.md) and [engineering maintenance](maintenance.md) · [中文](maintenance.zh-CN.md).
 - [Constraints and verification gates](../CONSTRAINTS.md) — numbered invariants C1–C19 plus the test that guards each one.
-- [Application and Core boundary](tui-core.md) and [Core design](../core/DESIGN_PRINCIPLES.md).
+- [Application and Core boundary](tui-core.md) · [中文](tui-core.zh-CN.md) and [Core design](../core/DESIGN_PRINCIPLES.md).
+- [v0.1.1 launch notes](../core/docs/launch/v0.1.1.md).

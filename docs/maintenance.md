@@ -1,12 +1,12 @@
-# 工程维护
+# Engineering maintenance
 
-[文档索引](README.md) · [工作区](#go-模块与工作区) · [Windows 验收](#windows-验收) · [用户配置](#用户配置与凭证) · [存储升级](#执行存储升级)
+[简体中文](maintenance.zh-CN.md) · [Documentation index](README.md) · [Workspace](#go-modules-and-workspace) · [Windows acceptance](#windows-acceptance) · [User configuration](#user-configuration-and-credentials) · [Storage upgrade](#running-the-storage-upgrade)
 
-本文是 Lune 应用与 Core 的维护入口。Go 版本以根目录 `go.mod` 的 `go` 指令为准。
+This is the maintenance entry point for the Lune application and Core. The Go version comes from the `go` directive in the root `go.mod`.
 
-## Go 模块与工作区
+## Go modules and workspace
 
-根目录的 `go.work` 包含应用、Core、PostgreSQL 和 Redis 四个模块。常规开发使用工作区直接联调；根目录的 `go test ./...` 只覆盖应用模块。对各模块分别运行测试：
+The root `go.work` combines the application, Core, PostgreSQL, and Redis modules. Day-to-day development uses the workspace for direct integration; `go test ./...` at the root covers only the application module. Run tests per module:
 
 ```sh
 go test -trimpath ./...
@@ -15,13 +15,13 @@ go -C core/adapters/postgres test -trimpath ./...
 go -C core/adapters/redis test -trimpath ./...
 ```
 
-为 PostgreSQL 集成测试提供 `LUNE_TEST_POSTGRES_DSN` 指向独立测试库。Windows 的 Lune vet 使用 `go vet -unsafeptr=false ./...`，ConPTY 测试按 Win32 API 契约使用不透明句柄。脚本默认使用仓库工作区；设置 `GOWORK=off` 可以验证已发布的固定依赖。
+Point `LUNE_TEST_POSTGRES_DSN` at a dedicated test database for the PostgreSQL integration tests. Lune vet on Windows uses `go vet -unsafeptr=false ./...`, because ConPTY tests use opaque handles per the Win32 API contract. Scripts use the repository workspace by default; set `GOWORK=off` to verify the published, pinned dependencies.
 
-发布顺序为 Core（`core/vX.Y.Z`）、需要发布的适配器（`core/adapters/<name>/vX.Y.Z`）、Lune（`vX.Y.Z`）。在仓库之外、关闭工作区后消费实际标签；用 `GOWORK=off` 构建发行产物。不要把本地目录写入模块 replace。 在安装了 Python 3 的 Linux 上运行 `./scripts/build-release.sh vX.Y.Z` 生成五套 CLI 压缩包（Linux / macOS / Windows）和 `SHA256SUMS`。
+The release order is Core (`core/vX.Y.Z`), any adapter that needs publishing (`core/adapters/<name>/vX.Y.Z`), then Lune (`vX.Y.Z`). Consume the real tags outside the repository with the workspace disabled, and build release artifacts with `GOWORK=off`. Never put local directories into a module replace. On Linux with Python 3 installed, `./scripts/build-release.sh vX.Y.Z` produces five CLI archives (Linux / macOS / Windows) plus `SHA256SUMS`.
 
-## 依赖更新
+## Dependency updates
 
-先查看可更新模块，再在单模块模式更新根模块依赖。不要把本地目录写入 `go.mod`；需要联调时用本机 `go.work`：
+List updatable modules first, then update root-module dependencies in single-module mode. Never write local directories into `go.mod`; use a local `go.work` when you need integration:
 
 ```powershell
 $env:GOWORK = 'off'
@@ -31,40 +31,39 @@ go get github.com/afterlune/lune/core@latest
 go mod tidy
 ```
 
-如果所选依赖要求更高的 Go 版本，应同步提高 `go.mod` 的 `go` 指令和 `deploy/Dockerfile.a2a` 的构建镜像版本。
+If a dependency requires a newer Go version, raise the `go` directive in `go.mod` and the build image version in `deploy/Dockerfile.a2a` together.
 
-## Windows 验收
+## Windows acceptance
 
-Core 和 Lune 的 Windows CI 在 Windows 11 ARM64 上运行。发布 Windows amd64 安装包前，在 Windows 11 x64 上以候选提交验证 Core、Lune 和沙箱内离线 Go 编译。后者须实际通过。解压 Windows amd64 候选包后，使用 `python scripts/smoke-lune.py <lune.exe>` 验证首次任务和重启后恢复会话。
+Windows CI for Core and Lune runs on Windows 11 ARM64. Before publishing a Windows amd64 installer, validate Core, Lune, and sandboxed offline Go compilation on Windows 11 x64 using the candidate commit; the latter must pass for real. After unpacking the Windows amd64 candidate, use `python scripts/smoke-lune.py <lune.exe>` to verify the first task and session recovery after a restart.
 
-Windows Server 2025 x64 的 GitHub Actions 诊断中，AppContainer 内打开 `NUL` 返回访问拒绝（错误码 `5`），沙箱内离线 Go 编译随之失败。Windows Server 诊断可通过 Actions 中的 **Windows NUL diagnostics** 手动运行，供排查参考。[诊断记录](https://github.com/afterlune/lune/actions/runs/47968163184)
+In GitHub Actions diagnostics on Windows Server 2025 x64, opening `NUL` inside an AppContainer returns access denied (error code `5`), and sandboxed offline Go compilation then fails. The Windows Server diagnostic can be triggered manually through **Windows NUL diagnostics** in Actions for troubleshooting.[Diagnostic record](https://github.com/afterlune/lune/actions/runs/47968163184)
 
-## 用户配置与凭证
+## User configuration and credentials
 
-TUI、CLI 和原生 Web 共用 `~/.lune/`。Windows 对应 `%USERPROFILE%\.lune\`。配置文件为 `config.json`，应用设置数据库为 `settings.db`，日志和 OAuth 文件凭证分别放在 `logs/` 和 `model-credentials/`。安装脚本会为首次安装创建配置文件，已有配置原样保留。
+The TUI, the CLI, and native Web share `~/.lune/`; on Windows this is `%USERPROFILE%\.lune\`. The configuration file is `config.json`, the application settings database is `settings.db`, and logs and OAuth file credentials live in `logs/` and `model-credentials/` respectively. Install scripts create the configuration file on first install and leave existing configuration untouched.
 
-升级时如果发现旧数据，关闭 Lune 的 TUI、CLI 和 Web 进程，再执行 `lune migrate --user-data`。迁移命令从原平台配置目录复制数据，Linux 旧目录仍按 `XDG_CONFIG_HOME` 查找。旧目录保留作备份，系统凭证库里的密钥和账号引用继续可用。仅使用 OAuth 的用户也会得到一份可编辑的 `config.json`。如果本机 Web 服务通过启动参数指定了已迁移的证书或令牌文件，可将路径改为 `~/.lune/web-host/` 下对应的文件。
+When an upgrade finds legacy data, close the Lune TUI, CLI, and Web processes, then run `lune migrate --user-data`. The migration command copies data from the previous platform configuration directory; the legacy Linux directory is still located through `XDG_CONFIG_HOME`. The old directory is kept as a backup, and keys and account references in the system credential store keep working. Users who only use OAuth also receive an editable `config.json`. If a local Web service was started with explicit paths to migrated certificate or token files, point those paths at the matching files under `~/.lune/web-host/`.
 
-读取配置时会收紧该文件权限（0600），并按平台保护 provider 的 `apiKey`。
+Reading the configuration tightens the file to mode 0600 and protects each provider's `apiKey` according to the platform.
 
-- Windows：明文 `apiKey` 会被 DPAPI 加密为 `apiKeyEncrypted` 后写回，启动时在内存中解密再交给 Core，文件本身不再保存明文密钥。
-- Linux：Secret Service 可用时，密钥保存在系统凭证库中，配置文件只保存随机引用；启动时在内存中恢复密钥再交给 Core。无桌面凭证服务或写入失败时，保留明文配置并在 stderr 提示风险，文件权限仍限制为当前用户。
-- 其它平台：`apiKey` 保持明文；启动时会在 stderr 提示风险，该平台需要自行限制配置文件权限。
+- Windows: a plaintext `apiKey` is encrypted with DPAPI into `apiKeyEncrypted` and written back; on startup it is decrypted in memory and handed to Core, so the file no longer stores a plaintext key.
+- Linux: when Secret Service is available, keys live in the system credential store and the configuration file keeps only random references; on startup the key is restored in memory and handed to Core. Without a desktop credential service or when the write fails, the plaintext configuration is kept with a risk warning on stderr, and the file remains restricted to the current user.
+- Other platforms: `apiKey` stays plaintext; startup prints a risk warning on stderr and the platform must restrict file permissions itself.
 
-无桌面服务器可使用 `apiKeyEnv`，将 provider 的 `apiKey` 替换为环境变量引用，例如：
+Headless servers can use `apiKeyEnv` to replace a provider's `apiKey` with an environment variable reference, for example:
 
 ```json
 {
   "protocol": "responses",
   "baseURL": "https://api.deepseek.com",
-  "apiKeyEnv": "LUNE_DEEPSEEK_API_KEY",
-  "serverCompaction": true
+  "apiKeyEnv": "LUNE_DEEPSEEK_API_KEY"
 }
 ```
 
-所有平台均支持该字段。启动时变量值只会注入传给 Core 的内存配置；配置文件始终保存变量名。仅使用该来源时会跳过系统凭证库探测，并且不会产生明文配置警告。配置中的每个显式环境变量引用都必须可读取且非空；引用缺失、值为空或同时配置其它非空密钥来源时，启动会报告 provider 和字段/变量名。允许保留空的 `apiKey` 字段。
+Every platform supports this field. At startup the variable value is injected only into the in-memory configuration handed to Core; the configuration file always stores the variable name. Using only this source skips credential-store probing and produces no plaintext-configuration warning. Every explicit environment variable reference in the configuration must be readable and non-empty; a missing reference, an empty value, or an additional non-empty key source makes startup report the provider and the field or variable name. An empty `apiKey` field may remain.
 
-在 Bash 中，可通过隐藏输入提供当前会话的密钥，避免把值写入命令历史：
+In Bash, provide the key for the current session through hidden input so the value never reaches command history:
 
 ```bash
 IFS= read -r -s -p 'Provider API key: ' LUNE_DEEPSEEK_API_KEY
@@ -73,53 +72,61 @@ export LUNE_DEEPSEEK_API_KEY
 ./bin/lune
 ```
 
-无人值守部署由 CI、容器或服务管理器的凭证机制在启动前注入同名环境变量。启动脚本继承该环境即可，例如：
+Unattended deployments inject the same variable before startup through the credential mechanism of the CI system, container runtime, or service manager. The start script simply inherits it, for example:
 
 ```bash
 #!/usr/bin/env bash
 exec /opt/lune/bin/lune "$@"
 ```
 
-每次启动重新读取变量，因此轮换密钥只需更新启动环境。环境变量本身不提供磁盘加密，部署系统负责管理其来源。
+The variable is read on every start, so rotating a key only requires updating the start environment. The environment itself provides no disk encryption; the deployment system owns where the value comes from.
 
-## 生成文件和仓库卫生
+## Generated files and repository hygiene
 
-`bin/`、`sessions.db` 与项目工作区下的 `.lune/` 属于构建产物或运行数据，应由 `.gitignore` 排除，不要提交到仓库。TUI 日志保存在用户配置目录的 `logs/` 中，不写入工作区。
+`bin/`, `sessions.db`, and a project workspace's `.lune/` are build artifacts or runtime data, excluded by `.gitignore`, and must never be committed. TUI logs live in the user configuration directory under `logs/` and are not written into the workspace.
 
-## 大文件维护
+## Large-file maintenance
 
-按职责、状态所有权和变化原因拆文件，不设机械行数上限。拆分时保持外部命令、Go API 与运行行为不变；测试跟随清晰的功能边界移动，职责集中的测试无需仅为缩短文件而拆分。
+Split files by responsibility, state ownership, and reason to change; there is no mechanical line limit. Splits keep external commands, the Go API, and runtime behavior unchanged; tests move with clear functional boundaries, and tests that concentrate on one responsibility do not need splitting just to shorten a file.
 
-`internal/tui` 的状态所有权边界：`usage.go` 管会话用量与上下文窗口，`view_cache.go` 管转录渲染缓存与脏标记，`modal_state.go` 管互斥的模态浮层与优先级，`composer_state.go` 管输入框、补全、历史、选区与复制反馈，`run_state.go` 管任务运行态（运行标志、Core 任务快照、队列、流式缓冲与载入冻结）；`tuiModel` 只保留跨域状态（会话身份、任务交互卡片、注意力提醒与主题设置）。新增字段先决定归属，再决定放哪个文件。斜杠命令的名称、帮助文案、目标前端、是否需要会话与运行中可用性统一放在无 UI 依赖的 `internal/slashcmd`，CLI 与 TUI 两个前端只保留命令派发与子命令特例。
+State-ownership boundaries inside `internal/tui`: `usage.go` owns session usage and context windows, `view_cache.go` owns transcript render caching and dirty flags, `modal_state.go` owns mutually exclusive modal overlays and their priority, `composer_state.go` owns the input box, completion, history, selection, and copy feedback, and `run_state.go` owns task runtime state (running flags, Core task snapshots, queues, streaming buffers, and load freezing); `tuiModel` keeps only cross-cutting state (session identity, interaction cards, attention reminders, and theme settings). A new field first decides ownership, then decides its file. Slash-command names, help text, target frontend, session requirements, and mid-run availability all live in UI-independent `internal/slashcmd`; the CLI and TUI frontends keep only dispatch and subcommand exceptions.
 
-当前边界如下：`internal/app/app.go` 负责初始化 Core 并按运行模式分发至行式 CLI（`internal/cli`）、全屏 TUI（`internal/tui`）或 A2A 服务端（`internal/a2a`）；`internal/cli/core_cli.go` 保留行式 CLI 的主循环与交互协调，CLI 执行、授权、状态查询、进程操作、会话操作和项目集成各有独立文件。`internal/settings/store.go` 负责 SQLite 初始化，保存 TUI 主题与 `/toolchains` 宿主工具链设置。`internal/tui` 保留共享 `tuiModel` 的交互协调；工作区文件提及和 Markdown／计划标签处理分别位于独立子包，渲染主题通过调色板参数传入。新增职责优先归入对应模块；若需要跨模块传递大量可变状态，应先收敛状态所有权，而不是只移动函数。
+The current boundaries: `internal/app/app.go` initializes Core and dispatches by run mode to the line CLI (`internal/cli`), the full-screen TUI (`internal/tui`), or the A2A server (`internal/a2a`); `internal/cli/core_cli.go` keeps the line CLI's main loop and interaction coordination, while CLI execution, authorization, status queries, process operations, session operations, and project integration each have their own file. `internal/settings/store.go` initializes SQLite and stores the TUI theme and `/toolchains` host toolchain settings. `internal/tui` keeps the interaction coordination of the shared `tuiModel`; workspace file mentions and Markdown/plan tag handling live in separate subpackages, and rendering themes are passed in as palette parameters. New responsibilities go to the matching module first; when a large amount of mutable state has to cross modules, converge ownership before moving functions.
 
-## 安全检查与命令测试
+## Security scanning and command tests
 
-Core CI 固定使用 `go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...`，升级 Go 时同步验证分析器能识别新语法。Linux 上单独运行 Core 全量验证时使用 `GOWORK=off`，并运行 `go test -race -trimpath -p 1 ./internal/runtime ./internal/tool ./internal/command ./internal/mcp`。沙箱集成测试自动构建带 `-trimpath` 的 helper，并为 Go 工具链授权完整安装根目录。
+Core CI pins `go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...`; when raising Go, verify the analyzer still understands the new syntax. To run the full Core validation on Linux separately, use `GOWORK=off` and run `go test -race -trimpath -p 1 ./internal/runtime ./internal/tool ./internal/command ./internal/mcp`. The sandbox integration tests build the helper with `-trimpath` and grant the Go toolchain its full installation root.
 
-A2A 的权限、远程部署和交互合同见 [A2A 服务](a2a.md)。
+See [A2A service](a2a.md) for A2A permissions, remote deployment, and the interaction contract.
 
-## 执行存储升级
+## Running the storage upgrade
 
-新执行引擎使用 `execution-format` 标记和 `executions-v2.db`。旧状态目录不会在正常启动时隐式升级。
-停止所有使用该目录的 Lune 实例后执行：
+The new execution engine uses the `execution-format` marker and `executions-v2.db`. Old state directories are never upgraded implicitly during a normal start.
+After stopping every Lune instance that uses the directory, run:
 
 ```bash
 lune migrate --state-dir /absolute/path/to/.lune
 ```
 
-命令不需要模型配置或凭证。升级先取得独占锁，用 SQLite `VACUUM INTO` 在目录内创建私有的
-`upgrade-backup-*` 备份，再转换会话与清理执行状态，最后写入版本标记。
-历史、设置、标题和已记录用量保留；旧未完成任务被标记为 discarded，不再自动重放。
-未执行的排队输入仍在备份中，可以人工查看后重新提交。旧 checkpoint 文件保留不动，provider
-上下文由历史重建；活动目标变为暂停，需要明确恢复。失败时保留备份并允许重试。
-不要让旧二进制重新打开升级后的目录，也不要在运行实例存在时替换数据库文件。
+The command needs no model configuration or credentials. The upgrade takes an exclusive lock, creates a private
+`upgrade-backup-*` backup inside the directory with SQLite `VACUUM INTO`, converts sessions and cleans up execution
+state, then writes the version marker.
+History, settings, titles, and recorded usage are preserved; previously unfinished tasks are marked discarded and
+never replayed automatically.
+Queued input that never ran stays in the backup and can be inspected and resubmitted by hand. Old checkpoint files
+are left untouched, provider context is rebuilt from history, and active goals become paused and need an explicit
+resume. On failure the backup is kept and a retry is allowed.
+Never let an old binary reopen an upgraded directory, and never replace database files while an instance is running.
 
-Core 的 `Close(ctx)`、`SessionRuntime.Close(ctx)`、`Interrupt(ctx, id)` 和
-`ResolveApprovalDecision(ctx, id, decision)` 均接收调用上下文。`Interrupt` 返回 `(accepted, error)`；
-布尔授权接口已删除，调用方明确选择本次允许、会话允许或拒绝。进入资源关闭阶段后，超时只结束调用方等待，单一清理过程继续运行；MCP 操作和 transport 退出前保持存储打开，完成后自动关闭存储。可再次调用 Close 等待同一清理结果。关闭期间禁止接受新工作。自定义 provider/tool 仍须配合 context 取消。
+Core's `Close(ctx)`, `SessionRuntime.Close(ctx)`, `Interrupt(ctx, id)`, and
+`ResolveApprovalDecision(ctx, id, decision)` all take the caller's context. `Interrupt` returns `(accepted, error)`;
+the boolean authorization API is gone, and callers explicitly choose allow-once, allow-session, or deny. Once
+resource shutdown begins, a timeout only ends the caller's wait while the single cleanup pass continues; MCP
+operations and transports keep storage open until they exit, after which storage closes automatically. Calling Close
+again waits for the same cleanup result. Accepting new work is forbidden during shutdown. Custom providers and tools
+must still honor context cancellation.
 
-队列协调或结果提交失败时会停止 drain，并通过 WaitTurn 返回临时错误；队列和 checkpoint 保留，
-没有自动重试计时器。修复存储问题后，重新打开会话或重新调用 WaitTurn 触发协调；已完成的
-checkpoint 会补提交结果，不重新执行模型或已完成的工具。
+When queue coordination or result submission fails, the drain stops and WaitTurn returns a transient error; the queue
+and checkpoints are kept, and there is no automatic retry timer. After fixing the storage problem, reopening the
+session or calling WaitTurn again triggers coordination; finished checkpoints submit their results without re-running
+the model or completed tools.

@@ -1,58 +1,58 @@
-# A2A 服务
+# A2A service
 
-[文档索引](README.md) · [按需代理](#按需-docker-代理) · [容器部署](#按需-lune-a2a-容器)
+[简体中文](a2a.zh-CN.md) · [Documentation index](README.md) · [On-demand Docker proxy](#on-demand-docker-proxy) · [On-demand Lune A2A container](#on-demand-lune-a2a-container)
 
-`lune --a2a-listen 127.0.0.1:18091` 默认使用 workspace 权限。`--permission read-only|workspace|auto|full-access` 在监听前生效。只有数字 loopback 地址可不设置 token；通配地址、普通主机名和非 loopback 地址必须设置 `LUNE_A2A_TOKEN`。客户端使用 Bearer token。远程服务通过可信反向代理提供 HTTPS。
+`lune --a2a-listen 127.0.0.1:18091` uses workspace permissions by default. `--permission read-only|workspace|auto|full-access` takes effect before the listener starts. Only numeric loopback addresses may omit a token; wildcard addresses, plain hostnames, and non-loopback addresses require `LUNE_A2A_TOKEN`. Clients authenticate with a Bearer token. Remote services are exposed over HTTPS through a trusted reverse proxy.
 
-SendMessage 接受按顺序排列的 text 和 JSON data parts。初始 data 作为标记为 JSON 的用户内容传给模型，不作为控制命令解析。新任务返回 Core session ID 作为 contextId；使用有效 contextId 的后续任务继续同一工作区会话，未知 ID 报错。同一上下文同时只运行一个 A2A task。
+SendMessage accepts ordered text and JSON data parts. The initial data part reaches the model as user content marked as JSON and is never parsed as a control command. A new task returns the Core session ID as its contextId; later tasks with a valid contextId continue the same workspace session, and unknown IDs are an error. Only one A2A task runs per context at a time.
 
-请求最多等待 15 秒后返回任务快照；断连不取消已接受任务，客户端通过 GetTask 继续查询。CancelTask 请求 Core 中断，只有 Core 确认终态后才显示 canceled。正常退出关闭服务接收、停止本服务任务，再关闭 Core。
+A request waits at most 15 seconds before returning a task snapshot; disconnecting does not cancel an accepted task, and clients keep polling through GetTask. CancelTask asks Core to interrupt, and the task shows canceled only after Core confirms a terminal state. A normal shutdown stops accepting requests, stops this service's tasks, then closes Core.
 
-待交互状态包含 data：`kind`、`request_id`、`payload`。审批 payload 使用 `tool`、`arguments`、`path_grant`（`path`、`access`）、`auto_review_reason` 和 `fingerprint`；问答的 `questions` 包含全部问题和选项。模型恢复提供 `failure`，工具恢复提供 `tool`、`arguments`，MCP 交互提供 `server` 和 `request`。续传消息携带 taskId，data 必须包含对应 request_id：
+Pending interaction state carries data with `kind`, `request_id`, and `payload`. Approval payloads use `tool`, `arguments`, `path_grant` (`path`, `access`), `auto_review_reason`, and `fingerprint`; question payloads carry every question and option under `questions`. Model recovery supplies `failure`, tool recovery supplies `tool` and `arguments`, and MCP interaction supplies `server` and `request`. Continuation messages carry the taskId and must include the matching request_id in data:
 
 ```json
 {"request_id":"approval-id","decision":"allow_once"}
 ```
 
-| kind | 回复字段 |
+| kind | reply fields |
 |---|---|
-| approval | decision: allow_once、allow_session 或 deny |
-| user_question | answers: 按问题 ID 映射的回答对象 |
-| model_recovery | decision: retry 或 cancel |
-| tool_recovery | decision: retry、skip 或 cancel |
-| user_interaction | response: MCP 结构化 JSON 响应 |
+| approval | decision: allow_once, allow_session, or deny |
+| user_question | answers: answer objects keyed by question ID |
+| model_recovery | decision: retry or cancel |
+| tool_recovery | decision: retry, skip, or cancel |
+| user_interaction | response: structured MCP JSON response |
 
-文本 yes/allow/approve 只批准一次，文本 allow_session 才创建会话授权。结构化回复需匹配 request_id；单个待交互问题也可用文本回答。输入验证或恢复失败时保留待处理状态，允许重试。
+The text yes/allow/approve approves once; only the text allow_session creates a session grant. Structured replies must match the request_id; a single pending question may also be answered with text. A validation or recovery failure keeps the pending state and allows a retry.
 
-需要重新规划的 execution blocker、预算暂停和无可映射交互的暂停会结束当前 A2A task，返回结构化原因；Core 会话和检查点保留。A2A 不自动增加预算或扩大授权，可通过支持该操作的宿主恢复会话。
+Execution blockers that require replanning, budget pauses, and pauses with no mappable interaction end the current A2A task with a structured reason; the Core session and checkpoints remain. A2A never raises the budget or widens authorization on its own, and a host that supports those operations can resume the session.
 
-单进程最多保留 16 个非终态任务和 128 个终态任务；终态最多保留一小时，清理在任务访问、接收和完成时执行。到期查询返回 task not found。任务索引保存在工作区 `.lune/a2a`，服务重启时恢复，并通过 Core 持久会话重新打开已确认的执行。提交状态不明的任务会标记失败，要求先检查会话。context 对应 Core 的持久会话，清理 task 不删除会话。
+One process keeps at most 16 non-terminal tasks and 128 terminal tasks; terminal tasks live at most one hour, and cleanup runs on task access, acceptance, and completion. A query after expiry returns task not found. The task index lives in the workspace under `.lune/a2a`, is restored when the service restarts, and reopens confirmed executions through Core's durable sessions. A task whose submission state is unknown is marked failed and requires inspecting the session first. A context maps to a durable Core session, and cleaning up a task never deletes that session.
 
-## 按需 Docker 代理
+## On-demand Docker proxy
 
-`deploy/docker-compose.a2a.yml` 使用常驻 Go 代理转发到按需启动的原生 A2A worker。代理自己提供健康检查和 Agent Card；首个已认证 JSON-RPC 请求到达时启动 loopback-only 的 Lune 子进程。对外 Bearer 在代理终止，不转发给 worker。代理仅在所有已观察任务终态且空闲一小时后卸载 worker；等待交互的任务会保持运行直到恢复或取消。
+`deploy/docker-compose.a2a.yml` runs a resident Go proxy that forwards to a native A2A worker started on demand. The proxy serves its own health check and Agent Card; the first authenticated JSON-RPC request starts a loopback-only Lune child process. The external Bearer token terminates at the proxy and is never forwarded to the worker. The proxy unloads the worker only after every observed task is terminal and the service has been idle for an hour; tasks waiting on interaction keep running until they resume or are canceled.
 
-若要从 Lune Web 查看 MoonFei 委派创建的同一会话，在同一工作区启动 `lune web --workspace <工作区> --shared-state`。A2A task 的 `contextId` 就是 Core session ID。Lune Web 使用 `?sessionId=<contextId>` 打开对应会话；两个 Core 共享状态，Core 的会话锁仍会阻止同一会话并发执行。
+To inspect the same session created by a MoonFei delegation in Lune Web, start `lune web --workspace <workspace> --shared-state` on the same workspace. An A2A task's `contextId` is the Core session ID. Lune Web opens that session with `?sessionId=<contextId>`; both Cores share state, and Core's session lock still prevents concurrent execution of one session.
 
-工作目录固定为 `/workspace`，默认绑定 Windows 宿主的 `D:\WorkSpace`，权限为 `workspace`。容器使用独立 Linux 配置，模型密钥通过 `apiKeyEnv` 提供；不得提交 `.env` 或 `deploy/lune-runtime.config.json`。重启后，已确认交给 Core 的活动或等待交互任务会恢复原 task ID 与 context。Core 尚未确认接收的提交会标记失败，代理不会自动重放，MoonFei 将结果不明任务交给用户判断。
+The working directory is fixed at `/workspace`, bound by default to the Windows host's `D:\WorkSpace`, with `workspace` permissions. The container uses its own Linux configuration and receives the model key through `apiKeyEnv`; never commit `.env` or `deploy/lune-runtime.config.json`. After a restart, active or waiting tasks already confirmed by Core restore their original task ID and context. Submissions Core has not confirmed are marked failed; the proxy does not replay them automatically, and MoonFei hands tasks with an unknown outcome to the user.
 
-## 按需 Lune A2A 容器
+## On-demand Lune A2A container
 
-`deploy/docker-compose.a2a.yml` 提供一个常驻轻代理和共享工作区的 Lune Web 工作台。代理在专用内网发布 A2A 1.0 Bearer 端点；收到请求后才启动原生 `lune --a2a-listen` worker。活动或等待交互的任务会保持 worker 运行，所有任务终态后一小时才卸载。Worker 从工作区 `.lune/a2a` 恢复任务索引，并向 Core 重新打开已确认的执行。Core 提交状态不明的任务会标记失败并要求检查会话，代理不会自动重放。
+`deploy/docker-compose.a2a.yml` provides a resident lightweight proxy plus a Lune Web workbench over a shared workspace. The proxy publishes the A2A 1.0 Bearer endpoint on a dedicated internal network and starts the native `lune --a2a-listen` worker only when a request arrives. Active or waiting tasks keep the worker running, and it is unloaded only one hour after every task reaches a terminal state. The worker restores the task index from the workspace's `.lune/a2a` and reopens confirmed executions through Core. Tasks whose Core submission state is unknown are marked failed and require inspecting the session; the proxy never replays them automatically.
 
-要从 Lune Web 打开同一工作区的 A2A 会话，使用 `lune web --workspace <同一工作区> --shared-state`。Core 共享工作区状态，逐会话锁仍保证同一会话不会被两个执行器同时运行。
+To open an A2A session from Lune Web on the same workspace, run `lune web --workspace <same workspace> --shared-state`. The Cores share workspace state, and per-session locks still guarantee that two executors never run the same session at once.
 
-先复制 `deploy/lune-runtime.config.example.json` 为被 Git 忽略的 `deploy/lune-runtime.config.json`，再复制 `.env.example` 为 `.env`，设置随机 `LUNE_A2A_TOKEN` 和 `LUNE_DEEPSEEK_API_KEY`。Windows DPAPI 配置不能由 Linux 容器解密，因此此服务使用自己的 Linux provider 配置。默认工作目录绑定为 `D:\WorkSpace:/workspace`，只使用 Lune `workspace` 权限；会话状态写在 `D:\WorkSpace\.lune`，全局设置保存在 Compose named volume。
+First copy `deploy/lune-runtime.config.example.json` to the Git-ignored `deploy/lune-runtime.config.json`, then copy `.env.example` to `.env` and set a random `LUNE_A2A_TOKEN` and `LUNE_DEEPSEEK_API_KEY`. Windows DPAPI configuration cannot be decrypted by a Linux container, so this service uses its own Linux provider configuration. The default working directory binds `D:\WorkSpace:/workspace` and uses only Lune `workspace` permissions; session state is written under `D:\WorkSpace\.lune`, and global settings live in a Compose named volume.
 
 ```powershell
 docker compose --env-file .env -f deploy/docker-compose.a2a.yml up -d --build
 docker compose -f deploy/docker-compose.a2a.yml ps
 ```
 
-Compose 创建 `moonfei-lune-a2a` 内部网络，不发布宿主机端口。MoonFei 通过该网络连接 `http://lune-a2a:18091`。Lune Web 在同一网络的 `lune-web:18094` 提供 HTTPS 与独立访问令牌；Cloudflare Tunnel 发布 `lune.paxatra.com` 时将服务设为 `https://lune-web:18094`、Host Header 设为 `lune.paxatra.com`，并关闭 origin TLS 验证以接受容器启动时生成的内网证书。再在 MoonFei 网页「设置 → 外部协议扩展」的 Lune 节点填写工作台地址。两个 Core 共享 `/workspace/.lune`，Lune Web 使用 `--shared-state`，同一会话由 Core 会话锁串行执行。容器带 Git、Bash、Go、Python 3 和 Java 17/Maven；Flutter/Android SDK 未包含。
+Compose creates the internal `moonfei-lune-a2a` network and publishes no host ports. MoonFei reaches `http://lune-a2a:18091` over that network. Lune Web serves HTTPS with its own access token at `lune-web:18094` on the same network; when Cloudflare Tunnel publishes `lune.paxatra.com`, point the service at `https://lune-web:18094`, set the Host header to `lune.paxatra.com`, and disable origin TLS verification to accept the internal certificate generated when the container starts. Then fill the workbench address into the Lune node under MoonFei's "Settings → External protocol extensions". Both Cores share `/workspace/.lune`; Lune Web uses `--shared-state`, and Core's session lock serializes execution of the same session. The image includes Git, Bash, Go, Python 3, and Java 17/Maven; the Flutter/Android SDK is not included.
 
 
-升级已经使用持久卷的部署时，先停止 Lune 服务，再在挂载同一个用户卷的容器里运行迁移命令。
+When upgrading a deployment that already uses persistent volumes, stop the Lune service first, then run the migration command in a container that mounts the same user volume.
 
 ```sh
 docker compose -f deploy/docker-compose.a2a.yml stop

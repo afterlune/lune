@@ -90,27 +90,15 @@ func main() {
 }
 ```
 
-工作区提供 `config.json` 来配置模型凭据、运行时参数及外部服务。模型提供商与 Profile 位于 `models`；执行默认参数位于 `runtime`；多模态附件限制位于 `attachments`；外部 MCP 服务位于 `mcpServers`：
+工作区提供 `config.json` 来配置模型凭据、运行时参数及外部服务。模型提供商与 Profile 位于 `models`；执行默认参数位于 `runtime`；多模态附件限制位于 `attachments`；外部 MCP 服务位于 `mcpServers`。对于不要求认证的兼容端点，`apiKey` 可以留空，Core 在为空时不发送认证头。
 
 ```json
 {
   "models": {
     "providers": {
-      "deepseek": {
-        "protocol": "responses",
-        "baseURL": "https://api.deepseek.com",
-        "apiKey": "your-api-key",
-        "serverCompaction": true
-      },
       "primary": {
         "protocol": "responses",
         "baseURL": "https://api.example.com",
-        "apiKey": "your-api-key",
-        "serverCompaction": true
-      },
-      "anthropic": {
-        "protocol": "anthropic-messages",
-        "baseURL": "https://api.anthropic.com",
         "apiKey": "your-api-key"
       }
     },
@@ -118,47 +106,17 @@ func main() {
       "main": {
         "provider": "primary",
         "model": "model-id",
-        "displayName": "主模型",
+        "displayName": "Primary Model",
         "contextWindow": 1000000,
-        "maxOutputTokens": 8192,
-        "supportsInputAudio": false
+        "maxOutputTokens": 8192
       }
     },
     "defaultProfile": "main"
-  },
-  "runtime": {
-    "contextWindow": 0,
-    "maxParallelAgents": 4,
-    "maxTeamChildrenPerAgent": 4,
-    "maxTeamDepth": 2,
-    "autoCompact": true,
-    "autoCompactThreshold": 0.8,
-    "reserveOutputTokens": 0
-  },
-  "attachments": {
-    "maxFiles": 5,
-    "maxFileBytes": 10485760,
-    "maxTotalBytes": 20971520
-  },
-  "mcpServers": {
-    "local-tools": {
-      "transport": "stdio",
-      "command": "tool-binary",
-      "args": ["--mode", "server"],
-      "env": {
-        "SERVER_TOKEN": "secret-value"
-      }
-    },
-    "remote-tools": {
-      "transport": "streamable-http",
-      "url": "https://mcp.example.com/api",
-      "clientMetadataURL": "https://example.com/oauth/client.json"
-    }
   }
 }
 ```
 
-此分组配置结构为强制规范。旧版平铺配置已被拒绝，详见附带的 `config.example.json`。只有注册的适配器声明支持时，Provider 才能配置 `"serverCompaction": true` 启用服务端会话上下文压缩。
+此分组结构为强制规范，旧版平铺配置已被拒绝。包含 `runtime`、`attachments`、`mcpServers` 与各 Provider 选项的完整参考见 [config.example.json](config.example.json)；只有注册的适配器声明支持时，Provider 才能配置 `"serverCompaction": true`。
 
 运行时行为见[英文正式参考](docs/runtime-guide.md)及[中文运行时指南](docs/runtime-guide.zh-CN.md)。
 

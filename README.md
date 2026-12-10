@@ -20,60 +20,21 @@ Lune is a coding agent that can read and edit files and run commands in your pro
 
 ## Use Core from Go
 
-Lune Core brings the same agent runtime to your Go program. This example opens the current directory, starts a session, and prints the answer. Add `github.com/afterlune/lune/core` to your Go module and put your model settings in the project's [config.json](core/config.example.json).
+Lune Core brings the same agent runtime to your Go program. Add `github.com/afterlune/lune/core` to your module and keep your model settings in the project's [config.json](core/config.example.json).
 
 ```go
-package main
-
-import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"log"
-
-	"github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/core/model"
-)
-
-func main() {
-	ctx := context.Background()
-	agent, err := core.New(core.Config{Workspace: "."})
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer agent.Close(ctx)
-
-	session, err := agent.CreateSession(ctx, nil)
-	if err != nil {
-		log.Fatal(err)
-	}
-	input, err := core.NewTaskInput("Read README.md and tell me where to start.")
-	if err != nil {
-		log.Fatal(err)
-	}
-	result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
-	if err != nil {
-		log.Fatal(err)
-	}
-	if result.Status != core.TaskCompleted {
-		log.Fatalf("task ended with status %s", result.Status)
-	}
-
-	var reply model.ModelResponse
-	if err := json.Unmarshal(result.Response, &reply); err != nil {
-		log.Fatal(err)
-	}
-	for _, item := range reply.Output {
-		if message, ok := item.(model.OutputMessage); ok {
-			for _, part := range message.Content {
-				if text, ok := part.(model.OutputText); ok {
-					fmt.Println(text.Text)
-				}
-			}
-		}
-	}
+agent, err := core.New(core.Config{Workspace: "."})
+if err != nil {
+	log.Fatal(err)
 }
+defer agent.Close(ctx)
+
+session, err := agent.CreateSession(ctx, nil)
+input, err := core.NewTaskInput("Read README.md and tell me where to start.")
+result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
 ```
+
+The [host integration guide](core/docs/host-integration.md) covers the complete program, tool registration, the demo, and connecting a real model.
 
 ## Documentation
 

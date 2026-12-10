@@ -39,6 +39,7 @@
 - **C17 失败路径 → 故障注入测试。** 存储失败、5xx、流中断、进程被杀都要有对应用例；可复用 `faultySessionStore`（[fault_injection_test.go](core/internal/runtime/fault_injection_test.go)）。
 - **C18 不可信输入的解析 → fuzz 目标。** 现有先例：[sse_fuzz_test.go](core/internal/modeltransport/sse_fuzz_test.go)。
 - **C19 发版前全绿。** `go vet`、`go test`、`-race` 三件套；CI 定义见 [core.yml](.github/workflows/core.yml) 与 [lune.yml](.github/workflows/lune.yml)。
+- **C20 可替换实现必须走槽位。** 替换 Core 存储、沙箱、压缩、调度、指令、上下文、重试、权限实现时，必须经 [ext.Slot](core/internal/ext/slot.go) 登记，带 owner 与能力声明；禁止直接赋值绕过。启动时 `Config.Require` 不满足必须失败，不得降级运行。
 
 ## 6. 禁止事项
 

@@ -85,29 +85,15 @@ func main() {
 }
 ```
 
-The workspace supplies `config.json` for model profiles, project runtime settings, and tool configurations. Provider credentials and model profiles live under `models`; execution defaults live under `runtime`; attachment limits live under `attachments`; external tool servers live under `mcpServers`:
-
-`apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
+The workspace supplies `config.json` for model profiles, project runtime settings, and tool configurations. Provider credentials and model profiles live under `models`; execution defaults live under `runtime`; attachment limits live under `attachments`; external tool servers live under `mcpServers`. `apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
 
 ```json
 {
   "models": {
     "providers": {
-      "deepseek": {
-        "protocol": "responses",
-        "baseURL": "https://api.deepseek.com",
-        "apiKey": "your-api-key",
-        "serverCompaction": true
-      },
       "primary": {
         "protocol": "responses",
         "baseURL": "https://api.example.com",
-        "apiKey": "your-api-key",
-        "serverCompaction": true
-      },
-      "anthropic": {
-        "protocol": "anthropic-messages",
-        "baseURL": "https://api.anthropic.com",
         "apiKey": "your-api-key"
       }
     },
@@ -117,45 +103,15 @@ The workspace supplies `config.json` for model profiles, project runtime setting
         "model": "model-id",
         "displayName": "Primary Model",
         "contextWindow": 1000000,
-        "maxOutputTokens": 8192,
-        "supportsInputAudio": false
+        "maxOutputTokens": 8192
       }
     },
     "defaultProfile": "main"
-  },
-  "runtime": {
-    "contextWindow": 0,
-    "maxParallelAgents": 4,
-    "maxTeamChildrenPerAgent": 4,
-    "maxTeamDepth": 2,
-    "autoCompact": true,
-    "autoCompactThreshold": 0.8,
-    "reserveOutputTokens": 0
-  },
-  "attachments": {
-    "maxFiles": 5,
-    "maxFileBytes": 10485760,
-    "maxTotalBytes": 20971520
-  },
-  "mcpServers": {
-    "local-tools": {
-      "transport": "stdio",
-      "command": "tool-binary",
-      "args": ["--mode", "server"],
-      "env": {
-        "SERVER_TOKEN": "secret-value"
-      }
-    },
-    "remote-tools": {
-      "transport": "streamable-http",
-      "url": "https://mcp.example.com/api",
-      "clientMetadataURL": "https://example.com/oauth/client.json"
-    }
   }
 }
 ```
 
-This grouped shape is required. Core rejects the previous flat config format and points to `config.example.json`; update existing files before upgrading. A provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
+This grouped shape is required. Core rejects the previous flat config format. The complete reference, including `runtime`, `attachments`, `mcpServers`, and per-provider options, lives in [config.example.json](config.example.json); a provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
 
 For host registration, storage, approvals, MCP, and session behavior, see the [Core runtime guide](docs/runtime-guide.md). For non-Go clients, see [Runtime Protocol v1](docs/runtime-protocol-v1.md).
 

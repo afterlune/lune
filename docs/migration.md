@@ -12,4 +12,4 @@ go mod tidy
 go test ./...
 ```
 
-Use the same new prefix for the separately versioned PostgreSQL and Redis adapters. Update application and adapter imports together so they share the same Core types. The repository move preserves the Runtime Protocol and session formats. For an older session format, follow the [storage upgrade procedure](maintenance.md#执行存储升级).
+Use the same new prefix for the separately versioned PostgreSQL and Redis adapters. Update application and adapter imports together so they share the same Core types. The repository move preserves the Runtime Protocol and session formats. For an older session format, follow the [storage upgrade procedure](maintenance.md#running-the-storage-upgrade).

@@ -20,60 +20,21 @@ Lune 是一个能在项目里读代码、改文件、跑命令的编程助手。
 
 ## 在 Go 里使用 Core
 
-Lune Core 可以嵌进你自己的 Go 程序。下面的例子在当前目录创建会话，提交任务，然后打印回答。给 Go 项目添加依赖 `github.com/afterlune/lune/core`，并在项目目录里准备一份带模型设置的 [config.json](core/config.example.json)。
+Lune Core 把同一套 agent 运行时带进你的 Go 程序。给你的模块加上 `github.com/afterlune/lune/core`，并把模型配置放进项目的 [config.json](core/config.example.json)。
 
 ```go
-package main
-
-import (
-	"context"
-	"encoding/json"
-	"fmt"
-	"log"
-
-	"github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/core/model"
-)
-
-func main() {
-	ctx := context.Background()
-	agent, err := core.New(core.Config{Workspace: "."})
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer agent.Close(ctx)
-
-	session, err := agent.CreateSession(ctx, nil)
-	if err != nil {
-		log.Fatal(err)
-	}
-	input, err := core.NewTaskInput("Read README.md and tell me where to start.")
-	if err != nil {
-		log.Fatal(err)
-	}
-	result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
-	if err != nil {
-		log.Fatal(err)
-	}
-	if result.Status != core.TaskCompleted {
-		log.Fatalf("task ended with status %s", result.Status)
-	}
-
-	var reply model.ModelResponse
-	if err := json.Unmarshal(result.Response, &reply); err != nil {
-		log.Fatal(err)
-	}
-	for _, item := range reply.Output {
-		if message, ok := item.(model.OutputMessage); ok {
-			for _, part := range message.Content {
-				if text, ok := part.(model.OutputText); ok {
-					fmt.Println(text.Text)
-				}
-			}
-		}
-	}
+agent, err := core.New(core.Config{Workspace: "."})
+if err != nil {
+	log.Fatal(err)
 }
+defer agent.Close(ctx)
+
+session, err := agent.CreateSession(ctx, nil)
+input, err := core.NewTaskInput("Read README.md and tell me where to start.")
+result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
 ```
+
+完整程序、工具注册、可运行示例和真实模型接入见[宿主集成指南](core/docs/host-integration.md)。
 
 ## 相关文档
 
