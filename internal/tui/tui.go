@@ -138,6 +138,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	}()
 	model.settingsStore = userSettings
 	model.pendingModelProfile = pendingModelProfile
+	model.applyLastSessionDefaults()
 	if opts.ModelConnectionNotice != "" {
 		model.addSystemEntry(opts.ModelConnectionNotice)
 	}

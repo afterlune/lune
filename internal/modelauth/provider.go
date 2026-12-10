@@ -136,14 +136,18 @@ func (p *accountProvider) StreamResponse(ctx context.Context, request model.Mode
 		// Opt out explicitly so Responses does not normalize those schemas.
 		request.Tools = chatGPTTools(request.Tools)
 		request.Input = chatGPTInput(request.Input)
-		transport := chatGPTTransport{next: http.DefaultTransport}
+		transport := chatGPTTransport{next: http.DefaultTransport, sockets: &p.manager.webSockets}
 		if request.FastMode && p.SupportsFastMode(profile) && (request.Model == "" || request.Model == profile.Model) {
 			transport.serviceTier = profile.FastServiceTier
 		}
 		client.Transport = transport
 	}
 	request.FastMode = false
-	provider := responses.New(p.name, token, p.manager.baseURL(p.kind)+"/responses", client)
+	newProvider := responses.New
+	if p.kind == ChatGPT {
+		newProvider = responses.NewChatGPT
+	}
+	provider := newProvider(p.name, token, p.manager.baseURL(p.kind)+"/responses", client)
 	response, err := provider.StreamResponse(ctx, request, profile, emit)
 	if err != nil {
 		var failure *model.RequestError
@@ -196,20 +200,30 @@ func chatGPTInput(input *model.ResponseInput) *model.ResponseInput {
 		return input
 	}
 	adapted := *input
-	adapted.Items = append([]model.InputItem(nil), input.Items...)
-	changed := false
-	for index, item := range adapted.Items {
-		additional, ok := item.(model.InputAdditionalTools)
-		if !ok {
+	var items []model.InputItem
+	for index, item := range input.Items {
+		var additional model.InputAdditionalTools
+		switch item := item.(type) {
+		case model.InputAdditionalTools:
+			additional = item
+		case *model.InputAdditionalTools:
+			if item == nil {
+				continue
+			}
+			additional = *item
+		default:
 			continue
 		}
+		if items == nil {
+			items = append([]model.InputItem(nil), input.Items...)
+		}
 		additional.Tools = chatGPTTools(additional.Tools)
-		adapted.Items[index] = additional
-		changed = true
+		items[index] = additional
 	}
-	if !changed {
+	if items == nil {
 		return input
 	}
+	adapted.Items = items
 	return &adapted
 }
 
@@ -217,6 +231,7 @@ func chatGPTInput(input *model.ResponseInput) *model.ResponseInput {
 type chatGPTTransport struct {
 	next        http.RoundTripper
 	serviceTier string
+	sockets     *chatGPTSocketPool
 }
 
 func (t chatGPTTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -231,6 +246,11 @@ func (t chatGPTTransport) RoundTrip(request *http.Request) (*http.Response, erro
 	if t.serviceTier != "" {
 		body["service_tier"], _ = json.Marshal(t.serviceTier)
 	}
+	if t.sockets != nil && !isChatGPTSSEOnly(request) {
+		if response, err := t.sockets.roundTrip(request, body); response != nil || err != nil {
+			return response, err
+		}
+	}
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -239,5 +259,8 @@ func (t chatGPTTransport) RoundTrip(request *http.Request) (*http.Response, erro
 	clone.Body = io.NopCloser(bytes.NewReader(data))
 	clone.ContentLength = int64(len(data))
 	clone.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }
+	responses.ObservePromptCacheRequest(clone, body)
+	responses.ObservePromptCachePayload(clone, len(body["input"]), len(body["tools"]), len(body["instructions"]))
+	responses.ObservePromptCacheTransport(clone, "sse", false, -1, len(data))
 	return t.next.RoundTrip(clone)
 }

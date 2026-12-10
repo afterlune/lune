@@ -184,6 +184,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 	}
 	m.pendingTitle = ""
 	m.pendingModelProfile = ""
+	m.saveLastSessionDefaults()
 	m.refreshViewportContent()
 	return nil
 }

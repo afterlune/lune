@@ -127,6 +127,10 @@ func TestTerminalModelConnections(t *testing.T) {
 			var firstCacheKey, firstSessionID, firstThreadID string
 			var server *httptest.Server
 			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+					http.NotFound(w, r)
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
 				case "/.well-known/jwks.json":
@@ -424,15 +428,17 @@ func TestChatGPTAccountPromptCacheCapabilitiesAndToolInput(t *testing.T) {
 	if !capabilities.Key || !capabilities.SessionAffinity || !capabilities.AppendOnlyTools {
 		t.Fatalf("ChatGPT cache capabilities = %#v", capabilities)
 	}
-	input := model.NewResponseInputItems(model.InputAdditionalTools{
+	additional := model.InputAdditionalTools{
 		Role: model.RoleDeveloper,
 		Tools: []model.ResponseTool{model.FunctionTool{
 			Name: "read_file", Parameters: json.RawMessage(`{"type":"object"}`),
 		}},
-	})
-	adapted := chatGPTInput(input)
-	tool := adapted.Items[0].(model.InputAdditionalTools).Tools[0].(model.FunctionTool)
-	if tool.Strict == nil || *tool.Strict {
-		t.Fatalf("additional tool strict = %#v, want false", tool.Strict)
+	}
+	for _, item := range []model.InputItem{additional, &additional} {
+		adapted := chatGPTInput(model.NewResponseInputItems(item))
+		tool := adapted.Items[0].(model.InputAdditionalTools).Tools[0].(model.FunctionTool)
+		if tool.Strict == nil || *tool.Strict || additional.Tools[0].(model.FunctionTool).Strict != nil {
+			t.Fatalf("additional tool strict = %#v, want false on the wire without changing history", tool.Strict)
+		}
 	}
 }

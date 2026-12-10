@@ -66,14 +66,15 @@ type accountStore interface {
 }
 
 type Manager struct {
-	store  accountStore
-	mu     sync.Mutex
-	memory map[string]credential
-	hostID string
-	client *http.Client
-	openai string
-	issuer string
-	router string
+	store      accountStore
+	mu         sync.Mutex
+	memory     map[string]credential
+	hostID     string
+	client     *http.Client
+	openai     string
+	issuer     string
+	router     string
+	webSockets chatGPTSocketPool
 }
 
 func New(store *settings.Store) *Manager {

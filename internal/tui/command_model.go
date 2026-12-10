@@ -218,6 +218,7 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				}
 				m.pendingModelProfile = targetProfile
 				m.currentModelProfile = targetProfile
+				m.saveLastSessionDefaults()
 				m.addSystemEntry(fmt.Sprintf("Model `%s` will be used when the session starts with your first message.", label))
 				m.updateLayout()
 				return m, nil
@@ -237,6 +238,7 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				m.currentModelProfile = targetProfile
 				m.currentModel = m.client.ModelForSession(context.Background(), m.sessionID)
 				m.refreshMainContextWindow()
+				m.saveLastSessionDefaults()
 				m.addSystemEntry(fmt.Sprintf("Active model switched to `%s`.", m.currentModelDisplayName()))
 				m.updateLayout()
 			}

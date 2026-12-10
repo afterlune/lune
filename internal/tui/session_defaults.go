@@ -1,0 +1,64 @@
+package tui
+
+import (
+	"github.com/afterlune/lune/internal/settings"
+)
+
+// applyLastSessionDefaults seeds an unbound draft with the model choices this
+// workspace used last, so restarting the TUI does not silently reset the model
+// or the reasoning effort.
+func (m *tuiModel) applyLastSessionDefaults() {
+	if m.settingsStore == nil || m.sessionID != "" {
+		return
+	}
+	last, err := m.settingsStore.LastSessionSettings(m.workspace)
+	if err != nil {
+		return
+	}
+	if m.pendingModelProfile == "" && m.profileExists(last.ModelProfile) {
+		m.pendingModelProfile = last.ModelProfile
+		m.currentModelProfile = last.ModelProfile
+	}
+	if last.ReasoningEffort != "" && m.reasoningEffort == settings.DefaultReasoningEffort {
+		m.reasoningEffort = last.ReasoningEffort
+	}
+	if last.FastMode && !m.fastMode {
+		m.fastMode = true
+	}
+}
+
+// saveLastSessionDefaults remembers the current choices for the next session.
+// It runs on explicit changes only, so browsing an old session never rewrites
+// the workspace default.
+func (m *tuiModel) saveLastSessionDefaults() {
+	if m.settingsStore == nil {
+		return
+	}
+	profile := m.currentModelProfile
+	if profile == "" {
+		profile = m.pendingModelProfile
+	}
+	_ = m.settingsStore.SaveLastSessionSettings(m.workspace, settings.LastSessionSettings{
+		ModelProfile:    profile,
+		ReasoningEffort: m.reasoningEffort,
+		FastMode:        m.fastMode,
+	})
+}
+
+// profileExists reports whether the configured profiles still contain this
+// choice, so a deleted provider falls back to the project default instead of
+// failing the first task.
+func (m *tuiModel) profileExists(profile string) bool {
+	if profile == "" {
+		return false
+	}
+	if m.client == nil {
+		return false
+	}
+	for _, option := range m.client.ListModelProfiles() {
+		if option.Profile == profile {
+			return true
+		}
+	}
+	return false
+}

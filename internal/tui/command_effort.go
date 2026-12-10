@@ -84,6 +84,7 @@ func (m *tuiModel) applyReasoningEffort(value string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.reasoningEffort = value
+	m.saveLastSessionDefaults()
 	m.addSystemEntry(fmt.Sprintf("Reasoning effort set to `%s`.", value))
 	m.updateLayout()
 	return m, nil
