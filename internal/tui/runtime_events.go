@@ -149,7 +149,8 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	}
 	switch event.Kind {
 	case core.EventTaskQueued:
-		if event.ExecutionID == "" {
+		if event.ExecutionID == "" || terminalTurn(m.run.terminalTurns[event.ExecutionID]) ||
+			event.ExecutionID == m.run.runningExecution && m.run.taskSnapshot.Status == core.TaskRunning {
 			return m, nil
 		}
 		if queued := m.queuedItem(event.ExecutionID); queued != nil {
@@ -188,7 +189,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		return m, nil
 	case core.EventTaskStarted:
 		execID := event.ExecutionID
-		if execID == "" {
+		if execID == "" || terminalTurn(m.run.terminalTurns[execID]) {
 			return m, nil
 		}
 		queuedIndex := -1
@@ -686,10 +687,18 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.updateLayout()
 
 	case core.EventTaskFinished:
+		if m.staleTaskAttempt(event.ExecutionID, event.TaskID) {
+			return m, nil
+		}
+		m.settleTerminalTurn(event.ExecutionID, event.Status)
 		m.finishTurnEvent(event)
 		return m, m.waitForExecution(event.ExecutionID)
 
 	case core.EventTaskDiscarded:
+		m.settleTerminalTurn(event.ExecutionID, core.TaskDiscarded)
+		if event.ExecutionID != "" && m.run.runningExecution != "" && event.ExecutionID != m.run.runningExecution {
+			return m, nil
+		}
 		m.run.thinking = false
 		m.run.running = false
 		m.run.taskActivity = ""

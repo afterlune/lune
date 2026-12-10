@@ -78,6 +78,10 @@ func (m *tuiModel) slashCommandUnavailable(raw string) string {
 		return ""
 	}
 	name := strings.ToLower(parts[0])
+	if name == "/plan" {
+		// The toggle checks Core's state before trusting the local busy flag.
+		return ""
+	}
 	spec := lookupBuiltinCommand(name)
 	if spec != nil && spec.AvailableDuringTask {
 		return subcommandUnavailableDuringTask(name, parts)

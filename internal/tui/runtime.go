@@ -62,6 +62,7 @@ type turnSubmittedMsg struct {
 	sessionID         string
 	bindingGeneration uint64
 	entryID           string
+	countedSubmission bool
 	submission        core.TurnSubmission
 	err               error
 }
@@ -344,6 +345,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		ctx = context.Background()
 	}
 
+	m.run.submissionsInFlight++
 	if m.run.running || m.run.hasInterruptedExecution() {
 		// Queue follow-up turns while work is active or Core is cleaning up an
 		// explicitly interrupted execution.
@@ -366,7 +368,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 				mode = core.SteerInput
 			}
 			sub, err := runtime.SubmitTurn(ctx, req, mode)
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, submission: sub, err: err}
+			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, submission: sub, err: err}
 		}
 		return m, tea.Batch(runtimeEventsCmd, submitCmd)
 	}
@@ -422,7 +424,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 				_, _ = runtime.DiscardPaused(ctx)
 				sub, err = runtime.SubmitTurn(ctx, req, core.StartIfIdle)
 			}
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, submission: sub, err: err}
+			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, countedSubmission: true, submission: sub, err: err}
 		},
 	)
 }

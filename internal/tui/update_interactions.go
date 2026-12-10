@@ -60,6 +60,7 @@ func (m *tuiModel) resolveActivePlanReview() (tea.Model, tea.Cmd) {
 	permissionMode := m.permissionMode
 	m.activePlanReview = nil
 	m.planMode = false
+	m.run.submissionsInFlight++
 	m.updateLayout()
 
 	runtime := m.runtime

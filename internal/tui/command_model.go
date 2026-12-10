@@ -27,6 +27,25 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 		m.addSystemEntry("Plan mode is unavailable without a Core client.")
 		return m, nil
 	}
+	if m.runtime != nil {
+		state, err := m.runtime.State(context.Background())
+		if err != nil {
+			m.addSystemEntry("Could not confirm the session task state; try switching Plan mode again.")
+			return m, nil
+		}
+		m.reconcileQueue(state, "")
+		switch state.Task.Status {
+		case core.TaskRunning, core.TaskQueued:
+			m.addSystemEntry("Plan mode can only be changed after the current and queued tasks finish.")
+			return m, nil
+		case core.TaskPaused:
+			m.addSystemEntry("Plan mode can only be changed after paused tasks are resumed or discarded.")
+			return m, nil
+		}
+		if m.run.submissionsInFlight == 0 {
+			m.run.running = false
+		}
+	}
 	if m.taskBusy() {
 		m.addSystemEntry("Plan mode can only be changed after the current and queued tasks finish.")
 		return m, nil

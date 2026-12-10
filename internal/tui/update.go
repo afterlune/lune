@@ -274,7 +274,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if (msg.sessionID != "" && msg.sessionID != m.sessionID) || !m.matchesBinding(msg.bindingGeneration) {
 			return m, nil
 		}
-		m.pausedCheckpoint = nil
+		if msg.countedSubmission {
+			m.run.submissionsInFlight = max(0, m.run.submissionsInFlight-1)
+		}
 		if msg.err != nil {
 			if msg.entryID != "" {
 				for i := range m.entries {
@@ -285,7 +287,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 					}
 				}
 			}
-			if len(m.run.queuedTurns) == 0 {
+			if len(m.run.queuedTurns) == 0 && m.run.runningExecution == "" && m.run.submissionsInFlight == 0 {
 				m.run.running = false
 			}
 			m.addSystemEntry("Failed to submit task: " + msg.err.Error())
@@ -300,6 +302,12 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				}
 			}
 		}
+		if status := m.run.terminalTurns[msg.submission.ExecutionID]; terminalTurn(status) {
+			m.settleTerminalTurn(msg.submission.ExecutionID, status)
+			m.updateLayout()
+			return m, nil
+		}
+		m.pausedCheckpoint = nil
 		if msg.submission.Status == core.SubmissionQueued {
 			alreadyPromoted := m.run.running && m.run.runningExecution == msg.submission.ExecutionID
 			if msg.entryID != "" {
@@ -419,6 +427,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			!m.matchesBinding(msg.bindingGeneration) {
 			return m, nil
 		}
+		m.run.submissionsInFlight = max(0, m.run.submissionsInFlight-1)
 		if msg.err != nil {
 
 			m.addSystemEntry("Plan implementation failed: " + msg.err.Error())
@@ -683,7 +692,9 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 		return m.waitForExecution(executionID)
 	}
 	_, awaiting := m.run.awaitingTurns[executionID]
-	if m.run.runningExecution != executionID && !awaiting {
+	m.settleTerminalTurn(executionID, msg.result.Status)
+	active := m.run.runningExecution == executionID || m.run.runningExecution == "" && awaiting
+	if !active && !awaiting {
 		return nil
 	}
 	if msg.result.Status == core.TaskCancelled {
@@ -702,8 +713,15 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 	}
 	queuedFollowup := len(m.run.queuedTurns) > 0
 	if m.runtime != nil {
-		if state, err := m.runtime.State(context.Background()); err == nil && len(state.Queue) > 0 {
+		if state, err := m.runtime.State(context.Background()); err == nil {
+			m.reconcileQueue(state, executionID)
+			queuedFollowup = len(m.run.queuedTurns) > 0 ||
+				state.Task.Status == core.TaskRunning && state.Task.ExecutionID != executionID
+		} else {
 			queuedFollowup = true
+			if planText != "" && executionID != m.run.resumedExecution {
+				m.addSystemEntry("Could not confirm the session queue; the plan is still in the conversation.")
+			}
 		}
 	}
 	m.finalizeTurnOutput(planText, msg.result.Response, executionID, !queuedFollowup && executionID != m.run.resumedExecution)
@@ -735,7 +753,7 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 			m.recordTaskFailure(executionID, "")
 		}
 	}
-	if m.run.runningExecution == executionID {
+	if active {
 		m.run.running = false
 		m.run.thinking = false
 		m.run.taskActivity = ""

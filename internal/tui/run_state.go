@@ -55,6 +55,8 @@ type runState struct {
 	autoApprovalFailures map[string]struct{}
 
 	queuedTurns              []QueuedItem
+	terminalTurns            map[string]core.TaskStatus
+	submissionsInFlight      int
 	pendingInjected          map[string]core.Event
 	streamSegment            int
 	cancelingQueuedExecution string
@@ -121,6 +123,7 @@ func newRunState() runState {
 	return runState{
 		awaitingTurns:         map[string]uint64{},
 		interruptedExecutions: map[string]struct{}{},
+		terminalTurns:         map[string]core.TaskStatus{},
 
 		pendingInjected:        map[string]core.Event{},
 		autoApprovalFailures:   map[string]struct{}{},
@@ -313,7 +316,7 @@ func (r *runState) ensureLiveTails() {
 
 // busy reports whether a task is running or waiting in the queue.
 func (r *runState) busy() bool {
-	return r.running || len(r.queuedTurns) > 0 || r.hasInterruptedExecution()
+	return r.running || len(r.queuedTurns) > 0 || r.hasInterruptedExecution() || r.submissionsInFlight > 0
 }
 
 func (r *runState) wasInterrupted(executionID string) bool {
