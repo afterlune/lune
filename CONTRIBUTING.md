@@ -28,6 +28,8 @@ python3 scripts/check-doc-links.py
 
 The PostgreSQL integration tests require `LUNE_TEST_POSTGRES_DSN` pointing to a dedicated test instance. Windows Lune vet uses `go vet -unsafeptr=false ./...` for the ConPTY handle convention. See [engineering maintenance](docs/maintenance.md) for platform and dependency details.
 
+Pull requests state which invariants they touch using the C-numbers in [CONSTRAINTS.md](CONSTRAINTS.md); a change that adds a durable field, a failure path, or a prompt string must ship with the guard that constraint requires.
+
 Use a descriptive PR and link relevant changes to user-facing documentation. For a bug, report your operating system, Lune or Core version, the smallest reproduction, and expected and actual output. Remove credentials and private workspace data from logs.
 
 ## Release

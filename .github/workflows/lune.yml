@@ -28,6 +28,9 @@ jobs:
       - if: runner.os == 'Windows'
         run: go vet -unsafeptr=false ./...
       - run: go test -trimpath -count=1 ./...
+      - name: Race detector
+        if: runner.os != 'Windows'
+        run: go test -race -trimpath -count=1 ./...
       - name: Verify installed Lune
         shell: bash
         env:

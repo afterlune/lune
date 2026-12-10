@@ -81,3 +81,5 @@ Approved commands and commands run under `full-access` have network access enabl
   依赖更新、验证命令、生成文件和发布构建按[工程维护指南](docs/maintenance.md)执行。
 - Keep the Chinese and English text in this file in sync.
   本文件的中英文需保持同步。
+- Verify changes against [CONSTRAINTS.md](CONSTRAINTS.md) before merging; it lists the numbered invariants (C1–C19) and the test that guards each one. Design principles above win when they conflict with a constraint.
+  合并前对照 [CONSTRAINTS.md](CONSTRAINTS.md) 核对；其中列出编号约束（C1–C19）与各自的守护测试。约束与本文件准则冲突时，以准则为准。

@@ -1,0 +1,72 @@
+# CONSTRAINTS.md — 约束与验证门禁 / Constraints and Gates
+
+[设计准则](AGENTS.md) · [贡献流程](CONTRIBUTING.md) · [交互约定](TUI.md) · [工程维护](docs/maintenance.md)
+
+本文件只写**可验证的约束**：每条约束都有编号、代码位置和守护它的测试。设计哲学与取舍理由见 [AGENTS.md](AGENTS.md)，两者冲突时以 `AGENTS.md` 为准。
+
+总原则：**能在代码里判定的，不要留给模型判断。** 规则与提示词是最后手段，且必须有用例证明它确实改善了行为。
+
+## 1. 持久化与执行
+
+- **C1 先落库，再执行工具。** 工具调用前必须成功写入 `StartToolInvocation`；写入失败时工具不得执行，错误以 `ErrToolInvocationPersistence` 返回。位置：[tool_recovery.go](core/internal/runtime/tool_recovery.go)。守护：[fault_injection_test.go](core/internal/runtime/fault_injection_test.go)。
+- **C2 先落库，再执行审批。** 审批决定必须经 `AdmitToolApproval` 持久化后才可推进任务；写入失败必须保持 pending，不能「先执行后补写」。位置：[core_tasks.go](core/internal/runtime/core_tasks.go)。守护：同上。
+- **C3 会话状态向后兼容。** `ConversationState` 新增字段一律 `omitempty`，缺失时的语义必须与旧版本一致（`nil` 不能等于「空集合」）。位置：[runtime_context.go](core/internal/agentgraph/runtime_context.go)。守护：[cache_regression_test.go](core/internal/agentgraph/cache_regression_test.go)。
+- **C4 同一 `call_id` 至多执行一次。** 重试、恢复、崩溃接管路径都必须幂等，重复的调用返回已保存的结果而不是重新执行。位置：[tool_recovery.go](core/internal/runtime/tool_recovery.go)。守护：[crash_takeover_test.go](core/internal/runtime/crash_takeover_test.go)。
+- **C5 状态只经 store 变更。** 队列、恢复输入、后台命令状态不得存在「内存里先改、事后补写」的路径。
+
+## 2. 上下文与前缀（成本约束）
+
+- **C6 历史只追加。** 压缩是唯一允许改写历史的路径，且改写后必须使版本前进。位置：[compaction.go](core/internal/agentgraph/compaction.go)。
+- **C7 已声明的工具定义只增不减。** 这里指**已经进入历史与请求前缀的工具定义**不得消失或改写；**当前可调用集合**仍可因权限收紧或 Plan 模式切换而缩小。客户端只能保证收缩体现在本次请求的可调用集合里；它是否影响缓存复用，取决于供应商如何构造前缀（见 C11、C12），因此这类收缩必须作为显式变更说明，不得静默发生。`SelectedTools` 必须跨任务保留，否则新任务会重新展开整类工具并击穿前缀。位置：[tool_visibility.go](core/internal/agentgraph/tool_visibility.go)、[runtime_context.go](core/internal/agentgraph/runtime_context.go)。守护：[cache_regression_test.go](core/internal/agentgraph/cache_regression_test.go)。
+- **C8 指令与系统消息在会话内字节稳定。** 改动这类文本必须附 `first_request_miss_tokens` 的前后对比。位置：[model_node.go](core/internal/agentgraph/model_node.go)。
+- **C9 输出预算不可绕过。** 命令输出 4 KB / 400 行、每轮批量 24 KB 是硬约束，新增工具与调用路径必须复用同一套裁剪逻辑。位置：[truncate.go](core/internal/tool/truncate.go)、[tool_budget.go](core/internal/agentgraph/tool_budget.go)。守护：[truncate_test.go](core/internal/tool/truncate_test.go)（`TestTruncateOutput*`）、[tool_budget_test.go](core/internal/agentgraph/tool_budget_test.go)（`TestBudgetToolOutputBatch*`）。
+
+## 3. Provider 能力边界
+
+- **C10 服务端压缩只对官方 OpenAI 与 ChatGPT 登录可用。** 其余端点返回 404/405/501 或 5xx 时一律视为「不支持」并降级本地压缩，不得让 `/compact` 直接失败。位置：[responses_provider.go](core/adapters/responses/responses_provider.go)。守护：[responses_provider_test.go](core/adapters/responses/responses_provider_test.go)。
+- **C11 增量续传只对 ChatGPT 登录可用。** 其他 provider 每轮全量上行，因此前缀稳定性优先于单次请求体积。
+- **C12 缓存键只对官方端点可用。** `prompt_cache_key` 与 `session-id` / `thread-id` 只发给 ChatGPT 登录与 `api.openai.com`，不得为第三方伪造。
+
+## 4. 交互模式
+
+- **C13 Plan 模式按需出计划。** 只有「需要改动工作区」的请求才产出 `<proposed_plan>`；纯提问、解释、诊断直接回答。位置：[model_node.go](core/internal/agentgraph/model_node.go)。守护：[agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go)。
+- **C14 指令文本是契约。** 任何提示词改动都必须有断言测试，禁止只改字符串不留证据。
+
+## 5. 验证门禁（Definition of Done）
+
+- **C15 新增持久化字段 → 跨任务 + 跨重启测试。**
+- **C16 并发或共享状态改动 → `-race` 通过 + 不变量断言。**
+- **C17 失败路径 → 故障注入测试。** 存储失败、5xx、流中断、进程被杀都要有对应用例；可复用 `faultySessionStore`（[fault_injection_test.go](core/internal/runtime/fault_injection_test.go)）。
+- **C18 不可信输入的解析 → fuzz 目标。** 现有先例：[sse_fuzz_test.go](core/internal/modeltransport/sse_fuzz_test.go)。
+- **C19 发版前全绿。** `go vet`、`go test`、`-race` 三件套；CI 定义见 [core.yml](.github/workflows/core.yml) 与 [lune.yml](.github/workflows/lune.yml)。
+
+## 6. 禁止事项
+
+- 不得静默扩大可见工具集合（扩集合等于改前缀）。
+- 不得在回复文本里写入未持久化的状态，让用户看到「已完成」但会话里没有。
+- 不得依赖 `go.work` 之外的构建假设：根 [go.mod](go.mod) 固定的是已发布的 Core 版本，本地 Core 改动只有工作区生效，见 [go.work](go.work)。
+- 不得把启发式（token 估算、压缩选择、缓存命中预估）当成契约或断言依据。
+
+## 7. 约束与守护者对照
+
+| 约束 | 守护者 |
+|---|---|
+| C1、C2、C5、C17 | [fault_injection_test.go](core/internal/runtime/fault_injection_test.go) |
+| C3、C7 | [cache_regression_test.go](core/internal/agentgraph/cache_regression_test.go)（含跨任务子集用例） |
+| C4、C15 | [crash_takeover_test.go](core/internal/runtime/crash_takeover_test.go) |
+| C8、C13、C14 | [agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go) |
+| C9 | [truncate_test.go](core/internal/tool/truncate_test.go)、[tool_budget_test.go](core/internal/agentgraph/tool_budget_test.go) |
+| C10 | [responses_provider_test.go](core/adapters/responses/responses_provider_test.go) |
+| C11、C12 | [docs/tui-core.md](docs/tui-core.md) 的能力矩阵（文档约束，靠评审守） |
+| C18 | [sse_fuzz_test.go](core/internal/modeltransport/sse_fuzz_test.go) |
+| C19 | [core.yml](.github/workflows/core.yml)、[lune.yml](.github/workflows/lune.yml) |
+
+## 8. 变更记录
+
+破坏性变更在此登记：日期、影响的约束编号、迁移方式。
+
+| 日期 | 约束 | 变更 | 迁移 |
+|---|---|---|---|
+| 2026-12-10 | C3 | `ConversationState` 新增 `selected_tools` | 旧快照缺失该字段即视为「整类工具」，无需迁移 |
+| 2026-12-10 | C10 | 服务端压缩 5xx 归入「不支持」并降级本地 | 无需配置变更；如需强制服务端压缩，仅限官方 OpenAI / ChatGPT |
+| 2026-12-10 | C7 | 措辞澄清：「已声明的工具定义」与「当前可调用集合」是两件事；权限收紧只保证收缩生效，是否影响缓存复用以供应商前缀构造为准 | 无行为变更，仅文档 |

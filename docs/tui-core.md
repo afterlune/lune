@@ -87,4 +87,40 @@ go test -trimpath ./...
 
 The footer's `Cache: … session` is the weighted cumulative cache rate for all usage in the session, while tool categories accumulate across turns and restarts. `/context` shows the latest main-agent request's cached and uncached input, request ID, attempt and locally observed prompt changes. Local changes describe request mutations, not provider cache eviction reasons. Plan and permission toggles still filter visible tools by metadata and may change the tool declarations sent to the provider.
 
+For ChatGPT sign-in, find `model cache wire request` and `model cache wire usage` in the TUI log by request ID and attempt. Each task also ends with one `task cache summary` line: requests, input, cached and miss tokens, hit ratio, how many requests continued a response, how many tool results were truncated, and the largest request body sent. The request entry lists changed wire fields and the number of matching input items at the start of the previous request on the same thread. The usage entry reports the provider's input, cache read, and cache write token counts. A matching item count describes the JSON sent by Lune. The provider decides how to render it and which prefix it can reuse.
+
+ChatGPT sign-in first tries Responses over WebSocket. With a matching history and request settings, it sends only the new items and the last response ID on that connection. If the upgrade fails or the server rejects the continuation before generation, it sends the full history over SSE. If the connection drops after a request may have been accepted, Lune reports the failure without repeating the generation. The `model cache transport` log entry reports the transport, whether it continued a response, and sent bytes. Set `LUNE_CHATGPT_TRANSPORT=sse` when starting Lune to use HTTP SSE for ChatGPT sign-in.
+
+With GPT-5.6 and GPT-6 models on official OpenAI Responses or ChatGPT sign-in, fixed instructions are sent in the first developer message. When history only declares tools that are still visible, discovering a category appends tool declarations and keeps `tool_choice` set to `auto`. If history contains an unavailable tool, Lune sends an allowlist for the current permissions. `select_tool_category` accepts an optional `tools` list, so a model can reveal only the definitions it needs and the request grows by a few schemas instead of a whole category. Official OpenAI Responses uses the endpoint to detect support for `prompt_cache_key`, so custom provider names work with `https://api.openai.com`.
+
 Core keeps fixed rules in Instructions and appends changing runtime guidance as model-only history snapshots. These snapshots never appear as user messages in the transcript. Permissions and approvals remain enforced by Core. The `core` module includes an opt-in API smoke test (`internal/runtime/cache_api_smoke_test.go`) that runs in an isolated workspace and never copies credentials into reports.
+
+## Provider capabilities
+
+Model transports and cache features differ per provider. Anything not listed here is provider-independent: tool output budgets, the per-round 24 KB batch budget, context-window accounting, compaction, and the `task cache summary` line.
+
+| Provider | Transport | Continuation | `prompt_cache_key` | Tool loading | Fast mode |
+|---|---|---|---|---|---|
+| ChatGPT sign-in | WebSocket, SSE fallback | `previous_response_id` | yes | on-demand, appended to history for GPT-5.6/GPT-6 | yes |
+| Official OpenAI (`api.openai.com`) | SSE | no | yes | on-demand, appended to history for GPT-5.6/GPT-6 | yes |
+| OpenRouter sign-in | SSE | no | no | on-demand, top-level `tools` | no |
+| DeepSeek | SSE | no | no | on-demand, top-level `tools` | no |
+| Other Responses endpoints | SSE | no | no | on-demand, top-level `tools` | no |
+
+"On-demand" means `select_tool_category` accepts a `tools` list and only the named definitions are declared. The subset is part of the conversation state, so it survives across tasks: without that, the next task would redeclare the whole category and invalidate the provider's cached prefix.
+
+Server compaction (`serverCompaction: true`) posts to `<baseURL>/responses/compact`, which only the official OpenAI endpoint and ChatGPT sign-in implement. Third-party Responses endpoints answer 404/405/501 or a gateway 5xx; Lune treats those as "unsupported" and compacts locally instead, reporting the reason in the transcript. Leave the flag off for those providers.
+
+Providers without continuation resend the whole body on every request (a long DeepSeek session was observed at 300–600 KB per request), so keeping the prefix byte-identical matters more there than token count alone.
+
+Cache diagnostics (`model cache wire request`, `model cache wire usage`, `model cache payload`, `model cache transport`) cover every Responses provider; the ChatGPT sign-in path reports the post-rewrite body from its own transport, the others report the adapter body.
+
+## Session model defaults
+
+A new session starts with the model profile, reasoning effort, and Fast mode the workspace used last. The choices are remembered per workspace in `~/.lune/settings.db` and written whenever you change them (`/model`, `/effort`, `/fast`) or when a draft session is created, so a restart no longer resets them. Each session still stores its own settings in its checkpoint: opening an old session shows that session's model, and browsing it never rewrites the workspace default. If the remembered profile no longer exists (a provider or account was removed), the new session falls back to the project's `defaultProfile`.
+
+## Tool output limits
+
+Command output is bounded before it reaches the model: 400 lines or 4 KB, whichever comes first, keeping the tail because the end of a command's output is usually what matters. A round of parallel tool calls shares a 24 KB budget: the largest results are trimmed first, each one keeping its tail. File reads keep their own 500-line and 20k-rune budgets so paging still works.
+
+When a budget is exceeded, the full text is written to `~/.cache/lune/tool-output/<invocation>.log` (override with `LUNE_TOOL_OUTPUT_DIR`) and the tool result ends with `Warning: truncated output` plus `Full output: <path>`, so the model can read the rest with `read_file` or `grep` instead of replaying everything. Batch trims log `tool output truncated` with the original and kept byte counts. The host UI still receives the untruncated text through `ExecutionDetails`.

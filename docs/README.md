@@ -30,4 +30,5 @@
 ## Contribute
 
 - [Contribution guide](../CONTRIBUTING.md) and [engineering maintenance](maintenance.md).
+- [Constraints and verification gates](../CONSTRAINTS.md) — numbered invariants C1–C19 plus the test that guards each one.
 - [Application and Core boundary](tui-core.md) and [Core design](../core/DESIGN_PRINCIPLES.md).
