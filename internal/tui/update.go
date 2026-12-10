@@ -239,14 +239,12 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if cmd != nil {
 			cmds = append(cmds, cmd)
 		}
-		m.advanceEventCursor(msg.event)
 		for _, batchEv := range msg.batch {
 			mod, cmd = m.processRuntimeEventNoRefresh(batchEv)
 			m = mod.(*tuiModel)
 			if cmd != nil {
 				cmds = append(cmds, cmd)
 			}
-			m.advanceEventCursor(batchEv)
 		}
 		if !m.run.restoringSession && (m.view.transcriptDirty || m.view.cachedDirty || m.view.liveDirty) {
 			m.updateLayout()
@@ -339,7 +337,6 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.run.running = true
 		m.run.runningExecution = msg.submission.ExecutionID
 		m.roundsCollapsedByUser = false
-		m.finishSessionRestore()
 		m.refreshViewportContent()
 		cmds = append(cmds, tickClock(), m.waitForExecution(msg.submission.ExecutionID))
 		return m, tea.Batch(cmds...)
@@ -709,7 +706,7 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 			queuedFollowup = true
 		}
 	}
-	m.finalizeTurnOutput(planText, msg.result.Response, executionID, !queuedFollowup)
+	m.finalizeTurnOutput(planText, msg.result.Response, executionID, !queuedFollowup && executionID != m.run.resumedExecution)
 	if msg.err != nil {
 		m.recordTaskFailure(executionID, msg.err.Error())
 	} else if msg.result.Status == core.TaskFailed {

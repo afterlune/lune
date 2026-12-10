@@ -35,6 +35,10 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 			_ = rt.Close(context.Background())
 		}
 	}()
+	cursor, err := resumeEventCursor(ctx, rt)
+	if err != nil {
+		return fmt.Errorf("read session event cursor: %w", err)
+	}
 	saved, err := m.client.GetSession(ctx, sessionID)
 	if err != nil {
 		return err
@@ -62,6 +66,8 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 		}
 	}
 	m.resetSessionState()
+	m.run.lastEventCursor = cursor
+	m.run.resumedExecution = state.Task.ExecutionID
 	m.runtime = rt
 	keepRuntime = true
 	m.sessionID = sessionID
@@ -70,9 +76,18 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 	m.restoreRuntimeSnapshot(state)
 	m.applyPendingRequests(pending)
 	rt.SetUserInteractionAvailable(true)
-	m.beginSessionRestore()
 	m.updateLayout()
 	return nil
+}
+
+// Capture the cursor before reading the snapshot so a concurrent completion
+// is either represented by the snapshot or still delivered by the stream.
+func resumeEventCursor(ctx context.Context, runtime *core.SessionRuntime) (int64, error) {
+	events, err := runtime.RecentRuntimeEvents(ctx, 1)
+	if err != nil || len(events) == 0 {
+		return 0, err
+	}
+	return events[0].Cursor, nil
 }
 
 // beginSessionRestore freezes footer metrics and transcript rebuilds until the
@@ -110,6 +125,9 @@ func (m *tuiModel) refreshSessionUsageSnapshot(ctx context.Context) {
 		return
 	}
 	m.usage.applyTotals(saved.SessionUsage)
+	for _, record := range saved.UsageRequests {
+		m.run.countUsage(record.RequestID, record.RequestAttempt)
+	}
 	m.usage.clearLastRequest()
 
 	if len(saved.AgentUsage) > 0 {

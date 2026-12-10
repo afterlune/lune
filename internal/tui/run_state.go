@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
 	core "github.com/afterlune/lune/core"
+	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
 )
 
 const liveMarkdownTailLines = 32
@@ -38,7 +38,9 @@ type runState struct {
 	subscriptionGeneration uint64
 	// lastEventCursor is the highest Core event cursor processed for this
 	// session; a reconnect resumes after it instead of replaying from scratch.
-	lastEventCursor int64
+	lastEventCursor  int64
+	resumedExecution string
+	countedUsage     map[usageRequest]struct{}
 	// streamReconnects counts the failed reconnects of the current stream.
 	streamReconnects int
 
@@ -92,6 +94,26 @@ type runState struct {
 	turnStreamStartTime    time.Time
 	streamFirstTokenTime   time.Time
 	streamGenerationTokens int64
+}
+
+type usageRequest struct {
+	id      string
+	attempt int
+}
+
+func (r *runState) countUsage(id string, attempt int) bool {
+	if id == "" {
+		return true
+	}
+	key := usageRequest{id: id, attempt: max(attempt, 1)}
+	if _, seen := r.countedUsage[key]; seen {
+		return false
+	}
+	if r.countedUsage == nil {
+		r.countedUsage = make(map[usageRequest]struct{})
+	}
+	r.countedUsage[key] = struct{}{}
+	return true
 }
 
 // newRunState returns the empty run state used by a fresh model.

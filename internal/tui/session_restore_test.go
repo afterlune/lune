@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +47,14 @@ func TestRestoreSuppressesUsageChurn(t *testing.T) {
 	}
 
 	m.finishSessionRestore()
+	// Reconnect may deliver the same durable event again.
+	mod, _ = m.processRuntimeEventNoRefresh(event)
+	m = mod.(*tuiModel)
+	if m.usage.totalInputTokens != 1000 {
+		t.Fatal("old usage was counted after recovery")
+	}
+	event.Cursor++
+	event.RequestID = "req-live"
 	mod, _ = m.processRuntimeEventNoRefresh(event)
 	m = mod.(*tuiModel)
 
@@ -150,10 +160,18 @@ func TestRestoreSettlesOnStaleGeneration(t *testing.T) {
 	}
 }
 
-// TestStartingTurnEndsRestore counts live usage immediately once the user submits.
-func TestStartingTurnEndsRestore(t *testing.T) {
+func TestStartingTurnKeepsHistoricalEventsOutOfLiveView(t *testing.T) {
 	client := newLazySessionTestCore(t)
-	m := newTUIModel(client, nil, "")
+	session, err := client.CreateSession(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := client.OpenSessionRuntime(context.Background(), session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
+	m := newTUIModel(client, runtime, session.ID)
 	m.width = 100
 	m.height = 30
 	m.updateLayout()
@@ -162,11 +180,52 @@ func TestStartingTurnEndsRestore(t *testing.T) {
 	mod, _ := m.submitTurn("inspect the restored session")
 	m = mod.(*tuiModel)
 
-	if m.run.restoringSession {
-		t.Fatalf("starting a turn must stop deferring the transcript restore")
+	if !m.run.restoringSession {
+		t.Fatalf("starting a turn must not settle historical replay")
 	}
 	if !m.run.running {
 		t.Fatalf("expected the submitted turn to be running")
+	}
+}
+
+func TestLongSessionRestoreStartsAtSnapshotCursor(t *testing.T) {
+	ctx := context.Background()
+	client := newLazySessionTestCore(t)
+	history := json.RawMessage(`[{"type":"message","role":"user","content":"before"},{"type":"message","role":"assistant","content":"<proposed_plan>\n1. Make a historical change\n</proposed_plan>"}]`)
+	session, err := client.CreateSession(ctx, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(client.Workspace(), ".lune", "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	payload, err := json.Marshal(core.Event{Kind: core.EventUsage, SessionID: session.ID, ExecutionID: "old", Usage: core.Usage{InputTokens: 500}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4500)
+		INSERT INTO runtime_events(session_id,payload,created_at) SELECT ?,?,? FROM n`, session.ID, payload, time.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := client.OpenSessionRuntime(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runtime.Close(ctx) })
+	m := newTUIModel(client, runtime, session.ID)
+	if m.run.lastEventCursor < 4500 || m.run.restoringSession || len(m.entries) != 2 ||
+		m.entries[1].Kind != KindPlan || m.activePlanReview != nil {
+		t.Fatalf("restore did not load a complete snapshot: cursor=%d restoring=%t entries=%d review=%v",
+			m.run.lastEventCursor, m.run.restoringSession, len(m.entries), m.activePlanReview)
+	}
+	_, _ = m.submitTurn("现在呢")
+	_, _ = m.Update(runtimeEventMsg{event: core.Event{
+		Cursor: m.run.lastEventCursor, Kind: core.EventUsage, ExecutionID: "old", Usage: core.Usage{InputTokens: 500},
+	}})
+	if m.usage.totalInputTokens != 0 || m.activePlanReview != nil || len(m.entries) != 3 {
+		t.Fatal("an old event changed the restored history, plan card or usage after submission")
 	}
 }
 
@@ -247,12 +306,28 @@ func TestFinishRestoreResyncsIdleState(t *testing.T) {
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 
 	m := newTUIModel(client, runtime, session.ID)
-	if !m.run.restoringSession {
-		t.Fatalf("a model opened with a runtime must start in the restore window")
-	}
+	m.beginSessionRestore()
 	m.finishSessionRestore()
 	if m.run.restoringSession || m.run.running || m.hasPausedTask() {
 		t.Fatalf("idle session state not adopted: restoring=%t running=%t paused=%t",
 			m.run.restoringSession, m.run.running, m.hasPausedTask())
+	}
+}
+
+func TestSnapshotUsageDeduplicatesReconnectAndPreservesLiveContext(t *testing.T) {
+	m := newTUIModel(nil, nil, "restore-usage")
+	m.loadSessionSnapshot(core.Session{
+		SessionUsage:  core.UsageTotals{Input: 1000},
+		UsageRequests: []core.UsageRecord{{RequestID: "before", RequestAttempt: 1, Available: true, Usage: core.Usage{InputTokens: 1000}}},
+	})
+	m.run.running, m.run.runningExecution = true, "current"
+	event := core.Event{Kind: core.EventUsage, AgentID: "lead", ExecutionID: "current", RequestAttempt: 1,
+		RequestID: "live", Usage: core.Usage{InputTokens: 200}, ContextWindow: 84000}
+	m.processRuntimeEventNoRefresh(event)
+	m.processRuntimeEventNoRefresh(event)
+	event.RequestID, event.ExecutionID, event.ContextWindow = "before", "old", 64000
+	m.processRuntimeEventNoRefresh(event)
+	if m.usage.totalInputTokens != 1200 || m.usage.lastRequestID != "live" || m.usage.contextWindow != 84000 {
+		t.Fatalf("duplicate or stale usage changed the live footer: %+v", m.usage)
 	}
 }

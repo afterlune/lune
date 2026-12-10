@@ -205,12 +205,15 @@ func compactAgentTask(task string) string {
 	return truncateString(task, 220)
 }
 
-func (m *tuiModel) recordAgentUsage(event core.Event) {
+func (m *tuiModel) recordAgentUsage(event core.Event, current bool) {
 	stats := m.ensureAgentMetrics(event.AgentID)
 	stats.InputTokens += event.Usage.InputTokens
 	stats.OutputTokens += event.Usage.OutputTokens
 	stats.CachedTokens += event.Usage.InputTokensDetails.CachedTokens
 	stats.ReasoningTokens += event.Usage.OutputTokensDetails.ReasoningTokens
+	if !current {
+		return
+	}
 	stats.EstimatedInputTokens = event.EstimatedInputTokens
 	stats.ContextInputTokens = event.Usage.InputTokens
 	if stats.ContextInputTokens <= 0 {

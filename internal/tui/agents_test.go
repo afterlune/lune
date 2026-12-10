@@ -22,7 +22,7 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 	m.recordAgentUsage(core.Event{
 		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
 		Usage: core.Usage{InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CachedTokens: 250}, OutputTokens: 80, TotalTokens: 1080},
-	})
+	}, true)
 	stats := m.agentMetric("lead/researcher")
 	stats.StreamStartedAt = time.Now().Add(-time.Second)
 	stats.StreamGenerationTokens = 10
@@ -400,7 +400,7 @@ func TestSubagentTrackingAndCommands(t *testing.T) {
 	// 4. /agents opens the interactive list with the main agent and worker.
 	m.recordAgentUsage(core.Event{AgentID: "researcher-1", ContextWindow: 64000, Usage: core.Usage{
 		InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CachedTokens: 400}, OutputTokens: 200, TotalTokens: 1200,
-	}})
+	}}, true)
 	_, _ = m.handleAgentsCommand([]string{"/agents"})
 	if !m.modals.agents.open {
 		t.Fatal("/agents did not open the interactive panel")

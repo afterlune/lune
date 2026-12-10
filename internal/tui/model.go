@@ -129,6 +129,13 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 	m.bindingGeneration = 1
 	m.boundContext, m.boundCancel = context.WithCancel(context.Background())
 	m.ensureAgentMetrics("lead")
+	if runtime != nil {
+		if cursor, err := resumeEventCursor(context.Background(), runtime); err == nil {
+			m.run.lastEventCursor = cursor
+		} else {
+			m.beginSessionRestore()
+		}
+	}
 	if client != nil && sessionID != "" {
 		if saved, err := client.GetSession(context.Background(), sessionID); err == nil {
 			m.loadSessionSnapshot(saved)
@@ -139,8 +146,8 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 	}
 	m.applyThemeStyles()
 	if runtime != nil {
-		m.beginSessionRestore()
 		m.restoreRuntimeState(context.Background())
+		m.run.resumedExecution = m.run.runningExecution
 		m.checkPendingState(context.Background())
 	}
 	return m
@@ -176,6 +183,9 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 		m.reasoningEffort = settings.DefaultReasoningEffort
 	}
 	m.usage.applyTotals(saved.SessionUsage)
+	for _, record := range saved.UsageRequests {
+		m.run.countUsage(record.RequestID, record.RequestAttempt)
+	}
 	m.usage.resetCompaction()
 	m.usage.clearLastRequest()
 	m.usage.setContextWindow(0)

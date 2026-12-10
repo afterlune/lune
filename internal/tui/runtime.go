@@ -7,8 +7,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/internal/filemention"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/filemention"
 )
 
 type runtimeStreamReadyMsg struct {
@@ -195,14 +195,6 @@ func (m *tuiModel) matchesSubscription(generation uint64) bool {
 	return generation == 0 || generation == m.run.subscriptionGeneration
 }
 
-// advanceEventCursor remembers the last processed Core event so a reconnect can
-// resume after it instead of replaying the whole journal into the transcript.
-func (m *tuiModel) advanceEventCursor(event core.Event) {
-	if event.Cursor > m.run.lastEventCursor {
-		m.run.lastEventCursor = event.Cursor
-	}
-}
-
 func (m *tuiModel) waitForExecution(executionID string) tea.Cmd {
 	if !m.run.running {
 		return nil
@@ -297,10 +289,6 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		m.updateLayout()
 		return m, nil
 	}
-	// A new turn is live work; stop deferring the restored transcript so its usage
-	// events are counted immediately.
-	m.finishSessionRestore()
-
 	m.input.history = append(m.input.history, text)
 	m.input.historyIndex = len(m.input.history)
 	m.input.historyDraft = ""

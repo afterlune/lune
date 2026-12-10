@@ -196,7 +196,10 @@ func (m *tuiModel) finalizeTurnOutput(proposedPlan string, fallbackResponse json
 	}
 
 	showReview := len(showPlanReview) == 0 || showPlanReview[0]
-	if active && strings.TrimSpace(proposedPlan) != "" && showReview {
+	// A plan from restored history is read-only: only a live execution may open
+	// the implementation choices, otherwise resuming a session pops the dialog
+	// for every plan it replays.
+	if active && !m.run.restoringSession && strings.TrimSpace(proposedPlan) != "" && showReview {
 		m.activePlanReview = &ActivePlanReview{
 			Text:        proposedPlan,
 			ExecutionID: executionID,

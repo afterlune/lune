@@ -6,9 +6,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/internal/mcpnotice"
 	core "github.com/afterlune/lune/core"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/internal/mcpnotice"
 )
 
 // handleRuntimeEvent processes incoming runtime events from Core.
@@ -85,12 +85,22 @@ func (m *tuiModel) promoteInjectedInput(event core.Event) bool {
 			break
 		}
 	}
-	m.activePlanReview = nil
+	// Replay during a session restore must stay read-only: a replayed user turn
+	// must not clear or reopen cards that belong to the live execution.
+	if !m.run.restoringSession {
+		m.activePlanReview = nil
+	}
 	m.view.invalidateBlocks()
 	return true
 }
 
 func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, tea.Cmd) {
+	if event.Cursor > 0 {
+		if event.Cursor <= m.run.lastEventCursor {
+			return m, nil
+		}
+		m.run.lastEventCursor = event.Cursor
+	}
 	if m.run.restoringSession {
 		// Recorded before any early return so a replay that keeps delivering never
 		// trips the stall watchdog.
@@ -612,12 +622,17 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 
 	case core.EventUsage:
-		if m.run.running || !m.usage.seededSessionUsage {
+		if !m.run.countUsage(event.RequestID, event.RequestAttempt) {
+			return m, nil
+		}
+		current := event.ExecutionID == "" ||
+			(event.ExecutionID == m.run.runningExecution || m.run.runningExecution == "" && event.ExecutionID == m.run.taskSnapshot.ExecutionID)
+		if m.run.running || !m.usage.seededSessionUsage || event.RequestID != "" {
 			m.usage.addEventUsage(event.Usage)
 			if strings.TrimSpace(event.AgentID) != "" || isLeadMainUsage(event.AgentID, event.UsagePurpose) {
-				m.recordAgentUsage(event)
+				m.recordAgentUsage(event, current)
 			}
-			if isLeadMainUsage(event.AgentID, event.UsagePurpose) && event.Usage.OutputTokens > 0 {
+			if current && isLeadMainUsage(event.AgentID, event.UsagePurpose) && event.Usage.OutputTokens > 0 {
 				var elapsed float64
 				if !m.run.streamFirstTokenTime.IsZero() {
 					elapsed = time.Since(m.run.streamFirstTokenTime).Seconds()
@@ -630,7 +645,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 				m.run.streamFirstTokenTime = time.Time{}
 			}
 		}
-		if isLeadMainUsage(event.AgentID, event.UsagePurpose) {
+		if current && isLeadMainUsage(event.AgentID, event.UsagePurpose) {
 			m.usage.applyLeadRequest(event.Usage.InputTokens, event.Usage.InputTokensDetails.CachedTokens,
 				event.EstimatedInputTokens, event.ContextWindow, event.RequestID, event.RequestAttempt, event.RequestChanges)
 		}
