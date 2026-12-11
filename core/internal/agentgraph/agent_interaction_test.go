@@ -80,7 +80,7 @@ func TestAgentCanAskUserDuringTask(t *testing.T) {
 	if !foundAskUser {
 		t.Fatalf("task tools = %#v, missing %q", requester.requests[0].Tools, askUserToolName)
 	}
-	if !strings.Contains(requestContextText(requester.requests[0]), "Current interaction mode: Plan.") {
+	if !strings.Contains(requestContextText(requester.requests[0]), "Mode: Plan") {
 		t.Fatalf("Plan mode user-question instructions = %q", requester.requests[0].Instructions)
 	}
 	encodedInput, err := json.Marshal(requester.requests[1].Input)

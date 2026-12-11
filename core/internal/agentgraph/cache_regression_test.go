@@ -134,7 +134,7 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	if countHostMessages(state.History) != 2 || !reflect.DeepEqual(first, state.History.Items[0]) {
 		t.Fatal("snapshot rewrote prefix or reloaded memory")
 	}
-	if !strings.Contains(state.HostContext, "new rule") || !strings.Contains(state.HostContext, "Current interaction mode: Plan.") {
+	if !strings.Contains(state.HostContext, "new rule") || !strings.Contains(state.HostContext, "Mode: Plan") {
 		t.Fatal("snapshot lost current guidance")
 	}
 	state.PlanMode = false
@@ -142,7 +142,7 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(state.HostContext, "Current interaction mode: Normal (not Plan).") {
+	if !strings.Contains(state.HostContext, "Mode: Normal (not Plan)") {
 		t.Fatalf("normal-mode snapshot = %q, want explicit current mode", state.HostContext)
 	}
 	// Simulate compaction losing the newest snapshot while retaining an older

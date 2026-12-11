@@ -44,13 +44,12 @@ func TestTaskGoalIsAppliedWithoutForcingPlanInstructions(t *testing.T) {
 	instructions := requestContextText(requester.requests[0])
 	for _, expected := range []string{
 		"Map the public API and summarize its dependencies.",
-		"does not override higher-priority instructions",
 	} {
 		if !strings.Contains(instructions, expected) {
 			t.Errorf("instructions %q are missing %q", instructions, expected)
 		}
 	}
-	if !strings.Contains(instructions, "Current interaction mode: Normal (not Plan).") {
+	if !strings.Contains(instructions, "Mode: Normal (not Plan)") {
 		t.Errorf("task instructions do not state normal mode: %q", instructions)
 	}
 }
@@ -126,8 +125,7 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 	}
 	instructions := requestContextText(requester.requests[0])
 	for _, expected := range []string{
-		"Current interaction mode: Plan.",
-		"This host-provided mode overrides earlier conversation messages.",
+		"Mode: Plan",
 		"<proposed_plan>",
 		"</proposed_plan>",
 		"do not emit a plan block",
@@ -136,9 +134,9 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 			t.Errorf("Plan mode instructions missing %q: %s", expected, instructions)
 		}
 	}
-	workerInstructions := taskInstructions("", "workspace", true, true)
-	if !strings.Contains(workerInstructions, "report findings to the lead") {
-		t.Fatalf("shared Plan mode instructions = %q", workerInstructions)
+	planInstructions := taskInstructions("", "workspace", true)
+	if strings.Contains(planInstructions, "Worker task") {
+		t.Fatalf("lead instructions must not carry the worker role: %q", planInstructions)
 	}
 }
 

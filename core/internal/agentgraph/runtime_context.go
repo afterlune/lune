@@ -2,7 +2,6 @@ package agentgraph
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -37,10 +36,7 @@ const stableInstructions = `You are Lune, an autonomous coding agent. Use availa
 
 func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) (State, string, error) {
 	systemPrompt := stableInstructions
-	text := taskInstructions(state.Goal, mode, state.PlanMode, a.options.Team != nil)
-	if contains(visible, teamDispatchToolName) {
-		text += fmt.Sprintf("\n\nDelegation is available. This agent may create at most %d children per task. Current depth: %d; maximum depth: %d. Obey the remaining allowance reported in tool results.", state.Execution.MaxTeamChildrenPerAgent, state.TeamDepth, state.Execution.MaxTeamDepth)
-	}
+	text := taskInstructions(state.Goal, mode, state.PlanMode)
 	if state.NoInteractiveDecisions {
 		text += "\n\nThis task cannot request interactive decisions. Use only permitted or already approved actions; stop and report if a new user decision or approval is required."
 	}

@@ -304,8 +304,8 @@ func TestForkDispatchCopiesPreDispatchHistoryAndScopesCacheByModel(t *testing.T)
 		if request.Input != nil {
 			inputCount = len(request.Input.Items)
 		}
-		if inputCount != prefixCount+2 {
-			t.Errorf("branch %q input item count = %d, want assignment plus updated worker context (%d)", id, inputCount, prefixCount+2)
+		if inputCount != prefixCount+1 {
+			t.Errorf("branch %q input item count = %d, want assignment plus updated worker context (%d)", id, inputCount, prefixCount+1)
 			continue
 		}
 		parentPrefix, _ := json.Marshal(requester.requests[0].Input)
