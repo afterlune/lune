@@ -3,6 +3,8 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"runtime"
+	"strings"
 	"testing"
 
 	publictool "github.com/afterlune/lune/core/tool"
@@ -18,7 +20,16 @@ func TestPlanModeRequestsReadOnlySandbox(t *testing.T) {
 	})
 	tool := CommandTool{Workspace: t.TempDir(), Executor: executor}
 	ctx := publictool.WithPlanReadOnlyShell(context.Background(), true)
-	if err := tool.Run(ctx, json.RawMessage(`{"command":"git status"}`)).Err; err != nil {
+	err := tool.Run(ctx, json.RawMessage(`{"command":"git status"}`)).Err
+	if runtime.GOOS == "windows" {
+		// AppContainer cannot mount the workspace read-only, so the executor
+		// must refuse instead of running the command with write access.
+		if err == nil || !strings.Contains(err.Error(), "read-only shell is not supported on Windows") {
+			t.Fatalf("windows plan shell = %v, want an explicit refusal", err)
+		}
+		return
+	}
+	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if !captured.ReadOnlyWorkspace {
