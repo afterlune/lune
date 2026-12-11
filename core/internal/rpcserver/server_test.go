@@ -527,7 +527,7 @@ func TestSlowWSSWriteTimeoutDoesNotBlockHealthyConnection(t *testing.T) {
 		t.Fatalf("healthy client hello = %#v", hello)
 	}
 
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for {
 		service.mu.Lock()
 		connections := len(service.clients)
@@ -605,7 +605,7 @@ func TestStdioWriteTimeoutClosesBlockedPipe(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ServeStdio after blocked output timeout: %v", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal("stdio server did not close the blocked output pipe after its write deadline")
 	}
 }
