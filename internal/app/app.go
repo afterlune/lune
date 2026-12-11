@@ -214,6 +214,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 
 	if interactive {
 		return tui.RunWithOptions(client, tui.LaunchOptions{
+			NoSandbox:             flags.NoSandbox,
 			ModelConnections:      connections,
 			ModelConnectionNotice: connectionNotice,
 			SessionID:             flags.SessionID,

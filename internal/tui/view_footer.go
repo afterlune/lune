@@ -181,6 +181,9 @@ func renderFooter(m *tuiModel, width int) string {
 		permLabel := styleTextPrimary().Bold(true).Render(string(m.permissionMode))
 		planHint := styleTextMuted().Render(" · shift+tab plan")
 		rightStr = permLabel + planHint
+		if sandboxDisabled {
+			rightStr += styleTextMuted().Render(" · sandbox: off")
+		}
 	}
 	rightLen := lipgloss.Width(rightStr)
 
