@@ -157,6 +157,7 @@ type Attempt struct {
 	thread   string
 	provider string
 	model    string
+	items    int
 	seen     bool
 }
 
@@ -215,6 +216,7 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 		items = []json.RawMessage{input}
 	}
 	snapshot.count = len(items)
+	attempt.items = snapshot.count
 	snapshot.input = make([]cacheDigest, 0, min(len(items), cacheTraceItems))
 	for _, item := range items[:min(len(items), cacheTraceItems)] {
 		snapshot.input = append(snapshot.input, sha256.Sum256(item))
@@ -262,7 +264,10 @@ func (a *Attempt) LogUsage(ctx context.Context, response *model.ModelResponse) {
 		"request_id", a.id, "attempt", a.number,
 		"provider", a.provider, "model", a.model,
 		"input_tokens", usage.InputTokens, "cached_tokens", usage.InputTokensDetails.CachedTokens,
-		"cache_write_tokens", usage.InputTokensDetails.CacheWriteTokens)
+		"cache_write_tokens", usage.InputTokensDetails.CacheWriteTokens,
+		// input_items is the history size of this one request. input_tokens is a
+		// per-request value too, not the session's current context.
+		"input_items", a.items)
 }
 
 // ObservePayload records the size of the request components so an oversized

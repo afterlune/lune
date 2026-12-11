@@ -281,10 +281,21 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		result, err := a.options.Compactor.Compact(ctx, req)
 		result = NormalizeCompactionResult(request, before, threshold, result)
 		if err != nil {
+			// A provider that advertises server compaction can still fail on the
+			// compact endpoint (DeepSeek answers it with a protocol error). Fall
+			// back to local compaction instead of failing the turn, and remember
+			// that so later passes skip the endpoint.
 			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: result.Backend, Reason: reason, BeforeTokens: before, AfterTokens: result.After, Threshold: threshold, Error: err})
-			return state, request, false, err
+			if a.options.Logger != nil {
+				// The TUI only shows a marker; the reason has to stay reachable.
+				a.options.Logger.Warn("context compaction failed",
+					"mode", result.Backend, "reason", reason, "before_tokens", before,
+					"threshold", threshold, "error", err)
+			}
+			state.ServerCompactionFallback = true
+		} else {
+			return a.applyCompactionResult(state, request, result.Backend, reason, result)
 		}
-		return a.applyCompactionResult(state, request, result.Backend, reason, result)
 	}
 	if !force && before < threshold {
 		return state, request, false, nil
@@ -298,6 +309,13 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 	}, summarize)
 	if err != nil {
 		a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "local", Reason: reason, BeforeTokens: before, AfterTokens: result.After, Threshold: threshold, Error: err})
+		if a.options.Logger != nil {
+			// The TUI only shows "Compact failed !"; the cause has to be in the log.
+			a.options.Logger.Warn("context compaction failed",
+				"mode", "local", "reason", reason, "before_tokens", before,
+				"threshold", threshold, "context_window", state.ContextWindow,
+				"reserve_output_tokens", state.ReserveOutputTokens, "error", err)
+		}
 		return state, request, false, err
 	}
 	return a.applyCompactionResult(state, request, "local", reason, result)
@@ -324,6 +342,14 @@ func (a *Agent) applyCompactionResult(state State, request model.ModelRequest, m
 		Stage: "completed", Mode: mode, Reason: reason, Strategy: result.Mode,
 		BeforeTokens: result.Before, AfterTokens: result.After, Threshold: result.Threshold, Turns: result.Turns,
 	})
+	if a.options.Logger != nil {
+		// Without this line a log reader cannot tell that the larger input_tokens
+		// seen earlier belongs to a request from before this compaction.
+		a.options.Logger.Info("context compacted",
+			"mode", mode, "reason", reason, "strategy", result.Mode,
+			"before_tokens", result.Before, "after_tokens", result.After,
+			"threshold", result.Threshold, "turns", result.Turns, "fallback", result.Fallback)
+	}
 	return state, request, true, nil
 }
 
