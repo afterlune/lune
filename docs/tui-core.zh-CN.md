@@ -87,7 +87,7 @@ go test -trimpath ./...
 
 页脚的 `Cache: … session` 是会话内全部用量的加权累计缓存率，工具类别则跨轮次与重启累计。`/context` 显示最近一次主 Agent 请求的已缓存与未缓存输入、请求 ID、attempt 以及本地观测到的 prompt 变化。本地变化描述的是请求改写，不是 provider 的缓存淘汰原因。Plan 与权限切换仍会按元数据过滤可见工具，可能改变发送给 provider 的工具声明。
 
-ChatGPT 登录时，可在 TUI 日志中按请求 ID 与 attempt 查找 `model cache wire request` 与 `model cache wire usage`。每个任务结束还会输出一行 `task cache summary`：请求数、输入、缓存与未命中 token、命中率、有多少请求续接了响应、有多少工具结果被截断，以及发送过的最大请求体。请求条目列出改动的 wire 字段，以及上一请求在同一 thread 上一开始的匹配输入项数。usage 条目报告 provider 的输入、缓存读与缓存写 token 数。匹配项数描述的是 Lune 发送的 JSON；provider 如何渲染、能复用多长前缀由 provider 决定。
+ChatGPT 登录时，可在 TUI 日志中按请求 ID 与 attempt 查找 `model cache wire request` 与 `model cache wire usage`。每个任务结束还会输出一行 `task cache summary`：请求数、输入、缓存与未命中 token、命中率、有多少请求续接了响应、有多少工具结果被截断，以及发送过的最大请求体。请求条目列出改动的 wire 字段，以及上一请求在同一 thread 上一开始的匹配输入项数。usage 条目报告 provider 的输入、缓存读与缓存写 token 数；`input_tokens` 只覆盖该次请求，`input_items` 才是 Lune 这次发送的条目数——两者不做区分时，长会话的条目数看起来会与很小的单请求 token 数矛盾。匹配项数描述的是 Lune 发送的 JSON；provider 如何渲染、能复用多长前缀由 provider 决定。
 
 ChatGPT 登录会先尝试基于 WebSocket 的 Responses。历史与请求设置匹配时，只在该连接上发送新增项与上一个 response ID。若升级失败或服务器在生成前拒绝续接，则改用 SSE 发送完整历史。若连接在请求可能已被接受后断开，Lune 报告失败且不重复生成。`model cache transport` 日志条目报告传输方式、是否续接响应以及发送字节数。启动 Lune 时设置 `LUNE_CHATGPT_TRANSPORT=sse` 可让 ChatGPT 登录使用 HTTP SSE。
 
@@ -109,11 +109,13 @@ Core 把固定规则放进 Instructions，把变化的运行时指引作为仅�
 
 "按需"指 `select_tool_category` 接受 `tools` 列表，只声明点名的定义。该子集属于会话状态，因此能跨任务保留：否则下一个任务会重新声明整个类别，使 provider 已缓存的前缀失效。
 
-服务端压缩（`serverCompaction: true`）会 POST 到 `<baseURL>/responses/compact`，只有官方 OpenAI 端点与 ChatGPT 登录实现了它。第三方 Responses 端点返回 404/405/501 或网关 5xx；Lune 将其视为"不支持"并改为本地压缩，同时在转录中报告原因。这些 provider 应保持该开关关闭。
+服务端压缩（`serverCompaction: true`）会 POST 到 `<baseURL>/responses/compact`，只有官方 OpenAI 端点与 ChatGPT 登录实现了它。第三方 Responses 端点返回 404/405/501 或网关 5xx；Lune 将其视为"不支持"并改为本地压缩：原因写入日志，转录条目只加一个 `!` 标记。这些 provider 应保持该开关关闭。
 
 没有续接能力的 provider 每次请求都要重发整个请求体（实测一个较长的 DeepSeek 会话每次请求 300–600 KB），因此保持前缀逐字节一致比单纯控制 token 数更重要。
 
 缓存诊断（`model cache wire request`、`model cache wire usage`、`model cache payload`、`model cache transport`）覆盖所有 Responses provider；ChatGPT 登录路径报告其传输层改写后的请求体，其余报告适配器请求体。
+
+压缩会在这批日志旁边留下两条记录。`context compacted` 记录模式、原因、策略、压缩前后 token、阈值、替换的轮次以及是否发生回退；`context compaction failed` 记录服务端尝试为何回退，或本地压缩为何未达标；本地路径还会带上上下文窗口与输出 token 预留量。转录保持简短：压缩完成只有一行，回退在行尾加 `!`，失败是 `Compact failed !`，原因只留在日志里。
 
 ## 会话模型默认值
 

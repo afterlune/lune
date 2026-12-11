@@ -31,5 +31,6 @@
 
 - [Contribution guide](../CONTRIBUTING.md) and [engineering maintenance](maintenance.md) · [中文](maintenance.zh-CN.md).
 - [Constraints and verification gates](../CONSTRAINTS.md) — numbered invariants C1–C19 plus the test that guards each one.
-- [Application and Core boundary](tui-core.md) · [中文](tui-core.zh-CN.md) and [Core design](../core/DESIGN_PRINCIPLES.md).
+- [Application and Core boundary](tui-core.md) · [中文](tui-core.zh-CN.md)
+- [Open items](open-items.md) · [中文](open-items.zh-CN.md) and [Core design](../core/DESIGN_PRINCIPLES.md).
 - [v0.1.1 launch notes](../core/docs/launch/v0.1.1.md).
