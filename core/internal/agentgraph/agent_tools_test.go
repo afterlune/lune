@@ -336,10 +336,13 @@ func TestAlwaysVisibleToolsRemainPermissionAndPlanFiltered(t *testing.T) {
 			}
 		}
 		if mode == string(tool.PermissionModeReadOnly) {
-			for _, name := range []string{"write_file", "edit_file", "command"} {
+			for _, name := range []string{"write_file", "edit_file"} {
 				if contains(visible, name) {
 					t.Errorf("read-only mode exposed %q: %v", name, visible)
 				}
+			if !contains(visible, "command") {
+				t.Errorf("read-only mode should expose the read-only shell: %v", visible)
+			}
 			}
 		}
 	}
