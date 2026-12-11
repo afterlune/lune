@@ -52,8 +52,12 @@ func TestCompactDoneMessages(t *testing.T) {
 			Mode: "summary", Turns: 1, Before: 2400, After: 900, Fallback: true,
 			FallbackReason: "standalone endpoint unsupported", Compacted: true,
 		}, sessionID: "session-compact"})
-		if got := lastEntryText(m); !strings.Contains(got, "Fallback: standalone endpoint unsupported") {
-			t.Fatalf("fallback message = %q", got)
+		got := lastEntryText(m)
+		if !strings.HasSuffix(got, " !") {
+			t.Fatalf("fallback message must end with a marker: %q", got)
+		}
+		if strings.Contains(got, "standalone endpoint unsupported") {
+			t.Fatalf("fallback reason must stay out of the transcript: %q", got)
 		}
 	})
 
@@ -66,7 +70,9 @@ func TestCompactDoneMessages(t *testing.T) {
 		}, sessionID: "session-compact"})
 		got := lastEntryText(m)
 		if !strings.Contains(got, "provider compaction is unsupported") || !strings.Contains(got, "above the 51875-token target") {
-			t.Fatalf("fallback message lost its causes: %q", got)
+		if !strings.HasSuffix(got, " !") || strings.Contains(got, "provider compaction is unsupported") {
+			t.Fatalf("fallback message must be silent about causes: %q", got)
+		}
 		}
 	})
 
@@ -95,8 +101,8 @@ func TestCompactDoneMessages(t *testing.T) {
 		if m.usage.compacting {
 			t.Fatalf("failed compaction must not fake a compacted footer")
 		}
-		if got := lastEntryText(m); got != "Compaction failed: summary provider unavailable" {
-			t.Fatalf("failure message = %q", got)
+		if got := lastEntryText(m); got != "Compact failed !" {
+			t.Fatalf("failure marker = %q", got)
 		}
 	})
 
@@ -242,8 +248,8 @@ func TestCompactionAutoNotices(t *testing.T) {
 		if m.usage.compacting {
 			t.Fatalf("fallback must clear the compacting state")
 		}
-		if got := lastEntryText(m); got != "Provider compaction unavailable; using a local summary." {
-			t.Fatalf("fallback message = %q", got)
+		if got := lastEntryText(m); got != formatCompactionCompleted(core.ContextCompactionDetails{Stage: "fallback", Mode: "server", Threshold: 600_000}, "server")+" !" {
+			t.Fatalf("fallback marker = %q", got)
 		}
 	})
 
@@ -252,17 +258,16 @@ func TestCompactionAutoNotices(t *testing.T) {
 		m.handleCompactionEvent(core.ContextCompactionDetails{
 			Stage: "fallback", Mode: "local", Err: "local compaction reached 73k tokens, above the 51k-token target",
 		})
-		got := lastEntryText(m)
-		if !strings.Contains(got, "Local compaction did not reach its target") || !strings.Contains(got, "above the 51k-token target") {
-			t.Fatalf("local fallback message = %q", got)
+		if got := lastEntryText(m); got != formatCompactionCompleted(core.ContextCompactionDetails{Stage: "fallback", Mode: "local", Err: "local compaction reached 73k tokens, above the 51k-token target"}, "local")+" !" {
+			t.Fatalf("local fallback marker = %q", got)
 		}
 	})
 
 	t.Run("skipped", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
 		m.handleCompactionEvent(core.ContextCompactionDetails{Stage: "skipped", Mode: "local", Err: "contextWindow is unset"})
-		if got := lastEntryText(m); got != "Automatic compaction skipped: contextWindow is unset" {
-			t.Fatalf("skipped message = %q", got)
+		if got := lastEntryText(m); got != "" {
+			t.Fatalf("skipped compaction must stay silent, got %q", got)
 		}
 	})
 
@@ -273,8 +278,8 @@ func TestCompactionAutoNotices(t *testing.T) {
 		if m.usage.compacting {
 			t.Fatalf("failed compaction must clear the compacting state")
 		}
-		if got := lastEntryText(m); got != "Context compaction failed: summary model failed" {
-			t.Fatalf("failed message = %q", got)
+		if got := lastEntryText(m); got != "Compact failed !" {
+			t.Fatalf("failed marker = %q", got)
 		}
 	})
 }

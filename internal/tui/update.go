@@ -379,7 +379,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.usage.resetCompaction()
 		switch {
 		case msg.err != nil:
-			m.addSystemEntry("Compaction failed: " + msg.err.Error())
+			m.addSystemEntry("Compact failed !")
 		case msg.result.Compacted && msg.result.Turns > 0:
 			m.usage.applyCompactResult(msg.result.After)
 			m.addSystemEntry(formatManualCompactionResult(msg.result))

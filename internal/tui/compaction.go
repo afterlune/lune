@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"strings"
 
 	core "github.com/afterlune/lune/core"
 )
@@ -33,28 +32,16 @@ func (m *tuiModel) handleCompactionEvent(details core.ContextCompactionDetails) 
 	case "fallback":
 		m.usage.finishCompaction(0)
 		if !manual {
-			message := "Provider compaction unavailable; using a local summary"
-			if mode == "local" {
-				message = "Local compaction did not reach its target; keeping the best summary"
-			}
-			if reason := sanitizeAndTruncateLine(strings.TrimSpace(details.Err), 160); reason != "" {
-				message += ": " + strings.TrimSuffix(reason, ".")
-			}
-			m.addSystemEntry(message + ".")
+			// One line only: the completion notice with a trailing marker. The
+			// reason stays in the log.
+			m.addSystemEntry(formatCompactionCompleted(details, mode) + " !")
 		}
 	case "skipped":
 		m.usage.finishCompaction(0)
-		if !manual && details.Err != "" {
-			m.addSystemEntry("Automatic compaction skipped: " + details.Err)
-		}
 	case "failed":
 		m.usage.finishCompaction(0)
 		if !manual {
-			if details.Err != "" {
-				m.addSystemEntry("Context compaction failed: " + details.Err)
-			} else {
-				m.addSystemEntry("Context compaction failed.")
-			}
+			m.addSystemEntry("Compact failed !")
 		}
 	default:
 		return
@@ -95,12 +82,8 @@ func formatManualCompactionResult(result core.CompactionResult) string {
 		message += " (local summary)."
 	}
 	if result.Fallback {
-		reason := sanitizeAndTruncateLine(strings.TrimSpace(result.FallbackReason), 160)
-		if reason == "" {
-			message += " Fallback was applied."
-		} else {
-			message += " Fallback: " + reason
-		}
+		// One marker only; the reason belongs in the log, not the transcript.
+		message += " !"
 	}
 	return message
 }
