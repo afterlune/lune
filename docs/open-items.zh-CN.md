@@ -23,6 +23,17 @@ Plan 模式执行 `command` 时走只读、禁网的沙箱策略（`core/interna
 
 要实现它，需要去掉工作区上 AppContainer SID 的写 ACE，同时保留缓存目录与临时目录的写权限。这必须在真实 Windows 主机上验证，Linux 开发环境无法覆盖。
 
+## Windows ARM 上的 Core CI
+
+`Core` workflow 的矩阵只有 `windows-11-arm`，其 `go test` 步骤自沙箱测试落地起每次都是红的，失败点始终在 AppContainer 相关用例：
+
+- `TestGrantedGoToolchainRunsOfflineStandardLibraryTests`：沙箱命令返回成功，却找不到 `go-test-output.txt`，说明 shell 重定向没有产生文件。
+- `TestSandboxAppliesPlanPathGrantsAndFullAccessProfile`：打印 `profile-accessible` 后撞上 31.97 秒的上下文超时，PowerShell 子进程打印完不退出。
+
+两者在多次运行中的耗时完全一致，属确定性失败而非抖动；同一 runner 镜像上的 `Lune` workflow 跑 `go test ./...` 是通过的。runner 本身正常，是沙箱测试假定的进程与重定向行为在该镜像的 AppContainer 路径上不成立。
+
+目前没有 Windows ARM 机器可调试，因此只有两条路：在 `core/internal/sandbox` 修正退出与重定向处理（需要硬件），或在 `windows/arm64` 上带明确理由跳过这些用例，由 Linux 与 macOS 覆盖。
+
 ## 会话恢复的重放
 
 恢复会话会重放持久化的运行时事件。仍有三处影响：

@@ -23,6 +23,17 @@ Not decided yet, because it trades a safety guarantee against the freedom `--no-
 
 Implementing it means removing the write ACE for the AppContainer SID on the workspace while keeping it on the cache and temp directories. This needs a real Windows host to validate; the Linux development environment cannot exercise it.
 
+## Core CI on Windows ARM
+
+The `Core` workflow matrix only has `windows-11-arm`, and its `go test` step has failed on every run since the sandbox tests landed, always inside AppContainer tests:
+
+- `TestGrantedGoToolchainRunsOfflineStandardLibraryTests` reports success from the sandboxed command but finds no `go-test-output.txt`, so the shell redirect never produced the file.
+- `TestSandboxAppliesPlanPathGrantsAndFullAccessProfile` prints `profile-accessible` and then hits a 31.97-second context deadline, because the PowerShell child never exits after printing.
+
+Both reproduce with an identical duration across runs, so they are deterministic rather than flaky, and the `Lune` workflow on the same runner image passes `go test ./...`. The runner is healthy; the sandbox tests assume process and redirect behaviour the AppContainer path does not provide on that image.
+
+No Windows ARM host is available to debug this, so the options are to fix the exit and redirect handling in `core/internal/sandbox` (needs hardware), or to skip those tests on `windows/arm64` with an explicit reason and rely on Linux and macOS for coverage.
+
 ## Session restore replay
 
 Resuming a session replays durable runtime events. Three effects remain:
