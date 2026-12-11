@@ -124,6 +124,9 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 	case call.Name == askUserToolName && state.NoInteractiveDecisions && !state.TeamBranch:
 		return a.blockExecution(ctx, state, call.CallID, call.Name, "execution requires a user decision that was not resolved during planning"), nil
 	case state.PlanMode && call.Name != askUserToolName && call.Name != teamDispatchToolName && call.Name != model.CategorySelectorName &&
+		// The command tool stays available while planning; executeBusinessTool marks
+		// the context so the executor forces a read-only, network-free sandbox.
+		call.Name != "command" &&
 		(a.options.ToolReadOnly == nil || !a.options.ToolReadOnly(call.Name)):
 		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Tool %q is unavailable in Plan mode because it is not read-only.", call.Name))}
 	case !contains(state.VisibleTools, call.Name):

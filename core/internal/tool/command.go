@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -135,10 +136,26 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	for _, path := range t.CommandToolchainPaths {
 		grants = append(grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
 	}
+	network := true
+	readOnlyWorkspace := false
+	if sandboxMode == PermissionModeReadOnly || publictool.PlanReadOnlyShell(ctx) {
+		// The sandbox has no read-only policy branch, so a read-only run is a
+		// workspace sandbox whose workspace is mounted read-only and whose network
+		// is cut. Plan mode relies on exactly this.
+		if runtime.GOOS == "windows" {
+			// AppContainer cannot mount the workspace read-only yet, so refuse
+			// instead of silently running with write access.
+			return Result{Err: errors.New("read-only shell is not supported on Windows: the sandbox cannot make the workspace read-only")}
+		}
+		sandboxMode = PermissionModeWorkspace
+		network = false
+		readOnlyWorkspace = true
+	}
 	sandbox := publictool.SandboxPolicy{
 		PermissionMode: string(sandboxMode), Workspace: workspace, Grants: grants,
 		CommandToolchainPaths: append([]string(nil), t.CommandToolchainPaths...),
-		Network:               true,
+		Network:               network,
+		ReadOnlyWorkspace:     readOnlyWorkspace,
 	}
 	if mode == PermissionModeFullAccess {
 		sandbox.HomeDir, _ = os.UserHomeDir()

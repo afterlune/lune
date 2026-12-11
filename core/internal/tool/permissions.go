@@ -486,8 +486,12 @@ func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) perm
 			return permissionAllowed
 		case model.ToolPermissionNetwork:
 			return permissionNeedsApproval
-		case model.ToolPermissionWorkspaceWrite, model.ToolPermissionCommand:
+		case model.ToolPermissionWorkspaceWrite:
 			return permissionDenied
+		case model.ToolPermissionCommand:
+			// Read-only planning may inspect the workspace through the shell. The
+			// executor turns this into a read-only, network-free sandbox run.
+			return permissionAllowed
 		default:
 			// Unclassified tools prompt for approval
 			return permissionNeedsApproval

@@ -109,7 +109,11 @@ func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir
 	if policy.PermissionMode == "full-access" {
 		paths["/"] = readWrite
 	} else if policy.PermissionMode == "workspace" {
-		paths[workspace] = readWrite
+		workspaceAccess := readWrite
+		if policy.ReadOnlyWorkspace {
+			workspaceAccess = readOnly
+		}
+		paths[workspace] = workspaceAccess
 		paths[tempDir] = readWrite
 		if cacheDir != "" {
 			paths[cacheDir] = readWrite

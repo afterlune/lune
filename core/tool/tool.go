@@ -213,9 +213,34 @@ type SandboxPolicy struct {
 	// CacheDir is a host-selected, workspace-scoped persistent cache directory.
 	// The Linux sandbox grants write access only to this directory.
 	CacheDir string `json:"cache_dir,omitempty"`
+	// ReadOnlyWorkspace mounts the workspace read-only. Plan mode uses it to let
+	// read-only commands run while kernel policy refuses workspace writes.
+	ReadOnlyWorkspace bool `json:"read_only_workspace,omitempty"`
 }
 
 type planAuthorizationContextKey struct{}
+
+type planReadOnlyShellContextKey struct{}
+
+// WithPlanReadOnlyShell marks a task whose shell must run read-only: the
+// workspace is not writable and outbound network is cut. Executors use it to
+// fill SandboxPolicy, so the restriction is enforced by kernel policy rather
+// than by the tool name alone.
+func WithPlanReadOnlyShell(ctx context.Context, enabled bool) context.Context {
+	if ctx == nil || !enabled {
+		return ctx
+	}
+	return context.WithValue(ctx, planReadOnlyShellContextKey{}, true)
+}
+
+// PlanReadOnlyShell reports whether the current task runs a read-only shell.
+func PlanReadOnlyShell(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	enabled, _ := ctx.Value(planReadOnlyShellContextKey{}).(bool)
+	return enabled
+}
 type noInteractiveDecisionsContextKey struct{}
 
 // WithPlanAuthorization scopes pre-approved plan capabilities to a task.

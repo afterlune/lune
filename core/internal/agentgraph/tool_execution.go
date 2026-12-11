@@ -12,6 +12,7 @@ func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model
 	toolContext := runtimepermission.WithPermissionMode(ctx, state.PermissionOverride)
 	toolContext = publictool.WithPlanAuthorization(toolContext, state.PlanAuthorization)
 	toolContext = publictool.WithNoInteractiveDecisions(toolContext, state.NoInteractiveDecisions)
+	toolContext = publictool.WithPlanReadOnlyShell(toolContext, state.PlanMode)
 	toolContext = model.WithAgentID(toolContext, state.AgentID)
 	toolContext = model.WithInputAudioSupport(toolContext, state.SupportsInputAudio)
 	identity := publictool.CallIdentityFromContext(toolContext)

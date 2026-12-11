@@ -106,7 +106,10 @@ func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandbox
 		}
 	}
 
-	writePaths := []string{paths.Workspace, paths.TempDir}
+	writePaths := []string{paths.TempDir}
+	if !policy.ReadOnlyWorkspace {
+		writePaths = append(writePaths, paths.Workspace)
+	}
 	if paths.CacheDir != "" && paths.CacheDir != paths.TempDir {
 		writePaths = append(writePaths, paths.CacheDir)
 	}

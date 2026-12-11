@@ -323,10 +323,13 @@ func TestReadOnlyPermissionExposesExplorationToolsAndBlocksWrites(t *testing.T) 
 			t.Errorf("read-only mode did not expose %q: %#v", name, visible)
 		}
 	}
-	for _, name := range []string{"write_file", "edit_file", "command"} {
+	for _, name := range []string{"write_file", "edit_file"} {
 		if visible[name] {
 			t.Errorf("read-only mode exposed denied tool %q", name)
 		}
+	}
+	if !visible["command"] {
+		t.Errorf("read-only mode should expose the read-only shell: %#v", visible)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "blocked.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("blocked write created a file: %v", err)

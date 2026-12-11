@@ -45,7 +45,9 @@ func TestPermissionModesAuthorizeToolsAsDesigned(t *testing.T) {
 		{
 			name:          "read-only",
 			mode:          PermissionModeReadOnly,
-			allowed:       map[string]bool{"read_file": true, "web_fetch": true, "custom_tool": true},
+			// command runs through a read-only, network-free sandbox, so it is
+			// visible and allowed here even though the workspace stays read-only.
+			allowed:       map[string]bool{"read_file": true, "command": true, "web_fetch": true, "custom_tool": true},
 			needsApproval: map[string]bool{"web_fetch": true, "custom_tool": true},
 		},
 		{
