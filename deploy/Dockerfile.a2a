@@ -6,7 +6,7 @@ RUN cd desktop && npm ci --ignore-scripts
 COPY desktop ./desktop
 RUN cd desktop && npm run build:web && node scripts/embed-web.mjs
 
-FROM golang:1.27.4-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 
 WORKDIR /src
 ENV GOWORK=off
