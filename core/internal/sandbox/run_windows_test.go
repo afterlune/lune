@@ -185,9 +185,10 @@ func TestGrantedGoToolchainRunsOfflineStandardLibraryTests(t *testing.T) {
 	if err != nil {
 		t.Skip("Go is not available on the host PATH")
 	}
-	goExecutable, err = filepath.EvalSymlinks(goExecutable)
-	if err != nil {
-		t.Fatal(err)
+	// Runners may expose the toolchain through a junction that cannot be
+	// resolved; the unresolved path is still a valid grant root.
+	if resolved, err := filepath.EvalSymlinks(goExecutable); err == nil {
+		goExecutable = resolved
 	}
 	toolchainRoot := filepath.Dir(goExecutable)
 	if strings.EqualFold(filepath.Base(toolchainRoot), "bin") {
