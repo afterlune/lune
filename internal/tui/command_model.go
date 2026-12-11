@@ -60,8 +60,8 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 	}
 
 	if m.planMode {
+		// The footer shows the mode; a transcript line would only repeat it.
 		m.planMode = false
-		m.addSystemEntry("Exited **Plan mode**.")
 	} else {
 		if m.runtime != nil {
 			if goal, err := m.runtime.GetGoal(context.Background()); err == nil && goal != nil && goal.Status == core.GoalActive {
@@ -73,7 +73,6 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 			}
 		}
 		m.planMode = true
-		m.addSystemEntry("Switched to **Plan mode** (read-only tools).")
 	}
 	m.input.autocompleteOpen = false
 	m.updateLayout()

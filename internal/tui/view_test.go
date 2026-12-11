@@ -694,7 +694,7 @@ func TestTranscriptFromHistory(t *testing.T) {
 func TestSystemMarkdownRendering(t *testing.T) {
 	entry := TranscriptEntry{
 		Kind: KindSystem,
-		Text: "Switched to **Plan mode** (read-only tools).",
+		Text: "Goal **paused** for Plan mode.",
 	}
 	rendered := renderEntry(entry, 80)
 	if strings.Contains(rendered, "**") {
