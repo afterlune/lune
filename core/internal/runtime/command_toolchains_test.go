@@ -17,8 +17,15 @@ func TestNormalizeCommandToolchainPaths(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("normalized paths = %#v, want one path", got)
 	}
-	if runtime.GOOS != "windows" && filepath.Clean(got[0]) != filepath.Clean(path) {
-		t.Fatalf("normalized path = %q, want %q", got[0], path)
+	if runtime.GOOS != "windows" {
+		// macOS temporary directories live behind /var -> /private/var.
+		want, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Clean(got[0]) != filepath.Clean(want) {
+			t.Fatalf("normalized path = %q, want %q", got[0], want)
+		}
 	}
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {

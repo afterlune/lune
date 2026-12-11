@@ -146,8 +146,19 @@ func TestPrepareUserConfigKeepsPlaintextWithoutDPAPI(t *testing.T) {
 	if string(stored) != string(document) {
 		t.Fatal("the in-memory and stored config should match")
 	}
-	if !strings.Contains(string(stored), `"serverCompaction":true`) {
-		t.Fatalf("Responses provider was not migrated to server compaction by default: %s", stored)
+	var root struct {
+		Models struct {
+			Providers map[string]map[string]json.RawMessage `json:"providers"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(stored, &root); err != nil {
+		t.Fatal(err)
+	}
+	var compaction bool
+	for _, provider := range root.Models.Providers {
+		if err := json.Unmarshal(provider["serverCompaction"], &compaction); err != nil || !compaction {
+			t.Fatalf("Responses provider was not migrated to server compaction by default: %s", stored)
+		}
 	}
 	if !strings.Contains(string(stored), "plain-secret") || strings.Contains(string(stored), configAPIKeyEncryptedField) {
 		t.Fatalf("unsupported platform should retain the plaintext key: %s", stored)

@@ -49,8 +49,10 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 	// Terminate any background processes remaining in the child process group.
 	_ = killProcessGroup(command.Process.Pid)
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+			if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				return fmt.Errorf("sandboxed command killed by signal %v: %w", status.Signal(), &ExitError{Code: exit.ExitCode()})
+			}
 			return &ExitError{Code: exit.ExitCode()}
 		}
 		return err
@@ -96,10 +98,10 @@ func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandbox
 	b.WriteString("(allow file-read-metadata)\n")
 	b.WriteString("(allow file-ioctl (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n")
 	b.WriteString("(allow file-read* file-write* (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\"))\n")
-	b.WriteString("(allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\") (subpath \"/dev/fd\"))\n")
+	b.WriteString("(allow file-read* (literal \"/\") (literal \"/dev\") (literal \"/dev/random\") (literal \"/dev/urandom\") (subpath \"/dev/fd\"))\n")
 
 	for _, root := range darwinRuntimeReadPaths() {
-		if err := writeSeatbeltPathRule(&b, "file-read*", root, false); err != nil {
+		if err := writeSeatbeltPathRule(&b, "file-read* file-map-executable", root, false); err != nil {
 			return "", err
 		}
 	}
@@ -109,7 +111,7 @@ func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandbox
 		writePaths = append(writePaths, paths.CacheDir)
 	}
 	for _, path := range writePaths {
-		if err := writeSeatbeltPathRule(&b, "file-read* file-write*", path, false); err != nil {
+		if err := writeSeatbeltPathRule(&b, "file-read* file-write* file-map-executable", path, false); err != nil {
 			return "", err
 		}
 	}
@@ -123,11 +125,11 @@ func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandbox
 		if err != nil {
 			return "", fmt.Errorf("inspect granted path %q: %w", grant.Path, err)
 		}
-		op := "file-read*"
+		op := "file-read* file-map-executable"
 		switch grant.Access {
 		case publictool.PathRead:
 		case publictool.PathReadWrite:
-			op = "file-read* file-write*"
+			op = "file-read* file-write* file-map-executable"
 		default:
 			return "", fmt.Errorf("unsupported path grant access %q", grant.Access)
 		}

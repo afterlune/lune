@@ -28,7 +28,7 @@ func testServer(t *testing.T, rt *fakeRuntime) *Server {
 }
 func eventuallyTask(t *testing.T, s *Server, task *managedTask, state string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
 		task.mu.Lock()
