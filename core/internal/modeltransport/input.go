@@ -9,6 +9,24 @@ import (
 	"github.com/afterlune/lune/core/model"
 )
 
+const (
+	RuntimePrefix  = "[Lune runtime context]\n"
+	GuidancePrefix = "[Lune instructions]\n"
+	CommandPrefix  = "[Lune command]\n"
+)
+
+// InlineRole keeps turn-specific context in chronological order on protocols
+// that would otherwise move every developer message to the system prefix.
+func InlineRole(msg model.InputMessage) model.Role {
+	if msg.Role == model.RoleDeveloper && msg.Content.Text != nil {
+		text := *msg.Content.Text
+		if strings.HasPrefix(text, RuntimePrefix) || strings.HasPrefix(text, GuidancePrefix) || strings.HasPrefix(text, CommandPrefix) {
+			return model.RoleUser
+		}
+	}
+	return msg.Role
+}
+
 func ModelID(requestModel string, profile model.ModelProfile) string {
 	if requestModel != "" {
 		return requestModel

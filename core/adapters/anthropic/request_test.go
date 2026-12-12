@@ -11,13 +11,13 @@ import (
 
 func TestRuntimeContextUpdatesStayInHistoryOnBothProtocols(t *testing.T) {
 	first := model.ModelRequest{Instructions: "fixed rules", Input: model.NewResponseInputItems(
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("[Lune runtime context]\nPlan mode")},
+		model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("[Lune runtime context]\nPlan mode")},
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("plan this")},
 	)}
 	next := first
 	next.Input = model.NewResponseInputItems(append(append([]model.InputItem(nil), first.Input.Items...),
 		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("plan ready")},
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("[Lune runtime context]\nImplementation mode")},
+		model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("[Lune runtime context]\nImplementation mode")},
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("implement")},
 	)...)
 	before, err := toAnthropicRequest(first, model.ModelProfile{Model: "test", MaxOutputTokens: 100}, false)

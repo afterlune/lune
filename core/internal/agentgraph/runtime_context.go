@@ -2,9 +2,11 @@ package agentgraph
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/modeltransport"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -32,19 +34,18 @@ func (s State) ConversationState() ConversationState {
 	return out
 }
 
-const stableInstructions = `You are Lune, an autonomous coding agent. Use available tools to fulfill the user's request accurately, directly, and efficiently. Reply in the same language as the user's prompt. When the user provides or references specific file or directory paths, inspect them directly using local file tools (e.g. list_dir, read_file) before searching elsewhere or making assumptions.`
-
 func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) (State, string, error) {
-	systemPrompt := stableInstructions
-	text := taskInstructions(state.Goal, mode, state.PlanMode)
+	var systemPrompt string
+	previous := latestHostMessages(state.History.Items)
+	task := taskInstructions(state.Goal, state.PlanMode)
+	if !state.PlanMode && (strings.HasPrefix(state.HostContext, "Mode: Plan") || strings.HasPrefix(previous[runtimePrefix], "Mode: ")) {
+		task = joinContext("Mode: Normal", task)
+	}
 	if state.NoInteractiveDecisions {
-		text += "\n\nThis task cannot request interactive decisions. Use only permitted or already approved actions; stop and report if a new user decision or approval is required."
+		task = joinContext(task, "Non-interactive. Stop and report if approval or user input is required.")
 	}
-	for _, part := range []string{personalInstructionContext(state.PersonalInstructions), projectInstructionContext(state.ProjectInstructions)} {
-		if strings.TrimSpace(part) != "" {
-			text += "\n\n" + part
-		}
-	}
+	guidance := joinContext(personalInstructionContext(state.PersonalInstructions), projectInstructionContext(state.ProjectInstructions))
+	text := joinContext(task, guidance)
 	if a.options.ContextBuilder != nil {
 		identity := publictool.CallIdentityFromContext(ctx)
 		out, err := a.options.ContextBuilder.BuildContext(ctx, RuntimeContextInput{
@@ -63,66 +64,91 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 			PersonalInstructions:   state.PersonalInstructions,
 			ProjectInstructions:    cloneProjectInstructions(state.ProjectInstructions),
 			VisibleTools:           append([]string(nil), visible...),
-			DefaultSystemPrompt:    systemPrompt,
 			DefaultRuntimeContext:  text,
 		})
 		if err != nil {
 			return state, "", err
 		}
-		if out.SystemPrompt != "" {
-			systemPrompt = out.SystemPrompt
-		}
+		systemPrompt = out.SystemPrompt
 		if out.RuntimeContext != "" {
 			text = out.RuntimeContext
+			task, guidance = text, ""
 		}
 	}
-	if state.HostContext != text || !hasHostContext(state.History, text) {
-		message := hostContextMessage(text)
+	var additions []model.InputItem
+	for _, section := range []struct{ prefix, content string }{
+		{runtimePrefix, task}, {guidancePrefix, guidance},
+	} {
+		old := previous[section.prefix]
+		next := section.content
+		if next == "" {
+			if old == "" {
+				continue
+			}
+			next = "Cleared."
+		}
+		if old != next {
+			additions = append(additions, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(section.prefix + next)})
+		}
+	}
+	if len(additions) > 0 {
 		index := len(state.History.Items)
-		if state.ContextAtTaskStart {
+		if state.ContextAtTaskStart && state.ContextInsertIndex >= 0 && state.ContextInsertIndex <= index {
 			index = state.ContextInsertIndex
 		}
-		if index < 0 || index > len(state.History.Items) {
-			index = len(state.History.Items)
-		}
-		items := make([]model.InputItem, 0, len(state.History.Items)+1)
-		items = append(items, state.History.Items[:index]...)
-		items = append(items, message)
-		items = append(items, state.History.Items[index:]...)
-		state.History.Items = items
-		state.HostContext = text
+		state.History.Items = slices.Insert(state.History.Items, index, additions...)
 	}
+	state.HostContext = text
 	state.ContextAtTaskStart = false
 	return state, systemPrompt, nil
 }
 
-func hostContextMessage(text string) model.InputMessage {
-	return model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("[Lune runtime context]\n" + text)}
+const (
+	runtimePrefix  = modeltransport.RuntimePrefix
+	guidancePrefix = modeltransport.GuidancePrefix
+)
+
+func joinContext(first, second string) string {
+	if first == "" {
+		return second
+	}
+	if second == "" {
+		return first
+	}
+	return first + "\n\n" + second
 }
 
-func hasHostContext(history model.ResponseInput, text string) bool {
-	for i := len(history.Items) - 1; i >= 0; i-- {
-		message, ok := history.Items[i].(model.InputMessage)
-		if ok && IsHostContextMessage(message) {
-			return *message.Content.Text == "[Lune runtime context]\n"+text
+// Only developer messages can be host snapshots. User text, including a
+// quoted snapshot or command reminder, always remains a user turn.
+func latestHostMessages(items []model.InputItem) map[string]string {
+	latest := make(map[string]string, 2)
+	for i := len(items) - 1; i >= 0 && len(latest) < 2; i-- {
+		msg, ok := items[i].(model.InputMessage)
+		if !ok || msg.Role != model.RoleDeveloper || msg.Content.Text == nil {
+			continue
+		}
+		for _, prefix := range []string{runtimePrefix, guidancePrefix} {
+			if content, ok := strings.CutPrefix(*msg.Content.Text, prefix); ok && latest[prefix] == "" {
+				latest[prefix] = content
+			}
 		}
 	}
-	return false
+	return latest
 }
 
-// IsHostContextMessage classifies model-only housekeeping for compaction and transcript
-// sanitization; it is never used to derive permissions or discovery state.
+// Keep the latest snapshot of each section that would otherwise be lost
+// when the older part of a conversation is replaced by a summary.
+func missingHostMessages(head, tail []model.InputItem) []model.InputItem {
+	old, kept := latestHostMessages(head), latestHostMessages(tail)
+	var missing []model.InputItem
+	for _, prefix := range []string{runtimePrefix, guidancePrefix} {
+		if old[prefix] != "" && kept[prefix] == "" {
+			missing = append(missing, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(prefix + old[prefix])})
+		}
+	}
+	return missing
+}
+
 func IsHostContextMessage(message model.InputMessage) bool {
-	if message.Content.Text == nil {
-		return false
-	}
-	return IsHostContextText(string(message.Role), *message.Content.Text)
-}
-
-// IsHostContextText classifies serialized model-only host context or reminder text.
-func IsHostContextText(role, text string) bool {
-	if role != string(model.RoleUser) {
-		return false
-	}
-	return strings.HasPrefix(text, "[Lune runtime context]\n") || text == runningCommandsReminder
+	return modeltransport.InlineRole(message) != message.Role
 }

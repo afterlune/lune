@@ -206,3 +206,22 @@ func event(w http.ResponseWriter, data string) {
 		flusher.Flush()
 	}
 }
+
+func TestRuntimeUpdatesStayInGeminiHistory(t *testing.T) {
+	input := model.NewResponseInputItems(
+		model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("fixed")},
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("plan")},
+		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("ready")},
+		model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("[Lune runtime context]\nMode: Normal")},
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("implement")},
+	)
+	body, err := encodeRequest(model.ModelRequest{Input: input}, model.ModelProfile{}, "test", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	system, _ := json.Marshal(body.SystemInstruction)
+	history, _ := json.Marshal(body.Contents)
+	if !strings.Contains(string(system), "fixed") || strings.Contains(string(system), "Mode: Normal") || !strings.Contains(string(history), "Mode: Normal") {
+		t.Fatalf("system=%s history=%s", system, history)
+	}
+}

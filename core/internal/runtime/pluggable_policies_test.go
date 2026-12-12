@@ -71,7 +71,7 @@ func (c *testContextCompactor) Compact(ctx context.Context, req ContextCompactio
 }
 
 func isTestHostContext(msg publicmodel.InputMessage) bool {
-	return msg.Content.Text != nil && strings.HasPrefix(*msg.Content.Text, "[Lune runtime context]\n")
+	return msg.Role == publicmodel.RoleDeveloper && msg.Content.Text != nil && strings.HasPrefix(*msg.Content.Text, "[Lune runtime context]\n")
 }
 
 type compactorTestProvider struct {

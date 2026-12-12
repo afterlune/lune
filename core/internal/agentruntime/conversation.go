@@ -37,7 +37,7 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 	} else {
 		userTurns := 0
 		for _, item := range items {
-			if message, ok := item.(model.InputMessage); ok && message.Role == model.RoleUser && !agentgraph.IsHostContextMessage(message) {
+			if message, ok := item.(model.InputMessage); ok && message.Role == model.RoleUser {
 				userTurns++
 			}
 		}
@@ -183,7 +183,7 @@ func userTurnCount(input *model.ResponseInput) int {
 	count := 0
 	for _, item := range input.Items {
 		message, ok := item.(model.InputMessage)
-		if ok && message.Role == model.RoleUser && !agentgraph.IsHostContextMessage(message) {
+		if ok && message.Role == model.RoleUser {
 			count++
 		}
 	}

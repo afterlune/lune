@@ -137,10 +137,22 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	if first.Key == "" || first.Thread == "" || first.Session != first.Key {
 		t.Fatal("missing cache affinity")
 	}
-	if first.Instructions != "" || len(first.Input) == 0 ||
-		!bytes.Contains(first.Input[0], []byte(`"role":"developer"`)) ||
-		!bytes.Contains(first.Input[0], []byte(`"type":"input_text"`)) {
-		t.Fatal("fixed instructions did not become the first developer input")
+	if first.Instructions != "" || len(first.Input) != 1 ||
+		!bytes.Contains(first.Input[0], []byte(`"role":"user"`)) ||
+		!bytes.Contains(first.Input[0], []byte("private fixture prompt")) {
+		t.Fatal("ordinary request should contain only the user input")
+	}
+	countMode := func(req request, mode string) int {
+		count := 0
+		for _, item := range req.Input {
+			if bytes.Contains(item, []byte(`"role":"developer"`)) && bytes.Contains(item, []byte(mode)) {
+				count++
+			}
+		}
+		return count
+	}
+	if countMode(plan, "Mode: Plan") != 1 || countMode(restored, "Mode: Normal") != 1 {
+		t.Fatal("expected one Plan entry and one exit after restart")
 	}
 	if restored.Key != first.Key || restored.Thread != first.Thread || restored.Instructions != "" ||
 		len(restored.Input) == 0 || !bytes.Equal(restored.Input[0], first.Input[0]) {
@@ -148,10 +160,10 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	}
 	for _, item := range restored.Input[1:] {
 		if bytes.Equal(item, first.Input[0]) {
-			t.Fatal("reopening duplicated fixed instructions in the history")
+			t.Fatal("reopening duplicated the first user input")
 		}
 	}
-	if olderModel.Instructions == "" || len(olderModel.ToolChoice) != 0 {
+	if olderModel.Instructions != "" || len(olderModel.ToolChoice) != 0 {
 		t.Fatal("model override inherited the selected profile's append-only tool mode")
 	}
 	previous := first

@@ -17,22 +17,15 @@ func (a *Agent) requestTeam(ctx context.Context, call graph.CallInfo, state Stat
 	return a.requestModel(ctx, call, state)
 }
 
-func taskInstructions(goal, permissionMode string, planMode bool) string {
-	mode := "Normal (not Plan)"
+func taskInstructions(goal string, planMode bool) string {
+	var text string
 	if planMode {
-		mode = "Plan"
+		text = "Mode: Plan\nFor workspace changes, provide a concrete plan in <proposed_plan>...</proposed_plan>. For questions, lookups or diagnosis, answer directly without a plan block."
 	}
-	instructions := []string{"Mode: " + mode}
-	if planMode {
-		instructions = append(instructions,
-			"When the user asks for a change to the workspace, a fix, or an implementation, present a concrete plan enclosed in `<proposed_plan>` and `</proposed_plan>` tags. "+
-				"When the user is only asking a question, requesting an explanation, a diagnosis, or a lookup, answer directly and do not emit a plan block.")
-	}
-
 	if goal = strings.TrimSpace(goal); goal != "" {
-		instructions = append(instructions, "Task goal: "+strconv.Quote(goal))
+		text = joinContext(text, "Task goal: "+strconv.Quote(goal))
 	}
-	return strings.Join(instructions, "\n\n")
+	return text
 }
 
 func (a *Agent) failTask(state State, err error) (graph.Transition[State], error) {

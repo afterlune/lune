@@ -463,12 +463,12 @@ func TestCommandStartupMarksUnfinishedRecordsInterrupted(t *testing.T) {
 	}
 }
 
-func TestRunningCommandsReminderExcludedFromRewindAndTranscript(t *testing.T) {
+func TestDeveloperReminderExcludedFromRewindAndTranscript(t *testing.T) {
 	legacy := mustMarshalJSON(t, publicmodel.NewResponseInputItems(
 		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("first question")},
 		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText("first answer")},
 		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("second question")},
-		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("Commands are still running. Use command_status until they finish, or explicitly command_stop them before submitting a final answer. A command start receipt is not evidence of success.")},
+		publicmodel.InputMessage{Role: publicmodel.RoleDeveloper, Content: publicmodel.NewMessageText("Commands are still running. Use command_status until they finish, or explicitly command_stop them before submitting a final answer. A command start receipt is not evidence of success.")},
 		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText("second answer")},
 	))
 	rewound, removed, err := rewoundHistory(legacy, 1)

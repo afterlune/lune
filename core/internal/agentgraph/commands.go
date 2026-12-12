@@ -5,12 +5,13 @@ import (
 	"errors"
 
 	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/internal/modeltransport"
 	graph "github.com/afterlune/luneGraph"
 )
 
 var errRunningCommands = errors.New("agent submitted a final answer twice while commands were running")
 
-const runningCommandsReminder = "Commands are still running. Use command_status until they finish, or explicitly command_stop them before submitting a final answer. A command start receipt is not evidence of success."
+const runningCommandsReminder = modeltransport.CommandPrefix + "Commands are still running. Wait with command_status or stop them with command_stop before answering."
 
 func (a *Agent) deferCommandCompletion(ctx context.Context, state State) (graph.Transition[State], error) {
 	state.CommandFinalizeAttempts++
@@ -33,7 +34,7 @@ func (a *Agent) deferCommandCompletion(ctx context.Context, state State) (graph.
 		return graph.Wait(state, ExecutionBlockerContinuation, modelNode), nil
 	}
 	ensureTranscript(&state)
-	message := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(runningCommandsReminder)}
+	message := model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(runningCommandsReminder)}
 	state.History.Items = append(state.History.Items, message)
 	return a.nextModelTransition(state), nil
 }

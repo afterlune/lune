@@ -163,7 +163,7 @@ func CategorySelectorDefinition(categories []ToolCategory) (FunctionTool, error)
 	strict := true
 	return FunctionTool{
 		Name:        CategorySelectorName,
-		Description: "Choose a tool category and reveal the tools you need. Pass only the tool names required for the next step; every revealed tool adds to the request. MCP tool names may omit the server prefix. Pass an empty list to reveal the whole category. Available categories: " + strings.Join(descriptions, "; "),
+		Description: "Reveal tools by category. MCP names may omit the server prefix. Categories: " + strings.Join(descriptions, "; "),
 		Parameters:  parameters,
 		Strict:      &strict,
 	}, nil

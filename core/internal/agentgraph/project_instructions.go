@@ -52,9 +52,10 @@ func projectInstructionContext(instructions []ProjectInstruction) string {
 		if content == "" {
 			continue
 		}
-		if builder.Len() == 0 {
+		if builder.Len() > 0 {
+			builder.WriteString("\n\n")
 		}
-		builder.WriteString("\n\nProject instructions from ")
+		builder.WriteString("Project instructions from ")
 		builder.WriteString(fmt.Sprintf("%q", instruction.Path))
 		builder.WriteString(":\n")
 		builder.WriteString(content)

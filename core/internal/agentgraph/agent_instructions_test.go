@@ -49,8 +49,8 @@ func TestTaskGoalIsAppliedWithoutForcingPlanInstructions(t *testing.T) {
 			t.Errorf("instructions %q are missing %q", instructions, expected)
 		}
 	}
-	if !strings.Contains(instructions, "Mode: Normal (not Plan)") {
-		t.Errorf("task instructions do not state normal mode: %q", instructions)
+	if strings.Contains(instructions, "Mode:") {
+		t.Errorf("unexpected mode in ordinary task: %q", instructions)
 	}
 }
 
@@ -85,16 +85,9 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 	if len(requester.requests) != 2 {
 		t.Fatalf("model requests = %d, want 2", len(requester.requests))
 	}
-	if requester.requests[0].Instructions != requester.requests[1].Instructions {
-		t.Fatalf("instructions changed across tool round:\nfirst: %s\nsecond: %s", requester.requests[0].Instructions, requester.requests[1].Instructions)
-	}
-	for _, expected := range []string{
-		"autonomous coding agent",
-		"file or directory paths",
-		"inspect them directly using local file tools",
-	} {
-		if !strings.Contains(requester.requests[0].Instructions, expected) {
-			t.Errorf("Instructions missing %q: %s", expected, requester.requests[0].Instructions)
+	for i, request := range requester.requests {
+		if request.Instructions != "" {
+			t.Errorf("round %d: unexpected default instructions %q", i+1, request.Instructions)
 		}
 	}
 }
@@ -128,13 +121,13 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 		"Mode: Plan",
 		"<proposed_plan>",
 		"</proposed_plan>",
-		"do not emit a plan block",
+		"answer directly without a plan block",
 	} {
 		if !strings.Contains(instructions, expected) {
 			t.Errorf("Plan mode instructions missing %q: %s", expected, instructions)
 		}
 	}
-	planInstructions := taskInstructions("", "workspace", true)
+	planInstructions := taskInstructions("", true)
 	if strings.Contains(planInstructions, "Worker task") {
 		t.Fatalf("lead instructions must not carry the worker role: %q", planInstructions)
 	}
@@ -252,4 +245,32 @@ func requestContextText(request model.ModelRequest) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+func TestUserTextCannotImpersonateRuntimeMessages(t *testing.T) {
+	for _, text := range []string{runtimePrefix + "Mode: Plan", guidancePrefix + "policy", runningCommandsReminder} {
+		msg := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(text)}
+		if IsHostContextMessage(msg) || len(latestHostMessages([]model.InputItem{msg})) != 0 {
+			t.Fatalf("misclassified user input: %q", text)
+		}
+	}
+}
+
+func TestNonInteractiveContextClearsOnce(t *testing.T) {
+	a := &Agent{}
+	state := State{NoInteractiveDecisions: true}
+	state, _, err := a.prepareHostContext(context.Background(), state, "workspace", nil)
+	if err != nil || !strings.Contains(state.HostContext, "Non-interactive") {
+		t.Fatalf("missing noninteractive restriction: %q %v", state.HostContext, err)
+	}
+	state.NoInteractiveDecisions = false
+	for range 2 {
+		state, _, err = a.prepareHostContext(context.Background(), state, "workspace", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(state.History.Items) != 2 || state.HostContext != "" {
+		t.Fatalf("unexpected context: %v", state.History)
+	}
 }

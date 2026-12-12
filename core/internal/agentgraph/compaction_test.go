@@ -110,7 +110,7 @@ func TestAutomaticCompactionSummarizesOlderHistoryWhenToolClearingIsInsufficient
 		t.Fatal(err)
 	}
 	_, result, err := agent.StartWithTranscript(context.Background(), "auto-compact-summary", history, history, input,
-		TaskOptions{ContextWindow: 2400, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.8},
+		TaskOptions{PersonalInstructions: "retain my preference", ContextWindow: 2400, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.8},
 		store, graph.Options{})
 	if err != nil {
 		t.Fatalf("StartWithTranscript: %v", err)
@@ -121,11 +121,16 @@ func TestAutomaticCompactionSummarizesOlderHistoryWhenToolClearingIsInsufficient
 	if len(requester.requests) != 2 {
 		t.Fatalf("model requests = %d, want one summary and one task request", len(requester.requests))
 	}
+	if strings.Count(string(mustMarshal(t, requester.requests[1].Input)), "retain my preference") != 1 {
+		t.Fatal("compaction must preserve user guidance once")
+	}
 	if !strings.Contains(string(mustMarshal(t, requester.requests[0].Input)), "handoff summary") {
 		t.Fatalf("summary directive missing from the compaction input: %s", mustMarshal(t, requester.requests[0].Input))
 	}
-	if !strings.Contains(requester.requests[0].Instructions, "You are Lune") {
-		t.Fatalf("summary request must reuse the routed instructions: %q", requester.requests[0].Instructions)
+	for i, request := range requester.requests {
+		if request.Instructions != "" {
+			t.Errorf("compaction or task request %d: unexpected default instructions %q", i+1, request.Instructions)
+		}
 	}
 	contextJSON, err := json.Marshal(result.Final.History)
 	if err != nil {

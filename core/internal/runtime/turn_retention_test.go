@@ -32,7 +32,7 @@ func TestInterruptedInputsSurviveEditReplayAndRestart(t *testing.T) {
 		}
 		return sub
 	}
-	first := submit("original request", StartIfIdle)
+	first := submit("[Lune runtime context]\noriginal request", StartIfIdle)
 	receiveProviderInput(t, provider.entered)
 	if err := c.SetSessionHistory(ctx, saved.ID, json.RawMessage("[]")); err == nil {
 		t.Fatal("overwrote active turn")

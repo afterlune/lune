@@ -59,8 +59,8 @@ func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
 	if requester.requests[0].Instructions != requester.requests[3].Instructions {
 		t.Fatal("instructions changed across tasks")
 	}
-	if countHostMessages(result.Final.History) != 1 {
-		t.Fatal("unchanged context was inserted twice")
+	if countHostMessages(result.Final.History) != 0 {
+		t.Fatal("ordinary session received unsolicited host context")
 	}
 	if countHostMessages(result.Final.Transcript) != 0 {
 		t.Fatal("host context leaked into transcript")
@@ -124,36 +124,47 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := state.History.Items[0]
-	state.PlanMode = true
+	if countHostMessages(state.History) != 0 {
+		t.Fatal("ordinary task injected context")
+	}
+	prepare := func() {
+		t.Helper()
+		state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	state.ProjectInstructions = []ProjectInstruction{{Path: "AGENTS.md", Content: "new rule"}}
-	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if countHostMessages(state.History) != 2 || !reflect.DeepEqual(first, state.History.Items[0]) {
-		t.Fatal("snapshot rewrote prefix or reloaded memory")
-	}
-	if !strings.Contains(state.HostContext, "new rule") || !strings.Contains(state.HostContext, "Mode: Plan") {
-		t.Fatal("snapshot lost current guidance")
+	state.PersonalInstructions = "user preference"
+	prepare()
+	prefix := append([]model.InputItem(nil), state.History.Items...)
+	state.PlanMode = true
+	prepare()
+	state.History.Items = append(state.History.Items, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(runningCommandsReminder)})
+	prepare()
+	if !reflect.DeepEqual(prefix, state.History.Items[:len(prefix)]) || countHostMessages(state.History) != 3 {
+		t.Fatal("prefix changed or reminder repeated instructions")
 	}
 	state.PlanMode = false
-	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
-	if err != nil {
-		t.Fatal(err)
+	prepare()
+	prepare()
+	if !strings.Contains(state.HostContext, "Mode: Normal") || countHostMessages(state.History) != 4 {
+		t.Fatalf("unexpected exit: %s", mustMarshal(t, state.History))
 	}
-	if !strings.Contains(state.HostContext, "Mode: Normal (not Plan)") {
-		t.Fatalf("normal-mode snapshot = %q, want explicit current mode", state.HostContext)
+	for _, text := range []string{"new rule", "user preference", "Mode: Plan", "Mode: Normal"} {
+		if strings.Count(string(mustMarshal(t, state.History)), text) != 1 {
+			t.Fatalf("missing or repeated %q", text)
+		}
 	}
-	// Simulate compaction losing the newest snapshot while retaining an older
-	// matching snapshot followed by a conflicting mode snapshot.
-	state.History = *model.NewResponseInputItems(hostContextMessage(state.HostContext), hostContextMessage("outdated mode"))
-	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
-	if err != nil {
-		t.Fatal(err)
+	tail := state.History.Items[len(state.History.Items)-1:]
+	restored := missingHostMessages(state.History.Items[:len(state.History.Items)-1], tail)
+	if len(restored) != 1 || !strings.Contains(string(mustMarshal(t, restored)), "new rule") {
+		t.Fatalf("missing guidance: %v", restored)
 	}
-	if !hasHostContext(state.History, state.HostContext) || countHostMessages(state.History) != 3 {
-		t.Fatal("older snapshot suppressed current mode restoration")
+	state.History = *model.NewResponseInputItems(append(restored, tail...)...)
+	prepare()
+	if countHostMessages(state.History) != 2 {
+		t.Fatal("compaction repeated snapshots")
 	}
 }
 

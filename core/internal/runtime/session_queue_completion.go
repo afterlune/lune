@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
 )
@@ -151,7 +150,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued session.QueuedTurn, 
 	var users []model.InputItem
 	collect := func(input *model.ResponseInput) {
 		for _, item := range responseHistoryItems(input) {
-			if msg, ok := item.(model.InputMessage); ok && msg.Role == model.RoleUser && !agentgraph.IsHostContextMessage(msg) {
+			if msg, ok := item.(model.InputMessage); ok && msg.Role == model.RoleUser {
 				users = append(users, msg)
 			}
 		}

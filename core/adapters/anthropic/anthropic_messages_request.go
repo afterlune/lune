@@ -199,7 +199,7 @@ func anthropicToolChoice(choice model.ToolChoice) (map[string]any, error) {
 func appendAnthropicInput(wire *anthropicRequest, system *[]map[string]any, item model.InputItem) error {
 	switch value := item.(type) {
 	case model.InputMessage:
-		role := string(value.Role)
+		role := string(modeltransport.InlineRole(value))
 		content, err := anthropicContent(value.Content.Parts, value.Content.Text)
 		if err != nil {
 			return err

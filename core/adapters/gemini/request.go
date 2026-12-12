@@ -220,7 +220,7 @@ func (h *historyEncoder) input(item model.InputItem) error {
 		if err != nil {
 			return err
 		}
-		switch value.Role {
+		switch wire.InlineRole(value) {
 		case model.RoleSystem, model.RoleDeveloper:
 			h.system = append(h.system, parts...)
 		case model.RoleUser:

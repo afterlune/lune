@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
 )
 
@@ -37,7 +36,7 @@ func rewoundHistory(raw json.RawMessage, userTurns int) (json.RawMessage, int, e
 	items := responseHistoryItems(&history)
 	var starts []int
 	for index, item := range items {
-		if message, ok := item.(model.InputMessage); ok && message.Role == model.RoleUser && !agentgraph.IsHostContextMessage(message) {
+		if message, ok := item.(model.InputMessage); ok && message.Role == model.RoleUser {
 			starts = append(starts, index)
 		}
 	}

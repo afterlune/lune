@@ -8,7 +8,6 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/core/internal/agentgraph"
 )
 
 type transcriptItem struct {
@@ -143,9 +142,6 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 				continue
 			}
 			text := chatText(item.Content)
-			if agentgraph.IsHostContextText(item.Role, strings.TrimSpace(text)) {
-				continue
-			}
 			runes := []rune(text)
 			if len(runes) > 120 {
 				text = string(runes[:120]) + "…"
