@@ -519,7 +519,8 @@ func (c *Core) consumeControlSignals(ch <-chan storage.ControlSignal) {
 		switch sig.Kind {
 		case storage.ControlInterrupt:
 			if sig.ExecutionID != "" {
-				_, _ = c.interruptExecution(context.Background(), sig.SessionID, sig.ExecutionID)
+				// Broadcasts must never be forwarded by other subscribers.
+				_, _ = c.interruptExecutionMode(context.Background(), sig.SessionID, sig.ExecutionID, false)
 			}
 		case storage.ControlWakeQueue:
 			c.scheduleQueueDrain(sig.SessionID)

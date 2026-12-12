@@ -3,11 +3,27 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
 )
 
 func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, outcome runOutcome) error {
+	if outcome.Status == TaskCancelled {
+		// The worker claimed the parent before any additional inputs arrived.
+		current, found, err := c.sessions.QueuedTurnByExecutionID(ctx, queued.SessionID, queued.ExecutionID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return errors.New("interrupted turn no longer exists")
+		}
+		if err := c.retainTurnInputs(ctx, current, &outcome); err != nil {
+			return err
+		}
+	}
 	if outcome.Status != TaskPaused {
 		return c.commitQueuedTurn(ctx, queued, outcome.Status, outcome.Response, outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext, errorString(outcome.Err), outcome.ModelFailure)
 	}
@@ -118,4 +134,61 @@ func (c *Core) rememberQueuedTaskStatus(sessionID, executionID, queueID string, 
 	c.activeTasks[sessionID] = state
 	c.active = state
 	c.mu.Unlock()
+}
+
+// Keep the committed prefix and only user-authored inputs from the unfinished
+// turn. Partial assistant output may contain unmatched tool calls.
+func (c *Core) retainTurnInputs(ctx context.Context, queued session.QueuedTurn, outcome *runOutcome) error {
+	var request storedTurnRequest
+	if err := json.Unmarshal(queued.Request, &request); err != nil {
+		return err
+	}
+	saved, err := c.getSession(ctx, queued.SessionID)
+	if err != nil {
+		return err
+	}
+	outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext = nil, nil, "", nil
+	var users []model.InputItem
+	collect := func(input *model.ResponseInput) {
+		for _, item := range responseHistoryItems(input) {
+			if msg, ok := item.(model.InputMessage); ok && msg.Role == model.RoleUser && !agentgraph.IsHostContextMessage(msg) {
+				users = append(users, msg)
+			}
+		}
+	}
+	if !request.AutomaticGoal && hasSessionHistory(request.Input) {
+		input, err := model.NewResponseInput(request.Input)
+		if err != nil {
+			return err
+		}
+		collect(input)
+	}
+	for _, item := range request.Injected {
+		collect(&item.Input)
+	}
+	if len(users) == 0 {
+		return nil
+	}
+	extend := func(raw json.RawMessage) (json.RawMessage, error) {
+		var prefix model.ResponseInput
+		if hasSessionHistory(raw) {
+			if err := json.Unmarshal(raw, &prefix); err != nil {
+				return nil, err
+			}
+		}
+		return json.Marshal(model.NewResponseInputItems(append(responseHistoryItems(&prefix), users...)...))
+	}
+	outcome.History, err = extend(saved.History)
+	if err != nil {
+		return err
+	}
+	if hasSessionHistory(saved.ModelContext) {
+		outcome.ModelContext, err = extend(saved.ModelContext)
+		if err != nil {
+			return err
+		}
+		outcome.ContextKey = saved.ModelContextKey
+	}
+	outcome.AgentContext = saved.AgentContext
+	return nil
 }

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -280,7 +281,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if msg.err != nil {
 			if msg.entryID != "" {
 				for i := range m.entries {
-					if m.entries[i].ID == msg.entryID && m.entries[i].Kind == KindQueued {
+					if m.entries[i].ID == msg.entryID && (m.entries[i].Kind == KindQueued || m.entries[i].Kind == KindUser) {
+						if errors.Is(msg.err, core.ErrTaskPaused) && m.input.composer.Value() == "" {
+							m.input.composer.SetValue(m.entries[i].Text)
+						}
 						m.entries = append(m.entries[:i], m.entries[i+1:]...)
 						m.view.invalidateBlocks()
 						break
@@ -289,6 +293,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			}
 			if len(m.run.queuedTurns) == 0 && m.run.runningExecution == "" && m.run.submissionsInFlight == 0 {
 				m.run.running = false
+			}
+			if errors.Is(msg.err, core.ErrTaskPaused) {
+				m.restoreRuntimeState(context.Background())
 			}
 			m.addSystemEntry("Failed to submit task: " + msg.err.Error())
 			m.updateLayout()

@@ -113,10 +113,10 @@ const (
 	PendingModelRecoveryRequest PendingRequestKind = "model_recovery"
 	PendingApproval             PendingRequestKind = "approval"
 	// PendingUserQuestion is a lead-agent clarification waiting for the host.
-	PendingUserQuestion          PendingRequestKind = "user_question"
-	PendingUserInteraction       PendingRequestKind = "user_interaction"
-	PendingToolRecovery          PendingRequestKind = "tool_recovery"
-	PendingExecutionBlocker      PendingRequestKind = "execution_blocker"
+	PendingUserQuestion            PendingRequestKind = "user_question"
+	PendingUserInteraction         PendingRequestKind = "user_interaction"
+	PendingToolRecovery            PendingRequestKind = "tool_recovery"
+	PendingExecutionBlocker        PendingRequestKind = "execution_blocker"
 	PendingSubagentDispatchRequest PendingRequestKind = "subagent_dispatch"
 )
 
@@ -141,6 +141,7 @@ type SessionRuntime struct {
 }
 
 type storedTurnRequest struct {
+	Injected               []agentgraph.SteeringInput   `json:"injected,omitempty"`
 	GoalID                 string                       `json:"goal_id,omitempty"`
 	GoalRevision           int64                        `json:"goal_revision,omitempty"`
 	AutomaticGoal          bool                         `json:"automatic_goal,omitempty"`
@@ -255,11 +256,30 @@ func (r *SessionRuntime) Close(ctx context.Context) error {
 }
 
 func (c *Core) pendingState(ctx context.Context, sessionID string) (agentgraph.State, bool, error) {
+	return c.readPendingState(ctx, sessionID, false)
+}
+
+// A terminal receipt wins over a stale checkpoint. Only the queue owner
+// performs cleanup, never a caller merely inspecting a session.
+func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup bool) (agentgraph.State, bool, error) {
 	state, found, err := c.runtime.PendingStateFor(ctx, sessionID)
 	if errors.Is(err, checkpoint.ErrNotFound) {
 		return agentgraph.State{}, false, nil
 	}
-	return state, found, err
+	if err != nil || !found || state.ExecutionID == "" {
+		return state, found, err
+	}
+	receipt, ok, err := c.sessions.TurnResult(ctx, sessionID, state.ExecutionID)
+	if err != nil {
+		return agentgraph.State{}, false, err
+	}
+	if !ok || (receipt.Status != string(TaskDiscarded) && receipt.Status != string(TaskCancelled)) {
+		return state, true, nil
+	}
+	if cleanup {
+		err = c.cleanupDiscardedRun(ctx, sessionID, state.ExecutionID)
+	}
+	return agentgraph.State{}, false, err
 }
 
 func (r *SessionRuntime) SessionID() string {

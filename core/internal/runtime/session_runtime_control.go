@@ -105,7 +105,7 @@ func (r *SessionRuntime) DiscardPaused(ctx context.Context) (bool, error) {
 		return false, errors.New("session runtime and context are required")
 	}
 	deleted, err := r.core.discardPaused(ctx, r.sessionID)
-	if err == nil && deleted {
+	if deleted {
 		r.core.scheduleQueueDrain(r.sessionID)
 	}
 	return deleted, err

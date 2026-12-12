@@ -374,8 +374,9 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	}
 
 	// Normal submission when idle
+	entryID := fmt.Sprintf("user-%d", time.Now().UnixNano())
 	m.entries = append(m.entries, TranscriptEntry{
-		ID:            fmt.Sprintf("user-%d", time.Now().UnixNano()),
+		ID:            entryID,
 		Kind:          KindUser,
 		Text:          text,
 		AttachedFiles: attachedLabels,
@@ -420,11 +421,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		tickClock(),
 		func() tea.Msg {
 			sub, err := runtime.SubmitTurn(ctx, req, core.StartIfIdle)
-			if err != nil && strings.Contains(err.Error(), "session task is paused") {
-				_, _ = runtime.DiscardPaused(ctx)
-				sub, err = runtime.SubmitTurn(ctx, req, core.StartIfIdle)
-			}
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, countedSubmission: true, submission: sub, err: err}
+			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, submission: sub, err: err}
 		},
 	)
 }

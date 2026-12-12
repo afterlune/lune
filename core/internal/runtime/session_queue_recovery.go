@@ -226,7 +226,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 	if err != nil {
 		return err
 	}
-	pending, found, err := c.pendingState(ctx, sessionID)
+	pending, found, err := c.readPendingState(ctx, sessionID, true)
 	if err != nil {
 		return err
 	}

@@ -12,12 +12,18 @@ import (
 
 func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state State) (graph.Transition[State], error) {
 	if len(state.PendingSteeringInputs) > 0 {
+		// A batch may have committed some receipts before a later write
+		// failed. Preserve the accepted prefix in the terminal transcript.
+		failAcknowledgement := func(inputs []SteeringInput, err error) (graph.Transition[State], error) {
+			updated, appendErr := appendSteeringInputs(state, inputs)
+			return a.failTask(updated, errors.Join(err, appendErr))
+		}
 		accepted := state.PendingSteeringInputs
 		if a.options.AcknowledgeSteeringInputs != nil {
 			var err error
 			accepted, err = a.options.AcknowledgeSteeringInputs(ctx, state.ExecutionID, accepted)
 			if err != nil {
-				return a.failTask(state, fmt.Errorf("acknowledge steering inputs: %w", err))
+				return failAcknowledgement(accepted, fmt.Errorf("acknowledge steering inputs: %w", err))
 			}
 		}
 		if len(accepted) == 0 && state.SteeringFinalizing && a.options.LoadSteeringInputs != nil {
@@ -37,7 +43,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 				if a.options.AcknowledgeSteeringInputs != nil {
 					accepted, err = a.options.AcknowledgeSteeringInputs(ctx, state.ExecutionID, fresh)
 					if err != nil {
-						return a.failTask(state, fmt.Errorf("acknowledge steering inputs: %w", err))
+						return failAcknowledgement(accepted, fmt.Errorf("acknowledge steering inputs: %w", err))
 					}
 				} else {
 					accepted = fresh

@@ -24,7 +24,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		return nil, nil
 	}
 	if !hasMemoryParent {
-		if c.finishingExecutions[parentExecutionID] {
+		if _, finishing := c.finishingExecutions[parentExecutionID]; finishing {
 			return nil, nil
 		}
 		activeTurn, found, turnErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
@@ -69,6 +69,17 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	}
 	c.queueMutationMu.Lock()
 	defer c.queueMutationMu.Unlock()
+	parent, found, err := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
+	if err != nil {
+		return nil, err
+	}
+	if !found || parent.Status != session.QueuedTurnActive {
+		return nil, errors.New("steering parent is not active")
+	}
+	var active storedTurnRequest
+	if err := json.Unmarshal(parent.Request, &active); err != nil {
+		return nil, err
+	}
 	accepted := make([]agentgraph.SteeringInput, 0, len(inputs))
 	for _, input := range inputs {
 		queued, found, err := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, input.ExecutionID)
@@ -76,37 +87,44 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 			return accepted, err
 		}
 		if !found {
-			result, completed, resultErr := c.sessions.TurnResult(ctx, sessionID, input.ExecutionID)
-			if resultErr != nil {
-				return accepted, resultErr
-			}
-			if completed && result.Status == string(TaskCompleted) {
-				accepted = append(accepted, input)
+			// A checkpoint can predate the receipt. Replay the version actually
+			// accepted, including any edits made after the graph loaded it.
+			for _, saved := range active.Injected {
+				if saved.ExecutionID == input.ExecutionID {
+					accepted = append(accepted, saved)
+					break
+				}
 			}
 			continue
 		}
-		if queued.Status != session.QueuedTurnQueued && queued.Status != session.QueuedTurnActive {
+		if queued.Status != session.QueuedTurnQueued || queued.QueueID != input.QueueID {
 			continue
 		}
 		var request storedTurnRequest
 		if err := json.Unmarshal(queued.Request, &request); err != nil {
-			return accepted, fmt.Errorf("decode claimed steering input: %w", err)
+			return accepted, err
 		}
 		if !request.SteerInput || request.SteerParentExecutionID != parentExecutionID {
 			continue
+		}
+		latest, err := model.NewResponseInput(request.Input)
+		if err != nil {
+			return accepted, err
+		}
+		input.Input = *latest
+		active.Injected = append(active.Injected, input)
+		updated, err := json.Marshal(active)
+		if err != nil {
+			return accepted, err
 		}
 		event := Event{
 			Kind: EventTaskInputInjected, SessionID: sessionID, QueueID: input.QueueID,
 			ExecutionID: parentExecutionID, InputExecutionID: input.ExecutionID, Status: TaskCompleted,
 		}
-		if _, err := c.sessions.CompleteQueuedTurn(ctx, sessionID, input.QueueID, input.ExecutionID, string(TaskCompleted), nil, nil, nil, "", mustMarshalEvent(event), nil); err != nil {
-			result, completed, resultErr := c.sessions.TurnResult(ctx, sessionID, input.ExecutionID)
-			if resultErr == nil && completed && result.Status == string(TaskCompleted) {
-				accepted = append(accepted, input)
-				continue
-			}
+		if err := c.sessions.InjectQueuedTurn(ctx, parent, queued, updated, mustMarshalEvent(event)); err != nil {
 			return accepted, fmt.Errorf("acknowledge steering input %s: %w", input.ExecutionID, err)
 		}
+		parent.Request = updated
 		c.resolveTurnWaiter(input.ExecutionID, turnResult{})
 		accepted = append(accepted, input)
 		c.eventHub(sessionID).notifyDurable()

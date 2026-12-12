@@ -460,6 +460,45 @@ func (s *Store) PauseQueuedTurnWithReason(ctx context.Context, sessionID, queueI
 
 // CompleteQueuedTurn atomically saves conversation state, the durable result,
 // the terminal event, and queue removal.
+func (s *Store) InjectQueuedTurn(ctx context.Context, parent, child storage.QueuedTurn, updatedParent, event json.RawMessage) error {
+	if parent.SessionID == "" || parent.SessionID != child.SessionID || !json.Valid(updatedParent) || !json.Valid(event) {
+		return errors.New("invalid steering input")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now()
+	result, err := tx.ExecContext(ctx, `UPDATE queued_turn_inputs SET request=?, updated_at=?
+        WHERE session_id=? AND execution_id=? AND status=? AND request=?`, []byte(updatedParent), now.UnixNano(), parent.SessionID, parent.ExecutionID, storage.QueuedTurnActive, []byte(parent.Request))
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errors.New("steering parent changed")
+	}
+	result, err = tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs
+        WHERE session_id=? AND queue_id=? AND execution_id=? AND status=? AND request=?`, child.SessionID, child.QueueID, child.ExecutionID, storage.QueuedTurnQueued, []byte(child.Request))
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return errors.New("steering input changed")
+	}
+	if err := upsertTurnResultTx(ctx, tx, child.SessionID, child.ExecutionID, "completed", nil, now); err != nil {
+		return err
+	}
+	if _, err := appendRuntimeEventTx(ctx, tx, child.SessionID, event, now); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event json.RawMessage, agentContext json.RawMessage) (int64, error) {
 	if s == nil || s.db == nil || sessionID == "" || queueID == "" || executionID == "" || status == "" || !json.Valid(event) {
 		return 0, errors.New("session store, turn identity, status, and valid event JSON are required")
@@ -515,7 +554,7 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, exec
 			}
 		}
 	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ? AND queue_id = ? AND execution_id = ?`, sessionID, queueID, executionID)
+	result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ? AND queue_id = ? AND execution_id = ? AND (? <> 'discarded' OR status = 'paused')`, sessionID, queueID, executionID, status)
 	if err != nil {
 		return 0, fmt.Errorf("remove completed turn from queue: %w", err)
 	}

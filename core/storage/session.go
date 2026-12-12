@@ -199,6 +199,9 @@ type SessionStore interface {
 	SetQueuedTurnWithEvent(ctx context.Context, sessionID, queueID, status string, request, event json.RawMessage) (int64, error)
 	PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (int64, error)
 	PauseQueuedTurnWithReason(ctx context.Context, sessionID, queueID, executionID, status, budgetReason string, event, modelFailure json.RawMessage) (int64, error)
+	// InjectQueuedTurn atomically records the accepted input on its active parent,
+	// removes the unchanged child and commits its receipt and event.
+	InjectQueuedTurn(ctx context.Context, parent, child QueuedTurn, updatedParent, event json.RawMessage) error
 	CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event json.RawMessage, agentContext json.RawMessage) (int64, error)
 	DiscardQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (bool, int64, error)
 	SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error)

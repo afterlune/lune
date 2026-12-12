@@ -16,8 +16,23 @@ import (
 // test can prove that a storage outage never becomes duplicated or lost work.
 type faultySessionStore struct {
 	storage.SessionStore
-	approvalFailures  atomic.Int32
-	toolStartFailures atomic.Int32
+	discardFailures, cleanupFailures atomic.Int32
+	approvalFailures                 atomic.Int32
+	toolStartFailures                atomic.Int32
+}
+
+func (s *faultySessionStore) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, key string, event, agentContext json.RawMessage) (int64, error) {
+	if status == string(TaskDiscarded) && consumeInjectedFailure(&s.discardFailures) {
+		return 0, errors.New("injected discard failure")
+	}
+	return s.SessionStore.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, key, event, agentContext)
+}
+
+func (s *faultySessionStore) DeleteToolInvocationsForSession(ctx context.Context, id string) error {
+	if consumeInjectedFailure(&s.cleanupFailures) {
+		return errors.New("injected cleanup failure")
+	}
+	return s.SessionStore.DeleteToolInvocationsForSession(ctx, id)
 }
 
 func consumeInjectedFailure(counter *atomic.Int32) bool {

@@ -83,3 +83,14 @@ func TestQueueReconciliationKeepsRealFollowups(t *testing.T) {
 		t.Fatalf("authoritative follow-up was lost: %+v", m.run.queuedTurns)
 	}
 }
+
+func TestPausedSubmissionRestoresUnsentText(t *testing.T) {
+	m := newTUIModel(nil, nil, "session")
+	m.run.running = true
+	m.run.submissionsInFlight = 1
+	m.entries = append(m.entries, TranscriptEntry{ID: "unsent", Kind: KindUser, Text: "keep this draft"})
+	m.Update(turnSubmittedMsg{entryID: "unsent", countedSubmission: true, err: core.ErrTaskPaused})
+	if m.run.running || m.input.composer.Value() != "keep this draft" || countEntriesContaining(m, "keep this draft") != 0 {
+		t.Fatalf("rejected submission left on transcript or lost draft: %v %q", m.entries, m.input.composer.Value())
+	}
+}

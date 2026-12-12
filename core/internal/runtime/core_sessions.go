@@ -253,25 +253,8 @@ func (c *Core) RewindSessionIfCurrent(ctx context.Context, sessionID string, use
 func (c *Core) rewindSessionOwned(ctx context.Context, sessionID string, userTurns int, digest string) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || c.closing {
-		return 0, errors.New("core is closed")
-	}
-	if c.sessionIsRunningLocked(sessionID) {
-		return 0, errors.New("cannot rewind a session while its task is running")
-	}
-	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
-	if err != nil {
+	if err := c.requireIdleHistoryLocked(ctx, sessionID); err != nil {
 		return 0, err
-	}
-	if len(queued) > 0 {
-		return 0, errors.New("cannot rewind a session while turns are queued")
-	}
-	pending, err := c.hasPending(ctx, sessionID)
-	if err != nil {
-		return 0, err
-	}
-	if pending {
-		return 0, errors.New("cannot rewind a session while a task is paused")
 	}
 	saved, err := c.GetSession(ctx, sessionID)
 	if err != nil {
@@ -339,6 +322,33 @@ func (c *Core) getSession(ctx context.Context, id string) (Session, error) {
 	return c.decodeSession(ctx, *snapshot)
 }
 
+func (c *Core) requireIdleHistoryLocked(ctx context.Context, sessionID string) error {
+	if c.closed || c.closing {
+		return errors.New("core is closed")
+	}
+	if c.sessionIsRunningLocked(sessionID) {
+		return errors.New("cannot change history for a session while its task is running")
+	}
+	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if len(queued) > 0 {
+		return errors.New("cannot change history for a session while turns are queued")
+	}
+	if c.runtime == nil {
+		return nil
+	}
+	pending, err := c.hasPending(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return errors.New("cannot change history for a session while a task is paused")
+	}
+	return nil
+}
+
 func (c *Core) SetSessionHistory(ctx context.Context, id string, history json.RawMessage) error {
 	if c == nil || ctx == nil || id == "" {
 		return errors.New("core, context, and session id are required")
@@ -353,7 +363,13 @@ func (c *Core) SetSessionHistory(ctx context.Context, id string, history json.Ra
 		return err
 	}
 	return c.withSessionLock(id, func() error {
-		return c.sessions.UpdateHistory(c.withSessionLeaseContext(ctx, id), id, c.workspace, history)
+		ctx := c.withSessionLeaseContext(ctx, id)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if err := c.requireIdleHistoryLocked(ctx, id); err != nil {
+			return err
+		}
+		return c.sessions.UpdateHistory(ctx, id, c.workspace, history)
 	})
 }
 

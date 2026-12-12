@@ -152,15 +152,12 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if goal != nil && goal.Status == GoalActive && !request.PlanMode {
 		goalID, goalRevision = goal.ID, goal.Revision
 	}
-	storedRequest, err := json.Marshal(storedTurnRequest{
+	stored := storedTurnRequest{
 		GoalID: goalID, GoalRevision: goalRevision, AutomaticGoal: request.automaticGoal,
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: request.Execution,
 		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
 		NoInteractiveDecisions: request.NoInteractiveDecisions, SteerInput: mode == SteerInput,
-	})
-	if err != nil {
-		return TurnSubmission{}, nil, fmt.Errorf("encode queued turn: %w", err)
 	}
 	status := SubmissionQueued
 	if mode == StartIfIdle {
@@ -186,28 +183,19 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		if steeringParentID == "" {
 			if activeQueued, queueErr := c.sessions.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
-					if item.Status == session.QueuedTurnActive && !c.finishingExecutions[item.ExecutionID] {
+					if _, finishing := c.finishingExecutions[item.ExecutionID]; item.Status == session.QueuedTurnActive && !finishing {
 						steeringParentID = item.ExecutionID
 						break
 					}
 				}
 			}
 		}
-		if steeringParentID != "" {
-			var marshalErr error
-			storedRequest, marshalErr = json.Marshal(storedTurnRequest{
-				GoalID: goalID, GoalRevision: goalRevision, AutomaticGoal: request.automaticGoal,
-				Input: append(json.RawMessage(nil), request.Input.Raw...),
-				Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: request.Execution,
-				PermissionOverride: permissionOverride, PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
-				NoInteractiveDecisions: request.NoInteractiveDecisions, SteerInput: true,
-				SteerParentExecutionID: steeringParentID,
-			})
-			if marshalErr != nil {
-				unlock()
-				return TurnSubmission{}, nil, fmt.Errorf("encode steered turn: %w", marshalErr)
-			}
-		}
+		stored.SteerParentExecutionID = steeringParentID
+	}
+	storedRequest, err := json.Marshal(stored)
+	if err != nil {
+		unlock()
+		return TurnSubmission{}, nil, fmt.Errorf("encode queued turn: %w", err)
 	}
 	if mode == StartIfIdle {
 		if c.sessionIsRunningLocked(sessionID) {
