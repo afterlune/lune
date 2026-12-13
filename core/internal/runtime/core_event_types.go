@@ -84,6 +84,8 @@ type Event struct {
 	ContextWindow        int64                     `json:"contextWindow,omitempty"`
 	EstimatedInputTokens int64                     `json:"estimatedInputTokens,omitempty"`
 	RequestDurationMs    int64                     `json:"requestDurationMs,omitempty"`
+	Timing               RequestTiming             `json:"timing,omitzero"`
+	Speed                GenerationMetrics         `json:"speed,omitzero"`
 	Tool                 ToolCall                  `json:"tool,omitempty"`
 	Usage                Usage                     `json:"usage,omitempty"`
 	UsagePurpose         UsagePurpose              `json:"usagePurpose,omitempty"`
@@ -134,15 +136,17 @@ type ContextCompactionDetails struct {
 }
 
 type ModelStreamEvent struct {
-	RequestID     string `json:"requestId,omitempty"`
-	Purpose       string `json:"purpose,omitempty"`
-	Type          string `json:"type"`
-	ItemID        string `json:"itemId,omitempty"`
-	OutputIndex   *int   `json:"outputIndex,omitempty"`
-	Delta         string `json:"delta,omitempty"`
-	ToolCallID    string `json:"toolCallId,omitempty"`
-	ToolName      string `json:"toolName,omitempty"`
-	ToolArguments string `json:"toolArguments,omitempty"`
+	LiveTokensPerSecond float64 `json:"liveTokensPerSecond,omitempty"`
+	RequestAttempt      int     `json:"requestAttempt,omitempty"`
+	RequestID           string  `json:"requestId,omitempty"`
+	Purpose             string  `json:"purpose,omitempty"`
+	Type                string  `json:"type"`
+	ItemID              string  `json:"itemId,omitempty"`
+	OutputIndex         *int    `json:"outputIndex,omitempty"`
+	Delta               string  `json:"delta,omitempty"`
+	ToolCallID          string  `json:"toolCallId,omitempty"`
+	ToolName            string  `json:"toolName,omitempty"`
+	ToolArguments       string  `json:"toolArguments,omitempty"`
 }
 
 type ToolCall struct {

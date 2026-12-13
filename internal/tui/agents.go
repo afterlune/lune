@@ -85,6 +85,7 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 	m.agentMetrics = make(map[string]*agentRuntimeMetrics, len(saved.AgentUsage)+1)
 	for agentID, totals := range saved.AgentUsage {
 		stats := m.ensureAgentMetrics(agentID)
+		stats.Speed = totals.Speed
 		stats.InputTokens = totals.Input
 		stats.EstimatedInputTokens = totals.EstimatedInput
 		stats.OutputTokens = totals.Output
@@ -178,14 +179,10 @@ func (m *tuiModel) updateAgentEvent(event core.Event, started bool) {
 		stats.Status = "Running"
 		stats.Activity = "Starting"
 		stats.StartedAt = time.Now()
-		stats.StreamStartedAt = time.Time{}
-		stats.StreamEndedAt = time.Time{}
-		stats.StreamGenerationTokens = 0
-		stats.MeasuredOutputTokens = 0
-		stats.ModelDurationMs = 0
-		stats.TokensPerSecond = 0
+		stats.startSpeed(event.ExecutionID)
 		stats.Duration = 0
 	} else {
+		stats.LiveTPS = 0
 		stats.Status = string(event.Status)
 		if stats.Status == "" || stats.Status == string(core.TaskCompleted) {
 			stats.Status = "Completed"
@@ -229,20 +226,17 @@ func (m *tuiModel) recordAgentUsage(event core.Event, current bool) {
 	if event.Model != "" {
 		stats.Model = event.Model
 	}
-	if stats.ID != "lead" || isLeadMainUsage(event.AgentID, event.UsagePurpose) {
-		if event.Usage.OutputTokens > 0 {
-			durMs := resolvedRequestDurationMs(event.RequestDurationMs, stats.StreamStartedAt, stats.StreamEndedAt)
-			if durMs > 0 {
-				stats.MeasuredOutputTokens += event.Usage.OutputTokens
-				stats.ModelDurationMs += durMs
-			}
-			if speed, ok := effectiveTokensPerSecond(stats.MeasuredOutputTokens, stats.ModelDurationMs, 0, 0); ok {
-				stats.TokensPerSecond = speed
-			}
-		}
-		stats.StreamStartedAt = time.Time{}
-		stats.StreamEndedAt = time.Time{}
-		stats.StreamGenerationTokens = 0
+	if event.Speed.ExecutionID != "" && (event.ExecutionID == "" || event.Speed.ExecutionID == event.ExecutionID) &&
+		(event.Speed.ExecutionID != stats.Speed.ExecutionID || event.Speed.Requests >= stats.Speed.Requests) {
+		stats.Speed = event.Speed
+		stats.LiveTPS = 0
+	}
+}
+
+func (stats *agentRuntimeMetrics) startSpeed(executionID string) {
+	stats.LiveTPS = 0
+	if executionID == "" || stats.Speed.ExecutionID != executionID {
+		stats.Speed = core.GenerationMetrics{ExecutionID: executionID}
 	}
 }
 
@@ -261,41 +255,18 @@ func (m *tuiModel) recordAgentStream(event core.Event) {
 	if event.Model != "" {
 		stats.Model = event.Model
 	}
-	delta := ""
-	forceStart := false
 	switch event.Stream.Type {
 	case "reasoning_delta":
 		stats.Activity = "Thinking"
-		delta = event.Stream.Delta
 	case "text_delta", "":
 		stats.Activity = "Generating response"
-		delta = event.Stream.Delta
-	case "tool_started":
-		forceStart = true
-	case "tool_arguments_delta":
-		delta = event.Stream.Delta
 	case "completed", "failed":
-		if !stats.StreamStartedAt.IsZero() && stats.StreamEndedAt.IsZero() {
-			stats.StreamEndedAt = time.Now()
-		}
-		return
-	default:
+		stats.LiveTPS = 0
 		return
 	}
-	if delta == "" && !forceStart {
-		return
-	}
-	if stats.StreamStartedAt.IsZero() {
-		stats.StreamStartedAt = time.Now()
-		stats.StreamEndedAt = time.Time{}
-		stats.StreamGenerationTokens = 0
-	}
-	if delta != "" {
-		stats.StreamGenerationTokens += estimateDeltaTokens(delta)
-		elapsed := time.Since(stats.StreamStartedAt).Seconds()
-		if speed, ok := effectiveTokensPerSecond(stats.MeasuredOutputTokens, stats.ModelDurationMs, stats.StreamGenerationTokens, elapsed); ok {
-			stats.TokensPerSecond = speed
-		}
+	if event.Stream.LiveTokensPerSecond > 0 {
+		stats.LiveTPS = event.Stream.LiveTokensPerSecond
+		stats.LiveUntil = time.Now().Add(2 * time.Second)
 	}
 }
 
@@ -306,9 +277,7 @@ func (m *tuiModel) recordAgentToolStarted(agentID, toolName string) {
 	if stats.ID != "lead" {
 		stats.Status = "Running"
 	}
-	stats.StreamStartedAt = time.Time{}
-	stats.StreamEndedAt = time.Time{}
-	stats.StreamGenerationTokens = 0
+	stats.LiveTPS = 0
 }
 
 func (m *tuiModel) recordAgentToolFinished(agentID, toolName string, errText string) {
@@ -526,10 +495,24 @@ func agentCacheLabel(stats *agentRuntimeMetrics) string {
 }
 
 func agentSpeedLabel(stats *agentRuntimeMetrics) string {
-	if stats.TokensPerSecond <= 0 {
-		return "—"
+	if stats == nil {
+		return "— tok/s"
 	}
-	return fmt.Sprintf("%.1f tok/s", stats.TokensPerSecond)
+	if stats.LiveTPS > 0 && time.Now().Before(stats.LiveUntil) {
+		return speedLabel(stats.LiveTPS, true)
+	}
+	return speedLabel(stats.Speed.GenerationTPS, stats.Speed.Estimated)
+}
+
+func speedLabel(rate float64, estimated bool) string {
+	if rate <= 0 {
+		return "— tok/s"
+	}
+	prefix := ""
+	if estimated {
+		prefix = "~"
+	}
+	return fmt.Sprintf("%s%.1f tok/s", prefix, rate)
 }
 
 func agentDurationLabel(stats *agentRuntimeMetrics) string {

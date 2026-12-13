@@ -788,6 +788,7 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 		}
 	}
 	if active {
+		m.ensureAgentMetrics("lead").LiveTPS = 0
 		m.run.running = false
 		m.run.thinking = false
 		m.run.taskActivity = ""

@@ -31,7 +31,12 @@ func UsagePurposeFromContext(ctx context.Context) UsagePurpose {
 // UsageTiming records measured full request execution timing for a single model call,
 // excluding tool execution, approval waits, and persistence overhead.
 type UsageTiming struct {
-	RequestDuration time.Duration
+	RequestDuration    time.Duration
+	HasFirstOutput     bool
+	TimeToFirstToken   time.Duration
+	GenerationDuration time.Duration
+	GenerationTokens   float64
+	Estimated          bool
 }
 
 type usageTimingContextKey struct{}

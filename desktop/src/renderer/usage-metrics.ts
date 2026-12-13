@@ -42,8 +42,12 @@ function extractEventUsageNumbers(event: RuntimeEvent) {
   return { input, output, cached, cacheCreation, reasoning, total, estimatedInput, available: input > 0 || output > 0 || total > 0 }
 }
 
+function usageKey(execution: string | undefined, id: string, attempt?: number, agent?: string, purpose?: string) {
+  return `req:${id}:${attempt ?? 0}:${agent ?? ''}:${purpose ?? ''}` + (execution ? `:${execution}` : '')
+}
+
 export function usageEventDedupKey(event: RuntimeEvent): string | null {
-  if (event.requestId) return `req:${event.requestId}:${event.requestAttempt ?? 0}:${event.agentId ?? ''}:${event.usagePurpose ?? ''}`
+  if (event.requestId) return usageKey(event.executionId, event.requestId, event.requestAttempt, event.agentId, event.usagePurpose)
   if (event.cursor && event.cursor > 0) return `cursor:${event.cursor}`
   return null
 }
@@ -51,7 +55,7 @@ export function usageEventDedupKey(event: RuntimeEvent): string | null {
 export function seedAppliedUsageKeys(session: SessionSummary): Set<string> {
   const keys = new Set<string>()
   for (const r of session.usageRequests ?? []) {
-    if (r.request_id) keys.add(`req:${r.request_id}:${r.request_attempt ?? 0}:${r.agent_id ?? ''}:${r.purpose ?? ''}`)
+    if (r.request_id) keys.add(usageKey(r.execution_id, r.request_id, r.request_attempt, r.agent_id, r.purpose))
   }
   return keys
 }
@@ -86,6 +90,7 @@ export function applyUsageEvent(session: SessionSummary, event: RuntimeEvent): S
   const agentUsage = {
     ...(session.agentUsage ?? {}),
     [agentKey]: {
+      speed: event.speed ?? prevAgent.speed,
       requests: prevAgent.requests + 1,
       measured: prevAgent.measured + (nums.available ? 1 : 0),
       input: prevAgent.input + nums.input,
@@ -98,6 +103,8 @@ export function applyUsageEvent(session: SessionSummary, event: RuntimeEvent): S
     },
   }
   const record: UsageRecord = {
+    execution_id: event.executionId,
+    timing: event.timing,
     request_id: event.requestId,
     request_attempt: event.requestAttempt,
     request_changes: event.requestChanges,

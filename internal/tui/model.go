@@ -190,7 +190,7 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	}
 	m.usage.applyTotals(saved.SessionUsage)
 	for _, record := range saved.UsageRequests {
-		m.run.countUsage(record.RequestID, record.RequestAttempt)
+		m.run.countUsage(record.ExecutionID, record.AgentID, record.RequestID, record.RequestAttempt)
 	}
 	m.usage.resetCompaction()
 	m.usage.clearLastRequest()
@@ -279,7 +279,6 @@ func (m *tuiModel) resetSessionState() {
 	m.attentionDecisionShown = false
 	m.attentionExecutions = nil
 	m.unseenCompletion = ""
-	m.usage.setSpeed(0)
 	m.agentMetrics = map[string]*agentRuntimeMetrics{}
 	m.ensureAgentMetrics("lead")
 	m.scrolledUp = false

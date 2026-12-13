@@ -131,12 +131,7 @@ func formatContextAndTokenSummary(m *tuiModel, maxWidth int) string {
 
 	cacheStr := fmt.Sprintf("Cache: %.0f%% session", m.usage.cachePercent())
 
-	var speedStr string
-	if m.usage.lastTokensPerSec > 0 {
-		speedStr = fmt.Sprintf("%.1f tok/s", m.usage.lastTokensPerSec)
-	} else {
-		speedStr = "0.0 tok/s"
-	}
+	speedStr := agentSpeedLabel(m.agentMetrics["lead"])
 
 	totalToks := m.usage.totalTokens()
 	totalStr := fmt.Sprintf("Total: %s tok", formatCompactTokens(totalToks))

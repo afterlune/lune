@@ -395,12 +395,6 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	m.run.thinking = false
 	m.run.taskActivity = ""
 	m.run.taskStartedAt = time.Now()
-	m.run.streamFirstTokenTime = time.Time{}
-	m.run.streamEndedAt = time.Time{}
-	m.run.streamGenerationTokens = 0
-	m.run.turnOutputTokens = 0
-	m.run.turnRequestDurationMs = 0
-	m.usage.setSpeed(0)
 	m.run.streamSegment = 0
 	m.run.resetStream()
 	m.run.resetReasoning()
@@ -421,12 +415,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	main.Duration = 0
 	main.ContextWindow = m.usage.contextWindow
 	main.ModelProfile = m.activeProfile()
-	main.StreamStartedAt = time.Time{}
-	main.StreamEndedAt = time.Time{}
-	main.StreamGenerationTokens = 0
-	main.MeasuredOutputTokens = 0
-	main.ModelDurationMs = 0
-	main.TokensPerSecond = 0
+	main.startSpeed("")
 	m.updateLayout()
 	m.refreshViewportContent()
 	m.viewport.GotoBottom()

@@ -427,7 +427,7 @@ func (c *Core) onModelStream(agentID, agentName, profile, provider, modelID stri
 
 func (c *Core) onModelStreamForTask(state TaskState, agentID, agentName, profile, provider, modelID string, event model.ModelStreamEvent) {
 	stream := &ModelStreamEvent{
-		RequestID: event.RequestID, Purpose: event.Purpose,
+		RequestID: event.RequestID, Purpose: event.Purpose, RequestAttempt: event.RequestAttempt, LiveTokensPerSecond: event.LiveTokensPerSecond,
 		Type: string(event.Type), ItemID: event.ItemID, OutputIndex: event.OutputIndex,
 		Delta: event.Delta,
 	}
@@ -481,15 +481,23 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 			}
 		}
 	}
+	measured := requestTiming(timing)
+	var speed GenerationMetrics
 	if state.SessionID != "" {
-		if err := c.recordUsageForAgent(model.WithRequestTrace(ctx, trace), state.SessionID, value, agentID, profile, provider, modelID, contextWindow, estimatedInputTokens, purpose); err != nil {
+		var err error
+		speed, err = c.saveUsage(ctx, state.SessionID, UsageRecord{
+			RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, ExecutionID: state.ExecutionID,
+			AgentID: agentID, ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose,
+			ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens), Timing: measured,
+		})
+		if err != nil {
 			c.logger.Warn("persist token usage", "error", err)
 		}
 	}
 	c.emitWithContext(ctx, Event{RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, Kind: EventUsage, SessionID: state.SessionID, TaskID: state.TaskID, ExecutionID: state.ExecutionID, Usage: value,
 		AgentID: agentID, UsagePurpose: purpose, ModelProfile: profile, Provider: provider, Model: modelID, ContextWindow: contextWindow,
 		EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens),
-		RequestDurationMs:    max(int64(0), timing.RequestDuration.Milliseconds())})
+		RequestDurationMs:    measured.RequestDurationMs, Timing: measured, Speed: speed})
 }
 
 func (c *Core) requestApprovalDecision(ctx context.Context, request tool.PermissionRequest) publictool.ApprovalDecision {

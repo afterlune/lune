@@ -290,7 +290,6 @@ test('parseDelegateTeamHistory & deriveAgentSnapshots aggregate live + historica
         tools: [{ id: 'tool-1', name: 'read_file', status: 'completed', durationMs: 42 }],
         startedAt: Date.now() - 1000,
         outputText: 'Live partial answer',
-        tokensPerSecond: 45.2,
       },
     ],
     runtime: { task: { status: 'running', modelProfile: 'pro', contextWindow: 200_000 }, queue: [] },
@@ -312,6 +311,22 @@ test('parseDelegateTeamHistory & deriveAgentSnapshots aggregate live + historica
   assert.equal(snaps[1].toolCount, 2)
   assert.equal(snaps[2].id, 'lead/review')
   assert.equal(snaps[2].status, 'failed')
+})
+
+test('agent speeds use Core snapshots and expire independently of lifetime usage', () => {
+  const speed = { executionId: 'run', generationTPS: 300, throughputTPS: 200, requests: 1, outputTokens: 1200, reasoningTokens: 0 }
+  const session = applyUsageEvent({ id: 's', settings: { modelProfile: 'test' } }, {
+    kind: 'usage', executionId: 'run', agentId: 'lead', usagePurpose: 'main', speed,
+    timing: { ttftMs: 2000, generationDurationMs: 4000 }, usage: { output_tokens: 1200 },
+  })
+  const args = { session, timeline: [], models: [], liveAgents: [], runtime: { task: { status: 'running', executionId: 'run' }, queue: [] }, taskIsRunning: true }
+  assert.equal(session.usageRequests[0].timing.ttftMs, 2000)
+  assert.equal(deriveAgentSnapshots(args)[0].tokensPerSecond, 300)
+  const live = deriveAgentSnapshots({ ...args, liveSpeeds: { lead: 260 } })[0]
+  assert.equal(live.tokensPerSecond, 260)
+  assert.equal(live.speedEstimated, true)
+  args.runtime.task.executionId = 'next'
+  assert.equal(deriveAgentSnapshots(args)[0].tokensPerSecond, undefined)
 })
 
 test('restoreHistoryAttachments preserves image bytes and UTF-8 text content', () => {

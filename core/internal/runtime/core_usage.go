@@ -36,32 +36,36 @@ const (
 )
 
 type UsageRecord struct {
-	RequestID            string       `json:"request_id,omitempty"`
-	RequestAttempt       int          `json:"request_attempt,omitempty"`
-	RequestChanges       []string     `json:"request_changes,omitempty"`
-	Request              int          `json:"request"`
-	Usage                Usage        `json:"usage"`
-	EstimatedInputTokens int64        `json:"estimated_input_tokens,omitempty"`
-	Available            bool         `json:"available"`
-	ContextWindow        int64        `json:"context_window,omitempty"`
-	AgentID              string       `json:"agent_id,omitempty"`
-	Purpose              UsagePurpose `json:"purpose,omitempty"`
-	Provider             string       `json:"provider,omitempty"`
-	ModelProfile         string       `json:"model_profile,omitempty"`
-	Model                string       `json:"model,omitempty"`
+	ExecutionID          string        `json:"execution_id,omitempty"`
+	Timing               RequestTiming `json:"timing,omitzero"`
+	RequestID            string        `json:"request_id,omitempty"`
+	RequestAttempt       int           `json:"request_attempt,omitempty"`
+	RequestChanges       []string      `json:"request_changes,omitempty"`
+	Request              int           `json:"request"`
+	Usage                Usage         `json:"usage"`
+	EstimatedInputTokens int64         `json:"estimated_input_tokens,omitempty"`
+	Available            bool          `json:"available"`
+	ContextWindow        int64         `json:"context_window,omitempty"`
+	AgentID              string        `json:"agent_id,omitempty"`
+	Purpose              UsagePurpose  `json:"purpose,omitempty"`
+	Provider             string        `json:"provider,omitempty"`
+	ModelProfile         string        `json:"model_profile,omitempty"`
+	Model                string        `json:"model,omitempty"`
 }
 
 type UsageTotals struct {
-	Requests       int   `json:"requests"`
-	Measured       int   `json:"measured"`
-	Input          int64 `json:"input"`
-	EstimatedInput int64 `json:"estimated_input,omitempty"`
-	Output         int64 `json:"output"`
-	Reasoning      int64 `json:"reasoning"`
-	Total          int64 `json:"total"`
-	Cached         int64 `json:"cached"`
-	CacheCreation  int64 `json:"cache_creation,omitempty"`
-	CacheWrite     int64 `json:"cache_write,omitempty"`
+	// Speed covers only the agent's latest execution, unlike lifetime token totals.
+	Speed          GenerationMetrics `json:"speed,omitzero"`
+	Requests       int               `json:"requests"`
+	Measured       int               `json:"measured"`
+	Input          int64             `json:"input"`
+	EstimatedInput int64             `json:"estimated_input,omitempty"`
+	Output         int64             `json:"output"`
+	Reasoning      int64             `json:"reasoning"`
+	Total          int64             `json:"total"`
+	Cached         int64             `json:"cached"`
+	CacheCreation  int64             `json:"cache_creation,omitempty"`
+	CacheWrite     int64             `json:"cache_write,omitempty"`
 }
 
 func modelContextKey(providerName, effectiveModel string, providerConfig model.ProviderConfig) string {
@@ -85,11 +89,6 @@ func (c *Core) recordUsage(ctx context.Context, id string, usage Usage) error {
 }
 
 func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, agentID, profile, provider, modelID string, contextWindow, estimatedInputTokens int64, purposes ...UsagePurpose) error {
-	if usage.TotalTokens <= 0 {
-		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-	}
-	available := usage.InputTokens != 0 || usage.OutputTokens != 0 || usage.OutputTokensDetails.ReasoningTokens != 0 || usage.TotalTokens != 0 ||
-		usage.InputTokensDetails.CachedTokens != 0 || usage.InputTokensDetails.CacheCreationTokens != 0 || usage.InputTokensDetails.CacheWriteTokens != 0
 	var purpose UsagePurpose
 	if len(purposes) > 0 {
 		purpose = purposes[0]
@@ -97,11 +96,24 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 	trace := model.RequestTraceFromContext(ctx)
 	record := UsageRecord{
 		RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes,
-		Usage: usage, Available: available,
+		Usage:         usage,
 		ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(usage.InputTokens, estimatedInputTokens),
 		AgentID: agentID, Purpose: purpose, ModelProfile: profile, Provider: provider, Model: modelID,
 	}
-	return c.sessions.ModifyUsage(ctx, id, c.workspace, func(previous json.RawMessage) (json.RawMessage, error) {
+	_, err := c.saveUsage(ctx, id, record)
+	return err
+}
+
+func (c *Core) saveUsage(ctx context.Context, id string, record UsageRecord) (GenerationMetrics, error) {
+	var speed GenerationMetrics
+	agentID, usage := record.AgentID, record.Usage
+	if usage.TotalTokens <= 0 {
+		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+		record.Usage = usage
+	}
+	available := usage != (Usage{})
+	record.Available = available
+	err := c.sessions.ModifyUsage(ctx, id, c.workspace, func(previous json.RawMessage) (json.RawMessage, error) {
 		var saved struct {
 			UsageRequests []UsageRecord          `json:"usage_requests"`
 			AgentUsage    map[string]UsageTotals `json:"agent_usage"`
@@ -110,6 +122,14 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 		}
 		if err := json.Unmarshal(previous, &saved); err != nil {
 			return nil, err
+		}
+		if record.RequestID != "" {
+			for _, old := range saved.UsageRequests {
+				if old.RequestID == record.RequestID && old.ExecutionID == record.ExecutionID && old.AgentID == agentID && old.RequestAttempt == record.RequestAttempt {
+					speed = saved.AgentUsage[agentID].Speed
+					return previous, nil
+				}
+			}
 		}
 		record.Request = saved.SessionUsage.Requests + 1
 		saved.UsageRequests = append(saved.UsageRequests, record)
@@ -120,8 +140,12 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 			saved.AgentUsage = make(map[string]UsageTotals)
 		}
 		agentTotals := saved.AgentUsage[agentID]
+		if record.ExecutionID != "" && (record.Purpose == UsagePurposeMain || record.Purpose == UsagePurposeTeam || record.Purpose == "") {
+			agentTotals.Speed.add(record)
+			speed = agentTotals.Speed
+		}
 		addUsage(&agentTotals, usage, available)
-		estimatedInput := estimatedInputTokensIfMissing(usage.InputTokens, estimatedInputTokens)
+		estimatedInput := record.EstimatedInputTokens
 		agentTotals.EstimatedInput += estimatedInput
 		saved.AgentUsage[agentID] = agentTotals
 		addUsage(&saved.SessionUsage, usage, available)
@@ -130,6 +154,10 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 		saved.TaskUsage.EstimatedInput += estimatedInput
 		return json.Marshal(saved)
 	})
+	if err != nil {
+		return GenerationMetrics{}, err
+	}
+	return speed, nil
 }
 
 func estimatedInputTokensIfMissing(inputTokens, estimatedInputTokens int64) int64 {

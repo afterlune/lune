@@ -42,6 +42,18 @@ func (m *tuiModel) renderStatusTable() string {
 		fmt.Sprintf("Queued:         %d waiting", len(m.run.queuedTurns)),
 	}
 
+	if lead := m.agentMetrics["lead"]; lead != nil {
+		s := lead.Speed
+		ttft := "—"
+		if s.TTFTSamples > 0 {
+			ttft = fmt.Sprintf("%.2fs", s.AverageTTFTMs/1000)
+		}
+		lines = append(lines,
+			"Generation Speed: "+speedLabel(s.GenerationTPS, s.Estimated),
+			"Request Throughput: "+speedLabel(s.ThroughputTPS, false),
+			"Average TTFT: "+ttft,
+			fmt.Sprintf("Model Requests: %d · Output Tokens: %s · Reasoning Tokens: %s", s.Requests, formatTokens(s.OutputTokens), formatTokens(s.ReasoningTokens)))
+	}
 	if m.run.goal != nil {
 		lines = append(lines, goalcmd.Summary(m.run.goal))
 	}

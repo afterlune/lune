@@ -93,31 +93,28 @@ type TranscriptEntry struct {
 }
 
 type agentRuntimeMetrics struct {
-	ID                     string
-	Name                   string
-	Role                   string
-	Task                   string
-	Activity               string
-	Status                 string
-	ModelProfile           string
-	Provider               string
-	Model                  string
-	ContextWindow          int64
-	InputTokens            int64
-	EstimatedInputTokens   int64
-	OutputTokens           int64
-	CachedTokens           int64
-	ReasoningTokens        int64
-	ToolCount              int
-	ContextInputTokens     int64
-	TokensPerSecond        float64
-	MeasuredOutputTokens   int64
-	ModelDurationMs        int64
-	StreamStartedAt        time.Time
-	StreamEndedAt          time.Time
-	StreamGenerationTokens float64
-	StartedAt              time.Time
-	Duration               time.Duration
+	ID                   string
+	Name                 string
+	Role                 string
+	Task                 string
+	Activity             string
+	Status               string
+	ModelProfile         string
+	Provider             string
+	Model                string
+	ContextWindow        int64
+	InputTokens          int64
+	EstimatedInputTokens int64
+	OutputTokens         int64
+	CachedTokens         int64
+	ReasoningTokens      int64
+	ToolCount            int
+	ContextInputTokens   int64
+	Speed                core.GenerationMetrics
+	LiveTPS              float64
+	LiveUntil            time.Time
+	StartedAt            time.Time
+	Duration             time.Duration
 }
 
 // AnsweredQuestionItem represents a single question-answer pair in a resolved question batch.

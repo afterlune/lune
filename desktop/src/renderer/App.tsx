@@ -59,20 +59,6 @@ import { filterMentionItems, indexWorkspaceFiles, matchMentionQuery, type Mentio
 
 const sessionPageSize = 50
 
-function estimateDeltaTokens(text: string): number {
-  let count = 0
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0
-    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x20000 && code <= 0x2a6df)) {
-      count += 0.85
-    } else if (code > 127) {
-      count += 1.0
-    } else {
-      count += 0.25
-    }
-  }
-  return count
-}
 type PermissionMode = 'read-only' | 'workspace' | 'auto' | 'full-access'
 const PERMISSION_MODES: readonly PermissionMode[] = ['read-only', 'workspace', 'auto', 'full-access']
 const PERM_LABEL: Record<PermissionMode, string> = {
@@ -377,6 +363,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [modelFailure, setModelFailure] = useState<ModelFailure | null>(null)
   const [recoveryClock, setRecoveryClock] = useState(Date.now())
   const [hasActiveStream, setHasActiveStream] = useState(false)
+  const [liveSpeeds, setLiveSpeeds] = useState<Record<string, number>>({})
   const [liveAgents, setLiveAgents] = useState<LiveAgentRun[]>([])
   const [selectedAgentId, setSelectedAgentId] = useState('')
   const [liveTools, setLiveTools] = useState<LiveToolStep[]>([])
@@ -541,17 +528,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         const idx = next.findIndex((a) => a.id === agentKey)
         if (idx >= 0) {
           const cur = next[idx]
-          const streamStartedAt = cur.streamStartedAt || now
-          const deltaTokens = estimateDeltaTokens(delta.reasoning) + estimateDeltaTokens(delta.text)
-          const streamTokens = (cur.streamTokens ?? 0) + deltaTokens
-          const elapsed = (now - streamStartedAt) / 1000
-          const baseTokens = cur.modelOutputTokens ?? 0
-          const baseDurSec = (cur.modelDurationMs ?? 0) / 1000
-          const totalTokens = baseTokens + streamTokens
-          const totalSec = baseDurSec + elapsed
-          const tokensPerSecond = elapsed >= 0.25 && (baseTokens > 0 || streamTokens >= 8) && totalSec >= 0.05
-            ? totalTokens / totalSec
-            : cur.tokensPerSecond
           next[idx] = {
             ...cur,
             name: delta.agentName || cur.name,
@@ -561,13 +537,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             model: delta.model || cur.model,
             reasoningText: (cur.reasoningText ?? '') + delta.reasoning,
             outputText: (cur.outputText ?? '') + delta.text,
-            streamStartedAt,
-            streamTokens,
-            tokensPerSecond,
           }
         } else {
           const shortName = delta.agentName || agentKey.split('/').at(-1) || 'Subagent'
-          const streamTokens = estimateDeltaTokens(delta.reasoning) + estimateDeltaTokens(delta.text)
           next.push({
             id: agentKey,
             name: shortName,
@@ -582,8 +554,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             model: delta.model,
             reasoningText: delta.reasoning,
             outputText: delta.text,
-            streamStartedAt: now,
-            streamTokens,
           })
         }
       }
@@ -1407,7 +1377,45 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
 
     const refreshAll = () => refreshSessionData(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
     const refreshLiveState = () => refreshRuntime(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
+    const expirations = new Map<string, number>()
+    const clearRate = (agent: string) => {
+      if (!expirations.has(agent)) return
+      window.clearTimeout(expirations.get(agent))
+      expirations.delete(agent)
+      setLiveSpeeds((rates) => {
+        const next = { ...rates }
+        delete next[agent]
+        return next
+      })
+    }
+    const clearRates = () => {
+      expirations.forEach((timer) => window.clearTimeout(timer))
+      expirations.clear()
+      setLiveSpeeds({})
+    }
+    clearRates()
     eventHandler.current = (event) => {
+      if (cancelled) return
+      const agent = event.agentId || 'lead'
+      const isCurrent = !streamingExecution.current || streamingExecution.current === event.executionId
+      if (event.kind === 'task_started' || event.kind === 'task_finished' || event.kind === 'task_discarded') {
+        if (event.kind === 'task_started' || isCurrent) clearRates()
+      } else if (isCurrent && event.kind === 'model_stream' && (!event.stream?.purpose || ['main', 'team'].includes(event.stream.purpose))) {
+        const rate = event.stream?.liveTokensPerSecond
+        const key = rate && event.stream?.requestId ? usageEventDedupKey({
+          kind: 'usage', agentId: agent, executionId: event.executionId, usagePurpose: event.stream.purpose,
+          requestId: event.stream.requestId, requestAttempt: event.stream.requestAttempt,
+        }) : null
+        if (rate && rate > 0 && !(key && appliedUsageKeysRef.current.has(key))) {
+          window.clearTimeout(expirations.get(agent))
+          setLiveSpeeds((rates) => ({ ...rates, [agent]: rate }))
+          expirations.set(agent, window.setTimeout(() => clearRate(agent), 2000))
+        } else if (event.stream?.type === 'completed' || event.stream?.type === 'failed') {
+          clearRate(agent)
+        }
+      } else if (isCurrent && event.kind === 'agent_finished') {
+        clearRate(agent)
+      }
       if (event.cursor && event.cursor > readCursor(cursorKeyRef.current)) writeCursor(cursorKeyRef.current, event.cursor)
       if (event.kind === 'task_started') {
         streamingExecution.current = event.executionId
@@ -1523,6 +1531,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       } else if (event.kind === 'usage') {
         const dedupKey = usageEventDedupKey(event)
         if (dedupKey && appliedUsageKeysRef.current.has(dedupKey)) return
+        if (event.executionId && event.requestId) {
+          const legacyKey = usageEventDedupKey({ ...event, executionId: undefined })
+          if (legacyKey && appliedUsageKeysRef.current.has(legacyKey)) return
+        }
+        if (isCurrent && event.speed) clearRate(agent)
         if (dedupKey) appliedUsageKeysRef.current.add(dedupKey)
         if (isLeadMainUsage(event.agentId, event.usagePurpose)) {
           setLiveContextOverride((prev) => (prev.afterTokens !== undefined ? { ...prev, afterTokens: undefined } : prev))
@@ -1533,26 +1546,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           activeSessionRef.current = updated
           return updated
         })
-        if (event.agentId && event.agentId !== 'lead') {
-          const outTokens = event.usage?.output_tokens ?? event.usage?.output ?? 0
-          const reqMs = event.requestDurationMs ?? 0
-          setLiveAgents((agents) => agents.map((a) => {
-            if (a.id !== event.agentId) return a
-            const nextOutputTokens = outTokens > 0 && reqMs > 0 ? (a.modelOutputTokens ?? 0) + outTokens : (a.modelOutputTokens ?? 0)
-            const nextDurationMs = outTokens > 0 && reqMs > 0 ? (a.modelDurationMs ?? 0) + reqMs : (a.modelDurationMs ?? 0)
-            const measuredSpeed = nextOutputTokens > 0 && nextDurationMs >= 50
-              ? nextOutputTokens / (nextDurationMs / 1000)
-              : a.tokensPerSecond
-            return {
-              ...a,
-              streamStartedAt: undefined,
-              streamTokens: 0,
-              modelOutputTokens: nextOutputTokens,
-              modelDurationMs: nextDurationMs,
-              tokensPerSecond: measuredSpeed,
-            }
-          }))
-        }
       } else if (event.kind === 'model_retry' || event.kind === 'model_recovery_required') {
         if (event.modelFailure) setModelFailure(event.modelFailure)
         if (event.kind === 'model_recovery_required') void refreshLiveState()
@@ -1625,7 +1618,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               if (a.id !== event.tool?.agentId) return a
               const prevTools = a.tools ?? []
               const nextTools = [...prevTools.filter((s) => s.id !== stepId), { id: stepId, name, status: 'running' as const }].slice(-40)
-              return { ...a, currentTool: name, toolCount: a.toolCount + 1, activity: `Running ${name}`, tools: nextTools, streamStartedAt: undefined, streamTokens: 0 }
+              return { ...a, currentTool: name, toolCount: a.toolCount + 1, activity: `Running ${name}`, tools: nextTools }
             }))
           }
         } else {
@@ -1672,6 +1665,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
 
     return () => {
       cancelled = true
+      expirations.forEach((timer) => window.clearTimeout(timer))
       if (subscriptionId) {
         if (subscriptionRef.current === subscriptionId) subscriptionRef.current = ''
         void targetClient.request('runtime.unsubscribe', { subscriptionId }).catch(() => undefined)
@@ -2768,7 +2762,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     models,
     taskIsRunning,
     liveContext: liveContextOverride,
-  }), [activeSession, timeline, liveAgents, runtime, models, taskIsRunning, liveContextOverride])
+    liveSpeeds,
+  }), [activeSession, timeline, liveAgents, runtime, models, taskIsRunning, liveContextOverride, liveSpeeds])
 
   const openHarnessTab = (tab: HarnessTab) => {
     setHarnessTab(tab)

@@ -65,16 +65,19 @@ const (
 
 // ModelStreamEvent contains provider-neutral incremental output.
 type ModelStreamEvent struct {
-	RequestID   string               `json:"request_id,omitempty"`
-	Purpose     string               `json:"purpose,omitempty"`
-	Type        ModelStreamEventType `json:"type,omitempty"`
-	ItemID      string               `json:"item_id,omitempty"`
-	OutputIndex *int                 `json:"output_index,omitempty"`
-	Delta       string               `json:"delta,omitempty"`
-	ToolCall    *OutputFunctionCall  `json:"tool_call,omitempty"`
-	Response    *ModelResponse       `json:"response,omitempty"`
-	Error       *ResponseError       `json:"error,omitempty"`
-	Raw         json.RawMessage      `json:"raw,omitempty"`
+	// Filled locally by the request observer, never sent to the provider.
+	LiveTokensPerSecond float64              `json:"-"`
+	RequestAttempt      int                  `json:"-"`
+	RequestID           string               `json:"request_id,omitempty"`
+	Purpose             string               `json:"purpose,omitempty"`
+	Type                ModelStreamEventType `json:"type,omitempty"`
+	ItemID              string               `json:"item_id,omitempty"`
+	OutputIndex         *int                 `json:"output_index,omitempty"`
+	Delta               string               `json:"delta,omitempty"`
+	ToolCall            *OutputFunctionCall  `json:"tool_call,omitempty"`
+	Response            *ModelResponse       `json:"response,omitempty"`
+	Error               *ResponseError       `json:"error,omitempty"`
+	Raw                 json.RawMessage      `json:"raw,omitempty"`
 }
 
 // UserQuestionOption is one suggested answer and its explanation. At most one

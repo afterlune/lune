@@ -5,6 +5,12 @@ import { MarkdownContent } from './markdown'
 import { bannerError, btnPlain, cn, subtleCard } from './ui'
 import { formatTokenCount } from './usage-metrics'
 
+function speedLabel(agent: AgentSnapshot): string {
+  const rate = agent.tokensPerSecond
+  if (!rate || rate <= 0) return '— tok/s'
+  return (agent.speedEstimated ? '~' : '') + rate.toFixed(1) + ' tok/s'
+}
+
 function formatDurationMs(ms?: number): string {
   if (!ms || ms <= 0) return '—'
   if (ms < 1000) return `${Math.round(ms)}ms`
@@ -107,11 +113,9 @@ export function AgentInspector({
             <div className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
               <Cpu size={13} aria-hidden="true" />
               <span>{t('Token usage')}</span>
-              {selected.tokensPerSecond && selected.tokensPerSecond > 0 && (
-                <span className="ml-auto font-mono text-[11px] font-normal text-ink-muted tabular-nums">
-                  {selected.tokensPerSecond.toFixed(1)} tok/s
-                </span>
-              )}
+              <span className="ml-auto font-mono text-[11px] font-normal text-ink-muted tabular-nums">
+                {speedLabel(selected)}
+              </span>
             </div>
             {selected.contextWindow > 0 && (
               <>
@@ -254,7 +258,7 @@ export function AgentInspector({
                   {agent.inputTokens > 0 && <span>{t('Cache')} {agent.cachePct}%</span>}
                   {agent.totalTokens > 0 && <span>{t('Total')} {formatTokenCount(agent.totalTokens)}</span>}
                   {agent.toolCount > 0 && <span>{agent.toolCount} {t('tools')}</span>}
-                  {agent.tokensPerSecond && agent.tokensPerSecond > 0 && <span>{agent.tokensPerSecond.toFixed(1)} tok/s</span>}
+                  <span>{speedLabel(agent)}</span>
                 </div>
               )}
             </button>

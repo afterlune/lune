@@ -28,10 +28,9 @@ type sessionUsage struct {
 	lastRequestChanges   []string
 	estimatedInputTokens int64
 
-	// Compaction and live generation markers.
+	// Compaction markers.
 	compacting          bool
 	compactionStartedAt time.Time
-	lastTokensPerSec    float64
 }
 
 // reset clears per-session accounting before another session is bound.
@@ -96,11 +95,6 @@ func (u *sessionUsage) finishCompaction(afterTokens int64) {
 // setContextWindow records the context window the next request runs against.
 func (u *sessionUsage) setContextWindow(window int64) {
 	u.contextWindow = window
-}
-
-// setSpeed records the observed generation speed of the latest stream.
-func (u *sessionUsage) setSpeed(tokensPerSecond float64) {
-	u.lastTokensPerSec = tokensPerSecond
 }
 
 // resetCompaction clears the compaction markers without touching the counters.

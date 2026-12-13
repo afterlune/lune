@@ -18,7 +18,28 @@ export interface Goal {
   updated_at: string
 }
 
+export interface RequestTiming {
+  requestDurationMs?: number
+  ttftMs?: number
+  generationDurationMs?: number
+  generationTokens?: number
+  estimated?: boolean
+}
+
+export interface GenerationMetrics {
+  executionId: string
+  requests: number
+  outputTokens: number
+  reasoningTokens: number
+  generationTPS?: number
+  throughputTPS?: number
+  averageTTFTMs?: number
+  ttftSamples?: number
+  estimated?: boolean
+}
+
 export interface UsageTotals {
+  speed?: GenerationMetrics
   requests: number
   measured: number
   input: number
@@ -46,6 +67,8 @@ export interface ModelUsage {
 }
 
 export interface UsageRecord {
+  execution_id?: string
+  timing?: RequestTiming
   request_id?: string
   request_attempt?: number
   request_changes?: string[]
@@ -195,7 +218,7 @@ export interface RuntimeEvent {
   error?: string
   modelFailure?: ModelFailure
   tool?: { id?: string; invocationId?: string; agentId?: string; name?: string; arguments?: unknown; failed?: boolean; canceled?: boolean; duration?: number }
-  stream?: { type?: string; purpose?: string; delta?: string; toolName?: string }
+  stream?: { type?: string; purpose?: string; delta?: string; toolName?: string; requestId?: string; requestAttempt?: number; liveTokensPerSecond?: number }
   agentId?: string
   agentName?: string
   agentRole?: string
@@ -212,6 +235,8 @@ export interface RuntimeEvent {
   contextWindow?: number
   estimatedInputTokens?: number
   requestDurationMs?: number
+  timing?: RequestTiming
+  speed?: GenerationMetrics
   compaction?: {
     stage?: string
     mode?: string
@@ -253,11 +278,6 @@ export interface LiveAgentRun {
   contextWindow?: number
   reasoningText?: string
   outputText?: string
-  streamStartedAt?: number
-  streamTokens?: number
-  modelOutputTokens?: number
-  modelDurationMs?: number
-  tokensPerSecond?: number
 }
 
 export interface Activity {

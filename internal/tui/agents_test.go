@@ -24,14 +24,12 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 		Usage: core.Usage{InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CachedTokens: 250}, OutputTokens: 80, TotalTokens: 1080},
 	}, true)
 	stats := m.agentMetric("lead/researcher")
-	stats.StreamStartedAt = time.Now().Add(-time.Second)
-	stats.StreamGenerationTokens = 10
 	m.recordAgentStream(core.Event{
 		AgentID: "lead/researcher", ModelProfile: "review",
-		Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: "more output"},
+		Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: "more output", LiveTokensPerSecond: 50},
 	})
 
-	if stats.ContextWindow != 64000 || stats.ContextInputTokens != 1000 || stats.TokensPerSecond <= 0 {
+	if stats.ContextWindow != 64000 || stats.ContextInputTokens != 1000 || stats.LiveTPS <= 0 {
 		t.Fatalf("agent context/speed = %#v", stats)
 	}
 	if stats.InputTokens != 1000 || stats.OutputTokens != 80 || stats.CachedTokens != 250 || stats.ToolCount != 0 {
@@ -46,40 +44,28 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 
 	m.recordAgentUsage(core.Event{
 		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
-		RequestDurationMs: 500,
-		Usage:             core.Usage{InputTokens: 1200, OutputTokens: 100, TotalTokens: 1300},
+		Speed: core.GenerationMetrics{ExecutionID: "task", GenerationTPS: 200, ThroughputTPS: 150},
+		Usage: core.Usage{InputTokens: 1200, OutputTokens: 100, TotalTokens: 1300},
 	}, true)
-	if stats.TokensPerSecond < 199.9 || stats.TokensPerSecond > 200.1 {
-		t.Fatalf("agent usage speed = %.2f, want 200.0", stats.TokensPerSecond)
+	if stats.LiveTPS != 0 || agentSpeedLabel(stats) != "200.0 tok/s" {
+		t.Fatalf("worker speed: %+v", stats)
 	}
-	if !stats.StreamStartedAt.IsZero() || !stats.StreamEndedAt.IsZero() || stats.StreamGenerationTokens != 0 {
-		t.Fatalf("agent usage did not reset stream markers: %#v", stats)
-	}
-	// Cumulative across requests: (100 + 300) / (0.5 + 1.5) = 200.0 tok/s
-	m.recordAgentUsage(core.Event{
-		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
-		RequestDurationMs: 1500,
-		Usage:             core.Usage{InputTokens: 1400, OutputTokens: 300, TotalTokens: 1700},
-	}, true)
-	if stats.MeasuredOutputTokens != 400 || stats.ModelDurationMs != 2000 || stats.TokensPerSecond < 199.9 || stats.TokensPerSecond > 200.1 {
-		t.Fatalf("agent cumulative usage = out=%d dur=%d speed=%.2f", stats.MeasuredOutputTokens, stats.ModelDurationMs, stats.TokensPerSecond)
-	}
+
 }
 
 func TestWorkerUsageDoesNotOverwriteMainSpeedAndAgentsPanelIsInteractive(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
 	m.run.running = true
 	m.usage.seededSessionUsage = true
-	m.usage.lastTokensPerSec = 42
-	m.agentMetrics["lead"] = &agentRuntimeMetrics{ID: "lead", Name: "Main agent", Status: "Running"}
+	m.agentMetrics["lead"] = &agentRuntimeMetrics{ID: "lead", Name: "Main agent", Status: "Running", Speed: core.GenerationMetrics{GenerationTPS: 42}}
 	m.agentMetrics["lead/worker"] = &agentRuntimeMetrics{ID: "lead/worker", Name: "worker", Role: "worker", Status: "Running", ContextWindow: 128000}
 	m.processRuntimeEventNoRefresh(core.Event{
 		Kind: core.EventUsage, AgentID: "lead/worker", UsagePurpose: core.UsagePurposeTeam,
 		ContextWindow: 128000,
 		Usage:         core.Usage{InputTokens: 900, InputTokensDetails: core.TokenInputDetails{CachedTokens: 300}, OutputTokens: 100, TotalTokens: 1000},
 	})
-	if m.usage.lastTokensPerSec != 42 {
-		t.Fatalf("worker usage replaced main speed: got %v", m.usage.lastTokensPerSec)
+	if m.agentMetrics["lead"].Speed.GenerationTPS != 42 {
+		t.Fatalf("worker usage replaced main speed: got %v", m.agentMetrics["lead"].Speed.GenerationTPS)
 	}
 	if m.agentMetric("lead/worker").InputTokens != 900 {
 		t.Fatalf("worker usage was not recorded: %#v", m.agentMetric("lead/worker"))

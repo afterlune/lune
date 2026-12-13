@@ -94,25 +94,29 @@ type runState struct {
 	reasoningStartTime     time.Time
 	reasoningLiveCollapsed bool
 	thinking               bool
-	streamFirstTokenTime   time.Time
-	streamEndedAt          time.Time
-	streamGenerationTokens float64
-	turnOutputTokens       int64
-	turnRequestDurationMs  int64
 }
 
 type usageRequest struct {
-	id      string
-	attempt int
+	execution, agent string
+	id               string
+	attempt          int
 }
 
-func (r *runState) countUsage(id string, attempt int) bool {
+func (r *runState) countUsage(execution, agent, id string, attempt int) bool {
 	if id == "" {
 		return true
 	}
-	key := usageRequest{id: id, attempt: max(attempt, 1)}
+	key := usageRequest{execution: execution, agent: normalizeAgentID(agent), id: id, attempt: max(attempt, 1)}
 	if _, seen := r.countedUsage[key]; seen {
 		return false
+	}
+	// Older session snapshots stored the request and attempt without an execution ID.
+	if execution != "" {
+		legacy := key
+		legacy.execution = ""
+		if _, seen := r.countedUsage[legacy]; seen {
+			return false
+		}
 	}
 	if r.countedUsage == nil {
 		r.countedUsage = make(map[usageRequest]struct{})
