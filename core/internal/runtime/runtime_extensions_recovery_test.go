@@ -136,9 +136,9 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}
 	identity := publictool.CallIdentity{SessionID: saved.ID, TaskID: "resume-task", RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invocationID}
 	executed := false
-	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, func() model.InputFunctionCallOutput {
+	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, func() (model.InputFunctionCallOutput, error) {
 		executed = true
-		return model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("unexpected execution")}
+		return model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("unexpected execution")}, nil
 	})
 	if err != nil || executed || output.CallID != call.CallID {
 		t.Fatalf("replayed skipped tool = %#v, executed=%v, err=%v", output, executed, err)
@@ -154,12 +154,12 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 		AgentID: "lead", InvocationID: completedID,
 	})
 	executions := 0
-	execute := func() model.InputFunctionCallOutput {
+	execute := func() (model.InputFunctionCallOutput, error) {
 		executions++
 		return model.InputFunctionCallOutput{
 			CallID: completedCall.CallID, Output: model.NewToolOutputText("saved result"),
 			TranscriptOnly: []model.ContentPart{model.InputText{Text: "host-only transcript"}},
-		}
+		}, nil
 	}
 	firstOutput, err := client.executeToolCall(completedContext, completedCall, execute)
 	if err != nil {

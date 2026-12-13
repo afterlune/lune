@@ -75,6 +75,7 @@ const (
 	EventConfigReloaded           = coreruntime.EventConfigReloaded
 	EventMCPOverrideChanged       = coreruntime.EventMCPOverrideChanged
 	EventSubagentDispatchRequired = coreruntime.EventSubagentDispatchRequired
+	EventExternalWaitRequired     = coreruntime.EventExternalWaitRequired
 )
 
 const (
@@ -85,6 +86,7 @@ const (
 	PendingToolRecovery            = coreruntime.PendingToolRecovery
 	PendingExecutionBlocker        = coreruntime.PendingExecutionBlocker
 	PendingSubagentDispatchRequest = coreruntime.PendingSubagentDispatchRequest
+	PendingExternalWaitRequest     = coreruntime.PendingExternalWaitRequest
 )
 
 const (
@@ -313,6 +315,10 @@ type ToolVisibilityPolicy = publictool.ToolVisibilityPolicy
 type ToolInvocation = publictool.ToolInvocation
 type ToolInvoker = publictool.ToolInvoker
 type ToolInterceptor = publictool.Interceptor
+type SuspendError = publictool.SuspendError
+
+type ExternalWaitInfo = coreruntime.ExternalWaitInfo
+type ExternalWaitResult = coreruntime.ExternalWaitResult
 
 type SubagentAssignment = coreruntime.SubagentAssignment
 type SubagentBranchPlan = coreruntime.SubagentBranchPlan

@@ -150,6 +150,17 @@ type PendingSubagentDispatch struct {
 	Dispatch     agentgraph.PendingSubagentDispatch
 }
 
+// PendingExternalWait describes a durable external tool suspension wait
+// captured in a checkpoint.
+type PendingExternalWait struct {
+	ID           string
+	RunID        string
+	InvocationID string
+	CallID       string
+	ExecutionID  string
+	Wait         agentgraph.PendingExternalWait
+}
+
 func NewResponder(store graph.Store[agentgraph.State], limiter *graph.Limiter, logger *slog.Logger) *Responder {
 	if logger == nil {
 		logger = slog.Default()

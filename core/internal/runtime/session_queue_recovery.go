@@ -198,6 +198,17 @@ func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool,
 			}
 		}
 	}
+	externalWaits, err := c.runtime.PendingExternalWaits(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, wait := range externalWaits {
+		for _, answer := range answers {
+			if answer.InvocationID == wait.InvocationID && answer.CallID == wait.CallID {
+				return true, nil
+			}
+		}
+	}
 	return false, nil
 }
 
@@ -251,54 +262,41 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		}
 		status := session.QueuedTurnQueued
 		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
-		var approvals []ApprovalRequest
-		var dispatches []SubagentDispatchInfo
+		var waitEvents []Event
 		if found && pending.ExecutionID == item.ExecutionID {
 			durableApprovals, approvalErr := c.runtime.PendingToolApprovals(ctx, sessionID)
 			if approvalErr != nil {
 				return approvalErr
 			}
-			if len(durableApprovals) > 0 {
-				status = session.QueuedTurnPaused
-				for _, approval := range durableApprovals {
-					approvals = append(approvals, approvalRequestFromPending(approval))
-				}
-			} else {
-				durableDispatches, dispatchErr := c.runtime.PendingSubagentDispatches(ctx, sessionID)
-				if dispatchErr != nil {
-					return dispatchErr
-				}
-				status = session.QueuedTurnPaused
-				if len(durableDispatches) > 0 {
-					for _, dispatch := range durableDispatches {
-						dispatches = append(dispatches, subagentDispatchInfoFromPending(dispatch))
-					}
-				} else {
-					event.Kind, event.Status = EventTaskFinished, TaskPaused
-				}
+			var approvals []ApprovalRequest
+			for _, approval := range durableApprovals {
+				approvals = append(approvals, approvalRequestFromPending(approval))
+			}
+			durableDispatches, dispatchErr := c.runtime.PendingSubagentDispatches(ctx, sessionID)
+			if dispatchErr != nil {
+				return dispatchErr
+			}
+			var dispatches []SubagentDispatchInfo
+			for _, dispatch := range durableDispatches {
+				dispatches = append(dispatches, subagentDispatchInfoFromPending(dispatch))
+			}
+			durableWaits, waitErr := c.runtime.PendingExternalWaits(ctx, sessionID)
+			if waitErr != nil {
+				return waitErr
+			}
+			var externalWaits []ExternalWaitInfo
+			for _, wait := range durableWaits {
+				externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
+			}
+			status = session.QueuedTurnPaused
+			waitEvents = buildWaitEvents(sessionID, "", item.ExecutionID, approvals, dispatches, externalWaits)
+			if len(waitEvents) == 0 {
+				event.Kind, event.Status = EventTaskFinished, TaskPaused
 			}
 		}
 		var updateErr error
-		if len(approvals) > 0 {
-			first := cloneApproval(approvals[0])
-			firstEvent := Event{
-				Kind:        EventApprovalRequired,
-				SessionID:   sessionID,
-				ExecutionID: item.ExecutionID,
-				AgentID:     first.AgentID,
-				Approval:    &first,
-			}
-			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent))
-		} else if len(dispatches) > 0 {
-			first := cloneSubagentDispatchInfo(dispatches[0])
-			firstEvent := Event{
-				Kind:             EventSubagentDispatchRequired,
-				SessionID:        sessionID,
-				ExecutionID:      item.ExecutionID,
-				AgentID:          first.ParentAgentID,
-				SubagentDispatch: &first,
-			}
-			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent))
+		if len(waitEvents) > 0 {
+			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
 		} else if status == session.QueuedTurnPaused {
 			_, updateErr = c.sessions.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, string(TaskPaused), mustMarshalEvent(event))
 		} else {
@@ -308,25 +306,8 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			return updateErr
 		}
 		c.notifyEventHub(sessionID)
-		for i := 1; i < len(approvals); i++ {
-			extra := cloneApproval(approvals[i])
-			c.emitWithContext(ctx, Event{
-				Kind:        EventApprovalRequired,
-				SessionID:   sessionID,
-				ExecutionID: item.ExecutionID,
-				AgentID:     extra.AgentID,
-				Approval:    &extra,
-			})
-		}
-		for i := 1; i < len(dispatches); i++ {
-			extra := cloneSubagentDispatchInfo(dispatches[i])
-			c.emitWithContext(ctx, Event{
-				Kind:             EventSubagentDispatchRequired,
-				SessionID:        sessionID,
-				ExecutionID:      item.ExecutionID,
-				AgentID:          extra.ParentAgentID,
-				SubagentDispatch: &extra,
-			})
+		for _, extra := range waitEvents[1:] {
+			c.emitWithContext(ctx, extra)
 		}
 	}
 	// A committed result may survive a crash that happened before checkpoint

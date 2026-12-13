@@ -27,59 +27,14 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, 
 		return c.commitQueuedTurn(ctx, queued, outcome.Status, outcome.Response, outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext, errorString(outcome.Err), outcome.ModelFailure)
 	}
 	state, _ := c.StateForSession(queued.SessionID)
-	if len(outcome.Approvals) > 0 {
-		first := cloneApproval(outcome.Approvals[0])
-		firstEvent := Event{
-			Kind:        EventApprovalRequired,
-			SessionID:   queued.SessionID,
-			TaskID:      state.TaskID,
-			ExecutionID: queued.ExecutionID,
-			AgentID:     first.AgentID,
-			Approval:    &first,
-		}
-		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent)); err != nil {
+	if waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.SubagentDispatches, outcome.ExternalWaits); len(waitEvents) > 0 {
+		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, session.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
 			return err
 		}
 		c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
 		c.notifyEventHub(queued.SessionID)
-		for i := 1; i < len(outcome.Approvals); i++ {
-			extra := cloneApproval(outcome.Approvals[i])
-			c.emitWithContext(ctx, Event{
-				Kind:        EventApprovalRequired,
-				SessionID:   queued.SessionID,
-				TaskID:      state.TaskID,
-				ExecutionID: queued.ExecutionID,
-				AgentID:     extra.AgentID,
-				Approval:    &extra,
-			})
-		}
-		return nil
-	}
-	if len(outcome.SubagentDispatches) > 0 {
-		first := cloneSubagentDispatchInfo(outcome.SubagentDispatches[0])
-		firstEvent := Event{
-			Kind:             EventSubagentDispatchRequired,
-			SessionID:        queued.SessionID,
-			TaskID:           state.TaskID,
-			ExecutionID:      queued.ExecutionID,
-			AgentID:          first.ParentAgentID,
-			SubagentDispatch: &first,
-		}
-		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, session.QueuedTurnPaused, mustMarshalEvent(firstEvent)); err != nil {
-			return err
-		}
-		c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
-		c.notifyEventHub(queued.SessionID)
-		for i := 1; i < len(outcome.SubagentDispatches); i++ {
-			extra := cloneSubagentDispatchInfo(outcome.SubagentDispatches[i])
-			c.emitWithContext(ctx, Event{
-				Kind:             EventSubagentDispatchRequired,
-				SessionID:        queued.SessionID,
-				TaskID:           state.TaskID,
-				ExecutionID:      queued.ExecutionID,
-				AgentID:          extra.ParentAgentID,
-				SubagentDispatch: &extra,
-			})
+		for _, extra := range waitEvents[1:] {
+			c.emitWithContext(ctx, extra)
 		}
 		return nil
 	}
@@ -190,4 +145,46 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued session.QueuedTurn, 
 	}
 	outcome.AgentContext = saved.AgentContext
 	return nil
+}
+
+func buildWaitEvents(sessionID, taskID, executionID string, approvals []ApprovalRequest, dispatches []SubagentDispatchInfo, externalWaits []ExternalWaitInfo) []Event {
+	total := len(approvals) + len(dispatches) + len(externalWaits)
+	if total == 0 {
+		return nil
+	}
+	events := make([]Event, 0, total)
+	for _, item := range approvals {
+		copied := cloneApproval(item)
+		events = append(events, Event{
+			Kind:        EventApprovalRequired,
+			SessionID:   sessionID,
+			TaskID:      taskID,
+			ExecutionID: executionID,
+			AgentID:     copied.AgentID,
+			Approval:    &copied,
+		})
+	}
+	for _, item := range dispatches {
+		copied := cloneSubagentDispatchInfo(item)
+		events = append(events, Event{
+			Kind:             EventSubagentDispatchRequired,
+			SessionID:        sessionID,
+			TaskID:           taskID,
+			ExecutionID:      executionID,
+			AgentID:          copied.ParentAgentID,
+			SubagentDispatch: &copied,
+		})
+	}
+	for _, item := range externalWaits {
+		copied := cloneExternalWaitInfo(item)
+		events = append(events, Event{
+			Kind:         EventExternalWaitRequired,
+			SessionID:    sessionID,
+			TaskID:       taskID,
+			ExecutionID:  executionID,
+			AgentID:      copied.AgentID,
+			ExternalWait: &copied,
+		})
+	}
+	return events
 }

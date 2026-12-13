@@ -77,6 +77,25 @@ func cloneState(state State) (State, error) {
 		clone.PendingSubagentDispatch = &dispatch
 	}
 	clone.SubagentDispatchResults = append([]TeamMemberResult(nil), state.SubagentDispatchResults...)
+	if state.PendingExternalWait != nil {
+		if len(state.PendingExternalWait.Metadata) > 0 && !json.Valid(state.PendingExternalWait.Metadata) {
+			return State{}, errors.New("clone state: pending external wait metadata is invalid JSON")
+		}
+		waitCopy := *state.PendingExternalWait
+		if state.PendingExternalWait.ResumeAt != nil {
+			resumeAt := state.PendingExternalWait.ResumeAt.UTC()
+			waitCopy.ResumeAt = &resumeAt
+		}
+		if len(state.PendingExternalWait.Metadata) > 0 {
+			waitCopy.Metadata = append(json.RawMessage(nil), state.PendingExternalWait.Metadata...)
+		} else if state.PendingExternalWait.Metadata != nil {
+			waitCopy.Metadata = json.RawMessage{}
+		}
+		clone.PendingExternalWait = &waitCopy
+	}
+	if clone.ExternalWaitResult, err = cloneExternalWaitResponse(state.ExternalWaitResult); err != nil {
+		return State{}, fmt.Errorf("clone external wait result: %w", err)
+	}
 	if state.PendingApproval != nil {
 		approval := *state.PendingApproval
 		approval.Arguments = append(json.RawMessage(nil), state.PendingApproval.Arguments...)
@@ -119,4 +138,19 @@ func cloneResponseText(src *model.ResponseText) *model.ResponseText {
 		copyValue.Format.Strict = &strict
 	}
 	return &copyValue
+}
+
+func cloneExternalWaitResponse(src *ExternalWaitResponse) (*ExternalWaitResponse, error) {
+	if src == nil {
+		return nil, nil
+	}
+	copyValue := *src
+	if src.ModelOutput != nil {
+		outCopy, err := model.CloneToolOutput(*src.ModelOutput)
+		if err != nil {
+			return nil, fmt.Errorf("clone external wait output: %w", err)
+		}
+		copyValue.ModelOutput = &outCopy
+	}
+	return &copyValue, nil
 }

@@ -45,6 +45,7 @@ const (
 	EventConfigReloaded           EventKind = "config_reloaded"
 	EventMCPOverrideChanged       EventKind = "mcp_override_changed"
 	EventSubagentDispatchRequired EventKind = "subagent_dispatch_required"
+	EventExternalWaitRequired     EventKind = "external_wait_required"
 )
 
 // Event is a structured runtime notification. Arguments and response payloads
@@ -105,6 +106,7 @@ type Event struct {
 	BlockerID            string                    `json:"blockerId,omitempty"`
 	BlockerTool          string                    `json:"blockerTool,omitempty"`
 	SubagentDispatch     *SubagentDispatchInfo     `json:"subagentDispatch,omitempty"`
+	ExternalWait         *ExternalWaitInfo         `json:"externalWait,omitempty"`
 	MemoryStatus         string                    `json:"memoryStatus,omitempty"`
 	MemoryIDs            []string                  `json:"memoryIds,omitempty"`
 }

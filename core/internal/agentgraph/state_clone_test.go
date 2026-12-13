@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -13,8 +14,33 @@ import (
 
 func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	failure := publicmodel.Failure{Category: publicmodel.ErrorAuthentication}
+	strict := true
+	resumeAt := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	state := State{
 		ModelFailure: &failure,
+		ResponseText: &model.ResponseText{
+			Format: model.ResponseTextFormat{
+				Type:   model.TextFormatJSONSchema,
+				Name:   "payload",
+				Schema: json.RawMessage(`{"type":"object"}`),
+				Strict: &strict,
+			},
+		},
+		AllowedTools: []string{"read_file"},
+		PendingExternalWait: &PendingExternalWait{
+			WaitID:   "w1",
+			CallID:   "c1",
+			Tool:     "wait_tool",
+			ResumeAt: &resumeAt,
+			Metadata: json.RawMessage(`{"step":1}`),
+		},
+		ExternalWaitResult: &ExternalWaitResponse{
+			WaitID: "w1",
+			ModelOutput: func() *model.ToolOutput {
+				out := model.NewToolOutputParts(model.InputText{Text: "done"})
+				return &out
+			}(),
+		},
 		PlanAuthorization: publictool.PlanAuthorization{
 			Paths:                    []publictool.PathGrant{{Path: "data", Access: publictool.PathRead}},
 			AllowedTools:             []string{"read_file"},
@@ -76,6 +102,12 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	clone.UserQuestions[0].Options[0].Label = "changed"
 	clone.TaskInput[9] = 'x'
 	clone.ModelFailure.Category = "changed"
+	clone.ResponseText.Format.Schema[2] = 'X'
+	*clone.ResponseText.Format.Strict = false
+	clone.AllowedTools[0] = "changed"
+	*clone.PendingExternalWait.ResumeAt = clone.PendingExternalWait.ResumeAt.Add(time.Hour)
+	clone.PendingExternalWait.Metadata[2] = 'X'
+	clone.ExternalWaitResult.ModelOutput.Parts[0] = model.InputText{Text: "changed"}
 
 	if state.PlanAuthorization.Paths[0].Path != "data" || state.PlanAuthorization.AllowedTools[0] != "read_file" || state.PlanAuthorization.ApprovedHighRiskCommands[0] != "rm file" {
 		t.Error("plan authorization was shared with the clone")
@@ -95,6 +127,18 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	if state.UserQuestions[0].Options[0].Label != "yes" || string(state.TaskInput) != `{"task":"work"}` || state.ModelFailure.Category == "changed" {
 		t.Error("state metadata was shared with the clone")
 	}
+	if string(state.ResponseText.Format.Schema) != `{"type":"object"}` || !*state.ResponseText.Format.Strict {
+		t.Error("response text was shared with the clone")
+	}
+	if state.AllowedTools[0] != "read_file" {
+		t.Error("allowed tools was shared with the clone")
+	}
+	if !state.PendingExternalWait.ResumeAt.Equal(resumeAt) || string(state.PendingExternalWait.Metadata) != `{"step":1}` {
+		t.Error("pending external wait was shared with the clone")
+	}
+	if state.ExternalWaitResult.ModelOutput.Parts[0].(model.InputText).Text != "done" {
+		t.Error("external wait result was shared with the clone")
+	}
 }
 
 func TestCloneStateRejectsInvalidSerializedFields(t *testing.T) {
@@ -103,6 +147,9 @@ func TestCloneStateRejectsInvalidSerializedFields(t *testing.T) {
 	}
 	if _, err := cloneState(State{History: model.ResponseInput{Text: new(string), Items: []model.InputItem{}}}); err == nil {
 		t.Fatal("cloneState accepted invalid history shape")
+	}
+	if _, err := cloneState(State{PendingExternalWait: &PendingExternalWait{Metadata: json.RawMessage("not-json")}}); err == nil {
+		t.Fatal("cloneState accepted invalid pending external wait metadata JSON")
 	}
 }
 

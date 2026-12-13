@@ -73,7 +73,7 @@ type ToolEvent struct {
 // return promptly because tool execution calls the observer synchronously.
 type ToolEventObserver func(ToolEvent)
 
-type ToolCallExecution func() model.InputFunctionCallOutput
+type ToolCallExecution func() (model.InputFunctionCallOutput, error)
 
 type ToolCallController func(context.Context, model.OutputFunctionCall, ToolCallExecution) (model.InputFunctionCallOutput, error)
 

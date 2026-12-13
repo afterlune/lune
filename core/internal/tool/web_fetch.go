@@ -40,7 +40,7 @@ func (t WebFetchTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: fmt.Errorf("create web_fetch request: %w", err)}
 	}
 	request.Header.Set("User-Agent", webUserAgent)
-	request.Header.Set("Accept", "text/html, text/plain, application/json;q=0.9, */*;q=0.1")
+	request.Header.Set("Accept", "text/html, text/plain, application/json;q=0.9, application/xml;q=0.8, */*;q=0.1")
 
 	response, err := t.client().Do(request)
 	if err != nil {
@@ -61,7 +61,11 @@ func (t WebFetchTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	}
 	switch {
 	case mediaType == "text/html" || mediaType == "application/xhtml+xml":
-		title, text, err := parseHTMLPage(body)
+		baseURL := target
+		if response.Request != nil && response.Request.URL != nil {
+			baseURL = response.Request.URL
+		}
+		title, text, err := parseHTMLPage(body, baseURL)
 		if err != nil {
 			return Result{Err: fmt.Errorf("parse HTML page: %w", err)}
 		}
@@ -70,10 +74,10 @@ func (t WebFetchTool) Run(ctx context.Context, raw json.RawMessage) Result {
 			return Result{Output: limitWebText("Title: "+title) + "\n\n" + text}
 		}
 		return Result{Output: text}
-	case strings.HasPrefix(mediaType, "text/") || mediaType == "application/json" || strings.HasSuffix(mediaType, "+json"):
+	case strings.HasPrefix(mediaType, "text/") || mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") || mediaType == "application/xml" || strings.HasSuffix(mediaType, "+xml"):
 		return Result{Output: limitWebText(string(body))}
 	default:
-		return Result{Err: fmt.Errorf("unsupported content type %q; expected HTML, text, or JSON", mediaType)}
+		return Result{Err: fmt.Errorf("unsupported content type %q; expected HTML, text, JSON, or XML", mediaType)}
 	}
 }
 

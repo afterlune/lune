@@ -184,3 +184,68 @@ func TestSafeWebClientBlocksUnsafeRedirects(t *testing.T) {
 		}
 	}
 }
+
+func TestWebFetchExtractsStructuredMarkdownAndXML(t *testing.T) {
+	t.Run("markdown html", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>API Guide</title></head><body>
+				<nav><a href="/nav">Skip Nav</a></nav>
+				<main>
+					<h1>Overview</h1>
+					<p>Read the <a href="/docs/start">Getting Started</a> guide and use <code>lune</code>.</p>
+					<ul><li>First item</li><li>Second item</li></ul>
+					<pre>func main() {
+    println("hi")
+}</pre>
+					<table><tr><th>Key</th><th>Val</th></tr><tr><td>A</td><td>1</td></tr></table>
+				</main>
+				<footer>Copyright 2026</footer>
+			</body></html>`)
+		}))
+		defer server.Close()
+
+		result := (WebFetchTool{httpClient: server.Client()}).Run(
+			context.Background(), json.RawMessage(`{"url":"`+server.URL+`/v1/intro"}`),
+		)
+		if result.Err != nil {
+			t.Fatalf("web_fetch: %v", result.Err)
+		}
+		for _, want := range []string{
+			"Title: API Guide",
+			"# Overview",
+			"[Getting Started](" + server.URL + "/docs/start)",
+			"`lune`",
+			"- First item",
+			"- Second item",
+			"```\nfunc main() {\n    println(\"hi\")\n}\n```",
+			"| Key | Val |",
+			"| A | 1 |",
+		} {
+			if !strings.Contains(result.Output, want) {
+				t.Errorf("output missing %q:\n%s", want, result.Output)
+			}
+		}
+		for _, unwanted := range []string{"Skip Nav", "Copyright 2026"} {
+			if strings.Contains(result.Output, unwanted) {
+				t.Errorf("output unexpectedly contains boilerplate %q:\n%s", unwanted, result.Output)
+			}
+		}
+	})
+
+	t.Run("xml feeds", func(t *testing.T) {
+		for _, mediaType := range []string{"application/xml", "application/rss+xml"} {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", mediaType)
+				_, _ = fmt.Fprint(w, `<rss><channel><title>Feed</title></channel></rss>`)
+			}))
+			result := (WebFetchTool{httpClient: server.Client()}).Run(
+				context.Background(), json.RawMessage(`{"url":"`+server.URL+`"}`),
+			)
+			server.Close()
+			if result.Err != nil || !strings.Contains(result.Output, "<title>Feed</title>") {
+				t.Fatalf("mediaType=%s err=%v output=%q", mediaType, result.Err, result.Output)
+			}
+		}
+	})
+}

@@ -59,7 +59,7 @@
 | C9 | [truncate_test.go](core/internal/tool/truncate_test.go)、[tool_budget_test.go](core/internal/agentgraph/tool_budget_test.go) |
 | C10 | [responses_provider_test.go](core/adapters/responses/responses_provider_test.go) |
 | C11、C12 | [docs/tui-core.md](docs/tui-core.md) 的能力矩阵（文档约束，靠评审守） |
-| C18 | [sse_fuzz_test.go](core/internal/modeltransport/sse_fuzz_test.go) |
+| C18 | [sse_fuzz_test.go](core/internal/modeltransport/sse_fuzz_test.go)、[web_fuzz_test.go](core/internal/tool/web_fuzz_test.go)、[stream_fuzz_test.go](core/adapters/chatcompletions/stream_fuzz_test.go) |
 | C19 | [core.yml](.github/workflows/core.yml)、[lune.yml](.github/workflows/lune.yml) |
 | C20 | [extensions_test.go](core/internal/runtime/extensions_test.go)、[slot_test.go](core/internal/ext/slot_test.go) |
 
@@ -72,3 +72,4 @@
 | 2026-12-10 | C3 | `ConversationState` 新增 `selected_tools` | 旧快照缺失该字段即视为「整类工具」，无需迁移 |
 | 2026-12-10 | C10 | 服务端压缩 5xx 归入「不支持」并降级本地 | 无需配置变更；如需强制服务端压缩，仅限官方 OpenAI / ChatGPT |
 | 2026-12-10 | C7 | 措辞澄清：「已声明的工具定义」与「当前可调用集合」是两件事；权限收紧只保证收缩生效，是否影响缓存复用以供应商前缀构造为准 | 无行为变更，仅文档 |
+| 2026-12-13 | C3 | `agentgraph.State` 新增 `response_text`、`allowed_tools`、`pending_external_wait`、`external_wait_result`、`external_wait_ready` 等 `omitempty` 字段 | 旧快照缺失字段即保持默认行为，无需迁移 |

@@ -95,6 +95,14 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		info := subagentDispatchInfoFromPending(item)
 		requests = append(requests, PendingRequest{Kind: PendingSubagentDispatchRequest, SubagentDispatch: &info})
 	}
+	externalWaits, err := c.runtime.PendingExternalWaits(ctx, r.sessionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range externalWaits {
+		info := externalWaitInfoFromPending(item)
+		requests = append(requests, PendingRequest{Kind: PendingExternalWaitRequest, ExternalWait: &info})
+	}
 	sort.Slice(requests, func(i, j int) bool {
 		if requests[i].Kind != requests[j].Kind {
 			return requests[i].Kind < requests[j].Kind
@@ -153,6 +161,10 @@ func pendingRequestID(request PendingRequest) string {
 	case PendingSubagentDispatchRequest:
 		if request.SubagentDispatch != nil {
 			return request.SubagentDispatch.ID
+		}
+	case PendingExternalWaitRequest:
+		if request.ExternalWait != nil {
+			return request.ExternalWait.ID
 		}
 	}
 	return ""

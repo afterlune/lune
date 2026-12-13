@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
@@ -54,6 +55,21 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		state.SubagentDispatchResults = nil
 		state.SubagentDispatchReady = false
 		state = clearTeamDispatchState(state)
+		state = appendToolOutput(state, output)
+		return a.nextToolTransition(ctx, state)
+	}
+	if state.ExternalWaitReady {
+		if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
+			return graph.Transition[State]{}, errors.New("external wait resume lost its originating tool call")
+		}
+		call := state.PendingCalls[state.PendingIndex]
+		output := model.InputFunctionCallOutput{
+			CallID: call.CallID,
+			Output: a.formatExternalWaitOutput(ctx, state.ExternalWaitResult),
+		}
+		state.PendingExternalWait = nil
+		state.ExternalWaitResult = nil
+		state.ExternalWaitReady = false
 		state = appendToolOutput(state, output)
 		return a.nextToolTransition(ctx, state)
 	}
@@ -271,6 +287,10 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
 				return a.blockExecution(ctx, state, call.CallID, blocker.Tool, blocker.Error()), nil
 			}
+			var suspendErr *publictool.SuspendError
+			if errors.As(err, &suspendErr) {
+				return a.waitForExternalSuspend(state, call, suspendErr), nil
+			}
 			return graph.Transition[State]{}, err
 		}
 		state.PendingApproval = nil
@@ -376,6 +396,10 @@ func (a *Agent) executeReadOnlyBatch(ctx context.Context, info graph.CallInfo, s
 			if errors.As(errs[i], &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
 				return a.blockExecution(ctx, state, batch[i].CallID, blocker.Tool, blocker.Error()), true, nil
 			}
+			var suspendErr *publictool.SuspendError
+			if errors.As(errs[i], &suspendErr) {
+				return a.waitForExternalSuspend(state, batch[i], suspendErr), true, nil
+			}
 			return graph.Transition[State]{}, true, errs[i]
 		}
 		state = appendToolOutput(state, outputs[i])
@@ -406,6 +430,80 @@ func (a *Agent) blockExecution(ctx context.Context, state State, callID, toolNam
 		a.options.BlockerObserver(ctx, state, state.BlockerID, state.BlockerTool)
 	}
 	return graph.Wait(state, ExecutionBlockerContinuation, toolNode)
+}
+
+func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCall, suspendErr *publictool.SuspendError) graph.Transition[State] {
+	waitID := suspendErr.WaitID
+	if waitID == "" {
+		waitID = call.CallID
+	}
+	var resumeAtCopy *time.Time
+	if suspendErr.ResumeAt != nil {
+		ts := suspendErr.ResumeAt.UTC()
+		resumeAtCopy = &ts
+	}
+	var metadataCopy json.RawMessage
+	if len(suspendErr.Metadata) > 0 {
+		metadataCopy = append(json.RawMessage(nil), suspendErr.Metadata...)
+	}
+	state.PendingExternalWait = &PendingExternalWait{
+		WaitID:   waitID,
+		CallID:   call.CallID,
+		AgentID:  state.AgentID,
+		Tool:     call.Name,
+		Kind:     suspendErr.Kind,
+		Reason:   suspendErr.Reason,
+		ResumeAt: resumeAtCopy,
+		Metadata: metadataCopy,
+	}
+	state.ExternalWaitResult = nil
+	state.ExternalWaitReady = false
+	state.PendingApproval = nil
+	state.ApprovalDecision = ""
+	state.ApprovalDecisionReady = false
+	nextNode := toolNode
+	if state.TeamBranch {
+		nextNode = teamToolNode
+	}
+	return graph.Wait(state, ExternalWaitContinuation, nextNode)
+}
+
+func (a *Agent) formatExternalWaitOutput(ctx context.Context, response *ExternalWaitResponse) model.ToolOutput {
+	if response == nil {
+		return model.NewToolOutputText("")
+	}
+	budgetCtx := ctx
+	if a.options.CacheWire != nil {
+		budgetCtx = publictool.WithOutputObserver(budgetCtx, func(int) {
+			a.options.CacheWire.RecordToolTruncation()
+		})
+	}
+	var raw model.ToolOutput
+	if response.ModelOutput != nil {
+		raw = *response.ModelOutput
+		if response.Err != "" {
+			errPart := model.InputText{Text: "Error: " + response.Err}
+			if raw.Text != nil {
+				raw = model.NewToolOutputParts(model.InputText{Text: *raw.Text}, errPart)
+			} else {
+				parts := append([]model.ContentPart(nil), raw.Parts...)
+				parts = append(parts, errPart)
+				raw = model.NewToolOutputParts(parts...)
+			}
+		}
+	} else {
+		text := response.Output
+		if response.Err != "" {
+			if text == "" {
+				text = "Error: " + response.Err
+			} else {
+				text += "\nError: " + response.Err
+			}
+		}
+		raw = model.NewToolOutputText(text)
+	}
+	budgeted, _ := runtimepermission.BudgetModelToolOutput(budgetCtx, raw)
+	return budgeted
 }
 
 func appendToolOutput(state State, output model.InputFunctionCallOutput) State {

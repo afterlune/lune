@@ -16,9 +16,10 @@ import (
 var ErrToolInvocationPersistence = agentruntime.ErrToolInvocationPersistence
 
 type storedToolCallOutput struct {
-	CallID         string           `json:"call_id"`
-	Output         model.ToolOutput `json:"output"`
-	TranscriptOnly model.ToolOutput `json:"transcript_only"`
+	CallID         string                   `json:"call_id"`
+	Output         model.ToolOutput         `json:"output"`
+	TranscriptOnly model.ToolOutput         `json:"transcript_only"`
+	Suspend        *publictool.SuspendError `json:"suspend,omitempty"`
 }
 
 func encodeToolCallOutput(output model.InputFunctionCallOutput) (json.RawMessage, error) {
@@ -28,18 +29,27 @@ func encodeToolCallOutput(output model.InputFunctionCallOutput) (json.RawMessage
 	return json.RawMessage(data), err
 }
 
-func decodeToolCallOutput(data json.RawMessage) (model.InputFunctionCallOutput, error) {
+func encodeToolCallSuspend(callID string, suspend *publictool.SuspendError) (json.RawMessage, error) {
+	stored := storedToolCallOutput{CallID: callID, Suspend: suspend}
+	data, err := json.Marshal(stored)
+	return json.RawMessage(data), err
+}
+
+func decodeStoredToolCall(data json.RawMessage) (model.InputFunctionCallOutput, *publictool.SuspendError, error) {
 	var stored storedToolCallOutput
 	if err := json.Unmarshal(data, &stored); err != nil {
-		return model.InputFunctionCallOutput{}, err
+		return model.InputFunctionCallOutput{}, nil, err
 	}
-	return model.InputFunctionCallOutput{CallID: stored.CallID, Output: stored.Output, TranscriptOnly: stored.TranscriptOnly.Parts}, nil
+	if stored.Suspend != nil {
+		return model.InputFunctionCallOutput{}, stored.Suspend, nil
+	}
+	return model.InputFunctionCallOutput{CallID: stored.CallID, Output: stored.Output, TranscriptOnly: stored.TranscriptOnly.Parts}, nil, nil
 }
 
 func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 	identity := publictool.CallIdentityFromContext(ctx)
 	if identity.SessionID == "" || identity.RunID == "" || identity.InvocationID == "" {
-		return execute(), nil
+		return execute()
 	}
 	arguments := json.RawMessage(call.Arguments)
 	if !json.Valid(arguments) {
@@ -57,9 +67,12 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	}
 	switch record.Status {
 	case session.ToolInvocationCompleted, session.ToolInvocationSkipped:
-		output, err := decodeToolCallOutput(record.Output)
+		output, suspend, err := decodeStoredToolCall(record.Output)
 		if err != nil {
 			return model.InputFunctionCallOutput{}, fmt.Errorf("decode saved tool invocation result: %w", err)
+		}
+		if suspend != nil {
+			return model.InputFunctionCallOutput{}, suspend
 		}
 		c.emitWithContext(ctx, Event{Kind: EventToolFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, Tool: ToolCall{
 			ID: call.CallID, InvocationID: identity.InvocationID, AgentID: identity.AgentID,
@@ -87,7 +100,21 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 }
 
 func (c *Core) runAndSaveToolCall(ctx context.Context, record session.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
-	output := execute()
+	output, execErr := execute()
+	if execErr != nil {
+		var suspendErr *publictool.SuspendError
+		if errors.As(execErr, &suspendErr) {
+			encoded, err := encodeToolCallSuspend(record.CallID, suspendErr)
+			if err != nil {
+				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode suspend receipt: %w", ErrToolInvocationPersistence, err)
+			}
+			if err := c.sessions.SaveToolInvocationOutput(ctx, record.RunID, record.InvocationID, session.ToolInvocationCompleted, encoded); err != nil {
+				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
+			}
+			return model.InputFunctionCallOutput{}, suspendErr
+		}
+		return model.InputFunctionCallOutput{}, execErr
+	}
 	encoded, err := encodeToolCallOutput(output)
 	if err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode result: %w", ErrToolInvocationPersistence, err)

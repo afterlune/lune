@@ -182,6 +182,11 @@ func cloneMessageContent(content MessageContent) (MessageContent, error) {
 	return clone, nil
 }
 
+// CloneToolOutput deep-clones a model ToolOutput value.
+func CloneToolOutput(output ToolOutput) (ToolOutput, error) {
+	return cloneToolOutput(output)
+}
+
 func cloneToolOutput(output ToolOutput) (ToolOutput, error) {
 	if output.Text != nil && output.Parts != nil {
 		return ToolOutput{}, errors.New("tool output cannot contain both text and parts")

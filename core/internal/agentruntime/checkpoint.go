@@ -181,6 +181,46 @@ func (r *Responder) PendingSubagentDispatches(ctx context.Context, sessionID str
 	return dispatches, nil
 }
 
+// PendingExternalWaits returns all durable external wait suspensions recorded on
+// the session's active checkpoint.
+func (r *Responder) PendingExternalWaits(ctx context.Context, sessionID string) ([]PendingExternalWait, error) {
+	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var waits []PendingExternalWait
+	for _, wait := range pending {
+		if wait.Continuation != agentgraph.ExternalWaitContinuation {
+			continue
+		}
+		state := findWaitInvocationState(cp, wait)
+		if state == nil || state.PendingExternalWait == nil {
+			continue
+		}
+		w := *state.PendingExternalWait
+		if state.PendingExternalWait.ResumeAt != nil {
+			ts := state.PendingExternalWait.ResumeAt.UTC()
+			w.ResumeAt = &ts
+		}
+		if len(state.PendingExternalWait.Metadata) > 0 {
+			w.Metadata = append(json.RawMessage(nil), state.PendingExternalWait.Metadata...)
+		}
+		id := w.WaitID
+		if id == "" {
+			id = wait.CallID
+		}
+		waits = append(waits, PendingExternalWait{
+			ID:           id,
+			RunID:        cp.RunID,
+			InvocationID: wait.InvocationID,
+			CallID:       wait.CallID,
+			ExecutionID:  state.ExecutionID,
+			Wait:         w,
+		})
+	}
+	return waits, nil
+}
+
 // CheckpointForSession uses luneGraph's durable completion contract: Store.Load
 // returns Completed, Final, Failure, and HadLocalFailures, and Store.Delete
 // removes the checkpoint after the session transaction commits.

@@ -193,11 +193,37 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		return toolCallOutput(ctx, call.CallID, Result{Err: permissionErr}), nil
 	}
 	metadata, _ := r.ToolMetadata(call.Name)
-	execute := func() model.InputFunctionCallOutput {
+	execute := func() (model.InputFunctionCallOutput, error) {
 		r.logger.Info("tool execution started", "tool", call.Name, "call_id", call.CallID)
 		r.observeToolEvent(ToolEvent{Context: ctx, CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
 		result := r.runWithInterceptors(ctx, registeredTool, call.CallID, call.Name, arguments, metadata)
 		duration := time.Since(started)
+		var suspendErr *publictool.SuspendError
+		if errors.As(result.Err, &suspendErr) {
+			suspendCopy := cloneSuspendError(suspendErr, call.CallID)
+			if len(suspendCopy.Metadata) > 0 && !json.Valid(suspendCopy.Metadata) {
+				invalidErr := errors.New("suspend metadata must be valid JSON")
+				details := &publictool.ExecutionDetails{Output: "Error: " + invalidErr.Error()}
+				r.logger.Warn("tool execution finished", "tool", call.Name, "call_id", call.CallID, "duration", duration, "failed", true, "canceled", false)
+				r.observeToolEvent(ToolEvent{Context: ctx,
+					CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
+					Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: details,
+					Failed: true,
+				})
+				return toolCallOutput(ctx, call.CallID, Result{Err: invalidErr, Details: details}), nil
+			}
+			details := result.Details
+			if details == nil {
+				details = &publictool.ExecutionDetails{Output: suspendCopy.Error()}
+			}
+			r.logger.Info("tool execution suspended", "tool", call.Name, "call_id", call.CallID, "wait_id", suspendCopy.WaitID, "duration", duration)
+			r.observeToolEvent(ToolEvent{Context: ctx,
+				CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
+				Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: details,
+				Failed: false, Canceled: false,
+			})
+			return model.InputFunctionCallOutput{}, suspendCopy
+		}
 		if result.Details == nil {
 			output := result.Text()
 			if len(output) > 128*1024 {
@@ -220,7 +246,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: result.Details,
 			Failed: result.Err != nil, Canceled: errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded),
 		})
-		return toolCallOutput(ctx, call.CallID, result)
+		return toolCallOutput(ctx, call.CallID, result), nil
 	}
 	r.mu.RLock()
 	controller := r.callController
@@ -232,7 +258,27 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		}
 		return output, nil
 	}
-	return execute(), nil
+	return execute()
+}
+
+func cloneSuspendError(src *publictool.SuspendError, fallbackWaitID string) *publictool.SuspendError {
+	if src == nil {
+		return nil
+	}
+	copied := *src
+	if strings.TrimSpace(copied.WaitID) == "" {
+		copied.WaitID = fallbackWaitID
+	}
+	if src.ResumeAt != nil {
+		resumeAt := src.ResumeAt.UTC()
+		copied.ResumeAt = &resumeAt
+	}
+	if len(src.Metadata) > 0 {
+		copied.Metadata = append(json.RawMessage(nil), src.Metadata...)
+	} else if src.Metadata != nil {
+		copied.Metadata = json.RawMessage{}
+	}
+	return &copied
 }
 
 // CanExecuteWithoutApproval reports conservatively whether call can run

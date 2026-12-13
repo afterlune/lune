@@ -67,6 +67,18 @@ func TestWebSearchToolValidatesArgumentsAndHTTPStatus(t *testing.T) {
 	if result.Err == nil || !strings.Contains(result.Err.Error(), "503") {
 		t.Fatalf("error = %v, want HTTP 503", result.Err)
 	}
+
+	accepted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = fmt.Fprint(w, "<html><body>challenge</body></html>")
+	}))
+	defer accepted.Close()
+	acceptedRes := (WebSearchTool{httpClient: accepted.Client(), endpoint: accepted.URL}).Run(
+		context.Background(), json.RawMessage(`{"query":"topic","max_results":5}`),
+	)
+	if acceptedRes.Err == nil || !strings.Contains(acceptedRes.Err.Error(), "202") {
+		t.Fatalf("202 response err = %v, want 202 error", acceptedRes.Err)
+	}
 }
 
 func TestWebSearchToolReturnsEmptyArrayWhenNoResults(t *testing.T) {

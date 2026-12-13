@@ -8,6 +8,7 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
+	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -422,6 +423,42 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 			return map[string]bool{"resolved": true}, runtime.ResolveToolRecovery(c.ctx, params.InvocationID, params.Decision)
 		})
+	case "externalWait.complete":
+		var params struct {
+			SessionID   string                  `json:"sessionId"`
+			WaitID      string                  `json:"waitId"`
+			Output      string                  `json:"output,omitempty"`
+			ModelOutput *publicmodel.ToolOutput `json:"modelOutput,omitempty"`
+			Error       string                  `json:"error,omitempty"`
+		}
+		if err := c.readParams(raw, &params); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.WaitID) == "" {
+			return nil, &rpcError{Code: -32602, Message: "sessionId and waitId are required"}
+		}
+		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+			return map[string]bool{"completed": true}, runtime.CompleteExternalWait(c.ctx, params.WaitID, core.ExternalWaitResult{
+				Output:      params.Output,
+				ModelOutput: params.ModelOutput,
+				Err:         params.Error,
+			})
+		})
+	case "subagentDispatch.complete":
+		var params struct {
+			SessionID  string                `json:"sessionId"`
+			DispatchID string                `json:"dispatchId"`
+			Results    []core.SubagentResult `json:"results"`
+		}
+		if err := c.readParams(raw, &params); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.DispatchID) == "" {
+			return nil, &rpcError{Code: -32602, Message: "sessionId and dispatchId are required"}
+		}
+		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+			return map[string]bool{"completed": true}, runtime.CompleteSubagentDispatch(c.ctx, params.DispatchID, params.Results)
+		})
 	case "runtime.subscribe":
 		return c.subscribe(raw)
 	case "runtime.unsubscribe":
@@ -462,6 +499,7 @@ type submitParams struct {
 	Model         string                `json:"model,omitempty"`
 	MaxToolRounds int                   `json:"maxToolRounds,omitempty"`
 	Execution     core.ExecutionOptions `json:"execution,omitempty"`
+	ResponseText  *core.ResponseText    `json:"responseText,omitempty"`
 }
 
 func (c *connection) submitTurn(raw json.RawMessage) (any, *rpcError) {
@@ -495,7 +533,7 @@ func (c *connection) submitTurn(raw json.RawMessage) (any, *rpcError) {
 	}
 	request := core.TurnRequest{
 		Input: core.TaskInput{Raw: input}, Model: params.Model, PlanMode: params.PlanMode, RequireImageProfile: len(params.Attachments) > 0,
-		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution,
+		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
 	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
 	if modeErr != nil {
@@ -521,6 +559,7 @@ func (c *connection) replaceHistoryAndSubmitTurn(raw json.RawMessage) (any, *rpc
 		Model         string                `json:"model,omitempty"`
 		MaxToolRounds int                   `json:"maxToolRounds,omitempty"`
 		Execution     core.ExecutionOptions `json:"execution,omitempty"`
+		ResponseText  *core.ResponseText    `json:"responseText,omitempty"`
 	}
 	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
@@ -551,7 +590,7 @@ func (c *connection) replaceHistoryAndSubmitTurn(raw json.RawMessage) (any, *rpc
 	}
 	request := core.TurnRequest{
 		Input: core.TaskInput{Raw: input}, Model: params.Model, PlanMode: params.PlanMode, RequireImageProfile: len(params.Attachments) > 0,
-		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution,
+		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
 	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
 	if modeErr != nil {

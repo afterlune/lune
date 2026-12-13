@@ -73,6 +73,9 @@ func (t WebSearchTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: fmt.Errorf("read DuckDuckGo response: %w", err)}
 	}
+	if response.StatusCode == http.StatusAccepted {
+		return Result{Err: errors.New("DuckDuckGo returned 202 Accepted (search rate-limited or challenged)")}
+	}
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return Result{Err: fmt.Errorf("DuckDuckGo returned %s", response.Status)}
 	}

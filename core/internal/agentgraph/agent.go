@@ -144,6 +144,23 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	}); err != nil {
 		return nil, fmt.Errorf("register subagent dispatch continuation: %w", err)
 	}
+	if err := graph.RegisterJSONContinuation[State, ExternalWaitResponse](workflow, ExternalWaitContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ExternalWaitResponse) (State, error) {
+		if state.PendingExternalWait == nil {
+			return state, errors.New("no pending external wait")
+		}
+		if response.WaitID != "" && response.WaitID != state.PendingExternalWait.WaitID {
+			return state, fmt.Errorf("external wait %q does not match pending wait %q", response.WaitID, state.PendingExternalWait.WaitID)
+		}
+		cloned, cloneErr := cloneExternalWaitResponse(&response)
+		if cloneErr != nil {
+			return state, cloneErr
+		}
+		state.ExternalWaitResult = cloned
+		state.ExternalWaitReady = true
+		return state, nil
+	}); err != nil {
+		return nil, fmt.Errorf("register external wait continuation: %w", err)
+	}
 	if err := workflow.AddEdge(modelNode, modelNode); err != nil {
 		return nil, fmt.Errorf("add model-to-model edge: %w", err)
 	}

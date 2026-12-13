@@ -120,6 +120,7 @@ const (
 	PendingToolRecovery            PendingRequestKind = "tool_recovery"
 	PendingExecutionBlocker        PendingRequestKind = "execution_blocker"
 	PendingSubagentDispatchRequest PendingRequestKind = "subagent_dispatch"
+	PendingExternalWaitRequest     PendingRequestKind = "external_wait"
 )
 
 type PendingRequest struct {
@@ -131,6 +132,7 @@ type PendingRequest struct {
 	ToolRecovery     *ToolRecoveryRequest    `json:"toolRecovery,omitempty"`
 	Blocker          *ExecutionBlocker       `json:"blocker,omitempty"`
 	SubagentDispatch *SubagentDispatchInfo   `json:"subagentDispatch,omitempty"`
+	ExternalWait     *ExternalWaitInfo       `json:"externalWait,omitempty"`
 }
 
 // SessionRuntime is a handle to one session's turns, event log and pending

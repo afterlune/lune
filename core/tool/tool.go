@@ -316,3 +316,28 @@ func (e *ExecutionBlockerError) Error() string {
 	}
 	return e.Reason
 }
+
+// SuspendError lets a tool durably pause the owning agent until the host
+// completes the wait via Core.CompleteExternalWait (or SessionRuntime.CompleteExternalWait).
+// Tools that perform external side effects before returning SuspendError must set
+// Metadata.ReadOnly = false so they are never batched in parallel.
+type SuspendError struct {
+	WaitID   string          `json:"wait_id,omitempty"`
+	Kind     string          `json:"kind,omitempty"`
+	Reason   string          `json:"reason,omitempty"`
+	ResumeAt *time.Time      `json:"resume_at,omitempty"`
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+}
+
+func (e *SuspendError) Error() string {
+	if e == nil {
+		return "tool execution suspended awaiting external completion"
+	}
+	if e.Reason != "" {
+		return e.Reason
+	}
+	if e.Kind != "" {
+		return "tool execution suspended awaiting " + e.Kind
+	}
+	return "tool execution suspended awaiting external completion"
+}

@@ -24,6 +24,7 @@ type runOutcome struct {
 	Question           *UserQuestionRequest
 	Approvals          []ApprovalRequest
 	SubagentDispatches []SubagentDispatchInfo
+	ExternalWaits      []ExternalWaitInfo
 	ModelFailure       *ModelFailure
 	Err                error
 }
@@ -49,6 +50,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 	var question *UserQuestionRequest
 	var approvals []ApprovalRequest
 	var dispatches []SubagentDispatchInfo
+	var externalWaits []ExternalWaitInfo
 	if pausedByGraph && !explicitlyInterrupted {
 		pending, found, questionErr := taskRuntime.PendingUserQuestion(ctx, sessionID)
 		if questionErr != nil {
@@ -73,6 +75,15 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 			dispatches = make([]SubagentDispatchInfo, 0, len(durableDispatches))
 			for _, item := range durableDispatches {
 				dispatches = append(dispatches, subagentDispatchInfoFromPending(item))
+			}
+		}
+		durableWaits, waitErr := taskRuntime.PendingExternalWaits(ctx, sessionID)
+		if waitErr != nil {
+			err = errors.Join(err, waitErr)
+		} else if len(durableWaits) > 0 {
+			externalWaits = make([]ExternalWaitInfo, 0, len(durableWaits))
+			for _, item := range durableWaits {
+				externalWaits = append(externalWaits, externalWaitInfoFromPending(item))
 			}
 		}
 	}
@@ -121,7 +132,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 		}
 	}
 	c.mu.Unlock()
-	outcome := runOutcome{Status: status, Response: encoded, Err: err, Question: question, Approvals: approvals, SubagentDispatches: dispatches, BudgetReason: budgetReasonFromError(err)}
+	outcome := runOutcome{Status: status, Response: encoded, Err: err, Question: question, Approvals: approvals, SubagentDispatches: dispatches, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
 	if status != TaskCompleted {
 		outcome.Response = nil
 	}

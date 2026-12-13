@@ -182,7 +182,7 @@ func TestToolInvocationUsesStableGraphCallIDAcrossReplay(t *testing.T) {
 			<-ctx.Done()
 			return model.InputFunctionCallOutput{}, ctx.Err()
 		}
-		return execute(), nil
+		return execute()
 	})
 	observer := graph.ObserverFunc(func(_ context.Context, event graph.Event) {
 		if event.Operation == graph.OperationNode && event.Node == toolNode && event.Phase == graph.PhaseStarted {

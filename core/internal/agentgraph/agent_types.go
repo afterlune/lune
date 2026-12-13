@@ -19,6 +19,7 @@ const CommandCompletionBlocker = "running_commands"
 const ExecutionBlockerContinuation = "execution_blocker"
 const TokenBudgetContinuation = "token_budget"
 const SubagentDispatchContinuation = "subagent_dispatch"
+const ExternalWaitContinuation = "external_wait"
 
 // CurrentTaskSettingsVersion identifies the task-settings snapshot stored in checkpoints.
 const CurrentTaskSettingsVersion = 13
@@ -88,6 +89,28 @@ type PendingSubagentDispatch struct {
 type SubagentDispatchResponse struct {
 	DispatchID string             `json:"dispatch_id"`
 	Results    []TeamMemberResult `json:"results"`
+}
+
+// PendingExternalWait describes a suspended tool call awaiting an external event,
+// webhook, async job completion, or scheduled timer wakeup.
+type PendingExternalWait struct {
+	WaitID   string          `json:"wait_id"`
+	CallID   string          `json:"call_id"`
+	AgentID  string          `json:"agent_id,omitempty"`
+	Tool     string          `json:"tool"`
+	Kind     string          `json:"kind,omitempty"`
+	Reason   string          `json:"reason,omitempty"`
+	ResumeAt *time.Time      `json:"resume_at,omitempty"`
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+}
+
+// ExternalWaitResponse is the durable continuation payload supplied when
+// resuming a suspended external wait.
+type ExternalWaitResponse struct {
+	WaitID      string            `json:"wait_id"`
+	Output      string            `json:"output,omitempty"`
+	ModelOutput *model.ToolOutput `json:"model_output,omitempty"`
+	Err         string            `json:"error,omitempty"`
 }
 
 // AsyncTeamDispatcher may be implemented by TeamExecutor to offload subagent
@@ -281,6 +304,9 @@ type State struct {
 	PendingSubagentDispatch  *PendingSubagentDispatch     `json:"pending_subagent_dispatch,omitempty"`
 	SubagentDispatchResults  []TeamMemberResult           `json:"subagent_dispatch_results,omitempty"`
 	SubagentDispatchReady    bool                         `json:"subagent_dispatch_ready,omitempty"`
+	PendingExternalWait      *PendingExternalWait         `json:"pending_external_wait,omitempty"`
+	ExternalWaitResult       *ExternalWaitResponse        `json:"external_wait_result,omitempty"`
+	ExternalWaitReady        bool                         `json:"external_wait_ready,omitempty"`
 	TaskInput                json.RawMessage              `json:"task_input,omitempty"`
 	PendingSteeringInputs    []SteeringInput              `json:"pending_steering_inputs,omitempty"`
 	SteeringFinalizing       bool                         `json:"pending_steering_finalizing,omitempty"`
