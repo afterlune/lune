@@ -388,7 +388,7 @@ func TestCompactionRestoresAppendOnlyToolAdditions(t *testing.T) {
 		}},
 	}
 	request := model.ModelRequest{Input: &state.History}
-	compacted, updated, changed, err := agent.applyCompactionResult(state, request, "local", "threshold", CompactionResult{
+	compacted, updated, changed, err := agent.applyCompactionResult(context.Background(), state, request, "local", "threshold", CompactionResult{
 		Compacted: true, Items: state.History.Items,
 	})
 	if err != nil || !changed {
@@ -530,5 +530,100 @@ func TestToolSubsetSurvivesNextTask(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("second task lost the selected tool: %v", names)
+	}
+}
+
+func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	write := &namedRecordingTool{name: "write_file"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(write, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceWrite, false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`),
+			teamTextResponse("task 1 done"),
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"stale_write","name":"write_file","arguments":"{}"}]}`),
+			teamTextResponse("task 2 done"),
+			teamTextResponse("task 3 done"),
+		},
+	}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, _ := memory.New[State](graph.JSONClone[State])
+
+	// Task 1: full-access discovers files (read_file + write_file).
+	_, res1, err := agent.Start(context.Background(), "s1", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, graph.Options{})
+	if err != nil || res1.Final == nil {
+		t.Fatalf("task 1: %v", err)
+	}
+	first := *res1.Final
+	_ = store.Delete(context.Background(), "s1")
+
+	// Task 2: switch to Plan mode (even under full-access). Historical InputAdditionalTools prefix stays intact,
+	// ToolChoice restricts callable tools to read_file only, and calling write_file is rejected.
+	_, res2, err := agent.StartWithTranscript(context.Background(), "s1", &first.History, &first.Transcript, model.NewResponseInputText("plan"), TaskOptions{
+		ExecutionID: "e2", PlanMode: true, Conversation: first.ConversationState(),
+	}, store, graph.Options{})
+	if err != nil || res2.Final == nil {
+		t.Fatalf("task 2: %v", err)
+	}
+	if write.calls != 0 {
+		t.Fatalf("historically declared write_file ran %d times in Plan mode", write.calls)
+	}
+	req2 := requester.requests[2]
+	if req2.ToolChoice == nil || req2.ToolChoice.Allowed == nil {
+		t.Fatalf("expected Allowed tool_choice when historical additions contain forbidden tool, got %+v", req2.ToolChoice)
+	}
+	var allowedNames []string
+	for _, entry := range req2.ToolChoice.Allowed.Tools {
+		allowedNames = append(allowedNames, entry.Name)
+	}
+	if !contains(allowedNames, "read_file") || contains(allowedNames, "write_file") {
+		t.Fatalf("Plan mode ToolChoice.Allowed = %v, want read_file only", allowedNames)
+	}
+	// Historical InputAdditionalTools item from Task 1 must still be present in Task 2 request.
+	addCount2 := 0
+	for _, item := range req2.Input.Items {
+		if _, ok := item.(model.InputAdditionalTools); ok {
+			addCount2++
+		}
+	}
+	if addCount2 != 1 {
+		t.Fatalf("task 2 additional_tools count = %d, want 1 (preserved prefix)", addCount2)
+	}
+
+	// Task 3: exit Plan mode back to full-access; write_file must not be re-declared in InputAdditionalTools.
+	second := *res2.Final
+	_ = store.Delete(context.Background(), "s1")
+	_, res3, err := agent.StartWithTranscript(context.Background(), "s1", &second.History, &second.Transcript, model.NewResponseInputText("implement"), TaskOptions{
+		ExecutionID: "e3", PlanMode: false, Conversation: second.ConversationState(),
+	}, store, graph.Options{})
+	if err != nil || res3.Final == nil {
+		t.Fatalf("task 3: %v", err)
+	}
+	req3 := requester.requests[4]
+	addCount3 := 0
+	for _, item := range req3.Input.Items {
+		if _, ok := item.(model.InputAdditionalTools); ok {
+			addCount3++
+		}
+	}
+	if addCount3 != 1 {
+		t.Fatalf("task 3 re-declared historical tools: additional_tools count = %d, want 1", addCount3)
 	}
 }

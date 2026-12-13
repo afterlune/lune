@@ -325,7 +325,7 @@ func TestAlwaysVisibleToolsRemainPermissionAndPlanFiltered(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{string(tool.PermissionModeReadOnly), string(tool.PermissionModeWorkspace)} {
-		definitions, _, err := agent.visibleTools(State{AgentID: "lead"}, mode)
+		definitions, _, err := agent.visibleTools(context.Background(), State{AgentID: "lead"}, mode)
 		if err != nil {
 			t.Fatalf("visibleTools(%q): %v", mode, err)
 		}
@@ -336,17 +336,14 @@ func TestAlwaysVisibleToolsRemainPermissionAndPlanFiltered(t *testing.T) {
 			}
 		}
 		if mode == string(tool.PermissionModeReadOnly) {
-			for _, name := range []string{"write_file", "edit_file"} {
+			for _, name := range []string{"write_file", "edit_file", "command"} {
 				if contains(visible, name) {
 					t.Errorf("read-only mode exposed %q: %v", name, visible)
 				}
-			if !contains(visible, "command") {
-				t.Errorf("read-only mode should expose the read-only shell: %v", visible)
-			}
 			}
 		}
 	}
-	planTools, _, err := agent.visibleTools(State{AgentID: "lead", PlanMode: true}, string(tool.PermissionModeWorkspace))
+	planTools, _, err := agent.visibleTools(context.Background(), State{AgentID: "lead", PlanMode: true}, string(tool.PermissionModeWorkspace))
 	if err != nil {
 		t.Fatalf("visibleTools in Plan mode: %v", err)
 	}
@@ -709,7 +706,7 @@ func TestAgentDiscoversDynamicallyRegisteredCategories(t *testing.T) {
 	}
 
 	registry.Unregister("alpha_tool")
-	afterTools, _, err := agent.visibleTools(State{AgentID: "lead"}, "")
+	afterTools, _, err := agent.visibleTools(context.Background(), State{AgentID: "lead"}, "")
 	if err != nil {
 		t.Fatalf("visibleTools after unregister: %v", err)
 	}

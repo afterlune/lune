@@ -590,7 +590,7 @@ func TestAgentTaskTeamLimitsOverrideHostDefaults(t *testing.T) {
 	if got := teamToolMaxItems(t, root.requests[0].Tools); got != 0 {
 		t.Fatalf("task override schema maxItems = %d, want absent", got)
 	}
-	childDefinitions, _, err := agent.visibleTools(State{Execution: result.Final.Execution, TeamDepth: 1}, "")
+	childDefinitions, _, err := agent.visibleTools(context.Background(), State{Execution: result.Final.Execution, TeamDepth: 1}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -113,3 +113,25 @@ func (remote *remoteTool) recordCommand(ctx context.Context, args map[string]any
 	remote.server.commands[id] = owner
 	return nil
 }
+
+func (remote *remoteTool) Available(ctx context.Context) bool {
+	if remote == nil || remote.definition.Name != "command_status" {
+		return true
+	}
+	if remote.server == nil {
+		return false
+	}
+	identity := tool.CallIdentityFromContext(ctx)
+	if identity.SessionID == "" {
+		return false
+	}
+	remote.server.commandsMu.Lock()
+	defer remote.server.commandsMu.Unlock()
+	for _, owner := range remote.server.commands {
+		if identity.SessionID == owner.identity.SessionID &&
+			(owner.background || (identity.ExecutionID == owner.identity.ExecutionID && identity.AgentID == owner.identity.AgentID)) {
+			return true
+		}
+	}
+	return false
+}

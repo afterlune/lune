@@ -180,16 +180,25 @@ func (c *Client) RespondWithOptions(ctx context.Context, input *ResponseInput, o
 					Output: NewToolOutputText(output),
 				})
 			} else if _, visible := visibleToolNames[call.Name]; !visible {
-				expectedCategory := categoryForTool(categorized, categories, call.Name)
-				c.logger.Warn("tool call is not in the visible tool set",
-					"tool", call.Name,
-					"selected_category", selectedCategory,
-					"visible_tools", responseToolNameList(visibleTools),
-					"expected_category", expectedCategory,
-				)
+				var message string
+				if _, exists := c.tools.ToolMetadata(call.Name); exists {
+					if vis, ok := c.tools.(ToolVisibilityExecutor); ok && !vis.ToolVisible(call.Name) {
+						message = fmt.Sprintf("Tool %q is disabled by the current permission mode.", call.Name)
+					}
+				}
+				if message == "" {
+					expectedCategory := categoryForTool(categorized, categories, call.Name)
+					c.logger.Warn("tool call is not in the visible tool set",
+						"tool", call.Name,
+						"selected_category", selectedCategory,
+						"visible_tools", responseToolNameList(visibleTools),
+						"expected_category", expectedCategory,
+					)
+					message = unavailableToolMessage(call.Name, expectedCategory, isCategorized)
+				}
 				history = append(history, InputFunctionCallOutput{
 					CallID: call.CallID,
-					Output: NewToolOutputText(unavailableToolMessage(call.Name, expectedCategory, isCategorized)),
+					Output: NewToolOutputText(message),
 				})
 			} else {
 				history = append(history, c.tools.ExecuteCall(ctx, call))

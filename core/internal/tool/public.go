@@ -25,6 +25,13 @@ func (t publicToolAdapter) ExecutionFingerprint() string {
 	return identified.ExecutionFingerprint()
 }
 
+func (t publicToolAdapter) Available(ctx context.Context) bool {
+	if avail, ok := t.inner.(interface{ Available(context.Context) bool }); ok {
+		return avail.Available(ctx)
+	}
+	return true
+}
+
 func (t publicToolAdapter) Run(ctx context.Context, arguments json.RawMessage) Result {
 	result := t.inner.Run(ctx, arguments)
 	out := Result{Output: result.Output, Err: result.Err, Details: result.Details}

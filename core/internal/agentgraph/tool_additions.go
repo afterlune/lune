@@ -1,6 +1,7 @@
 package agentgraph
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,7 +11,7 @@ import (
 	"github.com/afterlune/lune/core/internal/model"
 )
 
-func (a *Agent) ensureToolAdditions(state *State, permissionMode string) {
+func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissionMode string) {
 	if state == nil || a.categorized == nil || len(state.SelectedCategories) == 0 {
 		return
 	}
@@ -28,7 +29,7 @@ func (a *Agent) ensureToolAdditions(state *State, permissionMode string) {
 	}
 	for _, category := range state.SelectedCategories {
 		definitions := model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category))
-		definitions = a.visibleDefinitions(definitions, permissionMode, state.PlanMode)
+		definitions = a.visibleDefinitions(ctx, *state, definitions, permissionMode, state.PlanMode)
 		if subset, restricted := state.SelectedTools[category]; restricted {
 			definitions = filterDefinitions(definitions, subset)
 		}
@@ -81,12 +82,12 @@ func (a *Agent) restoreSelectedTools(state *State, selected map[string][]string)
 // request will reveal. An empty list keeps the whole category available; a
 // non-empty list that matches nothing keeps the category restricted instead of
 // falling back to every tool in it.
-func (a *Agent) recordToolSelection(state *State, category string, requested []string) string {
+func (a *Agent) recordToolSelection(ctx context.Context, state *State, permissionMode, category string, requested []string) string {
 	if len(requested) == 0 {
 		delete(state.SelectedTools, category)
 		return "Category selected. Its tools will be available in the next request."
 	}
-	definitions := a.categorized.DefinitionsForCategory(category)
+	definitions := a.visibleDefinitions(ctx, *state, model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category)), permissionMode, state.PlanMode)
 	names := toolNames(definitions)
 	known := make([]string, 0, len(requested))
 	unknown := make([]string, 0)

@@ -6,22 +6,15 @@
 
 ## 无沙箱时的 Plan 模式
 
-Plan 模式执行 `command` 时走只读、禁网的沙箱策略（`core/internal/tool/command.go` 设置 `ReadOnlyWorkspace` 与 `Network: false`，`core/internal/sandbox` 把它们翻译成 Landlock 或 Seatbelt 规则）。
+Plan 模式与 `read-only` 档位在工具可见性、按需发现和执行入口上统一禁用 `command` 与 `command_stop`，无论是否开启沙箱。
 
-沙箱被关闭时（`--no-sandbox`、`LUNE_SANDBOX=off` 或 `LUNE_NO_SANDBOX=1`），`DirectCommandExecutor` 完全忽略这份策略：工作区不再只读，网络不再被拦。于是 Plan 模式变成可写、可联网，与这个名字的承诺相反。
-
-可选做法：
-
-- 沙箱关闭时拒绝 Plan 模式的 `command`，让 Plan 模式不承诺它做不到的事。只需在 `core/internal/tool/command.go` 现有的 Windows 判断旁加一行守卫。
-- 或者接受这个行为，并把它写成"沙箱关闭时 Plan 模式只是建议性的"。
-
-尚未决定，因为它是在"安全保证"与 `--no-sandbox` 想提供的"自由"之间做取舍。
+底层的 OS 只读沙箱能力（`core/internal/tool/command.go` 设置 `ReadOnlyWorkspace` 与 `Network: false`，由 `core/internal/sandbox` 翻译为 Landlock 或 Seatbelt 规则）仍保留给显式请求只读 Shell 的调用方；当沙箱被关闭时（`--no-sandbox`、`LUNE_SANDBOX=off` 或 `LUNE_NO_SANDBOX=1`），`CommandTool` 与 `DirectCommandExecutor` 都会拒绝 `ReadOnlyWorkspace`，禁止降级为本机直跑。
 
 ## Windows 的 Plan 模式 shell
 
-`core/internal/sandbox/run_windows.go` 在 AppContainer 里运行命令，但目前无法把工作区变成只读。因此 Plan 模式在 Windows 上直接拒绝 `command` 并给出明确错误，而不是悄悄允许写入。
+`core/internal/sandbox/run_windows.go` 在 AppContainer 里运行命令，但目前无法把工作区变成只读，因此 `CommandTool` 在 Windows 上会拒绝 `ReadOnlyWorkspace` 并给出明确错误，而不是悄悄允许写入。Plan 模式与 `read-only` 档位在全平台统一保持 `command` 禁用，跨平台只读 Git 与通用只读 Shell 留待后续独立设计。
 
-要实现它，需要去掉工作区上 AppContainer SID 的写 ACE，同时保留缓存目录与临时目录的写权限。这必须在真实 Windows 主机上验证，Linux 开发环境无法覆盖。
+要实现 Windows 上的 AppContainer 只读隔离，需要去掉工作区上 AppContainer SID 的写 ACE，同时保留缓存目录与临时目录的写权限，并在真实 Windows 主机上验证。
 
 ## Windows ARM 上的 Core CI
 

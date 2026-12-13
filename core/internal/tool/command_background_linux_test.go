@@ -246,13 +246,15 @@ func TestCommandControlPermissionModes(t *testing.T) {
 	}
 	_ = registry.SetPermissionMode(PermissionModeReadOnly)
 	stopArgs, _ := json.Marshal(map[string]any{"command_id": started.Command.ID})
-	// Read-only mode may run commands read-only, so stopping one is allowed too;
-	// the sandbox only forbids writing to the workspace.
-	if result := registry.Run(ctx, "command_stop", stopArgs); result.Err != nil {
-		t.Fatalf("read-only could not stop command: %v", result.Err)
+	// Read-only mode forbids model-initiated command_stop while host cleanup remains unaffected.
+	if result := registry.Run(ctx, "command_stop", stopArgs); result.Err == nil {
+		t.Fatal("read-only mode allowed command_stop")
 	}
 	output, e := manager.Read(ctx, "session", started.Command.ID, "execution", "lead", publictool.CommandReadOptions{})
-	if e != nil || output.Command.Status.Active() {
-		t.Fatalf("read-only stop did not cancel the command: %#v %v", output, e)
+	if e != nil || !output.Command.Status.Active() {
+		t.Fatalf("read-only command_stop changed command state: %#v %v", output, e)
+	}
+	if _, e := manager.Stop(ctx, "session", started.Command.ID, "execution", "lead"); e != nil {
+		t.Fatalf("host manager.Stop failed under read-only mode: %v", e)
 	}
 }

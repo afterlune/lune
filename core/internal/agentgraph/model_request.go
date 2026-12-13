@@ -142,7 +142,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		promptCacheCapabilities = capability.PromptCacheCapabilities(activeModel)
 	}
 	state.AppendOnlyTools = promptCacheCapabilities.AppendOnlyTools
-	topLevelTools, visibleNames, err := a.requestTools(state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
+	topLevelTools, visibleNames, err := a.requestTools(ctx, state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
 	if err != nil {
 		return a.failTask(state, err)
 	}
@@ -160,7 +160,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		return a.failTask(state, fmt.Errorf("build runtime context: %w", err))
 	}
 	if promptCacheCapabilities.AppendOnlyTools {
-		a.ensureToolAdditions(&state, permissionMode)
+		a.ensureToolAdditions(ctx, &state, permissionMode)
 	}
 	a.budgetToolOutputBatch(ctx, &state)
 	request.Input = model.NewResponseInputItems(state.History.Items...)

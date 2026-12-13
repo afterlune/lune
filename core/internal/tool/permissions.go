@@ -94,6 +94,7 @@ type PermissionApprovalDecisionHandler func(context.Context, PermissionRequest) 
 type PermissionAutoReviewHandler func(context.Context, PermissionRequest) (AutoReviewResult, error)
 
 type permissionModeContextKey struct{}
+type planModeContextKey struct{}
 type durableApprovalContextKey struct{}
 type preapprovedRequestContextKey struct{}
 
@@ -175,6 +176,23 @@ func permissionModeFromContext(ctx context.Context) (PermissionMode, bool) {
 func PermissionModeFromContext(ctx context.Context) PermissionMode {
 	mode, _ := permissionModeFromContext(ctx)
 	return mode
+}
+
+// WithPlanMode marks whether a tool call executes under Plan mode's read-only constraint.
+func WithPlanMode(ctx context.Context, enabled bool) context.Context {
+	if ctx == nil || !enabled {
+		return ctx
+	}
+	return context.WithValue(ctx, planModeContextKey{}, true)
+}
+
+// PlanModeFromContext reports whether Plan mode's read-only constraint is active.
+func PlanModeFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	enabled, _ := ctx.Value(planModeContextKey{}).(bool)
+	return enabled
 }
 
 type permissionDisposition uint8
@@ -401,8 +419,9 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		}
 	}
 
-	// In auto mode, try model auto-review first.
-	if mode == PermissionModeAuto && autoReview != nil {
+	// In auto mode, try model auto-review first for classified tools.
+	// Unclassified tools always require explicit interactive approval.
+	if mode == PermissionModeAuto && autoReview != nil && request.Metadata.PermissionClass.Valid() {
 		res, err := autoReview(ctx, approvalRequest)
 		if err == nil && res.Decision == AutoReviewApprove {
 			// Auto-review approves THIS invocation only. It NEVER automatically forms session-wide approvals or persistent directory grants.
@@ -486,12 +505,8 @@ func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) perm
 			return permissionAllowed
 		case model.ToolPermissionNetwork:
 			return permissionNeedsApproval
-		case model.ToolPermissionWorkspaceWrite:
+		case model.ToolPermissionWorkspaceWrite, model.ToolPermissionCommand:
 			return permissionDenied
-		case model.ToolPermissionCommand:
-			// Read-only planning may inspect the workspace through the shell. The
-			// executor turns this into a read-only, network-free sandbox run.
-			return permissionAllowed
 		default:
 			// Unclassified tools prompt for approval
 			return permissionNeedsApproval
@@ -513,7 +528,7 @@ func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) perm
 		case model.ToolPermissionCommand, model.ToolPermissionNetwork:
 			return permissionNeedsApproval
 		default:
-			// Unclassified tools prompt for approval (goes through auto-review first)
+			// Unclassified tools prompt for approval (requires interactive approval)
 			return permissionNeedsApproval
 		}
 	case PermissionModeFullAccess:

@@ -109,3 +109,35 @@ func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]pu
 	}
 	return result, nil
 }
+
+// HasReadable reports whether at least one active or persisted command is
+// readable by the given session, execution, and agent identity.
+func (m *Manager) HasReadable(ctx context.Context, sessionID, executionID, agentID string) bool {
+	if m == nil || sessionID == "" {
+		return false
+	}
+	m.mu.Lock()
+	for _, j := range m.jobs {
+		j.mu.Lock()
+		match := owned(j.record, sessionID, executionID, agentID)
+		j.mu.Unlock()
+		if match {
+			m.mu.Unlock()
+			return true
+		}
+	}
+	m.mu.Unlock()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	records, err := m.store.ListCommands(ctx, sessionID, "")
+	if err != nil {
+		return false
+	}
+	for _, record := range records {
+		if owned(record, sessionID, executionID, agentID) {
+			return true
+		}
+	}
+	return false
+}

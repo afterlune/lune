@@ -103,7 +103,7 @@ func BenchmarkRuntimeToolExposureBudget(b *testing.B) {
 		b.Run(benchmark.name, func(b *testing.B) {
 			definitions := benchmark.definitions
 			if benchmark.current {
-				definitions, _, err = agent.visibleTools(benchmark.state, string(tool.PermissionModeWorkspace))
+				definitions, _, err = agent.visibleTools(context.Background(), benchmark.state, string(tool.PermissionModeWorkspace))
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -118,7 +118,7 @@ func BenchmarkRuntimeToolExposureBudget(b *testing.B) {
 			for range b.N {
 				current := definitions
 				if benchmark.current {
-					current, _, err = agent.visibleTools(benchmark.state, string(tool.PermissionModeWorkspace))
+					current, _, err = agent.visibleTools(context.Background(), benchmark.state, string(tool.PermissionModeWorkspace))
 					if err != nil {
 						b.Fatal(err)
 					}

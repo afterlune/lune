@@ -22,6 +22,9 @@ func (DirectCommandExecutor) Execute(ctx context.Context, request publictool.Com
 	if strings.TrimSpace(request.Command) == "" || strings.TrimSpace(request.Workspace) == "" {
 		return publictool.CommandResult{}, errors.New("command and workspace are required")
 	}
+	if request.Sandbox.ReadOnlyWorkspace {
+		return publictool.CommandResult{}, errors.New("read-only shell requires an active OS sandbox; cannot fall back to direct execution")
+	}
 
 	var command *exec.Cmd
 	if runtime.GOOS == "windows" {

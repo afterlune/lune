@@ -93,6 +93,24 @@ type PathAccessTool interface {
 	PathAccessRequest(context.Context, json.RawMessage) (*publictool.PathGrant, error)
 }
 
+// RuntimeAvailabilityTool optionally declares whether a registered tool is
+// currently usable in the caller's execution context.
+type RuntimeAvailabilityTool interface {
+	Available(context.Context) bool
+}
+
+// ToolAvailabilityStatus explains why a tool is available or blocked under the
+// current permission mode, Plan mode, and runtime availability.
+type ToolAvailabilityStatus uint8
+
+const (
+	ToolAvailable ToolAvailabilityStatus = iota
+	ToolNotFound
+	ToolDeniedByPermissionMode
+	ToolDeniedByPlanMode
+	ToolUnavailableAtRuntime
+)
+
 // RegistryOptions supplies host extensions and command execution policy to the
 // default workspace registry.
 type RegistryOptions struct {
@@ -535,20 +553,69 @@ func (r *Registry) ToolVisibleForMode(name, mode string) bool {
 	r.mu.RLock()
 	permissions := r.permissions
 	r.mu.RUnlock()
+	return r.permissionAllowsTool(nil, name, mode, metadata, permissions)
+}
+
+// ToolAvailability evaluates whether a tool is usable under the supplied
+// mode, Plan read-only constraint, and runtime availability.
+func (r *Registry) ToolAvailability(ctx context.Context, name, mode string, planMode bool) ToolAvailabilityStatus {
+	if r == nil {
+		return ToolNotFound
+	}
+	r.mu.RLock()
+	registeredTool, exists := r.tools[name]
+	metadata := r.toolMetadata[name]
+	permissions := r.permissions
+	fallbackTool := r.mcpDefaults[name].tool
+	r.mu.RUnlock()
+	if !exists {
+		return ToolNotFound
+	}
+	if !r.permissionAllowsTool(ctx, name, mode, metadata, permissions) {
+		return ToolDeniedByPermissionMode
+	}
+	if planMode && !metadata.ReadOnly {
+		return ToolDeniedByPlanMode
+	}
+	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
+		return ToolUnavailableAtRuntime
+	}
+	return ToolAvailable
+}
+
+func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, metadata model.ToolMetadata, permissions *permissionSettings) bool {
 	var disposition permissionDisposition
 	effectiveMode := mode
-	if mode == "" {
+	if effectiveMode == "" {
+		if ctxMode, ok := permissionModeFromContext(ctx); ok && ctxMode != "" {
+			effectiveMode = string(ctxMode)
+		}
+	}
+	if effectiveMode == "" {
 		activeMode, _, _, _, _, disp := permissions.policy(metadata)
 		effectiveMode = string(activeMode)
 		disposition = disp
 	} else {
-		disposition = permissionPolicy(PermissionMode(mode), metadata.PermissionClass)
+		disposition = permissionPolicy(PermissionMode(effectiveMode), metadata.PermissionClass)
 	}
 	defaultVisible := disposition != permissionDenied
 	if vp, ok := permissions.customPolicyValue().(publictool.ToolVisibilityPolicy); ok {
 		return vp.ToolVisible(name, publicMetadata(metadata), effectiveMode, defaultVisible)
 	}
 	return defaultVisible
+}
+
+func toolRuntimeAvailable(ctx context.Context, registeredTool, fallbackTool Tool) bool {
+	if avail, ok := registeredTool.(RuntimeAvailabilityTool); ok {
+		if avail.Available(ctx) {
+			return true
+		}
+		if fallbackAvail, ok := fallbackTool.(RuntimeAvailabilityTool); ok {
+			return fallbackAvail.Available(ctx)
+		}
+		return false
+	}
+	return true
 }
 
 // Definitions returns function-tool definitions suitable for ResponseRequest.Tools.

@@ -61,16 +61,28 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	registeredTool, exists := r.tools[name]
 	metadata := r.toolMetadata[name]
 	permissions := r.permissions
-	nativeControl, _ := r.mcpDefaults[name].tool.(CommandControlTool)
+	fallbackTool := r.mcpDefaults[name].tool
+	nativeControl, _ := fallbackTool.(CommandControlTool)
 	pathPolicy, _ := registeredTool.(PathAccessTool)
-	if original, ok := r.mcpDefaults[name]; ok {
-		if builtInPolicy, ok := original.tool.(PathAccessTool); ok {
-			pathPolicy = builtInPolicy
-		}
+	if builtInPolicy, ok := fallbackTool.(PathAccessTool); ok {
+		pathPolicy = builtInPolicy
 	}
 	r.mu.RUnlock()
 	if !exists {
 		return nil, ctx, errors.New("unknown tool: " + name)
+	}
+	mode := permissionModeFromRegistry(ctx, permissions, metadata)
+	if !permissions.hasCustomPolicy() && permissionPolicy(mode, metadata.PermissionClass) == permissionDenied {
+		request := PermissionRequest{Tool: name, AgentID: model.AgentIDFromContext(ctx), Arguments: append(json.RawMessage(nil), arguments...), Metadata: metadata}
+		if err := permissions.authorize(ctx, request); err != nil {
+			return nil, ctx, err
+		}
+	}
+	if PlanModeFromContext(ctx) && !metadata.ReadOnly {
+		return nil, ctx, fmt.Errorf("tool %q is unavailable in Plan mode because it is not read-only", name)
+	}
+	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
+		return nil, ctx, fmt.Errorf("tool %q is currently unavailable", name)
 	}
 	// Command IDs issued by the built-in backend remain usable after an MCP
 	// override reconnects. Check ownership before selecting the original backend.
@@ -78,11 +90,11 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 		nativeControl.authorizeCommand(ctx, arguments) == nil {
 		registeredTool = nativeControl
 	}
-	if name == "command" {
+	if metadata.PermissionClass == model.ToolPermissionCommand {
 		var commandRequest struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(arguments, &commandRequest) == nil {
+		if json.Unmarshal(arguments, &commandRequest) == nil && commandRequest.Command != "" {
 			if reason := extremeDangerCommandReason(commandRequest.Command); reason != "" {
 				return nil, ctx, &publictool.ExecutionBlockerError{Tool: name, Reason: "command matches a blocked dangerous pattern: " + reason}
 			}
@@ -90,13 +102,6 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	}
 	if control, ok := registeredTool.(CommandControlTool); ok {
 		if err := control.authorizeCommand(ctx, arguments); err != nil {
-			return nil, ctx, err
-		}
-	}
-	mode := permissionModeFromRegistry(ctx, permissions, metadata)
-	if !permissions.hasCustomPolicy() && permissionPolicy(mode, metadata.PermissionClass) == permissionDenied {
-		request := PermissionRequest{Tool: name, AgentID: model.AgentIDFromContext(ctx), Arguments: append(json.RawMessage(nil), arguments...), Metadata: metadata}
-		if err := permissions.authorize(ctx, request); err != nil {
 			return nil, ctx, err
 		}
 	}
@@ -120,11 +125,11 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	if pathGrant != nil {
 		ctx = WithApprovedPathGrant(ctx, *pathGrant)
 	}
-	if name == "command" && publictool.NoInteractiveDecisions(ctx) {
+	if metadata.PermissionClass == model.ToolPermissionCommand && publictool.NoInteractiveDecisions(ctx) {
 		var request struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(arguments, &request) == nil {
+		if json.Unmarshal(arguments, &request) == nil && request.Command != "" {
 			if highRiskCommandReason(request.Command) != "" && !commandApproved(request.Command, publictool.PlanAuthorizationFromContext(ctx).ApprovedHighRiskCommands) {
 				return nil, ctx, &publictool.ExecutionBlockerError{Tool: name, Reason: "high-risk command is not individually approved in the plan"}
 			}

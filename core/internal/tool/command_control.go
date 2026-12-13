@@ -41,6 +41,20 @@ func (t CommandControlTool) authorizeCommand(ctx context.Context, raw json.RawMe
 	return err
 }
 
+func (t CommandControlTool) Available(ctx context.Context) bool {
+	if t.Stop {
+		return true
+	}
+	if t.Manager == nil {
+		return false
+	}
+	identity := publictool.CallIdentityFromContext(ctx)
+	if identity.SessionID == "" {
+		return false
+	}
+	return t.Manager.HasReadable(ctx, identity.SessionID, identity.ExecutionID, identity.AgentID)
+}
+
 func (t CommandControlTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	var args commandControlArgs
 	if err := decodeArguments(raw, &args); err != nil {

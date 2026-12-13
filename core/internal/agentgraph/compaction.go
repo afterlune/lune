@@ -292,7 +292,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 			}
 			state.ServerCompactionFallback = true
 		} else {
-			return a.applyCompactionResult(state, request, result.Backend, reason, result)
+			return a.applyCompactionResult(ctx, state, request, result.Backend, reason, result)
 		}
 	}
 	if !force && before < threshold {
@@ -316,10 +316,10 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		}
 		return state, request, false, err
 	}
-	return a.applyCompactionResult(state, request, "local", reason, result)
+	return a.applyCompactionResult(ctx, state, request, "local", reason, result)
 }
 
-func (a *Agent) applyCompactionResult(state State, request model.ModelRequest, mode, reason string, result CompactionResult) (State, model.ModelRequest, bool, error) {
+func (a *Agent) applyCompactionResult(ctx context.Context, state State, request model.ModelRequest, mode, reason string, result CompactionResult) (State, model.ModelRequest, bool, error) {
 	if !result.Compacted {
 		return state, request, false, nil
 	}
@@ -335,7 +335,7 @@ func (a *Agent) applyCompactionResult(state State, request model.ModelRequest, m
 	}
 	state.History = *model.NewResponseInputItems(result.Items...)
 	if state.AppendOnlyTools {
-		a.ensureToolAdditions(&state, a.permissionMode(state))
+		a.ensureToolAdditions(ctx, &state, a.permissionMode(state))
 	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
 	state.LastInputTokens = 0

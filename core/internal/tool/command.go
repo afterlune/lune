@@ -139,13 +139,15 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	network := true
 	readOnlyWorkspace := false
 	if sandboxMode == PermissionModeReadOnly || publictool.PlanReadOnlyShell(ctx) {
-		// The sandbox has no read-only policy branch, so a read-only run is a
-		// workspace sandbox whose workspace is mounted read-only and whose network
-		// is cut. Plan mode relies on exactly this.
+		// This branch preserves the OS read-only, network-free sandbox capability
+		// for callers explicitly requesting a read-only shell.
 		if runtime.GOOS == "windows" {
 			// AppContainer cannot mount the workspace read-only yet, so refuse
 			// instead of silently running with write access.
 			return Result{Err: errors.New("read-only shell is not supported on Windows: the sandbox cannot make the workspace read-only")}
+		}
+		if t.Executor == nil && IsSandboxDisabled(t.AllowLocalCommand) {
+			return Result{Err: errors.New("read-only shell requires an active OS sandbox; cannot fall back to direct execution")}
 		}
 		sandboxMode = PermissionModeWorkspace
 		network = false

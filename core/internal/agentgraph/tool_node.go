@@ -96,56 +96,20 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			return a.nextToolTransition(ctx, state)
 		}
 	}
-	// Discovery is not authorization. Only recover registered categorized tools
-	// that are allowed through the current mode's normal execution path.
-	if !contains(state.VisibleTools, call.Name) {
-		category := a.categoryForTool(call.Name)
-		mode := a.permissionMode(state)
-		discoverable := false
-		if category != "" {
-			for _, available := range a.visibleCategories(state, mode, state.PlanMode) {
-				if available.Name == category {
-					discoverable = true
-					break
-				}
-			}
-		}
-		if discoverable && contains(toolNames(a.visibleDefinitions(a.categorized.DefinitionsForCategory(category), mode, state.PlanMode)), call.Name) {
-			if !contains(state.SelectedCategories, category) {
-				state.SelectedCategories = append(state.SelectedCategories, category)
-			}
-			rememberSelectedTool(&state, category, call.Name)
-			state.VisibleTools = append(state.VisibleTools, call.Name)
-			a.options.Logger.InfoContext(ctx, "tool category automatically discovered", "tool", call.Name, "category", category, "call_id", call.CallID)
-		}
-	}
+	mode := a.permissionMode(state)
 	var output model.InputFunctionCallOutput
-	switch {
-	case call.Name == askUserToolName && state.NoInteractiveDecisions && !state.TeamBranch:
-		return a.blockExecution(ctx, state, call.CallID, call.Name, "execution requires a user decision that was not resolved during planning"), nil
-	case state.PlanMode && call.Name != askUserToolName && call.Name != teamDispatchToolName && call.Name != model.CategorySelectorName &&
-		// The command tool stays available while planning; executeBusinessTool marks
-		// the context so the executor forces a read-only, network-free sandbox.
-		call.Name != "command" &&
-		(a.options.ToolReadOnly == nil || !a.options.ToolReadOnly(call.Name)):
-		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Tool %q is unavailable in Plan mode because it is not read-only.", call.Name))}
-	case !contains(state.VisibleTools, call.Name):
-		expectedCategory := a.categoryForTool(call.Name)
-		a.options.Logger.WarnContext(ctx, "tool call is not in the visible tool set",
-			"tool", call.Name,
-			"selected_category", state.SelectedCategories,
-			"visible_tools", state.VisibleTools,
-			"expected_category", expectedCategory,
-		)
-		message := unavailableToolMessage(call.Name, expectedCategory, len(a.currentCategories()) > 0)
-		if expectedCategory != "" {
-			message = fmt.Sprintf("Tool %q, which is not visible in this request, is unavailable under the current permissions, Plan mode or runtime availability. Do not retry category discovery for this tool while that restriction remains.", call.Name)
+	switch call.Name {
+	case askUserToolName:
+		if state.NoInteractiveDecisions && !state.TeamBranch {
+			return a.blockExecution(ctx, state, call.CallID, call.Name, "execution requires a user decision that was not resolved during planning"), nil
 		}
-		output = model.InputFunctionCallOutput{
-			CallID: call.CallID,
-			Output: model.NewToolOutputText(message),
+		if !a.options.AskUser || state.TeamBranch {
+			output = model.InputFunctionCallOutput{
+				CallID: call.CallID,
+				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
+			}
+			break
 		}
-	case call.Name == askUserToolName && a.options.AskUser && !state.NoInteractiveDecisions && !state.TeamBranch:
 		questions, err := parseUserQuestion(call.Arguments)
 		if err != nil {
 			output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("Question request rejected: " + err.Error())}
@@ -153,7 +117,14 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			state.UserQuestions = questions
 			return graph.Wait(state, UserQuestionContinuation, toolNode), nil
 		}
-	case call.Name == teamDispatchToolName && a.options.Team != nil:
+	case teamDispatchToolName:
+		if a.options.Team == nil || !contains(state.VisibleTools, teamDispatchToolName) {
+			output = model.InputFunctionCallOutput{
+				CallID: call.CallID,
+				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
+			}
+			break
+		}
 		transition, result, err := a.dispatchTeam(ctx, state, call, info.CallID)
 		if err != nil {
 			return graph.Transition[State]{}, err
@@ -162,12 +133,22 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			return transition, nil
 		}
 		output = *result
-	case len(a.currentCategories()) > 0 && call.Name == model.CategorySelectorName:
-		permissionMode := state.PermissionOverride
-		if permissionMode == "" && a.options.CurrentPermissionMode != nil {
-			permissionMode = a.options.CurrentPermissionMode()
+	case model.CategorySelectorName:
+		if len(a.currentCategories()) == 0 {
+			output = model.InputFunctionCallOutput{
+				CallID: call.CallID,
+				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
+			}
+			break
 		}
-		categories := a.visibleCategories(state, permissionMode, state.PlanMode)
+		categories := a.visibleCategories(ctx, state, mode, state.PlanMode)
+		if len(categories) == 0 {
+			output = model.InputFunctionCallOutput{
+				CallID: call.CallID,
+				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
+			}
+			break
+		}
 		category, requested, err := model.ParseCategorySelection(call.Arguments, categories)
 		text := "Category selected. Its tools will be available in the next request."
 		if err != nil {
@@ -180,11 +161,75 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			if !contains(state.SelectedCategories, category) {
 				state.SelectedCategories = append(state.SelectedCategories, category)
 			}
-			text = a.recordToolSelection(&state, category, requested)
+			text = a.recordToolSelection(ctx, &state, mode, category, requested)
 			a.options.Logger.InfoContext(ctx, "tool category selected", "selected_category", category, "requested_tools", requested)
 		}
 		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(text)}
 	default:
+		status := a.toolAvailability(ctx, state, mode, state.PlanMode, call.Name)
+		if status != runtimepermission.ToolAvailable {
+			wasVisible := contains(state.VisibleTools, call.Name)
+			state.PendingApproval = nil
+			state.ApprovalDecision = ""
+			state.ApprovalDecisionReady = false
+			if status == runtimepermission.ToolDeniedByPermissionMode && state.NoInteractiveDecisions && !state.TeamBranch && wasVisible {
+				return a.blockExecution(ctx, state, call.CallID, call.Name, fmt.Sprintf("%s is outside the permissions approved for this plan", call.Name)), nil
+			}
+			if !wasVisible {
+				a.options.Logger.WarnContext(ctx, "tool call is not in the visible tool set",
+					"tool", call.Name,
+					"selected_category", state.SelectedCategories,
+					"visible_tools", state.VisibleTools,
+					"expected_category", a.categoryForTool(call.Name),
+					"availability_status", status,
+				)
+			}
+			output = model.InputFunctionCallOutput{
+				CallID: call.CallID,
+				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, status, mode, "")),
+			}
+			break
+		}
+		// Discovery is not authorization. Only recover registered categorized tools
+		// that are available through the current mode, Plan mode, and runtime context.
+		if !contains(state.VisibleTools, call.Name) {
+			category := a.categoryForTool(call.Name)
+			discoverableCategory := ""
+			if category != "" {
+				categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, mode, state.PlanMode)
+				if contains(toolNames(categoryDefs[category]), call.Name) {
+					if !contains(state.SelectedCategories, category) {
+						state.SelectedCategories = append(state.SelectedCategories, category)
+					}
+					rememberSelectedTool(&state, category, call.Name)
+					state.VisibleTools = append(state.VisibleTools, call.Name)
+					a.options.Logger.InfoContext(ctx, "tool category automatically discovered", "tool", call.Name, "category", category, "call_id", call.CallID)
+				} else {
+					for _, available := range categories {
+						if available.Name == category {
+							discoverableCategory = category
+							break
+						}
+					}
+				}
+			}
+			if !contains(state.VisibleTools, call.Name) {
+				state.PendingApproval = nil
+				state.ApprovalDecision = ""
+				state.ApprovalDecisionReady = false
+				a.options.Logger.WarnContext(ctx, "tool call is not in the visible tool set",
+					"tool", call.Name,
+					"selected_category", state.SelectedCategories,
+					"visible_tools", state.VisibleTools,
+					"expected_category", category,
+				)
+				output = model.InputFunctionCallOutput{
+					CallID: call.CallID,
+					Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolAvailable, mode, discoverableCategory)),
+				}
+				break
+			}
+		}
 		var err error
 		output, err = a.executeBusinessTool(ctx, state, call, info.CallID)
 		if err != nil {

@@ -45,9 +45,7 @@ func TestPermissionModesAuthorizeToolsAsDesigned(t *testing.T) {
 		{
 			name:          "read-only",
 			mode:          PermissionModeReadOnly,
-			// command runs through a read-only, network-free sandbox, so it is
-			// visible and allowed here even though the workspace stays read-only.
-			allowed:       map[string]bool{"read_file": true, "command": true, "web_fetch": true, "custom_tool": true},
+			allowed:       map[string]bool{"read_file": true, "web_fetch": true, "custom_tool": true},
 			needsApproval: map[string]bool{"web_fetch": true, "custom_tool": true},
 		},
 		{
@@ -458,5 +456,274 @@ func TestSetPermissionModeRejectsTheRetiredAskMode(t *testing.T) {
 	}
 	if got := settings.modeValue(); got != PermissionModeWorkspace {
 		t.Fatalf("rejected mode still changed the setting: %q", got)
+	}
+}
+
+func TestPermissionAndPlanMatrix(t *testing.T) {
+	metadata := map[string]model.ToolMetadata{
+		"read_file":    {PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		"write_file":   {PermissionClass: model.ToolPermissionWorkspaceWrite},
+		"command":      {PermissionClass: model.ToolPermissionCommand},
+		"command_stop": {PermissionClass: model.ToolPermissionCommand},
+		"web_fetch":    {PermissionClass: model.ToolPermissionNetwork, ReadOnly: true},
+		"unclass_ro":   {ReadOnly: true},
+		"unclass_rw":   {ReadOnly: false},
+	}
+	toolNames := []string{"read_file", "write_file", "command", "command_stop", "web_fetch", "unclass_ro", "unclass_rw"}
+
+	type expectation struct {
+		avail      ToolAvailabilityStatus
+		needsAppr  bool
+		autoReview bool
+	}
+	wantMatrix := map[PermissionMode]map[bool]map[string]expectation{
+		PermissionModeReadOnly: {
+			false: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolDeniedByPermissionMode},
+				"command":      {avail: ToolDeniedByPermissionMode},
+				"command_stop": {avail: ToolDeniedByPermissionMode},
+				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
+				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
+				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
+			},
+			true: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolDeniedByPermissionMode},
+				"command":      {avail: ToolDeniedByPermissionMode},
+				"command_stop": {avail: ToolDeniedByPermissionMode},
+				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
+				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
+				"unclass_rw":   {avail: ToolDeniedByPlanMode},
+			},
+		},
+		PermissionModeWorkspace: {
+			false: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolAvailable},
+				"command":      {avail: ToolAvailable, needsAppr: true},
+				"command_stop": {avail: ToolAvailable, needsAppr: true},
+				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
+				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
+				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
+			},
+			true: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolDeniedByPlanMode},
+				"command":      {avail: ToolDeniedByPlanMode},
+				"command_stop": {avail: ToolDeniedByPlanMode},
+				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
+				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
+				"unclass_rw":   {avail: ToolDeniedByPlanMode},
+			},
+		},
+		PermissionModeAuto: {
+			false: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolAvailable},
+				"command":      {avail: ToolAvailable, autoReview: true},
+				"command_stop": {avail: ToolAvailable, autoReview: true},
+				"web_fetch":    {avail: ToolAvailable, autoReview: true},
+				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
+				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
+			},
+			true: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolDeniedByPlanMode},
+				"command":      {avail: ToolDeniedByPlanMode},
+				"command_stop": {avail: ToolDeniedByPlanMode},
+				"web_fetch":    {avail: ToolAvailable, autoReview: true},
+				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
+				"unclass_rw":   {avail: ToolDeniedByPlanMode},
+			},
+		},
+		PermissionModeFullAccess: {
+			false: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolAvailable},
+				"command":      {avail: ToolAvailable},
+				"command_stop": {avail: ToolAvailable},
+				"web_fetch":    {avail: ToolAvailable},
+				"unclass_ro":   {avail: ToolAvailable},
+				"unclass_rw":   {avail: ToolAvailable},
+			},
+			true: {
+				"read_file":    {avail: ToolAvailable},
+				"write_file":   {avail: ToolDeniedByPlanMode},
+				"command":      {avail: ToolDeniedByPlanMode},
+				"command_stop": {avail: ToolDeniedByPlanMode},
+				"web_fetch":    {avail: ToolAvailable},
+				"unclass_ro":   {avail: ToolAvailable},
+				"unclass_rw":   {avail: ToolDeniedByPlanMode},
+			},
+		},
+	}
+
+	for _, mode := range PermissionModes() {
+		for _, planMode := range []bool{false, true} {
+			name := string(mode)
+			if planMode {
+				name += "+plan"
+			}
+			t.Run(name, func(t *testing.T) {
+				tools := make(map[string]*permissionTestTool, len(toolNames))
+				regs := make([]ToolRegistration, 0, len(toolNames))
+				for _, tn := range toolNames {
+					tl := &permissionTestTool{name: tn}
+					tools[tn] = tl
+					regs = append(regs, ToolRegistration{Tool: tl, Metadata: metadata[tn]})
+				}
+				registry, err := NewRegistry(regs...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := registry.SetPermissionMode(mode); err != nil {
+					t.Fatal(err)
+				}
+				approvals := map[string]int{}
+				reviews := map[string]int{}
+				registry.SetPermissionApprovalHandler(func(_ context.Context, req PermissionRequest) bool {
+					approvals[req.Tool]++
+					return true
+				})
+				registry.SetPermissionAutoReviewHandler(func(_ context.Context, req PermissionRequest) (AutoReviewResult, error) {
+					reviews[req.Tool]++
+					return AutoReviewResult{Decision: AutoReviewApprove, Reason: "safe"}, nil
+				})
+
+				ctx := WithPlanMode(context.Background(), planMode)
+				for _, tn := range toolNames {
+					want := wantMatrix[mode][planMode][tn]
+					if got := registry.ToolAvailability(ctx, tn, "", planMode); got != want.avail {
+						t.Errorf("%s ToolAvailability = %v, want %v", tn, got, want.avail)
+					}
+					res := registry.Run(ctx, tn, json.RawMessage(`{}`))
+					if want.avail == ToolAvailable {
+						if res.Err != nil {
+							t.Errorf("%s Run failed: %v", tn, res.Err)
+						}
+						if tools[tn].calls != 1 {
+							t.Errorf("%s calls = %d, want 1", tn, tools[tn].calls)
+						}
+					} else {
+						if res.Err == nil {
+							t.Errorf("%s Run succeeded despite status %v", tn, want.avail)
+						}
+						if tools[tn].calls != 0 {
+							t.Errorf("%s calls = %d, want 0", tn, tools[tn].calls)
+						}
+					}
+					wantAppr := 0
+					if want.needsAppr {
+						wantAppr = 1
+					}
+					if approvals[tn] != wantAppr {
+						t.Errorf("%s approvals = %d, want %d", tn, approvals[tn], wantAppr)
+					}
+					wantRev := 0
+					if want.autoReview {
+						wantRev = 1
+					}
+					if reviews[tn] != wantRev {
+						t.Errorf("%s auto-reviews = %d, want %d", tn, reviews[tn], wantRev)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestSameNameCustomToolFollowsRegisteredMetadata(t *testing.T) {
+	// A startup override named "command" registered with ReadOnly + WorkspaceRead
+	// must be permitted in read-only and Plan modes because metadata drives checks.
+	readCommand := &permissionTestTool{name: "command"}
+	registry, err := NewDefaultRegistry(t.TempDir(), RegistryOptions{
+		Tools: []ToolRegistration{{
+			Tool: readCommand,
+			Metadata: model.ToolMetadata{
+				Category:        model.ToolCategory{Name: "command", Description: "Read-only command inspector."},
+				PermissionClass: model.ToolPermissionWorkspaceRead,
+				ReadOnly:        true,
+				AlwaysVisible:   true,
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+
+	if err := registry.SetPermissionMode(PermissionModeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	if status := registry.ToolAvailability(context.Background(), "command", "", true); status != ToolAvailable {
+		t.Fatalf("read-only custom 'command' status = %v, want ToolAvailable", status)
+	}
+	if res := registry.Run(WithPlanMode(context.Background(), true), "command", json.RawMessage(`{}`)); res.Err != nil {
+		t.Fatalf("read-only custom 'command' failed: %v", res.Err)
+	}
+	if readCommand.calls != 1 {
+		t.Fatalf("calls = %d, want 1", readCommand.calls)
+	}
+}
+
+func TestSessionApprovalAndPlanAuthCannotBypassModeOrPlanRestrictions(t *testing.T) {
+	cmdTool := &permissionTestTool{name: "command"}
+	writeTool := &permissionTestTool{name: "write_file"}
+	registry, err := NewRegistry(
+		ToolRegistration{Tool: cmdTool, Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionCommand}},
+		ToolRegistration{Tool: writeTool, Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionWorkspaceWrite}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewSessionApprovalStore([]publictool.SessionApproval{
+		{Tool: "command", Arguments: "{}", Fingerprint: registry.executionFingerprint(cmdTool, PermissionModeReadOnly)},
+		{Tool: "command", Arguments: "{}", Fingerprint: registry.executionFingerprint(cmdTool, PermissionModeFullAccess)},
+		{Tool: "write_file", Arguments: "{}", Fingerprint: registry.executionFingerprint(writeTool, PermissionModeReadOnly)},
+		{Tool: "write_file", Arguments: "{}", Fingerprint: registry.executionFingerprint(writeTool, PermissionModeFullAccess)},
+	})
+	planAuth := publictool.PlanAuthorization{
+		AllowedTools: []string{"command", "write_file"},
+	}
+
+	baseCtx := WithSessionApprovalStore(context.Background(), store)
+	baseCtx = publictool.WithPlanAuthorization(baseCtx, planAuth)
+
+	// Under read-only mode, neither session approvals, plan auth, nor preapproval can run command or write_file.
+	if err := registry.SetPermissionMode(PermissionModeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"command", "write_file"} {
+		ctx := WithPreapprovedRequest(baseCtx, PreapprovedRequest{
+			Decision:    ApprovalAllowSession,
+			Tool:        name,
+			Arguments:   json.RawMessage(`{}`),
+			Fingerprint: registry.executionFingerprint(cmdTool, PermissionModeReadOnly),
+		})
+		if res := registry.Run(ctx, name, json.RawMessage(`{}`)); res.Err == nil {
+			t.Fatalf("%s bypassed read-only mode", name)
+		}
+	}
+
+	// Under full-access + Plan mode, Plan mode still blocks both non-read-only tools.
+	if err := registry.SetPermissionMode(PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	planCtx := WithPlanMode(baseCtx, true)
+	for _, name := range []string{"command", "write_file"} {
+		ctx := WithPreapprovedRequest(planCtx, PreapprovedRequest{
+			Decision:    ApprovalAllowSession,
+			Tool:        name,
+			Arguments:   json.RawMessage(`{}`),
+			Fingerprint: registry.executionFingerprint(cmdTool, PermissionModeFullAccess),
+		})
+		if res := registry.Run(ctx, name, json.RawMessage(`{}`)); res.Err == nil {
+			t.Fatalf("%s bypassed Plan mode under full-access", name)
+		}
+	}
+	if cmdTool.calls != 0 || writeTool.calls != 0 {
+		t.Fatalf("blocked tools ran: command=%d write_file=%d", cmdTool.calls, writeTool.calls)
 	}
 }

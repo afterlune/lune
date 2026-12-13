@@ -6,22 +6,15 @@ Known gaps that are intentionally left open. Each entry says what happens today,
 
 ## Plan mode without a sandbox
 
-Plan mode runs `command` through a read-only, network-free sandbox policy (`core/internal/tool/command.go` sets `ReadOnlyWorkspace` and `Network: false`, and `core/internal/sandbox` turns that into Landlock or Seatbelt rules).
+Plan mode and `read-only` mode disable `command` and `command_stop` uniformly across tool visibility, discovery, and execution, regardless of whether sandboxing is enabled.
 
-When the sandbox is disabled (`--no-sandbox`, `LUNE_SANDBOX=off`, or `LUNE_NO_SANDBOX=1`), `DirectCommandExecutor` ignores the policy entirely: no read-only workspace, no blocked network. Plan mode therefore becomes writable and online, which contradicts the mode's name.
-
-Options:
-
-- Refuse `command` while planning when the sandbox is disabled, so Plan mode never promises a guarantee it cannot keep. One guard in `core/internal/tool/command.go` next to the existing Windows check.
-- Or accept the behaviour and document it as "Plan mode is advisory when the sandbox is off".
-
-Not decided yet, because it trades a safety guarantee against the freedom `--no-sandbox` is meant to provide.
+The underlying OS read-only sandbox capability (`core/internal/tool/command.go` setting `ReadOnlyWorkspace` and `Network: false`, enforced via Landlock/Seatbelt in `core/internal/sandbox`) is preserved for explicit read-only shell callers, and both `CommandTool` and `DirectCommandExecutor` refuse `ReadOnlyWorkspace` when the sandbox is disabled (`--no-sandbox`, `LUNE_SANDBOX=off`, or `LUNE_NO_SANDBOX=1`).
 
 ## Windows Plan-mode shell
 
-`core/internal/sandbox/run_windows.go` runs commands inside an AppContainer but cannot currently make the workspace read-only. Plan mode therefore rejects `command` on Windows with an explicit error rather than silently allowing writes.
+`core/internal/sandbox/run_windows.go` runs commands inside an AppContainer but cannot currently make the workspace read-only, so `CommandTool` rejects `ReadOnlyWorkspace` on Windows with an explicit error rather than silently allowing writes. Plan mode and `read-only` mode keep `command` disabled uniformly across platforms until cross-platform read-only Git or OS read-only isolation is designed separately.
 
-Implementing it means removing the write ACE for the AppContainer SID on the workspace while keeping it on the cache and temp directories. This needs a real Windows host to validate; the Linux development environment cannot exercise it.
+Implementing Windows read-only AppContainer isolation would require removing the write ACE for the AppContainer SID on the workspace while keeping it on the cache and temp directories, validated on a real Windows host.
 
 ## Core CI on Windows ARM
 
