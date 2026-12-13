@@ -6,13 +6,13 @@ import core "github.com/afterlune/lune/core"
 
 const ServerName = "engram"
 
-const memoryInstructions = `Use the configured Engram MCP server for durable project memory.
+const memoryInstructions = `Use mem_current_project and mem_context for durable project memory before substantive work in a new conversation.
 
-At the beginning of a new Lune conversation, before substantive work, call mem_current_project and mem_context to confirm the current project and load prior context. Call mem_search when earlier decisions may affect the current task.
+Use mem_search when earlier decisions may affect the task.
 
 After a substantive task succeeds, call mem_save only for durable, verified decisions, discoveries, conventions, constraints, or useful next steps. Use concise, searchable content and a stable topic key. Do not save routine exchanges, raw transcripts, transient status, credentials, or secrets. If the task produced no durable knowledge, do not save anything.
 
-If Engram tools are not visible, discover the mcp tool category before using them. Follow the active tool permissions and Plan mode: do not perform memory writes while planning or after a denied operation. Engram failures must not prevent the user's task from completing.`
+Discover missing memory tools in the mcp category. Do not write memory in Plan mode or after a denied operation. Continue the task if memory is unavailable.`
 
 // MCPController is the part of Core needed to enable a configured MCP server.
 type MCPController interface {

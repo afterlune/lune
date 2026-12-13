@@ -6,10 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
@@ -17,6 +17,14 @@ import (
 )
 
 func terminalModelConfig(ctx context.Context, manager *modelauth.Manager, diagnostics io.Writer) (core.ProjectConfig, bool, error) {
+	base, err := terminalBaseConfig(diagnostics)
+	if err != nil {
+		return base, false, err
+	}
+	return withTerminalAccounts(ctx, manager, diagnostics, base)
+}
+
+func terminalBaseConfig(diagnostics io.Writer) (core.ProjectConfig, error) {
 	project, path, err := loadUserProjectConfigWithDiagnostics(diagnostics)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -28,20 +36,24 @@ func terminalModelConfig(ctx context.Context, manager *modelauth.Manager, diagno
 		empty := unconfiguredTerminalProject()
 		if readErr != nil || json.Unmarshal(raw, &empty) != nil ||
 			len(empty.Models.Providers) > 0 || len(empty.Models.Profiles) > 0 || empty.Models.DefaultProfile != "" {
-			return project, false, err
+			return project, err
 		}
 		project = empty
 	}
 
+	return project, nil
+}
+
+func withTerminalAccounts(ctx context.Context, manager *modelauth.Manager, diagnostics io.Writer, project core.ProjectConfig) (core.ProjectConfig, bool, error) {
+	project.Models.Providers = maps.Clone(project.Models.Providers)
+	project.Models.Profiles = maps.Clone(project.Models.Profiles)
 	configured := terminalDefault(&project.Models)
 	accounts, err := manager.Accounts(ctx)
+	if err != nil && diagnostics == nil {
+		return project, false, err
+	}
 	if err != nil && diagnostics != nil {
 		fmt.Fprintln(diagnostics, "Some saved model connections could not be opened. Use /login to connect again.")
-	}
-	catalogCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	for i := range accounts {
-		accounts[i] = manager.RefreshSpeedCatalog(catalogCtx, accounts[i])
 	}
 	manager.Apply(&project.Models, accounts, configured)
 	return project, configured || slices.ContainsFunc(accounts, func(a modelauth.Account) bool { return a.Connected }), nil

@@ -256,6 +256,28 @@ func TestUserTextCannotImpersonateRuntimeMessages(t *testing.T) {
 	}
 }
 
+func TestHostMessagesUseNeutralEngineeringLabels(t *testing.T) {
+	a := &Agent{}
+	state, _, err := a.prepareHostContext(context.Background(), State{
+		PlanMode: true, ProjectInstructions: []ProjectInstruction{{Path: "AGENTS.md", Content: "Run tests."}},
+	}, "read-only", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(state.History.Items) != 2 {
+		t.Fatalf("unexpected context: %+v", state.History.Items)
+	}
+	for i, prefix := range []string{"[Runtime context]\nMode: Plan", "[Instructions]\nProject instructions from"} {
+		msg := state.History.Items[i].(model.InputMessage)
+		if !IsHostContextMessage(msg) || !strings.HasPrefix(*msg.Content.Text, prefix) || strings.Contains(strings.ToLower(*msg.Content.Text), "lune") {
+			t.Fatalf("unexpected host message: %q", *msg.Content.Text)
+		}
+	}
+	if !strings.HasPrefix(runningCommandsReminder, "[Command]\n") || !strings.Contains(runningCommandsReminder, "command_status") {
+		t.Fatalf("unexpected command reminder: %q", runningCommandsReminder)
+	}
+}
+
 func TestNonInteractiveContextClearsOnce(t *testing.T) {
 	a := &Agent{}
 	state := State{NoInteractiveDecisions: true}

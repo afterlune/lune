@@ -192,6 +192,13 @@ func renderFooter(m *tuiModel, width int) string {
 	modelLabel := ""
 	if modelName != "" {
 		modelLabel = fmt.Sprintf("%s . %s", modelName, m.currentReasoningEffortLabel())
+		if m.orchestrator.Enabled {
+			role := "Execution"
+			if m.planMode {
+				role = "Planning"
+			}
+			modelLabel = "Orchestrator · " + role + " · " + modelLabel
+		}
 		if m.fastMode && m.supportsFastMode() {
 			modelLabel += " · Fast"
 		}

@@ -112,6 +112,8 @@ func (m *tuiModel) overlaySection(contentWidth int) (string, int) {
 			view = renderApprovalPanel(m.activeApproval, contentWidth)
 		case cardQuestion:
 			view = renderQuestionPanel(m.activeQuestion, contentWidth)
+		case cardOrchestrator:
+			view = renderOrchestrator(m, contentWidth)
 		case cardEffort:
 			view = renderEffortPicker(m, contentWidth)
 		case cardPlanReview:
@@ -964,7 +966,7 @@ func composerOffsetFromSections(sections []string) (x, y int) {
 }
 
 func (m *tuiModel) composerOwnsKeyboard() bool {
-	if m.modals.active() != modalNone || m.run.discardInFlight || m.activeCardKind() == cardEffort {
+	if m.modals.active() != modalNone || m.run.discardInFlight || m.activeCardKind() == cardEffort || m.activeCardKind() == cardOrchestrator {
 		return false
 	}
 	if m.activeCardKind() == cardQuestion {

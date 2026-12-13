@@ -30,6 +30,7 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 
 	profile := m.pendingModelProfile
 	effort := m.reasoningEffort
+	orchestrator := m.orchestrator
 
 	m.roundsCollapsedByUser = false
 	m.resetSessionState()
@@ -39,6 +40,7 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	m.pendingTitle = ""
 	m.pendingModelProfile = profile
 	m.reasoningEffort = effort
+	m.orchestrator = orchestrator
 	m.refreshMainContextWindow()
 	m.updateLayout()
 	m.addSystemEntry("Started a fresh session. It is saved with your first message.")

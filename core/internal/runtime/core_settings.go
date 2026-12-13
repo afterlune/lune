@@ -57,6 +57,7 @@ func (c *Core) ListModelProfiles() []ModelOption {
 		}
 		options = append(options, ModelOption{
 			Profile:             id,
+			CatalogOrder:        profile.CatalogOrder,
 			Provider:            profile.Provider,
 			Model:               m,
 			DisplayName:         profile.DisplayName,
@@ -81,6 +82,14 @@ func (c *Core) ModelSupportsFastMode(profileID string) bool {
 	}
 	profile, found := snap.models.Profile(profileID)
 	return found && snap.models.SupportsFastMode(profile)
+}
+
+// DefaultModelProfile identifies the default even when providers share a model name.
+func (c *Core) DefaultModelProfile() string {
+	if snap := c.currentConfig(); snap != nil && snap.models != nil {
+		return snap.models.DefaultModel()
+	}
+	return ""
 }
 
 // DefaultModel returns the default configured model name or profile.
@@ -209,6 +218,15 @@ func (c *Core) normalizeSessionModelSettings(settings SessionSettings) (SessionS
 	return normalizeSessionModelSettingsWithCatalog(c.currentConfig().models, settings)
 }
 
+func validEffort(effort string) bool {
+	switch effort {
+	case "", model.ReasoningEffortNone, model.ReasoningEffortMinimal, model.ReasoningEffortLow,
+		model.ReasoningEffortMedium, model.ReasoningEffortHigh, model.ReasoningEffortXHigh, model.ReasoningEffortMax:
+		return true
+	}
+	return false
+}
+
 func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, settings SessionSettings) (SessionSettings, error) {
 	if models == nil {
 		return SessionSettings{}, errors.New("model catalog is unavailable")
@@ -220,13 +238,20 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 		return SessionSettings{}, fmt.Errorf("unknown model profile %q", settings.ModelProfile)
 	}
 	effort := strings.TrimSpace(settings.ReasoningEffort)
-	switch effort {
-	case "", model.ReasoningEffortNone, model.ReasoningEffortMinimal, model.ReasoningEffortLow,
-		model.ReasoningEffortMedium, model.ReasoningEffortHigh, model.ReasoningEffortXHigh, model.ReasoningEffortMax:
-	default:
+	if !validEffort(effort) {
 		return SessionSettings{}, fmt.Errorf("unsupported reasoning effort %q", settings.ReasoningEffort)
 	}
 	settings.ReasoningEffort = effort
+	if o := settings.Orchestrator; o.Enabled {
+		for _, role := range []RoleModel{o.Planning, o.Execution, o.Subagent} {
+			if _, ok := models.Profile(role.Profile); !ok {
+				return SessionSettings{}, fmt.Errorf("unknown Orchestrator profile %q", role.Profile)
+			}
+			if !validEffort(role.Effort) {
+				return SessionSettings{}, fmt.Errorf("unsupported Orchestrator reasoning effort %q", role.Effort)
+			}
+		}
+	}
 	if settings.PermissionMode != "" {
 		if err := validatePermissionOverride(settings.PermissionMode); err != nil {
 			return SessionSettings{}, err
@@ -307,7 +332,7 @@ func resolveTaskSettingsFromDefaults(effective taskSettings, settings SessionSet
 
 func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 	return agentgraph.TaskOptions{
-		Conversation:  state.ConversationState(),
+		Conversation: state.ConversationState(), Subagent: state.Subagent,
 		ExecutionID:   state.ExecutionID,
 		MaxToolRounds: state.MaxToolRounds, Model: state.ModelOverride, ReasoningEffort: state.ReasoningEffort,
 		FastMode: state.FastMode,

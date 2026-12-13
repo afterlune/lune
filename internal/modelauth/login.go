@@ -216,7 +216,6 @@ func (a *Attempt) Finish(ctx context.Context) (*Pending, error) {
 		return nil, err
 	}
 	c.Models, c.Connected = models, true
-	c.SpeedCatalogLoaded = c.Kind == ChatGPT
 	return &Pending{credential: c}, nil
 }
 
@@ -261,19 +260,27 @@ func (m *Manager) chatGPTToken(ctx context.Context, form url.Values) (openAIToke
 func (m *Manager) listModels(ctx context.Context, c credential) ([]Model, error) {
 	var catalog struct {
 		Models []struct {
-			Slug         string `json:"slug"`
-			Name         string `json:"display_name"`
-			Visibility   string `json:"visibility"`
-			ServiceTiers []struct {
+			Slug            string   `json:"slug"`
+			ContextWindow   int64    `json:"context_window"`
+			MaxOutputTokens int64    `json:"max_output_tokens"`
+			Input           []string `json:"input_modalities"`
+			Name            string   `json:"display_name"`
+			Visibility      string   `json:"visibility"`
+			ServiceTiers    []struct {
 				ID string `json:"id"`
 			} `json:"service_tiers"`
 			AdditionalSpeedTiers []string `json:"additional_speed_tiers"`
 		} `json:"models"`
 		Data []struct {
-			ID           string   `json:"id"`
-			Name         string   `json:"name"`
-			Parameters   []string `json:"supported_parameters"`
+			ID            string   `json:"id"`
+			Name          string   `json:"name"`
+			Parameters    []string `json:"supported_parameters"`
+			ContextWindow int64    `json:"context_length"`
+			TopProvider   struct {
+				MaxOutputTokens int64 `json:"max_completion_tokens"`
+			} `json:"top_provider"`
 			Architecture struct {
+				Input  []string `json:"input_modalities"`
 				Output []string `json:"output_modalities"`
 			} `json:"architecture"`
 		} `json:"data"`
@@ -288,7 +295,7 @@ func (m *Manager) listModels(ctx context.Context, c credential) ([]Model, error)
 	var models []Model
 	for _, item := range catalog.Models {
 		if item.Slug != "" && item.Visibility == "list" {
-			entry := Model{ID: item.Slug, Name: item.Name}
+			entry := Model{ID: item.Slug, Name: item.Name, ContextWindow: max(0, item.ContextWindow), MaxOutputTokens: max(0, item.MaxOutputTokens), Images: contains(item.Input, "image")}
 			for _, tier := range item.ServiceTiers {
 				if tier.ID == "fast" || tier.ID == "priority" {
 					entry.FastTier = tier.ID
@@ -304,13 +311,21 @@ func (m *Manager) listModels(ctx context.Context, c credential) ([]Model, error)
 	for _, item := range catalog.Data {
 		if item.ID != "" && (len(item.Architecture.Output) == 0 || contains(item.Architecture.Output, "text")) &&
 			(len(item.Parameters) == 0 || contains(item.Parameters, "tools")) {
-			models = append(models, Model{ID: item.ID, Name: item.Name})
+			models = append(models, Model{ID: item.ID, Name: item.Name, ContextWindow: max(0, item.ContextWindow), MaxOutputTokens: max(0, item.TopProvider.MaxOutputTokens), Images: contains(item.Architecture.Input, "image")})
 		}
 	}
 	if len(models) == 0 {
 		return nil, errors.New("the account has no available compatible models")
 	}
-	return models, nil
+	seen := make(map[string]bool, len(models))
+	unique := models[:0]
+	for _, item := range models {
+		if !seen[item.ID] {
+			seen[item.ID] = true
+			unique = append(unique, item)
+		}
+	}
+	return unique, nil
 }
 
 func contains(items []string, want string) bool {

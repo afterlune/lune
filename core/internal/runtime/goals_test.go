@@ -14,6 +14,14 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
+func TestGoalInstructionsPreserveObjectiveAndCompletionProtocol(t *testing.T) {
+	text := goalInstructions(&Goal{Objective: "Test Lune integration"})
+	if !strings.HasPrefix(text, "Test Lune integration") || strings.Contains(text, "Use the language") ||
+		!strings.Contains(text, "update_goal") || !strings.Contains(text, "status blocked") || !strings.Contains(text, "status complete") {
+		t.Fatalf("unexpected goal instructions: %s", text)
+	}
+}
+
 type goalProvider struct {
 	calls   atomic.Int32
 	respond func(context.Context, int, publicmodel.ModelRequest) (*publicmodel.ModelResponse, error)

@@ -39,7 +39,7 @@ func (m *Manager) Apply(config *model.Config, accounts []Account, hasDefault boo
 			continue
 		}
 		config.Providers[name] = model.ProviderConfig{Protocol: protocol, BaseURL: m.baseURL(account.Kind)}
-		for _, item := range account.Models {
+		for position, item := range account.Models {
 			id := account.ProfileID(item.ID)
 			if _, exists := config.Profiles[id]; exists {
 				continue
@@ -48,12 +48,9 @@ func (m *Manager) Apply(config *model.Config, accounts []Account, hasDefault boo
 			if label == "" {
 				label = item.ID
 			}
-			payment := account.Kind.Label()
-			if !account.Connected {
-				payment = "Signed out"
-			}
 			config.Profiles[id] = model.ModelProfile{
-				Provider: name, Model: item.ID, DisplayName: payment + " · " + label,
+				Provider: name, Model: item.ID, DisplayName: label, CatalogOrder: position + 1,
+				ContextWindow: item.ContextWindow, MaxOutputTokens: item.MaxOutputTokens, SupportsInputImages: item.Images,
 			}
 			if account.Kind == ChatGPT && account.Connected {
 				profile := config.Profiles[id]
@@ -63,6 +60,9 @@ func (m *Manager) Apply(config *model.Config, accounts []Account, hasDefault boo
 		}
 		if !hasDefault && account.Connected {
 			id := account.ProfileID(account.Selected)
+			if _, ok := config.Profiles[id]; !ok && account.Selected != "" {
+				config.Profiles[id] = model.ModelProfile{Provider: name, Model: account.Selected, Unavailable: true}
+			}
 			if _, exists := config.Profiles[id]; exists {
 				config.DefaultProfile = id
 				hasDefault = true
@@ -122,6 +122,9 @@ func (p *accountProvider) CreateResponse(ctx context.Context, request model.Mode
 }
 
 func (p *accountProvider) StreamResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+	if profile.Unavailable {
+		return nil, errors.New("the selected model is no longer available; choose another with /model")
+	}
 	token, err := p.manager.accessToken(ctx, p.id, p.kind)
 	if err != nil {
 		if ctx.Err() != nil {

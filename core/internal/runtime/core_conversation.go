@@ -65,6 +65,9 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}
+	if o := settings.Orchestrator; o.Enabled {
+		settings.ModelProfile, settings.ReasoningEffort = o.Execution.Profile, o.Execution.Effort
+	}
 	effective, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, settings)
 	if err != nil {
 		return agentgraph.CompactionResult{}, err

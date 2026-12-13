@@ -27,8 +27,14 @@ func TestInstructionsOnlyWhenConfigured(t *testing.T) {
 	if got := Instructions(nil); got != "" {
 		t.Fatalf("instructions without Engram config = %q, want empty", got)
 	}
-	if got := Instructions(map[string]core.MCPServerConfig{ServerName: {}}); !strings.Contains(got, "durable project memory") {
-		t.Fatalf("instructions with Engram config = %q, want memory protocol", got)
+	got := Instructions(map[string]core.MCPServerConfig{ServerName: {}})
+	for _, required := range []string{"durable project memory", "mem_context", "mem_search", "mem_save", "credentials", "Do not write memory in Plan mode"} {
+		if !strings.Contains(got, required) {
+			t.Errorf("memory instructions missing %q", required)
+		}
+	}
+	if strings.Contains(strings.ToLower(got), "lune") {
+		t.Fatal("memory protocol includes product identity")
 	}
 }
 

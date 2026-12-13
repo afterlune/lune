@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,6 +142,10 @@ func TestAutoReviewToolRequest(t *testing.T) {
 	}
 	if reviewRes.Decision != runtimepermission.AutoReviewApprove {
 		t.Fatalf("expected auto-review to approve safe tool call, got %s", reviewRes.Decision)
+	}
+	instructions := provider.seenRequests[0].Instructions
+	if strings.Contains(instructions, "You are") || !strings.Contains(instructions, "ask_user") || !strings.Contains(instructions, "uncertain") {
+		t.Fatalf("unexpected approval instructions: %q", instructions)
 	}
 
 	saved, err := client.GetSession(context.Background(), session.ID)

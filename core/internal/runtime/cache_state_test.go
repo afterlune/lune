@@ -44,7 +44,7 @@ func TestDiscoveryAndHostContextPersistAcrossCoreRestart(t *testing.T) {
 	}
 	run("first")
 	before, _ := client.GetSession(ctx, saved.ID)
-	if !strings.Contains(string(before.AgentContext), `"host"`) || strings.Contains(string(before.History), "Lune runtime context") {
+	if !strings.Contains(string(before.AgentContext), `"host"`) || strings.Contains(string(before.History), "Runtime context") {
 		t.Fatal("discovery missing or host snapshot rendered")
 	}
 	if err := client.Close(context.Background()); err != nil {

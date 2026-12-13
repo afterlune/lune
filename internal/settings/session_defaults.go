@@ -3,13 +3,17 @@ package settings
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"strings"
+
+	core "github.com/afterlune/lune/core"
 )
 
 // LastSessionSettings holds the model choices a user expects to keep when the
 // next session starts. Each session still stores its own settings; this is only
 // the workspace-level memory of what was used last.
 type LastSessionSettings struct {
+	Orchestrator    core.OrchestratorSettings
 	ModelProfile    string
 	ReasoningEffort string
 	FastMode        bool
@@ -56,12 +60,23 @@ func (s *Store) LastSessionSettings(workspace string) (LastSessionSettings, erro
 	} else if found {
 		last.FastMode = value == "1"
 	}
+	if data, found, err := s.setting(lastSessionKey("last_orchestrator", workspace)); err != nil {
+		return LastSessionSettings{}, err
+	} else if found {
+		if err := json.Unmarshal([]byte(data), &last.Orchestrator); err != nil {
+			return LastSessionSettings{}, err
+		}
+	}
 	return last, nil
 }
 
 // SaveLastSessionSettings records the choices for the next session in this
 // workspace.
 func (s *Store) SaveLastSessionSettings(workspace string, last LastSessionSettings) error {
+	orchestrator, err := json.Marshal(last.Orchestrator)
+	if err != nil {
+		return err
+	}
 	fast := "0"
 	if last.FastMode {
 		fast = "1"
@@ -70,6 +85,7 @@ func (s *Store) SaveLastSessionSettings(workspace string, last LastSessionSettin
 		field string
 		value string
 	}{
+		{"last_orchestrator", string(orchestrator)},
 		{lastModelProfileField, last.ModelProfile},
 		{lastReasoningEffortField, last.ReasoningEffort},
 		{lastFastModeField, fast},

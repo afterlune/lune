@@ -41,6 +41,21 @@ func (m *tuiModel) resolveActiveQuestion() (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// Only a locally submitted planning turn can hand off automatically. The
+// submission acknowledgement and terminal event can arrive in either order.
+func (m *tuiModel) maybeAutoImplement(id string) tea.Cmd {
+	if id == "" || id != m.run.autoPlanID || id == m.run.resumedExecution || m.run.restoringSession ||
+		!m.orchestrator.Enabled || !m.orchestrator.AutoExecute || !m.planMode ||
+		m.activePlanReview == nil || m.activePlanReview.ExecutionID != id || m.taskBusy() ||
+		m.runtime == nil || m.activeCardKind() != cardPlanReview {
+		return nil
+	}
+	m.run.autoPlanID = ""
+	m.activePlanReview.Selected = 0
+	_, cmd := m.resolveActivePlanReview()
+	return cmd
+}
+
 func (m *tuiModel) resolveActivePlanReview() (tea.Model, tea.Cmd) {
 	review := m.activePlanReview
 	if review == nil {
@@ -60,6 +75,9 @@ func (m *tuiModel) resolveActivePlanReview() (tea.Model, tea.Cmd) {
 	permissionMode := m.permissionMode
 	m.activePlanReview = nil
 	m.planMode = false
+	if m.orchestrator.Enabled {
+		m.refreshMainContextWindow()
+	}
 	m.run.submissionsInFlight++
 	m.updateLayout()
 

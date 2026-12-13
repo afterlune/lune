@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,46 @@ import (
 	"github.com/afterlune/lune/internal/modelauth"
 	"github.com/charmbracelet/x/ansi"
 )
+
+func TestModelPickerContinuousScroll(t *testing.T) {
+	var profiles []core.ModelOption
+	for i := 0; i < 12; i++ {
+		id := fmt.Sprintf("Model-%02d", i)
+		profiles = append(profiles, core.ModelOption{Profile: id, Model: id, Provider: "test"})
+	}
+	p := newModelPicker(profiles, profiles[0].Profile)
+	p.key("enter", 8)
+	for range 8 {
+		p.key("down", 8)
+	}
+	view := ansi.Strip(p.render("Model", 72, 8))
+	if p.modelTop != 1 || !strings.Contains(view, "Model-01") || !strings.Contains(view, "Model-08") || strings.Contains(view, "Model-00") {
+		t.Fatalf("window jumped at row 9: %s", view)
+	}
+	p.key("up", 8)
+	if p.modelTop != 1 {
+		t.Fatal("moving within the visible list moved its top")
+	}
+	if id, _ := p.key("1", 8); id != "Model-01" {
+		t.Fatalf("first visible shortcut selected %q", id)
+	}
+	p.key("end", 8)
+	p.key("down", 8)
+	if p.row != 11 || p.modelTop != 4 {
+		t.Fatalf("end: row=%d top=%d", p.row, p.modelTop)
+	}
+	p.key("home", 8)
+	m := newTUIModel(nil, nil, "test")
+	m.modals.model = p
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	if p.row != 1 || p.modelTop != 1 || m.scrolledUp {
+		t.Fatalf("wheel: row=%d top=%d transcript=%v", p.row, p.modelTop, m.scrolledUp)
+	}
+	p.key("m", 8)
+	if id, _ := p.key("enter", 8); id != "Model-00" {
+		t.Fatalf("search did not reset scroll: %s", id)
+	}
+}
 
 func TestModelPickerShowsOAuthNamesAndSelectsTheStoredProfile(t *testing.T) {
 	manager := modelauth.New(nil)
@@ -36,7 +77,7 @@ func TestModelPickerShowsOAuthNamesAndSelectsTheStoredProfile(t *testing.T) {
 	m.handleSlashCommand("/model")
 
 	picker := ansi.Strip(renderModelPicker(m, 46))
-	for _, expected := range []string{"GPT-6.2-Sol", "Sonnet", "OpenRouter balance"} {
+	for _, expected := range []string{"ChatGPT", "OpenRouter"} {
 		if !strings.Contains(picker, expected) {
 			t.Errorf("picker does not show %q:\n%s", expected, picker)
 		}
@@ -46,6 +87,11 @@ func TestModelPickerShowsOAuthNamesAndSelectsTheStoredProfile(t *testing.T) {
 	}
 	_, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyDown}))
 	_, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
+	models := ansi.Strip(renderModelPicker(m, 60))
+	if !strings.Contains(models, "Sonnet") || strings.Contains(models, "balance") || strings.Contains(models, "fingerprint") {
+		t.Fatal(models)
+	}
+	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 	if want := openRouter.ProfileID(openRouter.Selected); m.pendingModelProfile != want {
 		t.Fatalf("profile after selection = %q, want %q", m.pendingModelProfile, want)
 	}
@@ -64,48 +110,93 @@ func TestModelPickerOrdersOAuthModelsBySupplierCatalog(t *testing.T) {
 			{ID: "gpt-6.1-terra", Name: "Terra"},
 		},
 	}
-	profiles := []core.ModelOption{
-		{Profile: account.ProfileID("gpt-6.1-terra"), Model: "gpt-6.1-terra"},
-		{Profile: "manual", Model: "custom-model"},
-		{Profile: account.ProfileID("gpt-6.2-astra"), Model: "gpt-6.2-astra"},
-		{Profile: account.ProfileID("gpt-6.2-sol"), Model: "gpt-6.2-sol"},
+	config := core.DefaultProjectConfig()
+	modelauth.New(nil).Apply(&config.Models, []modelauth.Account{account}, false)
+	var profiles []core.ModelOption
+	for _, id := range []string{"gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol"} {
+		item := config.Models.Profiles[account.ProfileID(id)]
+		profiles = append(profiles, core.ModelOption{Profile: account.ProfileID(id), Provider: item.Provider, Model: id, CatalogOrder: item.CatalogOrder, DisplayName: item.DisplayName})
 	}
-	picker := &ActiveModelPicker{Items: profiles, Selected: 0}
-	m := newTUIModel(nil, nil, "test-sess")
-	m.modals.model = picker
-	m.applyModelCatalog(modelCatalogResult{picker: picker, accounts: []modelauth.Account{account}})
-
+	picker := newModelPicker(profiles, profiles[0].Profile)
+	picker.key("enter", 8)
 	var got []string
-	for _, profile := range picker.Items {
-		got = append(got, profile.Profile)
+	for _, p := range picker.groups[0].models {
+		got = append(got, p.Model)
 	}
-	want := []string{
-		account.ProfileID("gpt-6.2-sol"),
-		account.ProfileID("gpt-6.2-astra"),
-		account.ProfileID("gpt-6.1-terra"),
-		"manual",
+	if !slices.Equal(got, []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"}) || picker.row != 2 {
+		t.Fatalf("models: %v, selected %d", got, picker.row)
 	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("profile order = %v, want supplier order %v", got, want)
+	for _, ch := range "astra" {
+		picker.key(string(ch), 8)
 	}
-	if picker.Selected != 2 {
-		t.Fatalf("selected index = %d, want current profile at index 2", picker.Selected)
+	if id, _ := picker.key("enter", 8); id != account.ProfileID("gpt-6.2-astra") {
+		t.Fatalf("search returned %q", id)
+	}
+	picker.key("left", 8)
+	if picker.inModels || picker.query != "" {
+		t.Fatal("failed to return to provider list")
 	}
 }
 
-func TestChatGPTModelPickerLabelsUseShortModelNames(t *testing.T) {
-	for modelID, want := range map[string]string{
-		"gpt-6.2-sol":     "GPT-6.2-Sol",
-		"gpt-6.2-astra":   "GPT-6.2-Astra",
-		"gpt-6.1-terra":   "GPT-6.1-Terra",
-		"gpt-6.1-terra-2": "GPT-6.1-Terra-2",
-	} {
-		profile := core.ModelOption{
-			Profile: "chatgpt:account:hash", Provider: "chatgpt:account", Model: modelID,
-			DisplayName: "ChatGPT plan · GPT display name",
+func TestCleanModelNames(t *testing.T) {
+	for _, label := range []string{"ChatGPT plan · GPT-6.2 Sol", "chatgpt_plan · GPT-6.2 Sol", "GPT-6.2 Sol"} {
+		profile := core.ModelOption{Profile: "chatgpt:account:hash", Provider: "chatgpt:account", Model: "gpt-6.2-sol", DisplayName: label}
+		if got := modelPickerLabel(profile); got != "GPT-6.2 Sol" {
+			t.Fatalf("label %q", got)
 		}
-		if got := modelPickerLabel(profile); got != want {
-			t.Errorf("label for %q = %q, want %q", modelID, got, want)
+	}
+}
+
+func TestProviderPickerKeepsAccountAndProfileIdentity(t *testing.T) {
+	profiles := []core.ModelOption{
+		{Provider: "chatgpt:first-fingerprint", Profile: "chatgpt:first-fingerprint:hash", Model: "gpt-a", DisplayName: "ChatGPT plan · Alpha"},
+		{Provider: "chatgpt:second-fingerprint", Profile: "chatgpt:second-fingerprint:hash", Model: "gpt-a", DisplayName: "chatgpt_plan · Alpha"},
+		{Provider: "chatgpt:second-fingerprint", Profile: "chatgpt:second-fingerprint:hash2", Model: "gpt-b", DisplayName: "Alpha"},
+	}
+	p := newModelPicker(profiles, profiles[1].Profile)
+	if p.provider != 1 || p.groups[0].name == p.groups[1].name {
+		t.Fatal("accounts were merged")
+	}
+	p.key("enter", 2)
+	if p.groups[1].labels[1] != "Alpha (2)" {
+		t.Fatal("duplicate model name")
+	}
+	profiles[2].Profile = "changed"
+	if id, _ := p.key("2", 2); id != "chatgpt:second-fingerprint:hash2" {
+		t.Fatalf("selection changed after refresh: %s", id)
+	}
+	p.key("left", 2)
+	if p.provider != 1 || p.inModels {
+		t.Fatal("provider position lost")
+	}
+}
+
+func TestOrchestratorSliderAndLabels(t *testing.T) {
+	profile := core.ModelOption{Profile: "chatgpt:fingerprint:hash", Provider: "chatgpt:fingerprint", Model: "gpt-test", DisplayName: "ChatGPT plan · Tiny"}
+	role := core.RoleModel{Profile: profile.Profile, Effort: "high"}
+	p := &orchestratorPicker{profiles: []core.ModelOption{profile}, draft: core.OrchestratorSettings{Planning: role, Execution: role, Subagent: role}}
+	m := newTUIModel(nil, nil, "")
+	m.orchestratorPicker = p
+	p.move(planningEffort)
+	m.handleOrchestratorKey("right")
+	if p.selected != 5 {
+		t.Fatal("slider did not move to xhigh")
+	}
+	for _, step := range []int{planningEffort, executionEffort, subagentEffort, confirmOrchestrator, editOrchestrator} {
+		p.move(step)
+		for _, width := range []int{32, 76} {
+			view := ansi.Strip(renderOrchestrator(m, width))
+			if strings.Contains(view, "fingerprint") || strings.Contains(view, "ChatGPT plan") || strings.Contains(view, "hash") {
+				t.Fatalf("metadata leaked: %s", view)
+			}
+			if step < planExecution && (strings.Count(view, "●") != 1 || strings.Count(view, "○") != 7) {
+				t.Fatalf("missing track: %s", view)
+			}
+			for _, line := range strings.Split(view, "\n") {
+				if ansi.StringWidth(line) > width {
+					t.Errorf("too wide: %q", line)
+				}
+			}
 		}
 	}
 }

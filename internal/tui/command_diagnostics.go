@@ -12,10 +12,7 @@ import (
 
 // renderStatusTable renders a status table matching Screenshot 12.
 func (m *tuiModel) renderStatusTable() string {
-	modelName := m.currentModel
-	if modelName == "" && m.client != nil {
-		modelName = m.client.ModelForSession(context.Background(), m.sessionID)
-	}
+	modelName := m.currentModelDisplayName()
 	if modelName == "" {
 		modelName = "<default>"
 	}
@@ -25,7 +22,7 @@ func (m *tuiModel) renderStatusTable() string {
 		title = "<none>"
 	}
 
-	effort := m.currentReasoningEffort()
+	effort := m.currentReasoningEffortLabel()
 
 	sessionLabel := m.sessionID
 	if sessionLabel == "" {
@@ -152,10 +149,7 @@ func (m *tuiModel) renderContextDiagnostics() string {
 	}
 
 	// 2. Session & Model
-	modelName := m.currentModel
-	if modelName == "" && m.client != nil {
-		modelName = m.client.ModelForSession(context.Background(), m.sessionID)
-	}
+	modelName := m.currentModelDisplayName()
 	if modelName == "" {
 		modelName = "<default>"
 	}

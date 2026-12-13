@@ -35,6 +35,9 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modalDiff:
 		return m.handleDiffModalKeyPress(msg, keyStr)
 	}
+	if m.activeCardKind() == cardOrchestrator {
+		return m.handleOrchestratorKey(keyStr)
+	}
 	if keyStr == "ctrl+l" && m.activeRecovery != nil && m.activeRecovery.ReconnectAccountID != "" {
 		return m.reconnectChatGPTForRecovery()
 	}
@@ -367,43 +370,17 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.activeCardKind() == cardEffort {
-		options := reasoningEffortOptions()
-		switch keyStr {
-		case "esc", "ctrl+c", "q":
+		if keyStr == "q" || keyStr == "esc" || keyStr == "ctrl+c" {
 			m.effortPicker = nil
 			m.updateLayout()
 			return m, nil
-		case "left":
-			if m.effortPicker.Selected > 0 {
-				m.effortPicker.Selected--
-			}
-			m.updateLayout()
-			return m, nil
-		case "right":
-			if m.effortPicker.Selected < len(options)-1 {
-				m.effortPicker.Selected++
-			}
-			m.updateLayout()
-			return m, nil
-		case "enter":
-			if m.effortPicker.Selected >= 0 && m.effortPicker.Selected < len(options) {
-				value := options[m.effortPicker.Selected].Value
-				m.effortPicker = nil
-				return m.applyReasoningEffort(value)
-			}
-			m.effortPicker = nil
-			m.updateLayout()
-			return m, nil
-		default:
-			if len(keyStr) == 1 && keyStr[0] >= '1' && keyStr[0] <= '9' {
-				idx := int(keyStr[0] - '1')
-				if idx < len(options) {
-					value := options[idx].Value
-					m.effortPicker = nil
-					return m.applyReasoningEffort(value)
-				}
-			}
 		}
+		p := m.effortPicker
+		if effort, apply := adjustEffort(keyStr, &p.Selected, false); apply {
+			m.effortPicker = nil
+			return m.applyReasoningEffort(effort)
+		}
+		m.updateLayout()
 		return m, nil
 	}
 

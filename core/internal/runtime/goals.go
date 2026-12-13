@@ -464,7 +464,7 @@ func goalInstructions(goal *Goal) string {
 	if goal.TokenBudget != nil {
 		budget = fmt.Sprint(*goal.TokenBudget)
 	}
-	return fmt.Sprintf("%s\n\nThis is a persistent user goal. Use the language of the objective and actual user messages; automatic continuation input is host context. Make concrete progress, verify the complete objective, and call update_goal with status complete only when all required work is finished. If genuinely blocked without any productive action, use status blocked and explain why. Otherwise leave the goal active so the host can continue. Goal token usage: %d; budget: %s (uncached input plus output).", goal.Objective, goal.TokensUsed, budget)
+	return fmt.Sprintf("%s\n\nPersistent goal. Automatic continuations are not new user requests. Call update_goal with status complete only after verifying all required work. If no progress is possible, use status blocked and explain why. Otherwise keep the goal active. Goal token usage: %d; budget: %s (uncached input plus output).", goal.Objective, goal.TokensUsed, budget)
 }
 
 // copyGoal is called while the existing fork operation owns session mutation.

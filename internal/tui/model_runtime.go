@@ -221,8 +221,9 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, pro
 			return fmt.Errorf("apply session model profile: %w", err)
 		}
 	}
-	if effort != "" || fast {
+	if effort != "" || fast || m.orchestrator.Planning.Profile != "" {
 		if err := m.applySessionSettings(ctx, sessionID, func(settings *core.SessionSettings) {
+			settings.Orchestrator = m.orchestrator
 			settings.ReasoningEffort = effort
 			settings.FastMode = fast
 		}); err != nil {

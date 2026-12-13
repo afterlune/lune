@@ -34,19 +34,21 @@ func (k Kind) Label() string {
 }
 
 type Model struct {
-	ID       string
-	Name     string
-	FastTier string `json:",omitempty"`
+	ID              string
+	Name            string
+	FastTier        string `json:",omitempty"`
+	ContextWindow   int64  `json:",omitempty"`
+	MaxOutputTokens int64  `json:",omitempty"`
+	Images          bool   `json:",omitempty"`
 }
 
 type Account struct {
-	ID                 string
-	Kind               Kind
-	Label              string
-	Models             []Model
-	Selected           string
-	Connected          bool
-	SpeedCatalogLoaded bool `json:",omitempty"`
+	ID        string
+	Kind      Kind
+	Label     string
+	Models    []Model
+	Selected  string
+	Connected bool
 }
 
 type credential struct {
@@ -151,41 +153,29 @@ func (m *Manager) Accounts(ctx context.Context) ([]Account, error) {
 	return accounts, readErr
 }
 
-// RefreshSpeedCatalog fills in tier metadata for older saved ChatGPT
-// connections. The cached catalog remains usable if the refresh is unavailable.
-func (m *Manager) RefreshSpeedCatalog(ctx context.Context, account Account) Account {
-	if account.Kind != ChatGPT || !account.Connected || account.SpeedCatalogLoaded {
-		return account
+// RefreshModels replaces the complete ordered catalog only while the
+// connection that made the request is still current.
+func (m *Manager) RefreshModels(ctx context.Context, account Account) error {
+	if !account.Connected {
+		return nil
 	}
-	token, err := m.accessToken(ctx, account.ID, ChatGPT)
+	token, err := m.accessToken(ctx, account.ID, account.Kind)
 	if err != nil {
-		return account
+		return err
 	}
 	models, err := m.listModels(ctx, credential{Account: account, Token: token})
 	if err != nil {
-		return account
+		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_ = m.edit(ctx, account.ID, func(saved *credential) error {
-		if !saved.Connected || saved.Token != token {
+	return m.edit(ctx, account.ID, func(saved *credential) error {
+		if !saved.Connected || saved.Kind != account.Kind || saved.Token != token {
 			return nil
 		}
-		if !saved.SpeedCatalogLoaded {
-			tiers := make(map[string]string, len(models))
-			for _, model := range models {
-				tiers[model.ID] = model.FastTier
-			}
-			saved.Models = slices.Clone(saved.Models)
-			for i := range saved.Models {
-				saved.Models[i].FastTier = tiers[saved.Models[i].ID]
-			}
-			saved.SpeedCatalogLoaded = true
-		}
-		account = saved.Account
+		saved.Models = models
 		return nil
 	})
-	return account
 }
 
 // edit requires m.mu. Persistent edits serialize rotating refreshes across processes.

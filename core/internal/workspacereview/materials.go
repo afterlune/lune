@@ -419,7 +419,7 @@ func Prompt(materials, targetPath string) string {
 	if targetPath != "" {
 		scope = fmt.Sprintf("changes under `%s`", targetPath)
 	}
-	boundary := "LUNE_WORKSPACE_REVIEW_INPUT"
+	boundary := "WORKSPACE_REVIEW_INPUT"
 	for strings.Contains(materials, boundary) {
 		boundary += "_"
 	}

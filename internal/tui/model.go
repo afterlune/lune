@@ -87,7 +87,9 @@ type tuiModel struct {
 
 	// The effort picker is rendered after the task cards, so it never takes the
 	// keyboard away from a pending question or approval.
-	effortPicker *ActiveEffortPicker
+	effortPicker       *ActiveEffortPicker
+	orchestrator       core.OrchestratorSettings
+	orchestratorPicker *orchestratorPicker
 
 	settingsStore *settings.Store
 }
@@ -125,6 +127,9 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 		view:         viewCache{transcriptDirty: true},
 		run:          newRunState(),
 		agentMetrics: map[string]*agentRuntimeMetrics{},
+	}
+	if client != nil && sessionID == "" {
+		m.currentModelProfile = client.DefaultModelProfile()
 	}
 	m.bindingGeneration = 1
 	m.boundContext, m.boundCancel = context.WithCancel(context.Background())
@@ -179,6 +184,7 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	}
 	m.reasoningEffort = saved.Settings.ReasoningEffort
 	m.fastMode = saved.Settings.FastMode
+	m.orchestrator = saved.Settings.Orchestrator
 	if m.reasoningEffort == "" {
 		m.reasoningEffort = settings.DefaultReasoningEffort
 	}
@@ -208,7 +214,7 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 			last.EstimatedInputTokens, window, last.RequestID, last.RequestAttempt, last.RequestChanges)
 	}
 	if m.usage.contextWindow <= 0 {
-		m.usage.setContextWindow(m.modelProfileContextWindow(m.currentModelProfile))
+		m.usage.setContextWindow(m.modelProfileContextWindow(m.activeProfile()))
 	}
 	m.entries = transcriptFromHistory(saved.History)
 	if m.entries == nil {
@@ -238,11 +244,11 @@ func (m *tuiModel) refreshMainContextWindow() {
 		}
 	}
 	if m.usage.contextWindow <= 0 {
-		m.usage.setContextWindow(m.modelProfileContextWindow(m.currentModelProfile))
+		m.usage.setContextWindow(m.modelProfileContextWindow(m.activeProfile()))
 	}
 	if main := m.ensureAgentMetrics("lead"); main != nil {
 		main.ContextWindow = m.usage.contextWindow
-		main.ModelProfile = m.currentModelProfile
+		main.ModelProfile = m.activeProfile()
 		main.Model = m.currentModel
 	}
 }
@@ -265,6 +271,8 @@ func (m *tuiModel) resetSessionState() {
 	m.activeApproval = nil
 	m.activePlanReview = nil
 	m.effortPicker = nil
+	m.orchestratorPicker = nil
+	m.orchestrator = core.OrchestratorSettings{}
 	m.activeRecovery = nil
 	m.activeToolRecovery = nil
 	m.pausedCheckpoint = nil
@@ -289,6 +297,7 @@ const (
 	cardToolRecovery
 	cardApproval
 	cardQuestion
+	cardOrchestrator
 	cardEffort
 	cardPlanReview
 )
@@ -309,6 +318,8 @@ func (m *tuiModel) activeCardKind() interactiveCardKind {
 		return cardApproval
 	case m.activeQuestion != nil:
 		return cardQuestion
+	case m.orchestratorPicker != nil:
+		return cardOrchestrator
 	case m.effortPicker != nil:
 		return cardEffort
 	case m.activePlanReview != nil:
@@ -393,7 +404,7 @@ func (m *tuiModel) getFileScanner() *filemention.Scanner {
 // If displayName is configured in the model profile, it returns displayName;
 // otherwise it falls back to model name or profile name.
 func (m *tuiModel) currentModelDisplayName() string {
-	profile := m.currentModelProfile
+	profile := m.activeProfile()
 	cur := m.currentModel
 	if cur == "" && m.client != nil {
 		cur = m.client.ModelForSession(context.Background(), m.sessionID)
@@ -420,22 +431,20 @@ func (m *tuiModel) currentModelDisplayName() string {
 			}
 		}
 	}
+	if internalProfile(lookup) {
+		return "Unavailable model"
+	}
 	return lookup
 }
 
 // modelProfileLabel resolves the best display label for a model profile.
-func modelProfileLabel(p core.ModelOption) string {
-	if strings.TrimSpace(p.DisplayName) != "" {
-		return p.DisplayName
-	}
-	if strings.TrimSpace(p.Model) != "" {
-		return p.Model
-	}
-	return p.Profile
-}
+func modelProfileLabel(p core.ModelOption) string { return modelPickerLabel(p) }
 
 // currentReasoningEffortLabel returns the effort level shown next to the model name.
 func (m *tuiModel) currentReasoningEffortLabel() string {
+	if m.orchestrator.Enabled {
+		return effortLabel(m.orchestrator.Lead(m.planMode).Effort)
+	}
 	return strings.TrimSpace(m.currentReasoningEffort())
 }
 
@@ -520,7 +529,11 @@ func (m *tuiModel) applyThemeStyles() {
 }
 
 func (m *tuiModel) Init() tea.Cmd {
-	return tea.Batch(
+	var refresh tea.Cmd
+	if result := m.modelConnections.Refreshed; result != nil {
+		refresh = func() tea.Msg { return catalogRefreshedMsg{err: <-result} }
+	}
+	return tea.Batch(refresh,
 		textarea.Blink,
 		tea.RequestBackgroundColor,
 		m.subscribeRuntimeEvents(),

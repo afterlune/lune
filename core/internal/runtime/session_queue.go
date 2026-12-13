@@ -118,9 +118,13 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		permissionOverride = string(request.PermissionMode)
 	}
 	if request.RequireImageProfile && len(model.TaskInputImages(input)) != 0 {
-		profile, ok := snap.models.Profile(saved.Settings.ModelProfile)
+		profileID := saved.Settings.ModelProfile
+		if o := saved.Settings.Orchestrator; o.Enabled {
+			profileID = o.Lead(request.PlanMode).Profile
+		}
+		profile, ok := snap.models.Profile(profileID)
 		if !ok || !profile.SupportsInputImages || (request.Model != "" && request.Model != profile.Model) {
-			return TurnSubmission{}, nil, fmt.Errorf("model profile %q is not configured for this image input", saved.Settings.ModelProfile)
+			return TurnSubmission{}, nil, fmt.Errorf("model profile %q is not configured for this image input", profileID)
 		}
 	}
 	executionID, err := newID()

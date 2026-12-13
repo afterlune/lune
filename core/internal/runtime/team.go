@@ -16,6 +16,7 @@ import (
 // teamExecutor supplies profile-specific requesters to branches in the agent
 // graph. Branch state, scheduling, joins and recovery belong to luneGraph.
 type teamExecutor struct {
+	pinned    agentgraph.SubagentModel
 	core      *Core
 	models    *model.ProviderCatalog
 	tools     *tool.Registry
@@ -23,6 +24,13 @@ type teamExecutor struct {
 }
 
 func (t *teamExecutor) Profiles() map[string]model.ModelProfile {
+	if t.pinned.Profile != "" {
+		profile, ok := t.models.Profile(t.pinned.Profile)
+		if !ok {
+			return nil
+		}
+		return map[string]model.ModelProfile{t.pinned.Profile: profile}
+	}
 	return t.models.Profiles()
 }
 
@@ -90,6 +98,12 @@ func (t *teamExecutor) PrepareBranch(ctx context.Context, state agentgraph.State
 		}
 	}
 
+	if t.pinned.Profile != "" {
+		if selectedProfile != t.pinned.Profile {
+			return agentgraph.State{}, fmt.Errorf("subagent must use Orchestrator profile %q", t.pinned.Profile)
+		}
+		state.ReasoningEffort = t.pinned.Effort
+	}
 	profile, ok := t.models.Profile(selectedProfile)
 	if !ok {
 		return agentgraph.State{}, fmt.Errorf("team model profile %q is no longer configured", selectedProfile)

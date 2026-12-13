@@ -67,6 +67,21 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			settings.ModelProfile = pendingState.ModelProfile
 		}
 		settings.ReasoningEffort = pendingState.ReasoningEffort
+		// Only the frozen task settings matter when resuming.
+		settings.Orchestrator = OrchestratorSettings{}
+		if sub := pendingState.Subagent; sub.Profile != "" {
+			profile, ok := snap.models.Profile(sub.Profile)
+			if !ok || profile.Model != sub.Model || profile.Provider != sub.Provider {
+				return taskRunSetup{}, fmt.Errorf("paused subagent profile %q changed or is unavailable", sub.Profile)
+			}
+		}
+	} else if o := settings.Orchestrator; o.Enabled {
+		lead := o.Lead(request.planMode)
+		settings.ModelProfile, settings.ReasoningEffort = lead.Profile, lead.Effort
+		settings.FastMode = false
+		if request.modelOverride != "" {
+			return taskRunSetup{}, errors.New("model override conflicts with Orchestrator")
+		}
 	}
 	profile, ok := snap.models.Profile(settings.ModelProfile)
 	if !ok {
@@ -137,6 +152,10 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			PlanAuthorization:      request.authorization,
 			NoInteractiveDecisions: request.noInteractiveDecisions,
 		}
+	}
+	if o := settings.Orchestrator; o.Enabled {
+		sub, _ := snap.models.Profile(o.Subagent.Profile)
+		taskOptions.Subagent = agentgraph.SubagentModel{Profile: o.Subagent.Profile, Effort: o.Subagent.Effort, Provider: sub.Provider, Model: sub.Model}
 	}
 	if !request.resume && len(saved.AgentContext) > 0 {
 		if err := json.Unmarshal(saved.AgentContext, &taskOptions.Conversation); err != nil {

@@ -74,6 +74,9 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 		}
 		m.planMode = true
 	}
+	if m.orchestrator.Enabled {
+		m.refreshMainContextWindow()
+	}
 	m.input.autocompleteOpen = false
 	m.updateLayout()
 	return m, nil
@@ -234,6 +237,7 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				if m.pendingModelProfile != targetProfile {
 					m.fastMode = false
 				}
+				m.orchestrator.Enabled = false
 				m.pendingModelProfile = targetProfile
 				m.currentModelProfile = targetProfile
 				m.saveLastSessionDefaults()
@@ -246,12 +250,14 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				if settings.ModelProfile != targetProfile {
 					settings.FastMode = false
 				}
+				settings.Orchestrator.Enabled = false
 				settings.ModelProfile = targetProfile
 				fast = settings.FastMode
 			})
 			if err != nil {
 				m.addSystemEntry("Failed to set model: " + err.Error())
 			} else {
+				m.orchestrator.Enabled = false
 				m.fastMode = fast
 				m.currentModelProfile = targetProfile
 				m.currentModel = m.client.ModelForSession(context.Background(), m.sessionID)
@@ -261,9 +267,13 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				m.updateLayout()
 			}
 		} else {
+			if internalProfile(parts[1]) {
+				m.addSystemEntry("Model is no longer available. Reopen /model and choose another.")
+				return m, nil
+			}
 			var names []string
 			for _, p := range profiles {
-				names = append(names, p.Profile)
+				names = append(names, modelPickerLabel(p))
 			}
 			m.addSystemEntry(fmt.Sprintf("Unknown model profile `%s`. Available profiles: %s", parts[1], strings.Join(names, ", ")))
 		}

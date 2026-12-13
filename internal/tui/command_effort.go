@@ -93,6 +93,10 @@ func (m *tuiModel) applyReasoningEffort(value string) (tea.Model, tea.Cmd) {
 // handleEffortCommand opens the interactive effort picker, or sets a level directly
 // when an explicit level is supplied.
 func (m *tuiModel) handleEffortCommand(parts []string) (tea.Model, tea.Cmd) {
+	if m.orchestrator.Enabled {
+		m.addSystemEntry("Use /orchestrator to edit reasoning effort for each role.")
+		return m, nil
+	}
 	if len(parts) == 1 {
 		m.openEffortPicker()
 		return m, nil
@@ -103,4 +107,35 @@ func (m *tuiModel) handleEffortCommand(parts []string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m.applyReasoningEffort(value)
+}
+
+// The provider default sits before level 1 and is only offered by Orchestrator.
+func adjustEffort(key string, selected *int, withDefault bool) (string, bool) {
+	lo := 0
+	if withDefault {
+		lo = -1
+	}
+	options := reasoningEffortOptions()
+	switch key {
+	case "left", "down", "h", "j":
+		*selected = max(lo, *selected-1)
+		return "", false
+	case "right", "up", "l", "k":
+		*selected = min(len(options)-1, *selected+1)
+		return "", false
+	case "enter":
+	default:
+		if len(key) != 1 || key[0] < '0' || key[0] > '7' {
+			return "", false
+		}
+		i := int(key[0]-'0') - 1
+		if i < lo {
+			return "", false
+		}
+		*selected = i
+	}
+	if *selected < 0 {
+		return "", true
+	}
+	return options[*selected].Value, true
 }

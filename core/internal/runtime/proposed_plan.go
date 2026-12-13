@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -151,6 +152,11 @@ func (r *SessionRuntime) ImplementPlan(ctx context.Context, sourceExecutionID st
 	if mode != PlanImplementSameContext && mode != PlanImplementNewContext {
 		return PlanImplementation{}, fmt.Errorf("unsupported plan implementation mode %q", mode)
 	}
+	// Serialize validation and admission with follow-ups and other plan submissions.
+	if err := lockContext(ctx, &r.core.queueMutationMu); err != nil {
+		return PlanImplementation{}, err
+	}
+	defer r.core.queueMutationMu.Unlock()
 	plan, source, err := r.core.validatePlanSource(ctx, r.sessionID, sourceExecutionID)
 	if err != nil {
 		return PlanImplementation{}, err
@@ -189,9 +195,16 @@ func (r *SessionRuntime) ImplementPlan(ctx context.Context, sourceExecutionID st
 		}
 		targetSessionID = target.ID
 	}
-	submission, _, err := r.core.submitTurn(ctx, targetSessionID, TurnRequest{
+	var submissionID string
+	var digest []byte
+	if mode == PlanImplementSameContext {
+		submissionID = "implement-plan:" + sourceExecutionID
+		sum := sha256.Sum256([]byte(plan.Text))
+		digest = sum[:]
+	}
+	submission, _, err := r.core.submitTurnAdmittedWithID(ctx, targetSessionID, TurnRequest{
 		Input: input, PermissionMode: executionPermission, PermissionLimit: options.PermissionLimit, PlanAuthorization: authorization,
-	}, StartIfIdle, false)
+	}, StartIfIdle, false, submissionID, digest)
 	if err != nil {
 		if targetSessionID != r.sessionID {
 			if _, deleteErr := r.core.sessions.Delete(context.Background(), targetSessionID, r.core.workspace); deleteErr != nil {

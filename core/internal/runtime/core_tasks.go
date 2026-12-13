@@ -314,8 +314,8 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 	}
 	epoch, _ := storage.LeaseEpochFromContext(ctx)
 	state := TaskState{
-		leaseEpoch: epoch,
-		GoalID:     taskOptions.GoalID, GoalRevision: taskOptions.GoalRevision, AutomaticGoal: taskOptions.AutomaticGoal,
+		leaseEpoch: epoch, subagent: taskOptions.Subagent,
+		GoalID: taskOptions.GoalID, GoalRevision: taskOptions.GoalRevision, AutomaticGoal: taskOptions.AutomaticGoal,
 		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
 		ReserveOutputTokens: taskOptions.ReserveOutputTokens, AutoCompact: taskOptions.AutoCompact,
 		AutoCompactThreshold: taskOptions.AutoCompactThreshold, Goal: taskOptions.Goal, MaxToolRounds: taskOptions.MaxToolRounds,
@@ -597,7 +597,7 @@ func (c *Core) autoReviewToolRequest(ctx context.Context, request tool.Permissio
 	}
 
 	modelReq := model.ModelRequest{
-		Instructions: "You are a security auditor reviewing agent tool invocations in a software development environment. " +
+		Instructions: "Review this tool invocation for automatic approval. " +
 			"Evaluate whether the requested tool operation is standard, benign, and safe to execute automatically (such as standard test runs, builds, file inspections within workspace), or if it carries risk (destructive actions outside workspace, dangerous command execution like rm -rf, git push --force, system alterations, privilege escalation, credential access, or unverified external access). " +
 			"If information is insufficient or you are uncertain, you MUST decide \"ask_user\". " +
 			"Respond ONLY with a JSON object: {\"decision\": \"approve\"|\"ask_user\", \"reason\": \"...\"}.",

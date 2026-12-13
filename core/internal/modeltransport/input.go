@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	RuntimePrefix  = "[Lune runtime context]\n"
-	GuidancePrefix = "[Lune instructions]\n"
-	CommandPrefix  = "[Lune command]\n"
+	RuntimePrefix  = "[Runtime context]\n"
+	GuidancePrefix = "[Instructions]\n"
+	CommandPrefix  = "[Command]\n"
 )
 
 // InlineRole keeps turn-specific context in chronological order on protocols

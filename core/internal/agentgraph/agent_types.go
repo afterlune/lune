@@ -191,6 +191,7 @@ type ContextCompactionEvent struct {
 // State is the resumable state for one agent task. Its clone and checkpoint
 // codecs preserve typed and unknown multimodal input items.
 type State struct {
+	Subagent                SubagentModel        `json:"subagent_model,omitzero"`
 	CommandFinalizeAttempts int                  `json:"command_finalize_attempts,omitempty"`
 	ModelFailure            *publicmodel.Failure `json:"model_failure,omitempty"`
 	RunID                   string               `json:"run_id,omitempty"`
@@ -284,7 +285,16 @@ type State struct {
 }
 
 // TaskOptions configures one user task. A zero tool-round limit is unlimited.
+// SubagentModel pins the delegation policy to a task, including after recovery.
+type SubagentModel struct {
+	Profile  string `json:"profile"`
+	Effort   string `json:"effort,omitempty"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
 type TaskOptions struct {
+	Subagent      SubagentModel
 	Conversation  ConversationState
 	ExecutionID   string
 	MaxToolRounds int

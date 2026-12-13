@@ -7,17 +7,40 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
+// RoleModel selects an existing profile. Empty effort uses the provider default.
+type RoleModel struct {
+	Profile string `json:"profile"`
+	Effort  string `json:"effort,omitempty"`
+}
+
+// OrchestratorSettings retains the last role choices even when disabled.
+type OrchestratorSettings struct {
+	Enabled     bool      `json:"enabled,omitempty"`
+	Planning    RoleModel `json:"planning"`
+	Execution   RoleModel `json:"execution"`
+	Subagent    RoleModel `json:"subagent"`
+	AutoExecute bool      `json:"auto_execute,omitempty"`
+}
+
+func (o OrchestratorSettings) Lead(plan bool) RoleModel {
+	if plan {
+		return o.Planning
+	}
+	return o.Execution
+}
+
 // SessionSettings contains per-session overrides. Nil context settings inherit
 // the project defaults; a running task keeps its resolved values in checkpoint.
 type SessionSettings struct {
-	ModelProfile         string   `json:"model_profile"`
-	ReasoningEffort      string   `json:"reasoning_effort,omitempty"`
-	FastMode             bool     `json:"fast_mode,omitempty"`
-	PermissionMode       string   `json:"permission_mode,omitempty"`
-	ContextWindow        *int64   `json:"context_window,omitempty"`
-	ReserveOutputTokens  *int64   `json:"reserve_output_tokens,omitempty"`
-	AutoCompact          *bool    `json:"auto_compact,omitempty"`
-	AutoCompactThreshold *float64 `json:"auto_compact_threshold,omitempty"`
+	Orchestrator         OrchestratorSettings `json:"orchestrator,omitzero"`
+	ModelProfile         string               `json:"model_profile"`
+	ReasoningEffort      string               `json:"reasoning_effort,omitempty"`
+	FastMode             bool                 `json:"fast_mode,omitempty"`
+	PermissionMode       string               `json:"permission_mode,omitempty"`
+	ContextWindow        *int64               `json:"context_window,omitempty"`
+	ReserveOutputTokens  *int64               `json:"reserve_output_tokens,omitempty"`
+	AutoCompact          *bool                `json:"auto_compact,omitempty"`
+	AutoCompactThreshold *float64             `json:"auto_compact_threshold,omitempty"`
 }
 
 type taskSettings struct {
@@ -63,6 +86,7 @@ type MCPServerStatus struct {
 // ModelOption is a model profile exposed to clients without leaking the
 // internal model package through Core's public API.
 type ModelOption struct {
+	CatalogOrder        int    `json:"-"`
 	Profile             string `json:"profile"`
 	Provider            string `json:"provider"`
 	Model               string `json:"model"`

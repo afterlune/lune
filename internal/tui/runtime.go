@@ -63,6 +63,7 @@ type turnSubmittedMsg struct {
 	bindingGeneration uint64
 	entryID           string
 	countedSubmission bool
+	autoPlan          bool
 	submission        core.TurnSubmission
 	err               error
 }
@@ -285,6 +286,13 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	}
 
 	creatingSession := m.sessionID == ""
+	if !m.run.running && !m.checkAvailableModels() {
+		if m.input.composer.Value() == "" {
+			m.input.composer.SetValue(rawInput)
+		}
+		m.updateLayout()
+		return m, nil
+	}
 	if err := m.ensureSession(context.Background()); err != nil {
 		m.addSystemEntry("Failed to create session: " + err.Error())
 		m.updateLayout()
@@ -345,6 +353,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		ctx = context.Background()
 	}
 
+	autoPlan := req.PlanMode && m.orchestrator.Enabled && m.orchestrator.AutoExecute
 	m.run.submissionsInFlight++
 	if m.run.running || m.run.hasInterruptedExecution() {
 		// Queue follow-up turns while work is active or Core is cleaning up an
@@ -368,7 +377,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 				mode = core.SteerInput
 			}
 			sub, err := runtime.SubmitTurn(ctx, req, mode)
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, submission: sub, err: err}
+			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, autoPlan: autoPlan, submission: sub, err: err}
 		}
 		return m, tea.Batch(runtimeEventsCmd, submitCmd)
 	}
@@ -408,7 +417,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	main.StartedAt = m.run.taskStartedAt
 	main.Duration = 0
 	main.ContextWindow = m.usage.contextWindow
-	main.ModelProfile = m.currentModelProfile
+	main.ModelProfile = m.activeProfile()
 	main.StreamStartedAt = time.Time{}
 	main.StreamGenerationTokens = 0
 	main.TokensPerSecond = 0
@@ -421,7 +430,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		tickClock(),
 		func() tea.Msg {
 			sub, err := runtime.SubmitTurn(ctx, req, core.StartIfIdle)
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, submission: sub, err: err}
+			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, autoPlan: autoPlan, submission: sub, err: err}
 		},
 	)
 }

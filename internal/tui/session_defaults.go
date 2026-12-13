@@ -15,7 +15,10 @@ func (m *tuiModel) applyLastSessionDefaults() {
 	if err != nil {
 		return
 	}
-	if m.pendingModelProfile == "" && m.profileExists(last.ModelProfile) {
+	if m.pendingModelProfile == "" {
+		m.orchestrator = last.Orchestrator
+	}
+	if m.pendingModelProfile == "" && m.client != nil && (m.profileExists(last.ModelProfile) || internalProfile(last.ModelProfile)) {
 		m.pendingModelProfile = last.ModelProfile
 		m.currentModelProfile = last.ModelProfile
 	}
@@ -38,11 +41,13 @@ func (m *tuiModel) saveLastSessionDefaults() {
 	if profile == "" {
 		profile = m.pendingModelProfile
 	}
-	_ = m.settingsStore.SaveLastSessionSettings(m.workspace, settings.LastSessionSettings{
-		ModelProfile:    profile,
+	if err := m.settingsStore.SaveLastSessionSettings(m.workspace, settings.LastSessionSettings{
+		ModelProfile: profile, Orchestrator: m.orchestrator,
 		ReasoningEffort: m.reasoningEffort,
 		FastMode:        m.fastMode,
-	})
+	}); err != nil {
+		m.addSystemEntry("Could not remember workspace settings: " + err.Error())
+	}
 }
 
 // profileExists reports whether the configured profiles still contain this

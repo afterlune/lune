@@ -8,8 +8,8 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -45,6 +45,12 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
 	activeCommands, stopCommands := c.commandHooks()
+	team := snap.team
+	if taskState.subagent.Profile != "" && team != nil {
+		scoped := *team
+		scoped.pinned = taskState.subagent
+		team = &scoped
+	}
 	agent, err := agentgraph.NewWithOptions(requester, c.registry, agentgraph.AgentOptions{
 		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
 		Logger: c.logger, ActiveCommands: activeCommands, StopCommands: stopCommands,
@@ -57,7 +63,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		},
 		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction,
 		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
-		Team:            snap.team,
+		Team:            team,
 		AskUser:         true,
 		DurableApproval: true,
 		ModelObserver: func(state agentgraph.State, stage string, failure publicmodel.Failure) {

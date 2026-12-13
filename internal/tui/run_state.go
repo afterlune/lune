@@ -40,6 +40,7 @@ type runState struct {
 	// session; a reconnect resumes after it instead of replaying from scratch.
 	lastEventCursor  int64
 	resumedExecution string
+	autoPlanID       string
 	countedUsage     map[usageRequest]struct{}
 	// streamReconnects counts the failed reconnects of the current stream.
 	streamReconnects int

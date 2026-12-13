@@ -239,6 +239,8 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m.openModelConnections(false)
 	case "/logout":
 		return m.openModelConnections(true)
+	case "/orchestrator":
+		return m.openOrchestrator()
 	case "/model":
 		return m.handleModelCommand(parts)
 	case "/export":

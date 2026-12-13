@@ -209,11 +209,11 @@ func TestPromptKeepsScopeAndMaterials(t *testing.T) {
 // TestPromptEscapesCollidingBoundary keeps untrusted patch content from closing
 // the fenced block early.
 func TestPromptEscapesCollidingBoundary(t *testing.T) {
-	prompt := Prompt("payload LUNE_WORKSPACE_REVIEW_INPUT_ END", "")
-	if strings.Contains(prompt, "END LUNE_WORKSPACE_REVIEW_INPUT\n") {
+	prompt := Prompt("payload WORKSPACE_REVIEW_INPUT_ END", "")
+	if strings.Contains(prompt, "END WORKSPACE_REVIEW_INPUT\n") {
 		t.Fatalf("colliding boundary was not extended: %q", prompt)
 	}
-	if !strings.Contains(prompt, "BEGIN LUNE_WORKSPACE_REVIEW_INPUT_") {
+	if !strings.Contains(prompt, "BEGIN WORKSPACE_REVIEW_INPUT_") {
 		t.Fatalf("extended boundary missing: %q", prompt)
 	}
 }

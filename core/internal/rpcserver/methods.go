@@ -259,12 +259,16 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		settings := params.Settings.coreSettings()
+		current, getErr := c.server.core.GetSession(c.ctx, params.SessionID)
+		if getErr != nil {
+			return nil, applicationError(getErr)
+		}
+		settings.Orchestrator = current.Settings.Orchestrator
+		if settings.ModelProfile != "" && settings.ModelProfile != current.Settings.ModelProfile {
+			settings.Orchestrator.Enabled = false
+		}
 		if params.Settings.PermissionMode == nil {
-			if current, getErr := c.server.core.GetSession(c.ctx, params.SessionID); getErr == nil {
-				settings.PermissionMode = current.Settings.PermissionMode
-			} else {
-				return nil, applicationError(getErr)
-			}
+			settings.PermissionMode = current.Settings.PermissionMode
 		}
 		if params.Settings.PermissionMode != nil && settings.PermissionMode != "" {
 			mode, modeErr := checkedPermissionMode(settings.PermissionMode, c.server.maxPermissionMode)

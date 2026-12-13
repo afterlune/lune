@@ -130,30 +130,7 @@ func renderThemePicker(m *tuiModel, width int) string {
 }
 
 func renderModelPicker(m *tuiModel, width int) string {
-	th := activeTheme()
-	cardStyle := panelCardStyle(width)
-	lines := []string{lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.AccentBlue)).Render(fmt.Sprintf("Model profile (%d)", len(m.modals.model.Items)))}
-	visible := 8
-	start := 0
-	if m.modals.model.Selected >= visible {
-		start = m.modals.model.Selected - visible + 1
-	}
-	end := min(len(m.modals.model.Items), start+visible)
-	for i := start; i < end; i++ {
-		item := m.modals.model.Items[i]
-		label := modelPickerLabel(item)
-		if strings.EqualFold(item.Profile, m.currentModelProfile) {
-			label += " · current"
-		}
-		label = sanitizeAndTruncateLine(label, max(12, width-8))
-		if i == m.modals.model.Selected {
-			lines = append(lines, styleSelectedRow().Render("› "+label))
-		} else {
-			lines = append(lines, "  "+label)
-		}
-	}
-	lines = append(lines, "", styleTextMuted().Render("↑/↓ navigate · enter apply · esc cancel"))
-	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
+	return m.modals.model.render("Model", width, m.modelVisibleRows())
 }
 
 func renderPermissionPicker(m *tuiModel, width int) string {

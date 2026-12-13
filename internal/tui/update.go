@@ -65,6 +65,20 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			m.finishToolReveal()
 		}
 	case tea.MouseWheelMsg:
+		picker := m.modals.model
+		if m.modals.active() == modalNone && m.activeCardKind() == cardOrchestrator {
+			picker = m.orchestratorPicker.picker
+		}
+		if picker != nil {
+			switch event.Button {
+			case tea.MouseWheelUp:
+				picker.scroll(-1, m.modelVisibleRows())
+			case tea.MouseWheelDown:
+				picker.scroll(1, m.modelVisibleRows())
+			}
+			m.updateLayout()
+			return m, nil
+		}
 		m.finishToolRevealForInput(0)
 	case tea.KeyPressMsg:
 		if key := event.String(); key == "pgup" || key == "pgdown" {
@@ -98,8 +112,11 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m.finishGoalAction(msg)
 	case exportResultMsg:
 		return m.handleExportResult(msg)
-	case modelCatalogResult:
-		m.applyModelCatalog(msg)
+	case catalogRefreshedMsg:
+		if msg.err != nil {
+			m.addSystemEntry("Some model lists could not refresh. Using cached models where available.")
+		}
+		m.checkAvailableModels()
 		m.updateLayout()
 		return m, nil
 	case planArchivedMsg:
@@ -137,7 +154,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.activeCardKind() == cardEffort {
+		if m.activeCardKind() == cardEffort || m.activeCardKind() == cardOrchestrator {
 			return m, nil
 		}
 		if m.activeCardKind() == cardQuestion && m.activeQuestion.Submitting {
@@ -309,9 +326,15 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				}
 			}
 		}
+		if msg.autoPlan && msg.submission.ParentExecutionID == "" {
+			m.run.autoPlanID = msg.submission.ExecutionID
+		}
 		if status := m.run.terminalTurns[msg.submission.ExecutionID]; terminalTurn(status) {
 			m.settleTerminalTurn(msg.submission.ExecutionID, status)
 			m.updateLayout()
+			if msg.autoPlan && status == core.TaskCompleted {
+				return m, m.maybeAutoImplement(msg.submission.ExecutionID)
+			}
 			return m, nil
 		}
 		m.pausedCheckpoint = nil
@@ -437,6 +460,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.run.submissionsInFlight = max(0, m.run.submissionsInFlight-1)
 		if msg.err != nil {
 
+			m.planMode = true
+			if m.orchestrator.Enabled {
+				m.refreshMainContextWindow()
+			}
 			m.addSystemEntry("Plan implementation failed: " + msg.err.Error())
 			return m, nil
 		}
@@ -778,6 +805,9 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 	}
 	m.refreshViewportContent()
 	m.updateLayout()
+	if active && msg.err == nil && msg.result.Status == core.TaskCompleted && !queuedFollowup && planText != "" {
+		return m.maybeAutoImplement(executionID)
+	}
 	return nil
 }
 

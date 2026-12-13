@@ -212,7 +212,7 @@ func TestRuntimeUpdatesStayInGeminiHistory(t *testing.T) {
 		model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("fixed")},
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("plan")},
 		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("ready")},
-		model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("[Lune runtime context]\nMode: Normal")},
+		model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("[Runtime context]\nMode: Normal")},
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("implement")},
 	)
 	body, err := encodeRequest(model.ModelRequest{Input: input}, model.ModelProfile{}, "test", "")

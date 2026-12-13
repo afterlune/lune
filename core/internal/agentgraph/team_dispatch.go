@@ -102,6 +102,7 @@ func (a *Agent) dispatchTeam(ctx context.Context, state State, call model.Output
 		branch.PlanAuthorization = state.PlanAuthorization
 		branch.NoInteractiveDecisions = state.NoInteractiveDecisions
 		branch.ReasoningEffort = state.ReasoningEffort
+		branch.Subagent = state.Subagent
 		branch.PersonalInstructions = state.PersonalInstructions
 		branch.ProjectInstructionsReady = state.ProjectInstructionsReady
 		branch.ProjectInstructions = cloneProjectInstructions(state.ProjectInstructions)

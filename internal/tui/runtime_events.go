@@ -273,7 +273,9 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		if event.ModelProfile != "" {
 			main.ModelProfile = event.ModelProfile
-			m.currentModelProfile = event.ModelProfile
+			if !m.orchestrator.Enabled {
+				m.currentModelProfile = event.ModelProfile
+			}
 		}
 		if event.Model != "" {
 			main.Model = event.Model

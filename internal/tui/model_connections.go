@@ -15,8 +15,9 @@ import (
 
 // ModelConnections connects the terminal UI to the application's account manager.
 type ModelConnections struct {
-	Manager *modelauth.Manager
-	Reload  func(context.Context) error
+	Refreshed <-chan error
+	Manager   *modelauth.Manager
+	Reload    func(context.Context) error
 }
 
 type connectionOption struct {
@@ -184,10 +185,7 @@ func (s *connectionScreen) apply(value connectionResult) tea.Cmd {
 		s.pending, s.options, s.cursor, s.modelQuery = value.pending, nil, 0, ""
 		account := value.pending.Account()
 		for index, item := range account.Models {
-			label := terminaltext.Sanitize(item.Name)
-			if label == "" {
-				label = terminaltext.Sanitize(item.ID)
-			}
+			label := cleanModelName(item.Name, item.ID, "")
 			if item.ID == account.Selected {
 				s.cursor = index
 			}
@@ -331,11 +329,14 @@ func (m *tuiModel) updateModelConnections(msg tea.Msg) (bool, tea.Cmd) {
 	m.connectionScreen = nil
 	if screen.profile != "" && screen.reconnectID == "" {
 		if m.sessionID == "" {
+			m.orchestrator.Enabled = false
 			m.pendingModelProfile = screen.profile
+			m.currentModelProfile = screen.profile
 		} else if err := applySessionModelProfile(context.Background(), m.client, m.sessionID, screen.profile); err != nil {
 			m.addSystemEntry("Connected, but could not switch models: " + err.Error())
 		} else {
 			m.currentModel = m.client.ModelForSession(context.Background(), m.sessionID)
+			m.orchestrator.Enabled = false
 			m.currentModelProfile = screen.profile
 		}
 	}

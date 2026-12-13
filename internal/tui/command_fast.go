@@ -8,7 +8,7 @@ import (
 )
 
 func (m *tuiModel) supportsFastMode() bool {
-	if m.client == nil {
+	if m.client == nil || m.orchestrator.Enabled {
 		return false
 	}
 	profile := m.currentModelProfile

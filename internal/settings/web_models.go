@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,12 @@ type ProviderModelInfo struct {
 }
 
 type rawProviderModel struct {
+	OutputModalities []string `json:"output_modalities"`
+	Parameters       []string `json:"supported_parameters"`
+	Methods          []string `json:"supportedGenerationMethods"`
+	InputLimit       int64    `json:"inputTokenLimit"`
+	OutputLimit      int64    `json:"outputTokenLimit"`
+
 	ID                   string   `json:"id"`
 	DisplayName          string   `json:"display_name"`
 	DisplayNameCamel     string   `json:"displayName"`
@@ -254,122 +261,174 @@ func redactSecret(text, secret string) string {
 }
 
 func fetchModelsFromEndpoint(ctx context.Context, client *http.Client, protocol, baseURL, apiKey string) ([]ProviderModelInfo, error) {
+	models, err := fetchOrderedModels(ctx, client, protocol, baseURL, apiKey)
+	sort.Slice(models, func(i, j int) bool { return models[i].ID < models[j].ID })
+	return models, err
+}
+
+func fetchOrderedModels(ctx context.Context, client *http.Client, protocol, baseURL, apiKey string) ([]ProviderModelInfo, error) {
 	urls := candidateModelListURLs(protocol, baseURL)
 	if len(urls) == 0 {
 		return nil, errors.New("provider baseURL is required")
 	}
 
 	var lastErr error
-	for idx, endpoint := range urls {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-		if err != nil {
-			return nil, fmt.Errorf("invalid models URL: %s", redactSecret(err.Error(), apiKey))
-		}
-		req.Header.Set("Accept", "application/json")
-		if protocol == "anthropic-messages" {
-			req.Header.Set("anthropic-version", "2023-06-01")
-			if apiKey != "" {
-				req.Header.Set("x-api-key", apiKey)
+	seen := map[string]bool{}
+	var out []ProviderModelInfo
+	for idx, base := range urls {
+		endpoint := base
+		cursors := map[string]bool{}
+		for {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, fmt.Errorf("invalid models URL: %s", redactSecret(err.Error(), apiKey))
 			}
-		} else if apiKey != "" {
-			req.Header.Set("Authorization", "Bearer "+apiKey)
-		}
+			req.Header.Set("Accept", "application/json")
+			if protocol == "anthropic-messages" {
+				req.Header.Set("anthropic-version", "2023-06-01")
+				if apiKey != "" {
+					req.Header.Set("x-api-key", apiKey)
+				}
+			} else if protocol == "gemini-native" {
+				if apiKey != "" {
+					req.Header.Set("x-goog-api-key", apiKey)
+				}
+			} else if apiKey != "" {
+				req.Header.Set("Authorization", "Bearer "+apiKey)
+			}
 
-		resp, err := client.Do(req)
-		if err != nil {
-			lastErr = fmt.Errorf("request %s failed: %s", endpoint, redactSecret(err.Error(), apiKey))
-			continue
-		}
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, providerModelsResponseLimit))
-		_ = resp.Body.Close()
-		if readErr != nil {
-			lastErr = fmt.Errorf("read models response: %w", readErr)
-			continue
-		}
-		if resp.StatusCode == http.StatusNotFound && idx+1 < len(urls) {
-			lastErr = fmt.Errorf("HTTP %d from %s", resp.StatusCode, endpoint)
-			continue
-		}
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			snippet := strings.TrimSpace(string(body))
-			if len(snippet) > 200 {
-				snippet = snippet[:200]
+			resp, err := client.Do(req)
+			if err != nil {
+				lastErr = fmt.Errorf("request %s failed: %s", endpoint, redactSecret(err.Error(), apiKey))
+				if len(cursors) > 0 || ctx.Err() != nil {
+					return nil, lastErr
+				}
+				break
 			}
-			return nil, fmt.Errorf("provider returned HTTP %d: %s", resp.StatusCode, redactSecret(snippet, apiKey))
-		}
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, providerModelsResponseLimit+1))
+			_ = resp.Body.Close()
+			if readErr != nil || len(body) > providerModelsResponseLimit {
+				return nil, errors.New("could not read complete provider model list")
+			}
+			if resp.StatusCode == http.StatusNotFound && idx+1 < len(urls) && len(cursors) == 0 {
+				lastErr = fmt.Errorf("HTTP %d from %s", resp.StatusCode, endpoint)
+				break
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				snippet := strings.TrimSpace(string(body))
+				if len(snippet) > 200 {
+					snippet = snippet[:200]
+				}
+				return nil, fmt.Errorf("provider returned HTTP %d: %s", resp.StatusCode, redactSecret(snippet, apiKey))
+			}
 
-		var parsed struct {
-			Data   []rawProviderModel `json:"data"`
-			Models []rawProviderModel `json:"models"`
-		}
-		if err := json.Unmarshal(body, &parsed); err != nil {
-			return nil, fmt.Errorf("parse provider models JSON: %w", err)
-		}
+			var parsed struct {
+				Next   string             `json:"nextPageToken"`
+				More   bool               `json:"has_more"`
+				Last   string             `json:"last_id"`
+				Data   []rawProviderModel `json:"data"`
+				Models []rawProviderModel `json:"models"`
+			}
+			if err := json.Unmarshal(body, &parsed); err != nil {
+				return nil, fmt.Errorf("parse provider models JSON: %w", err)
+			}
 
-		seen := make(map[string]ProviderModelInfo)
-		addModel := func(item rawProviderModel, fallbackNameAsID bool) {
-			id := strings.TrimSpace(item.ID)
-			if id == "" && fallbackNameAsID {
-				id = strings.TrimSpace(item.Name)
+			addModel := func(item rawProviderModel, fallbackNameAsID bool) {
+				id := strings.TrimSpace(item.ID)
+				if id == "" && fallbackNameAsID {
+					id = strings.TrimSpace(item.Name)
+				}
+				if len(item.OutputModalities) > 0 && !slices.Contains(item.OutputModalities, "text") || len(item.Parameters) > 0 && !slices.Contains(item.Parameters, "tools") {
+					return
+				}
+				if protocol == "gemini-native" {
+					if len(item.Methods) > 0 && !slices.Contains(item.Methods, "generateContent") {
+						return
+					}
+					id = strings.TrimPrefix(id, "models/")
+					item.ContextWindow = item.InputLimit
+					item.MaxOutputTokens = item.OutputLimit
+				}
+				if id == "" {
+					return
+				}
+				if seen[id] {
+					return
+				}
+				display := strings.TrimSpace(item.DisplayName)
+				if display == "" {
+					display = strings.TrimSpace(item.DisplayNameCamel)
+				}
+				if display == "" {
+					display = strings.TrimSpace(item.Name)
+				}
+				ctxWin := item.ContextWindow
+				if ctxWin == 0 {
+					ctxWin = item.ContextWindowCamel
+				}
+				maxOut := item.MaxOutputTokens
+				if maxOut == 0 {
+					maxOut = item.MaxOutputTokensCamel
+				}
+				if maxOut == 0 {
+					maxOut = item.MaxTokens
+				}
+				modalities := item.InputModalities
+				if len(modalities) == 0 {
+					modalities = item.InputModalitiesCamel
+				}
+				var supportsImg, supportsAudio bool
+				for _, m := range modalities {
+					switch strings.ToLower(strings.TrimSpace(m)) {
+					case "image", "images", "vision":
+						supportsImg = true
+					case "audio":
+						supportsAudio = true
+					}
+				}
+				if ctxWin < 0 || maxOut < 0 {
+					return
+				}
+				if protocol == "gemini-native" && display == item.Name {
+					display = id
+				}
+				seen[id] = true
+				out = append(out, ProviderModelInfo{
+					ID:                  id,
+					DisplayName:         display,
+					ContextWindow:       ctxWin,
+					MaxOutputTokens:     maxOut,
+					SupportsInputImages: supportsImg,
+					SupportsInputAudio:  supportsAudio,
+				})
 			}
-			if id == "" {
-				return
+			for _, item := range parsed.Data {
+				addModel(item, false)
 			}
-			if _, exists := seen[id]; exists {
-				return
+			for _, item := range parsed.Models {
+				addModel(item, true)
 			}
-			display := strings.TrimSpace(item.DisplayName)
-			if display == "" {
-				display = strings.TrimSpace(item.DisplayNameCamel)
-			}
-			if display == "" {
-				display = strings.TrimSpace(item.Name)
-			}
-			ctxWin := item.ContextWindow
-			if ctxWin == 0 {
-				ctxWin = item.ContextWindowCamel
-			}
-			maxOut := item.MaxOutputTokens
-			if maxOut == 0 {
-				maxOut = item.MaxOutputTokensCamel
-			}
-			if maxOut == 0 {
-				maxOut = item.MaxTokens
-			}
-			modalities := item.InputModalities
-			if len(modalities) == 0 {
-				modalities = item.InputModalitiesCamel
-			}
-			var supportsImg, supportsAudio bool
-			for _, m := range modalities {
-				switch strings.ToLower(strings.TrimSpace(m)) {
-				case "image", "images", "vision":
-					supportsImg = true
-				case "audio":
-					supportsAudio = true
+			key, cursor := "pageToken", parsed.Next
+			if protocol == "anthropic-messages" && parsed.More {
+				key, cursor = "after_id", parsed.Last
+				if cursor == "" {
+					return nil, errors.New("missing model list cursor")
 				}
 			}
-			seen[id] = ProviderModelInfo{
-				ID:                  id,
-				DisplayName:         display,
-				ContextWindow:       ctxWin,
-				MaxOutputTokens:     maxOut,
-				SupportsInputImages: supportsImg,
-				SupportsInputAudio:  supportsAudio,
+			if cursor == "" {
+				return out, nil
 			}
+			if cursors[cursor] || len(cursors) >= 100 {
+				return nil, errors.New("incomplete provider model list")
+			}
+			cursors[cursor] = true
+			// Never follow a server-supplied URL with credentials.
+			next := *req.URL
+			q := next.Query()
+			q.Set(key, cursor)
+			next.RawQuery = q.Encode()
+			endpoint = next.String()
 		}
-		for _, item := range parsed.Data {
-			addModel(item, false)
-		}
-		for _, item := range parsed.Models {
-			addModel(item, true)
-		}
-		out := make([]ProviderModelInfo, 0, len(seen))
-		for _, item := range seen {
-			out = append(out, item)
-		}
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		return out, nil
 	}
 	return nil, lastErr
 }

@@ -278,11 +278,17 @@ func questionDescriptionStyle(selected bool) lipgloss.Style {
 
 // renderEffortPicker renders the interactive reasoning-effort selector.
 func renderEffortPicker(m *tuiModel, width int) string {
-	title := styleTextPrimary().Bold(true).Render("Reasoning effort")
-	current := strings.TrimSpace(m.reasoningEffort)
+	return renderEffortSlider("Reasoning effort", m.reasoningEffort, m.effortPicker.Selected, false, width)
+}
 
+func renderEffortSlider(heading, current string, selected int, withDefault bool, width int) string {
+	title := styleTextPrimary().Bold(true).Render(sanitizeAndTruncateLine(heading, max(10, width-6)))
 	options := reasoningEffortOptions()
-	selected := max(0, min(m.effortPicker.Selected, len(options)-1))
+	if withDefault {
+		options = append([]ReasoningEffortOption{{Label: "Default", Description: "Use the model's default reasoning effort"}}, options...)
+		selected++
+	}
+	selected = max(0, min(selected, len(options)-1))
 	th := activeTheme()
 	trackColor := effortPickerTrackColor(selected, len(options), th)
 	activeTrack := lipgloss.NewStyle().Foreground(lipgloss.Color(trackColor)).Bold(true)
@@ -309,11 +315,16 @@ func renderEffortPicker(m *tuiModel, width int) string {
 	level := activeTrack.Render(selectedOption.Label)
 	if selectedOption.Value == current {
 		level += styleTextMuted().Render(" · current")
-	} else if current != "" {
-		level += styleTextMuted().Render(" · current " + current)
+	} else if current != "" || withDefault {
+		level += styleTextMuted().Render(" · current " + effortLabel(current))
 	}
-	footer := styleTextMuted().Render(ansi.Wrap("←/→ adjust · 1–7 apply · enter apply · esc cancel", innerWidth, " "))
-	content := title + "\n\n" + track.String() + "\n" + level + "\n\n" + footer
+	hint := "←/→ adjust · 1–7 apply · enter apply · esc cancel"
+	if withDefault {
+		hint = "←/→ adjust · 0 default · 1–7 select · enter next · ⌫ back · esc cancel"
+	}
+	footer := styleTextMuted().Render(ansi.Wrap(hint, innerWidth, " "))
+	description := styleTextMuted().Render(ansi.Wrap(selectedOption.Description, innerWidth, " "))
+	content := title + "\n\n" + track.String() + "\n" + level + "\n" + description + "\n\n" + footer
 
 	cardStyle := panelCardStyle(width)
 	return renderCardSurface(cardStyle, content)

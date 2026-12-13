@@ -36,6 +36,10 @@ type ModelProfile struct {
 	MaxOutputTokens     int64  `json:"maxOutputTokens,omitempty"`
 	SupportsInputImages bool   `json:"supportsInputImages,omitempty"`
 	SupportsInputAudio  bool   `json:"supportsInputAudio,omitempty"`
+	// CatalogOrder is the one-based supplier position, zero for manual entries.
+	CatalogOrder int `json:"-"`
+	// Unavailable preserves a removed default's identity without offering it for selection.
+	Unavailable bool `json:"-"`
 	// FastServiceTier is host-supplied catalog metadata for authenticated accounts.
 	FastServiceTier string `json:"-"`
 }

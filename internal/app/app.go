@@ -127,6 +127,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 
 	var client *core.Core
 	var connections tui.ModelConnections
+	var catalog *terminalCatalog
 	var connectionNotice string
 	if flags.A2AListen != "" {
 		client, err = newCoreWithDiagnostics(workspace, stderr, flags.NoSandbox)
@@ -138,7 +139,11 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 		manager := modelauth.New(userStore)
 		connections.Manager = manager
 		ctx := context.Background()
-		project, ready, configErr := terminalModelConfig(ctx, manager, stderr)
+		base, configErr := terminalBaseConfig(stderr)
+		if configErr != nil {
+			return configErr
+		}
+		project, ready, configErr := withTerminalAccounts(ctx, manager, stderr, base)
 		if configErr != nil {
 			return configErr
 		}
@@ -151,7 +156,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 				return setupErr
 			}
 			connectionNotice = notice
-			project, ready, configErr = terminalModelConfig(ctx, manager, stderr)
+			project, ready, configErr = withTerminalAccounts(ctx, manager, stderr, base)
 			if configErr != nil {
 				return configErr
 			}
@@ -159,17 +164,16 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 				return errors.New("no model connection could be loaded; reopen lune and use /login")
 			}
 		}
+		if interactive {
+			catalog = newTerminalCatalog(userStore, manager, base)
+			catalog.apply(&project.Models)
+		}
 		config := workspaceProjectCoreConfig(workspace, project)
 		config.AllowLocalCommand = flags.NoSandbox
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
 		client, err = startCore(config, stderr)
-		connections.Reload = func(ctx context.Context) error {
-			project, _, err := terminalModelConfig(ctx, manager, stderr)
-			if err != nil {
-				return err
-			}
-			_, err = client.ReloadProjectConfig(ctx, project, engram.Instructions(project.MCPServers))
-			return err
+		if interactive {
+			connections.Reload = func(ctx context.Context) error { return catalog.reload(ctx, client) }
 		}
 	}
 	if err != nil {
@@ -213,6 +217,12 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 	}
 
 	if interactive {
+		refreshCtx, cancel := context.WithCancel(context.Background())
+		result := make(chan error, 1)
+		done := make(chan struct{})
+		go func() { defer close(done); result <- catalog.refresh(refreshCtx, client) }()
+		defer func() { cancel(); <-done }()
+		connections.Refreshed = result
 		return tui.RunWithOptions(client, tui.LaunchOptions{
 			NoSandbox:             flags.NoSandbox,
 			ModelConnections:      connections,

@@ -184,7 +184,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if profileID == "" {
 		profileID = saved.Settings.ModelProfile
 	}
-	forkRuntime, _, err := c.configureRuntime(profileID, pending.ReasoningEffort, TaskState{SessionID: forkedSession.ID, Execution: coreExecutionOptions(pending.Execution)})
+	forkRuntime, _, err := c.configureRuntime(profileID, pending.ReasoningEffort, TaskState{SessionID: forkedSession.ID, Execution: coreExecutionOptions(pending.Execution), subagent: pending.Subagent})
 	if err != nil {
 		return rollback(fmt.Errorf("prepare paused task fork: %w", err))
 	}

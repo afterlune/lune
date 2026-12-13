@@ -95,7 +95,9 @@ func (c *ProviderCatalog) Profiles() map[string]ModelProfile {
 		return profiles
 	}
 	for name, profile := range c.config.Models {
-		profiles[name] = profile
+		if !profile.Unavailable {
+			profiles[name] = profile
+		}
 	}
 	return profiles
 }
