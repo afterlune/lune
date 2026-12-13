@@ -10,6 +10,7 @@ import (
 	"github.com/afterlune/lune/core/internal/modeldefaults"
 	coreruntime "github.com/afterlune/lune/core/internal/runtime"
 	runtimetool "github.com/afterlune/lune/core/internal/tool"
+	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -154,6 +155,14 @@ func NewMemoryCredentialStorage() *MemoryCredentialStorage {
 	return mcp.NewMemoryCredentialStorage()
 }
 
+type BuiltInToolSet = coreruntime.BuiltInToolSet
+
+const (
+	BuiltInToolsAll  = coreruntime.BuiltInToolsAll
+	BuiltInToolsWeb  = coreruntime.BuiltInToolsWeb
+	BuiltInToolsNone = coreruntime.BuiltInToolsNone
+)
+
 type ApprovalRequest = coreruntime.ApprovalRequest
 type AttachmentLimits = coreruntime.AttachmentLimits
 type BudgetReason = coreruntime.BudgetReason
@@ -216,6 +225,15 @@ type PlanImplementationMode = coreruntime.PlanImplementationMode
 type PlanImplementationOptions = coreruntime.PlanImplementationOptions
 type ProposedPlan = coreruntime.ProposedPlan
 type QueuedTurnState = coreruntime.QueuedTurnState
+type ResponseText = publicmodel.ResponseText
+type ResponseTextFormat = publicmodel.ResponseTextFormat
+
+const (
+	TextFormatText       = publicmodel.TextFormatText
+	TextFormatJSONObject = publicmodel.TextFormatJSONObject
+	TextFormatJSONSchema = publicmodel.TextFormatJSONSchema
+)
+
 type RuntimeState = coreruntime.RuntimeState
 type Session = coreruntime.Session
 type SessionIndexEntry = coreruntime.SessionIndexEntry
@@ -348,7 +366,9 @@ func New(config Config) (*Core, error) {
 	if config.MCPFactory == nil {
 		config.MCPFactory = mcp.NewForRuntime
 	}
-	return coreruntime.NewWithRegistry(config, runtimetool.NewDefaultRegistry)
+	return coreruntime.NewWithRegistry(config, func(workspace string, opts ...runtimetool.RegistryOptions) (*runtimetool.Registry, error) {
+		return runtimetool.NewRegistryWithBuiltIns(workspace, config.BuiltInTools, opts...)
+	})
 }
 
 // DefaultProjectConfig returns default project settings for a host-owned

@@ -235,6 +235,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.PlanMode = taskOptions.PlanMode
 	state.PlanAuthorization = taskOptions.PlanAuthorization
 	state.NoInteractiveDecisions = taskOptions.NoInteractiveDecisions
+	state.ResponseText = cloneResponseText(taskOptions.ResponseText)
 	if input != nil {
 		state.TaskInput, err = json.Marshal(input)
 		if err != nil {

@@ -96,6 +96,24 @@ func (t *teamExecutor) PrepareBranch(ctx context.Context, state agentgraph.State
 		if len(plan.SelectedCategories) > 0 {
 			state.SelectedCategories = append([]string(nil), plan.SelectedCategories...)
 		}
+		if plan.PermissionMode != "" {
+			state.PermissionOverride = plan.PermissionMode
+		}
+		if plan.PlanMode != nil {
+			state.PlanMode = *plan.PlanMode
+		}
+		if len(plan.AllowedTools) > 0 {
+			trimmed := make([]string, 0, len(plan.AllowedTools))
+			for _, name := range plan.AllowedTools {
+				if clean := strings.TrimSpace(name); clean != "" {
+					trimmed = append(trimmed, clean)
+				}
+			}
+			if len(trimmed) == 0 {
+				return agentgraph.State{}, fmt.Errorf("subagent %q allowed tools contained only blank entries", assignment.ID)
+			}
+			state.AllowedTools = trimmed
+		}
 	}
 
 	if t.pinned.Profile != "" {
@@ -194,6 +212,9 @@ func (t *teamExecutor) DispatchAsync(ctx context.Context, parent agentgraph.Stat
 			MaxToolRounds:        branch.MaxToolRounds,
 			ReasoningEffort:      branch.ReasoningEffort,
 			PersonalInstructions: branch.PersonalInstructions,
+			PermissionMode:       branch.PermissionOverride,
+			PlanMode:             branch.PlanMode,
+			AllowedTools:         append([]string(nil), branch.AllowedTools...),
 		}
 	}
 	return dispatcher.Dispatch(ctx, SubagentDispatchRequest{

@@ -51,7 +51,11 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		return ConfigReloadResult{}, errors.New("core configuration snapshot is unavailable")
 	}
 
-	resolvedProject, err := projectconfig.LoadRegistered(c.workspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, c.mcpManager != nil)
+	reloadWorkspace := c.workspace
+	if c.workspaceLess {
+		reloadWorkspace = ""
+	}
+	resolvedProject, err := projectconfig.LoadRegistered(reloadWorkspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, c.mcpManager != nil)
 	if err != nil {
 		return ConfigReloadResult{}, err
 	}

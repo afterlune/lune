@@ -31,6 +31,14 @@ import (
 	"github.com/afterlune/luneGraph/checkpoint/sqlite"
 )
 
+type BuiltInToolSet = tool.BuiltInToolSet
+
+const (
+	BuiltInToolsAll  = tool.BuiltInToolsAll
+	BuiltInToolsWeb  = tool.BuiltInToolsWeb
+	BuiltInToolsNone = tool.BuiltInToolsNone
+)
+
 // Config constructs an embedded runtime. ProjectConfig, when supplied, is the
 // complete project configuration and prevents config.json from being read.
 // Without it, project settings are loaded from config.json. ModelConfig and
@@ -38,6 +46,9 @@ import (
 type Config struct {
 	Workspace string
 	StateDir  string
+	// BuiltInTools selects which built-in tools Core registers. The empty
+	// default preserves the full workspace coding + web toolset and requires a workspace.
+	BuiltInTools BuiltInToolSet
 	// ExclusiveState reserves StateDir for an independently managed Core process.
 	ExclusiveState bool
 	// Logger receives structured logs from this Core and its internal components.
@@ -146,6 +157,7 @@ type Core struct {
 	logger              *slog.Logger
 	cacheWire           cachewire.History
 	workspace           string
+	workspaceLess       bool
 	stateDir            string
 	registry            *tool.Registry
 	runtime             *agentruntime.Responder
@@ -234,31 +246,46 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 			return nil, fmt.Errorf("create callback limiter: %w", err)
 		}
 	}
-	workspace := config.Workspace
-	if workspace == "" {
-		workspace, err = os.Getwd()
-		if err != nil {
-			return nil, fmt.Errorf("get workspace: %w", err)
-		}
+	switch config.BuiltInTools {
+	case BuiltInToolsAll, BuiltInToolsWeb, BuiltInToolsNone:
+	default:
+		return nil, fmt.Errorf("unsupported BuiltInTools %q", config.BuiltInTools)
 	}
-	workspace, err = filepath.Abs(workspace)
-	if err != nil {
-		return nil, fmt.Errorf("resolve workspace: %w", err)
+	hasWorkspace := config.BuiltInTools == BuiltInToolsAll || config.Workspace != ""
+	workspace := config.Workspace
+	if hasWorkspace {
+		if workspace == "" {
+			workspace, err = os.Getwd()
+			if err != nil {
+				return nil, fmt.Errorf("get workspace: %w", err)
+			}
+		}
+		workspace, err = filepath.Abs(workspace)
+		if err != nil {
+			return nil, fmt.Errorf("resolve workspace: %w", err)
+		}
 	}
 	config.CommandToolchainPaths, err = normalizeCommandToolchainPaths(config.CommandToolchainPaths)
 	if err != nil {
 		return nil, err
 	}
+	needsDiskState := config.StateDir != "" || config.SessionStore == nil || config.GraphStore == nil || config.LeaseGuard == nil
 	stateDir := config.StateDir
 	if stateDir == "" {
-		stateDir = filepath.Join(workspace, ".lune")
+		if hasWorkspace {
+			stateDir = filepath.Join(workspace, ".lune")
+		} else if needsDiskState {
+			return nil, errors.New("StateDir is required when running without a workspace unless custom SessionStore, GraphStore, and LeaseGuard are provided")
+		}
 	}
-	stateDir, err = filepath.Abs(stateDir)
-	if err != nil {
-		return nil, fmt.Errorf("resolve state directory: %w", err)
-	}
-	if err := os.MkdirAll(stateDir, 0700); err != nil {
-		return nil, fmt.Errorf("create state directory: %w", err)
+	if stateDir != "" {
+		stateDir, err = filepath.Abs(stateDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve state directory: %w", err)
+		}
+		if err := os.MkdirAll(stateDir, 0700); err != nil {
+			return nil, fmt.Errorf("create state directory: %w", err)
+		}
 	}
 	extensions, err := newExtensionSet(config)
 	if err != nil {
@@ -274,7 +301,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	config.CommandExecutor = executor
 	leaseGuard, _ := extensions.lease.Get()
 	var stateLock *session.FileLock
-	if leaseGuard == nil {
+	if leaseGuard == nil && stateDir != "" {
 		if config.ExclusiveState {
 			stateLock, err = stateformat.OpenExclusive(stateDir)
 			if err != nil {
@@ -293,9 +320,20 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 			_ = stateLock.Close()
 		}
 	}()
-	projectConfig, err := projectconfig.LoadRegistered(workspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, factory != nil)
+	configWorkspace := workspace
+	if !hasWorkspace {
+		configWorkspace = ""
+	}
+	projectConfig, err := projectconfig.LoadRegistered(configWorkspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, factory != nil)
 	if err != nil {
 		return nil, err
+	}
+	storageWorkspace := workspace
+	if !hasWorkspace {
+		storageWorkspace = stateDir
+		if storageWorkspace == "" {
+			storageWorkspace = "default"
+		}
 	}
 	hostTools, err := tool.StartupToolRegistrations(config.Tools)
 	if err != nil {
@@ -390,7 +428,8 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 
 	c := &Core{
 		logger:                logger,
-		workspace:             workspace,
+		workspace:             storageWorkspace,
+		workspaceLess:         !hasWorkspace,
 		stateDir:              stateDir,
 		stateLock:             stateLock,
 		registry:              registry,
@@ -456,28 +495,41 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		}
 	}()
 	if factory != nil {
-		resolvedLimits := c.ProjectAttachmentLimits()
-		mcpManager, err := factory(mcpapi.Options{
-			Workspace: workspace, StateDir: stateDir, Servers: mcpServers,
-			Limits:               mcpapi.Limits{MaxBinaryBlocks: resolvedLimits.MaxFiles, MaxFileBytes: resolvedLimits.MaxFileBytes, MaxTotalBytes: resolvedLimits.MaxTotalBytes},
-			ReplaceToolOverrides: c.replaceMCPToolGroup,
-			OnOverrideChange:     c.publishMCPOverride,
-			Logger:               logger,
-			RequestInteraction:   c.requestUserInteraction,
-			RestoreEnabled:       config.RestoreEnabledMCP,
-			Browser:              config.BrowserOpener,
-			Credentials:          config.CredentialStorage,
-		}, c.replaceToolGroup)
-		if err != nil {
-			return nil, err
+		mcpWorkspace := workspace
+		if !hasWorkspace {
+			mcpWorkspace = stateDir
+			if mcpWorkspace == "" {
+				mcpWorkspace = os.TempDir()
+			}
 		}
-		if mcpManager == nil {
-			return nil, errors.New("MCP factory returned no manager")
-		}
-		c.mcpManager = mcpManager
-		if config.RestoreEnabledMCP {
-			for _, restoreErr := range mcpManager.RestoreEnabled() {
-				c.logger.Warn("could not restore enabled MCP server", "error_type", fmt.Sprintf("%T", restoreErr))
+		mcpStateDir := stateDir
+		if mcpStateDir != "" || len(mcpServers) > 0 {
+			if mcpStateDir == "" {
+				mcpStateDir = os.TempDir()
+			}
+			resolvedLimits := c.ProjectAttachmentLimits()
+			mcpManager, err := factory(mcpapi.Options{
+				Workspace: mcpWorkspace, StateDir: mcpStateDir, Servers: mcpServers,
+				Limits:               mcpapi.Limits{MaxBinaryBlocks: resolvedLimits.MaxFiles, MaxFileBytes: resolvedLimits.MaxFileBytes, MaxTotalBytes: resolvedLimits.MaxTotalBytes},
+				ReplaceToolOverrides: c.replaceMCPToolGroup,
+				OnOverrideChange:     c.publishMCPOverride,
+				Logger:               logger,
+				RequestInteraction:   c.requestUserInteraction,
+				RestoreEnabled:       config.RestoreEnabledMCP,
+				Browser:              config.BrowserOpener,
+				Credentials:          config.CredentialStorage,
+			}, c.replaceToolGroup)
+			if err != nil {
+				return nil, err
+			}
+			if mcpManager == nil {
+				return nil, errors.New("MCP factory returned no manager")
+			}
+			c.mcpManager = mcpManager
+			if config.RestoreEnabledMCP {
+				for _, restoreErr := range mcpManager.RestoreEnabled() {
+					c.logger.Warn("could not restore enabled MCP server", "error_type", fmt.Sprintf("%T", restoreErr))
+				}
 			}
 		}
 	}

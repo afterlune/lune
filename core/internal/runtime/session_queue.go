@@ -89,6 +89,9 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if err := validateExecutionOptions(request.Execution); err != nil {
 		return TurnSubmission{}, nil, err
 	}
+	if err := validateResponseText(request.ResponseText); err != nil {
+		return TurnSubmission{}, nil, err
+	}
 	permissionOverride := string(request.PermissionMode)
 	if err := validatePermissionOverride(permissionOverride); err != nil {
 		return TurnSubmission{}, nil, err
@@ -161,7 +164,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: request.Execution,
 		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
-		NoInteractiveDecisions: request.NoInteractiveDecisions, SteerInput: mode == SteerInput,
+		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText), SteerInput: mode == SteerInput,
 	}
 	status := SubmissionQueued
 	if mode == StartIfIdle {

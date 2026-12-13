@@ -14,7 +14,9 @@ import (
 )
 
 func New(config Config) (*Core, error) {
-	return NewWithRegistry(config, tool.NewDefaultRegistry)
+	return NewWithRegistry(config, func(workspace string, opts ...tool.RegistryOptions) (*tool.Registry, error) {
+		return tool.NewRegistryWithBuiltIns(workspace, config.BuiltInTools, opts...)
+	})
 }
 
 func subscribeTestEvents(t *testing.T, client *Core, sessionID string) <-chan Event {

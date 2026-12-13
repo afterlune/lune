@@ -125,6 +125,7 @@ func hostToolRegistrations(registrations []publictool.Registration, startup, mcp
 			Metadata: model.ToolMetadata{
 				Category: category, PermissionClass: model.ToolPermissionClass(registration.Metadata.PermissionClass),
 				ReadOnly: registration.Metadata.ReadOnly, AlwaysVisible: registration.Metadata.AlwaysVisible,
+				Timeout: registration.Metadata.Timeout,
 			},
 		})
 	}
@@ -154,5 +155,6 @@ func publicMetadata(meta model.ToolMetadata) publictool.Metadata {
 		PermissionClass: publictool.PermissionClass(meta.PermissionClass),
 		ReadOnly:        meta.ReadOnly,
 		AlwaysVisible:   meta.AlwaysVisible,
+		Timeout:         meta.Timeout,
 	}
 }

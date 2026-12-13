@@ -13,6 +13,7 @@ import (
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
+	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/luneGraph/checkpoint"
@@ -68,6 +69,7 @@ type TurnRequest struct {
 	PlanMode               bool
 	PlanAuthorization      publictool.PlanAuthorization
 	NoInteractiveDecisions bool
+	ResponseText           *publicmodel.ResponseText
 }
 
 type TurnSubmission struct {
@@ -155,6 +157,7 @@ type storedTurnRequest struct {
 	PlanMode               bool                         `json:"plan_mode,omitempty"`
 	PlanAuthorization      publictool.PlanAuthorization `json:"plan_authorization,omitempty"`
 	NoInteractiveDecisions bool                         `json:"no_interactive_decisions,omitempty"`
+	ResponseText           *publicmodel.ResponseText    `json:"response_text,omitempty"`
 	SteerInput             bool                         `json:"steer_input,omitempty"`
 	SteerParentExecutionID string                       `json:"steer_parent_execution_id,omitempty"`
 	Resume                 bool                         `json:"resume,omitempty"`

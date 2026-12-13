@@ -8,7 +8,7 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model.OutputFunctionCall, callID string) (model.InputFunctionCallOutput, error) {
+func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callID string) context.Context {
 	toolContext := runtimepermission.WithPermissionMode(ctx, state.PermissionOverride)
 	toolContext = publictool.WithPlanAuthorization(toolContext, state.PlanAuthorization)
 	toolContext = publictool.WithNoInteractiveDecisions(toolContext, state.NoInteractiveDecisions)
@@ -37,6 +37,16 @@ func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model
 			Fingerprint: state.PendingApproval.Fingerprint,
 			PathGrant:   state.PendingApproval.PathGrant,
 		})
+	}
+	return toolContext
+}
+
+func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model.OutputFunctionCall, callID string) (model.InputFunctionCallOutput, error) {
+	toolContext := a.buildBusinessToolContext(ctx, state, callID)
+	if meta, ok := a.tools.ToolMetadata(call.Name); ok && meta.Timeout > 0 {
+		var cancel context.CancelFunc
+		toolContext, cancel = context.WithTimeout(toolContext, meta.Timeout)
+		defer cancel()
 	}
 	if recoverable, ok := a.tools.(interface {
 		ExecuteCallRecoverable(context.Context, model.OutputFunctionCall) (model.InputFunctionCallOutput, error)

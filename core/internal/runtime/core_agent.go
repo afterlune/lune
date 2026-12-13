@@ -81,7 +81,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			return goalInstructions(goal), nil
 		},
 		ProjectInstructionsForTool: c.projectInstructionsForTool,
-		ToolVisibleForMode:         c.registry.ToolVisibleForMode,
 		ToolReadOnly: func(name string) bool {
 			metadata, ok := c.registry.ToolMetadata(name)
 			return ok && metadata.ReadOnly

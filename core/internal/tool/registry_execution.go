@@ -235,7 +235,74 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	return execute(), nil
 }
 
+// CanExecuteWithoutApproval reports conservatively whether call can run
+// without triggering interactive approval, auto-review, or a custom policy.
+func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.OutputFunctionCall) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	registeredTool, exists := r.tools[call.Name]
+	metadata := r.toolMetadata[call.Name]
+	permissions := r.permissions
+	fallbackTool := r.mcpDefaults[call.Name].tool
+	pathPolicy, _ := registeredTool.(PathAccessTool)
+	if builtInPolicy, ok := fallbackTool.(PathAccessTool); ok {
+		pathPolicy = builtInPolicy
+	}
+	r.mu.RUnlock()
+	if !exists || permissions.hasCustomPolicy() {
+		return false
+	}
+	if PlanModeFromContext(ctx) && !metadata.ReadOnly {
+		return false
+	}
+	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
+		return false
+	}
+	mode := permissionModeFromRegistry(ctx, permissions, metadata)
+	disposition := permissionPolicy(mode, metadata.PermissionClass)
+	if disposition == permissionDenied {
+		return false
+	}
+	args := json.RawMessage(call.Arguments)
+	if pathPolicy != nil {
+		grant, err := pathPolicy.PathAccessRequest(ctx, args)
+		if err != nil {
+			return false
+		}
+		if grant != nil && mode != PermissionModeFullAccess &&
+			!PathGrantAllows(publictool.PlanAuthorizationFromContext(ctx).Paths, *grant) &&
+			!SessionPathGrantStoreFromContext(ctx).Allows(*grant) {
+			return false
+		}
+	}
+	if disposition == permissionNeedsApproval {
+		req := PermissionRequest{
+			Tool:        call.Name,
+			AgentID:     model.AgentIDFromContext(ctx),
+			Arguments:   args,
+			Metadata:    metadata,
+			Fingerprint: r.executionFingerprint(registeredTool, mode),
+		}
+		planApproved := planAuthorizes(ctx, req)
+		sessionApproved := false
+		if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(req.Tool, req.Arguments, req.Fingerprint) {
+			sessionApproved = true
+		}
+		if !planApproved && !sessionApproved {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool, callID, name string, arguments json.RawMessage, metadata model.ToolMetadata) Result {
+	if metadata.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, metadata.Timeout)
+		defer cancel()
+	}
 	r.mu.RLock()
 	interceptors := slices.Clone(r.interceptors)
 	r.mu.RUnlock()

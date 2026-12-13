@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/afterlune/lune/core/model"
 )
@@ -35,6 +36,8 @@ type Metadata struct {
 	// AlwaysVisible exposes the tool alongside the category selector. Permission
 	// and Plan mode checks still determine whether it is available.
 	AlwaysVisible bool
+	// Timeout caps a single invocation of this tool; zero uses the graph node's ToolTimeout.
+	Timeout time.Duration
 }
 
 func (m Metadata) Valid() bool {

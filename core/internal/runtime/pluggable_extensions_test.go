@@ -65,7 +65,7 @@ type customTestPermissionPolicy struct {
 	evaluations []publictool.PermissionEvaluation
 }
 
-func (p *customTestPermissionPolicy) ToolVisible(name string, _ publictool.Metadata, _ string, defaultVisible bool) bool {
+func (p *customTestPermissionPolicy) ToolVisible(_ context.Context, name string, _ publictool.Metadata, _ string, defaultVisible bool) bool {
 	if name == "hidden_tool" {
 		return false
 	}

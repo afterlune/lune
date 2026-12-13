@@ -3,6 +3,7 @@ package agentgraph
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/afterlune/lune/core/internal/model"
 	graph "github.com/afterlune/luneGraph"
@@ -99,6 +100,7 @@ func (a *Agent) dispatchTeam(ctx context.Context, state State, call model.Output
 		branch.Execution = state.Execution
 		branch.PermissionOverride = state.PermissionOverride
 		branch.PlanMode = state.PlanMode
+		branch.AllowedTools = append([]string(nil), state.AllowedTools...)
 		branch.PlanAuthorization = state.PlanAuthorization
 		branch.NoInteractiveDecisions = state.NoInteractiveDecisions
 		branch.ReasoningEffort = state.ReasoningEffort
@@ -110,10 +112,12 @@ func (a *Agent) dispatchTeam(ctx context.Context, state State, call model.Output
 		if branchErr != nil {
 			return graph.Transition[State]{}, nil, branchErr
 		}
-		branch.PermissionOverride = state.PermissionOverride
+		branch, branchErr = a.enforceNarrowedBranchPermissions(state, branch, assignment.ID)
+		if branchErr != nil {
+			return graph.Transition[State]{}, nil, branchErr
+		}
 		branch.TeamDepth = state.TeamDepth + 1
 		branch.TeamChildrenCreated = 0
-		branch.PlanMode = state.PlanMode
 		branch.PlanAuthorization = state.PlanAuthorization
 		branch.NoInteractiveDecisions = state.NoInteractiveDecisions
 		branchStates = append(branchStates, branch)
@@ -173,4 +177,80 @@ func delegatedTaskMessage(task string, planMode bool) string {
 func sameModelIdentity(sourceProvider, sourceModel, targetProvider, targetModel string) bool {
 	return sourceProvider != "" && sourceModel != "" &&
 		sourceProvider == targetProvider && sourceModel == targetModel
+}
+
+func (a *Agent) enforceNarrowedBranchPermissions(parent, branch State, assignmentID string) (State, error) {
+	if branch.PermissionOverride == "" {
+		branch.PermissionOverride = parent.PermissionOverride
+	} else {
+		childRank := permissionRank(branch.PermissionOverride)
+		if childRank < 0 {
+			return State{}, fmt.Errorf("subagent %q requested unknown permission mode %q", assignmentID, branch.PermissionOverride)
+		}
+		parentMode := a.permissionMode(parent)
+		parentRank := permissionRank(parentMode)
+		if parentRank >= 0 && childRank > parentRank {
+			return State{}, fmt.Errorf("subagent %q cannot escalate permission mode from %q to %q", assignmentID, parentMode, branch.PermissionOverride)
+		}
+	}
+	if parent.PlanMode && !branch.PlanMode {
+		return State{}, fmt.Errorf("subagent %q cannot disable Plan mode while parent is in Plan mode", assignmentID)
+	}
+	branch.AllowedTools = normalizeAllowedTools(branch.AllowedTools)
+	if len(parent.AllowedTools) > 0 {
+		parentAllowed := normalizeAllowedTools(parent.AllowedTools)
+		if len(branch.AllowedTools) == 0 {
+			branch.AllowedTools = parentAllowed
+		} else {
+			intersected := intersectAllowedTools(parentAllowed, branch.AllowedTools)
+			if len(intersected) == 0 {
+				return State{}, fmt.Errorf("subagent %q allowed tools do not overlap parent allowed tools", assignmentID)
+			}
+			branch.AllowedTools = intersected
+		}
+	}
+	return branch, nil
+}
+
+func permissionRank(mode string) int {
+	switch mode {
+	case "read-only":
+		return 0
+	case "workspace":
+		return 1
+	case "auto":
+		return 2
+	case "full-access":
+		return 3
+	default:
+		return -1
+	}
+}
+
+func normalizeAllowedTools(tools []string) []string {
+	if len(tools) == 0 {
+		return nil
+	}
+	normalized := make([]string, 0, len(tools))
+	for _, raw := range tools {
+		name := strings.TrimSpace(raw)
+		if name == "" || contains(normalized, name) {
+			continue
+		}
+		normalized = append(normalized, name)
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
+}
+
+func intersectAllowedTools(parent, child []string) []string {
+	intersected := make([]string, 0, len(child))
+	for _, name := range child {
+		if contains(parent, name) && !contains(intersected, name) {
+			intersected = append(intersected, name)
+		}
+	}
+	return intersected
 }

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -512,4 +513,105 @@ func (tool *snapshotDefinitionTool) Definition() model.FunctionTool {
 
 func (*snapshotDefinitionTool) Run(context.Context, json.RawMessage) Result {
 	return Result{Output: "ok"}
+}
+
+type timeoutAwareTool struct {
+	name string
+}
+
+func (t timeoutAwareTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+	}
+}
+
+func (timeoutAwareTool) Run(ctx context.Context, _ json.RawMessage) Result {
+	<-ctx.Done()
+	return Result{Err: ctx.Err()}
+}
+
+type staticPathAccessTool struct {
+	name string
+}
+
+func (t staticPathAccessTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}`),
+	}
+}
+
+func (staticPathAccessTool) Run(context.Context, json.RawMessage) Result {
+	return Result{Output: "ok"}
+}
+
+func (staticPathAccessTool) PathAccessRequest(_ context.Context, arguments json.RawMessage) (*publictool.PathGrant, error) {
+	var args struct {
+		External bool `json:"external"`
+	}
+	if err := json.Unmarshal(arguments, &args); err == nil && args.External {
+		return &publictool.PathGrant{Path: "/outside/workspace", Access: publictool.PathRead}, nil
+	}
+	return nil, nil
+}
+
+type stubVisibilityPolicy struct{}
+
+func (stubVisibilityPolicy) Authorize(context.Context, publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
+	return publictool.PermissionVerdict{Decision: publictool.PermissionAllow}, nil
+}
+
+func TestRegistryMetadataTimeoutAndCanExecuteWithoutApproval(t *testing.T) {
+	registry, err := NewRegistry(
+		ToolRegistration{
+			Tool: timeoutAwareTool{name: "slow_read"},
+			Metadata: model.ToolMetadata{
+				PermissionClass: model.ToolPermissionWorkspaceRead,
+				ReadOnly:        true,
+				Timeout:         25 * time.Millisecond,
+			},
+		},
+		ToolRegistration{
+			Tool: staticPathAccessTool{name: "path_read"},
+			Metadata: model.ToolMetadata{
+				PermissionClass: model.ToolPermissionWorkspaceRead,
+				ReadOnly:        true,
+			},
+		},
+		ToolRegistration{
+			Tool: privateNamedTool{name: "net_tool"},
+			Metadata: model.ToolMetadata{
+				PermissionClass: model.ToolPermissionNetwork,
+				ReadOnly:        true,
+			},
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatalf("SetPermissionMode: %v", err)
+	}
+
+	result := registry.Run(context.Background(), "slow_read", json.RawMessage(`{}`))
+	if !errors.Is(result.Err, context.DeadlineExceeded) {
+		t.Fatalf("slow_read err = %v, want context.DeadlineExceeded", result.Err)
+	}
+
+	ctx := context.Background()
+	if !registry.CanExecuteWithoutApproval(ctx, model.OutputFunctionCall{CallID: "1", Name: "path_read", Arguments: `{"external":false}`}) {
+		t.Fatal("expected workspace-scoped path_read to pass CanExecuteWithoutApproval")
+	}
+	if registry.CanExecuteWithoutApproval(ctx, model.OutputFunctionCall{CallID: "2", Name: "path_read", Arguments: `{"external":true}`}) {
+		t.Fatal("expected external ungranted path_read to fail CanExecuteWithoutApproval")
+	}
+	if registry.CanExecuteWithoutApproval(ctx, model.OutputFunctionCall{CallID: "3", Name: "net_tool", Arguments: `{}`}) {
+		t.Fatal("expected network tool requiring approval in workspace mode to fail CanExecuteWithoutApproval")
+	}
+
+	registry.SetPermissionPolicy(stubVisibilityPolicy{})
+	if registry.CanExecuteWithoutApproval(ctx, model.OutputFunctionCall{CallID: "4", Name: "path_read", Arguments: `{"external":false}`}) {
+		t.Fatal("expected CanExecuteWithoutApproval to return false when custom PermissionPolicy is set")
+	}
 }

@@ -5,12 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/afterlune/lune/core/internal/model"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
+
+const defaultParallelToolConcurrency = 8
+
+type parallelApprovalPrechecker interface {
+	CanExecuteWithoutApproval(context.Context, model.OutputFunctionCall) bool
+}
 
 func (a *Agent) executeLeadTool(ctx context.Context, call graph.CallInfo, state State) (graph.Transition[State], error) {
 	return a.executeTool(ctx, call, state)
@@ -97,6 +104,9 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		}
 	}
 	mode := a.permissionMode(state)
+	if transition, handled, err := a.executeReadOnlyBatch(ctx, info, state, mode); handled || err != nil {
+		return transition, err
+	}
 	var output model.InputFunctionCallOutput
 	switch call.Name {
 	case askUserToolName:
@@ -272,6 +282,109 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 	}
 	state = appendToolOutput(state, output)
 	return a.nextToolTransition(ctx, state)
+}
+
+func (a *Agent) canBatchReadOnlyCall(ctx context.Context, state State, mode string, call model.OutputFunctionCall, baseCallID string) bool {
+	switch call.Name {
+	case askUserToolName, teamDispatchToolName, model.CategorySelectorName:
+		return false
+	}
+	if !contains(state.VisibleTools, call.Name) {
+		return false
+	}
+	if a.toolAvailability(ctx, state, mode, state.PlanMode, call.Name) != runtimepermission.ToolAvailable {
+		return false
+	}
+	meta, ok := a.tools.ToolMetadata(call.Name)
+	if !ok || !meta.ReadOnly {
+		return false
+	}
+	if a.options.ToolReadOnly != nil && !a.options.ToolReadOnly(call.Name) {
+		return false
+	}
+	if checker, ok := a.tools.(parallelApprovalPrechecker); ok {
+		toolCtx := a.buildBusinessToolContext(ctx, state, baseCallID)
+		return checker.CanExecuteWithoutApproval(toolCtx, call)
+	}
+	return true
+}
+
+func (a *Agent) executeReadOnlyBatch(ctx context.Context, info graph.CallInfo, state State, mode string) (graph.Transition[State], bool, error) {
+	if state.ApprovalDecisionReady || len(state.PendingCalls)-state.PendingIndex < 2 {
+		return graph.Transition[State]{}, false, nil
+	}
+	limit := defaultParallelToolConcurrency
+	if state.Execution.MaxConcurrency > 0 && state.Execution.MaxConcurrency < limit {
+		limit = state.Execution.MaxConcurrency
+	}
+	if limit < 2 {
+		return graph.Transition[State]{}, false, nil
+	}
+	end := state.PendingIndex
+	for end < len(state.PendingCalls) && a.canBatchReadOnlyCall(ctx, state, mode, state.PendingCalls[end], info.CallID) {
+		end++
+	}
+	if end-state.PendingIndex < 2 {
+		return graph.Transition[State]{}, false, nil
+	}
+	batch := state.PendingCalls[state.PendingIndex:end]
+	outputs := make([]model.InputFunctionCallOutput, len(batch))
+	errs := make([]error, len(batch))
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for i, pendingCall := range batch {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, call model.OutputFunctionCall) {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+			// Scope invocation ID per parallel call to avoid StartToolInvocation collisions (C1/C4).
+			invocationID := info.CallID + ":" + call.CallID
+			outputs[idx], errs[idx] = a.executeBusinessTool(ctx, state, call, invocationID)
+		}(i, pendingCall)
+	}
+	wg.Wait()
+	for i := 0; i < len(batch); i++ {
+		if errs[i] != nil {
+			var approvalErr *runtimepermission.ApprovalRequiredError
+			if errors.As(errs[i], &approvalErr) {
+				var pathGrant *publictool.PathGrant
+				if approvalErr.Request.PathGrant != nil {
+					grant := *approvalErr.Request.PathGrant
+					pathGrant = &grant
+				}
+				state.PendingApproval = &PendingToolApproval{
+					CallID:           batch[i].CallID,
+					AgentID:          approvalErr.Request.AgentID,
+					Tool:             approvalErr.Request.Tool,
+					Arguments:        append(json.RawMessage(nil), approvalErr.Request.Arguments...),
+					PathGrant:        pathGrant,
+					AutoReviewReason: approvalErr.Request.AutoReviewReason,
+					Fingerprint:      approvalErr.Request.Fingerprint,
+				}
+				state.ApprovalDecision = ""
+				state.ApprovalDecisionReady = false
+				nextNode := toolNode
+				if state.TeamBranch {
+					nextNode = teamToolNode
+				}
+				return graph.Wait(state, ToolApprovalContinuation, nextNode), true, nil
+			}
+			var blocker *publictool.ExecutionBlockerError
+			if errors.As(errs[i], &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
+				return a.blockExecution(ctx, state, batch[i].CallID, blocker.Tool, blocker.Error()), true, nil
+			}
+			return graph.Transition[State]{}, true, errs[i]
+		}
+		state = appendToolOutput(state, outputs[i])
+	}
+	state.PendingApproval = nil
+	state.ApprovalDecision = ""
+	state.ApprovalDecisionReady = false
+	transition, err := a.nextToolTransition(ctx, state)
+	return transition, true, err
 }
 
 func (a *Agent) replyWithoutToolCalls(ctx context.Context, state State, message string) (graph.Transition[State], error) {

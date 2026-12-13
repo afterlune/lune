@@ -151,6 +151,9 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		Tools:    topLevelTools,
 		FastMode: state.FastMode && !state.TeamBranch,
 	}
+	if !state.TeamBranch && state.ResponseText != nil {
+		request.Text = cloneResponseText(state.ResponseText)
+	}
 	if state.ReasoningEffort != "" {
 		request.Reasoning = &model.ReasoningConfig{Effort: state.ReasoningEffort}
 	}

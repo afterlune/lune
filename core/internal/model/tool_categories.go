@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // ToolExecutor is implemented by the tool registry. Keeping this interface in
@@ -43,6 +44,7 @@ type ToolMetadata struct {
 	PermissionClass ToolPermissionClass
 	ReadOnly        bool // Side-effect hint; permission decisions use PermissionClass.
 	AlwaysVisible   bool
+	Timeout         time.Duration
 }
 
 // ToolAlwaysVisible reports whether a registered function is exposed before

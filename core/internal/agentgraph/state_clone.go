@@ -20,6 +20,7 @@ func cloneState(state State) (State, error) {
 		clone.ModelFailure = &failure
 	}
 	clone.PlanAuthorization = clonePlanAuthorization(state.PlanAuthorization)
+	clone.ResponseText = cloneResponseText(state.ResponseText)
 	clone.ProjectInstructions = append([]ProjectInstruction(nil), state.ProjectInstructions...)
 	var err error
 	if clone.History, err = model.CloneResponseInput(state.History); err != nil {
@@ -38,6 +39,7 @@ func cloneState(state State) (State, error) {
 	}
 	clone.PendingCalls = append([]model.OutputFunctionCall(nil), state.PendingCalls...)
 	clone.VisibleTools = append([]string(nil), state.VisibleTools...)
+	clone.AllowedTools = append([]string(nil), state.AllowedTools...)
 	clone.PendingSteeringInputs = make([]SteeringInput, len(state.PendingSteeringInputs))
 	for index, input := range state.PendingSteeringInputs {
 		clone.PendingSteeringInputs[index] = input
@@ -100,4 +102,21 @@ func clonePlanAuthorization(authorization publictool.PlanAuthorization) publicto
 	authorization.AllowedTools = append([]string(nil), authorization.AllowedTools...)
 	authorization.ApprovedHighRiskCommands = append([]string(nil), authorization.ApprovedHighRiskCommands...)
 	return authorization
+}
+
+func cloneResponseText(src *model.ResponseText) *model.ResponseText {
+	if src == nil {
+		return nil
+	}
+	copyValue := *src
+	if len(src.Format.Schema) > 0 {
+		copyValue.Format.Schema = append(json.RawMessage(nil), src.Format.Schema...)
+	} else if src.Format.Schema != nil {
+		copyValue.Format.Schema = json.RawMessage{}
+	}
+	if src.Format.Strict != nil {
+		strict := *src.Format.Strict
+		copyValue.Format.Strict = &strict
+	}
+	return &copyValue
 }

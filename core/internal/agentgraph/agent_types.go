@@ -215,6 +215,8 @@ type State struct {
 	PlanMode                 bool                         `json:"plan_mode,omitempty"`
 	PlanAuthorization        publictool.PlanAuthorization `json:"plan_authorization,omitempty"`
 	NoInteractiveDecisions   bool                         `json:"no_interactive_decisions,omitempty"`
+	AllowedTools             []string                     `json:"allowed_tools,omitempty"`
+	ResponseText             *model.ResponseText          `json:"response_text,omitempty"`
 	BlockerID                string                       `json:"blocker_id,omitempty"`
 	BlockerTool              string                       `json:"blocker_tool,omitempty"`
 	BlockerReason            string                       `json:"blocker_reason,omitempty"`
@@ -324,6 +326,7 @@ type TaskOptions struct {
 	PlanMode               bool
 	PlanAuthorization      publictool.PlanAuthorization
 	NoInteractiveDecisions bool
+	ResponseText           *model.ResponseText
 }
 
 // ExecutionOptions contains the small set of controls that affect one Agent run.

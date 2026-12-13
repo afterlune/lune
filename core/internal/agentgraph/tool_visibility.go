@@ -26,6 +26,7 @@ func (a *Agent) toolContextForState(ctx context.Context, state State) context.Co
 	}
 	if state.AgentID != "" {
 		identity.AgentID = state.AgentID
+		ctx = model.WithAgentID(ctx, state.AgentID)
 	}
 	return publictool.WithCallIdentity(ctx, identity)
 }
@@ -50,6 +51,9 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 		if planMode && a.options.ToolReadOnly != nil && !a.options.ToolReadOnly(name) {
 			return runtimepermission.ToolDeniedByPlanMode
 		}
+		if len(state.AllowedTools) > 0 && !contains(state.AllowedTools, name) {
+			return runtimepermission.ToolDeniedByPermissionMode
+		}
 		return runtimepermission.ToolAvailable
 	}
 	metadata, exists := a.tools.ToolMetadata(name)
@@ -73,6 +77,9 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 		if !readOnly {
 			return runtimepermission.ToolDeniedByPlanMode
 		}
+	}
+	if len(state.AllowedTools) > 0 && !contains(state.AllowedTools, name) {
+		return runtimepermission.ToolDeniedByPermissionMode
 	}
 	return runtimepermission.ToolAvailable
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -23,6 +24,7 @@ type taskRunConfig struct {
 	planMode               bool
 	authorization          publictool.PlanAuthorization
 	noInteractiveDecisions bool
+	responseText           *publicmodel.ResponseText
 	resume                 bool
 	executionID            string
 }
@@ -151,6 +153,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			PermissionOverride:     request.permissionOverride,
 			PlanAuthorization:      request.authorization,
 			NoInteractiveDecisions: request.noInteractiveDecisions,
+			ResponseText:           clonePublicResponseText(request.responseText),
 		}
 	}
 	if o := settings.Orchestrator; o.Enabled {

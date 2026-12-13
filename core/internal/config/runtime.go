@@ -29,6 +29,14 @@ func loadForRuntime(workspace string, supplied *publicmodel.Config, hostProvider
 		loaded.Models.Profiles = maps.Clone(loaded.Models.Profiles)
 		loaded.MCPServers = CloneMCPServers(loaded.MCPServers)
 		loaded.applyDefaults()
+	} else if workspace == "" {
+		if supplied == nil {
+			return Config{}, errors.New("project config or model config is required when workspace is empty")
+		}
+		loaded = DefaultEmbeddedProjectConfig().toConfig()
+		if legacyMCP {
+			loaded = DefaultProjectConfig().toConfig()
+		}
 	} else {
 		validateProjectModelCatalog := !registeredProtocols && supplied == nil && len(hostProviders) == 0
 		fileConfig, err := load(filepath.Join(workspace, FileName), validateProjectModelCatalog, legacyMCP)

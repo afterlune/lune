@@ -600,7 +600,11 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 	}
 	defaultVisible := disposition != permissionDenied
 	if vp, ok := permissions.customPolicyValue().(publictool.ToolVisibilityPolicy); ok {
-		return vp.ToolVisible(name, publicMetadata(metadata), effectiveMode, defaultVisible)
+		policyCtx := ctx
+		if policyCtx == nil {
+			policyCtx = context.Background()
+		}
+		return vp.ToolVisible(policyCtx, name, publicMetadata(metadata), effectiveMode, defaultVisible)
 	}
 	return defaultVisible
 }

@@ -13,6 +13,7 @@ import (
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 type PermissionMode string
@@ -347,7 +348,48 @@ func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 		PermissionOverride: state.PermissionOverride,
 		PlanMode:           state.PlanMode,
 		PlanAuthorization:  state.PlanAuthorization, NoInteractiveDecisions: state.NoInteractiveDecisions,
+		ResponseText: clonePublicResponseText(state.ResponseText),
 	}
+}
+
+func validateResponseText(text *publicmodel.ResponseText) error {
+	if text == nil {
+		return nil
+	}
+	switch text.Format.Type {
+	case "", publicmodel.TextFormatText, publicmodel.TextFormatJSONObject:
+		if len(text.Format.Schema) > 0 && !json.Valid(text.Format.Schema) {
+			return errors.New("response text schema must be valid JSON")
+		}
+		return nil
+	case publicmodel.TextFormatJSONSchema:
+		if strings.TrimSpace(text.Format.Name) == "" {
+			return errors.New("json_schema response text requires a format name")
+		}
+		if len(text.Format.Schema) == 0 || !json.Valid(text.Format.Schema) {
+			return errors.New("json_schema response text requires a valid JSON schema")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported response text format %q", text.Format.Type)
+	}
+}
+
+func clonePublicResponseText(src *publicmodel.ResponseText) *publicmodel.ResponseText {
+	if src == nil {
+		return nil
+	}
+	copyValue := *src
+	if len(src.Format.Schema) > 0 {
+		copyValue.Format.Schema = append(json.RawMessage(nil), src.Format.Schema...)
+	} else if src.Format.Schema != nil {
+		copyValue.Format.Schema = json.RawMessage{}
+	}
+	if src.Format.Strict != nil {
+		strict := *src.Format.Strict
+		copyValue.Format.Strict = &strict
+	}
+	return &copyValue
 }
 
 func validateExecutionOptions(options ExecutionOptions) error {

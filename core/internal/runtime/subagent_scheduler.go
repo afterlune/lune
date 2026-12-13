@@ -21,9 +21,12 @@ type SubagentDispatchTask struct {
 	Model                string `json:"model"`
 	Task                 string `json:"task"`
 	DispatchMode         string `json:"dispatchMode,omitempty"`
-	MaxToolRounds        int    `json:"maxToolRounds,omitempty"`
-	ReasoningEffort      string `json:"reasoningEffort,omitempty"`
-	PersonalInstructions string `json:"personalInstructions,omitempty"`
+	MaxToolRounds        int      `json:"maxToolRounds,omitempty"`
+	ReasoningEffort      string   `json:"reasoningEffort,omitempty"`
+	PersonalInstructions string   `json:"personalInstructions,omitempty"`
+	PermissionMode       string   `json:"permissionMode,omitempty"`
+	PlanMode             bool     `json:"planMode,omitempty"`
+	AllowedTools         []string `json:"allowedTools,omitempty"`
 }
 
 // SubagentDispatchRequest describes an entire dispatch_team batch offered to an
@@ -117,6 +120,9 @@ type SubagentBranchPlan struct {
 	ReasoningEffort      string
 	PersonalInstructions string
 	SelectedCategories   []string
+	PermissionMode       string
+	PlanMode             *bool
+	AllowedTools         []string
 }
 
 // SubagentBranchInfo identifies a checkpointed subagent branch when resolving

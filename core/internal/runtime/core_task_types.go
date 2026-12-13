@@ -9,6 +9,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
+	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -71,6 +72,7 @@ type TaskRequest struct {
 	PlanMode               bool
 	PlanAuthorization      publictool.PlanAuthorization
 	NoInteractiveDecisions bool
+	ResponseText           *publicmodel.ResponseText
 }
 
 type TaskState struct {

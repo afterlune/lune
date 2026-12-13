@@ -32,6 +32,9 @@ func (r *Registry) InstructionDirectoriesForCall(ctx context.Context, name strin
 	if r == nil {
 		return nil, false, errors.New("tool registry is nil")
 	}
+	if r.workspaceRoot == nil {
+		return nil, false, nil
+	}
 	r.mu.RLock()
 	t, ok := r.tools[name]
 	r.mu.RUnlock()
@@ -48,6 +51,9 @@ func (r *Registry) InstructionDirectoriesForCall(ctx context.Context, name strin
 func (r *Registry) LoadProjectInstructions(ctx context.Context, existing []ProjectInstructionFile, directories []string) ([]ProjectInstructionFile, error) {
 	if r == nil {
 		return nil, errors.New("tool registry is nil")
+	}
+	if r.workspaceRoot == nil {
+		return nil, nil
 	}
 	known := make(map[string]struct{}, len(existing))
 	totalBytes := 0

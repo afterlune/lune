@@ -41,7 +41,10 @@ func (c *Core) configureCommands(config Config) error {
 		return err
 	}
 	c.commands = manager
-	return c.registry.SetCommandManager(manager)
+	if _, hasCmd := c.registry.ToolMetadata("command"); hasCmd {
+		return c.registry.SetCommandManager(manager)
+	}
+	return nil
 }
 
 func (r *SessionRuntime) ListCommands(ctx context.Context) ([]CommandInfo, error) {

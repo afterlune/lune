@@ -47,7 +47,7 @@ type PermissionPolicy interface {
 // ToolVisibilityPolicy is optionally implemented by a PermissionPolicy to
 // customize which registered tools are advertised to models under a given mode.
 type ToolVisibilityPolicy interface {
-	ToolVisible(name string, metadata Metadata, mode string, defaultVisible bool) bool
+	ToolVisible(ctx context.Context, name string, metadata Metadata, mode string, defaultVisible bool) bool
 }
 
 // ToolInvocation describes one authorized tool execution passed to an Interceptor.

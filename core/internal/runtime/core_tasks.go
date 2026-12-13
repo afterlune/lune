@@ -584,8 +584,10 @@ func (c *Core) autoReviewToolRequest(ctx context.Context, request tool.Permissio
 	var sb strings.Builder
 	sb.WriteString("Tool: ")
 	sb.WriteString(request.Tool)
-	sb.WriteString("\nWorkspace: ")
-	sb.WriteString(c.workspace)
+	if !c.workspaceLess {
+		sb.WriteString("\nWorkspace: ")
+		sb.WriteString(c.workspace)
+	}
 	sb.WriteString("\n")
 	if len(request.Arguments) > 0 {
 		sb.WriteString("Arguments: ")

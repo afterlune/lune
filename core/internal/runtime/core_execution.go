@@ -8,6 +8,7 @@ import (
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
+	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
@@ -50,7 +51,7 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	return c.waitForTurn(ctx, runtime, submission.ExecutionID, waiter)
 }
 
-func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOverride string, executionOptions ExecutionOptions, executionOverride bool, permissionOverride, permissionLimit string, planMode bool, authorization publictool.PlanAuthorization, noInteractiveDecisions bool, resume bool, input *model.ResponseInput, queueID, executionID string) runOutcome {
+func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOverride string, executionOptions ExecutionOptions, executionOverride bool, permissionOverride, permissionLimit string, planMode bool, authorization publictool.PlanAuthorization, noInteractiveDecisions bool, responseText *publicmodel.ResponseText, resume bool, input *model.ResponseInput, queueID, executionID string) runOutcome {
 	if c == nil || ctx == nil {
 		return failedRun(errors.New("core and context are required"))
 	}
@@ -83,7 +84,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 		executionOptions: executionOptions, executionOverride: executionOverride,
 		permissionOverride: permissionOverride, planMode: planMode, authorization: authorization,
 		permissionLimit:        permissionLimit,
-		noInteractiveDecisions: noInteractiveDecisions, resume: resume, executionID: executionID,
+		noInteractiveDecisions: noInteractiveDecisions, responseText: responseText, resume: resume, executionID: executionID,
 	})
 	if err != nil {
 		return failedRun(err)
