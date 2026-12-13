@@ -94,9 +94,11 @@ type runState struct {
 	reasoningStartTime     time.Time
 	reasoningLiveCollapsed bool
 	thinking               bool
-	turnStreamStartTime    time.Time
 	streamFirstTokenTime   time.Time
-	streamGenerationTokens int64
+	streamEndedAt          time.Time
+	streamGenerationTokens float64
+	turnOutputTokens       int64
+	turnRequestDurationMs  int64
 }
 
 type usageRequest struct {

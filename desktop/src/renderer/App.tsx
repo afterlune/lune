@@ -58,6 +58,21 @@ import {
 import { filterMentionItems, indexWorkspaceFiles, matchMentionQuery, type MentionItem } from './workspace-mentions'
 
 const sessionPageSize = 50
+
+function estimateDeltaTokens(text: string): number {
+  let count = 0
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3400 && code <= 0x4dbf) || (code >= 0x20000 && code <= 0x2a6df)) {
+      count += 0.85
+    } else if (code > 127) {
+      count += 1.0
+    } else {
+      count += 0.25
+    }
+  }
+  return count
+}
 type PermissionMode = 'read-only' | 'workspace' | 'auto' | 'full-access'
 const PERMISSION_MODES: readonly PermissionMode[] = ['read-only', 'workspace', 'auto', 'full-access']
 const PERM_LABEL: Record<PermissionMode, string> = {
@@ -527,10 +542,16 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (idx >= 0) {
           const cur = next[idx]
           const streamStartedAt = cur.streamStartedAt || now
-          const deltaChars = delta.reasoning.length + delta.text.length
-          const streamChars = (cur.streamChars ?? 0) + deltaChars
+          const deltaTokens = estimateDeltaTokens(delta.reasoning) + estimateDeltaTokens(delta.text)
+          const streamTokens = (cur.streamTokens ?? 0) + deltaTokens
           const elapsed = (now - streamStartedAt) / 1000
-          const tokensPerSecond = elapsed >= 0.05 ? Math.max(1, streamChars / 4) / elapsed : cur.tokensPerSecond
+          const baseTokens = cur.modelOutputTokens ?? 0
+          const baseDurSec = (cur.modelDurationMs ?? 0) / 1000
+          const totalTokens = baseTokens + streamTokens
+          const totalSec = baseDurSec + elapsed
+          const tokensPerSecond = elapsed >= 0.25 && (baseTokens > 0 || streamTokens >= 8) && totalSec >= 0.05
+            ? totalTokens / totalSec
+            : cur.tokensPerSecond
           next[idx] = {
             ...cur,
             name: delta.agentName || cur.name,
@@ -541,12 +562,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             reasoningText: (cur.reasoningText ?? '') + delta.reasoning,
             outputText: (cur.outputText ?? '') + delta.text,
             streamStartedAt,
-            streamChars,
+            streamTokens,
             tokensPerSecond,
           }
         } else {
           const shortName = delta.agentName || agentKey.split('/').at(-1) || 'Subagent'
-          const streamChars = delta.reasoning.length + delta.text.length
+          const streamTokens = estimateDeltaTokens(delta.reasoning) + estimateDeltaTokens(delta.text)
           next.push({
             id: agentKey,
             name: shortName,
@@ -562,7 +583,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             reasoningText: delta.reasoning,
             outputText: delta.text,
             streamStartedAt: now,
-            streamChars,
+            streamTokens,
           })
         }
       }
@@ -1512,6 +1533,26 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           activeSessionRef.current = updated
           return updated
         })
+        if (event.agentId && event.agentId !== 'lead') {
+          const outTokens = event.usage?.output_tokens ?? event.usage?.output ?? 0
+          const reqMs = event.requestDurationMs ?? 0
+          setLiveAgents((agents) => agents.map((a) => {
+            if (a.id !== event.agentId) return a
+            const nextOutputTokens = outTokens > 0 && reqMs > 0 ? (a.modelOutputTokens ?? 0) + outTokens : (a.modelOutputTokens ?? 0)
+            const nextDurationMs = outTokens > 0 && reqMs > 0 ? (a.modelDurationMs ?? 0) + reqMs : (a.modelDurationMs ?? 0)
+            const measuredSpeed = nextOutputTokens > 0 && nextDurationMs >= 50
+              ? nextOutputTokens / (nextDurationMs / 1000)
+              : a.tokensPerSecond
+            return {
+              ...a,
+              streamStartedAt: undefined,
+              streamTokens: 0,
+              modelOutputTokens: nextOutputTokens,
+              modelDurationMs: nextDurationMs,
+              tokensPerSecond: measuredSpeed,
+            }
+          }))
+        }
       } else if (event.kind === 'model_retry' || event.kind === 'model_recovery_required') {
         if (event.modelFailure) setModelFailure(event.modelFailure)
         if (event.kind === 'model_recovery_required') void refreshLiveState()
@@ -1584,7 +1625,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               if (a.id !== event.tool?.agentId) return a
               const prevTools = a.tools ?? []
               const nextTools = [...prevTools.filter((s) => s.id !== stepId), { id: stepId, name, status: 'running' as const }].slice(-40)
-              return { ...a, currentTool: name, toolCount: a.toolCount + 1, activity: `Running ${name}`, tools: nextTools }
+              return { ...a, currentTool: name, toolCount: a.toolCount + 1, activity: `Running ${name}`, tools: nextTools, streamStartedAt: undefined, streamTokens: 0 }
             }))
           }
         } else {

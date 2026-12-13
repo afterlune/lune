@@ -43,6 +43,27 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 	if !strings.Contains(agentContextLabel(stats), "64,000") || !strings.Contains(agentSpeedLabel(stats), "tok/s") {
 		t.Fatalf("context/speed labels = %q / %q", agentContextLabel(stats), agentSpeedLabel(stats))
 	}
+
+	m.recordAgentUsage(core.Event{
+		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
+		RequestDurationMs: 500,
+		Usage:             core.Usage{InputTokens: 1200, OutputTokens: 100, TotalTokens: 1300},
+	}, true)
+	if stats.TokensPerSecond < 199.9 || stats.TokensPerSecond > 200.1 {
+		t.Fatalf("agent usage speed = %.2f, want 200.0", stats.TokensPerSecond)
+	}
+	if !stats.StreamStartedAt.IsZero() || !stats.StreamEndedAt.IsZero() || stats.StreamGenerationTokens != 0 {
+		t.Fatalf("agent usage did not reset stream markers: %#v", stats)
+	}
+	// Cumulative across requests: (100 + 300) / (0.5 + 1.5) = 200.0 tok/s
+	m.recordAgentUsage(core.Event{
+		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
+		RequestDurationMs: 1500,
+		Usage:             core.Usage{InputTokens: 1400, OutputTokens: 300, TotalTokens: 1700},
+	}, true)
+	if stats.MeasuredOutputTokens != 400 || stats.ModelDurationMs != 2000 || stats.TokensPerSecond < 199.9 || stats.TokensPerSecond > 200.1 {
+		t.Fatalf("agent cumulative usage = out=%d dur=%d speed=%.2f", stats.MeasuredOutputTokens, stats.ModelDurationMs, stats.TokensPerSecond)
+	}
 }
 
 func TestWorkerUsageDoesNotOverwriteMainSpeedAndAgentsPanelIsInteractive(t *testing.T) {

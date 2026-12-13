@@ -41,7 +41,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			state = current
 		}
 		state.leaseEpoch, _ = storage.LeaseEpochFromContext(ctx)
-		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx))
+		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
 	activeCommands, stopCommands := c.commandHooks()

@@ -71,6 +71,7 @@ func (m *tuiModel) finalizeSteeredSegment() {
 	m.run.resetReasoning()
 	m.run.reasoningStartTime = time.Time{}
 	m.run.streamFirstTokenTime = time.Time{}
+	m.run.streamEndedAt = time.Time{}
 	m.run.streamGenerationTokens = 0
 	m.run.thinking = false
 	if text != "" {

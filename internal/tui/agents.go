@@ -179,7 +179,10 @@ func (m *tuiModel) updateAgentEvent(event core.Event, started bool) {
 		stats.Activity = "Starting"
 		stats.StartedAt = time.Now()
 		stats.StreamStartedAt = time.Time{}
+		stats.StreamEndedAt = time.Time{}
 		stats.StreamGenerationTokens = 0
+		stats.MeasuredOutputTokens = 0
+		stats.ModelDurationMs = 0
 		stats.TokensPerSecond = 0
 		stats.Duration = 0
 	} else {
@@ -226,6 +229,21 @@ func (m *tuiModel) recordAgentUsage(event core.Event, current bool) {
 	if event.Model != "" {
 		stats.Model = event.Model
 	}
+	if stats.ID != "lead" || isLeadMainUsage(event.AgentID, event.UsagePurpose) {
+		if event.Usage.OutputTokens > 0 {
+			durMs := resolvedRequestDurationMs(event.RequestDurationMs, stats.StreamStartedAt, stats.StreamEndedAt)
+			if durMs > 0 {
+				stats.MeasuredOutputTokens += event.Usage.OutputTokens
+				stats.ModelDurationMs += durMs
+			}
+			if speed, ok := effectiveTokensPerSecond(stats.MeasuredOutputTokens, stats.ModelDurationMs, 0, 0); ok {
+				stats.TokensPerSecond = speed
+			}
+		}
+		stats.StreamStartedAt = time.Time{}
+		stats.StreamEndedAt = time.Time{}
+		stats.StreamGenerationTokens = 0
+	}
 }
 
 func (m *tuiModel) recordAgentStream(event core.Event) {
@@ -243,20 +261,40 @@ func (m *tuiModel) recordAgentStream(event core.Event) {
 	if event.Model != "" {
 		stats.Model = event.Model
 	}
-	if event.Stream.Type == "reasoning_delta" {
+	delta := ""
+	forceStart := false
+	switch event.Stream.Type {
+	case "reasoning_delta":
 		stats.Activity = "Thinking"
-	} else if event.Stream.Type == "text_delta" || event.Stream.Type == "" {
+		delta = event.Stream.Delta
+	case "text_delta", "":
 		stats.Activity = "Generating response"
-	}
-	if event.Stream.Delta != "" {
-		if stats.StreamStartedAt.IsZero() {
-			stats.StreamStartedAt = time.Now()
-			stats.StreamGenerationTokens = 0
+		delta = event.Stream.Delta
+	case "tool_started":
+		forceStart = true
+	case "tool_arguments_delta":
+		delta = event.Stream.Delta
+	case "completed", "failed":
+		if !stats.StreamStartedAt.IsZero() && stats.StreamEndedAt.IsZero() {
+			stats.StreamEndedAt = time.Now()
 		}
-		stats.StreamGenerationTokens += estimateDeltaTokens(event.Stream.Delta)
+		return
+	default:
+		return
+	}
+	if delta == "" && !forceStart {
+		return
+	}
+	if stats.StreamStartedAt.IsZero() {
+		stats.StreamStartedAt = time.Now()
+		stats.StreamEndedAt = time.Time{}
+		stats.StreamGenerationTokens = 0
+	}
+	if delta != "" {
+		stats.StreamGenerationTokens += estimateDeltaTokens(delta)
 		elapsed := time.Since(stats.StreamStartedAt).Seconds()
-		if elapsed >= 0.05 {
-			stats.TokensPerSecond = float64(stats.StreamGenerationTokens) / elapsed
+		if speed, ok := effectiveTokensPerSecond(stats.MeasuredOutputTokens, stats.ModelDurationMs, stats.StreamGenerationTokens, elapsed); ok {
+			stats.TokensPerSecond = speed
 		}
 	}
 }
@@ -269,6 +307,7 @@ func (m *tuiModel) recordAgentToolStarted(agentID, toolName string) {
 		stats.Status = "Running"
 	}
 	stats.StreamStartedAt = time.Time{}
+	stats.StreamEndedAt = time.Time{}
 	stats.StreamGenerationTokens = 0
 }
 

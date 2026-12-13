@@ -6,6 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestAgentUsageTotalsOutliveRecentRequestLimit(t *testing.T) {
@@ -105,5 +109,52 @@ func TestUsageRequestUsesEstimateOnlyWhenInputUsageIsMissing(t *testing.T) {
 	}
 	if restored.SessionUsage.Input != 100 || restored.SessionUsage.EstimatedInput != 123 || restored.SessionUsage.Measured != 2 {
 		t.Fatalf("session measured totals = %#v; estimates must not enter totals", restored.SessionUsage)
+	}
+}
+
+func TestOnAgentUsageContextEmitsRequestDurationMs(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	workspace, stateDir := t.TempDir(), t.TempDir()
+	writeSettingsConfig(t, workspace, server.URL)
+	client := openSettingsCore(t, workspace, stateDir)
+	saved, err := client.CreateSession(context.Background(), json.RawMessage("null"))
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	rt, err := client.OpenSessionRuntime(context.Background(), saved.ID)
+	if err != nil {
+		t.Fatalf("OpenSessionRuntime: %v", err)
+	}
+	subCtx, cancel := context.WithCancel(context.Background())
+	events, err := rt.SubscribeEvents(subCtx, 0)
+	if err != nil {
+		cancel()
+		t.Fatalf("SubscribeEvents: %v", err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		for range events {
+		}
+	})
+
+	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: saved.ID, TaskID: "task-1"})
+	ctx = model.WithUsagePurpose(ctx, UsagePurposeMain)
+	ctx = model.WithUsageTiming(ctx, model.UsageTiming{RequestDuration: 425 * time.Millisecond})
+	client.onAgentUsageContext(ctx, model.ResponseUsage{InputTokens: 10, OutputTokens: 85, TotalTokens: 95}, "lead", "primary", "provider-a", "model-a", 0)
+
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case ev := <-events:
+			if ev.Kind == EventUsage {
+				if ev.RequestDurationMs != 425 || ev.Usage.OutputTokens != 85 {
+					t.Fatalf("usage event = %#v, want requestDurationMs=425 outputTokens=85", ev)
+				}
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for EventUsage")
+		}
 	}
 }

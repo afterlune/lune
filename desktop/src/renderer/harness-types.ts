@@ -211,6 +211,7 @@ export interface RuntimeEvent {
   requestChanges?: string[]
   contextWindow?: number
   estimatedInputTokens?: number
+  requestDurationMs?: number
   compaction?: {
     stage?: string
     mode?: string
@@ -253,7 +254,9 @@ export interface LiveAgentRun {
   reasoningText?: string
   outputText?: string
   streamStartedAt?: number
-  streamChars?: number
+  streamTokens?: number
+  modelOutputTokens?: number
+  modelDurationMs?: number
   tokensPerSecond?: number
 }
 

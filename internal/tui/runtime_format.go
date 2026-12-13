@@ -3,10 +3,10 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	core "github.com/afterlune/lune/core"
 )
@@ -170,25 +170,61 @@ func cleanToolInline(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// estimateDeltaTokens estimates token count from an incremental stream delta.
-func estimateDeltaTokens(delta string) int64 {
+// estimateDeltaTokens estimates fractional token count from an incremental stream delta
+// without per-chunk rounding so splitting output across arbitrary SSE chunks stays invariant.
+func estimateDeltaTokens(delta string) float64 {
 	if delta == "" {
 		return 0
 	}
 	var count float64
 	for _, r := range delta {
 		if r >= 0x4e00 && r <= 0x9fff || r >= 0x3400 && r <= 0x4dbf || r >= 0x20000 && r <= 0x2a6df {
-			// CJK characters in modern LLMs average 1.3 to 1.5 tokens
-			count += 1.4
+			count += 0.85
 		} else if r > 127 {
 			count += 1.0
 		} else {
 			count += 0.25
 		}
 	}
-	toks := int64(math.Ceil(count))
-	if toks < 1 {
-		toks = 1
+	return count
+}
+
+const (
+	liveStreamMinElapsed = 0.25
+	liveStreamMinTokens  = 8.0
+)
+
+func resolvedRequestDurationMs(requestDurationMs int64, streamFirst, streamEnd time.Time) int64 {
+	if requestDurationMs > 0 {
+		return requestDurationMs
 	}
-	return toks
+	if streamFirst.IsZero() {
+		return 0
+	}
+	end := streamEnd
+	if end.IsZero() {
+		end = time.Now()
+	}
+	return max(int64(0), end.Sub(streamFirst).Milliseconds())
+}
+
+func effectiveTokensPerSecond(cumOutputTokens, cumDurationMs int64, liveTokens, liveElapsedSec float64) (float64, bool) {
+	if liveTokens <= 0 && liveElapsedSec <= 0 {
+		if cumOutputTokens <= 0 || cumDurationMs < 50 {
+			return 0, false
+		}
+		return float64(cumOutputTokens) / (float64(cumDurationMs) / 1000.0), true
+	}
+	if liveElapsedSec < liveStreamMinElapsed {
+		return 0, false
+	}
+	if cumOutputTokens <= 0 && liveTokens < liveStreamMinTokens {
+		return 0, false
+	}
+	totalTokens := float64(cumOutputTokens) + liveTokens
+	totalSec := float64(cumDurationMs)/1000.0 + liveElapsedSec
+	if totalTokens <= 0 || totalSec < 0.05 {
+		return 0, false
+	}
+	return totalTokens / totalSec, true
 }

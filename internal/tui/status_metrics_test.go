@@ -253,43 +253,129 @@ func TestEffortPickerHorizontalKeysClampAtEnds(t *testing.T) {
 }
 
 func TestEstimateDeltaTokens(t *testing.T) {
-	// Empty delta
 	if got := estimateDeltaTokens(""); got != 0 {
-		t.Fatalf("expected 0 tokens for empty, got %d", got)
+		t.Fatalf("expected 0 tokens for empty, got %v", got)
 	}
 
-	// ASCII English: "Hello world" (11 chars) -> approx 2-5 tokens
-	if got := estimateDeltaTokens("Hello world"); got < 2 || got > 5 {
-		t.Fatalf("expected 2-5 tokens for 'Hello world', got %d", got)
+	// ASCII English: "Hello world" (11 chars * 0.25 = 2.75)
+	if got := estimateDeltaTokens("Hello world"); got < 2.5 || got > 3.0 {
+		t.Fatalf("expected ~2.75 tokens for 'Hello world', got %v", got)
 	}
 
-	// Chinese: "你好世界" (4 chars) -> approx 5-7 tokens (average 1.4 per char)
-	if got := estimateDeltaTokens("你好世界"); got < 5 || got > 7 {
-		t.Fatalf("expected 5-7 tokens for '你好世界', got %d", got)
+	// Chinese: "你好世界" (4 chars * 0.85 = 3.4)
+	if got := estimateDeltaTokens("你好世界"); got < 3.0 || got > 4.0 {
+		t.Fatalf("expected ~3.4 tokens for '你好世界', got %v", got)
+	}
+
+	// Chunk-splitting invariance: splitting 1 rune per SSE chunk must equal whole string.
+	sample := "你好Hello，世界!"
+	var chunked float64
+	for _, r := range sample {
+		chunked += estimateDeltaTokens(string(r))
+	}
+	whole := estimateDeltaTokens(sample)
+	if diff := chunked - whole; diff < -1e-9 || diff > 1e-9 {
+		t.Fatalf("chunked estimate %v != whole %v", chunked, whole)
 	}
 }
 
 func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
 	m.run.running = true
-	// Simulate user submit 5 seconds ago (e.g. prompt overhead, queue, network TTFT)
-	m.run.turnStreamStartTime = time.Now().Add(-5 * time.Second)
 
-	// Stream first token arrives now (100 tokens generated in 0.4s)
-	m.run.streamFirstTokenTime = time.Now().Add(-400 * time.Millisecond)
-
-	// Usage event arrives with 100 output tokens
-	usageEvent := core.Event{
-		Kind: core.EventUsage,
-		Usage: core.Usage{
-			OutputTokens: 100,
+	// 1. tool_started starts stream timer without adding ToolName phantom tokens,
+	//    and bursts shorter than the 250ms warm-up window must not set live speed.
+	res, _ := m.Update(runtimeEventMsg{event: core.Event{
+		Kind:    core.EventModelStream,
+		AgentID: "lead",
+		Stream: &core.ModelStreamEvent{
+			Type:     "tool_started",
+			ToolName: "read_file",
 		},
-	}
-	res, _ := m.Update(runtimeEventMsg{event: usageEvent})
+	}})
 	updated := res.(*tuiModel)
+	if updated.run.streamFirstTokenTime.IsZero() {
+		t.Fatal("tool_started did not initialize streamFirstTokenTime")
+	}
+	if updated.run.streamGenerationTokens != 0 {
+		t.Fatalf("tool_started counted phantom ToolName tokens: %v", updated.run.streamGenerationTokens)
+	}
+	updated.run.streamFirstTokenTime = time.Now().Add(-60 * time.Millisecond)
+	res, _ = updated.Update(runtimeEventMsg{event: core.Event{
+		Kind:    core.EventModelStream,
+		AgentID: "lead",
+		Stream:  &core.ModelStreamEvent{Type: "text_delta", Delta: strings.Repeat("x", 40)},
+	}})
+	updated = res.(*tuiModel)
+	if updated.usage.lastTokensPerSec != 0 {
+		t.Fatalf("expected 60ms burst before 250ms warm-up to leave speed at 0, got %.1f", updated.usage.lastTokensPerSec)
+	}
 
-	// 100 tokens / 0.4s = 250 tok/s! Should NOT be 100 / 5.4s = 18 tok/s!
-	if updated.usage.lastTokensPerSec < 200.0 || updated.usage.lastTokensPerSec > 300.0 {
-		t.Fatalf("expected generation speed ~250 tok/s, got %.1f tok/s", updated.usage.lastTokensPerSec)
+	// 2. Live streaming past 250ms computes speed once >= 8 tokens accumulated.
+	updated.run.streamFirstTokenTime = time.Now().Add(-400 * time.Millisecond)
+	updated.run.streamGenerationTokens = 0
+	res, _ = updated.Update(runtimeEventMsg{event: core.Event{
+		Kind:    core.EventModelStream,
+		AgentID: "lead",
+		Stream:  &core.ModelStreamEvent{Type: "text_delta", Delta: strings.Repeat("abcd", 20)}, // 20 tokens in 0.4s = 50 tok/s
+	}})
+	updated = res.(*tuiModel)
+	if updated.usage.lastTokensPerSec < 40.0 || updated.usage.lastTokensPerSec > 65.0 {
+		t.Fatalf("expected warm live speed ~50 tok/s, got %.1f", updated.usage.lastTokensPerSec)
+	}
+
+	// 3. Multi-round cumulative RequestDurationMs: short read_file tool call + long reasoning reply
+	//    must yield weighted average ~240.6 tok/s rather than spiking to 600+.
+	updated.run.turnOutputTokens = 0
+	updated.run.turnRequestDurationMs = 0
+	res, _ = updated.Update(runtimeEventMsg{event: core.Event{
+		Kind:              core.EventUsage,
+		RequestID:         "req-tool-1",
+		RequestAttempt:    1,
+		RequestDurationMs: 550,
+		Usage:             core.Usage{OutputTokens: 76},
+	}})
+	updated = res.(*tuiModel)
+	if updated.usage.lastTokensPerSec < 137.0 || updated.usage.lastTokensPerSec > 139.0 {
+		t.Fatalf("after tool round 1, speed = %.2f, want ~138.2 tok/s", updated.usage.lastTokensPerSec)
+	}
+	res, _ = updated.Update(runtimeEventMsg{event: core.Event{
+		Kind:              core.EventUsage,
+		RequestID:         "req-reply-2",
+		RequestAttempt:    1,
+		RequestDurationMs: 6000,
+		Usage:             core.Usage{OutputTokens: 1500},
+	}})
+	updated = res.(*tuiModel)
+	// (76 + 1500) / (0.55 + 6.0) = 1576 / 6.55 = 240.61 tok/s
+	if updated.usage.lastTokensPerSec < 240.0 || updated.usage.lastTokensPerSec > 241.5 {
+		t.Fatalf("after reply round 2, cumulative speed = %.2f, want ~240.6 tok/s", updated.usage.lastTokensPerSec)
+	}
+
+	// 4. select_tool_category resets stream timers without resetting turn totals.
+	updated.run.streamFirstTokenTime = time.Now().Add(-10 * time.Second)
+	updated.run.streamEndedAt = time.Now().Add(-9 * time.Second)
+	updated.run.streamGenerationTokens = 25
+	res, _ = updated.Update(runtimeEventMsg{event: core.Event{
+		Kind:    core.EventToolStarted,
+		AgentID: "lead",
+		Tool:    core.ToolCall{ID: "call-cat", Name: "select_tool_category"},
+	}})
+	updated = res.(*tuiModel)
+	if !updated.run.streamFirstTokenTime.IsZero() || !updated.run.streamEndedAt.IsZero() || updated.run.streamGenerationTokens != 0 {
+		t.Fatalf("select_tool_category did not reset lead stream state: first=%v end=%v tokens=%v",
+			updated.run.streamFirstTokenTime, updated.run.streamEndedAt, updated.run.streamGenerationTokens)
+	}
+
+	// 5. EventTaskStarted resets footer speed and turn accumulators for the new turn.
+	res, _ = updated.Update(runtimeEventMsg{event: core.Event{
+		Kind:        core.EventTaskStarted,
+		TaskID:      "task-next",
+		ExecutionID: "exec-next",
+	}})
+	updated = res.(*tuiModel)
+	if updated.usage.lastTokensPerSec != 0 || updated.run.turnOutputTokens != 0 || updated.run.turnRequestDurationMs != 0 {
+		t.Fatalf("EventTaskStarted did not reset turn throughput: speed=%v out=%d durMs=%d",
+			updated.usage.lastTokensPerSec, updated.run.turnOutputTokens, updated.run.turnRequestDurationMs)
 	}
 }

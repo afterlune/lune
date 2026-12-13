@@ -3,6 +3,7 @@ package agentruntime
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
@@ -18,6 +19,14 @@ type UsageTrackingRequester struct {
 	providerName    string
 	modelName       string
 	maxOutputTokens int64
+	now             func() time.Time
+}
+
+func (r *UsageTrackingRequester) currentTime() time.Time {
+	if r != nil && r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 func (r *UsageTrackingRequester) PromptCacheCapabilities(modelID string) model.PromptCacheCapabilities {
@@ -33,12 +42,15 @@ func (r *UsageTrackingRequester) CreateResponse(ctx context.Context, request mod
 	if err != nil {
 		return nil, err
 	}
+	startedAt := r.currentTime()
 	response, err := r.inner.CreateResponse(ctx, request)
+	finishedAt := r.currentTime()
 	r.settleTokens(ctx, reservation, response, err)
 	if err == nil && budgetLimited && responseIncompleteForOutputLimit(response) {
 		err = model.ErrTokenBudgetExceeded
 	}
-	r.observeUsage(ctx, request, response, err)
+	timedCtx := model.WithUsageTiming(ctx, model.UsageTiming{RequestDuration: max(0, finishedAt.Sub(startedAt))})
+	r.observeUsage(timedCtx, request, response, err)
 	return response, err
 }
 
@@ -51,9 +63,12 @@ func (r *UsageTrackingRequester) CompactResponse(ctx context.Context, request mo
 	if err != nil {
 		return nil, err
 	}
+	startedAt := r.currentTime()
 	response, err := compactor.CompactResponse(ctx, request)
+	finishedAt := r.currentTime()
 	r.settleTokens(ctx, reservation, response, err)
-	r.observeUsage(ctx, request, response, err)
+	timedCtx := model.WithUsageTiming(ctx, model.UsageTiming{RequestDuration: max(0, finishedAt.Sub(startedAt))})
+	r.observeUsage(timedCtx, request, response, err)
 	return response, err
 }
 
@@ -66,12 +81,15 @@ func (r *UsageTrackingRequester) StreamResponse(ctx context.Context, request mod
 	if err != nil {
 		return nil, err
 	}
+	startedAt := r.currentTime()
 	response, err := streaming.StreamResponse(ctx, request, emit)
+	finishedAt := r.currentTime()
 	r.settleTokens(ctx, reservation, response, err)
 	if err == nil && budgetLimited && responseIncompleteForOutputLimit(response) {
 		err = model.ErrTokenBudgetExceeded
 	}
-	r.observeUsage(ctx, request, response, err)
+	timedCtx := model.WithUsageTiming(ctx, model.UsageTiming{RequestDuration: max(0, finishedAt.Sub(startedAt))})
+	r.observeUsage(timedCtx, request, response, err)
 	return response, err
 }
 

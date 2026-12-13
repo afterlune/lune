@@ -1,6 +1,9 @@
 package model
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type UsagePurpose string
 
@@ -23,4 +26,26 @@ func UsagePurposeFromContext(ctx context.Context) UsagePurpose {
 	}
 	purpose, _ := ctx.Value(usagePurposeContextKey{}).(UsagePurpose)
 	return purpose
+}
+
+// UsageTiming records measured full request execution timing for a single model call,
+// excluding tool execution, approval waits, and persistence overhead.
+type UsageTiming struct {
+	RequestDuration time.Duration
+}
+
+type usageTimingContextKey struct{}
+
+// WithUsageTiming attaches model call generation timing to ctx.
+func WithUsageTiming(ctx context.Context, timing UsageTiming) context.Context {
+	return context.WithValue(ctx, usageTimingContextKey{}, timing)
+}
+
+// UsageTimingFromContext retrieves model call generation timing from ctx.
+func UsageTimingFromContext(ctx context.Context) UsageTiming {
+	if ctx == nil {
+		return UsageTiming{}
+	}
+	timing, _ := ctx.Value(usageTimingContextKey{}).(UsageTiming)
+	return timing
 }

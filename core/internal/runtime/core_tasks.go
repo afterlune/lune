@@ -446,7 +446,7 @@ func (c *Core) onUsage(usage model.ResponseUsage) {
 }
 
 func (c *Core) onAgentUsage(usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64) {
-	c.onAgentUsageForTask(c.State(), usage, agentID, profile, provider, modelID, estimatedInputTokens, "", model.RequestTrace{})
+	c.onAgentUsageForTask(c.State(), usage, agentID, profile, provider, modelID, estimatedInputTokens, "", model.RequestTrace{}, model.UsageTiming{})
 }
 
 func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64) {
@@ -456,10 +456,10 @@ func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsag
 		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID}
 	}
 	state.leaseEpoch, _ = storage.LeaseEpochFromContext(ctx)
-	c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelID, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx))
+	c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelID, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
 }
 
-func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64, purpose UsagePurpose, trace model.RequestTrace) {
+func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64, purpose UsagePurpose, trace model.RequestTrace, timing model.UsageTiming) {
 	totalTokens := usage.TotalTokens
 	if totalTokens <= 0 {
 		totalTokens = usage.InputTokens + usage.OutputTokens
@@ -488,7 +488,8 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 	}
 	c.emitWithContext(ctx, Event{RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, Kind: EventUsage, SessionID: state.SessionID, TaskID: state.TaskID, ExecutionID: state.ExecutionID, Usage: value,
 		AgentID: agentID, UsagePurpose: purpose, ModelProfile: profile, Provider: provider, Model: modelID, ContextWindow: contextWindow,
-		EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens)})
+		EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens),
+		RequestDurationMs:    max(int64(0), timing.RequestDuration.Milliseconds())})
 }
 
 func (c *Core) requestApprovalDecision(ctx context.Context, request tool.PermissionRequest) publictool.ApprovalDecision {

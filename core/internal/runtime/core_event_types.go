@@ -83,6 +83,7 @@ type Event struct {
 	BudgetReason         BudgetReason              `json:"budgetReason,omitempty"`
 	ContextWindow        int64                     `json:"contextWindow,omitempty"`
 	EstimatedInputTokens int64                     `json:"estimatedInputTokens,omitempty"`
+	RequestDurationMs    int64                     `json:"requestDurationMs,omitempty"`
 	Tool                 ToolCall                  `json:"tool,omitempty"`
 	Usage                Usage                     `json:"usage,omitempty"`
 	UsagePurpose         UsagePurpose              `json:"usagePurpose,omitempty"`

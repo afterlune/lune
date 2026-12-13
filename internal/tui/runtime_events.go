@@ -256,11 +256,23 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.run.runningExecution = execID
 		m.run.taskActivity = ""
 		m.run.taskStartedAt = time.Now()
+		m.run.streamFirstTokenTime = time.Time{}
+		m.run.streamEndedAt = time.Time{}
+		m.run.streamGenerationTokens = 0
+		m.run.turnOutputTokens = 0
+		m.run.turnRequestDurationMs = 0
+		m.usage.setSpeed(0)
 		main := m.ensureAgentMetrics("lead")
 		main.Status = "Running"
 		main.Activity = "Starting"
 		main.StartedAt = m.run.taskStartedAt
 		main.Duration = 0
+		main.StreamStartedAt = time.Time{}
+		main.StreamEndedAt = time.Time{}
+		main.StreamGenerationTokens = 0
+		main.MeasuredOutputTokens = 0
+		main.ModelDurationMs = 0
+		main.TokensPerSecond = 0
 		for i := len(m.entries) - 1; i >= 0; i-- {
 			if m.entries[i].Kind == KindUser {
 				main.Task = compactAgentTask(m.entries[i].Text)
@@ -307,40 +319,31 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			if m.run.reasoningStartTime.IsZero() {
 				m.run.reasoningStartTime = time.Now()
 			}
-			if m.run.streamFirstTokenTime.IsZero() {
-				m.run.streamFirstTokenTime = time.Now()
-				m.run.streamGenerationTokens = 0
-			}
 			m.run.thinking = true
 			m.run.appendReasoningDelta(event.Stream.Delta)
-			if event.Stream.Delta != "" {
-				toks := estimateDeltaTokens(event.Stream.Delta)
-				m.run.streamGenerationTokens += toks
-				elapsed := time.Since(m.run.streamFirstTokenTime).Seconds()
-				if elapsed >= 0.05 {
-					m.usage.setSpeed(float64(m.run.streamGenerationTokens) / elapsed)
-				}
-			}
+			m.recordLeadStreamProgress(event.Stream.Delta, false)
 			m.markStreamDirty()
 
 		case "text_delta", "":
 			if m.run.currentReasoningText != "" {
 				m.flushReasoningEntry()
 			}
-			if m.run.streamFirstTokenTime.IsZero() {
-				m.run.streamFirstTokenTime = time.Now()
-				m.run.streamGenerationTokens = 0
-			}
 			if event.Stream.Delta != "" {
 				m.run.thinking = false
 				m.run.appendStreamDelta(event.Stream.Delta)
-				toks := estimateDeltaTokens(event.Stream.Delta)
-				m.run.streamGenerationTokens += toks
-				elapsed := time.Since(m.run.streamFirstTokenTime).Seconds()
-				if elapsed >= 0.05 {
-					m.usage.setSpeed(float64(m.run.streamGenerationTokens) / elapsed)
-				}
+				m.recordLeadStreamProgress(event.Stream.Delta, false)
 				m.markStreamDirty()
+			}
+
+		case "tool_started":
+			m.recordLeadStreamProgress("", true)
+
+		case "tool_arguments_delta":
+			m.recordLeadStreamProgress(event.Stream.Delta, false)
+
+		case "completed", "failed":
+			if !m.run.streamFirstTokenTime.IsZero() && m.run.streamEndedAt.IsZero() {
+				m.run.streamEndedAt = time.Now()
 			}
 		}
 
@@ -354,17 +357,31 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.upsertSubagentEntry(event.AgentID, event.AgentName, event.AgentRole, false, 0)
 
 	case core.EventToolStarted:
-		if strings.EqualFold(event.Tool.Name, "select_tool_category") {
-			return m, nil
-		}
 		agentID := strings.TrimSpace(event.AgentID)
 		if agentID != "" && agentID != "lead" {
+			if stats := m.agentMetric(agentID); stats != nil {
+				stats.StreamStartedAt = time.Time{}
+				stats.StreamEndedAt = time.Time{}
+				stats.StreamGenerationTokens = 0
+			}
+			if strings.EqualFold(event.Tool.Name, "select_tool_category") {
+				return m, nil
+			}
 			m.recordAgentToolStarted(agentID, event.Tool.Name)
 			m.recordSubagentToolStarted(agentID, event.AgentName, event.AgentRole, event.Tool.Name, string(event.Tool.Arguments))
 			return m, nil
 		}
 		m.run.streamFirstTokenTime = time.Time{}
+		m.run.streamEndedAt = time.Time{}
 		m.run.streamGenerationTokens = 0
+		if stats := m.agentMetric("lead"); stats != nil {
+			stats.StreamStartedAt = time.Time{}
+			stats.StreamEndedAt = time.Time{}
+			stats.StreamGenerationTokens = 0
+		}
+		if strings.EqualFold(event.Tool.Name, "select_tool_category") {
+			return m, nil
+		}
 		m.recordAgentToolStarted("lead", event.Tool.Name)
 		m.flushReasoningEntry()
 		m.flushStreamTextEntry()
@@ -635,17 +652,20 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			if strings.TrimSpace(event.AgentID) != "" || isLeadMainUsage(event.AgentID, event.UsagePurpose) {
 				m.recordAgentUsage(event, current)
 			}
-			if current && isLeadMainUsage(event.AgentID, event.UsagePurpose) && event.Usage.OutputTokens > 0 {
-				var elapsed float64
-				if !m.run.streamFirstTokenTime.IsZero() {
-					elapsed = time.Since(m.run.streamFirstTokenTime).Seconds()
-				} else if !m.run.turnStreamStartTime.IsZero() {
-					elapsed = time.Since(m.run.turnStreamStartTime).Seconds()
-				}
-				if elapsed >= 0.05 {
-					m.usage.setSpeed(float64(event.Usage.OutputTokens) / elapsed)
+			if current && isLeadMainUsage(event.AgentID, event.UsagePurpose) {
+				if event.Usage.OutputTokens > 0 {
+					durMs := resolvedRequestDurationMs(event.RequestDurationMs, m.run.streamFirstTokenTime, m.run.streamEndedAt)
+					if durMs > 0 {
+						m.run.turnOutputTokens += event.Usage.OutputTokens
+						m.run.turnRequestDurationMs += durMs
+					}
+					if speed, ok := effectiveTokensPerSecond(m.run.turnOutputTokens, m.run.turnRequestDurationMs, 0, 0); ok {
+						m.usage.setSpeed(speed)
+					}
 				}
 				m.run.streamFirstTokenTime = time.Time{}
+				m.run.streamEndedAt = time.Time{}
+				m.run.streamGenerationTokens = 0
 			}
 		}
 		if current && isLeadMainUsage(event.AgentID, event.UsagePurpose) {
@@ -722,4 +742,23 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	}
 
 	return m, nil
+}
+
+func (m *tuiModel) recordLeadStreamProgress(delta string, forceStart bool) {
+	if delta == "" && !forceStart {
+		return
+	}
+	if m.run.streamFirstTokenTime.IsZero() {
+		m.run.streamFirstTokenTime = time.Now()
+		m.run.streamEndedAt = time.Time{}
+		m.run.streamGenerationTokens = 0
+	}
+	if delta == "" {
+		return
+	}
+	m.run.streamGenerationTokens += estimateDeltaTokens(delta)
+	elapsed := time.Since(m.run.streamFirstTokenTime).Seconds()
+	if speed, ok := effectiveTokensPerSecond(m.run.turnOutputTokens, m.run.turnRequestDurationMs, m.run.streamGenerationTokens, elapsed); ok {
+		m.usage.setSpeed(speed)
+	}
 }

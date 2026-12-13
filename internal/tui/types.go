@@ -111,8 +111,11 @@ type agentRuntimeMetrics struct {
 	ToolCount              int
 	ContextInputTokens     int64
 	TokensPerSecond        float64
+	MeasuredOutputTokens   int64
+	ModelDurationMs        int64
 	StreamStartedAt        time.Time
-	StreamGenerationTokens int64
+	StreamEndedAt          time.Time
+	StreamGenerationTokens float64
 	StartedAt              time.Time
 	Duration               time.Duration
 }
