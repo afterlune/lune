@@ -106,6 +106,12 @@ func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandbox
 		}
 	}
 
+	if policy.ReadOnlyWorkspace {
+		if err := writeSeatbeltPathRule(&b, "file-read* file-map-executable", paths.Workspace, false); err != nil {
+			return "", err
+		}
+	}
+
 	writePaths := []string{paths.TempDir}
 	if !policy.ReadOnlyWorkspace {
 		writePaths = append(writePaths, paths.Workspace)

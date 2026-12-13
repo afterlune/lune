@@ -22,7 +22,7 @@
 }
 ```
 
-stdio commands run directly, without a shell. The server inherits the current Lune process environment, which `env` then overrides. HTTP servers use MCP `2026-07-28` Streamable HTTP: every request is a separate POST that accepts JSON and request-scoped SSE responses; Lune does not send `initialize` and does not fall back to the older HTTP+SSE protocol.
+stdio commands run directly, without a shell. The server inherits the current Lune process environment, which `env` then overrides. Both stdio and Streamable HTTP servers use the standard MCP `2025-11-25` handshake (`initialize` + `notifications/initialized`) before `tools/list`, track `Mcp-Session-Id` with best-effort `DELETE` on disconnect, and dynamically refresh tools upon receiving `notifications/tools/list_changed`. HTTP requests accept JSON and request-scoped SSE responses without falling back to the legacy HTTP+SSE protocol.
 
 ## Management
 

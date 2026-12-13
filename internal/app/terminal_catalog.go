@@ -32,7 +32,7 @@ func newTerminalCatalog(store *settings.Store, manager *modelauth.Manager, base 
 	cat := &terminalCatalog{base: base, store: store, manager: manager, providers: map[string]model.ProviderConfig{}, models: map[string][]settings.ProviderModelInfo{}}
 	for name, p := range base.Models.Providers {
 		switch p.Protocol {
-		case "responses", "anthropic-messages", "gemini-native":
+		case "responses", "chat-completions", "anthropic-messages", "gemini-native":
 		default:
 			continue
 		}

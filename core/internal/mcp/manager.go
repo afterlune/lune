@@ -76,6 +76,9 @@ type Manager struct {
 type serverInstance struct {
 	retiring          bool // guarded by the manager mutex
 	probing           bool // guarded by the manager mutex
+	connecting        bool // guarded by the manager mutex
+	refreshing        bool // guarded by the manager mutex
+	refreshPending    bool // guarded by the manager mutex
 	identity          string
 	client            transport
 	tools             []*remoteTool

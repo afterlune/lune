@@ -35,6 +35,10 @@ func TestMCPStdioHelper(t *testing.T) {
 		}
 		return
 	}
+	if mode == "fail_with_stderr" {
+		_, _ = os.Stderr.WriteString("fatal config error: missing API token\n")
+		os.Exit(1)
+	}
 	if path := os.Getenv("LUNE_MCP_STDIO_STARTS"); path != "" {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		if err != nil {
@@ -48,6 +52,7 @@ func TestMCPStdioHelper(t *testing.T) {
 		return
 	}
 	var deferred []byte
+	var listCount int
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var request struct {
@@ -57,6 +62,9 @@ func TestMCPStdioHelper(t *testing.T) {
 			Params  map[string]any  `json:"params"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &request) != nil {
+			continue
+		}
+		if len(request.ID) == 0 || strings.HasPrefix(request.Method, "notifications/") {
 			continue
 		}
 		if request.Method == "test/no_response" {
@@ -69,10 +77,28 @@ func TestMCPStdioHelper(t *testing.T) {
 			"override":   os.Getenv("LUNE_MCP_STDIO_OVERRIDE"),
 			"unselected": os.Getenv("LUNE_MCP_STDIO_UNSELECTED"),
 		}
+		if request.Method == "initialize" {
+			result["protocolVersion"] = protocolVersion
+			result["capabilities"] = map[string]any{"tools": map[string]any{"listChanged": true}}
+			result["serverInfo"] = map[string]any{"name": "helper", "version": "1.0"}
+		}
 		marker := os.Getenv("LUNE_MCP_STDIO_EXIT_MARKER")
 		exitAfterResponse := false
+		emitToolsChanged := false
 		if request.Method == "tools/list" {
+			listCount++
 			result["tools"] = []any{map[string]any{"name": "echo", "inputSchema": map[string]any{"type": "object"}}}
+			if mode == "dynamic_tools" {
+				if listCount == 1 {
+					result["tools"] = []any{map[string]any{"name": "first", "inputSchema": map[string]any{"type": "object"}}}
+					emitToolsChanged = true
+				} else {
+					result["tools"] = []any{
+						map[string]any{"name": "first", "inputSchema": map[string]any{"type": "object"}},
+						map[string]any{"name": "second", "inputSchema": map[string]any{"type": "object"}},
+					}
+				}
+			}
 			if mode == "overrides" {
 				var tools []any
 				for _, name := range []string{"read", "start", "status", "stop"} {
@@ -126,6 +152,10 @@ func TestMCPStdioHelper(t *testing.T) {
 			deferred = nil
 		}
 		_, _ = os.Stdout.Write(append(response, '\n'))
+		if emitToolsChanged {
+			notice, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+			_, _ = os.Stdout.Write(append(notice, '\n'))
+		}
 		if request.Method == "test/close_input" {
 			_ = os.Stdin.Close()
 			if path := os.Getenv("LUNE_MCP_STDIO_SEEN"); path != "" {
@@ -314,5 +344,55 @@ func TestEncodeHeaderValueProtectsUnsafeValues(t *testing.T) {
 	}
 	if got := encodeHeaderValue("=?base64?literal?="); got == "=?base64?literal?=" {
 		t.Fatal("sentinel-looking literal was not encoded")
+	}
+}
+
+func TestStdioDynamicToolsListChangedRefreshesRegistry(t *testing.T) {
+	registry := testRegistry(t)
+	manager, err := NewManager(Options{
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
+		Servers: map[string]projectconfig.MCPServerConfig{"dyn": {
+			Transport: projectconfig.MCPTransportStdio, Command: os.Args[0],
+			Args: []string{"-test.run=^TestMCPStdioHelper$"},
+			Env:  map[string]string{"LUNE_MCP_STDIO_HELPER": "1", "LUNE_MCP_STDIO_MODE": "dynamic_tools"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(context.Background())
+	if err := manager.Enable("dyn"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if defs := registry.DefinitionsForCategory("mcp:dyn"); len(defs) == 2 {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("tools did not refresh on notifications/tools/list_changed: %#v", registry.DefinitionsForCategory("mcp:dyn"))
+}
+
+func TestStdioStartupFailureIncludesStderr(t *testing.T) {
+	registry := testRegistry(t)
+	manager, err := NewManager(Options{
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
+		Servers: map[string]projectconfig.MCPServerConfig{"broken": {
+			Transport: projectconfig.MCPTransportStdio, Command: os.Args[0],
+			Args: []string{"-test.run=^TestMCPStdioHelper$"},
+			Env:  map[string]string{"LUNE_MCP_STDIO_HELPER": "1", "LUNE_MCP_STDIO_MODE": "fail_with_stderr"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(context.Background())
+	err = manager.Enable("broken")
+	if err == nil {
+		t.Fatal("expected broken stdio server Enable to fail")
+	}
+	if !strings.Contains(err.Error(), "missing API token") {
+		t.Fatalf("error = %v, want stderr snippet 'missing API token'", err)
 	}
 }

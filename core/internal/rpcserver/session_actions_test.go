@@ -251,6 +251,10 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 			})
 		}
 		switch rpcReq.Method {
+		case "initialize":
+			writeResult(map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}})
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			writeResult(map[string]any{"tools": []any{}})
 		case "prompts/list":

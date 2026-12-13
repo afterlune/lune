@@ -26,7 +26,14 @@ func TestManagerLifecycleChangeCancelsHostOperations(t *testing.T) {
 					t.Errorf("decode MCP request: %v", err)
 					return
 				}
-				if message.Method == "tools/list" {
+				switch message.Method {
+				case "initialize":
+					writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+					return
+				case "notifications/initialized":
+					writer.WriteHeader(http.StatusAccepted)
+					return
+				case "tools/list":
 					writeTestRPC(writer, message.ID, map[string]any{"tools": []any{}})
 					return
 				}
@@ -99,7 +106,14 @@ func TestManagerHostOperationPreservesCallerCancellation(t *testing.T) {
 			t.Errorf("decode MCP request: %v", err)
 			return
 		}
-		if message.Method == "tools/list" {
+		switch message.Method {
+		case "initialize":
+			writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+			return
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
 			writeTestRPC(writer, message.ID, map[string]any{"tools": []any{}})
 			return
 		}
@@ -204,7 +218,14 @@ func TestManagerDisableCancelsEveryHostOperationForOnlyThatServer(t *testing.T) 
 				t.Errorf("decode MCP request: %v", err)
 				return
 			}
-			if message.Method == "tools/list" {
+			switch message.Method {
+			case "initialize":
+				writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+				return
+			case "notifications/initialized":
+				writer.WriteHeader(http.StatusAccepted)
+				return
+			case "tools/list":
 				writeTestRPC(writer, message.ID, map[string]any{"tools": []any{}})
 				return
 			}

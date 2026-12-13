@@ -68,7 +68,7 @@ export type DesktopConnectionOptions =
 
 export type ProviderTestInput = {
   provider: string
-  protocol: 'responses' | 'anthropic-messages'
+  protocol: 'responses' | 'chat-completions' | 'anthropic-messages'
   baseURL: string
   apiKey?: string
   apiKeyEnv?: string

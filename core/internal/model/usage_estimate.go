@@ -2,12 +2,13 @@ package model
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode"
 )
 
-// EstimateInputTokens makes a provider-neutral, text-only estimate from the
-// request sent to the provider. Server-reported usage remains authoritative.
-// Image contents and unknown multimodal items are excluded.
+// EstimateInputTokens makes a provider-neutral estimate from the request sent to
+// the provider, including conservative fixed-range estimates for image and audio
+// content parts. Server-reported usage remains authoritative.
 func EstimateInputTokens(request ModelRequest) int64 {
 	estimate := tokenEstimator{}
 	estimate.add(request.Instructions)
@@ -101,7 +102,22 @@ func (estimate *tokenEstimator) addContentPart(part ContentPart) {
 		estimate.add(part.Text)
 	case ReasoningText:
 		estimate.add(part.Text)
-		// Image payloads and unknown parts are deliberately excluded.
+	case InputImage:
+		estimate.flushASCII()
+		if strings.EqualFold(part.Detail, "low") {
+			estimate.tokens += 256
+		} else {
+			estimate.tokens += 1024
+		}
+	case InputAudio:
+		estimate.flushASCII()
+		tokens := int64(len(part.Data)) / 256
+		if tokens < 256 {
+			tokens = 256
+		} else if tokens > 16384 {
+			tokens = 16384
+		}
+		estimate.tokens += tokens
 	}
 }
 

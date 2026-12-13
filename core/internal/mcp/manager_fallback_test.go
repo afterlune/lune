@@ -73,6 +73,10 @@ func TestHTTPOverrideFallsBackAndRecoversWithoutRepeatingCall(t *testing.T) {
 			return
 		}
 		switch message.Method {
+		case "initialize":
+			writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
 				map[string]any{"name": "search", "inputSchema": map[string]any{"type": "object"}},

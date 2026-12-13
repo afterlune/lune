@@ -70,20 +70,24 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 		if message.JSONRPC != "2.0" {
 			t.Errorf("jsonrpc = %q", message.JSONRPC)
 		}
-		var meta map[string]json.RawMessage
-		if err := json.Unmarshal(message.Params["_meta"], &meta); err != nil {
-			t.Errorf("request did not include _meta: %v", err)
-		} else {
-			var caps map[string]json.RawMessage
-			_ = json.Unmarshal(meta["io.modelcontextprotocol/clientCapabilities"], &caps)
-			if _, exists := caps["elicitation"]; !exists {
-				t.Error("client did not declare its elicitation capability")
-			}
-		}
 		if got := request.Header.Get("Mcp-Method"); got != message.Method {
 			t.Errorf("Mcp-Method = %q, body method = %q", got, message.Method)
 		}
 		switch message.Method {
+		case "initialize":
+			var caps map[string]json.RawMessage
+			if err := json.Unmarshal(message.Params["capabilities"], &caps); err != nil {
+				t.Errorf("initialize missing capabilities: %v", err)
+			} else if _, exists := caps["elicitation"]; !exists {
+				t.Error("client did not declare its elicitation capability")
+			}
+			writeTestRPC(writer, message.ID, map[string]any{
+				"protocolVersion": protocolVersion,
+				"capabilities":    map[string]any{"tools": map[string]any{}},
+				"serverInfo":      map[string]any{"name": "docs", "version": "1.0.0"},
+			})
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			writeTestRPC(writer, message.ID, map[string]any{
 				"resultType": "complete",
@@ -200,7 +204,7 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 	if definitions := registry.DefinitionsForCategory("mcp:docs"); len(definitions) != 1 {
 		t.Fatalf("reconnect registered duplicate definitions: %#v", definitions)
 	}
-	if strings.Join(calls, ",") != "tools/list,tools/call,resources/read,tools/list" {
+	if strings.Join(calls, ",") != "initialize,notifications/initialized,tools/list,tools/call,resources/read,initialize,notifications/initialized,tools/list" {
 		t.Fatalf("MCP calls = %v", calls)
 	}
 	if err := manager.Disable("docs"); err != nil {
@@ -222,6 +226,10 @@ func TestHTTPManagerOverridesBuiltInWebToolThroughMCP(t *testing.T) {
 			return
 		}
 		switch message.Method {
+		case "initialize":
+			writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			tools := []any{map[string]any{
 				"name": "search_remote", "description": "Search via the configured service",
@@ -371,6 +379,10 @@ func TestHTTPManagerRetriesMRTRWithNewIDAndOpaqueRequestState(t *testing.T) {
 			return
 		}
 		switch message.Method {
+		case "initialize":
+			writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			writeTestRPC(writer, message.ID, map[string]any{"tools": []any{map[string]any{
 				"name": "login", "inputSchema": map[string]any{"type": "object"},
@@ -448,10 +460,17 @@ func TestManagerRegistersPerServerMCPCategories(t *testing.T) {
 			t.Errorf("decode alpha request: %v", err)
 			return
 		}
-		writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
-			map[string]any{"name": "alpha_ping", "inputSchema": map[string]any{"type": "object"}},
-			map[string]any{"name": "alpha_fetch", "inputSchema": map[string]any{"type": "object"}},
-		}})
+		switch message.Method {
+		case "initialize":
+			writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+		default:
+			writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
+				map[string]any{"name": "alpha_ping", "inputSchema": map[string]any{"type": "object"}},
+				map[string]any{"name": "alpha_fetch", "inputSchema": map[string]any{"type": "object"}},
+			}})
+		}
 	}))
 	defer alphaServer.Close()
 
@@ -461,9 +480,16 @@ func TestManagerRegistersPerServerMCPCategories(t *testing.T) {
 			t.Errorf("decode beta request: %v", err)
 			return
 		}
-		writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
-			map[string]any{"name": "beta_click", "inputSchema": map[string]any{"type": "object"}},
-		}})
+		switch message.Method {
+		case "initialize":
+			writeTestRPC(writer, message.ID, map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{}})
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+		default:
+			writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
+				map[string]any{"name": "beta_click", "inputSchema": map[string]any{"type": "object"}},
+			}})
+		}
 	}))
 	defer betaServer.Close()
 
@@ -548,4 +574,87 @@ func outputText(output model.ToolOutput) string {
 		}
 	}
 	return text.String()
+}
+
+func TestHTTPManagerHandshakeSessionAndDelete(t *testing.T) {
+	const sessionID = "sess-2025-123"
+	const negotiatedVersion = "2025-06-18"
+	var sawDelete atomic.Bool
+	var seen []string
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodDelete {
+			if request.Header.Get("Mcp-Session-Id") == sessionID && request.Header.Get("MCP-Protocol-Version") == negotiatedVersion {
+				sawDelete.Store(true)
+			}
+			writer.WriteHeader(http.StatusNoContent)
+			return
+		}
+		var message testRPCRequest
+		if err := json.NewDecoder(request.Body).Decode(&message); err != nil {
+			t.Errorf("decode request: %v", err)
+			return
+		}
+		seen = append(seen, message.Method)
+		if message.Method != "initialize" {
+			if got := request.Header.Get("Mcp-Session-Id"); got != sessionID {
+				t.Errorf("%s Mcp-Session-Id = %q, want %q", message.Method, got, sessionID)
+			}
+			if got := request.Header.Get("MCP-Protocol-Version"); got != negotiatedVersion {
+				t.Errorf("%s MCP-Protocol-Version = %q, want %q", message.Method, got, negotiatedVersion)
+			}
+		}
+		switch message.Method {
+		case "initialize":
+			writer.Header().Set("Mcp-Session-Id", sessionID)
+			writeTestRPC(writer, message.ID, map[string]any{
+				"protocolVersion": negotiatedVersion,
+				"capabilities":    map[string]any{"tools": map[string]any{"listChanged": true}},
+				"serverInfo":      map[string]any{"name": "session-srv", "version": "1.0"},
+			})
+		case "notifications/initialized":
+			if len(message.ID) != 0 {
+				t.Errorf("notification unexpectedly carried ID %s", message.ID)
+			}
+			writer.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			writeTestRPC(writer, message.ID, map[string]any{"tools": []any{
+				map[string]any{"name": "ping", "inputSchema": map[string]any{"type": "object"}},
+			}})
+		case "tools/call":
+			writeTestRPC(writer, message.ID, map[string]any{
+				"content": []any{map[string]any{"type": "text", "text": "pong"}},
+			})
+		default:
+			t.Errorf("unexpected method %q", message.Method)
+		}
+	}))
+	defer server.Close()
+
+	registry := testRegistry(t)
+	manager, err := NewManager(Options{
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
+		Servers: map[string]projectconfig.MCPServerConfig{"session": {Transport: projectconfig.MCPTransportStreamableHTTP, URL: server.URL}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close(context.Background())
+	if err := manager.Enable("session"); err != nil {
+		t.Fatal(err)
+	}
+	definition := registry.DefinitionsForCategory("mcp:session")[0].(model.FunctionTool)
+	out := registry.ExecuteCall(context.Background(), model.OutputFunctionCall{CallID: "call-ping", Name: definition.Name, Arguments: `{}`})
+	if !strings.Contains(outputText(out.Output), "pong") {
+		t.Fatalf("unexpected tool output: %#v", out.Output)
+	}
+	if err := manager.Disable("session"); err != nil {
+		t.Fatal(err)
+	}
+	if !sawDelete.Load() {
+		t.Fatal("Disable did not send HTTP DELETE for active Mcp-Session-Id")
+	}
+	if strings.Join(seen, ",") != "initialize,notifications/initialized,tools/list,tools/call" {
+		t.Fatalf("RPC sequence = %v", seen)
+	}
 }

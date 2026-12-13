@@ -19,7 +19,7 @@ import (
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 )
 
-const protocolVersion = "2026-07-28"
+const protocolVersion = "2025-11-25"
 
 const requestTimeout = 5 * time.Minute
 
@@ -30,9 +30,16 @@ type rpcRequest struct {
 	Params  map[string]any `json:"params"`
 }
 
+type rpcNotification struct {
+	JSONRPC string         `json:"jsonrpc"`
+	Method  string         `json:"method"`
+	Params  map[string]any `json:"params,omitempty"`
+}
+
 type rpcResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method,omitempty"`
 	Result  json.RawMessage `json:"result"`
 	Error   *rpcError       `json:"error"`
 }
@@ -44,6 +51,9 @@ type rpcError struct {
 
 type transport interface {
 	Request(context.Context, string, map[string]any, string, []headerBinding) (json.RawMessage, error)
+	Notify(context.Context, string, map[string]any) error
+	SetProtocolVersion(string)
+	SetNotificationHandler(func(string))
 	Close() error
 }
 
@@ -54,14 +64,7 @@ type clientInfo struct {
 
 func requestParams(params map[string]any) map[string]any {
 	if params == nil {
-		params = make(map[string]any)
-	}
-	params["_meta"] = map[string]any{
-		"io.modelcontextprotocol/protocolVersion": protocolVersion,
-		"io.modelcontextprotocol/clientInfo":      clientInfo{Name: "Lune", Version: "0.1.0"},
-		"io.modelcontextprotocol/clientCapabilities": map[string]any{
-			"elicitation": map[string]any{"form": map[string]any{}, "url": map[string]any{}},
-		},
+		return map[string]any{}
 	}
 	return params
 }
@@ -89,6 +92,11 @@ type httpTransport struct {
 	oauthMu           sync.Mutex
 	oauth             *oauthRecord
 	oauthLoaded       bool
+	sessionMu         sync.RWMutex
+	sessionID         string
+	protocolVersion   string
+	notifyMu          sync.RWMutex
+	onNotification    func(string)
 }
 
 func newHTTPTransport(serverName string, config projectconfig.MCPServerConfig, browser BrowserOpener, credentials CredentialStorage) *httpTransport {
@@ -100,8 +108,60 @@ func newHTTPTransport(serverName string, config projectconfig.MCPServerConfig, b
 	}
 	return &httpTransport{
 		endpoint: config.URL, serverName: serverName, clientMetadataURL: config.ClientMetadataURL,
-		browser: browser, credentials: credentials,
+		browser: browser, credentials: credentials, protocolVersion: protocolVersion,
 		client: &http.Client{Timeout: requestTimeout, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }},
+	}
+}
+
+func (client *httpTransport) SetProtocolVersion(version string) {
+	if strings.TrimSpace(version) == "" {
+		return
+	}
+	client.sessionMu.Lock()
+	client.protocolVersion = version
+	client.sessionMu.Unlock()
+}
+
+func (client *httpTransport) currentProtocolVersion() string {
+	client.sessionMu.RLock()
+	version := client.protocolVersion
+	client.sessionMu.RUnlock()
+	if version == "" {
+		return protocolVersion
+	}
+	return version
+}
+
+func (client *httpTransport) currentSessionID() string {
+	client.sessionMu.RLock()
+	id := client.sessionID
+	client.sessionMu.RUnlock()
+	return id
+}
+
+func (client *httpTransport) captureSessionID(response *http.Response) {
+	if response == nil {
+		return
+	}
+	if id := strings.TrimSpace(response.Header.Get("Mcp-Session-Id")); id != "" {
+		client.sessionMu.Lock()
+		client.sessionID = id
+		client.sessionMu.Unlock()
+	}
+}
+
+func (client *httpTransport) SetNotificationHandler(handler func(string)) {
+	client.notifyMu.Lock()
+	client.onNotification = handler
+	client.notifyMu.Unlock()
+}
+
+func (client *httpTransport) emitNotification(method string) {
+	client.notifyMu.RLock()
+	handler := client.onNotification
+	client.notifyMu.RUnlock()
+	if handler != nil && method != "" {
+		handler(method)
 	}
 }
 
@@ -111,13 +171,63 @@ func (client *httpTransport) Request(ctx context.Context, method string, params 
 	if err != nil {
 		return nil, err
 	}
-	var token *oauthRecord
-	client.oauthMu.Lock()
-	if client.oauthLoaded && client.oauth != nil {
-		copy := *client.oauth
-		token = &copy
+	response, err := client.doAuthenticatedPost(ctx, body, method, name, bindings, params)
+	if err != nil {
+		return nil, err
 	}
-	client.oauthMu.Unlock()
+	defer response.Body.Close()
+	contentType := strings.ToLower(response.Header.Get("Content-Type"))
+	switch {
+	case strings.Contains(contentType, "application/json"):
+		var rpc rpcResponse
+		if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&rpc); err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				err = errors.Join(errHTTPUnavailable, err)
+			}
+			return nil, fmt.Errorf("decode MCP HTTP response: %w", err)
+		}
+		if !rpcIDMatches(rpc.ID, id) {
+			return nil, errors.New("MCP HTTP server returned a mismatched JSON-RPC ID")
+		}
+		return responseResult(rpc)
+	case strings.Contains(contentType, "text/event-stream"):
+		return readSSE(io.LimitReader(response.Body, 32<<20), id, client.emitNotification)
+	default:
+		return nil, fmt.Errorf("MCP HTTP server returned unsupported content type %q", contentType)
+	}
+}
+
+func (client *httpTransport) Notify(ctx context.Context, method string, params map[string]any) error {
+	body, err := json.Marshal(rpcNotification{JSONRPC: "2.0", Method: method, Params: params})
+	if err != nil {
+		return err
+	}
+	response, err := client.doAuthenticatedPost(ctx, body, method, "", nil, nil)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	contentType := strings.ToLower(response.Header.Get("Content-Type"))
+	if strings.Contains(contentType, "text/event-stream") {
+		_, _ = readSSE(io.LimitReader(response.Body, 32<<20), 0, client.emitNotification)
+		return nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64*1024))
+	return nil
+}
+
+func (client *httpTransport) currentOAuthToken() *oauthRecord {
+	client.oauthMu.Lock()
+	defer client.oauthMu.Unlock()
+	if !client.oauthLoaded || client.oauth == nil {
+		return nil
+	}
+	copy := *client.oauth
+	return &copy
+}
+
+func (client *httpTransport) doAuthenticatedPost(ctx context.Context, body []byte, method, name string, bindings []headerBinding, params map[string]any) (*http.Response, error) {
+	token := client.currentOAuthToken()
 	response, err := client.post(ctx, body, method, name, bindings, params, token)
 	if err != nil {
 		return nil, fmt.Errorf("MCP HTTP request failed: %w", err)
@@ -155,36 +265,20 @@ func (client *httpTransport) Request(ctx context.Context, method string, params 
 			}
 		}
 	}
-	defer response.Body.Close()
 	switch response.StatusCode {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		_ = response.Body.Close()
 		return nil, fmt.Errorf("%w: status %d", errHTTPUnavailable, response.StatusCode)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		_ = response.Body.Close()
 		if response.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(response.Header.Get("WWW-Authenticate")), "insufficient_scope") {
 			return nil, fmt.Errorf("MCP server requires additional OAuth scopes; run /mcp auth %s", client.serverName)
 		}
 		return nil, fmt.Errorf("MCP HTTP server returned status %d", response.StatusCode)
 	}
-	contentType := strings.ToLower(response.Header.Get("Content-Type"))
-	switch {
-	case strings.Contains(contentType, "application/json"):
-		var rpc rpcResponse
-		if err := json.NewDecoder(io.LimitReader(response.Body, 32<<20)).Decode(&rpc); err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				err = errors.Join(errHTTPUnavailable, err)
-			}
-			return nil, fmt.Errorf("decode MCP HTTP response: %w", err)
-		}
-		if !rpcIDMatches(rpc.ID, id) {
-			return nil, errors.New("MCP HTTP server returned a mismatched JSON-RPC ID")
-		}
-		return responseResult(rpc)
-	case strings.Contains(contentType, "text/event-stream"):
-		return readSSE(io.LimitReader(response.Body, 32<<20), id)
-	default:
-		return nil, fmt.Errorf("MCP HTTP server returned unsupported content type %q", contentType)
-	}
+	client.captureSessionID(response)
+	return response, nil
 }
 
 func (client *httpTransport) post(ctx context.Context, body []byte, method, name string, bindings []headerBinding, params map[string]any, token *oauthRecord) (*http.Response, error) {
@@ -194,7 +288,10 @@ func (client *httpTransport) post(ctx context.Context, body []byte, method, name
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
-	request.Header.Set("MCP-Protocol-Version", protocolVersion)
+	request.Header.Set("MCP-Protocol-Version", client.currentProtocolVersion())
+	if sessionID := client.currentSessionID(); sessionID != "" {
+		request.Header.Set("Mcp-Session-Id", sessionID)
+	}
 	request.Header.Set("Mcp-Method", method)
 	if name != "" {
 		request.Header.Set("Mcp-Name", encodeHeaderValue(name))
@@ -224,25 +321,40 @@ func (client *httpTransport) post(ctx context.Context, body []byte, method, name
 	return response, nil
 }
 
-func readSSE(reader io.Reader, requestID uint64) (json.RawMessage, error) {
+func readSSE(reader io.Reader, requestID uint64, onNotification func(string)) (json.RawMessage, error) {
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 32<<20)
 	var data strings.Builder
 	var final json.RawMessage
+	handleEvent := func(payload string) (json.RawMessage, bool, error) {
+		var message rpcResponse
+		if json.Unmarshal([]byte(payload), &message) != nil {
+			return nil, false, nil
+		}
+		if len(message.ID) == 0 {
+			if message.Method != "" && onNotification != nil {
+				onNotification(message.Method)
+			}
+			return nil, false, nil
+		}
+		if requestID == 0 || !rpcIDMatches(message.ID, requestID) {
+			return nil, true, nil
+		}
+		result, err := responseResult(message)
+		if err != nil {
+			return nil, false, err
+		}
+		return result, false, nil
+	}
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
 			if data.Len() > 0 {
-				var response rpcResponse
-				if json.Unmarshal([]byte(data.String()), &response) == nil && len(response.ID) > 0 {
-					if !rpcIDMatches(response.ID, requestID) {
-						data.Reset()
-						continue
-					}
-					result, err := responseResult(response)
-					if err != nil {
-						return nil, err
-					}
+				result, _, err := handleEvent(data.String())
+				if err != nil {
+					return nil, err
+				}
+				if result != nil {
 					final = result
 				}
 				data.Reset()
@@ -260,13 +372,19 @@ func readSSE(reader io.Reader, requestID uint64) (json.RawMessage, error) {
 		return nil, fmt.Errorf("read MCP SSE response: %w", err)
 	}
 	if data.Len() > 0 {
-		var response rpcResponse
-		if json.Unmarshal([]byte(data.String()), &response) == nil && len(response.ID) > 0 {
-			if !rpcIDMatches(response.ID, requestID) {
-				return nil, errors.New("MCP SSE server returned a mismatched JSON-RPC ID")
-			}
-			return responseResult(response)
+		result, mismatched, err := handleEvent(data.String())
+		if err != nil {
+			return nil, err
 		}
+		if mismatched && len(final) == 0 && requestID > 0 {
+			return nil, errors.New("MCP SSE server returned a mismatched JSON-RPC ID")
+		}
+		if result != nil {
+			return result, nil
+		}
+	}
+	if requestID == 0 {
+		return nil, nil
 	}
 	if len(final) == 0 {
 		return nil, fmt.Errorf("%w: SSE stream ended without a final response", errHTTPUnavailable)
@@ -301,4 +419,36 @@ func encodeHeaderValue(value string) string {
 	return "=?base64?" + base64.StdEncoding.EncodeToString([]byte(value)) + "?="
 }
 
-func (client *httpTransport) Close() error { return nil }
+func (client *httpTransport) Close() error {
+	if client == nil {
+		return nil
+	}
+	client.sessionMu.Lock()
+	sessionID := client.sessionID
+	version := client.protocolVersion
+	client.sessionID = ""
+	client.sessionMu.Unlock()
+	if sessionID == "" {
+		return nil
+	}
+	if version == "" {
+		version = protocolVersion
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, client.endpoint, nil)
+	if err != nil {
+		return nil
+	}
+	request.Header.Set("Mcp-Session-Id", sessionID)
+	request.Header.Set("MCP-Protocol-Version", version)
+	if token := client.currentOAuthToken(); token != nil && token.AccessToken != "" {
+		request.Header.Set("Authorization", "Bearer "+token.AccessToken)
+	}
+	response, err := client.client.Do(request)
+	if err == nil && response != nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		_ = response.Body.Close()
+	}
+	return nil
+}

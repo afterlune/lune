@@ -40,6 +40,11 @@ func newMCPPromptResourceFixture(t *testing.T) (*httptest.Server, string) {
 		}
 		var result any
 		switch message.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}}
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+			return
 		case "tools/list":
 			result = map[string]any{"tools": []any{}}
 		case "prompts/get":

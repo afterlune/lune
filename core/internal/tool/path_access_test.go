@@ -243,3 +243,74 @@ func canonicalTestDir(t *testing.T) string {
 	}
 	return dir
 }
+
+func TestSpillOutputDirAllowsPromptFreeReadOnlyAccessOnly(t *testing.T) {
+	workspace := canonicalTestDir(t)
+	spillDir := canonicalTestDir(t)
+	outside := canonicalTestDir(t)
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", spillDir)
+
+	spillFile := filepath.Join(spillDir, "call-1.log")
+	if err := os.WriteFile(spillFile, []byte("line 1\nline 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, mode := range []PermissionMode{PermissionModeReadOnly, PermissionModeWorkspace} {
+		t.Run(string(mode), func(t *testing.T) {
+			registry, err := NewDefaultRegistry(workspace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer registry.Close()
+			if err := registry.SetPermissionMode(mode); err != nil {
+				t.Fatal(err)
+			}
+			approvals := 0
+			registry.SetPermissionApprovalHandler(func(_ context.Context, _ PermissionRequest) bool {
+				approvals++
+				return false
+			})
+
+			res := registry.Run(context.Background(), "read_file", json.RawMessage(`{"path":`+quoteJSON(spillFile)+`}`))
+			if res.Err != nil || !strings.Contains(res.Output, "line 1") {
+				t.Fatalf("read_file spill output failed: %#v", res)
+			}
+			if approvals != 0 {
+				t.Fatalf("read_file on spill output triggered %d approvals, want 0", approvals)
+			}
+
+			writeRes := registry.Run(context.Background(), "write_file", json.RawMessage(`{"path":`+quoteJSON(filepath.Join(spillDir, "hack.txt"))+`,"content":"x"}`))
+			if writeRes.Err == nil {
+				t.Fatalf("write_file to spill dir unexpectedly succeeded in %s mode", mode)
+			}
+			if mode == PermissionModeWorkspace && approvals != 1 {
+				t.Fatalf("write_file to spill dir triggered %d approvals, want 1", approvals)
+			}
+		})
+	}
+
+	escapeLink := filepath.Join(spillDir, "escape.log")
+	if err := os.Symlink(outsideFile, escapeLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	registry, err := NewDefaultRegistry(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	approvals := 0
+	registry.SetPermissionApprovalHandler(func(_ context.Context, _ PermissionRequest) bool {
+		approvals++
+		return false
+	})
+	if res := registry.Run(context.Background(), "read_file", json.RawMessage(`{"path":`+quoteJSON(escapeLink)+`}`)); res.Err == nil || approvals != 1 {
+		t.Fatalf("symlink escape inside spill dir was not gated: res=%#v approvals=%d", res, approvals)
+	}
+}

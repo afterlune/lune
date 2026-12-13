@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/afterlune/lune/core/internal/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -200,16 +201,91 @@ func BudgetToolOutput(content string, maxBytes int) (string, bool) {
 	return text + "\n\n" + truncation.notice(true, spillToolOutput(content, "")), true
 }
 
+// BudgetModelToolOutput bounds the text content of a single ToolOutput using
+// the default model-visible output limit while preserving non-text parts.
+func BudgetModelToolOutput(ctx context.Context, output model.ToolOutput) (model.ToolOutput, bool) {
+	return budgetToolOutputValue(ctx, output, defaultOutputLimit, false)
+}
+
+// BudgetToolOutputParts bounds the text content of an already-collected
+// ToolOutput by bytes, spilling the overflow and preserving non-text parts.
+func BudgetToolOutputParts(output model.ToolOutput, maxBytes int) (model.ToolOutput, bool) {
+	return budgetToolOutputValue(context.Background(), output, outputLimit{maxLines: outputMaxLines, maxBytes: maxBytes}, true)
+}
+
+// ToolOutputTextBytes returns the total byte size of model-visible text inside output.
+func ToolOutputTextBytes(output model.ToolOutput) int {
+	if output.Text != nil {
+		return len(*output.Text)
+	}
+	total := 0
+	for _, part := range output.Parts {
+		if text, ok := contentPartText(part); ok {
+			total += len(text)
+		}
+	}
+	return total
+}
+
+func budgetToolOutputValue(ctx context.Context, output model.ToolOutput, limit outputLimit, keepTail bool) (model.ToolOutput, bool) {
+	if output.Text != nil {
+		trimmed, truncated := budgetOutput(ctx, *output.Text, limit, keepTail)
+		if !truncated {
+			return output, false
+		}
+		return model.NewToolOutputText(trimmed), true
+	}
+	if len(output.Parts) == 0 {
+		return output, false
+	}
+	texts := make([]string, 0, len(output.Parts))
+	for _, part := range output.Parts {
+		if text, ok := contentPartText(part); ok {
+			texts = append(texts, text)
+		}
+	}
+	if len(texts) == 0 {
+		return output, false
+	}
+	combined := strings.Join(texts, "\n")
+	trimmed, truncated := budgetOutput(ctx, combined, limit, keepTail)
+	if !truncated {
+		return output, false
+	}
+	parts := make([]model.ContentPart, 0, len(output.Parts))
+	inserted := false
+	for _, part := range output.Parts {
+		if _, ok := contentPartText(part); ok {
+			if !inserted {
+				parts = append(parts, model.InputText{Text: trimmed})
+				inserted = true
+			}
+			continue
+		}
+		parts = append(parts, part)
+	}
+	return model.NewToolOutputParts(parts...), true
+}
+
+func contentPartText(part model.ContentPart) (string, bool) {
+	switch value := part.(type) {
+	case model.InputText:
+		return value.Text, true
+	case model.OutputText:
+		return value.Text, true
+	case model.ReasoningText:
+		return value.Text, true
+	default:
+		return "", false
+	}
+}
+
 // spillToolOutput writes the untruncated text to disk and returns its path, or
 // an empty string when the write fails.
 func spillToolOutput(content, identity string) string {
-	dir := strings.TrimSpace(os.Getenv("LUNE_TOOL_OUTPUT_DIR"))
+	dir := toolOutputDir()
 	if dir == "" {
-		base, err := os.UserCacheDir()
-		if err != nil {
-			base = os.TempDir()
-		}
-		dir = filepath.Join(base, "lune", "tool-output")
+		return ""
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return ""
@@ -224,6 +300,18 @@ func spillToolOutput(content, identity string) string {
 		return ""
 	}
 	return path
+}
+
+func toolOutputDir() string {
+	dir := strings.TrimSpace(os.Getenv("LUNE_TOOL_OUTPUT_DIR"))
+	if dir != "" {
+		return dir
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "lune", "tool-output")
 }
 
 func sanitizeOutputName(identity string) string {

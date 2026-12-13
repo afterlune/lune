@@ -106,7 +106,7 @@ interface DraftModelRow {
 interface ProviderPreset {
   id: string
   name: string
-  protocol: 'responses' | 'anthropic-messages'
+  protocol: 'responses' | 'chat-completions' | 'anthropic-messages'
   baseURL: string
   hint: string
   keyPlaceholder: string
@@ -116,8 +116,8 @@ const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   { id: 'openai', name: 'OpenAI', protocol: 'responses', baseURL: 'https://api.openai.com/v1', hint: 'OpenAI Responses API', keyPlaceholder: 'sk-...' },
   { id: 'anthropic', name: 'Anthropic', protocol: 'anthropic-messages', baseURL: 'https://api.anthropic.com', hint: 'Claude Messages API', keyPlaceholder: 'sk-ant-...' },
   { id: 'deepseek', name: 'DeepSeek', protocol: 'responses', baseURL: 'https://api.deepseek.com', hint: 'Responses API', keyPlaceholder: 'sk-...' },
-  { id: 'openrouter', name: 'OpenRouter', protocol: 'responses', baseURL: 'https://openrouter.ai/api/v1', hint: 'Multi-provider Gateway', keyPlaceholder: 'sk-or-...' },
-  { id: 'ollama', name: 'Ollama', protocol: 'responses', baseURL: 'http://127.0.0.1:11434/v1', hint: 'Local OpenAI-compatible', keyPlaceholder: 'ollama' },
+  { id: 'openrouter', name: 'OpenRouter', protocol: 'chat-completions', baseURL: 'https://openrouter.ai/api/v1', hint: 'Multi-provider Gateway', keyPlaceholder: 'sk-or-...' },
+  { id: 'ollama', name: 'Ollama', protocol: 'chat-completions', baseURL: 'http://127.0.0.1:11434/v1', hint: 'Local OpenAI-compatible', keyPlaceholder: 'ollama' },
 ]
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -196,7 +196,9 @@ function makeUniqueId(base: string, taken: Set<string>): string {
 }
 
 function protocolBadge(protocol: string): string {
-  return protocol === 'anthropic-messages' ? 'Anthropic' : 'Responses'
+  if (protocol === 'anthropic-messages') return 'Anthropic'
+  if (protocol === 'chat-completions') return 'Chat Completions'
+  return 'Responses'
 }
 
 export function SettingsModal({
@@ -267,7 +269,7 @@ export function SettingsModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState('')
 
   const [provId, setProvId] = useState('')
-  const [provProtocol, setProvProtocol] = useState<'responses' | 'anthropic-messages'>('responses')
+  const [provProtocol, setProvProtocol] = useState<'responses' | 'chat-completions' | 'anthropic-messages'>('responses')
   const [provBaseURL, setProvBaseURL] = useState('')
   const [provAPIKey, setProvAPIKey] = useState('')
   const [showAPIKey, setShowAPIKey] = useState(false)
@@ -460,7 +462,13 @@ export function SettingsModal({
     setEditorMode('edit')
     setEditingProviderId(name)
     setProvId(name)
-    setProvProtocol(entry.protocol === 'anthropic-messages' ? 'anthropic-messages' : 'responses')
+    setProvProtocol(
+      entry.protocol === 'anthropic-messages'
+        ? 'anthropic-messages'
+        : entry.protocol === 'chat-completions'
+          ? 'chat-completions'
+          : 'responses',
+    )
     setProvBaseURL(entry.baseURL || '')
     setProvAPIKey('')
     setShowAPIKey(false)
@@ -1136,13 +1144,14 @@ export function SettingsModal({
         {(isEdit || addKind === 'custom') && (
           <div className={formGridCls}>
             <label className={formFieldCls}>{t('Protocol')}
-              <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as 'responses' | 'anthropic-messages')}>
+              <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as 'responses' | 'chat-completions' | 'anthropic-messages')}>
                 <option value="responses">OpenAI Responses</option>
+                <option value="chat-completions">OpenAI Chat Completions</option>
                 <option value="anthropic-messages">Anthropic Messages</option>
               </select>
             </label>
             <label className={formFieldCls}>{t('Base URL')}
-              <input required type="url" className={fieldInput} disabled={busy} value={provBaseURL} onChange={(e) => setProvBaseURL(e.target.value)} placeholder={provProtocol === 'responses' ? 'https://api.openai.com/v1' : 'https://api.anthropic.com'} />
+              <input required type="url" className={fieldInput} disabled={busy} value={provBaseURL} onChange={(e) => setProvBaseURL(e.target.value)} placeholder={provProtocol === 'anthropic-messages' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1'} />
             </label>
           </div>
         )}
@@ -1389,8 +1398,9 @@ export function SettingsModal({
             {!isEdit && addKind === 'preset' && (
               <div className={formGridCls}>
                 <label className={formFieldCls}>{t('Protocol')}
-                  <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as 'responses' | 'anthropic-messages')}>
+                  <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as 'responses' | 'chat-completions' | 'anthropic-messages')}>
                     <option value="responses">OpenAI Responses</option>
+                    <option value="chat-completions">OpenAI Chat Completions</option>
                     <option value="anthropic-messages">Anthropic Messages</option>
                   </select>
                 </label>

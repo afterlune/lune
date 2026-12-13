@@ -145,7 +145,26 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			}
 			_ = json.Unmarshal(event.Delta, &delta)
 			stopReason = delta.StopReason
-			response.Usage.OutputTokens = delta.Usage.OutputTokens
+			var usage struct {
+				InputTokens              int64 `json:"input_tokens"`
+				OutputTokens             int64 `json:"output_tokens"`
+				CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+				CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+			}
+			if len(event.Usage) > 0 && json.Unmarshal(event.Usage, &usage) == nil {
+				if usage.OutputTokens > 0 || response.Usage.OutputTokens == 0 {
+					response.Usage.OutputTokens = usage.OutputTokens
+				}
+				if usage.InputTokens > 0 || usage.CacheReadInputTokens > 0 || usage.CacheCreationInputTokens > 0 {
+					response.Usage.InputTokens = usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+					response.Usage.InputTokensDetails = model.TokenInputDetails{
+						CachedTokens:        usage.CacheReadInputTokens,
+						CacheCreationTokens: usage.CacheCreationInputTokens,
+					}
+				}
+			} else if delta.Usage.OutputTokens > 0 {
+				response.Usage.OutputTokens = delta.Usage.OutputTokens
+			}
 			response.Usage.TotalTokens = response.Usage.InputTokens + response.Usage.OutputTokens
 		case "message_stop":
 			if stopReason == "max_tokens" {

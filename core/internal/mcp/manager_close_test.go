@@ -19,7 +19,10 @@ type delayedCloseTransport struct {
 func (*delayedCloseTransport) Request(context.Context, string, map[string]any, string, []headerBinding) (json.RawMessage, error) {
 	return nil, errors.New("unused")
 }
-func (t *delayedCloseTransport) Close() error { t.calls.Add(1); <-t.release; return t.err }
+func (*delayedCloseTransport) Notify(context.Context, string, map[string]any) error { return nil }
+func (*delayedCloseTransport) SetProtocolVersion(string)                            {}
+func (*delayedCloseTransport) SetNotificationHandler(func(string))                  {}
+func (t *delayedCloseTransport) Close() error                                       { t.calls.Add(1); <-t.release; return t.err }
 
 func TestManagerCloseDeadlineRetainsCleanupAndSharesResult(t *testing.T) {
 	for _, hostBlocked := range []bool{true, false} {

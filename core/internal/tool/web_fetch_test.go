@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +121,66 @@ func TestWebFetchToolRespectsTimeout(t *testing.T) {
 	)
 	if result.Err == nil || !strings.Contains(result.Err.Error(), "deadline exceeded") {
 		t.Fatalf("error = %v, want request timeout", result.Err)
+	}
+}
+
+func TestWebFetchBlocksPrivateLoopbackAndMetadataAddresses(t *testing.T) {
+	blocked := []string{
+		"127.0.0.1",
+		"10.0.0.1",
+		"172.16.0.1",
+		"192.168.1.10",
+		"169.254.169.254",
+		"100.64.0.1",
+		"0.0.0.0",
+		"::1",
+		"::ffff:127.0.0.1",
+		"fc00::1",
+		"fe80::1",
+	}
+	for _, raw := range blocked {
+		if !isBlockedWebIP(netip.MustParseAddr(raw)) {
+			t.Errorf("isBlockedWebIP(%q) = false, want true", raw)
+		}
+	}
+	allowed := []string{"1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"}
+	for _, raw := range allowed {
+		if isBlockedWebIP(netip.MustParseAddr(raw)) {
+			t.Errorf("isBlockedWebIP(%q) = true, want false", raw)
+		}
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("default safe WebFetchTool reached loopback test server")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	for _, url := range []string{
+		server.URL,
+		"http://localhost/secret",
+		"http://169.254.169.254/latest/meta-data/",
+	} {
+		result := (WebFetchTool{}).Run(context.Background(), json.RawMessage(`{"url":`+quoteJSON(url)+`}`))
+		if result.Err == nil {
+			t.Fatalf("WebFetchTool allowed restricted URL %q", url)
+		}
+	}
+}
+
+func TestSafeWebClientBlocksUnsafeRedirects(t *testing.T) {
+	safeClient := newSafeWebHTTPClient()
+	for _, target := range []string{
+		"http://127.0.0.1/secret",
+		"http://localhost/secret",
+		"file:///etc/passwd",
+	} {
+		req, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := safeClient.CheckRedirect(req, []*http.Request{req}); err == nil {
+			t.Errorf("CheckRedirect allowed target %q", target)
+		}
 	}
 }

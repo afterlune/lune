@@ -22,7 +22,7 @@
 }
 ```
 
-stdio 命令直接执行，不经过 shell。服务器继承 Lune 当前进程环境，再由 `env` 覆盖。HTTP 服务器使用 MCP `2026-07-28` Streamable HTTP：每个请求单独 POST，接受 JSON 和请求级 SSE 响应；不发送 `initialize`，也不回退旧 HTTP+SSE 协议。
+stdio 命令直接执行，不经过 shell。服务器继承 Lune 当前进程环境，再由 `env` 覆盖。stdio 与 Streamable HTTP 服务器均在 `tools/list` 前执行标准 MCP `2025-11-25` 握手（`initialize` + `notifications/initialized`），HTTP 会记录 `Mcp-Session-Id` 并在断开时尽力发送 `DELETE`，收到 `notifications/tools/list_changed` 时动态刷新工具列表。HTTP 请求接受 JSON 和请求级 SSE 响应，不回退旧 HTTP+SSE 协议。
 
 ## 管理
 

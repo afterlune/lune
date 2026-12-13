@@ -43,7 +43,27 @@ func TestEstimateInputTokensExcludesImagesAndUnknownMultimodalItems(t *testing.T
 	short := EstimateInputTokens(makeRequest("YQ=="))
 	long := EstimateInputTokens(makeRequest(strings.Repeat("A", 1<<20)))
 	if short == 0 || short != long {
-		t.Fatalf("image payload affected text estimate: short=%d long=%d", short, long)
+		t.Fatalf("image/unknown payload length affected token estimate: short=%d long=%d", short, long)
+	}
+	textOnly := EstimateInputTokens(ModelRequest{Input: NewResponseInputItems(
+		InputMessage{Role: RoleUser, Content: NewMessageContentParts(InputText{Text: "What is in this picture?"})},
+	)})
+	lowDetail := EstimateInputTokens(ModelRequest{Input: NewResponseInputItems(
+		InputMessage{Role: RoleUser, Content: NewMessageContentParts(
+			InputText{Text: "What is in this picture?"},
+			InputImage{ImageURL: "data:image/png;base64,YQ==", Detail: "low"},
+		)},
+	)})
+	if lowDetail <= textOnly || short <= lowDetail {
+		t.Fatalf("image token budget unexpected: textOnly=%d lowDetail=%d autoDetail=%d", textOnly, lowDetail, short)
+	}
+	withAudio := EstimateInputTokens(ModelRequest{Input: NewResponseInputItems(
+		InputMessage{Role: RoleUser, Content: NewMessageContentParts(
+			InputAudio{Data: strings.Repeat("A", 1024), Format: "wav"},
+		)},
+	)})
+	if withAudio < 256 || withAudio > 16384 {
+		t.Fatalf("audio token estimate = %d, want [256, 16384]", withAudio)
 	}
 }
 

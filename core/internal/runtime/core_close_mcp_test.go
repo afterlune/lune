@@ -31,7 +31,14 @@ func TestCoreCloseTimeoutKeepsStorageUntilMCPOperationExits(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if request.Method == "tools/list" {
+		switch request.Method {
+		case "initialize":
+			writeHostMCPResult(w, request.ID, map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}})
+			return
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
 			writeHostMCPResult(w, request.ID, map[string]any{"tools": []any{}})
 			return
 		}

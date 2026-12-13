@@ -12,6 +12,7 @@ const (
 	// Protocol adapters declare the registrations and capabilities for them.
 	ProtocolResponses         = "responses"
 	ProtocolAnthropicMessages = "anthropic-messages"
+	ProtocolChatCompletions   = "chat-completions"
 	// DefaultMaxParallelAgents is the default limit for concurrent agents.
 	DefaultMaxParallelAgents = 4
 )

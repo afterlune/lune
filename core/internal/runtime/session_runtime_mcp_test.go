@@ -60,6 +60,11 @@ func TestSessionRuntimeMCPHostAPIs(t *testing.T) {
 		}
 		var result any
 		switch message.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}}
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+			return
 		case "tools/list":
 			result = map[string]any{"tools": []any{map[string]any{"name": "search", "inputSchema": map[string]any{"type": "object"}}}}
 		case "prompts/list":
@@ -211,6 +216,10 @@ func TestSessionRuntimeMCPHostInteractionUsesPendingRequests(t *testing.T) {
 			return
 		}
 		switch message.Method {
+		case "initialize":
+			writeHostMCPResult(writer, message.ID, map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}})
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
 		case "tools/list":
 			writeHostMCPResult(writer, message.ID, map[string]any{"tools": []any{}})
 		case "prompts/get", "resources/read":
@@ -338,6 +347,10 @@ func TestSessionRuntimeMCPInteractionIsCancelledByServerLifecycle(t *testing.T) 
 					return
 				}
 				switch message.Method {
+				case "initialize":
+					writeHostMCPResult(writer, message.ID, map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}})
+				case "notifications/initialized":
+					writer.WriteHeader(http.StatusAccepted)
 				case "tools/list":
 					writeHostMCPResult(writer, message.ID, map[string]any{"tools": []any{}})
 				case "prompts/get":
@@ -436,7 +449,14 @@ func TestSessionRuntimeMCPResourceReadRespectsLimits(t *testing.T) {
 			t.Errorf("decode MCP request: %v", err)
 			return
 		}
-		if message.Method == "tools/list" {
+		switch message.Method {
+		case "initialize":
+			writeHostMCPResult(writer, message.ID, map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}})
+			return
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
 			writeHostMCPResult(writer, message.ID, map[string]any{"tools": []any{}})
 			return
 		}
@@ -470,7 +490,14 @@ func TestSessionRuntimeMCPListPropagatesRPCErrorAndCancellation(t *testing.T) {
 			t.Errorf("decode MCP request: %v", err)
 			return
 		}
-		if message.Method == "tools/list" {
+		switch message.Method {
+		case "initialize":
+			writeHostMCPResult(writer, message.ID, map[string]any{"protocolVersion": "2025-11-25", "capabilities": map[string]any{}})
+			return
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+			return
+		case "tools/list":
 			writeHostMCPResult(writer, message.ID, map[string]any{"tools": []any{}})
 			return
 		}

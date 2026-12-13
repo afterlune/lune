@@ -63,6 +63,11 @@ func TestHostAdapterDiscoversRefreshesAndRevokesTools(t *testing.T) {
 		}
 		var result json.RawMessage
 		switch request.Method {
+		case "initialize":
+			result = json.RawMessage(`{"protocolVersion":"2025-11-25","capabilities":{}}`)
+		case "notifications/initialized":
+			w.WriteHeader(http.StatusAccepted)
+			return
 		case "tools/list":
 			switch revision.Load() {
 			case 0:

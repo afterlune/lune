@@ -96,7 +96,7 @@ func (s *Store) TestWebProvider(ctx context.Context, scope string, input Provide
 	if len(apiKey) > 16*1024 {
 		return nil, errors.New("provider credential is too long")
 	}
-	if protocol != "responses" && protocol != "anthropic-messages" {
+	if protocol != "responses" && protocol != "chat-completions" && protocol != "anthropic-messages" {
 		return nil, errors.New("unsupported provider protocol")
 	}
 	parsed, err := url.Parse(baseURL)

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/afterlune/lune/core/internal/model"
 )
 
 func TestTruncateOutputKeepsShortContentUnchanged(t *testing.T) {
@@ -102,5 +104,35 @@ func TestBudgetOutputLeavesSmallContentAlone(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(dir); err == nil && len(entries) != 0 {
 		t.Fatalf("spill directory should stay empty, got %d entries", len(entries))
+	}
+}
+
+func TestBudgetToolOutputPartsTruncatesTextAndPreservesBinaryParts(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", dir)
+
+	large := strings.Repeat("mcp-line-payload\n", 5000)
+	image := model.InputImage{ImageURL: "data:image/png;base64,AAAA", Detail: "auto"}
+	output := model.NewToolOutputParts(
+		model.InputText{Text: "prefix\n"},
+		image,
+		model.OutputText{Text: large},
+	)
+	trimmed, truncated := BudgetModelToolOutput(context.Background(), output)
+	if !truncated {
+		t.Fatal("expected large Output.Parts text to be truncated")
+	}
+	if len(trimmed.Parts) != 2 {
+		t.Fatalf("parts count = %d, want 2 (1 budgeted text + 1 preserved image)", len(trimmed.Parts))
+	}
+	textPart, ok := trimmed.Parts[0].(model.InputText)
+	if !ok {
+		t.Fatalf("first part type = %T, want InputText", trimmed.Parts[0])
+	}
+	if !strings.Contains(textPart.Text, "Warning: truncated output") || !strings.Contains(textPart.Text, "Full output: ") {
+		t.Fatalf("missing truncation notice in budgeted text: %q", textPart.Text)
+	}
+	if gotImage, ok := trimmed.Parts[1].(model.InputImage); !ok || gotImage != image {
+		t.Fatalf("second part = %#v, want preserved image %#v", trimmed.Parts[1], image)
 	}
 }

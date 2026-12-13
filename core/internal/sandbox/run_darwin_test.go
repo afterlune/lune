@@ -134,6 +134,30 @@ func TestRunDarwinSandboxCancelKillsProcessGroup(t *testing.T) {
 	}
 }
 
+func TestBuildSeatbeltProfileReadOnlyWorkspaceAllowsReadBlocksWrite(t *testing.T) {
+	workspace := "/tmp/lune-ro-workspace"
+	tempDir := "/tmp/lune-ro-tmp"
+	profile, err := buildSeatbeltProfile(publictool.SandboxPolicy{
+		PermissionMode:    "workspace",
+		ReadOnlyWorkspace: true,
+		TempDir:           tempDir,
+	}, resolvedSandboxPaths{
+		Workspace: workspace,
+		TempDir:   tempDir,
+	})
+	if err != nil {
+		t.Fatalf("buildSeatbeltProfile: %v", err)
+	}
+	wantRead := `(allow file-read* file-map-executable (subpath "` + workspace + `"))`
+	if !strings.Contains(profile, wantRead) {
+		t.Fatalf("profile missing read-only workspace rule %q:\n%s", wantRead, profile)
+	}
+	disallowWrite := `(allow file-read* file-write* file-map-executable (subpath "` + workspace + `"))`
+	if strings.Contains(profile, disallowWrite) {
+		t.Fatalf("profile unexpectedly granted write access to read-only workspace:\n%s", profile)
+	}
+}
+
 func shellQuoteForTest(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }

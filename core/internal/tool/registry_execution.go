@@ -188,9 +188,9 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			if publictool.NoInteractiveDecisions(ctx) {
 				return model.InputFunctionCallOutput{}, blocker
 			}
-			return toolCallOutput(call.CallID, Result{Err: blocker}), nil
+			return toolCallOutput(ctx, call.CallID, Result{Err: blocker}), nil
 		}
-		return toolCallOutput(call.CallID, Result{Err: permissionErr}), nil
+		return toolCallOutput(ctx, call.CallID, Result{Err: permissionErr}), nil
 	}
 	metadata, _ := r.ToolMetadata(call.Name)
 	execute := func() model.InputFunctionCallOutput {
@@ -220,7 +220,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: result.Details,
 			Failed: result.Err != nil, Canceled: errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded),
 		})
-		return toolCallOutput(call.CallID, result)
+		return toolCallOutput(ctx, call.CallID, result)
 	}
 	r.mu.RLock()
 	controller := r.callController
@@ -260,15 +260,18 @@ func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool,
 	return next(ctx, inv)
 }
 
-func toolCallOutput(callID string, result Result) model.InputFunctionCallOutput {
+func toolCallOutput(ctx context.Context, callID string, result Result) model.InputFunctionCallOutput {
 	toolOutput := model.NewToolOutputText(result.Text())
 	if result.ModelOutput != nil {
-		toolOutput = *result.ModelOutput
+		toolOutput, _ = BudgetModelToolOutput(ctx, *result.ModelOutput)
 		if result.Err != nil {
+			errPart := model.InputText{Text: "Error: " + result.Err.Error()}
 			if toolOutput.Text != nil {
-				toolOutput = model.NewToolOutputParts(model.InputText{Text: *toolOutput.Text}, model.InputText{Text: "Error: " + result.Err.Error()})
+				toolOutput = model.NewToolOutputParts(model.InputText{Text: *toolOutput.Text}, errPart)
 			} else {
-				toolOutput.Parts = append(toolOutput.Parts, model.InputText{Text: "Error: " + result.Err.Error()})
+				parts := append([]model.ContentPart(nil), toolOutput.Parts...)
+				parts = append(parts, errPart)
+				toolOutput = model.NewToolOutputParts(parts...)
 			}
 		}
 	}

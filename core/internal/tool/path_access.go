@@ -161,7 +161,7 @@ func pathGrantFor(workspace, requested string, kind pathKind, mustExist bool, ac
 	if err != nil {
 		return nil, err
 	}
-	if resolved.internal {
+	if resolved.internal || isToolOutputSpillPath(resolved, kind, access) {
 		return nil, nil
 	}
 	return &publictool.PathGrant{Path: resolved.scope, Access: access}, nil
@@ -175,7 +175,7 @@ func openResolvedToolPath(ctx context.Context, workspace *os.Root, resolved reso
 		}
 		return workspace, func() {}, relative, nil
 	}
-	if !callHasPathGrant(ctx, resolved.scope, access) {
+	if !callHasPathGrant(ctx, resolved.scope, access) && !isToolOutputSpillPath(resolved, pathFile, access) {
 		return nil, nil, "", fmt.Errorf("access to %q requires a session directory grant", resolved.scope)
 	}
 	root, err := os.OpenRoot(resolved.scope)
@@ -197,6 +197,27 @@ func callHasPathGrant(ctx context.Context, scope string, access publictool.PathA
 		return false
 	}
 	return PathGrantAllows([]publictool.PathGrant{grant}, publictool.PathGrant{Path: scope, Access: access})
+}
+
+func isToolOutputSpillPath(resolved resolvedToolPath, kind pathKind, access publictool.PathAccess) bool {
+	if access != publictool.PathRead || (kind != pathFile && kind != pathEntry) {
+		return false
+	}
+	if resolved.info == nil || !resolved.info.Mode().IsRegular() {
+		return false
+	}
+	dir := toolOutputDir()
+	if dir == "" {
+		return false
+	}
+	absDir, err := filepath.Abs(filepath.Clean(dir))
+	if err != nil {
+		return false
+	}
+	if canonical, err := filepath.EvalSymlinks(absDir); err == nil {
+		absDir = canonical
+	}
+	return pathWithin(absDir, resolved.absolute)
 }
 
 func pathGrantRequestForFile(workspace string, raw json.RawMessage, access publictool.PathAccess, mustExist bool) (*publictool.PathGrant, error) {

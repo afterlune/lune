@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -790,5 +791,82 @@ func TestContextOverflowCompactsAndRetriesOnce(t *testing.T) {
 	}
 	if !started || !completed {
 		t.Fatalf("overflow compaction events = %#v", events)
+	}
+}
+
+func TestSingleTurnLongToolLoopCompactsCleanlyWithoutOrphanedCalls(t *testing.T) {
+	items := []model.InputItem{
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Inspect all 20 files and summarize.")},
+	}
+	chunk := strings.Repeat("file content line ", 120) // ~480 tokens per step (< 4096)
+	for i := 0; i < 20; i++ {
+		callID := fmt.Sprintf("call-%02d", i)
+		items = append(items,
+			model.InputFunctionCall{CallID: callID, Name: "read_file", Arguments: `{"path":"a.go"}`},
+			model.InputFunctionCallOutput{Status: "completed", CallID: callID, Output: model.NewToolOutputText(chunk)},
+		)
+	}
+	request := model.ModelRequest{Model: "test-model", Input: model.NewResponseInputItems(items...)}
+	before := model.EstimateInputTokens(request)
+
+	result, err := CompactHistory(context.Background(), request, CompactionOptions{
+		ContextWindow: before + 500, ReserveOutputTokens: 100, Ratio: 0.8,
+	}, func(_ context.Context, _ model.ModelRequest) (string, error) {
+		return "Completed reading files 00-18 cleanly; ready for final step.", nil
+	})
+	if err != nil {
+		t.Fatalf("CompactHistory failed on single-turn loop: %v", err)
+	}
+	if !result.Compacted || result.After >= result.Before/2 {
+		t.Fatalf("unexpected compaction result: %#v", result)
+	}
+	firstMsg, ok := result.Items[0].(model.InputMessage)
+	if !ok || firstMsg.Role != model.RoleUser {
+		t.Fatalf("first item after single-turn compaction = %#v, want original user message", result.Items[0])
+	}
+	openCalls := make(map[string]bool)
+	for _, item := range result.Items {
+		switch value := item.(type) {
+		case model.InputFunctionCall:
+			openCalls[value.CallID] = true
+		case model.InputFunctionCallOutput:
+			if !openCalls[value.CallID] {
+				t.Fatalf("orphaned tool output %q in compacted result", value.CallID)
+			}
+			delete(openCalls, value.CallID)
+		}
+	}
+	if len(openCalls) != 0 {
+		t.Fatalf("orphaned tool calls remained after compaction: %v", openCalls)
+	}
+}
+
+func TestSingleTurnImageToolOutputCompactsWhenExceeded(t *testing.T) {
+	request := model.ModelRequest{Model: "test-model", Input: model.NewResponseInputItems(
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Inspect screenshot")},
+		model.InputFunctionCall{CallID: "call-img", Name: "read_image", Arguments: `{"path":"screen.png"}`},
+		model.InputFunctionCallOutput{
+			ID: "out-img", Status: "completed", CallID: "call-img",
+			Output: model.NewToolOutputParts(
+				model.InputText{Text: "Loaded png"},
+				model.InputImage{ImageURL: "data:image/png;base64,AAAA"},
+				model.InputImage{ImageURL: "data:image/png;base64,BBBB"},
+			),
+		},
+	)}
+	before := model.EstimateInputTokens(request)
+	if before < 2048 {
+		t.Fatalf("estimated tokens for two images = %d, want >= 2048", before)
+	}
+	result, err := CompactHistory(context.Background(), request, CompactionOptions{
+		ContextWindow: before, ReserveOutputTokens: 100, Ratio: 0.8, Force: true, Reason: "manual",
+	}, func(_ context.Context, _ model.ModelRequest) (string, error) {
+		return `{"handoff":"Image inspected.","tool_results":{"call-img":"Login screen showing an enabled Sign In button."}}`, nil
+	})
+	if err != nil {
+		t.Fatalf("CompactHistory failed on multimodal tool output: %v", err)
+	}
+	if !result.Compacted || result.After >= result.Before {
+		t.Fatalf("multimodal compaction failed to shrink context: %#v", result)
 	}
 }

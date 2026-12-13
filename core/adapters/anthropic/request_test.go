@@ -1,6 +1,7 @@
 package anthropic
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -106,5 +107,45 @@ func TestAnthropicImageDecodesCaseInsensitiveEscapedDataURL(t *testing.T) {
 func TestUnauthenticatedRequestOmitsAPIKey(t *testing.T) {
 	if _, present := anthropicHeaders("", "application/json")["x-api-key"]; present {
 		t.Fatal("sent an empty API key")
+	}
+}
+
+func TestReadAnthropicStreamCapturesTopLevelMessageDeltaUsage(t *testing.T) {
+	sse := strings.Join([]string{
+		"event: message_start",
+		`data: {"type":"message_start","message":{"id":"msg_123","model":"claude-sonnet-4","usage":{"input_tokens":100,"cache_read_input_tokens":40,"cache_creation_input_tokens":10}}}`,
+		"",
+		"event: content_block_start",
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+		"",
+		"event: content_block_delta",
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`,
+		"",
+		"event: content_block_stop",
+		`data: {"type":"content_block_stop","index":0}`,
+		"",
+		"event: message_delta",
+		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":73}}`,
+		"",
+		"event: message_stop",
+		`data: {"type":"message_stop"}`,
+		"",
+	}, "\n")
+
+	response, err := readAnthropicStream(context.Background(), strings.NewReader(sse), nil, "fallback-model", "anthropic")
+	if err != nil {
+		t.Fatalf("readAnthropicStream: %v", err)
+	}
+	if response.Usage.InputTokens != 150 {
+		t.Fatalf("InputTokens = %d, want 150", response.Usage.InputTokens)
+	}
+	if response.Usage.OutputTokens != 73 {
+		t.Fatalf("OutputTokens = %d, want 73", response.Usage.OutputTokens)
+	}
+	if response.Usage.TotalTokens != 223 {
+		t.Fatalf("TotalTokens = %d, want 223", response.Usage.TotalTokens)
+	}
+	if response.Usage.InputTokensDetails.CachedTokens != 40 || response.Usage.InputTokensDetails.CacheCreationTokens != 10 {
+		t.Fatalf("InputTokensDetails = %+v, want cached=40 creation=10", response.Usage.InputTokensDetails)
 	}
 }

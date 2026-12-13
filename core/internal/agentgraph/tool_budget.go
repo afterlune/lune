@@ -49,11 +49,12 @@ func (a *Agent) budgetToolOutputBatch(ctx context.Context, state *State) {
 			target = floorBytes
 		}
 		output := state.History.Items[largest].(model.InputFunctionCallOutput)
-		trimmed, truncated := tool.BudgetToolOutput(*output.Output.Text, target)
-		if !truncated || len(trimmed) >= largestSize {
+		trimmed, truncated := tool.BudgetToolOutputParts(output.Output, target)
+		keptBytes := tool.ToolOutputTextBytes(trimmed)
+		if !truncated || keptBytes >= largestSize {
 			return
 		}
-		output.Output = model.NewToolOutputText(trimmed)
+		output.Output = trimmed
 		state.History.Items[largest] = output
 		if a.options.CacheWire != nil {
 			a.options.CacheWire.RecordToolTruncation()
@@ -62,8 +63,8 @@ func (a *Agent) budgetToolOutputBatch(ctx context.Context, state *State) {
 			logger.InfoContext(ctx, "tool output truncated",
 				"tool_call_id", output.CallID,
 				"original_bytes", largestSize,
-				"kept_bytes", len(trimmed),
-				"batch_bytes", total-largestSize+len(trimmed),
+				"kept_bytes", keptBytes,
+				"batch_bytes", total-largestSize+keptBytes,
 			)
 		}
 	}
@@ -79,8 +80,8 @@ func batchOutputTotal(state *State, indices []int) int {
 
 func outputTextSize(state *State, index int) int {
 	output, ok := state.History.Items[index].(model.InputFunctionCallOutput)
-	if !ok || output.Output.Text == nil {
+	if !ok {
 		return 0
 	}
-	return len(*output.Output.Text)
+	return tool.ToolOutputTextBytes(output.Output)
 }

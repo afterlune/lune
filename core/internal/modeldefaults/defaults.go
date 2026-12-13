@@ -4,6 +4,7 @@ package modeldefaults
 import (
 	"fmt"
 	"github.com/afterlune/lune/core/adapters/anthropic"
+	"github.com/afterlune/lune/core/adapters/chatcompletions"
 	"github.com/afterlune/lune/core/adapters/gemini"
 	"github.com/afterlune/lune/core/adapters/responses"
 	"github.com/afterlune/lune/core/model"
@@ -12,6 +13,7 @@ import (
 func Adapters() []model.ProtocolAdapter {
 	return []model.ProtocolAdapter{
 		responses.Adapter(nil),
+		chatcompletions.Adapter(nil),
 		anthropic.Adapter(nil),
 		gemini.Adapter(nil),
 	}

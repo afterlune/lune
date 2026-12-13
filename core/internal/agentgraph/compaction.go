@@ -114,11 +114,17 @@ func CompactHistory(ctx context.Context, request model.ModelRequest, opts Compac
 }
 
 func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan localCompactionPlan, opts CompactionOptions, summarize SummarizeFunc) ([]model.InputItem, int64, error) {
-	toolOutputIDs := compactableTailToolOutputs(plan.tail)
-	working := plan.head
+	toolThreshold := compactToolOutputTokens
+	toolOutputIDs := compactableTailToolOutputs(plan.tail, toolThreshold)
+	if len(plan.head) == 0 && len(toolOutputIDs) == 0 {
+		toolOutputIDs = compactableTailToolOutputs(plan.tail, 1024)
+	}
+	working := make([]model.InputItem, 0, len(plan.preservePrefix)+len(plan.head)+len(plan.tail))
+	working = append(working, plan.preservePrefix...)
+	working = append(working, plan.head...)
 	retained := missingHostMessages(plan.head, plan.tail)
 	if len(toolOutputIDs) > 0 {
-		working = append(append([]model.InputItem(nil), plan.head...), plan.tail...)
+		working = append(working, plan.tail...)
 	}
 	var bestItems []model.InputItem
 	bestEstimate := plan.before
@@ -132,7 +138,8 @@ func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan lo
 		if parseErr != nil {
 			return bestItems, bestEstimate, parseErr
 		}
-		candidate := make([]model.InputItem, 0, 2+len(plan.tail))
+		candidate := make([]model.InputItem, 0, len(plan.preservePrefix)+2+len(retained)+len(plan.tail))
+		candidate = append(candidate, plan.preservePrefix...)
 		candidate = append(candidate, model.InputMessage{
 			Role:    model.RoleAssistant,
 			Content: model.NewMessageText("Earlier conversation summary:\n" + summary.Handoff),
@@ -164,14 +171,15 @@ func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan lo
 }
 
 type localCompactionPlan struct {
-	head    []model.InputItem
-	tail    []model.InputItem
-	headTok int64
-	tailTok int64
-	turns   int
-	before  int64
-	hard    int64
-	target  int64
+	preservePrefix []model.InputItem
+	head           []model.InputItem
+	tail           []model.InputItem
+	headTok        int64
+	tailTok        int64
+	turns          int
+	before         int64
+	hard           int64
+	target         int64
 }
 
 func contextTokenThreshold(window, reserve int64, ratio float64) int64 {
@@ -397,6 +405,20 @@ func planLocalCompaction(request model.ModelRequest, threshold, usable, before i
 	}
 	headTokens := rangeTokens(items[:cut])
 	tailTokens := rangeTokens(items[cut:])
+	if len(items[:cut]) == 0 && (tailTokens > tailBudget || before > usable || len(items) > 3) {
+		if preservePrefix, intraHead, intraTail, ok := planIntraTurnSplit(items, userStarts[len(userStarts)-1], tailBudget); ok {
+			return localCompactionPlan{
+				preservePrefix: preservePrefix,
+				head:           intraHead,
+				tail:           intraTail,
+				headTok:        rangeTokens(intraHead),
+				tailTok:        rangeTokens(intraTail) + rangeTokens(preservePrefix),
+				turns:          1,
+				before:         before,
+				hard:           usable,
+			}, nil
+		}
+	}
 	turns := 0
 	for _, start := range userStarts {
 		if start < cut {
@@ -412,6 +434,102 @@ func planLocalCompaction(request model.ModelRequest, threshold, usable, before i
 		before:  before,
 		hard:    usable,
 	}, nil
+}
+
+// planIntraTurnSplit finds safe completed tool-exchange boundaries inside a
+// single long user turn so older completed steps can be summarized without
+// breaking any open call_id pairs or losing the leading user message.
+func planIntraTurnSplit(items []model.InputItem, userStart int, tailBudget int64) (preservePrefix, head, tail []model.InputItem, ok bool) {
+	if userStart < 0 || userStart+2 >= len(items) {
+		return nil, nil, nil, false
+	}
+	openCalls := make(map[string]struct{})
+	var candidates []int
+	for i := userStart + 1; i < len(items); i++ {
+		if len(openCalls) == 0 && i > userStart+1 && !isToolOutputItem(items[i]) && !isReasoningItem(items[i-1]) {
+			candidates = append(candidates, i)
+		}
+		trackOpenCalls(items[i], openCalls)
+	}
+	if len(candidates) == 0 {
+		return nil, nil, nil, false
+	}
+	intraCut := candidates[len(candidates)-1]
+	for idx := len(candidates) - 2; idx >= 0; idx-- {
+		candidate := candidates[idx]
+		if rangeTokens(items[candidate:]) > tailBudget {
+			break
+		}
+		intraCut = candidate
+	}
+	preservePrefix = append([]model.InputItem(nil), items[:userStart+1]...)
+	head = append([]model.InputItem(nil), items[userStart+1:intraCut]...)
+	tail = append([]model.InputItem(nil), items[intraCut:]...)
+	if len(head) == 0 || len(tail) == 0 {
+		return nil, nil, nil, false
+	}
+	return preservePrefix, head, tail, true
+}
+
+func trackOpenCalls(item model.InputItem, openCalls map[string]struct{}) {
+	switch value := item.(type) {
+	case model.InputFunctionCall:
+		if value.CallID != "" {
+			openCalls[value.CallID] = struct{}{}
+		}
+	case model.InputCustomToolCall:
+		if value.CallID != "" {
+			openCalls[value.CallID] = struct{}{}
+		}
+	case model.InputFunctionCallOutput:
+		if value.CallID != "" {
+			delete(openCalls, value.CallID)
+		}
+	case model.InputCustomToolCallOutput:
+		if value.CallID != "" {
+			delete(openCalls, value.CallID)
+		}
+	case model.UnknownInputItem:
+		var call struct {
+			Type   string `json:"type"`
+			CallID string `json:"call_id"`
+		}
+		if json.Unmarshal(value.Raw, &call) == nil && call.CallID != "" {
+			if call.Type == "function_call" || call.Type == "custom_tool_call" {
+				openCalls[call.CallID] = struct{}{}
+			} else if call.Type == "function_call_output" || call.Type == "custom_tool_call_output" {
+				delete(openCalls, call.CallID)
+			}
+		}
+	}
+}
+
+func isToolOutputItem(item model.InputItem) bool {
+	switch value := item.(type) {
+	case model.InputFunctionCallOutput, model.InputCustomToolCallOutput:
+		return true
+	case model.UnknownInputItem:
+		var header struct {
+			Type string `json:"type"`
+		}
+		return json.Unmarshal(value.Raw, &header) == nil &&
+			(header.Type == "function_call_output" || header.Type == "custom_tool_call_output")
+	default:
+		return false
+	}
+}
+
+func isReasoningItem(item model.InputItem) bool {
+	if _, ok := item.(model.InputReasoning); ok {
+		return true
+	}
+	if unknown, ok := item.(model.UnknownInputItem); ok {
+		var header struct {
+			Type string `json:"type"`
+		}
+		return json.Unmarshal(unknown.Raw, &header) == nil && header.Type == "reasoning"
+	}
+	return false
 }
 
 func rangeTokens(items []model.InputItem) int64 {
@@ -563,7 +681,10 @@ func decodeCompactionSummary(raw string, toolOutputIDs []string) (compactionSumm
 	return summary, nil
 }
 
-func compactableTailToolOutputs(items []model.InputItem) []string {
+func compactableTailToolOutputs(items []model.InputItem, minTokens int64) []string {
+	if minTokens <= 0 {
+		minTokens = compactToolOutputTokens
+	}
 	calls := make(map[string]struct{})
 	for _, item := range items {
 		switch value := item.(type) {
@@ -583,7 +704,7 @@ func compactableTailToolOutputs(items []model.InputItem) []string {
 	seen := make(map[string]struct{})
 	for _, item := range items {
 		output, ok := item.(model.InputFunctionCallOutput)
-		if !ok || output.CallID == "" || output.Status != "" && output.Status != "completed" || !hasToolOutputContent(output.Output) || model.EstimateInputItemTokens(item) < compactToolOutputTokens {
+		if !ok || output.CallID == "" || output.Status != "" && output.Status != "completed" || !hasToolOutputContent(output.Output) || model.EstimateInputItemTokens(item) < minTokens {
 			continue
 		}
 		if _, ok := calls[output.CallID]; !ok {
@@ -620,24 +741,8 @@ func applyToolOutputSummaries(items []model.InputItem, summaries map[string]stri
 
 func toolOutputWithSummary(output model.ToolOutput, summary string) model.ToolOutput {
 	text := "[Tool result summary]\n" + strings.TrimSpace(summary)
-	if output.Text != nil {
+	if output.Text != nil || hasToolOutputContent(output) {
 		return model.NewToolOutputText(text)
-	}
-	parts := make([]model.ContentPart, 0, len(output.Parts))
-	addedSummary := false
-	for _, part := range output.Parts {
-		switch part.(type) {
-		case model.InputText, model.OutputText, model.ReasoningText:
-			if !addedSummary {
-				parts = append(parts, model.OutputText{Text: text})
-				addedSummary = true
-			}
-		default:
-			parts = append(parts, part)
-		}
-	}
-	if addedSummary {
-		return model.NewToolOutputParts(parts...)
 	}
 	return output
 }
@@ -660,6 +765,8 @@ func hasToolOutputContent(output model.ToolOutput) bool {
 			if value.Text != "" {
 				return true
 			}
+		case model.InputImage, model.InputAudio:
+			return true
 		}
 	}
 	return false

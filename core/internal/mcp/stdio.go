@@ -25,7 +25,29 @@ const (
 	stdioDrainTimeout = time.Second
 	stdioExitGrace    = 1500 * time.Millisecond
 	stdioCloseTimeout = 3 * time.Second
+	stdioStderrLimit  = 8 * 1024
 )
+
+type stderrBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *stderrBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf = append(b.buf, p...)
+	if len(b.buf) > stdioStderrLimit {
+		b.buf = append([]byte(nil), b.buf[len(b.buf)-stdioStderrLimit:]...)
+	}
+	return len(p), nil
+}
+
+func (b *stderrBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return strings.TrimSpace(string(b.buf))
+}
 
 type stdioResult struct {
 	data json.RawMessage
@@ -39,30 +61,34 @@ type stdioWrite struct {
 }
 
 type stdioTransport struct {
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	stdout      io.ReadCloser
-	mu          sync.Mutex
-	pending     map[uint64]chan stdioResult
-	terminalErr error
-	sequence    atomic.Uint64
-	writes      chan stdioWrite
-	closed      chan struct{}
-	readerDone  chan struct{}
-	writerDone  chan struct{}
-	processDone chan struct{}
-	waitErr     error
-	closeOnce   sync.Once
-	closeDone   chan struct{}
-	closeErr    error
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	stdout         io.ReadCloser
+	stderr         *stderrBuffer
+	mu             sync.Mutex
+	pending        map[uint64]chan stdioResult
+	terminalErr    error
+	sequence       atomic.Uint64
+	writes         chan stdioWrite
+	closed         chan struct{}
+	readerDone     chan struct{}
+	writerDone     chan struct{}
+	processDone    chan struct{}
+	waitErr        error
+	closeOnce      sync.Once
+	closeDone      chan struct{}
+	closeErr       error
+	notifyMu       sync.RWMutex
+	onNotification func(string)
 }
 
 func startStdio(config projectconfig.MCPServerConfig, workspace string) (*stdioTransport, error) {
+	stderr := &stderrBuffer{}
 	command := resolveStdioCommand(config.Command)
 	cmd := exec.Command(command, config.Args...)
 	cmd.Dir = workspace
 	cmd.Env = mergeEnvironment(mcpBaseEnvironment(config.InheritEnv), config.Env)
-	cmd.Stderr = io.Discard
+	cmd.Stderr = stderr
 	configureMCPProcess(cmd)
 	stdout, output, err := os.Pipe()
 	if err != nil {
@@ -83,7 +109,7 @@ func startStdio(config projectconfig.MCPServerConfig, workspace string) (*stdioT
 	}
 	_ = output.Close()
 	client := &stdioTransport{
-		cmd: cmd, stdin: stdin, stdout: stdout,
+		cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr,
 		pending: make(map[uint64]chan stdioResult), writes: make(chan stdioWrite),
 		closed: make(chan struct{}), readerDone: make(chan struct{}), writerDone: make(chan struct{}),
 		processDone: make(chan struct{}), closeDone: make(chan struct{}),
@@ -92,6 +118,30 @@ func startStdio(config projectconfig.MCPServerConfig, workspace string) (*stdioT
 	go client.writeLoop()
 	go client.waitProcess()
 	return client, nil
+}
+
+func (client *stdioTransport) SetProtocolVersion(string) {}
+
+func (client *stdioTransport) SetNotificationHandler(handler func(string)) {
+	client.notifyMu.Lock()
+	client.onNotification = handler
+	client.notifyMu.Unlock()
+}
+
+func (client *stdioTransport) emitNotification(method string) {
+	client.notifyMu.RLock()
+	handler := client.onNotification
+	client.notifyMu.RUnlock()
+	if handler != nil && method != "" {
+		handler(method)
+	}
+}
+
+func (client *stdioTransport) RecentStderr() string {
+	if client == nil || client.stderr == nil {
+		return ""
+	}
+	return client.stderr.String()
 }
 
 func (client *stdioTransport) Alive() bool {
@@ -140,20 +190,32 @@ func (client *stdioTransport) readLoop() {
 	scanner := bufio.NewScanner(client.stdout)
 	scanner.Buffer(make([]byte, 64*1024), 32<<20)
 	for scanner.Scan() {
-		var response rpcResponse
-		if json.Unmarshal(scanner.Bytes(), &response) != nil || len(response.ID) == 0 {
+		var message rpcResponse
+		if json.Unmarshal(scanner.Bytes(), &message) != nil {
+			continue
+		}
+		if len(message.ID) == 0 {
+			if message.Method != "" {
+				client.emitNotification(message.Method)
+			}
 			continue
 		}
 		var id uint64
-		if json.Unmarshal(response.ID, &id) != nil {
+		if json.Unmarshal(message.ID, &id) != nil {
 			continue
 		}
-		data, err := responseResult(response)
+		data, err := responseResult(message)
 		client.complete(id, stdioResult{data: data, err: err})
 	}
 	err := errors.New("MCP stdio server closed its output")
 	if scanner.Err() != nil {
 		err = fmt.Errorf("read MCP stdio output: %w", scanner.Err())
+	}
+	if stderrText := client.RecentStderr(); stderrText != "" {
+		if len(stderrText) > 512 {
+			stderrText = "..." + stderrText[len(stderrText)-512:]
+		}
+		err = fmt.Errorf("%w (stderr: %s)", err, stderrText)
 	}
 	client.stop(err)
 	go client.Close()
@@ -167,14 +229,18 @@ func (client *stdioTransport) writeLoop() {
 			return
 		case job := <-client.writes:
 			if err := job.ctx.Err(); err != nil {
-				client.complete(job.id, stdioResult{err: err})
+				if job.id != 0 {
+					client.complete(job.id, stdioResult{err: err})
+				}
 				continue
 			}
-			client.mu.Lock()
-			active := client.pending[job.id] != nil && client.terminalErr == nil
-			client.mu.Unlock()
-			if !active {
-				continue
+			if job.id != 0 {
+				client.mu.Lock()
+				active := client.pending[job.id] != nil && client.terminalErr == nil
+				client.mu.Unlock()
+				if !active {
+					continue
+				}
 			}
 			if _, err := client.stdin.Write(job.body); err != nil {
 				client.stop(fmt.Errorf("write MCP stdio request: %w", err))
@@ -232,6 +298,32 @@ func (client *stdioTransport) Request(ctx context.Context, method string, params
 		client.complete(id, stdioResult{err: ctx.Err()})
 		result := <-pending
 		return result.data, result.err
+	}
+}
+
+func (client *stdioTransport) Notify(ctx context.Context, method string, params map[string]any) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	body, err := json.Marshal(rpcNotification{JSONRPC: "2.0", Method: method, Params: maps.Clone(params)})
+	if err != nil {
+		return err
+	}
+	client.mu.Lock()
+	alive := client.Alive()
+	client.mu.Unlock()
+	if !alive {
+		return errors.New("MCP stdio server is not running")
+	}
+	select {
+	case client.writes <- stdioWrite{id: 0, body: append(body, '\n'), ctx: ctx}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-client.closed:
+		return errors.New("MCP stdio transport is closed")
 	}
 }
 

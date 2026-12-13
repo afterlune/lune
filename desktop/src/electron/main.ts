@@ -374,7 +374,7 @@ ipcMain.handle('settings:reset-workspace', (event, workspace: unknown) => {
 })
 
 async function requestProviderModels(protocol: string, baseURL: string, apiKey: string) {
-  if (protocol !== 'responses' && protocol !== 'anthropic-messages') throw new Error('Choose a supported provider protocol.')
+  if (protocol !== 'responses' && protocol !== 'chat-completions' && protocol !== 'anthropic-messages') throw new Error('Choose a supported provider protocol.')
   if (baseURL.length > 2048) throw new Error('Provider URL is too long.')
   let parsedBase: URL
   try { parsedBase = new URL(baseURL) } catch { throw new Error('Enter a valid provider URL.') }
@@ -464,7 +464,13 @@ ipcMain.handle('settings:test-provider', async (event, scope: unknown, rawInput:
   const normalizedScope = typeof scope === 'string' && scope ? configScope(scope) : ''
   let saved: { protocol: string; baseURL: string; apiKey: string; apiKeyEnv?: string } | undefined
   try { if (input.provider.trim()) saved = await settings.providerCredentials(normalizedScope, input.provider.trim()) } catch { /* a new provider can be tested before saving */ }
-  const protocol = input.protocol === 'anthropic-messages' ? input.protocol : input.protocol === 'responses' ? input.protocol : saved?.protocol || 'responses'
+  const protocol = input.protocol === 'anthropic-messages'
+    ? input.protocol
+    : input.protocol === 'chat-completions'
+      ? input.protocol
+      : input.protocol === 'responses'
+        ? input.protocol
+        : saved?.protocol || 'responses'
   const baseURL = input.baseURL.trim() || saved?.baseURL || ''
   const suppliedAPIKey = typeof input.apiKey === 'string' && !input.apiKeyEnv
   const suppliedEnv = typeof input.apiKeyEnv === 'string' && input.apiKeyEnv.trim() !== ''
