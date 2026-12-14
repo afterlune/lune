@@ -261,7 +261,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		main.Activity = "Starting"
 		main.StartedAt = m.run.taskStartedAt
 		main.Duration = 0
-		main.startSpeed(execID)
 		for i := len(m.entries) - 1; i >= 0; i-- {
 			if m.entries[i].Kind == KindUser {
 				main.Task = compactAgentTask(m.entries[i].Text)
@@ -340,7 +339,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	case core.EventToolStarted:
 		agentID := strings.TrimSpace(event.AgentID)
 		if agentID != "" && agentID != "lead" {
-			m.ensureAgentMetrics(agentID).LiveTPS = 0
 			if strings.EqualFold(event.Tool.Name, "select_tool_category") {
 				return m, nil
 			}
@@ -348,7 +346,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			m.recordSubagentToolStarted(agentID, event.AgentName, event.AgentRole, event.Tool.Name, string(event.Tool.Arguments))
 			return m, nil
 		}
-		m.ensureAgentMetrics("lead").LiveTPS = 0
 		if strings.EqualFold(event.Tool.Name, "select_tool_category") {
 			return m, nil
 		}

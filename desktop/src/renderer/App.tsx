@@ -363,7 +363,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [modelFailure, setModelFailure] = useState<ModelFailure | null>(null)
   const [recoveryClock, setRecoveryClock] = useState(Date.now())
   const [hasActiveStream, setHasActiveStream] = useState(false)
-  const [liveSpeeds, setLiveSpeeds] = useState<Record<string, number>>({})
   const [liveAgents, setLiveAgents] = useState<LiveAgentRun[]>([])
   const [selectedAgentId, setSelectedAgentId] = useState('')
   const [liveTools, setLiveTools] = useState<LiveToolStep[]>([])
@@ -1377,45 +1376,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
 
     const refreshAll = () => refreshSessionData(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
     const refreshLiveState = () => refreshRuntime(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
-    const expirations = new Map<string, number>()
-    const clearRate = (agent: string) => {
-      if (!expirations.has(agent)) return
-      window.clearTimeout(expirations.get(agent))
-      expirations.delete(agent)
-      setLiveSpeeds((rates) => {
-        const next = { ...rates }
-        delete next[agent]
-        return next
-      })
-    }
-    const clearRates = () => {
-      expirations.forEach((timer) => window.clearTimeout(timer))
-      expirations.clear()
-      setLiveSpeeds({})
-    }
-    clearRates()
     eventHandler.current = (event) => {
       if (cancelled) return
-      const agent = event.agentId || 'lead'
-      const isCurrent = !streamingExecution.current || streamingExecution.current === event.executionId
-      if (event.kind === 'task_started' || event.kind === 'task_finished' || event.kind === 'task_discarded') {
-        if (event.kind === 'task_started' || isCurrent) clearRates()
-      } else if (isCurrent && event.kind === 'model_stream' && (!event.stream?.purpose || ['main', 'team'].includes(event.stream.purpose))) {
-        const rate = event.stream?.liveTokensPerSecond
-        const key = rate && event.stream?.requestId ? usageEventDedupKey({
-          kind: 'usage', agentId: agent, executionId: event.executionId, usagePurpose: event.stream.purpose,
-          requestId: event.stream.requestId, requestAttempt: event.stream.requestAttempt,
-        }) : null
-        if (rate && rate > 0 && !(key && appliedUsageKeysRef.current.has(key))) {
-          window.clearTimeout(expirations.get(agent))
-          setLiveSpeeds((rates) => ({ ...rates, [agent]: rate }))
-          expirations.set(agent, window.setTimeout(() => clearRate(agent), 2000))
-        } else if (event.stream?.type === 'completed' || event.stream?.type === 'failed') {
-          clearRate(agent)
-        }
-      } else if (isCurrent && event.kind === 'agent_finished') {
-        clearRate(agent)
-      }
       if (event.cursor && event.cursor > readCursor(cursorKeyRef.current)) writeCursor(cursorKeyRef.current, event.cursor)
       if (event.kind === 'task_started') {
         streamingExecution.current = event.executionId
@@ -1535,7 +1497,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           const legacyKey = usageEventDedupKey({ ...event, executionId: undefined })
           if (legacyKey && appliedUsageKeysRef.current.has(legacyKey)) return
         }
-        if (isCurrent && event.speed) clearRate(agent)
         if (dedupKey) appliedUsageKeysRef.current.add(dedupKey)
         if (isLeadMainUsage(event.agentId, event.usagePurpose)) {
           setLiveContextOverride((prev) => (prev.afterTokens !== undefined ? { ...prev, afterTokens: undefined } : prev))
@@ -1665,7 +1626,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
 
     return () => {
       cancelled = true
-      expirations.forEach((timer) => window.clearTimeout(timer))
       if (subscriptionId) {
         if (subscriptionRef.current === subscriptionId) subscriptionRef.current = ''
         void targetClient.request('runtime.unsubscribe', { subscriptionId }).catch(() => undefined)
@@ -2762,8 +2722,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     models,
     taskIsRunning,
     liveContext: liveContextOverride,
-    liveSpeeds,
-  }), [activeSession, timeline, liveAgents, runtime, models, taskIsRunning, liveContextOverride, liveSpeeds])
+  }), [activeSession, timeline, liveAgents, runtime, models, taskIsRunning, liveContextOverride])
 
   const openHarnessTab = (tab: HarnessTab) => {
     setHarnessTab(tab)

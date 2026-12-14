@@ -133,9 +133,7 @@ func (m *tuiModel) refreshSessionUsageSnapshot(ctx context.Context) {
 	if len(saved.AgentUsage) > 0 {
 		for agentID, totals := range saved.AgentUsage {
 			stats := m.ensureAgentMetrics(agentID)
-			if !m.run.running || m.run.runningExecution == totals.Speed.ExecutionID {
-				stats.Speed = totals.Speed
-			}
+			stats.applySpeed(totals.Speed)
 			stats.InputTokens = totals.Input
 			stats.OutputTokens = totals.Output
 			stats.CachedTokens = totals.Cached

@@ -29,7 +29,7 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 		Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: "more output", LiveTokensPerSecond: 50},
 	})
 
-	if stats.ContextWindow != 64000 || stats.ContextInputTokens != 1000 || stats.LiveTPS <= 0 {
+	if stats.ContextWindow != 64000 || stats.ContextInputTokens != 1000 || agentSpeedLabel(stats) != "— tok/s" {
 		t.Fatalf("agent context/speed = %#v", stats)
 	}
 	if stats.InputTokens != 1000 || stats.OutputTokens != 80 || stats.CachedTokens != 250 || stats.ToolCount != 0 {
@@ -44,10 +44,10 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 
 	m.recordAgentUsage(core.Event{
 		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
-		Speed: core.GenerationMetrics{ExecutionID: "task", GenerationTPS: 200, ThroughputTPS: 150},
+		Speed: core.GenerationMetrics{Version: 1, ExecutionID: "task", GenerationTPS: 200, ThroughputTPS: 150},
 		Usage: core.Usage{InputTokens: 1200, OutputTokens: 100, TotalTokens: 1300},
 	}, true)
-	if stats.LiveTPS != 0 || agentSpeedLabel(stats) != "200.0 tok/s" {
+	if agentSpeedLabel(stats) != "200.0 tok/s" {
 		t.Fatalf("worker speed: %+v", stats)
 	}
 

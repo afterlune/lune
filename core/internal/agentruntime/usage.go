@@ -85,7 +85,9 @@ func (r *UsageTrackingRequester) StreamResponse(ctx context.Context, request mod
 	attempt := model.RequestTraceFromContext(ctx).Attempt
 	startedAt := r.currentTime()
 	response, err := streaming.StreamResponse(ctx, request, func(event model.ModelStreamEvent) error {
-		event.LiveTokensPerSecond = meter.observe(r.currentTime(), event)
+		if !meter.seen {
+			meter.observe(r.currentTime(), event)
+		}
 		event.RequestAttempt = attempt
 		if emit == nil {
 			return nil

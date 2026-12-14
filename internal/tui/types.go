@@ -111,8 +111,6 @@ type agentRuntimeMetrics struct {
 	ToolCount            int
 	ContextInputTokens   int64
 	Speed                core.GenerationMetrics
-	LiveTPS              float64
-	LiveUntil            time.Time
 	StartedAt            time.Time
 	Duration             time.Duration
 }

@@ -57,14 +57,30 @@ func TestGenerationMetricsRecoverAndIsolateAttempts(t *testing.T) {
 	}
 	record.RequestAttempt++
 	record.Usage.OutputTokens = 50
-	record.Timing = RequestTiming{RequestDurationMs: 500, GenerationDurationMs: 500, GenerationTokens: 50, Estimated: true}
+	record.Timing = RequestTiming{RequestDurationMs: 500, GenerationDurationMs: 500, GenerationTokens: 50, TTFTMs: new(int64)}
 	got := save(record)
-	if got.Requests != 2 || got.TTFTSamples != 1 || got.GenerationTPS != 1250.0/4.5 || got.ThroughputTPS != 1250.0/6.5 || !got.Estimated {
+	if got.Requests != 2 || got.TTFTSamples != 2 || got.GenerationTPS != 1250.0/4.5 || got.ThroughputTPS != 1250.0/6.5 || got.Estimated {
 		t.Fatalf("resume: %+v", got)
 	}
 	record.ExecutionID = "next"
 	record.Timing = RequestTiming{RequestDurationMs: 500}
-	if got := save(record); got.GenerationTPS != 0 || got.ThroughputTPS != 100 || got.Requests != 1 || got.TTFTSamples != 0 {
+	if got := save(record); got.GenerationTPS != 1250.0/4.5 || got.ThroughputTPS != 1300.0/7 || got.Requests != 3 || got.TTFTSamples != 2 {
 		t.Fatalf("non-streaming: %+v", got)
+	}
+}
+
+func TestGenerationAcrossExecutionsDropsLegacyEstimate(t *testing.T) {
+	s := GenerationMetrics{GenerationTokens: 600, GenerationDurationMs: 1000, Estimated: true}
+	record := UsageRecord{ExecutionID: "one", Usage: Usage{OutputTokens: 2700}, Timing: RequestTiming{TTFTMs: new(int64), GenerationDurationMs: 10000}}
+	s.add(record)
+	if s.GenerationTPS != 270 || s.Estimated || s.Version != 1 {
+		t.Fatal(s)
+	}
+	record.ExecutionID = "two"
+	record.Usage.OutputTokens = 50
+	record.Timing.GenerationDurationMs = 1000
+	s.add(record)
+	if s.GenerationTPS != 250 || s.Requests != 2 {
+		t.Fatal(s)
 	}
 }

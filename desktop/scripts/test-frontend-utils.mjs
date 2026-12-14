@@ -313,8 +313,8 @@ test('parseDelegateTeamHistory & deriveAgentSnapshots aggregate live + historica
   assert.equal(snaps[2].status, 'failed')
 })
 
-test('agent speeds use Core snapshots and expire independently of lifetime usage', () => {
-  const speed = { executionId: 'run', generationTPS: 300, throughputTPS: 200, requests: 1, outputTokens: 1200, reasoningTokens: 0 }
+test('agent speeds use Core snapshots and persist across executions', () => {
+  const speed = { version: 1, executionId: 'run', generationTPS: 300, throughputTPS: 200, requests: 1, outputTokens: 1200, reasoningTokens: 0 }
   const session = applyUsageEvent({ id: 's', settings: { modelProfile: 'test' } }, {
     kind: 'usage', executionId: 'run', agentId: 'lead', usagePurpose: 'main', speed,
     timing: { ttftMs: 2000, generationDurationMs: 4000 }, usage: { output_tokens: 1200 },
@@ -322,10 +322,9 @@ test('agent speeds use Core snapshots and expire independently of lifetime usage
   const args = { session, timeline: [], models: [], liveAgents: [], runtime: { task: { status: 'running', executionId: 'run' }, queue: [] }, taskIsRunning: true }
   assert.equal(session.usageRequests[0].timing.ttftMs, 2000)
   assert.equal(deriveAgentSnapshots(args)[0].tokensPerSecond, 300)
-  const live = deriveAgentSnapshots({ ...args, liveSpeeds: { lead: 260 } })[0]
-  assert.equal(live.tokensPerSecond, 260)
-  assert.equal(live.speedEstimated, true)
   args.runtime.task.executionId = 'next'
+  assert.equal(deriveAgentSnapshots(args)[0].tokensPerSecond, 300)
+  delete speed.version
   assert.equal(deriveAgentSnapshots(args)[0].tokensPerSecond, undefined)
 })
 

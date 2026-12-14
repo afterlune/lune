@@ -24,6 +24,7 @@ func requestTiming(t model.UsageTiming) RequestTiming {
 // GenerationMetrics is a cumulative snapshot, not an incremental sample.
 // Clients replace it on usage events, including when replaying a session.
 type GenerationMetrics struct {
+	Version              int     `json:"version,omitempty"`
 	ExecutionID          string  `json:"executionId"`
 	Requests             int64   `json:"requests"`
 	OutputTokens         int64   `json:"outputTokens"`
@@ -41,9 +42,10 @@ type GenerationMetrics struct {
 }
 
 func (s *GenerationMetrics) add(r UsageRecord) {
-	if s.ExecutionID != r.ExecutionID {
-		*s = GenerationMetrics{ExecutionID: r.ExecutionID}
+	if s.Version != 1 {
+		*s = GenerationMetrics{Version: 1}
 	}
+	s.ExecutionID = r.ExecutionID
 	s.Requests++
 	s.OutputTokens += r.Usage.OutputTokens
 	s.ReasoningTokens += r.Usage.OutputTokensDetails.ReasoningTokens
@@ -60,10 +62,9 @@ func (s *GenerationMetrics) add(r UsageRecord) {
 			s.ThroughputTPS = float64(s.TimedOutputTokens) * 1000 / float64(s.RequestDurationMs)
 		}
 	}
-	if t.GenerationDurationMs > 0 && t.GenerationTokens > 0 {
+	if t.TTFTMs != nil && t.GenerationDurationMs > 0 && r.Usage.OutputTokens > 0 && !t.Estimated {
 		s.GenerationDurationMs += t.GenerationDurationMs
-		s.GenerationTokens += t.GenerationTokens
+		s.GenerationTokens += float64(r.Usage.OutputTokens)
 		s.GenerationTPS = s.GenerationTokens * 1000 / float64(s.GenerationDurationMs)
-		s.Estimated = s.Estimated || t.Estimated
 	}
 }

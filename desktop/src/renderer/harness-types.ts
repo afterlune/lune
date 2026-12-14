@@ -27,6 +27,7 @@ export interface RequestTiming {
 }
 
 export interface GenerationMetrics {
+  version?: number
   executionId: string
   requests: number
   outputTokens: number

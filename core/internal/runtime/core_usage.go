@@ -54,7 +54,7 @@ type UsageRecord struct {
 }
 
 type UsageTotals struct {
-	// Speed covers only the agent's latest execution, unlike lifetime token totals.
+	// Speed accumulates settled requests per agent across this session.
 	Speed          GenerationMetrics `json:"speed,omitzero"`
 	Requests       int               `json:"requests"`
 	Measured       int               `json:"measured"`

@@ -223,7 +223,6 @@ export function deriveAgentSnapshots(params: {
   models: ModelOption[]
   taskIsRunning: boolean
   liveContext?: LiveContextOverride
-  liveSpeeds?: Record<string, number>
 }): AgentSnapshot[] {
   const { session, timeline, liveAgents, runtime, models, taskIsRunning, liveContext } = params
   const usageRequests = session?.usageRequests ?? []
@@ -531,12 +530,8 @@ export function deriveAgentSnapshots(params: {
 
   const snapshots = [leadSnapshot, ...subagents]
   for (const agent of snapshots) {
-    const live = params.liveSpeeds?.[agent.id]
     const metrics = (session?.agentUsage?.[agent.id] ?? session?.agentUsage?.[agent.id.replace(/^lead\//, '')])?.speed
-    if (live && live > 0) {
-      agent.tokensPerSecond = live
-      agent.speedEstimated = true
-    } else if (metrics && (!runtime.task.executionId || metrics.executionId === runtime.task.executionId)) {
+    if (metrics?.version === 1) {
       agent.tokensPerSecond = metrics.generationTPS
       agent.speedEstimated = metrics.estimated
     }

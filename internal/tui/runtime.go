@@ -415,7 +415,6 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	main.Duration = 0
 	main.ContextWindow = m.usage.contextWindow
 	main.ModelProfile = m.activeProfile()
-	main.startSpeed("")
 	m.updateLayout()
 	m.refreshViewportContent()
 	m.viewport.GotoBottom()

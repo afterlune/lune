@@ -427,7 +427,7 @@ func (c *Core) onModelStream(agentID, agentName, profile, provider, modelID stri
 
 func (c *Core) onModelStreamForTask(state TaskState, agentID, agentName, profile, provider, modelID string, event model.ModelStreamEvent) {
 	stream := &ModelStreamEvent{
-		RequestID: event.RequestID, Purpose: event.Purpose, RequestAttempt: event.RequestAttempt, LiveTokensPerSecond: event.LiveTokensPerSecond,
+		RequestID: event.RequestID, Purpose: event.Purpose, RequestAttempt: event.RequestAttempt,
 		Type: string(event.Type), ItemID: event.ItemID, OutputIndex: event.OutputIndex,
 		Delta: event.Delta,
 	}

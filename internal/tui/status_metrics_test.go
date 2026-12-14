@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
@@ -259,14 +258,10 @@ func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 	lead := m.ensureAgentMetrics("lead")
 	stream := core.Event{Kind: core.EventModelStream, ExecutionID: "task", AgentID: "lead", Stream: &core.ModelStreamEvent{Type: "text_delta", Delta: "out", LiveTokensPerSecond: 50}}
 	m.processRuntimeEventNoRefresh(stream)
-	if agentSpeedLabel(lead) != "~50.0 tok/s" {
-		t.Fatal(agentSpeedLabel(lead))
-	}
-	lead.LiveUntil = time.Now().Add(-time.Second)
 	if agentSpeedLabel(lead) != "— tok/s" {
 		t.Fatal("stale sample")
 	}
-	summary := core.GenerationMetrics{ExecutionID: "task", Requests: 2, GenerationTPS: 240, ThroughputTPS: 120, AverageTTFTMs: 250, TTFTSamples: 2}
+	summary := core.GenerationMetrics{Version: 1, ExecutionID: "task", Requests: 2, GenerationTPS: 240, ThroughputTPS: 120, AverageTTFTMs: 250, TTFTSamples: 2}
 	usage := core.Event{Kind: core.EventUsage, ExecutionID: "task", RequestID: "q", AgentID: "lead", RequestDurationMs: 1000, Speed: summary, Usage: core.Usage{OutputTokens: 120}}
 	m.processRuntimeEventNoRefresh(usage)
 	m.processRuntimeEventNoRefresh(usage)
@@ -278,12 +273,9 @@ func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 			t.Fatal(part)
 		}
 	}
-	lead.startSpeed("task")
-	if lead.Speed != summary {
-		t.Fatal("resume reset speed")
-	}
-	lead.startSpeed("next")
-	if agentSpeedLabel(lead) != "— tok/s" {
-		t.Fatal("new task retained old speed")
+	stream.Stream.LiveTokensPerSecond = 600
+	m.processRuntimeEventNoRefresh(stream)
+	if lead.Speed != summary || agentSpeedLabel(lead) != "240.0 tok/s" {
+		t.Fatal("stream overrode settled speed")
 	}
 }
