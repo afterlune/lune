@@ -85,7 +85,7 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 	m.agentMetrics = make(map[string]*agentRuntimeMetrics, len(saved.AgentUsage)+1)
 	for agentID, totals := range saved.AgentUsage {
 		stats := m.ensureAgentMetrics(agentID)
-		stats.applySpeed(totals.Speed)
+		stats.loadSpeeds(totals)
 		stats.InputTokens = totals.Input
 		stats.EstimatedInputTokens = totals.EstimatedInput
 		stats.OutputTokens = totals.Output
@@ -137,6 +137,7 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 		}
 	}
 	main := m.ensureAgentMetrics("lead")
+	m.selectMainSpeed()
 	main.Name, main.Role = "Main agent", "main"
 	main.ModelProfile = m.currentModelProfile
 	main.ContextWindow = m.usage.contextWindow
@@ -176,6 +177,7 @@ func (m *tuiModel) updateAgentEvent(event core.Event, started bool) {
 		stats.Model = event.Model
 	}
 	if started {
+		stats.selectSpeed(stats.Provider, stats.Model)
 		stats.Status = "Running"
 		stats.Activity = "Starting"
 		stats.StartedAt = time.Now()
@@ -227,10 +229,47 @@ func (m *tuiModel) recordAgentUsage(event core.Event, current bool) {
 	stats.applySpeed(event.Speed)
 }
 
-func (stats *agentRuntimeMetrics) applySpeed(speed core.GenerationMetrics) {
-	if speed.Version == 1 && speed.Requests >= stats.Speed.Requests {
-		stats.Speed = speed
+func (stats *agentRuntimeMetrics) loadSpeeds(totals core.UsageTotals) {
+	for _, speed := range totals.Speeds {
+		stats.rememberSpeed(speed)
 	}
+	stats.applySpeed(totals.Speed)
+}
+func (stats *agentRuntimeMetrics) rememberSpeed(speed core.GenerationMetrics) {
+	if speed.Version != 3 {
+		return
+	}
+	if stats.speeds == nil {
+		stats.speeds = make(map[string]core.GenerationMetrics)
+	}
+	key := speed.Provider + "\x00" + speed.Model
+	if speed.Requests >= stats.speeds[key].Requests {
+		stats.speeds[key] = speed
+	}
+}
+func (stats *agentRuntimeMetrics) applySpeed(speed core.GenerationMetrics) {
+	if speed.Version != 3 {
+		return
+	}
+	stats.rememberSpeed(speed)
+	stats.selectSpeed(speed.Provider, speed.Model)
+}
+func (stats *agentRuntimeMetrics) selectSpeed(provider, model string) {
+	stats.Speed = stats.speeds[provider+"\x00"+model]
+}
+func (m *tuiModel) selectMainSpeed() {
+	if m.client == nil {
+		return
+	}
+	main := m.ensureAgentMetrics("lead")
+	profile := m.activeProfile()
+	for _, p := range m.client.ListModelProfiles() {
+		if p.Profile == profile {
+			main.selectSpeed(p.Provider, p.Model)
+			return
+		}
+	}
+	main.Speed = core.GenerationMetrics{}
 }
 
 func (m *tuiModel) recordAgentStream(event core.Event) {

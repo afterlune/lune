@@ -20,12 +20,13 @@ var ErrCompactionUnsupported = publicmodel.ErrCompactionUnsupported
 type ModelStreamEventType = publicmodel.ModelStreamEventType
 
 const (
-	ModelStreamTextDelta      = publicmodel.ModelStreamTextDelta
-	ModelStreamReasoningDelta = publicmodel.ModelStreamReasoningDelta
-	ModelStreamToolStarted    = publicmodel.ModelStreamToolStarted
-	ModelStreamToolDelta      = publicmodel.ModelStreamToolDelta
-	ModelStreamCompleted      = publicmodel.ModelStreamCompleted
-	ModelStreamFailed         = publicmodel.ModelStreamFailed
+	ModelStreamGenerationStarted = publicmodel.ModelStreamGenerationStarted
+	ModelStreamTextDelta         = publicmodel.ModelStreamTextDelta
+	ModelStreamReasoningDelta    = publicmodel.ModelStreamReasoningDelta
+	ModelStreamToolStarted       = publicmodel.ModelStreamToolStarted
+	ModelStreamToolDelta         = publicmodel.ModelStreamToolDelta
+	ModelStreamCompleted         = publicmodel.ModelStreamCompleted
+	ModelStreamFailed            = publicmodel.ModelStreamFailed
 )
 
 // ModelStreamEvent is the provider-neutral streaming surface consumed by

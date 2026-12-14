@@ -112,6 +112,7 @@ func (m *tuiModel) finishSessionRestore() {
 		m.checkPendingState(ctx)
 	}
 	m.refreshSessionUsageSnapshot(context.Background())
+	m.selectMainSpeed()
 	m.refreshViewportContent()
 	m.updateLayout()
 }
@@ -133,7 +134,7 @@ func (m *tuiModel) refreshSessionUsageSnapshot(ctx context.Context) {
 	if len(saved.AgentUsage) > 0 {
 		for agentID, totals := range saved.AgentUsage {
 			stats := m.ensureAgentMetrics(agentID)
-			stats.applySpeed(totals.Speed)
+			stats.loadSpeeds(totals)
 			stats.InputTokens = totals.Input
 			stats.OutputTokens = totals.Output
 			stats.CachedTokens = totals.Cached

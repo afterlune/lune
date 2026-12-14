@@ -44,7 +44,7 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 
 	m.recordAgentUsage(core.Event{
 		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
-		Speed: core.GenerationMetrics{Version: 1, ExecutionID: "task", GenerationTPS: 200, ThroughputTPS: 150},
+		Speed: core.GenerationMetrics{Version: 3, ExecutionID: "task", GenerationTPS: 200, ThroughputTPS: 150},
 		Usage: core.Usage{InputTokens: 1200, OutputTokens: 100, TotalTokens: 1300},
 	}, true)
 	if agentSpeedLabel(stats) != "200.0 tok/s" {
@@ -524,5 +524,18 @@ func TestSubagentUsageDoesNotReplaceLeadContextMetrics(t *testing.T) {
 	})
 	if m.usage.lastInputTokens != 0 || m.usage.estimatedInputTokens != 55000 {
 		t.Fatalf("latest lead estimate should replace prior measured input: input=%d estimated=%d", m.usage.lastInputTokens, m.usage.estimatedInputTokens)
+	}
+}
+
+func TestAgentSpeedSwitch(t *testing.T) {
+	var stats agentRuntimeMetrics
+	stats.applySpeed(core.GenerationMetrics{Version: 3, Provider: "a", Model: "m", Requests: 2, GenerationTPS: 100})
+	stats.selectSpeed("b", "m")
+	if stats.Speed.GenerationTPS != 0 {
+		t.Fatal(stats.Speed)
+	}
+	stats.applySpeed(core.GenerationMetrics{Version: 3, Provider: "a", Model: "m", Requests: 1, GenerationTPS: 300})
+	if stats.Speed.GenerationTPS != 100 {
+		t.Fatal(stats.Speed)
 	}
 }

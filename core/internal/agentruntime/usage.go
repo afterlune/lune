@@ -85,9 +85,7 @@ func (r *UsageTrackingRequester) StreamResponse(ctx context.Context, request mod
 	attempt := model.RequestTraceFromContext(ctx).Attempt
 	startedAt := r.currentTime()
 	response, err := streaming.StreamResponse(ctx, request, func(event model.ModelStreamEvent) error {
-		if !meter.seen {
-			meter.observe(r.currentTime(), event)
-		}
+		meter.observe(r.currentTime(), event)
 		event.RequestAttempt = attempt
 		if emit == nil {
 			return nil
@@ -99,7 +97,12 @@ func (r *UsageTrackingRequester) StreamResponse(ctx context.Context, request mod
 	if err == nil && budgetLimited && responseIncompleteForOutputLimit(response) {
 		err = model.ErrTokenBudgetExceeded
 	}
-	timedCtx := model.WithUsageTiming(ctx, meter.timing(startedAt, finishedAt, response))
+	timing := meter.timing(startedAt, finishedAt, response)
+	if err != nil {
+		timing.GenerationDuration = 0
+		timing.GenerationTokens = 0
+	}
+	timedCtx := model.WithUsageTiming(ctx, timing)
 	r.observeUsage(timedCtx, request, response, err)
 	return response, err
 }

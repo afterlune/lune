@@ -50,6 +50,7 @@ func (m *tuiModel) renderStatusTable() string {
 		}
 		lines = append(lines,
 			"Generation Speed: "+speedLabel(s.GenerationTPS, s.Estimated),
+			fmt.Sprintf("Generation samples: %d valid · %d skipped", s.Valid, s.Skipped),
 			"Request Throughput: "+speedLabel(s.ThroughputTPS, false),
 			"Average TTFT: "+ttft,
 			fmt.Sprintf("Model Requests: %d · Output Tokens: %s · Reasoning Tokens: %s", s.Requests, formatTokens(s.OutputTokens), formatTokens(s.ReasoningTokens)))

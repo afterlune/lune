@@ -87,10 +87,17 @@ export function applyUsageEvent(session: SessionSummary, event: RuntimeEvent): S
   const prevAgent = session.agentUsage?.[agentKey] ?? {
     requests: 0, measured: 0, input: 0, estimated_input: 0, output: 0, reasoning: 0, total: 0, cached: 0, cache_creation: 0,
   }
+  const speeds = { ...prevAgent.speeds }
+  const speed = event.speed
+  if (speed?.version === 3) {
+    const key = [speed.provider ?? '', speed.model ?? ''].join('\u0000')
+    if (speed.requests >= (speeds[key]?.requests ?? 0)) speeds[key] = speed
+  }
   const agentUsage = {
     ...(session.agentUsage ?? {}),
     [agentKey]: {
-      speed: event.speed?.version === 1 && event.speed.requests >= (prevAgent.speed?.version === 1 ? prevAgent.speed.requests : 0) ? event.speed : prevAgent.speed,
+      speeds,
+      speed: speed?.version === 3 ? speed : prevAgent.speed,
       requests: prevAgent.requests + 1,
       measured: prevAgent.measured + (nums.available ? 1 : 0),
       input: prevAgent.input + nums.input,

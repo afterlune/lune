@@ -93,6 +93,7 @@ type TranscriptEntry struct {
 }
 
 type agentRuntimeMetrics struct {
+	speeds               map[string]core.GenerationMetrics
 	ID                   string
 	Name                 string
 	Role                 string

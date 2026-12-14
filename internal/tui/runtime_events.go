@@ -280,6 +280,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		if event.Model != "" {
 			main.Model = event.Model
+			main.selectSpeed(event.Provider, event.Model)
 		}
 		m.run.thinking = false
 		m.view.invalidateLive()

@@ -7,28 +7,32 @@ import (
 )
 
 type generationMeter struct {
-	first time.Time
-	seen  bool
+	first                   time.Time
+	seen, includesReasoning bool
 }
 
 func (m *generationMeter) observe(now time.Time, event model.ModelStreamEvent) {
-	if m.seen {
-		return
-	}
 	switch event.Type {
+	case model.ModelStreamGenerationStarted:
+		m.includesReasoning = true
 	case model.ModelStreamToolStarted, model.ModelStreamToolDelta:
-		named := event.ToolCall != nil && (event.ToolCall.Name != "" || event.ToolCall.Arguments != "")
-		if !named && (event.Type == model.ModelStreamToolStarted || event.Delta == "") {
+		if event.Delta == "" && (event.ToolCall == nil || (event.ToolCall.Name == "" && event.ToolCall.Arguments == "")) {
 			return
 		}
 	case model.ModelStreamTextDelta, model.ModelStreamReasoningDelta, "":
-		if event.Delta == "" || (event.Type == "" && len(event.Raw) != 0) {
+		if event.Delta == "" || (event.Type == "" && len(event.Raw) > 0) {
 			return
+		}
+		if event.Type == model.ModelStreamReasoningDelta {
+			m.includesReasoning = true
 		}
 	default:
 		return
 	}
-	m.first, m.seen = now, true
+	if !m.seen {
+		m.first = now
+		m.seen = true
+	}
 }
 
 func (m *generationMeter) timing(start, end time.Time, response *model.ModelResponse) model.UsageTiming {
@@ -38,9 +42,25 @@ func (m *generationMeter) timing(start, end time.Time, response *model.ModelResp
 	}
 	t.HasFirstOutput = true
 	t.TimeToFirstToken = max(0, m.first.Sub(start))
-	if response != nil && response.Usage.OutputTokens > 0 && end.After(m.first) {
-		t.GenerationDuration = end.Sub(m.first)
-		t.GenerationTokens = float64(response.Usage.OutputTokens)
+	if response == nil {
+		return t
 	}
+	tokens := response.Usage.OutputTokens
+	reasoning := response.Usage.OutputTokensDetails.ReasoningTokens
+	if reasoning < 0 || reasoning > tokens {
+		return t
+	}
+	// Without a generation marker or streamed reasoning, the measured interval
+	// only covers visible output and tool calls.
+	if !m.includesReasoning {
+		tokens -= reasoning
+	}
+	duration := end.Sub(m.first)
+	// Short replies count when their timing is usable. Reject transport bursts.
+	if tokens <= 0 || duration < 100*time.Millisecond || float64(tokens) > 10000*duration.Seconds() {
+		return t
+	}
+	t.GenerationDuration = duration
+	t.GenerationTokens = float64(tokens)
 	return t
 }

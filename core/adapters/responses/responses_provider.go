@@ -455,10 +455,17 @@ func normalizeResponsesStreamEvent(event model.ResponseStreamEvent, raw string) 
 			normalized.Delta = event.Input
 		}
 	case model.EventOutputItemAdded:
-		if call, ok := event.Item.(model.OutputFunctionCall); ok {
+		switch call := event.Item.(type) {
+		case model.OutputReasoning:
+			normalized.Type = model.ModelStreamGenerationStarted
+			normalized.Raw = cloneJSON([]byte(raw))
+		case model.OutputCustomToolCall:
+			normalized.Type = model.ModelStreamToolStarted
+			normalized.ToolCall = &model.OutputFunctionCall{CallID: call.CallID, Name: call.Name, Arguments: call.Input}
+		case model.OutputFunctionCall:
 			normalized.Type = model.ModelStreamToolStarted
 			normalized.ToolCall = &call
-		} else {
+		default:
 			normalized.Raw = cloneJSON([]byte(raw))
 		}
 	case model.EventResponseCompleted, model.EventResponseIncomplete:

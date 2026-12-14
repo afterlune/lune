@@ -14,11 +14,11 @@ func TestGenerationTiming(t *testing.T) {
 	clock := &fakeClock{now: start}
 	var got model.UsageTiming
 	inner := &scriptedTimingRequester{stream: func(ctx context.Context, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
-		emit(model.ModelStreamEvent{Type: model.ModelStreamToolStarted, Delta: "unused"})
+		emit(model.ModelStreamEvent{Type: model.ModelStreamTextDelta})
 		clock.Advance(2 * time.Second)
 		emit(model.ModelStreamEvent{Type: model.ModelStreamTextDelta, Delta: "A"})
 		clock.Advance(4 * time.Second)
-		emit(model.ModelStreamEvent{Type: model.ModelStreamToolDelta, Delta: strings.Repeat("a", 80)})
+		emit(model.ModelStreamEvent{Type: model.ModelStreamTextDelta, Delta: strings.Repeat("a", 80)})
 		clock.Advance(time.Second)
 		emit(model.ModelStreamEvent{Type: model.ModelStreamCompleted})
 		response := &model.ModelResponse{Usage: model.ResponseUsage{OutputTokens: 1301}}
@@ -33,36 +33,61 @@ func TestGenerationTiming(t *testing.T) {
 	if _, err := req.StreamResponse(context.Background(), model.ModelRequest{}, func(model.ModelStreamEvent) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if !got.HasFirstOutput || got.TimeToFirstToken != 2*time.Second || got.GenerationDuration != 5*time.Second || got.RequestDuration != 7*time.Second || got.GenerationTokens != 1301 {
+	if !got.HasFirstOutput || got.TimeToFirstToken != 2*time.Second || got.GenerationDuration != 5*time.Second || got.RequestDuration != 7*time.Second || got.GenerationTokens != 1201 {
 		t.Fatalf("%+v", got)
 	}
 }
 
-func TestSettlementIgnoresChunking(t *testing.T) {
+func TestGenerationSampleQuality(t *testing.T) {
 	start := time.Unix(100, 0)
-	resp := &model.ModelResponse{Usage: model.ResponseUsage{OutputTokens: 2700}}
-	for _, chunks := range []int{1, 10, 2700} {
+	response := &model.ModelResponse{Usage: model.ResponseUsage{OutputTokens: 300}}
+	response.Usage.OutputTokensDetails.ReasoningTokens = 200
+	text := model.ModelStreamEvent{Type: model.ModelStreamTextDelta, Delta: "hello"}
+	tool := model.ModelStreamEvent{Type: model.ModelStreamToolDelta, Delta: "{}"}
+	reason := model.ModelStreamEvent{Type: model.ModelStreamReasoningDelta, Delta: "why"}
+	for _, tc := range []struct {
+		name        string
+		first, last model.ModelStreamEvent
+		span        time.Duration
+		want        float64
+	}{
+		{"hidden", text, text, time.Second, 100},
+		{"visible", reason, text, time.Second, 300},
+		{"mixed", text, tool, time.Second, 100},
+		{"tools", tool, tool, time.Second, 100},
+		{"marked", model.ModelStreamEvent{Type: model.ModelStreamGenerationStarted}, tool, time.Second, 300},
+		{"short", text, text, 50 * time.Millisecond, 0},
+		{"single", text, text, 0, 0},
+		{"buffered", model.ModelStreamEvent{Type: model.ModelStreamTextDelta, Delta: strings.Repeat("a", 65)}, text, time.Second, 100},
+	} {
 		var m generationMeter
-		for i := 0; i < chunks; i++ {
-			m.observe(start.Add(time.Duration(i)*10*time.Second/time.Duration(chunks)), model.ModelStreamEvent{Type: model.ModelStreamReasoningDelta, Delta: strings.Repeat("中", 2700/chunks)})
+		m.observe(start, model.ModelStreamEvent{Raw: []byte("{}"), Delta: "summary"})
+		m.observe(start.Add(time.Second), tc.first)
+		m.observe(start.Add(time.Second+tc.span), tc.last)
+		got := m.timing(start, start.Add(time.Second+tc.span), response)
+		if got.TimeToFirstToken != time.Second || got.GenerationTokens != tc.want {
+			t.Errorf("%s: %+v", tc.name, got)
 		}
-		end := start.Add(10 * time.Second)
-		got := m.timing(start, end, resp)
-		if got.GenerationTokens/got.GenerationDuration.Seconds() != 270 || got.Estimated {
-			t.Fatal(got)
-		}
-		if m.timing(start, end, nil).GenerationTokens != 0 || m.timing(start, start, resp).GenerationTokens != 0 {
-			t.Fatal("invalid sample counted")
+		if m.timing(start, start.Add(3*time.Second), nil).GenerationTokens != 0 {
+			t.Fatal("missing usage")
 		}
 	}
 }
 
-func TestToolNameStartsShortGeneration(t *testing.T) {
-	var m generationMeter
-	start := time.Unix(100, 0)
-	m.observe(start, model.ModelStreamEvent{Type: model.ModelStreamToolStarted, ToolCall: &model.OutputFunctionCall{Name: "read_file"}})
-	got := m.timing(start, start.Add(20*time.Millisecond), &model.ModelResponse{Usage: model.ResponseUsage{OutputTokens: 5}})
-	if got.GenerationTokens != 5 || got.GenerationDuration != 20*time.Millisecond {
-		t.Fatal(got)
+func TestGenerationBoundaries(t *testing.T) {
+	start := time.Unix(10, 0)
+	var meter generationMeter
+	meter.observe(start, model.ModelStreamEvent{Type: model.ModelStreamGenerationStarted})
+	for _, tc := range []struct {
+		tokens, ms int64
+		valid      bool
+	}{
+		{0, 1000, false}, {13, 1033, true}, {36, 298, true}, {99, 1000, true}, {100, 99, false}, {100, 100, true}, {1000, 100, true}, {1001, 100, false},
+	} {
+		response := &model.ModelResponse{Usage: model.ResponseUsage{OutputTokens: tc.tokens}}
+		got := meter.timing(start, start.Add(time.Duration(tc.ms)*time.Millisecond), response)
+		if (got.GenerationTokens > 0) != tc.valid {
+			t.Errorf("%+v: %+v", tc, got)
+		}
 	}
 }

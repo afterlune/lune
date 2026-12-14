@@ -54,6 +54,7 @@ type UsageRecord struct {
 }
 
 type UsageTotals struct {
+	Speeds map[string]GenerationMetrics `json:"speeds,omitempty"`
 	// Speed accumulates settled requests per agent across this session.
 	Speed          GenerationMetrics `json:"speed,omitzero"`
 	Requests       int               `json:"requests"`
@@ -107,6 +108,7 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 func (c *Core) saveUsage(ctx context.Context, id string, record UsageRecord) (GenerationMetrics, error) {
 	var speed GenerationMetrics
 	agentID, usage := record.AgentID, record.Usage
+	key := record.Provider + "\x00" + record.Model
 	if usage.TotalTokens <= 0 {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 		record.Usage = usage
@@ -126,7 +128,7 @@ func (c *Core) saveUsage(ctx context.Context, id string, record UsageRecord) (Ge
 		if record.RequestID != "" {
 			for _, old := range saved.UsageRequests {
 				if old.RequestID == record.RequestID && old.ExecutionID == record.ExecutionID && old.AgentID == agentID && old.RequestAttempt == record.RequestAttempt {
-					speed = saved.AgentUsage[agentID].Speed
+					speed = saved.AgentUsage[agentID].Speeds[key]
 					return previous, nil
 				}
 			}
@@ -141,8 +143,13 @@ func (c *Core) saveUsage(ctx context.Context, id string, record UsageRecord) (Ge
 		}
 		agentTotals := saved.AgentUsage[agentID]
 		if record.ExecutionID != "" && (record.Purpose == UsagePurposeMain || record.Purpose == UsagePurposeTeam || record.Purpose == "") {
-			agentTotals.Speed.add(record)
-			speed = agentTotals.Speed
+			if agentTotals.Speeds == nil {
+				agentTotals.Speeds = make(map[string]GenerationMetrics)
+			}
+			speed = agentTotals.Speeds[key]
+			speed.add(record)
+			agentTotals.Speeds[key] = speed
+			agentTotals.Speed = speed
 		}
 		addUsage(&agentTotals, usage, available)
 		estimatedInput := record.EstimatedInputTokens

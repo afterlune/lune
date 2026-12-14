@@ -235,6 +235,7 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 }
 
 func (m *tuiModel) refreshMainContextWindow() {
+	m.selectMainSpeed()
 	m.usage.setContextWindow(0)
 	if m.client != nil {
 		if saved, err := m.client.GetSession(context.Background(), m.sessionID); err == nil && saved.Settings.ContextWindow != nil && *saved.Settings.ContextWindow > 0 {

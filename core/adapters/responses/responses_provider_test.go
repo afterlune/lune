@@ -358,3 +358,15 @@ func TestCompactEndpointServerErrorFallsBackToLocal(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerationStartFromReasoningItem(t *testing.T) {
+	raw := `{"type":"response.output_item.added","item":{"type":"reasoning","id":"r","summary":[]}}`
+	var event model.ResponseStreamEvent
+	if err := json.Unmarshal([]byte(raw), &event); err != nil {
+		t.Fatal(err)
+	}
+	got := normalizeResponsesStreamEvent(event, raw)
+	if got.Type != model.ModelStreamGenerationStarted || got.Delta != "" || string(got.Raw) != raw {
+		t.Fatal(got)
+	}
+}

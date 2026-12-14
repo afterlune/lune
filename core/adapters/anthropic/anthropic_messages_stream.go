@@ -86,6 +86,9 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 				state.arguments.Write(block.Input)
 			}
 			blocks[event.Index] = state
+			if block.Type == "thinking" {
+				return push(model.ModelStreamEvent{Type: model.ModelStreamGenerationStarted, OutputIndex: intPointer(event.Index)})
+			}
 			if block.Type == "tool_use" {
 				return push(model.ModelStreamEvent{Type: model.ModelStreamToolStarted, OutputIndex: intPointer(event.Index), ItemID: block.ID,
 					ToolCall: &model.OutputFunctionCall{CallID: block.ID, Name: block.Name, Arguments: string(block.Input)}})

@@ -55,12 +55,15 @@ type CompactionProvider interface {
 type ModelStreamEventType string
 
 const (
-	ModelStreamTextDelta      ModelStreamEventType = "text_delta"
-	ModelStreamReasoningDelta ModelStreamEventType = "reasoning_delta"
-	ModelStreamToolStarted    ModelStreamEventType = "tool_started"
-	ModelStreamToolDelta      ModelStreamEventType = "tool_arguments_delta"
-	ModelStreamCompleted      ModelStreamEventType = "completed"
-	ModelStreamFailed         ModelStreamEventType = "failed"
+	// ModelStreamGenerationStarted marks the beginning of generation, including
+	// hidden reasoning. Emit only when known, never on request acknowledgement.
+	ModelStreamGenerationStarted ModelStreamEventType = "generation_started"
+	ModelStreamTextDelta         ModelStreamEventType = "text_delta"
+	ModelStreamReasoningDelta    ModelStreamEventType = "reasoning_delta"
+	ModelStreamToolStarted       ModelStreamEventType = "tool_started"
+	ModelStreamToolDelta         ModelStreamEventType = "tool_arguments_delta"
+	ModelStreamCompleted         ModelStreamEventType = "completed"
+	ModelStreamFailed            ModelStreamEventType = "failed"
 )
 
 // ModelStreamEvent contains provider-neutral incremental output.

@@ -530,8 +530,13 @@ export function deriveAgentSnapshots(params: {
 
   const snapshots = [leadSnapshot, ...subagents]
   for (const agent of snapshots) {
-    const metrics = (session?.agentUsage?.[agent.id] ?? session?.agentUsage?.[agent.id.replace(/^lead\//, '')])?.speed
-    if (metrics?.version === 1) {
+    const totals = session?.agentUsage?.[agent.id] ?? session?.agentUsage?.[agent.id.replace(/^lead\//, '')]
+    const selected = agent.isLead && !taskIsRunning
+      ? models.find(m => m.profile === session?.settings.modelProfile)
+      : undefined
+    const key = [selected?.provider ?? agent.provider ?? '', selected?.model ?? agent.model ?? ''].join('\u0000')
+    const metrics = totals?.speeds?.[key]
+    if (metrics?.version === 3) {
       agent.tokensPerSecond = metrics.generationTPS
       agent.speedEstimated = metrics.estimated
     }

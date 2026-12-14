@@ -148,21 +148,19 @@ func formatContextAndTokenSummary(m *tuiModel, maxWidth int) string {
 		return withoutTotal
 	}
 
-	withoutSpeed := fmt.Sprintf("%s · %s", ctxStr, cacheStr)
-	if lipgloss.Width(withoutSpeed) <= maxWidth {
-		return withoutSpeed
-	}
-
-	if lipgloss.Width(ctxStr) <= maxWidth {
-		return ctxStr
-	}
-
 	compactCtx := strings.TrimPrefix(ctxStr, "Context: ")
-	if lipgloss.Width(compactCtx) <= maxWidth {
-		return compactCtx
+	compactCache := strings.TrimSuffix(cacheStr, " session")
+	for _, summary := range []string{
+		compactCtx + " · " + compactCache + " · " + speedStr,
+		ctxStr + " · " + speedStr,
+		compactCtx + " · " + speedStr,
+		speedStr,
+	} {
+		if lipgloss.Width(summary) <= maxWidth {
+			return summary
+		}
 	}
-
-	return ansi.Truncate(full, maxWidth, "…")
+	return ansi.Truncate(speedStr, maxWidth, "…")
 }
 
 // renderFooter renders the bottom two-line status bar.

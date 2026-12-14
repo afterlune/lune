@@ -27,6 +27,10 @@ export interface RequestTiming {
 }
 
 export interface GenerationMetrics {
+  provider?: string
+  model?: string
+  valid?: number
+  skipped?: number
   version?: number
   executionId: string
   requests: number
@@ -40,6 +44,7 @@ export interface GenerationMetrics {
 }
 
 export interface UsageTotals {
+  speeds?: Record<string, GenerationMetrics>
   speed?: GenerationMetrics
   requests: number
   measured: number

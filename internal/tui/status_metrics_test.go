@@ -36,6 +36,12 @@ func TestFooterLiveTokenDiagnostics(t *testing.T) {
 		t.Fatalf("expected Total: 24.5k tok in summary, got: %q", summary)
 	}
 
+	for _, width := range []int{60, 80, 90} {
+		footer := ansi.Strip(renderFooter(m, width))
+		if !strings.Contains(footer, "48.5 tok/s") {
+			t.Fatalf("missing speed at %d columns: %s", width, footer)
+		}
+	}
 	footer := ansi.Strip(renderFooter(m, 120))
 	if !strings.Contains(footer, "Context: 12.4k/200k (6.2%)") {
 		t.Fatalf("expected footer line 2 to show context metrics, got:\n%s", footer)
@@ -261,7 +267,7 @@ func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 	if agentSpeedLabel(lead) != "— tok/s" {
 		t.Fatal("stale sample")
 	}
-	summary := core.GenerationMetrics{Version: 1, ExecutionID: "task", Requests: 2, GenerationTPS: 240, ThroughputTPS: 120, AverageTTFTMs: 250, TTFTSamples: 2}
+	summary := core.GenerationMetrics{Version: 3, ExecutionID: "task", Requests: 2, GenerationTPS: 240, ThroughputTPS: 120, AverageTTFTMs: 250, TTFTSamples: 2}
 	usage := core.Event{Kind: core.EventUsage, ExecutionID: "task", RequestID: "q", AgentID: "lead", RequestDurationMs: 1000, Speed: summary, Usage: core.Usage{OutputTokens: 120}}
 	m.processRuntimeEventNoRefresh(usage)
 	m.processRuntimeEventNoRefresh(usage)
