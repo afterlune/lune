@@ -13,16 +13,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// renderHeader renders the top left branding.
-func renderHeader(workspace string) string {
-	prompt := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().AccentBlue)).Render(">_")
-	brand := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().TextPrimary)).Bold(true).Render(AppName)
-	top := fmt.Sprintf("%s %s", prompt, brand)
-
-	cwd := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().TextMuted)).Render("in " + terminaltext.Sanitize(workspace))
-	return top + "\n" + cwd + "\n"
-}
-
 // assistantMarkerStyle styles the marker that introduces model narration. It stays
 // in the primary text weight so mid-turn prose reads as model output instead of being
 // mistaken for the muted, folded reasoning blocks.

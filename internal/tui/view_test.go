@@ -30,20 +30,6 @@ func TestEmptyStateClean(t *testing.T) {
 	}
 }
 
-func TestHeaderRendering(t *testing.T) {
-	header := renderHeader("D:\\Git\\test-repo")
-	stripped := ansi.Strip(header)
-	if !strings.Contains(stripped, ">_ lune") {
-		t.Errorf("expected '>_ lune' in header, got: %s", stripped)
-	}
-	if strings.Contains(stripped, "v0.1.0") || strings.Contains(stripped, "LuneAgent") {
-		t.Errorf("expected no version or old LuneAgent brand in header, got: %s", stripped)
-	}
-	if !strings.Contains(stripped, "D:\\Git\\test-repo") {
-		t.Errorf("expected workspace in header, got: %s", stripped)
-	}
-}
-
 func TestRenderingRemovesUntrustedTerminalControls(t *testing.T) {
 	unsafe := "before\x1b]52;c;clipboard\a\u009b31m after"
 	rendered := renderEntry(TranscriptEntry{Kind: KindAssistant, Text: unsafe}, 80)
@@ -305,7 +291,7 @@ func TestScrollPillAppearsBetweenPlanAndReviewOptions(t *testing.T) {
 		t.Fatalf("scroll pill should separate plan content from review options (indexes %d, %d, %d):\n%s", planIndex, pillIndex, optionsIndex, view)
 	}
 
-	expectedHeight := lipgloss.Height(renderHeader(m.workspace)) + m.viewport.Height() +
+	expectedHeight := m.viewport.Height() +
 		lipgloss.Height(renderPlanReviewPanel(m.activePlanReview, max(20, m.width-4))) + 2 +
 		lipgloss.Height(renderComposerBand(m.input.composer.View(), max(20, m.width-4))) +
 		lipgloss.Height(renderFooter(m, max(20, m.width-4)))
@@ -628,8 +614,8 @@ func TestMouseWheelScrolling(t *testing.T) {
 		t.Errorf("expected scrolledUp to be true after MouseWheelUp")
 	}
 
-	// Click to jump back to bottom
-	mod, _ = m.Update(tea.MouseClickMsg{Button: tea.MouseLeft})
+	// Click below viewport to jump back to bottom
+	mod, _ = m.Update(tea.MouseClickMsg{Y: m.viewport.Height(), Button: tea.MouseLeft})
 	m = mod.(*tuiModel)
 	if m.scrolledUp {
 		t.Errorf("expected scrolledUp to be false after clicking back to bottom")
@@ -716,10 +702,10 @@ func TestMouseDragSelectionAndCopy(t *testing.T) {
 	m.viewport.SetHeight(10)
 	m.viewport.SetContent("Line 0: Hello World\nLine 1: Second line of text\nLine 2: Third line")
 
-	// Click at (8, 3) -> row 0 in viewport, col 8 ("Hello World")
+	// Click at (8, 0) -> row 0 in viewport, col 8 ("Hello World")
 	mod, _ := m.Update(tea.MouseClickMsg{
 		X:      8,
-		Y:      3,
+		Y:      0,
 		Button: tea.MouseLeft,
 	})
 	m = mod.(*tuiModel)
@@ -727,20 +713,20 @@ func TestMouseDragSelectionAndCopy(t *testing.T) {
 		t.Fatalf("expected isSelecting to be true")
 	}
 
-	// Drag to (13, 3) -> "Hello"
+	// Drag to (13, 0) -> "Hello"
 	mod, _ = m.Update(tea.MouseMotionMsg{
 		X: 13,
-		Y: 3,
+		Y: 0,
 	})
 	m = mod.(*tuiModel)
-	if m.input.selectEndX != 13 || m.input.selectEndY != 3 {
-		t.Fatalf("expected selectEnd to be (13, 3), got (%d, %d)", m.input.selectEndX, m.input.selectEndY)
+	if m.input.selectEndX != 13 || m.input.selectEndY != 0 {
+		t.Fatalf("expected selectEnd to be (13, 0), got (%d, %d)", m.input.selectEndX, m.input.selectEndY)
 	}
 
 	// Release mouse
 	mod, _ = m.Update(tea.MouseReleaseMsg{
 		X:      13,
-		Y:      3,
+		Y:      0,
 		Button: tea.MouseLeft,
 	})
 	m = mod.(*tuiModel)
@@ -783,10 +769,10 @@ func TestMouseScrollSelectionAcrossPagesAndCopy(t *testing.T) {
 	m.viewport.SetContent(strings.TrimRight(sb.String(), "\n"))
 	m.viewport.SetYOffset(0)
 
-	// 1. Mouse left down at row 2 of viewport (Y=5, X=0) -> "Row 02"
+	// 1. Mouse left down at row 2 of viewport (Y=2, X=0) -> "Row 02"
 	mod, _ := m.Update(tea.MouseClickMsg{
 		X:      0,
-		Y:      5,
+		Y:      2,
 		Button: tea.MouseLeft,
 	})
 	m = mod.(*tuiModel)
@@ -801,7 +787,7 @@ func TestMouseScrollSelectionAcrossPagesAndCopy(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		mod, _ = m.Update(tea.MouseWheelMsg{
 			X:      20,
-			Y:      5,
+			Y:      2,
 			Button: tea.MouseWheelDown,
 		})
 		m = mod.(*tuiModel)
@@ -816,10 +802,10 @@ func TestMouseScrollSelectionAcrossPagesAndCopy(t *testing.T) {
 		t.Fatalf("expected selectEndDocRow to follow scroll, got %d", m.input.selectEndDocRow)
 	}
 
-	// 3. Mouse release at Y=5, X=26
+	// 3. Mouse release at Y=2, X=26
 	mod, _ = m.Update(tea.MouseReleaseMsg{
 		X:      26,
-		Y:      5,
+		Y:      2,
 		Button: tea.MouseLeft,
 	})
 	m = mod.(*tuiModel)
@@ -858,10 +844,10 @@ func TestMouseDragToEdgeAutoScroll(t *testing.T) {
 	m.viewport.SetYOffset(0)
 
 	// Click at viewport top
-	mod, _ := m.Update(tea.MouseClickMsg{X: 0, Y: 3, Button: tea.MouseLeft})
+	mod, _ := m.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
 	m = mod.(*tuiModel)
 
-	// Drag below viewport bottom (vpEnd = 3 + 10 = 13, drag to Y=15)
+	// Drag below viewport bottom (vpEnd = 10, drag to Y=15)
 	mod, _ = m.Update(tea.MouseMotionMsg{X: 10, Y: 15})
 	m = mod.(*tuiModel)
 
@@ -914,7 +900,7 @@ func TestComposerMouseDragSelectionAndCopy(t *testing.T) {
 		t.Fatalf("expected copy feedback for composer selection, got %q", got)
 	}
 
-	mod, _ = m.Update(tea.MouseClickMsg{X: 10, Y: 3, Button: tea.MouseLeft})
+	mod, _ = m.Update(tea.MouseClickMsg{X: 10, Y: 0, Button: tea.MouseLeft})
 	m = mod.(*tuiModel)
 	if m.input.composer.HasSelection() {
 		t.Fatal("expected clicking outside the composer to clear its selection")
@@ -1513,7 +1499,7 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 	}
 
 	clickLine := func(absLine int) {
-		vpY := absLine - m.viewport.YOffset() + 3 // headerHeight == 3
+		vpY := absLine - m.viewport.YOffset()
 		mod, _ := m.Update(tea.MouseClickMsg{X: 5, Y: vpY, Button: tea.MouseLeft})
 		m = mod.(*tuiModel)
 		mod, _ = m.Update(tea.MouseReleaseMsg{X: 5, Y: vpY, Button: tea.MouseLeft})
@@ -1625,7 +1611,7 @@ func TestExpandedToolRoundShowLessRow(t *testing.T) {
 		t.Fatalf("expected a round footer range for EntryIndex 1, got %+v", m.view.entryLineRanges)
 	}
 
-	vpY := footerLine - m.viewport.YOffset() + 3
+	vpY := footerLine - m.viewport.YOffset()
 	mod, _ := m.Update(tea.MouseClickMsg{X: 5, Y: vpY, Button: tea.MouseLeft})
 	m = mod.(*tuiModel)
 	mod, _ = m.Update(tea.MouseReleaseMsg{X: 5, Y: vpY, Button: tea.MouseLeft})
@@ -1846,17 +1832,19 @@ func TestVisualComfortMarkdownAndPlanTypography(t *testing.T) {
 	}
 }
 
-func TestHeaderBrandLune(t *testing.T) {
-	rendered := renderHeader("/my/project")
-	stripped := ansi.Strip(rendered)
-	if !strings.Contains(stripped, ">_ lune") {
-		t.Fatalf("expected '>_ lune' in header, got: %q", stripped)
-	}
-	if strings.Contains(stripped, "v0.1.0") || strings.Contains(stripped, "LuneAgent") {
-		t.Fatalf("header must not contain version or old brand: %q", stripped)
+func TestSessionViewOmitsTopHeader(t *testing.T) {
+	m := newTUIModel(nil, nil, "header-omit-sess")
+	m.workspace = "/my/project"
+	m.width = 120
+	m.height = 30
+	m.updateLayout()
+
+	stripped := ansi.Strip(m.View().Content)
+	if strings.Contains(stripped, ">_ lune") || strings.Contains(stripped, "in /my/project") {
+		t.Fatalf("session view must not render top header, got:\n%s", stripped)
 	}
 	if !strings.Contains(stripped, "/my/project") {
-		t.Fatalf("header missing workspace: %q", stripped)
+		t.Fatalf("expected footer to still include workspace, got:\n%s", stripped)
 	}
 }
 

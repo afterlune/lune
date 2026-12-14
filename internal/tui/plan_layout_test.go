@@ -175,7 +175,7 @@ func TestPlanReviewPositionStaysFixed(t *testing.T) {
 			marker = "Back to bottom"
 		}
 		if marker != "" {
-			if y := find(marker); y != 3+m.viewport.Height() || y >= ry {
+			if y := find(marker); y != m.viewport.Height() || y >= ry {
 				t.Fatalf("hint %q appeared on row %d instead of the fixed row above the review", marker, y)
 			}
 		}

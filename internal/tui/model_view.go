@@ -26,12 +26,10 @@ func (m *tuiModel) updateLayout() {
 	m.input.composer.SetWidth(contentWidth - 1)
 
 	// Measure bottom components height:
-	// - Header: ~2-3 lines
 	// - Blank line gap before composer: 1 line
 	// - Composer band: composer height (1 to 5) + 2 padding rows
 	// - Footer: 2 lines
 	// - Popup / Question / Approval / Plan review / Recovery if open
-	headerHeight := 3
 	gapHeight := 1
 	composerBandHeight := m.input.composer.Height() + 2
 	footerHeight := 2
@@ -41,7 +39,7 @@ func (m *tuiModel) updateLayout() {
 		queuedHeight = lipgloss.Height(band)
 	}
 
-	baseOccupied := headerHeight + gapHeight + composerBandHeight + footerHeight + queuedHeight
+	baseOccupied := gapHeight + composerBandHeight + footerHeight + queuedHeight
 	m.overlayMaxRows = max(0, m.height-baseOccupied-2)
 	m.layoutReady = true
 	_, modalHeight := m.overlaySection(contentWidth)
@@ -720,9 +718,8 @@ func (m *tuiModel) normalizedDocSelection() (r1, c1, r2, c2 int) {
 	r2 = m.input.selectEndDocRow
 	c2 = m.input.selectEndX
 	if r1 == 0 && r2 == 0 && m.input.selectStartY != m.input.selectEndY {
-		headerHeight := 3
-		r1 = m.viewport.YOffset() + max(0, m.input.selectStartY-headerHeight)
-		r2 = m.viewport.YOffset() + max(0, m.input.selectEndY-headerHeight)
+		r1 = m.viewport.YOffset() + max(0, m.input.selectStartY)
+		r2 = m.viewport.YOffset() + max(0, m.input.selectEndY)
 	}
 	if r1 > r2 || (r1 == r2 && c1 > c2) {
 		r1, r2 = r2, r1
@@ -732,10 +729,9 @@ func (m *tuiModel) normalizedDocSelection() (r1, c1, r2, c2 int) {
 }
 
 func (m *tuiModel) normalizedSelection() (r1, c1, r2, c2 int) {
-	headerHeight := 3
-	r1 = m.input.selectStartY - headerHeight
+	r1 = m.input.selectStartY
 	c1 = m.input.selectStartX
-	r2 = m.input.selectEndY - headerHeight
+	r2 = m.input.selectEndY
 	c2 = m.input.selectEndX
 	if r1 > r2 || (r1 == r2 && c1 > c2) {
 		r1, r2 = r2, r1
@@ -910,10 +906,7 @@ func (m *tuiModel) View() tea.View {
 func (m *tuiModel) composerPrefixSections(contentWidth int) []string {
 	var sections []string
 
-	// 1. Top Header
-	sections = append(sections, renderHeader(m.workspace))
-
-	// 2. Viewport (Transcript / Empty State) with mouse selection overlay
+	// 1. Viewport (Transcript / Empty State) with mouse selection overlay
 	sections = append(sections, m.renderViewportWithSelection())
 
 	// 2b. Pinned queue band: waiting turns never scroll away with the transcript.

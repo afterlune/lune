@@ -64,9 +64,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 	var cmds []tea.Cmd
 	switch event := msg.(type) {
 	case tea.MouseClickMsg:
-		const headerHeight = 3
-		if event.Y >= headerHeight && event.Y < headerHeight+m.viewport.Height() {
-			m.finishToolRevealForInput(event.Y - headerHeight)
+		if event.Y >= 0 && event.Y < m.viewport.Height() {
+			m.finishToolRevealForInput(event.Y)
 		} else {
 			m.finishToolReveal()
 		}
@@ -547,9 +546,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.scrolledUp = !m.viewport.AtBottom()
 		m.view.invalidateLive()
 		if m.input.selecting {
-			headerHeight := 3
 			totalLines := m.viewport.TotalLineCount()
-			m.input.selectEndDocRow = clamp(m.viewport.YOffset()+(m.input.selectEndY-headerHeight), 0, max(0, totalLines-1))
+			m.input.selectEndDocRow = clamp(m.viewport.YOffset()+m.input.selectEndY, 0, max(0, totalLines-1))
 			if m.viewport.AtBottom() && msg.Button == tea.MouseWheelDown && totalLines > 0 {
 				m.input.selectEndDocRow = totalLines - 1
 				m.input.selectEndX = m.viewport.Width()
@@ -576,16 +574,15 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 		m.input.composerSelecting = false
 		m.input.composer.ClearSelection()
-		headerHeight := 3
-		vpEnd := headerHeight + m.viewport.Height()
+		vpEnd := m.viewport.Height()
 		if msg.Button == tea.MouseLeft {
-			if msg.Y >= headerHeight && msg.Y < vpEnd {
+			if msg.Y >= 0 && msg.Y < vpEnd {
 				m.input.selecting = true
 				m.input.selectStartX = msg.X
 				m.input.selectStartY = msg.Y
 				m.input.selectEndX = msg.X
 				m.input.selectEndY = msg.Y
-				m.input.selectStartDocRow = m.viewport.YOffset() + (msg.Y - headerHeight)
+				m.input.selectStartDocRow = m.viewport.YOffset() + msg.Y
 				m.input.selectEndDocRow = m.input.selectStartDocRow
 				m.input.selectedText = ""
 				return m, nil
@@ -607,14 +604,13 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 		if m.input.selecting {
 			m.restoreTranscriptWindow()
-			headerHeight := 3
-			vpEnd := headerHeight + m.viewport.Height()
+			vpEnd := m.viewport.Height()
 			m.input.selectEndX = msg.X
 			m.input.selectEndY = msg.Y
 			if msg.Y >= vpEnd {
 				m.viewport.ScrollDown(2)
 				m.scrolledUp = !m.viewport.AtBottom()
-			} else if msg.Y < headerHeight {
+			} else if msg.Y < 0 {
 				m.viewport.ScrollUp(2)
 				m.scrolledUp = !m.viewport.AtBottom()
 			}
@@ -623,7 +619,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				m.updateLayout()
 			}
 			totalLines := m.viewport.TotalLineCount()
-			m.input.selectEndDocRow = clamp(m.viewport.YOffset()+(m.input.selectEndY-headerHeight), 0, max(0, totalLines-1))
+			m.input.selectEndDocRow = clamp(m.viewport.YOffset()+m.input.selectEndY, 0, max(0, totalLines-1))
 			return m, nil
 		}
 
@@ -634,11 +630,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			return m, nil
 		}
 		if m.input.selecting {
-			headerHeight := 3
 			totalLines := m.viewport.TotalLineCount()
 			m.input.selectEndX = msg.X
 			m.input.selectEndY = msg.Y
-			m.input.selectEndDocRow = clamp(m.viewport.YOffset()+(msg.Y-headerHeight), 0, max(0, totalLines-1))
+			m.input.selectEndDocRow = clamp(m.viewport.YOffset()+msg.Y, 0, max(0, totalLines-1))
 			text := m.extractSelectedText()
 			m.input.selecting = false
 			if strings.TrimSpace(text) != "" {
@@ -646,8 +641,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				return m, m.copyTextToClipboard(text)
 			}
 			if msg.X == m.input.selectStartX && m.input.selectStartDocRow == m.input.selectEndDocRow {
-				headerHeight := 3
-				vpRow := msg.Y - headerHeight
+				vpRow := msg.Y
 				absLine := m.viewport.YOffset() + vpRow
 				toggled := false
 				for _, rng := range m.view.entryLineRanges {

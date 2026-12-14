@@ -291,7 +291,7 @@ func TestToolRevealInputPreservesClickedRow(t *testing.T) {
 	screenRow := titleDoc - windowStart - m.viewport.YOffset()
 	title := ansi.Strip(m.view.transcriptLines[titleDoc])
 	height := m.viewport.Height()
-	m.Update(tea.MouseClickMsg{X: 0, Y: screenRow + 3, Button: tea.MouseLeft})
+	m.Update(tea.MouseClickMsg{X: 0, Y: screenRow, Button: tea.MouseLeft})
 	if m.view.toolRevealWindowed {
 		t.Fatal("input must restore the complete scroll document")
 	}
@@ -309,7 +309,7 @@ func TestToolRevealInputPreservesClickedRow(t *testing.T) {
 	if m.viewport.Height() != height {
 		t.Fatal("live-band resizing moved the viewport during selection")
 	}
-	m.Update(tea.MouseReleaseMsg{X: 10, Y: screenRow + 3, Button: tea.MouseLeft})
+	m.Update(tea.MouseReleaseMsg{X: 10, Y: screenRow, Button: tea.MouseLeft})
 	if !strings.Contains(m.input.selectedText, "Read") {
 		t.Fatalf("selection copied a different row: %q", m.input.selectedText)
 	}
