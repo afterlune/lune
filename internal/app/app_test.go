@@ -472,3 +472,11 @@ func TestConfigExampleIncludesAllTeamLimits(t *testing.T) {
 	}
 	defer coreClient.Close(context.Background())
 }
+
+func TestUserSpinnerVerbs(t *testing.T) {
+	writeUserProjectConfigForTest(t, `{"spinnerVerbs":{"mode":"replace","verbs":["炼丹"]}}`)
+	got := userSpinnerVerbs()
+	if got.Mode != "replace" || len(got.Verbs) != 1 || got.Verbs[0] != "炼丹" {
+		t.Fatal(got)
+	}
+}

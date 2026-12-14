@@ -15,6 +15,7 @@ import (
 
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
+	SpinnerVerbs          SpinnerVerbs
 	ModelConnections      ModelConnections
 	ModelConnectionNotice string
 	SessionID             string
@@ -135,6 +136,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	out, terminalTitle := prepareTerminalOutput(out)
 
 	model := newTUIModel(client, runtime, sessionID)
+	model.spinner.words = opts.SpinnerVerbs.words()
 	model.terminalTitle = terminalTitle
 	model.modelConnections = opts.ModelConnections
 	defer func() {

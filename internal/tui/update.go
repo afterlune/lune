@@ -38,6 +38,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 	if handled, command := m.updateModelConnections(msg); handled {
 		return m, command
 	}
+	wasRestoring := m.run.restoringSession
 	wasSelecting := m.input.selecting || m.input.composerSelecting
 	defer func() {
 		if current, ok := updated.(*tuiModel); ok {
@@ -46,6 +47,11 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			}
 			if next := current.nextToolRevealFrame(); next != nil {
 				cmd = tea.Batch(cmd, next)
+			}
+			_, ticking := msg.(tickMsg)
+			current.syncSpinner(ticking)
+			if wasRestoring && !current.run.restoringSession && current.run.running {
+				cmd = tea.Batch(cmd, tickClock())
 			}
 			current.syncTerminalTitle()
 			current.syncAttention()

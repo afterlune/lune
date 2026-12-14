@@ -224,6 +224,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 		defer func() { cancel(); <-done }()
 		connections.Refreshed = result
 		return tui.RunWithOptions(client, tui.LaunchOptions{
+			SpinnerVerbs:          userSpinnerVerbs(),
 			NoSandbox:             flags.NoSandbox,
 			ModelConnections:      connections,
 			ModelConnectionNotice: connectionNotice,
@@ -427,4 +428,18 @@ func tuiAgentLogPath(workspace string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(configDirectory, "logs", "tui-"+hex.EncodeToString(digest[:])+".log"), nil
+}
+
+// UI preferences are independent of the Core project schema.
+func userSpinnerVerbs() tui.SpinnerVerbs {
+	dir, err := settings.UserSettingsDirectory()
+	if err != nil {
+		return tui.SpinnerVerbs{}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	var cfg struct{ SpinnerVerbs tui.SpinnerVerbs }
+	if err != nil || json.Unmarshal(data, &cfg) != nil {
+		return tui.SpinnerVerbs{}
+	}
+	return cfg.SpinnerVerbs
 }

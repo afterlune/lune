@@ -254,6 +254,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.run.taskSnapshot = nextTask
 		m.run.running = true
 		m.run.runningExecution = execID
+		m.run.spinnerTools = nil
 		m.run.taskActivity = ""
 		m.run.taskStartedAt = time.Now()
 		main := m.ensureAgentMetrics("lead")
@@ -348,6 +349,13 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		if strings.EqualFold(event.Tool.Name, "select_tool_category") {
 			return m, nil
+		}
+		if !m.run.restoringSession {
+			if m.run.spinnerTools == nil {
+				m.run.spinnerTools = make(map[string]string)
+			}
+			m.run.spinnerTools[event.Tool.ID] = event.Tool.Name
+			m.view.invalidateLive()
 		}
 		m.recordAgentToolStarted("lead", event.Tool.Name)
 		m.flushReasoningEntry()
@@ -531,6 +539,8 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		if errText == "" && isFailed {
 			errText = "tool failed"
 		}
+		delete(m.run.spinnerTools, event.Tool.ID)
+		m.view.invalidateLive()
 		m.recordAgentToolFinished("lead", event.Tool.Name, errText)
 		for i := len(m.entries) - 1; i >= 0; i-- {
 			if m.entries[i].Kind == KindTool && (m.entries[i].ToolCallID == event.Tool.ID || (event.Tool.ID == "" && m.entries[i].ToolName == event.Tool.Name)) {
@@ -645,6 +655,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	case core.EventRuntimeStreamFailed:
 		m.run.thinking = false
 		m.run.running = false
+		m.run.spinnerTools = nil
 		m.run.taskActivity = ""
 		if event.Err != "" {
 			m.addSystemEntry("Runtime stream error: " + event.Err)
@@ -675,6 +686,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		m.run.thinking = false
 		m.run.running = false
+		m.run.spinnerTools = nil
 		m.run.taskActivity = ""
 		main := m.ensureAgentMetrics("lead")
 		main.Status = "Cancelled"

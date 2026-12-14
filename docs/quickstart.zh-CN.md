@@ -48,3 +48,13 @@ v0.1.1 提供 Linux x64/ARM64 和 Windows x64 安装包。macOS 用户可选择�
 | --- | --- |
 | Linux / macOS | `~/.lune/config.json` |
 | Windows | `%USERPROFILE%\.lune\config.json` |
+
+## TUI 动态状态词
+
+任务运行时每隔 5～15 秒随机换词。将下面的字段加入用户 config.json 顶层，重启 Lune 生效。replace 替换内置词库，append 追加词汇。只想固定显示一个词时，用 replace 并只填一个词。空列表回退到内置词库。
+
+```json
+{
+  "spinnerVerbs": {"mode": "replace", "verbs": ["Moonwalking", "正在炼丹", "🌙"]}
+}
+```

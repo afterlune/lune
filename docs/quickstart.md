@@ -48,3 +48,13 @@ The installer creates the configuration on a fresh install and prints its path. 
 | --- | --- |
 | Linux / macOS | `~/.lune/config.json` |
 | Windows | `%USERPROFILE%\.lune\config.json` |
+
+## TUI activity words
+
+Lune picks a new word every 5–15 seconds while working. To use your own words, add this top-level property to your user config.json and restart Lune. Use append to extend the built-in list or replace with a single word to keep it fixed. Empty lists fall back to the defaults.
+
+```json
+{
+  "spinnerVerbs": {"mode": "replace", "verbs": ["Moonwalking", "正在炼丹", "🌙"]}
+}
+```

@@ -1,4 +1,5 @@
 {
+  "spinnerVerbs": {"mode": "append", "verbs": []},
   "models": {
     "providers": {
       "deepseek": {

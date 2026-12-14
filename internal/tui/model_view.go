@@ -637,11 +637,13 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	}
 	if m.run.running {
 		elapsed := time.Since(m.run.taskStartedAt)
-		if m.run.taskActivity != "" {
-			blocks = append(blocks, renderWorkingActivity(elapsed, m.run.taskActivity, m.subagentsStatusSummary()))
-		} else {
-			blocks = append(blocks, renderWorking(elapsed, m.run.thinking, m.subagentsStatusSummary()))
+		summary := m.subagentsStatusSummary()
+		available := width - ansi.StringWidth(formatDuration(elapsed)) - ansi.StringWidth("•  ( • esc to interrupt)")
+		if summary != "" {
+			available -= ansi.StringWidth(" · " + summary)
 		}
+		blocks = append(blocks, renderWorkingActivity(elapsed, m.workingLabel(available), summary))
+
 	}
 	for _, agentID := range m.run.subagentStreamOrder {
 		stream := m.run.subagentStreams[agentID]

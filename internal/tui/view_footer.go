@@ -23,10 +23,11 @@ func scrollPillText(m *tuiModel) string {
 	case m.unseenCompletion != "":
 		return m.unseenCompletion + " · " + back
 	case m.run.running:
+		label := m.workingLabel(max(10, m.width-ansi.StringWidth(back)-14))
 		if m.run.taskStartedAt.IsZero() {
-			return "Working · " + back
+			return label + " · " + back
 		}
-		return "Working " + formatDuration(time.Since(m.run.taskStartedAt)) + " · " + back
+		return label + " " + formatDuration(time.Since(m.run.taskStartedAt)) + " · " + back
 	case m.pausedCheckpoint != nil:
 		return "Paused · " + back
 	case m.usage.compacting:

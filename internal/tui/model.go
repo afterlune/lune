@@ -25,6 +25,7 @@ const (
 )
 
 type tuiModel struct {
+	spinner          spinnerState
 	modelConnections ModelConnections
 	connectionScreen *connectionScreen
 	client           *core.Core
