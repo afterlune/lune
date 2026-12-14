@@ -291,7 +291,10 @@ func (m *tuiModel) roundLive(start, end int) bool {
 			return true
 		}
 	}
-	return end == len(m.entries) && m.run.running && m.run.streamTextEmpty()
+	if !m.run.running {
+		return false
+	}
+	return m.activeExecutionRound(start) || (end == len(m.entries) && m.run.streamTextEmpty())
 }
 
 // roundExpanded reports whether a round renders expanded. The running round follows

@@ -29,6 +29,8 @@ func (m *tuiModel) updateLayout() {
 	// - Blank line gap before composer: 1 line
 	// - Composer band: composer height (1 to 5) + 2 padding rows
 	// - Footer: 2 lines
+	// - Queued band if present
+	// - Working status band (blank spacer + working status line) while running
 	// - Popup / Question / Approval / Plan review / Recovery if open
 	gapHeight := 1
 	composerBandHeight := m.input.composer.Height() + 2
@@ -38,8 +40,12 @@ func (m *tuiModel) updateLayout() {
 	if band := renderQueuedBand(m, contentWidth); band != "" {
 		queuedHeight = lipgloss.Height(band)
 	}
+	workingHeight := 0
+	if m.run.running {
+		workingHeight = 2
+	}
 
-	baseOccupied := gapHeight + composerBandHeight + footerHeight + queuedHeight
+	baseOccupied := gapHeight + composerBandHeight + footerHeight + queuedHeight + workingHeight
 	m.overlayMaxRows = max(0, m.height-baseOccupied-2)
 	m.layoutReady = true
 	_, modalHeight := m.overlaySection(contentWidth)
@@ -357,9 +363,9 @@ func (m *tuiModel) refreshViewportContent() {
 		start := nextBlockStart()
 		for _, rr := range relRanges {
 			m.view.entryLineRanges = append(m.view.entryLineRanges, entryLineRange{
-				EntryIndex:    rr.EntryIndex,
-				StartLine:     start + rr.StartLine,
-				EndLine:       start + rr.EndLine,
+				EntryIndex:           rr.EntryIndex,
+				StartLine:            start + rr.StartLine,
+				EndLine:              start + rr.EndLine,
 				IsRoundHeader: rr.IsRoundHeader,
 				IsRoundFooter: rr.IsRoundFooter,
 			})
@@ -521,7 +527,7 @@ func (m *tuiModel) publishTranscript() {
 	lines := m.view.transcriptLines
 	height := m.viewport.Height()
 	live := m.run.running || m.view.liveContent != ""
-	if live && !m.view.liveForceFull && !m.scrolledUp && !m.viewport.SoftWrap && height > 0 && len(lines) > height*2 {
+	if live && !m.view.liveForceFull && !m.scrolledUp && !m.input.selecting && !m.hasSelection() && !m.viewport.SoftWrap && height > 0 && len(lines) > height*2 {
 		m.view.windowedTail = true
 		m.viewport.SetContentLines(lines[len(lines)-height:])
 		m.viewport.SetYOffset(0)
@@ -583,14 +589,14 @@ func (m *tuiModel) livePreviewUsesTail() bool {
 
 func (m *tuiModel) refreshLiveContent(width int) {
 	if !m.view.liveDirty && width == m.view.cachedWidth {
-		if m.view.liveContent != "" || m.scrolledUp ||
+		if m.view.liveContent != "" || m.view.workingLine != "" || m.scrolledUp ||
 			(!m.run.running && m.run.streamTextEmpty() && m.run.currentReasoningText == "" && len(m.run.subagentStreamOrder) == 0) {
 			return
 		}
 	}
 	// Keep the reserved live band stable while a mouse selection is in progress.
 	// Its pending updates are rendered when the selection finishes.
-	if m.input.selecting || m.input.composerSelecting {
+	if m.input.selecting || m.input.composerSelecting || m.input.workingSelecting {
 		return
 	}
 	m.run.ensureLiveTails()
@@ -602,17 +608,16 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	tailPreview := m.livePreviewUsesTail()
 	m.view.liveTailOnly = tailPreview
 	reasoningText := m.run.currentReasoningText
-	assistantText := m.run.currentStreamText
 	if tailPreview {
 		reasoningText = m.run.reasoningTail.RenderInput()
-		assistantText = m.run.assistantTail.RenderInput()
 	}
+	assistantText := m.visibleAssistantStreamText(tailPreview)
 	var blocks []string
-	if reasoningText != "" {
+	if reasoningText != "" && !m.run.reasoningLiveCollapsed {
 		blocks = append(blocks, renderStreamingEntry(TranscriptEntry{
 			Kind: KindReasoning, Text: reasoningText,
 			ReasoningDuration: time.Since(m.run.reasoningStartTime),
-			ReasoningExpanded: !m.run.reasoningLiveCollapsed, ReasoningLive: true,
+			ReasoningExpanded: true, ReasoningLive: true,
 		}, width))
 	}
 	if assistantText != "" {
@@ -634,14 +639,10 @@ func (m *tuiModel) refreshLiveContent(width int) {
 		}
 	}
 	if m.run.running {
-		elapsed := time.Since(m.run.taskStartedAt)
-		summary := m.subagentsStatusSummary()
-		available := width - ansi.StringWidth(formatDuration(elapsed)) - ansi.StringWidth("•  ( • esc to interrupt)")
-		if summary != "" {
-			available -= ansi.StringWidth(" · " + summary)
-		}
-		blocks = append(blocks, renderWorkingActivity(elapsed, m.workingLabel(available), summary))
-
+		m.view.workingLine = m.renderWorkingLine(width)
+	} else {
+		m.view.workingLine = ""
+		m.input.clearWorkingSelection()
 	}
 	for _, agentID := range m.run.subagentStreamOrder {
 		stream := m.run.subagentStreams[agentID]
@@ -801,6 +802,72 @@ func (m *tuiModel) extractSelectedText() string {
 	return strings.Join(selectedLines, "\n")
 }
 
+func selectionHighlightStyle() lipgloss.Style {
+	return lipgloss.NewStyle().
+		Background(lipgloss.Color(activeTheme().SelectBg)).
+		Foreground(lipgloss.Color(activeTheme().SelectFg))
+}
+
+func highlightLineColumns(rawLine string, c1, c2 int, styleSel lipgloss.Style) string {
+	lineWidth := ansi.StringWidth(rawLine)
+	if lineWidth == 0 {
+		return rawLine
+	}
+	startCol := max(0, min(c1, lineWidth))
+	endCol := max(0, min(c2, lineWidth))
+	if startCol >= endCol {
+		return rawLine
+	}
+	prefix := ansi.Cut(rawLine, 0, startCol)
+	selText := ansi.Strip(ansi.Cut(rawLine, startCol, endCol))
+	suffix := ansi.Cut(rawLine, endCol, lineWidth)
+	return prefix + styleSel.Render(selText) + suffix
+}
+
+func (m *tuiModel) renderWorkingLine(width int) string {
+	elapsed := time.Since(m.run.taskStartedAt)
+	summary := m.subagentsStatusSummary()
+	available := width - ansi.StringWidth(formatDuration(elapsed)) - ansi.StringWidth("•  ( • esc to interrupt)")
+	if summary != "" {
+		available -= ansi.StringWidth(" · " + summary)
+	}
+	return renderWorkingActivity(elapsed, m.workingLabel(available), summary)
+}
+
+func (m *tuiModel) currentWorkingLine(width int) string {
+	if !m.run.running {
+		return ""
+	}
+	if m.view.workingLine != "" {
+		return m.view.workingLine
+	}
+	return m.renderWorkingLine(width)
+}
+
+// renderWorkingBand pins the working indicator with one blank spacer row above it
+// so it stays visually separated from the transcript and keeps its own copyable
+// row separate from the composer gap below.
+func (m *tuiModel) renderWorkingBand(width int) string {
+	line := m.currentWorkingLine(width)
+	if line == "" {
+		return ""
+	}
+	if m.input.workingSelectStartX != m.input.workingSelectEndX {
+		c1 := min(m.input.workingSelectStartX, m.input.workingSelectEndX)
+		c2 := max(m.input.workingSelectStartX, m.input.workingSelectEndX)
+		line = highlightLineColumns(line, c1, c2, selectionHighlightStyle())
+	}
+	return "\n" + line
+}
+
+func (m *tuiModel) workingStatusRow(contentWidth int) int {
+	if !m.run.running {
+		return -1
+	}
+	_, composerY := composerOffsetFromSections(m.composerPrefixSections(contentWidth))
+	return composerY - 3
+}
+
 func (m *tuiModel) renderViewportWithSelection() string {
 	viewStr := m.viewport.View()
 	if !m.hasSelection() {
@@ -809,9 +876,7 @@ func (m *tuiModel) renderViewportWithSelection() string {
 
 	docR1, c1, docR2, c2 := m.normalizedDocSelection()
 	lines := strings.Split(viewStr, "\n")
-	styleSel := lipgloss.NewStyle().
-		Background(lipgloss.Color(activeTheme().SelectBg)).
-		Foreground(lipgloss.Color(activeTheme().SelectFg))
+	styleSel := selectionHighlightStyle()
 
 	yOffset := m.viewport.YOffset()
 
@@ -830,23 +895,15 @@ func (m *tuiModel) renderViewportWithSelection() string {
 		endCol := lineWidth
 
 		if docR == docR1 && docR == docR2 {
-			startCol = max(0, min(c1, lineWidth))
-			endCol = max(0, min(c2, lineWidth))
+			startCol = c1
+			endCol = c2
 		} else if docR == docR1 {
-			startCol = max(0, min(c1, lineWidth))
+			startCol = c1
 		} else if docR == docR2 {
-			endCol = max(0, min(c2, lineWidth))
+			endCol = c2
 		}
 
-		if startCol >= endCol {
-			continue
-		}
-
-		prefix := ansi.Cut(rawLine, 0, startCol)
-		selText := ansi.Strip(ansi.Cut(rawLine, startCol, endCol))
-		suffix := ansi.Cut(rawLine, endCol, lineWidth)
-
-		lines[r] = prefix + styleSel.Render(selText) + suffix
+		lines[r] = highlightLineColumns(rawLine, startCol, endCol, styleSel)
 	}
 
 	return strings.Join(lines, "\n")
@@ -939,6 +996,11 @@ func (m *tuiModel) composerPrefixSections(contentWidth int) []string {
 	// 3. The one overlay that owns the screen (modal, task card or autocomplete).
 	if overlay, _ := m.overlaySection(contentWidth); overlay != "" {
 		sections = append(sections, overlay)
+	}
+
+	// 3b. Pinned working status band: anchored below overlays with 1 blank line above + 1 status line.
+	if working := m.renderWorkingBand(contentWidth); working != "" {
+		sections = append(sections, working)
 	}
 
 	// 4. Composer gap (shared with copy feedback, scroll pill, paused task banner, or blank line)

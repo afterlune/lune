@@ -21,6 +21,7 @@ func (m *tuiModel) composerMousePosition(x, y int) (int, int) {
 
 func (m *tuiModel) clearTranscriptSelection() {
 	m.input.selecting = false
+	m.input.clearWorkingSelection()
 	m.input.selectedText = ""
 	m.input.selectStartX = 0
 	m.input.selectEndX = 0

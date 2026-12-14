@@ -283,7 +283,6 @@ func renderReasoningEntry(entry TranscriptEntry, width int) string {
 	}
 
 	bar := lipgloss.NewStyle().Foreground(lipgloss.Color(th.Border)).Render("│ ")
-	thoughtStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Italic(true)
 
 	contentWidth := max(20, width-4)
 	var wrapped string
@@ -297,7 +296,7 @@ func renderReasoningEntry(entry TranscriptEntry, width int) string {
 	var outLines []string
 	outLines = append(outLines, header)
 	for _, l := range lines {
-		outLines = append(outLines, "  "+bar+thoughtStyle.Render(l))
+		outLines = append(outLines, "  "+bar+l)
 	}
 
 	return strings.Join(outLines, "\n")
@@ -418,7 +417,7 @@ func renderFileChangesCard(entry TranscriptEntry, width int) string {
 		adds, dels := fileChangeCounts(ch)
 		actionWord := fileChangeActionWord(entry, ch, adds, dels)
 
-		bullet := lipgloss.NewStyle().Foreground(lipgloss.Color(th.SuccessGreen)).Render("• ")
+		bullet := styleTextMuted().Render("• ")
 		actionStyled := styleTextPrimary().Bold(true).Render(actionWord)
 		pathStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Underline(true).Render(terminaltext.Sanitize(ch.Path))
 		addStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.SuccessGreen)).Bold(true).Render(fmt.Sprintf("+%d", adds))
@@ -433,11 +432,11 @@ func renderFileChangesCard(entry TranscriptEntry, width int) string {
 		lines := []string{header}
 		lines = append(lines, renderFileChangeRows(ch, rowWidth, previewCount)...)
 
-		if len(ch.Lines) > 0 {
-			if entry.ToolExpanded && len(ch.Lines) > toolPreviewLineLimit {
-				lines = append(lines, styleTextMuted().Render("  - Hide details"))
+		if len(ch.Lines) > toolPreviewLineLimit {
+			if entry.ToolExpanded {
+				lines = append(lines, styleTextMuted().Render(fmt.Sprintf("  - collapse %d lines", len(ch.Lines))))
 			} else {
-				lines = append(lines, styleTextMuted().Render("  + Show details"))
+				lines = append(lines, styleTextMuted().Render(fmt.Sprintf("  + %d lines · click to expand", len(ch.Lines)-toolPreviewLineLimit)))
 			}
 		}
 		blocks = append(blocks, strings.Join(lines, "\n"))
@@ -467,9 +466,7 @@ func renderWorkingAction(elapsed time.Duration, action string, subagentsSummary 
 		titleText = fmt.Sprintf("%s (%s · %s • esc to interrupt)", action, timeStr, subagentsSummary[0])
 	}
 	title := styleTextPrimary().Bold(true).Render(titleText)
-	branch := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().TextMuted)).Render("└ ")
-	tip := styleTextMuted().Render("Tip: Use Up/Down to navigate prompt history; Esc to interrupt.")
-	return bullet + title + "\n  " + branch + tip
+	return bullet + title
 }
 
 // renderQueuedBand pins waiting turns directly above the composer so streaming

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/settings"
 )
 
@@ -478,5 +479,47 @@ func TestUserSpinnerVerbs(t *testing.T) {
 	got := userSpinnerVerbs()
 	if got.Mode != "replace" || len(got.Verbs) != 1 || got.Verbs[0] != "炼丹" {
 		t.Fatal(got)
+	}
+}
+
+func TestHostPersonalInstructionsNarrationContract(t *testing.T) {
+	interactiveNoEngram := hostPersonalInstructions(nil, true)
+	if interactiveNoEngram != progressNarrationInstructions {
+		t.Fatalf("hostPersonalInstructions(nil, true) = %q, want %q", interactiveNoEngram, progressNarrationInstructions)
+	}
+	for _, want := range []string{"1-2 brief, factual sentences", "user's language", "Skip narration for trivial single lookups"} {
+		if !strings.Contains(interactiveNoEngram, want) {
+			t.Fatalf("narration instructions missing %q: %q", want, interactiveNoEngram)
+		}
+	}
+	if got := hostPersonalInstructions(nil, false); got != "" {
+		t.Fatalf("hostPersonalInstructions(nil, false) = %q, want empty", got)
+	}
+
+	servers := map[string]core.MCPServerConfig{"engram": {}}
+	wantMemory := engram.Instructions(servers)
+	if wantMemory == "" {
+		t.Fatal("expected non-empty engram instructions when engram server is configured")
+	}
+
+	interactiveWithEngram := hostPersonalInstructions(servers, true)
+	wantCombined := progressNarrationInstructions + "\n\n" + wantMemory
+	if interactiveWithEngram != wantCombined {
+		t.Fatalf("hostPersonalInstructions(engram, true) = %q, want %q", interactiveWithEngram, wantCombined)
+	}
+	if second := hostPersonalInstructions(servers, true); second != interactiveWithEngram {
+		t.Fatalf("expected byte-stable narration instructions across calls")
+	}
+	if got := hostPersonalInstructions(servers, false); got != wantMemory {
+		t.Fatalf("hostPersonalInstructions(engram, false) = %q, want %q", got, wantMemory)
+	}
+
+	ws := t.TempDir()
+	project := core.ProjectConfig{MCPServers: servers}
+	if cfg := workspaceProjectCoreConfig(ws, project, true); cfg.PersonalInstructions != wantCombined {
+		t.Fatalf("workspaceProjectCoreConfig(..., true).PersonalInstructions = %q, want %q", cfg.PersonalInstructions, wantCombined)
+	}
+	if cfg := workspaceProjectCoreConfig(ws, project, false); cfg.PersonalInstructions != wantMemory {
+		t.Fatalf("workspaceProjectCoreConfig(..., false).PersonalInstructions = %q, want %q", cfg.PersonalInstructions, wantMemory)
 	}
 }

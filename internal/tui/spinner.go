@@ -119,14 +119,6 @@ func (m *tuiModel) workingLabel(width int) string {
 		label = "Recovery"
 	case m.usage.compacting:
 		label = "Compacting"
-	case m.run.taskActivity != "":
-		label = m.run.taskActivity
-	case len(m.run.spinnerTools) > 1:
-		label = "Running tools"
-	case len(m.run.spinnerTools) == 1:
-		for _, name := range m.run.spinnerTools {
-			label = "Running " + name
-		}
 	case m.spinner.current != "":
 		label = m.spinner.current + "…"
 	case m.run.thinking:

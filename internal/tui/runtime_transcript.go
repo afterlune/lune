@@ -36,6 +36,7 @@ func (m *tuiModel) flushReasoningEntry() {
 	}
 	m.beginRoundIfNeeded()
 	m.entries = append(m.entries, TranscriptEntry{
+		ExecutionID:       m.run.runningExecution,
 		Kind:              KindReasoning,
 		Text:              trimmed,
 		ReasoningDuration: dur,
@@ -46,6 +47,7 @@ func (m *tuiModel) flushReasoningEntry() {
 }
 
 func (m *tuiModel) flushStreamTextEntry() {
+	m.resetStreamReveal()
 	if m.run.currentStreamText == "" {
 		return
 	}
@@ -54,18 +56,21 @@ func (m *tuiModel) flushStreamTextEntry() {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	m.beginRoundIfNeeded()
 	m.entries = append(m.entries, TranscriptEntry{
-		ID:          fmt.Sprintf("asst-%d", time.Now().UnixNano()),
-		ExecutionID: m.run.runningExecution,
-		Kind:        KindAssistant,
-		Text:        text,
-		Timestamp:   time.Now(),
+		ID:                 fmt.Sprintf("asst-%d", time.Now().UnixNano()),
+		ExecutionID:        m.run.runningExecution,
+		Kind:               KindAssistant,
+		Text:               text,
+		AssistantNarration: true,
+		Timestamp:          time.Now(),
 	})
 	m.view.invalidateContent()
 }
 
 func (m *tuiModel) finalizeSteeredSegment() {
 	m.flushReasoningEntry()
+	m.resetStreamReveal()
 	text := strings.TrimSpace(m.run.currentStreamText)
 	m.run.resetStream()
 	m.run.resetReasoning()
@@ -96,6 +101,7 @@ func (m *tuiModel) finalizeTurnOutput(proposedPlan string, fallbackResponse json
 	if active {
 		m.flushReasoningEntry()
 		m.markRunningSubagentsAndToolsDone()
+		m.resetStreamReveal()
 		text = m.run.currentStreamText
 		m.run.resetStream()
 		m.view.invalidateLive()

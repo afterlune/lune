@@ -305,8 +305,8 @@ func TestExecutionTimelineAlignment(t *testing.T) {
 	if !strings.Contains(renderedAdded, "• Added script_helper.py (+3 -0)") {
 		t.Fatalf("expected Added file header, got:\n%s", renderedAdded)
 	}
-	if !strings.Contains(renderedAdded, "1 +from pathlib import Path") || !strings.Contains(renderedAdded, "+ Show details") {
-		t.Fatalf("expected inline diff preview and + Show details, got:\n%s", renderedAdded)
+	if !strings.Contains(renderedAdded, "1 +from pathlib import Path") || !strings.Contains(renderedAdded, "3 +p=Path('internal/tui/view.go')") {
+		t.Fatalf("expected inline diff preview, got:\n%s", renderedAdded)
 	}
 
 	// 2. Command tail preview: shows the LAST 3 lines of output (e.g. FAIL summary / traceback)
@@ -325,7 +325,7 @@ func TestExecutionTimelineAlignment(t *testing.T) {
 	if strings.Contains(renderedFailed, "line 1 setup") {
 		t.Fatalf("expected collapsed preview to show tail lines rather than line 1, got:\n%s", renderedFailed)
 	}
-	if !strings.Contains(renderedFailed, "[build failed]") || !strings.Contains(renderedFailed, "+ 3 lines (click to expand") {
+	if !strings.Contains(renderedFailed, "[build failed]") || !strings.Contains(renderedFailed, "+ 3 lines · click to expand") {
 		t.Fatalf("expected tail error lines and expand hint, got:\n%s", renderedFailed)
 	}
 

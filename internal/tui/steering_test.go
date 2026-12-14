@@ -117,7 +117,7 @@ func TestCompletedPlanReviewWaitsWhileQueuedInputRemains(t *testing.T) {
 
 func TestLiveOutputUsesMainTranscriptViewportAndRetainsLongText(t *testing.T) {
 	m := newTUIModel(nil, nil, "long-live-output")
-	m.width, m.height = 100, 22
+	m.width, m.height = 100, 20
 	m.run.running = true
 	m.run.taskStartedAt = time.Now()
 	for line := 0; line < 100; line++ {
@@ -149,7 +149,7 @@ func TestLiveOutputUsesMainTranscriptViewportAndRetainsLongText(t *testing.T) {
 
 func TestScrollingRestoresWindowedTranscript(t *testing.T) {
 	m := newTUIModel(nil, nil, "window-restore")
-	m.width, m.height = 100, 22
+	m.width, m.height = 100, 20
 	m.run.running = true
 	for line := 0; line < 100; line++ {
 		m.run.appendStreamDelta("stream line\n")

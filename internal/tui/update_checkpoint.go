@@ -55,6 +55,7 @@ func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
 			Timestamp: time.Now(),
 		})
 		m.run.resetStream()
+		m.resetStreamReveal()
 		m.view.invalidateBlocks()
 	}
 

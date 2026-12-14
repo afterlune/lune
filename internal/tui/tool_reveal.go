@@ -15,9 +15,11 @@ const (
 )
 
 type toolRevealItem struct {
-	index int
-	lines []string
-	shown int
+	index     int
+	hasSpacer bool
+	spacer    string
+	lines     []string
+	shown     int
 }
 
 type toolRevealStep struct {
@@ -30,7 +32,8 @@ type toolRevealStep struct {
 // remain authoritative; only newly added rendered rows wait for presentation.
 type toolRoundReveal struct {
 	start        int
-	header       string
+	headerLines  []string
+	headerRanges []entryLineRange
 	items        []*toolRevealItem
 	queue        []toolRevealStep
 	nextAt       time.Time
@@ -41,13 +44,30 @@ type toolRoundReveal struct {
 
 func (r *toolRoundReveal) sync(block string, ranges []entryLineRange, entries []TranscriptEntry, animate bool, now time.Time) {
 	lines := strings.Split(block, "\n")
-	r.header = lines[0]
+	r.headerLines = nil
+	r.headerRanges = nil
+	for _, rr := range ranges {
+		if rr.IsRoundHeader {
+			if rr.StartLine >= 0 && rr.EndLine < len(lines) {
+				start := len(r.headerLines)
+				r.headerLines = append(r.headerLines, lines[rr.StartLine:rr.EndLine+1]...)
+				rr.StartLine = start
+				rr.EndLine = len(r.headerLines) - 1
+				r.headerRanges = append(r.headerRanges, rr)
+			}
+		}
+	}
+	if len(r.headerLines) == 0 && len(lines) > 0 {
+		r.headerLines = []string{lines[0]}
+		r.headerRanges = []entryLineRange{{EntryIndex: r.start, IsRoundHeader: true}}
+	}
 	old := make(map[int]*toolRevealItem, len(r.items))
 	for _, item := range r.items {
 		old[item.index] = item
 	}
 	items := make([]*toolRevealItem, 0, len(ranges)-1)
 	firstTool := true
+	prevEnd := max(0, len(r.headerLines)-1)
 	for _, rr := range ranges {
 		if rr.IsRoundHeader || rr.IsRoundFooter {
 			continue
@@ -65,6 +85,14 @@ func (r *toolRoundReveal) sync(block string, ranges []entryLineRange, entries []
 		} else {
 			previous = len(item.lines)
 		}
+		if rr.StartLine > prevEnd+1 && rr.StartLine-1 < len(lines) {
+			item.hasSpacer = true
+			item.spacer = lines[rr.StartLine-1]
+		} else {
+			item.hasSpacer = false
+			item.spacer = ""
+		}
+		prevEnd = rr.EndLine
 		item.lines = lines[rr.StartLine : rr.EndLine+1]
 		item.shown = min(item.shown, len(item.lines))
 		if kind == KindTool {
@@ -174,11 +202,14 @@ func (r *toolRoundReveal) flush() {
 }
 
 func (r *toolRoundReveal) project() ([]string, []entryLineRange) {
-	lines := []string{r.header}
-	ranges := []entryLineRange{{EntryIndex: r.start, IsRoundHeader: true}}
+	lines := append([]string(nil), r.headerLines...)
+	ranges := append([]entryLineRange(nil), r.headerRanges...)
 	for _, item := range r.items {
 		if item.shown == 0 {
 			continue
+		}
+		if item.hasSpacer {
+			lines = append(lines, item.spacer)
 		}
 		start := len(lines)
 		lines = append(lines, item.lines[:item.shown]...)

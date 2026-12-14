@@ -242,7 +242,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		StateDir:              stateDir,
 		ExclusiveState:        !s.sharedState,
 		Logger:                slog.Default(),
-		PersonalInstructions:  engram.Instructions(projectConfig.MCPServers),
+		PersonalInstructions:  hostPersonalInstructions(projectConfig.MCPServers, true),
 		SandboxHelperPath:     findSandboxHelper(),
 		ProjectConfig:         &projectConfig,
 		CommandToolchainPaths: toolchainRoots,
@@ -638,7 +638,7 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	res, reloadErr := entry.core.ReloadProjectConfig(ctx, nextProject, engram.Instructions(nextProject.MCPServers))
+	res, reloadErr := entry.core.ReloadProjectConfig(ctx, nextProject, hostPersonalInstructions(nextProject.MCPServers, true))
 	if reloadErr != nil {
 		s.mu.Lock()
 		entry.stale = true

@@ -22,6 +22,7 @@ type viewCache struct {
 	transcriptDirty         bool
 	liveDirty               bool
 	liveContent             string
+	workingLine             string
 	transcriptLines         []string
 	historyLines            []string
 	entryLineRanges         []entryLineRange
@@ -31,6 +32,7 @@ type viewCache struct {
 	toolRevealWindowed      bool
 	toolRevealWindowStart   int
 	animateTools            bool
+	streamReveal            streamRevealState
 	// windowedTail reports that the viewport holds only the trailing screenful of
 	// a live transcript. The complete document stays in transcriptLines and is
 	// pushed back before any interaction that measures absolute rows.

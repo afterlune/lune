@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	core "github.com/afterlune/lune/core"
@@ -33,12 +35,12 @@ func formatToolSummary(toolName, rawArgs, workspace string) string {
 	name := strings.TrimSpace(toolName)
 	argsText := strings.TrimSpace(rawArgs)
 	if argsText == "" || argsText == "{}" || argsText == "null" {
-		return name
+		return displayToolName(name)
 	}
 
 	var args map[string]any
 	if err := json.Unmarshal([]byte(argsText), &args); err != nil {
-		return cleanToolInline(name + " " + argsText)
+		return cleanToolInline(displayToolName(name) + " " + argsText)
 	}
 
 	strField := func(keys ...string) string {
@@ -78,10 +80,25 @@ func formatToolSummary(toolName, rawArgs, workspace string) string {
 	}
 
 	switch strings.ToLower(name) {
-	case "command", "run_command":
+	case "command", "run_command", "bash", "exec_command", "shell":
 		if cmd := strField("command", "cmd"); cmd != "" {
-			return cleanToolInline(cmd)
+			return formatCommandInline(cmd)
 		}
+	case "command_status":
+		id := shortCommandID(strField("command_id", "id"))
+		cursor, hasCursor := intField("cursor")
+		if id != "" && hasCursor && cursor > 0 {
+			return fmt.Sprintf("command %s (cursor %d)", id, cursor)
+		}
+		if id != "" {
+			return "command " + id
+		}
+		return "command"
+	case "command_stop":
+		if id := shortCommandID(strField("command_id", "id")); id != "" {
+			return "command " + id
+		}
+		return "command"
 	case "read_file":
 		if p := relPath(strField("path", "file_path", "file")); p != "" {
 			start, okStart := intField("start_line", "offset", "startLine")
@@ -133,23 +150,206 @@ func formatToolSummary(toolName, rawArgs, workspace string) string {
 		}
 	case "web_search":
 		if q := strField("query", "q"); q != "" {
-			return fmt.Sprintf("Web search %q", q)
+			return fmt.Sprintf("%q", q)
 		}
 	case "web_fetch":
 		if rawURL := strField("url"); rawURL != "" {
 			if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
-				return "Fetch " + u.Host + u.Path
+				return u.Host + u.Path
 			}
-			return "Fetch " + rawURL
+			return rawURL
 		}
 	case "delegate_team":
 		if tasks, ok := args["tasks"].([]any); ok && len(tasks) > 0 {
-			return fmt.Sprintf("Delegate %d subagent(s)", len(tasks))
+			if len(tasks) == 1 {
+				return "1 subagent"
+			}
+			return fmt.Sprintf("%d subagents", len(tasks))
 		}
-		return "Delegate subagent team"
+		return "subagent team"
 	}
 
-	return cleanToolInline(name + " " + argsText)
+	return formatGenericToolSummary(name, args)
+}
+
+func isCommandToolName(toolName string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "command", "run_command", "bash", "exec_command", "shell":
+		return true
+	default:
+		return false
+	}
+}
+
+func isCommandControlToolName(toolName string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "command_status", "command_stop":
+		return true
+	default:
+		return false
+	}
+}
+
+func commandBackgroundFromArgs(rawArgs string) bool {
+	argsText := strings.TrimSpace(rawArgs)
+	if argsText == "" || argsText == "{}" || argsText == "null" {
+		return false
+	}
+	var args struct {
+		Background bool `json:"background"`
+	}
+	if err := json.Unmarshal([]byte(argsText), &args); err != nil {
+		return false
+	}
+	return args.Background
+}
+
+func commandRawFromArgs(rawArgs string) string {
+	argsText := strings.TrimSpace(rawArgs)
+	if argsText == "" || argsText == "{}" || argsText == "null" {
+		return ""
+	}
+	var args struct {
+		Command string `json:"command"`
+		Cmd     string `json:"cmd"`
+	}
+	if err := json.Unmarshal([]byte(argsText), &args); err != nil {
+		return ""
+	}
+	if strings.TrimSpace(args.Command) != "" {
+		return strings.TrimSpace(args.Command)
+	}
+	return strings.TrimSpace(args.Cmd)
+}
+
+func shortCommandID(id string) string {
+	id = strings.TrimSpace(id)
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func displayToolName(name string) string {
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "mcp__") {
+		rest := strings.TrimPrefix(name, "mcp__")
+		if server, tool, ok := strings.Cut(rest, "__"); ok && server != "" && tool != "" {
+			return server + "/" + tool
+		}
+	}
+	return name
+}
+
+func formatGenericToolSummary(name string, args map[string]any) string {
+	display := displayToolName(name)
+	if len(args) == 0 {
+		return display
+	}
+
+	priority := map[string]int{
+		"query": 1, "q": 2, "path": 3, "file": 4, "file_path": 5,
+		"url": 6, "topic": 7, "title": 8, "id": 9, "name": 10,
+		"command": 11, "pattern": 12, "type": 13, "scope": 14,
+		"limit": 15, "offset": 16,
+	}
+
+	keys := make([]string, 0, len(args))
+	for k, v := range args {
+		if isEmptyToolArgValue(v) {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	if len(keys) == 0 {
+		return display
+	}
+
+	sort.Slice(keys, func(i, j int) bool {
+		pi, okI := priority[strings.ToLower(keys[i])]
+		pj, okJ := priority[strings.ToLower(keys[j])]
+		if okI && okJ && pi != pj {
+			return pi < pj
+		}
+		if okI != okJ {
+			return okI
+		}
+		return keys[i] < keys[j]
+	})
+
+	const maxPairs = 3
+	shown := make([]string, 0, min(maxPairs, len(keys)))
+	for i := 0; i < len(keys) && i < maxPairs; i++ {
+		k := keys[i]
+		shown = append(shown, fmt.Sprintf("%s=%s", k, formatToolArgValue(args[k])))
+	}
+	summary := display + " · " + strings.Join(shown, ", ")
+	if len(keys) > maxPairs {
+		summary += fmt.Sprintf(" +%d more", len(keys)-maxPairs)
+	}
+	return summary
+}
+
+func isEmptyToolArgValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val) == ""
+	case []any:
+		return len(val) == 0
+	case map[string]any:
+		return len(val) == 0
+	default:
+		return false
+	}
+}
+
+func formatToolArgValue(v any) string {
+	switch val := v.(type) {
+	case string:
+		cleaned := cleanToolInline(val)
+		runes := []rune(cleaned)
+		if len(runes) > 32 {
+			cleaned = string(runes[:31]) + "…"
+		}
+		return fmt.Sprintf("%q", cleaned)
+	case bool:
+		return strconv.FormatBool(val)
+	case float64:
+		if val == float64(int64(val)) {
+			return strconv.FormatInt(int64(val), 10)
+		}
+		return strconv.FormatFloat(val, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(val)
+	case []any:
+		return fmt.Sprintf("[%d items]", len(val))
+	case map[string]any:
+		return "{...}"
+	default:
+		return cleanToolInline(fmt.Sprintf("%v", val))
+	}
+}
+
+func formatCommandInline(cmd string) string {
+	normalized := strings.ReplaceAll(cmd, "\r\n", "\n")
+	rawLines := strings.Split(normalized, "\n")
+	nonEmpty := make([]string, 0, len(rawLines))
+	for _, line := range rawLines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			nonEmpty = append(nonEmpty, trimmed)
+		}
+	}
+	if len(nonEmpty) == 0 {
+		return ""
+	}
+	first := cleanToolInline(nonEmpty[0])
+	if len(nonEmpty) > 1 {
+		return fmt.Sprintf("%s (+%d lines)", first, len(nonEmpty)-1)
+	}
+	return first
 }
 
 func hasToolSummaryArguments(toolName, rawArgs, summary string) bool {
@@ -158,13 +358,9 @@ func hasToolSummaryArguments(toolName, rawArgs, summary string) bool {
 		return false
 	}
 	summary = strings.TrimSpace(summary)
-	return summary != "" && summary != strings.TrimSpace(toolName)
+	return summary != "" && summary != strings.TrimSpace(toolName) && summary != displayToolName(toolName)
 }
 
 func cleanToolInline(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "\r", " ")
-	s = strings.ReplaceAll(s, "\t", " ")
-	return strings.TrimSpace(s)
+	return strings.Join(strings.Fields(s), " ")
 }

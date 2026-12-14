@@ -48,15 +48,18 @@ type TranscriptEntry struct {
 	Timestamp   time.Time
 
 	// Round grouping & turn duration fields
-	RoundExpanded bool
-	TurnDuration  time.Duration
+	RoundExpanded      bool
+	AssistantNarration bool
+	TurnDuration       time.Duration
 
 	// Tool specific fields
-	ToolCallID    string
-	ToolName      string
-	ToolArgs      string
-	ToolCommand   string
-	ToolStatus    publictool.CommandStatus
+	ToolCallID     string
+	ToolName       string
+	ToolArgs       string
+	ToolCommand    string
+	ToolRawCommand string
+	ToolBackground bool
+	ToolStatus     publictool.CommandStatus
 	ToolExitCode  *int
 	ToolRunning   bool
 	ToolStartedAt time.Time

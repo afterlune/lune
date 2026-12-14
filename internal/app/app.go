@@ -168,7 +168,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 			catalog = newTerminalCatalog(userStore, manager, base)
 			catalog.apply(&project.Models)
 		}
-		config := workspaceProjectCoreConfig(workspace, project)
+		config := workspaceProjectCoreConfig(workspace, project, !isOneShot)
 		config.AllowLocalCommand = flags.NoSandbox
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
 		client, err = startCore(config, stderr)
@@ -335,10 +335,23 @@ func workspaceCoreConfig(workspace string, diagnostics io.Writer) (core.Config, 
 	if err != nil {
 		return core.Config{}, err
 	}
-	return workspaceProjectCoreConfig(workspace, projectConfig), nil
+	return workspaceProjectCoreConfig(workspace, projectConfig, false), nil
 }
 
-func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig) core.Config {
+const progressNarrationInstructions = `During multi-step work, write 1-2 brief, factual sentences in the user's language before tool or command batches to state what you found and what you are about to do next. Skip narration for trivial single lookups or direct answers.`
+
+func hostPersonalInstructions(servers map[string]core.MCPServerConfig, includeNarration bool) string {
+	memory := engram.Instructions(servers)
+	if !includeNarration {
+		return memory
+	}
+	if memory == "" {
+		return progressNarrationInstructions
+	}
+	return progressNarrationInstructions + "\n\n" + memory
+}
+
+func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig, includeNarration bool) core.Config {
 	helperPath := findSandboxHelper()
 	// Core owns the sandbox decision, including LUNE_SANDBOX/LUNE_NO_SANDBOX, so the
 	// host only forwards the explicit flag.
@@ -365,7 +378,7 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 		Workspace:             workspace,
 		StateDir:              filepath.Join(workspace, ".lune"),
 		Logger:                slog.Default(),
-		PersonalInstructions:  engram.Instructions(projectConfig.MCPServers),
+		PersonalInstructions:  hostPersonalInstructions(projectConfig.MCPServers, includeNarration),
 		SandboxHelperPath:     helperPath,
 		ProjectConfig:         &projectConfig,
 		CommandToolchainPaths: toolchainRoots,

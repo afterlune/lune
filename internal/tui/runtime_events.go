@@ -324,7 +324,9 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			}
 			if event.Stream.Delta != "" {
 				m.run.thinking = false
+				prevLen := len(m.run.currentStreamText)
 				m.run.appendStreamDelta(event.Stream.Delta)
+				m.onStreamTextDelta(prevLen)
 				m.markStreamDirty()
 			}
 		}
@@ -367,17 +369,36 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		cmdText := formatToolSummary(event.Tool.Name, rawArgs, m.workspace)
 		cmdOverride := ""
 		outText := ""
+		bg := commandBackgroundFromArgs(rawArgs)
+		rawCmd := ""
+		if isCommandToolName(event.Tool.Name) {
+			rawCmd = commandRawFromArgs(rawArgs)
+		}
 		var changes []publictool.FileChange
 		if event.Tool.Details != nil {
 			outText = event.Tool.Details.Output
 			changes = event.Tool.Details.Changes
-			if event.Tool.Details.Command != nil && strings.TrimSpace(event.Tool.Details.Command.Command.Command) != "" {
-				cmdOverride = event.Tool.Details.Command.Command.Command
-				cmdText = cmdOverride
+			if event.Tool.Details.Command != nil {
+				if event.Tool.Details.Command.Command.Background {
+					bg = true
+				}
+				if c := strings.TrimSpace(event.Tool.Details.Command.Command.Command); c != "" {
+					if isCommandToolName(event.Tool.Name) {
+						rawCmd = event.Tool.Details.Command.Command.Command
+						cmdOverride = formatCommandInline(rawCmd)
+						cmdText = cmdOverride
+					} else if isCommandControlToolName(event.Tool.Name) {
+						cmdOverride = formatCommandInline(c)
+						cmdText = cmdOverride
+					}
+				}
 				if outText == "" {
 					outText = event.Tool.Details.Command.Output
 				}
 			}
+		}
+		if !strings.Contains(rawCmd, "\n") {
+			rawCmd = ""
 		}
 		callID := event.Tool.ID
 		// Deduplicate if this tool call is already present in m.entries (e.g., from session history replay).
@@ -387,6 +408,12 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 					m.entries[i].ToolName = event.Tool.Name
 					if cmdOverride != "" || hasToolSummaryArguments(event.Tool.Name, rawArgs, cmdText) {
 						m.entries[i].ToolCommand = cmdText
+					}
+					if rawCmd != "" {
+						m.entries[i].ToolRawCommand = rawCmd
+					}
+					if bg {
+						m.entries[i].ToolBackground = true
 					}
 					if outText != "" {
 						m.entries[i].ToolOutput = outText
@@ -406,16 +433,18 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			}
 		}
 		entry := TranscriptEntry{
-			ID:          callID,
-			ExecutionID: event.ExecutionID,
-			Kind:        KindTool,
-			ToolCallID:  callID,
-			ToolName:    event.Tool.Name,
-			Timestamp:   time.Now(),
-			ToolCommand: cmdText,
-			ToolRunning: m.run.running,
-			ToolChanges: changes,
-			ToolOutput:  outText,
+			ID:             callID,
+			ExecutionID:    event.ExecutionID,
+			Kind:           KindTool,
+			ToolCallID:     callID,
+			ToolName:       event.Tool.Name,
+			Timestamp:      time.Now(),
+			ToolCommand:    cmdText,
+			ToolRawCommand: rawCmd,
+			ToolBackground: bg,
+			ToolRunning:    m.run.running,
+			ToolChanges:    changes,
+			ToolOutput:     outText,
 		}
 		if entry.ToolRunning {
 			entry.ToolStartedAt = time.Now()
@@ -436,16 +465,34 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		cmdText := formatToolSummary(event.Tool.Name, rawArgs, m.workspace)
 		cmdOverride := ""
 		outText := ""
+		bg := commandBackgroundFromArgs(rawArgs)
+		rawCmd := ""
+		if isCommandToolName(event.Tool.Name) {
+			rawCmd = commandRawFromArgs(rawArgs)
+		}
 		var changes []publictool.FileChange
 		if event.Tool.Details != nil {
 			outText = event.Tool.Details.Output
 			changes = event.Tool.Details.Changes
 			if event.Tool.Details.Command != nil {
-				cmdOverride = strings.TrimSpace(event.Tool.Details.Command.Command.Command)
+				if event.Tool.Details.Command.Command.Background {
+					bg = true
+				}
+				if c := strings.TrimSpace(event.Tool.Details.Command.Command.Command); c != "" {
+					if isCommandToolName(event.Tool.Name) {
+						rawCmd = event.Tool.Details.Command.Command.Command
+						cmdOverride = formatCommandInline(rawCmd)
+					} else if isCommandControlToolName(event.Tool.Name) {
+						cmdOverride = formatCommandInline(c)
+					}
+				}
 				if outText == "" {
 					outText = event.Tool.Details.Command.Output
 				}
 			}
+		}
+		if !strings.Contains(rawCmd, "\n") {
+			rawCmd = ""
 		}
 		if cmdOverride != "" {
 			cmdText = cmdOverride
@@ -467,6 +514,12 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			m.entries[i].ToolName = event.Tool.Name
 			if cmdOverride != "" || hasSummary {
 				m.entries[i].ToolCommand = cmdText
+			}
+			if rawCmd != "" {
+				m.entries[i].ToolRawCommand = rawCmd
+			}
+			if bg {
+				m.entries[i].ToolBackground = true
 			}
 			if event.Tool.Details != nil {
 				if outText != "" {
@@ -496,15 +549,17 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		if !found {
 			entry := TranscriptEntry{
-				ID:          targetID,
-				ExecutionID: event.ExecutionID,
-				Kind:        KindTool,
-				ToolCallID:  targetID,
-				ToolName:    event.Tool.Name,
-				ToolCommand: cmdText,
-				ToolOutput:  outText,
-				ToolRunning: event.Tool.Started,
-				Timestamp:   time.Now(),
+				ID:             targetID,
+				ExecutionID:    event.ExecutionID,
+				Kind:           KindTool,
+				ToolCallID:     targetID,
+				ToolName:       event.Tool.Name,
+				ToolCommand:    cmdText,
+				ToolRawCommand: rawCmd,
+				ToolBackground: bg,
+				ToolOutput:     outText,
+				ToolRunning:    event.Tool.Started,
+				Timestamp:      time.Now(),
 			}
 			entry.ToolChanges = changes
 			entry.ToolExitCode = event.CommandExitCode

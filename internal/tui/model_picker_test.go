@@ -37,9 +37,16 @@ func TestModelPickerContinuousScroll(t *testing.T) {
 		t.Fatalf("first visible shortcut selected %q", id)
 	}
 	p.key("end", 8)
-	p.key("down", 8)
 	if p.row != 11 || p.modelTop != 4 {
 		t.Fatalf("end: row=%d top=%d", p.row, p.modelTop)
+	}
+	p.key("down", 8)
+	if p.row != 0 || p.modelTop != 0 {
+		t.Fatalf("wrap down from end: row=%d top=%d", p.row, p.modelTop)
+	}
+	p.key("up", 8)
+	if p.row != 11 || p.modelTop != 4 {
+		t.Fatalf("wrap up from top: row=%d top=%d", p.row, p.modelTop)
 	}
 	p.key("home", 8)
 	m := newTUIModel(nil, nil, "test")
@@ -198,5 +205,62 @@ func TestOrchestratorSliderAndLabels(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestModelPickerWrapAround(t *testing.T) {
+	var profiles []core.ModelOption
+	for _, provider := range []string{"alpha", "beta", "gamma"} {
+		for i := 0; i < 6; i++ {
+			id := fmt.Sprintf("%s-model-%02d", provider, i)
+			profiles = append(profiles, core.ModelOption{Profile: id, Model: id, Provider: provider})
+		}
+	}
+	p := newModelPicker(profiles, profiles[0].Profile)
+
+	// Provider list wraps from top to bottom and back to top.
+	if len(p.groups) != 3 || p.provider != 0 {
+		t.Fatalf("initial provider = %d of %d", p.provider, len(p.groups))
+	}
+	p.key("up", 8)
+	if p.provider != 2 {
+		t.Fatalf("provider wrap up = %d, want 2", p.provider)
+	}
+	p.key("down", 8)
+	if p.provider != 0 {
+		t.Fatalf("provider wrap down = %d, want 0", p.provider)
+	}
+
+	// Model list wraps cleanly across ctrl+p / ctrl+n and up / down.
+	p.key("enter", 4)
+	if p.row != 0 {
+		t.Fatalf("initial model row = %d", p.row)
+	}
+	p.key("ctrl+p", 4)
+	if p.row != 5 || p.modelTop != 2 {
+		t.Fatalf("ctrl+p wrap up = (%d,%d), want (5,2)", p.row, p.modelTop)
+	}
+	p.key("ctrl+n", 4)
+	if p.row != 0 || p.modelTop != 0 {
+		t.Fatalf("ctrl+n wrap down = (%d,%d), want (0,0)", p.row, p.modelTop)
+	}
+
+	// Filtered list wraps across matching items only.
+	p.key("0", 4)
+	p.query = "03"
+	p.row = 0
+	p.key("up", 4)
+	if p.row != 0 {
+		t.Fatalf("single filtered match should wrap onto index 0, got %d", p.row)
+	}
+	p.query = "0"
+	rows := p.rows()
+	p.key("up", 4)
+	if p.row != len(rows)-1 {
+		t.Fatalf("filtered wrap up = %d, want %d", p.row, len(rows)-1)
+	}
+	p.key("down", 4)
+	if p.row != 0 {
+		t.Fatalf("filtered wrap down = %d, want 0", p.row)
 	}
 }

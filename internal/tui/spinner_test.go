@@ -52,10 +52,12 @@ func TestSpinnerLifecycle(t *testing.T) {
 		t.Fatal(first)
 	}
 	m.run.spinnerTools = map[string]string{"1": "grep"}
-	if m.workingLabel(40) != "Running grep" {
-		t.Fatal("tool")
+	m.run.taskActivity = "Running command"
+	if m.workingLabel(40) != first {
+		t.Fatal("tool activity overrode atmospheric spinner")
 	}
 	m.run.spinnerTools = nil
+	m.run.taskActivity = ""
 	if m.workingLabel(40) != first {
 		t.Fatal("redraw")
 	}

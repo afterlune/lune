@@ -115,9 +115,10 @@ func TestToolRevealCatchUpLeavesRecentRowsQueued(t *testing.T) {
 	first := &toolRevealItem{index: 0, lines: []string{"read a", "old result"}, shown: 1}
 	second := &toolRevealItem{index: 1, lines: []string{"read b", "new result"}}
 	r := &toolRoundReveal{
-		start:  0,
-		header: "group",
-		items:  []*toolRevealItem{first, second},
+		start:        0,
+		headerLines:  []string{"group"},
+		headerRanges: []entryLineRange{{IsRoundHeader: true}},
+		items:        []*toolRevealItem{first, second},
 		queue: []toolRevealStep{
 			{item: first, row: 1, deadline: now.Add(-time.Millisecond)},
 			{item: second, row: 0, deadline: now.Add(100 * time.Millisecond)},
@@ -142,7 +143,7 @@ func toolRevealModel(history int) *tuiModel {
 	m.run.running = true
 	m.run.taskStartedAt = time.Now()
 	m.entries = append(m.entries, TranscriptEntry{
-		ID: "read-a", Kind: KindTool, ToolCallID: "read-a", ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "a1\na2\na3",
+		ID: "read-a", Kind: KindTool, ToolCallID: "read-a", ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "a1\na2\na3", ToolExpanded: true,
 	})
 	m.view.animateTools = true
 	m.view.invalidateContent()
@@ -270,7 +271,7 @@ func TestToolRevealRuntimeBatchAndImmediateStatus(t *testing.T) {
 		t.Fatal("finished tool status was delayed")
 	}
 	rows, _ := m.view.toolReveal.project()
-	if strings.Contains(ansi.Strip(rows[1]), "Running") {
+	if strings.Contains(ansi.Strip(rows[1]), "Reading") {
 		t.Fatalf("visible title kept its old running status: %s", rows[1])
 	}
 }
@@ -363,24 +364,28 @@ func TestTranscriptAndLiveContentStayStableDuringComposerSelection(t *testing.T)
 	m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
 	transcriptBefore := strings.Join(m.view.transcriptLines, "\n")
 	liveBefore := m.view.liveContent
+	workingBefore := m.view.workingLine
 
 	last := len(m.entries) - 1
 	m.entries[last].ToolOutput += "\na4"
 	m.entries[last].ToolExpanded = true
 	m.view.invalidateEntry(last)
-	m.run.taskActivity = "Updating a file"
+	m.spinner.current = "Shimmering"
 	m.view.invalidateLive()
 	m.refreshViewportContent()
 	if got := strings.Join(m.view.transcriptLines, "\n"); got != transcriptBefore {
 		t.Fatal("transcript moved during composer selection")
 	}
-	if m.view.liveContent != liveBefore {
+	if m.view.liveContent != liveBefore || m.view.workingLine != workingBefore {
 		t.Fatal("live band moved during composer selection")
 	}
 
 	m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
-	if !strings.Contains(strings.Join(m.view.transcriptLines, "\n"), "a4") || !strings.Contains(m.view.liveContent, "Updating a file") {
+	if !strings.Contains(strings.Join(m.view.transcriptLines, "\n"), "a4") || !strings.Contains(m.view.workingLine, "Shimmering…") {
 		t.Fatal("deferred content was not rendered when composer selection ended")
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "Shimmering…") {
+		t.Fatal("pinned working indicator did not render in View()")
 	}
 }
 

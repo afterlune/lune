@@ -12,7 +12,6 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
-	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/modelauth"
 	"github.com/afterlune/lune/internal/settings"
 )
@@ -113,7 +112,7 @@ func (cat *terminalCatalog) reload(ctx context.Context, client *core.Core) error
 		return err
 	}
 	cat.apply(&project.Models)
-	_, err = client.ReloadProjectConfig(ctx, project, engram.Instructions(project.MCPServers))
+	_, err = client.ReloadProjectConfig(ctx, project, hostPersonalInstructions(project.MCPServers, true))
 	return err
 }
 

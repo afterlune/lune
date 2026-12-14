@@ -9,6 +9,7 @@ import (
 	"github.com/afterlune/lune/internal/assistanttext"
 	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
 	core "github.com/afterlune/lune/core"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 // transcriptFromHistory restores conversation transcript entries from stored JSON history.
@@ -92,14 +93,22 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 			if callID == "" {
 				callID = fmt.Sprintf("hist-tool-%d", i)
 			}
+			rawCmd := ""
+			if isCommandToolName(value.Name) {
+				if c := commandRawFromArgs(args); strings.Contains(c, "\n") {
+					rawCmd = c
+				}
+			}
 			entries = append(entries, TranscriptEntry{
-				ID:          fmt.Sprintf("hist-tool-%d", i),
-				Kind:        KindTool,
-				ToolCallID:  callID,
-				ToolName:    value.Name,
-				ToolArgs:    args,
-				ToolCommand: formatToolSummary(value.Name, args, ""),
-				Timestamp:   time.Now(),
+				ID:             fmt.Sprintf("hist-tool-%d", i),
+				Kind:           KindTool,
+				ToolCallID:     callID,
+				ToolName:       value.Name,
+				ToolArgs:       args,
+				ToolCommand:    formatToolSummary(value.Name, args, ""),
+				ToolRawCommand: rawCmd,
+				ToolBackground: commandBackgroundFromArgs(args),
+				Timestamp:      time.Now(),
 			})
 		case "function_call_output", "custom_tool_call_output":
 			outText := extractToolOutputString(value.Output)
@@ -107,7 +116,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 			if value.CallID != "" {
 				for j := len(entries) - 1; j >= 0; j-- {
 					if entries[j].Kind == KindTool && entries[j].ToolCallID == value.CallID {
-						entries[j].ToolOutput = outText
+						applyHistoricalToolOutput(&entries[j], outText)
 						found = true
 						break
 					}
@@ -116,14 +125,68 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 			if !found && len(entries) > 0 {
 				for j := len(entries) - 1; j >= 0; j-- {
 					if entries[j].Kind == KindTool && entries[j].ToolOutput == "" {
-						entries[j].ToolOutput = outText
+						applyHistoricalToolOutput(&entries[j], outText)
 						break
 					}
 				}
 			}
 		}
 	}
+	markHistoricalNarrations(entries)
 	return entries
+}
+
+// markHistoricalNarrations flags assistant messages that precede a tool call in the same
+// turn so resumed sessions collapse mid-turn commentary inside the execution round.
+func markHistoricalNarrations(entries []TranscriptEntry) {
+	hasFollowingTool := false
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch entries[i].Kind {
+		case KindTool:
+			hasFollowingTool = true
+		case KindAssistant:
+			if hasFollowingTool {
+				entries[i].AssistantNarration = true
+			}
+		case KindReasoning:
+			// Reasoning stays in the same execution segment.
+		default:
+			hasFollowingTool = false
+		}
+	}
+}
+
+func applyHistoricalToolOutput(entry *TranscriptEntry, outText string) {
+	if entry == nil {
+		return
+	}
+	if isCommandToolName(entry.ToolName) || isCommandControlToolName(entry.ToolName) {
+		var cmdOut publictool.CommandOutput
+		if err := json.Unmarshal([]byte(outText), &cmdOut); err == nil &&
+			(cmdOut.Command.Command != "" || cmdOut.Command.Status != "" || cmdOut.Command.ID != "") {
+			entry.ToolOutput = cmdOut.Output
+			entry.ToolStatus = cmdOut.Command.Status
+			entry.ToolExitCode = cmdOut.Command.ExitCode
+			if cmdOut.Command.Background {
+				entry.ToolBackground = true
+			}
+			if cmdOut.Command.Status == publictool.CommandFailed ||
+				cmdOut.Command.Status == publictool.CommandTimedOut ||
+				(cmdOut.Command.ExitCode != nil && *cmdOut.Command.ExitCode != 0) {
+				entry.ToolFailed = true
+			}
+			if c := strings.TrimSpace(cmdOut.Command.Command); c != "" {
+				if entry.ToolCommand == "" || entry.ToolCommand == entry.ToolName || isCommandControlToolName(entry.ToolName) {
+					entry.ToolCommand = formatCommandInline(c)
+				}
+				if isCommandToolName(entry.ToolName) && strings.Contains(cmdOut.Command.Command, "\n") && entry.ToolRawCommand == "" {
+					entry.ToolRawCommand = cmdOut.Command.Command
+				}
+			}
+			return
+		}
+	}
+	entry.ToolOutput = outText
 }
 
 func isTrivialGreeting(text string) bool {

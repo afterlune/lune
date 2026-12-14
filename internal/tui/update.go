@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/terminaltext"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const taskFailureWithoutDetails = "Task failed. Check the Lune TUI log in your user config directory."
@@ -39,13 +40,16 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m, command
 	}
 	wasRestoring := m.run.restoringSession
-	wasSelecting := m.input.selecting || m.input.composerSelecting
+	wasSelecting := m.input.selecting || m.input.composerSelecting || m.input.workingSelecting
 	defer func() {
 		if current, ok := updated.(*tuiModel); ok {
-			if wasSelecting && !current.input.selecting && !current.input.composerSelecting && current.layoutReady {
+			if wasSelecting && !current.input.selecting && !current.input.composerSelecting && !current.input.workingSelecting && current.layoutReady {
 				current.updateLayout()
 			}
 			if next := current.nextToolRevealFrame(); next != nil {
+				cmd = tea.Batch(cmd, next)
+			}
+			if next := current.nextStreamRevealFrame(); next != nil {
 				cmd = tea.Batch(cmd, next)
 			}
 			_, ticking := msg.(tickMsg)
@@ -64,12 +68,14 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 	var cmds []tea.Cmd
 	switch event := msg.(type) {
 	case tea.MouseClickMsg:
+		m.finishStreamReveal()
 		if event.Y >= 0 && event.Y < m.viewport.Height() {
 			m.finishToolRevealForInput(event.Y)
 		} else {
 			m.finishToolReveal()
 		}
 	case tea.MouseWheelMsg:
+		m.finishStreamReveal()
 		picker := m.modals.model
 		if m.modals.active() == modalNone && m.activeCardKind() == cardOrchestrator {
 			picker = m.orchestratorPicker.picker
@@ -86,20 +92,26 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 		m.finishToolRevealForInput(0)
 	case tea.KeyPressMsg:
+		m.finishStreamReveal()
 		if key := event.String(); key == "pgup" || key == "pgdown" {
 			m.finishToolRevealForInput(0)
 		} else {
 			m.finishToolReveal()
 		}
 	case tea.MouseMotionMsg:
-		if m.input.selecting || m.input.composerSelecting {
+		if m.input.selecting || m.input.composerSelecting || m.input.workingSelecting {
+			m.finishStreamReveal()
 			m.finishToolReveal()
 		}
 	case tea.PasteMsg, tea.WindowSizeMsg, tea.BackgroundColorMsg:
+		m.finishStreamReveal()
 		m.finishToolReveal()
 	}
 
 	switch msg := msg.(type) {
+	case streamRevealFrameMsg:
+		m.advanceStreamReveal(msg)
+		return m, nil
 	case toolRevealFrameMsg:
 		if msg.generation != m.view.toolRevealGeneration || !m.matchesBinding(msg.bindingGeneration) {
 			return m, nil
@@ -380,6 +392,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.run.running = true
 		m.run.runningExecution = msg.submission.ExecutionID
 		m.roundsCollapsedByUser = false
+		m.updateLayout()
 		m.refreshViewportContent()
 		cmds = append(cmds, tickClock(), m.waitForExecution(msg.submission.ExecutionID))
 		return m, tea.Batch(cmds...)
@@ -489,6 +502,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.run.running = true
 		m.run.taskStartedAt = time.Now()
 		m.run.runningExecution = msg.impl.Submission.ExecutionID
+		m.updateLayout()
 		planCmds = append(planCmds, tickClock(), m.waitForExecution(msg.impl.Submission.ExecutionID))
 		return m, tea.Batch(planCmds...)
 
@@ -577,6 +591,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		vpEnd := m.viewport.Height()
 		if msg.Button == tea.MouseLeft {
 			if msg.Y >= 0 && msg.Y < vpEnd {
+				m.input.clearWorkingSelection()
+				m.restoreTranscriptWindow()
 				m.input.selecting = true
 				m.input.selectStartX = msg.X
 				m.input.selectStartY = msg.Y
@@ -585,6 +601,13 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				m.input.selectStartDocRow = m.viewport.YOffset() + msg.Y
 				m.input.selectEndDocRow = m.input.selectStartDocRow
 				m.input.selectedText = ""
+				return m, nil
+			}
+			if workingRow := m.workingStatusRow(max(20, m.width-4)); workingRow >= 0 && msg.Y == workingRow {
+				m.clearTranscriptSelection()
+				m.input.workingSelecting = true
+				m.input.workingSelectStartX = msg.X
+				m.input.workingSelectEndX = msg.X
 				return m, nil
 			}
 			if m.scrolledUp {
@@ -600,6 +623,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if m.input.composerSelecting {
 			x, y := m.composerMousePosition(msg.X, msg.Y)
 			m.input.composer.ExtendSelection(x, y)
+			return m, nil
+		}
+		if m.input.workingSelecting {
+			m.input.workingSelectEndX = msg.X
 			return m, nil
 		}
 		if m.input.selecting {
@@ -627,6 +654,22 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if m.input.composerSelecting {
 			m.input.composerSelecting = false
 			m.input.composer.EndSelection()
+			return m, nil
+		}
+		if m.input.workingSelecting {
+			m.input.workingSelectEndX = msg.X
+			m.input.workingSelecting = false
+			line := m.currentWorkingLine(max(20, m.width-4))
+			lineWidth := ansi.StringWidth(line)
+			c1 := max(0, min(min(m.input.workingSelectStartX, m.input.workingSelectEndX), lineWidth))
+			c2 := max(0, min(max(m.input.workingSelectStartX, m.input.workingSelectEndX), lineWidth))
+			if c1 < c2 {
+				if text := strings.TrimRight(ansi.Strip(ansi.Cut(line, c1, c2)), " "); strings.TrimSpace(text) != "" {
+					m.input.selectedText = text
+					return m, m.copyTextToClipboard(text)
+				}
+			}
+			m.input.clearWorkingSelection()
 			return m, nil
 		}
 		if m.input.selecting {

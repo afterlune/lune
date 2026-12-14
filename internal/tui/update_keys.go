@@ -101,6 +101,9 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.input.composer.HasSelection() {
 			return m, m.copyTextToClipboard(m.input.composer.SelectedText())
 		}
+		if m.input.selectedText != "" {
+			return m, m.copyTextToClipboard(m.input.selectedText)
+		}
 
 	case "esc":
 		if m.modals.mcp.authCancel != nil {
@@ -114,7 +117,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.updateLayout()
 			return m, nil
 		}
-		if m.input.selectedText != "" || m.hasSelection() || m.input.composer.HasSelection() {
+		if m.input.selectedText != "" || m.hasSelection() || m.input.composer.HasSelection() || m.input.workingSelectStartX != m.input.workingSelectEndX {
 			m.input.clearSelection()
 			return m, nil
 		}

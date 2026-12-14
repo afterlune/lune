@@ -85,8 +85,8 @@ func TestEntryRendering(t *testing.T) {
 		ToolExitCode: &zero,
 	}
 	tRanRendered := renderEntry(toolRan, 80)
-	if !strings.Contains(tRanRendered, "Ran") || !strings.Contains(tRanRendered, "go test ./...") || !strings.Contains(tRanRendered, "└") {
-		t.Errorf("expected Ran tool entry with branch indicator, got: %s", tRanRendered)
+	if !strings.Contains(tRanRendered, "Ran") || !strings.Contains(tRanRendered, "go test ./...") || !strings.Contains(tRanRendered, "PASS") {
+		t.Errorf("expected Ran tool entry with output, got: %s", tRanRendered)
 	}
 
 	// Tool execution Failed
@@ -466,20 +466,20 @@ func TestFormatDuration(t *testing.T) {
 }
 
 func TestWorkingIndicator(t *testing.T) {
-	working := renderWorking(40*time.Second, false)
+	working := ansi.Strip(renderWorking(40*time.Second, false))
 	if !strings.Contains(working, "Working (40s • esc to interrupt)") {
 		t.Errorf("expected Working title, got: %s", working)
 	}
-	if !strings.Contains(working, "Tip:") {
-		t.Errorf("expected Tip line, got: %s", working)
+	if strings.Contains(working, "\n") {
+		t.Errorf("expected single-line working indicator, got: %s", working)
 	}
 
-	thinking := renderWorking(15*time.Second, true)
+	thinking := ansi.Strip(renderWorking(15*time.Second, true))
 	if !strings.Contains(thinking, "Thinking (15s • esc to interrupt)") {
 		t.Errorf("expected Thinking title, got: %s", thinking)
 	}
 
-	longer := renderWorking(1000*time.Second, false)
+	longer := ansi.Strip(renderWorking(1000*time.Second, false))
 	if !strings.Contains(longer, "Working (16m 40s • esc to interrupt)") {
 		t.Errorf("expected Working 16m 40s, got: %s", longer)
 	}
@@ -553,8 +553,8 @@ func TestReasoningRenderingAndToggle(t *testing.T) {
 	}
 	m.entries = append(m.entries, entry)
 
-	// 1. Collapsed rendering: contains Thought for 12s and (click to expand)
-	collapsed := renderReasoningEntry(m.entries[0], 80)
+	// 1. Collapsed rendering: contains Thought for 12s and + 2 lines (click to expand)
+	collapsed := ansi.Strip(renderReasoningEntry(m.entries[0], 80))
 	if !strings.Contains(collapsed, "Thought for 12s") || !strings.Contains(collapsed, "(click to expand)") {
 		t.Errorf("Unexpected collapsed rendering: %s", collapsed)
 	}
@@ -569,7 +569,7 @@ func TestReasoningRenderingAndToggle(t *testing.T) {
 	}
 
 	// 3. Expanded rendering: contains body text and (click to collapse)
-	expanded := renderReasoningEntry(m.entries[0], 80)
+	expanded := ansi.Strip(renderReasoningEntry(m.entries[0], 80))
 	if !strings.Contains(expanded, "(click to collapse)") {
 		t.Errorf("Unexpected expanded rendering header: %s", expanded)
 	}
@@ -585,7 +585,7 @@ func TestReasoningRenderingAndToggle(t *testing.T) {
 		ReasoningExpanded: true,
 		ReasoningLive:     true,
 	}
-	renderedLive := renderReasoningEntry(live, 80)
+	renderedLive := ansi.Strip(renderReasoningEntry(live, 80))
 	if !strings.Contains(renderedLive, "Thinking... (3s)") {
 		t.Errorf("Expected live header to have Thinking... (3s), got: %s", renderedLive)
 	}
@@ -1162,13 +1162,13 @@ func TestToolExpandAndCollapseHint(t *testing.T) {
 	}
 
 	renderedCollapsed := renderEntry(toolEntry, 80)
-	if !strings.Contains(renderedCollapsed, "+ 3 lines (click to expand · /detail for full output)") {
+	if !strings.Contains(renderedCollapsed, "+ 3 lines · click to expand (/detail)") {
 		t.Errorf("expected expand hint, got: %s", renderedCollapsed)
 	}
 
 	toolEntry.ToolExpanded = true
 	renderedExpanded := renderEntry(toolEntry, 80)
-	if !strings.Contains(renderedExpanded, "collapse 6 lines (click)") {
+	if !strings.Contains(renderedExpanded, "- collapse 6 lines") {
 		t.Errorf("expected collapse hint, got: %s", renderedExpanded)
 	}
 }
@@ -1180,15 +1180,15 @@ func TestRoundToolPreviewUsesHeadForSuccessAndTailForFailure(t *testing.T) {
 		ToolCommand: "git status --short",
 		ToolOutput:  "line1\nline2\nline3\nline4\nline5",
 	}
-	rendered := ansi.Strip(renderRoundChildEntry(success, 100))
-	if !strings.Contains(rendered, "line1") || !strings.Contains(rendered, "line3") {
-		t.Fatalf("expected successful tool preview to show its first lines, got:\n%s", rendered)
+	// Completed successful tool inside an expanded round renders as a 1-line Level-1 drawer.
+	drawer := ansi.Strip(renderRoundChildEntry(success, 100))
+	if !strings.Contains(drawer, "› Ran git status --short · 5 lines") || strings.Contains(drawer, "line1") {
+		t.Fatalf("expected finished round tool to render as 1-line Level-1 drawer, got:\n%s", drawer)
 	}
-	if strings.Contains(rendered, "line4") || strings.Contains(rendered, "line5") {
-		t.Fatalf("expected successful tool preview to stop after three lines, got:\n%s", rendered)
-	}
-	if !strings.Contains(rendered, "+ 2 lines (click to expand · /detail for full output)") {
-		t.Fatalf("expected a three-line expand hint, got:\n%s", rendered)
+	// toolOutputPreview itself still slices head for success and tail for running/failure.
+	headLines, hidden, _, _ := toolOutputPreview(success)
+	if hidden != 2 || strings.Join(headLines, ",") != "line1,line2,line3" {
+		t.Fatalf("expected head 3 lines for success preview, got %v (hidden=%d)", headLines, hidden)
 	}
 
 	exitOne := 1
@@ -1201,7 +1201,7 @@ func TestRoundToolPreviewUsesHeadForSuccessAndTailForFailure(t *testing.T) {
 
 	success.ToolExpanded = true
 	expanded := ansi.Strip(renderRoundChildEntry(success, 100))
-	if !strings.Contains(expanded, "line5") || !strings.Contains(expanded, "- collapse 5 lines (click)") {
+	if !strings.Contains(expanded, "line5") || !strings.Contains(expanded, "- collapse 5 lines") {
 		t.Fatalf("expected expanded tool output and collapse hint, got:\n%s", expanded)
 	}
 }
@@ -1223,21 +1223,23 @@ func TestRoundFileChangePreviewShowsThreeDiffLines(t *testing.T) {
 		}},
 	}
 
-	preview := ansi.Strip(renderRoundChildEntry(entry, 100))
-	if !strings.Contains(preview, "Added internal/tui/view.go (+5 -0)") ||
-		!strings.Contains(preview, "line one") ||
-		!strings.Contains(preview, "line three") ||
-		!strings.Contains(preview, "+ 2 lines (click to expand)") {
-		t.Fatalf("expected a three-line file diff preview and hint, got:\n%s", preview)
+	// Level-1 inside expanded round renders as a single-line drawer; standalone card shows 3 diff lines.
+	drawer := ansi.Strip(renderRoundChildEntry(entry, 100))
+	if !strings.Contains(drawer, "› Added internal/tui/view.go (+5 -0)") || strings.Contains(drawer, "line one") {
+		t.Fatalf("expected round file change to collapse to 1-line Level-1 drawer, got:\n%s", drawer)
 	}
-	if strings.Contains(preview, "line four") || strings.Contains(preview, "line five") {
-		t.Fatalf("expected the file diff preview to stop after three lines, got:\n%s", preview)
+	cardPreview := ansi.Strip(renderFileChangesCard(entry, 100))
+	if !strings.Contains(cardPreview, "line one") || !strings.Contains(cardPreview, "line three") || !strings.Contains(cardPreview, "+ 2 lines · click to expand") {
+		t.Fatalf("expected standalone card 3-line diff preview and hint, got:\n%s", cardPreview)
+	}
+	if strings.Contains(cardPreview, "line four") || strings.Contains(cardPreview, "line five") {
+		t.Fatalf("expected standalone file diff preview to stop after three lines, got:\n%s", cardPreview)
 	}
 
 	entry.ToolExpanded = true
 	expanded := ansi.Strip(renderRoundChildEntry(entry, 100))
-	if !strings.Contains(expanded, "line five") || !strings.Contains(expanded, "Hide details") {
-		t.Fatalf("expected the full file diff after expansion, got:\n%s", expanded)
+	if !strings.Contains(expanded, "⌄ Added internal/tui/view.go (+5 -0)") || !strings.Contains(expanded, "line five") || !strings.Contains(expanded, "- collapse 5 lines") {
+		t.Fatalf("expected the full file diff after Level-2 expansion, got:\n%s", expanded)
 	}
 }
 
@@ -1275,10 +1277,10 @@ func TestViewportAutoStickToBottomOnMultiTurn(t *testing.T) {
 		t.Errorf("expected viewport to remain at bottom when running in turn 2, atBottom=%v, yoffset=%d", m.viewport.AtBottom(), m.viewport.YOffset())
 	}
 
-	// Live activity renders beside the historical viewport so streamed changes
-	// do not rebuild or remeasure every transcript entry.
-	if !strings.Contains(m.view.liveContent, "Working") {
-		t.Errorf("expected working indicator in live content, got:\n%s", m.view.liveContent)
+	// Live working activity renders in the pinned slot above the composer so ticks
+	// do not rebuild or shift the transcript viewport.
+	if !strings.Contains(m.view.workingLine, "Working") || !strings.Contains(ansi.Strip(strings.Join(m.composerPrefixSections(76), "\n")), "Working") {
+		t.Errorf("expected pinned working indicator, got workingLine=%q", m.view.workingLine)
 	}
 }
 
@@ -1404,6 +1406,7 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 
 	// 1. Simulate an active (live) tool round while m.run.running == true and currentStreamText == ""
 	m.run.running = true
+	m.run.runningExecution = "exec-grok-1"
 	m.run.taskStartedAt = time.Now().Add(-46 * time.Second)
 	m.entries = []TranscriptEntry{
 		{
@@ -1428,12 +1431,22 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		},
 		{
 			Kind:        KindTool,
+			ExecutionID: "exec-grok-1",
 			ToolName:    "read_file",
 			ToolCommand: "Read go.mod",
 			ToolOutput:  "module github.com/afterlune/lune",
 		},
 		{
 			Kind:        KindTool,
+			ExecutionID: "exec-grok-1",
+			ToolName:    "grep",
+			ToolCommand: "Search \"func\" in internal/tui",
+			ToolRunning: true,
+			ToolOutput:  "internal/tui/view.go:1:a\ninternal/tui/view.go:2:b\ninternal/tui/view.go:3:c\ninternal/tui/view_footer.go:1:d\ninternal/tui/update_keys.go:1:e\ninternal/tui/command_model.go:1:f",
+		},
+		{
+			Kind:        KindTool,
+			ExecutionID: "exec-grok-1",
 			ToolName:    "run_command",
 			ToolCommand: "git status --short",
 			ToolOutput:  " M internal/tui/view.go\n M internal/tui/model.go\n M internal/tui/view_tools.go\n M internal/tui/view_footer.go\n M internal/tui/update_keys.go\n M internal/tui/command_model.go",
@@ -1447,23 +1460,24 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 	// The completed pre-question round is independent from the standalone Q&A;
 	// only the currently running post-question round expands live.
 	if !strings.Contains(liveView, "› Explored 1 directory") ||
-		!strings.Contains(liveView, "⠋ Explored 1 file, ran 1 command") {
+		!strings.Contains(liveView, "⠋ Explored 1 file, 1 search, ran 1 command") {
 		t.Fatalf("expected separate pre-question and live round summaries, got:\n%s", liveView)
 	}
 	if !strings.Contains(liveView, "Questions 1/1 answered") ||
 		!strings.Contains(liveView, "这次分析希望回答什么问题？") ||
 		!strings.Contains(liveView, "整体代码审查 (推荐)") ||
 		strings.Contains(liveView, "│ › Ask 这次分析希望回答什么问题？") ||
-		!strings.Contains(liveView, "│ › Read go.mod") ||
-		!strings.Contains(liveView, "│ › Ran git status --short") {
+		!strings.Contains(liveView, "│ › Read go.mod · 1 line") ||
+		!strings.Contains(liveView, "│ ⠋ Searching \"func\" in internal/tui · 6 matches in 4 files") ||
+		!strings.Contains(liveView, "│ › Ran git status --short · 6 lines") {
 		t.Fatalf("expected standalone Q&A and post-question round children, got:\n%s", liveView)
 	}
-	if !strings.Contains(liveView, "└ module github.com/afterlune/lune") ||
-		!strings.Contains(liveView, "M internal/tui/view.go") {
-		t.Fatalf("expected live round tool output previews, got:\n%s", liveView)
+	if strings.Contains(liveView, "internal/tui/view_footer.go:1:d") {
+		t.Fatalf("expected running tool to stay compact 1-line drawer while collapsed, got:\n%s", liveView)
 	}
 
 	// 2. Complete the turn via finalizeTurnOutput -> round auto-collapses into 1-line summary bar + Worked for 46s
+	m.entries[5].ToolRunning = false
 	m.run.currentStreamText = "这是一个多形态 AI 编程 Agent 宿主仓库。"
 	m.finalizeTurnOutput("", nil, "exec-grok-1")
 	m.run.running = false
@@ -1471,10 +1485,10 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 
 	collapsedView := ansi.Strip(m.viewport.View())
 	if !strings.Contains(collapsedView, "› Explored 1 directory") ||
-		!strings.Contains(collapsedView, "› Explored 1 file, ran 1 command") {
+		!strings.Contains(collapsedView, "› Explored 1 file, 1 search, ran 1 command") {
 		t.Fatalf("expected separate collapsed execution summaries, got:\n%s", collapsedView)
 	}
-	if strings.Contains(collapsedView, "│ › Read go.mod") {
+	if strings.Contains(collapsedView, "│ › Read go.mod") || strings.Contains(collapsedView, "│ › Ran git status --short") {
 		t.Fatalf("expected child steps to be hidden when round is auto-collapsed, got:\n%s", collapsedView)
 	}
 	if !strings.Contains(collapsedView, "Questions 1/1 answered") ||
@@ -1526,46 +1540,62 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		t.Fatalf("expected entries[4].RoundExpanded to be true after clicking round header")
 	}
 	expandedRoundView := ansi.Strip(m.viewport.View())
-	if !strings.Contains(expandedRoundView, "⌄ Explored 1 file, ran 1 command") ||
-		!strings.Contains(expandedRoundView, "│ › Ran git status --short") {
-		t.Fatalf("expected expanded round tree with ⌄ header and │ › children, got:\n%s", expandedRoundView)
+	if !strings.Contains(expandedRoundView, "⌄ Explored 1 file, 1 search, ran 1 command") ||
+		!strings.Contains(expandedRoundView, "│ › Read go.mod · 1 line") ||
+		!strings.Contains(expandedRoundView, "│ › Searched \"func\" in internal/tui · 6 matches in 4 files") ||
+		!strings.Contains(expandedRoundView, "│ › Ran git status --short · 6 lines") {
+		t.Fatalf("expected expanded round tree with Level-1 1-line tool drawers, got:\n%s", expandedRoundView)
 	}
 	if !strings.Contains(expandedRoundView, "Questions 1/1 answered") ||
 		strings.Contains(expandedRoundView, "│ › Ask 这次分析希望回答什么问题？") {
 		t.Fatalf("expanded execution round must leave the Q&A card outside its tree, got:\n%s", expandedRoundView)
 	}
-	if !strings.Contains(expandedRoundView, "M internal/tui/view.go") ||
-		!strings.Contains(expandedRoundView, "+ 3 lines (click to expand · /detail for full output)") {
-		t.Fatalf("expected a three-line child command preview and expand hint, got:\n%s", expandedRoundView)
+	if strings.Contains(expandedRoundView, "M internal/tui/view.go") {
+		t.Fatalf("expected finished command output to stay hidden until Level-2 click, got:\n%s", expandedRoundView)
 	}
-	if strings.Contains(expandedRoundView, "M internal/tui/view_footer.go") {
-		t.Fatalf("expected only the first three command output lines before clicking, got:\n%s", expandedRoundView)
-	}
-	if !strings.Contains(expandedRoundView, "⌃ Show less") {
+	if !strings.Contains(expandedRoundView, "│ ⌃ Show less") {
 		t.Fatalf("expected a bottom Show less row in the expanded round, got:\n%s", expandedRoundView)
 	}
 
-	// 4. Level 2 Click: Click on the child step "│ › Ran git status --short" (EntryIndex 5) -> expands its output inline
-	var childCmdLine int = -1
+	// 4. Level 2 Click: Click on the child step "│ › Searched ..." (EntryIndex 5) -> expands its matches inline;
+	// and click on child command (EntryIndex 6) -> expands full command output.
+	var childSearchLine int = -1
 	for _, rng := range m.view.entryLineRanges {
 		if !rng.IsRoundHeader && rng.EntryIndex == 5 {
+			childSearchLine = rng.StartLine
+			break
+		}
+	}
+	if childSearchLine < 0 {
+		t.Fatalf("expected child range for EntryIndex 5, got %+v", m.view.entryLineRanges)
+	}
+	clickLine(childSearchLine)
+	if !m.entries[5].ToolExpanded {
+		t.Fatalf("expected entries[5].ToolExpanded to be true after clicking child step")
+	}
+	childExpandedView := ansi.Strip(m.viewport.View())
+	if !strings.Contains(childExpandedView, "│ ⌄ Searched \"func\" in internal/tui") ||
+		!strings.Contains(childExpandedView, "internal/tui/command_model.go:1:f") ||
+		!strings.Contains(childExpandedView, "│     - collapse 6 lines") {
+		t.Fatalf("expected full inline grep output inside expanded round tree, got:\n%s", childExpandedView)
+	}
+
+	var childCmdLine int = -1
+	for _, rng := range m.view.entryLineRanges {
+		if !rng.IsRoundHeader && rng.EntryIndex == 6 {
 			childCmdLine = rng.StartLine
 			break
 		}
 	}
 	if childCmdLine < 0 {
-		t.Fatalf("expected child range for EntryIndex 5, got %+v", m.view.entryLineRanges)
+		t.Fatalf("expected child command range for EntryIndex 6, got %+v", m.view.entryLineRanges)
 	}
 	clickLine(childCmdLine)
-	if !m.entries[5].ToolExpanded {
-		t.Fatalf("expected entries[5].ToolExpanded to be true after clicking child step")
+	if !m.entries[6].ToolExpanded {
+		t.Fatalf("expected child command EntryIndex 6 to expand on click")
 	}
-	childExpandedView := ansi.Strip(m.viewport.View())
-	if !strings.Contains(childExpandedView, "│ ⌄ Ran git status --short") ||
-		!strings.Contains(childExpandedView, "M internal/tui/view.go") ||
-		!strings.Contains(childExpandedView, "M internal/tui/view_footer.go") ||
-		!strings.Contains(childExpandedView, "│   - collapse 6 lines (click)") {
-		t.Fatalf("expected full inline command output inside expanded round tree, got:\n%s", childExpandedView)
+	if expandedCmdView := ansi.Strip(m.viewport.View()); !strings.Contains(expandedCmdView, "M internal/tui/view_footer.go") {
+		t.Fatalf("expected full inline command output inside expanded round tree, got:\n%s", expandedCmdView)
 	}
 
 	// 5. Click the round header (⌄ Explored ...) again -> collapses the entire round back to 1 line
@@ -1583,8 +1613,8 @@ func TestExpandedToolRoundShowLessRow(t *testing.T) {
 	m.width = 100
 	m.height = 40
 	m.entries = []TranscriptEntry{
-		{Kind: KindUser, Text: "run checks"},
-		{Kind: KindTool, ToolName: "run_command", ToolCommand: "go build ./...", ToolOutput: "ok"},
+		{Kind: KindUser, Text: "inspect files"},
+		{Kind: KindTool, ToolName: "grep", ToolCommand: "Search \"func\" in .", ToolOutput: "a.go:1:func a()"},
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read go.mod", ToolOutput: "module github.com/afterlune/lune"},
 	}
 	m.entries[1].RoundExpanded = true
@@ -1635,11 +1665,11 @@ func TestCtrlOTogglesAllToolRounds(t *testing.T) {
 	m.height = 30
 	m.entries = []TranscriptEntry{
 		{Kind: KindUser, Text: "first"},
-		{Kind: KindTool, ToolName: "run_command", ToolCommand: "go test ./...", ToolOutput: "ok"},
+		{Kind: KindTool, ToolName: "grep", ToolCommand: "Search \"foo\"", ToolOutput: "a.go:1:foo"},
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read go.mod", ToolOutput: "module github.com/afterlune/lune"},
 		{Kind: KindAssistant, Text: "first done"},
 		{Kind: KindUser, Text: "second"},
-		{Kind: KindTool, ToolName: "run_command", ToolCommand: "git status --short", ToolOutput: "clean"},
+		{Kind: KindTool, ToolName: "list_dir", ToolCommand: "List .", ToolOutput: "dir\tinternal"},
 	}
 	m.updateLayout()
 
@@ -1699,7 +1729,7 @@ func TestCtrlOCollapsesRunningRound(t *testing.T) {
 	}
 	m.updateLayout()
 
-	if !strings.Contains(ansi.Strip(m.viewport.View()), "│ ⠋ Running Ran sleep 5") {
+	if !strings.Contains(ansi.Strip(m.viewport.View()), "│ ⠋ Running sleep 5") {
 		t.Fatalf("expected the running round expanded by default, got:\n%s", ansi.Strip(m.viewport.View()))
 	}
 
@@ -1709,11 +1739,11 @@ func TestCtrlOCollapsesRunningRound(t *testing.T) {
 		t.Fatalf("expected Ctrl+O to collapse the running round")
 	}
 	collapsed := ansi.Strip(m.viewport.View())
-	if strings.Contains(collapsed, "│ ⠋ Running Ran sleep 5") {
+	if strings.Contains(collapsed, "│ ⠋ Running sleep 5") {
 		t.Fatalf("expected the running round collapsed, got:\n%s", collapsed)
 	}
-	if !strings.Contains(collapsed, "Ran 1 command") {
-		t.Fatalf("expected the collapsed summary bar to keep the command count, got:\n%s", collapsed)
+	if !strings.Contains(collapsed, "› Running sleep 5") {
+		t.Fatalf("expected the collapsed summary bar to show specific running command, got:\n%s", collapsed)
 	}
 
 	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 'o', Mod: tea.ModCtrl}))
@@ -1721,7 +1751,7 @@ func TestCtrlOCollapsesRunningRound(t *testing.T) {
 	if m.roundsCollapsedByUser {
 		t.Fatalf("expected the second Ctrl+O to expand the running round again")
 	}
-	if !strings.Contains(ansi.Strip(m.viewport.View()), "│ ⠋ Running Ran sleep 5") {
+	if !strings.Contains(ansi.Strip(m.viewport.View()), "│ ⠋ Running sleep 5") {
 		t.Fatalf("expected the running round expanded again, got:\n%s", ansi.Strip(m.viewport.View()))
 	}
 }
@@ -1886,5 +1916,212 @@ func TestIsExploreToolClassifiesReadOnlyTools(t *testing.T) {
 		if isExploreTool(name) {
 			t.Errorf("%q must not render as an exploration tool", name)
 		}
+	}
+}
+
+func TestWorkingStatusBandHasVerticalBreathingRoomAndKeepsCopyFeedback(t *testing.T) {
+	m := newTUIModel(nil, nil, "working-band-spacing")
+	m.width, m.height = 80, 24
+	m.entries = []TranscriptEntry{
+		{Kind: KindUser, Text: "check layout"},
+		{Kind: KindAssistant, Text: "last transcript marker"},
+	}
+	m.run.running = true
+	m.run.taskStartedAt = time.Now().Add(-12 * time.Second)
+	m.input.composer.SetValue("draft-input")
+	m.updateLayout()
+
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+	if len(lines) != m.height {
+		t.Fatalf("frame height = %d, want %d", len(lines), m.height)
+	}
+	statusRow := m.workingStatusRow(m.width - 4)
+	if statusRow <= 0 || statusRow+2 >= len(lines) {
+		t.Fatalf("unexpected working status row %d in %d-line frame", statusRow, len(lines))
+	}
+	if !strings.Contains(lines[statusRow], "esc to interrupt") {
+		t.Fatalf("row %d did not render working status: %q", statusRow, lines[statusRow])
+	}
+	if strings.TrimSpace(lines[statusRow-1]) != "" {
+		t.Fatalf("expected blank spacer above working status row, got %q", lines[statusRow-1])
+	}
+	if strings.TrimSpace(lines[statusRow+1]) != "" {
+		t.Fatalf("expected blank spacer below working status row, got %q", lines[statusRow+1])
+	}
+	_, composerY := m.composerMouseOffset()
+	if !strings.Contains(lines[composerY], "draft-input") || composerY < statusRow+3 {
+		t.Fatalf("expected composer band below spacer gap (status=%d, composer=%d)", statusRow, composerY)
+	}
+
+	m.input.copyFeedback = "Copied 7 chars to host clipboard"
+	m.input.copyFeedbackExpiresAt = time.Now().Add(time.Minute)
+	linesWithCopy := strings.Split(ansi.Strip(m.View().Content), "\n")
+	if !strings.Contains(linesWithCopy[statusRow], "esc to interrupt") {
+		t.Fatalf("copy feedback replaced working status row: %q", linesWithCopy[statusRow])
+	}
+	if !strings.Contains(linesWithCopy[statusRow+1], "Copied 7 chars") {
+		t.Fatalf("expected copy feedback on gap row below working status, got %q", linesWithCopy[statusRow+1])
+	}
+
+	// Opening an overlay (e.g. autocomplete) while running keeps workingBand anchored below the overlay.
+	m.input.copyFeedback = ""
+	m.input.autocompleteOpen = true
+	m.input.autocompleteItems = []AutocompleteItem{{Command: "/help", Description: "Help"}, {Command: "/plan", Description: "Plan"}}
+	m.updateLayout()
+	linesWithOverlay := strings.Split(ansi.Strip(m.View().Content), "\n")
+	overlayStatusRow := m.workingStatusRow(m.width - 4)
+	_, overlayComposerY := m.composerMouseOffset()
+	if overlayStatusRow != overlayComposerY-3 {
+		t.Fatalf("workingStatusRow with overlay = %d, want %d", overlayStatusRow, overlayComposerY-3)
+	}
+	if !strings.Contains(linesWithOverlay[overlayStatusRow], "esc to interrupt") {
+		t.Fatalf("row %d missing working status below overlay: %q", overlayStatusRow, linesWithOverlay[overlayStatusRow])
+	}
+}
+
+func TestMouseSelectionAndCopyOnWorkingStatusLine(t *testing.T) {
+	m := newTUIModel(nil, nil, "working-line-copy")
+	var copied string
+	m.input.clipboardWriter = func(s string) error {
+		copied = s
+		return nil
+	}
+	m.width, m.height = 80, 24
+	m.run.running = true
+	m.run.taskStartedAt = time.Now().Add(-27 * time.Second)
+	m.updateLayout()
+
+	statusRow := m.workingStatusRow(m.width - 4)
+	line := ansi.Strip(m.currentWorkingLine(m.width - 4))
+	target := "esc to interrupt"
+	byteIdx := strings.Index(line, target)
+	if byteIdx < 0 {
+		t.Fatalf("working line missing %q: %q", target, line)
+	}
+	startX := ansi.StringWidth(line[:byteIdx])
+	endX := startX + ansi.StringWidth(target)
+
+	mod, _ := m.Update(tea.MouseClickMsg{X: startX, Y: statusRow, Button: tea.MouseLeft})
+	m = mod.(*tuiModel)
+	if !m.input.workingSelecting {
+		t.Fatal("expected workingSelecting to start on status row click")
+	}
+	mod, _ = m.Update(tea.MouseMotionMsg{X: endX, Y: statusRow})
+	m = mod.(*tuiModel)
+	if m.input.workingSelectStartX != startX || m.input.workingSelectEndX != endX {
+		t.Fatalf("unexpected working selection range [%d,%d)", m.input.workingSelectStartX, m.input.workingSelectEndX)
+	}
+
+	// Highlighting appears in the rendered frame and live timer ticks do not shift the frozen text mid-drag.
+	frozenLine := m.view.workingLine
+	mod, _ = m.Update(tickMsg(time.Now()))
+	m = mod.(*tuiModel)
+	if m.view.workingLine != frozenLine {
+		t.Fatal("tick overwrote workingLine while selection drag was active")
+	}
+	renderedStatus := strings.Split(m.View().Content, "\n")[statusRow]
+	if !strings.Contains(renderedStatus, target) && !strings.Contains(ansi.Strip(renderedStatus), target) {
+		t.Fatalf("highlighted status row lost target text: %q", ansi.Strip(renderedStatus))
+	}
+
+	mod, cmd := m.Update(tea.MouseReleaseMsg{X: endX, Y: statusRow, Button: tea.MouseLeft})
+	m = mod.(*tuiModel)
+	if m.input.workingSelecting {
+		t.Fatal("expected workingSelecting to end on mouse release")
+	}
+	if cmd == nil || copied != target || m.input.selectedText != target {
+		t.Fatalf("expected %q copied, got copied=%q selected=%q cmd=%v", target, copied, m.input.selectedText, cmd != nil)
+	}
+	if !strings.Contains(m.input.copyFeedback, "Copied 16 chars") {
+		t.Fatalf("unexpected copy feedback: %q", m.input.copyFeedback)
+	}
+
+	copied = ""
+	mod, _ = m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl | tea.ModShift})
+	m = mod.(*tuiModel)
+	if copied != target {
+		t.Fatalf("Ctrl+Shift+C copied %q, want %q", copied, target)
+	}
+
+	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEsc}))
+	m = mod.(*tuiModel)
+	if m.input.selectedText != "" || m.input.workingSelectStartX != 0 || m.input.workingSelectEndX != 0 {
+		t.Fatal("expected Esc to clear working line selection")
+	}
+}
+
+func TestMouseSelectionWhileRunningRestoresWindowedTail(t *testing.T) {
+	m := newTUIModel(nil, nil, "running-windowed-copy")
+	var copied string
+	m.input.clipboardWriter = func(s string) error {
+		copied = s
+		return nil
+	}
+	m.width, m.height = 80, 20
+	m.run.running = true
+	m.run.taskStartedAt = time.Now().Add(-3 * time.Second)
+	var b strings.Builder
+	for i := 0; i < 80; i++ {
+		fmt.Fprintf(&b, "line-%03d unique-tail-marker\n", i)
+	}
+	m.entries = append(m.entries, TranscriptEntry{Kind: KindAssistant, Text: b.String()})
+	m.updateLayout()
+
+	if !m.view.windowedTail {
+		t.Fatal("expected windowedTail to be active for long running transcript")
+	}
+	vpLines := strings.Split(ansi.Strip(m.viewport.View()), "\n")
+	row := len(vpLines) - 1
+	for row >= 0 && !strings.Contains(vpLines[row], "line-079") {
+		row--
+	}
+	if row < 0 {
+		t.Fatalf("expected bottom line in viewport, got:\n%s", strings.Join(vpLines, "\n"))
+	}
+	endX := len(strings.TrimRight(vpLines[row], " "))
+
+	mod, _ := m.Update(tea.MouseClickMsg{X: 0, Y: row, Button: tea.MouseLeft})
+	m = mod.(*tuiModel)
+	mod, _ = m.Update(tea.MouseMotionMsg{X: endX, Y: row})
+	m = mod.(*tuiModel)
+	mod, _ = m.Update(tea.MouseReleaseMsg{X: endX, Y: row, Button: tea.MouseLeft})
+	m = mod.(*tuiModel)
+
+	if !strings.Contains(copied, "line-079") || strings.Contains(copied, "line-000") {
+		t.Fatalf("copied wrong document slice while running: %q", copied)
+	}
+}
+
+func TestRunningToolKeepsStableSingleLineHeightUntilExpanded(t *testing.T) {
+	runCmd := TranscriptEntry{Kind: KindTool, ToolName: "run_command", ToolCommand: "go test ./...", ToolRunning: true}
+	roundBefore := []TranscriptEntry{
+		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "package a"},
+		{Kind: KindTool, ToolName: "grep", ToolCommand: "Search foo", ToolOutput: "a.go:1:foo", ToolRunning: true},
+		runCmd,
+	}
+	blockEmpty, _ := renderExpandedToolRound(roundBefore, 0, true, 90)
+	hEmpty := strings.Count(blockEmpty, "\n")
+
+	roundStreaming := append([]TranscriptEntry(nil), roundBefore...)
+	roundStreaming[2].ToolOutput = "ok 1\nok 2\nok 3\nok 4\nok 5\nok 6"
+	blockStreaming, _ := renderExpandedToolRound(roundStreaming, 0, true, 90)
+	hStreaming := strings.Count(blockStreaming, "\n")
+
+	roundDone := append([]TranscriptEntry(nil), roundStreaming...)
+	roundDone[1].ToolRunning = false
+	roundDone[2].ToolRunning = false
+	blockDone, _ := renderExpandedToolRound(roundDone, 0, true, 90)
+	hDone := strings.Count(blockDone, "\n")
+
+	if hEmpty != hStreaming || hStreaming != hDone {
+		t.Fatalf("running tool round height bounced across lifecycle: empty=%d streaming=%d done=%d\n--- empty ---\n%s\n--- streaming ---\n%s\n--- done ---\n%s",
+			hEmpty, hStreaming, hDone, ansi.Strip(blockEmpty), ansi.Strip(blockStreaming), ansi.Strip(blockDone))
+	}
+
+	roundExpanded := append([]TranscriptEntry(nil), roundStreaming...)
+	roundExpanded[2].ToolExpanded = true
+	blockExpanded, _ := renderExpandedToolRound(roundExpanded, 0, true, 90)
+	if !strings.Contains(ansi.Strip(blockExpanded), "ok 6") {
+		t.Fatalf("explicitly expanded running tool must still show full output:\n%s", ansi.Strip(blockExpanded))
 	}
 }

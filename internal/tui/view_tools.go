@@ -2,33 +2,333 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/afterlune/lune/internal/terminaltext"
+	"github.com/charmbracelet/x/ansi"
 )
 
-const toolPreviewLineLimit = 3
+const (
+	toolPreviewLineLimit = 3
+)
+
+// splitTruncationNotice separates Core's trailing "Warning: truncated output"
+// block from the tool output body so collapsed tail previews show actual errors
+// instead of the notice lines.
+func splitTruncationNotice(output string) (string, bool) {
+	trimmed := strings.TrimRight(output, "\r\n")
+	if trimmed == "" {
+		return "", false
+	}
+	lines := strings.Split(trimmed, "\n")
+	n := len(lines)
+	if n >= 2 &&
+		strings.HasPrefix(lines[n-2], "Warning: truncated output (") &&
+		strings.HasPrefix(lines[n-1], "[Showing lines ") &&
+		strings.HasSuffix(lines[n-1], "]") {
+		body := strings.TrimRight(strings.Join(lines[:n-2], "\n"), "\r\n")
+		return body, true
+	}
+	if strings.HasPrefix(lines[n-1], "Warning: truncated output (") {
+		body := strings.TrimRight(strings.Join(lines[:n-1], "\n"), "\r\n")
+		return body, true
+	}
+	return trimmed, false
+}
 
 // toolOutputPreview returns the visible output window for a tool step.
 // Successful finished tools show their first lines, while running or failed
 // tools show their last lines so live progress and error summaries stay visible.
-func toolOutputPreview(entry TranscriptEntry) (lines []string, hidden, total int) {
+func toolOutputPreview(entry TranscriptEntry) (lines []string, hidden, total int, truncated bool) {
 	output := strings.TrimSpace(entry.ToolOutput)
 	if output == "" {
-		return nil, 0, 0
+		return nil, 0, 0, false
 	}
-	outLines := strings.Split(output, "\n")
+	body, isTruncated := splitTruncationNotice(output)
+	if entry.ToolExpanded {
+		outLines := strings.Split(output, "\n")
+		return outLines, 0, len(outLines), isTruncated
+	}
+	if strings.TrimSpace(body) == "" {
+		body = output
+	}
+	outLines := strings.Split(strings.TrimSpace(body), "\n")
 	total = len(outLines)
-	if entry.ToolExpanded || total <= toolPreviewLineLimit {
-		return outLines, 0, total
+	if total <= toolPreviewLineLimit {
+		return outLines, 0, total, isTruncated
 	}
 	hasNonZeroExit := entry.ToolExitCode != nil && *entry.ToolExitCode != 0
 	if entry.ToolRunning || entry.ToolFailed || hasNonZeroExit {
-		return outLines[total-toolPreviewLineLimit:], total - toolPreviewLineLimit, total
+		return outLines[total-toolPreviewLineLimit:], total - toolPreviewLineLimit, total, isTruncated
 	}
-	return outLines[:toolPreviewLineLimit], total - toolPreviewLineLimit, total
+	return outLines[:toolPreviewLineLimit], total - toolPreviewLineLimit, total, isTruncated
+}
+
+func formatToolOutputHint(hidden, total int, expanded, truncated bool) string {
+	if hidden > 0 {
+		if truncated {
+			return fmt.Sprintf("  + %d lines · truncated · click to expand (/detail)", hidden)
+		}
+		return fmt.Sprintf("  + %d lines · click to expand (/detail)", hidden)
+	}
+	if !expanded && truncated {
+		return "  truncated · click to expand (/detail)"
+	}
+	if expanded && total > toolPreviewLineLimit {
+		return fmt.Sprintf("  - collapse %d lines", total)
+	}
+	return ""
+}
+
+func formatExploreOutputSummary(toolName, output string) string {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" {
+		return ""
+	}
+	lines := strings.Split(trimmed, "\n")
+	more := false
+	if len(lines) > 0 {
+		last := strings.TrimSpace(lines[len(lines)-1])
+		if last == "[end of results]" ||
+			strings.HasPrefix(last, "[next_start_line=") ||
+			strings.HasPrefix(last, "[next_offset=") {
+			more = strings.Contains(last, "more=true")
+			lines = lines[:len(lines)-1]
+		}
+	}
+	// Strip trailing blank lines left after removing the pagination footer.
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	plural := func(n int, singular, pluralForm string) string {
+		if n == 1 {
+			return singular
+		}
+		return pluralForm
+	}
+	plus := ""
+	if more {
+		plus = "+"
+	}
+
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "read_file":
+		if len(lines) == 0 {
+			return "empty"
+		}
+		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "line", "lines"))
+	case "list_dir":
+		if len(lines) == 0 || (len(lines) == 1 && strings.TrimSpace(lines[0]) == "Directory is empty.") {
+			return "empty"
+		}
+		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "entry", "entries"))
+	case "grep", "search_files":
+		if len(lines) == 0 || (len(lines) == 1 && strings.TrimSpace(lines[0]) == "No matches.") {
+			return "no matches"
+		}
+		files := make(map[string]struct{}, len(lines))
+		for _, line := range lines {
+			if colon := strings.IndexByte(line, ':'); colon > 0 {
+				rest := line[colon+1:]
+				if second := strings.IndexByte(rest, ':'); second > 0 {
+					if _, err := strconv.Atoi(rest[:second]); err == nil {
+						files[line[:colon]] = struct{}{}
+					}
+				}
+			}
+		}
+		if len(files) > 0 {
+			return fmt.Sprintf("%d%s %s in %d %s", len(lines), plus, plural(len(lines), "match", "matches"), len(files), plural(len(files), "file", "files"))
+		}
+		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "match", "matches"))
+	case "glob", "find_files":
+		if len(lines) == 0 || (len(lines) == 1 && strings.TrimSpace(lines[0]) == "No matches.") {
+			return "no matches"
+		}
+		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "file", "files"))
+	case "read_image":
+		// Matches "Loaded <fmt> image (<bytes> bytes) from <path>."
+		const prefix = "Loaded "
+		if strings.HasPrefix(trimmed, prefix) {
+			rest := strings.TrimPrefix(trimmed, prefix)
+			if imgIdx := strings.Index(rest, " image ("); imgIdx > 0 {
+				imgFmt := rest[:imgIdx]
+				afterParen := rest[imgIdx+len(" image ("):]
+				if byteIdx := strings.Index(afterParen, " bytes)"); byteIdx > 0 {
+					if n, err := strconv.Atoi(afterParen[:byteIdx]); err == nil {
+						if n >= 1024 {
+							return fmt.Sprintf("%s, %d KB", imgFmt, n/1024)
+						}
+						return fmt.Sprintf("%s, %d B", imgFmt, n)
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func formatToolOutputLineCount(output string) string {
+	trimmed := strings.TrimSpace(output)
+	if trimmed == "" {
+		return ""
+	}
+	body, truncated := splitTruncationNotice(trimmed)
+	if strings.TrimSpace(body) == "" {
+		if truncated {
+			return "truncated"
+		}
+		return ""
+	}
+	n := len(strings.Split(strings.TrimSpace(body), "\n"))
+	suffix := ""
+	if truncated {
+		suffix = "+"
+	}
+	if n == 1 && !truncated {
+		return "1 line"
+	}
+	return fmt.Sprintf("%d%s lines", n, suffix)
+}
+
+func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action string, isSideEffect bool) {
+	if !entry.ToolRunning && isFail {
+		if hasNonZeroExit {
+			return fmt.Sprintf("Failed (exit %d)", *entry.ToolExitCode), true
+		}
+		return "Failed", true
+	}
+
+	name := strings.ToLower(strings.TrimSpace(entry.ToolName))
+	if entry.ToolRunning {
+		switch name {
+		case "command", "run_command", "bash", "exec_command", "shell":
+			return "Running", true
+		case "read_file":
+			return "Reading", false
+		case "read_image":
+			return "Viewing", false
+		case "list_dir":
+			return "Listing", false
+		case "grep", "search_files":
+			return "Searching", false
+		case "glob", "find_files":
+			return "Finding", false
+		case "write_file":
+			return "Writing", true
+		case "edit_file", "replace_file_content", "apply_patch":
+			return "Editing", true
+		case "web_search":
+			return "Searching web", true
+		case "web_fetch":
+			return "Fetching", true
+		case "delegate_team":
+			return "Delegating", true
+		case "command_status":
+			return "Checking", false
+		case "command_stop":
+			return "Stopping", true
+		default:
+			return "Calling", true
+		}
+	}
+
+	switch name {
+	case "command", "run_command", "bash", "exec_command", "shell":
+		return "Ran", true
+	case "read_file":
+		return "Read", false
+	case "read_image":
+		return "Viewed", false
+	case "list_dir":
+		return "Listed", false
+	case "grep", "search_files":
+		return "Searched", false
+	case "glob", "find_files":
+		return "Found", false
+	case "write_file":
+		return "Added", true
+	case "edit_file", "replace_file_content", "apply_patch":
+		return "Edited", true
+	case "web_search":
+		return "Searched web", true
+	case "web_fetch":
+		return "Fetched", true
+	case "delegate_team":
+		return "Delegated", true
+	case "command_status":
+		return "Checked", false
+	case "command_stop":
+		return "Stopped", true
+	default:
+		return "Called", true
+	}
+}
+
+func styleToolAction(action string, running, isFail, isSideEffect bool) string {
+	th := activeTheme()
+	switch {
+	case isFail:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Bold(true).Render(action)
+	case running:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Bold(true).Render(action)
+	case isSideEffect:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Bold(true).Render(action)
+	default:
+		return styleTextPrimary().Render(action)
+	}
+}
+
+func toolTargetText(entry TranscriptEntry) string {
+	commandStr := strings.TrimSpace(entry.ToolCommand)
+	if commandStr == "" || commandStr == entry.ToolName || commandStr == entry.ToolName+" "+entry.ToolArgs {
+		commandStr = formatToolSummary(entry.ToolName, entry.ToolArgs, "")
+	}
+	switch strings.ToLower(strings.TrimSpace(entry.ToolName)) {
+	case "read_file":
+		return strings.TrimPrefix(commandStr, "Read ")
+	case "read_image":
+		return strings.TrimPrefix(commandStr, "Viewed image ")
+	case "list_dir":
+		return strings.TrimPrefix(strings.TrimPrefix(commandStr, "List "), "list_dir ")
+	case "grep", "search_files":
+		return strings.TrimPrefix(commandStr, "Search ")
+	case "glob", "find_files":
+		return strings.TrimPrefix(commandStr, "Find ")
+	case "write_file":
+		return strings.TrimPrefix(commandStr, "Write ")
+	case "edit_file", "replace_file_content":
+		return strings.TrimPrefix(commandStr, "Edit ")
+	case "web_search":
+		return strings.TrimPrefix(commandStr, "Web search ")
+	case "web_fetch":
+		return strings.TrimPrefix(commandStr, "Fetch ")
+	case "delegate_team":
+		return strings.TrimPrefix(commandStr, "Delegate ")
+	default:
+		return commandStr
+	}
+}
+
+func renderExpandedRawCommandLines(entry TranscriptEntry, maxLineLen int) []string {
+	if !entry.ToolExpanded || !strings.Contains(entry.ToolRawCommand, "\n") {
+		return nil
+	}
+	rawLines := strings.Split(strings.ReplaceAll(strings.TrimSpace(entry.ToolRawCommand), "\r\n", "\n"), "\n")
+	const maxCommandLines = 20
+	limit := min(len(rawLines), maxCommandLines)
+	out := make([]string, 0, limit+1)
+	for i := 0; i < limit; i++ {
+		out = append(out, "  "+styleTextPrimary().Render(sanitizeAndTruncateLine(rawLines[i], maxLineLen)))
+	}
+	if len(rawLines) > maxCommandLines {
+		out = append(out, styleTextMuted().Render(fmt.Sprintf("  ... (+%d more command lines)", len(rawLines)-maxCommandLines)))
+	}
+	return out
 }
 
 // toolDurationBadge renders the muted duration suffix for one tool step.
@@ -51,7 +351,7 @@ func toolDurationBadge(entry TranscriptEntry) string {
 	return ""
 }
 
-// renderToolEntry renders tool executions (Running, Ran, Failed, Explored, Added/Edited).
+// renderToolEntry renders standalone tool executions (commands, external calls, edits, and failed steps).
 func renderToolEntry(entry TranscriptEntry, width int) string {
 	th := activeTheme()
 	hasNonZeroExit := entry.ToolExitCode != nil && *entry.ToolExitCode != 0
@@ -61,71 +361,65 @@ func renderToolEntry(entry TranscriptEntry, width int) string {
 		return renderFileChangesCard(entry, width)
 	}
 
-	var bullet, action string
+	var bullet string
 	if entry.ToolRunning {
 		bullet = lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Bold(true).Render("⠋ ")
-		action = lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Bold(true).Render("Running")
 	} else if isFail {
 		bullet = lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Render("• ")
-		if hasNonZeroExit {
-			action = lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Bold(true).
-				Render(fmt.Sprintf("Failed (exit %d)", *entry.ToolExitCode))
-		} else {
-			action = lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Bold(true).
-				Render("Failed")
-		}
-	} else if isExploreTool(entry.ToolName) {
-		bullet = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render("• ")
-		action = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Bold(true).Render("Explored")
 	} else {
-		bullet = lipgloss.NewStyle().Foreground(lipgloss.Color(th.SuccessGreen)).Render("• ")
-		action = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Bold(true).Render("Ran")
+		bullet = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render("• ")
 	}
 
-	commandStr := strings.TrimSpace(entry.ToolCommand)
-	if commandStr == "" || commandStr == entry.ToolName || commandStr == entry.ToolName+" "+entry.ToolArgs {
-		commandStr = formatToolSummary(entry.ToolName, entry.ToolArgs, "")
+	action, isSideEffect := toolActionLabel(entry, isFail, hasNonZeroExit)
+	actionStyled := styleToolAction(action, entry.ToolRunning, isFail, isSideEffect)
+
+	bgBadge := ""
+	if entry.ToolBackground {
+		bgBadge = styleTextMuted().Render(" [bg]")
 	}
-	commandStr = sanitizeAndTruncateLine(commandStr, max(20, width-18))
-	cmdStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue))
-	header := bullet + action + " " + cmdStyle.Render(commandStr) + toolDurationBadge(entry)
+	durBadge := toolDurationBadge(entry)
 
-	// Branch indicator
-	branch := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render("└ ")
+	targetAvail := max(16, width-ansi.StringWidth(bullet)-ansi.StringWidth(action+" ")-ansi.StringWidth(bgBadge)-ansi.StringWidth(durBadge))
+	targetText := sanitizeAndTruncateLine(toolTargetText(entry), targetAvail)
+	targetStyled := styleTextPrimary().Render(targetText)
+	header := bullet + actionStyled + " " + targetStyled + bgBadge + durBadge
 
-	var bodyLines []string
-	maxLineLen := max(20, width-8)
+	maxLineLen := max(20, width-6)
+	bodyLines := renderExpandedRawCommandLines(entry, maxLineLen)
 
-	// Output preview
 	output := strings.TrimSpace(entry.ToolOutput)
 	if output == "" {
 		if entry.ToolRunning {
-			bodyLines = append(bodyLines, "  "+branch+styleTextMuted().Render("Running..."))
-		} else {
-			bodyLines = append(bodyLines, "  "+branch+styleTextMuted().Render("(no output)"))
-			bodyLines = append(bodyLines, styleTextMuted().Render("  + Show details"))
+			bodyLines = append(bodyLines, "  "+styleTextMuted().Render("└ Running..."))
+			return header + "\n" + strings.Join(bodyLines, "\n")
+		}
+		if entry.ToolExpanded {
+			bodyLines = append(bodyLines, "  "+styleTextMuted().Render("└ (no output)"))
+			return header + "\n" + strings.Join(bodyLines, "\n")
+		}
+		if len(bodyLines) == 0 {
+			return header
 		}
 		return header + "\n" + strings.Join(bodyLines, "\n")
 	}
 
-	outLines, hidden, total := toolOutputPreview(entry)
+	outStyle := styleTextMuted()
+	if entry.ToolExpanded {
+		outStyle = styleTextPrimary()
+	}
+	elbow := styleTextMuted().Render("└ ")
+	outLines, hidden, total, isTruncated := toolOutputPreview(entry)
 	for i, outLine := range outLines {
 		line := sanitizeAndTruncateLine(outLine, maxLineLen)
 		if i == 0 {
-			bodyLines = append(bodyLines, "  "+branch+styleTextMuted().Render(line))
+			bodyLines = append(bodyLines, "  "+elbow+outStyle.Render(line))
 		} else {
-			bodyLines = append(bodyLines, "    "+styleTextMuted().Render(line))
+			bodyLines = append(bodyLines, "    "+outStyle.Render(line))
 		}
 	}
 
-	if hidden > 0 {
-		expandHint := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).
-			Render(fmt.Sprintf("  + %d lines (click to expand · /detail for full output)", hidden))
-		bodyLines = append(bodyLines, expandHint)
-	} else if entry.ToolExpanded && total > toolPreviewLineLimit {
-		collapseHint := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).
-			Render(fmt.Sprintf("  - collapse %d lines (click)", total))
-		bodyLines = append(bodyLines, collapseHint)
+	if hint := formatToolOutputHint(hidden, total, entry.ToolExpanded, isTruncated); hint != "" {
+		bodyLines = append(bodyLines, "  "+styleTextMuted().Render(hint))
 	}
 
 	return header + "\n" + strings.Join(bodyLines, "\n")
@@ -136,10 +430,24 @@ func isCoreRoundKind(kind EntryKind) bool {
 	return kind == KindTool || kind == KindReasoning
 }
 
-// isRoundMember checks whether entries[idx] belongs to a contiguous tool round.
-// Question-answer entries stay as standalone transcript items between rounds.
+// isCompactExploreStep reports whether a step renders as a single compact read-only
+// exploration line (Read / Listed / Searched / Found / Viewed) without preview output.
+func isCompactExploreStep(e TranscriptEntry) bool {
+	if e.Kind != KindTool || e.ToolExpanded || len(e.ToolChanges) > 0 {
+		return false
+	}
+	hasNonZeroExit := e.ToolExitCode != nil && *e.ToolExitCode != 0
+	return !e.ToolFailed && !hasNonZeroExit && isExploreTool(e.ToolName)
+}
+// isRoundMember checks whether entries[idx] belongs to a contiguous execution round.
+// Mid-turn assistant narration preceding tool calls is contained inside the round,
+// while final answers and question-answer cards stay standalone outside.
 func isRoundMember(entries []TranscriptEntry, idx int) bool {
-	return idx >= 0 && idx < len(entries) && isCoreRoundKind(entries[idx].Kind)
+	if idx < 0 || idx >= len(entries) {
+		return false
+	}
+	e := entries[idx]
+	return isCoreRoundKind(e.Kind) || (e.Kind == KindAssistant && e.AssistantNarration)
 }
 
 // formatThoughtDuration formats reasoning durations with sub-10s tenths (e.g. "1.6s") like Grok Build.
@@ -294,44 +602,120 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 	return summary
 }
 
-// renderCollapsedToolRound renders a completed tool round as a single-line Grok Build bar.
+// summarizeCollapsedToolRound renders a specific summary for single-tool rounds
+// and appends changed file highlights on multi-step rounds so collapsed tasks
+// remain informative at a glance.
+func summarizeCollapsedToolRound(entries []TranscriptEntry) string {
+	var (
+		toolCount      int
+		reasoningCount int
+		singleTool     *TranscriptEntry
+	)
+	for i := range entries {
+		switch entries[i].Kind {
+		case KindTool:
+			toolCount++
+			if toolCount == 1 {
+				singleTool = &entries[i]
+			}
+		case KindReasoning:
+			reasoningCount++
+		}
+	}
+	if toolCount == 1 && reasoningCount == 0 && singleTool != nil {
+		e := *singleTool
+		hasNonZeroExit := e.ToolExitCode != nil && *e.ToolExitCode != 0
+		isFail := e.ToolFailed || hasNonZeroExit
+		if !e.ToolRunning && !isFail && len(e.ToolChanges) > 0 {
+			ch := e.ToolChanges[0]
+			adds, dels := fileChangeCounts(ch)
+			actionWord := fileChangeActionWord(e, ch, adds, dels)
+			return fmt.Sprintf("%s %s (+%d -%d)", actionWord, terminaltext.Sanitize(ch.Path), adds, dels)
+		}
+		action, _ := toolActionLabel(e, isFail, hasNonZeroExit)
+		target := toolTargetText(e)
+		line := strings.TrimSpace(action + " " + target)
+		if e.ToolBackground {
+			line += " [bg]"
+		}
+		if isExploreTool(e.ToolName) && !e.ToolRunning && !isFail {
+			if stat := formatExploreOutputSummary(e.ToolName, e.ToolOutput); stat != "" {
+				line += " · " + stat
+			}
+		}
+		return line
+	}
+
+	summary := summarizeToolRound(entries)
+	var files []string
+	seenFiles := make(map[string]struct{})
+	totalAdds, totalDels := 0, 0
+	for _, e := range entries {
+		if e.Kind != KindTool || len(e.ToolChanges) == 0 {
+			continue
+		}
+		for _, ch := range e.ToolChanges {
+			adds, dels := fileChangeCounts(ch)
+			totalAdds += adds
+			totalDels += dels
+			base := terminaltext.Sanitize(filepath.Base(strings.TrimSpace(ch.Path)))
+			if base == "" || base == "." {
+				continue
+			}
+			if _, ok := seenFiles[base]; !ok {
+				seenFiles[base] = struct{}{}
+				files = append(files, base)
+			}
+		}
+	}
+	if len(files) > 0 {
+		shown := files
+		extra := ""
+		if len(files) > 2 {
+			shown = files[:2]
+			extra = fmt.Sprintf(" +%d", len(files)-2)
+		}
+		fileSuffix := fmt.Sprintf(" · %s%s (+%d -%d)", strings.Join(shown, ", "), extra, totalAdds, totalDels)
+		if idx := strings.LastIndex(summary, " ("); idx > 0 && strings.HasSuffix(summary, " failed)") {
+			summary = summary[:idx] + fileSuffix + summary[idx:]
+		} else {
+			summary += fileSuffix
+		}
+	}
+	return summary
+}
+
+// renderCollapsedToolRound renders a completed tool round as a clean single-line summary.
 func renderCollapsedToolRound(entries []TranscriptEntry, width int) string {
 	th := activeTheme()
-	summary := summarizeToolRound(entries)
+	summary := summarizeCollapsedToolRound(entries)
 	chevron := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Bold(true).Render("› ")
 	summaryStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render(
 		sanitizeAndTruncateLine(summary, max(20, width-4)),
 	)
-	content := chevron + summaryStyled
-	pad := max(0, width-lipgloss.Width(content))
-	cardStyle := lipgloss.NewStyle().Background(lipgloss.Color(th.CardBg))
-	return renderCardSurface(cardStyle, content+strings.Repeat(" ", pad))
+	return chevron + summaryStyled
 }
 
-// renderExpandedToolRound renders an expanded or live tool round with a vertical `│ ` tree
+// renderExpandedToolRound renders an expanded or live tool round with a vertical `│ ` rail
 // and returns the rendered string along with relative line ranges (header + each child item).
 func renderExpandedToolRound(entries []TranscriptEntry, startIdx int, live bool, width int) (string, []entryLineRange) {
 	th := activeTheme()
 	summary := summarizeToolRound(entries)
 
-	var icon string
+	var icon, summaryStyled string
 	if live {
 		icon = lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Bold(true).Render("⠋ ")
+		summaryStyled = styleTextPrimary().Render(sanitizeAndTruncateLine(summary, max(20, width-4)))
 	} else {
 		icon = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Bold(true).Render("⌄ ")
+		summaryStyled = styleTextPrimary().Bold(true).Render(sanitizeAndTruncateLine(summary, max(20, width-4)))
 	}
-	summaryStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Render(
-		sanitizeAndTruncateLine(summary, max(20, width-4)),
-	)
-	headerContent := icon + summaryStyled
-	pad := max(0, width-lipgloss.Width(headerContent))
-	cardStyle := lipgloss.NewStyle().Background(lipgloss.Color(th.CardBg))
-	headerLine := renderCardSurface(cardStyle, headerContent+strings.Repeat(" ", pad))
+	headerLine := icon + summaryStyled
 
 	var allLines []string
 	allLines = append(allLines, headerLine)
 
-	ranges := make([]entryLineRange, 0, len(entries)+1)
+	ranges := make([]entryLineRange, 0, len(entries)+2)
 	ranges = append(ranges, entryLineRange{
 		EntryIndex:    startIdx,
 		StartLine:     0,
@@ -340,9 +724,13 @@ func renderExpandedToolRound(entries []TranscriptEntry, startIdx int, live bool,
 	})
 
 	bar := lipgloss.NewStyle().Foreground(lipgloss.Color(th.Border)).Render("│ ")
+	barSpacer := lipgloss.NewStyle().Foreground(lipgloss.Color(th.Border)).Render("│")
 	childWidth := max(20, width-4)
 
 	for k, entry := range entries {
+		if k > 0 && !(isCompactExploreStep(entries[k-1]) && isCompactExploreStep(entry)) {
+			allLines = append(allLines, barSpacer)
+		}
 		childBlock := renderRoundChildEntry(entry, childWidth)
 		childLines := strings.Split(childBlock, "\n")
 		childStart := len(allLines)
@@ -360,6 +748,9 @@ func renderExpandedToolRound(entries []TranscriptEntry, startIdx int, live bool,
 
 	// A finished round can be collapsed from its bottom edge as well as its header.
 	if !live {
+		if len(entries) > 0 {
+			allLines = append(allLines, barSpacer)
+		}
 		footerLine := len(allLines)
 		allLines = append(allLines, bar+styleTextMuted().Render("⌃ Show less"))
 		ranges = append(ranges, entryLineRange{
@@ -410,12 +801,11 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 		if (!entry.ReasoningExpanded && !entry.ReasoningLive) || bodyText == "" {
 			return header
 		}
-		thoughtStyle := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Italic(true)
 		wrapped := renderMarkdown(bodyText, max(20, width-4))
 		var out []string
 		out = append(out, header)
 		for _, l := range strings.Split(wrapped, "\n") {
-			out = append(out, "  "+thoughtStyle.Render(l))
+			out = append(out, "  "+l)
 		}
 		return strings.Join(out, "\n")
 
@@ -462,34 +852,31 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 		hasNonZeroExit := entry.ToolExitCode != nil && *entry.ToolExitCode != 0
 		isFail := entry.ToolFailed || hasNonZeroExit
 
-		prefix := mutedChevron
-		if entry.ToolRunning {
+		var prefix string
+		switch {
+		case entry.ToolRunning:
 			prefix = runSpinner
-		} else if entry.ToolExpanded {
+		case entry.ToolExpanded:
 			prefix = openChevron
+		case isFail:
+			prefix = lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Render("• ")
+		default:
+			prefix = mutedChevron
 		}
 
-		// File changes (Added / Edited / Deleted)
+		// File changes (Added / Edited / Deleted): Level-1 drawer when collapsed, full diff when expanded.
 		if !entry.ToolRunning && !isFail && len(entry.ToolChanges) > 0 {
 			ch := entry.ToolChanges[0]
 			adds, dels := fileChangeCounts(ch)
 			actionWord := fileChangeActionWord(entry, ch, adds, dels)
-			actionStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render(actionWord + " ")
-			pathStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Render(terminaltext.Sanitize(ch.Path))
+			actionStyled := styleToolAction(actionWord, false, false, true)
+			pathStyled := styleTextPrimary().Render(terminaltext.Sanitize(ch.Path))
 			addStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.SuccessGreen)).Render(fmt.Sprintf("+%d", adds))
 			delStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Render(fmt.Sprintf("-%d", dels))
-			header := fmt.Sprintf("%s%s%s (%s %s)", prefix, actionStyled, pathStyled, addStyled, delStyled)
+			header := fmt.Sprintf("%s%s %s (%s %s)", prefix, actionStyled, pathStyled, addStyled, delStyled)
 
 			if !entry.ToolExpanded {
-				out := []string{header}
-				for _, row := range renderFileChangeRows(ch, max(20, width-6), toolPreviewLineLimit) {
-					out = append(out, "  "+row)
-				}
-				if len(ch.Lines) > toolPreviewLineLimit {
-					out = append(out, styleTextMuted().Render(
-						fmt.Sprintf("  + %d lines (click to expand)", len(ch.Lines)-toolPreviewLineLimit)))
-				}
-				return strings.Join(out, "\n")
+				return header
 			}
 
 			card := renderFileChangesCard(entry, max(20, width-4))
@@ -501,94 +888,71 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 			return strings.Join(out, "\n")
 		}
 
-		commandStr := strings.TrimSpace(entry.ToolCommand)
-		if commandStr == "" || commandStr == entry.ToolName || commandStr == entry.ToolName+" "+entry.ToolArgs {
-			commandStr = formatToolSummary(entry.ToolName, entry.ToolArgs, "")
-		}
+		actionWord, isSideEffect := toolActionLabel(entry, isFail, hasNonZeroExit)
+		actionStyled := styleToolAction(actionWord, entry.ToolRunning, isFail, isSideEffect)
 
-		actionWord := "Ran"
-		targetText := commandStr
-		switch strings.ToLower(strings.TrimSpace(entry.ToolName)) {
-		case "read_file":
-			actionWord = "Read"
-			targetText = strings.TrimPrefix(targetText, "Read ")
-		case "read_image":
-			actionWord = "Viewed"
-			targetText = strings.TrimPrefix(targetText, "Viewed image ")
-		case "list_dir":
-			actionWord = "Listed"
-			targetText = strings.TrimPrefix(strings.TrimPrefix(targetText, "List "), "list_dir ")
-		case "grep", "search_files":
-			actionWord = "Searched"
-			targetText = strings.TrimPrefix(targetText, "Search ")
-		case "glob", "find_files":
-			actionWord = "Found"
-			targetText = strings.TrimPrefix(targetText, "Find ")
-		case "write_file":
-			actionWord = "Added"
-			targetText = strings.TrimPrefix(targetText, "Write ")
-		case "edit_file", "replace_file_content":
-			actionWord = "Edited"
-			targetText = strings.TrimPrefix(targetText, "Edit ")
-		case "command", "run_command", "bash", "exec_command", "shell":
-			actionWord = "Ran"
-		default:
-			if !isExploreTool(entry.ToolName) {
-				actionWord = "Called"
-			}
+		bgBadge := ""
+		if entry.ToolBackground {
+			bgBadge = styleTextMuted().Render(" [bg]")
 		}
+		durBadge := toolDurationBadge(entry)
 
-		if entry.ToolRunning {
-			actionWord = "Running " + actionWord
-		} else if isFail {
-			if hasNonZeroExit {
-				actionWord = fmt.Sprintf("Failed (exit %d)", *entry.ToolExitCode)
+		// Collapsed steps (running or finished) inside an expanded round render as clean 1-line Level-1 drawers.
+		if !isFail && !entry.ToolExpanded {
+			summary := ""
+			if isExploreTool(entry.ToolName) {
+				summary = formatExploreOutputSummary(entry.ToolName, entry.ToolOutput)
 			} else {
-				actionWord = "Failed"
+				summary = formatToolOutputLineCount(entry.ToolOutput)
 			}
+			summaryBadge := ""
+			if summary != "" {
+				summaryBadge = styleTextMuted().Render(" · " + summary)
+			}
+			targetAvail := max(16, width-ansi.StringWidth(prefix)-ansi.StringWidth(actionWord+" ")-ansi.StringWidth(bgBadge)-ansi.StringWidth(summaryBadge)-ansi.StringWidth(durBadge))
+			targetText := sanitizeAndTruncateLine(toolTargetText(entry), targetAvail)
+			targetStyled := styleTextPrimary().Render(targetText)
+			return prefix + actionStyled + " " + targetStyled + bgBadge + summaryBadge + durBadge
 		}
 
-		targetText = sanitizeAndTruncateLine(targetText, max(20, width-len(actionWord)-10))
-		var actionStyled string
-		if isFail {
-			actionStyled = lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Bold(true).Render(actionWord + " ")
-		} else if entry.ToolRunning {
-			actionStyled = lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Bold(true).Render(actionWord + " ")
-		} else {
-			actionStyled = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render(actionWord + " ")
-		}
-		targetStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Render(targetText)
-		header := prefix + actionStyled + targetStyled + toolDurationBadge(entry)
+		targetAvail := max(16, width-ansi.StringWidth(prefix)-ansi.StringWidth(actionWord+" ")-ansi.StringWidth(bgBadge)-ansi.StringWidth(durBadge))
+		targetText := sanitizeAndTruncateLine(toolTargetText(entry), targetAvail)
+		targetStyled := styleTextPrimary().Render(targetText)
+		header := prefix + actionStyled + " " + targetStyled + bgBadge + durBadge
+
+		maxLineLen := max(20, width-6)
+		detailLines := []string{header}
+		detailLines = append(detailLines, renderExpandedRawCommandLines(entry, maxLineLen)...)
 
 		output := strings.TrimSpace(entry.ToolOutput)
-		branch := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render("└ ")
 		if output == "" {
 			if entry.ToolRunning {
-				return header + "\n  " + branch + styleTextMuted().Render("Running...")
+				detailLines = append(detailLines, "  "+styleTextMuted().Render("└ Running..."))
+				return strings.Join(detailLines, "\n")
 			}
 			if entry.ToolExpanded {
-				return header + "\n  " + branch + styleTextMuted().Render("(no output)")
+				detailLines = append(detailLines, "  "+styleTextMuted().Render("└ (no output)"))
+				return strings.Join(detailLines, "\n")
 			}
-			return header
+			return strings.Join(detailLines, "\n")
 		}
 
-		outLines, hidden, total := toolOutputPreview(entry)
-		maxLineLen := max(20, width-8)
-		detailLines := []string{header}
+		outStyle := styleTextMuted()
+		if entry.ToolExpanded {
+			outStyle = styleTextPrimary()
+		}
+		elbow := styleTextMuted().Render("└ ")
+		outLines, hidden, total, isTruncated := toolOutputPreview(entry)
 		for i, outLine := range outLines {
 			line := sanitizeAndTruncateLine(outLine, maxLineLen)
 			if i == 0 {
-				detailLines = append(detailLines, "  "+branch+styleTextMuted().Render(line))
+				detailLines = append(detailLines, "  "+elbow+outStyle.Render(line))
 			} else {
-				detailLines = append(detailLines, "    "+styleTextMuted().Render(line))
+				detailLines = append(detailLines, "    "+outStyle.Render(line))
 			}
 		}
-		if hidden > 0 {
-			detailLines = append(detailLines, styleTextMuted().Render(
-				fmt.Sprintf("  + %d lines (click to expand · /detail for full output)", hidden)))
-		} else if entry.ToolExpanded && total > toolPreviewLineLimit {
-			detailLines = append(detailLines, styleTextMuted().Render(
-				fmt.Sprintf("  - collapse %d lines (click)", total)))
+		if hint := formatToolOutputHint(hidden, total, entry.ToolExpanded, isTruncated); hint != "" {
+			detailLines = append(detailLines, "  "+styleTextMuted().Render(hint))
 		}
 		return strings.Join(detailLines, "\n")
 	}

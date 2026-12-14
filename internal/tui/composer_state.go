@@ -36,12 +36,15 @@ type composerState struct {
 
 	selecting             bool
 	composerSelecting     bool
+	workingSelecting      bool
 	selectStartX          int
 	selectStartY          int
 	selectEndX            int
 	selectEndY            int
 	selectStartDocRow     int
 	selectEndDocRow       int
+	workingSelectStartX   int
+	workingSelectEndX     int
 	selectedText          string
 	copyFeedback          string
 	copyFeedbackError     bool
@@ -60,10 +63,17 @@ func (c *composerState) scannerFor(workspace string) *filemention.Scanner {
 	return c.scanner
 }
 
+// clearWorkingSelection drops any horizontal selection on the pinned working status line.
+func (c *composerState) clearWorkingSelection() {
+	c.workingSelecting = false
+	c.workingSelectStartX, c.workingSelectEndX = 0, 0
+}
+
 // clearSelection drops the transcript selection and its copied text.
 func (c *composerState) clearSelection() {
 	c.selecting = false
 	c.composerSelecting = false
+	c.clearWorkingSelection()
 	c.composer.ClearSelection()
 	c.selectedText = ""
 	c.selectStartX, c.selectEndX = 0, 0

@@ -215,16 +215,16 @@ func (p *ActiveModelPicker) key(key string, visible int) (string, bool) {
 			return "", true
 		}
 		p.inModels, p.query = false, ""
-	case "up", "down", "pgup", "pgdown", "home", "end":
+	case "up", "ctrl+p", "down", "ctrl+n", "pgup", "pgdown", "home", "end":
 		n := len(rows)
 		if n == 0 {
 			return "", false
 		}
 		switch key {
-		case "up":
-			*pos = max(0, *pos-1)
-		case "down":
-			*pos = min(n-1, *pos+1)
+		case "up", "ctrl+p":
+			*pos = (*pos - 1 + n) % n
+		case "down", "ctrl+n":
+			*pos = (*pos + 1) % n
 		case "home":
 			*pos = 0
 		case "end":
