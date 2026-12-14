@@ -78,6 +78,7 @@
   "Command": "Command",
   "Command is required for stdio transport.": "Command is required for stdio transport.",
   "Commands": "Commands",
+  "Command output max lines (0 = unlimited)": "Command output max lines (0 = unlimited)",
   "Commands & processes": "Commands & processes",
   "Compact": "Compact",
   "Compact context": "Compact context",

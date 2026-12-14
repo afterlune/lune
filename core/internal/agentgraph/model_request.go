@@ -165,7 +165,6 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	if promptCacheCapabilities.AppendOnlyTools {
 		a.ensureToolAdditions(ctx, &state, permissionMode)
 	}
-	a.budgetToolOutputBatch(ctx, &state)
 	request.Input = model.NewResponseInputItems(state.History.Items...)
 	request.Instructions = systemPrompt
 	compactionThreshold := int64(0)

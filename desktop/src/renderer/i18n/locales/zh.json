@@ -78,6 +78,7 @@
   "Command": "命令",
   "Command is required for stdio transport.": "stdio 模式需要填写命令。",
   "Commands": "命令",
+  "Command output max lines (0 = unlimited)": "命令输出最大行数（0 = 不限）",
   "Commands & processes": "后台命令与进程",
   "Compact": "紧凑",
   "Compact context": "压缩上下文",

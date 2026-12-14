@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	commandruntime "github.com/afterlune/lune/core/internal/command"
@@ -33,6 +34,19 @@ type CommandTool struct {
 	SandboxHelperPath     string
 	CommandToolchainPaths []string
 	AllowLocalCommand     bool
+	OutputMaxLines        int
+	outputMaxLinesRef     *atomic.Int64
+}
+
+func (t CommandTool) outputLimit() outputLimit {
+	maxLines := t.OutputMaxLines
+	if t.outputMaxLinesRef != nil {
+		maxLines = int(t.outputMaxLinesRef.Load())
+	}
+	if maxLines < 0 {
+		maxLines = 0
+	}
+	return outputLimit{maxLines: maxLines, maxBytes: commandOutputMaxBytes}
 }
 
 var highRiskCommandPatterns = []*regexp.Regexp{
@@ -67,7 +81,7 @@ var extremeDangerCommandPatterns = []*regexp.Regexp{
 }
 
 func (CommandTool) Definition() model.FunctionTool {
-	return functionDefinition("command", "Run a non-interactive workspace command. Output is limited to 2000 lines / 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
+	return functionDefinition("command", "Run a non-interactive workspace command. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
 }
 
 func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
@@ -168,7 +182,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if err != nil {
 			return Result{Err: err}
 		}
-		budgeted, truncated := budgetOutput(ctx, output.Output, commandOutputLimit, true)
+		budgeted, truncated := budgetOutput(ctx, output.Output, t.outputLimit(), true)
 		if truncated {
 			publictool.NotifyOutputTruncated(ctx, len(output.Output))
 		}
@@ -198,7 +212,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		status = publictool.CommandFailed
 	}
 	details := &publictool.ExecutionDetails{Command: &publictool.CommandOutput{Command: publictool.CommandInfo{Command: args.Command, InvocationID: publictool.InvocationID(ctx), Status: status, ExitCode: result.ExitCode}, Output: result.Output}}
-	modelOutput, truncated := budgetOutput(ctx, result.Output, commandOutputLimit, true)
+	modelOutput, truncated := budgetOutput(ctx, result.Output, t.outputLimit(), true)
 	details.Truncated = truncated
 	if truncated {
 		details.OriginalBytes = len(result.Output)

@@ -85,7 +85,7 @@ func NewRegistryWithBuiltIns(workspace string, builtIns BuiltInToolSet, options 
 			{Tool: ReadImageTool{Workspace: workspacePath, workspace: workspaceID, MaxFileBytes: registryOptions.ImageMaxBytes}, Metadata: workspaceRead},
 			{Tool: WriteFileTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceWrite},
 			{Tool: EditFileTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceWrite},
-			{Tool: CommandTool{Workspace: workspacePath, workspace: workspaceID, Executor: registryOptions.CommandExecutor, SandboxHelperPath: registryOptions.SandboxHelperPath, CommandToolchainPaths: append([]string(nil), registryOptions.CommandToolchainPaths...), AllowLocalCommand: registryOptions.AllowLocalCommands}, Metadata: command},
+			{Tool: CommandTool{Workspace: workspacePath, workspace: workspaceID, Executor: registryOptions.CommandExecutor, SandboxHelperPath: registryOptions.SandboxHelperPath, CommandToolchainPaths: append([]string(nil), registryOptions.CommandToolchainPaths...), AllowLocalCommand: registryOptions.AllowLocalCommands, OutputMaxLines: registryOptions.CommandOutputMaxLines}, Metadata: command},
 			{Tool: WebSearchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
 			{Tool: WebFetchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
 		}
@@ -119,11 +119,20 @@ func NewRegistryWithBuiltIns(workspace string, builtIns BuiltInToolSet, options 
 		}
 	}
 	registry.SetImageMaxBytes(registryOptions.ImageMaxBytes)
+	registry.SetCommandOutputMaxLines(registryOptions.CommandOutputMaxLines)
 	registry.mu.Lock()
 	if imgTool, ok := registry.tools["read_image"].(ReadImageTool); ok {
 		imgTool.maxFileBytesRef = &registry.imageMaxBytes
 		registry.tools["read_image"] = imgTool
 		registry.mcpDefaults["read_image"] = mcpDefaultTool{tool: imgTool, definition: registry.definitions["read_image"]}
+	}
+	if cmdTool, ok := registry.tools["command"].(CommandTool); ok {
+		cmdTool.outputMaxLinesRef = &registry.commandOutputMaxLines
+		registry.tools["command"] = cmdTool
+		if original, exists := registry.mcpDefaults["command"]; exists {
+			original.tool = cmdTool
+			registry.mcpDefaults["command"] = original
+		}
 	}
 	registry.mu.Unlock()
 	registry.workspaceRoot = workspaceID

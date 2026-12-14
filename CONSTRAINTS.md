@@ -19,7 +19,7 @@
 - **C6 历史只追加。** 压缩是唯一允许改写历史的路径，且改写后必须使版本前进。位置：[compaction.go](core/internal/agentgraph/compaction.go)。
 - **C7 已声明的工具定义只增不减。** 这里指**已经进入历史与请求前缀的工具定义**不得消失或改写；**当前可调用集合**仍可因权限收紧或 Plan 模式切换而缩小。客户端只能保证收缩体现在本次请求的可调用集合里；它是否影响缓存复用，取决于供应商如何构造前缀（见 C11、C12），因此这类收缩必须作为显式变更说明，不得静默发生。`SelectedTools` 必须跨任务保留，否则新任务会重新展开整类工具并击穿前缀。位置：[tool_visibility.go](core/internal/agentgraph/tool_visibility.go)、[runtime_context.go](core/internal/agentgraph/runtime_context.go)。守护：[cache_regression_test.go](core/internal/agentgraph/cache_regression_test.go)。
 - **C8 指令与系统消息在会话内字节稳定。** 改动这类文本必须附 `first_request_miss_tokens` 的前后对比。位置：[model_node.go](core/internal/agentgraph/model_node.go)。
-- **C9 输出预算不可绕过。** 命令输出 64 KB / 2,000 行、每轮批量 256 KB 是硬约束，新增工具与调用路径必须复用同一套裁剪逻辑。位置：[truncate.go](core/internal/tool/truncate.go)、[tool_budget.go](core/internal/agentgraph/tool_budget.go)。守护：[truncate_test.go](core/internal/tool/truncate_test.go)（`TestTruncateOutput*`）、[tool_budget_test.go](core/internal/agentgraph/tool_budget_test.go)（`TestBudgetToolOutputBatch*`）。
+- **C9 输出预算不可绕过。** 单次工具输出预算（命令输出 64 KB、可选配置 `runtime.commandOutputMaxLines`，默认不限行数；通用模型工具输出 50 KB）是硬约束，不再对每轮并行工具输出施加 256 KB 合计上限，新增工具与调用路径必须复用同一套裁剪逻辑。位置：[truncate.go](core/internal/tool/truncate.go)。守护：[truncate_test.go](core/internal/tool/truncate_test.go)（`TestTruncateOutput*`）、[parallel_tools_test.go](core/internal/agentgraph/parallel_tools_test.go)。
 
 ## 3. Provider 能力边界
 
@@ -56,7 +56,7 @@
 | C3、C7 | [cache_regression_test.go](core/internal/agentgraph/cache_regression_test.go)（含跨任务子集用例） |
 | C4、C15 | [crash_takeover_test.go](core/internal/runtime/crash_takeover_test.go) |
 | C8、C13、C14 | [agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go) |
-| C9 | [truncate_test.go](core/internal/tool/truncate_test.go)、[tool_budget_test.go](core/internal/agentgraph/tool_budget_test.go) |
+| C9 | [truncate_test.go](core/internal/tool/truncate_test.go)、[parallel_tools_test.go](core/internal/agentgraph/parallel_tools_test.go) |
 | C10 | [responses_provider_test.go](core/adapters/responses/responses_provider_test.go) |
 | C11、C12 | [docs/tui-core.md](docs/tui-core.md) 的能力矩阵（文档约束，靠评审守） |
 | C18 | [sse_fuzz_test.go](core/internal/modeltransport/sse_fuzz_test.go)、[web_fuzz_test.go](core/internal/tool/web_fuzz_test.go)、[stream_fuzz_test.go](core/adapters/chatcompletions/stream_fuzz_test.go) |
@@ -73,3 +73,4 @@
 | 2026-12-10 | C10 | 服务端压缩 5xx 归入「不支持」并降级本地 | 无需配置变更；如需强制服务端压缩，仅限官方 OpenAI / ChatGPT |
 | 2026-12-10 | C7 | 措辞澄清：「已声明的工具定义」与「当前可调用集合」是两件事；权限收紧只保证收缩生效，是否影响缓存复用以供应商前缀构造为准 | 无行为变更，仅文档 |
 | 2026-12-13 | C3 | `agentgraph.State` 新增 `response_text`、`allowed_tools`、`pending_external_wait`、`external_wait_result`、`external_wait_ready` 等 `omitempty` 字段 | 旧快照缺失字段即保持默认行为，无需迁移 |
+| 2026-12-14 | C9 | 移除每轮 256 KB 批量工具输出限制；工具输出最大行数默认改为不限（`0`），命令输出支持通过 `runtime.commandOutputMaxLines` 可选配置行数上限 | 无需配置变更；保留单次命令 64 KB 与通用工具 50 KB 字节上限 |

@@ -39,8 +39,9 @@ type Registry struct {
 	workspaceRoot   *workspaceIdentity
 	// allowLocalCommands mirrors the host's sandbox bypass, so approvals granted
 	// with the OS sandbox active are not reused once it is disabled.
-	allowLocalCommands bool
-	imageMaxBytes      atomic.Int64
+	allowLocalCommands    bool
+	imageMaxBytes         atomic.Int64
+	commandOutputMaxLines atomic.Int64
 }
 
 type mcpDefaultTool struct {
@@ -120,6 +121,7 @@ type RegistryOptions struct {
 	CommandToolchainPaths []string
 	AllowLocalCommands    bool
 	ImageMaxBytes         int64
+	CommandOutputMaxLines int
 	Logger                *slog.Logger
 }
 
@@ -708,4 +710,23 @@ func (r *Registry) SetImageMaxBytes(limit int64) {
 		return
 	}
 	r.imageMaxBytes.Store(limit)
+}
+
+// SetCommandOutputMaxLines updates the optional maximum line count allowed
+// for command output. Values <= 0 disable the line limit (64 KB byte cap still applies).
+func (r *Registry) SetCommandOutputMaxLines(limit int) {
+	if r == nil {
+		return
+	}
+	if limit < 0 {
+		limit = 0
+	}
+	r.commandOutputMaxLines.Store(int64(limit))
+}
+
+func (r *Registry) CommandOutputMaxLines() int {
+	if r == nil {
+		return 0
+	}
+	return int(r.commandOutputMaxLines.Load())
 }

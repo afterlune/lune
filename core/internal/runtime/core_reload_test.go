@@ -210,3 +210,61 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	}
 	_ = mcp.Limits{}
 }
+
+func TestCoreReloadProjectConfigUpdatesCommandOutputMaxLines(t *testing.T) {
+	workspace, stateDir := t.TempDir(), t.TempDir()
+	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
+	client, err := newLegacyTestCore(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
+
+	if got := client.CommandOutputMaxLines(); got != 0 {
+		t.Fatalf("initial CommandOutputMaxLines = %d, want 0", got)
+	}
+	if got := client.registry.CommandOutputMaxLines(); got != 0 {
+		t.Fatalf("initial registry CommandOutputMaxLines = %d, want 0", got)
+	}
+
+	loaded, err := projectconfig.Load(filepath.Join(workspace, projectconfig.FileName))
+	if err != nil {
+		t.Fatalf("load project config: %v", err)
+	}
+
+	next := loaded.ProjectConfig
+	next.Runtime.CommandOutputMaxLines = 120
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = client.CommandOutputMaxLines()
+			_ = client.registry.CommandOutputMaxLines()
+		}()
+	}
+	if _, err := client.ReloadProjectConfig(context.Background(), next, ""); err != nil {
+		t.Fatalf("ReloadProjectConfig to 120: %v", err)
+	}
+	wg.Wait()
+
+	if got := client.CommandOutputMaxLines(); got != 120 {
+		t.Fatalf("CommandOutputMaxLines after reload = %d, want 120", got)
+	}
+	if got := client.registry.CommandOutputMaxLines(); got != 120 {
+		t.Fatalf("registry CommandOutputMaxLines after reload = %d, want 120", got)
+	}
+
+	reset := next
+	reset.Runtime.CommandOutputMaxLines = 0
+	if _, err := client.ReloadProjectConfig(context.Background(), reset, ""); err != nil {
+		t.Fatalf("ReloadProjectConfig back to 0: %v", err)
+	}
+	if got := client.CommandOutputMaxLines(); got != 0 {
+		t.Fatalf("CommandOutputMaxLines after reset = %d, want 0", got)
+	}
+	if got := client.registry.CommandOutputMaxLines(); got != 0 {
+		t.Fatalf("registry CommandOutputMaxLines after reset = %d, want 0", got)
+	}
+}

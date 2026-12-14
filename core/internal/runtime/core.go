@@ -148,8 +148,9 @@ type runtimeSnapshot struct {
 	resolvedModelConfig  model.Config
 	modelProviders       map[string]publicmodel.Provider
 	protocolAdapters     []publicmodel.ProtocolAdapter
-	maxParallelAgents    int
-	hostExecution        ExecutionOptions
+	maxParallelAgents     int
+	commandOutputMaxLines int
+	hostExecution         ExecutionOptions
 }
 
 type Core struct {
@@ -342,7 +343,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	registry, err := registryFactory(workspace, tool.RegistryOptions{
 		Tools: hostTools, CommandExecutor: executor, AllowLocalCommands: config.AllowLocalCommand,
 		SandboxHelperPath: config.SandboxHelperPath, CommandToolchainPaths: config.CommandToolchainPaths,
-		ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(), Logger: logger,
+		ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(), CommandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines, Logger: logger,
 	})
 	if err != nil {
 		return nil, err
@@ -485,8 +486,9 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		resolvedModelConfig:  resolvedModelConfig,
 		modelProviders:       config.ModelProviders,
 		protocolAdapters:     adapters,
-		maxParallelAgents:    config.MaxParallelAgents,
-		hostExecution:        config.Execution,
+		maxParallelAgents:     config.MaxParallelAgents,
+		commandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines,
+		hostExecution:         config.Execution,
 	})
 	closeMCPManager := true
 	defer func() {
@@ -641,4 +643,14 @@ func (c *Core) CommandToolchainPaths() []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return append([]string(nil), c.commandToolchainPaths...)
+}
+
+// CommandOutputMaxLines returns the configured optional maximum line count
+// for command output (0 means unlimited lines, bounded by the 64 KB cap).
+func (c *Core) CommandOutputMaxLines() int {
+	snap := c.currentConfig()
+	if snap == nil {
+		return 0
+	}
+	return snap.commandOutputMaxLines
 }

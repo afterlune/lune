@@ -2035,6 +2035,9 @@ export function SettingsModal({
                     <label className={formFieldCls}>{t('Delegation depth (0 = default: 2)')}
                       <input type="number" className={fieldInput} min={0} placeholder="0" value={Number(asObject(doc.runtime).maxTeamDepth) || ''} onChange={(e) => updateConfigField('runtime', 'maxTeamDepth', e.target.value ? Number(e.target.value) : '')} />
                     </label>
+                    <label className={formFieldCls}>{t('Command output max lines (0 = unlimited)')}
+                      <input type="number" className={fieldInput} min={0} placeholder="0" value={Number(asObject(doc.runtime).commandOutputMaxLines) || ''} onChange={(e) => updateConfigField('runtime', 'commandOutputMaxLines', e.target.value ? Number(e.target.value) : '')} />
+                    </label>
                   </div>
                   {(Number(asObject(doc.runtime).maxTeamChildrenPerAgent) || 0) <= 0 &&
                     ((Number(asObject(doc.runtime).maxParallelAgents) || 0) > 0 || (Number(asObject(doc.runtime).maxTeamDepth) || 0) > 0) && (

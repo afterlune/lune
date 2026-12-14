@@ -506,3 +506,68 @@ func childMarkerScript(started, finished string, delayMS int) string {
 	}
 	return "& ($PSHOME + '\\powershell.exe') -NoProfile -NonInteractive -EncodedCommand " + base64.StdEncoding.EncodeToString(encoded)
 }
+
+func TestCommandToolOutputLineLimitDefaultAndDynamicReload(t *testing.T) {
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", t.TempDir())
+	workspace := canonicalTestDir(t)
+
+	short3000 := strings.Repeat("line\n", 3000) // 15 KB, > 2000 lines, < 64 KB
+	over64KB := strings.Repeat("0123456789abcdef\n", 5000)
+	currentOutput := short3000
+
+	executor := commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+		code := 0
+		return publictool.CommandResult{Output: currentOutput, ExitCode: &code}, nil
+	})
+	registry, err := NewDefaultRegistry(workspace, RegistryOptions{
+		CommandExecutor:       executor,
+		CommandOutputMaxLines: 0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	if err := registry.SetPermissionMode(PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+
+	args := json.RawMessage(`{"command":"echo test"}`)
+
+	// Default (0 = unlimited lines): 3000 short lines (< 64 KB) stay intact.
+	res := registry.Run(context.Background(), "command", args)
+	if res.Err != nil || res.Output != short3000 {
+		t.Fatalf("default unlimited lines failed: err=%v len=%d", res.Err, len(res.Output))
+	}
+
+	// Byte limit (64 KB) still applies when line limit is unlimited.
+	currentOutput = over64KB
+	res = registry.Run(context.Background(), "command", args)
+	if res.Err != nil || !strings.Contains(res.Output, "Warning: truncated output") || len(res.Output) >= len(over64KB) {
+		t.Fatalf("expected 64 KB byte truncation: err=%v len=%d", res.Err, len(res.Output))
+	}
+
+	// Set explicit line limit to 50.
+	currentOutput = short3000
+	registry.SetCommandOutputMaxLines(50)
+	if got := registry.CommandOutputMaxLines(); got != 50 {
+		t.Fatalf("CommandOutputMaxLines = %d, want 50", got)
+	}
+	res = registry.Run(context.Background(), "command", args)
+	if res.Err != nil || !strings.Contains(res.Output, "[Showing lines 2951-3000 of 3000") {
+		t.Fatalf("expected 50-line truncation notice, got: %q", res.Output)
+	}
+
+	// Update line limit dynamically to 20.
+	registry.SetCommandOutputMaxLines(20)
+	res = registry.Run(context.Background(), "command", args)
+	if res.Err != nil || !strings.Contains(res.Output, "[Showing lines 2981-3000 of 3000") {
+		t.Fatalf("expected 20-line truncation notice, got: %q", res.Output)
+	}
+
+	// Reset back to 0 (unlimited lines) and verify 3000 short lines are untrimmed again.
+	registry.SetCommandOutputMaxLines(0)
+	res = registry.Run(context.Background(), "command", args)
+	if res.Err != nil || res.Output != short3000 {
+		t.Fatalf("reset to unlimited lines failed: err=%v len=%d", res.Err, len(res.Output))
+	}
+}

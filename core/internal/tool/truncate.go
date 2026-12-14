@@ -14,23 +14,18 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-// Model-visible tool output is bounded by two independent limits; whichever is
-// hit first wins. Full output stays available on disk so the model can read the
-// parts it still needs instead of replaying everything.
+// Model-visible tool output is bounded by bytes (and optionally by lines when
+// maxLines > 0; maxLines <= 0 disables the line limit). Full output stays
+// available on disk so the model can read the parts it still needs instead of
+// replaying everything.
 const (
-	outputMaxLines = 2000
 	outputMaxBytes = 50 * 1024
 
-	// Commands are the usual source of runaway output, and a batch of parallel
-	// calls multiplies it, so they get a tighter budget than the generic one.
-	commandOutputMaxLines = 2000
+	// Commands get a 64 KB byte budget by default; max lines is unlimited unless
+	// configured via runtime.commandOutputMaxLines.
 	commandOutputMaxBytes = 64 * 1024
 
 	// File reads keep their own 500-line and 20k-rune budgets so paging works.
-
-	// Every tool result added between two model requests shares this budget.
-	batchOutputMaxBytes  = 256 * 1024
-	batchOutputTrimBytes = 8 * 1024
 )
 
 type outputLimit struct {
@@ -38,16 +33,9 @@ type outputLimit struct {
 	maxBytes int
 }
 
-// BatchOutputMaxBytes is the budget shared by every tool result added between
-// two model requests.
-const (
-	BatchOutputMaxBytes  = batchOutputMaxBytes
-	BatchOutputTrimBytes = batchOutputTrimBytes
-)
+var defaultOutputLimit = outputLimit{maxBytes: outputMaxBytes}
 
-var defaultOutputLimit = outputLimit{maxLines: outputMaxLines, maxBytes: outputMaxBytes}
-
-var commandOutputLimit = outputLimit{maxLines: commandOutputMaxLines, maxBytes: commandOutputMaxBytes}
+var commandOutputLimit = outputLimit{maxBytes: commandOutputMaxBytes}
 
 // outputTruncation describes what a truncation kept.
 type outputTruncation struct {
@@ -64,15 +52,13 @@ type outputTruncation struct {
 // itself.
 func truncateOutput(content string, limit outputLimit, keepTail bool) (string, outputTruncation) {
 	truncation := outputTruncation{TotalBytes: len(content)}
-	if limit.maxLines <= 0 {
-		limit.maxLines = outputMaxLines
-	}
 	if limit.maxBytes <= 0 {
 		limit.maxBytes = outputMaxBytes
 	}
+	hasLineLimit := limit.maxLines > 0
 	segments := splitOutputLines(content)
 	truncation.TotalLines = len(segments)
-	if truncation.TotalLines <= limit.maxLines && truncation.TotalBytes <= limit.maxBytes {
+	if (!hasLineLimit || truncation.TotalLines <= limit.maxLines) && truncation.TotalBytes <= limit.maxBytes {
 		truncation.OutputLines = truncation.TotalLines
 		truncation.OutputBytes = truncation.TotalBytes
 		return content, truncation
@@ -82,7 +68,11 @@ func truncateOutput(content string, limit outputLimit, keepTail bool) (string, o
 	bytes := 0
 	if keepTail {
 		for index := len(segments) - 1; index >= 0; index-- {
-			if len(kept) >= limit.maxLines || bytes+len(segments[index]) > limit.maxBytes {
+			if hasLineLimit && len(kept) >= limit.maxLines {
+				truncation.TruncatedBy = "lines"
+				break
+			}
+			if bytes+len(segments[index]) > limit.maxBytes {
 				truncation.TruncatedBy = "bytes"
 				break
 			}
@@ -92,20 +82,18 @@ func truncateOutput(content string, limit outputLimit, keepTail bool) (string, o
 		for left, right := 0, len(kept)-1; left < right; left, right = left+1, right-1 {
 			kept[left], kept[right] = kept[right], kept[left]
 		}
-		if len(kept) == limit.maxLines {
-			truncation.TruncatedBy = "lines"
-		}
 	} else {
 		for _, segment := range segments {
-			if len(kept) >= limit.maxLines || bytes+len(segment) > limit.maxBytes {
+			if hasLineLimit && len(kept) >= limit.maxLines {
+				truncation.TruncatedBy = "lines"
+				break
+			}
+			if bytes+len(segment) > limit.maxBytes {
 				truncation.TruncatedBy = "bytes"
 				break
 			}
 			kept = append(kept, segment)
 			bytes += len(segment)
-		}
-		if len(kept) == limit.maxLines {
-			truncation.TruncatedBy = "lines"
 		}
 	}
 
@@ -190,41 +178,10 @@ func budgetOutput(ctx context.Context, content string, limit outputLimit, keepTa
 	return text + "\n\n" + truncation.notice(keepTail, spillToolOutput(content, publictool.InvocationID(ctx))), true
 }
 
-// BudgetToolOutput bounds one already-collected tool result by bytes, spilling
-// the overflow. Core uses it to keep a batch of parallel tool results inside a
-// single budget.
-func BudgetToolOutput(content string, maxBytes int) (string, bool) {
-	text, truncation := truncateOutput(content, outputLimit{maxLines: outputMaxLines, maxBytes: maxBytes}, true)
-	if !truncation.Truncated {
-		return content, false
-	}
-	return text + "\n\n" + truncation.notice(true, spillToolOutput(content, "")), true
-}
-
 // BudgetModelToolOutput bounds the text content of a single ToolOutput using
 // the default model-visible output limit while preserving non-text parts.
 func BudgetModelToolOutput(ctx context.Context, output model.ToolOutput) (model.ToolOutput, bool) {
 	return budgetToolOutputValue(ctx, output, defaultOutputLimit, false)
-}
-
-// BudgetToolOutputParts bounds the text content of an already-collected
-// ToolOutput by bytes, spilling the overflow and preserving non-text parts.
-func BudgetToolOutputParts(output model.ToolOutput, maxBytes int) (model.ToolOutput, bool) {
-	return budgetToolOutputValue(context.Background(), output, outputLimit{maxLines: outputMaxLines, maxBytes: maxBytes}, true)
-}
-
-// ToolOutputTextBytes returns the total byte size of model-visible text inside output.
-func ToolOutputTextBytes(output model.ToolOutput) int {
-	if output.Text != nil {
-		return len(*output.Text)
-	}
-	total := 0
-	for _, part := range output.Parts {
-		if text, ok := contentPartText(part); ok {
-			total += len(text)
-		}
-	}
-	return total
 }
 
 func budgetToolOutputValue(ctx context.Context, output model.ToolOutput, limit outputLimit, keepTail bool) (model.ToolOutput, bool) {

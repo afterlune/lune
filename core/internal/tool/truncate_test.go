@@ -136,3 +136,44 @@ func TestBudgetToolOutputPartsTruncatesTextAndPreservesBinaryParts(t *testing.T)
 		t.Fatalf("second part = %#v, want preserved image %#v", trimmed.Parts[1], image)
 	}
 }
+
+func TestTruncateOutputDefaultAllowsUnlimitedLinesWithinByteBudget(t *testing.T) {
+	content := strings.Repeat("x\n", 3000) // 6000 bytes, well over 2000 lines but under 50 KB / 64 KB
+	for _, tc := range []struct {
+		name  string
+		limit outputLimit
+	}{
+		{name: "defaultOutputLimit", limit: defaultOutputLimit},
+		{name: "commandOutputLimit", limit: commandOutputLimit},
+		{name: "explicitZeroLines", limit: outputLimit{maxLines: 0, maxBytes: 8192}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, truncation := truncateOutput(content, tc.limit, true)
+			if truncation.Truncated || text != content {
+				t.Fatalf("expected unlimited lines within byte budget to remain untruncated, got %+v", truncation)
+			}
+		})
+	}
+}
+
+func TestTruncateOutputZeroMaxLinesTruncatesStrictlyByBytes(t *testing.T) {
+	// Multi-line overflow beyond maxBytes.
+	multiLine := strings.Repeat("0123456789abcdef\n", 300) // 5100 bytes
+	text, truncation := truncateOutput(multiLine, outputLimit{maxLines: 0, maxBytes: 1024}, true)
+	if !truncation.Truncated || truncation.TruncatedBy != "bytes" {
+		t.Fatalf("multi-line truncation = %+v, want TruncatedBy=bytes", truncation)
+	}
+	if len(text) > 1024 {
+		t.Fatalf("kept %d bytes, want <= 1024", len(text))
+	}
+
+	// Single-line overflow beyond maxBytes.
+	singleLine := strings.Repeat("z", 2048)
+	singleText, singleTrunc := truncateOutput(singleLine, outputLimit{maxLines: 0, maxBytes: 512}, true)
+	if !singleTrunc.Truncated || singleTrunc.TruncatedBy != "bytes" {
+		t.Fatalf("single-line truncation = %+v, want TruncatedBy=bytes", singleTrunc)
+	}
+	if !strings.Contains(singleText, "[line truncated at 512 B]") {
+		t.Fatalf("single-line truncation missing marker: %q", singleText)
+	}
+}

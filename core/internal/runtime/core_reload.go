@@ -90,28 +90,31 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		AutoCompactThreshold: resolvedProject.Runtime.AutoCompactThreshold,
 	}
 	attachmentsChanged := prev.attachmentLimits != resolvedProject.Attachments
+	commandOutputMaxLinesChanged := prev.commandOutputMaxLines != resolvedProject.Runtime.CommandOutputMaxLines
 	mcpChanged := !mcpServerMapsEqual(prev.mcpServers, nextMCP)
 	configChanged := !reflect.DeepEqual(prev.resolvedModelConfig, nextModelConfig) ||
 		prev.taskDefaults != nextTaskDefaults ||
 		prev.executionDefaults != executionDefaults ||
 		prev.personalInstructions != personalInstructions ||
-		attachmentsChanged
+		attachmentsChanged ||
+		commandOutputMaxLinesChanged
 
 	next := &runtimeSnapshot{
-		models:               models,
-		team:                 &teamExecutor{core: c, models: models, tools: c.registry, scheduler: c.subagentScheduler},
-		attachmentLimits:     resolvedProject.Attachments,
-		taskDefaults:         nextTaskDefaults,
-		executionDefaults:    executionDefaults,
-		personalInstructions: personalInstructions,
-		mcpServers:           projectconfig.CloneMCPServers(prev.mcpServers),
-		memoryDisabled:       prev.memoryDisabled,
-		modelConfig:          prev.modelConfig,
-		resolvedModelConfig:  nextModelConfig,
-		modelProviders:       prev.modelProviders,
-		protocolAdapters:     prev.protocolAdapters,
-		maxParallelAgents:    prev.maxParallelAgents,
-		hostExecution:        prev.hostExecution,
+		models:                models,
+		team:                  &teamExecutor{core: c, models: models, tools: c.registry, scheduler: c.subagentScheduler},
+		attachmentLimits:      resolvedProject.Attachments,
+		taskDefaults:          nextTaskDefaults,
+		executionDefaults:     executionDefaults,
+		personalInstructions:  personalInstructions,
+		mcpServers:            projectconfig.CloneMCPServers(prev.mcpServers),
+		memoryDisabled:        prev.memoryDisabled,
+		modelConfig:           prev.modelConfig,
+		resolvedModelConfig:   nextModelConfig,
+		modelProviders:        prev.modelProviders,
+		protocolAdapters:      prev.protocolAdapters,
+		maxParallelAgents:     prev.maxParallelAgents,
+		commandOutputMaxLines: resolvedProject.Runtime.CommandOutputMaxLines,
+		hostExecution:         prev.hostExecution,
 	}
 
 	var result ConfigReloadResult
@@ -147,6 +150,9 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		if c.mcpManager != nil && !appliedMCP {
 			c.mcpManager.SetLimits(mcpLimits)
 		}
+	}
+	if commandOutputMaxLinesChanged && c.registry != nil {
+		c.registry.SetCommandOutputMaxLines(resolvedProject.Runtime.CommandOutputMaxLines)
 	}
 
 	if configChanged || appliedMCP {

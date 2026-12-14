@@ -32,6 +32,7 @@ type RuntimeConfig struct {
 	AutoCompact             bool    `json:"autoCompact"`
 	AutoCompactThreshold    float64 `json:"autoCompactThreshold,omitempty"`
 	ReserveOutputTokens     int64   `json:"reserveOutputTokens,omitempty"`
+	CommandOutputMaxLines   int     `json:"commandOutputMaxLines,omitempty"`
 }
 
 // ProjectConfig is the canonical config.json and host-supplied project shape.
@@ -218,6 +219,9 @@ func (c Config) validateRuntimeSettings() error {
 	}
 	if c.Runtime.ReserveOutputTokens < 0 {
 		return errors.New("runtime.reserveOutputTokens must not be negative")
+	}
+	if c.Runtime.CommandOutputMaxLines < 0 {
+		return errors.New("runtime.commandOutputMaxLines must not be negative")
 	}
 	if c.Runtime.ContextWindow > 0 && c.Runtime.ReserveOutputTokens >= c.Runtime.ContextWindow {
 		return errors.New("runtime.reserveOutputTokens must be smaller than runtime.contextWindow")

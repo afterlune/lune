@@ -214,6 +214,7 @@ func TestLoadRejectsUnknownAndInvalidFields(t *testing.T) {
 		{"legacy apikey", `{` + base + `,"apikey":"key"}`, "unknown field"},
 		{"negative context window", runtimeConfig(`"contextWindow":-1`), "runtime.contextWindow must not be negative"},
 		{"negative reserved tokens", runtimeConfig(`"reserveOutputTokens":-1`), "runtime.reserveOutputTokens must not be negative"},
+		{"negative command output max lines", runtimeConfig(`"commandOutputMaxLines":-1`), "runtime.commandOutputMaxLines must not be negative"},
 		{"reserved tokens exceed window", runtimeConfig(`"contextWindow":1000,"reserveOutputTokens":1000`), "must be smaller than runtime.contextWindow"},
 		{"threshold below zero", runtimeConfig(`"autoCompactThreshold":-0.1`), "between 0 and 1"},
 		{"threshold above one", runtimeConfig(`"autoCompactThreshold":1.1`), "between 0 and 1"},
@@ -237,5 +238,24 @@ func TestLoadRejectsTrailingJSON(t *testing.T) {
 	_, err := Load(writeConfig(t, data))
 	if err == nil || !strings.Contains(err.Error(), "expected one JSON object") {
 		t.Fatalf("Load error = %v, want trailing JSON error", err)
+	}
+}
+
+func TestLoadCommandOutputMaxLines(t *testing.T) {
+	baseCatalog := `"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"lead"}`
+	unsetCfg, err := Load(writeConfig(t, `{`+baseCatalog+`,"runtime":{}}`))
+	if err != nil {
+		t.Fatalf("Load unset commandOutputMaxLines: %v", err)
+	}
+	if unsetCfg.Runtime.CommandOutputMaxLines != 0 {
+		t.Fatalf("default CommandOutputMaxLines = %d, want 0", unsetCfg.Runtime.CommandOutputMaxLines)
+	}
+
+	explicitCfg, err := Load(writeConfig(t, `{`+baseCatalog+`,"runtime":{"commandOutputMaxLines":1500}}`))
+	if err != nil {
+		t.Fatalf("Load explicit commandOutputMaxLines: %v", err)
+	}
+	if explicitCfg.Runtime.CommandOutputMaxLines != 1500 {
+		t.Fatalf("explicit CommandOutputMaxLines = %d, want 1500", explicitCfg.Runtime.CommandOutputMaxLines)
 	}
 }

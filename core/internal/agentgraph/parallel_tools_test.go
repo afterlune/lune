@@ -367,3 +367,88 @@ func TestAgentGraphEnforcesPerToolMetadataTimeout(t *testing.T) {
 		t.Fatalf("second request input %s missing context deadline exceeded", encoded)
 	}
 }
+
+type largeOutputReadTool struct {
+	name    string
+	payload string
+}
+
+func (t largeOutputReadTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"additionalProperties":false}`),
+	}
+}
+
+func (t largeOutputReadTool) Run(_ context.Context, arguments json.RawMessage) tool.Result {
+	var args struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(arguments, &args)
+	return tool.Result{Output: args.ID + ":" + t.payload}
+}
+
+func TestAgentGraphDoesNotBatchTrimLargeParallelToolOutputs(t *testing.T) {
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", t.TempDir())
+	payload := strings.Repeat("0123456789abcdef0123456789abcdef01234567\n", 1450) // ~60 KB each; 5 calls ~300 KB (> old 256 KB batch limit)
+	registry, err := tool.NewRegistry(
+		toolRegistration(largeOutputReadTool{name: "large_read", payload: payload}, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.SetPermissionMode(tool.PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[
+			{"type":"function_call","call_id":"c1","name":"large_read","arguments":"{\"id\":\"p1\"}"},
+			{"type":"function_call","call_id":"c2","name":"large_read","arguments":"{\"id\":\"p2\"}"},
+			{"type":"function_call","call_id":"c3","name":"large_read","arguments":"{\"id\":\"p3\"}"},
+			{"type":"function_call","call_id":"c4","name":"large_read","arguments":"{\"id\":\"p4\"}"},
+			{"type":"function_call","call_id":"c5","name":"large_read","arguments":"{\"id\":\"p5\"}"}
+		]}`),
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
+	}}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := model.NewResponseInput("parallel large reads")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := memory.New[State](graph.JSONClone[State])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, result, err := agent.Start(context.Background(), "no-batch-trim", nil, input, TaskOptions{}, store, graph.Options{})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if result.Status != graph.StatusCompleted {
+		t.Fatalf("status = %v, want completed", result.Status)
+	}
+	if len(requester.requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(requester.requests))
+	}
+	seenOutputs := 0
+	for _, item := range requester.requests[1].Input.Items {
+		out, ok := item.(model.InputFunctionCallOutput)
+		if !ok {
+			continue
+		}
+		seenOutputs++
+		if out.Output.Text == nil || !strings.HasSuffix(*out.Output.Text, payload) {
+			t.Fatalf("tool output %s was modified or truncated", out.CallID)
+		}
+		if strings.Contains(*out.Output.Text, "Warning: truncated output") {
+			t.Fatalf("tool output %s was unexpectedly batch-truncated", out.CallID)
+		}
+	}
+	if seenOutputs != 5 {
+		t.Fatalf("seenOutputs = %d, want 5", seenOutputs)
+	}
+}
