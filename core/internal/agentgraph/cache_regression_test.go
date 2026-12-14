@@ -80,7 +80,8 @@ func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 		{tool.PermissionModeWorkspace, false, true, 1, 0},
 		{tool.PermissionModeAuto, false, true, 1, 0},
 		{tool.PermissionModeFullAccess, false, true, 1, 0},
-		{tool.PermissionModeFullAccess, true, true, 0, 0},
+		{tool.PermissionModeFullAccess, true, true, 1, 0},
+		{tool.PermissionModeReadOnly, true, true, 0, 0},
 	} {
 		t.Run(string(tc.mode)+map[bool]string{true: "-plan", false: ""}[tc.plan]+map[bool]string{true: "-allow", false: "-deny"}[tc.approve], func(t *testing.T) {
 			writer := &argumentRecordingTool{namedRecordingTool: namedRecordingTool{name: "write_file"}}
@@ -574,8 +575,11 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 	first := *res1.Final
 	_ = store.Delete(context.Background(), "s1")
 
-	// Task 2: switch to Plan mode (even under full-access). Historical InputAdditionalTools prefix stays intact,
+	// Task 2: tighten permission mode to read-only (with PlanMode enabled). Historical InputAdditionalTools prefix stays intact,
 	// ToolChoice restricts callable tools to read_file only, and calling write_file is rejected.
+	if err := registry.SetPermissionMode(tool.PermissionModeReadOnly); err != nil {
+		t.Fatal(err)
+	}
 	_, res2, err := agent.StartWithTranscript(context.Background(), "s1", &first.History, &first.Transcript, model.NewResponseInputText("plan"), TaskOptions{
 		ExecutionID: "e2", PlanMode: true, Conversation: first.ConversationState(),
 	}, store, graph.Options{})
@@ -583,7 +587,7 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 		t.Fatalf("task 2: %v", err)
 	}
 	if write.calls != 0 {
-		t.Fatalf("historically declared write_file ran %d times in Plan mode", write.calls)
+		t.Fatalf("historically declared write_file ran %d times under read-only permission", write.calls)
 	}
 	req2 := requester.requests[2]
 	if req2.ToolChoice == nil || req2.ToolChoice.Allowed == nil {
@@ -594,7 +598,7 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 		allowedNames = append(allowedNames, entry.Name)
 	}
 	if !contains(allowedNames, "read_file") || contains(allowedNames, "write_file") {
-		t.Fatalf("Plan mode ToolChoice.Allowed = %v, want read_file only", allowedNames)
+		t.Fatalf("read-only ToolChoice.Allowed = %v, want read_file only", allowedNames)
 	}
 	// Historical InputAdditionalTools item from Task 1 must still be present in Task 2 request.
 	addCount2 := 0
@@ -607,7 +611,10 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 		t.Fatalf("task 2 additional_tools count = %d, want 1 (preserved prefix)", addCount2)
 	}
 
-	// Task 3: exit Plan mode back to full-access; write_file must not be re-declared in InputAdditionalTools.
+	// Task 3: exit Plan mode and restore full-access; write_file must not be re-declared in InputAdditionalTools.
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
 	second := *res2.Final
 	_ = store.Delete(context.Background(), "s1")
 	_, res3, err := agent.StartWithTranscript(context.Background(), "s1", &second.History, &second.Transcript, model.NewResponseInputText("implement"), TaskOptions{
@@ -625,5 +632,66 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 	}
 	if addCount3 != 1 {
 		t.Fatalf("task 3 re-declared historical tools: additional_tools count = %d, want 1", addCount3)
+	}
+}
+
+func TestPlanModeSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	write := &namedRecordingTool{name: "write_file"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(write, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceWrite, false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`),
+			teamTextResponse("normal done"),
+			teamTextResponse("plan done"),
+			teamTextResponse("implement done"),
+		},
+	}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, _ := memory.New[State](graph.JSONClone[State])
+
+	_, res1, err := agent.Start(context.Background(), "plan-cache", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, graph.Options{})
+	if err != nil || res1.Final == nil {
+		t.Fatalf("task 1: %v", err)
+	}
+	_ = store.Delete(context.Background(), "plan-cache")
+	_, res2, err := agent.StartWithTranscript(context.Background(), "plan-cache", &res1.Final.History, &res1.Final.Transcript, model.NewResponseInputText("plan"), TaskOptions{
+		ExecutionID: "e2", PlanMode: true, Conversation: res1.Final.ConversationState(),
+	}, store, graph.Options{})
+	if err != nil || res2.Final == nil {
+		t.Fatalf("task 2: %v", err)
+	}
+	_ = store.Delete(context.Background(), "plan-cache")
+	_, res3, err := agent.StartWithTranscript(context.Background(), "plan-cache", &res2.Final.History, &res2.Final.Transcript, model.NewResponseInputText("implement"), TaskOptions{
+		ExecutionID: "e3", PlanMode: false, Conversation: res2.Final.ConversationState(),
+	}, store, graph.Options{})
+	if err != nil || res3.Final == nil {
+		t.Fatalf("task 3: %v", err)
+	}
+	if (requester.requests[2].ToolChoice != nil && requester.requests[2].ToolChoice.Allowed != nil) ||
+		(requester.requests[3].ToolChoice != nil && requester.requests[3].ToolChoice.Allowed != nil) ||
+		!reflect.DeepEqual(requester.requests[1].ToolChoice, requester.requests[2].ToolChoice) ||
+		!reflect.DeepEqual(requester.requests[2].ToolChoice, requester.requests[3].ToolChoice) {
+		t.Fatalf("Normal<->Plan switch unexpectedly narrowed ToolChoice: normal1=%+v plan=%+v normal2=%+v", requester.requests[1].ToolChoice, requester.requests[2].ToolChoice, requester.requests[3].ToolChoice)
+	}
+	if !reflect.DeepEqual(requester.requests[1].Tools, requester.requests[2].Tools) || !reflect.DeepEqual(requester.requests[2].Tools, requester.requests[3].Tools) {
+		t.Fatal("Normal<->Plan switch mutated top-level tool catalog")
 	}
 }

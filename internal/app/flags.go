@@ -224,7 +224,7 @@ Flags:
   -p, --permission <mode>    Set permission mode: %s (TUI/CLI default: full-access; one-shot default: workspace)
   -s, --session <id|prefix>  Resume or open an existing session
       --prompt <text>        Instruction prompt (can also be passed as positional arguments)
-      --plan                 Start in Plan mode (read-only exploration)
+      --plan                 Start in Plan mode (non-mutating planning)
       --no-sandbox           Disable OS sandbox and run commands directly
       --tui                  Force full-screen TUI when no prompt is supplied
       --cli                  Force line-oriented CLI when no prompt is supplied

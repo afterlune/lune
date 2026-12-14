@@ -78,9 +78,6 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 			return nil, ctx, err
 		}
 	}
-	if PlanModeFromContext(ctx) && !metadata.ReadOnly {
-		return nil, ctx, fmt.Errorf("tool %q is unavailable in Plan mode because it is not read-only", name)
-	}
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return nil, ctx, fmt.Errorf("tool %q is currently unavailable", name)
 	}
@@ -298,9 +295,6 @@ func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.Out
 	}
 	r.mu.RUnlock()
 	if !exists || permissions.hasCustomPolicy() {
-		return false
-	}
-	if PlanModeFromContext(ctx) && !metadata.ReadOnly {
 		return false
 	}
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {

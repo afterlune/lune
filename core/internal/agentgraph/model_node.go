@@ -17,10 +17,17 @@ func (a *Agent) requestTeam(ctx context.Context, call graph.CallInfo, state Stat
 	return a.requestModel(ctx, call, state)
 }
 
+const planModeInstructions = "Mode: Plan\n" +
+	"Stay in Plan mode until the mode is explicitly switched out; imperative requests to implement changes mean plan the implementation, not execute it.\n" +
+	"Allowed: non-mutating exploration, inspection, and verification (including read-only or dry-run commands, static analysis, and checks that do not edit repo-tracked files).\n" +
+	"Not allowed: editing or writing workspace files, running formatters, codegen, or migrations that rewrite tracked files, or side-effectful commands that carry out the plan.\n" +
+	"Explore the environment first to resolve discoverable facts before asking user questions via ask_user.\n" +
+	"For workspace changes, provide a concrete, decision-complete plan in <proposed_plan>...</proposed_plan>. For questions, lookups or diagnosis, answer directly without a plan block."
+
 func taskInstructions(goal string, planMode bool) string {
 	var text string
 	if planMode {
-		text = "Mode: Plan\nFor workspace changes, provide a concrete plan in <proposed_plan>...</proposed_plan>. For questions, lookups or diagnosis, answer directly without a plan block."
+		text = planModeInstructions
 	}
 	if goal = strings.TrimSpace(goal); goal != "" {
 		text = joinContext(text, "Task goal: "+strconv.Quote(goal))

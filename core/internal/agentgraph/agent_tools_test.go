@@ -349,8 +349,18 @@ func TestAlwaysVisibleToolsRemainPermissionAndPlanFiltered(t *testing.T) {
 	}
 	planVisible := toolNames(planTools)
 	for _, name := range []string{"write_file", "edit_file", "command"} {
-		if contains(planVisible, name) {
-			t.Errorf("Plan mode exposed mutating tool %q: %v", name, planVisible)
+		if !contains(planVisible, name) {
+			t.Errorf("Plan mode under workspace permissions hid %q: %v", name, planVisible)
+		}
+	}
+	roPlanTools, _, err := agent.visibleTools(context.Background(), State{AgentID: "lead", PlanMode: true}, string(tool.PermissionModeReadOnly))
+	if err != nil {
+		t.Fatalf("visibleTools in read-only Plan mode: %v", err)
+	}
+	roPlanVisible := toolNames(roPlanTools)
+	for _, name := range []string{"write_file", "edit_file", "command"} {
+		if contains(roPlanVisible, name) {
+			t.Errorf("read-only permission mode exposed mutating tool %q: %v", name, roPlanVisible)
 		}
 	}
 }
@@ -584,10 +594,14 @@ func TestAgentGraphPlanModeExcludesInactiveCommandCategory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
 	requester := &scriptedRequester{responses: []*model.Response{
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`),
 	}}
 	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
 		ToolReadOnly: func(name string) bool {
 			metadata, ok := registry.ToolMetadata(name)
 			return ok && metadata.ReadOnly
@@ -608,7 +622,7 @@ func TestAgentGraphPlanModeExcludesInactiveCommandCategory(t *testing.T) {
 	if result.Status != graph.StatusCompleted {
 		t.Fatalf("status = %v, want completed", result.Status)
 	}
-	// Verify that the category selector in request 0 does NOT contain "command"
+	// Under full-access, Plan mode keeps both "files" and "command" advertised so the tool catalog stays cache-stable.
 	req0Tools := requester.requests[0].Tools
 	if len(req0Tools) != 1 {
 		t.Fatalf("expected only category selector in request 0, got %d tools", len(req0Tools))
@@ -617,11 +631,33 @@ func TestAgentGraphPlanModeExcludesInactiveCommandCategory(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected FunctionTool, got %T", req0Tools[0])
 	}
-	if strings.Contains(selectorFn.Description, "command") {
-		t.Fatalf("plan mode category selector should not advertise command: %s", selectorFn.Description)
+	if !strings.Contains(selectorFn.Description, "command") || !strings.Contains(selectorFn.Description, "files") {
+		t.Fatalf("full-access Plan mode category selector should advertise files and command: %s", selectorFn.Description)
 	}
-	if !strings.Contains(selectorFn.Description, "files") {
-		t.Fatalf("plan mode category selector should advertise files: %s", selectorFn.Description)
+
+	// Under read-only permission mode, "command" is omitted regardless of PlanMode.
+	if err := registry.SetPermissionMode(tool.PermissionModeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	reqRO := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`),
+	}}
+	agentRO, err := NewWithOptions(reqRO, registry, AgentOptions{
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storeRO, _ := memory.New[State](graph.JSONClone[State])
+	if _, _, err := agentRO.Start(context.Background(), "plan-ro-test", nil, input, TaskOptions{PlanMode: true}, storeRO, graph.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	roSelector, ok := reqRO.requests[0].Tools[0].(model.FunctionTool)
+	if !ok {
+		t.Fatalf("expected FunctionTool, got %T", reqRO.requests[0].Tools[0])
+	}
+	if strings.Contains(roSelector.Description, "command") || !strings.Contains(roSelector.Description, "files") {
+		t.Fatalf("read-only category selector should advertise files only, not command: %s", roSelector.Description)
 	}
 }
 

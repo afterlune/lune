@@ -576,9 +576,6 @@ func (r *Registry) ToolAvailability(ctx context.Context, name, mode string, plan
 	if !r.permissionAllowsTool(ctx, name, mode, metadata, permissions) {
 		return ToolDeniedByPermissionMode
 	}
-	if planMode && !metadata.ReadOnly {
-		return ToolDeniedByPlanMode
-	}
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return ToolUnavailableAtRuntime
 	}

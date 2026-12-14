@@ -48,15 +48,12 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 		} else if a.options.ToolVisible != nil && !a.options.ToolVisible(name) {
 			return runtimepermission.ToolDeniedByPermissionMode
 		}
-		if planMode && a.options.ToolReadOnly != nil && !a.options.ToolReadOnly(name) {
-			return runtimepermission.ToolDeniedByPlanMode
-		}
 		if len(state.AllowedTools) > 0 && !contains(state.AllowedTools, name) {
 			return runtimepermission.ToolDeniedByPermissionMode
 		}
 		return runtimepermission.ToolAvailable
 	}
-	metadata, exists := a.tools.ToolMetadata(name)
+	_, exists := a.tools.ToolMetadata(name)
 	if !exists {
 		return runtimepermission.ToolNotFound
 	}
@@ -68,15 +65,6 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 	}
 	if !isVisible {
 		return runtimepermission.ToolDeniedByPermissionMode
-	}
-	if planMode {
-		readOnly := metadata.ReadOnly
-		if a.options.ToolReadOnly != nil {
-			readOnly = a.options.ToolReadOnly(name)
-		}
-		if !readOnly {
-			return runtimepermission.ToolDeniedByPlanMode
-		}
 	}
 	if len(state.AllowedTools) > 0 && !contains(state.AllowedTools, name) {
 		return runtimepermission.ToolDeniedByPermissionMode

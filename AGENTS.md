@@ -35,8 +35,8 @@ Capability extension must go through the existing mechanisms instead:
 - Tool registry plus tool categories with on-demand discovery (`select_tool_category`)
   — see `core/internal/tool` and `core/internal/agentgraph` in the Core module.
   工具注册表 + 工具分类按需发现（`select_tool_category`）—— 见 Core 模块中的 `core/internal/tool`、`core/internal/agentgraph`。
-- Plan mode restricts the visible tool set to read-only tools — see `core/internal/agentgraph` in the Core module.
-  Plan 模式将可见工具集裁剪为只读工具 —— 见 Core 模块中的 `core/internal/agentgraph`。
+- Plan mode operates as a collaboration mode guided by Plan instructions while keeping the tool catalog intact (governed by the active permission mode) — see `core/internal/agentgraph` in the Core module.
+  Plan 模式作为由规划指令引导的协作模式运行，不再硬性隐藏或拦截工具（工具权限与可见性继续由当前权限档位决定）—— 见 Core 模块中的 `core/internal/agentgraph`。
 
 ## Permission modes / 权限档位
 
@@ -55,8 +55,8 @@ The tool permission setting has four modes:
 Custom registries default to `read-only`; the built-in registry explicitly uses `workspace`. CLI/TUI sessions start in `full-access` unless `--permission <mode>` is provided. Unattended one-shot runs (`lune "prompt"` or piped stdin) start in `workspace` instead, because nobody can answer an approval prompt. In the TUI, `/permissions` opens the permission selector and `/permissions <mode>` selects a mode directly; `Shift+Tab` toggles Plan mode instead of cycling permissions.
 自定义 Registry 默认使用 `read-only`；内置 Registry 显式使用 `workspace`。CLI/TUI 会话默认以 `full-access` 启动，可通过 `--permission <mode>` 指定档位。One-Shot 与管道等无人值守运行默认使用 `workspace`，因为没有人能回答审批。TUI 中 `/permissions` 打开权限选择器，`/permissions <mode>` 可直接选择权限档位；`Shift+Tab` 用于切换 Plan 模式，不再循环权限档位。
 
-Plan mode limits tools to read-only operations independently of the active permission mode. The active permission mode determines whether those reads are allowed, reviewed automatically, or require approval. `/permissions` can change the permission mode while planning. `Shift+Tab`, `/plan`, or choosing an implementation option exits Plan mode without changing the selected permission mode.
-Plan 模式独立于当前权限档位，将工具限制为只读操作。当前权限档位决定这些读取是直接允许、自动审查还是需要授权。规划期间可通过 `/permissions` 更改权限档位。按 `Shift+Tab`、执行 `/plan` 或在计划审查中选择实施会退出 Plan 模式，同时保留当前权限档位。
+Plan mode is a Codex-style collaboration mode that guides the model to explore and plan without making mutating changes, while leaving tool visibility, approvals, and sandboxing under the active permission mode (`read-only` still blocks writes and commands). `/permissions` can change the permission mode while planning. `Shift+Tab`, `/plan`, or choosing an implementation option exits Plan mode without changing the selected permission mode.
+Plan 模式采用 Codex 式协作模式：通过规划指令约束模型只做非变更探索与方案设计，而不裁剪工具表；工具可见性、审批与沙箱仍由当前权限档位独立控制（`read-only` 档位仍会硬拦截写入与命令）。规划期间可通过 `/permissions` 更改权限档位。按 `Shift+Tab`、执行 `/plan` 或在计划审查中选择实施会退出 Plan 模式，同时保留当前权限档位。
 
 Approved commands and commands run under `full-access` have network access enabled by default. `full-access` is also supported when running as root in container environments (e.g. Docker, Podman, WSL). When sandboxing causes container conflicts or native execution is preferred, the OS sandbox can be bypassed using the `--no-sandbox` flag or `LUNE_SANDBOX=off` environment variable.
 已批准的命令与 `full-access` 模式下的命令默认允许访问网络。在容器环境（如 Docker、Podman、WSL）中以 root 运行时亦支持 `full-access` 模式。当沙箱产生容器环境冲突或需要原生执行时，可通过 `--no-sandbox` 参数或 `LUNE_SANDBOX=off` 环境变量跳过 OS 沙箱。
@@ -65,8 +65,8 @@ Approved commands and commands run under `full-access` have network access enabl
 
 - Every Go build that produces a repository binary must pass `-trimpath`, including development builds and test helpers that compile executables. Keep scripts and documented build commands consistent.
   所有会生成仓库二进制文件的 Go 构建均需传入 `-trimpath`，包括开发构建和会编译可执行文件的测试辅助代码。脚本与文档中的构建命令需保持一致。
-- Register each tool with metadata for its category, permission class, and read-only behavior; an empty category means the tool is not discovered by category. Keep permission decisions and Plan mode filtering based on this metadata rather than tool names.
-  注册工具时统一声明类别、权限类别和只读属性；类别为空表示该工具不参与按类别发现。权限判断和 Plan 模式筛选均读取元数据，不按工具名称判断。
+- Register each tool with metadata for its category, permission class, and read-only behavior; an empty category means the tool is not discovered by category. Keep permission decisions and read-only batching based on this metadata rather than tool names.
+  注册工具时统一声明类别、权限类别和只读属性；类别为空表示该工具不参与按类别发现。权限判断和只读批处理均读取元数据，不按工具名称判断。
 - Unclassified tools require approval in `read-only`, `workspace`, and `auto` modes; `full-access` allows every registered tool.
   未分类工具在 `read-only`、`workspace` 和 `auto` 模式下需交互授权；`full-access` 允许所有已注册工具。
 - Interactive tool approvals offer three explicit choices: allow once, allow for session, or deny. Model auto-review in `auto` mode authorizes that single invocation only and never forms persistent session grants automatically. Only explicit user choice of session approval is remembered for the session; subsequent identical operations within the same execution boundary (matching workspace, shell, toolchains, and sandbox mode) do not require re-approval.

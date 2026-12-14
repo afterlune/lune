@@ -193,8 +193,11 @@ func TestDispatchTeamEnforcesMonotonicSubagentNarrowing(t *testing.T) {
 			t.Fatalf("expected child tightened into PlanMode to succeed: status=%v err=%v", res2.Status, err2)
 		}
 		subTools := toolNames(subReq.requests[0].Tools)
-		if !contains(subTools, "read_a") || contains(subTools, "write_b") {
-			t.Fatalf("PlanMode worker tools = %v, want read_a only (not write_b)", subTools)
+		if !contains(subTools, "read_a") || !contains(subTools, "write_b") {
+			t.Fatalf("PlanMode worker tools should follow permission mode, got %v", subTools)
+		}
+		if !strings.Contains(requestContextText(subReq.requests[0]), "Mode: Plan") {
+			t.Fatalf("expected PlanMode worker to receive Mode: Plan instructions, got %q", requestContextText(subReq.requests[0]))
 		}
 	})
 

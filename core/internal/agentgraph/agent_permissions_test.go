@@ -110,30 +110,23 @@ func TestToolVisibilityFollowsPermissionMode(t *testing.T) {
 			visible[function.Name] = true
 		}
 	}
-	for _, name := range []string{"custom_read", "network_lookup"} {
+	for _, name := range []string{"custom_read", "network_lookup", "custom_write", "unclassified_read"} {
 		if !visible[name] {
-			t.Errorf("Plan mode hid read-only tool %q", name)
+			t.Errorf("Plan mode under auto permission hid %q", name)
 		}
-	}
-	for _, name := range []string{"custom_write"} {
-		if visible[name] {
-			t.Errorf("Plan mode exposed non-read-only tool %q", name)
-		}
-	}
-	if !visible["unclassified_read"] {
-		t.Error("Plan mode hid a tool explicitly marked read-only and approved by Ask mode")
 	}
 }
 
-func TestPlanReadsFollowPermissionModeAndBlockMutations(t *testing.T) {
+func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 	for _, tc := range []struct {
-		mode               tool.PermissionMode
-		approvals, reviews int
+		mode                   tool.PermissionMode
+		approvals, reviews     int
+		writeCalls, cmdCalls   int
 	}{
-		{mode: tool.PermissionModeReadOnly, approvals: 2},
-		{mode: tool.PermissionModeWorkspace, approvals: 2},
-		{mode: tool.PermissionModeAuto, reviews: 2},
-		{mode: tool.PermissionModeFullAccess},
+		{mode: tool.PermissionModeReadOnly, approvals: 2, writeCalls: 0, cmdCalls: 0},
+		{mode: tool.PermissionModeWorkspace, approvals: 3, writeCalls: 1, cmdCalls: 1},
+		{mode: tool.PermissionModeAuto, reviews: 3, writeCalls: 1, cmdCalls: 1},
+		{mode: tool.PermissionModeFullAccess, writeCalls: 1, cmdCalls: 1},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			workspace, external := t.TempDir(), t.TempDir()
@@ -201,14 +194,14 @@ func TestPlanReadsFollowPermissionModeAndBlockMutations(t *testing.T) {
 					t.Errorf("missing %q in follow-up: %s", marker, followup)
 				}
 			}
-			if approvals != tc.approvals || reviews != tc.reviews || network.calls != 1 || write.calls != 0 || command.calls != 0 {
+			if approvals != tc.approvals || reviews != tc.reviews || network.calls != 1 || write.calls != tc.writeCalls || command.calls != tc.cmdCalls {
 				t.Fatalf("approvals=%d reviews=%d network=%d writes=%d commands=%d", approvals, reviews, network.calls, write.calls, command.calls)
 			}
 		})
 	}
 }
 
-func TestPlanRejectsStaleVisibleMutatingTools(t *testing.T) {
+func TestPlanStaleVisibleToolsFollowPermissionMode(t *testing.T) {
 	for _, team := range []bool{false, true} {
 		t.Run(fmt.Sprintf("team=%t", team), func(t *testing.T) {
 			write := &namedRecordingTool{name: "mutate"}
@@ -216,7 +209,8 @@ func TestPlanRejectsStaleVisibleMutatingTools(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+			// Under read-only permissions, stale visible mutating tools are still blocked even during Plan mode.
+			if err := registry.SetPermissionMode(tool.PermissionModeReadOnly); err != nil {
 				t.Fatal(err)
 			}
 			agent, err := NewWithOptions(&scriptedRequester{}, registry, AgentOptions{ToolReadOnly: func(name string) bool { metadata, ok := registry.ToolMetadata(name); return ok && metadata.ReadOnly }})
@@ -228,7 +222,18 @@ func TestPlanRejectsStaleVisibleMutatingTools(t *testing.T) {
 				t.Fatal(err)
 			}
 			if write.calls != 0 {
-				t.Fatal("stale visible tool bypassed Plan mode")
+				t.Fatal("stale visible tool bypassed read-only permission mode")
+			}
+
+			// Under full-access permissions, Plan mode follows the active permission mode.
+			if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := agent.executeTool(context.Background(), graph.CallInfo{}, state); err != nil {
+				t.Fatal(err)
+			}
+			if write.calls != 1 {
+				t.Fatalf("full-access + Plan mode write calls = %d, want 1", write.calls)
 			}
 		})
 	}
@@ -513,8 +518,8 @@ func TestAgentPermissionAndPlanMatrix(t *testing.T) {
 						visible[fn.Name] = true
 					}
 				}
-				wantWriteAndCmd := !planMode && mode != tool.PermissionModeReadOnly
-				wantUnclassRW := !planMode
+				wantWriteAndCmd := mode != tool.PermissionModeReadOnly
+				wantUnclassRW := true
 				if visible["write_file"] != wantWriteAndCmd || visible["command"] != wantWriteAndCmd {
 					t.Fatalf("visibility mismatch: write=%v command=%v want=%v", visible["write_file"], visible["command"], wantWriteAndCmd)
 				}
@@ -569,13 +574,14 @@ func TestAgentSameNameOverrideFollowsMetadata(t *testing.T) {
 		t.Fatalf("read-only custom command failed: status=%v err=%v calls=%d", res.Status, err, readCmd.calls)
 	}
 
-	// 2. MCP override on built-in "command" keeps built-in PermissionCommand / ReadOnly=false and is blocked in Plan mode.
+	// 2. MCP override on built-in "command" keeps built-in PermissionCommand and is blocked in read-only mode (even during Plan mode),
+	// while full-access + Plan mode runs it according to the active permission mode.
 	mcpReg, err := tool.NewDefaultRegistry(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mcpReg.Close()
-	if err := mcpReg.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+	if err := mcpReg.SetPermissionMode(tool.PermissionModeReadOnly); err != nil {
 		t.Fatal(err)
 	}
 	mcpCmd := &namedRecordingTool{name: "command"}
@@ -597,7 +603,24 @@ func TestAgentSameNameOverrideFollowsMetadata(t *testing.T) {
 	store2, _ := memory.New[State](graph.JSONClone[State])
 	_, res2, err := mcpAgent.Start(context.Background(), "mcp-cmd", nil, model.NewResponseInputText("run"), TaskOptions{PlanMode: true}, store2, graph.Options{})
 	if err != nil || res2.Status != graph.StatusCompleted || mcpCmd.calls != 0 {
-		t.Fatalf("MCP command override bypassed Plan mode: status=%v err=%v calls=%d", res2.Status, err, mcpCmd.calls)
+		t.Fatalf("MCP command override bypassed read-only mode: status=%v err=%v calls=%d", res2.Status, err, mcpCmd.calls)
+	}
+	if err := mcpReg.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	mcpAgent2, err := NewWithOptions(&scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"cmd","name":"command","arguments":"{\"command\":\"echo hi\"}"}]}`),
+		teamTextResponse("done"),
+	}}, mcpReg, AgentOptions{
+		CurrentPermissionMode: func() string { return string(mcpReg.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store3, _ := memory.New[State](graph.JSONClone[State])
+	_, res3, err := mcpAgent2.Start(context.Background(), "mcp-cmd-fa", nil, model.NewResponseInputText("run"), TaskOptions{PlanMode: true}, store3, graph.Options{})
+	if err != nil || res3.Status != graph.StatusCompleted || mcpCmd.calls != 1 {
+		t.Fatalf("MCP command override under full-access+Plan: status=%v err=%v calls=%d", res3.Status, err, mcpCmd.calls)
 	}
 }
 
@@ -615,8 +638,8 @@ func TestDeferredToolsCannotBypassRestrictionsViaAutoDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Case A: full-access + Plan mode blocks deferred non-read-only tools from auto-discovery.
-	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+	// Case A: read-only + Plan mode blocks deferred non-read-only tools and unavailable runtime tools from auto-discovery.
+	if err := registry.SetPermissionMode(tool.PermissionModeReadOnly); err != nil {
 		t.Fatal(err)
 	}
 	reqPlan := &scriptedRequester{responses: []*model.Response{
@@ -635,14 +658,14 @@ func TestDeferredToolsCannotBypassRestrictionsViaAutoDiscovery(t *testing.T) {
 	store, _ := memory.New[State](graph.JSONClone[State])
 	_, res, err := agent.Start(context.Background(), "defer-plan", nil, model.NewResponseInputText("go"), TaskOptions{PlanMode: true}, store, graph.Options{})
 	if err != nil || res.Status != graph.StatusCompleted {
-		t.Fatalf("status=%v err=%v", res.Status, err)
+		t.Fatalf("status=%v err=%v", res, err)
 	}
 	if deferredWrite.calls != 0 || deferredUnavail.calls != 0 {
 		t.Fatalf("blocked deferred tools ran: write=%d unavail=%d", deferredWrite.calls, deferredUnavail.calls)
 	}
 	encodedPlan, _ := json.Marshal(reqPlan.requests[1].Input)
-	if !strings.Contains(string(encodedPlan), "disabled in Plan mode") || !strings.Contains(string(encodedPlan), "currently unavailable") {
-		t.Fatalf("unexpected Plan/runtime errors: %s", encodedPlan)
+	if !strings.Contains(string(encodedPlan), "disabled by the current permission mode") || !strings.Contains(string(encodedPlan), "currently unavailable") {
+		t.Fatalf("unexpected permission/runtime errors: %s", encodedPlan)
 	}
 	if strings.Contains(string(encodedPlan), model.CategorySelectorName) {
 		t.Fatalf("blocked deferred tools must not suggest select_tool_category: %s", encodedPlan)
@@ -767,13 +790,13 @@ func TestCommandControlVisibilityAndOwnershipInReadOnlyAndPlanModes(t *testing.T
 		SessionID: "sess-b", ExecutionID: "exec-b", AgentID: "lead", InvocationID: "inv-2",
 	})
 
-	// 1. Without any readable commands, command category is hidden in both read-only and full-access+Plan.
+	// 1. Without any readable commands, command category is hidden in read-only mode (normal and Plan).
 	for _, tc := range []struct {
 		mode tool.PermissionMode
 		plan bool
 	}{
 		{tool.PermissionModeReadOnly, false},
-		{tool.PermissionModeFullAccess, true},
+		{tool.PermissionModeReadOnly, true},
 	} {
 		if err := registry.SetPermissionMode(tc.mode); err != nil {
 			t.Fatal(err)
@@ -800,14 +823,14 @@ func TestCommandControlVisibilityAndOwnershipInReadOnlyAndPlanModes(t *testing.T
 		t.Fatal("command did not start")
 	}
 
-	// 3. In read-only and full-access+Plan, sess-a sees ONLY command_status (not command_stop or command),
+	// 3. In read-only (normal and Plan), sess-a sees ONLY command_status (not command_stop or command),
 	// while sess-b still sees no command category.
 	for _, tc := range []struct {
 		mode tool.PermissionMode
 		plan bool
 	}{
 		{tool.PermissionModeReadOnly, false},
-		{tool.PermissionModeFullAccess, true},
+		{tool.PermissionModeReadOnly, true},
 	} {
 		if err := registry.SetPermissionMode(tc.mode); err != nil {
 			t.Fatal(err)

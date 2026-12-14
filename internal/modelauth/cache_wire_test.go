@@ -41,13 +41,14 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		Session      string
 		Instructions string
 	}
-	requests := make(chan request, 8)
+	requests := make(chan request, 9)
 	outputs := []string{
 		`{"type":"function_call","call_id":"select","name":"select_tool_category","arguments":"{\"category\":\"cache_fixture\"}"}`,
 		`{"type":"function_call","call_id":"fixture","name":"cache_fixture","arguments":"{}"}`,
 		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}`,
 		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}`,
-		`{"type":"function_call","call_id":"plan-write","name":"cache_fixture","arguments":"{}"}`,
+		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}`,
+		`{"type":"function_call","call_id":"ro-write","name":"cache_fixture","arguments":"{}"}`,
 		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}`,
 		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}`,
 		`{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}`,
@@ -100,12 +101,17 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, prompt := range []string{"private fixture prompt", "Continue", "Switch to plan"} {
+	for i, prompt := range []string{"private fixture prompt", "Continue", "Switch to plan", "Switch to read-only"} {
+		if i == 3 {
+			if err := client.SetPermissionMode(core.PermissionReadOnly); err != nil {
+				t.Fatal(err)
+			}
+		}
 		input, err := core.NewTaskInput(prompt)
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := client.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, PlanMode: i == 2})
+		result, err := client.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, PlanMode: i >= 2})
 		if err != nil || result.Status != core.TaskCompleted {
 			t.Fatalf("fixture task status=%s error=%v", result.Status, err)
 		}
@@ -128,11 +134,11 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 			t.Fatalf("reopened task status=%s error=%v", result.Status, err)
 		}
 	}
-	if len(requests) != 8 {
-		t.Fatalf("got %d requests, want 8", len(requests))
+	if len(requests) != 9 {
+		t.Fatalf("got %d requests, want 9", len(requests))
 	}
 	first, discovery, result, followup := <-requests, <-requests, <-requests, <-requests
-	plan, planRejected := <-requests, <-requests
+	plan, readOnly, readOnlyRejected := <-requests, <-requests, <-requests
 	restored, olderModel := <-requests, <-requests
 	if first.Key == "" || first.Thread == "" || first.Session != first.Key {
 		t.Fatal("missing cache affinity")
@@ -181,13 +187,16 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		!bytes.Equal(result.ToolChoice, first.ToolChoice) || !bytes.Equal(followup.ToolChoice, first.ToolChoice) {
 		t.Fatal("tool discovery changed the top-level tool choice")
 	}
-	if bytes.Equal(followup.Tools, plan.Tools) {
-		t.Fatal("plan mode did not narrow the top-level tools")
+	if !bytes.Equal(followup.Tools, plan.Tools) || !bytes.Equal(followup.ToolChoice, plan.ToolChoice) {
+		t.Fatal("plan mode altered the top-level tools or tool choice")
 	}
-	if !bytes.Contains(plan.ToolChoice, []byte(`"allowed_tools"`)) ||
-		bytes.Contains(plan.ToolChoice, []byte(`"cache_fixture"`)) ||
-		!bytes.Equal(plan.ToolChoice, planRejected.ToolChoice) || calls.Load() != 1 {
-		t.Fatal("plan mode did not block the previously discovered tool")
+	if bytes.Equal(plan.Tools, readOnly.Tools) {
+		t.Fatal("read-only mode did not narrow the top-level tools")
+	}
+	if !bytes.Contains(readOnly.ToolChoice, []byte(`"allowed_tools"`)) ||
+		bytes.Contains(readOnly.ToolChoice, []byte(`"cache_fixture"`)) ||
+		!bytes.Equal(readOnly.ToolChoice, readOnlyRejected.ToolChoice) || calls.Load() != 1 {
+		t.Fatal("read-only mode did not block the previously discovered tool")
 	}
 	if !bytes.Contains(result.Input[len(result.Input)-1], []byte("private fixture result")) {
 		t.Fatal("large tool output was not sent")
@@ -214,13 +223,16 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 			usage = append(usage, entry)
 		}
 	}
-	if len(wire) != 8 || len(usage) != 8 || wire[0].Compared || wire[6].Compared ||
+	if len(wire) != 9 || len(usage) != 9 || wire[0].Compared || wire[7].Compared ||
 		!wire[3].Compared || wire[3].Common != len(result.Input) ||
 		!reflect.DeepEqual(wire[1].Changed, []string{"x-codex-turn-state"}) {
 		t.Fatalf("unexpected wire diagnostics: %+v, usage: %+v", wire, usage)
 	}
-	if !wire[4].Compared || !slices.Contains(wire[4].Changed, "tool_choice") {
-		t.Fatalf("plan mode did not record the allowlist change: %+v", wire[4])
+	if !wire[4].Compared || slices.Contains(wire[4].Changed, "tools") || slices.Contains(wire[4].Changed, "tool_choice") {
+		t.Fatalf("plan mode unexpectedly altered tools or tool_choice: %+v", wire[4])
+	}
+	if !wire[5].Compared || !slices.Contains(wire[5].Changed, "tool_choice") {
+		t.Fatalf("read-only mode did not record the allowlist change: %+v", wire[5])
 	}
 	for i := range wire {
 		if wire[i].ID == "" || wire[i].ID != usage[i].ID || usage[i].Read != 2048 || usage[i].Write != 512 {

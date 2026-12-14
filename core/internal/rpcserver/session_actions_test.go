@@ -103,16 +103,15 @@ func TestDesktopSessionActions(t *testing.T) {
 	decodeResult(t, first.call(t, "turn.submit", submit), &active)
 	awaitProviderCalls(t, provider.entered, 1)
 	readable := false
+	writable := false
 	for _, spec := range <-provider.tools {
 		if tool, ok := spec.(model.FunctionTool); ok {
-			if tool.Name == "write_file" || tool.Name == "apply_patch" {
-				t.Fatalf("Plan turn exposed writable tool %s", tool.Name)
-			}
+			writable = writable || tool.Name == "write_file"
 			readable = readable || tool.Name == "read_file"
 		}
 	}
-	if !readable {
-		t.Fatal("Plan turn did not expose the read tool")
+	if !readable || !writable {
+		t.Fatalf("Plan turn did not preserve permission-mode tools (readable=%t, writable=%t)", readable, writable)
 	}
 	// A repeated request retrieves its receipt even after the user's model changes.
 	decodeResult(t, first.call(t, "session.setSettings", map[string]any{"sessionId": id, "settings": map[string]string{"modelProfile": "fixture"}}), &source)

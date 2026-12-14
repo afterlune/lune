@@ -119,6 +119,9 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 	instructions := requestContextText(requester.requests[0])
 	for _, expected := range []string{
 		"Mode: Plan",
+		"non-mutating exploration, inspection, and verification",
+		"Not allowed:",
+		"ask_user",
 		"<proposed_plan>",
 		"</proposed_plan>",
 		"answer directly without a plan block",

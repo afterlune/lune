@@ -83,7 +83,8 @@ func TestReadOnlyShellRefusesFallbackToDirectExecution(t *testing.T) {
 		t.Fatal("CommandTool with LUNE_SANDBOX=off allowed read-only shell")
 	}
 
-	// Registry with AllowLocalCommands=true still blocks command in read-only and Plan modes.
+	// Registry with AllowLocalCommands=true still blocks command in read-only mode (even during Plan mode),
+	// while full-access + Plan mode follows the permission mode and exposes command.
 	registry, err := NewDefaultRegistry(dir, RegistryOptions{AllowLocalCommands: true})
 	if err != nil {
 		t.Fatal(err)
@@ -95,16 +96,16 @@ func TestReadOnlyShellRefusesFallbackToDirectExecution(t *testing.T) {
 	if registry.ToolVisible("command") {
 		t.Fatal("read-only mode exposed command when sandbox was disabled")
 	}
-	if r := registry.Run(context.Background(), "command", json.RawMessage(`{"command":"echo no"}`)); r.Err == nil {
+	if status := registry.ToolAvailability(context.Background(), "command", "", true); status != ToolDeniedByPermissionMode {
+		t.Fatalf("read-only + Plan mode status = %v, want ToolDeniedByPermissionMode", status)
+	}
+	if r := registry.Run(WithPlanMode(context.Background(), true), "command", json.RawMessage(`{"command":"echo no"}`)); r.Err == nil {
 		t.Fatal("read-only mode executed command when sandbox was disabled")
 	}
 	if err := registry.SetPermissionMode(PermissionModeFullAccess); err != nil {
 		t.Fatal(err)
 	}
-	if status := registry.ToolAvailability(context.Background(), "command", "", true); status != ToolDeniedByPlanMode {
-		t.Fatalf("Plan mode with disabled sandbox status = %v, want ToolDeniedByPlanMode", status)
-	}
-	if r := registry.Run(WithPlanMode(context.Background(), true), "command", json.RawMessage(`{"command":"echo no"}`)); r.Err == nil {
-		t.Fatal("Plan mode executed command when sandbox was disabled")
+	if status := registry.ToolAvailability(context.Background(), "command", "", true); status != ToolAvailable {
+		t.Fatalf("full-access + Plan mode status = %v, want ToolAvailable", status)
 	}
 }
