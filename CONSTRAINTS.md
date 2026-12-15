@@ -29,7 +29,7 @@
 
 ## 4. 交互模式
 
-- **C13 Plan 模式按需出计划并保持非变更探索。** Plan 模式采用 Codex 式协作约束（保留工具列表随权限档位运行，指令禁止改动工作区文件与执行副作用操作，允许非变更查看与验证命令）；只有「需要改动工作区」的请求才产出 `<proposed_plan>`，纯提问、解释、诊断直接回答。位置：[model_node.go](core/internal/agentgraph/model_node.go)。守护：[agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go)。
+- **C13 Plan 模式按需出计划并强制只读隔离边界。** Plan 模式安全边界优先于权限档位（含 `full-access`）：可见工具列表保持不变以保住缓存（C7），执行期硬拦截 `ToolPermissionWorkspaceWrite` 与宿主机敏感凭据读取，且内置 `command` 强制在工作区只读、无网/无宿主机 Socket、独立 `$TMPDIR` 可写、隔离 `$HOME` 的 OS 沙箱中运行（Linux 优先 Bubblewrap + Landlock + seccomp，不可用时回退至经验证的 Landlock + seccomp；无沙箱能力时 fail-closed 拒绝）；只有「需要改动工作区」的请求才产出 `<proposed_plan>`，纯提问、解释、诊断直接回答。位置：[protected_paths.go](core/internal/tool/protected_paths.go)、[command.go](core/internal/tool/command.go)、[registry_execution.go](core/internal/tool/registry_execution.go)、[model_node.go](core/internal/agentgraph/model_node.go)。守护：[protected_paths_test.go](core/internal/tool/protected_paths_test.go)、[plan_shell_policy_test.go](core/internal/tool/plan_shell_policy_test.go)、[permissions_test.go](core/internal/tool/permissions_test.go)、[agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go)。
 - **C14 指令文本是契约。** 任何提示词改动都必须有断言测试，禁止只改字符串不留证据。
 
 ## 5. 验证门禁（Definition of Done）
@@ -75,3 +75,4 @@
 | 2026-12-13 | C3 | `agentgraph.State` 新增 `response_text`、`allowed_tools`、`pending_external_wait`、`external_wait_result`、`external_wait_ready` 等 `omitempty` 字段 | 旧快照缺失字段即保持默认行为，无需迁移 |
 | 2026-12-14 | C9 | 移除每轮 256 KB 批量工具输出限制；工具输出最大行数默认改为不限（`0`），命令输出支持通过 `runtime.commandOutputMaxLines` 可选配置行数上限 | 无需配置变更；保留单次命令 64 KB 与通用工具 50 KB 字节上限 |
 | 2026-12-14 | C7、C13、C14 | Plan 模式改为 Codex 式协作模式：不再基于 `ReadOnly` 元数据隐藏或硬禁工具（包括 `command`），工具可见性与沙箱由当前权限档位独立控制；在 `taskInstructions` 中以规划规则约束非变更探索与 `<proposed_plan>` 输出 | 如需在规划期间于操作系统层硬阻止写入和命令，可切换 `/permissions read-only` |
+| 2026-12-15 | C7、C13、C14 | 移除 `escalate`，确立 Plan 安全边界优先于权限档位（fail-closed 无静默降级 + 凭据读取拦截）；Linux 接入 Bubblewrap + Landlock + seccomp 并诚实报告降级能力；新增文件/沙箱两层 Protected Paths（含 git worktree 共享目录与自定义 `hooksPath`）；新增高危数据库/卷销毁命令独立强制人工确认；TUI/CLI 默认权限档位改为 `auto` | 无需 `escalate`；Normal 下不可逆删库/清卷命令会独立触发单次人工确认 |

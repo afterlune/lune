@@ -167,6 +167,46 @@ func TestAutoReviewToolRequest(t *testing.T) {
 	}
 }
 
+func TestAutoReviewToolRequestPlanModeInstructions(t *testing.T) {
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
+		hostTextResponse(`{"decision": "approve", "reason": "read-only health probe"}`),
+		hostTextResponse(`{"decision": "approve", "reason": "standard build"}`),
+	}}
+	client := newProgrammaticCore(t, provider)
+	session, err := client.CreateSession(context.Background(), json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	baseCtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: session.ID})
+	req := runtimepermission.PermissionRequest{
+		Tool:      "web_fetch",
+		Arguments: json.RawMessage(`{"url":"http://localhost/readyz"}`),
+	}
+
+	planCtx := runtimepermission.WithPlanMode(baseCtx, true)
+	res, err := client.autoReviewToolRequest(planCtx, req)
+	if err != nil || res.Decision != runtimepermission.AutoReviewApprove {
+		t.Fatalf("plan auto-review = %+v, err=%v", res, err)
+	}
+	planReq := provider.seenRequests[0]
+	if !strings.Contains(planReq.Instructions, "during Plan mode") || !strings.Contains(planReq.Instructions, "ONLY non-mutating") {
+		t.Fatalf("plan auto-review missing Plan instructions: %q", planReq.Instructions)
+	}
+	encodedInput, _ := json.Marshal(planReq.Input)
+	if !strings.Contains(string(encodedInput), "Mode: Plan (non-mutating planning)") {
+		t.Fatalf("plan auto-review input missing Plan mode header: %s", encodedInput)
+	}
+
+	if _, err := client.autoReviewToolRequest(baseCtx, req); err != nil {
+		t.Fatalf("normal auto-review failed: %v", err)
+	}
+	normalReq := provider.seenRequests[1]
+	if strings.Contains(normalReq.Instructions, "during Plan mode") {
+		t.Fatalf("normal auto-review leaked Plan instructions: %q", normalReq.Instructions)
+	}
+}
+
 func beginSessionToolApproval(t *testing.T, client *Core, sessionID string, ctx context.Context, request runtimepermission.PermissionRequest) (string, <-chan bool) {
 	t.Helper()
 	result := make(chan bool, 1)

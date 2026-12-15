@@ -72,12 +72,6 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 		return nil, ctx, errors.New("unknown tool: " + name)
 	}
 	mode := permissionModeFromRegistry(ctx, permissions, metadata)
-	if !permissions.hasCustomPolicy() && permissionPolicy(mode, metadata.PermissionClass) == permissionDenied {
-		request := PermissionRequest{Tool: name, AgentID: model.AgentIDFromContext(ctx), Arguments: append(json.RawMessage(nil), arguments...), Metadata: metadata}
-		if err := permissions.authorize(ctx, request); err != nil {
-			return nil, ctx, err
-		}
-	}
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return nil, ctx, fmt.Errorf("tool %q is currently unavailable", name)
 	}
@@ -87,14 +81,18 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 		nativeControl.authorizeCommand(ctx, arguments) == nil {
 		registeredTool = nativeControl
 	}
-	if metadata.PermissionClass == model.ToolPermissionCommand {
-		var commandRequest struct {
+	var (
+		commandRequest struct {
 			Command string `json:"command"`
 		}
+		destructiveReason string
+	)
+	if metadata.PermissionClass == model.ToolPermissionCommand {
 		if json.Unmarshal(arguments, &commandRequest) == nil && commandRequest.Command != "" {
 			if reason := extremeDangerCommandReason(commandRequest.Command); reason != "" {
 				return nil, ctx, &publictool.ExecutionBlockerError{Tool: name, Reason: "command matches a blocked dangerous pattern: " + reason}
 			}
+			destructiveReason = destructiveConfirmReason(commandRequest.Command)
 		}
 	}
 	if control, ok := registeredTool.(CommandControlTool); ok {
@@ -109,15 +107,66 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 			return nil, ctx, err
 		}
 		pathGrant = grant
+		if err := r.checkFileToolBoundary(ctx, arguments, metadata); err != nil {
+			return nil, ctx, err
+		}
 	}
-	var fingerprint = r.executionFingerprint(registeredTool, mode)
+	var planSandboxUnavailableReason string
+	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionCommand {
+		if _, isControl := registeredTool.(CommandControlTool); !isControl {
+			cmdTool, isCmdTool := registeredTool.(CommandTool)
+			if !isCmdTool || !cmdTool.supportsReadOnlySandbox() {
+				planSandboxUnavailableReason = fmt.Sprintf("tool %q requires an active OS read-only, network-isolated sandbox in Plan mode", name)
+			} else if mode != PermissionModeReadOnly {
+				ctx = publictool.WithPlanReadOnlyShell(ctx, true)
+			}
+		}
+	}
+	fingerprint := r.executionFingerprint(registeredTool, mode)
 	permissionRequest := PermissionRequest{
 		Tool: name, AgentID: model.AgentIDFromContext(ctx), Arguments: append(json.RawMessage(nil), arguments...), Metadata: metadata,
-		PathGrant:   pathGrant,
-		Fingerprint: fingerprint,
+		PathGrant:                    pathGrant,
+		Fingerprint:                  fingerprint,
+		RequireExplicitConfirmation:  destructiveReason != "",
+		PlanSandboxUnavailableReason: planSandboxUnavailableReason,
+	}
+	if destructiveReason != "" {
+		if PlanModeFromContext(ctx) {
+			permissionRequest.AutoReviewReason = "Irreversible destructive commands are not allowed in Plan mode: " + destructiveReason
+		} else {
+			permissionRequest.AutoReviewReason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason
+		}
 	}
 	if err := permissions.authorize(ctx, permissionRequest); err != nil {
 		return nil, ctx, err
+	}
+	if cmdTool, isCmdTool := registeredTool.(CommandTool); isCmdTool {
+		if PlanModeFromContext(ctx) {
+			ctx = publictool.WithPlanReadOnlyShell(ctx, true)
+		}
+		workspace := cmdTool.Workspace
+		if cmdTool.workspace != nil && cmdTool.workspace.root != nil {
+			if resolved, err := cmdTool.workspace.resolvedPath(); err == nil {
+				workspace = resolved
+			}
+		} else if resolved, err := canonicalWorkspace(workspace); err == nil {
+			workspace = resolved
+		}
+		policy, err := buildEffectiveCommandSandboxPolicy(
+			ctx,
+			workspace,
+			firstNonEmptyString(cmdTool.StateDir, r.stateDir),
+			cmdTool.ProtectedPaths,
+			cmdTool.CommandToolchainPaths,
+			cmdTool.supportsReadOnlySandbox(),
+		)
+		if err != nil {
+			if publictool.NoInteractiveDecisions(ctx) {
+				return nil, ctx, &publictool.ExecutionBlockerError{Tool: name, Reason: err.Error()}
+			}
+			return nil, ctx, err
+		}
+		ctx = withEffectiveSandboxPolicy(ctx, policy)
 	}
 	if pathGrant != nil {
 		ctx = WithApprovedPathGrant(ctx, *pathGrant)
@@ -305,6 +354,17 @@ func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.Out
 	if disposition == permissionDenied {
 		return false
 	}
+	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionWorkspaceWrite {
+		return false
+	}
+	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionCommand && mode != PermissionModeReadOnly {
+		if _, isControl := registeredTool.(CommandControlTool); !isControl {
+			cmdTool, isCmdTool := registeredTool.(CommandTool)
+			if !isCmdTool || !cmdTool.supportsReadOnlySandbox() {
+				return false
+			}
+		}
+	}
 	args := json.RawMessage(call.Arguments)
 	if pathPolicy != nil {
 		grant, err := pathPolicy.PathAccessRequest(ctx, args)
@@ -318,6 +378,14 @@ func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.Out
 		}
 	}
 	if disposition == permissionNeedsApproval {
+		planSandboxedCommand := false
+		if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionCommand && mode != PermissionModeReadOnly {
+			if cmdTool, ok := registeredTool.(CommandTool); ok && cmdTool.supportsReadOnlySandbox() {
+				planSandboxedCommand = true
+			} else if _, isControl := registeredTool.(CommandControlTool); !isControl {
+				return false
+			}
+		}
 		req := PermissionRequest{
 			Tool:        call.Name,
 			AgentID:     model.AgentIDFromContext(ctx),
@@ -330,8 +398,18 @@ func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.Out
 		if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(req.Tool, req.Arguments, req.Fingerprint) {
 			sessionApproved = true
 		}
-		if !planApproved && !sessionApproved {
+		if !planApproved && !sessionApproved && !planSandboxedCommand {
 			return false
+		}
+	}
+	if metadata.PermissionClass == model.ToolPermissionCommand {
+		var commandRequest struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(args, &commandRequest) == nil && commandRequest.Command != "" {
+			if destructiveConfirmReason(commandRequest.Command) != "" {
+				return false
+			}
 		}
 	}
 	return true
@@ -365,6 +443,49 @@ func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool,
 		}
 	}
 	return next(ctx, inv)
+}
+
+func (r *Registry) checkFileToolBoundary(ctx context.Context, arguments json.RawMessage, metadata model.ToolMetadata) error {
+	if r == nil {
+		return nil
+	}
+	var workspace string
+	if r.workspaceRoot != nil && r.workspaceRoot.root != nil {
+		workspace = r.workspaceRoot.root.Name()
+	}
+	rawPath, err := extractTargetPathArgument(arguments)
+	if err != nil {
+		return nil
+	}
+	kind := pathFile
+	if metadata.PermissionClass == model.ToolPermissionWorkspaceRead && rawPath == "" {
+		kind = pathDirectory
+	}
+	targetAbs, err := resolveRequestedFileTarget(workspace, rawPath, kind)
+	if err != nil {
+		return nil
+	}
+	if metadata.PermissionClass == model.ToolPermissionWorkspaceWrite {
+		protected := r.currentProtectedPaths(workspace).FileWrite
+		if matched, ok := IsProtectedWriteTarget(targetAbs, protected); ok {
+			return protectedWriteError(rawPath, matched)
+		}
+	}
+	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionWorkspaceRead {
+		if matched, ok := IsSensitiveCredentialPath(targetAbs); ok {
+			return fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed in Plan mode", rawPath, matched)
+		}
+	}
+	return nil
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func toolCallOutput(ctx context.Context, callID string, result Result) model.InputFunctionCallOutput {

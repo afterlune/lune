@@ -126,17 +126,18 @@ type PendingQuestion struct {
 
 // PendingApproval describes a durable tool approval wait captured in a checkpoint.
 type PendingApproval struct {
-	ID               string
-	AgentID          string
-	RunID            string
-	InvocationID     string
-	CallID           string
-	ExecutionID      string
-	Tool             string
-	Arguments        json.RawMessage
-	PathGrant        *publictool.PathGrant
-	AutoReviewReason string
-	Fingerprint      string
+	ID                          string
+	AgentID                     string
+	RunID                       string
+	InvocationID                string
+	CallID                      string
+	ExecutionID                 string
+	Tool                        string
+	Arguments                   json.RawMessage
+	PathGrant                   *publictool.PathGrant
+	AutoReviewReason            string
+	Fingerprint                 string
+	RequireExplicitConfirmation bool
 }
 
 // PendingSubagentDispatch describes a durable async subagent dispatch wait

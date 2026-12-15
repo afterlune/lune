@@ -77,6 +77,9 @@ func handleCLIApprovalKey(ctx context.Context, runtime cliRuntime, request core.
 			decisionText = "Allowed this call once; the directory is not remembered for the session."
 		}
 	case '2', 's':
+		if request.RequireExplicitConfirmation {
+			return false, nil
+		}
 		decision = publictool.ApprovalAllowSession
 		if request.PathGrant != nil {
 			decisionText = "Granted directory access for this session."
@@ -107,6 +110,10 @@ func formatCLIToolApproval(request core.ApprovalRequest, workspace string) strin
 		if request.PathGrant.Access == publictool.PathReadWrite {
 			access = "read and write"
 		}
+		if request.RequireExplicitConfirmation {
+			return fmt.Sprintf("Confirm irreversible operation with %s access to %s?%s\nPress 1/Y to allow once, 3/N to deny, or Esc to interrupt the task.",
+				access, cleanCLIInlineText(request.PathGrant.Path), autoReview)
+		}
 		return fmt.Sprintf("Grant %s access to %s and its subdirectories?%s\nPress 1/Y to allow this call once, 2/S to grant for this session, 3/N to deny, or Esc to interrupt the task.",
 			access, cleanCLIInlineText(request.PathGrant.Path), autoReview)
 	}
@@ -119,6 +126,10 @@ func formatCLIToolApproval(request core.ApprovalRequest, workspace string) strin
 		_ = json.Unmarshal(args["command"], &command)
 		details = "\nCommand: " + cleanCLIInlineText(command)
 		warning = "\nCore runs commands inside the operating system sandbox."
+	}
+	if request.RequireExplicitConfirmation {
+		return fmt.Sprintf("Confirm irreversible destructive operation: %s?%s%s%s\nPress 1/Y to allow once, 3/N to deny, or Esc to interrupt the task.",
+			cliApprovalSummary(request, workspace), autoReview, details, warning)
 	}
 	return fmt.Sprintf("Allow %s once?%s%s%s\nPress 1/Y to approve once, 2/S to allow for session, 3/N to deny, or Esc to interrupt the task.",
 		cliApprovalSummary(request, workspace), autoReview, details, warning)

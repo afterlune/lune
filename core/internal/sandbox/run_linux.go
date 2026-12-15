@@ -31,11 +31,28 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 	if err != nil {
 		return fmt.Errorf("locate sandbox helper: %w", err)
 	}
-	encoded, err := json.Marshal(HelperRequest{ProtocolVersion: HelperProtocolVersion, CommandRequest: request})
+	info := detectLinuxSandbox()
+	wire := HelperRequest{ProtocolVersion: HelperProtocolVersion, CommandRequest: request}
+	var command *exec.Cmd
+	if info.BwrapAvailable {
+		paths, err := resolveSandboxPaths(request)
+		if err != nil {
+			return err
+		}
+		bwrapArgs, err := buildBwrapArgs(self, request, paths)
+		if err != nil {
+			return err
+		}
+		wire.NetNSIsolated = !request.Sandbox.Network
+		wire.MountNSActive = true
+		command = exec.CommandContext(ctx, info.BwrapPath, bwrapArgs...)
+	} else {
+		command = exec.CommandContext(ctx, self, "exec")
+	}
+	encoded, err := json.Marshal(wire)
 	if err != nil {
 		return fmt.Errorf("encode sandbox child request: %w", err)
 	}
-	command := exec.CommandContext(ctx, self, "exec")
 	command.Stdin = bytes.NewReader(append(encoded, '\n'))
 	command.Stdout, command.Stderr = output, output
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
@@ -63,7 +80,11 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 	return nil
 }
 
-func runChild(request publictool.CommandRequest) error {
+func platformDiagnostics() DiagnosticsInfo {
+	return detectLinuxSandbox()
+}
+
+func runChild(request publictool.CommandRequest, netNSIsolated, mountNSActive bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	paths, err := resolveSandboxPaths(request)
@@ -73,7 +94,7 @@ func runChild(request publictool.CommandRequest) error {
 	if err := os.Chdir(paths.Workspace); err != nil {
 		return fmt.Errorf("enter sandbox workspace: %w", err)
 	}
-	if err := applyLandlock(request.Sandbox, paths.Workspace, paths.TempDir, paths.CacheDir); err != nil {
+	if err := applyLandlock(request.Sandbox, paths.Workspace, paths.TempDir, paths.CacheDir, mountNSActive); err != nil {
 		return fmt.Errorf("install Landlock policy: %w", err)
 	}
 	if err := installSeccomp(request.Sandbox.Network); err != nil {
@@ -85,7 +106,15 @@ func runChild(request publictool.CommandRequest) error {
 	return nil
 }
 
-func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir string) error {
+func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir string, mountNSActive bool) error {
+	if err := validateReadOnlySandboxPolicy(policy); err != nil {
+		return err
+	}
+	if policy.ReadOnlyWorkspace && !mountNSActive && len(policy.DeniedReadPaths) > 0 {
+		if err := ensureLandlockDoesNotExposeDenied(workspace, policy.Grants, policy.DeniedReadPaths); err != nil {
+			return err
+		}
+	}
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, landlockCreateRulesetVersion)
 	if errno != 0 {
 		return fmt.Errorf("Landlock is unavailable: %w", errno)
@@ -118,15 +147,17 @@ func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir
 		if cacheDir != "" {
 			paths[cacheDir] = readWrite
 		}
-		for _, path := range linuxRuntimeReadPaths() {
+		for _, path := range linuxRuntimeReadPaths(policy.IsolateHostRuntime || !policy.Network) {
 			paths[path] = readOnly
 			if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
 				paths[resolved] = readOnly
 			}
 		}
-		if resolvedResolv, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil {
-			paths[resolvedResolv] = readOnly
-			paths[filepath.Dir(resolvedResolv)] = readOnly
+		if policy.Network {
+			if resolvedResolv, err := filepath.EvalSymlinks("/etc/resolv.conf"); err == nil {
+				paths[resolvedResolv] = readOnly
+				paths[filepath.Dir(resolvedResolv)] = readOnly
+			}
 		}
 		paths["/dev/null"] = readWrite
 	} else {
@@ -219,12 +250,38 @@ func addLandlockPathRule(ruleset int, path string, access uint64) error {
 	return nil
 }
 
-func linuxRuntimeReadPaths() []string {
-	return []string{
+func linuxRuntimeReadPaths(isolateHostRuntime bool) []string {
+	paths := []string{
 		"/usr", "/usr/local", "/bin", "/sbin", "/lib", "/lib64", "/opt",
-		"/etc", "/run", "/var/run", "/mnt/wsl", "/var/lib/apt", "/var/cache",
+		"/etc", "/mnt/wsl", "/var/lib/apt", "/var/cache",
 		"/dev/null", "/dev/zero", "/dev/random", "/dev/urandom",
 	}
+	if !isolateHostRuntime {
+		paths = append(paths, "/run", "/var/run")
+	}
+	return paths
+}
+
+func ensureLandlockDoesNotExposeDenied(workspace string, grants []publictool.PathGrant, deniedPaths []string) error {
+	exposedRoots := []string{canonicalizeSandboxPath(workspace)}
+	for _, grant := range grants {
+		exposedRoots = append(exposedRoots, canonicalizeSandboxPath(grant.Path))
+	}
+	for _, denied := range deniedPaths {
+		canonDenied := canonicalizeSandboxPath(denied)
+		if canonDenied == "" {
+			continue
+		}
+		for _, root := range exposedRoots {
+			if root == "" {
+				continue
+			}
+			if sandboxPathWithin(root, canonDenied) || sandboxPathWithin(canonDenied, root) {
+				return fmt.Errorf("Plan shell cannot expose %q overlapping sensitive credential path %q without Bubblewrap mount isolation", root, canonDenied)
+			}
+		}
+	}
+	return nil
 }
 
 func installSeccomp(network bool) error {

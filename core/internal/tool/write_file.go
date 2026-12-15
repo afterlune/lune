@@ -16,8 +16,10 @@ const writeFileSchema = `{"type":"object","properties":{"path":{"type":"string",
 
 // WriteFileTool creates or replaces a file inside the workspace.
 type WriteFileTool struct {
-	Workspace string
-	workspace *workspaceIdentity
+	Workspace      string
+	workspace      *workspaceIdentity
+	StateDir       string
+	ProtectedPaths []string
 }
 
 func (WriteFileTool) Definition() model.FunctionTool {
@@ -43,6 +45,10 @@ func (t WriteFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	resolved, err := resolveToolPath(workspaceRoot.Name(), args.Path, pathFile, false)
 	if err != nil {
 		return Result{Err: err}
+	}
+	protected := append(ResolveProtectedPaths(workspaceRoot.Name(), t.StateDir).FileWrite, t.ProtectedPaths...)
+	if matched, ok := IsProtectedWriteTarget(resolved.absolute, protected); ok {
+		return Result{Err: protectedWriteError(args.Path, matched)}
 	}
 	root, closeRoot, relative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathReadWrite)
 	if err != nil {

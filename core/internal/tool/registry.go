@@ -37,6 +37,8 @@ type Registry struct {
 	interceptors    []publictool.Interceptor
 	permissions     *permissionSettings
 	workspaceRoot   *workspaceIdentity
+	stateDir        string
+	protectedPaths  ProtectedPathSet
 	// allowLocalCommands mirrors the host's sandbox bypass, so approvals granted
 	// with the OS sandbox active are not reused once it is disabled.
 	allowLocalCommands    bool
@@ -119,6 +121,7 @@ type RegistryOptions struct {
 	CommandExecutor       publictool.CommandExecutor
 	SandboxHelperPath     string
 	CommandToolchainPaths []string
+	StateDir              string
 	AllowLocalCommands    bool
 	ImageMaxBytes         int64
 	CommandOutputMaxLines int
@@ -726,4 +729,17 @@ func (r *Registry) CommandOutputMaxLines() int {
 		return 0
 	}
 	return int(r.commandOutputMaxLines.Load())
+}
+
+func (r *Registry) currentProtectedPaths(workspace string) ProtectedPathSet {
+	if workspace == "" && r != nil && r.workspaceRoot != nil && r.workspaceRoot.root != nil {
+		workspace = r.workspaceRoot.root.Name()
+	}
+	if workspace != "" {
+		return ResolveProtectedPaths(workspace, r.stateDir)
+	}
+	if r != nil {
+		return r.protectedPaths
+	}
+	return ProtectedPathSet{}
 }

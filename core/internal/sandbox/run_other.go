@@ -14,6 +14,10 @@ func runPlatform(context.Context, publictool.CommandRequest, io.Writer) error {
 	return errors.New("kernel command sandbox is supported only on Windows, Linux, and macOS")
 }
 
-func runChild(publictool.CommandRequest) error {
+func platformDiagnostics() DiagnosticsInfo {
+	return DiagnosticsInfo{Backend: "unsupported"}
+}
+
+func runChild(publictool.CommandRequest, bool, bool) error {
 	return errors.New("sandbox child mode is supported only on Linux")
 }

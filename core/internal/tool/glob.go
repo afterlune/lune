@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -59,6 +60,14 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
+	planMode := PlanModeFromContext(ctx)
+	var credMatcher sensitiveCredentialMatcher
+	if planMode {
+		credMatcher = newSensitiveCredentialMatcher()
+		if matched, ok := credMatcher.Matches(resolved.absolute, true); ok {
+			return Result{Err: fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed in Plan mode", args.Path, matched)}
+		}
+	}
 	root, closeRoot, baseRelative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathRead)
 	if err != nil {
 		return Result{Err: err}
@@ -74,7 +83,15 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	nextOffset := page.offset
 	more := false
 	scanLimited := false
-	err = walkWorkspaceFrom(ctx, root.FS(), baseWalk, func(name string, entry fs.DirEntry) error {
+	var skipSensitive func(string, fs.DirEntry) bool
+	if planMode {
+		skipSensitive = func(name string, entry fs.DirEntry) bool {
+			absPath := filepath.Join(resolved.scope, filepath.FromSlash(name))
+			_, matched := credMatcher.Matches(absPath, entry.Type()&os.ModeSymlink != 0)
+			return matched
+		}
+	}
+	err = walkWorkspaceFromFiltered(ctx, root.FS(), baseWalk, skipSensitive, func(name string, entry fs.DirEntry) error {
 		if name == baseWalk {
 			return nil
 		}

@@ -60,11 +60,18 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 	return nil
 }
 
-func runChild(publictool.CommandRequest) error {
+func platformDiagnostics() DiagnosticsInfo {
+	return DiagnosticsInfo{Backend: "seatbelt", SubpathReadOnlySupport: true}
+}
+
+func runChild(publictool.CommandRequest, bool, bool) error {
 	return errors.New("sandbox child mode is supported only on Linux")
 }
 
 func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandboxPaths) (string, error) {
+	if err := validateReadOnlySandboxPolicy(policy); err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString("(version 1)\n")
 
@@ -80,6 +87,9 @@ func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandbox
 		}
 		if !policy.Network {
 			b.WriteString("(deny network*)\n")
+		}
+		if err := appendSeatbeltProtectedReadOnly(&b, policy.ProtectedPaths); err != nil {
+			return "", err
 		}
 		return b.String(), nil
 	}
@@ -151,8 +161,62 @@ func buildSeatbeltProfile(policy publictool.SandboxPolicy, paths resolvedSandbox
 		b.WriteString("(allow network*)\n")
 		b.WriteString("(allow system-socket)\n")
 	}
+	if err := appendSeatbeltProtectedReadOnly(&b, policy.ProtectedPaths); err != nil {
+		return "", err
+	}
+	if policy.ReadOnlyWorkspace {
+		if err := appendSeatbeltDeniedRead(&b, policy.DeniedReadPaths); err != nil {
+			return "", err
+		}
+	}
 
 	return b.String(), nil
+}
+
+func appendSeatbeltProtectedReadOnly(b *strings.Builder, protected []string) error {
+	for _, path := range protected {
+		resolved, info, exists, err := resolveExistingProtectedTarget(path)
+		if err != nil {
+			return err
+		}
+		if exists {
+			if err := writeSeatbeltActionPathRule(b, "deny", "file-write*", resolved, !info.IsDir()); err != nil {
+				return err
+			}
+			continue
+		}
+		// Seatbelt supports denying writes to future paths under an existing
+		// ancestor (e.g. .git/hooks before git init).
+		canon := canonicalizeSandboxPath(path)
+		if canon != "" {
+			if err := writeSeatbeltActionPathRule(b, "deny", "file-write*", canon, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func appendSeatbeltDeniedRead(b *strings.Builder, denied []string) error {
+	for _, path := range denied {
+		resolved, info, exists, err := resolveExistingProtectedTarget(path)
+		if err != nil {
+			return err
+		}
+		if exists {
+			if err := writeSeatbeltActionPathRule(b, "deny", "file-read*", resolved, !info.IsDir()); err != nil {
+				return err
+			}
+			continue
+		}
+		canon := canonicalizeSandboxPath(path)
+		if canon != "" {
+			if err := writeSeatbeltActionPathRule(b, "deny", "file-read*", canon, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func darwinRuntimeReadPaths() []string {
@@ -171,6 +235,10 @@ func darwinRuntimeReadPaths() []string {
 }
 
 func writeSeatbeltPathRule(b *strings.Builder, operation, path string, literal bool) error {
+	return writeSeatbeltActionPathRule(b, "allow", operation, path, literal)
+}
+
+func writeSeatbeltActionPathRule(b *strings.Builder, action, operation, path string, literal bool) error {
 	quoted, err := quoteSBPLString(path)
 	if err != nil {
 		return err
@@ -179,13 +247,13 @@ func writeSeatbeltPathRule(b *strings.Builder, operation, path string, literal b
 	if literal {
 		matcher = "literal"
 	}
-	fmt.Fprintf(b, "(allow %s (%s %s))\n", operation, matcher, quoted)
+	fmt.Fprintf(b, "(%s %s (%s %s))\n", action, operation, matcher, quoted)
 	if resolved, err := filepath.EvalSymlinks(path); err == nil && resolved != path {
 		quotedResolved, err := quoteSBPLString(resolved)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(b, "(allow %s (%s %s))\n", operation, matcher, quotedResolved)
+		fmt.Fprintf(b, "(%s %s (%s %s))\n", action, operation, matcher, quotedResolved)
 	}
 	return nil
 }

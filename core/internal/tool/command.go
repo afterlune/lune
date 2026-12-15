@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -29,10 +28,12 @@ type CommandTool struct {
 	Manager               *commandruntime.Manager
 	Workspace             string
 	workspace             *workspaceIdentity
+	StateDir              string
 	Timeout               time.Duration
 	Executor              publictool.CommandExecutor
 	SandboxHelperPath     string
 	CommandToolchainPaths []string
+	ProtectedPaths        []string
 	AllowLocalCommand     bool
 	OutputMaxLines        int
 	outputMaxLinesRef     *atomic.Int64
@@ -78,6 +79,22 @@ var extremeDangerCommandPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bsystemctl\s+(?:stop|disable|mask)\s+(?:firewalld|ufw|apparmor|selinux)(?:\s|$)`),
 	regexp.MustCompile(`(?i)\b(?:rm|rmdir)\b[^;&|]*-(?:[a-z]*r[a-z]*|recursive)\b[^;&|]*(?:^|\s)(?:/|/(?:etc|boot|usr|bin|sbin|lib|lib64|var|root|proc|sys|dev)(?:/|\s|$))`),
 	regexp.MustCompile(`(?i)\b(?:remove-item|del|erase|rmdir|rd)\b[^;&|]*(?:-recurse|/s\b|--recursive)[^;&|]*(?:^|\s)(?:[a-z]:\\(?:\s|$)|[a-z]:\\(?:windows|program files(?: \(x86\))?)(?:\\|\s|$))`),
+}
+
+var destructiveConfirmCommandPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b(?:drop\s+(?:database|schema|table)|truncate\s+table)\b`),
+	regexp.MustCompile(`(?i)\bdropdb\b`),
+	regexp.MustCompile(`(?i)\b(?:flushall|flushdb)\b`),
+	regexp.MustCompile(`(?i)\bdropdatabase\s*\(|\b(?:mongosh?|mongo)\b[^;&|]*\.drop\s*\(`),
+	regexp.MustCompile(`(?i)\bprisma\s+migrate\s+reset\b`),
+	regexp.MustCompile(`(?i)\brails\s+db:(?:drop|reset|purge)\b`),
+	regexp.MustCompile(`(?i)\bartisan\s+(?:migrate:fresh|db:wipe)\b`),
+	regexp.MustCompile(`(?i)\bmanage\.py\s+flush\b`),
+	regexp.MustCompile(`(?i)\bsequelize(?:-cli)?\b[^;&|]*\bdb:drop\b`),
+	regexp.MustCompile(`(?i)\bdocker(?:\s+compose|-compose)\b[^;&|]*\bdown\b[^;&|]*(?:\s-[a-z]*v[a-z]*|\s--volumes\b)`),
+	regexp.MustCompile(`(?i)\bdocker\s+volume\s+(?:rm|remove|prune)\b`),
+	regexp.MustCompile(`(?i)\bdocker\s+system\s+prune\b[^;&|]*--volumes\b`),
+	regexp.MustCompile(`(?i)\bkubectl\s+delete\b[^;&|]*\b(?:pvc|pv|persistentvolumeclaim|persistentvolumeclaims|persistentvolume|persistentvolumes|namespace|namespaces|ns|statefulset|statefulsets|sts|deployment|deployments|deploy|all)\b`),
 }
 
 func (CommandTool) Definition() model.FunctionTool {
@@ -129,52 +146,34 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 			return Result{Err: err}
 		}
 	}
-	mode := PermissionModeFromContext(ctx)
-	if mode == "" {
-		mode = PermissionModeWorkspace
-	}
 	authorization := publictool.PlanAuthorizationFromContext(ctx)
 	if reason := extremeDangerCommandReason(args.Command); reason != "" {
 		return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: "command matches a blocked dangerous pattern: " + reason}}
 	}
+	if (PlanModeFromContext(ctx) || publictool.PlanReadOnlyShell(ctx)) && destructiveConfirmReason(args.Command) != "" {
+		reason := "irreversible destructive commands are not allowed in Plan mode: " + destructiveConfirmReason(args.Command)
+		if publictool.NoInteractiveDecisions(ctx) {
+			return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: reason}}
+		}
+		return Result{Err: errors.New(reason)}
+	}
 	if publictool.NoInteractiveDecisions(ctx) && highRiskCommandReason(args.Command) != "" && !commandApproved(args.Command, authorization.ApprovedHighRiskCommands) {
 		return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: "high-risk command is not individually approved in the plan"}}
 	}
-	sandboxMode := mode
-	if sandboxMode == PermissionModeAuto {
-		// Auto approval is resolved by the Core permission controller. Once
-		// approved, execute with the regular workspace sandbox boundaries.
-		sandboxMode = PermissionModeWorkspace
-	}
-	grants := append([]publictool.PathGrant(nil), authorization.Paths...)
-	for _, path := range t.CommandToolchainPaths {
-		grants = append(grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
-	}
-	network := true
-	readOnlyWorkspace := false
-	if sandboxMode == PermissionModeReadOnly || publictool.PlanReadOnlyShell(ctx) {
-		// This branch preserves the OS read-only, network-free sandbox capability
-		// for callers explicitly requesting a read-only shell.
-		if runtime.GOOS == "windows" {
-			// AppContainer cannot mount the workspace read-only yet, so refuse
-			// instead of silently running with write access.
-			return Result{Err: errors.New("read-only shell is not supported on Windows: the sandbox cannot make the workspace read-only")}
+	sandbox, ok := effectiveSandboxPolicyFromContext(ctx)
+	if !ok {
+		var err error
+		sandbox, err = buildEffectiveCommandSandboxPolicy(
+			ctx,
+			workspace,
+			t.StateDir,
+			t.ProtectedPaths,
+			t.CommandToolchainPaths,
+			t.supportsReadOnlySandbox(),
+		)
+		if err != nil {
+			return Result{Err: err}
 		}
-		if t.Executor == nil && IsSandboxDisabled(t.AllowLocalCommand) {
-			return Result{Err: errors.New("read-only shell requires an active OS sandbox; cannot fall back to direct execution")}
-		}
-		sandboxMode = PermissionModeWorkspace
-		network = false
-		readOnlyWorkspace = true
-	}
-	sandbox := publictool.SandboxPolicy{
-		PermissionMode: string(sandboxMode), Workspace: workspace, Grants: grants,
-		CommandToolchainPaths: append([]string(nil), t.CommandToolchainPaths...),
-		Network:               network,
-		ReadOnlyWorkspace:     readOnlyWorkspace,
-	}
-	if mode == PermissionModeFullAccess {
-		sandbox.HomeDir, _ = os.UserHomeDir()
 	}
 	request := publictool.CommandRequest{Command: args.Command, Workspace: workspace, InvocationID: publictool.InvocationID(ctx), Background: args.Background, Sandbox: sandbox}
 	if t.Manager != nil {
@@ -229,6 +228,28 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("run sandboxed command: %w", err)}
 	}
 	return Result{Output: modelOutput, Details: details}
+}
+
+func (t CommandTool) supportsReadOnlySandbox() bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	if t.Executor != nil {
+		if _, isDirect := t.Executor.(DirectCommandExecutor); isDirect {
+			return false
+		}
+		return true
+	}
+	return !IsSandboxDisabled(t.AllowLocalCommand)
+}
+
+func destructiveConfirmReason(command string) string {
+	for _, pattern := range destructiveConfirmCommandPatterns {
+		if pattern.MatchString(command) {
+			return "the command performs an irreversible database, volume, or cluster deletion"
+		}
+	}
+	return ""
 }
 
 func highRiskCommandReason(command string) string {

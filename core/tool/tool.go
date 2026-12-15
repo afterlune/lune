@@ -211,8 +211,15 @@ type SandboxPolicy struct {
 	// CommandToolchainPaths are host-authorized directories added to the child
 	// command search path. They remain read and execute only under the sandbox.
 	CommandToolchainPaths []string `json:"command_toolchain_paths,omitempty"`
-	Network               bool     `json:"network,omitempty"`
-	TempDir               string   `json:"temp_dir,omitempty"`
+	// ProtectedPaths are protected git metadata, configuration, and state paths
+	// mounted read-only inside sandboxes that support subpath enforcement.
+	ProtectedPaths []string `json:"protected_paths,omitempty"`
+	// DeniedReadPaths are host credential paths masked or denied inside
+	// Plan / read-only command sandboxes.
+	DeniedReadPaths    []string `json:"denied_read_paths,omitempty"`
+	Network            bool     `json:"network,omitempty"`
+	IsolateHostRuntime bool     `json:"isolate_host_runtime,omitempty"`
+	TempDir            string   `json:"temp_dir,omitempty"`
 	// CacheDir is a host-selected, workspace-scoped persistent cache directory.
 	// The Linux sandbox grants write access only to this directory.
 	CacheDir string `json:"cache_dir,omitempty"`

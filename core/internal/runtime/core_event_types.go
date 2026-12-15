@@ -183,13 +183,14 @@ type ToolRecoveryRequest struct {
 type ToolRecoveryRequiredError = agentruntime.ToolRecoveryRequiredError
 
 type ApprovalRequest struct {
-	ID               string                `json:"id"`
-	AgentID          string                `json:"agentId"`
-	Tool             string                `json:"tool"`
-	Arguments        json.RawMessage       `json:"arguments"`
-	PathGrant        *publictool.PathGrant `json:"pathGrant,omitempty"`
-	AutoReviewReason string                `json:"autoReviewReason,omitempty"`
-	Fingerprint      string                `json:"fingerprint,omitempty"`
+	ID                          string                `json:"id"`
+	AgentID                     string                `json:"agentId"`
+	Tool                        string                `json:"tool"`
+	Arguments                   json.RawMessage       `json:"arguments"`
+	PathGrant                   *publictool.PathGrant `json:"pathGrant,omitempty"`
+	AutoReviewReason            string                `json:"autoReviewReason,omitempty"`
+	Fingerprint                 string                `json:"fingerprint,omitempty"`
+	RequireExplicitConfirmation bool                  `json:"requireExplicitConfirmation,omitempty"`
 }
 
 // UserInteractionRequest is a transient server request that needs a human

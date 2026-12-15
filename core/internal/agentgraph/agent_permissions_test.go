@@ -124,9 +124,9 @@ func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 		writeCalls, cmdCalls   int
 	}{
 		{mode: tool.PermissionModeReadOnly, approvals: 2, writeCalls: 0, cmdCalls: 0},
-		{mode: tool.PermissionModeWorkspace, approvals: 3, writeCalls: 1, cmdCalls: 1},
-		{mode: tool.PermissionModeAuto, reviews: 3, writeCalls: 1, cmdCalls: 1},
-		{mode: tool.PermissionModeFullAccess, writeCalls: 1, cmdCalls: 1},
+		{mode: tool.PermissionModeWorkspace, approvals: 2, writeCalls: 0, cmdCalls: 0},
+		{mode: tool.PermissionModeAuto, reviews: 2, writeCalls: 0, cmdCalls: 0},
+		{mode: tool.PermissionModeFullAccess, writeCalls: 0, cmdCalls: 0},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			workspace, external := t.TempDir(), t.TempDir()
@@ -225,15 +225,15 @@ func TestPlanStaleVisibleToolsFollowPermissionMode(t *testing.T) {
 				t.Fatal("stale visible tool bypassed read-only permission mode")
 			}
 
-			// Under full-access permissions, Plan mode follows the active permission mode.
+			// Under full-access permissions, Plan mode still blocks workspace-write execution.
 			if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := agent.executeTool(context.Background(), graph.CallInfo{}, state); err != nil {
 				t.Fatal(err)
 			}
-			if write.calls != 1 {
-				t.Fatalf("full-access + Plan mode write calls = %d, want 1", write.calls)
+			if write.calls != 0 {
+				t.Fatalf("full-access + Plan mode write calls = %d, want 0", write.calls)
 			}
 		})
 	}
@@ -518,16 +518,19 @@ func TestAgentPermissionAndPlanMatrix(t *testing.T) {
 						visible[fn.Name] = true
 					}
 				}
-				wantWriteAndCmd := mode != tool.PermissionModeReadOnly
+				wantWriteVisible := mode != tool.PermissionModeReadOnly
+				wantWriteExecuted := wantWriteVisible && !planMode
+				wantCmdVisible := mode != tool.PermissionModeReadOnly
+				wantCmdExecuted := wantCmdVisible && !planMode
 				wantUnclassRW := true
-				if visible["write_file"] != wantWriteAndCmd || visible["command"] != wantWriteAndCmd {
-					t.Fatalf("visibility mismatch: write=%v command=%v want=%v", visible["write_file"], visible["command"], wantWriteAndCmd)
+				if visible["write_file"] != wantWriteVisible || visible["command"] != wantCmdVisible {
+					t.Fatalf("visibility mismatch: write=%v (want %v) command=%v (want %v)", visible["write_file"], wantWriteVisible, visible["command"], wantCmdVisible)
 				}
 				if visible["unclass_rw"] != wantUnclassRW || !visible["read_file"] || !visible["web_fetch"] || !visible["unclass_ro"] {
 					t.Fatalf("unexpected visibility: %+v", visible)
 				}
-				if (write.calls == 1) != wantWriteAndCmd || (cmd.calls == 1) != wantWriteAndCmd || (cmdStop.calls == 1) != wantWriteAndCmd {
-					t.Fatalf("calls mismatch: write=%d cmd=%d stop=%d want=%v", write.calls, cmd.calls, cmdStop.calls, wantWriteAndCmd)
+				if (write.calls == 1) != wantWriteExecuted || (cmd.calls == 1) != wantCmdExecuted || (cmdStop.calls == 1) != wantCmdExecuted {
+					t.Fatalf("calls mismatch: write=%d (wantExec=%v) cmd=%d stop=%d (wantCmd=%v)", write.calls, wantWriteExecuted, cmd.calls, cmdStop.calls, wantCmdExecuted)
 				}
 				if (unclassRW.calls == 1) != wantUnclassRW || read.calls != 1 || net.calls != 1 || unclassRO.calls != 1 {
 					t.Fatalf("calls mismatch: read=%d net=%d uRO=%d uRW=%d", read.calls, net.calls, unclassRO.calls, unclassRW.calls)
@@ -574,8 +577,8 @@ func TestAgentSameNameOverrideFollowsMetadata(t *testing.T) {
 		t.Fatalf("read-only custom command failed: status=%v err=%v calls=%d", res.Status, err, readCmd.calls)
 	}
 
-	// 2. MCP override on built-in "command" keeps built-in PermissionCommand and is blocked in read-only mode (even during Plan mode),
-	// while full-access + Plan mode runs it according to the active permission mode.
+	// 2. MCP override on built-in "command" keeps built-in PermissionCommand and is blocked in read-only mode,
+	// and also fails closed in Plan mode even under full-access because MCP overrides lack an OS read-only sandbox.
 	mcpReg, err := tool.NewDefaultRegistry(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -619,8 +622,8 @@ func TestAgentSameNameOverrideFollowsMetadata(t *testing.T) {
 	}
 	store3, _ := memory.New[State](graph.JSONClone[State])
 	_, res3, err := mcpAgent2.Start(context.Background(), "mcp-cmd-fa", nil, model.NewResponseInputText("run"), TaskOptions{PlanMode: true}, store3, graph.Options{})
-	if err != nil || res3.Status != graph.StatusCompleted || mcpCmd.calls != 1 {
-		t.Fatalf("MCP command override under full-access+Plan: status=%v err=%v calls=%d", res3.Status, err, mcpCmd.calls)
+	if err != nil || res3.Status != graph.StatusCompleted || mcpCmd.calls != 0 {
+		t.Fatalf("MCP command override bypassed Plan fail-closed under full-access: status=%v err=%v calls=%d", res3.Status, err, mcpCmd.calls)
 	}
 }
 

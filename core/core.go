@@ -9,6 +9,7 @@ import (
 	"github.com/afterlune/lune/core/internal/mcpapi"
 	"github.com/afterlune/lune/core/internal/modeldefaults"
 	coreruntime "github.com/afterlune/lune/core/internal/runtime"
+	"github.com/afterlune/lune/core/internal/sandbox"
 	runtimetool "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
@@ -396,4 +397,12 @@ var ErrUpgradeRequired = coreruntime.ErrUpgradeRequired
 
 func UpgradeState(ctx context.Context, stateDir string) (UpgradeReport, error) {
 	return coreruntime.UpgradeState(ctx, stateDir)
+}
+
+// SandboxDiagnostics describes the active OS sandbox backend and fallback status.
+type SandboxDiagnostics = sandbox.DiagnosticsInfo
+
+// InspectSandbox returns capability diagnostics for the current OS sandbox.
+func InspectSandbox() SandboxDiagnostics {
+	return sandbox.Diagnostics()
 }

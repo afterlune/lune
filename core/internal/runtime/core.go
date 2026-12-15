@@ -341,7 +341,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		return nil, err
 	}
 	registry, err := registryFactory(workspace, tool.RegistryOptions{
-		Tools: hostTools, CommandExecutor: executor, AllowLocalCommands: config.AllowLocalCommand,
+		Tools: hostTools, CommandExecutor: executor, StateDir: stateDir, AllowLocalCommands: config.AllowLocalCommand,
 		SandboxHelperPath: config.SandboxHelperPath, CommandToolchainPaths: config.CommandToolchainPaths,
 		ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(), CommandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines, Logger: logger,
 	})

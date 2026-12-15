@@ -18,8 +18,24 @@ const HelperProtocolVersion = 2
 
 // HelperRequest fails closed with old helpers that reject unknown JSON fields.
 type HelperRequest struct {
-	ProtocolVersion int `json:"helper_protocol_version"`
+	ProtocolVersion int  `json:"helper_protocol_version"`
+	NetNSIsolated   bool `json:"net_ns_isolated,omitempty"`
+	MountNSActive   bool `json:"mount_ns_active,omitempty"`
 	publictool.CommandRequest
+}
+
+// DiagnosticsInfo describes the active OS sandbox backend and any fallback state.
+type DiagnosticsInfo struct {
+	Backend                string `json:"backend"`
+	BwrapAvailable         bool   `json:"bwrap_available,omitempty"`
+	BwrapPath              string `json:"bwrap_path,omitempty"`
+	BwrapUnavailableReason string `json:"bwrap_unavailable_reason,omitempty"`
+	SubpathReadOnlySupport bool   `json:"subpath_read_only_support,omitempty"`
+}
+
+// Diagnostics returns runtime capability information for the current OS sandbox.
+func Diagnostics() DiagnosticsInfo {
+	return platformDiagnostics()
 }
 
 // Run executes a serialized command request in a platform sandbox. Linux uses
@@ -50,8 +66,14 @@ func RunContext(ctx context.Context, request publictool.CommandRequest, output i
 // RunChild is the internal exec mode used by the Linux supervisor after it has
 // established the process group. Successful execution replaces the process.
 func RunChild(request publictool.CommandRequest) error {
+	return RunChildWithOptions(request, false, false)
+}
+
+// RunChildWithOptions runs the sandboxed child process, preserving outer
+// network- and mount-namespace isolation state when invoked under Bubblewrap.
+func RunChildWithOptions(request publictool.CommandRequest, netNSIsolated, mountNSActive bool) error {
 	if request.Command == "" || request.Workspace == "" {
 		return errors.New("sandbox child command and workspace are required")
 	}
-	return runChild(request)
+	return runChild(request, netNSIsolated, mountNSActive)
 }

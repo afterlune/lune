@@ -45,6 +45,16 @@ func walkWorkspace(ctx context.Context, root *os.Root, visit func(string, fs.Dir
 }
 
 func walkWorkspaceFrom(ctx context.Context, filesystem fs.FS, start string, visit func(string, fs.DirEntry) error) error {
+	return walkWorkspaceFromFiltered(ctx, filesystem, start, nil, visit)
+}
+
+func walkWorkspaceFromFiltered(
+	ctx context.Context,
+	filesystem fs.FS,
+	start string,
+	skip func(string, fs.DirEntry) bool,
+	visit func(string, fs.DirEntry) error,
+) error {
 	visited := 0
 	err := fs.WalkDir(filesystem, start, func(filePath string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -55,6 +65,12 @@ func walkWorkspaceFrom(ctx context.Context, filesystem fs.FS, start string, visi
 		}
 		if filePath != start && entry.IsDir() && isIgnoredDir(entry.Name()) {
 			return fs.SkipDir
+		}
+		if filePath != start && skip != nil && skip(filePath, entry) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if visited == maxWalkEntries {
 			return errWalkLimit

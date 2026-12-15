@@ -84,13 +84,14 @@ func approvalRequestFromPending(pending agentruntime.PendingApproval) ApprovalRe
 		grant = &copyGrant
 	}
 	return ApprovalRequest{
-		ID:               pending.ID,
-		AgentID:          pending.AgentID,
-		Tool:             pending.Tool,
-		Arguments:        append(json.RawMessage(nil), pending.Arguments...),
-		PathGrant:        grant,
-		AutoReviewReason: pending.AutoReviewReason,
-		Fingerprint:      pending.Fingerprint,
+		ID:                          pending.ID,
+		AgentID:                     pending.AgentID,
+		Tool:                        pending.Tool,
+		Arguments:                   append(json.RawMessage(nil), pending.Arguments...),
+		PathGrant:                   grant,
+		AutoReviewReason:            pending.AutoReviewReason,
+		Fingerprint:                 pending.Fingerprint,
+		RequireExplicitConfirmation: pending.RequireExplicitConfirmation,
 	}
 }
 
@@ -115,7 +116,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 				pending.pathGrants.Add(*pending.request.PathGrant)
 			}
 		}
-		if decision == publictool.ApprovalAllowSession && pending.request.PathGrant == nil && pending.request.Tool != "" {
+		if decision == publictool.ApprovalAllowSession && !pending.request.RequireExplicitConfirmation && pending.request.PathGrant == nil && pending.request.Tool != "" {
 			item := publictool.SessionApproval{
 				Tool:        pending.request.Tool,
 				Arguments:   tool.NormalizeArguments(pending.request.Arguments),
@@ -151,7 +152,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 		return fmt.Errorf("approval request %q is no longer pending in this session", id)
 	}
 	var mutate func(json.RawMessage) (json.RawMessage, error)
-	if decision == publictool.ApprovalAllowSession {
+	if decision == publictool.ApprovalAllowSession && !target.RequireExplicitConfirmation {
 		// The store invokes this only for the winning decision. A rejected or
 		// repeated decision must not change the session's grants.
 		mutate = func(previous json.RawMessage) (json.RawMessage, error) {
@@ -521,13 +522,14 @@ func (c *Core) requestApprovalDecision(ctx context.Context, request tool.Permiss
 		pathGrant = &grant
 	}
 	approval := ApprovalRequest{
-		ID:               id,
-		AgentID:          request.AgentID,
-		Tool:             request.Tool,
-		Arguments:        append(json.RawMessage(nil), request.Arguments...),
-		PathGrant:        pathGrant,
-		AutoReviewReason: request.AutoReviewReason,
-		Fingerprint:      request.Fingerprint,
+		ID:                          id,
+		AgentID:                     request.AgentID,
+		Tool:                        request.Tool,
+		Arguments:                   append(json.RawMessage(nil), request.Arguments...),
+		PathGrant:                   pathGrant,
+		AutoReviewReason:            request.AutoReviewReason,
+		Fingerprint:                 request.Fingerprint,
+		RequireExplicitConfirmation: request.RequireExplicitConfirmation,
 	}
 	c.approvals[id] = pendingApproval{
 		response:         response,
@@ -590,7 +592,11 @@ func (c *Core) autoReviewToolRequest(ctx context.Context, request tool.Permissio
 	reviewCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
+	planMode := tool.PlanModeFromContext(ctx)
 	var sb strings.Builder
+	if planMode {
+		sb.WriteString("Mode: Plan (non-mutating planning)\n")
+	}
 	sb.WriteString("Tool: ")
 	sb.WriteString(request.Tool)
 	if !c.workspaceLess {
@@ -607,12 +613,20 @@ func (c *Core) autoReviewToolRequest(ctx context.Context, request tool.Permissio
 		sb.WriteString(fmt.Sprintf("Path Grant Request: Path=%q, Access=%q\n", request.PathGrant.Path, request.PathGrant.Access))
 	}
 
+	instructions := "Review this tool invocation for automatic approval. " +
+		"Evaluate whether the requested tool operation is standard, benign, and safe to execute automatically (such as standard test runs, builds, file inspections within workspace), or if it carries risk (destructive actions outside workspace, dangerous command execution like rm -rf, git push --force, system alterations, privilege escalation, credential access, or unverified external access). " +
+		"If information is insufficient or you are uncertain, you MUST decide \"ask_user\". " +
+		"Respond ONLY with a JSON object: {\"decision\": \"approve\"|\"ask_user\", \"reason\": \"...\"}."
+	if planMode {
+		instructions = "Review this tool invocation for automatic approval during Plan mode. " +
+			"Plan mode allows ONLY non-mutating exploration, inspection, and verification (such as read-only network/HTTP GET checks like curl /readyz, read-only container or service inspection like docker inspect/ps/logs, or read-only directory/web lookups). " +
+			"You MUST decide \"ask_user\" for any operation that writes or modifies workspace or host files, mutates containers, databases, or remote services (such as HTTP POST/PUT/DELETE, docker run/exec/rm, git commit/push, package installs, formatters, or codegen), executes inline scripts that could mutate state, accesses credentials, or is uncertain. " +
+			"Respond ONLY with a JSON object: {\"decision\": \"approve\"|\"ask_user\", \"reason\": \"...\"}."
+	}
+
 	modelReq := model.ModelRequest{
-		Instructions: "Review this tool invocation for automatic approval. " +
-			"Evaluate whether the requested tool operation is standard, benign, and safe to execute automatically (such as standard test runs, builds, file inspections within workspace), or if it carries risk (destructive actions outside workspace, dangerous command execution like rm -rf, git push --force, system alterations, privilege escalation, credential access, or unverified external access). " +
-			"If information is insufficient or you are uncertain, you MUST decide \"ask_user\". " +
-			"Respond ONLY with a JSON object: {\"decision\": \"approve\"|\"ask_user\", \"reason\": \"...\"}.",
-		Input: model.NewResponseInputText(sb.String()),
+		Instructions: instructions,
+		Input:        model.NewResponseInputText(sb.String()),
 	}
 	reviewCtx = model.WithUsagePurpose(reviewCtx, model.UsagePurposeValidation)
 	resp, err := client.CreateResponse(reviewCtx, modelReq)

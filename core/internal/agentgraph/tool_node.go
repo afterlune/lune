@@ -267,13 +267,14 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 					pathGrant = &grant
 				}
 				state.PendingApproval = &PendingToolApproval{
-					CallID:           call.CallID,
-					AgentID:          approvalErr.Request.AgentID,
-					Tool:             approvalErr.Request.Tool,
-					Arguments:        append(json.RawMessage(nil), approvalErr.Request.Arguments...),
-					PathGrant:        pathGrant,
-					AutoReviewReason: approvalErr.Request.AutoReviewReason,
-					Fingerprint:      approvalErr.Request.Fingerprint,
+					CallID:                      call.CallID,
+					AgentID:                     approvalErr.Request.AgentID,
+					Tool:                        approvalErr.Request.Tool,
+					Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
+					PathGrant:                   pathGrant,
+					AutoReviewReason:            approvalErr.Request.AutoReviewReason,
+					Fingerprint:                 approvalErr.Request.Fingerprint,
+					RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
 				}
 				state.ApprovalDecision = ""
 				state.ApprovalDecisionReady = false
@@ -376,13 +377,14 @@ func (a *Agent) executeReadOnlyBatch(ctx context.Context, info graph.CallInfo, s
 					pathGrant = &grant
 				}
 				state.PendingApproval = &PendingToolApproval{
-					CallID:           batch[i].CallID,
-					AgentID:          approvalErr.Request.AgentID,
-					Tool:             approvalErr.Request.Tool,
-					Arguments:        append(json.RawMessage(nil), approvalErr.Request.Arguments...),
-					PathGrant:        pathGrant,
-					AutoReviewReason: approvalErr.Request.AutoReviewReason,
-					Fingerprint:      approvalErr.Request.Fingerprint,
+					CallID:                      batch[i].CallID,
+					AgentID:                     approvalErr.Request.AgentID,
+					Tool:                        approvalErr.Request.Tool,
+					Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
+					PathGrant:                   pathGrant,
+					AutoReviewReason:            approvalErr.Request.AutoReviewReason,
+					Fingerprint:                 approvalErr.Request.Fingerprint,
+					RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
 				}
 				state.ApprovalDecision = ""
 				state.ApprovalDecisionReady = false

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -49,6 +52,14 @@ func (t ListDirTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
+	planMode := PlanModeFromContext(ctx)
+	var credMatcher sensitiveCredentialMatcher
+	if planMode {
+		credMatcher = newSensitiveCredentialMatcher()
+		if matched, ok := credMatcher.Matches(resolved.absolute, true); ok {
+			return Result{Err: fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed in Plan mode", args.Path, matched)}
+		}
+	}
 	root, closeRoot, relative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathRead)
 	if err != nil {
 		return Result{Err: err}
@@ -69,13 +80,33 @@ func (t ListDirTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if !openedInfo.IsDir() {
 		return Result{Err: errors.New("path is not a directory")}
 	}
-	entries, err := directoryFile.ReadDir(maxDirectoryEntries + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return Result{Err: fmt.Errorf("list directory: %w", err)}
-	}
-	scanLimited := len(entries) > maxDirectoryEntries
-	if scanLimited {
-		entries = entries[:maxDirectoryEntries]
+	var entries []fs.DirEntry
+	scanLimited := false
+	const dirReadBatchSize = 512
+	for {
+		if err := ctx.Err(); err != nil {
+			return Result{Err: fmt.Errorf("list_dir stopped: %w", err)}
+		}
+		batch, readErr := directoryFile.ReadDir(dirReadBatchSize)
+		for _, entry := range batch {
+			if planMode {
+				entryAbs := filepath.Join(resolved.absolute, entry.Name())
+				if _, ok := credMatcher.Matches(entryAbs, entry.Type()&os.ModeSymlink != 0); ok {
+					continue
+				}
+			}
+			if len(entries) >= maxDirectoryEntries {
+				scanLimited = true
+				break
+			}
+			entries = append(entries, entry)
+		}
+		if scanLimited || errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return Result{Err: fmt.Errorf("list directory: %w", readErr)}
+		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	if err := ctx.Err(); err != nil {

@@ -573,8 +573,12 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 	cardStyle := panelCardStyle(width)
 
 	var lines []string
+	titleText := "Tool Approval Required"
+	if approval.Request.RequireExplicitConfirmation {
+		titleText = "Destructive Action Confirmation Required"
+	}
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.WarningAmber)).
-		Render("Tool Approval Required")
+		Render(titleText)
 	lines = append(lines, title)
 
 	if approval.Request.AutoReviewReason != "" {
@@ -619,6 +623,11 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 		onceLabel = "1. Allow this call once"
 	}
 	options := []string{onceLabel, sessionLabel, "3. Deny"}
+	hintText := "\n1/y allow once · 2/s allow for session · 3/n/esc deny"
+	if approval.Request.RequireExplicitConfirmation {
+		options = []string{"1. Allow this command once", "2. Deny"}
+		hintText = "\n1/y allow once · 2/3/n/esc deny (session memory disabled)"
+	}
 	for i, opt := range options {
 		marker := "  "
 		if i == approval.Selected {
@@ -631,7 +640,6 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 		}
 	}
 
-	hintText := "\n1/y allow once · 2/s allow for session · 3/n/esc deny"
 	hint := styleTextMuted().Render(hintText)
 	lines = append(lines, hint)
 

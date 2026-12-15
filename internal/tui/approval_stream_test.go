@@ -71,6 +71,10 @@ func TestApprovalOutsideFullAccessAlwaysShowsCard(t *testing.T) {
 	if m.approveWithoutCard(core.ApprovalRequest{ID: "approval-1", Tool: "command"}) {
 		t.Fatal("workspace mode must never auto-approve a tool call")
 	}
+	m.permissionMode = core.PermissionFullAccess
+	if m.approveWithoutCard(core.ApprovalRequest{ID: "approval-2", Tool: "command", RequireExplicitConfirmation: true}) {
+		t.Fatal("full-access mode must never auto-approve a request requiring explicit confirmation")
+	}
 }
 
 // TestApprovalResolutionErrorRestoresRunState covers C2: the decision is sent

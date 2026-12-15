@@ -110,16 +110,27 @@ func (m *tuiModel) resolveActiveApproval() (tea.Model, tea.Cmd) {
 	}
 	var approvalDecision publictool.ApprovalDecision
 	var decisionText string
-	switch appr.Selected {
-	case 0:
-		approvalDecision = publictool.ApprovalAllowOnce
-		decisionText = "Allowed once"
-	case 1:
-		approvalDecision = publictool.ApprovalAllowSession
-		decisionText = "Allowed for session"
-	default:
-		approvalDecision = publictool.ApprovalDeny
-		decisionText = "Denied"
+	if appr.Request.RequireExplicitConfirmation {
+		switch appr.Selected {
+		case 0:
+			approvalDecision = publictool.ApprovalAllowOnce
+			decisionText = "Confirmed once"
+		default:
+			approvalDecision = publictool.ApprovalDeny
+			decisionText = "Denied"
+		}
+	} else {
+		switch appr.Selected {
+		case 0:
+			approvalDecision = publictool.ApprovalAllowOnce
+			decisionText = "Allowed once"
+		case 1:
+			approvalDecision = publictool.ApprovalAllowSession
+			decisionText = "Allowed for session"
+		default:
+			approvalDecision = publictool.ApprovalDeny
+			decisionText = "Denied"
+		}
 	}
 	apprID := appr.Request.ID
 	toolName := appr.Request.Tool
@@ -177,6 +188,9 @@ func (m *tuiModel) finishApprovalResolution(msg approvalResolvedMsg) tea.Cmd {
 // decision; a rejection must show the card, otherwise the task would stay paused
 // with nothing on screen.
 func (m *tuiModel) approveWithoutCard(request core.ApprovalRequest) bool {
+	if request.RequireExplicitConfirmation {
+		return false
+	}
 	if m.permissionMode != core.PermissionFullAccess || m.runtime == nil || request.ID == "" {
 		return false
 	}

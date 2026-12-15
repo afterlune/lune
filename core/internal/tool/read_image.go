@@ -47,6 +47,11 @@ func (t ReadImageTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
+	if PlanModeFromContext(ctx) {
+		if matched, ok := IsSensitiveCredentialPath(resolved.absolute); ok {
+			return Result{Err: fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed in Plan mode", args.Path, matched)}
+		}
+	}
 	root, closeRoot, relative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathRead)
 	if err != nil {
 		return Result{Err: err}

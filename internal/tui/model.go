@@ -111,7 +111,7 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 	vp.SoftWrap = true
 
 	workspace := ""
-	permMode := core.PermissionFullAccess
+	permMode := core.PermissionAuto
 	currentModel := ""
 	if client != nil {
 		workspace = client.Workspace()

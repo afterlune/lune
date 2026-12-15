@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/goalcmd"
 )
 
@@ -197,9 +198,20 @@ func (m *tuiModel) renderContextDiagnostics() string {
 		lines = append(lines, "- MCP Servers: None active")
 	}
 	if m.planMode {
-		lines = append(lines, "- Plan Mode: Active (non-mutating planning; tools follow active permission mode)")
+		lines = append(lines, "- Plan Mode: Active (workspace writes blocked; commands require read-only offline OS sandbox)")
 	} else {
 		lines = append(lines, "- Plan Mode: Inactive (all permitted tools available)")
+	}
+	if sandboxDisabled || os.Getenv("LUNE_SANDBOX") == "off" || os.Getenv("LUNE_NO_SANDBOX") == "1" {
+		lines = append(lines, "- Sandbox: Disabled (--no-sandbox / LUNE_SANDBOX=off); Plan commands will fail closed")
+	} else {
+		diag := core.InspectSandbox()
+		if diag.BwrapUnavailableReason != "" {
+			lines = append(lines, fmt.Sprintf("- Sandbox: %s (Bubblewrap unavailable: %s; in-workspace protected subpaths rely on file-tool enforcement)",
+				diag.Backend, diag.BwrapUnavailableReason))
+		} else {
+			lines = append(lines, fmt.Sprintf("- Sandbox: %s", diag.Backend))
+		}
 	}
 
 	// 4. Context Window & Token Utilization

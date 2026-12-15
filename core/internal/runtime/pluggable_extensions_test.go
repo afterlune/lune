@@ -248,8 +248,8 @@ func TestPluggablePermissionPolicy(t *testing.T) {
 	policy.mu.Lock()
 	evals := append([]publictool.PermissionEvaluation(nil), policy.evaluations...)
 	policy.mu.Unlock()
-	if len(evals) != 3 {
-		t.Fatalf("policy evaluations = %d, want 3 (no double prompt on resume)", len(evals))
+	if len(evals) != 4 {
+		t.Fatalf("policy evaluations = %d, want 4 (re-evaluated without re-prompting on resume)", len(evals))
 	}
 	if evals[0].DefaultDecision != publictool.PermissionAllow || evals[0].CallIdentity.SessionID != saved.ID {
 		t.Fatalf("unexpected first evaluation: %#v", evals[0])

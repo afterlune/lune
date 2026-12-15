@@ -67,6 +67,14 @@ func (t GrepTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
+	planMode := PlanModeFromContext(ctx)
+	var credMatcher sensitiveCredentialMatcher
+	if planMode {
+		credMatcher = newSensitiveCredentialMatcher()
+		if matched, ok := credMatcher.Matches(resolved.absolute, true); ok {
+			return Result{Err: fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed in Plan mode", args.Path, matched)}
+		}
+	}
 	root, closeRoot, rootRelative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathRead)
 	if err != nil {
 		return Result{Err: err}
@@ -90,6 +98,12 @@ func (t GrepTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		}
 		if strings.HasSuffix(strings.ToLower(relative), ".map") {
 			return nil
+		}
+		if planMode {
+			absPath := filepath.Join(resolved.scope, filepath.FromSlash(relative))
+			if _, ok := credMatcher.Matches(absPath, true); ok {
+				return nil
+			}
 		}
 		file, err := root.Open(relative)
 		if err != nil {
@@ -145,7 +159,15 @@ func (t GrepTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if resolved.info == nil || !resolved.info.IsDir() {
 		err = matchFile(rootRelative, resolved.info)
 	} else {
-		err = walkWorkspaceFrom(ctx, root.FS(), filepath.ToSlash(rootRelative), func(relative string, entry fs.DirEntry) error {
+		var skipSensitive func(string, fs.DirEntry) bool
+		if planMode {
+			skipSensitive = func(relative string, entry fs.DirEntry) bool {
+				absPath := filepath.Join(resolved.scope, filepath.FromSlash(relative))
+				_, matched := credMatcher.Matches(absPath, entry.Type()&os.ModeSymlink != 0)
+				return matched
+			}
+		}
+		err = walkWorkspaceFromFiltered(ctx, root.FS(), filepath.ToSlash(rootRelative), skipSensitive, func(relative string, entry fs.DirEntry) error {
 			if entry.Type()&os.ModeSymlink != 0 || entry.IsDir() {
 				return nil
 			}

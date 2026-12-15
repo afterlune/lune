@@ -80,7 +80,7 @@ func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 		{tool.PermissionModeWorkspace, false, true, 1, 0},
 		{tool.PermissionModeAuto, false, true, 1, 0},
 		{tool.PermissionModeFullAccess, false, true, 1, 0},
-		{tool.PermissionModeFullAccess, true, true, 1, 0},
+		{tool.PermissionModeFullAccess, true, true, 0, 0},
 		{tool.PermissionModeReadOnly, true, true, 0, 0},
 	} {
 		t.Run(string(tc.mode)+map[bool]string{true: "-plan", false: ""}[tc.plan]+map[bool]string{true: "-allow", false: "-deny"}[tc.approve], func(t *testing.T) {

@@ -147,9 +147,9 @@ Lead Agent 可使用内置的 `ask_user` 工具暂停当前任务，向用户发
 
 ## Plan 模式与执行阻断
 
-Core 支持将非变更架构规划（Plan）与非交互式计划执行分离（采用协作模式设计，工具可见性、审批流与沙箱边界继续由当前权限档位独立控制）：
+Core 支持将非变更架构规划（Plan）与非交互式计划执行分离，且 Plan 安全边界严格优先于权限档位（包括 `full-access`）：
 
-1. 规划阶段，模型遵循 Plan 协作指令仅执行非变更探索、检视与验证命令，不再从工具目录中硬性移除写/命令工具（如需硬阻止写入与命令可切换为 `read-only` 权限档位）。只有当请求需要改动工作区时，才输出被包裹在 `<proposed_plan>...</proposed_plan>`（或兼容的 `<proposed_plan_end/>`）中的计划；单纯提问、解释或查资料时直接回答，不产出计划块。
+1. 规划阶段，可见工具目录保持不变以维持前缀缓存稳定；执行期硬拦截工作区写入工具（`ToolPermissionWorkspaceWrite`）与宿主机敏感凭据读取，并强制内置 `command` 运行在工作区只读、无网/无宿主机 Socket、独立 `$TMPDIR` 可写、隔离 `$HOME` 的 OS 沙箱中（Linux 下可用时采用 Bubblewrap + Landlock + seccomp，否则回退至经验证的 Landlock + seccomp；不具备隔离条件时 fail-closed 拒绝）。只有当请求需要改动工作区时，才输出被包裹在 `<proposed_plan>...</proposed_plan>`（或兼容的 `<proposed_plan_end/>`）中的计划；单纯提问、解释或查资料时直接回答，不产出计划块。
 2. 任务完成后，`TaskResult.ProposedPlan` 提供结构化计划内容。
 3. 宿主确认后通过 `runtime.ImplementPlan` 执行计划：
 

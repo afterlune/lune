@@ -59,6 +59,7 @@ func NewRegistryWithBuiltIns(workspace string, builtIns BuiltInToolSet, options 
 	var (
 		workspacePath string
 		workspaceID   *workspaceIdentity
+		protected     ProtectedPathSet
 		defaults      []ToolRegistration
 	)
 	webCategory := model.ToolCategory{Name: "web", Description: "Search the web and fetch pages."}
@@ -72,6 +73,7 @@ func NewRegistryWithBuiltIns(workspace string, builtIns BuiltInToolSet, options 
 		}
 		workspacePath = rootHandle.Name()
 		workspaceID = &workspaceIdentity{root: rootHandle}
+		protected = ResolveProtectedPaths(workspacePath, registryOptions.StateDir)
 		filesCategory := model.ToolCategory{Name: "files", Description: "Read, search, and modify workspace files."}
 		commandCategory := model.ToolCategory{Name: "command", Description: "Run workspace commands."}
 		workspaceRead := model.ToolMetadata{Category: filesCategory, PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true, AlwaysVisible: true}
@@ -83,9 +85,9 @@ func NewRegistryWithBuiltIns(workspace string, builtIns BuiltInToolSet, options 
 			{Tool: GrepTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: ReadFileTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: ReadImageTool{Workspace: workspacePath, workspace: workspaceID, MaxFileBytes: registryOptions.ImageMaxBytes}, Metadata: workspaceRead},
-			{Tool: WriteFileTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceWrite},
-			{Tool: EditFileTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceWrite},
-			{Tool: CommandTool{Workspace: workspacePath, workspace: workspaceID, Executor: registryOptions.CommandExecutor, SandboxHelperPath: registryOptions.SandboxHelperPath, CommandToolchainPaths: append([]string(nil), registryOptions.CommandToolchainPaths...), AllowLocalCommand: registryOptions.AllowLocalCommands, OutputMaxLines: registryOptions.CommandOutputMaxLines}, Metadata: command},
+			{Tool: WriteFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: registryOptions.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
+			{Tool: EditFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: registryOptions.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
+			{Tool: CommandTool{Workspace: workspacePath, workspace: workspaceID, StateDir: registryOptions.StateDir, Executor: registryOptions.CommandExecutor, SandboxHelperPath: registryOptions.SandboxHelperPath, CommandToolchainPaths: append([]string(nil), registryOptions.CommandToolchainPaths...), ProtectedPaths: protected.CommandReadOnly, AllowLocalCommand: registryOptions.AllowLocalCommands, OutputMaxLines: registryOptions.CommandOutputMaxLines}, Metadata: command},
 			{Tool: WebSearchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
 			{Tool: WebFetchTool{httpClient: defaultWebHTTPClient}, Metadata: network},
 		}
@@ -136,6 +138,8 @@ func NewRegistryWithBuiltIns(workspace string, builtIns BuiltInToolSet, options 
 	}
 	registry.mu.Unlock()
 	registry.workspaceRoot = workspaceID
+	registry.stateDir = registryOptions.StateDir
+	registry.protectedPaths = protected
 	registry.allowLocalCommands = registryOptions.AllowLocalCommands
 	if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {
 		_ = registry.Close()

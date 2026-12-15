@@ -17,8 +17,10 @@ const editFileSchema = `{"type":"object","properties":{"path":{"type":"string","
 
 // EditFileTool replaces one exact, unique text occurrence inside a file.
 type EditFileTool struct {
-	Workspace string
-	workspace *workspaceIdentity
+	Workspace      string
+	workspace      *workspaceIdentity
+	StateDir       string
+	ProtectedPaths []string
 }
 
 func (EditFileTool) Definition() model.FunctionTool {
@@ -48,6 +50,10 @@ func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	resolved, err := resolveToolPath(workspaceRoot.Name(), args.Path, pathFile, true)
 	if err != nil {
 		return Result{Err: err}
+	}
+	protected := append(ResolveProtectedPaths(workspaceRoot.Name(), t.StateDir).FileWrite, t.ProtectedPaths...)
+	if matched, ok := IsProtectedWriteTarget(resolved.absolute, protected); ok {
+		return Result{Err: protectedWriteError(args.Path, matched)}
 	}
 	root, closeRoot, relative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathReadWrite)
 	if err != nil {

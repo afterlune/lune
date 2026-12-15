@@ -170,9 +170,9 @@ Each question requires a unique nonempty ID and question text; an empty options 
 
 ## Plan Mode and Plan Implementation
 
-Core supports separating non-mutating architectural planning from plan execution (following a collaboration-mode design while keeping the active permission mode in charge of tool visibility, approvals, and sandboxing):
+Core supports separating non-mutating architectural planning from plan execution, with Plan's security boundary taking strict precedence over permission modes:
 
-1. During planning, the model operates under Plan instructions allowing non-mutating exploration, inspection, and verification commands without hard-stripping tools from the catalog. When the request needs a workspace change it outputs a concrete plan wrapped in `<proposed_plan>...</proposed_plan>` (or `<proposed_plan>...<proposed_plan_end/>`); for pure questions, explanations, or lookups it answers directly and emits no plan block.
+1. During planning, the tool catalog remains intact for prompt-cache stability while workspace-write tools (`ToolPermissionWorkspaceWrite`) and host credential reads are blocked at execution time, and built-in `command` runs inside an OS read-only, network/socket-isolated, home-isolated sandbox (Linux Bubblewrap + Landlock + seccomp when userns is available, or verified Landlock + seccomp fallback; fail-closed if no qualifying OS sandbox is active). `$TMPDIR` and build caches remain writable for isolated experiments. When the request needs a workspace change the model outputs a concrete plan wrapped in `<proposed_plan>...</proposed_plan>` (or `<proposed_plan>...<proposed_plan_end/>`); for pure questions, explanations, or lookups it answers directly and emits no plan block.
 2. When the turn completes, `TaskResult.ProposedPlan` contains `*core.ProposedPlan{Text: "..."}`.
 3. The host presents the plan for review and executes it via `runtime.ImplementPlan`:
 

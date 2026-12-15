@@ -66,13 +66,15 @@ type AutoReviewResult struct {
 
 // PermissionRequest contains the exact tool input shown before one-time approval.
 type PermissionRequest struct {
-	Tool             string
-	AgentID          string
-	Arguments        json.RawMessage
-	Metadata         model.ToolMetadata
-	PathGrant        *publictool.PathGrant
-	AutoReviewReason string
-	Fingerprint      string
+	Tool                         string
+	AgentID                      string
+	Arguments                    json.RawMessage
+	Metadata                     model.ToolMetadata
+	PathGrant                    *publictool.PathGrant
+	AutoReviewReason             string
+	Fingerprint                  string
+	RequireExplicitConfirmation  bool
+	PlanSandboxUnavailableReason string
 }
 
 // ApprovalDecision aliases publictool.ApprovalDecision
@@ -290,6 +292,9 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		mode = override
 		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
 	}
+	planMode := PlanModeFromContext(ctx)
+	planWriteDenied := planMode && request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite
+	planDestructiveDenied := planMode && request.RequireExplicitConfirmation
 	planApproved := planAuthorizes(ctx, request)
 	sessionApproved := false
 	if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(request.Tool, request.Arguments, request.Fingerprint) {
@@ -298,18 +303,22 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess &&
 		!PathGrantAllows(publictool.PlanAuthorizationFromContext(ctx).Paths, *request.PathGrant) &&
 		!SessionPathGrantStoreFromContext(ctx).Allows(*request.PathGrant)
+	planSandboxedCommand := publictool.PlanReadOnlyShell(ctx) &&
+		request.Metadata.PermissionClass == model.ToolPermissionCommand &&
+		disposition != permissionDenied
 
+	// Stage 2: Host custom Policy (always re-evaluated on every execution, including
+	// approval resume; Deny/Error immediately halts, while Allow cannot bypass Plan or
+	// mandatory confirmation).
+	var (
+		hasCustomVerdict bool
+		customVerdict    publictool.PermissionVerdict
+	)
 	if customPolicy != nil {
-		if preapproved, ok := PreapprovedRequestFromContext(ctx); ok &&
-			(preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession) &&
-			preapprovedRequestMatches(preapproved, request, preapproved.PathGrant != nil) {
-			return ctx.Err()
-		}
-
 		defaultDecision := publictool.PermissionAllow
-		if disposition == permissionDenied {
+		if disposition == permissionDenied || planWriteDenied || planDestructiveDenied {
 			defaultDecision = publictool.PermissionDeny
-		} else if (disposition == permissionNeedsApproval && !planApproved && !sessionApproved) || pathNeedsApproval {
+		} else if request.RequireExplicitConfirmation || (disposition == permissionNeedsApproval && !planApproved && !sessionApproved && !planSandboxedCommand) || pathNeedsApproval {
 			defaultDecision = publictool.PermissionRequireApproval
 		}
 
@@ -336,10 +345,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		if err != nil {
 			return err
 		}
-		switch verdict.Decision {
-		case publictool.PermissionAllow:
-			return ctx.Err()
-		case publictool.PermissionDeny:
+		if verdict.Decision == publictool.PermissionDeny {
 			reason := strings.TrimSpace(verdict.Reason)
 			if publictool.NoInteractiveDecisions(ctx) {
 				if reason == "" {
@@ -351,15 +357,81 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 				return fmt.Errorf("permission denied for tool %q: %s", request.Tool, reason)
 			}
 			return fmt.Errorf("permission denied for tool %q", request.Tool)
+		}
+		hasCustomVerdict = true
+		customVerdict = verdict
+	}
+
+	// Stage 3: Plan mode ceiling and built-in mode denials.
+	if planWriteDenied {
+		reason := fmt.Sprintf("tool %q is disabled in Plan mode: workspace file edits are not allowed while planning", request.Tool)
+		if publictool.NoInteractiveDecisions(ctx) {
+			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
+		}
+		return errors.New(reason)
+	}
+	if planDestructiveDenied {
+		reason := strings.TrimSpace(request.AutoReviewReason)
+		if reason == "" {
+			reason = fmt.Sprintf("tool %q cannot execute irreversible destructive commands in Plan mode", request.Tool)
+		}
+		if publictool.NoInteractiveDecisions(ctx) {
+			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
+		}
+		return errors.New(reason)
+	}
+	if planMode && request.PlanSandboxUnavailableReason != "" {
+		if publictool.NoInteractiveDecisions(ctx) {
+			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: request.PlanSandboxUnavailableReason}
+		}
+		return errors.New(request.PlanSandboxUnavailableReason)
+	}
+	if customPolicy == nil && disposition == permissionDenied {
+		if publictool.NoInteractiveDecisions(ctx) {
+			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: fmt.Sprintf("%s is outside the permissions approved for this plan", request.Tool)}
+		}
+		if mode == PermissionModeReadOnly {
+			return fmt.Errorf("tool %q is disabled in read-only mode", request.Tool)
+		}
+		return fmt.Errorf("unknown permission mode %q", mode)
+	}
+
+	// Stage 4: Mandatory human confirmation for irreversible destructive operations.
+	// Runs after host policy Deny and Plan/mode denials, and cannot be waived by
+	// full-access, model auto-review, session-wide approvals, or custom Allow.
+	if request.RequireExplicitConfirmation {
+		if !permissionsAllowsExplicitBypass(ctx, request) {
+			if publictool.NoInteractiveDecisions(ctx) {
+				reason := strings.TrimSpace(request.AutoReviewReason)
+				if reason == "" {
+					reason = fmt.Sprintf("%s requires explicit interactive confirmation", request.Tool)
+				}
+				return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
+			}
+			confirmRequest := request
+			confirmRequest.RequireExplicitConfirmation = true
+			if DurableApprovalFromContext(ctx) {
+				return &ApprovalRequiredError{Request: confirmRequest}
+			}
+			return requestApproval(ctx, approve, approveDecision, confirmRequest)
+		}
+		return ctx.Err()
+	}
+
+	// Stage 5: Normal authorization and auto-review.
+	if hasCustomVerdict {
+		switch customVerdict.Decision {
+		case publictool.PermissionAllow:
+			return ctx.Err()
 		case publictool.PermissionRequireApproval:
 			approvalRequest := request
-			if verdict.PathGrant != nil {
-				copyGrant := *verdict.PathGrant
+			if customVerdict.PathGrant != nil {
+				copyGrant := *customVerdict.PathGrant
 				approvalRequest.PathGrant = &copyGrant
 			} else if !pathNeedsApproval {
 				approvalRequest.PathGrant = nil
 			}
-			if reason := strings.TrimSpace(verdict.Reason); reason != "" {
+			if reason := strings.TrimSpace(customVerdict.Reason); reason != "" {
 				approvalRequest.AutoReviewReason = reason
 			}
 			if preapproved, ok := PreapprovedRequestFromContext(ctx); ok &&
@@ -369,7 +441,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 				}
 			}
 			if publictool.NoInteractiveDecisions(ctx) {
-				reason := strings.TrimSpace(verdict.Reason)
+				reason := strings.TrimSpace(customVerdict.Reason)
 				if reason == "" {
 					reason = fmt.Sprintf("%s requires approval that was not included in the execution plan", request.Tool)
 				}
@@ -380,21 +452,11 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			}
 			return requestApproval(ctx, approve, approveDecision, approvalRequest)
 		default:
-			return fmt.Errorf("invalid permission verdict %q for tool %q", verdict.Decision, request.Tool)
+			return fmt.Errorf("invalid permission verdict %q for tool %q", customVerdict.Decision, request.Tool)
 		}
 	}
 
-	if disposition == permissionDenied {
-		if publictool.NoInteractiveDecisions(ctx) {
-			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: fmt.Sprintf("%s is outside the permissions approved for this plan", request.Tool)}
-		}
-		if mode == PermissionModeReadOnly {
-			return fmt.Errorf("tool %q is disabled in read-only mode", request.Tool)
-		}
-		return fmt.Errorf("unknown permission mode %q", mode)
-	}
-
-	operationNeedsApproval := disposition == permissionNeedsApproval && !planApproved && !sessionApproved
+	operationNeedsApproval := disposition == permissionNeedsApproval && !planApproved && !sessionApproved && !planSandboxedCommand
 	if !operationNeedsApproval && !pathNeedsApproval {
 		return ctx.Err()
 	}
@@ -454,6 +516,14 @@ func preapprovedRequestMatches(preapproved PreapprovedRequest, request Permissio
 	}
 	return preapproved.PathGrant.Access == request.PathGrant.Access &&
 		filepath.Clean(preapproved.PathGrant.Path) == filepath.Clean(request.PathGrant.Path)
+}
+
+func permissionsAllowsExplicitBypass(ctx context.Context, request PermissionRequest) bool {
+	preapproved, ok := PreapprovedRequestFromContext(ctx)
+	if !ok || !preapprovedRequestMatches(preapproved, request, false) {
+		return false
+	}
+	return preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession
 }
 
 func planAuthorizes(ctx context.Context, request PermissionRequest) bool {
@@ -558,7 +628,7 @@ func requestApproval(ctx context.Context, approve PermissionApprovalHandler, app
 	if decision == ApprovalDeny {
 		return fmt.Errorf("permission denied for tool %q", request.Tool)
 	}
-	if decision == ApprovalAllowSession {
+	if decision == ApprovalAllowSession && !request.RequireExplicitConfirmation {
 		if store := SessionApprovalStoreFromContext(ctx); store != nil {
 			store.Add(publictool.SessionApproval{
 				Tool:        request.Tool,

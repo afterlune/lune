@@ -119,8 +119,7 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 	instructions := requestContextText(requester.requests[0])
 	for _, expected := range []string{
 		"Mode: Plan",
-		"non-mutating exploration, inspection, and verification",
-		"Not allowed:",
+		"Plan the work instead of executing it",
 		"ask_user",
 		"<proposed_plan>",
 		"</proposed_plan>",
@@ -129,6 +128,9 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 		if !strings.Contains(instructions, expected) {
 			t.Errorf("Plan mode instructions missing %q: %s", expected, instructions)
 		}
+	}
+	if strings.Contains(instructions, "Not allowed:") {
+		t.Errorf("Plan mode instructions should not repeat physical restriction lists: %s", instructions)
 	}
 	planInstructions := taskInstructions("", true)
 	if strings.Contains(planInstructions, "Worker task") {

@@ -137,7 +137,11 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case cardToolRecovery:
 			return m.discardPausedTask(discardSourcePausedTask)
 		case cardApproval:
-			m.activeApproval.Selected = 2
+			maxSel := 2
+			if m.activeApproval.Request.RequireExplicitConfirmation {
+				maxSel = 1
+			}
+			m.activeApproval.Selected = maxSel
 			return m.resolveActiveApproval()
 		case cardQuestion:
 			draft := m.activeQuestion.currentDraft()
@@ -339,6 +343,10 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.activeCardKind() == cardApproval && m.input.composer.Value() == "" {
+		maxSel := 2
+		if m.activeApproval.Request.RequireExplicitConfirmation {
+			maxSel = 1
+		}
 		switch keyStr {
 		case "up", "k":
 			if m.activeApproval.Selected > 0 {
@@ -347,7 +355,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case "down", "j":
-			if m.activeApproval.Selected < 2 {
+			if m.activeApproval.Selected < maxSel {
 				m.activeApproval.Selected++
 				m.updateLayout()
 			}
@@ -355,11 +363,17 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "1", "y", "Y":
 			m.activeApproval.Selected = 0
 			return m.resolveActiveApproval()
-		case "2", "s", "S":
+		case "2":
+			m.activeApproval.Selected = 1
+			return m.resolveActiveApproval()
+		case "s", "S":
+			if m.activeApproval.Request.RequireExplicitConfirmation {
+				return m, nil
+			}
 			m.activeApproval.Selected = 1
 			return m.resolveActiveApproval()
 		case "3", "n", "N":
-			m.activeApproval.Selected = 2
+			m.activeApproval.Selected = maxSel
 			return m.resolveActiveApproval()
 		case "enter":
 			return m.resolveActiveApproval()

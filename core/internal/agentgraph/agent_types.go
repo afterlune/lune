@@ -184,13 +184,14 @@ type SteeringInput struct {
 
 // PendingToolApproval describes a suspended tool call awaiting host approval.
 type PendingToolApproval struct {
-	CallID           string                `json:"call_id"`
-	AgentID          string                `json:"agent_id,omitempty"`
-	Tool             string                `json:"tool"`
-	Arguments        json.RawMessage       `json:"arguments,omitempty"`
-	PathGrant        *publictool.PathGrant `json:"path_grant,omitempty"`
-	AutoReviewReason string                `json:"auto_review_reason,omitempty"`
-	Fingerprint      string                `json:"fingerprint,omitempty"`
+	CallID                      string                `json:"call_id"`
+	AgentID                     string                `json:"agent_id,omitempty"`
+	Tool                        string                `json:"tool"`
+	Arguments                   json.RawMessage       `json:"arguments,omitempty"`
+	PathGrant                   *publictool.PathGrant `json:"path_grant,omitempty"`
+	AutoReviewReason            string                `json:"auto_review_reason,omitempty"`
+	Fingerprint                 string                `json:"fingerprint,omitempty"`
+	RequireExplicitConfirmation bool                  `json:"require_explicit_confirmation,omitempty"`
 }
 
 // ToolApprovalResponse is the durable continuation payload supplied when

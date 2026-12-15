@@ -320,7 +320,11 @@ func (s *Server) parkTask(t *managedTask, p core.PendingRequest) error {
 	var payload any
 	switch p.Kind {
 	case core.PendingApproval:
-		payload = map[string]any{"tool": p.Approval.Tool, "arguments": p.Approval.Arguments, "path_grant": p.Approval.PathGrant, "auto_review_reason": p.Approval.AutoReviewReason, "fingerprint": p.Approval.Fingerprint}
+		apPayload := map[string]any{"tool": p.Approval.Tool, "arguments": p.Approval.Arguments, "path_grant": p.Approval.PathGrant, "auto_review_reason": p.Approval.AutoReviewReason, "fingerprint": p.Approval.Fingerprint}
+		if p.Approval.RequireExplicitConfirmation {
+			apPayload["require_explicit_confirmation"] = true
+		}
+		payload = apPayload
 	case core.PendingUserQuestion:
 		payload = map[string]any{"questions": p.UserQuestion.Questions, "draft": p.UserQuestion.Draft}
 	case core.PendingModelRecoveryRequest:

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 
 	publictool "github.com/afterlune/lune/core/tool"
 	"golang.org/x/sys/unix"
@@ -93,4 +95,106 @@ func killProcessGroup(pid int) error {
 		return os.ErrProcessDone
 	}
 	return err
+}
+
+func validateReadOnlySandboxPolicy(policy publictool.SandboxPolicy) error {
+	if !policy.ReadOnlyWorkspace {
+		return nil
+	}
+	if policy.PermissionMode == "full-access" {
+		return errors.New("read-only workspace cannot run in full-access sandbox mode")
+	}
+	for _, grant := range policy.Grants {
+		if grant.Access == publictool.PathReadWrite {
+			return fmt.Errorf("read-write path grant %q is forbidden when workspace is read-only", grant.Path)
+		}
+	}
+	if len(policy.DeniedReadPaths) > 0 {
+		canonWS := canonicalizeSandboxPath(policy.Workspace)
+		cleanWS := filepath.Clean(policy.Workspace)
+		for _, denied := range policy.DeniedReadPaths {
+			canonDenied := canonicalizeSandboxPath(denied)
+			cleanDenied := filepath.Clean(denied)
+			if sandboxPathWithin(canonDenied, canonWS) || (policy.Workspace != "" && sandboxPathWithin(cleanDenied, cleanWS)) {
+				return fmt.Errorf("Plan shell cannot run when workspace %q is inside sensitive credential path %q", policy.Workspace, denied)
+			}
+			for _, grant := range policy.Grants {
+				canonGrant := canonicalizeSandboxPath(grant.Path)
+				cleanGrant := filepath.Clean(grant.Path)
+				if sandboxPathWithin(canonDenied, canonGrant) || (grant.Path != "" && sandboxPathWithin(cleanDenied, cleanGrant)) {
+					return fmt.Errorf("Plan shell cannot run with grant %q inside sensitive credential path %q", grant.Path, denied)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func resolveExistingProtectedTarget(path string) (string, os.FileInfo, bool, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", nil, false, nil
+	}
+	_, lstatErr := os.Lstat(path)
+	if lstatErr != nil {
+		if errors.Is(lstatErr, os.ErrNotExist) || errors.Is(lstatErr, syscall.ENOTDIR) {
+			return "", nil, false, nil
+		}
+		return "", nil, false, fmt.Errorf("inspect protected path %q: %w", path, lstatErr)
+	}
+	resolved, evalErr := filepath.EvalSymlinks(path)
+	if evalErr != nil {
+		return "", nil, false, fmt.Errorf("resolve protected path %q: %w", path, evalErr)
+	}
+	info, statErr := os.Stat(resolved)
+	if statErr != nil {
+		return "", nil, false, fmt.Errorf("stat protected path %q: %w", path, statErr)
+	}
+	return resolved, info, true, nil
+}
+
+func canonicalizeSandboxPath(path string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return filepath.Clean(trimmed)
+	}
+	abs = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved
+	}
+	var tail []string
+	cur := abs
+	for {
+		parent := filepath.Dir(cur)
+		base := filepath.Base(cur)
+		if parent == cur {
+			break
+		}
+		tail = append(tail, base)
+		if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+			out := resolved
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out)
+		}
+		cur = parent
+	}
+	return abs
+}
+
+func sandboxPathWithin(root, target string) bool {
+	if root == "" || target == "" {
+		return false
+	}
+	cleanRoot := filepath.Clean(root)
+	cleanTarget := filepath.Clean(target)
+	rel, err := filepath.Rel(cleanRoot, cleanTarget)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }

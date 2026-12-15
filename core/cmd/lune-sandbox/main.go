@@ -22,7 +22,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "read sandbox child request:", err)
 			os.Exit(2)
 		}
-		if err := sandbox.RunChild(wire.CommandRequest); err != nil {
+		if err := sandbox.RunChildWithOptions(wire.CommandRequest, wire.NetNSIsolated, wire.MountNSActive); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

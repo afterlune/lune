@@ -473,6 +473,7 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 
 	type expectation struct {
 		avail      ToolAvailabilityStatus
+		execDenied bool
 		needsAppr  bool
 		autoReview bool
 	}
@@ -509,9 +510,9 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 			},
 			true: {
 				"read_file":    {avail: ToolAvailable},
-				"write_file":   {avail: ToolAvailable},
-				"command":      {avail: ToolAvailable, needsAppr: true},
-				"command_stop": {avail: ToolAvailable, needsAppr: true},
+				"write_file":   {avail: ToolAvailable, execDenied: true},
+				"command":      {avail: ToolAvailable, execDenied: true},
+				"command_stop": {avail: ToolAvailable, execDenied: true},
 				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
 				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
 				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
@@ -529,9 +530,9 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 			},
 			true: {
 				"read_file":    {avail: ToolAvailable},
-				"write_file":   {avail: ToolAvailable},
-				"command":      {avail: ToolAvailable, autoReview: true},
-				"command_stop": {avail: ToolAvailable, autoReview: true},
+				"write_file":   {avail: ToolAvailable, execDenied: true},
+				"command":      {avail: ToolAvailable, execDenied: true},
+				"command_stop": {avail: ToolAvailable, execDenied: true},
 				"web_fetch":    {avail: ToolAvailable, autoReview: true},
 				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
 				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
@@ -549,9 +550,9 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 			},
 			true: {
 				"read_file":    {avail: ToolAvailable},
-				"write_file":   {avail: ToolAvailable},
-				"command":      {avail: ToolAvailable},
-				"command_stop": {avail: ToolAvailable},
+				"write_file":   {avail: ToolAvailable, execDenied: true},
+				"command":      {avail: ToolAvailable, execDenied: true},
+				"command_stop": {avail: ToolAvailable, execDenied: true},
 				"web_fetch":    {avail: ToolAvailable},
 				"unclass_ro":   {avail: ToolAvailable},
 				"unclass_rw":   {avail: ToolAvailable},
@@ -598,7 +599,7 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 						t.Errorf("%s ToolAvailability = %v, want %v", tn, got, want.avail)
 					}
 					res := registry.Run(ctx, tn, json.RawMessage(`{}`))
-					if want.avail == ToolAvailable {
+					if want.avail == ToolAvailable && !want.execDenied {
 						if res.Err != nil {
 							t.Errorf("%s Run failed: %v", tn, res.Err)
 						}
@@ -607,7 +608,7 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 						}
 					} else {
 						if res.Err == nil {
-							t.Errorf("%s Run succeeded despite status %v", tn, want.avail)
+							t.Errorf("%s Run succeeded despite status=%v execDenied=%v", tn, want.avail, want.execDenied)
 						}
 						if tools[tn].calls != 0 {
 							t.Errorf("%s calls = %d, want 0", tn, tools[tn].calls)
@@ -725,7 +726,8 @@ func TestSessionApprovalAndPlanAuthCannotBypassModeOrPlanRestrictions(t *testing
 		t.Fatalf("blocked tools ran: command=%d write_file=%d", cmdTool.calls, writeTool.calls)
 	}
 
-	// Under full-access + Plan mode, Plan mode does not block tools independently of permissions.
+	// Under full-access + Plan mode, Plan mode keeps tools visible in the catalog,
+	// blocks workspace-write execution, and fails closed on non-sandboxed command wrappers.
 	if err := registry.SetPermissionMode(PermissionModeFullAccess); err != nil {
 		t.Fatal(err)
 	}
@@ -734,11 +736,26 @@ func TestSessionApprovalAndPlanAuthCannotBypassModeOrPlanRestrictions(t *testing
 		if status := registry.ToolAvailability(planCtx, name, "", true); status != ToolAvailable {
 			t.Fatalf("%s ToolAvailability under full-access+plan = %v, want ToolAvailable", name, status)
 		}
-		if res := registry.Run(planCtx, name, json.RawMessage(`{}`)); res.Err != nil {
-			t.Fatalf("%s Run under full-access+plan failed: %v", name, res.Err)
-		}
 	}
-	if cmdTool.calls != 1 || writeTool.calls != 1 {
-		t.Fatalf("full-access+plan tool calls: command=%d write_file=%d, want 1 each", cmdTool.calls, writeTool.calls)
+	cmdPreapproved := WithPreapprovedRequest(planCtx, PreapprovedRequest{
+		Decision:    ApprovalAllowSession,
+		Tool:        "command",
+		Arguments:   json.RawMessage(`{}`),
+		Fingerprint: registry.executionFingerprint(cmdTool, PermissionModeFullAccess),
+	})
+	if res := registry.Run(cmdPreapproved, "command", json.RawMessage(`{}`)); res.Err == nil {
+		t.Fatal("non-CommandTool command bypassed fail-closed Plan mode under full-access")
+	}
+	writePreapproved := WithPreapprovedRequest(planCtx, PreapprovedRequest{
+		Decision:    ApprovalAllowSession,
+		Tool:        "write_file",
+		Arguments:   json.RawMessage(`{}`),
+		Fingerprint: registry.executionFingerprint(writeTool, PermissionModeFullAccess),
+	})
+	if res := registry.Run(writePreapproved, "write_file", json.RawMessage(`{}`)); res.Err == nil {
+		t.Fatal("write_file bypassed Plan mode write block under full-access")
+	}
+	if cmdTool.calls != 0 || writeTool.calls != 0 {
+		t.Fatalf("full-access+plan tool calls: command=%d write_file=%d, want 0/0", cmdTool.calls, writeTool.calls)
 	}
 }

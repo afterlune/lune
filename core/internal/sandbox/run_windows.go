@@ -126,6 +126,10 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 	return runAppContainerProcess(ctx, containerSID, args, workspace, tempDir, request.Sandbox.Network, request.Sandbox.CommandToolchainPaths)
 }
 
-func runChild(publictool.CommandRequest) error {
+func platformDiagnostics() DiagnosticsInfo {
+	return DiagnosticsInfo{Backend: "appcontainer"}
+}
+
+func runChild(publictool.CommandRequest, bool, bool) error {
 	return errors.New("sandbox child mode is supported only on Linux")
 }

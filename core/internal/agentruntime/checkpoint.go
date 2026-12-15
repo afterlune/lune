@@ -130,17 +130,18 @@ func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) 
 			agentID = state.AgentID
 		}
 		approvals = append(approvals, PendingApproval{
-			ID:               wait.CallID,
-			AgentID:          agentID,
-			RunID:            cp.RunID,
-			InvocationID:     wait.InvocationID,
-			CallID:           wait.CallID,
-			ExecutionID:      state.ExecutionID,
-			Tool:             pa.Tool,
-			Arguments:        append(json.RawMessage(nil), pa.Arguments...),
-			PathGrant:        grant,
-			AutoReviewReason: pa.AutoReviewReason,
-			Fingerprint:      pa.Fingerprint,
+			ID:                          wait.CallID,
+			AgentID:                     agentID,
+			RunID:                       cp.RunID,
+			InvocationID:                wait.InvocationID,
+			CallID:                      wait.CallID,
+			ExecutionID:                 state.ExecutionID,
+			Tool:                        pa.Tool,
+			Arguments:                   append(json.RawMessage(nil), pa.Arguments...),
+			PathGrant:                   grant,
+			AutoReviewReason:            pa.AutoReviewReason,
+			Fingerprint:                 pa.Fingerprint,
+			RequireExplicitConfirmation: pa.RequireExplicitConfirmation,
 		})
 	}
 	return approvals, nil

@@ -108,7 +108,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 			return fmt.Errorf("set permission mode: %w", err)
 		}
 	} else {
-		if err := client.SetPermissionMode(core.PermissionFullAccess); err != nil {
+		if err := client.SetPermissionMode(core.PermissionAuto); err != nil {
 			return fmt.Errorf("set default terminal permission mode: %w", err)
 		}
 	}
