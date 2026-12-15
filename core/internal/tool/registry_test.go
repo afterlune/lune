@@ -6,11 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	commandruntime "github.com/afterlune/lune/core/internal/command"
 	"github.com/afterlune/lune/core/internal/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -614,4 +619,661 @@ func TestRegistryMetadataTimeoutAndCanExecuteWithoutApproval(t *testing.T) {
 	if registry.CanExecuteWithoutApproval(ctx, model.OutputFunctionCall{CallID: "4", Name: "path_read", Arguments: `{"external":false}`}) {
 		t.Fatal("expected CanExecuteWithoutApproval to return false when custom PermissionPolicy is set")
 	}
+}
+
+type inputClassifiedTool struct {
+	name string
+}
+
+func (t inputClassifiedTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string"},"panic":{"type":"boolean"}},"additionalProperties":false}`),
+	}
+}
+
+func (inputClassifiedTool) Run(context.Context, json.RawMessage) Result {
+	return Result{Output: "ok"}
+}
+
+func (inputClassifiedTool) IsConcurrencySafe(_ context.Context, raw json.RawMessage) bool {
+	var args struct {
+		Mode  string `json:"mode"`
+		Panic bool   `json:"panic"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return false
+	}
+	if args.Panic {
+		panic("classifier bug")
+	}
+	return args.Mode == "read"
+}
+
+func TestRegistryIsConcurrencySafeCallFailClosedAndFallback(t *testing.T) {
+	registry, err := NewRegistry(
+		ToolRegistration{
+			Tool:     inputClassifiedTool{name: "mode_tool"},
+			Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: false},
+		},
+		ToolRegistration{
+			Tool:     privateNamedTool{name: "readonly_fallback"},
+			Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		},
+		ToolRegistration{
+			Tool:     privateNamedTool{name: "write_fallback"},
+			Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionWorkspaceWrite, ReadOnly: false},
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	ctx := context.Background()
+	if !registry.IsConcurrencySafeCall(ctx, model.OutputFunctionCall{CallID: "1", Name: "mode_tool", Arguments: `{"mode":"read"}`}) {
+		t.Fatal("expected mode_tool(mode=read) to be concurrency-safe")
+	}
+	if registry.IsConcurrencySafeCall(ctx, model.OutputFunctionCall{CallID: "2", Name: "mode_tool", Arguments: `{"mode":"write"}`}) {
+		t.Fatal("expected mode_tool(mode=write) to be exclusive")
+	}
+	if registry.IsConcurrencySafeCall(ctx, model.OutputFunctionCall{CallID: "3", Name: "mode_tool", Arguments: `{invalid json`}) {
+		t.Fatal("expected invalid JSON arguments to fail closed (exclusive)")
+	}
+	if registry.IsConcurrencySafeCall(ctx, model.OutputFunctionCall{CallID: "4", Name: "mode_tool", Arguments: `{"panic":true}`}) {
+		t.Fatal("expected panicking classifier to fail closed (exclusive)")
+	}
+	if !registry.IsConcurrencySafeCall(ctx, model.OutputFunctionCall{CallID: "5", Name: "readonly_fallback", Arguments: `{}`}) {
+		t.Fatal("expected ReadOnly fallback tool to be concurrency-safe")
+	}
+	if registry.IsConcurrencySafeCall(ctx, model.OutputFunctionCall{CallID: "6", Name: "write_fallback", Arguments: `{}`}) {
+		t.Fatal("expected non-ReadOnly fallback tool to be exclusive")
+	}
+	if registry.IsConcurrencySafeCall(ctx, model.OutputFunctionCall{CallID: "7", Name: "unknown_tool", Arguments: `{}`}) {
+		t.Fatal("expected unknown tool to be exclusive")
+	}
+}
+
+type staticResultTool struct {
+	name   string
+	result Result
+}
+
+func (t staticResultTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+	}
+}
+
+func (t staticResultTool) Run(context.Context, json.RawMessage) Result {
+	return t.result
+}
+
+type funcCommandExecutor func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error)
+
+func (f funcCommandExecutor) Execute(ctx context.Context, req publictool.CommandRequest) (publictool.CommandResult, error) {
+	return f(ctx, req)
+}
+
+func TestUnifiedToolOutputBudgetingPreservesCommandLimitAndUnlimitedLines(t *testing.T) {
+	spillDir := t.TempDir()
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", spillDir)
+
+	largePlain := strings.Repeat("plain-tool-line\n", 6000) // ~96 KB (> 64 KB)
+	shortLines := strings.Repeat("s\n", 3000)               // 6 KB (> 2000 lines, < 64 KB)
+	cmdLarge := strings.Repeat("0123456789abcdef\n", 5000) + "CMD_TAIL_MARKER\n"
+
+	var cmdOutput string
+	registry, err := NewDefaultRegistry(t.TempDir(), RegistryOptions{
+		CommandExecutor: funcCommandExecutor(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+			return publictool.CommandResult{Output: cmdOutput}, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	_ = registry.SetPermissionMode(PermissionModeFullAccess)
+
+	cat := model.ToolCategory{Name: "custom", Description: "Custom test tools"}
+	for _, reg := range []ToolRegistration{
+		{
+			Tool:     staticResultTool{name: "custom_large", result: Result{Output: largePlain}},
+			Metadata: model.ToolMetadata{Category: cat, PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		},
+		{
+			Tool:     staticResultTool{name: "custom_err", result: Result{Output: largePlain, Err: errors.New("tail-failure")}},
+			Metadata: model.ToolMetadata{Category: cat, PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		},
+		{
+			Tool:     staticResultTool{name: "custom_short_lines", result: Result{Output: shortLines}},
+			Metadata: model.ToolMetadata{Category: cat, PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		},
+	} {
+		if err := registry.Register(reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var events []ToolEvent
+	registry.SetToolEventObserver(func(ev ToolEvent) {
+		if !ev.Started {
+			events = append(events, ev)
+		}
+	})
+
+	var truncNotifications int
+	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: "budget-sess", InvocationID: "inv-plain"})
+	ctx = publictool.WithOutputObserver(ctx, func(int) { truncNotifications++ })
+
+	// 1. Plain custom tool > 64 KB is budgeted, spilled to session subdir, notifies once, and sets Details.Truncated.
+	out, err := registry.ExecuteCallRecoverable(ctx, model.OutputFunctionCall{CallID: "c1", Name: "custom_large", Arguments: `{}`})
+	if err != nil || out.Output.Text == nil {
+		t.Fatalf("custom_large = %#v, err=%v", out, err)
+	}
+	if !strings.Contains(*out.Output.Text, "Warning: truncated output") || !strings.Contains(*out.Output.Text, filepath.Join(spillDir, sessionOutputSubdir("budget-sess"))) {
+		t.Fatalf("expected session-scoped spill notice in custom_large output, got tail: %q", (*out.Output.Text)[len(*out.Output.Text)-200:])
+	}
+	if truncNotifications != 1 {
+		t.Fatalf("truncNotifications = %d, want 1", truncNotifications)
+	}
+	if len(events) != 1 || events[0].Details == nil || !events[0].Details.Truncated || events[0].Details.OriginalBytes != len(largePlain) {
+		t.Fatalf("ToolEvent Details = %#v, want Truncated=true OriginalBytes=%d", events[0].Details, len(largePlain))
+	}
+
+	// 2. Plain custom tool > 64 KB with Err preserves Error suffix after head-truncation.
+	errOut, err := registry.ExecuteCallRecoverable(publictool.WithInvocationID(ctx, "inv-err"), model.OutputFunctionCall{CallID: "c2", Name: "custom_err", Arguments: `{}`})
+	if err != nil || errOut.Output.Text == nil {
+		t.Fatalf("custom_err = %#v, err=%v", errOut, err)
+	}
+	if !strings.HasSuffix(*errOut.Output.Text, "\nError: tail-failure") || !strings.Contains(*errOut.Output.Text, "Warning: truncated output") {
+		t.Fatalf("expected truncated output preserving trailing Error, got tail: %q", (*errOut.Output.Text)[len(*errOut.Output.Text)-200:])
+	}
+
+	// 3. 3000 short lines (< 64 KB) stay untruncated (unlimited default lines).
+	truncNotifications = 0
+	shortOut, err := registry.ExecuteCallRecoverable(publictool.WithInvocationID(ctx, "inv-short"), model.OutputFunctionCall{CallID: "c3", Name: "custom_short_lines", Arguments: `{}`})
+	if err != nil || shortOut.Output.Text == nil || *shortOut.Output.Text != shortLines || truncNotifications != 0 {
+		t.Fatalf("custom_short_lines modified unexpectedly: err=%v len=%d notifications=%d", err, len(*shortOut.Output.Text), truncNotifications)
+	}
+
+	// 4. CommandTool keeps tail and is not double-truncated or double-notified.
+	cmdOutput = strings.Repeat("a", 60*1024) // 60 KB (< 64 KB) must stay intact
+	truncNotifications = 0
+	cmdSmallOut, err := registry.ExecuteCallRecoverable(publictool.WithInvocationID(ctx, "inv-cmd-60k"), model.OutputFunctionCall{CallID: "c4", Name: "command", Arguments: `{"command":"echo 60k"}`})
+	if err != nil || cmdSmallOut.Output.Text == nil || *cmdSmallOut.Output.Text != cmdOutput || truncNotifications != 0 {
+		t.Fatalf("command 60KB output was modified: err=%v len=%d notifications=%d", err, len(*cmdSmallOut.Output.Text), truncNotifications)
+	}
+
+	cmdOutput = cmdLarge
+	truncNotifications = 0
+	cmdLargeOut, err := registry.ExecuteCallRecoverable(publictool.WithInvocationID(ctx, "inv-cmd-large"), model.OutputFunctionCall{CallID: "c5", Name: "command", Arguments: `{"command":"echo large"}`})
+	if err != nil || cmdLargeOut.Output.Text == nil {
+		t.Fatalf("command large = %#v, err=%v", cmdLargeOut, err)
+	}
+	if !strings.Contains(*cmdLargeOut.Output.Text, "CMD_TAIL_MARKER") {
+		t.Fatalf("command output lost tail marker (possible double head-truncation)")
+	}
+	if count := strings.Count(*cmdLargeOut.Output.Text, "Warning: truncated output"); count != 1 {
+		t.Fatalf("truncation notices count = %d, want 1", count)
+	}
+	if truncNotifications != 1 {
+		t.Fatalf("command truncation notifications = %d, want 1", truncNotifications)
+	}
+}
+
+type parityCommandStore struct {
+	mu      sync.Mutex
+	records map[string]commandruntime.Record
+}
+
+func (s *parityCommandStore) SaveCommand(_ context.Context, rec commandruntime.Record) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.records == nil {
+		s.records = map[string]commandruntime.Record{}
+	}
+	s.records[rec.Info.SessionID+"\x00"+rec.Info.ID] = rec
+	return nil
+}
+
+func (s *parityCommandStore) GetCommand(_ context.Context, sessionID, id string) (commandruntime.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.records[sessionID+"\x00"+id]
+	if !ok {
+		return commandruntime.Record{}, os.ErrNotExist
+	}
+	return rec, nil
+}
+
+func (s *parityCommandStore) ListCommands(_ context.Context, sessionID, _ string) ([]commandruntime.Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []commandruntime.Record
+	prefix := sessionID + "\x00"
+	for k, rec := range s.records {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+func (s *parityCommandStore) InterruptCommands(context.Context) error { return nil }
+
+func commandNewForParityTest(t *testing.T, _ publictool.CommandExecutor) (*commandruntime.Manager, error) {
+	t.Helper()
+	store := &parityCommandStore{records: map[string]commandruntime.Record{}}
+	blockingExec := funcCommandExecutor(func(ctx context.Context, _ publictool.CommandRequest) (publictool.CommandResult, error) {
+		<-ctx.Done()
+		return publictool.CommandResult{}, ctx.Err()
+	})
+	manager, err := commandruntime.New(context.Background(), store, blockingExec, publictool.CommandOptions{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := manager.OpenScope("parity-exec", context.Background()); err != nil {
+		_ = manager.Close(context.Background())
+		return nil, err
+	}
+	return manager, nil
+}
+
+func TestCanExecuteWithoutApprovalParityWithExecution(t *testing.T) {
+	home := canonicalTestDir(t)
+	t.Setenv("HOME", home)
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(sshDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	credFile := filepath.Join(sshDir, "id_rsa")
+	if err := os.WriteFile(credFile, []byte("SECRET_KEY"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := canonicalTestDir(t)
+	if err := os.MkdirAll(filepath.Join(ws, ".git", "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hookPath := filepath.Join(ws, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	readmePath := filepath.Join(ws, "README.md")
+	if err := os.WriteFile(readmePath, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Symlink inside workspace pointing to sensitive credential.
+	sshLink := filepath.Join(ws, "cred-link")
+	if err := os.Symlink(credFile, sshLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	executor := funcCommandExecutor(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+		return publictool.CommandResult{Output: "ok"}, nil
+	})
+	registry, err := NewDefaultRegistry(ws, RegistryOptions{CommandExecutor: executor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+
+	// Wire a real command.Manager so command_status Available + authorizeCommand are active.
+	manager, err := commandNewForParityTest(t, executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = manager.Close(ctx)
+	}()
+	if err := registry.SetCommandManager(manager); err != nil {
+		t.Fatal(err)
+	}
+
+	identity := publictool.CallIdentity{SessionID: "parity-sess", ExecutionID: "parity-exec", AgentID: "lead", InvocationID: "parity-inv"}
+	baseCtx := publictool.WithCallIdentity(context.Background(), identity)
+
+	// 1. Plan mode read_file targeting sensitive credential via workspace symlink -> false & denied.
+	_ = registry.SetPermissionMode(PermissionModeWorkspace)
+	planCtx := WithPlanMode(baseCtx, true)
+	credReadCall := model.OutputFunctionCall{CallID: "p1", Name: "read_file", Arguments: `{"path":"cred-link"}`}
+	if registry.CanExecuteWithoutApproval(planCtx, credReadCall) {
+		t.Fatal("Plan mode read_file on sensitive credential symlink passed CanExecuteWithoutApproval")
+	}
+	if res := registry.Run(planCtx, credReadCall.Name, json.RawMessage(credReadCall.Arguments)); res.Err == nil {
+		t.Fatal("expected Plan mode read_file on sensitive credential symlink to fail")
+	}
+
+	// 2. write_file / edit_file targeting protected .git/hooks/pre-commit in FullAccess -> false & denied.
+	_ = registry.SetPermissionMode(PermissionModeFullAccess)
+	hookWriteCall := model.OutputFunctionCall{CallID: "p2", Name: "write_file", Arguments: `{"path":".git/hooks/pre-commit","content":"x"}`}
+	if registry.CanExecuteWithoutApproval(baseCtx, hookWriteCall) {
+		t.Fatal("write_file on protected hook passed CanExecuteWithoutApproval")
+	}
+	if res := registry.Run(baseCtx, hookWriteCall.Name, json.RawMessage(hookWriteCall.Arguments)); res.Err == nil {
+		t.Fatal("expected write_file on protected hook to fail")
+	}
+
+	// 3. Plan mode command when workspace is inside sensitive credential dir -> false & denied.
+	sensWS := filepath.Join(sshDir, "repo")
+	if err := os.MkdirAll(sensWS, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sensReg, err := NewDefaultRegistry(sensWS, RegistryOptions{CommandExecutor: executor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sensReg.Close()
+	_ = sensReg.SetPermissionMode(PermissionModeWorkspace)
+	planCmdCall := model.OutputFunctionCall{CallID: "p3", Name: "command", Arguments: `{"command":"pwd"}`}
+	if sensReg.CanExecuteWithoutApproval(planCtx, planCmdCall) {
+		t.Fatal("Plan mode command inside sensitive credential dir passed CanExecuteWithoutApproval")
+	}
+	if res := sensReg.Run(planCtx, planCmdCall.Name, json.RawMessage(planCmdCall.Arguments)); res.Err == nil {
+		t.Fatal("expected Plan mode command inside sensitive credential dir to fail")
+	}
+
+	// 4. NoInteractiveDecisions with unapproved high-risk command in FullAccess -> false & blocked.
+	_ = registry.SetPermissionMode(PermissionModeFullAccess)
+	noInteractCtx := publictool.WithNoInteractiveDecisions(baseCtx, true)
+	highRiskCall := model.OutputFunctionCall{CallID: "p4", Name: "command", Arguments: `{"command":"rm -rf /tmp/parity-test"}`}
+	if registry.CanExecuteWithoutApproval(noInteractCtx, highRiskCall) {
+		t.Fatal("unapproved high-risk command in NoInteractiveDecisions passed CanExecuteWithoutApproval")
+	}
+	if _, execErr := registry.ExecuteCallRecoverable(noInteractCtx, highRiskCall); execErr == nil {
+		t.Fatal("expected unapproved high-risk command in NoInteractiveDecisions to fail")
+	}
+
+	// 5. command_status referencing missing/foreign command ID -> false & denied.
+	startedCmd, err := manager.Start(baseCtx, publictool.CommandRequest{Command: "sleep 10", Background: true}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingStatusCall := model.OutputFunctionCall{CallID: "p5", Name: "command_status", Arguments: `{"command_id":"missing-cmd","wait_ms":0}`}
+	if registry.CanExecuteWithoutApproval(baseCtx, missingStatusCall) {
+		t.Fatal("command_status for missing command passed CanExecuteWithoutApproval")
+	}
+	if res := registry.Run(baseCtx, missingStatusCall.Name, json.RawMessage(missingStatusCall.Arguments)); res.Err == nil {
+		t.Fatal("expected command_status for missing command to fail")
+	}
+	validStatusCall := model.OutputFunctionCall{CallID: "p5ok", Name: "command_status", Arguments: `{"command_id":"` + startedCmd.Command.ID + `","wait_ms":0}`}
+	if !registry.CanExecuteWithoutApproval(baseCtx, validStatusCall) {
+		t.Fatal("command_status for owned background command should pass CanExecuteWithoutApproval")
+	}
+	_, _ = manager.Stop(baseCtx, identity.SessionID, startedCmd.Command.ID, identity.ExecutionID, identity.AgentID)
+
+	// 6. Valid workspace read_file, Plan mode sandboxed read-only command, session-approved & plan-approved tools -> true.
+	_ = registry.SetPermissionMode(PermissionModeWorkspace)
+	if !registry.CanExecuteWithoutApproval(baseCtx, model.OutputFunctionCall{CallID: "ok1", Name: "read_file", Arguments: `{"path":"README.md"}`}) {
+		t.Fatal("workspace read_file should pass CanExecuteWithoutApproval")
+	}
+	if runtime.GOOS != "windows" {
+		if !registry.CanExecuteWithoutApproval(planCtx, model.OutputFunctionCall{CallID: "ok2", Name: "command", Arguments: `{"command":"git status"}`}) {
+			t.Fatal("Plan mode read-only sandboxed command should pass CanExecuteWithoutApproval")
+		}
+	}
+
+	// Register a network tool for session-approved & plan-approved checks, plus customPolicy check.
+	if err := registry.Register(ToolRegistration{
+		Tool: privateNamedTool{name: "net_parity"},
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "custom", Description: "Custom"},
+			PermissionClass: model.ToolPermissionNetwork,
+			ReadOnly:        true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	netCall := model.OutputFunctionCall{CallID: "ok3", Name: "net_parity", Arguments: `{}`}
+	if registry.CanExecuteWithoutApproval(baseCtx, netCall) {
+		t.Fatal("unapproved network tool in workspace mode should not pass CanExecuteWithoutApproval")
+	}
+	planAuthCtx := publictool.WithPlanAuthorization(baseCtx, publictool.PlanAuthorization{AllowedTools: []string{"net_parity"}})
+	if !registry.CanExecuteWithoutApproval(planAuthCtx, netCall) {
+		t.Fatal("plan-approved network tool should pass CanExecuteWithoutApproval")
+	}
+	fp := registry.executionFingerprint(privateNamedTool{name: "net_parity"}, PermissionModeWorkspace)
+	sessStore := NewSessionApprovalStore([]publictool.SessionApproval{{Tool: "net_parity", Arguments: `{}`, Fingerprint: fp}})
+	sessCtx := WithSessionApprovalStore(baseCtx, sessStore)
+	if !registry.CanExecuteWithoutApproval(sessCtx, netCall) {
+		t.Fatal("session-approved network tool should pass CanExecuteWithoutApproval")
+	}
+
+	// 7. customPolicy set -> always returns false.
+	registry.SetPermissionPolicy(stubVisibilityPolicy{})
+	if registry.CanExecuteWithoutApproval(baseCtx, model.OutputFunctionCall{CallID: "c1", Name: "read_file", Arguments: `{"path":"README.md"}`}) {
+		t.Fatal("CanExecuteWithoutApproval must return false when customPermissionPolicy is set")
+	}
+}
+
+type denyWithReasonPolicy struct {
+	reason string
+}
+
+func (p denyWithReasonPolicy) Authorize(context.Context, publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
+	return publictool.PermissionVerdict{Decision: publictool.PermissionDeny, Reason: p.reason}, nil
+}
+
+func TestExecuteCallRecoverableBudgetsOversizedErrorsAndModelOutputsWithErrors(t *testing.T) {
+	spillDir := t.TempDir()
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", spillDir)
+
+	hugeErr := errors.New(strings.Repeat("error-payload-line\n", 6000)) // ~114 KB
+	hugeBody := strings.Repeat("output-payload-line\n", 5000)          // ~100 KB
+	imagePart := model.InputImage{ImageURL: "data:image/png;base64,AAAA", Detail: "auto"}
+	modelOut := model.NewToolOutputParts(model.InputText{Text: hugeBody}, imagePart)
+
+	registry, err := NewRegistry(
+		ToolRegistration{
+			Tool:     staticResultTool{name: "pure_huge_err", result: Result{Err: hugeErr}},
+			Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		},
+		ToolRegistration{
+			Tool:     staticResultTool{name: "both_huge", result: Result{Output: hugeBody, Err: hugeErr}},
+			Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		},
+		ToolRegistration{
+			Tool:     staticResultTool{name: "model_with_err", result: Result{ModelOutput: &modelOut, Err: hugeErr}},
+			Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = registry.SetPermissionMode(PermissionModeFullAccess)
+
+	var events []ToolEvent
+	registry.SetToolEventObserver(func(ev ToolEvent) {
+		if !ev.Started {
+			events = append(events, ev)
+		}
+	})
+
+	notifications := 0
+	baseCtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: "err-budget-sess", InvocationID: "inv-1"})
+	baseCtx = publictool.WithOutputObserver(baseCtx, func(int) { notifications++ })
+
+	// 1. Pure error > 64 KB is budgeted, spilled to session subdir, starts with Error:, sets Details.Truncated.
+	pureOut, err := registry.ExecuteCallRecoverable(baseCtx, model.OutputFunctionCall{CallID: "e1", Name: "pure_huge_err", Arguments: `{}`})
+	if err != nil || pureOut.Output.Text == nil {
+		t.Fatalf("pure_huge_err = %#v, err=%v", pureOut, err)
+	}
+	if !strings.HasPrefix(*pureOut.Output.Text, "Error: ") || !strings.Contains(*pureOut.Output.Text, "Warning: truncated output") {
+		t.Fatalf("pure_huge_err missing Error prefix or notice")
+	}
+	if len(*pureOut.Output.Text) > defaultOutputLimit.maxBytes+512 || notifications != 1 {
+		t.Fatalf("pure_huge_err len=%d notifications=%d", len(*pureOut.Output.Text), notifications)
+	}
+	if len(events) != 1 || events[0].Details == nil || !events[0].Details.Truncated {
+		t.Fatalf("expected Details.Truncated=true for pure_huge_err, got %#v", events)
+	}
+
+	// 2. Output + Error both > 64 KB stay within budget and preserve Error marker.
+	notifications = 0
+	bothOut, err := registry.ExecuteCallRecoverable(publictool.WithInvocationID(baseCtx, "inv-2"), model.OutputFunctionCall{CallID: "e2", Name: "both_huge", Arguments: `{}`})
+	if err != nil || bothOut.Output.Text == nil {
+		t.Fatalf("both_huge = %#v, err=%v", bothOut, err)
+	}
+	if !strings.Contains(*bothOut.Output.Text, "Warning: truncated output") || !strings.Contains(*bothOut.Output.Text, "\nError: ") {
+		t.Fatalf("both_huge missing notice or Error marker")
+	}
+	if len(*bothOut.Output.Text) > defaultOutputLimit.maxBytes+512 || notifications != 1 {
+		t.Fatalf("both_huge len=%d notifications=%d", len(*bothOut.Output.Text), notifications)
+	}
+
+	// 3. ModelOutput with image + huge Error keeps image part and caps text within 64 KB (+ notice).
+	notifications = 0
+	moOut, err := registry.ExecuteCallRecoverable(publictool.WithInvocationID(baseCtx, "inv-3"), model.OutputFunctionCall{CallID: "e3", Name: "model_with_err", Arguments: `{}`})
+	if err != nil || len(moOut.Output.Parts) != 2 {
+		t.Fatalf("model_with_err = %#v, err=%v", moOut, err)
+	}
+	textPart, ok := moOut.Output.Parts[0].(model.InputText)
+	if !ok || !strings.Contains(textPart.Text, "\nError: ") || len(textPart.Text) > defaultOutputLimit.maxBytes+512 {
+		t.Fatalf("model_with_err textPart invalid: ok=%v len=%d", ok, len(textPart.Text))
+	}
+	if gotImg, ok := moOut.Output.Parts[1].(model.InputImage); !ok || gotImg != imagePart {
+		t.Fatalf("model_with_err lost image part: %#v", moOut.Output.Parts[1])
+	}
+
+	// 4. Oversized permission denial error is also budgeted through ExecuteCallRecoverable.
+	registry.SetPermissionPolicy(denyWithReasonPolicy{reason: hugeErr.Error()})
+	permOut, err := registry.ExecuteCallRecoverable(publictool.WithInvocationID(baseCtx, "inv-4"), model.OutputFunctionCall{CallID: "e4", Name: "pure_huge_err", Arguments: `{}`})
+	if err != nil || permOut.Output.Text == nil {
+		t.Fatalf("permission deny oversized err = %#v, err=%v", permOut, err)
+	}
+	if !strings.HasPrefix(*permOut.Output.Text, "Error: ") || !strings.Contains(*permOut.Output.Text, "Warning: truncated output") || len(*permOut.Output.Text) > defaultOutputLimit.maxBytes+512 {
+		t.Fatalf("permission deny oversized err was not properly budgeted: len=%d", len(*permOut.Output.Text))
+	}
+}
+
+func TestManagedCommandAndControlBudgetOversizedError(t *testing.T) {
+	spillDir := t.TempDir()
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", spillDir)
+
+	out60KB := strings.Repeat("cmd-out-line\n", 4600) // ~59.8 KB
+	err100KB := strings.Repeat("cmd-err-line\n", 8000) // ~104 KB
+
+	store := &parityCommandStore{records: map[string]commandruntime.Record{}}
+	execFunc := funcCommandExecutor(func(ctx context.Context, req publictool.CommandRequest) (publictool.CommandResult, error) {
+		if req.Background {
+			<-ctx.Done()
+			return publictool.CommandResult{Output: out60KB}, errors.New(err100KB)
+		}
+		return publictool.CommandResult{Output: out60KB}, errors.New(err100KB)
+	})
+	manager, err := commandruntime.New(context.Background(), store, execFunc, publictool.CommandOptions{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.OpenScope("mgr-exec", context.Background()); err != nil {
+		_ = manager.Close(context.Background())
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = manager.Close(ctx)
+	}()
+
+	registry, err := NewDefaultRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	_ = registry.SetPermissionMode(PermissionModeFullAccess)
+	if err := registry.SetCommandManager(manager); err != nil {
+		t.Fatal(err)
+	}
+
+	var events []ToolEvent
+	registry.SetToolEventObserver(func(ev ToolEvent) {
+		if !ev.Started {
+			events = append(events, ev)
+		}
+	})
+
+	identity := publictool.CallIdentity{SessionID: "mgr-sess", ExecutionID: "mgr-exec", AgentID: "lead", InvocationID: "mgr-inv-1"}
+	baseCtx := publictool.WithCallIdentity(model.WithAgentID(context.Background(), "lead"), identity)
+
+	verifyBudgetedJSON := func(t *testing.T, raw string, ev ToolEvent) {
+		t.Helper()
+		var parsed publictool.CommandOutput
+		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+			t.Fatalf("invalid CommandOutput JSON: %v\nraw=%q", err, raw)
+		}
+		if len(parsed.Output)+len(parsed.Error) > commandOutputMaxBytes+1024 {
+			t.Fatalf("unwrapped CommandOutput output+error too large: %d bytes", len(parsed.Output)+len(parsed.Error))
+		}
+		if !strings.Contains(parsed.Error, "Warning: truncated output") {
+			t.Fatalf("CommandOutput.Error missing truncation notice: %q", parsed.Error)
+		}
+		marker := "Full output: "
+		idx := strings.Index(parsed.Error, marker)
+		if idx < 0 {
+			t.Fatalf("CommandOutput.Error missing spill link: %q", parsed.Error)
+		}
+		spillPath := strings.TrimSuffix(parsed.Error[idx+len(marker):], "]")
+		if !strings.HasPrefix(spillPath, filepath.Join(spillDir, sessionOutputSubdir("mgr-sess"))) {
+			t.Fatalf("spill path %q not inside session spill subdir", spillPath)
+		}
+		spilled, err := os.ReadFile(spillPath)
+		if err != nil || string(spilled) != err100KB {
+			t.Fatalf("spilled error len=%d, want %d, err=%v", len(spilled), len(err100KB), err)
+		}
+		if ev.Details == nil || !ev.Details.Truncated || ev.Details.Command == nil || ev.Details.Command.Error != err100KB {
+			t.Fatalf("expected Details.Truncated=true and untruncated Details.Command.Error, got %#v", ev.Details)
+		}
+	}
+
+	// 1. Managed command (foreground) returning 60 KB output + 104 KB error.
+	notifications := 0
+	cmdCtx := publictool.WithOutputObserver(baseCtx, func(int) { notifications++ })
+	cmdOut, err := registry.ExecuteCallRecoverable(cmdCtx, model.OutputFunctionCall{
+		CallID: "mc1", Name: "command", Arguments: `{"command":"fail fg","yield_time_ms":5000}`,
+	})
+	if err != nil || cmdOut.Output.Text == nil {
+		t.Fatalf("managed command = %#v, err=%v", cmdOut, err)
+	}
+	if notifications != 1 {
+		t.Fatalf("managed command notifications = %d, want 1; out=%q", notifications, *cmdOut.Output.Text)
+	}
+	var fgParsed publictool.CommandOutput
+	_ = json.Unmarshal([]byte(*cmdOut.Output.Text), &fgParsed)
+	verifyBudgetedJSON(t, *cmdOut.Output.Text, events[len(events)-1])
+
+	// 2. command_status on the completed command with oversized Error.
+	notifications = 0
+	statusCtx := publictool.WithOutputObserver(publictool.WithInvocationID(baseCtx, "mgr-inv-status"), func(int) { notifications++ })
+	statusArgs, _ := json.Marshal(map[string]any{"command_id": fgParsed.Command.ID, "wait_ms": 0})
+	statusOut, err := registry.ExecuteCallRecoverable(statusCtx, model.OutputFunctionCall{
+		CallID: "mc2", Name: "command_status", Arguments: string(statusArgs),
+	})
+	if err != nil || statusOut.Output.Text == nil {
+		t.Fatalf("command_status = %#v, err=%v", statusOut, err)
+	}
+	if notifications != 1 {
+		t.Fatalf("command_status notifications = %d, want 1", notifications)
+	}
+	verifyBudgetedJSON(t, *statusOut.Output.Text, events[len(events)-1])
+
+	// 3. command_stop on a background command whose stop failure returns oversized Error.
+	bgStarted, err := manager.Start(baseCtx, publictool.CommandRequest{Command: "bg service", Background: true}, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notifications = 0
+	stopCtx := publictool.WithOutputObserver(publictool.WithInvocationID(baseCtx, "mgr-inv-stop"), func(int) { notifications++ })
+	stopArgs, _ := json.Marshal(map[string]any{"command_id": bgStarted.Command.ID})
+	stopOut, err := registry.ExecuteCallRecoverable(stopCtx, model.OutputFunctionCall{
+		CallID: "mc3", Name: "command_stop", Arguments: string(stopArgs),
+	})
+	if err != nil || stopOut.Output.Text == nil {
+		t.Fatalf("command_stop = %#v, err=%v", stopOut, err)
+	}
+	if notifications != 1 {
+		t.Fatalf("command_stop notifications = %d, want 1", notifications)
+	}
+	verifyBudgetedJSON(t, *stopOut.Output.Text, events[len(events)-1])
 }

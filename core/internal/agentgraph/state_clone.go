@@ -38,6 +38,26 @@ func cloneState(state State) (State, error) {
 		}
 	}
 	clone.PendingCalls = append([]model.OutputFunctionCall(nil), state.PendingCalls...)
+	if state.PendingBatchOutputs != nil {
+		clone.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput, len(state.PendingBatchOutputs))
+		for idx, out := range state.PendingBatchOutputs {
+			clonedOut := out
+			clonedOut.Output, err = model.CloneToolOutput(out.Output)
+			if err != nil {
+				return State{}, fmt.Errorf("clone pending batch output %d: %w", idx, err)
+			}
+			if len(out.TranscriptOnly) > 0 {
+				clonedTranscript, transcriptErr := model.CloneToolOutput(model.NewToolOutputParts(out.TranscriptOnly...))
+				if transcriptErr != nil {
+					return State{}, fmt.Errorf("clone pending batch transcript %d: %w", idx, transcriptErr)
+				}
+				clonedOut.TranscriptOnly = clonedTranscript.Parts
+			} else if out.TranscriptOnly != nil {
+				clonedOut.TranscriptOnly = []model.ContentPart{}
+			}
+			clone.PendingBatchOutputs[idx] = clonedOut
+		}
+	}
 	clone.VisibleTools = append([]string(nil), state.VisibleTools...)
 	clone.AllowedTools = append([]string(nil), state.AllowedTools...)
 	clone.PendingSteeringInputs = make([]SteeringInput, len(state.PendingSteeringInputs))

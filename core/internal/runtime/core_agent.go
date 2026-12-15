@@ -85,6 +85,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			metadata, ok := c.registry.ToolMetadata(name)
 			return ok && metadata.ReadOnly
 		},
+		ToolConcurrencySafe: c.registry.IsConcurrencySafeCall,
 		CurrentPermissionMode: func() string { return string(c.PermissionMode()) },
 		StreamObserverFor: func(state agentgraph.State, event model.ModelStreamEvent) {
 			currentTask := taskState

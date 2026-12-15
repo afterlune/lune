@@ -314,3 +314,94 @@ func TestSpillOutputDirAllowsPromptFreeReadOnlyAccessOnly(t *testing.T) {
 		t.Fatalf("symlink escape inside spill dir was not gated: res=%#v approvals=%d", res, approvals)
 	}
 }
+
+func TestSpillOutputDirIsolatesAcrossSessions(t *testing.T) {
+	workspace := canonicalTestDir(t)
+	spillDir := canonicalTestDir(t)
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", spillDir)
+
+	sessACtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: "sess-a", InvocationID: "inv-a"})
+	sessBCtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: "sess-b", InvocationID: "inv-b"})
+	teamSlashCtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: "team/a", InvocationID: "inv-slash"})
+	teamColonCtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: "team:a", InvocationID: "inv-colon"})
+	escapeCtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: "../escape", InvocationID: ".."})
+
+	payload := strings.Repeat("secret-session-line\n", 5000)
+	spilledText, truncated := budgetOutput(sessACtx, payload, outputLimit{maxBytes: 4096}, false)
+	if !truncated {
+		t.Fatal("expected sess-a payload to spill")
+	}
+	marker := "Full output: "
+	idx := strings.Index(spilledText, marker)
+	if idx < 0 {
+		t.Fatalf("missing spill path in notice: %q", spilledText)
+	}
+	sessAPath := strings.TrimSuffix(spilledText[idx+len(marker):], "]")
+	if !strings.HasPrefix(sessAPath, spillDir+string(filepath.Separator)+"session-") {
+		t.Fatalf("spill path %q was not scoped under session subdirectory of %q", sessAPath, spillDir)
+	}
+
+	registry, err := NewDefaultRegistry(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	approvals := 0
+	registry.SetPermissionApprovalHandler(func(_ context.Context, _ PermissionRequest) bool {
+		approvals++
+		return false
+	})
+
+	// Session A can read its own spill file without approval.
+	if res := registry.Run(sessACtx, "read_file", json.RawMessage(`{"path":`+quoteJSON(sessAPath)+`}`)); res.Err != nil || !strings.Contains(res.Output, "secret-session-line") {
+		t.Fatalf("sess-a read_file own spill failed: res=%#v approvals=%d", res, approvals)
+	}
+	if approvals != 0 {
+		t.Fatalf("sess-a triggered %d approvals for own spill, want 0", approvals)
+	}
+
+	// Session B cannot read Session A's spill file without approval (read_file & grep).
+	if res := registry.Run(sessBCtx, "read_file", json.RawMessage(`{"path":`+quoteJSON(sessAPath)+`}`)); res.Err == nil {
+		t.Fatalf("sess-b read_file unexpectedly accessed sess-a spill: %#v", res)
+	}
+	if res := registry.Run(sessBCtx, "grep", json.RawMessage(`{"pattern":"secret","path":`+quoteJSON(sessAPath)+`}`)); res.Err == nil {
+		t.Fatalf("sess-b grep unexpectedly accessed sess-a spill: %#v", res)
+	}
+
+	// Sessionless caller also cannot read Session A's spill file without approval.
+	if res := registry.Run(context.Background(), "read_file", json.RawMessage(`{"path":`+quoteJSON(sessAPath)+`}`)); res.Err == nil {
+		t.Fatalf("sessionless caller unexpectedly accessed sess-a spill: %#v", res)
+	}
+	if approvals != 3 {
+		t.Fatalf("cross-session / sessionless reads triggered %d approvals, want 3", approvals)
+	}
+
+	// Punctuation-heavy and traversal-like session IDs stay contained in distinct subdirs under spillDir.
+	slashDir, scopedSlash := toolOutputDirForContext(teamSlashCtx)
+	colonDir, scopedColon := toolOutputDirForContext(teamColonCtx)
+	escapeDir, scopedEscape := toolOutputDirForContext(escapeCtx)
+	if !scopedSlash || !scopedColon || !scopedEscape {
+		t.Fatal("expected all non-empty sessions to be scoped")
+	}
+	if slashDir == colonDir {
+		t.Fatalf("distinct session IDs collided on dir %q", slashDir)
+	}
+	for _, dir := range []string{slashDir, colonDir, escapeDir} {
+		if filepath.Dir(dir) != spillDir {
+			t.Fatalf("session subdir %q escaped base spillDir %q", dir, spillDir)
+		}
+	}
+	slashText, _ := budgetOutput(teamSlashCtx, payload, outputLimit{maxBytes: 4096}, false)
+	slashIdx := strings.Index(slashText, marker)
+	slashPath := strings.TrimSuffix(slashText[slashIdx+len(marker):], "]")
+	if res := registry.Run(teamColonCtx, "read_file", json.RawMessage(`{"path":`+quoteJSON(slashPath)+`}`)); res.Err == nil {
+		t.Fatalf("team:a unexpectedly read team/a spill: %#v", res)
+	}
+	escapePath := spillToolOutput(escapeCtx, "data", "..")
+	if filepath.Dir(escapePath) != escapeDir || strings.HasSuffix(escapePath, "..log") {
+		t.Fatalf("traversal identity produced unsafe path %q", escapePath)
+	}
+}

@@ -263,6 +263,9 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 }
 
 func effectiveTeamExecution(defaults, options ExecutionOptions) ExecutionOptions {
+	if options.MaxConcurrency == 0 {
+		options.MaxConcurrency = defaults.MaxConcurrency
+	}
 	if options.MaxTeamChildrenPerAgent == 0 {
 		options.MaxTeamChildrenPerAgent = defaults.MaxTeamChildrenPerAgent
 	}

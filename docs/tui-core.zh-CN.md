@@ -123,6 +123,6 @@ Core 把固定规则放进 Instructions，把变化的运行时指引作为仅�
 
 ## 工具输出上限
 
-命令输出在到达模型前就被限制：默认上限为 64 KB 且不限制行数（可通过 `runtime.commandOutputMaxLines` 可选配置最大行数），并保留尾部，因为命令输出的结尾通常才是关键。文件读取保留自己的 500 行与 20k 字符预算，分页仍然可用。
+模型可见的工具输出在到达模型前统一受预算限制：默认上限为 64 KB 且不限制行数（命令保留尾部，因为命令输出的结尾通常才是关键，并可通过 `runtime.commandOutputMaxLines` 可选配置最大行数）。文件读取保留自己的 500 行与 20k 字符预算，分页仍然可用。
 
-超出预算时，完整文本写入 `~/.cache/lune/tool-output/<invocation>.log`（可用 `LUNE_TOOL_OUTPUT_DIR` 覆盖），工具结果以 `Warning: truncated output` 加 `Full output: <path>` 结尾，模型可以用 `read_file` 或 `grep` 读取其余部分，而不必重放全部内容。宿主 UI 仍可通过 `ExecutionDetails` 拿到未截断的文本。
+超出预算时，完整文本会按会话隔离写入 `~/.cache/lune/tool-output/<session>/<invocation>.log`（可用 `LUNE_TOOL_OUTPUT_DIR` 覆盖根目录），工具结果以 `Warning: truncated output` 加 `Full output: <path>` 结尾，模型可以用 `read_file` 或 `grep` 读取其余部分，而不必重放全部内容；每个会话仅可免审批读取自己的溢出日志。宿主 UI 仍可通过 `ExecutionDetails` 拿到未截断的文本。

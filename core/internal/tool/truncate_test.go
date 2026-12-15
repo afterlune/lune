@@ -2,12 +2,14 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestTruncateOutputKeepsShortContentUnchanged(t *testing.T) {
@@ -175,5 +177,78 @@ func TestTruncateOutputZeroMaxLinesTruncatesStrictlyByBytes(t *testing.T) {
 	}
 	if !strings.Contains(singleText, "[line truncated at 512 B]") {
 		t.Fatalf("single-line truncation missing marker: %q", singleText)
+	}
+}
+
+func TestSpillToolOutputUsesUniqueNonOverwritingFilesInSameSession(t *testing.T) {
+	baseDir := t.TempDir()
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", baseDir)
+
+	longID := strings.Repeat("run-long-prefix-", 6) + "call_shared_prefix" // > 80 chars, identical across two spills
+	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{
+		SessionID:    "sess-unique-spill",
+		InvocationID: longID,
+	})
+
+	first := spillToolOutput(ctx, "first-payload", longID)
+	second := spillToolOutput(ctx, "second-payload", longID)
+	if first == "" || second == "" || first == second {
+		t.Fatalf("expected two distinct non-empty spill paths, got %q and %q", first, second)
+	}
+	if !strings.HasPrefix(filepath.Base(first), sanitizeOutputPrefix(longID)+"-") || !strings.HasSuffix(first, ".log") {
+		t.Fatalf("spill filename %q did not keep readable prefix", filepath.Base(first))
+	}
+	got1, err := os.ReadFile(first)
+	if err != nil || string(got1) != "first-payload" {
+		t.Fatalf("first spill file contents = %q, err=%v", got1, err)
+	}
+	got2, err := os.ReadFile(second)
+	if err != nil || string(got2) != "second-payload" {
+		t.Fatalf("second spill file contents = %q, err=%v", got2, err)
+	}
+}
+
+func TestBudgetTextWithErrorCapsPureAndCombinedErrorsWithinBudget(t *testing.T) {
+	baseDir := t.TempDir()
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", baseDir)
+	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{
+		SessionID:    "sess-err-budget",
+		InvocationID: "inv-err-budget",
+	})
+
+	// 1. Pure oversized error (> 64 KB) is capped and keeps "Error: " prefix.
+	hugeErr := errors.New(strings.Repeat("pure-error-line\n", 6000)) // ~96 KB
+	pureText, truncated, origBytes := budgetTextWithError(ctx, "", hugeErr, defaultOutputLimit)
+	if !truncated || origBytes != len("Error: "+hugeErr.Error()) {
+		t.Fatalf("pure error truncated=%v origBytes=%d", truncated, origBytes)
+	}
+	if !strings.HasPrefix(pureText, "Error: ") || !strings.Contains(pureText, "Warning: truncated output") {
+		t.Fatalf("pure error output missing Error prefix or truncation notice")
+	}
+	if len(pureText) > defaultOutputLimit.maxBytes+512 {
+		t.Fatalf("pure error exceeded budget+notice: %d bytes", len(pureText))
+	}
+
+	// 2. Oversized output + oversized error fits within 64 KB (+ notice) and keeps Error marker.
+	hugeBody := strings.Repeat("body-line\n", 8000) // ~80 KB
+	combText, truncated, combOrig := budgetTextWithError(ctx, hugeBody, hugeErr, defaultOutputLimit)
+	if !truncated || combOrig != len(hugeBody)+1+len("Error: "+hugeErr.Error()) {
+		t.Fatalf("combined truncated=%v combOrig=%d", truncated, combOrig)
+	}
+	if !strings.Contains(combText, "Warning: truncated output") || !strings.Contains(combText, "\nError: ") || !strings.Contains(combText, "[error truncated]") {
+		t.Fatalf("combined output missing expected notice or error marker")
+	}
+	if len(combText) > defaultOutputLimit.maxBytes+512 {
+		t.Fatalf("combined output exceeded budget+notice: %d bytes", len(combText))
+	}
+
+	// 3. Small output + oversized error keeps body intact and caps error within 64 KB (+ notice).
+	smallBody := "small prefix\n"
+	smallComb, truncated, _ := budgetTextWithError(ctx, smallBody, hugeErr, defaultOutputLimit)
+	if !truncated || !strings.HasPrefix(smallComb, smallBody) || !strings.Contains(smallComb, "\nError: ") {
+		t.Fatalf("small body + huge error malformed: truncated=%v", truncated)
+	}
+	if len(smallComb) > defaultOutputLimit.maxBytes+512 {
+		t.Fatalf("small+huge error exceeded budget+notice: %d bytes", len(smallComb))
 	}
 }

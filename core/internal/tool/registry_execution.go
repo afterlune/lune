@@ -53,9 +53,21 @@ func executionShell() string {
 	return "/bin/sh"
 }
 
-func (r *Registry) authorizedTool(ctx context.Context, name string, arguments json.RawMessage) (Tool, context.Context, error) {
+type preparedToolAuth struct {
+	name              string
+	tool              Tool
+	metadata          model.ToolMetadata
+	permissions       *permissionSettings
+	ctx               context.Context
+	request           PermissionRequest
+	pathGrant         *publictool.PathGrant
+	arguments         json.RawMessage
+	commandBackground bool
+}
+
+func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, arguments json.RawMessage) (preparedToolAuth, error) {
 	if r == nil {
-		return nil, ctx, errors.New("tool registry is nil")
+		return preparedToolAuth{}, errors.New("tool registry is nil")
 	}
 	r.mu.RLock()
 	registeredTool, exists := r.tools[name]
@@ -69,11 +81,11 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	}
 	r.mu.RUnlock()
 	if !exists {
-		return nil, ctx, errors.New("unknown tool: " + name)
+		return preparedToolAuth{}, errors.New("unknown tool: " + name)
 	}
 	mode := permissionModeFromRegistry(ctx, permissions, metadata)
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
-		return nil, ctx, fmt.Errorf("tool %q is currently unavailable", name)
+		return preparedToolAuth{}, fmt.Errorf("tool %q is currently unavailable", name)
 	}
 	// Command IDs issued by the built-in backend remain usable after an MCP
 	// override reconnects. Check ownership before selecting the original backend.
@@ -83,32 +95,37 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	}
 	var (
 		commandRequest struct {
-			Command string `json:"command"`
+			Command    string `json:"command"`
+			Background bool   `json:"background"`
 		}
 		destructiveReason string
+		commandBackground bool
 	)
 	if metadata.PermissionClass == model.ToolPermissionCommand {
-		if json.Unmarshal(arguments, &commandRequest) == nil && commandRequest.Command != "" {
-			if reason := extremeDangerCommandReason(commandRequest.Command); reason != "" {
-				return nil, ctx, &publictool.ExecutionBlockerError{Tool: name, Reason: "command matches a blocked dangerous pattern: " + reason}
+		if json.Unmarshal(arguments, &commandRequest) == nil {
+			commandBackground = commandRequest.Background
+			if commandRequest.Command != "" {
+				if reason := extremeDangerCommandReason(commandRequest.Command); reason != "" {
+					return preparedToolAuth{}, &publictool.ExecutionBlockerError{Tool: name, Reason: "command matches a blocked dangerous pattern: " + reason}
+				}
+				destructiveReason = destructiveConfirmReason(commandRequest.Command)
 			}
-			destructiveReason = destructiveConfirmReason(commandRequest.Command)
 		}
 	}
 	if control, ok := registeredTool.(CommandControlTool); ok {
 		if err := control.authorizeCommand(ctx, arguments); err != nil {
-			return nil, ctx, err
+			return preparedToolAuth{}, err
 		}
 	}
 	var pathGrant *publictool.PathGrant
 	if pathPolicy != nil {
 		grant, err := pathPolicy.PathAccessRequest(ctx, arguments)
 		if err != nil {
-			return nil, ctx, err
+			return preparedToolAuth{}, err
 		}
 		pathGrant = grant
 		if err := r.checkFileToolBoundary(ctx, arguments, metadata); err != nil {
-			return nil, ctx, err
+			return preparedToolAuth{}, err
 		}
 	}
 	var planSandboxUnavailableReason string
@@ -137,10 +154,22 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 			permissionRequest.AutoReviewReason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason
 		}
 	}
-	if err := permissions.authorize(ctx, permissionRequest); err != nil {
-		return nil, ctx, err
-	}
-	if cmdTool, isCmdTool := registeredTool.(CommandTool); isCmdTool {
+	return preparedToolAuth{
+		name:              name,
+		tool:              registeredTool,
+		metadata:          metadata,
+		permissions:       permissions,
+		ctx:               ctx,
+		request:           permissionRequest,
+		pathGrant:         pathGrant,
+		arguments:         arguments,
+		commandBackground: commandBackground,
+	}, nil
+}
+
+func (r *Registry) finalizeAuthorizedContext(p preparedToolAuth) (context.Context, error) {
+	ctx := p.ctx
+	if cmdTool, isCmdTool := p.tool.(CommandTool); isCmdTool {
 		if PlanModeFromContext(ctx) {
 			ctx = publictool.WithPlanReadOnlyShell(ctx, true)
 		}
@@ -162,26 +191,41 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 		)
 		if err != nil {
 			if publictool.NoInteractiveDecisions(ctx) {
-				return nil, ctx, &publictool.ExecutionBlockerError{Tool: name, Reason: err.Error()}
+				return ctx, &publictool.ExecutionBlockerError{Tool: p.name, Reason: err.Error()}
 			}
-			return nil, ctx, err
+			return ctx, err
 		}
 		ctx = withEffectiveSandboxPolicy(ctx, policy)
 	}
-	if pathGrant != nil {
-		ctx = WithApprovedPathGrant(ctx, *pathGrant)
+	if p.pathGrant != nil {
+		ctx = WithApprovedPathGrant(ctx, *p.pathGrant)
 	}
-	if metadata.PermissionClass == model.ToolPermissionCommand && publictool.NoInteractiveDecisions(ctx) {
+	if p.metadata.PermissionClass == model.ToolPermissionCommand && publictool.NoInteractiveDecisions(ctx) {
 		var request struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(arguments, &request) == nil && request.Command != "" {
+		if json.Unmarshal(p.arguments, &request) == nil && request.Command != "" {
 			if highRiskCommandReason(request.Command) != "" && !commandApproved(request.Command, publictool.PlanAuthorizationFromContext(ctx).ApprovedHighRiskCommands) {
-				return nil, ctx, &publictool.ExecutionBlockerError{Tool: name, Reason: "high-risk command is not individually approved in the plan"}
+				return ctx, &publictool.ExecutionBlockerError{Tool: p.name, Reason: "high-risk command is not individually approved in the plan"}
 			}
 		}
 	}
-	return registeredTool, ctx, nil
+	return ctx, nil
+}
+
+func (r *Registry) authorizedTool(ctx context.Context, name string, arguments json.RawMessage) (Tool, context.Context, error) {
+	prepared, err := r.prepareToolAuthorization(ctx, name, arguments)
+	if err != nil {
+		return nil, ctx, err
+	}
+	if err := prepared.permissions.authorize(prepared.ctx, prepared.request); err != nil {
+		return nil, prepared.ctx, err
+	}
+	finalCtx, err := r.finalizeAuthorizedContext(prepared)
+	if err != nil {
+		return nil, finalCtx, err
+	}
+	return prepared.tool, finalCtx, nil
 }
 
 func (r *Registry) contextWithPermissionMode(ctx context.Context, name string) context.Context {
@@ -234,11 +278,17 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			if publictool.NoInteractiveDecisions(ctx) {
 				return model.InputFunctionCallOutput{}, blocker
 			}
-			return toolCallOutput(ctx, call.CallID, Result{Err: blocker}), nil
+			callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: blocker}, false)
+			return callOutput, nil
 		}
-		return toolCallOutput(ctx, call.CallID, Result{Err: permissionErr}), nil
+		callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: permissionErr}, false)
+		return callOutput, nil
 	}
 	metadata, _ := r.ToolMetadata(call.Name)
+	skipBudget := false
+	if sb, ok := registeredTool.(selfBudgetedTool); ok && sb.selfBudgetsOutput() {
+		skipBudget = true
+	}
 	execute := func() (model.InputFunctionCallOutput, error) {
 		r.logger.Info("tool execution started", "tool", call.Name, "call_id", call.CallID)
 		r.observeToolEvent(ToolEvent{Context: ctx, CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
@@ -256,7 +306,8 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 					Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: details,
 					Failed: true,
 				})
-				return toolCallOutput(ctx, call.CallID, Result{Err: invalidErr, Details: details}), nil
+				callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: invalidErr, Details: details}, false)
+				return callOutput, nil
 			}
 			details := result.Details
 			if details == nil {
@@ -277,6 +328,13 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			}
 			result.Details = &publictool.ExecutionDetails{Output: output}
 		}
+		callOutput, truncated, origBytes := toolCallOutput(ctx, call.CallID, result, skipBudget)
+		if truncated && !result.Details.Truncated {
+			detailsCopy := *result.Details
+			detailsCopy.Truncated = true
+			detailsCopy.OriginalBytes = origBytes
+			result.Details = &detailsCopy
+		}
 		attributes := []any{
 			"tool", call.Name, "call_id", call.CallID, "duration", duration,
 			"failed", result.Err != nil,
@@ -292,7 +350,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: result.Details,
 			Failed: result.Err != nil, Canceled: errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded),
 		})
-		return toolCallOutput(ctx, call.CallID, result), nil
+		return callOutput, nil
 	}
 	r.mu.RLock()
 	controller := r.callController
@@ -327,90 +385,58 @@ func cloneSuspendError(src *publictool.SuspendError, fallbackWaitID string) *pub
 	return &copied
 }
 
-// CanExecuteWithoutApproval reports conservatively whether call can run
-// without triggering interactive approval, auto-review, or a custom policy.
-func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.OutputFunctionCall) bool {
+// IsConcurrencySafeCall reports conservatively whether a single tool call may
+// execute concurrently with sibling parallel-safe calls in the same batch.
+// Tools implementing ConcurrencySafeTool are classified per input (failing
+// closed on invalid JSON or panics); other tools fall back to Metadata.ReadOnly.
+func (r *Registry) IsConcurrencySafeCall(ctx context.Context, call model.OutputFunctionCall) bool {
 	if r == nil {
 		return false
 	}
 	r.mu.RLock()
 	registeredTool, exists := r.tools[call.Name]
 	metadata := r.toolMetadata[call.Name]
-	permissions := r.permissions
 	fallbackTool := r.mcpDefaults[call.Name].tool
-	pathPolicy, _ := registeredTool.(PathAccessTool)
-	if builtInPolicy, ok := fallbackTool.(PathAccessTool); ok {
-		pathPolicy = builtInPolicy
-	}
 	r.mu.RUnlock()
-	if !exists || permissions.hasCustomPolicy() {
+	if !exists || !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return false
-	}
-	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
-		return false
-	}
-	mode := permissionModeFromRegistry(ctx, permissions, metadata)
-	disposition := permissionPolicy(mode, metadata.PermissionClass)
-	if disposition == permissionDenied {
-		return false
-	}
-	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionWorkspaceWrite {
-		return false
-	}
-	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionCommand && mode != PermissionModeReadOnly {
-		if _, isControl := registeredTool.(CommandControlTool); !isControl {
-			cmdTool, isCmdTool := registeredTool.(CommandTool)
-			if !isCmdTool || !cmdTool.supportsReadOnlySandbox() {
-				return false
-			}
-		}
 	}
 	args := json.RawMessage(call.Arguments)
-	if pathPolicy != nil {
-		grant, err := pathPolicy.PathAccessRequest(ctx, args)
-		if err != nil {
-			return false
-		}
-		if grant != nil && mode != PermissionModeFullAccess &&
-			!PathGrantAllows(publictool.PlanAuthorizationFromContext(ctx).Paths, *grant) &&
-			!SessionPathGrantStoreFromContext(ctx).Allows(*grant) {
-			return false
-		}
+	if len(args) > 0 && !json.Valid(args) {
+		return false
 	}
-	if disposition == permissionNeedsApproval {
-		planSandboxedCommand := false
-		if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionCommand && mode != PermissionModeReadOnly {
-			if cmdTool, ok := registeredTool.(CommandTool); ok && cmdTool.supportsReadOnlySandbox() {
-				planSandboxedCommand = true
-			} else if _, isControl := registeredTool.(CommandControlTool); !isControl {
-				return false
-			}
-		}
-		req := PermissionRequest{
-			Tool:        call.Name,
-			AgentID:     model.AgentIDFromContext(ctx),
-			Arguments:   args,
-			Metadata:    metadata,
-			Fingerprint: r.executionFingerprint(registeredTool, mode),
-		}
-		planApproved := planAuthorizes(ctx, req)
-		sessionApproved := false
-		if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(req.Tool, req.Arguments, req.Fingerprint) {
-			sessionApproved = true
-		}
-		if !planApproved && !sessionApproved && !planSandboxedCommand {
-			return false
-		}
+	if classifier, ok := registeredTool.(publictool.ConcurrencySafeTool); ok {
+		return safeInvokeConcurrencyClassifier(ctx, classifier, args)
 	}
-	if metadata.PermissionClass == model.ToolPermissionCommand {
-		var commandRequest struct {
-			Command string `json:"command"`
+	return metadata.ReadOnly
+}
+
+func safeInvokeConcurrencyClassifier(ctx context.Context, classifier publictool.ConcurrencySafeTool, args json.RawMessage) (safe bool) {
+	defer func() {
+		if recover() != nil {
+			safe = false
 		}
-		if json.Unmarshal(args, &commandRequest) == nil && commandRequest.Command != "" {
-			if destructiveConfirmReason(commandRequest.Command) != "" {
-				return false
-			}
-		}
+	}()
+	return classifier.IsConcurrencySafe(ctx, args)
+}
+
+// CanExecuteWithoutApproval reports conservatively whether call can run
+// without triggering interactive approval, auto-review, or a custom policy.
+func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.OutputFunctionCall) bool {
+	if r == nil || ctx == nil {
+		return false
+	}
+	ctx = r.contextWithPermissionMode(ctx, call.Name)
+	prepared, err := r.prepareToolAuthorization(ctx, call.Name, json.RawMessage(call.Arguments))
+	if err != nil || prepared.commandBackground {
+		return false
+	}
+	eval := prepared.permissions.evaluateStatic(prepared.ctx, prepared.request)
+	if eval.outcome != permissionStaticAllow {
+		return false
+	}
+	if _, err := r.finalizeAuthorizedContext(prepared); err != nil {
+		return false
 	}
 	return true
 }
@@ -488,24 +514,62 @@ func firstNonEmptyString(values ...string) string {
 	return ""
 }
 
-func toolCallOutput(ctx context.Context, callID string, result Result) model.InputFunctionCallOutput {
-	toolOutput := model.NewToolOutputText(result.Text())
+type selfBudgetedTool interface {
+	selfBudgetsOutput() bool
+}
+
+func toolCallOutput(ctx context.Context, callID string, result Result, skipBudget bool) (model.InputFunctionCallOutput, bool, int) {
+	var (
+		toolOutput model.ToolOutput
+		truncated  bool
+		origBytes  int
+	)
 	if result.ModelOutput != nil {
-		toolOutput, _ = BudgetModelToolOutput(ctx, *result.ModelOutput)
-		if result.Err != nil {
-			errPart := model.InputText{Text: "Error: " + result.Err.Error()}
-			if toolOutput.Text != nil {
-				toolOutput = model.NewToolOutputParts(model.InputText{Text: *toolOutput.Text}, errPart)
-			} else {
-				parts := append([]model.ContentPart(nil), toolOutput.Parts...)
-				parts = append(parts, errPart)
-				toolOutput = model.NewToolOutputParts(parts...)
+		if skipBudget {
+			toolOutput = *result.ModelOutput
+			if result.Err != nil {
+				errText, errTruncated, errOrig := budgetTextWithError(ctx, "", result.Err, defaultOutputLimit)
+				if errTruncated {
+					truncated = true
+					origBytes = errOrig
+				}
+				errPart := model.InputText{Text: errText}
+				if toolOutput.Text != nil {
+					toolOutput = model.NewToolOutputParts(model.InputText{Text: *toolOutput.Text}, errPart)
+				} else {
+					parts := append([]model.ContentPart(nil), toolOutput.Parts...)
+					parts = append(parts, errPart)
+					toolOutput = model.NewToolOutputParts(parts...)
+				}
 			}
+		} else {
+			toolOutput, truncated, origBytes = budgetModelOutputWithError(ctx, *result.ModelOutput, result.Err, defaultOutputLimit)
 		}
+	} else if skipBudget {
+		if result.Err != nil && len(result.Err.Error()) > 4*1024 {
+			budgetedErr, didTruncate, errOrig := budgetTextWithError(ctx, "", result.Err, outputLimit{maxBytes: 4 * 1024})
+			if didTruncate {
+				truncated = true
+				origBytes = errOrig
+				if strings.TrimSpace(result.Output) == "" {
+					toolOutput = model.NewToolOutputText(budgetedErr)
+				} else {
+					toolOutput = model.NewToolOutputText(result.Output + "\n" + budgetedErr)
+				}
+			} else {
+				toolOutput = model.NewToolOutputText(result.Text())
+			}
+		} else {
+			toolOutput = model.NewToolOutputText(result.Text())
+		}
+	} else {
+		var budgeted string
+		budgeted, truncated, origBytes = budgetTextWithError(ctx, result.Output, result.Err, defaultOutputLimit)
+		toolOutput = model.NewToolOutputText(budgeted)
 	}
 	return model.InputFunctionCallOutput{
 		CallID: callID, Output: toolOutput, TranscriptOnly: append([]model.ContentPart(nil), result.TranscriptOnly...),
-	}
+	}, truncated, origBytes
 }
 
 func (r *Registry) observeToolEvent(event ToolEvent) {

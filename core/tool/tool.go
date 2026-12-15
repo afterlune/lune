@@ -62,6 +62,14 @@ type Tool interface {
 	Run(context.Context, json.RawMessage) Result
 }
 
+// ConcurrencySafeTool optionally declares whether a single invocation with the
+// supplied JSON arguments is safe to execute concurrently with sibling
+// parallel-safe calls in the same model turn. Implementations must be pure,
+// synchronous, and fail-closed (returning false on invalid or ambiguous args).
+type ConcurrencySafeTool interface {
+	IsConcurrencySafe(context.Context, json.RawMessage) bool
+}
+
 type Registration struct {
 	Tool     Tool
 	Metadata Metadata

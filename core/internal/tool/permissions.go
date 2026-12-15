@@ -283,10 +283,36 @@ func (p *permissionSettings) hasCustomPolicy() bool {
 	return p.customPolicyValue() != nil
 }
 
-func (p *permissionSettings) authorize(ctx context.Context, request PermissionRequest) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+type permissionStaticOutcome int
+
+const (
+	permissionStaticAllow permissionStaticOutcome = iota
+	permissionStaticDeny
+	permissionStaticNeedsApproval
+	permissionStaticNeedsCustomPolicy
+)
+
+type permissionStaticEvaluation struct {
+	mode                   PermissionMode
+	approve                PermissionApprovalHandler
+	approveDecision        PermissionApprovalDecisionHandler
+	autoReview             PermissionAutoReviewHandler
+	customPolicy           publictool.PermissionPolicy
+	disposition            permissionDisposition
+	planMode               bool
+	planWriteDenied        bool
+	planDestructiveDenied  bool
+	planSandboxUnavailable bool
+	planApproved           bool
+	sessionApproved        bool
+	pathNeedsApproval      bool
+	planSandboxedCommand   bool
+	operationNeedsApproval bool
+	defaultDecision        publictool.PermissionDecisionKind
+	outcome                permissionStaticOutcome
+}
+
+func (p *permissionSettings) evaluateStatic(ctx context.Context, request PermissionRequest) permissionStaticEvaluation {
 	mode, approve, approveDecision, autoReview, customPolicy, disposition := p.policy(request.Metadata)
 	if override, ok := permissionModeFromContext(ctx); ok {
 		mode = override
@@ -295,6 +321,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	planMode := PlanModeFromContext(ctx)
 	planWriteDenied := planMode && request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite
 	planDestructiveDenied := planMode && request.RequireExplicitConfirmation
+	planSandboxUnavailable := planMode && request.PlanSandboxUnavailableReason != ""
 	planApproved := planAuthorizes(ctx, request)
 	sessionApproved := false
 	if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(request.Tool, request.Arguments, request.Fingerprint) {
@@ -306,6 +333,61 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	planSandboxedCommand := publictool.PlanReadOnlyShell(ctx) &&
 		request.Metadata.PermissionClass == model.ToolPermissionCommand &&
 		disposition != permissionDenied
+	operationNeedsApproval := disposition == permissionNeedsApproval && !planApproved && !sessionApproved && !planSandboxedCommand
+
+	defaultDecision := publictool.PermissionAllow
+	if disposition == permissionDenied || planWriteDenied || planDestructiveDenied {
+		defaultDecision = publictool.PermissionDeny
+	} else if request.RequireExplicitConfirmation || operationNeedsApproval || pathNeedsApproval {
+		defaultDecision = publictool.PermissionRequireApproval
+	}
+
+	outcome := permissionStaticNeedsApproval
+	switch {
+	case customPolicy != nil:
+		outcome = permissionStaticNeedsCustomPolicy
+	case planWriteDenied || planDestructiveDenied || planSandboxUnavailable || disposition == permissionDenied:
+		outcome = permissionStaticDeny
+	case request.RequireExplicitConfirmation:
+		if permissionsAllowsExplicitBypass(ctx, request) {
+			outcome = permissionStaticAllow
+		}
+	case !operationNeedsApproval && !pathNeedsApproval:
+		outcome = permissionStaticAllow
+	default:
+		if preapproved, ok := PreapprovedRequestFromContext(ctx); ok &&
+			preapprovedRequestMatches(preapproved, request, pathNeedsApproval) &&
+			(preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession) {
+			outcome = permissionStaticAllow
+		}
+	}
+
+	return permissionStaticEvaluation{
+		mode:                   mode,
+		approve:                approve,
+		approveDecision:        approveDecision,
+		autoReview:             autoReview,
+		customPolicy:           customPolicy,
+		disposition:            disposition,
+		planMode:               planMode,
+		planWriteDenied:        planWriteDenied,
+		planDestructiveDenied:  planDestructiveDenied,
+		planSandboxUnavailable: planSandboxUnavailable,
+		planApproved:           planApproved,
+		sessionApproved:        sessionApproved,
+		pathNeedsApproval:      pathNeedsApproval,
+		planSandboxedCommand:   planSandboxedCommand,
+		operationNeedsApproval: operationNeedsApproval,
+		defaultDecision:        defaultDecision,
+		outcome:                outcome,
+	}
+}
+
+func (p *permissionSettings) authorize(ctx context.Context, request PermissionRequest) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	eval := p.evaluateStatic(ctx, request)
 
 	// Stage 2: Host custom Policy (always re-evaluated on every execution, including
 	// approval resume; Deny/Error immediately halts, while Allow cannot bypass Plan or
@@ -314,21 +396,14 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		hasCustomVerdict bool
 		customVerdict    publictool.PermissionVerdict
 	)
-	if customPolicy != nil {
-		defaultDecision := publictool.PermissionAllow
-		if disposition == permissionDenied || planWriteDenied || planDestructiveDenied {
-			defaultDecision = publictool.PermissionDeny
-		} else if request.RequireExplicitConfirmation || (disposition == permissionNeedsApproval && !planApproved && !sessionApproved && !planSandboxedCommand) || pathNeedsApproval {
-			defaultDecision = publictool.PermissionRequireApproval
-		}
-
+	if eval.customPolicy != nil {
 		var pathGrantCopy *publictool.PathGrant
 		if request.PathGrant != nil {
 			copyGrant := *request.PathGrant
 			pathGrantCopy = &copyGrant
 		}
-		eval := publictool.PermissionEvaluation{
-			Mode:            string(mode),
+		evalInput := publictool.PermissionEvaluation{
+			Mode:            string(eval.mode),
 			Tool:            request.Tool,
 			AgentID:         request.AgentID,
 			Arguments:       append(json.RawMessage(nil), request.Arguments...),
@@ -336,12 +411,12 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			PathGrant:       pathGrantCopy,
 			Fingerprint:     request.Fingerprint,
 			CallIdentity:    publictool.CallIdentityFromContext(ctx),
-			DefaultDecision: defaultDecision,
-			SessionApproved: sessionApproved,
-			PlanApproved:    planApproved,
-			PathApproved:    !pathNeedsApproval,
+			DefaultDecision: eval.defaultDecision,
+			SessionApproved: eval.sessionApproved,
+			PlanApproved:    eval.planApproved,
+			PathApproved:    !eval.pathNeedsApproval,
 		}
-		verdict, err := customPolicy.Authorize(ctx, eval)
+		verdict, err := eval.customPolicy.Authorize(ctx, evalInput)
 		if err != nil {
 			return err
 		}
@@ -363,14 +438,14 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	}
 
 	// Stage 3: Plan mode ceiling and built-in mode denials.
-	if planWriteDenied {
+	if eval.planWriteDenied {
 		reason := fmt.Sprintf("tool %q is disabled in Plan mode: workspace file edits are not allowed while planning", request.Tool)
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
 		}
 		return errors.New(reason)
 	}
-	if planDestructiveDenied {
+	if eval.planDestructiveDenied {
 		reason := strings.TrimSpace(request.AutoReviewReason)
 		if reason == "" {
 			reason = fmt.Sprintf("tool %q cannot execute irreversible destructive commands in Plan mode", request.Tool)
@@ -380,20 +455,20 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		}
 		return errors.New(reason)
 	}
-	if planMode && request.PlanSandboxUnavailableReason != "" {
+	if eval.planSandboxUnavailable {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: request.PlanSandboxUnavailableReason}
 		}
 		return errors.New(request.PlanSandboxUnavailableReason)
 	}
-	if customPolicy == nil && disposition == permissionDenied {
+	if eval.customPolicy == nil && eval.disposition == permissionDenied {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: fmt.Sprintf("%s is outside the permissions approved for this plan", request.Tool)}
 		}
-		if mode == PermissionModeReadOnly {
+		if eval.mode == PermissionModeReadOnly {
 			return fmt.Errorf("tool %q is disabled in read-only mode", request.Tool)
 		}
-		return fmt.Errorf("unknown permission mode %q", mode)
+		return fmt.Errorf("unknown permission mode %q", eval.mode)
 	}
 
 	// Stage 4: Mandatory human confirmation for irreversible destructive operations.
@@ -413,7 +488,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			if DurableApprovalFromContext(ctx) {
 				return &ApprovalRequiredError{Request: confirmRequest}
 			}
-			return requestApproval(ctx, approve, approveDecision, confirmRequest)
+			return requestApproval(ctx, eval.approve, eval.approveDecision, confirmRequest)
 		}
 		return ctx.Err()
 	}
@@ -428,7 +503,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			if customVerdict.PathGrant != nil {
 				copyGrant := *customVerdict.PathGrant
 				approvalRequest.PathGrant = &copyGrant
-			} else if !pathNeedsApproval {
+			} else if !eval.pathNeedsApproval {
 				approvalRequest.PathGrant = nil
 			}
 			if reason := strings.TrimSpace(customVerdict.Reason); reason != "" {
@@ -450,19 +525,18 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			if DurableApprovalFromContext(ctx) {
 				return &ApprovalRequiredError{Request: approvalRequest}
 			}
-			return requestApproval(ctx, approve, approveDecision, approvalRequest)
+			return requestApproval(ctx, eval.approve, eval.approveDecision, approvalRequest)
 		default:
 			return fmt.Errorf("invalid permission verdict %q for tool %q", customVerdict.Decision, request.Tool)
 		}
 	}
 
-	operationNeedsApproval := disposition == permissionNeedsApproval && !planApproved && !sessionApproved && !planSandboxedCommand
-	if !operationNeedsApproval && !pathNeedsApproval {
+	if !eval.operationNeedsApproval && !eval.pathNeedsApproval {
 		return ctx.Err()
 	}
 	if publictool.NoInteractiveDecisions(ctx) {
 		reason := fmt.Sprintf("%s requires approval that was not included in the execution plan", request.Tool)
-		if pathNeedsApproval {
+		if eval.pathNeedsApproval {
 			access := "read"
 			if request.PathGrant.Access == publictool.PathReadWrite {
 				access = "read/write"
@@ -472,10 +546,10 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
 	}
 	approvalRequest := request
-	if !pathNeedsApproval {
+	if !eval.pathNeedsApproval {
 		approvalRequest.PathGrant = nil
 	}
-	if preapproved, ok := PreapprovedRequestFromContext(ctx); ok && preapprovedRequestMatches(preapproved, approvalRequest, pathNeedsApproval) {
+	if preapproved, ok := PreapprovedRequestFromContext(ctx); ok && preapprovedRequestMatches(preapproved, approvalRequest, eval.pathNeedsApproval) {
 		if preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession {
 			return ctx.Err()
 		}
@@ -483,8 +557,8 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 
 	// In auto mode, try model auto-review first for classified tools.
 	// Unclassified tools always require explicit interactive approval.
-	if mode == PermissionModeAuto && autoReview != nil && request.Metadata.PermissionClass.Valid() {
-		res, err := autoReview(ctx, approvalRequest)
+	if eval.mode == PermissionModeAuto && eval.autoReview != nil && request.Metadata.PermissionClass.Valid() {
+		res, err := eval.autoReview(ctx, approvalRequest)
 		if err == nil && res.Decision == AutoReviewApprove {
 			// Auto-review approves THIS invocation only. It NEVER automatically forms session-wide approvals or persistent directory grants.
 			return nil
@@ -498,7 +572,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		return &ApprovalRequiredError{Request: approvalRequest}
 	}
 
-	return requestApproval(ctx, approve, approveDecision, approvalRequest)
+	return requestApproval(ctx, eval.approve, eval.approveDecision, approvalRequest)
 }
 
 func preapprovedRequestMatches(preapproved PreapprovedRequest, request PermissionRequest, pathNeedsApproval bool) bool {

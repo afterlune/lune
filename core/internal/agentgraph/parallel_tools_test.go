@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
+	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint/memory"
 )
@@ -450,5 +452,627 @@ func TestAgentGraphDoesNotBatchTrimLargeParallelToolOutputs(t *testing.T) {
 	}
 	if seenOutputs != 5 {
 		t.Fatalf("seenOutputs = %d, want 5", seenOutputs)
+	}
+}
+
+type rollingReadTool struct {
+	name    string
+	entered chan string
+	gates   map[string]chan struct{}
+}
+
+func (t *rollingReadTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"additionalProperties":false}`),
+	}
+}
+
+func (t *rollingReadTool) Run(ctx context.Context, arguments json.RawMessage) tool.Result {
+	var args struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(arguments, &args)
+	t.entered <- args.ID
+	if gate, ok := t.gates[args.ID]; ok {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return tool.Result{Err: ctx.Err()}
+		}
+	}
+	return tool.Result{Output: "ok:" + args.ID}
+}
+
+func TestAgentGraphRollingPoolReplenishesBeforeSlowSiblingCompletes(t *testing.T) {
+	slowGate := make(chan struct{})
+	fastGate := make(chan struct{})
+	tl := &rollingReadTool{
+		name:    "rolling_read",
+		entered: make(chan string, 4),
+		gates: map[string]chan struct{}{
+			"slow1": slowGate,
+			"fast2": fastGate,
+		},
+	}
+	registry, err := tool.NewRegistry(
+		toolRegistration(tl, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = registry.SetPermissionMode(tool.PermissionModeWorkspace)
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[
+			{"type":"function_call","call_id":"c1","name":"rolling_read","arguments":"{\"id\":\"slow1\"}"},
+			{"type":"function_call","call_id":"c2","name":"rolling_read","arguments":"{\"id\":\"fast2\"}"},
+			{"type":"function_call","call_id":"c3","name":"rolling_read","arguments":"{\"id\":\"third3\"}"}
+		]}`),
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
+	}}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+		Execution:             ExecutionOptions{MaxConcurrency: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := model.NewResponseInput("rolling pool test")
+	store, _ := memory.New[State](graph.JSONClone[State])
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan graph.Result[State], 1)
+	errCh := make(chan error, 1)
+	go func() {
+		_, res, runErr := agent.Start(ctx, "rolling-pool", nil, input, TaskOptions{}, store, graph.Options{})
+		if runErr != nil {
+			errCh <- runErr
+			return
+		}
+		done <- res
+	}()
+
+	// With MaxConcurrency=2, only slow1 and fast2 may enter initially; third3 must wait.
+	var initial []string
+	for len(initial) < 2 {
+		select {
+		case id := <-tl.entered:
+			if id == "third3" {
+				t.Fatalf("third3 started before MaxConcurrency=2 slots freed (initial=%v)", initial)
+			}
+			initial = append(initial, id)
+		case err := <-errCh:
+			t.Fatalf("unexpected error waiting for initial 2 slots: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for initial 2 slots (initial=%v)", initial)
+		}
+	}
+	select {
+	case unexpected := <-tl.entered:
+		t.Fatalf("third call %q bypassed MaxConcurrency=2 limit", unexpected)
+	case <-time.After(15 * time.Millisecond):
+	}
+
+	// Releasing fast2 while slow1 stays blocked must replenish the rolling pool with third3 immediately.
+	close(fastGate)
+	select {
+	case id := <-tl.entered:
+		if id != "third3" {
+			t.Fatalf("expected third3 to replenish slot, got %q", id)
+		}
+	case err := <-errCh:
+		t.Fatalf("unexpected error waiting for rolling replenishment: %v", err)
+	case <-ctx.Done():
+		t.Fatalf("third3 did not start while slow1 was still blocked; rolling pool stalled")
+	}
+	close(slowGate)
+
+	var res graph.Result[State]
+	select {
+	case err := <-errCh:
+		t.Fatalf("Start: %v", err)
+	case res = <-done:
+	case <-ctx.Done():
+		t.Fatalf("timed out waiting for completion")
+	}
+	if res.Status != graph.StatusCompleted || len(requester.requests) != 2 {
+		t.Fatalf("status=%v requests=%d", res.Status, len(requester.requests))
+	}
+	var order []string
+	for _, item := range requester.requests[1].Input.Items {
+		if out, ok := item.(model.InputFunctionCallOutput); ok {
+			order = append(order, out.CallID+"="+*out.Output.Text)
+		}
+	}
+	want := []string{"c1=ok:slow1", "c2=ok:fast2", "c3=ok:third3"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("model output order = %v, want %v", order, want)
+	}
+}
+
+func TestAgentGraphParallelPoolStopsReplenishingOnCancelAndDrains(t *testing.T) {
+	blocker := make(chan struct{})
+	tl := &rollingReadTool{
+		name:    "cancellable_read",
+		entered: make(chan string, 4),
+		gates: map[string]chan struct{}{
+			"c1": blocker,
+			"c2": blocker,
+			"c3": blocker,
+			"c4": blocker,
+		},
+	}
+	registry, err := tool.NewRegistry(
+		toolRegistration(tl, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = registry.SetPermissionMode(tool.PermissionModeWorkspace)
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[
+			{"type":"function_call","call_id":"c1","name":"cancellable_read","arguments":"{\"id\":\"c1\"}"},
+			{"type":"function_call","call_id":"c2","name":"cancellable_read","arguments":"{\"id\":\"c2\"}"},
+			{"type":"function_call","call_id":"c3","name":"cancellable_read","arguments":"{\"id\":\"c3\"}"},
+			{"type":"function_call","call_id":"c4","name":"cancellable_read","arguments":"{\"id\":\"c4\"}"}
+		]}`),
+	}}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+		Execution:             ExecutionOptions{MaxConcurrency: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := model.NewResponseInput("cancel parallel pool")
+	store, _ := memory.New[State](graph.JSONClone[State])
+
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	statusCh := make(chan graph.Result[State], 1)
+	go func() {
+		_, res, runErr := agent.Start(ctx, "cancel-pool", nil, input, TaskOptions{}, store, graph.Options{})
+		errCh <- runErr
+		statusCh <- res
+	}()
+
+	var started []string
+	for len(started) < 2 {
+		started = append(started, <-tl.entered)
+	}
+	cancel()
+
+	runErr := <-errCh
+	res := <-statusCh
+	if !errors.Is(runErr, context.Canceled) || res.Status != graph.StatusCancelled {
+		t.Fatalf("Start = (%v, %v), want (context.Canceled, cancelled)", runErr, res.Status)
+	}
+	select {
+	case extra := <-tl.entered:
+		t.Fatalf("unstarted call %q entered pool after cancellation", extra)
+	default:
+	}
+}
+
+type inputModeTool struct {
+	name    string
+	mu      *sync.Mutex
+	events  *[]string
+	entered chan string
+	release chan struct{}
+}
+
+func (t *inputModeTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{"mode":{"type":"string"},"id":{"type":"string"}},"additionalProperties":false}`),
+	}
+}
+
+func (t *inputModeTool) IsConcurrencySafe(_ context.Context, raw json.RawMessage) bool {
+	var args struct {
+		Mode string `json:"mode"`
+	}
+	return json.Unmarshal(raw, &args) == nil && args.Mode == "read"
+}
+
+func (t *inputModeTool) Run(ctx context.Context, raw json.RawMessage) tool.Result {
+	var args struct {
+		Mode string `json:"mode"`
+		ID   string `json:"id"`
+	}
+	_ = json.Unmarshal(raw, &args)
+	if args.Mode == "read" && (args.ID == "r1" || args.ID == "r2") {
+		t.entered <- args.ID
+		select {
+		case <-t.release:
+		case <-ctx.Done():
+			return tool.Result{Err: ctx.Err()}
+		}
+	}
+	t.mu.Lock()
+	*t.events = append(*t.events, args.ID)
+	t.mu.Unlock()
+	return tool.Result{Output: "ok:" + args.ID}
+}
+
+func TestAgentGraphInputAwareClassifierAndParallelPlanCommands(t *testing.T) {
+	t.Run("input-aware ConcurrencySafeTool batches reads and barriers writes", func(t *testing.T) {
+		var mu sync.Mutex
+		var events []string
+		entered := make(chan string, 4)
+		release := make(chan struct{})
+		tl := &inputModeTool{name: "rw_tool", mu: &mu, events: &events, entered: entered, release: release}
+		registry, err := tool.NewRegistry(
+			toolRegistration(tl, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, false),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = registry.SetPermissionMode(tool.PermissionModeWorkspace)
+		requester := &scriptedRequester{responses: []*model.Response{
+			mustDecodeResponse(t, `{"status":"completed","output":[
+				{"type":"function_call","call_id":"1","name":"rw_tool","arguments":"{\"mode\":\"read\",\"id\":\"r1\"}"},
+				{"type":"function_call","call_id":"2","name":"rw_tool","arguments":"{\"mode\":\"read\",\"id\":\"r2\"}"},
+				{"type":"function_call","call_id":"3","name":"rw_tool","arguments":"{\"mode\":\"write\",\"id\":\"w1\"}"},
+				{"type":"function_call","call_id":"4","name":"rw_tool","arguments":"{\"mode\":\"read\",\"id\":\"r3\"}"}
+			]}`),
+			mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`),
+		}}
+		agent, err := NewWithOptions(requester, registry, AgentOptions{
+			ToolConcurrencySafe:   registry.IsConcurrencySafeCall,
+			CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, _ := model.NewResponseInput("input-aware parallel")
+		store, _ := memory.New[State](graph.JSONClone[State])
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() {
+			_, _, runErr := agent.Start(ctx, "input-aware", nil, input, TaskOptions{}, store, graph.Options{})
+			errCh <- runErr
+		}()
+		for i := 0; i < 2; i++ {
+			select {
+			case <-entered:
+			case runErr := <-errCh:
+				t.Fatalf("unexpected early return: %v", runErr)
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for r1 and r2 to overlap")
+			}
+		}
+		mu.Lock()
+		if len(events) != 0 {
+			mu.Unlock()
+			t.Fatalf("write/trailing executed before parallel read barrier released: %v", events)
+		}
+		mu.Unlock()
+		close(release)
+		if runErr := <-errCh; runErr != nil {
+			t.Fatalf("Start: %v", runErr)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(events) != 4 || events[2] != "w1" || events[3] != "r3" {
+			t.Fatalf("execution order = %v, want [r1/r2 concurrent, w1, r3]", events)
+		}
+	})
+
+	t.Run("Plan mode executes sibling non-background commands concurrently", func(t *testing.T) {
+		ws := t.TempDir()
+		cmdEntered := make(chan string, 2)
+		cmdRelease := make(chan struct{})
+		exec := &barrierCommandExecutor{entered: cmdEntered, release: cmdRelease}
+		registry, err := tool.NewDefaultRegistry(ws, tool.RegistryOptions{CommandExecutor: exec})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer registry.Close()
+		_ = registry.SetPermissionMode(tool.PermissionModeAuto)
+		requester := &scriptedRequester{responses: []*model.Response{
+			mustDecodeResponse(t, `{"status":"completed","output":[
+				{"type":"function_call","call_id":"cmd1","name":"command","arguments":"{\"command\":\"git status\"}"},
+				{"type":"function_call","call_id":"cmd2","name":"command","arguments":"{\"command\":\"git diff\"}"}
+			]}`),
+			mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"inspected"}]}]}`),
+		}}
+		agent, err := NewWithOptions(requester, registry, AgentOptions{
+			ToolConcurrencySafe:   registry.IsConcurrencySafeCall,
+			CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, _ := model.NewResponseInput("plan parallel commands")
+		store, _ := memory.New[State](graph.JSONClone[State])
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() {
+			_, _, runErr := agent.Start(ctx, "plan-parallel-cmd", nil, input, TaskOptions{PlanMode: true}, store, graph.Options{})
+			errCh <- runErr
+		}()
+		for i := 0; i < 2; i++ {
+			select {
+			case <-cmdEntered:
+			case runErr := <-errCh:
+				t.Fatalf("unexpected error waiting for parallel Plan commands: %v", runErr)
+			case <-ctx.Done():
+				t.Fatal("Plan commands did not run concurrently")
+			}
+		}
+		close(cmdRelease)
+		if runErr := <-errCh; runErr != nil {
+			t.Fatalf("Start: %v", runErr)
+		}
+	})
+}
+
+type barrierCommandExecutor struct {
+	entered chan string
+	release chan struct{}
+}
+
+func (e *barrierCommandExecutor) Execute(ctx context.Context, req publictool.CommandRequest) (publictool.CommandResult, error) {
+	e.entered <- req.Command
+	select {
+	case <-e.release:
+		return publictool.CommandResult{Output: "ok:" + req.Command}, nil
+	case <-ctx.Done():
+		return publictool.CommandResult{}, ctx.Err()
+	}
+}
+
+type parallelSuspendMidTool struct {
+	name      string
+	waitForC2 chan struct{}
+	calls     atomic.Int32
+}
+
+func (t *parallelSuspendMidTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+	}
+}
+
+func (t *parallelSuspendMidTool) IsConcurrencySafe(context.Context, json.RawMessage) bool {
+	return true
+}
+
+func (t *parallelSuspendMidTool) Run(ctx context.Context, _ json.RawMessage) tool.Result {
+	t.calls.Add(1)
+	select {
+	case <-t.waitForC2:
+	case <-ctx.Done():
+		return tool.Result{Err: ctx.Err()}
+	}
+	return tool.Result{Err: &publictool.SuspendError{
+		WaitID: "mid-wait",
+		Kind:   "webhook",
+		Reason: "pause after sibling c2 completed",
+	}}
+}
+
+type countedParallelReadTool struct {
+	name   string
+	mu     sync.Mutex
+	counts map[string]int
+	onCall func(id string)
+}
+
+func (t *countedParallelReadTool) Definition() model.FunctionTool {
+	return model.FunctionTool{
+		Name:       t.name,
+		Parameters: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"additionalProperties":false}`),
+	}
+}
+
+func (t *countedParallelReadTool) Run(_ context.Context, arguments json.RawMessage) tool.Result {
+	var args struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(arguments, &args)
+	t.mu.Lock()
+	if t.counts == nil {
+		t.counts = map[string]int{}
+	}
+	t.counts[args.ID]++
+	t.mu.Unlock()
+	if t.onCall != nil {
+		t.onCall(args.ID)
+	}
+	return tool.Result{Output: "ok:" + args.ID}
+}
+
+func TestParallelBatchCachesCompletedLaterSiblingsAcrossMidBatchSuspend(t *testing.T) {
+	c2Done := make(chan struct{})
+	var c2Once sync.Once
+	readTool := &countedParallelReadTool{
+		name: "read_item",
+		onCall: func(id string) {
+			if id == "c2" {
+				c2Once.Do(func() { close(c2Done) })
+			}
+		},
+	}
+	midTool := &parallelSuspendMidTool{name: "suspend_mid", waitForC2: c2Done}
+	registry, err := tool.NewRegistry(
+		toolRegistration(readTool, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(midTool, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = registry.SetPermissionMode(tool.PermissionModeWorkspace)
+
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[
+			{"type":"function_call","call_id":"call_0","name":"read_item","arguments":"{\"id\":\"c0\"}"},
+			{"type":"function_call","call_id":"call_1","name":"suspend_mid","arguments":"{}"},
+			{"type":"function_call","call_id":"call_2","name":"read_item","arguments":"{\"id\":\"c2\"}"}
+		]}`),
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"all done"}]}]}`),
+	}}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		ToolConcurrencySafe:   registry.IsConcurrencySafeCall,
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, _ := memory.New[State](graph.JSONClone[State])
+	input, _ := model.NewResponseInput("run batch with mid suspend")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	exec, waitRes, err := agent.Start(ctx, "mid-batch-suspend", nil, input, TaskOptions{}, store, graph.Options{})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if waitRes.Status != graph.StatusWaiting {
+		t.Fatalf("status = %v, want StatusWaiting", waitRes.Status)
+	}
+	pending := exec.Pending()
+	if len(pending) != 1 || pending[0].Continuation != ExternalWaitContinuation {
+		t.Fatalf("pending = %#v, want ExternalWaitContinuation", pending)
+	}
+
+	cp, err := exec.Checkpoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(ExternalWaitResponse{WaitID: "mid-wait", Output: "resumed:c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, resumed, err := agent.Resume(ctx, cp, []graph.ResumeInput{{
+		InvocationID: pending[0].InvocationID,
+		CallID:       pending[0].CallID,
+		Payload:      payload,
+	}}, store, graph.Options{})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if resumed.Status != graph.StatusCompleted {
+		t.Fatalf("resumed status = %v, want completed", resumed.Status)
+	}
+
+	readTool.mu.Lock()
+	c0Calls := readTool.counts["c0"]
+	c2Calls := readTool.counts["c2"]
+	readTool.mu.Unlock()
+	if c0Calls != 1 || c2Calls != 1 || midTool.calls.Load() != 1 {
+		t.Fatalf("execution counts c0=%d c1=%d c2=%d, want 1/1/1 (c2 must not re-run)", c0Calls, midTool.calls.Load(), c2Calls)
+	}
+
+	var outputs []string
+	for _, item := range requester.requests[1].Input.Items {
+		if out, ok := item.(model.InputFunctionCallOutput); ok && out.Output.Text != nil {
+			outputs = append(outputs, out.CallID+"="+*out.Output.Text)
+		}
+	}
+	want := "call_0=ok:c0,call_1=resumed:c1,call_2=ok:c2"
+	if strings.Join(outputs, ",") != want {
+		t.Fatalf("model outputs = %v, want %s", outputs, want)
+	}
+}
+
+func TestParallelToolInvocationIDsMatchAcrossSerialFallbackReplay(t *testing.T) {
+	registered := &namedRecordingTool{name: "read_replay"}
+	registry, err := tool.NewRegistry(toolRegistration(registered, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = registry.SetPermissionMode(tool.PermissionModeWorkspace)
+
+	c1Finished := make(chan struct{})
+	c2Started := make(chan struct{})
+	var c1Once, c2Once sync.Once
+	var mu sync.Mutex
+	run1IDs := map[string]string{}
+	run2IDs := map[string]string{}
+	phase := 1
+
+	registry.SetToolCallController(func(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+		invID := publictool.InvocationID(ctx)
+		mu.Lock()
+		currentPhase := phase
+		if currentPhase == 1 {
+			run1IDs[call.CallID] = invID
+		} else {
+			run2IDs[call.CallID] = invID
+		}
+		mu.Unlock()
+		if currentPhase == 1 && call.CallID == "call_b" {
+			c2Once.Do(func() { close(c2Started) })
+			<-ctx.Done()
+			return model.InputFunctionCallOutput{}, ctx.Err()
+		}
+		out, err := execute()
+		if currentPhase == 1 && call.CallID == "call_a" {
+			c1Once.Do(func() { close(c1Finished) })
+		}
+		return out, err
+	})
+
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[
+			{"type":"function_call","call_id":"call_a","name":"read_replay","arguments":"{}"},
+			{"type":"function_call","call_id":"call_b","name":"read_replay","arguments":"{}"}
+		]}`),
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
+	}}
+	parallelAgent, err := NewWithOptions(requester, registry, AgentOptions{
+		ToolConcurrencySafe:   registry.IsConcurrencySafeCall,
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, _ := memory.New[State](graph.JSONClone[State])
+	input, _ := model.NewResponseInput("cancel parallel batch and replay serially")
+	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan error, 1)
+	go func() {
+		_, _, runErr := parallelAgent.Start(ctx, "parallel-to-serial-replay", nil, input, TaskOptions{}, store, graph.Options{})
+		doneCh <- runErr
+	}()
+	<-c1Finished
+	<-c2Started
+	cancel()
+	if runErr := <-doneCh; !errors.Is(runErr, context.Canceled) {
+		t.Fatalf("parallel run err = %v, want context.Canceled", runErr)
+	}
+
+	mu.Lock()
+	phase = 2
+	mu.Unlock()
+
+	serialAgent, err := NewWithOptions(requester, registry, AgentOptions{
+		ToolConcurrencySafe:   func(context.Context, model.OutputFunctionCall) bool { return false },
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, recovered, err := serialAgent.Recover(context.Background(), "parallel-to-serial-replay", nil, store, graph.Options{})
+	if err != nil || recovered.Status != graph.StatusCompleted {
+		t.Fatalf("Recover = %#v, err=%v", recovered, err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, callID := range []string{"call_a", "call_b"} {
+		if run1IDs[callID] == "" || run1IDs[callID] != run2IDs[callID] {
+			t.Fatalf("InvocationID mismatch across parallel->serial replay for %s: run1=%q run2=%q", callID, run1IDs[callID], run2IDs[callID])
+		}
+	}
+	if run1IDs["call_a"] == run1IDs["call_b"] {
+		t.Fatalf("parallel calls shared identical InvocationID %q", run1IDs["call_a"])
 	}
 }

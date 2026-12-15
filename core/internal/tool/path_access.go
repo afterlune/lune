@@ -156,12 +156,12 @@ func resolveToolPath(workspace, requested string, kind pathKind, mustExist bool)
 	return resolvedToolPath{absolute: filepath.Join(parent, filepath.Base(abs)), scope: parent, relative: filepath.Base(abs)}, nil
 }
 
-func pathGrantFor(workspace, requested string, kind pathKind, mustExist bool, access publictool.PathAccess) (*publictool.PathGrant, error) {
+func pathGrantFor(ctx context.Context, workspace, requested string, kind pathKind, mustExist bool, access publictool.PathAccess) (*publictool.PathGrant, error) {
 	resolved, err := resolveToolPath(workspace, requested, kind, mustExist)
 	if err != nil {
 		return nil, err
 	}
-	if resolved.internal || isToolOutputSpillPath(resolved, kind, access) {
+	if resolved.internal || isToolOutputSpillPath(ctx, resolved, kind, access) {
 		return nil, nil
 	}
 	return &publictool.PathGrant{Path: resolved.scope, Access: access}, nil
@@ -175,7 +175,7 @@ func openResolvedToolPath(ctx context.Context, workspace *os.Root, resolved reso
 		}
 		return workspace, func() {}, relative, nil
 	}
-	if !callHasPathGrant(ctx, resolved.scope, access) && !isToolOutputSpillPath(resolved, pathFile, access) {
+	if !callHasPathGrant(ctx, resolved.scope, access) && !isToolOutputSpillPath(ctx, resolved, pathFile, access) {
 		return nil, nil, "", fmt.Errorf("access to %q requires a session directory grant", resolved.scope)
 	}
 	root, err := os.OpenRoot(resolved.scope)
@@ -199,14 +199,14 @@ func callHasPathGrant(ctx context.Context, scope string, access publictool.PathA
 	return PathGrantAllows([]publictool.PathGrant{grant}, publictool.PathGrant{Path: scope, Access: access})
 }
 
-func isToolOutputSpillPath(resolved resolvedToolPath, kind pathKind, access publictool.PathAccess) bool {
+func isToolOutputSpillPath(ctx context.Context, resolved resolvedToolPath, kind pathKind, access publictool.PathAccess) bool {
 	if access != publictool.PathRead || (kind != pathFile && kind != pathEntry) {
 		return false
 	}
 	if resolved.info == nil || !resolved.info.Mode().IsRegular() {
 		return false
 	}
-	dir := toolOutputDir()
+	dir, _ := toolOutputDirForContext(ctx)
 	if dir == "" {
 		return false
 	}
@@ -217,20 +217,22 @@ func isToolOutputSpillPath(resolved resolvedToolPath, kind pathKind, access publ
 	if canonical, err := filepath.EvalSymlinks(absDir); err == nil {
 		absDir = canonical
 	}
-	return pathWithin(absDir, resolved.absolute)
+	// Match only direct regular files in this caller's spill directory so a
+	// sessionless caller or another session cannot walk into sibling subdirs.
+	return filepath.Dir(resolved.absolute) == absDir
 }
 
-func pathGrantRequestForFile(workspace string, raw json.RawMessage, access publictool.PathAccess, mustExist bool) (*publictool.PathGrant, error) {
+func pathGrantRequestForFile(ctx context.Context, workspace string, raw json.RawMessage, access publictool.PathAccess, mustExist bool) (*publictool.PathGrant, error) {
 	var args struct {
 		Path string `json:"path"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	return pathGrantFor(workspace, args.Path, pathFile, mustExist, access)
+	return pathGrantFor(ctx, workspace, args.Path, pathFile, mustExist, access)
 }
 
-func pathGrantRequestForDirectory(workspace string, raw json.RawMessage, key string) (*publictool.PathGrant, error) {
+func pathGrantRequestForDirectory(ctx context.Context, workspace string, raw json.RawMessage, key string) (*publictool.PathGrant, error) {
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
@@ -241,39 +243,39 @@ func pathGrantRequestForDirectory(workspace string, raw json.RawMessage, key str
 			return nil, fmt.Errorf("%s must be a string", key)
 		}
 	}
-	return pathGrantFor(workspace, requested, pathDirectory, true, publictool.PathRead)
+	return pathGrantFor(ctx, workspace, requested, pathDirectory, true, publictool.PathRead)
 }
 
-func (t ReadFileTool) PathAccessRequest(_ context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(t.Workspace, raw, publictool.PathRead, true)
+func (t ReadFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
+	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathRead, true)
 }
 
-func (t ReadImageTool) PathAccessRequest(_ context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(t.Workspace, raw, publictool.PathRead, true)
+func (t ReadImageTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
+	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathRead, true)
 }
 
-func (t WriteFileTool) PathAccessRequest(_ context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(t.Workspace, raw, publictool.PathReadWrite, false)
+func (t WriteFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
+	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathReadWrite, false)
 }
 
-func (t EditFileTool) PathAccessRequest(_ context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(t.Workspace, raw, publictool.PathReadWrite, true)
+func (t EditFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
+	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathReadWrite, true)
 }
 
-func (t ListDirTool) PathAccessRequest(_ context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForDirectory(t.Workspace, raw, "path")
+func (t ListDirTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
+	return pathGrantRequestForDirectory(ctx, t.Workspace, raw, "path")
 }
 
-func (t GlobTool) PathAccessRequest(_ context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForDirectory(t.Workspace, raw, "path")
+func (t GlobTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
+	return pathGrantRequestForDirectory(ctx, t.Workspace, raw, "path")
 }
 
-func (t GrepTool) PathAccessRequest(_ context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
+func (t GrepTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
 	var args struct {
 		Path string `json:"path"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, err
 	}
-	return pathGrantFor(t.Workspace, args.Path, pathEntry, true, publictool.PathRead)
+	return pathGrantFor(ctx, t.Workspace, args.Path, pathEntry, true, publictool.PathRead)
 }

@@ -709,4 +709,50 @@ func TestCustomPolicyPrecedenceMatrixAndLegacyConfirmationStoreGuard(t *testing.
 	})
 }
 
+func TestCommandAndControlConcurrencySafety(t *testing.T) {
+	ws := canonicalTestDir(t)
+	executor := commandExecutorFunc(func(_ context.Context, _ publictool.CommandRequest) (publictool.CommandResult, error) {
+		return publictool.CommandResult{Output: "ok"}, nil
+	})
+	registry, err := NewDefaultRegistry(ws, RegistryOptions{CommandExecutor: executor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	_ = registry.SetPermissionMode(PermissionModeAuto)
+
+	planCtx := WithPlanMode(context.Background(), true)
+	normalCtx := context.Background()
+
+	// Normal mode commands stay exclusive; Plan mode non-background safe commands are parallel-safe.
+	if registry.IsConcurrencySafeCall(normalCtx, model.OutputFunctionCall{CallID: "c1", Name: "command", Arguments: `{"command":"git status"}`}) {
+		t.Fatal("Normal mode command should be exclusive")
+	}
+	if !registry.IsConcurrencySafeCall(planCtx, model.OutputFunctionCall{CallID: "c2", Name: "command", Arguments: `{"command":"git status"}`}) {
+		t.Fatal("Plan mode non-background command should be concurrency-safe when OS sandbox is active")
+	}
+	if registry.IsConcurrencySafeCall(planCtx, model.OutputFunctionCall{CallID: "c3", Name: "command", Arguments: `{"command":"sleep 1","background":true}`}) {
+		t.Fatal("Plan mode background command must remain exclusive")
+	}
+	if registry.IsConcurrencySafeCall(planCtx, model.OutputFunctionCall{CallID: "c4", Name: "command", Arguments: `{"command":"psql -c 'DROP DATABASE x'"}`}) {
+		t.Fatal("Plan mode destructive command must remain exclusive")
+	}
+	if registry.IsConcurrencySafeCall(planCtx, model.OutputFunctionCall{CallID: "c5", Name: "command", Arguments: `{"command":"mkfs.ext4 /dev/sdb"}`}) {
+		t.Fatal("Plan mode extreme-danger command must remain exclusive")
+	}
+	if registry.IsConcurrencySafeCall(planCtx, model.OutputFunctionCall{CallID: "c6", Name: "command", Arguments: `{not json`}) {
+		t.Fatal("invalid command JSON must remain exclusive")
+	}
+	if (CommandTool{Workspace: ws, AllowLocalCommand: true}).IsConcurrencySafe(planCtx, json.RawMessage(`{"command":"git status"}`)) {
+		t.Fatal("command without active OS sandbox must remain exclusive")
+	}
+
+	if !(CommandControlTool{Stop: false}).IsConcurrencySafe(normalCtx, json.RawMessage(`{"command_id":"1"}`)) {
+		t.Fatal("command_status should be concurrency-safe")
+	}
+	if (CommandControlTool{Stop: true}).IsConcurrencySafe(normalCtx, json.RawMessage(`{"command_id":"1"}`)) {
+		t.Fatal("command_stop must remain exclusive")
+	}
+}
+
 var _ = model.ToolPermissionCommand

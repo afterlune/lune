@@ -110,6 +110,7 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	state.CommandFinalizeAttempts = 0
 	state.PendingCalls = calls
 	state.PendingIndex = 0
+	state.PendingBatchOutputs = nil
 	state.VisibleTools = visibleNames
 	if state.TeamBranch {
 		return graph.To(state, teamToolNode), nil

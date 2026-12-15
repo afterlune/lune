@@ -28,6 +28,14 @@ func (t CommandControlTool) Definition() model.FunctionTool {
 	return functionDefinition("command_status", "Read this agent's command, or a managed background service in this session, from a byte cursor; wait up to 5 seconds. A start receipt is not completion.", `{"type":"object","properties":{"command_id":{"type":"string"},"cursor":{"type":"integer","minimum":0,"description":"Byte offset into saved output; defaults to 0"},"wait_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Maximum wait; defaults to 1000 ms"}},"required":["command_id"],"additionalProperties":false}`)
 }
 
+func (CommandControlTool) selfBudgetsOutput() bool { return true }
+
+// IsConcurrencySafe marks read-only command_status polling safe for parallel
+// execution while keeping command_stop exclusive.
+func (t CommandControlTool) IsConcurrencySafe(context.Context, json.RawMessage) bool {
+	return !t.Stop
+}
+
 func (t CommandControlTool) authorizeCommand(ctx context.Context, raw json.RawMessage) error {
 	var args commandControlArgs
 	if err := decodeArguments(raw, &args); err != nil {
@@ -81,12 +89,17 @@ func (t CommandControlTool) Run(ctx context.Context, raw json.RawMessage) Result
 	if err != nil {
 		return Result{Err: err}
 	}
-	data, err := json.Marshal(output)
 	snapshot, readErr := t.Manager.Read(ctx, identity.SessionID, args.ID, identity.ExecutionID, identity.AgentID, publictool.CommandReadOptions{})
 	if readErr != nil {
 		snapshot = output
 	}
-	return Result{Output: string(data), Err: err, Details: &publictool.ExecutionDetails{Command: &snapshot}}
+	modelOutput, truncated, origBytes := budgetManagedCommandOutput(ctx, output, commandOutputLimit, false)
+	data, err := json.Marshal(modelOutput)
+	return Result{
+		Output:  string(data),
+		Err:     err,
+		Details: &publictool.ExecutionDetails{Command: &snapshot, Truncated: truncated, OriginalBytes: origBytes},
+	}
 }
 
 // Controls enforce both tool permissions and ownership. Task commands are limited

@@ -123,6 +123,6 @@ A new session starts with the model profile, reasoning effort, and Fast mode the
 
 ## Tool output limits
 
-Command output is bounded before it reaches the model: 64 KB by default with unlimited lines (or an optional line cap via `runtime.commandOutputMaxLines`), keeping the tail because the end of a command's output is usually what matters. File reads keep their own 500-line and 20k-rune budgets so paging still works.
+Model-visible tool output is bounded before it reaches the model: 64 KB by default with unlimited lines (commands keep the tail because the end of a command's output is usually what matters, with an optional line cap via `runtime.commandOutputMaxLines`). File reads keep their own 500-line and 20k-rune budgets so paging still works.
 
-When a budget is exceeded, the full text is written to `~/.cache/lune/tool-output/<invocation>.log` (override with `LUNE_TOOL_OUTPUT_DIR`) and the tool result ends with `Warning: truncated output` plus `Full output: <path>`, so the model can read the rest with `read_file` or `grep` instead of replaying everything. The host UI still receives the untruncated text through `ExecutionDetails`.
+When a budget is exceeded, the full text is written to `~/.cache/lune/tool-output/<session>/<invocation>.log` (override the base directory with `LUNE_TOOL_OUTPUT_DIR`) and the tool result ends with `Warning: truncated output` plus `Full output: <path>`, so the model can read the rest with `read_file` or `grep` instead of replaying everything. Each session can auto-read only its own spilled logs. The host UI still receives the untruncated text through `ExecutionDetails`.

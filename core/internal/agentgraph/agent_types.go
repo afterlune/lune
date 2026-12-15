@@ -163,6 +163,7 @@ type AgentOptions struct {
 	ToolVisible           func(string) bool
 	ToolVisibleForMode    func(string, string) bool
 	ToolReadOnly          func(string) bool
+	ToolConcurrencySafe   func(context.Context, model.OutputFunctionCall) bool
 	CurrentPermissionMode func() string
 	StreamObserverFor     func(State, model.ModelStreamEvent)
 	OnBranchStarted       func(context.Context, State)
@@ -271,9 +272,10 @@ type State struct {
 	PendingApproval          *PendingToolApproval         `json:"pending_approval,omitempty"`
 	ApprovalDecision         publictool.ApprovalDecision  `json:"approval_decision,omitempty"`
 	ApprovalDecisionReady    bool                         `json:"approval_decision_ready,omitempty"`
-	PendingCalls             []model.OutputFunctionCall   `json:"pending_calls,omitempty"`
-	PendingIndex             int                          `json:"pending_index,omitempty"`
-	VisibleTools             []string                     `json:"visible_tools,omitempty"`
+	PendingCalls             []model.OutputFunctionCall            `json:"pending_calls,omitempty"`
+	PendingIndex             int                                   `json:"pending_index,omitempty"`
+	PendingBatchOutputs      map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
+	VisibleTools             []string                              `json:"visible_tools,omitempty"`
 	ToolRounds               int                          `json:"tool_rounds,omitempty"`
 	MaxToolRounds            int                          `json:"max_tool_rounds,omitempty"`
 	TaskError                string                       `json:"task_error,omitempty"`

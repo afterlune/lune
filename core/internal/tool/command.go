@@ -101,6 +101,31 @@ func (CommandTool) Definition() model.FunctionTool {
 	return functionDefinition("command", "Run a non-interactive workspace command. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
 }
 
+// IsConcurrencySafe allows non-background, non-destructive Plan commands to
+// execute concurrently because each runs inside its own read-only, offline OS
+// sandbox with an isolated temporary directory.
+func (t CommandTool) IsConcurrencySafe(ctx context.Context, raw json.RawMessage) bool {
+	if !PlanModeFromContext(ctx) || !t.supportsReadOnlySandbox() {
+		return false
+	}
+	var args struct {
+		Command    string `json:"command"`
+		Background bool   `json:"background"`
+		Yield      *int64 `json:"yield_time_ms"`
+		Timeout    *int64 `json:"timeout_ms"`
+	}
+	if err := decodeArguments(raw, &args); err != nil {
+		return false
+	}
+	if args.Background || strings.TrimSpace(args.Command) == "" {
+		return false
+	}
+	if extremeDangerCommandReason(args.Command) != "" || destructiveConfirmReason(args.Command) != "" {
+		return false
+	}
+	return true
+}
+
 func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	var args struct {
 		Command    string `json:"command"`
@@ -181,13 +206,14 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if err != nil {
 			return Result{Err: err}
 		}
-		budgeted, truncated := budgetOutput(ctx, output.Output, t.outputLimit(), true)
-		if truncated {
-			publictool.NotifyOutputTruncated(ctx, len(output.Output))
+		snapshot := output
+		modelOutput, truncated, origBytes := budgetManagedCommandOutput(ctx, output, t.outputLimit(), true)
+		data, err := json.Marshal(modelOutput)
+		return Result{
+			Output:  string(data),
+			Err:     err,
+			Details: &publictool.ExecutionDetails{Command: &snapshot, Truncated: truncated, OriginalBytes: origBytes},
 		}
-		output.Output = budgeted
-		data, err := json.Marshal(output)
-		return Result{Output: string(data), Err: err, Details: &publictool.ExecutionDetails{Command: &output}}
 	}
 	if args.Background {
 		return Result{Err: errors.New("managed background commands require an active Core command manager")}
@@ -215,7 +241,6 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	details.Truncated = truncated
 	if truncated {
 		details.OriginalBytes = len(result.Output)
-		publictool.NotifyOutputTruncated(ctx, len(result.Output))
 	}
 	if commandCtx.Err() != nil {
 		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("command stopped: %w", commandCtx.Err())}
@@ -229,6 +254,8 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	}
 	return Result{Output: modelOutput, Details: details}
 }
+
+func (CommandTool) selfBudgetsOutput() bool { return true }
 
 func (t CommandTool) supportsReadOnlySandbox() bool {
 	if runtime.GOOS == "windows" {

@@ -108,7 +108,7 @@ func (c *Core) runAndSaveToolCall(ctx context.Context, record session.ToolInvoca
 			if err != nil {
 				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode suspend receipt: %w", ErrToolInvocationPersistence, err)
 			}
-			if err := c.sessions.SaveToolInvocationOutput(ctx, record.RunID, record.InvocationID, session.ToolInvocationCompleted, encoded); err != nil {
+			if err := c.sessions.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, session.ToolInvocationCompleted, encoded); err != nil {
 				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 			}
 			return model.InputFunctionCallOutput{}, suspendErr
@@ -119,7 +119,7 @@ func (c *Core) runAndSaveToolCall(ctx context.Context, record session.ToolInvoca
 	if err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode result: %w", ErrToolInvocationPersistence, err)
 	}
-	if err := c.sessions.SaveToolInvocationOutput(ctx, record.RunID, record.InvocationID, session.ToolInvocationCompleted, encoded); err != nil {
+	if err := c.sessions.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, session.ToolInvocationCompleted, encoded); err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 	}
 	return output, nil

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -14,10 +13,14 @@ import (
 	graph "github.com/afterlune/luneGraph"
 )
 
-const defaultParallelToolConcurrency = 8
+const defaultParallelToolConcurrency = 10
 
 type parallelApprovalPrechecker interface {
 	CanExecuteWithoutApproval(context.Context, model.OutputFunctionCall) bool
+}
+
+type parallelConcurrencyClassifier interface {
+	IsConcurrencySafeCall(context.Context, model.OutputFunctionCall) bool
 }
 
 func (a *Agent) executeLeadTool(ctx context.Context, call graph.CallInfo, state State) (graph.Transition[State], error) {
@@ -77,6 +80,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		state.ToolRounds++
 		state.PendingCalls = nil
 		state.PendingIndex = 0
+		state.PendingBatchOutputs = nil
 		state.VisibleTools = nil
 		return a.nextModelTransition(state), nil
 	}
@@ -119,8 +123,19 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			return a.nextToolTransition(ctx, state)
 		}
 	}
+	if cached, ok := state.PendingBatchOutputs[state.PendingIndex]; ok {
+		delete(state.PendingBatchOutputs, state.PendingIndex)
+		if len(state.PendingBatchOutputs) == 0 {
+			state.PendingBatchOutputs = nil
+		}
+		state.PendingApproval = nil
+		state.ApprovalDecision = ""
+		state.ApprovalDecisionReady = false
+		state = appendToolOutput(state, cached)
+		return a.nextToolTransition(ctx, state)
+	}
 	mode := a.permissionMode(state)
-	if transition, handled, err := a.executeReadOnlyBatch(ctx, info, state, mode); handled || err != nil {
+	if transition, handled, err := a.executeParallelBatch(ctx, info, state, mode); handled || err != nil {
 		return transition, err
 	}
 	var output model.InputFunctionCallOutput
@@ -257,7 +272,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			}
 		}
 		var err error
-		output, err = a.executeBusinessTool(ctx, state, call, info.CallID)
+		output, err = a.executeBusinessTool(ctx, state, call, toolInvocationID(state, info, state.PendingIndex, call))
 		if err != nil {
 			var approvalErr *runtimepermission.ApprovalRequiredError
 			if errors.As(err, &approvalErr) {
@@ -305,7 +320,25 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 	return a.nextToolTransition(ctx, state)
 }
 
-func (a *Agent) canBatchReadOnlyCall(ctx context.Context, state State, mode string, call model.OutputFunctionCall, baseCallID string) bool {
+func toolInvocationID(state State, info graph.CallInfo, callIndex int, call model.OutputFunctionCall) string {
+	if len(state.PendingCalls) <= 1 {
+		return info.CallID
+	}
+	scope := state.RunID
+	if scope == "" {
+		scope = state.ExecutionID
+	}
+	if scope == "" {
+		scope = info.CallID
+	}
+	agentScope := state.AgentID
+	if agentScope == "" {
+		agentScope = "lead"
+	}
+	return fmt.Sprintf("%s:%s:r%d:%d:%s", scope, agentScope, state.ToolRounds, callIndex, call.CallID)
+}
+
+func (a *Agent) canBatchParallelCall(ctx context.Context, state State, mode string, call model.OutputFunctionCall, baseCallID string) bool {
 	switch call.Name {
 	case askUserToolName, teamDispatchToolName, model.CategorySelectorName:
 		return false
@@ -316,21 +349,37 @@ func (a *Agent) canBatchReadOnlyCall(ctx context.Context, state State, mode stri
 	if a.toolAvailability(ctx, state, mode, state.PlanMode, call.Name) != runtimepermission.ToolAvailable {
 		return false
 	}
-	meta, ok := a.tools.ToolMetadata(call.Name)
-	if !ok || !meta.ReadOnly {
-		return false
-	}
-	if a.options.ToolReadOnly != nil && !a.options.ToolReadOnly(call.Name) {
+	toolCtx := a.buildBusinessToolContext(ctx, state, baseCallID)
+	if !a.isCallConcurrencySafe(toolCtx, call) {
 		return false
 	}
 	if checker, ok := a.tools.(parallelApprovalPrechecker); ok {
-		toolCtx := a.buildBusinessToolContext(ctx, state, baseCallID)
 		return checker.CanExecuteWithoutApproval(toolCtx, call)
 	}
 	return true
 }
 
-func (a *Agent) executeReadOnlyBatch(ctx context.Context, info graph.CallInfo, state State, mode string) (graph.Transition[State], bool, error) {
+func (a *Agent) isCallConcurrencySafe(toolCtx context.Context, call model.OutputFunctionCall) bool {
+	if a.options.ToolConcurrencySafe != nil {
+		return a.options.ToolConcurrencySafe(toolCtx, call)
+	}
+	if a.options.ToolReadOnly != nil {
+		return a.options.ToolReadOnly(call.Name)
+	}
+	if classifier, ok := a.tools.(parallelConcurrencyClassifier); ok {
+		return classifier.IsConcurrencySafeCall(toolCtx, call)
+	}
+	meta, ok := a.tools.ToolMetadata(call.Name)
+	return ok && meta.ReadOnly
+}
+
+type batchCompletion struct {
+	idx    int
+	output model.InputFunctionCallOutput
+	err    error
+}
+
+func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, state State, mode string) (graph.Transition[State], bool, error) {
 	if state.ApprovalDecisionReady || len(state.PendingCalls)-state.PendingIndex < 2 {
 		return graph.Transition[State]{}, false, nil
 	}
@@ -341,70 +390,132 @@ func (a *Agent) executeReadOnlyBatch(ctx context.Context, info graph.CallInfo, s
 	if limit < 2 {
 		return graph.Transition[State]{}, false, nil
 	}
-	end := state.PendingIndex
-	for end < len(state.PendingCalls) && a.canBatchReadOnlyCall(ctx, state, mode, state.PendingCalls[end], info.CallID) {
-		end++
-	}
-	if end-state.PendingIndex < 2 {
+	batchState := state
+	batchStart := batchState.PendingIndex
+	candidates := batchState.PendingCalls[batchStart:]
+	if _, cached0 := state.PendingBatchOutputs[batchStart]; cached0 {
 		return graph.Transition[State]{}, false, nil
 	}
-	batch := state.PendingCalls[state.PendingIndex:end]
-	outputs := make([]model.InputFunctionCallOutput, len(batch))
-	errs := make([]error, len(batch))
-	sem := make(chan struct{}, limit)
-	var wg sync.WaitGroup
-	for i, pendingCall := range batch {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(idx int, call model.OutputFunctionCall) {
-			defer func() {
-				<-sem
-				wg.Done()
-			}()
-			// Scope invocation ID per parallel call to avoid StartToolInvocation collisions (C1/C4).
-			invocationID := info.CallID + ":" + call.CallID
-			outputs[idx], errs[idx] = a.executeBusinessTool(ctx, state, call, invocationID)
-		}(i, pendingCall)
+	if _, cached1 := state.PendingBatchOutputs[batchStart+1]; cached1 {
+		return graph.Transition[State]{}, false, nil
 	}
-	wg.Wait()
-	for i := 0; i < len(batch); i++ {
-		if errs[i] != nil {
-			var approvalErr *runtimepermission.ApprovalRequiredError
-			if errors.As(errs[i], &approvalErr) {
-				var pathGrant *publictool.PathGrant
-				if approvalErr.Request.PathGrant != nil {
-					grant := *approvalErr.Request.PathGrant
-					pathGrant = &grant
-				}
-				state.PendingApproval = &PendingToolApproval{
-					CallID:                      batch[i].CallID,
-					AgentID:                     approvalErr.Request.AgentID,
-					Tool:                        approvalErr.Request.Tool,
-					Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
-					PathGrant:                   pathGrant,
-					AutoReviewReason:            approvalErr.Request.AutoReviewReason,
-					Fingerprint:                 approvalErr.Request.Fingerprint,
-					RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
-				}
-				state.ApprovalDecision = ""
-				state.ApprovalDecisionReady = false
-				nextNode := toolNode
-				if state.TeamBranch {
-					nextNode = teamToolNode
-				}
-				return graph.Wait(state, ToolApprovalContinuation, nextNode), true, nil
-			}
-			var blocker *publictool.ExecutionBlockerError
-			if errors.As(errs[i], &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
-				return a.blockExecution(ctx, state, batch[i].CallID, blocker.Tool, blocker.Error()), true, nil
-			}
-			var suspendErr *publictool.SuspendError
-			if errors.As(errs[i], &suspendErr) {
-				return a.waitForExternalSuspend(state, batch[i], suspendErr), true, nil
-			}
-			return graph.Transition[State]{}, true, errs[i]
+	if !a.canBatchParallelCall(ctx, batchState, mode, candidates[0], toolInvocationID(batchState, info, batchStart, candidates[0])) ||
+		!a.canBatchParallelCall(ctx, batchState, mode, candidates[1], toolInvocationID(batchState, info, batchStart+1, candidates[1])) {
+		return graph.Transition[State]{}, false, nil
+	}
+
+	slots := make([]*batchCompletion, len(candidates))
+	doneCh := make(chan batchCompletion, limit)
+	nextToStart := 0
+	started := 0
+	inFlight := 0
+	committed := 0
+	stopReplenish := ctx.Err() != nil
+
+	commitReady := func() {
+		for committed < started && slots[committed] != nil && slots[committed].err == nil {
+			state = appendToolOutput(state, slots[committed].output)
+			committed++
 		}
-		state = appendToolOutput(state, outputs[i])
+	}
+	fillPool := func() {
+		for !stopReplenish && nextToStart < len(candidates) && inFlight < limit {
+			if ctx.Err() != nil {
+				stopReplenish = true
+				break
+			}
+			// Reclassify subsequent calls lazily before entering the pool; hitting
+			// an exclusive tool or an already-completed sibling creates a strict barrier.
+			if nextToStart >= 2 {
+				if _, cached := state.PendingBatchOutputs[batchStart+nextToStart]; cached {
+					stopReplenish = true
+					break
+				}
+				if !a.canBatchParallelCall(ctx, batchState, mode, candidates[nextToStart], toolInvocationID(batchState, info, batchStart+nextToStart, candidates[nextToStart])) {
+					stopReplenish = true
+					break
+				}
+			}
+			idx := nextToStart
+			call := candidates[idx]
+			nextToStart++
+			started++
+			inFlight++
+			go func(idx int, call model.OutputFunctionCall) {
+				// Use a deterministic turn+index-scoped invocation ID so replay/recovery matches across serial and parallel execution (C1/C4).
+				invocationID := toolInvocationID(batchState, info, batchStart+idx, call)
+				output, err := a.executeBusinessTool(ctx, batchState, call, invocationID)
+				doneCh <- batchCompletion{idx: idx, output: output, err: err}
+			}(idx, call)
+		}
+	}
+
+	fillPool()
+	for inFlight > 0 {
+		comp := <-doneCh
+		inFlight--
+		c := comp
+		slots[comp.idx] = &c
+		if comp.err != nil || ctx.Err() != nil {
+			stopReplenish = true
+		}
+		commitReady()
+		fillPool()
+	}
+	commitReady()
+
+	if ctx.Err() != nil {
+		return graph.Transition[State]{}, true, ctx.Err()
+	}
+	if committed < started && slots[committed] != nil && slots[committed].err != nil {
+		err := slots[committed].err
+		failedCall := candidates[committed]
+		cacheCompletedLaterSiblings := func() {
+			for j := committed + 1; j < started; j++ {
+				if slots[j] != nil && slots[j].err == nil {
+					if state.PendingBatchOutputs == nil {
+						state.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
+					}
+					state.PendingBatchOutputs[batchStart+j] = slots[j].output
+				}
+			}
+		}
+		var approvalErr *runtimepermission.ApprovalRequiredError
+		if errors.As(err, &approvalErr) {
+			cacheCompletedLaterSiblings()
+			var pathGrant *publictool.PathGrant
+			if approvalErr.Request.PathGrant != nil {
+				grant := *approvalErr.Request.PathGrant
+				pathGrant = &grant
+			}
+			state.PendingApproval = &PendingToolApproval{
+				CallID:                      failedCall.CallID,
+				AgentID:                     approvalErr.Request.AgentID,
+				Tool:                        approvalErr.Request.Tool,
+				Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
+				PathGrant:                   pathGrant,
+				AutoReviewReason:            approvalErr.Request.AutoReviewReason,
+				Fingerprint:                 approvalErr.Request.Fingerprint,
+				RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
+			}
+			state.ApprovalDecision = ""
+			state.ApprovalDecisionReady = false
+			nextNode := toolNode
+			if state.TeamBranch {
+				nextNode = teamToolNode
+			}
+			return graph.Wait(state, ToolApprovalContinuation, nextNode), true, nil
+		}
+		var blocker *publictool.ExecutionBlockerError
+		if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
+			return a.blockExecution(ctx, state, failedCall.CallID, blocker.Tool, blocker.Error()), true, nil
+		}
+		var suspendErr *publictool.SuspendError
+		if errors.As(err, &suspendErr) {
+			cacheCompletedLaterSiblings()
+			return a.waitForExternalSuspend(state, failedCall, suspendErr), true, nil
+		}
+		return graph.Transition[State]{}, true, err
 	}
 	state.PendingApproval = nil
 	state.ApprovalDecision = ""
@@ -427,7 +538,7 @@ func (a *Agent) blockExecution(ctx context.Context, state State, callID, toolNam
 	state.BlockerID = state.ExecutionID + ":" + callID
 	state.BlockerTool = toolName
 	state.BlockerReason = reason
-	state.PendingCalls, state.VisibleTools = nil, nil
+	state.PendingCalls, state.PendingBatchOutputs, state.VisibleTools = nil, nil, nil
 	if a.options.BlockerObserver != nil {
 		a.options.BlockerObserver(ctx, state, state.BlockerID, state.BlockerTool)
 	}
@@ -532,6 +643,7 @@ func (a *Agent) nextToolTransition(ctx context.Context, state State) (graph.Tran
 	state.ToolRounds++
 	state.PendingCalls = nil
 	state.PendingIndex = 0
+	state.PendingBatchOutputs = nil
 	state.VisibleTools = nil
 	if !state.TeamBranch && a.options.LoadSteeringInputs != nil {
 		inputs, err := a.options.LoadSteeringInputs(ctx, state.ExecutionID, false)
