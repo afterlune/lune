@@ -97,7 +97,7 @@ type tuiModel struct {
 
 func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID string) *tuiModel {
 	comp := textarea.New()
-	comp.Placeholder = "Ask Lune to do anything"
+	comp.Placeholder = ""
 	comp.Prompt = "› "
 	comp.ShowLineNumbers = false
 	comp.DynamicHeight = true
@@ -257,7 +257,7 @@ func (m *tuiModel) refreshMainContextWindow() {
 
 // resetSessionState clears data that belongs to the previous session before a new snapshot is applied.
 func (m *tuiModel) resetSessionState() {
-	m.input.composer.Placeholder = "Ask Lune to do anything"
+	m.input.composer.Placeholder = ""
 	m.sessionTitle = ""
 	m.currentModel = ""
 	m.currentModelProfile = ""

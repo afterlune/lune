@@ -339,7 +339,7 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 
 	// 1. Wait for initial TUI render in the 120x36 ConPTY
 	waitForOutputSubstring(t, &output, ">_ lune", 8*time.Second)
-	waitForOutputSubstring(t, &output, "Ask Lune to do anything", 5*time.Second)
+	waitForOutputSubstring(t, &output, "› ", 5*time.Second)
 
 	// 2. Open '?' keyboard shortcuts modal and close with Esc
 	_, _ = inFile.WriteString("?")

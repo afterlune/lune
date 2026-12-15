@@ -216,7 +216,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 	case tickMsg:
 		if m.run.running || (m.activeRecovery != nil && !m.activeRecovery.RetryNotBefore.IsZero()) {
 			m.view.invalidateLive()
-			if m.input.composer.Placeholder != "" {
+			if m.layoutReady {
 				m.updateLayout()
 			}
 			return m, tickClock()
