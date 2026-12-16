@@ -130,7 +130,11 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		}
 		request.maxRounds = taskOptions.MaxToolRounds
 	} else {
-		effective, resolveErr := resolveTaskSettingsFromDefaults(snap.taskDefaults, settings)
+		budgetSettings := settings
+		if o := settings.Orchestrator; o.Enabled {
+			budgetSettings = roleBudgetSettings(settings, o.Lead(request.planMode))
+		}
+		effective, resolveErr := resolveTaskSettingsFromDefaults(snap.taskDefaults, budgetSettings)
 		if resolveErr != nil {
 			return taskRunSetup{}, resolveErr
 		}
@@ -158,7 +162,21 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	}
 	if o := settings.Orchestrator; o.Enabled {
 		sub, _ := snap.models.Profile(o.Subagent.Profile)
-		taskOptions.Subagent = agentgraph.SubagentModel{Profile: o.Subagent.Profile, Effort: o.Subagent.Effort, Provider: sub.Provider, Model: sub.Model}
+		subBudget, subErr := resolveTaskSettingsFromDefaults(snap.taskDefaults, roleBudgetSettings(settings, o.Subagent))
+		if subErr != nil {
+			return taskRunSetup{}, fmt.Errorf("Orchestrator subagent budget: %w", subErr)
+		}
+		if subBudget.ContextWindow <= 0 && sub.ContextWindow > 0 {
+			subBudget.ContextWindow = sub.ContextWindow
+			if subBudget.ReserveOutputTokens >= subBudget.ContextWindow {
+				return taskRunSetup{}, fmt.Errorf("reserveOutputTokens must be smaller than model profile %q contextWindow", o.Subagent.Profile)
+			}
+		}
+		taskOptions.Subagent = agentgraph.SubagentModel{
+			Profile: o.Subagent.Profile, Effort: o.Subagent.Effort, Provider: sub.Provider, Model: sub.Model,
+			ContextWindow: subBudget.ContextWindow, ReserveOutputTokens: subBudget.ReserveOutputTokens,
+			AutoCompact: subBudget.AutoCompact, AutoCompactThreshold: subBudget.AutoCompactThreshold,
+		}
 	}
 	if !request.resume && len(saved.AgentContext) > 0 {
 		if err := json.Unmarshal(saved.AgentContext, &taskOptions.Conversation); err != nil {
@@ -209,6 +227,11 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		}
 		transcript = &decoded
 	}
+	if !request.resume && settings.Orchestrator.Enabled && transcript != nil {
+		if err := checkRoleContextBudget(taskOptions, transcript); err != nil {
+			return taskRunSetup{}, err
+		}
+	}
 	effectiveModel := profile.Model
 	if taskOptions.Model != "" {
 		effectiveModel = taskOptions.Model
@@ -223,4 +246,24 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		modelContext = &decoded
 	}
 	return taskRunSetup{config: snap, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext, contextKey: contextKey}, nil
+}
+
+// checkRoleContextBudget refuses to start an Orchestrator task whose inherited
+// history already exceeds the target role's usable window when automatic
+// compaction is off, so a Planning to Execution handoff never silently sends an
+// over-budget request. With automatic compaction on, the agent compacts the
+// history against the same role budget before its first request.
+func checkRoleContextBudget(options agentgraph.TaskOptions, transcript *model.ResponseInput) error {
+	if options.ContextWindow <= 0 || options.AutoCompact {
+		return nil
+	}
+	usable := options.ContextWindow - options.ReserveOutputTokens
+	if usable <= 0 {
+		return nil
+	}
+	estimated := model.EstimateInputTokens(model.ModelRequest{Input: transcript})
+	if estimated <= usable {
+		return nil
+	}
+	return fmt.Errorf("session history is about %d tokens, above the %d-token budget of the selected Orchestrator role; enable automatic compaction, raise the role context window, or continue in a new context", estimated, usable)
 }

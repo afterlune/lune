@@ -2,6 +2,7 @@ package agentgraph
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,7 +43,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		output := model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(string(encoded))}
 		state.UserQuestions = nil
 		state.UserAnswers, state.UserAnswerReady = nil, false
-		state = appendToolOutput(state, output)
+		state = a.appendToolOutput(state, output)
 		return a.nextToolTransition(ctx, state)
 	}
 	if state.SubagentDispatchReady {
@@ -58,7 +59,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		state.SubagentDispatchResults = nil
 		state.SubagentDispatchReady = false
 		state = clearTeamDispatchState(state)
-		state = appendToolOutput(state, output)
+		state = a.appendToolOutput(state, output)
 		return a.nextToolTransition(ctx, state)
 	}
 	if state.ExternalWaitReady {
@@ -73,7 +74,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		state.PendingExternalWait = nil
 		state.ExternalWaitResult = nil
 		state.ExternalWaitReady = false
-		state = appendToolOutput(state, output)
+		state = a.appendToolOutput(state, output)
 		return a.nextToolTransition(ctx, state)
 	}
 	if state.PendingIndex == len(state.PendingCalls) && len(state.PendingCalls) > 0 {
@@ -119,7 +120,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 				CallID: call.CallID,
 				Output: model.NewToolOutputText(fmt.Sprintf("Error: permission denied for tool %q", call.Name)),
 			}
-			state = appendToolOutput(state, output)
+			state = a.appendToolOutput(state, output)
 			return a.nextToolTransition(ctx, state)
 		}
 	}
@@ -131,7 +132,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		state.PendingApproval = nil
 		state.ApprovalDecision = ""
 		state.ApprovalDecisionReady = false
-		state = appendToolOutput(state, cached)
+		state = a.appendToolOutput(state, cached)
 		return a.nextToolTransition(ctx, state)
 	}
 	mode := a.permissionMode(state)
@@ -316,7 +317,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 	if call.Name == teamDispatchToolName {
 		state.TeamForkBaseInput = nil
 	}
-	state = appendToolOutput(state, output)
+	state = a.appendToolOutput(state, output)
 	return a.nextToolTransition(ctx, state)
 }
 
@@ -414,7 +415,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 
 	commitReady := func() {
 		for committed < started && slots[committed] != nil && slots[committed].err == nil {
-			state = appendToolOutput(state, slots[committed].output)
+			state = a.appendToolOutput(state, slots[committed].output)
 			committed++
 		}
 	}
@@ -527,7 +528,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 func (a *Agent) replyWithoutToolCalls(ctx context.Context, state State, message string) (graph.Transition[State], error) {
 	for index := state.PendingIndex; index < len(state.PendingCalls); index++ {
 		call := state.PendingCalls[index]
-		state = appendToolOutput(state, model.InputFunctionCallOutput{
+		state = a.appendToolOutput(state, model.InputFunctionCallOutput{
 			CallID: call.CallID, Output: model.NewToolOutputText(message),
 		})
 	}
@@ -619,7 +620,34 @@ func (a *Agent) formatExternalWaitOutput(ctx context.Context, response *External
 	return budgeted
 }
 
-func appendToolOutput(state State, output model.InputFunctionCallOutput) State {
+// Keep only a digest across checkpoints. Observe in model order, never completion order.
+type readStreak struct {
+	Digest string `json:"digest"`
+	Count  int    `json:"count"`
+}
+
+const repeatReadHint = "The same read returned unchanged evidence three times. Use what you have to answer the current request, or change approach if still blocked."
+
+func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) {
+	call := state.PendingCalls[state.PendingIndex]
+	meta, ok := a.tools.ToolMetadata(call.Name)
+	if !ok || !meta.ReadOnly || meta.PermissionClass != model.ToolPermissionWorkspaceRead || call.Name == "command_status" || output.Output.Text == nil {
+		state.ReadStreak = readStreak{}
+		return
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s", call.Name, runtimepermission.NormalizeArguments([]byte(call.Arguments)), *output.Output.Text)
+	digest := fmt.Sprintf("%x", h.Sum(nil))
+	if state.ReadStreak.Digest != digest {
+		state.ReadStreak = readStreak{Digest: digest}
+	}
+	if state.ReadStreak.Count < 3 {
+		state.ReadStreak.Count++
+	}
+}
+
+func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutput) State {
+	a.observeRead(&state, output)
 	transcriptOnly := output.TranscriptOnly
 	output.TranscriptOnly = nil
 	state.History.Items = append(state.History.Items, output)
@@ -639,6 +667,10 @@ func (a *Agent) nextToolTransition(ctx context.Context, state State) (graph.Tran
 			return graph.To(state, teamToolNode), nil
 		}
 		return graph.To(state, toolNode), nil
+	}
+	if state.ReadStreak.Count == 3 {
+		state.History.Items = append(state.History.Items, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(repeatReadHint)})
+		state.ReadStreak.Count++
 	}
 	state.ToolRounds++
 	state.PendingCalls = nil

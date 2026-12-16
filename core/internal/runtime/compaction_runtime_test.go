@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/core/adapters/responses"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 func compactionTestConfig(serverURL string) projectconfig.ProjectConfig {
@@ -31,6 +33,9 @@ func TestAutomaticCompactionUsesStoredMeasuredInput(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
+		}
+		if len(request.ContextManagement) > 0 || strings.HasSuffix(r.URL.Path, "/compact") {
+			t.Errorf("third-party server compaction requested on %s", r.URL.Path)
 		}
 		encoded, _ := json.Marshal(request.Input)
 		if strings.Contains(string(encoded), "handoff summary") {
@@ -54,7 +59,11 @@ func TestAutomaticCompactionUsesStoredMeasuredInput(t *testing.T) {
 	defer server.Close()
 
 	workspace, stateDir := t.TempDir(), t.TempDir()
-	writeProjectSettingsConfig(t, workspace, compactionTestConfig(server.URL))
+	cfg := compactionTestConfig(server.URL)
+	provider := cfg.Models.Providers["vendor"]
+	provider.ServerCompaction = true
+	cfg.Models.Providers["vendor"] = provider
+	writeProjectSettingsConfig(t, workspace, cfg)
 	client := openSettingsCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
 	session, err := client.CreateSession(context.Background(), json.RawMessage("null"))
@@ -79,6 +88,9 @@ func TestAutomaticCompactionUsesStoredMeasuredInput(t *testing.T) {
 
 func TestCoreCompactReturnsResultAndEmitsEvents(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/compact") {
+			t.Errorf("unexpected compact endpoint %s", r.URL.Path)
+		}
 		var request model.ModelRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			http.Error(w, "invalid request", http.StatusBadRequest)
@@ -100,7 +112,11 @@ func TestCoreCompactReturnsResultAndEmitsEvents(t *testing.T) {
 	defer server.Close()
 
 	workspace, stateDir := t.TempDir(), t.TempDir()
-	writeProjectSettingsConfig(t, workspace, compactionTestConfig(server.URL))
+	cfg := compactionTestConfig(server.URL)
+	provider := cfg.Models.Providers["vendor"]
+	provider.ServerCompaction = true
+	cfg.Models.Providers["vendor"] = provider
+	writeProjectSettingsConfig(t, workspace, cfg)
 	client := openSettingsCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
 
@@ -147,6 +163,21 @@ done:
 	}
 }
 
+// Explicitly opt the local test server into the authenticated Responses contract.
+func openRemoteCompactionCore(t *testing.T, workspace, stateDir string) *Core {
+	t.Helper()
+	cfg := testProtocolConfig(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	cfg.ProtocolAdapters[0].NewProvider = func(name string, p publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+		return responses.NewChatGPT(name, p.APIKey, p.BaseURL+"/responses", http.DefaultClient), nil
+	}
+	client, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
+	return client
+}
+
 func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 	var compactRequests int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +207,7 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)
 	writeProjectSettingsConfig(t, workspace, config)
-	client := openSettingsCore(t, workspace, stateDir)
+	client := openRemoteCompactionCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
 	history, err := json.Marshal(model.NewResponseInputItems(
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("first request")},
@@ -262,7 +293,7 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)
 	writeProjectSettingsConfig(t, workspace, config)
-	client := openSettingsCore(t, workspace, stateDir)
+	client := openRemoteCompactionCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
 	history, err := json.Marshal(model.NewResponseInputItems(
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("first request")},
@@ -301,5 +332,35 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 		case <-time.After(2 * time.Second):
 			t.Fatalf("fallback compaction events missing: fallback=%v completed=%v", fallback, completed)
 		}
+	}
+}
+
+func TestManualCompactPreservesStoredContextOnSkipOrFailure(t *testing.T) {
+	ctx := context.Background()
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("")}}
+	client := newProgrammaticCore(t, provider)
+	for _, turns := range []int{1, 2} {
+		items := []model.InputItem{model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("original")}}
+		if turns == 2 {
+			items = append(items, model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(strings.Repeat("detail ", 600))}, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("latest")})
+		}
+		before, err := client.CreateSession(ctx, mustJSON(t, model.NewResponseInputItems(items...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := client.Compact(ctx, before.ID)
+		if result.Compacted || (turns == 1 && err != nil) || (turns == 2 && (err == nil || publicmodel.CompactionFailureReason(err) != "model returned an empty summary")) {
+			t.Fatalf("turns=%d result=%v err=%v", turns, result, err)
+		}
+		after, err := client.getSession(ctx, before.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(before.History) != string(after.History) || string(before.ModelContext) != string(after.ModelContext) || string(before.AgentContext) != string(after.AgentContext) || before.ModelContextKey != after.ModelContextKey {
+			t.Fatalf("turns=%d changed stored context", turns)
+		}
+	}
+	if len(provider.seenRequests) != 1 {
+		t.Fatalf("summary requests=%d", len(provider.seenRequests))
 	}
 }

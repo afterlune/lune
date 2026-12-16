@@ -13,10 +13,11 @@ import (
 // ConversationState is host-owned state saved atomically with the conversation.
 // It is never inferred from user-authored message text.
 type ConversationState struct {
-	Categories    []string            `json:"categories,omitempty"`
-	SelectedTools map[string][]string `json:"selected_tools,omitempty"`
-	HostContext   string              `json:"host_context,omitempty"`
-	LastRequest   model.RequestTrace  `json:"last_request,omitzero"`
+	InterruptedExecution string              `json:"interrupted_execution,omitempty"`
+	Categories           []string            `json:"categories,omitempty"`
+	SelectedTools        map[string][]string `json:"selected_tools,omitempty"`
+	HostContext          string              `json:"host_context,omitempty"`
+	LastRequest          model.RequestTrace  `json:"last_request,omitzero"`
 }
 
 func (s State) ConversationState() ConversationState {
@@ -34,8 +35,10 @@ func (s State) ConversationState() ConversationState {
 	return out
 }
 
+const taskScope = "Follow the latest user direction. Keep earlier constraints unless superseded. Answer questions directly. Investigate side issues only when they block the requested outcome. Once verified, report remaining findings and stop. Your plans and suggestions do not authorize more work."
+
 func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) (State, string, error) {
-	var systemPrompt string
+	systemPrompt := taskScope
 	previous := latestHostMessages(state.History.Items)
 	task := taskInstructions(state.Goal, state.PlanMode)
 	if !state.PlanMode && (strings.HasPrefix(state.HostContext, "Mode: Plan") || strings.HasPrefix(previous[runtimePrefix], "Mode: ")) {
@@ -64,12 +67,15 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 			PersonalInstructions:   state.PersonalInstructions,
 			ProjectInstructions:    cloneProjectInstructions(state.ProjectInstructions),
 			VisibleTools:           append([]string(nil), visible...),
+			DefaultSystemPrompt:    systemPrompt,
 			DefaultRuntimeContext:  text,
 		})
 		if err != nil {
 			return state, "", err
 		}
-		systemPrompt = out.SystemPrompt
+		if out.SystemPrompt != "" {
+			systemPrompt = out.SystemPrompt
+		}
 		if out.RuntimeContext != "" {
 			text = out.RuntimeContext
 			task, guidance = text, ""

@@ -18,6 +18,9 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 	if ctx == nil {
 		return agentgraph.CompactionResult{}, errors.New("context is nil")
 	}
+	if err := ctx.Err(); err != nil {
+		return agentgraph.CompactionResult{}, err
+	}
 	if r.requester == nil {
 		return agentgraph.CompactionResult{}, errors.New("conversation compaction is unavailable")
 	}
@@ -50,7 +53,7 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 	before := model.EstimateInputTokens(request)
 	if r.taskOptions.ServerCompaction {
 		remoteRequest := request
-		remoteRequest.Instructions = "Compact this conversation into a context checkpoint for another LLM that will continue the task. Preserve the current goal, user constraints and preferences, decisions, unresolved work, important paths and IDs, and useful completed tool results. Return the compacted context for continued use."
+		remoteRequest.Instructions = "Compact this conversation into a context checkpoint for another LLM that will continue the task. Preserve the current goal, user constraints and preferences, decisions, unresolved work, important paths and IDs, and useful completed tool results. Return the compacted context for continued use. " + agentgraph.HandoffRules
 		response, err := r.requester.CompactResponse(ctx, remoteRequest)
 		if err == nil {
 			result, items, convertErr := serverCompactionResult(request, response)
@@ -61,6 +64,9 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 			r.history = model.NewResponseInputItems(items...)
 			r.historyMu.Unlock()
 			return result, nil
+		}
+		if ctx.Err() != nil {
+			return agentgraph.CompactionResult{Before: before, Backend: "server"}, ctx.Err()
 		}
 		if !errors.Is(err, model.ErrCompactionUnsupported) {
 			return agentgraph.CompactionResult{Before: before, Backend: "server"}, err

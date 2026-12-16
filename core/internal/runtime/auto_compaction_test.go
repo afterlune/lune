@@ -87,7 +87,7 @@ func TestCoreUsesProtocolSpecificCompactionAndRebuildsContextOnProviderSwitch(t 
 		},
 		"responses", projectconfig.RuntimeConfig{ContextWindow: 64000, ReserveOutputTokens: 4096, AutoCompact: true, AutoCompactThreshold: 0.8},
 	))
-	client := openSettingsCore(t, workspace, stateDir)
+	client := openRemoteCompactionCore(t, workspace, stateDir)
 	saved, err := client.CreateSession(context.Background(), json.RawMessage("null"))
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)

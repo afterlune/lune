@@ -167,7 +167,12 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 	}
 	defer client.Close(context.Background())
 
-	m := newTUIModel(client, nil, "permission-table")
+	saved, err := client.CreateSession(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTUIModel(client, nil, saved.ID)
+	registryMode := client.PermissionMode()
 	for _, raw := range []string{"ask", "nonsense", "readonly", "full_access"} {
 		m.handleSlashCommand("/permissions " + raw)
 		last := m.entries[len(m.entries)-1].Text
@@ -180,7 +185,7 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 	}
 
 	m.handleSlashCommand("/permissions  AUTO ")
-	if m.permissionMode != core.PermissionAuto || client.PermissionMode() != core.PermissionAuto {
+	if m.permissionMode != core.PermissionAuto || client.PermissionMode() != registryMode {
 		t.Fatalf("model=%q client=%q, want auto", m.permissionMode, client.PermissionMode())
 	}
 }

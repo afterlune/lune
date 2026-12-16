@@ -197,6 +197,23 @@ func (m *tuiModel) approveWithoutCard(request core.ApprovalRequest) bool {
 	if _, failed := m.run.autoApprovalFailures[request.ID]; failed {
 		return false
 	}
+	// Durable events omit the in-process permission snapshot. Read the
+	// original wait before silently approving anything from a replay.
+	if request.TurnPermission == "" {
+		pending, err := m.runtime.PendingRequests(m.boundContext)
+		if err != nil {
+			return false
+		}
+		for _, item := range pending {
+			if item.Approval != nil && item.Approval.ID == request.ID {
+				request = *item.Approval
+				break
+			}
+		}
+	}
+	if request.TurnPermission != core.PermissionFullAccess || request.RequireExplicitConfirmation {
+		return false
+	}
 	if err := m.runtime.ResolveApprovalDecision(m.boundContext, request.ID, publictool.ApprovalAllowOnce); err != nil {
 		slog.Warn("auto-approve tool call in full-access mode", "tool", request.Tool, "error", err)
 		m.noteAutoApprovalFailure(request.ID)

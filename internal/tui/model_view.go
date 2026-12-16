@@ -88,6 +88,8 @@ func (m *tuiModel) overlaySection(contentWidth int) (string, int) {
 		view = renderShortcutsPanel(contentWidth)
 	case active == modalAgents:
 		view = m.renderAgentsPanel(contentWidth)
+	case active == modalRewind:
+		view = m.renderRewind(contentWidth)
 	case active == modalSessions:
 		view = renderSessionsModal(m, contentWidth)
 	case active == modalMCPPicker:
@@ -363,9 +365,9 @@ func (m *tuiModel) refreshViewportContent() {
 		start := nextBlockStart()
 		for _, rr := range relRanges {
 			m.view.entryLineRanges = append(m.view.entryLineRanges, entryLineRange{
-				EntryIndex:           rr.EntryIndex,
-				StartLine:            start + rr.StartLine,
-				EndLine:              start + rr.EndLine,
+				EntryIndex:    rr.EntryIndex,
+				StartLine:     start + rr.StartLine,
+				EndLine:       start + rr.EndLine,
 				IsRoundHeader: rr.IsRoundHeader,
 				IsRoundFooter: rr.IsRoundFooter,
 			})

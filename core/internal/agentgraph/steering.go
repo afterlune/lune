@@ -25,6 +25,7 @@ func appendSteeringInputs(state State, inputs []SteeringInput) (State, error) {
 		}
 		items = append(items, messageItems...)
 	}
+	state.ReadStreak = readStreak{}
 	state.History.Items = append(state.History.Items, items...)
 	state.Transcript.Items = append(state.Transcript.Items, items...)
 

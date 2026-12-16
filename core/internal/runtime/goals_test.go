@@ -323,3 +323,60 @@ func TestClearGoalReleasesPausedUserQueue(t *testing.T) {
 		t.Fatalf("goal=%+v err=%v", goal, err)
 	}
 }
+
+func TestGoalPermissionOverrideAndSessionChange(t *testing.T) {
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{}, 2)
+	p := &goalProvider{respond: func(ctx context.Context, call int, _ publicmodel.ModelRequest) (*publicmodel.ModelResponse, error) {
+		if call <= 2 {
+			entered <- struct{}{}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-release:
+			}
+		}
+		if call == 2 {
+			return hostToolCallResponse("done", "update_goal", `{"status":"complete","reason":"verified"}`), nil
+		}
+		return hostTextResponse("Progress"), nil
+	}}
+	client, rt := newGoalTestCore(t, p)
+	ctx := t.Context()
+	if err := client.SetSessionPermissionMode(ctx, rt.sessionID, PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.CreateGoal(ctx, GoalCreateOptions{Objective: "verify permissions", PermissionMode: PermissionReadOnly}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(mode PermissionMode) {
+		t.Helper()
+		rows, err := client.sessions.QueuedTurns(ctx, rt.sessionID)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("queue rows=%d err=%v", len(rows), err)
+		}
+		var stored storedTurnRequest
+		if err := json.Unmarshal(rows[0].Request, &stored); err != nil {
+			t.Fatal(err)
+		}
+		if stored.PermissionOverride != string(mode) {
+			t.Fatalf("permission=%s want %s", stored.PermissionOverride, mode)
+		}
+	}
+	for _, mode := range []PermissionMode{PermissionReadOnly, PermissionWorkspace} {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("goal stalled")
+		}
+		check(mode)
+		if mode == PermissionReadOnly {
+			if err := client.SetSessionPermissionMode(ctx, rt.sessionID, PermissionWorkspace); err != nil {
+				t.Fatal(err)
+			}
+			check(mode)
+		}
+		release <- struct{}{}
+	}
+	waitGoalStatus(t, rt, GoalComplete)
+}

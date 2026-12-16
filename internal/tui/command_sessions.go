@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -35,6 +34,8 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	m.roundsCollapsedByUser = false
 	m.resetSessionState()
 	m.sessionID = ""
+	m.permissionMode = core.PermissionAuto
+	m.pendingPermission = ""
 	m.runtime = nil
 	m.sessionTitle = ""
 	m.pendingTitle = ""
@@ -79,113 +80,6 @@ type queuedTurnCancelledMsg struct {
 	executionID       string
 	bindingGeneration uint64
 	err               error
-}
-
-// handleRewindPreview displays a non-destructive summary of which turns would be rewound.
-func (m *tuiModel) handleRewindPreview(turns int) (tea.Model, tea.Cmd) {
-	var userIndices []int
-	for i, entry := range m.entries {
-		if entry.Kind == KindUser && entry.Text != "" {
-			userIndices = append(userIndices, i)
-		}
-	}
-	if len(userIndices) == 0 {
-		m.addSystemEntry("No user turns in session history to rewind.")
-		return m, nil
-	}
-
-	actualTurns := turns
-	if actualTurns > len(userIndices) {
-		actualTurns = len(userIndices)
-	}
-
-	startUserIdx := userIndices[len(userIndices)-actualTurns]
-	affectedEntries := m.entries[startUserIdx:]
-
-	userCount := 0
-	assistantCount := 0
-	toolCount := 0
-	var userPrompts []string
-
-	for _, entry := range affectedEntries {
-		switch entry.Kind {
-		case KindUser:
-			userCount++
-			userPrompts = append(userPrompts, entry.Text)
-		case KindAssistant:
-			assistantCount++
-		case KindTool:
-			toolCount++
-		}
-	}
-
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("**Rewind Preview (%d turn(s) would be removed):**\n\n", userCount))
-	for i, p := range userPrompts {
-		turnNum := len(userIndices) - userCount + i + 1
-		sb.WriteString(fmt.Sprintf("- **Turn %d:** %q\n", turnNum, truncateString(p, 60)))
-	}
-	sb.WriteString(fmt.Sprintf("\n↳ Impact: %d assistant response(s), %d tool execution(s) would be undone.\n", assistantCount, toolCount))
-	sb.WriteString(fmt.Sprintf("Run `/rewind %d` to execute this rewind.", userCount))
-
-	m.addSystemEntry(sb.String())
-	return m, nil
-}
-
-// handleRewindExecute performs the rewind of turns, reloads session history, and restores the rewound prompt to the input composer.
-func (m *tuiModel) handleRewindExecute(turns int) (tea.Model, tea.Cmd) {
-	var lastRewoundPrompt string
-	for i := len(m.entries) - 1; i >= 0; i-- {
-		if m.entries[i].Kind == KindUser && m.entries[i].Text != "" {
-			lastRewoundPrompt = m.entries[i].Text
-			break
-		}
-	}
-
-	ctx := context.Background()
-	removed, err := m.client.RewindSession(ctx, m.sessionID, turns)
-	if err != nil {
-		m.addSystemEntry("Rewind failed: " + err.Error())
-		return m, nil
-	}
-	if removed == 0 {
-		m.addSystemEntry("No turns were rewound (session history is already at the beginning).")
-		return m, nil
-	}
-
-	saved, err := m.client.GetSession(ctx, m.sessionID)
-	if err != nil {
-		m.addSystemEntry(fmt.Sprintf("Rewound %d turn(s), but failed to reload session: %v", removed, err))
-		return m, nil
-	}
-
-	m.sessionTitle = saved.Title
-	m.entries = transcriptFromHistory(saved.History)
-	if m.entries == nil {
-		m.entries = []TranscriptEntry{}
-	}
-	m.input.history = nil
-	for _, entry := range m.entries {
-		if entry.Kind == KindUser && entry.Text != "" {
-			m.input.history = append(m.input.history, entry.Text)
-		}
-	}
-	m.input.historyIndex = len(m.input.history)
-	m.input.historyDraft = ""
-	m.run.resetStream()
-	m.scrolledUp = false
-	m.view.invalidateBlocks()
-	m.refreshViewportContent()
-
-	if lastRewoundPrompt != "" {
-		m.input.composer.SetValue(lastRewoundPrompt)
-		m.input.composer.CursorEnd()
-		m.addSystemEntry(fmt.Sprintf("Rewound %d turn(s). Restored prompt to input composer: %q", removed, truncateString(lastRewoundPrompt, 40)))
-	} else {
-		m.addSystemEntry(fmt.Sprintf("Rewound %d turn(s).", removed))
-	}
-	m.updateLayout()
-	return m, nil
 }
 
 // handleResumeCommand handles switching to a session by ID/prefix or opening the modal.
@@ -455,37 +349,6 @@ func (m *tuiModel) handleSessionsCommand(parts []string) (tea.Model, tea.Cmd) {
 	lines = append(lines, "\nUse `/resume <id>` to switch sessions.")
 	m.addSystemEntry(strings.Join(lines, "\n"))
 	return m, nil
-}
-
-// handleRewindCommand handles the /rewind command.
-func (m *tuiModel) handleRewindCommand(parts []string) (tea.Model, tea.Cmd) {
-	if m.taskBusy() {
-		m.addSystemEntry("Cannot rewind while a task is running.")
-		return m, nil
-	}
-	if m.client == nil {
-		m.addSystemEntry("Core client unavailable.")
-		return m, nil
-	}
-
-	isPreview := false
-	turns := 1
-	for _, arg := range parts[1:] {
-		lower := strings.ToLower(arg)
-		if lower == "preview" || lower == "-p" || lower == "--preview" {
-			isPreview = true
-		} else if n, err := strconv.Atoi(arg); err == nil && n > 0 {
-			turns = n
-		} else {
-			m.addSystemEntry(fmt.Sprintf("Invalid argument %q. Usage: `/rewind [N]` or `/rewind preview [N]`", arg))
-			return m, nil
-		}
-	}
-
-	if isPreview {
-		return m.handleRewindPreview(turns)
-	}
-	return m.handleRewindExecute(turns)
 }
 
 // handleTitleCommand handles the /title command.

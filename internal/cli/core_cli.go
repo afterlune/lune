@@ -10,13 +10,14 @@ import (
 	"sort"
 	"strings"
 
+	core "github.com/afterlune/lune/core"
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/goalcmd"
+	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
-	core "github.com/afterlune/lune/core"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type cliRuntime interface {
@@ -42,7 +43,8 @@ type cliCore interface {
 	ListSessions(context.Context, int, bool) ([]core.Session, error)
 	ForkSession(context.Context, string) (core.Session, error)
 	DeleteSession(context.Context, string) error
-	RewindSession(context.Context, string, int) (int, error)
+	RewindSessionIfCurrent(context.Context, string, int, string) (int, error)
+	SetSessionPermissionMode(context.Context, string, core.PermissionMode) error
 	SetSessionTitle(context.Context, string, string) error
 	OpenSessionRuntime(context.Context, string) (cliRuntime, error)
 	Compact(context.Context, string) (core.CompactionResult, error)
@@ -127,6 +129,7 @@ func runCoreChatLoop(client cliCore, reader *bufio.Reader, stdout, stderr io.Wri
 func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, stderr io.Writer, watchKeys keyEventWatcher, opts LaunchOptions) error {
 	ctx := context.Background()
 
+	var rewindPreview rewind.Preview
 	var sessionID string
 	var sessionTitle string
 	var workspace string
@@ -181,15 +184,22 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		}
 	}
 
-	// Apply permission mode if provided
-	if opts.PermissionMode != "" {
-		if err := client.SetPermissionMode(opts.PermissionMode); err != nil {
-			return fmt.Errorf("set permission mode: %w", err)
+	permissions := &cliPermissions{cliCore: client}
+	if sessionID != "" {
+		saved, err := client.GetSession(ctx, sessionID)
+		if err != nil {
+			return fmt.Errorf("load session permissions: %w", err)
 		}
+		permissions.bind(saved)
 	} else {
-		if err := client.SetPermissionMode(core.PermissionFullAccess); err != nil {
-			return fmt.Errorf("set default terminal permission mode: %w", err)
+		permissions.bind(core.Session{})
+	}
+	if opts.PermissionMode != "" {
+		mode, err := slashcmd.ParsePermissionMode(string(opts.PermissionMode))
+		if err != nil {
+			return err
 		}
+		permissions.mode = mode
 	}
 
 	planMode := opts.PlanMode
@@ -222,6 +232,11 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			}
 			return err
 		}
+		if permissions.pending {
+			if err := client.SetSessionPermissionMode(ctx, created.ID, permissions.mode); err != nil {
+				return errors.Join(err, client.DeleteSession(ctx, created.ID))
+			}
+		}
 		opened, err := client.OpenSessionRuntime(ctx, created.ID)
 		if err != nil {
 			if cleanupErr := client.DeleteSession(ctx, created.ID); cleanupErr != nil {
@@ -229,6 +244,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			}
 			return err
 		}
+		permissions.id, permissions.pending = created.ID, false
 		sessionID, sessionTitle, workspace, runtime = created.ID, created.Title, created.Workspace, opened
 		if pendingModelProfile != "" {
 			if err := applyCLISessionModelProfile(ctx, client, sessionID, pendingModelProfile); err != nil {
@@ -270,7 +286,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			}
 			fmt.Fprintln(stdout, "Discarded the paused checkpoint; starting a new turn.")
 		}
-		result, callErr, interrupted := respondCoreWithKeys(ctx, runtime, workspace, core.TurnRequest{Input: input, PlanMode: planMode}, watchKeys, stderr)
+		result, callErr, interrupted := respondCoreWithKeys(ctx, runtime, workspace, core.TurnRequest{Input: input, PlanMode: planMode, PermissionMode: permissions.mode}, watchKeys, stderr)
 		return printCoreTaskResult(stdout, stderr, result.Response, callErr, interrupted)
 	}
 
@@ -315,6 +331,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 					continue
 				}
 			}
+			command.PermissionMode = permissions.mode
 			if err := handleCoreCLIGoal(runtime, workspace, command, watchKeys, stdout, stderr); err != nil {
 				return err
 			}
@@ -330,6 +347,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 				runtime = nil
 			}
 			sessionID, sessionTitle, workspace = "", "", ""
+			permissions.bind(core.Session{})
 			fmt.Fprintln(stdout, "Started a fresh session; it is saved with your first message.")
 		case line == "/plan":
 			if !planMode {
@@ -348,14 +366,14 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 				fmt.Fprintln(stdout, "Exited Plan mode.")
 			}
 		case line == "/status":
-			handleCoreCLIStatus(client, cliSessionLabel(sessionID), sessionTitle, planMode, stdout)
+			handleCoreCLIStatus(permissions, cliSessionLabel(sessionID), sessionTitle, planMode, stdout)
 			if manager, ok := runtime.(goalcmd.Runtime); ok {
 				if goal, err := manager.GetGoal(ctx); err == nil && goal != nil {
 					fmt.Fprintln(stdout, goalcmd.Summary(goal))
 				}
 			}
 		case line == "/context":
-			handleCoreCLIContext(client, cliSessionLabel(sessionID), sessionTitle, planMode, stdout)
+			handleCoreCLIContext(permissions, cliSessionLabel(sessionID), sessionTitle, planMode, stdout)
 			if manager, ok := runtime.(goalcmd.Runtime); ok {
 				if goal, err := manager.GetGoal(ctx); err == nil && goal != nil {
 					fmt.Fprintln(stdout, goalcmd.Summary(goal))
@@ -386,22 +404,26 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			if resumeErr != nil {
 				fmt.Fprintf(stderr, "error: resume session: %v\n", resumeErr)
 			} else if newRuntime != nil {
+				s, err := client.GetSession(ctx, newID)
+				if err != nil {
+					_ = newRuntime.Close(ctx)
+					fmt.Fprintf(stderr, "error: load session permissions: %v\n", err)
+					continue
+				}
+				permissions.bind(s)
 				if runtime != nil {
 					_ = runtime.Close(context.Background())
 				}
 				sessionID = newID
 				runtime = newRuntime
-				if s, err := client.GetSession(ctx, sessionID); err == nil {
-					sessionTitle = s.Title
-					workspace = s.Workspace
-				}
+				sessionTitle, workspace = s.Title, s.Workspace
 			}
 		case line == "/drop" || strings.HasPrefix(line, "/drop "):
 			handleCoreCLIDrop(client, sessionID, line, stdout, stderr)
 		case line == "/title" || strings.HasPrefix(line, "/title "):
 			sessionTitle = handleCoreCLITitle(client, sessionID, line, stdout, stderr)
 		case line == "/rewind" || strings.HasPrefix(line, "/rewind "):
-			handleCoreCLIRewind(client, sessionID, line, stdout, stderr)
+			handleCoreCLIRewind(client, sessionID, line, &rewindPreview, stdout, stderr)
 		case line == "/diff" || strings.HasPrefix(line, "/diff "):
 			targetWorkspace := workspace
 			if targetWorkspace == "" {
@@ -433,12 +455,13 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 					if runtime != nil {
 						_ = runtime.Close(context.Background())
 					}
+					permissions.bind(newSession)
 					sessionID, sessionTitle, workspace, runtime = newSession.ID, newSession.Title, newSession.Workspace, newRuntime
 					fmt.Fprintf(stdout, "Forked to new session: %s\n", sessionID)
 				}
 			}
 		case line == "/permissions" || strings.HasPrefix(line, "/permissions "):
-			handleCoreCLIPermissions(client, line, stdout, stderr)
+			handleCoreCLIPermissions(permissions, line, stdout, stderr)
 		case line == "/toolchains" || strings.HasPrefix(line, "/toolchains "):
 			handleCoreCLIToolchains(client, line, stdout, stderr)
 		case line == "/compact":

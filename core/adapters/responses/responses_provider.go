@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"github.com/afterlune/lune/core/internal/cachewire"
 	"github.com/afterlune/lune/core/internal/modeltransport"
@@ -15,11 +16,12 @@ import (
 )
 
 type Provider struct {
-	providerID string
-	apiKey     string
-	endpoint   string
-	httpClient *http.Client
-	chatGPT    bool
+	providerID         string
+	apiKey             string
+	endpoint           string
+	httpClient         *http.Client
+	chatGPT            bool
+	compactUnavailable atomic.Bool
 }
 
 // Protocol is the identifier configured for the Responses API adapter.
@@ -38,6 +40,9 @@ type responsesCompactWireRequest struct {
 }
 
 func (p *Provider) wireRequest(request model.ModelRequest) responsesWireRequest {
+	if len(request.ContextManagement) > 0 && !p.ProtocolCapabilities().ServerCompaction {
+		request.ContextManagement = nil
+	}
 	appendOnly := p.supportsAppendOnlyTools(request.Model)
 	request.Input = normalizeHistoryInput(request.Input, appendOnly)
 	if appendOnly && request.Instructions != "" &&
@@ -62,6 +67,11 @@ func (p *Provider) PromptCacheCapabilities(profile model.ModelProfile) model.Pro
 		SessionAffinity: p.chatGPT,
 		AppendOnlyTools: p.supportsAppendOnlyTools(profile.Model),
 	}
+}
+
+// ProtocolCapabilities narrows the protocol defaults for this endpoint.
+func (p *Provider) ProtocolCapabilities() model.ProtocolCapabilities {
+	return model.ProtocolCapabilities{ServerCompaction: p.chatGPT || p.isOfficialOpenAI(), InputAudio: true}
 }
 
 func (p *Provider) supportsPromptCacheKey() bool {
@@ -344,6 +354,9 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 
 func (p *Provider) CompactResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
 	request.Model = modeltransport.ModelID(request.Model, profile)
+	if !p.ProtocolCapabilities().ServerCompaction || p.compactUnavailable.Load() {
+		return nil, model.ErrCompactionUnsupported
+	}
 	endpoint := strings.TrimRight(p.endpoint, "/") + "/compact"
 	wire := responsesCompactWireRequest{
 		Model:        request.Model,
@@ -361,8 +374,11 @@ func (p *Provider) CompactResponse(ctx context.Context, request model.ModelReque
 	// Endpoints that do not implement the compact route answer with 404/405/501,
 	// and gateways in front of them often answer 5xx. Either way the runtime can
 	// fall back to local compaction, so neither is fatal.
-	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed ||
-		response.StatusCode == http.StatusNotImplemented || response.StatusCode >= http.StatusInternalServerError {
+	unsupported := response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusNotImplemented
+	if unsupported || response.StatusCode >= http.StatusInternalServerError {
+		if unsupported {
+			p.compactUnavailable.Store(true)
+		}
 		return nil, fmt.Errorf("%w: %s Responses compact endpoint returned HTTP %d", model.ErrCompactionUnsupported, p.providerID, response.StatusCode)
 	}
 	if err := modeltransport.HTTPStatusError(response, body, p.providerID+" Responses compact endpoint"); err != nil {

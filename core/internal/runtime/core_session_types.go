@@ -7,10 +7,15 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-// RoleModel selects an existing profile. Empty effort uses the provider default.
+// RoleModel selects an existing profile, plus an optional context budget for
+// that role. Empty effort uses the provider default; nil budget fields inherit
+// the session override, the project default, and then the profile window.
 type RoleModel struct {
-	Profile string `json:"profile"`
-	Effort  string `json:"effort,omitempty"`
+	Profile              string   `json:"profile"`
+	Effort               string   `json:"effort,omitempty"`
+	ContextWindow        *int64   `json:"context_window,omitempty"`
+	AutoCompact          *bool    `json:"auto_compact,omitempty"`
+	AutoCompactThreshold *float64 `json:"auto_compact_threshold,omitempty"`
 }
 
 // OrchestratorSettings retains the last role choices even when disabled.

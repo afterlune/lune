@@ -184,24 +184,33 @@ func TestOrchestratorSliderAndLabels(t *testing.T) {
 	p := &orchestratorPicker{profiles: []core.ModelOption{profile}, draft: core.OrchestratorSettings{Planning: role, Execution: role, Subagent: role}}
 	m := newTUIModel(nil, nil, "")
 	m.orchestratorPicker = p
-	p.move(planningEffort)
+	p.row, p.field = orchestratorRowPlanning, orchestratorFieldEffort
+	m.activateOrchestrator()
 	m.handleOrchestratorKey("right")
-	if p.selected != 5 {
+	if p.effort != 5 {
 		t.Fatal("slider did not move to xhigh")
 	}
-	for _, step := range []int{planningEffort, executionEffort, subagentEffort, confirmOrchestrator, editOrchestrator} {
-		p.move(step)
+	slider := ansi.Strip(renderOrchestrator(m, 76))
+	if strings.Count(slider, "●") != 1 || strings.Count(slider, "○") != 7 {
+		t.Fatalf("missing track: %s", slider)
+	}
+	p.editing = orchestratorEditNone
+	for _, position := range [][2]int{
+		{orchestratorRowPlanning, orchestratorFieldModel},
+		{orchestratorRowExecution, orchestratorFieldContext},
+		{orchestratorRowSubagent, orchestratorFieldCompact},
+		{orchestratorRowPlanExecution, 0},
+		{orchestratorRowAction, 0},
+	} {
+		p.row, p.field = position[0], position[1]
 		for _, width := range []int{32, 76} {
 			view := ansi.Strip(renderOrchestrator(m, width))
 			if strings.Contains(view, "fingerprint") || strings.Contains(view, "ChatGPT plan") || strings.Contains(view, "hash") {
 				t.Fatalf("metadata leaked: %s", view)
 			}
-			if step < planExecution && (strings.Count(view, "●") != 1 || strings.Count(view, "○") != 7) {
-				t.Fatalf("missing track: %s", view)
-			}
 			for _, line := range strings.Split(view, "\n") {
 				if ansi.StringWidth(line) > width {
-					t.Errorf("too wide: %q", line)
+					t.Errorf("too wide at %d: %q", width, line)
 				}
 			}
 		}

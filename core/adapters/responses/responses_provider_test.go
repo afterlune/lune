@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	internalmodel "github.com/afterlune/lune/core/internal/model"
@@ -346,14 +347,25 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 func TestCompactEndpointServerErrorFallsBackToLocal(t *testing.T) {
 	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented, 550, http.StatusBadGateway} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
+			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
 				http.Error(w, "no compact route", status)
 			}))
 			defer server.Close()
-			provider := New("vendor", "key", server.URL, server.Client())
-			_, err := provider.CompactResponse(context.Background(), internalmodel.ModelRequest{Model: "m", Instructions: "compact"}, internalmodel.ModelProfile{Model: "m"})
-			if !errors.Is(err, internalmodel.ErrCompactionUnsupported) {
-				t.Fatalf("status %d error = %v, want ErrCompactionUnsupported", status, err)
+			provider := NewChatGPT("vendor", "key", server.URL, server.Client())
+			for range 2 {
+				_, err := provider.CompactResponse(context.Background(), internalmodel.ModelRequest{Model: "m", Instructions: "compact"}, internalmodel.ModelProfile{Model: "m"})
+				if !errors.Is(err, internalmodel.ErrCompactionUnsupported) {
+					t.Fatalf("status %d error = %v, want ErrCompactionUnsupported", status, err)
+				}
+			}
+			want := int32(2)
+			if status == 404 || status == 405 || status == 501 {
+				want = 1
+			}
+			if calls.Load() != want {
+				t.Fatalf("requests=%d want %d", calls.Load(), want)
 			}
 		})
 	}

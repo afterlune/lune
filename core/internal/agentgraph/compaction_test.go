@@ -129,7 +129,7 @@ func TestAutomaticCompactionSummarizesOlderHistoryWhenToolClearingIsInsufficient
 		t.Fatalf("summary directive missing from the compaction input: %s", mustMarshal(t, requester.requests[0].Input))
 	}
 	for i, request := range requester.requests {
-		if request.Instructions != "" {
+		if request.Instructions != taskScope {
 			t.Errorf("compaction or task request %d: unexpected default instructions %q", i+1, request.Instructions)
 		}
 	}
@@ -868,5 +868,22 @@ func TestSingleTurnImageToolOutputCompactsWhenExceeded(t *testing.T) {
 	}
 	if !result.Compacted || result.After >= result.Before {
 		t.Fatalf("multimodal compaction failed to shrink context: %#v", result)
+	}
+}
+
+func TestCompactionFallbackRequiresRejectedOption(t *testing.T) {
+	for _, failure := range []*publicmodel.RequestError{
+		{StatusCode: 401, Category: publicmodel.ErrorAuthentication},
+		{StatusCode: 429, Category: publicmodel.ErrorRateLimit},
+		{StatusCode: 400, Category: publicmodel.ErrorQuota},
+		{StatusCode: 503, Category: publicmodel.ErrorUnavailable},
+	} {
+		failure.Parameter = "context_management"
+		if compactOptionUnsupported(failure) {
+			t.Fatalf("unexpected fallback for %v", failure)
+		}
+	}
+	if !compactOptionUnsupported(&publicmodel.RequestError{StatusCode: 400, Category: publicmodel.ErrorInvalidRequest, Parameter: "context_management"}) {
+		t.Fatal("missing unsupported option fallback")
 	}
 }

@@ -3,10 +3,13 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -159,7 +162,7 @@ func TestOrchestratorCheckpointSurvivesRestartAndSettingsChange(t *testing.T) {
 	}
 	defer rt.Close(ctx)
 	reloaded, err := reopened.GetSession(ctx, saved.ID)
-	if err != nil || reloaded.Settings.Orchestrator != saved.Settings.Orchestrator {
+	if err != nil || !reflect.DeepEqual(reloaded.Settings.Orchestrator, saved.Settings.Orchestrator) {
 		t.Fatalf("reopen: %+v %v", reloaded.Settings, err)
 	}
 	reloaded.Settings.Orchestrator.Enabled = false
@@ -172,5 +175,125 @@ func TestOrchestratorCheckpointSurvivesRestartAndSettingsChange(t *testing.T) {
 	}
 	if setup.effectiveModel != "planning-model" || setup.taskOptions.ReasoningEffort != "high" || setup.taskOptions.Subagent.Profile != "host" || setup.taskOptions.Subagent.Effort != "minimal" {
 		t.Fatalf("recovery changed the pinned models: %s %+v", setup.effectiveModel, setup.taskOptions)
+	}
+}
+
+func TestOrchestratorRoleBudgetsResolvePerRole(t *testing.T) {
+	ctx := context.Background()
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
+	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model", ContextWindow: 400_000}
+	cfg.ModelConfig.Profiles["work"] = publicmodel.ModelProfile{Provider: "host", Model: "work-model", ContextWindow: 200_000}
+	cfg.ModelConfig.Profiles["worker"] = publicmodel.ModelProfile{Provider: "host", Model: "worker-model", ContextWindow: 100_000}
+	c, err := newRuntimeTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	autoCompact := true
+	planThreshold := 0.85
+	execThreshold := 0.6
+	execWindow := int64(50_000)
+	subWindow := int64(80_000)
+	subOff := false
+	saved.Settings.AutoCompact = &autoCompact
+	saved.Settings.Orchestrator = OrchestratorSettings{
+		Enabled:   true,
+		Planning:  RoleModel{Profile: "plan", AutoCompactThreshold: &planThreshold},
+		Execution: RoleModel{Profile: "work", ContextWindow: &execWindow, AutoCompactThreshold: &execThreshold},
+		Subagent:  RoleModel{Profile: "worker", ContextWindow: &subWindow, AutoCompact: &subOff},
+	}
+	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err != nil {
+		t.Fatal(err)
+	}
+	planned, err := c.prepareTaskRun(ctx, taskRunConfig{sessionID: saved.ID, planMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if planned.effectiveModel != "planning-model" || planned.taskOptions.ContextWindow != 400_000 ||
+		planned.taskOptions.AutoCompactThreshold != 0.85 || !planned.taskOptions.AutoCompact {
+		t.Fatalf("planning budget: %s %+v", planned.effectiveModel, planned.taskOptions)
+	}
+	executed, err := c.prepareTaskRun(ctx, taskRunConfig{sessionID: saved.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if executed.effectiveModel != "work-model" || executed.taskOptions.ContextWindow != 50_000 ||
+		executed.taskOptions.AutoCompactThreshold != 0.6 || !executed.taskOptions.AutoCompact {
+		t.Fatalf("execution budget: %s %+v", executed.effectiveModel, executed.taskOptions)
+	}
+	sub := executed.taskOptions.Subagent
+	if sub.Profile != "worker" || sub.ContextWindow != 80_000 || sub.AutoCompact {
+		t.Fatalf("subagent budget: %+v", sub)
+	}
+}
+
+func TestOrchestratorRejectsInvalidRoleBudgets(t *testing.T) {
+	ctx := context.Background()
+	c := newProgrammaticCore(t, &scriptedHostProvider{})
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := RoleModel{Profile: "host"}
+	zero := int64(0)
+	negative := int64(-1)
+	highRatio := 1.5
+	zeroRatio := 0.0
+	for _, bad := range []RoleModel{
+		{Profile: "host", ContextWindow: &zero},
+		{Profile: "host", ContextWindow: &negative},
+		{Profile: "host", AutoCompactThreshold: &highRatio},
+		{Profile: "host", AutoCompactThreshold: &zeroRatio},
+	} {
+		saved.Settings.Orchestrator = OrchestratorSettings{Enabled: true, Planning: role, Execution: role, Subagent: bad}
+		if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+}
+
+func TestOrchestratorRejectsRoleWindowAboveProfile(t *testing.T) {
+	ctx := context.Background()
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
+	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model", ContextWindow: 100_000}
+	c, err := newRuntimeTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	over := int64(200_000)
+	role := RoleModel{Profile: "plan"}
+	saved.Settings.Orchestrator = OrchestratorSettings{
+		Enabled: true, Execution: role, Subagent: role,
+		Planning: RoleModel{Profile: "plan", ContextWindow: &over},
+	}
+	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil {
+		t.Fatal("accepted a context window above the model profile window")
+	}
+}
+
+func TestOrchestratorRoleBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T) {
+	transcript := model.NewResponseInputItems(model.InputMessage{
+		Role: model.RoleUser, Content: model.NewMessageText(strings.Repeat("context ", 2000)),
+	})
+	over := agentgraph.TaskOptions{ContextWindow: 500, ReserveOutputTokens: 100}
+	if err := checkRoleContextBudget(over, transcript); err == nil {
+		t.Fatal("accepted an over-budget history without automatic compaction")
+	}
+	compacting := over
+	compacting.AutoCompact = true
+	if err := checkRoleContextBudget(compacting, transcript); err != nil {
+		t.Fatalf("automatic compaction should handle the handoff: %v", err)
+	}
+	if err := checkRoleContextBudget(agentgraph.TaskOptions{ContextWindow: 100_000, ReserveOutputTokens: 100}, transcript); err != nil {
+		t.Fatalf("unexpected rejection inside budget: %v", err)
 	}
 }

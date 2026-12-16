@@ -86,7 +86,7 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 		t.Fatalf("model requests = %d, want 2", len(requester.requests))
 	}
 	for i, request := range requester.requests {
-		if request.Instructions != "" {
+		if request.Instructions != taskScope {
 			t.Errorf("round %d: unexpected default instructions %q", i+1, request.Instructions)
 		}
 	}
@@ -299,5 +299,89 @@ func TestNonInteractiveContextClearsOnce(t *testing.T) {
 	}
 	if len(state.History.Items) != 2 || state.HostContext != "" {
 		t.Fatalf("unexpected context: %v", state.History)
+	}
+}
+
+func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
+	requester := &scriptedRequester{}
+	for _, id := range []string{"a", "b", "c", "d"} {
+		requester.responses = append(requester.responses, mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"`+id+`","name":"inspect","arguments":"{}"}]}`))
+	}
+	requester.responses = append(requester.responses, mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`))
+	inspect := &namedRecordingTool{name: "inspect"}
+	registry, err := tool.NewRegistry(toolRegistration(inspect, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := New(requester, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := model.NewResponseInput("inspect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := memory.New[State](graph.JSONClone[State])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, result, err := agent.Start(context.Background(), "repeat", nil, input, TaskOptions{}, store, graph.Options{})
+	if err != nil || result.Status != graph.StatusCompleted || len(requester.requests) != 5 {
+		t.Fatalf("status=%v requests=%d err=%v", result.Status, len(requester.requests), err)
+	}
+	for i, req := range requester.requests {
+		raw, err := json.Marshal(req.Input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if i >= 3 {
+			want = 1
+		}
+		if got := strings.Count(string(raw), repeatReadHint); got != want {
+			t.Fatalf("round %d hints=%d want %d", i, got, want)
+		}
+	}
+	state := State{TaskInput: json.RawMessage(`"initial"`), PendingCalls: []model.OutputFunctionCall{{Name: "inspect", Arguments: `{"page":1,"file":"x"}`}}}
+	observe := func(text string) {
+		agent.observeRead(&state, model.InputFunctionCallOutput{Output: model.NewToolOutputText(text)})
+	}
+	observe("a")
+	state.PendingCalls[0].Arguments = `{"file":"x", "page":1}`
+	observe("a")
+	if state.ReadStreak.Count != 2 {
+		t.Fatal(state.ReadStreak)
+	}
+	observe("b")
+	if state.ReadStreak.Count != 1 {
+		t.Fatal(state.ReadStreak)
+	}
+	state.PendingCalls[0].Arguments = `{"page":2,"file":"x"}`
+	observe("b")
+	if state.ReadStreak.Count != 1 {
+		t.Fatal(state.ReadStreak)
+	}
+	state, err = appendSteeringInputs(state, []SteeringInput{{ExecutionID: "redirect", Input: *input}})
+	if err != nil || state.ReadStreak.Count != 0 {
+		t.Fatalf("reset=%v err=%v", state.ReadStreak, err)
+	}
+}
+
+func TestHandoffRetainsScopeAndSummaryFormat(t *testing.T) {
+	req := model.ModelRequest{Input: model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Review the configuration flow.")})}
+	before := model.EstimateInputTokens(req)
+	req.Instructions = taskScope
+	t.Logf("offline cold first_request_miss_tokens estimate before=%d after=%d", before, model.EstimateInputTokens(req))
+	for _, condense := range []bool{false, true} {
+		for _, ids := range [][]string{nil, {"call_1"}} {
+			summary := buildSummaryRequest(req, req.Input.Items, condense, 100000, 1024, ids)
+			raw, err := json.Marshal(summary.Input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(raw), "interrupted or superseded work") || !strings.Contains(string(raw), "Never turn assistant suggestions") || !strings.Contains(string(raw), HandoffRules) || strings.Contains(string(raw), "tool_results") != (ids != nil) || summary.Instructions != taskScope {
+				t.Fatalf("summary=%s", raw)
+			}
+		}
 	}
 }

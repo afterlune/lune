@@ -143,10 +143,12 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	if first.Key == "" || first.Thread == "" || first.Session != first.Key {
 		t.Fatal("missing cache affinity")
 	}
-	if first.Instructions != "" || len(first.Input) != 1 ||
-		!bytes.Contains(first.Input[0], []byte(`"role":"user"`)) ||
-		!bytes.Contains(first.Input[0], []byte("private fixture prompt")) {
-		t.Fatal("ordinary request should contain only the user input")
+	if first.Instructions != "" || len(first.Input) != 2 ||
+		!bytes.Contains(first.Input[0], []byte(`"role":"developer"`)) ||
+		!bytes.Contains(first.Input[0], []byte("Follow the latest user direction")) ||
+		!bytes.Contains(first.Input[1], []byte(`"role":"user"`)) ||
+		!bytes.Contains(first.Input[1], []byte("private fixture prompt")) {
+		t.Fatal("expected stable scope followed by the original user input")
 	}
 	countMode := func(req request, mode string) int {
 		count := 0
@@ -161,15 +163,15 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		t.Fatal("expected one Plan entry and one exit after restart")
 	}
 	if restored.Key != first.Key || restored.Thread != first.Thread || restored.Instructions != "" ||
-		len(restored.Input) == 0 || !bytes.Equal(restored.Input[0], first.Input[0]) {
+		len(restored.Input) < len(first.Input) || !reflect.DeepEqual(restored.Input[:len(first.Input)], first.Input) {
 		t.Fatal("reopening the session changed the fixed prefix or affinity")
 	}
-	for _, item := range restored.Input[1:] {
-		if bytes.Equal(item, first.Input[0]) {
+	for _, item := range restored.Input[len(first.Input):] {
+		if bytes.Equal(item, first.Input[0]) || bytes.Equal(item, first.Input[1]) {
 			t.Fatal("reopening duplicated the first user input")
 		}
 	}
-	if olderModel.Instructions != "" || len(olderModel.ToolChoice) != 0 {
+	if !strings.Contains(olderModel.Instructions, "Follow the latest user direction") || len(olderModel.ToolChoice) != 0 {
 		t.Fatal("model override inherited the selected profile's append-only tool mode")
 	}
 	previous := first

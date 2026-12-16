@@ -9,16 +9,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/internal/terminaltext"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/terminaltext"
 )
 
 const Usage = "/goal [--tokens N] <objective> | edit <objective> | budget <N|off> | pause | resume | clear"
 
 type Command struct {
-	Action    string
-	Objective string
-	Budget    *int64
+	PermissionMode core.PermissionMode
+	Action         string
+	Objective      string
+	Budget         *int64
 }
 
 type Runtime interface {
@@ -107,7 +108,7 @@ func Apply(ctx context.Context, runtime Runtime, command Command, noninteractive
 	case "show":
 		return runtime.GetGoal(ctx)
 	case "create":
-		return runtime.CreateGoal(ctx, core.GoalCreateOptions{Objective: command.Objective, TokenBudget: command.Budget, NoInteractiveDecisions: noninteractive})
+		return runtime.CreateGoal(ctx, core.GoalCreateOptions{PermissionMode: command.PermissionMode, Objective: command.Objective, TokenBudget: command.Budget, NoInteractiveDecisions: noninteractive})
 	case "edit":
 		return runtime.EditGoal(ctx, command.Objective)
 	case "budget":
@@ -115,7 +116,7 @@ func Apply(ctx context.Context, runtime Runtime, command Command, noninteractive
 	case "pause":
 		return runtime.PauseGoal(ctx)
 	case "resume":
-		return runtime.ResumeGoal(ctx, core.GoalResumeOptions{NoInteractiveDecisions: noninteractive})
+		return runtime.ResumeGoal(ctx, core.GoalResumeOptions{PermissionMode: command.PermissionMode, NoInteractiveDecisions: noninteractive})
 	case "clear":
 		return nil, runtime.ClearGoal(ctx)
 	default:

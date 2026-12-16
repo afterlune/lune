@@ -23,28 +23,30 @@ func (m *tuiModel) handleCompactionEvent(details core.ContextCompactionDetails) 
 		main.Activity = "Compacting context"
 	case "completed":
 		m.usage.finishCompaction(details.AfterTokens)
-		if m.run.running {
-			m.ensureAgentMetrics("lead").Activity = "Thinking"
-		}
 		if !manual {
 			m.addSystemEntry(formatCompactionCompleted(details, mode))
 		}
 	case "fallback":
 		m.usage.finishCompaction(0)
-		if !manual {
-			// One line only: the completion notice with a trailing marker. The
-			// reason stays in the log.
-			m.addSystemEntry(formatCompactionCompleted(details, mode) + " !")
+		if !manual && mode == "server" {
+			m.addSystemEntry("Provider compaction unavailable. Switching to local summaries.")
 		}
 	case "skipped":
 		m.usage.finishCompaction(0)
 	case "failed":
 		m.usage.finishCompaction(0)
 		if !manual {
-			m.addSystemEntry("Compact failed !")
+			reason := details.FailureReason
+			if reason == "" {
+				reason = "could not compact this session"
+			}
+			m.addSystemEntry("Compact failed: " + reason + ".")
 		}
 	default:
 		return
+	}
+	if details.Stage != "started" && m.run.running {
+		m.ensureAgentMetrics("lead").Activity = "Thinking"
 	}
 	m.updateLayout()
 }
@@ -95,6 +97,18 @@ func (m *tuiModel) compactionSettingsLabel() string {
 		return ""
 	}
 	defaults := m.client.ProjectContextDefaults()
+	if m.orchestrator.Enabled {
+		role := m.orchestrator.Lead(m.planMode)
+		if role.ContextWindow != nil && *role.ContextWindow > 0 {
+			defaults.ContextWindow = *role.ContextWindow
+		}
+		if role.AutoCompact != nil {
+			defaults.AutoCompact = *role.AutoCompact
+		}
+		if role.AutoCompactThreshold != nil {
+			defaults.AutoCompactThreshold = *role.AutoCompactThreshold
+		}
+	}
 	if !defaults.AutoCompact {
 		return "off"
 	}

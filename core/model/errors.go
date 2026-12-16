@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -72,4 +74,63 @@ type Failure struct {
 	Attempts       int           `json:"attempts"`
 	StreamStarted  bool          `json:"stream_started,omitempty"`
 	RetryNotBefore time.Time     `json:"retry_not_before,omitempty"`
+}
+
+// CompactionFailureReason returns a safe explanation without provider text or user data.
+func CompactionFailureReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return "cancelled"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "request timed out"
+	}
+	var request *RequestError
+	if errors.As(err, &request) {
+		switch request.Category {
+		case ErrorAuthentication:
+			return "provider authentication failed"
+		case ErrorRateLimit:
+			return "provider rate limit reached"
+		case ErrorQuota:
+			return "provider quota exhausted"
+		case ErrorContextWindow:
+			return "input exceeds the model context window"
+		case ErrorNetwork:
+			return "network request failed"
+		case ErrorTimeout:
+			return "provider request timed out"
+		}
+		if request.StatusCode >= 400 && request.StatusCode <= 599 {
+			return fmt.Sprintf("provider returned HTTP %d", request.StatusCode)
+		}
+		return "provider request failed"
+	}
+	text := err.Error()
+	switch {
+	case strings.Contains(text, "task is paused"):
+		return "session has a paused task"
+	case strings.Contains(text, "task is running"), strings.Contains(text, "already running"):
+		return "session is busy"
+	case strings.Contains(text, "save compacted context"):
+		return "could not save compacted context"
+	case strings.Contains(text, "empty summary"), strings.Contains(text, "summary is empty"):
+		return "model returned an empty summary"
+	case strings.Contains(text, "model response status is"):
+		return "model returned an incomplete response"
+	case strings.Contains(text, "no response"):
+		return "model returned no response"
+	case strings.Contains(text, "structured compaction"), strings.Contains(text, "structured tool-result"):
+		return "model returned an invalid summary"
+	case strings.Contains(text, "hard budget"), strings.Contains(text, "did not reduce"), strings.Contains(text, "above the"):
+		return "summary did not fit the context budget"
+	case strings.Contains(text, "input-token budget"):
+		return "no input budget available"
+	case strings.Contains(text, "provider compaction"), strings.Contains(text, "compact response"):
+		return "provider could not compact the context"
+	default:
+		return "could not compact this session"
+	}
 }

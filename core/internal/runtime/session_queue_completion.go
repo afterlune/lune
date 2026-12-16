@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
 )
@@ -101,7 +102,22 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued session.QueuedTurn, 
 	if err != nil {
 		return err
 	}
-	outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext = nil, nil, "", nil
+	var conversation agentgraph.ConversationState
+	if len(saved.AgentContext) != 0 {
+		if err := json.Unmarshal(saved.AgentContext, &conversation); err != nil {
+			return err
+		}
+	}
+	if queued.ExecutionID != "" && conversation.InterruptedExecution == queued.ExecutionID {
+		outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext = saved.History, saved.ModelContext, saved.ModelContextKey, saved.AgentContext
+		return nil
+	}
+	outcome.History, outcome.ModelContext, outcome.ContextKey = saved.History, saved.ModelContext, saved.ModelContextKey
+	conversation.InterruptedExecution = queued.ExecutionID
+	outcome.AgentContext, err = json.Marshal(conversation)
+	if err != nil {
+		return err
+	}
 	var users []model.InputItem
 	collect := func(input *model.ResponseInput) {
 		for _, item := range responseHistoryItems(input) {
@@ -117,7 +133,12 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued session.QueuedTurn, 
 		}
 		collect(input)
 	}
+	seen := map[string]bool{queued.ExecutionID: true}
 	for _, item := range request.Injected {
+		if item.ExecutionID != "" && seen[item.ExecutionID] {
+			continue
+		}
+		seen[item.ExecutionID] = true
 		collect(&item.Input)
 	}
 	if len(users) == 0 {
@@ -143,7 +164,6 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued session.QueuedTurn, 
 		}
 		outcome.ContextKey = saved.ModelContextKey
 	}
-	outcome.AgentContext = saved.AgentContext
 	return nil
 }
 

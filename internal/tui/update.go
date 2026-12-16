@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/internal/terminaltext"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -165,6 +166,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			return m, nil
 		}
 		if active := m.modals.active(); active != modalNone {
+			if p := m.modals.rewind; p != nil && !p.confirm {
+				p.search(p.query + cleanToolInline(msg.Content))
+				m.updateLayout()
+			}
 			if active == modalSessions && !m.modals.sessions.confirmDelete {
 				m.modals.sessions.filter += cleanToolInline(msg.Content)
 				m.filterSessions()
@@ -428,7 +433,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.usage.resetCompaction()
 		switch {
 		case msg.err != nil:
-			m.addSystemEntry("Compact failed !")
+			m.addSystemEntry("Compact failed: " + model.CompactionFailureReason(msg.err) + ".")
 		case msg.result.Compacted && msg.result.Turns > 0:
 			m.usage.applyCompactResult(msg.result.After)
 			m.addSystemEntry(formatManualCompactionResult(msg.result))

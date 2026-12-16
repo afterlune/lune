@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -111,12 +110,7 @@ func (m *tuiModel) handleProfilePickerKeyPress(keyStr string) (tea.Model, tea.Cm
 			}
 			mode := permissionModes[selected]
 			m.modals.permission = nil
-			if err := m.client.SetPermissionMode(mode); err != nil {
-				m.addSystemEntry("Failed to set permission mode: " + err.Error())
-			} else {
-				m.permissionMode = mode
-				m.addSystemEntry(fmt.Sprintf("Permission mode set to `%s`.", mode))
-			}
+			m.setSessionPermission(mode)
 			m.updateLayout()
 			return m, nil
 		}

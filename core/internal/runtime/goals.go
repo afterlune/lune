@@ -23,14 +23,20 @@ const (
 )
 
 type GoalCreateOptions struct {
+	// PermissionMode overrides the session for new automatic turns until permissions change.
+	PermissionMode         PermissionMode
 	Objective              string
 	TokenBudget            *int64
 	NoInteractiveDecisions bool
 }
 
-type GoalResumeOptions struct{ NoInteractiveDecisions bool }
+type GoalResumeOptions struct {
+	NoInteractiveDecisions bool
+	PermissionMode         PermissionMode
+}
 
 type goalSessionConfig struct {
+	PermissionMode         PermissionMode
 	Armed                  bool
 	NoInteractiveDecisions bool
 }
@@ -93,6 +99,9 @@ func (r *SessionRuntime) CreateGoal(ctx context.Context, options GoalCreateOptio
 	if objective == "" {
 		return nil, errors.New("goal objective must not be empty")
 	}
+	if err := validatePermissionOverride(string(options.PermissionMode)); err != nil {
+		return nil, err
+	}
 	if err := validateGoalBudget(options.TokenBudget); err != nil {
 		return nil, err
 	}
@@ -125,7 +134,7 @@ func (r *SessionRuntime) CreateGoal(ctx context.Context, options GoalCreateOptio
 		if r.core.goalSessions == nil {
 			r.core.goalSessions = make(map[string]goalSessionConfig)
 		}
-		r.core.goalSessions[r.sessionID] = goalSessionConfig{Armed: true, NoInteractiveDecisions: options.NoInteractiveDecisions}
+		r.core.goalSessions[r.sessionID] = goalSessionConfig{Armed: true, PermissionMode: options.PermissionMode, NoInteractiveDecisions: options.NoInteractiveDecisions}
 		return goal, nil
 	})
 	if err == nil {
@@ -230,6 +239,11 @@ func (r *SessionRuntime) ResumeGoal(ctx context.Context, options ...GoalResumeOp
 	if len(options) > 1 {
 		return nil, errors.New("at most one goal resume options value is allowed")
 	}
+	if len(options) > 0 {
+		if err := validatePermissionOverride(string(options[0].PermissionMode)); err != nil {
+			return nil, err
+		}
+	}
 	previous, err := r.GetGoal(ctx)
 	if err != nil {
 		return nil, err
@@ -273,7 +287,9 @@ func (r *SessionRuntime) ResumeGoal(ctx context.Context, options ...GoalResumeOp
 		}
 		config := r.core.goalSessions[r.sessionID]
 		config.Armed = true
+		config.PermissionMode = ""
 		if len(options) > 0 {
+			config.PermissionMode = options[0].PermissionMode
 			config.NoInteractiveDecisions = options[0].NoInteractiveDecisions
 		}
 		r.core.goalSessions[r.sessionID] = config

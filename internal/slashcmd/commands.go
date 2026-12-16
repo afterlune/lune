@@ -88,7 +88,7 @@ var registry = []Command{
 	{Name: "/cancel-queue", Summary: "cancel the most recently queued task", Targets: TargetTUI, AvailableDuringTask: true},
 	{Name: "/compact", Summary: "compact older conversation history", Usage: "/compact", Description: "Compact older conversation history.", Targets: TargetTUI | TargetCLI, NeedsSession: true},
 	{Name: "/fork", Summary: "fork the current chat", Usage: "/fork", Description: "Fork the current session.", Targets: TargetTUI | TargetCLI, NeedsSession: true, BlockedDuringTask: "Cannot fork a session while a task is running."},
-	{Name: "/rewind", Summary: "rewind session history: /rewind [N] or /rewind preview [N]", Usage: "/rewind [N|preview [N]]", Description: "Rewind conversation or preview turns to be removed.", Targets: TargetTUI | TargetCLI, NeedsSession: true, BlockedDuringTask: "Cannot rewind while a task is running."},
+	{Name: "/rewind", Summary: "choose a past message or rewind N turns", Usage: "/rewind [N | to N | preview [N]]", Description: "List turns, rewind N turns or return to before turn N with /rewind to N. Files stay unchanged.", Targets: TargetTUI | TargetCLI, NeedsSession: true, BlockedDuringTask: "Cannot rewind while a task is running."},
 	{Name: "/status", Summary: "show session, model and token status", Usage: "/status", Description: "Show session, model, and token status.", Targets: TargetTUI | TargetCLI, AvailableDuringTask: true},
 	{Name: "/shortcuts", Summary: "display keyboard shortcuts help", Targets: TargetTUI, AvailableDuringTask: true},
 	{Name: "/thought", Summary: "toggle visibility of latest thinking/reasoning block", Targets: TargetTUI, AvailableDuringTask: true},

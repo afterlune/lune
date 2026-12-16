@@ -166,7 +166,18 @@ func (c *Core) SetSessionPermissionMode(ctx context.Context, sessionID string, m
 		if err != nil {
 			return err
 		}
-		return c.setSessionSettingsOwned(ctx, sessionID, settings)
+		// Serialize the saved preference and release of a temporary launch
+		// override with automatic goal admission. Already queued turns stay pinned.
+		c.goalMu.Lock()
+		defer c.goalMu.Unlock()
+		if err := c.setSessionSettingsOwned(ctx, sessionID, settings); err != nil {
+			return err
+		}
+		if config, ok := c.goalSessions[sessionID]; ok {
+			config.PermissionMode = ""
+			c.goalSessions[sessionID] = config
+		}
+		return nil
 	})
 }
 
@@ -245,11 +256,15 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 	settings.ReasoningEffort = effort
 	if o := settings.Orchestrator; o.Enabled {
 		for _, role := range []RoleModel{o.Planning, o.Execution, o.Subagent} {
-			if _, ok := models.Profile(role.Profile); !ok {
+			profile, ok := models.Profile(role.Profile)
+			if !ok {
 				return SessionSettings{}, fmt.Errorf("unknown Orchestrator profile %q", role.Profile)
 			}
 			if !validEffort(role.Effort) {
 				return SessionSettings{}, fmt.Errorf("unsupported Orchestrator reasoning effort %q", role.Effort)
+			}
+			if err := validateRoleBudget(role, profile); err != nil {
+				return SessionSettings{}, err
 			}
 		}
 	}
@@ -264,6 +279,38 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 func (c *Core) normalizeSessionSettings(settings SessionSettings) (SessionSettings, error) {
 	snap := c.currentConfig()
 	return normalizeSessionSettingsWithSnapshot(snap, settings)
+}
+
+// roleBudgetSettings layers one role's budget overrides over the session
+// settings, so a role value wins over the session value, which wins over the
+// project default.
+func roleBudgetSettings(settings SessionSettings, role RoleModel) SessionSettings {
+	if role.ContextWindow != nil {
+		settings.ContextWindow = role.ContextWindow
+	}
+	if role.AutoCompact != nil {
+		settings.AutoCompact = role.AutoCompact
+	}
+	if role.AutoCompactThreshold != nil {
+		settings.AutoCompactThreshold = role.AutoCompactThreshold
+	}
+	return settings
+}
+
+func validateRoleBudget(role RoleModel, profile model.ModelProfile) error {
+	if role.ContextWindow != nil {
+		if *role.ContextWindow <= 0 {
+			return errors.New("Orchestrator role contextWindow must be positive")
+		}
+		if profile.ContextWindow > 0 && *role.ContextWindow > profile.ContextWindow {
+			return fmt.Errorf("Orchestrator role contextWindow %d exceeds model profile context window %d", *role.ContextWindow, profile.ContextWindow)
+		}
+	}
+	if role.AutoCompactThreshold != nil && (math.IsNaN(*role.AutoCompactThreshold) || math.IsInf(*role.AutoCompactThreshold, 0) ||
+		*role.AutoCompactThreshold <= 0 || *role.AutoCompactThreshold > 1) {
+		return errors.New("Orchestrator role autoCompactThreshold must be greater than 0 and at most 1")
+	}
+	return nil
 }
 
 func normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, settings SessionSettings) (SessionSettings, error) {
@@ -286,6 +333,13 @@ func normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, settings Sessio
 	}
 	if _, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, settings); err != nil {
 		return SessionSettings{}, err
+	}
+	if o := settings.Orchestrator; o.Enabled {
+		for _, role := range []RoleModel{o.Planning, o.Execution, o.Subagent} {
+			if _, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, roleBudgetSettings(settings, role)); err != nil {
+				return SessionSettings{}, fmt.Errorf("Orchestrator role %q: %w", role.Profile, err)
+			}
+		}
 	}
 	return settings, nil
 }

@@ -70,9 +70,9 @@ func TestCompactDoneMessages(t *testing.T) {
 		}, sessionID: "session-compact"})
 		got := lastEntryText(m)
 		if !strings.Contains(got, "provider compaction is unsupported") || !strings.Contains(got, "above the 51875-token target") {
-		if !strings.HasSuffix(got, " !") || strings.Contains(got, "provider compaction is unsupported") {
-			t.Fatalf("fallback message must be silent about causes: %q", got)
-		}
+			if !strings.HasSuffix(got, " !") || strings.Contains(got, "provider compaction is unsupported") {
+				t.Fatalf("fallback message must be silent about causes: %q", got)
+			}
 		}
 	})
 
@@ -96,12 +96,13 @@ func TestCompactDoneMessages(t *testing.T) {
 	t.Run("failed", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-compact")
 		m.usage.compacting = true
-		m.Update(compactDoneMsg{err: errString("summary provider unavailable"), sessionID: "session-compact"})
+		m.usage.lastInputTokens, m.usage.lastCachedTokens, m.usage.estimatedInputTokens = 70000, 60000, 65000
+		m.Update(compactDoneMsg{err: errString("model returned an empty summary: private text"), sessionID: "session-compact"})
 
-		if m.usage.compacting {
+		if m.usage.compacting || m.usage.lastInputTokens != 70000 || m.usage.lastCachedTokens != 60000 || m.usage.estimatedInputTokens != 65000 {
 			t.Fatalf("failed compaction must not fake a compacted footer")
 		}
-		if got := lastEntryText(m); got != "Compact failed !" {
+		if got := lastEntryText(m); got != "Compact failed: model returned an empty summary." {
 			t.Fatalf("failure marker = %q", got)
 		}
 	})
@@ -248,17 +249,17 @@ func TestCompactionAutoNotices(t *testing.T) {
 		if m.usage.compacting {
 			t.Fatalf("fallback must clear the compacting state")
 		}
-		if got := lastEntryText(m); got != formatCompactionCompleted(core.ContextCompactionDetails{Stage: "fallback", Mode: "server", Threshold: 600_000}, "server")+" !" {
+		if got := lastEntryText(m); got != "Provider compaction unavailable. Switching to local summaries." {
 			t.Fatalf("fallback marker = %q", got)
 		}
 	})
 
-	t.Run("local fallback explains the target miss", func(t *testing.T) {
+	t.Run("local fallback waits for completion", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
 		m.handleCompactionEvent(core.ContextCompactionDetails{
 			Stage: "fallback", Mode: "local", Err: "local compaction reached 73k tokens, above the 51k-token target",
 		})
-		if got := lastEntryText(m); got != formatCompactionCompleted(core.ContextCompactionDetails{Stage: "fallback", Mode: "local", Err: "local compaction reached 73k tokens, above the 51k-token target"}, "local")+" !" {
+		if got := lastEntryText(m); got != "" {
 			t.Fatalf("local fallback marker = %q", got)
 		}
 	})
@@ -278,7 +279,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 		if m.usage.compacting {
 			t.Fatalf("failed compaction must clear the compacting state")
 		}
-		if got := lastEntryText(m); got != "Compact failed !" {
+		if got := lastEntryText(m); got != "Compact failed: could not compact this session." {
 			t.Fatalf("failed marker = %q", got)
 		}
 	})

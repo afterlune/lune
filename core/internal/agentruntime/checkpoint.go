@@ -130,6 +130,7 @@ func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) 
 			agentID = state.AgentID
 		}
 		approvals = append(approvals, PendingApproval{
+			PermissionMode:              state.PermissionOverride,
 			ID:                          wait.CallID,
 			AgentID:                     agentID,
 			RunID:                       cp.RunID,

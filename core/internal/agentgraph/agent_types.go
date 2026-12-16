@@ -149,6 +149,7 @@ type AgentOptions struct {
 	Provider                   string
 	Protocol                   string
 	ServerCompaction           bool
+	LocalCompactionOnly        func(provider string) bool
 	SupportsInputAudio         bool
 	Model                      string
 	Execution                  ExecutionOptions
@@ -274,6 +275,7 @@ type State struct {
 	ApprovalDecisionReady    bool                         `json:"approval_decision_ready,omitempty"`
 	PendingCalls             []model.OutputFunctionCall            `json:"pending_calls,omitempty"`
 	PendingIndex             int                                   `json:"pending_index,omitempty"`
+	ReadStreak               readStreak                            `json:"read_streak,omitzero"`
 	PendingBatchOutputs      map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
 	VisibleTools             []string                              `json:"visible_tools,omitempty"`
 	ToolRounds               int                          `json:"tool_rounds,omitempty"`
@@ -318,10 +320,14 @@ type State struct {
 // TaskOptions configures one user task. A zero tool-round limit is unlimited.
 // SubagentModel pins the delegation policy to a task, including after recovery.
 type SubagentModel struct {
-	Profile  string `json:"profile"`
-	Effort   string `json:"effort,omitempty"`
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Profile              string  `json:"profile"`
+	Effort               string  `json:"effort,omitempty"`
+	Provider             string  `json:"provider"`
+	Model                string  `json:"model"`
+	ContextWindow        int64   `json:"context_window,omitempty"`
+	ReserveOutputTokens  int64   `json:"reserve_output_tokens,omitempty"`
+	AutoCompact          bool    `json:"auto_compact,omitempty"`
+	AutoCompactThreshold float64 `json:"auto_compact_threshold,omitempty"`
 }
 
 type TaskOptions struct {

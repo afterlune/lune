@@ -75,7 +75,7 @@ func (a *Agent) mergeTeam(ctx context.Context, _ graph.CallInfo, parent State, b
 	}
 	call := parent.PendingCalls[parent.PendingIndex]
 	output := model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(formatTeamDispatchOutput(parent, results))}
-	parent = appendToolOutput(parent, output)
+	parent = a.appendToolOutput(parent, output)
 	parent = clearTeamDispatchState(parent)
 	return parent, nil
 }

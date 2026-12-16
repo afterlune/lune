@@ -8,11 +8,36 @@ import (
 	"path/filepath"
 	"strings"
 
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
-	core "github.com/afterlune/lune/core"
 )
+
+// Keep the terminal selection separate from the registry shared by all sessions.
+type cliPermissions struct {
+	cliCore
+	id      string
+	mode    core.PermissionMode
+	pending bool
+}
+
+func (p *cliPermissions) bind(saved core.Session) {
+	p.id, p.mode, p.pending = saved.ID, core.PermissionMode(saved.Settings.PermissionMode), false
+	if p.mode == "" {
+		p.mode = core.PermissionAuto
+	}
+}
+func (p *cliPermissions) PermissionMode() core.PermissionMode { return p.mode }
+func (p *cliPermissions) SetPermissionMode(mode core.PermissionMode) error {
+	if p.id != "" {
+		if err := p.SetSessionPermissionMode(context.Background(), p.id, mode); err != nil {
+			return err
+		}
+	}
+	p.mode, p.pending = mode, p.id == ""
+	return nil
+}
 
 func handleCoreCLIPermissions(client cliCore, line string, stdout, stderr io.Writer) {
 	fields := strings.Fields(line)

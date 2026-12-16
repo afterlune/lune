@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -26,12 +28,19 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.Compac
 	if c == nil || ctx == nil || sessionID == "" {
 		return agentgraph.CompactionResult{}, errors.New("core, context, and session id are required")
 	}
+	started := time.Now()
 	var compacted agentgraph.CompactionResult
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
 		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID)
 		return err
 	})
+	if c.logger != nil {
+		c.logger.Info("manual context compaction",
+			"mode", compacted.Backend, "duration", time.Since(started),
+			"before_tokens", compacted.Before, "after_tokens", compacted.After,
+			"fallback", compacted.Fallback, "failure", publicmodel.CompactionFailureReason(err))
+	}
 	return compacted, err
 }
 
@@ -65,10 +74,12 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}
+	budgetSettings := settings
 	if o := settings.Orchestrator; o.Enabled {
 		settings.ModelProfile, settings.ReasoningEffort = o.Execution.Profile, o.Execution.Effort
+		budgetSettings = roleBudgetSettings(settings, o.Execution)
 	}
-	effective, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, settings)
+	effective, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, budgetSettings)
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}
@@ -91,7 +102,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 		ReasoningEffort: settings.ReasoningEffort, Goal: effective.Goal,
 		ContextWindow: effective.ContextWindow, ReserveOutputTokens: effective.ReserveOutputTokens,
 		AutoCompact: effective.AutoCompact, AutoCompactThreshold: effective.AutoCompactThreshold,
-		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction,
+		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction && !providerConfig.LocalCompactionOnly,
 	}
 	taskID, err := c.beginManualCompaction(ctx, sessionID, settings, profile, compactOptions, saved)
 	if err != nil {
@@ -124,13 +135,17 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 	taskRuntime.SetTaskOptions(compactOptions)
 	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
 	startMode := "local"
-	if providerConfig.ServerCompaction {
+	if compactOptions.ServerCompaction {
 		startMode = "server"
 	}
 	c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "started", Mode: startMode, Reason: "manual"}})
 	compacted, err := taskRuntime.Compact(ctx)
-	if err == nil {
-		err = c.saveHistoryUsage(ctx, sessionID, taskRuntime)
+	if err == nil && compacted.Compacted {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		} else if saveErr := c.saveHistoryUsage(ctx, sessionID, taskRuntime); saveErr != nil {
+			err = fmt.Errorf("save compacted context: %w", saveErr)
+		}
 	}
 	status := TaskCompleted
 	if err != nil {
@@ -145,7 +160,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 		if failedMode == "" {
 			failedMode = startMode
 		}
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", Mode: failedMode, Reason: "manual", Err: err.Error()}})
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", FailureReason: publicmodel.CompactionFailureReason(err), Mode: failedMode, Reason: "manual", Err: err.Error()}})
 		return compacted, err
 	}
 	if compacted.Fallback {
@@ -155,7 +170,9 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 			Err: compacted.FallbackReason,
 		}})
 	}
-	if compacted.Compacted {
+	if !compacted.Compacted {
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "skipped", Mode: startMode, Reason: "manual"}})
+	} else {
 		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
 			Stage: "completed", Mode: compacted.Backend, Reason: "manual", Strategy: compacted.Mode,
 			BeforeTokens: compacted.Before, AfterTokens: compacted.After, Threshold: compacted.Threshold, Turns: compacted.Turns,

@@ -17,6 +17,7 @@ const (
 	modalShortcuts
 	modalAgents
 	modalSessions
+	modalRewind
 	modalMCPPicker
 	modalTheme
 	modalModel
@@ -32,6 +33,7 @@ const (
 type modalState struct {
 	shortcuts bool
 	sessions  sessionsModalState
+	rewind    *rewindPicker
 	mcp       mcpModalState
 	process   processModalState
 	agents    agentsModalState
@@ -100,6 +102,8 @@ func (s *modalState) active() modalKind {
 		return modalShortcuts
 	case s.agents.open:
 		return modalAgents
+	case s.rewind != nil:
+		return modalRewind
 	case s.sessions.open:
 		return modalSessions
 	case s.mcp.picker != nil:
@@ -132,6 +136,7 @@ func (s *modalState) open() {
 func (s *modalState) close() {
 	s.shortcuts = false
 	s.sessions = sessionsModalState{}
+	s.rewind = nil
 	s.mcp.picker = nil
 	s.process = processModalState{}
 	s.agents = agentsModalState{}

@@ -124,15 +124,16 @@ type ExecutionBlocker struct {
 }
 
 type ContextCompactionDetails struct {
-	Stage        string `json:"stage"`
-	Mode         string `json:"mode"`
-	Reason       string `json:"reason"`
-	Strategy     string `json:"strategy"`
-	BeforeTokens int64  `json:"beforeTokens"`
-	AfterTokens  int64  `json:"afterTokens"`
-	Threshold    int64  `json:"threshold"`
-	Turns        int    `json:"turns"`
-	Err          string `json:"error,omitempty"`
+	FailureReason string `json:"failureReason,omitempty"`
+	Stage         string `json:"stage"`
+	Mode          string `json:"mode"`
+	Reason        string `json:"reason"`
+	Strategy      string `json:"strategy"`
+	BeforeTokens  int64  `json:"beforeTokens"`
+	AfterTokens   int64  `json:"afterTokens"`
+	Threshold     int64  `json:"threshold"`
+	Turns         int    `json:"turns"`
+	Err           string `json:"error,omitempty"`
 }
 
 type ModelStreamEvent struct {
@@ -183,6 +184,8 @@ type ToolRecoveryRequest struct {
 type ToolRecoveryRequiredError = agentruntime.ToolRecoveryRequiredError
 
 type ApprovalRequest struct {
+	// TurnPermission is the pinned mode, available to in-process consumers only.
+	TurnPermission              PermissionMode        `json:"-"`
 	ID                          string                `json:"id"`
 	AgentID                     string                `json:"agentId"`
 	Tool                        string                `json:"tool"`

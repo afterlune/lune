@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -722,4 +723,105 @@ func TestSessionRuntimeDiscardPausedTurnUnblocksQueue(t *testing.T) {
 		t.Fatalf("queued turn after discard = %#v, error=%v", queuedResult, err)
 	}
 	waitQueueLength(t, runtime, 0)
+}
+
+func TestInterruptSurvivesRestartWithoutDuplicatingHistory(t *testing.T) {
+	ctx := context.Background()
+	ws, dir := t.TempDir(), t.TempDir()
+	blocked := &barrierHostProvider{entered: make(chan string, 1), release: make(chan struct{}, 1)}
+	client, err := New(testProtocolConfig(runtimeTestConfig(ws, dir, blocked)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := client.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := mustSettingsTaskInput(t, "identical request")
+	turn, err := rt.SubmitTurn(ctx, TurnRequest{Input: input}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = receiveProviderInput(t, blocked.entered)
+	if ok, err := rt.Interrupt(ctx, turn.ExecutionID); !ok || err != nil {
+		t.Fatalf("interrupt=%v err=%v", ok, err)
+	}
+	if res, err := rt.WaitTurn(ctx, turn.ExecutionID); err != nil || res.Status != TaskCancelled {
+		t.Fatalf("cancel result=%v err=%v", res.Status, err)
+	}
+	if err := client.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("done"), hostTextResponse("done again")}}
+	client, err = New(testProtocolConfig(runtimeTestConfig(ws, dir, provider)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close(ctx)
+	for _, txt := range []string{"identical request", "next"} {
+		if _, err := client.RunTask(ctx, TaskRequest{SessionID: saved.ID, Input: mustSettingsTaskInput(t, txt)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const marker = "Previous work was interrupted"
+	if len(provider.seenRequests) != 2 {
+		t.Fatal(len(provider.seenRequests))
+	}
+	for _, req := range provider.seenRequests {
+		raw, err := json.Marshal(req.Input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(raw), marker) != 1 || strings.Count(string(raw), "identical request") != 2 {
+			t.Fatalf("model history %s", raw)
+		}
+	}
+	stored, err := client.getSession(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(stored.History), marker) || strings.Count(string(stored.History), "identical request") != 2 {
+		t.Fatalf("transcript %s", stored.History)
+	}
+}
+
+func TestInterruptedSteeringDeduplicatesByExecution(t *testing.T) {
+	ctx := context.Background()
+	client := newProgrammaticCore(t, &scriptedHostProvider{})
+	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := *model.NewResponseInputText("same steering")
+	payload, err := json.Marshal(storedTurnRequest{Input: json.RawMessage(`"original"`), Injected: []agentgraph.SteeringInput{
+		{ExecutionID: "a", Input: input}, {ExecutionID: "a", Input: input}, {ExecutionID: "b", Input: input},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := session.QueuedTurn{SessionID: saved.ID, ExecutionID: "interrupted", Request: payload}
+	var first, again runOutcome
+	if err := client.retainTurnInputs(ctx, q, &first); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(first.History), "same steering") != 2 || strings.Count(string(first.History), "original") != 1 {
+		t.Fatal(string(first.History))
+	}
+	history, err := model.NewResponseInput(first.History)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.setSessionConversation(ctx, saved.ID, history, nil, first.ContextKey, first.AgentContext); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.retainTurnInputs(ctx, q, &again); err != nil {
+		t.Fatal(err)
+	}
+	if string(first.History) != string(again.History) || string(first.AgentContext) != string(again.AgentContext) {
+		t.Fatalf("replaying cancellation changed history: %s", again.History)
+	}
 }

@@ -102,15 +102,9 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		}
 	}
 
-	// Apply permission mode if provided
-	if opts.PermissionMode != "" {
-		if err := client.SetPermissionMode(opts.PermissionMode); err != nil {
-			return fmt.Errorf("set permission mode: %w", err)
-		}
-	} else {
-		if err := client.SetPermissionMode(core.PermissionAuto); err != nil {
-			return fmt.Errorf("set default terminal permission mode: %w", err)
-		}
+	// Keep launch overrides local to the initially opened session.
+	if opts.PermissionMode != "" && indexOfPermissionMode(opts.PermissionMode) < 0 {
+		return fmt.Errorf("invalid permission mode %q", opts.PermissionMode)
 	}
 
 	// Open session runtime for an existing session; draft sessions open theirs when
@@ -136,6 +130,9 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	out, terminalTitle := prepareTerminalOutput(out)
 
 	model := newTUIModel(client, runtime, sessionID)
+	if opts.PermissionMode != "" {
+		model.permissionMode = opts.PermissionMode
+	}
 	model.spinner.words = opts.SpinnerVerbs.words()
 	model.terminalTitle = terminalTitle
 	model.modelConnections = opts.ModelConnections

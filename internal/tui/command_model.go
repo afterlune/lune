@@ -94,15 +94,21 @@ func (m *tuiModel) handlePermissionsCommand(parts []string) (tea.Model, tea.Cmd)
 			m.addSystemEntry("Unknown permission mode. Choose: `" + strings.Join(slashcmd.PermissionModeNames(), "`, `") + "`.")
 			return m, nil
 		}
-		if err := m.client.SetPermissionMode(mode); err != nil {
-			m.addSystemEntry("Failed to set permission mode: " + err.Error())
-		} else {
-			m.permissionMode = mode
-			m.addSystemEntry(fmt.Sprintf("Permission mode set to `%s`.", mode))
-		}
+		m.setSessionPermission(mode)
 		return m, nil
 	}
 	return m.openPermissionPicker()
+}
+
+func (m *tuiModel) setSessionPermission(mode core.PermissionMode) {
+	if m.sessionID == "" {
+		m.pendingPermission = mode
+	} else if err := m.client.SetSessionPermissionMode(context.Background(), m.sessionID, mode); err != nil {
+		m.addSystemEntry("Failed to set permission mode: " + err.Error())
+		return
+	}
+	m.permissionMode = mode
+	m.addSystemEntry(fmt.Sprintf("Permission mode set to %s.", mode))
 }
 
 // handleToolchainsCommand handles the /toolchains command.

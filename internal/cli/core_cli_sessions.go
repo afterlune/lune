@@ -12,9 +12,10 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/lune/core"
 )
 
 func handleCoreCLIExport(client cliCore, sessionID, line string, stdout, stderr io.Writer) {
@@ -562,71 +563,58 @@ func handleCoreCLITitle(client cliCore, sessionID, line string, stdout, stderr i
 	return newTitle
 }
 
-func handleCoreCLIRewind(client cliCore, sessionID, line string, stdout, stderr io.Writer) {
-	fields := strings.Fields(line)
-	turns := 1
-	isPreview := false
-	for _, arg := range fields[1:] {
-		lower := strings.ToLower(arg)
-		if lower == "preview" || lower == "-p" || lower == "--preview" {
-			isPreview = true
-		} else if n, err := strconv.Atoi(arg); err == nil && n > 0 {
-			turns = n
-		} else {
-			fmt.Fprintf(stderr, "usage: /rewind [N] or /rewind preview [N] (N must be a positive integer)\n")
-			return
-		}
+func handleCoreCLIRewind(client cliCore, sessionID, line string, preview *rewind.Preview, stdout, stderr io.Writer) {
+	cmd, err := rewind.Parse(strings.Fields(line)[1:])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return
 	}
 	ctx := context.Background()
-	if isPreview {
-		saved, err := client.GetSession(ctx, sessionID)
-		if err != nil {
-			fmt.Fprintf(stderr, "error: get session: %v\n", err)
-			return
+	saved, err := client.GetSession(ctx, sessionID)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return
+	}
+	history, err := rewind.Read(saved.History)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return
+	}
+	total := len(history.Turns)
+	if total == 0 {
+		fmt.Fprintln(stdout, "No user turns in session history.")
+		return
+	}
+	if err := preview.Check(sessionID, history, cmd); err != nil {
+		fmt.Fprintln(stderr, err)
+		return
+	}
+	if cmd.List {
+		for i := total - 1; i >= 0; i-- {
+			fmt.Fprintf(stdout, "  #%d  %s\n", i+1, history.Turns[i].Label())
 		}
-		var userTurns []string
-		if len(saved.History) > 0 && string(saved.History) != "null" {
-			var items []json.RawMessage
-			if json.Unmarshal(saved.History, &items) == nil {
-				for _, item := range items {
-					var val struct {
-						Type    string          `json:"type"`
-						Role    string          `json:"role"`
-						Content json.RawMessage `json:"content"`
-					}
-					if json.Unmarshal(item, &val) == nil && val.Type == "message" && val.Role == "user" {
-						text := cliExtractMessageContent(val.Content)
-						if text != "" {
-							userTurns = append(userTurns, text)
-						}
-					}
-				}
-			}
-		}
-		if len(userTurns) == 0 {
-			fmt.Fprintln(stdout, "No user turns in session history.")
-			return
-		}
-		if turns > len(userTurns) {
-			turns = len(userTurns)
-		}
-		dropped := userTurns[len(userTurns)-turns:]
-		fmt.Fprintf(stdout, "Rewind preview (would remove %d turn(s)):\n", len(dropped))
-		for i, text := range dropped {
-			summary := text
-			if len(summary) > 60 {
-				summary = summary[:60] + "..."
-			}
-			summary = strings.ReplaceAll(summary, "\n", " ")
-			fmt.Fprintf(stdout, "  - Turn %d: %q\n", len(userTurns)-len(dropped)+i+1, summary)
+		fmt.Fprintln(stdout, "Use /rewind to N to remove turn N and everything after it. Files stay unchanged.")
+		return
+	}
+	index, err := cmd.Index(total)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return
+	}
+	turns := total - index
+	if cmd.Preview {
+		fmt.Fprintf(stdout, "Rewind preview (would remove %d turn(s)):\n", turns)
+		for i := index; i < total; i++ {
+			fmt.Fprintf(stdout, "  - Turn %d: %q\n", i+1, history.Turns[i].Label())
 		}
 		fmt.Fprintf(stdout, "Run '/rewind %d' to execute.\n", turns)
 		return
 	}
-	removed, err := client.RewindSession(ctx, sessionID, turns)
+	removed, err := client.RewindSessionIfCurrent(ctx, sessionID, turns, history.Digest)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: rewind session: %v\n", err)
 		return
 	}
+	*preview = rewind.Preview{}
 	fmt.Fprintf(stdout, "Rewound %d turn(s).\n", removed)
 }

@@ -102,9 +102,9 @@
 | **`/detail [index]`** | **超长工具输出检视翻页浮层 (Tool Output Pager Modal)**：展示指定工具执行的全量原始输出（无参数默认最新，支持 1-based 序号）；浮层内 `↑`/`↓`（`k`/`j`）平滑滚动、`PgUp`/`PgDn` 翻页、`Home`/`End`（`g`/`G`）跳端、`[`/`]`（`p`/`n`）切换历史工具执行、`c`/`Ctrl+C` 一键完整复制至剪贴板、`Esc`/`q` 退出；CLI 模式下直接向终端输出指定工具的全量原始结果 |
 | **`/plan`** | 切换进入/退出 Plan 规划模式（等价于 `Shift+Tab`；只切换模式，不改动当前权限档位） |
 | **`/goal [subcmd]`** | 查看或管理跨回合持续目标：无参数显示当前目标、状态与用量预算；`/goal [--tokens N] <目标>` 创建并立即执行；`/goal edit [目标]` 编辑暂停的目标；`/goal budget <N|off>` 设置 Token 预算或取消限制；`/goal pause` 暂停；`/goal resume` 恢复执行；`/goal clear` 清除目标 |
-| **`/permissions [mode]`** | 无参数时打开权限模式选择器；带参数时直接设置（`read-only`、`workspace`、`auto`、`full-access`；TUI/CLI 默认以 `auto` 启动）。旧的 `ask` 档位已移除并统一为 `auto`。Plan 模式下安全边界优先于权限档位；高危数据库/容器卷销毁命令即使在 `full-access` 或 `auto` 下也会独立要求人工单次确认 |
+| **`/permissions [mode]`** | 无参数时打开权限模式选择器；带参数时直接设置（`read-only`、`workspace`、`auto`、`full-access`；选择保存在当前会话，恢复时自动读取；新会话默认 `auto`，启动参数 `-p` 仅在本次打开时覆盖）。旧的 `ask` 档位已移除并统一为 `auto`。Plan 模式下安全边界优先于权限档位；高危数据库/容器卷销毁命令即使在 `full-access` 或 `auto` 下也会独立要求人工单次确认 |
 | **`/model [name]`** | 先选供应商，再按供应商返回的顺序选模型。↑/↓ 逐行循环移动，鼠标滚轮逐行滚动，PgUp/PgDn 快速移动，数字选择当前可见行，输入文字搜索，← 返回供应商列表。带参数时直接切换 Profile。 |
-| **`/orchestrator`** | 分别选择规划、执行和子代理的模型与思考强度，并指定计划完成后是否自动执行。命令不区分大小写。 |
+| **`/orchestrator`** | 单页配置面板：分别为规划、执行和子代理选择模型、思考强度、上下文长度与压缩阈值，并指定计划完成后是否自动执行。命令不区分大小写。 |
 | **`/fast [on\|off]`** | 当前模型支持时显示。无参数时切换 Fast，带参数时明确开启或关闭。对新一轮请求生效，供应商可能按更高费率或额度计量。 |
 | **`/effort [level]`** | **交互式选择思考等级**：无参数时唤起选择器并默认选中 `max`，`↑`/`↓`（或 `j`/`k`、`1`-`7`）移动、`Enter` 应用、`Esc` 取消；带参数时直接设置 |
 | **`/theme [dark\|light\|auto]`** | 无参数时打开交互式主题选择器；带参数时直接切换。选择保存在跨工作区的用户级 TUI 设置中 |
@@ -123,7 +123,8 @@
 | **`/review [path]`** | 让模型审查暂存、未暂存和未忽略的未跟踪文本改动；可用路径缩小范围。该轮使用只读权限，结果进入当前会话；忽略文件和二进制文件不参与审查 |
 | **`/mcp [subcommand]`** | 管理已配置的外部 MCP 服务器（`/mcp list` 查看列表；`enable`、`disable`、`auth` 子命令缺少服务器名时打开选择器；`auth` 使用可取消的 OAuth 流程） |
 | **`/cancel-queue`** | 取消当前处于等待队列中的后续任务；`Esc` 用于中断当前运行任务 |
-| **`/rewind [N]`** | 回滚会话至前 N 轮对话（默认 1 轮；严格保证 Core SQLite 事务一致性，自动重载转录历史；运行态下禁止回滚） |
+| **`/rewind`** | 搜索任意用户消息，↑↓、PgUp/PgDn 或 Home/End 定位。Enter 预览，再按 Enter 确认，Esc 返回。回到发送前，原文放回输入框。只修改对话，工作区文件不变。 |
+| **`/rewind N` · `/rewind to N`** | 分别直接撤回最近 N 轮或回到第 N 条用户消息之前。用 `/rewind preview N` 预览。重新发送前请检查附件，@ 文件会重新读取。 |
 | **`/status`** | 查看会话状态（模型、工作区路径、权限、标题、Session ID、主题模式、任务运行态与队列等待数、Context Window 占用百分比与精确 Token 统计）；草稿会话的 Session ID 显示为 `(pending — created with your first message)` |
 | **`/agents [id]`** | 打开智能体面板，查看主智能体与子智能体的上下文、缓存、生成速度与用量；带 ID 时直接进入该智能体详情 |
 | **`/thought`** | 折叠或展开最近一次思考/推理块（也可直接单击该思考块） |
@@ -177,13 +178,22 @@
 
 #### Orchestrator 多模型分工
 
-输入 `/Orchestrator`，依次选择 Planning、Execution、Subagent 的模型和思考强度，第七步选择 Plan Execution。每个模型步骤先选供应商，再选模型。用 ←/→ 调节滑条，Enter 确认，1–7 快速选择等级，0 使用模型默认值。Backspace 返回，Esc 放弃整个草稿。最后选择 Enable Orchestrator 才会保存。
+输入 `/Orchestrator` 打开单页配置面板。三行角色（Planning、Execution、Subagent）各有四列：Model、Effort、Context、Compact；下面还有 After planning 和 Action 两行。
+
+- `↑` / `↓`（或 `k` / `j`）切换行，`←` / `→`（或 `h` / `l`）切换列，`Enter` 编辑当前单元格，`r` 恢复当前单元格的默认值。
+- Model 复用模型选择器（先选供应商，再选模型）；Effort 复用思考强度滑条（←/→ 调节，1–7 选择等级，0 使用模型默认值，Enter 确认）。
+- Context 直接输入 token 数，支持 `K`（1000）和 `M`（1000000）后缀，例如 `256K`。Compact 输入 `1`–`100` 的百分比，或输入 `off` 关闭该角色的自动压缩。
+- 输入留空即恢复继承值。暗色显示的数值表示从会话或项目默认继承，正常高亮表示该角色显式覆盖。
+- `Ctrl+S` 保存，`Esc` 放弃整个草稿。Action 行可选择 Enable / Save changes / Disable Orchestrator / Cancel。禁用保留上次的角色选择。
+- 窄终端下每个角色的字段纵向排列，配置值不会被隐藏。
+
+每个角色的上下文窗口优先于会话覆盖和项目默认值；都未设置时回退到模型 Profile 声明的窗口。规划阶段与执行阶段使用各自的预算：计划完成切换到 Execution 模型时，如果历史已超出目标角色的窗口，会自动压缩；关闭自动压缩时拒绝发送并提示调整预算、开启压缩或改用新上下文。手动 `/compact` 使用 Execution 角色的模型与预算。
 
 每次打开 TUI 时先显示缓存的模型目录，同时后台刷新已连接账号和配置的 API 供应商。刷新失败时沿用缓存。已经打开的选择器保留当前列表，重新打开后可以看到更新。手动配置的模型会保留，自动发现的模型不会写入配置文件。
 
 - 用 Shift+Tab 或 `/plan` 进入规划。普通对话和计划实施使用 Execution，委派任务使用 Subagent。委派仍受现有并发、深度和权限限制。
 - 默认 Ask before executing 保留上面的三个选项。Execute automatically 保留计划正文，在当前对话退出 Plan 并实施，工具审批照常生效。打开历史会话不会触发实施。
-- 再次打开可单独编辑各角色或计划执行方式。Disable Orchestrator 恢复单模型设置，并保留上次的角色选择。直接使用 `/model` 切换模型也会退出编排。编排期间用角色选择器代替 `/effort`，单模型 Fast 设置暂不生效。
+- 直接使用 `/model` 切换模型会退出编排。编排期间用角色选择器代替 `/effort`，单模型 Fast 设置暂不生效。
 - 设置随会话保存，新会话沿用工作区上次的选择。无需修改配置文件。
 
 ### 4.4 模型故障恢复卡片 (`ActiveRecovery`)

@@ -171,6 +171,10 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	serverCompactionRequested := false
 	forkCachePrefixValid := true
 	_, hasCustomTrigger := a.options.Compactor.(ContextCompactionTrigger)
+	// Preserve the configured flag for resumed tasks and provider context keys.
+	if state.ServerCompaction && a.options.LocalCompactionOnly != nil && a.options.LocalCompactionOnly(state.Provider) {
+		state.ServerCompactionFallback = true
+	}
 	if state.AutoCompact && state.ContextWindow <= 0 && !hasCustomTrigger && !state.CompactionWarningEmitted {
 		a.notifyCompaction(ContextCompactionEvent{
 			Stage: "skipped", Mode: "local", Error: errors.New("contextWindow is unset or disabled; automatic compaction is waiting for a positive window"),
@@ -270,7 +274,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		return a.sendModel(model.WithRequestTrace(requestCtx, trace), state, requester, *request, emit)
 	}
 	response, responseErr := sendRequest(&request)
-	if serverCompactionRequested && compactOptionUnsupported(responseErr) && !streamFailure(responseErr) {
+	if serverCompactionRequested && requestCtx.Err() == nil && compactOptionUnsupported(responseErr) && !streamFailure(responseErr) {
 		state.ServerCompactionFallback = true
 		a.notifyCompaction(ContextCompactionEvent{
 			Stage: "fallback", Mode: "server", BeforeTokens: model.EstimateInputTokens(request), Threshold: compactionThreshold,

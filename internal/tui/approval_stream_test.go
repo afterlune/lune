@@ -43,7 +43,11 @@ func TestFullAccessAutoApprovalFailureFallsBackToCard(t *testing.T) {
 	m, _ := newApprovalTestModel(t)
 	m.permissionMode = core.PermissionFullAccess
 
-	request := core.ApprovalRequest{ID: "approval-unknown", Tool: "command"}
+	request := core.ApprovalRequest{ID: "approval-unknown", Tool: "command", TurnPermission: core.PermissionWorkspace}
+	if m.approveWithoutCard(request) || len(m.run.autoApprovalFailures) > 0 {
+		t.Fatal("changing session permission must not elevate an earlier turn")
+	}
+	request.TurnPermission = core.PermissionFullAccess
 	if m.approveWithoutCard(request) {
 		t.Fatal("a rejected silent approval must fall back to the approval card")
 	}

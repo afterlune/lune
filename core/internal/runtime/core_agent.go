@@ -62,6 +62,10 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			return c.acknowledgeSteeringInputs(ctx, taskState.SessionID, executionID, inputs)
 		},
 		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction,
+		LocalCompactionOnly: func(provider string) bool {
+			cfg, _ := snap.models.ProviderConfig(provider)
+			return cfg.LocalCompactionOnly
+		},
 		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
 		Team:            team,
 		AskUser:         true,
@@ -85,7 +89,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			metadata, ok := c.registry.ToolMetadata(name)
 			return ok && metadata.ReadOnly
 		},
-		ToolConcurrencySafe: c.registry.IsConcurrencySafeCall,
+		ToolConcurrencySafe:   c.registry.IsConcurrencySafeCall,
 		CurrentPermissionMode: func() string { return string(c.PermissionMode()) },
 		StreamObserverFor: func(state agentgraph.State, event model.ModelStreamEvent) {
 			currentTask := taskState
@@ -129,6 +133,9 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 				Stage: event.Stage, Mode: event.Mode, Reason: event.Reason, Strategy: event.Strategy,
 				BeforeTokens: event.BeforeTokens, AfterTokens: event.AfterTokens, Threshold: event.Threshold,
 				Turns: event.Turns, Err: errorString(event.Error),
+			}
+			if event.Stage == "failed" {
+				details.FailureReason = publicmodel.CompactionFailureReason(event.Error)
 			}
 			c.emitWithContext(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), Event{Kind: EventContextCompaction, TaskID: currentTask.TaskID, ExecutionID: currentTask.ExecutionID, SessionID: currentTask.SessionID,
 				Provider: profile.Provider, ModelProfile: profileID, Model: currentTask.Model, Err: errorString(event.Error), Compaction: details})

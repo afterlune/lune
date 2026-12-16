@@ -13,11 +13,12 @@ const (
 // ProviderConfig selects a registered protocol independently from the provider name.
 // Credentials are never included in logs or model profiles.
 type ProviderConfig struct {
-	Protocol         string `json:"protocol"`
-	BaseURL          string `json:"baseURL"` // API root, or the full endpoint path for this protocol.
-	APIKey           string `json:"apiKey"`
-	ServerCompaction bool   `json:"serverCompaction,omitempty"`
-	ContextScope     string `json:"-"`
+	Protocol            string `json:"protocol"`
+	BaseURL             string `json:"baseURL"` // API root, or the full endpoint path for this protocol.
+	APIKey              string `json:"apiKey"`
+	ServerCompaction    bool   `json:"serverCompaction,omitempty"`
+	LocalCompactionOnly bool   `json:"-"` // Endpoint capability, independent of the pinned configuration.
+	ContextScope        string `json:"-"`
 }
 
 // ModelProfile binds a provider model ID to a stable catalog name. Agent runs

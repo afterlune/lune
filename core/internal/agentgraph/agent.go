@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -218,6 +219,13 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 		state.Transcript.Items = state.Transcript.Items[:len(state.Transcript.Items)-len(inputItems)]
 	}
 	state.ContextInsertIndex = len(state.History.Items) - len(inputItems)
+	// Keep the receipt in durable conversation state until a new turn consumes it.
+	// Never append an artificial user or assistant message to the transcript.
+	if taskOptions.Conversation.InterruptedExecution != "" {
+		message := model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("Previous work was interrupted. Earlier unanswered requests are background only. Actions may already have taken effect. Do not resume cancelled work unless the user asks.")}
+		state.History.Items = slices.Insert(state.History.Items, state.ContextInsertIndex, model.InputItem(message))
+		state.ContextInsertIndex++
+	}
 	state.RunID = runID
 	state.ExecutionID = taskOptions.ExecutionID
 	if state.ExecutionID == "" {

@@ -126,6 +126,7 @@ type PendingQuestion struct {
 
 // PendingApproval describes a durable tool approval wait captured in a checkpoint.
 type PendingApproval struct {
+	PermissionMode              string
 	ID                          string
 	AgentID                     string
 	RunID                       string

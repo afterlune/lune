@@ -134,6 +134,14 @@ func (t *teamExecutor) PrepareBranch(ctx context.Context, state agentgraph.State
 	if profile.ContextWindow > 0 {
 		state.ContextWindow = profile.ContextWindow
 	}
+	if t.pinned.Profile != "" {
+		state.ReserveOutputTokens = t.pinned.ReserveOutputTokens
+		state.AutoCompact = t.pinned.AutoCompact
+		state.AutoCompactThreshold = t.pinned.AutoCompactThreshold
+		if t.pinned.ContextWindow > 0 {
+			state.ContextWindow = t.pinned.ContextWindow
+		}
+	}
 	state.Provider, state.Protocol = profile.Provider, provider.Protocol
 	state.ServerCompaction, state.SupportsInputAudio = provider.ServerCompaction, profile.SupportsInputAudio
 	state.Model, state.TeamModel, state.TeamProvider = profile.Model, profile.Model, profile.Provider
@@ -149,7 +157,11 @@ func (t *teamExecutor) Requester(ctx context.Context, state agentgraph.State) (a
 	if !ok {
 		return nil, fmt.Errorf("team provider %q is no longer configured", profile.Provider)
 	}
-	contextWindowChanged := profile.ContextWindow > 0 && state.ContextWindow != profile.ContextWindow
+	expectedWindow := profile.ContextWindow
+	if state.Subagent.Profile != "" && state.Subagent.ContextWindow > 0 {
+		expectedWindow = state.Subagent.ContextWindow
+	}
+	contextWindowChanged := expectedWindow > 0 && state.ContextWindow != expectedWindow
 	if state.Provider != profile.Provider || state.Model != profile.Model || state.Protocol != provider.Protocol || state.ServerCompaction != provider.ServerCompaction || state.SupportsInputAudio != profile.SupportsInputAudio || contextWindowChanged {
 		return nil, errors.New("team model configuration changed; the paused task remains pinned to its original profile")
 	}

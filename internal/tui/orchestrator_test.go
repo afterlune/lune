@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,10 @@ import (
 	"github.com/afterlune/lune/internal/settings"
 )
 
-func TestOrchestratorWizard(t *testing.T) {
+func TestOrchestratorPanel(t *testing.T) {
 	c := newLazySessionTestCore(t)
 	m := newTUIModel(c, nil, "")
+	m.currentModelProfile = "primary"
 	store, err := settings.Open(filepath.Join(t.TempDir(), "preferences.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -34,25 +36,38 @@ func TestOrchestratorWizard(t *testing.T) {
 			m.handleOrchestratorKey(k)
 		}
 	}
+	int64Value := func(v int64) *int64 { return &v }
+	boolValue := func(v bool) *bool { return &v }
+	floatValue := func(v float64) *float64 { return &v }
 	m.handleSlashCommand("/Orchestrator")
-	key("down", "enter", "left", "esc")
+	key("down", "right", "enter", "esc", "esc")
 	if m.orchestrator.Enabled || sessionCount(t, c) != 0 {
 		t.Fatal("cancel changed draft")
 	}
 	m.handleSlashCommand("/orchestrator")
-	key("enter", "enter", "7", "enter", "up", "enter", "0", "enter", "up", "enter", "1", "down", "enter")
-	if m.orchestrator.Enabled || m.orchestratorPicker.step != confirmOrchestrator {
-		t.Fatal("applied before confirmation")
+	key("down", "right", "enter", "7")
+	key("right", "enter", "2", "5", "6", "k", "enter")
+	key("right", "enter", "7", "5", "enter")
+	key("ctrl+s")
+	want := core.OrchestratorSettings{
+		Enabled:  true,
+		Planning: core.RoleModel{Profile: "primary"},
+		Execution: core.RoleModel{
+			Profile: "primary", Effort: "max",
+			ContextWindow: int64Value(256_000), AutoCompact: boolValue(true), AutoCompactThreshold: floatValue(0.75),
+		},
+		Subagent: core.RoleModel{Profile: "primary"},
 	}
-	key("enter")
-	want := core.OrchestratorSettings{Enabled: true, Planning: core.RoleModel{Profile: "primary", Effort: "max"}, Execution: core.RoleModel{Profile: "fast"}, Subagent: core.RoleModel{Profile: "fast", Effort: "none"}, AutoExecute: true}
-	if m.orchestrator != want || sessionCount(t, c) != 0 {
-		t.Fatalf("wizard: %+v", m.orchestrator)
+	if !reflect.DeepEqual(m.orchestrator, want) || sessionCount(t, c) != 0 {
+		t.Fatalf("panel: %+v", m.orchestrator)
+	}
+	if m.orchestratorPicker != nil {
+		t.Fatal("picker stayed open after saving")
 	}
 	fresh := newTUIModel(c, nil, "")
 	fresh.settingsStore = store
 	fresh.applyLastSessionDefaults()
-	if fresh.orchestrator != want {
+	if !reflect.DeepEqual(fresh.orchestrator, want) {
 		t.Fatal("lost workspace default")
 	}
 	ctx := context.Background()
@@ -60,20 +75,20 @@ func TestOrchestratorWizard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.runtime.Close(ctx)
-	if m.orchestrator != want {
+	if !reflect.DeepEqual(m.orchestrator, want) {
 		t.Fatalf("lost settings on bind: %+v", m.orchestrator)
 	}
 	m.handleSlashCommand("/orchestrator")
-	key("down", "enter", "enter", "enter", "1", "enter")
-	want.Execution.Effort = "none"
+	key("down", "right", "right", "right", "enter", "backspace", "backspace", "backspace", "6", "0", "enter", "ctrl+s")
+	want.Execution.AutoCompactThreshold = floatValue(0.6)
 	saved, err := c.GetSession(ctx, m.sessionID)
-	if err != nil || saved.Settings.Orchestrator != want {
-		t.Fatalf("single edit: %+v %v", saved.Settings, err)
+	if err != nil || !reflect.DeepEqual(saved.Settings.Orchestrator, want) {
+		t.Fatalf("single edit: %+v %v", saved.Settings.Orchestrator, err)
 	}
 	m.handleSlashCommand("/orchestrator")
-	key("up", "enter")
+	key("down", "down", "down", "down", "right", "enter")
 	want.Enabled = false
-	if m.orchestrator != want || m.currentModelProfile != "primary" {
+	if !reflect.DeepEqual(m.orchestrator, want) || m.currentModelProfile != "primary" {
 		t.Fatalf("disable: %+v %s", m.orchestrator, m.currentModelProfile)
 	}
 }

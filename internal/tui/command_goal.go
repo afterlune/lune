@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/internal/goalcmd"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/goalcmd"
 )
 
 type goalActionMsg struct {
@@ -61,6 +61,7 @@ func (m *tuiModel) handleGoalCommand(raw string) (tea.Model, tea.Cmd) {
 		}
 		subscription = m.startRuntimeEventSubscription(true)
 	}
+	command.PermissionMode = m.permissionMode
 	runtime, sessionID := m.runtime, m.sessionID
 	bindingGeneration := m.bindingGeneration
 	action := func() tea.Msg {

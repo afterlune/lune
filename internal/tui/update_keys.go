@@ -28,6 +28,8 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handleProcessPickerKeyPress(keyStr)
 	case modalAgents:
 		return m.handleAgentsPanelKeyPress(msg, keyStr)
+	case modalRewind:
+		return m.handleRewindKey(msg)
 	case modalSessions:
 		return m.handleSessionsModalKeyPress(msg, keyStr)
 	case modalToolPager:

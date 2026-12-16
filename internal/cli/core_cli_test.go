@@ -19,10 +19,13 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/slashcmd"
 )
 
 type fakeCLICore struct {
+	rewindCount       int
+	rewindDigest      string
 	workspace         string
 	inputs            []core.TurnRequest
 	firstErr          error
@@ -274,7 +277,20 @@ func (f *fakeCLICore) DeleteSession(_ context.Context, sessionID string) error {
 	return nil
 }
 
-func (f *fakeCLICore) RewindSession(_ context.Context, sessionID string, turns int) (int, error) {
+func (f *fakeCLICore) SetSessionPermissionMode(ctx context.Context, id string, mode core.PermissionMode) error {
+	if f.permissionErr != nil {
+		return f.permissionErr
+	}
+	s, err := f.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	s.Settings.PermissionMode = string(mode)
+	return f.SetSessionSettings(ctx, id, s.Settings)
+}
+
+func (f *fakeCLICore) RewindSessionIfCurrent(_ context.Context, sessionID string, turns int, digest string) (int, error) {
+	f.rewindCount, f.rewindDigest = turns, digest
 	return turns, nil
 }
 
@@ -1245,7 +1261,7 @@ func TestCLISessionsAndResume(t *testing.T) {
 }
 
 func TestCLITitleAndRewind(t *testing.T) {
-	client := &fakeCLICore{}
+	client := &fakeCLICore{initialHistory: json.RawMessage(`[{"type":"message","role":"user","content":"a"},{"type":"message","role":"user","content":"b"}]`)}
 	stdout, stderr := runCLI(t, client, "/title My Work\n/title\n/rewind 2\n/exit\n", nil)
 	if stderr != "" {
 		t.Fatalf("stderr = %q, want empty", stderr)
@@ -1837,5 +1853,43 @@ func TestApprovalWaitHonorsCancellationWithoutKeyboardInput(t *testing.T) {
 	cancel()
 	if err := resolveCLIApprovalKeys(ctx, &fakeCLIRuntime{}, core.ApprovalRequest{ID: "pending"}, "", make(chan cliInputEvent), io.Discard); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+func TestCLISessionPermissionSelection(t *testing.T) {
+	client := &fakeCLICore{initialSettings: core.SessionSettings{PermissionMode: "read-only"}}
+	s, err := client.CreateSession(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stderr := runCLIWithOptions(t, client, "hello\n/exit\n", nil, LaunchOptions{SessionID: s.ID, PermissionMode: core.PermissionFullAccess})
+	if stderr != "" || client.latest.Settings.PermissionMode != "read-only" || client.inputs[0].PermissionMode != core.PermissionFullAccess {
+		t.Fatal("launch override", stderr)
+	}
+	_, stderr = runCLI(t, client, "hello\n/permissions workspace\nhello\n/exit\n", nil)
+	if stderr != "" || client.latest.Settings.PermissionMode != "workspace" || client.inputs[1].PermissionMode != core.PermissionReadOnly || client.inputs[2].PermissionMode != core.PermissionWorkspace {
+		t.Fatal("session permissions", stderr)
+	}
+	draft := &fakeCLICore{}
+	_, stderr = runCLIDraft(t, draft, "/permissions full-access\nhello\n/new\nhello\n/exit\n", nil)
+	if stderr != "" || draft.inputs[0].PermissionMode != core.PermissionFullAccess || draft.inputs[1].PermissionMode != core.PermissionAuto {
+		t.Fatal("draft permissions", stderr)
+	}
+}
+
+func TestCLIRewindListAndAbsoluteTarget(t *testing.T) {
+	client := &fakeCLICore{initialHistory: json.RawMessage(`[{"type":"message","role":"user","content":"first"},{"type":"message","role":"user","content":"第二轮"},{"type":"message","role":"user","content":"last"}]`)}
+	out, stderr := runCLI(t, client, "/rewind\n/rewind to 2\n/exit\n", nil)
+	if stderr != "" || !strings.Contains(out, "#2  第二轮") || client.rewindCount != 2 || client.rewindDigest == "" {
+		t.Fatalf("out=%q stderr=%q removed=%d", out, stderr, client.rewindCount)
+	}
+	var preview rewind.Preview
+	var stdout, errs bytes.Buffer
+	client.rewindCount = 0
+	handleCoreCLIRewind(client, client.latest.ID, "/rewind preview 1", &preview, &stdout, &errs)
+	client.latest.History = json.RawMessage(`[{"type":"message","role":"user","content":"changed"}]`)
+	handleCoreCLIRewind(client, client.latest.ID, "/rewind 1", &preview, &stdout, &errs)
+	if client.rewindCount != 0 || !strings.Contains(errs.String(), "history changed") {
+		t.Fatal("stale preview executed", errs.String())
 	}
 }

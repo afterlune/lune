@@ -9,8 +9,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
 	core "github.com/afterlune/lune/core"
+	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -292,14 +292,19 @@ func TestShiftTabTogglesPlanModeWithGuards(t *testing.T) {
 	}
 	defer client.Close(context.Background())
 
-	m := newTUIModel(client, nil, "shift-tab-plan")
+	saved, err := client.CreateSession(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newTUIModel(client, nil, saved.ID)
+	registryMode := client.PermissionMode()
 	m.width, m.height = 100, 30
 	m.updateLayout()
 	normalMode := m.permissionMode
 
 	mod, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
 	m = mod.(*tuiModel)
-	if !m.planMode || m.permissionMode != normalMode || client.PermissionMode() != normalMode {
+	if !m.planMode || m.permissionMode != normalMode || client.PermissionMode() != registryMode {
 		t.Fatalf("Shift+Tab should preserve permissions in Plan mode, plan=%v model=%s client=%s", m.planMode, m.permissionMode, client.PermissionMode())
 	}
 
@@ -309,20 +314,20 @@ func TestShiftTabTogglesPlanModeWithGuards(t *testing.T) {
 	}
 	m.modals.permission.Selected = 2
 	m.handleProfilePickerKeyPress("enter")
-	if m.permissionMode != core.PermissionAuto || client.PermissionMode() != core.PermissionAuto {
+	if m.permissionMode != core.PermissionAuto || client.PermissionMode() != registryMode {
 		t.Fatal("permission picker did not change permissions in Plan mode")
 	}
 	if status := m.renderStatusTable(); !strings.Contains(status, "Permissions:    auto") || !strings.Contains(status, "Plan mode:      true") {
 		t.Fatalf("status did not show independent permissions and Plan mode: %s", status)
 	}
 	m.handleSlashCommand("/permissions full-access")
-	if m.permissionMode != core.PermissionFullAccess || client.PermissionMode() != core.PermissionFullAccess {
+	if m.permissionMode != core.PermissionFullAccess || client.PermissionMode() != registryMode {
 		t.Fatal("direct permission command did not change permissions in Plan mode")
 	}
 
 	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
 	m = mod.(*tuiModel)
-	if m.planMode || m.permissionMode != core.PermissionFullAccess || client.PermissionMode() != core.PermissionFullAccess {
+	if m.planMode || m.permissionMode != core.PermissionFullAccess || client.PermissionMode() != registryMode {
 		t.Fatalf("Shift+Tab should keep the current permissions, plan=%v model=%s client=%s", m.planMode, m.permissionMode, client.PermissionMode())
 	}
 

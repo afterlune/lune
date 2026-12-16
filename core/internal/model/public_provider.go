@@ -92,6 +92,11 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]pub
 				return nil, fmt.Errorf("protocol adapter %q declares server compaction but provider %q does not implement CompactionProvider", settings.Protocol, name)
 			}
 		}
+		// A protocol may support remote compaction on only some endpoints.
+		if endpoint, ok := provider.(publicmodel.ProtocolCapabilityProvider); ok && settings.ServerCompaction && !endpoint.ProtocolCapabilities().ServerCompaction {
+			settings.LocalCompactionOnly = true
+			config.Providers[name] = settings
+		}
 		catalog.providers[name] = hostProvider{inner: provider}
 	}
 	catalog.config = config

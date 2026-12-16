@@ -84,6 +84,7 @@ func approvalRequestFromPending(pending agentruntime.PendingApproval) ApprovalRe
 		grant = &copyGrant
 	}
 	return ApprovalRequest{
+		TurnPermission:              PermissionMode(pending.PermissionMode),
 		ID:                          pending.ID,
 		AgentID:                     pending.AgentID,
 		Tool:                        pending.Tool,
@@ -522,6 +523,7 @@ func (c *Core) requestApprovalDecision(ctx context.Context, request tool.Permiss
 		pathGrant = &grant
 	}
 	approval := ApprovalRequest{
+		TurnPermission:              PermissionMode(tool.PermissionModeFromContext(ctx)),
 		ID:                          id,
 		AgentID:                     request.AgentID,
 		Tool:                        request.Tool,

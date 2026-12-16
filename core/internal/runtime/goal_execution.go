@@ -35,7 +35,7 @@ func (c *Core) enqueueGoalContinuation(ctx context.Context, sessionID string) (b
 	}
 	options := c.goalSessions[sessionID]
 	input, _ := ParseTaskInput("Continue making concrete progress toward the active goal. Verify the full objective before marking it complete. The objective and budget are supplied in runtime context.")
-	_, _, err = c.submitTurnAdmitted(ctx, sessionID, TurnRequest{Input: input, automaticGoal: true, NoInteractiveDecisions: options.NoInteractiveDecisions}, StartIfIdle, false)
+	_, _, err = c.submitTurnAdmitted(ctx, sessionID, TurnRequest{Input: input, automaticGoal: true, PermissionMode: options.PermissionMode, NoInteractiveDecisions: options.NoInteractiveDecisions}, StartIfIdle, false)
 	return err == nil, err
 }
 

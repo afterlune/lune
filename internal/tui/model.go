@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/filemention"
+	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/settings"
 )
 
@@ -45,6 +46,8 @@ type tuiModel struct {
 	// exists; it is applied when the first message creates the session.
 	pendingModelProfile string
 	permissionMode      core.PermissionMode
+	pendingPermission   core.PermissionMode
+	rewindPreview       rewind.Preview
 	planMode            bool
 	width               int
 	height              int
@@ -111,18 +114,16 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 	vp.SoftWrap = true
 
 	workspace := ""
-	permMode := core.PermissionAuto
 	currentModel := ""
 	if client != nil {
 		workspace = client.Workspace()
-		permMode = client.PermissionMode()
 		currentModel = client.ModelForSession(context.Background(), sessionID)
 	}
 	m := &tuiModel{
 		client: client, runtime: runtime, workspace: workspace, sessionID: sessionID,
 		currentModel: currentModel, currentModelProfile: currentModel,
 		reasoningEffort: settings.DefaultReasoningEffort,
-		permissionMode:  permMode,
+		permissionMode:  core.PermissionAuto,
 		input:           composerState{composer: comp, scanner: filemention.NewScanner(workspace)},
 		viewport:        vp, entries: []TranscriptEntry{},
 		view:         viewCache{transcriptDirty: true},
@@ -175,6 +176,11 @@ func (m *tuiModel) matchesBinding(generation uint64) bool {
 
 // loadSessionSnapshot restores the session-owned transcript, prompt history, and usage state.
 func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
+	m.permissionMode = core.PermissionAuto
+	if saved.Settings.PermissionMode != "" {
+		m.permissionMode = core.PermissionMode(saved.Settings.PermissionMode)
+	}
+	m.pendingPermission = ""
 	m.sessionTitle = saved.Title
 	if strings.TrimSpace(m.sessionTitle) == "" {
 		m.sessionTitle = deriveSessionTitleFromEntries(transcriptFromHistory(saved.History))
@@ -197,10 +203,16 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	m.usage.clearLastRequest()
 	m.usage.setContextWindow(0)
 	contextWindowConfigured := false
-	if saved.Settings.ContextWindow != nil {
+	if m.orchestrator.Enabled {
+		if role := m.orchestrator.Lead(m.planMode); role.ContextWindow != nil && *role.ContextWindow > 0 {
+			m.usage.setContextWindow(*role.ContextWindow)
+			contextWindowConfigured = true
+		}
+	}
+	if !contextWindowConfigured && saved.Settings.ContextWindow != nil {
 		m.usage.setContextWindow(*saved.Settings.ContextWindow)
 		contextWindowConfigured = true
-	} else if m.client != nil {
+	} else if !contextWindowConfigured && m.client != nil {
 		if projectContext := m.client.ProjectContextDefaults().ContextWindow; projectContext > 0 {
 			m.usage.setContextWindow(projectContext)
 			contextWindowConfigured = true
@@ -217,6 +229,10 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	if m.usage.contextWindow <= 0 {
 		m.usage.setContextWindow(m.modelProfileContextWindow(m.activeProfile()))
 	}
+	m.restoreTranscript(saved)
+}
+
+func (m *tuiModel) restoreTranscript(saved core.Session) {
 	m.entries = transcriptFromHistory(saved.History)
 	if m.entries == nil {
 		m.entries = []TranscriptEntry{}
@@ -237,7 +253,12 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 func (m *tuiModel) refreshMainContextWindow() {
 	m.selectMainSpeed()
 	m.usage.setContextWindow(0)
-	if m.client != nil {
+	if m.orchestrator.Enabled {
+		if role := m.orchestrator.Lead(m.planMode); role.ContextWindow != nil && *role.ContextWindow > 0 {
+			m.usage.setContextWindow(*role.ContextWindow)
+		}
+	}
+	if m.usage.contextWindow <= 0 && m.client != nil {
 		if saved, err := m.client.GetSession(context.Background(), m.sessionID); err == nil && saved.Settings.ContextWindow != nil && *saved.Settings.ContextWindow > 0 {
 			m.usage.setContextWindow(*saved.Settings.ContextWindow)
 		}
@@ -257,6 +278,7 @@ func (m *tuiModel) refreshMainContextWindow() {
 
 // resetSessionState clears data that belongs to the previous session before a new snapshot is applied.
 func (m *tuiModel) resetSessionState() {
+	m.rewindPreview = rewind.Preview{}
 	m.input.composer.Placeholder = ""
 	m.sessionTitle = ""
 	m.currentModel = ""

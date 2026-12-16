@@ -16,6 +16,7 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
+	publicmodel "github.com/afterlune/lune/core/model"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
@@ -344,5 +345,37 @@ func createBareTestCheckpoint(t *testing.T, client *Core, runID string) {
 		Revision:      1,
 	}); err != nil {
 		t.Fatalf("create checkpoint %q: %v", runID, err)
+	}
+}
+
+func TestRewindNextRequestUsesOnlyRetainedTurns(t *testing.T) {
+	ctx := context.Background()
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("kept answer"), hostTextResponse("obsolete answer"), hostTextResponse("updated")}}
+	client := newProgrammaticCore(t, provider)
+	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(text string) {
+		t.Helper()
+		if _, err := client.RunTask(ctx, TaskRequest{SessionID: saved.ID, Input: mustSettingsTaskInput(t, text)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit("kept prompt")
+	submit("obsolete prompt")
+	if n, err := client.RewindSession(ctx, saved.ID, 1); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	submit("edited prompt")
+	if len(provider.seenRequests) != 3 {
+		t.Fatal(len(provider.seenRequests))
+	}
+	input, err := json.Marshal(provider.seenRequests[2].Input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(input), "obsolete") || !strings.Contains(string(input), "kept answer") || !strings.Contains(string(input), "edited prompt") {
+		t.Fatalf("rewound input %s", input)
 	}
 }

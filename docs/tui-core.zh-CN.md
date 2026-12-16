@@ -49,13 +49,14 @@
 - **模型恢复（`ActiveRecovery`）**：模型限流或超时时的琥珀色交互卡片，提供重试（`Enter`）或放弃（`Esc`）。
 - **键盘快捷键**：速查表模态（`?` 或 `/shortcuts`），三列布局（Compose、Session、Transcript）。
 - **会话管理**：通过 `/sessions`、`/resume [prefix]`、`/rewind [N]`、`/clear` 与 `/title [name]` 提供完整生命周期支持。`/resume` 切换会话但不启动模型轮次。中断任务后，发送后续消息即可从该对话开始新轮次；已保存的暂停检查点被丢弃而不是直接续跑。`/new` 回到未保存的草稿会话，会话级命令在首条消息创建会话前会报告 `No session yet — send a message first.`。切换会话时立即渲染存储的快照；持久事件回放只用于补充工具与子 Agent 细节——任务状态、用量、审批与问答来自快照加上 Core 的 `State`/`PendingRequests`，因此页脚指标不会抖动——回放结束时转录只重渲染一次：Core 的回放完成事件结束冻结，看门狗则在三秒内没有收到任何内容时判定回放结束，避免缺失完成事件导致视图一直冻结。
-- **上下文压缩**：Responses provider 默认使用服务端压缩；设置 `serverCompaction: false` 可退出。省略该字段的旧 Lune 配置会迁移为 `true`。`/compact` 使用 provider 的独立 Responses 压缩端点；若端点明确报告不支持，则回退本地压缩。自动压缩发送 `context_management`，当 provider 在配置阈值处拒绝或忽略时切换到本地压缩。本地压缩保留按当前请求大小确定、上限为可用上下文窗口 16% 的最近完整轮次尾部，对过大的近期工具结果按 call ID 摘要，并用结构化交接摘要替换更早的历史。如果摘要未达目标但仍把请求压到硬上下文预算之下，Core 保留该最佳结果，并单独报告未达标与 server 能力回退。手动压缩期间页脚显示 `Context: compacting…/<window>`，终端标题显示 `compacting · `，滚动提示显示 `Compacting <dur>`，此时再次 `/compact` 或发送新消息都会被拒绝，且 `Esc` 不能取消。CLI 与 TUI 都会报告手动压缩用的是 provider 还是本地摘要；provider 结果不会宣称端点未返回的压缩后 token 数。
+- 使用 `/rewind` 搜索任意用户消息，包括压缩前的消息。按 Enter 预览，再按 Enter 确认，Esc 返回。TUI 会把选中的消息放回输入框，重新发送前请检查附件。CLI 显示带编号的列表。两个终端都支持 `/rewind to 5` 直接移除第 5 轮及之后的所有轮次，`/rewind 2` 直接移除最近两轮，`/rewind preview 2` 只预览。工作区文件保持原样。
+- **上下文压缩**：启用 `serverCompaction: true` 后，内置 Responses 适配器仅对 OpenAI 官方端点或经认证的 ChatGPT 端点使用服务端压缩。其他端点直接使用本地摘要。`/compact` 使用 provider 的独立 Responses 压缩端点；若端点明确报告不支持，则回退本地压缩。自动压缩发送 `context_management`，当 provider 在配置阈值处拒绝或忽略时切换到本地压缩。本地压缩保留按当前请求大小确定、上限为可用上下文窗口 16% 的最近完整轮次尾部，对过大的近期工具结果按 call ID 摘要，并用结构化交接摘要替换更早的历史。如果摘要未达目标但仍把请求压到硬上下文预算之下，Core 保留该最佳结果，并单独报告未达标与 server 能力回退。手动压缩期间页脚显示 `Context: compacting…/<window>`，终端标题显示 `compacting · `，滚动提示显示 `Compacting <dur>`，此时再次 `/compact` 或发送新消息都会被拒绝，且 `Esc` 不能取消。CLI 与 TUI 都会报告手动压缩用的是 provider 还是本地摘要；provider 结果不会宣称端点未返回的压缩后 token 数。
 - **排队轮次**：任务运行中输入的内容会作为 steering 输入交给 Core，在当前工具调用轮次之后、下一次模型请求之前注入。如果最终回答已经在生成，则先让它完成；后续输入随后在 Core finalize 任务前注入，因此计划评审会等待最终回答。排队卡片在注入前常驻输入区上方，`/cancel-queue` 可在注入前移除等待中的输入。与任务完成竞争的提交会回退为独立的 FIFO 轮次。
 - **工作区 Diff**：通过 `/diff [path]` 打开只读的彩色 Git diff 模态。它读取未暂存改动，没有未暂存 diff 时回退到已暂存改动。Git 写入使用 Core 工具或外部 Git 客户端；没有 `/commit` 或 `/push` 命令。
 
 ## 权限、模式与主题
 
-- 四种权限档位：`read-only`、`workspace`、`auto`、`full-access`。CLI/TUI 启动默认 `full-access`。用 `/permissions` 打开选择器，或用 `/permissions <mode>` 直接设置；`Shift+Tab` 用于切换 Plan 模式，不用于循环权限。
+- 四种权限档位：`read-only`、`workspace`、`auto`、`full-access`。交互式终端新会话默认使用 `auto`。每个会话单独保存 `/permissions` 的选择，包括 `full-access`。`-p` 只临时覆盖启动时打开的会话。已排队任务沿用提交时的权限。用 `/permissions` 打开选择器，或用 `/permissions <mode>` 直接设置；`Shift+Tab` 用于切换 Plan 模式，不用于循环权限。
 - `read-only` 允许读取工作区，并可授权读取外部目录；`workspace` 允许读写工作区，外部路径、命令与 Web 需要询问；`auto` 在 `workspace` 基础上增加模型自动评审，安全操作无需提示即可运行，高风险操作或评审失败仍需审批（每次自动评审只授权一次调用）；`full-access` 允许已注册工具，但保留极度危险命令的永久拒绝清单。外部文件授权按会话生效，覆盖目录子树并区分只读或读写，重新打开该会话仍然有效，且不作用于 shell 命令。
 - Plan 模式（`/plan` 或 `Shift+Tab`）只允许只读工具。当前权限档位独立管辖外部读取与只读网络工具的审批；规划期间 `/permissions` 仍可用。退出 Plan 模式或选择实施都会保留当前权限档位。
 - 主题自适应（`/theme`）：通过 Bubble Tea v2 的 `tea.RequestBackgroundColor` 与 `tea.BackgroundColorMsg` 协商原生背景色，并支持手动覆盖（`dark`、`light`、`auto`）。
@@ -109,13 +110,13 @@ Core 把固定规则放进 Instructions，把变化的运行时指引作为仅�
 
 "按需"指 `select_tool_category` 接受 `tools` 列表，只声明点名的定义。该子集属于会话状态，因此能跨任务保留：否则下一个任务会重新声明整个类别，使 provider 已缓存的前缀失效。
 
-服务端压缩（`serverCompaction: true`）会 POST 到 `<baseURL>/responses/compact`，只有官方 OpenAI 端点与 ChatGPT 登录实现了它。第三方 Responses 端点返回 404/405/501 或网关 5xx；Lune 将其视为"不支持"并改为本地压缩：原因写入日志，转录条目只加一个 `!` 标记。这些 provider 应保持该开关关闭。
+对符合条件的端点，`/compact` 会请求 `/responses/compact`。收到 HTTP 404、405 或 501 后，当前供应商实例会跳过该路由。其他 5xx 只触发本次回退。认证失败或额度耗尽时停止压缩。本地压缩仍会调用所选模型生成摘要。
 
 没有续接能力的 provider 每次请求都要重发整个请求体（实测一个较长的 DeepSeek 会话每次请求 300–600 KB），因此保持前缀逐字节一致比单纯控制 token 数更重要。
 
 缓存诊断（`model cache wire request`、`model cache wire usage`、`model cache payload`、`model cache transport`）覆盖所有 Responses provider；ChatGPT 登录路径报告其传输层改写后的请求体，其余报告适配器请求体。
 
-压缩会在这批日志旁边留下两条记录。`context compacted` 记录模式、原因、策略、压缩前后 token、阈值、替换的轮次以及是否发生回退；`context compaction failed` 记录服务端尝试为何回退，或本地压缩为何未达标；本地路径还会带上上下文窗口与输出 token 预留量。转录保持简短：压缩完成只有一行，回退在行尾加 `!`，失败是 `Compact failed !`，原因只留在日志里。
+压缩失败时保留原上下文，TUI 显示简短原因，不展示供应商响应正文。手动压缩日志记录模式、耗时、可用的压缩前后 token 估算和回退状态。自动压缩日志记录阈值和策略。
 
 ## 会话模型默认值
 

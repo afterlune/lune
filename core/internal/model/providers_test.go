@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune/core/adapters/responses"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -308,7 +309,7 @@ func TestResponsesProviderSendsServerCompactionConfiguration(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":"resp-compact","object":"response","status":"completed","model":"openai-test","output":[{"type":"compaction","id":"cmp_1","encrypted_content":"opaque-state","created_by":"responses.compact"}],"usage":{"input_tokens":50000,"output_tokens":2,"total_tokens":50002}}`)
 	}))
 	defer server.Close()
-	provider := newResponsesProvider("openai", "test-key", server.URL, server.Client())
+	provider := responses.NewChatGPT("openai", "test-key", server.URL, server.Client())
 	response, err := provider.CreateResponse(context.Background(), ModelRequest{
 		Model: "openai-test", Input: NewResponseInputText("continue"),
 		ContextManagement: []ContextManagementItem{{Type: "compaction", CompactThreshold: 51200}},
@@ -347,7 +348,7 @@ func TestResponsesProviderCompactResponseUsesStandaloneEndpoint(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"id":"compact-response","object":"response.compaction","status":"completed","model":"gpt-test","output":[{"type":"compaction","id":"cmp-1","encrypted_content":"opaque-state","created_by":"responses.compact"}],"usage":{"input_tokens":12000,"output_tokens":30,"total_tokens":12030}}`)
 	}))
 	defer server.Close()
-	provider := newResponsesProvider("provider-b", "compact-key", server.URL+"/v1/responses", server.Client())
+	provider := responses.NewChatGPT("provider-b", "compact-key", server.URL+"/v1/responses", server.Client())
 	response, err := provider.CompactResponse(context.Background(), ModelRequest{
 		Input:        NewResponseInputText("continue this work"),
 		Instructions: "Create a context checkpoint.",
@@ -365,7 +366,10 @@ func TestResponsesProviderCompactResponseUsesStandaloneEndpoint(t *testing.T) {
 }
 
 func TestResponsesProviderCompactResponseReportsUnsupportedEndpoint(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("unexpected third-party compact request")
+		http.NotFound(w, r)
+	}))
 	defer server.Close()
 	provider := newResponsesProvider("provider-b", "compact-key", server.URL+"/responses", server.Client())
 	_, err := provider.CompactResponse(context.Background(), ModelRequest{
