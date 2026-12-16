@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
@@ -32,7 +33,8 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.Compac
 	var compacted agentgraph.CompactionResult
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
-		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID)
+		role, ok := ctx.(interface{ PlanningCompaction() bool })
+		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID, ok && role.PlanningCompaction())
 		return err
 	})
 	if c.logger != nil {
@@ -44,7 +46,7 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.Compac
 	return compacted, err
 }
 
-func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.CompactionResult, error) {
+func (c *Core) compactOwned(ctx context.Context, sessionID string, planning bool) (agentgraph.CompactionResult, error) {
 
 	c.runtimeConfigMu.RLock()
 	defer c.runtimeConfigMu.RUnlock()
@@ -76,8 +78,9 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 	}
 	budgetSettings := settings
 	if o := settings.Orchestrator; o.Enabled {
-		settings.ModelProfile, settings.ReasoningEffort = o.Execution.Profile, o.Execution.Effort
-		budgetSettings = roleBudgetSettings(settings, o.Execution)
+		lead := o.Lead(planning)
+		settings.ModelProfile, settings.ReasoningEffort = lead.Profile, lead.Effort
+		budgetSettings = roleBudgetSettings(settings, lead)
 	}
 	effective, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, budgetSettings)
 	if err != nil {
@@ -89,13 +92,9 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string) (agentgraph.C
 		return agentgraph.CompactionResult{}, fmt.Errorf("provider %q is not configured", profile.Provider)
 	}
 	contextKey := modelContextKey(profile.Provider, profile.Model, providerConfig)
-	modelContext := transcript
-	if saved.ModelContextKey == contextKey && hasSessionHistory(saved.ModelContext) {
-		var decoded model.ResponseInput
-		if err := json.Unmarshal(saved.ModelContext, &decoded); err != nil {
-			return agentgraph.CompactionResult{}, fmt.Errorf("decode provider model context: %w", err)
-		}
-		modelContext = &decoded
+	modelContext, err := workingContext(saved, contextKey, transcript)
+	if err != nil {
+		return agentgraph.CompactionResult{}, err
 	}
 	compactOptions := agentgraph.TaskOptions{
 		Execution:       agentExecutionOptions(snap.executionDefaults),
@@ -198,4 +197,53 @@ func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, sett
 		return "", errors.New("cannot compact a session while a task is paused")
 	}
 	return c.beginTask(ctx, sessionID, "", settings, profile, profile.Model, options, saved.UpdatedAt, nil)
+}
+
+// workingContext projects a persisted local handoff onto portable messages.
+// A provider checkpoint alone is opaque and cannot replace the transcript.
+func workingContext(saved Session, key string, transcript *model.ResponseInput) (*model.ResponseInput, error) {
+	if !hasSessionHistory(saved.ModelContext) {
+		return transcript, nil
+	}
+	var history model.ResponseInput
+	if err := json.Unmarshal(saved.ModelContext, &history); err != nil {
+		if saved.ModelContextKey != key {
+			return transcript, nil
+		}
+		return nil, fmt.Errorf("decode provider model context: %w", err)
+	}
+	if saved.ModelContextKey == key {
+		return &history, nil
+	}
+	portable := make([]model.InputItem, 0, len(history.Items))
+	summary := false
+	for _, item := range history.Items {
+		switch v := item.(type) {
+		case model.InputMessage:
+			if v.Role == model.RoleAssistant && v.Content.Text != nil && strings.HasPrefix(*v.Content.Text, "Earlier conversation summary:\n") {
+				summary = true
+			}
+			v.ID, v.Status = "", ""
+			portable = append(portable, v)
+		case model.InputFunctionCall:
+			v.ID, v.Status = "", ""
+			portable = append(portable, v)
+		case model.InputFunctionCallOutput:
+			v.ID, v.Status = "", ""
+			portable = append(portable, v)
+		case model.InputCustomToolCall:
+			v.ID, v.Status = "", ""
+			portable = append(portable, v)
+		case model.InputCustomToolCallOutput:
+			v.ID, v.Status = "", ""
+			portable = append(portable, v)
+		case model.InputReasoning, model.InputAdditionalTools:
+		default:
+			return transcript, nil
+		}
+	}
+	if !summary {
+		return transcript, nil
+	}
+	return model.NewResponseInputItems(portable...), nil
 }

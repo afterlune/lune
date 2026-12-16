@@ -186,7 +186,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 	profile := m.pendingModelProfile
 	effort := m.reasoningEffort
 	fast := m.fastMode
-	permission := m.permissionMode
+	permission, planPermission := m.permissionMode, m.planPermission
 
 	created, err := m.client.CreateSession(ctx, json.RawMessage("null"))
 	if err != nil {
@@ -203,7 +203,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 		_ = m.client.DeleteSession(ctx, created.ID)
 		return err
 	}
-	m.permissionMode = permission
+	m.permissionMode, m.planPermission = permission, planPermission
 	m.pendingTitle = ""
 	m.pendingModelProfile = ""
 	m.saveLastSessionDefaults()
@@ -225,8 +225,11 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, pro
 			return fmt.Errorf("apply session model profile: %w", err)
 		}
 	}
-	if effort != "" || fast || m.orchestrator.Planning.Profile != "" || m.pendingPermission != "" {
+	if effort != "" || fast || m.orchestrator.Planning.Profile != "" || m.pendingPermission != "" || m.pendingPlanPermission != "" {
 		if err := m.applySessionSettings(ctx, sessionID, func(settings *core.SessionSettings) {
+			if m.pendingPlanPermission != "" {
+				settings.PlanPermissionMode = string(m.pendingPlanPermission)
+			}
 			if m.pendingPermission != "" {
 				settings.PermissionMode = string(m.pendingPermission)
 			}

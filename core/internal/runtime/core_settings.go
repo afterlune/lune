@@ -268,6 +268,9 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 			}
 		}
 	}
+	if err := validatePermissionOverride(settings.PlanPermissionMode); err != nil {
+		return SessionSettings{}, err
+	}
 	if settings.PermissionMode != "" {
 		if err := validatePermissionOverride(settings.PermissionMode); err != nil {
 			return SessionSettings{}, err

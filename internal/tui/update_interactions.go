@@ -191,7 +191,7 @@ func (m *tuiModel) approveWithoutCard(request core.ApprovalRequest) bool {
 	if request.RequireExplicitConfirmation {
 		return false
 	}
-	if m.permissionMode != core.PermissionFullAccess || m.runtime == nil || request.ID == "" {
+	if m.activePermission() != core.PermissionFullAccess || m.runtime == nil || request.ID == "" {
 		return false
 	}
 	if _, failed := m.run.autoApprovalFailures[request.ID]; failed {

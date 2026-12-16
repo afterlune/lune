@@ -199,10 +199,11 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		if err != nil {
 			return err
 		}
-		permissions.mode = mode
+		permissions.mode, permissions.planMode = mode, mode
 	}
 
 	planMode := opts.PlanMode
+	permissions.plan = planMode
 
 	var runtime cliRuntime
 	if sessionID != "" {
@@ -231,6 +232,13 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 				return fmt.Errorf("%w (cleanup failed: %v)", err, cleanupErr)
 			}
 			return err
+		}
+		if permissions.pendingPlan {
+			created.Settings.PlanPermissionMode = string(permissions.planMode)
+			if err := client.SetSessionSettings(ctx, created.ID, created.Settings); err != nil {
+				_ = client.DeleteSession(ctx, created.ID)
+				return err
+			}
 		}
 		if permissions.pending {
 			if err := client.SetSessionPermissionMode(ctx, created.ID, permissions.mode); err != nil {
@@ -286,7 +294,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			}
 			fmt.Fprintln(stdout, "Discarded the paused checkpoint; starting a new turn.")
 		}
-		result, callErr, interrupted := respondCoreWithKeys(ctx, runtime, workspace, core.TurnRequest{Input: input, PlanMode: planMode, PermissionMode: permissions.mode}, watchKeys, stderr)
+		result, callErr, interrupted := respondCoreWithKeys(ctx, runtime, workspace, core.TurnRequest{Input: input, PlanMode: planMode, PermissionMode: permissions.PermissionMode()}, watchKeys, stderr)
 		return printCoreTaskResult(stdout, stderr, result.Response, callErr, interrupted)
 	}
 
@@ -360,9 +368,11 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 					}
 				}
 				planMode = true
+				permissions.plan = true
 				fmt.Fprintln(stdout, "Switched to Plan mode (read-only tools).")
 			} else {
 				planMode = false
+				permissions.plan = false
 				fmt.Fprintln(stdout, "Exited Plan mode.")
 			}
 		case line == "/status":
@@ -466,7 +476,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			handleCoreCLIToolchains(client, line, stdout, stderr)
 		case line == "/compact":
 			fmt.Fprintln(stderr, "Compacting context...")
-			result, err := client.Compact(ctx, sessionID)
+			result, err := client.Compact(slashcmd.CompactContext{Context: ctx, Planning: planMode}, sessionID)
 			if err != nil {
 				fmt.Fprintf(stderr, "error: compact conversation: %v\n", err)
 			} else if !result.Compacted || result.Turns == 0 {

@@ -227,23 +227,19 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		}
 		transcript = &decoded
 	}
-	if !request.resume && settings.Orchestrator.Enabled && transcript != nil {
-		if err := checkRoleContextBudget(taskOptions, transcript); err != nil {
-			return taskRunSetup{}, err
-		}
-	}
 	effectiveModel := profile.Model
 	if taskOptions.Model != "" {
 		effectiveModel = taskOptions.Model
 	}
 	contextKey := modelContextKey(profile.Provider, effectiveModel, providerConfig)
-	modelContext := transcript
-	if saved.ModelContextKey == contextKey && hasSessionHistory(saved.ModelContext) {
-		var decoded model.ResponseInput
-		if err := json.Unmarshal(saved.ModelContext, &decoded); err != nil {
-			return taskRunSetup{}, fmt.Errorf("decode provider model context: %w", err)
+	modelContext, err := workingContext(saved, contextKey, transcript)
+	if err != nil {
+		return taskRunSetup{}, err
+	}
+	if !request.resume && settings.Orchestrator.Enabled && modelContext != nil {
+		if err := checkRoleContextBudget(taskOptions, modelContext); err != nil {
+			return taskRunSetup{}, err
 		}
-		modelContext = &decoded
 	}
 	return taskRunSetup{config: snap, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext, contextKey: contextKey}, nil
 }

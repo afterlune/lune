@@ -106,7 +106,9 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		return TurnSubmission{}, nil, err
 	}
 	if request.PermissionMode == "" {
-		if saved.Settings.PermissionMode != "" {
+		if request.PlanMode && saved.Settings.PlanPermissionMode != "" {
+			request.PermissionMode = PermissionMode(saved.Settings.PlanPermissionMode)
+		} else if saved.Settings.PermissionMode != "" {
 			request.PermissionMode = PermissionMode(saved.Settings.PermissionMode)
 		} else {
 			request.PermissionMode = c.PermissionMode()

@@ -182,11 +182,11 @@ func TestAgentGraphMixedReadWriteBatchPreservesWriteBarrier(t *testing.T) {
 	readStarted := make(chan struct{})
 
 	readTool := &barrierOrOrderedMixedTool{
-		name:     "read_item",
-		mu:       &mu,
-		events:   &events,
-		entered:  readDone,
-		release:  readStarted,
+		name:    "read_item",
+		mu:      &mu,
+		events:  &events,
+		entered: readDone,
+		release: readStarted,
 	}
 	writeTool := &orderedEventTool{name: "write_item", mu: &mu, events: &events}
 
@@ -772,7 +772,7 @@ func TestAgentGraphInputAwareClassifierAndParallelPlanCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer registry.Close()
-		_ = registry.SetPermissionMode(tool.PermissionModeAuto)
+		_ = registry.SetPermissionMode(tool.PermissionModeReadOnly)
 		requester := &scriptedRequester{responses: []*model.Response{
 			mustDecodeResponse(t, `{"status":"completed","output":[
 				{"type":"function_call","call_id":"cmd1","name":"command","arguments":"{\"command\":\"git status\"}"},

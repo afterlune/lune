@@ -17,7 +17,7 @@ func (m *tuiModel) renderStatusTable() string {
 	if modelName == "" {
 		modelName = "<default>"
 	}
-	permStr := string(m.permissionMode)
+	permStr := string(m.activePermission())
 	title := m.sessionTitle
 	if title == "" {
 		title = "<none>"
@@ -141,7 +141,7 @@ func (m *tuiModel) renderContextDiagnostics() string {
 	if ws == "" && m.client != nil {
 		ws = m.client.Workspace()
 	}
-	permStr := string(m.permissionMode)
+	permStr := string(m.activePermission())
 	lines = append(lines, "**Workspace & Permissions:**")
 	lines = append(lines, fmt.Sprintf("- Directory: `%s`", ws))
 	lines = append(lines, fmt.Sprintf("- Permissions: `%s`", permStr))

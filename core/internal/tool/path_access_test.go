@@ -87,7 +87,7 @@ func TestExternalPathApprovalsFollowPermissionModes(t *testing.T) {
 		writeAllowed   bool
 		writeApprovals int
 	}{
-		{mode: PermissionModeReadOnly, readApprovals: 1},
+		{mode: PermissionModeReadOnly, readApprovals: 0},
 		{mode: PermissionModeAuto, readApprovals: 1, writeAllowed: true, writeApprovals: 1},
 		{mode: PermissionModeWorkspace, readApprovals: 1, writeAllowed: true, writeApprovals: 1},
 		{mode: PermissionModeFullAccess, writeAllowed: true},

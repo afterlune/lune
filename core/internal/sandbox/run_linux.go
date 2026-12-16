@@ -159,7 +159,9 @@ func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir
 				paths[filepath.Dir(resolvedResolv)] = readOnly
 			}
 		}
-		paths["/dev/null"] = readWrite
+		if policy.HostReadOnly && mountNSActive {
+			paths["/"] = readOnly
+		}
 	} else {
 		return fmt.Errorf("unsupported sandbox permission mode %q", policy.PermissionMode)
 	}
@@ -177,6 +179,8 @@ func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir
 		paths[resolved] = access
 	}
 
+	// Keep the isolated null device writable even with overlapping read grants.
+	paths["/dev/null"] = readWrite
 	for path, access := range paths {
 		if err := addLandlockPathRule(int(ruleset), path, access); err != nil {
 			return err

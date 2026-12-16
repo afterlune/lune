@@ -130,8 +130,12 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	out, terminalTitle := prepareTerminalOutput(out)
 
 	model := newTUIModel(client, runtime, sessionID)
+	if sessionID == "" {
+		model.permissionMode, model.planPermission = settings.PermissionPresets(core.SessionSettings{})
+	}
 	if opts.PermissionMode != "" {
 		model.permissionMode = opts.PermissionMode
+		model.planPermission = opts.PermissionMode
 	}
 	model.spinner.words = opts.SpinnerVerbs.words()
 	model.terminalTitle = terminalTitle

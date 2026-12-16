@@ -25,6 +25,10 @@ const (
 
 // RuntimeConfig contains project-level task defaults and execution limits.
 type RuntimeConfig struct {
+	Permissions struct {
+		Normal string `json:"normal,omitempty"`
+		Plan   string `json:"plan,omitempty"`
+	} `json:"permissions,omitzero"`
 	MaxParallelAgents       int     `json:"maxParallelAgents,omitempty"`
 	MaxTeamChildrenPerAgent int     `json:"maxTeamChildrenPerAgent,omitempty"`
 	MaxTeamDepth            int     `json:"maxTeamDepth,omitempty"`

@@ -38,7 +38,7 @@ func PermissionModes() []PermissionMode {
 func PermissionModeDescription(mode PermissionMode) string {
 	switch mode {
 	case PermissionModeReadOnly:
-		return "Read workspace files; ask before external directories, web, and unclassified tools; block writes and commands"
+		return "Read files and run isolated read-only commands; block writes and network tools"
 	case PermissionModeWorkspace:
 		return "Read and write workspace files; ask before external directories, commands, web, and unclassified tools"
 	case PermissionModeAuto:
@@ -194,7 +194,7 @@ func PlanModeFromContext(ctx context.Context) bool {
 		return false
 	}
 	enabled, _ := ctx.Value(planModeContextKey{}).(bool)
-	return enabled
+	return enabled || PermissionModeFromContext(ctx) == PermissionModeReadOnly
 }
 
 type permissionDisposition uint8
@@ -318,6 +318,9 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 		mode = override
 		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
 	}
+	if mode == PermissionModeReadOnly && request.Metadata.PermissionClass == model.ToolPermissionCommand && publictool.PlanReadOnlyShell(ctx) && request.PlanSandboxUnavailableReason == "" {
+		disposition = permissionAllowed
+	}
 	planMode := PlanModeFromContext(ctx)
 	planWriteDenied := planMode && request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite
 	planDestructiveDenied := planMode && request.RequireExplicitConfirmation
@@ -327,7 +330,7 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(request.Tool, request.Arguments, request.Fingerprint) {
 		sessionApproved = true
 	}
-	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess &&
+	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess && !(mode == PermissionModeReadOnly && request.PathGrant.Access == publictool.PathRead) &&
 		!PathGrantAllows(publictool.PlanAuthorizationFromContext(ctx).Paths, *request.PathGrant) &&
 		!SessionPathGrantStoreFromContext(ctx).Allows(*request.PathGrant)
 	planSandboxedCommand := publictool.PlanReadOnlyShell(ctx) &&
@@ -448,7 +451,11 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	if eval.planDestructiveDenied {
 		reason := strings.TrimSpace(request.AutoReviewReason)
 		if reason == "" {
-			reason = fmt.Sprintf("tool %q cannot execute irreversible destructive commands in Plan mode", request.Tool)
+			if eval.mode == PermissionModeReadOnly {
+				reason = fmt.Sprintf("tool %q cannot execute irreversible destructive commands in read-only mode", request.Tool)
+			} else {
+				reason = fmt.Sprintf("tool %q cannot execute irreversible destructive commands in Plan mode", request.Tool)
+			}
 		}
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: reason}
@@ -461,7 +468,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		}
 		return errors.New(request.PlanSandboxUnavailableReason)
 	}
-	if eval.customPolicy == nil && eval.disposition == permissionDenied {
+	if (eval.customPolicy == nil || eval.mode == PermissionModeReadOnly) && eval.disposition == permissionDenied {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: fmt.Sprintf("%s is outside the permissions approved for this plan", request.Tool)}
 		}
@@ -647,9 +654,7 @@ func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) perm
 		switch class {
 		case model.ToolPermissionWorkspaceRead:
 			return permissionAllowed
-		case model.ToolPermissionNetwork:
-			return permissionNeedsApproval
-		case model.ToolPermissionWorkspaceWrite, model.ToolPermissionCommand:
+		case model.ToolPermissionCommand, model.ToolPermissionWorkspaceWrite, model.ToolPermissionNetwork:
 			return permissionDenied
 		default:
 			// Unclassified tools prompt for approval

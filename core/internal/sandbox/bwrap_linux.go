@@ -5,6 +5,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -72,6 +73,12 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 	if !request.Sandbox.Network {
 		args = append(args, "--unshare-net")
 	}
+	if request.Sandbox.HostReadOnly {
+		if !request.Sandbox.ReadOnlyWorkspace || request.Sandbox.Network {
+			return nil, errors.New("host read access requires offline read-only isolation")
+		}
+		args = append(args, "--ro-bind", "/", "/", "--tmpfs", "/run", "--tmpfs", "/sys")
+	}
 	args = append(args, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp")
 
 	policy := request.Sandbox
@@ -125,6 +132,9 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		args = append(args, "--bind", paths.CacheDir, paths.CacheDir)
 	}
 	visibleReadRoots := []string{paths.Workspace, paths.TempDir}
+	if policy.HostReadOnly {
+		visibleReadRoots = append(visibleReadRoots, "/")
+	}
 	if paths.CacheDir != "" {
 		visibleReadRoots = append(visibleReadRoots, paths.CacheDir)
 	}
@@ -137,6 +147,9 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		resolved, err := filepath.EvalSymlinks(grant.Path)
 		if err != nil {
 			return nil, fmt.Errorf("resolve granted path %q: %w", grant.Path, err)
+		}
+		if resolved == "/dev/null" {
+			continue
 		}
 		modeFlag := "--ro-bind"
 		if grant.Access == publictool.PathReadWrite {

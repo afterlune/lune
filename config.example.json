@@ -46,6 +46,7 @@
     "defaultProfile": "deepseek-flash"
   },
   "runtime": {
+    "permissions": {"normal": "auto", "plan": "auto"},
     "maxParallelAgents": 4,
     "maxTeamChildrenPerAgent": 4,
     "maxTeamDepth": 2,

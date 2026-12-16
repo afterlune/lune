@@ -44,17 +44,18 @@ type tuiModel struct {
 	currentModelProfile string
 	// pendingModelProfile holds a model profile chosen before the draft session
 	// exists; it is applied when the first message creates the session.
-	pendingModelProfile string
-	permissionMode      core.PermissionMode
-	pendingPermission   core.PermissionMode
-	rewindPreview       rewind.Preview
-	planMode            bool
-	width               int
-	height              int
-	overlayMaxRows      int
-	layoutReady         bool
-	viewport            viewport.Model
-	entries             []TranscriptEntry
+	pendingModelProfile                   string
+	permissionMode                        core.PermissionMode
+	pendingPermission                     core.PermissionMode
+	planPermission, pendingPlanPermission core.PermissionMode
+	rewindPreview                         rewind.Preview
+	planMode                              bool
+	width                                 int
+	height                                int
+	overlayMaxRows                        int
+	layoutReady                           bool
+	viewport                              viewport.Model
+	entries                               []TranscriptEntry
 	// Input line, autocomplete, prompt history, selection and copy feedback.
 	input                  composerState
 	terminalTitle          *terminalTitleManager
@@ -123,9 +124,9 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 		client: client, runtime: runtime, workspace: workspace, sessionID: sessionID,
 		currentModel: currentModel, currentModelProfile: currentModel,
 		reasoningEffort: settings.DefaultReasoningEffort,
-		permissionMode:  core.PermissionAuto,
-		input:           composerState{composer: comp, scanner: filemention.NewScanner(workspace)},
-		viewport:        vp, entries: []TranscriptEntry{},
+		permissionMode:  core.PermissionAuto, planPermission: core.PermissionAuto,
+		input:    composerState{composer: comp, scanner: filemention.NewScanner(workspace)},
+		viewport: vp, entries: []TranscriptEntry{},
 		view:         viewCache{transcriptDirty: true},
 		run:          newRunState(),
 		agentMetrics: map[string]*agentRuntimeMetrics{},
@@ -176,7 +177,8 @@ func (m *tuiModel) matchesBinding(generation uint64) bool {
 
 // loadSessionSnapshot restores the session-owned transcript, prompt history, and usage state.
 func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
-	m.permissionMode = core.PermissionAuto
+	m.permissionMode, m.planPermission = settings.PermissionPresets(saved.Settings)
+	m.pendingPlanPermission = ""
 	if saved.Settings.PermissionMode != "" {
 		m.permissionMode = core.PermissionMode(saved.Settings.PermissionMode)
 	}

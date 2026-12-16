@@ -37,6 +37,7 @@ func (o OrchestratorSettings) Lead(plan bool) RoleModel {
 // SessionSettings contains per-session overrides. Nil context settings inherit
 // the project defaults; a running task keeps its resolved values in checkpoint.
 type SessionSettings struct {
+	PlanPermissionMode   string               `json:"plan_permission_mode,omitempty"`
 	Orchestrator         OrchestratorSettings `json:"orchestrator,omitzero"`
 	ModelProfile         string               `json:"model_profile"`
 	ReasoningEffort      string               `json:"reasoning_effort,omitempty"`

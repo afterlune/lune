@@ -438,3 +438,14 @@ func TestCompactingQuitKeyDoubleCtrlC(t *testing.T) {
 		t.Fatalf("quit must reset compactInFlight")
 	}
 }
+
+func TestCompactionFailureIsOneTaskNotice(t *testing.T) {
+	m := newTUIModel(nil, nil, "compact-error")
+	m.run.running = true
+	m.run.runningExecution = "exec"
+	m.handleRuntimeEvent(core.Event{Kind: core.EventContextCompaction, ExecutionID: "exec", Model: "planning-model", Compaction: &core.ContextCompactionDetails{Stage: "failed", Reason: "threshold", BeforeTokens: 294143, FailureReason: "provider rejected input (validation_error, field input)"}})
+	m.recordTaskFailure("exec", "unknown")
+	if len(m.entries) != 1 || !strings.Contains(lastEntryText(m), "planning-model") || !strings.Contains(lastEntryText(m), "validation_error") {
+		t.Fatalf("failure entries: %#v", m.entries)
+	}
+}

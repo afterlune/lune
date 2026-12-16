@@ -364,3 +364,26 @@ func TestManualCompactPreservesStoredContextOnSkipOrFailure(t *testing.T) {
 		t.Fatalf("summary requests=%d", len(provider.seenRequests))
 	}
 }
+
+func TestWorkingContextAcrossProfiles(t *testing.T) {
+	full := model.NewResponseInputText("original")
+	summary := model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\nkeep this")}
+	history := model.NewResponseInputItems(summary, model.InputReasoning{ID: "private"}, model.InputFunctionCall{ID: "provider", CallID: "a", Name: "example", Arguments: "{}"}, model.InputFunctionCallOutput{CallID: "a", Output: model.NewToolOutputText("ok")}, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("recent")})
+	data, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := Session{ModelContextKey: "ds", ModelContext: data}
+	got, err := workingContext(saved, "gpt", full)
+	if err != nil || len(got.Items) != 4 || got.Items[1].(model.InputFunctionCall).ID != "" || got.Items[2].(model.InputFunctionCallOutput).CallID != "a" {
+		t.Fatalf("portable context: %v %v", got, err)
+	}
+	same, err := workingContext(saved, "ds", full)
+	if err != nil || len(same.Items) != 5 {
+		t.Fatal("lost provider state")
+	}
+	got, err = workingContext(Session{}, "gpt", full)
+	if err != nil || got != full {
+		t.Fatal("rewound session reused context")
+	}
+}

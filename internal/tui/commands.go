@@ -285,10 +285,11 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		m.run.compactInFlight = true
 		m.run.compactionQuitRequested = false
 		m.usage.beginCompaction()
+		ctx := slashcmd.CompactContext{Context: context.Background(), Planning: m.planMode}
 		m.addSystemEntry("Compacting older conversation history…")
 		m.updateLayout()
 		return m, func() tea.Msg {
-			result, err := client.Compact(context.Background(), sessionID)
+			result, err := client.Compact(ctx, sessionID)
 			return compactDoneMsg{result: result, err: err, sessionID: sessionID, bindingGeneration: bindingGeneration}
 		}
 

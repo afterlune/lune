@@ -45,8 +45,8 @@ func TestPermissionModesAuthorizeToolsAsDesigned(t *testing.T) {
 		{
 			name:          "read-only",
 			mode:          PermissionModeReadOnly,
-			allowed:       map[string]bool{"read_file": true, "web_fetch": true, "custom_tool": true},
-			needsApproval: map[string]bool{"web_fetch": true, "custom_tool": true},
+			allowed:       map[string]bool{"read_file": true, "custom_tool": true},
+			needsApproval: map[string]bool{"custom_tool": true},
 		},
 		{
 			name:          "workspace",
@@ -484,7 +484,7 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 				"write_file":   {avail: ToolDeniedByPermissionMode},
 				"command":      {avail: ToolDeniedByPermissionMode},
 				"command_stop": {avail: ToolDeniedByPermissionMode},
-				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
+				"web_fetch":    {avail: ToolDeniedByPermissionMode},
 				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
 				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
 			},
@@ -493,7 +493,7 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 				"write_file":   {avail: ToolDeniedByPermissionMode},
 				"command":      {avail: ToolDeniedByPermissionMode},
 				"command_stop": {avail: ToolDeniedByPermissionMode},
-				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
+				"web_fetch":    {avail: ToolDeniedByPermissionMode},
 				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
 				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
 			},

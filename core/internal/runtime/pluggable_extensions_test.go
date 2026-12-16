@@ -200,7 +200,7 @@ func TestPluggablePermissionPolicy(t *testing.T) {
 	}
 	sub, err := rt.SubmitTurn(ctx, TurnRequest{
 		Input:          mustSettingsTaskInput(t, "exercise custom permission policy"),
-		PermissionMode: PermissionReadOnly,
+		PermissionMode: PermissionWorkspace,
 	}, StartIfIdle)
 	if err != nil {
 		t.Fatal(err)
@@ -447,11 +447,11 @@ func TestPluggableToolInterceptors(t *testing.T) {
 }
 
 type customSubagentScheduler struct {
-	mu           sync.Mutex
-	assignments  []SubagentAssignment
-	resolved     []SubagentBranchInfo
-	subProvider  publicmodel.Provider
-	rejectSub    bool
+	mu          sync.Mutex
+	assignments []SubagentAssignment
+	resolved    []SubagentBranchInfo
+	subProvider publicmodel.Provider
+	rejectSub   bool
 }
 
 func (s *customSubagentScheduler) MaxParallelAgents(int) int { return 2 }

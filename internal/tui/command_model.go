@@ -101,6 +101,10 @@ func (m *tuiModel) handlePermissionsCommand(parts []string) (tea.Model, tea.Cmd)
 }
 
 func (m *tuiModel) setSessionPermission(mode core.PermissionMode) {
+	if m.planMode {
+		m.savePermissionPair(m.permissionMode, mode, false, true)
+		return
+	}
 	if m.sessionID == "" {
 		m.pendingPermission = mode
 	} else if err := m.client.SetSessionPermissionMode(context.Background(), m.sessionID, mode); err != nil {
@@ -287,4 +291,33 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 		return m.openModelPicker()
 	}
 	return m, nil
+}
+
+func (m *tuiModel) activePermission() core.PermissionMode {
+	if m.planMode && m.planPermission != "" {
+		return m.planPermission
+	}
+	return m.permissionMode
+}
+func (m *tuiModel) savePermissionPair(normal, plan core.PermissionMode, setNormal, setPlan bool) {
+	if m.sessionID == "" {
+		if setNormal {
+			m.pendingPermission = normal
+		}
+		if setPlan {
+			m.pendingPlanPermission = plan
+		}
+	} else if err := m.mutateSessionSettings(func(s *core.SessionSettings) {
+		if setNormal {
+			s.PermissionMode = string(normal)
+		}
+		if setPlan {
+			s.PlanPermissionMode = string(plan)
+		}
+	}); err != nil {
+		m.addSystemEntry("Failed to save permissions: " + err.Error())
+		return
+	}
+	m.permissionMode, m.planPermission = normal, plan
+	m.addSystemEntry(fmt.Sprintf("Normal · %s   Plan · %s", normal, plan))
 }

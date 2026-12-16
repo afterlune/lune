@@ -89,6 +89,9 @@ func CompactionFailureReason(err error) string {
 	}
 	var request *RequestError
 	if errors.As(err, &request) {
+		if request.Code == "validation_error" && request.Parameter == "input" {
+			return "provider rejected input (validation_error, field input)"
+		}
 		switch request.Category {
 		case ErrorAuthentication:
 			return "provider authentication failed"

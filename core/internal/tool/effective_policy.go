@@ -101,6 +101,7 @@ func buildEffectiveCommandSandboxPolicy(
 			DeniedReadPaths:       credMatcher.SensitiveRoots(),
 			Network:               false,
 			ReadOnlyWorkspace:     true,
+			HostReadOnly:          mode == PermissionModeReadOnly,
 			IsolateHostRuntime:    true,
 		}, nil
 	}

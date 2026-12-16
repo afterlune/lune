@@ -336,7 +336,7 @@ func TestAlwaysVisibleToolsRemainPermissionAndPlanFiltered(t *testing.T) {
 			}
 		}
 		if mode == string(tool.PermissionModeReadOnly) {
-			for _, name := range []string{"write_file", "edit_file", "command"} {
+			for _, name := range []string{"write_file", "edit_file"} {
 				if contains(visible, name) {
 					t.Errorf("read-only mode exposed %q: %v", name, visible)
 				}
@@ -358,7 +358,7 @@ func TestAlwaysVisibleToolsRemainPermissionAndPlanFiltered(t *testing.T) {
 		t.Fatalf("visibleTools in read-only Plan mode: %v", err)
 	}
 	roPlanVisible := toolNames(roPlanTools)
-	for _, name := range []string{"write_file", "edit_file", "command"} {
+	for _, name := range []string{"write_file", "edit_file"} {
 		if contains(roPlanVisible, name) {
 			t.Errorf("read-only permission mode exposed mutating tool %q: %v", name, roPlanVisible)
 		}

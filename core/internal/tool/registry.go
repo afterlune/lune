@@ -600,6 +600,15 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 	} else {
 		disposition = permissionPolicy(PermissionMode(effectiveMode), metadata.PermissionClass)
 	}
+	if effectiveMode == string(PermissionModeReadOnly) && metadata.PermissionClass == model.ToolPermissionCommand {
+		r.mu.RLock()
+		cmd, ok := r.tools[name].(CommandTool)
+		r.mu.RUnlock()
+		if !ok || !cmd.supportsReadOnlySandbox() {
+			return false
+		}
+		disposition = permissionAllowed
+	}
 	defaultVisible := disposition != permissionDenied
 	if vp, ok := permissions.customPolicyValue().(publictool.ToolVisibilityPolicy); ok {
 		policyCtx := ctx

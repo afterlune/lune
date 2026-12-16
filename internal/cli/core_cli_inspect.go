@@ -17,19 +17,39 @@ import (
 // Keep the terminal selection separate from the registry shared by all sessions.
 type cliPermissions struct {
 	cliCore
-	id      string
-	mode    core.PermissionMode
-	pending bool
+	id                string
+	mode              core.PermissionMode
+	pending           bool
+	plan, pendingPlan bool
+	planMode          core.PermissionMode
 }
 
 func (p *cliPermissions) bind(saved core.Session) {
-	p.id, p.mode, p.pending = saved.ID, core.PermissionMode(saved.Settings.PermissionMode), false
-	if p.mode == "" {
-		p.mode = core.PermissionAuto
-	}
+	p.id, p.pending, p.pendingPlan = saved.ID, false, false
+	p.mode, p.planMode = settings.PermissionPresets(saved.Settings)
 }
-func (p *cliPermissions) PermissionMode() core.PermissionMode { return p.mode }
+func (p *cliPermissions) PermissionMode() core.PermissionMode {
+	if p.plan {
+		return p.planMode
+	}
+	return p.mode
+}
 func (p *cliPermissions) SetPermissionMode(mode core.PermissionMode) error {
+	if p.plan {
+		if p.id != "" {
+			ctx := context.Background()
+			saved, err := p.GetSession(ctx, p.id)
+			if err != nil {
+				return err
+			}
+			saved.Settings.PlanPermissionMode = string(mode)
+			if err = p.SetSessionSettings(ctx, p.id, saved.Settings); err != nil {
+				return err
+			}
+		}
+		p.planMode, p.pendingPlan = mode, p.id == ""
+		return nil
+	}
 	if p.id != "" {
 		if err := p.SetSessionPermissionMode(context.Background(), p.id, mode); err != nil {
 			return err
@@ -42,6 +62,9 @@ func (p *cliPermissions) SetPermissionMode(mode core.PermissionMode) error {
 func handleCoreCLIPermissions(client cliCore, line string, stdout, stderr io.Writer) {
 	fields := strings.Fields(line)
 	if len(fields) == 1 {
+		if p, ok := client.(*cliPermissions); ok {
+			fmt.Fprintf(stdout, "Normal: %s · Plan: %s\n", p.mode, p.planMode)
+		}
 		mode := client.PermissionMode()
 		fmt.Fprintf(stdout, "Permission mode: %s\nAvailable modes: %s\n", mode, slashcmd.PermissionModeUsage())
 		return

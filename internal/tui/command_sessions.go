@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"github.com/afterlune/lune/internal/settings"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -34,7 +35,8 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	m.roundsCollapsedByUser = false
 	m.resetSessionState()
 	m.sessionID = ""
-	m.permissionMode = core.PermissionAuto
+	m.permissionMode, m.planPermission = settings.PermissionPresets(core.SessionSettings{})
+	m.pendingPlanPermission = ""
 	m.pendingPermission = ""
 	m.runtime = nil
 	m.sessionTitle = ""

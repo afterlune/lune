@@ -632,6 +632,7 @@ func TestAutomaticCompactionDoesNotClearToolOutputBeforeFailedSummary(t *testing
 	largeResult := strings.Repeat("old-tool-result ", 600)
 	history := model.NewResponseInputItems(
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("old request")},
+		model.InputFunctionCall{CallID: "call-old", Name: "command", Arguments: "{}"},
 		model.InputFunctionCallOutput{Status: "completed", CallID: "call-old", Output: model.NewToolOutputText(largeResult)},
 		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(strings.Repeat("detail.", 2200))},
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("recent request")},
@@ -885,5 +886,48 @@ func TestCompactionFallbackRequiresRejectedOption(t *testing.T) {
 	}
 	if !compactOptionUnsupported(&publicmodel.RequestError{StatusCode: 400, Category: publicmodel.ErrorInvalidRequest, Parameter: "context_management"}) {
 		t.Fatal("missing unsupported option fallback")
+	}
+}
+
+func TestSummaryBatchesAcrossModelWindows(t *testing.T) {
+	var items []model.InputItem
+	for i := 0; i < 201; i++ {
+		items = append(items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("instruction")})
+		for j := i; j < 441; j += 201 {
+			id := fmt.Sprint(j)
+			items = append(items, model.InputFunctionCall{CallID: id, Name: "command", Arguments: "{}"}, model.InputFunctionCallOutput{CallID: id, Output: model.NewToolOutputText(strings.Repeat("test ", 650))})
+		}
+	}
+	count, calls := 0, 0
+	send := func(ctx context.Context, r model.ModelRequest) (string, error) {
+		if model.EstimateInputTokens(r) > 272000-8192 {
+			t.Fatal("over budget")
+		}
+		if count > 0 && !strings.Contains(string(mustMarshal(t, r.Input)), "handoff-marker") {
+			t.Fatal("missing prior handoff")
+		}
+		open := map[string]struct{}{}
+		for _, item := range r.Input.Items {
+			if v, ok := item.(model.InputFunctionCallOutput); ok {
+				if _, exists := open[v.CallID]; !exists {
+					t.Fatal("orphan output")
+				}
+				calls++
+			}
+			trackOpenCalls(item, open)
+		}
+		if len(open) != 0 {
+			t.Fatal("unmatched calls")
+		}
+		count++
+		return "handoff-marker", nil
+	}
+	_, err := summarizeBatches(context.Background(), model.ModelRequest{}, items, false, CompactionOptions{ContextWindow: 272000}, nil, send)
+	if err != nil || count < 2 || calls != 441 {
+		t.Fatalf("batches=%d calls=%d err=%v", count, calls, err)
+	}
+	_, err = summarizeBatches(context.Background(), model.ModelRequest{}, items[2:3], false, CompactionOptions{ContextWindow: 272000}, nil, send)
+	if err == nil {
+		t.Fatal("orphan output accepted")
 	}
 }

@@ -74,7 +74,7 @@ func TestToolVisibilityFollowsPermissionMode(t *testing.T) {
 			visible[function.Name] = true
 		}
 	}
-	for _, name := range []string{"custom_read", "network_lookup", "unclassified_read"} {
+	for _, name := range []string{"custom_read", "unclassified_read"} {
 		if !visible[name] {
 			t.Errorf("read-only mode did not expose usable tool %q", name)
 		}
@@ -119,14 +119,14 @@ func TestToolVisibilityFollowsPermissionMode(t *testing.T) {
 
 func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 	for _, tc := range []struct {
-		mode                   tool.PermissionMode
-		approvals, reviews     int
-		writeCalls, cmdCalls   int
+		mode                 tool.PermissionMode
+		approvals, reviews   int
+		writeCalls, cmdCalls int
 	}{
-		{mode: tool.PermissionModeReadOnly, approvals: 2, writeCalls: 0, cmdCalls: 0},
-		{mode: tool.PermissionModeWorkspace, approvals: 2, writeCalls: 0, cmdCalls: 0},
-		{mode: tool.PermissionModeAuto, reviews: 2, writeCalls: 0, cmdCalls: 0},
-		{mode: tool.PermissionModeFullAccess, writeCalls: 0, cmdCalls: 0},
+		{mode: tool.PermissionModeReadOnly, approvals: 0, writeCalls: 0, cmdCalls: 0},
+		{mode: tool.PermissionModeWorkspace, approvals: 3, writeCalls: 1, cmdCalls: 1},
+		{mode: tool.PermissionModeAuto, reviews: 3, writeCalls: 1, cmdCalls: 1},
+		{mode: tool.PermissionModeFullAccess, writeCalls: 1, cmdCalls: 1},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			workspace, external := t.TempDir(), t.TempDir()
@@ -190,11 +190,14 @@ func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, marker := range []string{"inside marker", "outside marker", "network_read completed"} {
+				if marker == "network_read completed" && tc.mode == tool.PermissionModeReadOnly {
+					continue
+				}
 				if !strings.Contains(string(followup), marker) {
 					t.Errorf("missing %q in follow-up: %s", marker, followup)
 				}
 			}
-			if approvals != tc.approvals || reviews != tc.reviews || network.calls != 1 || write.calls != tc.writeCalls || command.calls != tc.cmdCalls {
+			if approvals != tc.approvals || reviews != tc.reviews || (network.calls == 1) != (tc.mode != tool.PermissionModeReadOnly) || write.calls != tc.writeCalls || command.calls != tc.cmdCalls {
 				t.Fatalf("approvals=%d reviews=%d network=%d writes=%d commands=%d", approvals, reviews, network.calls, write.calls, command.calls)
 			}
 		})
@@ -232,8 +235,8 @@ func TestPlanStaleVisibleToolsFollowPermissionMode(t *testing.T) {
 			if _, err := agent.executeTool(context.Background(), graph.CallInfo{}, state); err != nil {
 				t.Fatal(err)
 			}
-			if write.calls != 0 {
-				t.Fatalf("full-access + Plan mode write calls = %d, want 0", write.calls)
+			if write.calls != 1 {
+				t.Fatalf("full-access + Plan mode write calls = %d, want 1", write.calls)
 			}
 		})
 	}
@@ -337,8 +340,8 @@ func TestReadOnlyPermissionExposesExplorationToolsAndBlocksWrites(t *testing.T) 
 			t.Errorf("read-only mode exposed denied tool %q", name)
 		}
 	}
-	if visible["command"] {
-		t.Errorf("read-only mode should hide command: %#v", visible)
+	if !visible["command"] {
+		t.Errorf("read-only mode should expose sandboxed command: %#v", visible)
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "blocked.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("blocked write created a file: %v", err)
@@ -519,20 +522,20 @@ func TestAgentPermissionAndPlanMatrix(t *testing.T) {
 					}
 				}
 				wantWriteVisible := mode != tool.PermissionModeReadOnly
-				wantWriteExecuted := wantWriteVisible && !planMode
+				wantWriteExecuted := wantWriteVisible
 				wantCmdVisible := mode != tool.PermissionModeReadOnly
-				wantCmdExecuted := wantCmdVisible && !planMode
+				wantCmdExecuted := wantCmdVisible
 				wantUnclassRW := true
 				if visible["write_file"] != wantWriteVisible || visible["command"] != wantCmdVisible {
 					t.Fatalf("visibility mismatch: write=%v (want %v) command=%v (want %v)", visible["write_file"], wantWriteVisible, visible["command"], wantCmdVisible)
 				}
-				if visible["unclass_rw"] != wantUnclassRW || !visible["read_file"] || !visible["web_fetch"] || !visible["unclass_ro"] {
+				if visible["unclass_rw"] != wantUnclassRW || !visible["read_file"] || visible["web_fetch"] != wantWriteVisible || !visible["unclass_ro"] {
 					t.Fatalf("unexpected visibility: %+v", visible)
 				}
 				if (write.calls == 1) != wantWriteExecuted || (cmd.calls == 1) != wantCmdExecuted || (cmdStop.calls == 1) != wantCmdExecuted {
 					t.Fatalf("calls mismatch: write=%d (wantExec=%v) cmd=%d stop=%d (wantCmd=%v)", write.calls, wantWriteExecuted, cmd.calls, cmdStop.calls, wantCmdExecuted)
 				}
-				if (unclassRW.calls == 1) != wantUnclassRW || read.calls != 1 || net.calls != 1 || unclassRO.calls != 1 {
+				if (unclassRW.calls == 1) != wantUnclassRW || read.calls != 1 || (net.calls == 1) != wantWriteVisible || unclassRO.calls != 1 {
 					t.Fatalf("calls mismatch: read=%d net=%d uRO=%d uRW=%d", read.calls, net.calls, unclassRO.calls, unclassRW.calls)
 				}
 			})
@@ -622,8 +625,8 @@ func TestAgentSameNameOverrideFollowsMetadata(t *testing.T) {
 	}
 	store3, _ := memory.New[State](graph.JSONClone[State])
 	_, res3, err := mcpAgent2.Start(context.Background(), "mcp-cmd-fa", nil, model.NewResponseInputText("run"), TaskOptions{PlanMode: true}, store3, graph.Options{})
-	if err != nil || res3.Status != graph.StatusCompleted || mcpCmd.calls != 0 {
-		t.Fatalf("MCP command override bypassed Plan fail-closed under full-access: status=%v err=%v calls=%d", res3.Status, err, mcpCmd.calls)
+	if err != nil || res3.Status != graph.StatusCompleted || mcpCmd.calls != 1 {
+		t.Fatalf("collaborative Plan failed to use full-access command: status=%v err=%v calls=%d", res3.Status, err, mcpCmd.calls)
 	}
 }
 

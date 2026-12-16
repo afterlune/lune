@@ -137,18 +137,21 @@ func renderPermissionPicker(m *tuiModel, width int) string {
 	th := activeTheme()
 	cardStyle := panelCardStyle(width)
 	lines := []string{lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.AccentBlue)).Render("Permission mode")}
-	for i, mode := range permissionModes {
-		label := string(mode)
-		if mode == m.permissionMode {
-			label += " · current"
+	p := m.modals.permission
+	for i, name := range []string{"Normal", "Plan"} {
+		selected := (i == 1) == p.Plan
+		idx := p.Other
+		if selected {
+			idx = p.Selected
 		}
-		if i == m.modals.permission.Selected {
+		label := fmt.Sprintf("%-9s ‹ %s ›", name, permissionModes[idx])
+		if selected {
 			lines = append(lines, styleSelectedRow().Render("› "+label))
 		} else {
 			lines = append(lines, "  "+label)
 		}
 	}
-	lines = append(lines, "", styleTextMuted().Render("↑/↓ navigate · enter apply · esc cancel"))
+	lines = append(lines, "", styleTextMuted().Render("Read-only enforces isolation. Other Plan modes rely on instructions."), styleTextMuted().Render("↑↓ mode · ←→ permission · enter save · esc cancel"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 

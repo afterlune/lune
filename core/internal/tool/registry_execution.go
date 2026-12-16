@@ -134,7 +134,7 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 			cmdTool, isCmdTool := registeredTool.(CommandTool)
 			if !isCmdTool || !cmdTool.supportsReadOnlySandbox() {
 				planSandboxUnavailableReason = fmt.Sprintf("tool %q requires an active OS read-only, network-isolated sandbox in Plan mode", name)
-			} else if mode != PermissionModeReadOnly {
+			} else {
 				ctx = publictool.WithPlanReadOnlyShell(ctx, true)
 			}
 		}
@@ -148,7 +148,9 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		PlanSandboxUnavailableReason: planSandboxUnavailableReason,
 	}
 	if destructiveReason != "" {
-		if PlanModeFromContext(ctx) {
+		if mode == PermissionModeReadOnly {
+			permissionRequest.AutoReviewReason = "Irreversible destructive commands are not allowed in read-only mode: " + destructiveReason
+		} else if PlanModeFromContext(ctx) {
 			permissionRequest.AutoReviewReason = "Irreversible destructive commands are not allowed in Plan mode: " + destructiveReason
 		} else {
 			permissionRequest.AutoReviewReason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason

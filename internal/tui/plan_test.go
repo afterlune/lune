@@ -321,13 +321,13 @@ func TestShiftTabTogglesPlanModeWithGuards(t *testing.T) {
 		t.Fatalf("status did not show independent permissions and Plan mode: %s", status)
 	}
 	m.handleSlashCommand("/permissions full-access")
-	if m.permissionMode != core.PermissionFullAccess || client.PermissionMode() != registryMode {
+	if m.activePermission() != core.PermissionFullAccess || client.PermissionMode() != registryMode {
 		t.Fatal("direct permission command did not change permissions in Plan mode")
 	}
 
 	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyTab, Mod: tea.ModShift}))
 	m = mod.(*tuiModel)
-	if m.planMode || m.permissionMode != core.PermissionFullAccess || client.PermissionMode() != registryMode {
+	if m.planMode || m.permissionMode != normalMode || client.PermissionMode() != registryMode {
 		t.Fatalf("Shift+Tab should keep the current permissions, plan=%v model=%s client=%s", m.planMode, m.permissionMode, client.PermissionMode())
 	}
 

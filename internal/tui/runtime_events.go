@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -628,7 +629,22 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 
 	case core.EventContextCompaction:
 		if event.Compaction != nil {
-			m.handleCompactionEvent(*event.Compaction)
+			d := *event.Compaction
+			if d.Stage == "failed" && d.Reason != "manual" && event.ExecutionID != "" {
+				m.usage.finishCompaction(0)
+				m.ensureAgentMetrics("lead").Activity = "Thinking"
+				reason := d.FailureReason
+				if reason == "" {
+					reason = "could not compact this session"
+				}
+				estimate := fmt.Sprintf("%d", d.BeforeTokens)
+				if m.usage.contextWindow > 0 {
+					estimate += fmt.Sprintf(" / %d", m.usage.contextWindow)
+				}
+				m.recordTaskFailure(event.ExecutionID, fmt.Sprintf("context compaction · %s · estimated %s tokens · %s", event.Model, estimate, reason))
+			} else {
+				m.handleCompactionEvent(d)
+			}
 		}
 
 	case core.EventUserQuestionRequired:

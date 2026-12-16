@@ -168,7 +168,7 @@ func renderFooter(m *tuiModel, width int) string {
 	// Right side: Permission / Plan mode
 	var rightStr string
 	if m.planMode {
-		planLabel := stylePlanPurple().Bold(true).Render("Plan mode")
+		planLabel := stylePlanPurple().Bold(true).Render("Plan · " + string(m.activePermission()))
 		exitHint := styleTextMuted().Render("(shift+tab to exit)")
 		rightStr = planLabel + " " + exitHint
 	} else {

@@ -9,7 +9,8 @@ import (
 )
 
 type ActivePermissionPicker struct {
-	Selected int
+	Selected, Other int
+	Plan            bool
 }
 
 // permissionModes comes from the shared slash-command registry: the picker index
@@ -62,7 +63,14 @@ func (m *tuiModel) openPermissionPicker() (tea.Model, tea.Cmd) {
 		}
 	}
 	m.modals.open()
-	m.modals.permission = &ActivePermissionPicker{Selected: selected}
+	other := indexOfPermissionMode(m.planPermission)
+	if other < 0 {
+		other = indexOfPermissionMode(core.PermissionAuto)
+	}
+	if m.planMode {
+		selected, other = other, selected
+	}
+	m.modals.permission = &ActivePermissionPicker{Selected: selected, Other: other, Plan: m.planMode}
 	m.input.autocompleteOpen = false
 	m.updateLayout()
 	return m, nil
@@ -84,36 +92,35 @@ func (m *tuiModel) handleProfilePickerKeyPress(keyStr string) (tea.Model, tea.Cm
 		}
 		return m, nil
 	}
+	if m.modals.permission == nil {
+		return m, nil
+	}
 	switch strings.ToLower(keyStr) {
 	case "esc", "q":
 		m.modals.model = nil
 		m.modals.permission = nil
 		m.updateLayout()
 		return m, nil
-	case "up", "k":
-		if m.modals.permission != nil {
-			m.modals.permission.Selected = (m.modals.permission.Selected - 1 + len(permissionModes)) % len(permissionModes)
+	case "up", "down", "j", "k", "tab":
+		p := m.modals.permission
+		p.Plan = !p.Plan
+		p.Selected, p.Other = p.Other, p.Selected
+	case "left", "right", "h", "l":
+		p := m.modals.permission
+		step := 1
+		if keyStr == "left" || keyStr == "h" {
+			step = -1
 		}
-		m.updateLayout()
-		return m, nil
-	case "down", "j":
-		if m.modals.permission != nil {
-			m.modals.permission.Selected = (m.modals.permission.Selected + 1) % len(permissionModes)
-		}
-		m.updateLayout()
-		return m, nil
+		p.Selected = (p.Selected + step + len(permissionModes)) % len(permissionModes)
 	case "enter":
-		if m.modals.permission != nil {
-			selected := m.modals.permission.Selected
-			if selected < 0 || selected >= len(permissionModes) {
-				return m, nil
-			}
-			mode := permissionModes[selected]
-			m.modals.permission = nil
-			m.setSessionPermission(mode)
-			m.updateLayout()
-			return m, nil
+		p := m.modals.permission
+		normal, plan := permissionModes[p.Selected], permissionModes[p.Other]
+		if p.Plan {
+			normal, plan = plan, normal
 		}
+		m.modals.permission = nil
+		m.savePermissionPair(normal, plan, normal != m.permissionMode || !p.Plan, plan != m.planPermission || p.Plan)
 	}
+	m.updateLayout()
 	return m, nil
 }

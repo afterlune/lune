@@ -30,7 +30,7 @@ func TestExternalReadApprovalPersistsAndIsReusedByRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
-	if err := client.SetPermissionMode(PermissionReadOnly); err != nil {
+	if err := client.SetPermissionMode(PermissionWorkspace); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := client.CreateSession(context.Background(), nil)
@@ -43,7 +43,7 @@ func TestExternalReadApprovalPersistsAndIsReusedByRuntime(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtime.Close(context.Background()) })
 
-	first, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "read external file"), PermissionMode: PermissionReadOnly}, StartIfIdle)
+	first, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "read external file"), PermissionMode: PermissionWorkspace}, StartIfIdle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestExternalReadApprovalPersistsAndIsReusedByRuntime(t *testing.T) {
 		t.Fatalf("stored path grants = %#v, error %v", stored.PathGrants, err)
 	}
 
-	second, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "read it again"), PermissionMode: PermissionReadOnly}, StartIfIdle)
+	second, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "read it again"), PermissionMode: PermissionWorkspace}, StartIfIdle)
 	if err != nil {
 		t.Fatal(err)
 	}

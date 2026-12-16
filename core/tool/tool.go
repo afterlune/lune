@@ -234,6 +234,7 @@ type SandboxPolicy struct {
 	// ReadOnlyWorkspace mounts the workspace read-only for callers that request
 	// a read-only sandbox so kernel policy refuses workspace writes.
 	ReadOnlyWorkspace bool `json:"read_only_workspace,omitempty"`
+	HostReadOnly      bool `json:"host_read_only,omitempty"`
 }
 
 type planAuthorizationContextKey struct{}
@@ -259,6 +260,7 @@ func PlanReadOnlyShell(ctx context.Context) bool {
 	enabled, _ := ctx.Value(planReadOnlyShellContextKey{}).(bool)
 	return enabled
 }
+
 type noInteractiveDecisionsContextKey struct{}
 
 // WithPlanAuthorization scopes pre-approved plan capabilities to a task.

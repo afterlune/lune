@@ -134,8 +134,7 @@ func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan lo
 	var bestItems []model.InputItem
 	bestEstimate := plan.before
 	for attempt := 0; attempt < compactSummaryAttempts; attempt++ {
-		summaryRequest := buildSummaryRequest(request, working, attempt > 0, opts.ContextWindow, opts.ReserveOutputTokens, toolOutputIDs)
-		rawSummary, err := summarize(ctx, summaryRequest)
+		rawSummary, err := summarizeBatches(ctx, request, working, attempt > 0, opts, toolOutputIDs, summarize)
 		if err != nil {
 			return bestItems, bestEstimate, err
 		}
@@ -588,12 +587,6 @@ func buildSummaryRequest(request model.ModelRequest, prefix []model.InputItem, c
 		Reasoning:       request.Reasoning,
 		MaxOutputTokens: &maxTokens,
 	}
-	if limit := summaryInputLimit(contextWindow, reserve); limit > 0 {
-		for len(summaryItems) > 1 && model.EstimateInputTokens(summaryRequest) > limit {
-			summaryItems = summaryItems[1:]
-			summaryRequest.Input = model.NewResponseInputItems(summaryItems...)
-		}
-	}
 	return summaryRequest
 }
 
@@ -862,4 +855,99 @@ func compactOptionUnsupported(err error) bool {
 	}
 	message := strings.ToLower(strings.Join(messages, " "))
 	return strings.Contains(message, "context_management") || strings.Contains(message, "compact_threshold")
+}
+
+// summarizeBatches rolls the previous handoff into each subsequent batch.
+// Never discard an early instruction just to make the summary request fit.
+func summarizeBatches(ctx context.Context, request model.ModelRequest, items []model.InputItem, condense bool, opts CompactionOptions, ids []string, send SummarizeFunc) (string, error) {
+	limit := summaryInputLimit(opts.ContextWindow, opts.ReserveOutputTokens)
+	if limit > 0 {
+		// Cross-provider token estimates can undercount large tool transcripts.
+		limit = max(1, limit*7/10)
+	}
+	open := map[string]struct{}{}
+	var cuts []int
+	for i, item := range items {
+		before := len(open)
+		trackOpenCalls(item, open)
+		if isToolOutputItem(item) && len(open) >= before {
+			return "", errors.New("compaction: unmatched tool output")
+		}
+		if len(open) == 0 && !isReasoningItem(item) {
+			cuts = append(cuts, i+1)
+		}
+	}
+	if len(open) > 0 {
+		return "", errors.New("compaction: incomplete tool exchange")
+	}
+	build := func(part []model.InputItem, keys []string) model.ModelRequest {
+		return buildSummaryRequest(request, part, condense, opts.ContextWindow, opts.ReserveOutputTokens, keys)
+	}
+	full := build(items, ids)
+	if limit == 0 || model.EstimateInputTokens(full) <= limit {
+		return send(ctx, full)
+	}
+	var carry []model.InputItem
+	merged := compactionSummary{ToolResults: map[string]string{}}
+	start := 0
+	for start < len(items) {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		part := func(end int) []model.InputItem { return append(carry[:len(carry):len(carry)], items[start:end]...) }
+		lo, hi := 0, len(cuts)
+		for lo < hi {
+			mid := (lo + hi) / 2
+			if model.EstimateInputTokens(build(part(cuts[mid]), ids)) <= limit {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if lo == 0 {
+			return "", errors.New("compaction: single exchange exceeds summary budget")
+		}
+		end := cuts[lo-1]
+		if end < len(items) {
+			for i := lo - 1; i >= 0; i-- {
+				if msg, ok := items[cuts[i]].(model.InputMessage); ok && msg.Role == model.RoleUser {
+					end = cuts[i]
+					lo = i + 1
+					break
+				}
+			}
+		}
+		batch := part(end)
+		var keys []string
+		for _, id := range ids {
+			for _, it := range batch {
+				if v, ok := it.(model.InputFunctionCallOutput); ok && v.CallID == id {
+					keys = append(keys, id)
+					break
+				}
+			}
+		}
+		raw, err := send(ctx, build(batch, keys))
+		if err != nil {
+			return "", err
+		}
+		result, err := decodeCompactionSummary(raw, keys)
+		if err != nil {
+			return "", err
+		}
+		merged.Handoff = result.Handoff
+		for _, id := range keys {
+			if v := result.ToolResults[id]; v != "" {
+				merged.ToolResults[id] = v
+			}
+		}
+		carry = []model.InputItem{model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\n" + result.Handoff)}}
+		start = end
+		cuts = cuts[lo:]
+	}
+	if len(ids) == 0 {
+		return merged.Handoff, nil
+	}
+	data, err := json.Marshal(merged)
+	return string(data), err
 }

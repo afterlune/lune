@@ -298,6 +298,8 @@ func newSensitiveCredentialMatcher() sensitiveCredentialMatcher {
 	}
 	for _, l := range userLuneRoots {
 		rootCandidates = append(rootCandidates,
+			filepath.Join(l, "config.json"),
+			filepath.Join(l, "model-credentials"),
 			filepath.Join(l, "auth.json"),
 			filepath.Join(l, "credentials.json"),
 		)
