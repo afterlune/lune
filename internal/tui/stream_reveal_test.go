@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"sort"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
-	core "github.com/afterlune/lune/core"
 	tea "charm.land/bubbletea/v2"
+	core "github.com/afterlune/lune/core"
 )
 
 func TestStreamRevealPacesBurstsAndPreservesUTF8(t *testing.T) {
@@ -58,9 +60,9 @@ func TestStreamRevealPacesBurstsAndPreservesUTF8(t *testing.T) {
 
 func TestStreamRevealCatchUpAndImmediateFlush(t *testing.T) {
 	large := strings.Repeat("word ", 120) // 600 bytes > 160 catch-up threshold
-	firstStep := advanceStreamCursor(large, 0)
-	if firstStep < 250 {
-		t.Fatalf("expected catch-up step >= half of large burst, got %d", firstStep)
+	firstStep := advanceStreamCursor(large, 0, 90, 0)
+	if firstStep <= 0 || firstStep > 210 {
+		t.Fatalf("expected controlled catch-up of large burst, got %d", firstStep)
 	}
 
 	m := newTUIModel(nil, nil, "stream-flush")
@@ -85,10 +87,10 @@ func TestStreamRevealCatchUpAndImmediateFlush(t *testing.T) {
 		t.Fatalf("stale streamRevealFrameMsg changed cursor: %d -> %d", before, m.view.streamReveal.shown)
 	}
 
-	// User keypress finishes stream pacing immediately without dropping text.
+	// Ordinary typing must not dump the pending text.
 	m.Update(tea.KeyPressMsg(tea.Key{Code: 'x'}))
-	if m.view.streamReveal.active || !strings.Contains(m.view.liveContent, "Checking files step by step.") {
-		t.Fatalf("expected user input to flush remaining stream text immediately: active=%v", m.view.streamReveal.active)
+	if !m.view.streamReveal.active || m.view.streamReveal.shown != before {
+		t.Fatalf("typing disturbed reveal: active=%v", m.view.streamReveal.active)
 	}
 
 	// Tool start flushes full narration (not truncated by pacing) into transcript entry.
@@ -106,5 +108,87 @@ func TestStreamRevealCatchUpAndImmediateFlush(t *testing.T) {
 	})
 	if m.view.streamReveal.active || len(m.entries) < 2 || !m.entries[0].AssistantNarration || !strings.HasSuffix(m.entries[0].Text, "Running command now.") {
 		t.Fatalf("expected EventToolStarted to flush complete canonical narration: entries=%+v", m.entries)
+	}
+}
+
+func TestRevealReplay(t *testing.T) {
+	for _, rate := range []int{20, 70, 110, 250, 300, 600, 1000} {
+		m := newTUIModel(nil, nil, "replay")
+		m.width, m.height, m.run.running = 96, 32, true
+		sr := &m.view.streamReveal
+		start := time.Unix(100, 0)
+		var waits []time.Duration
+		for i := 0; i < rate*2; i++ {
+			now := start.Add(time.Second * time.Duration(i) / time.Duration(rate))
+			prev := len(m.run.currentStreamText)
+			m.run.appendStreamDelta("中")
+			m.onStreamDelta(prev, false, now)
+			if sr.active {
+				waits = append(waits, now.Sub(sr.backlog[0].at))
+			} else {
+				waits = append(waits, 0)
+			}
+		}
+		sort.Slice(waits, func(i, j int) bool { return waits[i] < waits[j] })
+		p95 := waits[len(waits)*95/100]
+		t.Log(rate, p95)
+		if p95 > 120*time.Millisecond {
+			t.Errorf("lag at %d: %v", rate, p95)
+		}
+		m.finishStreamReveal()
+		if m.visibleStreamText(false, false) != strings.Repeat("中", rate*2) {
+			t.Fatal("lost text")
+		}
+	}
+}
+
+func TestRevealClustersAndDeadlines(t *testing.T) {
+	for _, unit := range []string{"👩🏽‍💻", "é", "🇨🇳", "中"} {
+		s := strings.Repeat(unit, 65)
+		n := advanceStreamCursor(s, 0, 80, 0)
+		if n == 0 || n%len(unit) != 0 {
+			t.Fatalf("split %q at %d", unit, n)
+		}
+	}
+	for _, size := range []int{4096, 65536} {
+		if advanceStreamCursor(strings.Repeat("x", size), 0, 80, 0) != size {
+			t.Fatal("large burst not drained")
+		}
+	}
+	if advanceStreamCursor(strings.Repeat("中", 100), 0, 80, 300*time.Millisecond) != 300 {
+		t.Fatal("deadline missed")
+	}
+}
+
+func TestRevealExpandedReasoning(t *testing.T) {
+	m := newTUIModel(nil, nil, "reasoning")
+	m.width, m.height, m.run.running = 90, 30, true
+	m.run.reasoningLiveCollapsed = false
+	m.updateLayout()
+	send := func(kind, text string) {
+		m.Update(runtimeEventMsg{event: core.Event{Kind: core.EventModelStream, Stream: &core.ModelStreamEvent{Type: kind, Delta: text}}})
+	}
+	reasoning := strings.Repeat("思考内容", 50)
+	send("reasoning_delta", reasoning)
+	if got := m.visibleStreamText(true, true); got == "" || got == reasoning {
+		t.Fatal("expected partial reasoning")
+	}
+	send("text_delta", "answer")
+	if len(m.entries) == 0 || m.entries[0].Text != reasoning || m.visibleStreamText(false, true) != "answer" {
+		t.Fatal("reasoning transition lost content")
+	}
+}
+
+func TestRevealKeepsCodeFenceAcrossTail(t *testing.T) {
+	m := newTUIModel(nil, nil, "code")
+	m.width, m.height, m.run.running = 96, 32, true
+	start := time.Unix(100, 0)
+	prefix := "```go\n" + strings.Repeat("var x int\n", 50)
+	m.run.appendStreamDelta(prefix)
+	m.onStreamDelta(0, false, start)
+	m.run.appendStreamDelta(strings.Repeat("var y int\n", 3))
+	m.onStreamDelta(len(prefix), false, start.Add(time.Millisecond))
+	if got := m.visibleStreamText(false, true); !strings.HasPrefix(got, "```\n") || strings.Contains(got, "var y") {
+		t.Fatalf("unexpected preview: %q", got)
 	}
 }

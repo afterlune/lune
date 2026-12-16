@@ -331,3 +331,11 @@ func TestInlineMarkdownTokenizationSafety(t *testing.T) {
 		t.Fatalf("expected stripped output to contain TUI.md, got %q", stripped)
 	}
 }
+
+func TestStreamingTableKeepsColumnPositions(t *testing.T) {
+	header := "| ID | Value |\n| --- | --- |\n| 1 | short |\n"
+	first := func(s string) string { return strings.Split(ansi.Strip(RenderStable(s, 64, testPalette())), "\n")[0] }
+	if a, b := first(header), first(header+"| considerably longer label | 2 |"); !strings.Contains(a, "Value") || a != b {
+		t.Fatalf("column shifted: %q -> %q", a, b)
+	}
+}

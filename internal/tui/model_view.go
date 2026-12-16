@@ -607,11 +607,8 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	// block appears (its layout depends on the whole message).
 	tailPreview := m.livePreviewUsesTail()
 	m.view.liveTailOnly = tailPreview
-	reasoningText := m.run.currentReasoningText
-	if tailPreview {
-		reasoningText = m.run.reasoningTail.RenderInput()
-	}
-	assistantText := m.visibleAssistantStreamText(tailPreview)
+	reasoningText := m.visibleStreamText(true, tailPreview)
+	assistantText := m.visibleStreamText(false, tailPreview)
 	var blocks []string
 	if reasoningText != "" && !m.run.reasoningLiveCollapsed {
 		blocks = append(blocks, renderStreamingEntry(TranscriptEntry{

@@ -92,7 +92,6 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 		m.finishToolRevealForInput(0)
 	case tea.KeyPressMsg:
-		m.finishStreamReveal()
 		if key := event.String(); key == "pgup" || key == "pgdown" {
 			m.finishToolRevealForInput(0)
 		} else {
@@ -103,7 +102,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			m.finishStreamReveal()
 			m.finishToolReveal()
 		}
-	case tea.PasteMsg, tea.WindowSizeMsg, tea.BackgroundColorMsg:
+	case tea.PasteMsg:
+		m.finishToolReveal()
+	case tea.WindowSizeMsg, tea.BackgroundColorMsg:
 		m.finishStreamReveal()
 		m.finishToolReveal()
 	}

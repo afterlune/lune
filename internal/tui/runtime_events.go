@@ -315,8 +315,11 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 				m.run.reasoningStartTime = time.Now()
 			}
 			m.run.thinking = true
-			m.run.appendReasoningDelta(event.Stream.Delta)
-			m.markStreamDirty()
+			if event.Stream.Delta != "" {
+				prev := len(m.run.currentReasoningText)
+				m.run.appendReasoningDelta(event.Stream.Delta)
+				m.onStreamDelta(prev, true, time.Now())
+			}
 
 		case "text_delta", "":
 			if m.run.currentReasoningText != "" {
@@ -326,8 +329,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 				m.run.thinking = false
 				prevLen := len(m.run.currentStreamText)
 				m.run.appendStreamDelta(event.Stream.Delta)
-				m.onStreamTextDelta(prevLen)
-				m.markStreamDirty()
+				m.onStreamDelta(prevLen, false, time.Now())
 			}
 		}
 

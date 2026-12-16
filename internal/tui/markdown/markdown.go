@@ -313,7 +313,7 @@ func renderWithCodeState(text string, width int, palette Palette, planStyle, sta
 				rowLines = append(rowLines, lines[i])
 				i++
 			}
-			tableLines := renderMarkdownTable(headerLine, rowLines, width, th)
+			tableLines := renderMarkdownTable(headerLine, rowLines, width, th, stableTail && (i >= len(lines)-1 || i == len(lines)-2 && lines[len(lines)-1] == ""))
 			result = append(result, tableLines...)
 			continue
 		}
@@ -672,7 +672,7 @@ func isTableDelimiterRow(line string) bool {
 }
 
 // renderMarkdownTable renders a clean, borderless horizontal-divider table.
-func renderMarkdownTable(headerLine string, rowLines []string, width int, th Palette) []string {
+func renderMarkdownTable(headerLine string, rowLines []string, width int, th Palette, streaming bool) []string {
 	headers := splitTableRow(headerLine)
 	numCols := len(headers)
 	if numCols == 0 {
@@ -716,6 +716,12 @@ func renderMarkdownTable(headerLine string, rowLines []string, width int, th Pal
 	const colGap = 2
 	totalGap := max(0, (numCols-1)*colGap)
 	availCols := max(numCols*4, width-totalGap)
+	// Keep column boundaries fixed until the table closes.
+	if streaming {
+		for i := range colWidths {
+			colWidths[i] = availCols / numCols
+		}
+	}
 
 	totalNatural := 0
 	for _, w := range colWidths {

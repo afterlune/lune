@@ -15,6 +15,9 @@ func (m *tuiModel) flushReasoningEntry() {
 	if m.run.currentReasoningText == "" {
 		return
 	}
+	if m.view.streamReveal.reasoning {
+		m.resetStreamReveal()
+	}
 	trimmed := strings.TrimSpace(m.run.currentReasoningText)
 	dur := time.Since(m.run.reasoningStartTime)
 	m.run.resetReasoning()
