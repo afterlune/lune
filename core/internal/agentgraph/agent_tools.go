@@ -28,24 +28,26 @@ type teamDispatchRequest struct {
 func askUserDefinition() model.FunctionTool {
 	parameters, _ := json.Marshal(map[string]any{
 		"type": "object", "properties": map[string]any{
-			"questions": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{
+			"questions": map[string]any{"type": "array", "minItems": 1, "description": "Prefer 1 and do not exceed 3 questions.", "items": map[string]any{
 				"type": "object", "properties": map[string]any{
 					"id":       map[string]any{"type": "string", "description": "Unique stable ID within this batch."},
 					"question": map[string]any{"type": "string", "description": "One concise question for the user."},
-					"options": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{
-						"label":       map[string]any{"type": "string"},
-						"description": map[string]any{"type": "string", "description": "A brief phrase that distinguishes this option."},
-						"recommended": map[string]any{"type": "boolean", "description": "Optional: whether this is a clear objective default choice for the user."},
+					"options": map[string]any{"type": "array", "description": "Provide 2-3 mutually exclusive choices. Put the recommended option first and set recommended: true on it. Do not include an \"Other\" option; the client adds a free-form answer automatically.", "items": map[string]any{"type": "object", "properties": map[string]any{
+						"label":       map[string]any{"type": "string", "description": "User-facing label (1-5 words)."},
+						"description": map[string]any{"type": "string", "description": "A brief phrase that distinguishes this option and explains its impact or tradeoff."},
+						"recommended": map[string]any{"type": "boolean", "description": "Optional: whether this is the recommended default choice; the UI preselects it."},
 					}, "required": []string{"label", "description"}, "additionalProperties": false}},
 				}, "required": []string{"id", "question", "options"}, "additionalProperties": false}},
 		}, "required": []string{"questions"}, "additionalProperties": false,
 	})
 	strict := true
 	return model.FunctionTool{
-		Name:        askUserToolName,
-		Description: "Ask the user for clarification or decisions when needed to proceed.",
-		Parameters:  parameters,
-		Strict:      &strict,
+		Name: askUserToolName,
+		Description: "Ask the user for clarification or decisions when needed to proceed. Use this instead of asking questions in plain text. " +
+			"In Plan mode, call it before presenting a plan when the request is vague, ambiguous, or conflicts with what you found or earlier user direction; " +
+			"when exploration or planning surfaces a new decision, tradeoff, risk, or requirement the user must own; or when a high-impact choice cannot be resolved by inspection.",
+		Parameters: parameters,
+		Strict:     &strict,
 	}
 }
 

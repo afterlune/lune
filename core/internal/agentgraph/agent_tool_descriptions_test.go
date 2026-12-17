@@ -14,7 +14,8 @@ func TestRuntimeToolDescriptionsRetainDecisionAndDispatchConstraints(t *testing.
 	}
 	want := map[string][]string{
 		"ask_user": {
-			"clarification", "decisions",
+			"clarification", "decisions", "plain text", "plan mode", "vague, ambiguous",
+			"new decision, tradeoff, risk, or requirement", "inspection",
 		},
 		"delegate_team": {
 			"independent tasks", "distinct deliverables", "task gives each member only its assignment",
@@ -44,13 +45,30 @@ func TestAskUserOptionDescriptionSchemaRequestsBriefText(t *testing.T) {
 	options := questionProperties["options"].(map[string]any)
 	optionItem := options["items"].(map[string]any)
 	optionProperties := optionItem["properties"].(map[string]any)
+	questionsDescription := questions["description"].(string)
+	if !strings.Contains(strings.ToLower(questionsDescription), "prefer 1") || !strings.Contains(strings.ToLower(questionsDescription), "exceed 3") {
+		t.Fatalf("ask_user questions schema should bound question count, got %q", questionsDescription)
+	}
+	optionsDescription := options["description"].(string)
+	for _, term := range []string{"2-3", "mutually exclusive", "recommended option first", "free-form"} {
+		if !strings.Contains(strings.ToLower(optionsDescription), term) {
+			t.Fatalf("ask_user options description %q is missing %q", optionsDescription, term)
+		}
+	}
 	description := optionProperties["description"].(map[string]any)["description"].(string)
 	if !strings.Contains(strings.ToLower(description), "brief phrase") {
 		t.Fatalf("ask_user option description schema should request concise text, got %q", description)
 	}
+	labelDescription := optionProperties["label"].(map[string]any)["description"].(string)
+	if !strings.Contains(strings.ToLower(labelDescription), "1-5 words") {
+		t.Fatalf("ask_user option label schema should bound label length, got %q", labelDescription)
+	}
 	recommended, ok := optionProperties["recommended"].(map[string]any)
 	if !ok || recommended["type"] != "boolean" {
 		t.Fatalf("ask_user option schema should include a boolean recommendation flag: %#v", optionProperties["recommended"])
+	}
+	if recommendedDescription := recommended["description"].(string); !strings.Contains(strings.ToLower(recommendedDescription), "preselect") {
+		t.Fatalf("ask_user recommended description should explain UI preselection, got %q", recommendedDescription)
 	}
 	required, ok := optionItem["required"].([]any)
 	if !ok || !containsAny(required, "label") || !containsAny(required, "description") {
