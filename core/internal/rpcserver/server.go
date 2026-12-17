@@ -68,12 +68,14 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 	if maxPermissionMode == "" {
 		maxPermissionMode = initialPermissionMode
 	}
-	if permissionRank(maxPermissionMode) < 0 {
+	if _, ok := client.PermissionProvider().Resolve(string(maxPermissionMode)); !ok {
 		return nil, errors.New("maximum permission mode is invalid")
 	}
-	if maxPermissionMode != "" && permissionRank(initialPermissionMode) > permissionRank(maxPermissionMode) {
-		initialPermissionMode = maxPermissionMode
+	initial, err := client.PermissionProvider().Restrict(string(initialPermissionMode), string(maxPermissionMode))
+	if err != nil {
+		return nil, err
 	}
+	initialPermissionMode = core.PermissionMode(initial)
 	return &Server{
 		core: client, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),

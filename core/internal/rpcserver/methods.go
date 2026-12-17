@@ -107,7 +107,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		}
 		return map[string]any{
 			"mode": string(mode), "defaultMode": string(c.server.initialPermissionMode),
-			"modes": allowedPermissionModes(c.server.maxPermissionMode), "maxMode": string(c.server.maxPermissionMode),
+			"modes": c.server.allowedPermissionModes(c.server.maxPermissionMode), "maxMode": string(c.server.maxPermissionMode),
 		}, nil
 	case "session.permission.set":
 		var params struct {
@@ -117,7 +117,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		mode, err := checkedPermissionMode(params.Mode, c.server.maxPermissionMode)
+		mode, err := c.server.checkedPermissionMode(params.Mode, c.server.maxPermissionMode)
 		if err != nil {
 			return nil, err
 		}
@@ -128,7 +128,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 	case "permission.get":
 		return map[string]any{
 			"mode":    string(c.server.core.PermissionMode()),
-			"modes":   allowedPermissionModes(c.server.maxPermissionMode),
+			"modes":   c.server.allowedPermissionModes(c.server.maxPermissionMode),
 			"maxMode": string(c.server.maxPermissionMode),
 		}, nil
 	case "permission.set":
@@ -139,7 +139,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		mode := core.PermissionMode(strings.TrimSpace(strings.ToLower(params.Mode)))
-		mode, modeErr := checkedPermissionMode(string(mode), c.server.maxPermissionMode)
+		mode, modeErr := c.server.checkedPermissionMode(string(mode), c.server.maxPermissionMode)
 		if modeErr != nil {
 			return nil, modeErr
 		}
@@ -272,7 +272,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			settings.PermissionMode = current.Settings.PermissionMode
 		}
 		if params.Settings.PermissionMode != nil && settings.PermissionMode != "" {
-			mode, modeErr := checkedPermissionMode(settings.PermissionMode, c.server.maxPermissionMode)
+			mode, modeErr := c.server.checkedPermissionMode(settings.PermissionMode, c.server.maxPermissionMode)
 			if modeErr != nil {
 				return nil, modeErr
 			}
@@ -689,44 +689,21 @@ func (c *connection) unsubscribe(id string) bool {
 	return true
 }
 
-func permissionRank(mode core.PermissionMode) int {
-	switch mode {
-	case core.PermissionReadOnly:
-		return 0
-	case core.PermissionWorkspace:
-		return 1
-	case core.PermissionAuto:
-		return 2
-	case core.PermissionFullAccess:
-		return 3
-	default:
-		return -1
-	}
-}
-
-func checkedPermissionMode(raw string, maxMode core.PermissionMode) (core.PermissionMode, *rpcError) {
-	mode := core.PermissionMode(strings.TrimSpace(strings.ToLower(raw)))
-	rank := permissionRank(mode)
-	if rank < 0 {
-		return "", &rpcError{Code: -32602, Message: "unknown permission mode"}
+func (s *Server) checkedPermissionMode(raw string, maxMode core.PermissionMode) (core.PermissionMode, *rpcError) {
+	p := s.core.PermissionProvider()
+	name := strings.TrimSpace(raw)
+	if _, ok := p.Resolve(name); !ok {
+		name = strings.ToLower(name)
+		if _, ok := p.Resolve(name); !ok {
+			return "", &rpcError{Code: -32602, Message: "unknown permission mode"}
+		}
 	}
 	if maxMode != "" {
-		maxRank := permissionRank(maxMode)
-		if maxRank >= 0 && rank > maxRank {
+		if v, err := p.Restrict(name, string(maxMode)); err != nil || v != name {
 			return "", &rpcError{Code: -32001, Message: "permission mode exceeds server maximum"}
 		}
 	}
-	return mode, nil
-}
-
-func cappedPermissionMode(mode, maxMode core.PermissionMode) core.PermissionMode {
-	if permissionRank(mode) < 0 {
-		mode = core.PermissionWorkspace
-	}
-	if maxMode != "" && permissionRank(maxMode) >= 0 && permissionRank(mode) > permissionRank(maxMode) {
-		return maxMode
-	}
-	return mode
+	return core.PermissionMode(name), nil
 }
 
 func (s *Server) sessionPermissionMode(ctx context.Context, sessionID, requested string) (core.PermissionMode, *rpcError) {
@@ -734,7 +711,7 @@ func (s *Server) sessionPermissionMode(ctx context.Context, sessionID, requested
 		return "", &rpcError{Code: -32602, Message: "sessionId is required"}
 	}
 	if strings.TrimSpace(requested) != "" {
-		return checkedPermissionMode(requested, s.maxPermissionMode)
+		return s.checkedPermissionMode(requested, s.maxPermissionMode)
 	}
 	saved, err := s.core.GetSession(ctx, sessionID)
 	if err != nil {
@@ -744,7 +721,11 @@ func (s *Server) sessionPermissionMode(ctx context.Context, sessionID, requested
 	if saved.Settings.PermissionMode != "" {
 		mode = core.PermissionMode(saved.Settings.PermissionMode)
 	}
-	mode = cappedPermissionMode(mode, s.maxPermissionMode)
+	capped, err := s.core.PermissionProvider().Restrict(string(mode), string(s.maxPermissionMode))
+	if err != nil {
+		return "", applicationError(err)
+	}
+	mode = core.PermissionMode(capped)
 	if saved.Settings.PermissionMode != string(mode) {
 		if err := s.core.SetSessionPermissionMode(ctx, sessionID, mode); err != nil {
 			return "", applicationError(err)
@@ -753,20 +734,12 @@ func (s *Server) sessionPermissionMode(ctx context.Context, sessionID, requested
 	return mode, nil
 }
 
-func allowedPermissionModes(maxMode core.PermissionMode) []string {
-	ordered := []core.PermissionMode{
-		core.PermissionReadOnly,
-		core.PermissionWorkspace,
-		core.PermissionAuto,
-		core.PermissionFullAccess,
-	}
-	maxRank := permissionRank(maxMode)
-	modes := make([]string, 0, len(ordered))
-	for _, m := range ordered {
-		if maxMode != "" && maxRank >= 0 && permissionRank(m) > maxRank {
-			break
+func (s *Server) allowedPermissionModes(maxMode core.PermissionMode) []string {
+	var modes []string
+	for _, m := range s.core.PermissionProvider().Modes() {
+		if _, err := s.checkedPermissionMode(m.Name, maxMode); err == nil {
+			modes = append(modes, m.Name)
 		}
-		modes = append(modes, string(m))
 	}
 	return modes
 }

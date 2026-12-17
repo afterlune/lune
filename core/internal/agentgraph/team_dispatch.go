@@ -3,6 +3,7 @@ package agentgraph
 import (
 	"context"
 	"fmt"
+	profiles "github.com/afterlune/lune/core/permissions"
 	"strings"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -183,13 +184,16 @@ func (a *Agent) enforceNarrowedBranchPermissions(parent, branch State, assignmen
 	if branch.PermissionOverride == "" {
 		branch.PermissionOverride = parent.PermissionOverride
 	} else {
-		childRank := permissionRank(branch.PermissionOverride)
-		if childRank < 0 {
+		provider := a.profiles()
+		if _, ok := provider.Resolve(branch.PermissionOverride); !ok {
 			return State{}, fmt.Errorf("subagent %q requested unknown permission mode %q", assignmentID, branch.PermissionOverride)
 		}
 		parentMode := a.permissionMode(parent)
-		parentRank := permissionRank(parentMode)
-		if parentRank >= 0 && childRank > parentRank {
+		if parentMode == "" {
+			parentMode = provider.DefaultMode()
+		}
+		capped, err := provider.Restrict(branch.PermissionOverride, parentMode)
+		if err != nil || capped != branch.PermissionOverride {
 			return State{}, fmt.Errorf("subagent %q cannot escalate permission mode from %q to %q", assignmentID, parentMode, branch.PermissionOverride)
 		}
 	}
@@ -212,19 +216,11 @@ func (a *Agent) enforceNarrowedBranchPermissions(parent, branch State, assignmen
 	return branch, nil
 }
 
-func permissionRank(mode string) int {
-	switch mode {
-	case "read-only":
-		return 0
-	case "workspace":
-		return 1
-	case "auto":
-		return 2
-	case "full-access":
-		return 3
-	default:
-		return -1
+func (a *Agent) profiles() profiles.Provider {
+	if p, ok := a.tools.(interface{ PermissionProvider() profiles.Provider }); ok {
+		return p.PermissionProvider()
 	}
+	return profiles.Default{}
 }
 
 func normalizeAllowedTools(tools []string) []string {
