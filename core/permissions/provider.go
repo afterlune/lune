@@ -76,3 +76,26 @@ func Validate(p Provider) error {
 	}
 	return nil
 }
+
+// Decision supplies the standard decision for each tool class.
+func Decision(name string, class tool.PermissionClass) tool.PermissionDecisionKind {
+	m, ok := (Default{}).Resolve(name)
+	if !ok {
+		return tool.PermissionDeny
+	}
+	if m.Unrestricted || class == tool.PermissionWorkspaceRead || class == tool.PermissionSessionControl {
+		return tool.PermissionAllow
+	}
+	switch class {
+	case tool.PermissionWorkspaceWrite:
+		if m.WriteWorkspace {
+			return tool.PermissionAllow
+		}
+		return tool.PermissionDeny
+	case tool.PermissionNetwork, tool.PermissionCommand:
+		if !m.WriteWorkspace {
+			return tool.PermissionDeny
+		}
+	}
+	return tool.PermissionRequireApproval
+}

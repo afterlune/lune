@@ -27,28 +27,16 @@ const (
 
 // PermissionModes returns the supported permission modes in UI order.
 func PermissionModes() []PermissionMode {
-	return []PermissionMode{
-		PermissionModeReadOnly,
-		PermissionModeWorkspace,
-		PermissionModeAuto,
-		PermissionModeFullAccess,
+	var modes []PermissionMode
+	for _, m := range (profiles.Default{}).Modes() {
+		modes = append(modes, PermissionMode(m.Name))
 	}
+	return modes
 }
 
-// PermissionModeDescription returns the user-facing explanation for a mode.
 func PermissionModeDescription(mode PermissionMode) string {
-	switch mode {
-	case PermissionModeReadOnly:
-		return "Read files and run isolated read-only commands; block writes and network tools"
-	case PermissionModeWorkspace:
-		return "Read host files and edit the workspace. Ask for network access or external edits."
-	case PermissionModeAuto:
-		return "Read host files and edit the workspace. Auto-review network access and external edits."
-	case PermissionModeFullAccess:
-		return "Allow registered tools and current-user files without prompts; extremely dangerous commands remain blocked"
-	default:
-		return ""
-	}
+	m, _ := (profiles.Default{}).Resolve(string(mode))
+	return m.Description
 }
 
 // AutoReviewDecision is the model's structured verdict for an auto-review check.
@@ -663,42 +651,11 @@ func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode
 }
 
 func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) permissionDisposition {
-	if class == model.ToolPermissionSessionControl && (mode == PermissionModeReadOnly || mode == PermissionModeWorkspace || mode == PermissionModeAuto || mode == PermissionModeFullAccess) {
+	switch profiles.Decision(string(mode), publictool.PermissionClass(class)) {
+	case publictool.PermissionAllow:
 		return permissionAllowed
-	}
-	switch mode {
-	case PermissionModeReadOnly:
-		switch class {
-		case model.ToolPermissionWorkspaceRead:
-			return permissionAllowed
-		case model.ToolPermissionCommand, model.ToolPermissionWorkspaceWrite, model.ToolPermissionNetwork:
-			return permissionDenied
-		default:
-			// Unclassified tools prompt for approval
-			return permissionNeedsApproval
-		}
-	case PermissionModeWorkspace:
-		switch class {
-		case model.ToolPermissionWorkspaceRead, model.ToolPermissionWorkspaceWrite:
-			return permissionAllowed
-		case model.ToolPermissionCommand, model.ToolPermissionNetwork:
-			return permissionNeedsApproval
-		default:
-			// Unclassified tools prompt for approval
-			return permissionNeedsApproval
-		}
-	case PermissionModeAuto:
-		switch class {
-		case model.ToolPermissionWorkspaceRead, model.ToolPermissionWorkspaceWrite:
-			return permissionAllowed
-		case model.ToolPermissionCommand, model.ToolPermissionNetwork:
-			return permissionNeedsApproval
-		default:
-			// Unclassified tools prompt for approval (requires interactive approval)
-			return permissionNeedsApproval
-		}
-	case PermissionModeFullAccess:
-		return permissionAllowed
+	case publictool.PermissionRequireApproval:
+		return permissionNeedsApproval
 	default:
 		return permissionDenied
 	}
