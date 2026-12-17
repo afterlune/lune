@@ -108,7 +108,7 @@ func TestAgentGraphResponseTextReachesMainRequestsAndSkipsSubagentsAndCompaction
 		Input:        model.NewResponseInputItems(historyItems...),
 		Text:         wantText,
 	}, CompactionOptions{
-		ContextWindow:       2400,
+		ContextWindow:       40000,
 		ReserveOutputTokens: 100,
 		Force:               true,
 		Reason:              "manual",

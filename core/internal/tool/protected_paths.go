@@ -286,6 +286,10 @@ func newSensitiveCredentialMatcher() sensitiveCredentialMatcher {
 	for _, h := range homeRoots {
 		rootCandidates = append(rootCandidates,
 			filepath.Join(h, ".ssh"),
+			filepath.Join(h, ".codex", "auth.json"),
+			filepath.Join(h, ".git-credentials"),
+			filepath.Join(h, ".config", "gh", "hosts.yml"),
+			filepath.Join(h, ".npmrc"),
 			filepath.Join(h, ".pgpass"),
 			filepath.Join(h, ".my.cnf"),
 			filepath.Join(h, ".aws"),
@@ -299,6 +303,9 @@ func newSensitiveCredentialMatcher() sensitiveCredentialMatcher {
 	for _, l := range userLuneRoots {
 		rootCandidates = append(rootCandidates,
 			filepath.Join(l, "config.json"),
+			filepath.Join(l, "settings.db"),
+			filepath.Join(l, "settings.db-wal"),
+			filepath.Join(l, "settings.db-shm"),
 			filepath.Join(l, "model-credentials"),
 			filepath.Join(l, "auth.json"),
 			filepath.Join(l, "credentials.json"),

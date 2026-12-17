@@ -278,3 +278,16 @@ func hasArgPair(args []string, a, b string) bool {
 	}
 	return false
 }
+
+func TestFullAccessNullDeviceAfterRootBind(t *testing.T) {
+	ws := t.TempDir()
+	args, err := buildBwrapArgs("/usr/bin/lune-sandbox", publictool.CommandRequest{
+		Workspace: ws, Command: "echo ok >/dev/null", Sandbox: publictool.SandboxPolicy{PermissionMode: "full-access", Workspace: ws, Network: true},
+	}, resolvedSandboxPaths{Workspace: ws, TempDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "--bind / / --dev-bind /dev/null /dev/null") {
+		t.Fatalf("missing writable null device after root mount: %q", args)
+	}
+}

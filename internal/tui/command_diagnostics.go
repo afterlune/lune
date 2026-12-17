@@ -198,7 +198,7 @@ func (m *tuiModel) renderContextDiagnostics() string {
 		lines = append(lines, "- MCP Servers: None active")
 	}
 	if m.planMode {
-		lines = append(lines, "- Plan Mode: Active (workspace writes blocked; commands require read-only offline OS sandbox)")
+		lines = append(lines, "- Plan Mode: Active (selected permissions apply)")
 	} else {
 		lines = append(lines, "- Plan Mode: Inactive (all permitted tools available)")
 	}

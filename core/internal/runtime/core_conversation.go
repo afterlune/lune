@@ -82,11 +82,11 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string, planning bool
 		settings.ModelProfile, settings.ReasoningEffort = lead.Profile, lead.Effort
 		budgetSettings = roleBudgetSettings(settings, lead)
 	}
-	effective, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, budgetSettings)
+	profile, _ := snap.models.Profile(settings.ModelProfile)
+	effective, err := modelBudget(snap.taskDefaults, budgetSettings, profile.ContextWindow)
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}
-	profile, _ := snap.models.Profile(settings.ModelProfile)
 	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
 	if !ok {
 		return agentgraph.CompactionResult{}, fmt.Errorf("provider %q is not configured", profile.Provider)
@@ -102,6 +102,9 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string, planning bool
 		ContextWindow: effective.ContextWindow, ReserveOutputTokens: effective.ReserveOutputTokens,
 		AutoCompact: effective.AutoCompact, AutoCompactThreshold: effective.AutoCompactThreshold,
 		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction && !providerConfig.LocalCompactionOnly,
+	}
+	if compactOptions.ContextWindow > 0 && model.EstimateInputTokens(model.ModelRequest{Input: modelContext}) >= compactOptions.ContextWindow-compactOptions.ReserveOutputTokens {
+		compactOptions.ServerCompaction = false
 	}
 	taskID, err := c.beginManualCompaction(ctx, sessionID, settings, profile, compactOptions, saved)
 	if err != nil {
@@ -246,4 +249,32 @@ func workingContext(saved Session, key string, transcript *model.ResponseInput) 
 		return transcript, nil
 	}
 	return model.NewResponseInputItems(portable...), nil
+}
+
+// EstimateSessionContext estimates the history that will follow a profile switch.
+// The model node adds the next message, tools and instructions before dispatch.
+func (c *Core) EstimateSessionContext(saved Session, profileID string) (int64, error) {
+	snap := c.currentConfig()
+	if snap == nil {
+		return 0, errors.New("missing configuration")
+	}
+	profile, ok := snap.models.Profile(profileID)
+	if !ok {
+		return 0, errors.New("unknown profile")
+	}
+	provider, ok := snap.models.ProviderConfig(profile.Provider)
+	if !ok {
+		return 0, errors.New("unknown provider")
+	}
+	var history model.ResponseInput
+	if hasSessionHistory(saved.History) {
+		if err := json.Unmarshal(saved.History, &history); err != nil {
+			return 0, err
+		}
+	}
+	input, err := workingContext(saved, modelContextKey(profile.Provider, profile.Model, provider), &history)
+	if err != nil {
+		return 0, err
+	}
+	return model.EstimateInputTokens(model.ModelRequest{Input: input}), nil
 }

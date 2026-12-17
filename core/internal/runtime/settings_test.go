@@ -135,7 +135,7 @@ func TestCoreTeamTreeLimitPrecedence(t *testing.T) {
 	}
 }
 
-func TestModelProfileContextWindowIsUsedAfterSessionAndProjectSettings(t *testing.T) {
+func TestModelWindowUsesProfileBeforeProjectAndHonorsLowerSessionLimit(t *testing.T) {
 	for _, test := range []struct {
 		name          string
 		projectWindow int64
@@ -143,7 +143,9 @@ func TestModelProfileContextWindowIsUsedAfterSessionAndProjectSettings(t *testin
 		wantWindow    int64
 	}{
 		{name: "profile fallback", wantWindow: 96000},
-		{name: "project override", projectWindow: 32000, wantWindow: 32000},
+		{name: "smaller global fallback", projectWindow: 32000, wantWindow: 96000},
+		{name: "larger global fallback", projectWindow: 1000000, wantWindow: 96000},
+		{name: "session capped", sessionWindow: 1000000, wantWindow: 96000},
 		{name: "session override", projectWindow: 32000, sessionWindow: 16000, wantWindow: 16000},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -624,4 +626,20 @@ func mustSettingsTaskInput(t *testing.T, text string) TaskInput {
 func writeCompletedResponseSSE(w http.ResponseWriter, modelName string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	_, _ = fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"done\",\"object\":\"response\",\"status\":\"completed\",\"model\":%q,\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}]}}\n\n", modelName)
+}
+
+func TestWindowForModelSwitch(t *testing.T) {
+	d := ContextDefaults{ContextWindow: 1_000_000}
+	session, role := int64(900_000), int64(128_000)
+	for _, capacity := range []int64{1_000_000, 272_000, 128_000, 1_000_000} {
+		if got := d.WindowFor(capacity); got != capacity {
+			t.Fatalf("capacity %d got %d", capacity, got)
+		}
+		if got := d.WindowFor(capacity, &session, &role); got != role {
+			t.Fatalf("capacity %d role got %d", capacity, got)
+		}
+	}
+	if d.WindowFor(0) != d.ContextWindow {
+		t.Fatal("missing fallback")
+	}
 }

@@ -41,6 +41,7 @@ type rawProviderModel struct {
 	DisplayNameCamel     string   `json:"displayName"`
 	Name                 string   `json:"name"`
 	ContextWindow        int64    `json:"context_window"`
+	ContextLength        int64    `json:"context_length"`
 	ContextWindowCamel   int64    `json:"contextWindow"`
 	MaxOutputTokens      int64    `json:"max_output_tokens"`
 	MaxOutputTokensCamel int64    `json:"maxOutputTokens"`
@@ -365,6 +366,9 @@ func fetchOrderedModels(ctx context.Context, client *http.Client, protocol, base
 				ctxWin := item.ContextWindow
 				if ctxWin == 0 {
 					ctxWin = item.ContextWindowCamel
+				}
+				if ctxWin <= 0 {
+					ctxWin = max(0, item.ContextLength)
 				}
 				maxOut := item.MaxOutputTokens
 				if maxOut == 0 {

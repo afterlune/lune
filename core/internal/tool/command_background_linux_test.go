@@ -107,7 +107,19 @@ func main() {
 	identity := publictool.CallIdentity{SessionID: "service-session", ExecutionID: "first-execution", AgentID: "lead", InvocationID: "start-service"}
 	ctx := WithPermissionMode(publictool.WithCallIdentity(context.Background(), identity), string(PermissionModeWorkspace))
 	command := fmt.Sprintf("%s run server.go %d", shellQuote(goPath), port)
-	arguments, err := json.Marshal(map[string]any{"command": command, "background": true, "yield_time_ms": 1000})
+	arguments, err := json.Marshal(map[string]any{"command": command, "background": true, "yield_time_ms": 1000, "sandbox_permissions": "network", "justification": "Serve the loopback health check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The host must be able to reach the service outside the offline namespace.
+	registry, err := NewDefaultRegistry(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetCommandToolchainPaths([]string{filepath.Dir(filepath.Dir(goPath))})
+	registry.SetPermissionApprovalDecisionHandler(func(context.Context, PermissionRequest) ApprovalDecision { return ApprovalAllowOnce })
+	_, ctx, err = registry.authorizedTool(ctx, "command", arguments)
 	if err != nil {
 		t.Fatal(err)
 	}

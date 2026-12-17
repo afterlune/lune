@@ -132,6 +132,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 	case exportResultMsg:
 		return m.handleExportResult(msg)
 	case catalogRefreshedMsg:
+		if !m.run.running {
+			m.refreshMainContextWindow()
+		}
 		if msg.err != nil {
 			m.addSystemEntry("Some model lists could not refresh. Using cached models where available.")
 		}

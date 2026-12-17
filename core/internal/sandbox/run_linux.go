@@ -110,7 +110,7 @@ func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir
 	if err := validateReadOnlySandboxPolicy(policy); err != nil {
 		return err
 	}
-	if policy.ReadOnlyWorkspace && !mountNSActive && len(policy.DeniedReadPaths) > 0 {
+	if !mountNSActive && len(policy.DeniedReadPaths) > 0 {
 		if err := ensureLandlockDoesNotExposeDenied(workspace, policy.Grants, policy.DeniedReadPaths); err != nil {
 			return err
 		}

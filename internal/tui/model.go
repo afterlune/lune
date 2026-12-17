@@ -203,30 +203,17 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	}
 	m.usage.resetCompaction()
 	m.usage.clearLastRequest()
-	m.usage.setContextWindow(0)
-	contextWindowConfigured := false
-	if m.orchestrator.Enabled {
-		if role := m.orchestrator.Lead(m.planMode); role.ContextWindow != nil && *role.ContextWindow > 0 {
-			m.usage.setContextWindow(*role.ContextWindow)
-			contextWindowConfigured = true
-		}
-	}
-	if !contextWindowConfigured && saved.Settings.ContextWindow != nil {
-		m.usage.setContextWindow(*saved.Settings.ContextWindow)
-		contextWindowConfigured = true
-	} else if !contextWindowConfigured && m.client != nil {
-		if projectContext := m.client.ProjectContextDefaults().ContextWindow; projectContext > 0 {
-			m.usage.setContextWindow(projectContext)
-			contextWindowConfigured = true
-		}
-	}
-	if last, ok := latestLeadUsageRecord(saved.UsageRequests); ok {
+	m.usage.setContextWindow(m.resolvedWindow(saved.Settings))
+	contextWindowConfigured := m.usage.contextWindow > 0
+	if last, ok := latestLeadUsageRecord(saved.UsageRequests); ok && (last.ModelProfile == "" || last.ModelProfile == m.activeProfile()) {
 		window := int64(0)
 		if !contextWindowConfigured {
 			window = last.ContextWindow
 		}
 		m.usage.applyLeadRequest(last.Usage.InputTokens, last.Usage.InputTokensDetails.CachedTokens,
 			last.EstimatedInputTokens, window, last.RequestID, last.RequestAttempt, last.RequestChanges)
+	} else if m.client != nil && len(saved.History) > 0 {
+		m.usage.estimatedInputTokens, _ = m.client.EstimateSessionContext(saved, m.activeProfile())
 	}
 	if m.usage.contextWindow <= 0 {
 		m.usage.setContextWindow(m.modelProfileContextWindow(m.activeProfile()))
@@ -252,24 +239,38 @@ func (m *tuiModel) restoreTranscript(saved core.Session) {
 	m.refreshViewportContent()
 }
 
+func (m *tuiModel) resolvedWindow(s core.SessionSettings) int64 {
+	var role *int64
+	if m.orchestrator.Enabled {
+		role = m.orchestrator.Lead(m.planMode).ContextWindow
+	}
+	var defaults core.ContextDefaults
+	if m.client != nil {
+		defaults = m.client.ProjectContextDefaults()
+	}
+	return defaults.WindowFor(m.modelProfileContextWindow(m.activeProfile()), s.ContextWindow, role)
+}
+
 func (m *tuiModel) refreshMainContextWindow() {
 	m.selectMainSpeed()
-	m.usage.setContextWindow(0)
-	if m.orchestrator.Enabled {
-		if role := m.orchestrator.Lead(m.planMode); role.ContextWindow != nil && *role.ContextWindow > 0 {
-			m.usage.setContextWindow(*role.ContextWindow)
-		}
+	var saved core.Session
+	if m.client != nil && m.sessionID != "" {
+		saved, _ = m.client.GetSession(context.Background(), m.sessionID)
 	}
-	if m.usage.contextWindow <= 0 && m.client != nil {
-		if saved, err := m.client.GetSession(context.Background(), m.sessionID); err == nil && saved.Settings.ContextWindow != nil && *saved.Settings.ContextWindow > 0 {
-			m.usage.setContextWindow(*saved.Settings.ContextWindow)
+	previous := m.usage.contextWindow
+	m.usage.setContextWindow(m.resolvedWindow(saved.Settings))
+	if saved.ID != "" && !m.run.running {
+		main := m.ensureAgentMetrics("lead")
+		if main.ModelProfile != m.activeProfile() || previous != m.usage.contextWindow {
+			if n, err := m.client.EstimateSessionContext(saved, m.activeProfile()); err == nil {
+				m.usage.clearLastRequest()
+				m.usage.estimatedInputTokens = n
+				d := m.compactionDefaults(saved.Settings)
+				if w := m.usage.contextWindow; w > 0 && n > 0 && d.AutoCompact && n >= compactionThresholdTokens(w, d.ReserveOutputTokens, d.AutoCompactThreshold) {
+					m.addSystemEntry(fmt.Sprintf("Estimated history %s · %s context · will compact before sending.", formatTokens(n), formatTokens(w)))
+				}
+			}
 		}
-		if m.usage.contextWindow <= 0 {
-			m.usage.setContextWindow(m.client.ProjectContextDefaults().ContextWindow)
-		}
-	}
-	if m.usage.contextWindow <= 0 {
-		m.usage.setContextWindow(m.modelProfileContextWindow(m.activeProfile()))
 	}
 	if main := m.ensureAgentMetrics("lead"); main != nil {
 		main.ContextWindow = m.usage.contextWindow

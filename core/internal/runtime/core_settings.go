@@ -256,14 +256,14 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 	settings.ReasoningEffort = effort
 	if o := settings.Orchestrator; o.Enabled {
 		for _, role := range []RoleModel{o.Planning, o.Execution, o.Subagent} {
-			profile, ok := models.Profile(role.Profile)
+			_, ok := models.Profile(role.Profile)
 			if !ok {
 				return SessionSettings{}, fmt.Errorf("unknown Orchestrator profile %q", role.Profile)
 			}
 			if !validEffort(role.Effort) {
 				return SessionSettings{}, fmt.Errorf("unsupported Orchestrator reasoning effort %q", role.Effort)
 			}
-			if err := validateRoleBudget(role, profile); err != nil {
+			if err := validateRoleBudget(role); err != nil {
 				return SessionSettings{}, err
 			}
 		}
@@ -285,10 +285,9 @@ func (c *Core) normalizeSessionSettings(settings SessionSettings) (SessionSettin
 }
 
 // roleBudgetSettings layers one role's budget overrides over the session
-// settings, so a role value wins over the session value, which wins over the
-// project default.
+// settings. An explicit role window can only tighten the session limit.
 func roleBudgetSettings(settings SessionSettings, role RoleModel) SessionSettings {
-	if role.ContextWindow != nil {
+	if role.ContextWindow != nil && (settings.ContextWindow == nil || *settings.ContextWindow <= 0 || *role.ContextWindow < *settings.ContextWindow) {
 		settings.ContextWindow = role.ContextWindow
 	}
 	if role.AutoCompact != nil {
@@ -300,13 +299,10 @@ func roleBudgetSettings(settings SessionSettings, role RoleModel) SessionSetting
 	return settings
 }
 
-func validateRoleBudget(role RoleModel, profile model.ModelProfile) error {
+func validateRoleBudget(role RoleModel) error {
 	if role.ContextWindow != nil {
 		if *role.ContextWindow <= 0 {
 			return errors.New("Orchestrator role contextWindow must be positive")
-		}
-		if profile.ContextWindow > 0 && *role.ContextWindow > profile.ContextWindow {
-			return fmt.Errorf("Orchestrator role contextWindow %d exceeds model profile context window %d", *role.ContextWindow, profile.ContextWindow)
 		}
 	}
 	if role.AutoCompactThreshold != nil && (math.IsNaN(*role.AutoCompactThreshold) || math.IsInf(*role.AutoCompactThreshold, 0) ||
@@ -334,12 +330,14 @@ func normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, settings Sessio
 		*settings.AutoCompactThreshold <= 0 || *settings.AutoCompactThreshold > 1) {
 		return SessionSettings{}, errors.New("autoCompactThreshold override must be greater than 0 and at most 1")
 	}
-	if _, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, settings); err != nil {
+	profile, _ := snap.models.Profile(settings.ModelProfile)
+	if _, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow); err != nil {
 		return SessionSettings{}, err
 	}
 	if o := settings.Orchestrator; o.Enabled {
 		for _, role := range []RoleModel{o.Planning, o.Execution, o.Subagent} {
-			if _, err := resolveTaskSettingsFromDefaults(snap.taskDefaults, roleBudgetSettings(settings, role)); err != nil {
+			profile, _ := snap.models.Profile(role.Profile)
+			if _, err := modelBudget(snap.taskDefaults, roleBudgetSettings(settings, role), profile.ContextWindow); err != nil {
 				return SessionSettings{}, fmt.Errorf("Orchestrator role %q: %w", role.Profile, err)
 			}
 		}
@@ -559,4 +557,24 @@ func (c *Core) SetPermissionMode(mode PermissionMode) error {
 		return errors.New("core is nil")
 	}
 	return c.registry.SetPermissionMode(tool.PermissionMode(mode))
+}
+
+// WindowFor applies explicit limits to a model's capacity. The global window
+// is a fallback for catalogs that don't report a capacity.
+func (d ContextDefaults) WindowFor(capacity int64, limits ...*int64) int64 {
+	for _, limit := range limits {
+		if limit != nil && *limit > 0 && (capacity <= 0 || *limit < capacity) {
+			capacity = *limit
+		}
+	}
+	if capacity > 0 {
+		return capacity
+	}
+	return d.ContextWindow
+}
+
+func modelBudget(defaults taskSettings, settings SessionSettings, capacity int64) (taskSettings, error) {
+	window := (ContextDefaults{ContextWindow: defaults.ContextWindow}).WindowFor(capacity, settings.ContextWindow)
+	settings.ContextWindow = &window
+	return resolveTaskSettingsFromDefaults(defaults, settings)
 }

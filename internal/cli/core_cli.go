@@ -369,7 +369,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 				}
 				planMode = true
 				permissions.plan = true
-				fmt.Fprintln(stdout, "Switched to Plan mode (read-only tools).")
+				fmt.Fprintln(stdout, "Switched to Plan mode (selected permissions apply).")
 			} else {
 				planMode = false
 				permissions.plan = false

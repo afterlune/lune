@@ -98,14 +98,14 @@ func killProcessGroup(pid int) error {
 }
 
 func validateReadOnlySandboxPolicy(policy publictool.SandboxPolicy) error {
-	if !policy.ReadOnlyWorkspace {
+	if !policy.ReadOnlyWorkspace && !policy.HostReadOnly {
 		return nil
 	}
 	if policy.PermissionMode == "full-access" {
 		return errors.New("read-only workspace cannot run in full-access sandbox mode")
 	}
 	for _, grant := range policy.Grants {
-		if grant.Access == publictool.PathReadWrite {
+		if policy.ReadOnlyWorkspace && grant.Access == publictool.PathReadWrite {
 			return fmt.Errorf("read-write path grant %q is forbidden when workspace is read-only", grant.Path)
 		}
 	}

@@ -213,12 +213,20 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 			})
 			useServerCompaction = false
 		}
+		// Server compaction cannot rescue an oversized first request.
+		if useServerCompaction {
+			estimated := model.EstimateInputTokens(request)
+			if state.ToolRounds == 0 && estimated >= compactionThreshold || estimated > state.ContextWindow-state.ReserveOutputTokens {
+				useServerCompaction = false
+			}
+		}
 		if useServerCompaction {
 			request.ContextManagement = []model.ContextManagementItem{{Type: "compaction", CompactThreshold: compactionThreshold}}
 			serverCompactionRequested = true
 		} else {
 			var compacted bool
-			state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", false)
+			localPreflight := state.ServerCompaction && !state.ServerCompactionFallback
+			state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", localPreflight)
 			forkCachePrefixValid = !compacted
 			if compacted {
 				state.TeamForked = false
@@ -233,6 +241,12 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		}
 	}
 
+	if state.ContextWindow > 0 {
+		usable := state.ContextWindow - state.ReserveOutputTokens
+		if estimate := model.EstimateInputTokens(request); estimate > usable {
+			return a.failTask(state, fmt.Errorf("estimated input %d tokens exceeds %s input budget %d; use /compact or choose a larger model", estimate, activeModel, usable))
+		}
+	}
 	a.options.Logger.InfoContext(ctx, "agent model request started",
 		"agent_id", state.AgentID,
 		"provider", state.Provider,

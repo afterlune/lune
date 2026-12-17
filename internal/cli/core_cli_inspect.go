@@ -314,13 +314,20 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 		fmt.Fprintln(stdout, "  MCP Servers: None active")
 	}
 	if planMode {
-		fmt.Fprintln(stdout, "  Plan Mode:   Active (restricted to read-only tools)")
+		fmt.Fprintln(stdout, "  Plan Mode:   Active (planning instructions, selected permissions)")
 	} else {
 		fmt.Fprintln(stdout, "  Plan Mode:   Inactive (all permitted tools available)")
 	}
 
 	// Session token usage and the last model request's context budget.
 	if s, err := client.GetSession(ctx, sessionID); err == nil {
+		if o := s.Settings.Orchestrator; o.Enabled {
+			role := o.Lead(planMode)
+			s.Settings.ModelProfile = role.Profile
+			if role.ContextWindow != nil && (s.Settings.ContextWindow == nil || *role.ContextWindow < *s.Settings.ContextWindow) {
+				s.Settings.ContextWindow = role.ContextWindow
+			}
+		}
 		contextWindow := configuredContextWindow(client, s, model)
 		if contextWindow > 0 {
 			fmt.Fprintf(stdout, "\nContext Window:\n  Configured:  %s tokens\n", compactCLITokens(contextWindow))
@@ -346,20 +353,17 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 }
 
 func configuredContextWindow(client cliCore, saved core.Session, model string) int64 {
-	if saved.Settings.ContextWindow != nil {
-		return *saved.Settings.ContextWindow
-	}
-	if configured := client.ProjectContextDefaults().ContextWindow; configured > 0 {
-		return configured
-	}
+	var capacity int64
 	for _, profile := range client.ListModelProfiles() {
-		if profile.Profile == saved.Settings.ModelProfile || profile.Model == model {
-			if profile.ContextWindow > 0 {
-				return profile.ContextWindow
-			}
+		if profile.Profile == saved.Settings.ModelProfile || saved.Settings.ModelProfile == "" && profile.Model == model {
+			capacity = profile.ContextWindow
+			break
 		}
 	}
-	if last, ok := latestMainUsage(saved); ok {
+	if w := client.ProjectContextDefaults().WindowFor(capacity, saved.Settings.ContextWindow); w > 0 {
+		return w
+	}
+	if last, ok := latestMainUsage(saved); ok && last.ModelProfile == saved.Settings.ModelProfile {
 		return last.ContextWindow
 	}
 	return 0

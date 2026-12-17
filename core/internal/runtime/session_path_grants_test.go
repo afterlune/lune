@@ -13,8 +13,9 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-func TestExternalReadApprovalPersistsAndIsReusedByRuntime(t *testing.T) {
+func TestExternalSpillReadApprovalPersistsAndIsReusedByRuntime(t *testing.T) {
 	workspace, stateDir, external := canonicalTestDir(t), canonicalTestDir(t), canonicalTestDir(t)
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", external)
 	file := filepath.Join(external, "private.txt")
 	if err := os.WriteFile(file, []byte("approved content"), 0o600); err != nil {
 		t.Fatal(err)

@@ -70,12 +70,12 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
-	planMode := PlanModeFromContext(ctx)
+	planMode := restrictCredentialReads(ctx)
 	var credMatcher sensitiveCredentialMatcher
 	if planMode {
 		credMatcher = newSensitiveCredentialMatcher()
 		if matched, ok := credMatcher.Matches(resolved.absolute, true); ok {
-			return Result{Err: fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed in Plan mode", args.Path, matched)}
+			return Result{Err: fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed with the current permissions", args.Path, matched)}
 		}
 	}
 	root, closeRoot, baseRelative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathRead)

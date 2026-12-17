@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 
 	core "github.com/afterlune/lune/core"
@@ -96,29 +97,19 @@ func (m *tuiModel) compactionSettingsLabel() string {
 	if m.client == nil {
 		return ""
 	}
-	defaults := m.client.ProjectContextDefaults()
-	if m.orchestrator.Enabled {
-		role := m.orchestrator.Lead(m.planMode)
-		if role.ContextWindow != nil && *role.ContextWindow > 0 {
-			defaults.ContextWindow = *role.ContextWindow
-		}
-		if role.AutoCompact != nil {
-			defaults.AutoCompact = *role.AutoCompact
-		}
-		if role.AutoCompactThreshold != nil {
-			defaults.AutoCompactThreshold = *role.AutoCompactThreshold
-		}
+	var settings core.SessionSettings
+	if m.sessionID != "" {
+		saved, _ := m.client.GetSession(context.Background(), m.sessionID)
+		settings = saved.Settings
 	}
+	defaults := m.compactionDefaults(settings)
 	if !defaults.AutoCompact {
 		return "off"
 	}
 	ratio := defaults.AutoCompactThreshold
-	if ratio <= 0 {
-		ratio = core.DefaultAutoCompactThreshold
-	}
-	window := defaults.ContextWindow
+	window := m.usage.contextWindow
 	if window <= 0 {
-		window = m.usage.contextWindow
+		window = defaults.ContextWindow
 	}
 	threshold := compactionThresholdTokens(window, defaults.ReserveOutputTokens, ratio)
 	return fmt.Sprintf("on at %.0f%% (%s tokens)", ratio*100, formatTokens(threshold))
@@ -136,4 +127,30 @@ func compactionThresholdTokens(window, reserve int64, ratio float64) int64 {
 		return 1
 	}
 	return threshold
+}
+
+func (m *tuiModel) compactionDefaults(settings core.SessionSettings) core.ContextDefaults {
+	d := m.client.ProjectContextDefaults()
+	if settings.ReserveOutputTokens != nil {
+		d.ReserveOutputTokens = *settings.ReserveOutputTokens
+	}
+	if settings.AutoCompact != nil {
+		d.AutoCompact = *settings.AutoCompact
+	}
+	if settings.AutoCompactThreshold != nil {
+		d.AutoCompactThreshold = *settings.AutoCompactThreshold
+	}
+	if m.orchestrator.Enabled {
+		role := m.orchestrator.Lead(m.planMode)
+		if role.AutoCompact != nil {
+			d.AutoCompact = *role.AutoCompact
+		}
+		if role.AutoCompactThreshold != nil {
+			d.AutoCompactThreshold = *role.AutoCompactThreshold
+		}
+	}
+	if d.AutoCompactThreshold <= 0 {
+		d.AutoCompactThreshold = core.DefaultAutoCompactThreshold
+	}
+	return d
 }

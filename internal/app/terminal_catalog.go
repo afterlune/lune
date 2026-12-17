@@ -92,7 +92,7 @@ func (cat *terminalCatalog) apply(c *model.Config) {
 				if profile.DisplayName == "" {
 					profile.DisplayName = m.DisplayName
 				}
-				if profile.ContextWindow == 0 {
+				if profile.ContextWindow == 0 || m.ContextWindow > 0 && m.ContextWindow < profile.ContextWindow {
 					profile.ContextWindow = m.ContextWindow
 				}
 				if profile.MaxOutputTokens == 0 {

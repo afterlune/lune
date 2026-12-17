@@ -412,24 +412,14 @@ func formatPercent(ratio float64) string {
 	return strconv.FormatFloat(percent, 'f', -1, 64) + "%"
 }
 
-// defaultContextWindow mirrors Core precedence for an inherited budget: session
-// override, then project default, then the profile's own window.
 func (p *orchestratorPicker) defaultContextWindow(role core.RoleModel) int64 {
-	if p.session.ContextWindow != nil && *p.session.ContextWindow > 0 {
-		return *p.session.ContextWindow
-	}
-	if p.defaults.ContextWindow > 0 {
-		return p.defaults.ContextWindow
-	}
-	if option, ok := p.option(role.Profile); ok {
-		return option.ContextWindow
-	}
-	return 0
+	option, _ := p.option(role.Profile)
+	return p.defaults.WindowFor(option.ContextWindow, p.session.ContextWindow, role.ContextWindow)
 }
 
 func (p *orchestratorPicker) contextLabel(role core.RoleModel) (string, bool) {
 	if role.ContextWindow != nil {
-		return formatTokenCount(*role.ContextWindow), false
+		return formatTokenCount(p.defaultContextWindow(role)), false
 	}
 	if window := p.defaultContextWindow(role); window > 0 {
 		return formatTokenCount(window), true

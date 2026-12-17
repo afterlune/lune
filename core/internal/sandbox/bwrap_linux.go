@@ -74,8 +74,8 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		args = append(args, "--unshare-net")
 	}
 	if request.Sandbox.HostReadOnly {
-		if !request.Sandbox.ReadOnlyWorkspace || request.Sandbox.Network {
-			return nil, errors.New("host read access requires offline read-only isolation")
+		if request.Sandbox.PermissionMode != "workspace" || (request.Sandbox.ReadOnlyWorkspace && request.Sandbox.Network) {
+			return nil, errors.New("invalid host read sandbox policy")
 		}
 		args = append(args, "--ro-bind", "/", "/", "--tmpfs", "/run", "--tmpfs", "/sys")
 	}
@@ -86,7 +86,8 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		return nil, err
 	}
 	if policy.PermissionMode == "full-access" {
-		args = append(args, "--bind", "/", "/")
+		// The root bind masks the earlier /dev mount and can mark devices nodev.
+		args = append(args, "--bind", "/", "/", "--dev-bind", "/dev/null", "/dev/null")
 		var err error
 		args, err = appendBwrapProtectedReadOnly(args, policy.ProtectedPaths)
 		if err != nil {
@@ -166,7 +167,8 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		if err != nil {
 			return nil, err
 		}
-	} else {
+	}
+	if len(policy.DeniedReadPaths) > 0 {
 		var err error
 		args, err = appendBwrapDeniedReadMasks(args, visibleReadRoots, policy.DeniedReadPaths)
 		if err != nil {

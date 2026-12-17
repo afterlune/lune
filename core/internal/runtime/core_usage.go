@@ -207,10 +207,10 @@ func latestLeadInputTokens(records []UsageRecord, provider, profile string) int6
 		// A provider or model switch rebuilds the context from the transcript;
 		// the previous provider's measured size no longer describes this request.
 		if record.Provider != "" && provider != "" && record.Provider != provider {
-			continue
+			return 0
 		}
 		if record.ModelProfile != "" && profile != "" && record.ModelProfile != profile {
-			continue
+			return 0
 		}
 		return record.Usage.InputTokens
 	}

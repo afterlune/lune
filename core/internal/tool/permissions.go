@@ -40,9 +40,9 @@ func PermissionModeDescription(mode PermissionMode) string {
 	case PermissionModeReadOnly:
 		return "Read files and run isolated read-only commands; block writes and network tools"
 	case PermissionModeWorkspace:
-		return "Edit and run offline commands in the workspace. Ask for network or external access."
+		return "Read host files and edit the workspace. Ask for network access or external edits."
 	case PermissionModeAuto:
-		return "Edit and run offline commands. Auto-review requests for network or external access."
+		return "Read host files and edit the workspace. Auto-review network access and external edits."
 	case PermissionModeFullAccess:
 		return "Allow registered tools and current-user files without prompts; extremely dangerous commands remain blocked"
 	default:
@@ -75,6 +75,7 @@ type PermissionRequest struct {
 	Fingerprint                  string
 	RequireExplicitConfirmation  bool
 	PlanSandboxUnavailableReason string
+	ordinaryHostRead             bool
 	offlineCommand               bool
 	networkCommand               bool
 }
@@ -180,6 +181,10 @@ func permissionModeFromContext(ctx context.Context) (PermissionMode, bool) {
 func PermissionModeFromContext(ctx context.Context) PermissionMode {
 	mode, _ := permissionModeFromContext(ctx)
 	return mode
+}
+
+func restrictCredentialReads(ctx context.Context) bool {
+	return PlanModeFromContext(ctx) || PermissionModeFromContext(ctx) != PermissionModeFullAccess
 }
 
 // WithPlanMode marks whether a tool call executes under Plan mode's read-only constraint.
@@ -338,7 +343,7 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(request.Tool, request.Arguments, request.Fingerprint) {
 		sessionApproved = true
 	}
-	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess && !(mode == PermissionModeReadOnly && request.PathGrant.Access == publictool.PathRead) &&
+	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess && !(request.PathGrant.Access == publictool.PathRead && (mode == PermissionModeReadOnly || request.ordinaryHostRead)) &&
 		!PathGrantAllows(publictool.PlanAuthorizationFromContext(ctx).Paths, *request.PathGrant) &&
 		!SessionPathGrantStoreFromContext(ctx).Allows(*request.PathGrant)
 	planSandboxedCommand := publictool.PlanReadOnlyShell(ctx) &&

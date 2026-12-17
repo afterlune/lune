@@ -118,6 +118,10 @@ func buildEffectiveCommandSandboxPolicy(
 		ProtectedPaths:        protected,
 		Network:               sandboxMode == PermissionModeFullAccess,
 	}
+	if sandboxMode == PermissionModeWorkspace && runtime.GOOS == "linux" {
+		policy.HostReadOnly = true
+		policy.DeniedReadPaths = append(newSensitiveCredentialMatcher().SensitiveRoots(), toolOutputDir())
+	}
 	if sandboxMode == PermissionModeFullAccess {
 		policy.HomeDir, _ = os.UserHomeDir()
 	}

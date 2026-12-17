@@ -281,6 +281,9 @@ func (p *ActiveModelPicker) render(heading string, width, visible int) string {
 		var label string
 		if p.inModels {
 			label = group.labels[index]
+			if w := group.models[index].ContextWindow; w > 0 {
+				label += " · " + formatTokens(w)
+			}
 			if group.models[index].Profile == p.current {
 				label += " · current"
 			}

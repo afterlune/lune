@@ -256,7 +256,7 @@ func TestOrchestratorRejectsInvalidRoleBudgets(t *testing.T) {
 	}
 }
 
-func TestOrchestratorRejectsRoleWindowAboveProfile(t *testing.T) {
+func TestOrchestratorCapsRoleWindowAtProfile(t *testing.T) {
 	ctx := context.Background()
 	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
 	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model", ContextWindow: 100_000}
@@ -275,8 +275,12 @@ func TestOrchestratorRejectsRoleWindowAboveProfile(t *testing.T) {
 		Enabled: true, Execution: role, Subagent: role,
 		Planning: RoleModel{Profile: "plan", ContextWindow: &over},
 	}
-	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil {
-		t.Fatal("accepted a context window above the model profile window")
+	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err != nil {
+		t.Fatal(err)
+	}
+	setup, err := c.prepareTaskRun(ctx, taskRunConfig{sessionID: saved.ID, planMode: true})
+	if err != nil || setup.taskOptions.ContextWindow != 100000 {
+		t.Fatalf("window %d err %v", setup.taskOptions.ContextWindow, err)
 	}
 }
 

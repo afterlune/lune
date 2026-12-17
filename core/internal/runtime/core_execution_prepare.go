@@ -134,15 +134,9 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		if o := settings.Orchestrator; o.Enabled {
 			budgetSettings = roleBudgetSettings(settings, o.Lead(request.planMode))
 		}
-		effective, resolveErr := resolveTaskSettingsFromDefaults(snap.taskDefaults, budgetSettings)
+		effective, resolveErr := modelBudget(snap.taskDefaults, budgetSettings, profile.ContextWindow)
 		if resolveErr != nil {
 			return taskRunSetup{}, resolveErr
-		}
-		if effective.ContextWindow <= 0 && profile.ContextWindow > 0 {
-			effective.ContextWindow = profile.ContextWindow
-			if effective.ReserveOutputTokens >= effective.ContextWindow {
-				return taskRunSetup{}, fmt.Errorf("reserveOutputTokens must be smaller than model profile %q contextWindow", settings.ModelProfile)
-			}
 		}
 		taskOptions = agentgraph.TaskOptions{
 			MaxToolRounds: request.maxRounds, ReasoningEffort: settings.ReasoningEffort,
@@ -162,15 +156,9 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	}
 	if o := settings.Orchestrator; o.Enabled {
 		sub, _ := snap.models.Profile(o.Subagent.Profile)
-		subBudget, subErr := resolveTaskSettingsFromDefaults(snap.taskDefaults, roleBudgetSettings(settings, o.Subagent))
+		subBudget, subErr := modelBudget(snap.taskDefaults, roleBudgetSettings(settings, o.Subagent), sub.ContextWindow)
 		if subErr != nil {
 			return taskRunSetup{}, fmt.Errorf("Orchestrator subagent budget: %w", subErr)
-		}
-		if subBudget.ContextWindow <= 0 && sub.ContextWindow > 0 {
-			subBudget.ContextWindow = sub.ContextWindow
-			if subBudget.ReserveOutputTokens >= subBudget.ContextWindow {
-				return taskRunSetup{}, fmt.Errorf("reserveOutputTokens must be smaller than model profile %q contextWindow", o.Subagent.Profile)
-			}
 		}
 		taskOptions.Subagent = agentgraph.SubagentModel{
 			Profile: o.Subagent.Profile, Effort: o.Subagent.Effort, Provider: sub.Provider, Model: sub.Model,

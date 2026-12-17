@@ -124,9 +124,9 @@ func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 		writeCalls, cmdCalls int
 	}{
 		{mode: tool.PermissionModeReadOnly, approvals: 0, writeCalls: 0, cmdCalls: 0},
-		{mode: tool.PermissionModeWorkspace, approvals: 2},
-		{mode: tool.PermissionModeAuto, reviews: 2},
-		{mode: tool.PermissionModeFullAccess},
+		{mode: tool.PermissionModeWorkspace, approvals: 2, writeCalls: 1, cmdCalls: 1},
+		{mode: tool.PermissionModeAuto, reviews: 2, writeCalls: 1, cmdCalls: 1},
+		{mode: tool.PermissionModeFullAccess, writeCalls: 1, cmdCalls: 1},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			workspace, external := t.TempDir(), t.TempDir()
@@ -235,8 +235,8 @@ func TestPlanStaleVisibleToolsFollowPermissionMode(t *testing.T) {
 			if _, err := agent.executeTool(context.Background(), graph.CallInfo{}, state); err != nil {
 				t.Fatal(err)
 			}
-			if write.calls != 0 {
-				t.Fatalf("full-access + Plan mode write calls = %d, want 0", write.calls)
+			if write.calls != 1 {
+				t.Fatalf("full-access + Plan mode write calls = %d, want 1", write.calls)
 			}
 		})
 	}
@@ -522,9 +522,9 @@ func TestAgentPermissionAndPlanMatrix(t *testing.T) {
 					}
 				}
 				wantWriteVisible := mode != tool.PermissionModeReadOnly
-				wantWriteExecuted := wantWriteVisible && !planMode
+				wantWriteExecuted := wantWriteVisible
 				wantCmdVisible := mode != tool.PermissionModeReadOnly
-				wantCmdExecuted := wantCmdVisible && !planMode
+				wantCmdExecuted := wantCmdVisible
 				wantUnclassRW := true
 				if visible["write_file"] != wantWriteVisible || visible["command"] != wantCmdVisible {
 					t.Fatalf("visibility mismatch: write=%v (want %v) command=%v (want %v)", visible["write_file"], wantWriteVisible, visible["command"], wantCmdVisible)
@@ -580,8 +580,7 @@ func TestAgentSameNameOverrideFollowsMetadata(t *testing.T) {
 		t.Fatalf("read-only custom command failed: status=%v err=%v calls=%d", res.Status, err, readCmd.calls)
 	}
 
-	// 2. MCP override on built-in "command" keeps built-in PermissionCommand and is blocked in read-only mode,
-	// and also fails closed in Plan mode even under full-access because MCP overrides lack an OS read-only sandbox.
+	// An MCP command override must respect read-only, including in Plan. Full access permits it.
 	mcpReg, err := tool.NewDefaultRegistry(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -625,8 +624,8 @@ func TestAgentSameNameOverrideFollowsMetadata(t *testing.T) {
 	}
 	store3, _ := memory.New[State](graph.JSONClone[State])
 	_, res3, err := mcpAgent2.Start(context.Background(), "mcp-cmd-fa", nil, model.NewResponseInputText("run"), TaskOptions{PlanMode: true}, store3, graph.Options{})
-	if err != nil || res3.Status != graph.StatusCompleted || mcpCmd.calls != 0 {
-		t.Fatalf("Plan must block unsandboxed full-access command: status=%v err=%v calls=%d", res3.Status, err, mcpCmd.calls)
+	if err != nil || res3.Status != graph.StatusCompleted || mcpCmd.calls != 1 {
+		t.Fatalf("collaborative Plan failed to use full-access command: status=%v err=%v calls=%d", res3.Status, err, mcpCmd.calls)
 	}
 }
 

@@ -19,7 +19,7 @@ func TestTerminalCatalogPages(t *testing.T) {
 					if r.URL.Query().Get("pageToken") == "" {
 						fmt.Fprint(w, `{"models":[{"name":"models/z","supportedGenerationMethods":["generateContent"],"inputTokenLimit":7000},{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"a+b"}`)
 					} else if r.URL.Query().Get("pageToken") == "a+b" {
-						fmt.Fprint(w, `{"models":[{"name":"models/z"},{"name":"models/a"}]}`)
+						fmt.Fprint(w, `{"models":[{"name":"models/z"},{"name":"models/a","inputTokenLimit":128000}]}`)
 					}
 					return
 				}
@@ -29,13 +29,13 @@ func TestTerminalCatalogPages(t *testing.T) {
 				if r.URL.Query().Get("after_id") == "" {
 					fmt.Fprint(w, `{"data":[{"id":"z","context_window":7000}],"has_more":true,"last_id":"z"}`)
 				} else if r.URL.Query().Get("after_id") == "z" {
-					fmt.Fprint(w, `{"data":[{"id":"z"},{"id":"a"}]}`)
+					fmt.Fprint(w, `{"data":[{"id":"z"},{"id":"a","context_length":128000}]}`)
 				}
 			}))
 			defer server.Close()
 			var store *Store
 			list, err := store.RefreshTerminalModels(t.Context(), "test", model.ProviderConfig{Protocol: protocol, APIKey: "secret", BaseURL: server.URL})
-			if err != nil || len(list) != 2 || list[0].ID != "z" || list[0].ContextWindow != 7000 || list[1].ID != "a" {
+			if err != nil || len(list) != 2 || list[0].ID != "z" || list[0].ContextWindow != 7000 || list[1].ID != "a" || list[1].ContextWindow != 128000 {
 				t.Fatalf("models=%v err=%v", list, err)
 			}
 		})

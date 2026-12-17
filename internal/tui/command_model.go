@@ -250,6 +250,7 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				m.orchestrator.Enabled = false
 				m.pendingModelProfile = targetProfile
 				m.currentModelProfile = targetProfile
+				m.refreshMainContextWindow()
 				m.saveLastSessionDefaults()
 				m.addSystemEntry(fmt.Sprintf("Model `%s` will be used when the session starts with your first message.", label))
 				m.updateLayout()

@@ -1208,7 +1208,7 @@ func TestCLIStartupRejectsUnknownModelProfile(t *testing.T) {
 func TestCLIPlanMode(t *testing.T) {
 	client := &fakeCLICore{}
 	stdout, stderr := runCLI(t, client, "/plan\n/permissions workspace\n/plan\n/exit\n", nil)
-	if !strings.Contains(stdout, "Switched to Plan mode (read-only tools).") {
+	if !strings.Contains(stdout, "Switched to Plan mode (selected permissions apply).") {
 		t.Fatalf("stdout = %q, want Plan mode enter message", stdout)
 	}
 	if stderr != "" || client.PermissionMode() != core.PermissionWorkspace {
@@ -1397,7 +1397,7 @@ func TestCLIContext(t *testing.T) {
 	client.latest = core.Session{
 		ID: "sess-ctx-1", Title: "Context CLI Test", Settings: core.SessionSettings{ModelProfile: "primary"},
 		SessionUsage:  core.UsageTotals{Input: 900, Cached: 300, Output: 120, Requests: 2},
-		UsageRequests: []core.UsageRecord{{Purpose: core.UsagePurposeMain, AgentID: "lead", ContextWindow: window, Usage: core.Usage{InputTokens: 540, InputTokensDetails: core.TokenInputDetails{CachedTokens: 200}}}},
+		UsageRequests: []core.UsageRecord{{Purpose: core.UsagePurposeMain, ModelProfile: "primary", AgentID: "lead", ContextWindow: window, Usage: core.Usage{InputTokens: 540, InputTokensDetails: core.TokenInputDetails{CachedTokens: 200}}}},
 	}
 	var diagnostics bytes.Buffer
 	handleCoreCLIContext(client, "sess-ctx-1", "Context CLI Test", false, &diagnostics)

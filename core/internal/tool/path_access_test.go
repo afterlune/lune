@@ -88,8 +88,8 @@ func TestExternalPathApprovalsFollowPermissionModes(t *testing.T) {
 		writeApprovals int
 	}{
 		{mode: PermissionModeReadOnly, readApprovals: 0},
-		{mode: PermissionModeAuto, readApprovals: 1, writeAllowed: true, writeApprovals: 1},
-		{mode: PermissionModeWorkspace, readApprovals: 1, writeAllowed: true, writeApprovals: 1},
+		{mode: PermissionModeAuto, readApprovals: 0, writeAllowed: true, writeApprovals: 1},
+		{mode: PermissionModeWorkspace, readApprovals: 0, writeAllowed: true, writeApprovals: 1},
 		{mode: PermissionModeFullAccess, writeAllowed: true},
 	}
 	for _, test := range tests {

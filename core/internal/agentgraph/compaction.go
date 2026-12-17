@@ -586,7 +586,7 @@ func buildSummaryRequest(request model.ModelRequest, prefix []model.InputItem, c
 		Role:    model.RoleUser,
 		Content: model.NewMessageText(directive),
 	})
-	maxTokens := compactSummaryMaxTokens
+	maxTokens := summaryOutputLimit(contextWindow, reserve)
 	summaryRequest := model.ModelRequest{
 		Model:           request.Model,
 		Input:           model.NewResponseInputItems(summaryItems...),
@@ -622,15 +622,18 @@ func (a *Agent) sendSummaryRequest(ctx context.Context, state State, summaryRequ
 	return summary, nil
 }
 
+func summaryOutputLimit(window, reserve int64) int64 {
+	if window <= 0 {
+		return compactSummaryMaxTokens
+	}
+	return min(compactSummaryMaxTokens, max(1, (window-reserve)/4))
+}
+
 func summaryInputLimit(contextWindow, reserve int64) int64 {
 	if contextWindow <= 0 {
 		return 0
 	}
-	limit := contextWindow - reserve - compactSummaryMaxTokens
-	if limit <= 0 {
-		return 0
-	}
-	return limit
+	return max(1, contextWindow-reserve-summaryOutputLimit(contextWindow, reserve))
 }
 
 func responseText(output []model.ResponseOutputItem) string {

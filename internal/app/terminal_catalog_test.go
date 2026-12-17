@@ -39,7 +39,7 @@ func TestTerminalCatalogRefreshOrderAndOfflineRestart(t *testing.T) {
 		}
 		switch calls.Add(1) {
 		case 1:
-			fmt.Fprint(w, `{"data":[{"id":"z","display_name":"Zed","context_window":4000},{"id":"a","display_name":"Alpha","context_window":3000},{"id":"z"}]}`)
+			fmt.Fprint(w, `{"data":[{"id":"z","display_name":"Zed","context_length":4000},{"id":"a","display_name":"Alpha","context_window":3000},{"id":"z"}]}`)
 		case 2:
 			http.Error(w, "offline", 503)
 		default:
@@ -81,8 +81,8 @@ func TestTerminalCatalogRefreshOrderAndOfflineRestart(t *testing.T) {
 		if p.Model == "z" && p.CatalogOrder == 1 && p.DisplayName == "Zed" && p.ContextWindow == 4000 {
 			newID = p.Profile
 		}
-		if p.Model == "a" && (p.CatalogOrder != 2 || p.Profile != "manual" || p.DisplayName != "Custom" || p.ContextWindow != 9000) {
-			t.Fatalf("manual settings overwritten: %+v", p)
+		if p.Model == "a" && (p.CatalogOrder != 2 || p.Profile != "manual" || p.DisplayName != "Custom" || p.ContextWindow != 3000) {
+			t.Fatalf("unexpected catalog metadata or window cap: %+v", p)
 		}
 	}
 	if newID == "" || len(client.ListModelProfiles()) != 3 {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -152,6 +153,19 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		Fingerprint:                  fingerprint,
 		RequireExplicitConfirmation:  destructiveReason != "",
 		PlanSandboxUnavailableReason: planSandboxUnavailableReason,
+	}
+	// Only native readers enforce credential pruning. Keep third-party grants
+	// and cross-session output access behind the existing approval boundary.
+	switch registeredTool.(type) {
+	case ReadFileTool, ReadImageTool, ListDirTool, GlobTool, GrepTool:
+		if pathGrant != nil && pathGrant.Access == publictool.PathRead {
+			raw, err := extractTargetPathArgument(arguments)
+			spill := canonicalizeExistingOrMissing(toolOutputDir())
+			permissionRequest.ordinaryHostRead = err == nil && spill != "" &&
+				!pathWithin("/proc", pathGrant.Path) && !pathWithin("/sys", pathGrant.Path) && !pathWithin("/dev", pathGrant.Path) &&
+				!pathWithin(filepath.Clean(toolOutputDir()), filepath.Clean(raw)) &&
+				!pathWithin(spill, pathGrant.Path) && !pathWithin(pathGrant.Path, spill)
+		}
 	}
 	if cmd, ok := registeredTool.(CommandTool); ok && metadata.PermissionClass == model.ToolPermissionCommand {
 		switch commandRequest.SandboxPermissions {
@@ -593,9 +607,9 @@ func (r *Registry) checkFileToolBoundary(ctx context.Context, arguments json.Raw
 			return protectedWriteError(rawPath, matched)
 		}
 	}
-	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionWorkspaceRead {
+	if restrictCredentialReads(ctx) && metadata.PermissionClass == model.ToolPermissionWorkspaceRead {
 		if matched, ok := IsSensitiveCredentialPath(targetAbs); ok {
-			return fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed in Plan mode", rawPath, matched)
+			return fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed with the current permissions", rawPath, matched)
 		}
 	}
 	return nil

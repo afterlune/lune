@@ -43,7 +43,7 @@ func TestAutomaticCompactionSummarizesOldToolOutputAndKeepsTranscript(t *testing
 		t.Fatal(err)
 	}
 	_, result, err := agent.StartWithTranscript(context.Background(), "auto-compact-clear-tool-output", history, history, input,
-		TaskOptions{ContextWindow: 2400, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.8},
+		TaskOptions{ContextWindow: 40000, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.12},
 		store, graph.Options{})
 	if err != nil {
 		t.Fatalf("StartWithTranscript: %v", err)
@@ -111,7 +111,7 @@ func TestAutomaticCompactionSummarizesOlderHistoryWhenToolClearingIsInsufficient
 		t.Fatal(err)
 	}
 	_, result, err := agent.StartWithTranscript(context.Background(), "auto-compact-summary", history, history, input,
-		TaskOptions{PersonalInstructions: "retain my preference", ContextWindow: 2400, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.8},
+		TaskOptions{PersonalInstructions: "retain my preference", ContextWindow: 40000, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.12},
 		store, graph.Options{})
 	if err != nil {
 		t.Fatalf("StartWithTranscript: %v", err)
@@ -296,7 +296,7 @@ func TestResponsesServerCompactionFallsBackOnlyWhenEndpointRejectsCapability(t *
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	old := strings.Repeat("preserved project decision ", 800)
+	old := strings.Repeat("preserved project decision ", 35)
 	history := model.NewResponseInputItems(
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("initial request")},
 		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(old)},
@@ -326,7 +326,7 @@ func TestResponsesServerCompactionFallsBackOnlyWhenEndpointRejectsCapability(t *
 	if result.Status != graph.StatusCompleted || result.Final == nil {
 		t.Fatalf("result = %#v", result)
 	}
-	if len(requester.requests) != 3 || len(requester.requests[0].ContextManagement) != 1 || len(requester.requests[1].ContextManagement) != 0 || len(requester.requests[2].ContextManagement) != 0 {
+	if len(requester.requests) != 2 || len(requester.requests[0].ContextManagement) != 1 || len(requester.requests[1].ContextManagement) != 0 {
 		t.Fatalf("requests after capability fallback = %#v", requester.requests)
 	}
 	if !result.Final.ServerCompactionFallback {
@@ -651,7 +651,7 @@ func TestAutomaticCompactionDoesNotClearToolOutputBeforeFailedSummary(t *testing
 		t.Fatal(err)
 	}
 	_, result, err := agent.StartWithTranscript(context.Background(), "auto-compact-summary-fallback", history, history,
-		model.NewResponseInputText("continue"), TaskOptions{ContextWindow: 5000, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.8},
+		model.NewResponseInputText("continue"), TaskOptions{ContextWindow: 25000, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.2},
 		store, graph.Options{})
 	if err != nil {
 		t.Fatalf("StartWithTranscript: %v", err)
@@ -860,7 +860,7 @@ func TestSingleTurnImageToolOutputCompactsWhenExceeded(t *testing.T) {
 		t.Fatalf("estimated tokens for two images = %d, want >= 2048", before)
 	}
 	result, err := CompactHistory(context.Background(), request, CompactionOptions{
-		ContextWindow: before, ReserveOutputTokens: 100, Ratio: 0.8, Force: true, Reason: "manual",
+		ContextWindow: before*3 + 8192, ReserveOutputTokens: 100, Ratio: 0.8, Force: true, Reason: "manual",
 	}, func(_ context.Context, _ model.ModelRequest) (string, error) {
 		return `{"handoff":"Image inspected.","tool_results":{"call-img":"Login screen showing an enabled Sign In button."}}`, nil
 	})
@@ -929,5 +929,50 @@ func TestSummaryBatchesAcrossModelWindows(t *testing.T) {
 	_, err = summarizeBatches(context.Background(), model.ModelRequest{}, items[2:3], false, CompactionOptions{ContextWindow: 272000}, nil, send)
 	if err == nil {
 		t.Fatal("orphan output accepted")
+	}
+}
+
+func TestSmallerWindowPreflight(t *testing.T) {
+	for _, auto := range []bool{true, false} {
+		registry, err := tool.NewRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer registry.Close()
+		items := []model.InputItem{}
+		for i := 0; i < 8; i++ {
+			items = append(items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("keep this decision")}, model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(strings.Repeat("long history ", 1500))})
+		}
+		history := model.NewResponseInputItems(items...)
+		requester := &scriptedRequester{responses: []*model.Response{teamTextResponse("first handoff"), teamTextResponse("second handoff"), teamTextResponse("third handoff"), teamTextResponse("fourth handoff"), teamTextResponse("done")}}
+		agent, err := NewWithOptions(requester, registry, AgentOptions{ID: "lead", Profile: "new", Provider: "mock", Protocol: "responses", ServerCompaction: true, Model: "small"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := memory.New[State](graph.JSONClone[State])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, result, err := agent.StartWithTranscript(context.Background(), "switch", history, history, model.NewResponseInputText("new question"), TaskOptions{ContextWindow: 24000, ReserveOutputTokens: 1000, AutoCompact: auto}, store, graph.Options{})
+		if err != nil || result.Final == nil {
+			t.Fatalf("result: %v", err)
+		}
+		if !auto {
+			if len(requester.requests) != 0 || result.Final.TaskError == "" {
+				t.Fatal("oversize dispatch without compaction")
+			}
+			continue
+		}
+		if len(requester.requests) < 2 || result.Final.TaskError != "" {
+			t.Fatalf("requests=%d error=%s", len(requester.requests), result.Final.TaskError)
+		}
+		for _, r := range requester.requests {
+			if model.EstimateInputTokens(r) > 23000 {
+				t.Fatal("oversized request reached provider")
+			}
+		}
+		if !strings.Contains(string(mustMarshal(t, requester.requests[len(requester.requests)-1].Input)), "new question") {
+			t.Fatal("latest input lost")
+		}
 	}
 }
