@@ -43,10 +43,10 @@ Capability extension must go through the existing mechanisms instead:
 The tool permission setting has four modes:
 工具权限设置有四档：
 
-- `read-only`: Read workspace files and run commands only in a verified read-only offline sandbox. Writes and command networking are blocked.
-  `read-only`：读取工作区文件，仅在可靠的只读断网沙箱中执行命令。禁止写入和命令联网。
-- `workspace`: Edit workspace files and run offline sandboxed commands directly. Ask for network access, external paths and unclassified tools.
-  `workspace`：直接读写工作区并执行离线沙箱命令。联网、访问外部路径和未分类工具需授权。
+- `read-only`: Read user-accessible files and run commands only in a verified read-only offline sandbox. Writes and command networking are blocked.
+  `read-only`：读取当前用户可读的文件，仅在可靠的只读断网沙箱中执行命令。禁止写入和命令联网。
+- `workspace`: Edit workspace files and run offline sandboxed commands directly. Ask for network access, external writes and unclassified tools.
+  `workspace`：直接读写工作区并执行离线沙箱命令。联网、写入外部路径和未分类工具需授权。
 - `auto`: Run the same offline commands directly. Review requests for extra access once per invocation. Ask the user on risk or review failure. Unclassified tools require human approval.
   `auto`：离线沙箱命令直接执行。对额外权限申请进行单次模型审查，存在风险或审查失败时询问用户。未分类工具仍需人工授权。
 - `full-access`: registered tools run without approval and may use current-user filesystem access; known extremely dangerous command patterns are blocked as an additional safeguard.

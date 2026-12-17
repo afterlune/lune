@@ -207,13 +207,19 @@ Every tool belongs to a permission class:
 
 ### Permission modes
 
+> **Security change for all hosts.** Built-in readers can access files readable by the current OS user, including SSH keys and OAuth tokens. Read-only mode prevents writes but cannot keep secrets out of model requests. This applies to interactive, unattended, remote and embedded use. Run untrusted workloads under a dedicated OS account or container with only the required files.
+
+Register a per-instance provider through `core.Config.PermissionProvider`. Omitting it selects `permissions.Default`. Discover profiles with `client.PermissionProvider().Modes()`. Hosts pass the selected preset through `TurnRequest.PermissionMode`. Setting `PlanMode` alone does not select the Plan preset. Both preset fields remain in saved sessions.
+
+The [audit example](../examples/permissions/audit.go) allows discussion of supplied input only. Providers must be concurrency-safe. Return a profile within both limits from `Restrict`, or an error if none exists. Change `Fingerprint` whenever policy semantics change to prevent reuse of existing approvals. Implement `permissions.CommandPolicy` to customize command risk checks.
+
 Set via `Core.SetPermissionMode(mode)`:
-- `read-only`: Read workspace files and run commands only in a verified read-only offline sandbox. Writes and command networking are blocked.
-- `workspace`: Edit workspace files and run offline sandboxed commands directly. Ask for network access, external paths and unclassified tools.
+- `read-only`: Read user-accessible files and run commands only in a verified read-only offline sandbox. Writes and command networking are blocked.
+- `workspace`: Edit workspace files and run offline sandboxed commands directly. Ask for network access, external writes and unclassified tools.
 - `auto`: Run the same offline commands directly. Review requests for extra access once per invocation. Ask the user on risk or review failure. Unclassified tools require human approval.
 - `full-access`: Allows registered tools and current-user files without interactive prompts; narrow denylist for destructive commands still applies.
 
-Normal `full-access` commands have network access by default. In `workspace` and `auto`, request `sandbox_permissions: "network"` with a nonempty `justification` to enable networking for that command without relaxing filesystem isolation. Direct execution requires Normal `full-access`.
+`full-access` commands have network access by default. In `workspace` and `auto`, request `sandbox_permissions: "network"` with a nonempty `justification` to enable networking for that command without relaxing filesystem isolation. Direct execution requires `full-access`.
 
 ### Background history compaction
 

@@ -2,6 +2,8 @@
 
 [English](migration.md) · [文档索引](README.md)
 
+> **所有入口的安全行为变更。** 内置读取工具可以访问当前系统用户可读的文件，包括 SSH 私钥和 OAuth 令牌。只读模式限制写入，无法防止文件内容进入模型请求。交互、无人值守、远程服务和嵌入式应用都受影响。处理不可信任务时，请使用独立系统账号或容器，仅提供所需文件。
+
 新开发在 [Lune 主仓](https://github.com/afterlune/lune)。[旧仓库](https://github.com/afterlune/luneCore) 已归档，旧标签和发布版本仍可从原地址使用。
 
 将 Go 导入前缀 `github.com/afterlune/luneCore` 改为 `github.com/afterlune/lune/core`，包括子包在内。运行：

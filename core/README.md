@@ -2,6 +2,8 @@
 
 [简体中文](README_CN.md) · [Lune project](../README.md) · [Runtime guide](docs/runtime-guide.md)
 
+> **Security change for all hosts.** Built-in readers can access files readable by the current OS user, including SSH keys and OAuth tokens. Read-only mode prevents writes but cannot keep secrets out of model requests. This applies to interactive, unattended, remote and embedded use. Run untrusted workloads under a dedicated OS account or container with only the required files.
+
 [Run the recovery demo](#try-approval-recovery) · [Embed Core in Go](docs/host-integration.md) · [Documentation](../docs/README.md)
 
 **An embeddable agent runtime that can pause for human approval and resume after a process restart.**

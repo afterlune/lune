@@ -138,7 +138,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		mode := core.PermissionMode(strings.TrimSpace(strings.ToLower(params.Mode)))
+		mode := core.PermissionMode(strings.TrimSpace(params.Mode))
 		mode, modeErr := c.server.checkedPermissionMode(string(mode), c.server.maxPermissionMode)
 		if modeErr != nil {
 			return nil, modeErr

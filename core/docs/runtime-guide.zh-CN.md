@@ -184,13 +184,19 @@ impl, err := runtime.ImplementPlan(ctx, result.ExecutionID, core.PlanImplementat
 
 ### 权限模式
 
+> **所有入口的安全行为变更。** 内置读取工具可以访问当前系统用户可读的文件，包括 SSH 私钥和 OAuth 令牌。只读模式限制写入，无法防止文件内容进入模型请求。交互、无人值守、远程服务和嵌入式应用都受影响。处理不可信任务时，请使用独立系统账号或容器，仅提供所需文件。
+
+通过 `core.Config.PermissionProvider` 注册实例级权限策略。省略时使用 `permissions.Default`。调用 `client.PermissionProvider().Modes()` 获取可用权限。宿主在提交时通过 `TurnRequest.PermissionMode` 传入当前预设。仅设置 `PlanMode` 不会选择 Plan 权限。旧会话保留两个预设字段。
+
+[自定义 audit 示例](../examples/permissions/audit.go) 只允许讨论已提供的输入。策略需支持并发，`Restrict` 必须返回双方均允许的档位，无法求交时返回错误。每次改变权限语义时更新 `Fingerprint`，避免复用旧审批。可实现 `permissions.CommandPolicy` 定制命令风险判断。
+
 通过 `Core.SetPermissionMode(mode)` 设置：
-- `read-only`：读取工作区文件，仅在可靠的只读断网沙箱中执行命令。禁止写入和命令联网。
-- `workspace`：直接读写工作区并执行离线沙箱命令。联网、访问外部路径和未分类工具需授权。
+- `read-only`：读取当前用户可读的文件，仅在可靠的只读断网沙箱中执行命令。禁止写入和命令联网。
+- `workspace`：直接读写工作区并执行离线沙箱命令。联网、写入外部路径和未分类工具需授权。
 - `auto`：离线沙箱命令直接执行。对额外权限申请进行单次模型审查，存在风险或审查失败时询问用户。未分类工具仍需人工授权。
 - `full-access`：允许注册工具与当前用户权限文件而无需提示；针对极其危险指令的窄黑名单依然生效。
 
-Normal 下 `full-access` 命令默认联网。`workspace` 和 `auto` 通过 `sandbox_permissions: "network"` 和非空 `justification` 为当前命令申请联网，文件隔离保持不变。直接执行仅适用于 Normal 的 `full-access`。
+`full-access` 命令默认联网。`workspace` 和 `auto` 通过 `sandbox_permissions: "network"` 和非空 `justification` 为当前命令申请联网，文件隔离保持不变。直接执行仅适用于 `full-access`。
 
 ### 后台上下文压缩
 
