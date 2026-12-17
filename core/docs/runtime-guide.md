@@ -208,10 +208,26 @@ Every tool belongs to a permission class:
 ### Permission modes
 
 Set via `Core.SetPermissionMode(mode)`:
-- `read-only`: Reads workspace files; prompts before external directories, web, or unclassified tools; blocks writes and commands.
-- `workspace`: Reads and writes workspace files; prompts before external filesystem paths, commands, web access, and unclassified tools.
-- `auto`: Reads and writes workspace files; uses a structured model review (`AutoReviewApprove` / `AutoReviewAskUser`) to automatically evaluate commands and external operations, asking the user only when risky.
+- `read-only`: Read workspace files and run commands only in a verified read-only offline sandbox. Writes and command networking are blocked.
+- `workspace`: Edit workspace files and run offline sandboxed commands directly. Ask for network access, external paths and unclassified tools.
+- `auto`: Run the same offline commands directly. Review requests for extra access once per invocation. Ask the user on risk or review failure. Unclassified tools require human approval.
 - `full-access`: Allows registered tools and current-user files without interactive prompts; narrow denylist for destructive commands still applies.
+
+Normal `full-access` commands have network access by default. In `workspace` and `auto`, request `sandbox_permissions: "network"` with a nonempty `justification` to enable networking for that command without relaxing filesystem isolation. Direct execution requires Normal `full-access`.
+
+### Background history compaction
+
+With local automatic compaction enabled, the lead agent can start a summary while tools run once input reaches 90% of the configured compaction threshold. At the default 80% threshold this is 72% of the usable window. The summary uses the normal model usage accounting and may cost tokens even if discarded.
+
+Before a later request, Core verifies the captured history prefix, model, instructions and window, then appends all newer messages to the candidate. It only commits a smaller result below the threshold. Until the threshold is reached, an unfinished job does not block generation. At the threshold Core joins it and falls back to foreground compaction when necessary. A pause or cancellation stops the worker. The transcript stays intact.
+
+Server compaction, custom compactors, team branches and executions with an explicit token budget use their existing foreground behavior.
+
+### Overlapping reads with generation
+
+Providers can emit `ModelStreamToolCompleted` for each complete function call in declaration order, including its output index, call ID, name and final arguments. Omit this event when the provider cannot guarantee completion. The Responses, Anthropic and Gemini adapters support it. Chat Completions waits for the final response.
+
+Only the initial sequence of visible, concurrency-safe built-in workspace reads can start early. Extra permissions, host interceptors, custom instruction providers and exclusive calls prevent speculative execution. A newly discovered project instruction stops further calls. The graph commits validated results in model order, including any reads completed before the new instruction. An aborted stream cannot append its partial results to the conversation.
 
 ### Explicit approval decisions and session memory
 

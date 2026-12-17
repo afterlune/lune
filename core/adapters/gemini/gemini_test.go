@@ -77,9 +77,14 @@ func TestGeminiStreamsNativePartsAndMatchesParallelToolResults(t *testing.T) {
 		)}), Tools: []model.ResponseTool{model.FunctionTool{Name: "echo", Parameters: json.RawMessage(`{"type":"object"}`)}},
 	}
 	profile := model.ModelProfile{Model: "gemini-test"}
-	var starts, reasoning, completed int
+	var starts, toolEnds, reasoning, completed int
 	reply, err := p.StreamResponse(ctx, request, profile, func(event model.ModelStreamEvent) error {
 		switch event.Type {
+		case model.ModelStreamToolCompleted:
+			toolEnds++
+			if event.ToolCall == nil || event.ToolCall.Arguments == "" {
+				t.Fatal("missing completed arguments")
+			}
 		case model.ModelStreamToolStarted:
 			starts++
 		case model.ModelStreamReasoningDelta:
@@ -95,7 +100,7 @@ func TestGeminiStreamsNativePartsAndMatchesParallelToolResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if starts != 2 || reasoning != 1 || completed != 1 || reply.Usage.OutputTokens != 7 || reply.Usage.TotalTokens != 17 || reply.Usage.InputTokensDetails.CachedTokens != 3 {
+	if starts != 2 || toolEnds != starts || reasoning != 1 || completed != 1 || reply.Usage.OutputTokens != 7 || reply.Usage.TotalTokens != 17 || reply.Usage.InputTokensDetails.CachedTokens != 3 {
 		t.Fatalf("events starts=%d reasoning=%d completed=%d usage=%+v", starts, reasoning, completed, reply.Usage)
 	}
 	first, second := reply.Output[0].(model.OutputFunctionCall), reply.Output[1].(model.OutputFunctionCall)

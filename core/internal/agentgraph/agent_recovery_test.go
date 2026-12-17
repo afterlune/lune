@@ -219,7 +219,7 @@ func TestToolInvocationUsesStableGraphCallIDAcrossReplay(t *testing.T) {
 	if len(toolCallIDs) != 2 || toolCallIDs[0] == "" || toolCallIDs[0] != toolCallIDs[1] {
 		t.Fatalf("tool invocation identities across replay = %v", toolCallIDs)
 	}
-	if len(graphCallIDs) != 2 || graphCallIDs[0] != graphCallIDs[1] || toolCallIDs[0] != graphCallIDs[0] {
+	if len(graphCallIDs) != 2 || graphCallIDs[0] != graphCallIDs[1] || toolCallIDs[0] != "stable-tool-call-id:lead:r0:0:model-tool-call" {
 		t.Fatalf("graph callback identities=%v, tool identities=%v", graphCallIDs, toolCallIDs)
 	}
 	if registered.calls != 1 {

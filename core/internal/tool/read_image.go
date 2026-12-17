@@ -28,15 +28,25 @@ func (ReadImageTool) Definition() model.FunctionTool {
 	return functionDefinition("read_image", "Read a PNG, JPEG, or WebP image and provide it to the model for visual analysis.", readImageSchema)
 }
 
+type readImageArgs struct {
+	Path string `json:"path"`
+}
+
+func parseReadImageArgs(raw json.RawMessage) (readImageArgs, error) {
+	var args readImageArgs
+	if err := decodeArguments(raw, &args); err != nil {
+		return args, fmt.Errorf("invalid read_image arguments: %w", err)
+	}
+	return args, nil
+}
+
 func (t ReadImageTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err := ctx.Err(); err != nil {
 		return Result{Err: fmt.Errorf("read_image stopped: %w", err)}
 	}
-	var args struct {
-		Path string `json:"path"`
-	}
-	if err := decodeArguments(raw, &args); err != nil {
-		return Result{Err: fmt.Errorf("invalid read_image arguments: %w", err)}
+	args, err := parseReadImageArgs(raw)
+	if err != nil {
+		return Result{Err: err}
 	}
 	workspaceRoot, closeWorkspace, err := workspaceRootForTool(t.Workspace, t.workspace)
 	if err != nil {
@@ -123,4 +133,3 @@ func imageMIME(data []byte) (string, error) {
 func (ReadImageTool) InstructionDirectories(ctx context.Context, r *Registry, args json.RawMessage) ([]string, bool, error) {
 	return fileInstructionDirectoriesForPath(ctx, r, args, true)
 }
-

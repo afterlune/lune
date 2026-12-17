@@ -125,13 +125,31 @@ func formatCLIToolApproval(request core.ApprovalRequest, workspace string) strin
 		var command string
 		_ = json.Unmarshal(args["command"], &command)
 		details = "\nCommand: " + cleanCLIInlineText(command)
-		warning = "\nCore runs commands inside the operating system sandbox."
+		var permission, why string
+		_ = json.Unmarshal(args["sandbox_permissions"], &permission)
+		_ = json.Unmarshal(args["justification"], &why)
+		if permission == "network" {
+			details = "\nNetwork access requested" + details
+		}
+		if why != "" {
+			warning = "\nReason: " + cleanCLIInlineText(why)
+		}
+		for _, key := range []string{"command", "justification", "sandbox_permissions"} {
+			delete(args, key)
+		}
+		if len(args) > 0 {
+			data, _ := json.Marshal(args)
+			details += "\n" + cleanCLIInlineText(string(data))
+		}
+	}
+	if request.Tool == "command" && !request.RequireExplicitConfirmation {
+		return strings.TrimSpace(details+warning+autoReview) + "\n1/Y Allow once · 2/S Allow same action this session · 3/N Deny · Esc Interrupt"
 	}
 	if request.RequireExplicitConfirmation {
 		return fmt.Sprintf("Confirm irreversible destructive operation: %s?%s%s%s\nPress 1/Y to allow once, 3/N to deny, or Esc to interrupt the task.",
 			cliApprovalSummary(request, workspace), autoReview, details, warning)
 	}
-	return fmt.Sprintf("Allow %s once?%s%s%s\nPress 1/Y to approve once, 2/S to allow for session, 3/N to deny, or Esc to interrupt the task.",
+	return fmt.Sprintf("Allow %s?%s%s%s\nPress 1/Y to approve once, 2/S to allow the same action this session, 3/N to deny, or Esc to interrupt the task.",
 		cliApprovalSummary(request, workspace), autoReview, details, warning)
 }
 

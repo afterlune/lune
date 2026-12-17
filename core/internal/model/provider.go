@@ -24,6 +24,7 @@ const (
 	ModelStreamTextDelta         = publicmodel.ModelStreamTextDelta
 	ModelStreamReasoningDelta    = publicmodel.ModelStreamReasoningDelta
 	ModelStreamToolStarted       = publicmodel.ModelStreamToolStarted
+	ModelStreamToolCompleted     = publicmodel.ModelStreamToolCompleted
 	ModelStreamToolDelta         = publicmodel.ModelStreamToolDelta
 	ModelStreamCompleted         = publicmodel.ModelStreamCompleted
 	ModelStreamFailed            = publicmodel.ModelStreamFailed

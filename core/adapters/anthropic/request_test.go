@@ -149,3 +149,26 @@ func TestReadAnthropicStreamCapturesTopLevelMessageDeltaUsage(t *testing.T) {
 		t.Fatalf("InputTokensDetails = %+v, want cached=40 creation=10", response.Usage.InputTokensDetails)
 	}
 }
+
+func TestToolCompletionAfterBlockStop(t *testing.T) {
+	sse := strings.Join([]string{
+		`data: {"type":"message_start","message":{"id":"m","model":"demo"}}`,
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"c","name":"read_file","input":{}}}`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}`,
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"a\"}"}}`,
+		`data: {"type":"content_block_stop","index":0}`,
+		`data: {"type":"message_stop"}`, ""}, "\n\n")
+	count := 0
+	_, err := readAnthropicStream(t.Context(), strings.NewReader(sse), func(e model.ModelStreamEvent) error {
+		if e.Type == model.ModelStreamToolCompleted {
+			count++
+			if e.ToolCall == nil || e.ToolCall.Arguments != `{"path":"a"}` || e.ToolCall.CallID != "c" {
+				t.Fatalf("%+v", e)
+			}
+		}
+		return nil
+	}, "demo", "test")
+	if err != nil || count != 1 {
+		t.Fatalf("err=%v completed=%d", err, count)
+	}
+}

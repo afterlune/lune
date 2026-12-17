@@ -267,6 +267,8 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 			return nil, graph.Result[State]{Status: graph.StatusFailed}, fmt.Errorf("encode task input: %w", err)
 		}
 	}
+	ctx, finish := WithCompactionScope(ctx)
+	defer finish()
 	return a.runner.Start(ctx, runID, state, store, options)
 }
 
@@ -290,10 +292,14 @@ func effectiveTeamExecution(defaults, options ExecutionOptions) ExecutionOptions
 }
 
 func (a *Agent) Resume(ctx context.Context, checkpoint graph.Checkpoint[State], inputs []graph.ResumeInput, store graph.Store[State], options graph.Options) (*graph.Execution[State], graph.Result[State], error) {
+	ctx, finish := WithCompactionScope(ctx)
+	defer finish()
 	return a.runner.Resume(ctx, checkpoint, inputs, store, options)
 }
 
 func (a *Agent) Recover(ctx context.Context, runID string, inputs []graph.ResumeInput, store graph.Store[State], options graph.Options) (*graph.Execution[State], graph.Result[State], error) {
+	ctx, finish := WithCompactionScope(ctx)
+	defer finish()
 	return a.runner.Recover(ctx, runID, inputs, store, options)
 }
 

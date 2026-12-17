@@ -87,7 +87,10 @@ func output(record Record, cursor int64) (publictool.CommandOutput, error) {
 	if end > record.End {
 		end = record.End
 	}
-	return publictool.CommandOutput{Command: cloneInfo(record.Info), Output: strings.ToValidUTF8(string(record.Output[cursor-base:end-base]), "\uFFFD"), Cursor: cursor, NextCursor: end, EndCursor: record.End, Truncated: truncated, Error: record.Error}, nil
+	// A failed process may have failed for any reason. Report the actual
+	// boundary without inferring denial from untrusted stderr or replaying it.
+	offlineFailure := record.Info.Status == publictool.CommandFailed && record.Request.Sandbox.PermissionMode != "" && !record.Request.Sandbox.Network
+	return publictool.CommandOutput{NetworkDisabled: offlineFailure, Command: cloneInfo(record.Info), Output: strings.ToValidUTF8(string(record.Output[cursor-base:end-base]), "\uFFFD"), Cursor: cursor, NextCursor: end, EndCursor: record.End, Truncated: truncated, Error: record.Error}, nil
 }
 
 func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]publictool.CommandInfo, error) {

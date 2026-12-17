@@ -40,9 +40,9 @@ func PermissionModeDescription(mode PermissionMode) string {
 	case PermissionModeReadOnly:
 		return "Read files and run isolated read-only commands; block writes and network tools"
 	case PermissionModeWorkspace:
-		return "Read and write workspace files; ask before external directories, commands, web, and unclassified tools"
+		return "Edit and run offline commands in the workspace. Ask for network or external access."
 	case PermissionModeAuto:
-		return "Read and write workspace files; auto-review commands and external operations, asking only when needed"
+		return "Edit and run offline commands. Auto-review requests for network or external access."
 	case PermissionModeFullAccess:
 		return "Allow registered tools and current-user files without prompts; extremely dangerous commands remain blocked"
 	default:
@@ -75,6 +75,8 @@ type PermissionRequest struct {
 	Fingerprint                  string
 	RequireExplicitConfirmation  bool
 	PlanSandboxUnavailableReason string
+	offlineCommand               bool
+	networkCommand               bool
 }
 
 // ApprovalDecision aliases publictool.ApprovalDecision
@@ -325,7 +327,13 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	planWriteDenied := planMode && request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite
 	planDestructiveDenied := planMode && request.RequireExplicitConfirmation
 	planSandboxUnavailable := planMode && request.PlanSandboxUnavailableReason != ""
+	if request.offlineCommand {
+		disposition = permissionAllowed
+	}
 	planApproved := planAuthorizes(ctx, request)
+	if request.networkCommand {
+		planApproved = publictool.PlanAuthorizationFromContext(ctx).AllowNetwork
+	}
 	sessionApproved := false
 	if store := SessionApprovalStoreFromContext(ctx); store != nil && store.Allows(request.Tool, request.Arguments, request.Fingerprint) {
 		sessionApproved = true
@@ -726,8 +734,7 @@ func requestApproval(ctx context.Context, approve PermissionApprovalHandler, app
 
 // ComputeExecutionFingerprint describes the boundary a session approval is bound
 // to: workspace, permission mode, shell, command toolchains, and whether the OS
-// sandbox is active. Command execution always allows network, so network is not
-// part of the key.
+// sandbox is active. Network requests are bound by the command arguments.
 func ComputeExecutionFingerprint(workspace, permissionMode, shell string, toolchains []string, sandboxDisabled bool) string {
 	ws := strings.TrimSpace(workspace)
 	if ws == "" {

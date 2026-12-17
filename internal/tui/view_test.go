@@ -638,8 +638,26 @@ func TestApprovalPanelRendering(t *testing.T) {
 	if !strings.Contains(rendered, "run_command") {
 		t.Errorf("expected tool name, got: %s", rendered)
 	}
-	if !strings.Contains(rendered, "1. Allow execution") {
+	if !strings.Contains(rendered, "1. Allow once") {
 		t.Errorf("expected allow option, got: %s", rendered)
+	}
+}
+
+func TestNetworkApprovalPanel(t *testing.T) {
+	req := core.ApprovalRequest{Tool: "command", Arguments: []byte(`{"command":"npm install axios","sandbox_permissions":"network","justification":"Download dependency"}`)}
+	panel := renderApprovalPanel(&ActiveApproval{Request: req}, 48)
+	for _, text := range []string{"Allow network access?", "npm install axios", "Download dependency", "Allow same action this session"} {
+		if !strings.Contains(panel, text) {
+			t.Errorf("missing %q in %s", text, panel)
+		}
+	}
+	if strings.Count(panel, "npm install axios") != 1 {
+		t.Fatal("command should appear once")
+	}
+	req.RequireExplicitConfirmation = true
+	panel = renderApprovalPanel(&ActiveApproval{Request: req}, 80)
+	if strings.Contains(panel, "Allow same action") || !strings.Contains(panel, "Irreversible operation with network access") {
+		t.Fatal(panel)
 	}
 }
 

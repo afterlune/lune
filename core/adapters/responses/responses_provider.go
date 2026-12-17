@@ -470,6 +470,13 @@ func normalizeResponsesStreamEvent(event model.ResponseStreamEvent, raw string) 
 		if event.Type == model.EventCustomToolCallInputDelta {
 			normalized.Delta = event.Input
 		}
+	case model.EventOutputItemDone:
+		if call, ok := event.Item.(model.OutputFunctionCall); ok && (call.Status == "" || call.Status == "completed") {
+			normalized.Type = model.ModelStreamToolCompleted
+			normalized.ToolCall = &call
+		} else {
+			normalized.Raw = cloneJSON([]byte(raw))
+		}
 	case model.EventOutputItemAdded:
 		switch call := event.Item.(type) {
 		case model.OutputReasoning:

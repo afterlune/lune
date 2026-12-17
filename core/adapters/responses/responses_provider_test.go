@@ -382,3 +382,19 @@ func TestGenerationStartFromReasoningItem(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestFunctionCompletionRequiresOutputItemDone(t *testing.T) {
+	raw := `{"type":"response.output_item.done","output_index":2,"item":{"type":"function_call","id":"fc1","call_id":"c1","name":"read_file","arguments":"{}","status":"completed"}}`
+	var e model.ResponseStreamEvent
+	if err := json.Unmarshal([]byte(raw), &e); err != nil {
+		t.Fatal(err)
+	}
+	got := normalizeResponsesStreamEvent(e, raw)
+	if got.Type != model.ModelStreamToolCompleted || got.ToolCall == nil || got.ToolCall.CallID != "c1" || got.OutputIndex == nil || *got.OutputIndex != 2 {
+		t.Fatalf("%+v", got)
+	}
+	e.Type = model.EventFunctionCallArgumentsDone
+	if normalizeResponsesStreamEvent(e, "").Type == model.ModelStreamToolCompleted {
+		t.Fatal("arguments alone cannot dispatch a call")
+	}
+}

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -573,31 +574,59 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 	cardStyle := panelCardStyle(width)
 
 	var lines []string
+	req := approval.Request
 	titleText := "Tool Approval Required"
-	if approval.Request.RequireExplicitConfirmation {
-		titleText = "Destructive Action Confirmation Required"
+	var args map[string]json.RawMessage
+	_ = json.Unmarshal(req.Arguments, &args)
+	var command, permission, why string
+	if req.Tool == "command" {
+		_ = json.Unmarshal(args["command"], &command)
+		_ = json.Unmarshal(args["sandbox_permissions"], &permission)
+		_ = json.Unmarshal(args["justification"], &why)
+		titleText = "Run command?"
+		if permission == "network" {
+			titleText = "Allow network access?"
+		}
 	}
-	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.WarningAmber)).
-		Render(titleText)
-	lines = append(lines, title)
-
-	if approval.Request.AutoReviewReason != "" {
-		reviewLine := lipgloss.NewStyle().Foreground(lipgloss.Color(th.WarningAmber)).
-			Render(fmt.Sprintf("Model Review: %s", terminaltext.Sanitize(approval.Request.AutoReviewReason)))
-		lines = append(lines, reviewLine)
+	if req.PathGrant != nil {
+		titleText = "External directory access"
 	}
-
-	toolLine := fmt.Sprintf("Tool: %s", styleTextPrimary().Bold(true).Render(terminaltext.Sanitize(approval.Request.Tool)))
-	lines = append(lines, toolLine)
-
-	summary := formatToolSummary(approval.Request.Tool, string(approval.Request.Arguments), "")
-	if summary != "" && summary != approval.Request.Tool {
-		lines = append(lines, fmt.Sprintf("Action: %s", styleTextPrimary().Render(terminaltext.Sanitize(summary))))
+	color := th.AccentBlue
+	if req.AutoReviewReason != "" {
+		color = th.WarningAmber
 	}
-
-	if len(approval.Request.Arguments) > 0 && string(approval.Request.Arguments) != "{}" {
-		argsStr := sanitizeAndTruncateLine(string(approval.Request.Arguments), max(20, width-16))
-		lines = append(lines, styleTextMuted().Render("Arguments: "+argsStr))
+	if req.RequireExplicitConfirmation {
+		color = th.FailureRed
+		titleText = "Irreversible operation"
+		if permission == "network" {
+			titleText += " with network access"
+		}
+	}
+	wrap := func(text string) string { return ansi.Wrap(terminaltext.Sanitize(text), max(12, width-8), " ") }
+	lines = append(lines, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(color)).Render(wrap(titleText)))
+	if command != "" {
+		lines = append(lines, styleTextPrimary().Bold(true).Render(wrap("$ "+command)))
+		delete(args, "command")
+		delete(args, "sandbox_permissions")
+		delete(args, "justification")
+		if why != "" {
+			lines = append(lines, wrap("Reason: "+strings.Join(strings.Fields(why), " ")))
+		}
+	} else {
+		lines = append(lines, styleTextPrimary().Bold(true).Render(wrap(req.Tool)))
+	}
+	if len(args) > 0 {
+		data, _ := json.Marshal(args)
+		lines = append(lines, styleTextMuted().Render(wrap(string(data))))
+	} else if args == nil && len(req.Arguments) > 0 {
+		lines = append(lines, wrap(string(req.Arguments)))
+	}
+	if req.AutoReviewReason != "" {
+		label := "Review: "
+		if req.RequireExplicitConfirmation {
+			label = ""
+		}
+		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Render(wrap(label+req.AutoReviewReason)))
 	}
 	pathGrant := approval.Request.PathGrant
 	if pathGrant != nil {
@@ -616,8 +645,8 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 
 	lines = append(lines, "")
 
-	sessionLabel := "2. Allow for this session"
-	onceLabel := "1. Allow execution"
+	sessionLabel := "2. Allow same action this session"
+	onceLabel := "1. Allow once"
 	if pathGrant != nil {
 		sessionLabel = "2. Grant for this session"
 		onceLabel = "1. Allow this call once"
@@ -632,15 +661,15 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 		marker := "  "
 		if i == approval.Selected {
 			marker = "› "
-			raw := marker + opt
+			raw := wrap(marker + opt)
 			pad := max(0, width-lipgloss.Width(raw)-4)
 			lines = append(lines, styleSelectedRow().Render(raw+strings.Repeat(" ", pad)))
 		} else {
-			lines = append(lines, styleTextPrimary().Render(marker+opt))
+			lines = append(lines, styleTextPrimary().Render(wrap(marker+opt)))
 		}
 	}
 
-	hint := styleTextMuted().Render(hintText)
+	hint := styleTextMuted().Render(ansi.Wrap(hintText, max(12, width-8), " "))
 	lines = append(lines, hint)
 
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))

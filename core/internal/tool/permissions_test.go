@@ -385,7 +385,7 @@ func TestApprovalDecisionAllowOnceDoesNotPersist(t *testing.T) {
 	ctx := WithSessionApprovalStore(context.Background(), store)
 
 	// First call -> prompts user, allows once
-	res1 := registry.Run(ctx, "command", json.RawMessage(`{"command": "echo test"}`))
+	res1 := registry.Run(ctx, "command", json.RawMessage(`{"command":"echo test","sandbox_permissions":"network","justification":"exercise network approval"}`))
 	if res1.Err != nil {
 		t.Fatalf("first run failed: %v", res1.Err)
 	}
@@ -397,7 +397,7 @@ func TestApprovalDecisionAllowOnceDoesNotPersist(t *testing.T) {
 	}
 
 	// Second identical call -> must prompt again because allow_once was not saved
-	res2 := registry.Run(ctx, "command", json.RawMessage(`{"command": "echo test"}`))
+	res2 := registry.Run(ctx, "command", json.RawMessage(`{"command":"echo test","sandbox_permissions":"network","justification":"exercise network approval"}`))
 	if res2.Err != nil {
 		t.Fatalf("second run failed: %v", res2.Err)
 	}
@@ -407,7 +407,7 @@ func TestApprovalDecisionAllowOnceDoesNotPersist(t *testing.T) {
 
 	// Now switch decision to allow_session
 	decision = ApprovalAllowSession
-	res3 := registry.Run(ctx, "command", json.RawMessage(`{"command": "echo test"}`))
+	res3 := registry.Run(ctx, "command", json.RawMessage(`{"command":"echo test","sandbox_permissions":"network","justification":"exercise network approval"}`))
 	if res3.Err != nil {
 		t.Fatalf("third run failed: %v", res3.Err)
 	}
@@ -418,8 +418,8 @@ func TestApprovalDecisionAllowOnceDoesNotPersist(t *testing.T) {
 		t.Fatalf("expected 1 saved approval after allow_session, got %d", len(store.Snapshot()))
 	}
 
-	// Fourth identical call -> automatically allowed without prompt
-	res4 := registry.Run(ctx, "command", json.RawMessage(`{"command": "echo test"}`))
+	// A new explanation alone must not invalidate the session grant.
+	res4 := registry.Run(ctx, "command", json.RawMessage(`{"command":"echo test","sandbox_permissions":"network","justification":"check again"}`))
 	if res4.Err != nil {
 		t.Fatalf("fourth run failed: %v", res4.Err)
 	}
@@ -757,5 +757,41 @@ func TestSessionApprovalAndPlanAuthCannotBypassModeOrPlanRestrictions(t *testing
 	}
 	if cmdTool.calls != 0 || writeTool.calls != 0 {
 		t.Fatalf("full-access+plan tool calls: command=%d write_file=%d, want 0/0", cmdTool.calls, writeTool.calls)
+	}
+}
+
+func TestOfflineCommandAndNetworkEscalation(t *testing.T) {
+	r, err := NewDefaultRegistry(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	reviews, prompts := 0, 0
+	r.SetPermissionAutoReviewHandler(func(context.Context, PermissionRequest) (AutoReviewResult, error) {
+		reviews++
+		return AutoReviewResult{Decision: AutoReviewApprove}, nil
+	})
+	r.SetPermissionApprovalDecisionHandler(func(context.Context, PermissionRequest) ApprovalDecision { prompts++; return ApprovalAllowOnce })
+	net := json.RawMessage(`{"command":"echo ok","sandbox_permissions":"network","justification":"check connectivity"}`)
+	for _, mode := range []string{"workspace", "auto"} {
+		ctx := WithPermissionMode(context.Background(), mode)
+		for range 20 {
+			_, out, err := r.authorizedTool(ctx, "command", json.RawMessage(`{"command":"git status"}`))
+			policy, ok := effectiveSandboxPolicyFromContext(out)
+			if err != nil || !ok || policy.Network || policy.ReadOnlyWorkspace || reviews+prompts != 0 {
+				t.Fatalf("%s offline: %v %+v reviews=%d prompts=%d", mode, err, policy, reviews, prompts)
+			}
+		}
+		_, out, err := r.authorizedTool(ctx, "command", net)
+		policy, ok := effectiveSandboxPolicyFromContext(out)
+		if err != nil || !ok || !policy.Network || policy.PermissionMode != "workspace" || reviews+prompts != 1 || (mode == "auto") != (reviews == 1) {
+			t.Fatalf("%s network: %v %+v reviews=%d prompts=%d", mode, err, policy, reviews, prompts)
+		}
+		reviews, prompts = 0, 0
+	}
+	for _, ctx := range []context.Context{WithPermissionMode(context.Background(), "read-only"), WithPlanMode(WithPermissionMode(context.Background(), "full-access"), true)} {
+		if _, _, err := r.authorizedTool(ctx, "command", net); err == nil || prompts+reviews != 0 {
+			t.Fatal("network escalation escaped isolation")
+		}
 	}
 }

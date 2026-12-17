@@ -108,12 +108,14 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		return a.finishAgent(state)
 	}
 	state.CommandFinalizeAttempts = 0
+	state.RoundInvocationIDs = true
 	state.PendingCalls = calls
 	state.PendingIndex = 0
-	state.PendingBatchOutputs = nil
+	// PendingBatchOutputs holds only reads validated against this response.
 	state.VisibleTools = visibleNames
 	if state.TeamBranch {
 		return graph.To(state, teamToolNode), nil
 	}
+	a.startBackgroundCompaction(ctx, state, request, compactionThreshold, serverCompactionRequested)
 	return graph.To(state, toolNode), nil
 }

@@ -244,6 +244,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		"discovered_categories", state.SelectedCategories,
 		"visible_tools", visibleNames,
 	)
+	var streamToolErr error
 	sendIndex := 0
 	taskID := publictool.CallIdentityFromContext(ctx).TaskID
 	sendRequest := func(request *model.ModelRequest) (*model.ModelResponse, error) {
@@ -271,7 +272,26 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 				return nil
 			}
 		}
-		return a.sendModel(model.WithRequestTrace(requestCtx, trace), state, requester, *request, emit)
+		var reader *readStream
+		source := requester
+		state.PendingBatchOutputs = nil
+		if streaming, ok := requester.(StreamingRequester); ok && a.canStreamReads(state) {
+			snapshot := state
+			snapshot.VisibleTools = visibleNames
+			snapshot.RoundInvocationIDs = true
+			reader = &readStream{Requester: requester, stream: streaming, agent: a, state: snapshot, info: call}
+			source = reader
+			// sendModel also uses emit to select streaming when no UI is listening.
+			if emit == nil {
+				emit = func(model.ModelStreamEvent) error { return nil }
+			}
+		}
+		response, err := a.sendModel(model.WithRequestTrace(requestCtx, trace), state, source, *request, emit)
+		if reader != nil && err == nil {
+			state.PendingBatchOutputs = reader.outputs
+			streamToolErr = reader.toolErr
+		}
+		return response, err
 	}
 	response, responseErr := sendRequest(&request)
 	if serverCompactionRequested && requestCtx.Err() == nil && compactOptionUnsupported(responseErr) && !streamFailure(responseErr) {
@@ -341,6 +361,9 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 			return graph.Transition[State]{}, responseErr
 		}
 		return a.failOrPauseModel(ctx, state, responseErr)
+	}
+	if streamToolErr != nil {
+		return graph.Transition[State]{}, streamToolErr
 	}
 	if response == nil {
 		return a.failOrPauseModel(ctx, state, errors.New("requester returned a nil response"))

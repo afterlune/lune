@@ -264,6 +264,13 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		request.ContextManagement = []model.ContextManagementItem{{Type: "compaction", CompactThreshold: threshold}}
 		return state, request, false, nil
 	}
+	if candidate, ok := a.takeBackgroundCompaction(ctx, state, request, before, threshold, force); ok {
+		a.notifyCompaction(ContextCompactionEvent{Stage: "started", Mode: "local", Reason: "background", BeforeTokens: before, Threshold: threshold})
+		return a.applyCompactionResult(ctx, state, request, "local", "background", candidate)
+	}
+	if err := ctx.Err(); err != nil {
+		return state, request, false, err
+	}
 	summarize := func(ctx context.Context, summaryRequest model.ModelRequest) (string, error) {
 		return a.sendSummaryRequest(ctx, state, summaryRequest)
 	}

@@ -150,7 +150,10 @@ func (r *reply) addPart(raw json.RawMessage) error {
 		if err := r.push(model.ModelStreamEvent{Type: model.ModelStreamToolStarted, ItemID: id, OutputIndex: &index, ToolCall: &normalized}); err != nil {
 			return err
 		}
-		return r.push(model.ModelStreamEvent{Type: model.ModelStreamToolDelta, ItemID: id, OutputIndex: &index, Delta: args})
+		if err := r.push(model.ModelStreamEvent{Type: model.ModelStreamToolDelta, ItemID: id, OutputIndex: &index, Delta: args}); err != nil {
+			return err
+		}
+		return r.push(model.ModelStreamEvent{Type: model.ModelStreamToolCompleted, ItemID: id, OutputIndex: &index, ToolCall: &normalized})
 	}
 	if value.Text != nil && *value.Text != "" {
 		kind := model.ModelStreamReasoningDelta

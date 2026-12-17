@@ -135,7 +135,9 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 				if args == "" {
 					args = "{}"
 				}
-				response.Output = append(response.Output, model.OutputFunctionCall{CallID: block.id, Name: block.name, Arguments: args})
+				call := model.OutputFunctionCall{CallID: block.id, Name: block.name, Arguments: args}
+				response.Output = append(response.Output, call)
+				return push(model.ModelStreamEvent{Type: model.ModelStreamToolCompleted, OutputIndex: intPointer(event.Index), ItemID: block.id, ToolCall: &call})
 			case "thinking":
 				response.Output = append(response.Output, model.OutputReasoning{Content: []model.ReasoningText{{Text: block.text.String()}}, Signature: block.signature.String()})
 			}

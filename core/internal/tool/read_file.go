@@ -26,31 +26,41 @@ func (ReadFileTool) Definition() model.FunctionTool {
 	return functionDefinition("read_file", "Read a workspace or absolute file by line range; output includes line numbers and the next start_line when more content remains.", readFileSchema)
 }
 
-func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
-	if err := ctx.Err(); err != nil {
-		return Result{Err: fmt.Errorf("read stopped: %w", err)}
-	}
-	var args struct {
-		Path      string `json:"path"`
-		StartLine *int   `json:"start_line"`
-		Limit     *int   `json:"limit"`
-	}
+type readFileArgs struct {
+	Path      string `json:"path"`
+	StartLine *int   `json:"start_line"`
+	Limit     *int   `json:"limit"`
+}
+
+func parseReadFileArgs(raw json.RawMessage) (readFileArgs, int, int, error) {
+	var args readFileArgs
 	if err := decodeArguments(raw, &args); err != nil {
-		return Result{Err: fmt.Errorf("invalid read_file arguments: %w", explainReadFileArgumentError(err))}
+		return args, 0, 0, fmt.Errorf("invalid read_file arguments: %w", explainReadFileArgumentError(err))
 	}
 	startLine := 1
 	if args.StartLine != nil {
 		if *args.StartLine < 1 {
-			return Result{Err: errors.New("start_line must be 1 or greater")}
+			return args, 0, 0, errors.New("start_line must be 1 or greater")
 		}
 		startLine = *args.StartLine
 	}
 	lineLimit := 200
 	if args.Limit != nil {
 		if *args.Limit < 1 || *args.Limit > maxPageSize {
-			return Result{Err: errors.New("limit must be between 1 and 500")}
+			return args, 0, 0, errors.New("limit must be between 1 and 500")
 		}
 		lineLimit = *args.Limit
+	}
+	return args, startLine, lineLimit, nil
+}
+
+func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
+	if err := ctx.Err(); err != nil {
+		return Result{Err: fmt.Errorf("read stopped: %w", err)}
+	}
+	args, startLine, lineLimit, err := parseReadFileArgs(raw)
+	if err != nil {
+		return Result{Err: err}
 	}
 	workspaceRoot, closeWorkspace, err := workspaceRootForTool(t.Workspace, t.workspace)
 	if err != nil {

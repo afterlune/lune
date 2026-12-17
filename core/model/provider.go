@@ -61,9 +61,12 @@ const (
 	ModelStreamTextDelta         ModelStreamEventType = "text_delta"
 	ModelStreamReasoningDelta    ModelStreamEventType = "reasoning_delta"
 	ModelStreamToolStarted       ModelStreamEventType = "tool_started"
-	ModelStreamToolDelta         ModelStreamEventType = "tool_arguments_delta"
-	ModelStreamCompleted         ModelStreamEventType = "completed"
-	ModelStreamFailed            ModelStreamEventType = "failed"
+	// ModelStreamToolCompleted delivers a complete function call in declaration order.
+	// Providers without an unambiguous end signal must omit this event.
+	ModelStreamToolCompleted ModelStreamEventType = "tool_completed"
+	ModelStreamToolDelta     ModelStreamEventType = "tool_arguments_delta"
+	ModelStreamCompleted     ModelStreamEventType = "completed"
+	ModelStreamFailed        ModelStreamEventType = "failed"
 )
 
 // ModelStreamEvent contains provider-neutral incremental output.

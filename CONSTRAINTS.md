@@ -29,7 +29,7 @@
 
 ## 4. 交互模式
 
-- **C13 Plan 模式按需出计划并强制只读隔离边界。** Plan 模式安全边界优先于权限档位（含 `full-access`）：可见工具列表保持不变以保住缓存（C7），执行期硬拦截 `ToolPermissionWorkspaceWrite` 与宿主机敏感凭据读取，且内置 `command` 强制在工作区只读、无网/无宿主机 Socket、独立 `$TMPDIR` 可写、隔离 `$HOME` 的 OS 沙箱中运行（Linux 优先 Bubblewrap + Landlock + seccomp，不可用时回退至经验证的 Landlock + seccomp；无沙箱能力时 fail-closed 拒绝）；只有「需要改动工作区」的请求才产出 `<proposed_plan>`，纯提问、解释、诊断直接回答。位置：[protected_paths.go](core/internal/tool/protected_paths.go)、[command.go](core/internal/tool/command.go)、[registry_execution.go](core/internal/tool/registry_execution.go)、[model_node.go](core/internal/agentgraph/model_node.go)。守护：[protected_paths_test.go](core/internal/tool/protected_paths_test.go)、[plan_shell_policy_test.go](core/internal/tool/plan_shell_policy_test.go)、[permissions_test.go](core/internal/tool/permissions_test.go)、[agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go)。
+- **C13 Plan 模式按需出计划并强制只读隔离边界。** Normal 下 Workspace 和 Auto 默认离线，命令联网单独申请。Plan 下禁止命令联网提权（见 `TestOfflineCommandAndNetworkEscalation`）。 Plan 模式安全边界优先于权限档位（含 `full-access`）：可见工具列表保持不变以保住缓存（C7），执行期硬拦截 `ToolPermissionWorkspaceWrite` 与宿主机敏感凭据读取，且内置 `command` 强制在工作区只读、无网/无宿主机 Socket、独立 `$TMPDIR` 可写、隔离 `$HOME` 的 OS 沙箱中运行（Linux 优先 Bubblewrap + Landlock + seccomp，不可用时回退至经验证的 Landlock + seccomp；无沙箱能力时 fail-closed 拒绝）；只有「需要改动工作区」的请求才产出 `<proposed_plan>`，纯提问、解释、诊断直接回答。位置：[protected_paths.go](core/internal/tool/protected_paths.go)、[command.go](core/internal/tool/command.go)、[registry_execution.go](core/internal/tool/registry_execution.go)、[model_node.go](core/internal/agentgraph/model_node.go)。守护：[protected_paths_test.go](core/internal/tool/protected_paths_test.go)、[plan_shell_policy_test.go](core/internal/tool/plan_shell_policy_test.go)、[permissions_test.go](core/internal/tool/permissions_test.go)、[agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go)。
 - **C14 指令文本是契约。** 任何提示词改动都必须有断言测试，禁止只改字符串不留证据。
 
 ## 5. 验证门禁（Definition of Done）
@@ -53,7 +53,9 @@
 | 约束 | 守护者 |
 |---|---|
 | C1、C2、C5、C17 | [fault_injection_test.go](core/internal/runtime/fault_injection_test.go) |
+| C6 | [后台压缩前缀校验、追加消息与回退](core/internal/agentgraph/background_compaction_test.go) |
 | C3、C7 | [cache_regression_test.go](core/internal/agentgraph/cache_regression_test.go)（含跨任务子集用例） |
+| C1、C4 | [流式读取落库](core/internal/runtime/stream_reads_test.go)、[并发顺序、指令与流中断](core/internal/agentgraph/stream_reads_test.go) |
 | C4、C15 | [crash_takeover_test.go](core/internal/runtime/crash_takeover_test.go) |
 | C8、C13、C14 | [agent_instructions_test.go](core/internal/agentgraph/agent_instructions_test.go) |
 | C9 | [truncate_test.go](core/internal/tool/truncate_test.go)、[parallel_tools_test.go](core/internal/agentgraph/parallel_tools_test.go) |

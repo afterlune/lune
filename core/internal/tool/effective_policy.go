@@ -116,7 +116,7 @@ func buildEffectiveCommandSandboxPolicy(
 		Grants:                grants,
 		CommandToolchainPaths: slices.Clone(toolchainPaths),
 		ProtectedPaths:        protected,
-		Network:               true,
+		Network:               sandboxMode == PermissionModeFullAccess,
 	}
 	if sandboxMode == PermissionModeFullAccess {
 		policy.HomeDir, _ = os.UserHomeDir()

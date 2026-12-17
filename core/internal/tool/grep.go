@@ -34,29 +34,39 @@ func (GrepTool) Definition() model.FunctionTool {
 	return optionalPathDefinition("grep", "Recursively search files with a case-sensitive regex; skips .git and .map. Use offset and limit to page.", grepSchema)
 }
 
+type grepArgs struct {
+	Pattern string `json:"pattern"`
+	Path    string `json:"path"`
+	Offset  *int   `json:"offset"`
+	Limit   *int   `json:"limit"`
+}
+
+func parseGrepArgs(raw json.RawMessage) (grepArgs, pageRequest, *regexp.Regexp, error) {
+	var args grepArgs
+	if err := decodeArguments(raw, &args); err != nil {
+		return args, pageRequest{}, nil, fmt.Errorf("invalid grep arguments: %w", err)
+	}
+	page, err := parsePageRequest(args.Offset, args.Limit)
+	if err != nil {
+		return args, pageRequest{}, nil, fmt.Errorf("invalid grep pagination: %w", err)
+	}
+	if strings.TrimSpace(args.Pattern) == "" {
+		return args, pageRequest{}, nil, errors.New("pattern must not be empty")
+	}
+	pattern, err := regexp.Compile(args.Pattern)
+	if err != nil {
+		return args, pageRequest{}, nil, fmt.Errorf("invalid grep pattern: %w", err)
+	}
+	return args, page, pattern, nil
+}
+
 func (t GrepTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err := ctx.Err(); err != nil {
 		return Result{Err: fmt.Errorf("grep stopped: %w", err)}
 	}
-	var args struct {
-		Pattern string `json:"pattern"`
-		Path    string `json:"path"`
-		Offset  *int   `json:"offset"`
-		Limit   *int   `json:"limit"`
-	}
-	if err := decodeArguments(raw, &args); err != nil {
-		return Result{Err: fmt.Errorf("invalid grep arguments: %w", err)}
-	}
-	page, err := parsePageRequest(args.Offset, args.Limit)
+	args, page, pattern, err := parseGrepArgs(raw)
 	if err != nil {
-		return Result{Err: fmt.Errorf("invalid grep pagination: %w", err)}
-	}
-	if strings.TrimSpace(args.Pattern) == "" {
-		return Result{Err: errors.New("pattern must not be empty")}
-	}
-	pattern, err := regexp.Compile(args.Pattern)
-	if err != nil {
-		return Result{Err: fmt.Errorf("invalid grep pattern: %w", err)}
+		return Result{Err: err}
 	}
 	workspaceRoot, closeWorkspace, err := workspaceRootForTool(t.Workspace, t.workspace)
 	if err != nil {
@@ -262,4 +272,3 @@ func grepFile(ctx context.Context, file *os.File, expression *regexp.Regexp, vis
 func (GrepTool) InstructionDirectories(ctx context.Context, r *Registry, args json.RawMessage) ([]string, bool, error) {
 	return grepInstructionDirectories(ctx, r, args)
 }
-

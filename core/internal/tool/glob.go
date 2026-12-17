@@ -29,24 +29,34 @@ func (GlobTool) Definition() model.FunctionTool {
 	return functionDefinition("glob", "Find paths matching a pattern under a directory; ** matches recursively. Use offset and limit to page.", globSchema)
 }
 
+type globArgs struct {
+	Pattern string `json:"pattern"`
+	Path    string `json:"path"`
+	Offset  *int   `json:"offset"`
+	Limit   *int   `json:"limit"`
+}
+
+func parseGlobArgs(raw json.RawMessage) (globArgs, pageRequest, []string, error) {
+	var args globArgs
+	if err := decodeArguments(raw, &args); err != nil {
+		return args, pageRequest{}, nil, fmt.Errorf("invalid glob arguments: %w", err)
+	}
+	page, err := parsePageRequest(args.Offset, args.Limit)
+	if err != nil {
+		return args, pageRequest{}, nil, fmt.Errorf("invalid glob pagination: %w", err)
+	}
+	pattern, err := parseGlobPattern(args.Pattern)
+	if err != nil {
+		return args, pageRequest{}, nil, err
+	}
+	return args, page, pattern, nil
+}
+
 func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err := ctx.Err(); err != nil {
 		return Result{Err: fmt.Errorf("glob stopped: %w", err)}
 	}
-	var args struct {
-		Pattern string `json:"pattern"`
-		Path    string `json:"path"`
-		Offset  *int   `json:"offset"`
-		Limit   *int   `json:"limit"`
-	}
-	if err := decodeArguments(raw, &args); err != nil {
-		return Result{Err: fmt.Errorf("invalid glob arguments: %w", err)}
-	}
-	page, err := parsePageRequest(args.Offset, args.Limit)
-	if err != nil {
-		return Result{Err: fmt.Errorf("invalid glob pagination: %w", err)}
-	}
-	pattern, err := parseGlobPattern(args.Pattern)
+	args, page, pattern, err := parseGlobArgs(raw)
 	if err != nil {
 		return Result{Err: err}
 	}
@@ -248,4 +258,3 @@ func (matcher *globMatcher) expandDoubleStars(states []bool) {
 func (GlobTool) InstructionDirectories(ctx context.Context, r *Registry, args json.RawMessage) ([]string, bool, error) {
 	return globInstructionDirectories(ctx, r, args)
 }
-

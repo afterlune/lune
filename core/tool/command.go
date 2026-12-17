@@ -41,13 +41,14 @@ type CommandInfo struct {
 // Cursor and NextCursor are absolute byte offsets. Truncated means the
 // requested cursor preceded the retained output. EndCursor may exceed NextCursor.
 type CommandOutput struct {
-	Command    CommandInfo `json:"command"`
-	Output     string      `json:"output"`
-	Cursor     int64       `json:"cursor"`
-	NextCursor int64       `json:"next_cursor"`
-	EndCursor  int64       `json:"end_cursor"`
-	Truncated  bool        `json:"truncated,omitempty"`
-	Error      string      `json:"error,omitempty"`
+	NetworkDisabled bool        `json:"network_disabled,omitempty"`
+	Command         CommandInfo `json:"command"`
+	Output          string      `json:"output"`
+	Cursor          int64       `json:"cursor"`
+	NextCursor      int64       `json:"next_cursor"`
+	EndCursor       int64       `json:"end_cursor"`
+	Truncated       bool        `json:"truncated,omitempty"`
+	Error           string      `json:"error,omitempty"`
 }
 
 type CommandReadOptions struct {

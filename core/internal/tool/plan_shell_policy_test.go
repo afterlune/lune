@@ -80,7 +80,7 @@ func TestNormalModeKeepsWritableSandbox(t *testing.T) {
 	if err := tool.Run(context.Background(), json.RawMessage(`{"command":"git status"}`)).Err; err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	if captured.ReadOnlyWorkspace || !captured.Network || captured.IsolateHostRuntime {
+	if captured.ReadOnlyWorkspace || captured.Network || captured.IsolateHostRuntime {
 		t.Fatalf("normal mode policy changed: %+v", captured)
 	}
 }

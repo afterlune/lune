@@ -183,6 +183,7 @@ export interface Pending {
     arguments: unknown
     pathGrant?: { path: string; access: string }
     autoReviewReason?: string
+    requireExplicitConfirmation?: boolean
   }
   userQuestion?: {
     id: string

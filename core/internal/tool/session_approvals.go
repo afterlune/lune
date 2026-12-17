@@ -32,7 +32,7 @@ func NewSessionApprovalStore(approvals []publictool.SessionApproval) *SessionApp
 		}
 		store.approvals = append(store.approvals, publictool.SessionApproval{
 			Tool:        a.Tool,
-			Arguments:   NormalizeArguments(json.RawMessage(a.Arguments)),
+			Arguments:   approvalArguments(a.Tool, a.Fingerprint, json.RawMessage(a.Arguments)),
 			Fingerprint: a.Fingerprint,
 		})
 	}
@@ -63,6 +63,17 @@ func NormalizeArguments(raw json.RawMessage) string {
 	return string(canonical)
 }
 
+func approvalArguments(tool, fingerprint string, raw json.RawMessage) string {
+	if tool == "command" && strings.HasSuffix(fingerprint, ";network=requested") {
+		var args map[string]json.RawMessage
+		if json.Unmarshal(raw, &args) == nil && string(args["sandbox_permissions"]) == `"network"` {
+			delete(args, "justification")
+			raw, _ = json.Marshal(args)
+		}
+	}
+	return NormalizeArguments(raw)
+}
+
 // Allows reports whether the exact tool call was already approved inside the same
 // execution boundary. A missing fingerprint never matches: approvals are scoped to
 // the workspace, shell, toolchains, and sandbox state that produced them.
@@ -70,7 +81,7 @@ func (s *SessionApprovalStore) Allows(tool string, arguments json.RawMessage, fi
 	if s == nil || tool == "" || fingerprint == "" {
 		return false
 	}
-	norm := NormalizeArguments(arguments)
+	norm := approvalArguments(tool, fingerprint, arguments)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, a := range s.approvals {
@@ -88,7 +99,7 @@ func (s *SessionApprovalStore) Add(approval publictool.SessionApproval) {
 		// would either leak across boundaries or never match.
 		return
 	}
-	norm := NormalizeArguments(json.RawMessage(approval.Arguments))
+	norm := approvalArguments(approval.Tool, approval.Fingerprint, json.RawMessage(approval.Arguments))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.approvals {

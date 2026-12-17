@@ -31,7 +31,9 @@ func (r *Responder) Resume(ctx context.Context, inputs []graph.ResumeInput) (*mo
 	var result graph.Result[agentgraph.State]
 	var err error
 	if r.execution != nil {
-		result, err = r.execution.Advance(ctx, inputs, r.options())
+		advanceCtx, finish := agentgraph.WithCompactionScope(ctx)
+		defer finish()
+		result, err = r.execution.Advance(advanceCtx, inputs, r.options())
 	} else {
 		r.execution, result, err = r.agent.Recover(ctx, runID, inputs, r.store, r.options())
 	}

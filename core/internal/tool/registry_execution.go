@@ -80,6 +80,9 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		pathPolicy = builtInPolicy
 	}
 	r.mu.RUnlock()
+	if ctx.Value(streamReadKey{}) == true && !validStreamRead(registeredTool, metadata, arguments) {
+		return preparedToolAuth{}, ErrDeferStreamRead
+	}
 	if !exists {
 		return preparedToolAuth{}, errors.New("unknown tool: " + name)
 	}
@@ -94,15 +97,18 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		registeredTool = nativeControl
 	}
 	var (
-		commandRequest struct {
-			Command    string `json:"command"`
-			Background bool   `json:"background"`
-		}
+		commandRequest    commandArguments
 		destructiveReason string
 		commandBackground bool
 	)
 	if metadata.PermissionClass == model.ToolPermissionCommand {
-		if json.Unmarshal(arguments, &commandRequest) == nil {
+		_, builtin := registeredTool.(CommandTool)
+		if builtin {
+			if err := decodeArguments(arguments, &commandRequest); err != nil {
+				return preparedToolAuth{}, fmt.Errorf("invalid command arguments: %w", err)
+			}
+		}
+		if builtin || json.Unmarshal(arguments, &commandRequest) == nil {
 			commandBackground = commandRequest.Background
 			if commandRequest.Command != "" {
 				if reason := extremeDangerCommandReason(commandRequest.Command); reason != "" {
@@ -146,6 +152,33 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		Fingerprint:                  fingerprint,
 		RequireExplicitConfirmation:  destructiveReason != "",
 		PlanSandboxUnavailableReason: planSandboxUnavailableReason,
+	}
+	if cmd, ok := registeredTool.(CommandTool); ok && metadata.PermissionClass == model.ToolPermissionCommand {
+		switch commandRequest.SandboxPermissions {
+		case "", "default":
+		case "network":
+			if PlanModeFromContext(ctx) || publictool.PlanReadOnlyShell(ctx) || mode == PermissionModeReadOnly {
+				return preparedToolAuth{}, &publictool.ExecutionBlockerError{Tool: name, Reason: "sandbox_denied: network is unavailable in Plan or read-only mode"}
+			}
+			if strings.TrimSpace(commandRequest.Justification) == "" {
+				return preparedToolAuth{}, errors.New("network access requires justification")
+			}
+			permissionRequest.networkCommand = true
+			permissionRequest.Fingerprint += ";network=requested"
+		default:
+			return preparedToolAuth{}, errors.New("unknown sandbox_permissions")
+		}
+		switch cmd.Executor.(type) {
+		case DirectCommandExecutor, *DirectCommandExecutor:
+			if mode != PermissionModeFullAccess {
+				return preparedToolAuth{}, errors.New("restricted commands require an OS sandbox")
+			}
+		case nil, SandboxedCommandExecutor, *SandboxedCommandExecutor:
+			if cmd.Executor == nil && IsSandboxDisabled(cmd.AllowLocalCommand) && mode != PermissionModeFullAccess {
+				return preparedToolAuth{}, errors.New("restricted commands require an OS sandbox")
+			}
+			permissionRequest.offlineCommand = !permissionRequest.networkCommand && (mode == PermissionModeWorkspace || mode == PermissionModeAuto)
+		}
 	}
 	if destructiveReason != "" {
 		if mode == PermissionModeReadOnly {
@@ -197,6 +230,9 @@ func (r *Registry) finalizeAuthorizedContext(p preparedToolAuth) (context.Contex
 			}
 			return ctx, err
 		}
+		if p.request.networkCommand && !policy.ReadOnlyWorkspace {
+			policy.Network = true
+		}
 		ctx = withEffectiveSandboxPolicy(ctx, policy)
 	}
 	if p.pathGrant != nil {
@@ -215,10 +251,58 @@ func (r *Registry) finalizeAuthorizedContext(p preparedToolAuth) (context.Contex
 	return ctx, nil
 }
 
+// StreamReadContext marks speculative reads so authorization rechecks the
+// actual implementation and scope even if the registry changed during streaming.
+type streamReadKey struct{}
+
+func StreamReadContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, streamReadKey{}, true)
+}
+
+var ErrDeferStreamRead = errors.New("defer read to tool node")
+
+func validStreamRead(t Tool, m model.ToolMetadata, args json.RawMessage) bool {
+	if m.PermissionClass != model.ToolPermissionWorkspaceRead || !m.ReadOnly {
+		return false
+	}
+	switch t.(type) {
+	case ReadFileTool:
+		_, _, _, err := parseReadFileArgs(args)
+		return err == nil
+	case ReadImageTool:
+		_, err := parseReadImageArgs(args)
+		return err == nil
+	case ListDirTool:
+		_, _, err := parseListDirArgs(args)
+		return err == nil
+	case GlobTool:
+		_, _, _, err := parseGlobArgs(args)
+		return err == nil
+	case GrepTool:
+		_, _, _, err := parseGrepArgs(args)
+		return err == nil
+	default:
+		return false
+	}
+}
+
+func (r *Registry) streamReadAllowed(ctx context.Context, p preparedToolAuth) bool {
+	if p.pathGrant != nil {
+		return false
+	}
+	r.mu.RLock()
+	clean := len(r.interceptors) == 0
+	r.mu.RUnlock()
+	return clean && p.permissions.evaluateStatic(ctx, p.request).outcome == permissionStaticAllow
+}
+
 func (r *Registry) authorizedTool(ctx context.Context, name string, arguments json.RawMessage) (Tool, context.Context, error) {
 	prepared, err := r.prepareToolAuthorization(ctx, name, arguments)
 	if err != nil {
 		return nil, ctx, err
+	}
+	if ctx.Value(streamReadKey{}) == true && !r.streamReadAllowed(prepared.ctx, prepared) {
+		return nil, ctx, ErrDeferStreamRead
 	}
 	if err := prepared.permissions.authorize(prepared.ctx, prepared.request); err != nil {
 		return nil, prepared.ctx, err
@@ -271,6 +355,9 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	arguments := json.RawMessage(call.Arguments)
 	registeredTool, ctx, permissionErr := r.authorizedTool(ctx, call.Name, arguments)
 	if permissionErr != nil {
+		if errors.Is(permissionErr, ErrDeferStreamRead) {
+			return model.InputFunctionCallOutput{}, permissionErr
+		}
 		var approvalRequired *ApprovalRequiredError
 		if errors.As(permissionErr, &approvalRequired) {
 			return model.InputFunctionCallOutput{}, approvalRequired
@@ -279,6 +366,10 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		if errors.As(permissionErr, &blocker) {
 			if publictool.NoInteractiveDecisions(ctx) {
 				return model.InputFunctionCallOutput{}, blocker
+			}
+			if reason, denied := strings.CutPrefix(blocker.Reason, "sandbox_denied: "); denied {
+				data, _ := json.Marshal(map[string]string{"error": "sandbox_denied", "permission": "network", "reason": reason})
+				return model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(string(data))}, nil
 			}
 			callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: blocker}, false)
 			return callOutput, nil
@@ -432,6 +523,9 @@ func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.Out
 	prepared, err := r.prepareToolAuthorization(ctx, call.Name, json.RawMessage(call.Arguments))
 	if err != nil || prepared.commandBackground {
 		return false
+	}
+	if ctx.Value(streamReadKey{}) == true {
+		return r.streamReadAllowed(prepared.ctx, prepared)
 	}
 	eval := prepared.permissions.evaluateStatic(prepared.ctx, prepared.request)
 	if eval.outcome != permissionStaticAllow {

@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	commandSchema    = `{"type":"object","properties":{"command":{"type":"string","description":"Non-interactive shell command to run in the workspace"},"background":{"type":"boolean","description":"Keep a requested long-running service alive across task turns. Keep the service in the foreground; do not use shell detachment such as & or nohup. The session owns and can stop it."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait; defaults to 1000 ms. Query command_status if still running."},"timeout_ms":{"type":"integer","minimum":1,"description":"Optional timeout; bounded by the host command limit. Background commands have no default timeout."}},"required":["command"],"additionalProperties":false}`
+	commandSchema    = `{"type":"object","properties":{"command":{"type":"string","description":"Non-interactive shell command to run in the workspace"},"sandbox_permissions":{"type":"string","enum":["default","network"],"description":"Default is offline in workspace/auto. Request network only when necessary, never in Plan or read-only."},"justification":{"type":"string","description":"Briefly explain why network access is needed."},"background":{"type":"boolean","description":"Keep a requested long-running service alive across task turns. Keep the service in the foreground; do not use shell detachment such as & or nohup. The session owns and can stop it."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait; defaults to 1000 ms. Query command_status if still running."},"timeout_ms":{"type":"integer","minimum":1,"description":"Optional timeout; bounded by the host command limit. Background commands have no default timeout."}},"required":["command"],"additionalProperties":false}`
 	maxCommandOutput = 1 << 20
 )
 
@@ -97,8 +97,17 @@ var destructiveConfirmCommandPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bkubectl\s+delete\b[^;&|]*\b(?:pvc|pv|persistentvolumeclaim|persistentvolumeclaims|persistentvolume|persistentvolumes|namespace|namespaces|ns|statefulset|statefulsets|sts|deployment|deployments|deploy|all)\b`),
 }
 
+type commandArguments struct {
+	SandboxPermissions string `json:"sandbox_permissions"`
+	Justification      string `json:"justification"`
+	Command            string `json:"command"`
+	Background         bool   `json:"background"`
+	Yield              *int64 `json:"yield_time_ms"`
+	Timeout            *int64 `json:"timeout_ms"`
+}
+
 func (CommandTool) Definition() model.FunctionTool {
-	return functionDefinition("command", "Run a non-interactive workspace command. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
+	return functionDefinition("command", "Run a non-interactive workspace command. Run directly with default permissions when unsure. On a sandbox denial, check partial effects before changing the command or requesting network. Never automatically replay failed commands. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
 }
 
 // IsConcurrencySafe allows non-background, non-destructive Plan commands to
@@ -108,12 +117,7 @@ func (t CommandTool) IsConcurrencySafe(ctx context.Context, raw json.RawMessage)
 	if !PlanModeFromContext(ctx) || !t.supportsReadOnlySandbox() {
 		return false
 	}
-	var args struct {
-		Command    string `json:"command"`
-		Background bool   `json:"background"`
-		Yield      *int64 `json:"yield_time_ms"`
-		Timeout    *int64 `json:"timeout_ms"`
-	}
+	var args commandArguments
 	if err := decodeArguments(raw, &args); err != nil {
 		return false
 	}
@@ -127,12 +131,7 @@ func (t CommandTool) IsConcurrencySafe(ctx context.Context, raw json.RawMessage)
 }
 
 func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
-	var args struct {
-		Command    string `json:"command"`
-		Background bool   `json:"background"`
-		Yield      *int64 `json:"yield_time_ms"`
-		Timeout    *int64 `json:"timeout_ms"`
-	}
+	var args commandArguments
 	if err := decodeArguments(raw, &args); err != nil {
 		return Result{Err: fmt.Errorf("invalid command arguments: %w", err)}
 	}
@@ -262,7 +261,8 @@ func (t CommandTool) supportsReadOnlySandbox() bool {
 		return false
 	}
 	if t.Executor != nil {
-		if _, isDirect := t.Executor.(DirectCommandExecutor); isDirect {
+		switch t.Executor.(type) {
+		case DirectCommandExecutor, *DirectCommandExecutor:
 			return false
 		}
 		return true

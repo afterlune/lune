@@ -57,7 +57,7 @@
 ## 权限、模式与主题
 
 - 四种权限档位：`read-only`、`workspace`、`auto`、`full-access`。交互式终端新会话默认使用 `auto`。每个会话单独保存 `/permissions` 的选择，包括 `full-access`。`-p` 只临时覆盖启动时打开的会话。已排队任务沿用提交时的权限。用 `/permissions` 打开选择器，或用 `/permissions <mode>` 直接设置；`Shift+Tab` 用于切换 Plan 模式，不用于循环权限。
-- `read-only` 允许读取工作区，并可授权读取外部目录；`workspace` 允许读写工作区，外部路径、命令与 Web 需要询问；`auto` 在 `workspace` 基础上增加模型自动评审，安全操作无需提示即可运行，高风险操作或评审失败仍需审批（每次自动评审只授权一次调用）；`full-access` 允许已注册工具，但保留极度危险命令的永久拒绝清单。外部文件授权按会话生效，覆盖目录子树并区分只读或读写，重新打开该会话仍然有效，且不作用于 shell 命令。
+- `read-only` 允许读取工作区，并可授权读取外部目录；`workspace` 允许读写工作区，直接运行离线沙箱命令，外部路径与联网需要询问；`auto` 在 `workspace` 基础上增加模型自动评审，安全操作无需提示即可运行，高风险操作或评审失败仍需审批（每次自动评审只授权一次调用）；`full-access` 允许已注册工具，但保留极度危险命令的永久拒绝清单。外部文件授权按会话生效，覆盖目录子树并区分只读或读写，重新打开该会话仍然有效，且不作用于 shell 命令。
 - Plan 模式（`/plan` 或 `Shift+Tab`）只允许只读工具。当前权限档位独立管辖外部读取与只读网络工具的审批；规划期间 `/permissions` 仍可用。退出 Plan 模式或选择实施都会保留当前权限档位。
 - 主题自适应（`/theme`）：通过 Bubble Tea v2 的 `tea.RequestBackgroundColor` 与 `tea.BackgroundColorMsg` 协商原生背景色，并支持手动覆盖（`dark`、`light`、`auto`）。
 

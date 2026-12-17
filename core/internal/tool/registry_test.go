@@ -317,8 +317,8 @@ func TestDefaultRegistryFailsClosedWhenSandboxHelperIsUnavailable(t *testing.T) 
 	})
 
 	result := registry.Run(context.Background(), "command", json.RawMessage(`{"command":"exit 0"}`))
-	if approvals != 1 {
-		t.Fatalf("command approvals = %d, want one approval before sandbox execution", approvals)
+	if approvals != 0 {
+		t.Fatalf("offline command approvals = %d, want none", approvals)
 	}
 	if result.Err == nil || !strings.Contains(result.Err.Error(), "kernel sandbox helper") {
 		t.Fatalf("command result error = %v, want fail-closed sandbox helper error", result.Err)

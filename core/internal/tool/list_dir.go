@@ -27,21 +27,31 @@ func (ListDirTool) Definition() model.FunctionTool {
 	return optionalPathDefinition("list_dir", "List sorted directory entries for a workspace or absolute directory path; use offset and limit to page.", listDirSchema)
 }
 
+type listDirArgs struct {
+	Path   string `json:"path"`
+	Offset *int   `json:"offset"`
+	Limit  *int   `json:"limit"`
+}
+
+func parseListDirArgs(raw json.RawMessage) (listDirArgs, pageRequest, error) {
+	var args listDirArgs
+	if err := decodeArguments(raw, &args); err != nil {
+		return args, pageRequest{}, fmt.Errorf("invalid list_dir arguments: %w", err)
+	}
+	page, err := parsePageRequest(args.Offset, args.Limit)
+	if err != nil {
+		return args, pageRequest{}, fmt.Errorf("invalid list_dir pagination: %w", err)
+	}
+	return args, page, nil
+}
+
 func (t ListDirTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err := ctx.Err(); err != nil {
 		return Result{Err: fmt.Errorf("list_dir stopped: %w", err)}
 	}
-	var args struct {
-		Path   string `json:"path"`
-		Offset *int   `json:"offset"`
-		Limit  *int   `json:"limit"`
-	}
-	if err := decodeArguments(raw, &args); err != nil {
-		return Result{Err: fmt.Errorf("invalid list_dir arguments: %w", err)}
-	}
-	page, err := parsePageRequest(args.Offset, args.Limit)
+	args, page, err := parseListDirArgs(raw)
 	if err != nil {
-		return Result{Err: fmt.Errorf("invalid list_dir pagination: %w", err)}
+		return Result{Err: err}
 	}
 	workspaceRoot, closeWorkspace, err := workspaceRootForTool(t.Workspace, t.workspace)
 	if err != nil {
@@ -145,4 +155,3 @@ func (t ListDirTool) Run(ctx context.Context, raw json.RawMessage) Result {
 func (ListDirTool) InstructionDirectories(ctx context.Context, r *Registry, args json.RawMessage) ([]string, bool, error) {
 	return listDirInstructionDirectories(ctx, r, args)
 }
-

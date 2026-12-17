@@ -88,6 +88,19 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 	if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
 		return graph.Transition[State]{}, errors.New("pending tool-call index is out of range")
 	}
+	// A streamed prefix has already passed per-path instruction checks. Commit
+	// it before checking remaining calls, whose paths can introduce new rules.
+	for state.PendingIndex < len(state.PendingCalls) {
+		cached, ok := state.PendingBatchOutputs[state.PendingIndex]
+		if !ok || state.ApprovalDecisionReady {
+			break
+		}
+		delete(state.PendingBatchOutputs, state.PendingIndex)
+		state = a.appendToolOutput(state, cached)
+	}
+	if state.PendingIndex == len(state.PendingCalls) {
+		return a.nextToolTransition(ctx, state)
+	}
 	if a.options.ProjectInstructionsForTool != nil {
 		working := state
 		newInstructions := false
@@ -104,10 +117,10 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		}
 		state.ProjectInstructions = working.ProjectInstructions
 		if loadErr != nil {
-			return a.replyWithoutToolCalls(ctx, state, "No tools in this call were run because project instructions could not be loaded: "+loadErr.Error())
+			return a.replyWithoutToolCalls(ctx, state, "Remaining calls were skipped because project instructions could not be loaded: "+loadErr.Error())
 		}
 		if newInstructions {
-			return a.replyWithoutToolCalls(ctx, state, "New project instructions were loaded. No tools in this call were run. Reconsider the requested actions under the project instructions, then retry any tools that are still needed.")
+			return a.replyWithoutToolCalls(ctx, state, "New project instructions were loaded. Remaining calls were skipped. Reconsider the requested actions under the project instructions, then retry any tools that are still needed.")
 		}
 	}
 	call := state.PendingCalls[state.PendingIndex]
@@ -123,17 +136,6 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			state = a.appendToolOutput(state, output)
 			return a.nextToolTransition(ctx, state)
 		}
-	}
-	if cached, ok := state.PendingBatchOutputs[state.PendingIndex]; ok {
-		delete(state.PendingBatchOutputs, state.PendingIndex)
-		if len(state.PendingBatchOutputs) == 0 {
-			state.PendingBatchOutputs = nil
-		}
-		state.PendingApproval = nil
-		state.ApprovalDecision = ""
-		state.ApprovalDecisionReady = false
-		state = a.appendToolOutput(state, cached)
-		return a.nextToolTransition(ctx, state)
 	}
 	mode := a.permissionMode(state)
 	if transition, handled, err := a.executeParallelBatch(ctx, info, state, mode); handled || err != nil {
@@ -322,7 +324,8 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 }
 
 func toolInvocationID(state State, info graph.CallInfo, callIndex int, call model.OutputFunctionCall) string {
-	if len(state.PendingCalls) <= 1 {
+	// Old checkpoints used the graph callback ID for a single call.
+	if !state.RoundInvocationIDs && len(state.PendingCalls) <= 1 {
 		return info.CallID
 	}
 	scope := state.RunID
@@ -380,14 +383,18 @@ type batchCompletion struct {
 	err    error
 }
 
+func parallelToolLimit(state State) int {
+	if n := state.Execution.MaxConcurrency; n > 0 && n < defaultParallelToolConcurrency {
+		return n
+	}
+	return defaultParallelToolConcurrency
+}
+
 func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, state State, mode string) (graph.Transition[State], bool, error) {
 	if state.ApprovalDecisionReady || len(state.PendingCalls)-state.PendingIndex < 2 {
 		return graph.Transition[State]{}, false, nil
 	}
-	limit := defaultParallelToolConcurrency
-	if state.Execution.MaxConcurrency > 0 && state.Execution.MaxConcurrency < limit {
-		limit = state.Execution.MaxConcurrency
-	}
+	limit := parallelToolLimit(state)
 	if limit < 2 {
 		return graph.Transition[State]{}, false, nil
 	}

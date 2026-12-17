@@ -68,9 +68,9 @@ const PERM_LABEL: Record<PermissionMode, string> = {
   'full-access': 'Full access',
 }
 const PERM_DESC: Record<PermissionMode, string> = {
-  'read-only': 'Read workspace files; external directories and web need approval; block writes and commands',
-  workspace: 'Read and write workspace files; commands, external directories, and web need approval',
-  auto: 'Read and write workspace files; commands and external actions are auto-reviewed first',
+  'read-only': 'Read files and run isolated read-only commands where supported',
+  workspace: 'Edit and run offline commands. Ask for network or external access',
+  auto: 'Edit and run offline commands. Auto-review network and external access',
   'full-access': 'Allow tools and user directories without prompts; extremely dangerous commands stay blocked',
 }
 const EFFORT_TIERS: ReadonlyArray<{ value: string; label: string; bars: number }> = [
@@ -2996,6 +2996,17 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     finally { setWorking(false) }
   }
 
+  const approvalSummary = (request: NonNullable<Pending['approval']>) => {
+    const args = request.arguments as Record<string, unknown> | undefined
+    const command = request.tool === 'command' && typeof args?.command === 'string' ? args.command : ''
+    const grant = request.pathGrant
+    const network = command && args?.sandbox_permissions === 'network'
+    const title = request.requireExplicitConfirmation ? t('Irreversible operation')
+      : grant ? t('External directory access') : network ? t('Allow network access?') : t('Permission needed')
+    const scope = grant ? (grant.access === 'read_write' ? t('Read and write including subdirectories') : t('Read including subdirectories')) : ''
+    return { title, command, scope, reason: command && typeof args?.justification === 'string' ? args.justification : '' }
+  }
+
   const resolveApproval = (request: NonNullable<Pending['approval']>, decision: string) =>
     resolvePending('approval.resolve', { sessionId: activeSessionId, id: request.id, decision })
 
@@ -4914,22 +4925,27 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                     </div>
                   )}
 
-                  {pending.filter((item) => item.kind !== 'model_recovery').map((item, index) => (
+                  {pending.filter((item) => item.kind !== 'model_recovery').map((item, index) => {
+                    const summary = item.approval && approvalSummary(item.approval)
+                    return (
                     <div className={pendingCardCls} key={`${item.kind}-${item.approval?.id ?? item.userQuestion?.id ?? item.interaction?.id ?? item.toolRecovery?.invocationId ?? index}`}>
                       <div className={pendingHeadingCls}>
                         <div className={pendingIconCls}><CircleHelp size={17} /></div>
                         <div className="flex flex-col text-[13px]">
-                          <strong className="text-ink">{t(item.kind === 'approval' ? 'Permission needed' : item.kind === 'user_question' ? 'A question for you' : item.kind === 'user_interaction' ? 'Input requested' : item.kind === 'tool_recovery' ? 'Tool needs attention' : item.kind === 'model_recovery' ? 'Run paused' : 'Execution blocked')}</strong>
+                          <strong className="text-ink">{item.approval ? summary?.title : t(item.kind === 'user_question' ? 'A question for you' : item.kind === 'user_interaction' ? 'Input requested' : item.kind === 'tool_recovery' ? 'Tool needs attention' : item.kind === 'model_recovery' ? 'Run paused' : 'Execution blocked')}</strong>
                           <span className="text-ink-secondary">{item.kind === 'approval' ? `${t('Lune wants to use')} ${item.approval?.tool ?? t('a tool')}` : t('Your response will continue this run.')}</span>
                         </div>
                       </div>
                       {item.approval && <>
+                        {item.approval.pathGrant && <p>{summary?.scope} · <code>{item.approval.pathGrant.path}</code></p>}
+                        {summary?.command && <pre className="m-0 whitespace-pre-wrap break-all">{summary?.command}</pre>}
+                        {summary?.reason && <p className="m-0">{summary?.reason}</p>}
                         {item.approval.autoReviewReason && <p className="pending-reason m-0 text-[13px] text-ink-secondary">{item.approval.autoReviewReason}</p>}
-                        <pre className="json-preview m-0 max-h-[240px] overflow-auto rounded-[9px] border border-line-subtle bg-code p-3 font-mono text-[12px] leading-[1.55] text-ink-secondary">{JSON.stringify(item.approval.arguments, null, 2)}</pre>
+                        <details open={!summary?.command}><summary>{t('Arguments')}</summary><pre className="json-preview m-0 max-h-[240px] overflow-auto rounded-[9px] border border-line-subtle bg-code p-3 font-mono text-[12px] leading-[1.55] text-ink-secondary">{JSON.stringify(item.approval.arguments, null, 2)}</pre></details>
                         <div className="pending-actions flex flex-wrap items-center justify-end gap-2">
                           <button className={btnPlainDanger} disabled={working} onClick={() => void resolveApproval(item.approval!, 'deny')}>{t('Deny')}</button>
                           <button className={btnSecondary} disabled={working} onClick={() => void resolveApproval(item.approval!, 'allow_once')}>{t('Allow once')}</button>
-                          <button className={btnPrimaryCompact} disabled={working} onClick={() => void resolveApproval(item.approval!, 'allow_session')}>{t('Allow this session')}</button>
+                          {!item.approval.requireExplicitConfirmation && <button className={btnSecondary} disabled={working} onClick={() => void resolveApproval(item.approval!, 'allow_session')}>{item.approval.pathGrant ? t('Allow directory this session') : t('Allow same action this session')}</button>}
                         </div>
                       </>}
                       {item.userQuestion && (
@@ -4952,7 +4968,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                       </>}
                       {item.blocker && <p className="pending-reason m-0 text-[13px] text-ink-secondary">{item.blocker.reason}</p>}
                     </div>
-                  ))}
+                    )
+                  })}
 
                   {taskIsPaused && !modelFailure && (
                     <div className="paused-banner mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line bg-subtle p-4 text-[13px]">

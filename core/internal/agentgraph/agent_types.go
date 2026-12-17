@@ -156,6 +156,7 @@ type AgentOptions struct {
 	Team                       TeamExecutor
 	AskUser                    bool
 	DurableApproval            bool
+	CustomInstructionProvider  bool
 	ProjectInstructionsForTask func(context.Context, State) ([]ProjectInstruction, error)
 	GoalForTask                func(context.Context, State) (string, error)
 	ProjectInstructionsForTool func(context.Context, State, model.OutputFunctionCall) ([]ProjectInstruction, error)
@@ -273,6 +274,7 @@ type State struct {
 	PendingApproval          *PendingToolApproval         `json:"pending_approval,omitempty"`
 	ApprovalDecision         publictool.ApprovalDecision  `json:"approval_decision,omitempty"`
 	ApprovalDecisionReady    bool                         `json:"approval_decision_ready,omitempty"`
+	RoundInvocationIDs       bool                                  `json:"round_invocation_ids,omitempty"`
 	PendingCalls             []model.OutputFunctionCall            `json:"pending_calls,omitempty"`
 	PendingIndex             int                                   `json:"pending_index,omitempty"`
 	ReadStreak               readStreak                            `json:"read_streak,omitzero"`

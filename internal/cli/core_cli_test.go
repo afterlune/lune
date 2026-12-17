@@ -905,9 +905,9 @@ func TestChatLoopInteractiveApprovalPreservesDecisionScope(t *testing.T) {
 				t.Fatalf("stdout = %q, want approval result %v", stdout, test.allowed)
 			}
 			for _, expected := range []string{
-				"Allow Running a shell command once?",
+				"1/Y Allow once",
 				"Command: git status",
-				"operating system sandbox",
+				"same action this session",
 			} {
 				if !strings.Contains(stderr, expected) {
 					t.Errorf("stderr = %q, missing %q", stderr, expected)

@@ -281,7 +281,7 @@ func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
 	if result.Err != nil {
 		t.Fatal(result.Err)
 	}
-	if received.Sandbox.PermissionMode != string(PermissionModeWorkspace) || received.Sandbox.Workspace != workspace || !received.Sandbox.Network {
+	if received.Sandbox.PermissionMode != string(PermissionModeWorkspace) || received.Sandbox.Workspace != workspace || received.Sandbox.Network {
 		t.Fatalf("sandbox policy = %#v", received.Sandbox)
 	}
 	if len(received.Sandbox.Grants) != 2 || received.Sandbox.Grants[0] != authorization.Paths[0] || received.Sandbox.Grants[1] != (publictool.PathGrant{Path: toolchainPath, Access: publictool.PathRead}) {
