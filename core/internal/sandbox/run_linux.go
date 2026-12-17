@@ -159,7 +159,7 @@ func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir
 				paths[filepath.Dir(resolvedResolv)] = readOnly
 			}
 		}
-		if policy.HostReadOnly && mountNSActive {
+		if policy.HostReadOnly && (mountNSActive || len(policy.DeniedReadPaths) == 0) {
 			paths["/"] = readOnly
 		}
 	} else {

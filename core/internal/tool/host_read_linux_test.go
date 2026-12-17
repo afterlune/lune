@@ -40,7 +40,7 @@ func TestHostReadWithWorkspaceWrites(t *testing.T) {
 			if err := reg.SetPermissionMode(mode); err != nil {
 				t.Fatal(err)
 			}
-			cmd := "set -e; cd " + shellQuote(home) + "; test $(cat visible) = marker; echo ok >/dev/null; if touch outside 2>/dev/null; then exit 11; fi; if grep marker .pgpass; then exit 12; fi; cd " + shellQuote(ws) + "; "
+			cmd := "set -e; cd " + shellQuote(home) + "; test $(cat visible) = marker; echo ok >/dev/null; if touch outside 2>/dev/null; then exit 11; fi; grep -q marker .pgpass; test -d /sys; test -d /run; cd " + shellQuote(ws) + "; "
 			if mode == PermissionModeReadOnly {
 				cmd += "if touch blocked 2>/dev/null; then exit 13; fi; "
 			} else {

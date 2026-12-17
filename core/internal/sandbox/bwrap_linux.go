@@ -77,9 +77,12 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		if request.Sandbox.PermissionMode != "workspace" || (request.Sandbox.ReadOnlyWorkspace && request.Sandbox.Network) {
 			return nil, errors.New("invalid host read sandbox policy")
 		}
-		args = append(args, "--ro-bind", "/", "/", "--tmpfs", "/run", "--tmpfs", "/sys")
+		args = append(args, "--ro-bind", "/", "/")
 	}
-	args = append(args, "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp")
+	args = append(args, "--proc", "/proc", "--dev", "/dev")
+	if !request.Sandbox.HostReadOnly {
+		args = append(args, "--tmpfs", "/tmp")
+	}
 
 	policy := request.Sandbox
 	if err := validateReadOnlySandboxPolicy(policy); err != nil {

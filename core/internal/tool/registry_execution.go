@@ -616,11 +616,6 @@ func (r *Registry) checkFileToolBoundary(ctx context.Context, arguments json.Raw
 			return protectedWriteError(rawPath, matched)
 		}
 	}
-	if restrictCredentialReads(ctx) && metadata.PermissionClass == model.ToolPermissionWorkspaceRead {
-		if matched, ok := IsSensitiveCredentialPath(targetAbs); ok {
-			return fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed with the current permissions", rawPath, matched)
-		}
-	}
 	return nil
 }
 

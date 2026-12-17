@@ -956,7 +956,7 @@ func TestCanExecuteWithoutApprovalParityWithExecution(t *testing.T) {
 		t.Fatal("expected write_file on protected hook to fail")
 	}
 
-	// 3. Plan mode command when workspace is inside sensitive credential dir -> false & denied.
+	// 3. Plan mode command when workspace is inside sensitive credential dir -> ordinary directory.
 	sensWS := filepath.Join(sshDir, "repo")
 	if err := os.MkdirAll(sensWS, 0o700); err != nil {
 		t.Fatal(err)
@@ -968,11 +968,11 @@ func TestCanExecuteWithoutApprovalParityWithExecution(t *testing.T) {
 	defer sensReg.Close()
 	_ = sensReg.SetPermissionMode(PermissionModeWorkspace)
 	planCmdCall := model.OutputFunctionCall{CallID: "p3", Name: "command", Arguments: `{"command":"pwd"}`}
-	if sensReg.CanExecuteWithoutApproval(planCtx, planCmdCall) {
-		t.Fatal("Plan mode command inside sensitive credential dir passed CanExecuteWithoutApproval")
+	if !sensReg.CanExecuteWithoutApproval(planCtx, planCmdCall) {
+		t.Fatal("ordinary directory blocked by name")
 	}
-	if res := sensReg.Run(planCtx, planCmdCall.Name, json.RawMessage(planCmdCall.Arguments)); res.Err == nil {
-		t.Fatal("expected Plan mode command inside sensitive credential dir to fail")
+	if res := sensReg.Run(planCtx, planCmdCall.Name, json.RawMessage(planCmdCall.Arguments)); res.Err != nil {
+		t.Fatal(res.Err)
 	}
 
 	// 4. NoInteractiveDecisions with unapproved high-risk command in FullAccess -> false & blocked.

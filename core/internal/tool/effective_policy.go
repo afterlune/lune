@@ -3,7 +3,6 @@ package tool
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"runtime"
 	"slices"
@@ -70,25 +69,14 @@ func buildEffectiveCommandSandboxPolicy(
 		if !supportsReadOnlySandbox {
 			return publictool.SandboxPolicy{}, errors.New("read-only shell requires an active OS sandbox; cannot fall back to direct execution")
 		}
-		credMatcher := newSensitiveCredentialMatcher()
-		if matched, ok := credMatcher.Matches(workspace, true); ok {
-			return publictool.SandboxPolicy{}, fmt.Errorf("Plan shell cannot run when workspace %q is inside sensitive credential path %q", workspace, matched)
-		}
+
 		var grants []publictool.PathGrant
 		for _, grant := range authorization.Paths {
-			if credMatcher.OverlapsSensitiveRoot(grant.Path) {
-				continue
-			}
 			clamped := grant
 			clamped.Access = publictool.PathRead
 			grants = append(grants, clamped)
 		}
-		var filteredToolchains []string
 		for _, path := range toolchainPaths {
-			if credMatcher.OverlapsSensitiveRoot(path) {
-				continue
-			}
-			filteredToolchains = append(filteredToolchains, path)
 			grants = append(grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
 		}
 		return publictool.SandboxPolicy{
@@ -96,13 +84,13 @@ func buildEffectiveCommandSandboxPolicy(
 			Workspace:             workspace,
 			HomeDir:               "",
 			Grants:                grants,
-			CommandToolchainPaths: filteredToolchains,
+			CommandToolchainPaths: slices.Clone(toolchainPaths),
 			ProtectedPaths:        protected,
-			DeniedReadPaths:       credMatcher.SensitiveRoots(),
-			Network:               false,
-			ReadOnlyWorkspace:     true,
-			HostReadOnly:          mode == PermissionModeReadOnly,
-			IsolateHostRuntime:    true,
+
+			Network:            false,
+			ReadOnlyWorkspace:  true,
+			HostReadOnly:       mode == PermissionModeReadOnly,
+			IsolateHostRuntime: true,
 		}, nil
 	}
 
@@ -120,7 +108,7 @@ func buildEffectiveCommandSandboxPolicy(
 	}
 	if sandboxMode == PermissionModeWorkspace && runtime.GOOS == "linux" {
 		policy.HostReadOnly = true
-		policy.DeniedReadPaths = append(newSensitiveCredentialMatcher().SensitiveRoots(), toolOutputDir())
+		policy.DeniedReadPaths = []string{toolOutputDir()}
 	}
 	if sandboxMode == PermissionModeFullAccess {
 		policy.HomeDir, _ = os.UserHomeDir()

@@ -173,10 +173,6 @@ func PermissionModeFromContext(ctx context.Context) PermissionMode {
 	return mode
 }
 
-func restrictCredentialReads(ctx context.Context) bool {
-	return PlanModeFromContext(ctx) || PermissionModeFromContext(ctx) != PermissionModeFullAccess
-}
-
 // WithPlanMode marks whether a tool call executes under Plan mode's read-only constraint.
 func WithPlanMode(ctx context.Context, enabled bool) context.Context {
 	if ctx == nil || !enabled {

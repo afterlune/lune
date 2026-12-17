@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"sort"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -62,14 +60,6 @@ func (t ListDirTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
-	planMode := restrictCredentialReads(ctx)
-	var credMatcher sensitiveCredentialMatcher
-	if planMode {
-		credMatcher = newSensitiveCredentialMatcher()
-		if matched, ok := credMatcher.Matches(resolved.absolute, true); ok {
-			return Result{Err: fmt.Errorf("path %q is inside sensitive credential path %q and cannot be accessed with the current permissions", args.Path, matched)}
-		}
-	}
 	root, closeRoot, relative, err := openResolvedToolPath(ctx, workspaceRoot, resolved, publictool.PathRead)
 	if err != nil {
 		return Result{Err: err}
@@ -99,12 +89,6 @@ func (t ListDirTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		}
 		batch, readErr := directoryFile.ReadDir(dirReadBatchSize)
 		for _, entry := range batch {
-			if planMode {
-				entryAbs := filepath.Join(resolved.absolute, entry.Name())
-				if _, ok := credMatcher.Matches(entryAbs, entry.Type()&os.ModeSymlink != 0); ok {
-					continue
-				}
-			}
 			if len(entries) >= maxDirectoryEntries {
 				scanLimited = true
 				break

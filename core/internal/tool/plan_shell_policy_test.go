@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
+
 	"strings"
 	"testing"
 
@@ -340,7 +340,7 @@ func jsonNumber(n int) string {
 	return string(b)
 }
 
-func TestPlanModeClampsInheritedPathReadWriteGrantsAndFiltersCredentials(t *testing.T) {
+func TestPlanModeClampsInheritedPathReadWriteGrants(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Linux/macOS read-only Plan shell check")
 	}
@@ -394,18 +394,12 @@ func TestPlanModeClampsInheritedPathReadWriteGrantsAndFiltersCredentials(t *test
 		if g.Access == publictool.PathReadWrite {
 			t.Fatalf("Plan mode leaked PathReadWrite grant %+v", g)
 		}
-		if g.Path == homeDir {
-			t.Fatalf("Plan mode leaked sensitive credential ancestor grant %+v", g)
-		}
 		if g.Path == sibling && g.Access == publictool.PathRead {
 			hasSiblingRead = true
 		}
 	}
 	if !hasSiblingRead {
 		t.Fatalf("expected non-credential sibling grant downgraded to PathRead, got grants=%+v", captured.Grants)
-	}
-	if !slices.Contains(captured.DeniedReadPaths, filepath.Join(homeDir, ".pgpass")) {
-		t.Fatalf("expected DeniedReadPaths to include .pgpass, got %v", captured.DeniedReadPaths)
 	}
 
 	if runtime.GOOS == "linux" {
@@ -429,54 +423,6 @@ func TestPlanModeClampsInheritedPathReadWriteGrantsAndFiltersCredentials(t *test
 		}
 		if _, statErr := os.Stat(filepath.Join(sibling, "pwn")); !os.IsNotExist(statErr) {
 			t.Fatalf("Plan sandbox unexpectedly wrote to sibling grant: %v", statErr)
-		}
-	}
-}
-
-func TestPlanShellProtectsOrFailsClosedWhenWorkspaceContainsCredentials(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("Linux real sandbox integration verification only runs on Linux")
-	}
-	helper := sandboxHelperForTest(t)
-	homeDir := canonicalTestDir(t)
-	t.Setenv("HOME", homeDir)
-	t.Setenv("USERPROFILE", homeDir)
-	pgpass := filepath.Join(homeDir, ".pgpass")
-	if err := os.WriteFile(pgpass, []byte("TOP_SECRET_CREDENTIAL_VALUE\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	// Using HOME itself as workspace: bwrap must mask .pgpass or Landlock fallback must fail closed.
-	registry, err := NewDefaultRegistry(homeDir, RegistryOptions{SandboxHelperPath: helper})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer registry.Close()
-	_ = registry.SetPermissionMode(PermissionModeFullAccess)
-	planCtx := WithPlanMode(context.Background(), true)
-	res := registry.Run(planCtx, "command", json.RawMessage(`{"command":"cat .pgpass"}`))
-	if strings.Contains(res.Output, "TOP_SECRET_CREDENTIAL_VALUE") {
-		t.Fatalf("Plan shell leaked .pgpass from HOME workspace! err=%v output=%q", res.Err, res.Output)
-	}
-
-	// Workspace equal to or inside a sensitive credential dir (~/.ssh or ~/.ssh/keys) must be refused outright.
-	sshSubdir := filepath.Join(homeDir, ".ssh", "keys")
-	if err := os.MkdirAll(sshSubdir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, sensitiveWS := range []string{filepath.Join(homeDir, ".ssh"), sshSubdir} {
-		sensReg, err := NewDefaultRegistry(sensitiveWS, RegistryOptions{SandboxHelperPath: helper})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = sensReg.SetPermissionMode(PermissionModeFullAccess)
-		r := sensReg.Run(planCtx, "command", json.RawMessage(`{"command":"pwd"}`))
-		_ = sensReg.Close()
-		if r.Err == nil || !strings.Contains(r.Err.Error(), "sensitive credential") {
-			t.Fatalf("Plan shell allowed workspace %q inside sensitive dir: err=%v output=%q", sensitiveWS, r.Err, r.Output)
-		}
-		if standalone := (CommandTool{Workspace: sensitiveWS, Executor: SandboxedCommandExecutor{HelperPath: helper}}).Run(planCtx, json.RawMessage(`{"command":"pwd"}`)); standalone.Err == nil || !strings.Contains(standalone.Err.Error(), "sensitive credential") {
-			t.Fatalf("standalone CommandTool allowed workspace %q inside sensitive dir: err=%v", sensitiveWS, standalone.Err)
 		}
 	}
 }
