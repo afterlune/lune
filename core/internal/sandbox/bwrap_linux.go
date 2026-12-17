@@ -63,6 +63,13 @@ func detectLinuxSandbox() DiagnosticsInfo {
 }
 
 func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths resolvedSandboxPaths) ([]string, error) {
+	policy := request.Sandbox
+	if policy.HostReadOnly && (policy.PermissionMode != "workspace" || (policy.ReadOnlyWorkspace && policy.Network)) {
+		return nil, errors.New("invalid host read sandbox policy")
+	}
+	if err := validateReadOnlySandboxPolicy(policy); err != nil {
+		return nil, err
+	}
 	args := []string{
 		"--unshare-user",
 		"--unshare-pid",
@@ -70,27 +77,24 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		"--die-with-parent",
 		"--new-session",
 	}
-	if !request.Sandbox.Network {
+	if !policy.Network {
 		args = append(args, "--unshare-net")
 	}
-	if request.Sandbox.HostReadOnly {
-		if request.Sandbox.PermissionMode != "workspace" || (request.Sandbox.ReadOnlyWorkspace && request.Sandbox.Network) {
-			return nil, errors.New("invalid host read sandbox policy")
-		}
+	// A root bind must precede the pseudo filesystems below: a later root bind
+	// masks /proc, /dev and /tmp. Device nodes come from --dev /dev instead of
+	// individual device binds.
+	switch {
+	case policy.PermissionMode == "full-access":
+		args = append(args, "--bind", "/", "/")
+	case policy.HostReadOnly:
 		args = append(args, "--ro-bind", "/", "/")
 	}
 	args = append(args, "--proc", "/proc", "--dev", "/dev")
-	if !request.Sandbox.HostReadOnly {
+	if !policy.HostReadOnly && policy.PermissionMode != "full-access" {
 		args = append(args, "--tmpfs", "/tmp")
 	}
 
-	policy := request.Sandbox
-	if err := validateReadOnlySandboxPolicy(policy); err != nil {
-		return nil, err
-	}
 	if policy.PermissionMode == "full-access" {
-		// The root bind masks the earlier /dev mount and can mark devices nodev.
-		args = append(args, "--bind", "/", "/", "--dev-bind", "/dev/null", "/dev/null")
 		var err error
 		args, err = appendBwrapProtectedReadOnly(args, policy.ProtectedPaths)
 		if err != nil {

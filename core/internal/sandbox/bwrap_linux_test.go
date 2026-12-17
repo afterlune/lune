@@ -279,7 +279,7 @@ func hasArgPair(args []string, a, b string) bool {
 	return false
 }
 
-func TestFullAccessNullDeviceAfterRootBind(t *testing.T) {
+func TestFullAccessRootBindPrecedesPseudoFilesystems(t *testing.T) {
 	ws := t.TempDir()
 	args, err := buildBwrapArgs("/usr/bin/lune-sandbox", publictool.CommandRequest{
 		Workspace: ws, Command: "echo ok >/dev/null", Sandbox: publictool.SandboxPolicy{PermissionMode: "full-access", Workspace: ws, Network: true},
@@ -287,7 +287,55 @@ func TestFullAccessNullDeviceAfterRootBind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(args, " "), "--bind / / --dev-bind /dev/null /dev/null") {
-		t.Fatalf("missing writable null device after root mount: %q", args)
+	assertRootBindBeforePseudoFilesystems(t, args, "--bind", "/", "/")
+	if slices.Contains(args, "--dev-bind") {
+		t.Fatalf("full-access args enumerate devices: %v", args)
 	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "/dev/") {
+			t.Fatalf("full-access args hardcode a device path %q: %v", arg, args)
+		}
+	}
+	if slices.Contains(args, "--tmpfs") {
+		t.Fatalf("full-access args mount a private /tmp: %v", args)
+	}
+
+	hostReadArgs, err := buildBwrapArgs("/usr/bin/lune-sandbox", publictool.CommandRequest{
+		Workspace: ws, Command: "echo ok", Sandbox: publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: ws, Network: true, HostReadOnly: true},
+	}, resolvedSandboxPaths{Workspace: ws, TempDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertRootBindBeforePseudoFilesystems(t, hostReadArgs, "--ro-bind", "/", "/")
+}
+
+func assertRootBindBeforePseudoFilesystems(t *testing.T, args []string, bindFlag, rootArg, rootTarget string) {
+	t.Helper()
+	root := argTripleIndex(args, bindFlag, rootArg, rootTarget)
+	proc := argPairIndex(args, "--proc", "/proc")
+	dev := argPairIndex(args, "--dev", "/dev")
+	if root < 0 || proc < 0 || dev < 0 {
+		t.Fatalf("missing root bind or pseudo filesystem mounts: %v", args)
+	}
+	if root > proc || root > dev {
+		t.Fatalf("root bind at %d masks pseudo filesystems (proc=%d dev=%d): %v", root, proc, dev, args)
+	}
+}
+
+func argTripleIndex(args []string, a, b, c string) int {
+	for i := 0; i+2 < len(args); i++ {
+		if args[i] == a && args[i+1] == b && args[i+2] == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func argPairIndex(args []string, a, b string) int {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == a && args[i+1] == b {
+			return i
+		}
+	}
+	return -1
 }
