@@ -49,10 +49,10 @@ func (m *tuiModel) openPermissionPicker() (tea.Model, tea.Cmd) {
 		m.addSystemEntry("Permission management is unavailable.")
 		return m, nil
 	}
-	// Fall back to auto, not to the first entry: a mode this build does not know
-	// must never be preselected as read-only, which would silently downgrade the
-	// user's permissions on Enter.
-	selected := indexOfPermissionMode(core.PermissionAuto)
+	// Fall back to workspace, not to the first entry: a mode this build does not
+	// know must never be preselected as read-only, which would silently downgrade
+	// the user's permissions on Enter.
+	selected := indexOfPermissionMode(core.PermissionWorkspace)
 	if selected < 0 {
 		selected = 0
 	}
@@ -65,7 +65,7 @@ func (m *tuiModel) openPermissionPicker() (tea.Model, tea.Cmd) {
 	m.modals.open()
 	other := indexOfPermissionMode(m.planPermission)
 	if other < 0 {
-		other = indexOfPermissionMode(core.PermissionAuto)
+		other = indexOfPermissionMode(core.PermissionWorkspace)
 	}
 	if m.planMode {
 		selected, other = other, selected

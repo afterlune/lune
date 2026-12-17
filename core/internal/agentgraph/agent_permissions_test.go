@@ -82,7 +82,7 @@ func TestToolVisibilityFollowsPermissionMode(t *testing.T) {
 	if visible["custom_write"] {
 		t.Errorf("read-only mode exposed denied tool %q", "custom_write")
 	}
-	if err := registry.SetPermissionMode(tool.PermissionModeAuto); err != nil {
+	if err := registry.SetPermissionMode(tool.PermissionModeWorkspace); err != nil {
 		t.Fatal(err)
 	}
 	definitions, _, err = agent.visibleTools(context.Background(), State{AgentID: "lead"}, "")
@@ -97,7 +97,7 @@ func TestToolVisibilityFollowsPermissionMode(t *testing.T) {
 	}
 	for _, name := range []string{"custom_write", "unclassified_read"} {
 		if !visible[name] {
-			t.Errorf("ask mode did not expose approval-gated tool %q", name)
+			t.Errorf("workspace mode did not expose approval-gated tool %q", name)
 		}
 	}
 	definitions, _, err = agent.visibleTools(context.Background(), State{AgentID: "lead", PlanMode: true}, "")
@@ -112,7 +112,7 @@ func TestToolVisibilityFollowsPermissionMode(t *testing.T) {
 	}
 	for _, name := range []string{"custom_read", "network_lookup", "custom_write", "unclassified_read"} {
 		if !visible[name] {
-			t.Errorf("Plan mode under auto permission hid %q", name)
+			t.Errorf("Plan mode under workspace permission hid %q", name)
 		}
 	}
 }
@@ -120,12 +120,11 @@ func TestToolVisibilityFollowsPermissionMode(t *testing.T) {
 func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 	for _, tc := range []struct {
 		mode                 tool.PermissionMode
-		approvals, reviews   int
+		approvals            int
 		writeCalls, cmdCalls int
 	}{
 		{mode: tool.PermissionModeReadOnly, approvals: 0, writeCalls: 0, cmdCalls: 0},
 		{mode: tool.PermissionModeWorkspace, approvals: 2, writeCalls: 1, cmdCalls: 1},
-		{mode: tool.PermissionModeAuto, reviews: 2, writeCalls: 1, cmdCalls: 1},
 		{mode: tool.PermissionModeFullAccess, writeCalls: 1, cmdCalls: 1},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
@@ -157,12 +156,8 @@ func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			approvals, reviews := 0, 0
+			approvals := 0
 			registry.SetPermissionApprovalHandler(func(context.Context, tool.PermissionRequest) bool { approvals++; return true })
-			registry.SetPermissionAutoReviewHandler(func(context.Context, tool.PermissionRequest) (tool.AutoReviewResult, error) {
-				reviews++
-				return tool.AutoReviewResult{Decision: tool.AutoReviewApprove}, nil
-			})
 			localArgs, _ := json.Marshal(map[string]string{"path": "local.txt"})
 			externalArgs, _ := json.Marshal(map[string]string{"path": outside})
 			response := fmt.Sprintf(`{"status":"completed","output":[{"type":"function_call","call_id":"local","name":"read_file","arguments":%q},{"type":"function_call","call_id":"outside","name":"read_file","arguments":%q},{"type":"function_call","call_id":"network","name":"network_read","arguments":"{}"},{"type":"function_call","call_id":"write","name":"mutate","arguments":"{}"},{"type":"function_call","call_id":"command","name":"run_command","arguments":"{}"}]}`, string(localArgs), string(externalArgs))
@@ -197,8 +192,8 @@ func TestPlanModeFollowsActivePermissionModeMatrix(t *testing.T) {
 					t.Errorf("missing %q in follow-up: %s", marker, followup)
 				}
 			}
-			if approvals != tc.approvals || reviews != tc.reviews || (network.calls == 1) != (tc.mode != tool.PermissionModeReadOnly) || write.calls != tc.writeCalls || command.calls != tc.cmdCalls {
-				t.Fatalf("approvals=%d reviews=%d network=%d writes=%d commands=%d", approvals, reviews, network.calls, write.calls, command.calls)
+			if approvals != tc.approvals || (network.calls == 1) != (tc.mode != tool.PermissionModeReadOnly) || write.calls != tc.writeCalls || command.calls != tc.cmdCalls {
+				t.Fatalf("approvals=%d network=%d writes=%d commands=%d", approvals, network.calls, write.calls, command.calls)
 			}
 		})
 	}
@@ -487,9 +482,6 @@ func TestAgentPermissionAndPlanMatrix(t *testing.T) {
 					t.Fatal(err)
 				}
 				registry.SetPermissionApprovalHandler(func(context.Context, tool.PermissionRequest) bool { return true })
-				registry.SetPermissionAutoReviewHandler(func(context.Context, tool.PermissionRequest) (tool.AutoReviewResult, error) {
-					return tool.AutoReviewResult{Decision: tool.AutoReviewApprove}, nil
-				})
 
 				requester := &scriptedRequester{responses: []*model.Response{
 					mustDecodeResponse(t, `{"status":"completed","output":[

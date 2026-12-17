@@ -540,7 +540,7 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close(context.Background())
-	if err := client.SetPermissionMode(core.PermissionAuto); err != nil {
+	if err := client.SetPermissionMode(core.PermissionWorkspace); err != nil {
 		t.Fatal(err)
 	}
 	session, err := client.CreateSession(context.Background(), json.RawMessage("null"))
@@ -555,17 +555,17 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 		m := newTUIModel(client, runtime, session.ID)
 		m.activePlanReview = &ActivePlanReview{ExecutionID: "normal-plan", Text: "Inspect the project"}
 		_, cmd := m.resolveActivePlanReview()
-		if cmd == nil || m.planMode || m.activePlanReview != nil || m.permissionMode != core.PermissionAuto || client.PermissionMode() != core.PermissionAuto {
+		if cmd == nil || m.planMode || m.activePlanReview != nil || m.permissionMode != core.PermissionWorkspace || client.PermissionMode() != core.PermissionWorkspace {
 			t.Fatal("normal-mode implementation must use the active permissions instead of saved Plan-mode permissions")
 		}
 	})
 	m := newTUIModel(client, runtime, session.ID)
 	m.workspace = workspace
 	m.planMode = true
-	m.permissionMode = core.PermissionAuto
+	m.permissionMode = core.PermissionWorkspace
 	m.activePlanReview = &ActivePlanReview{ExecutionID: "plan-review", Text: "1. Read code\n2. Run tests", Selected: 0}
 	_, cmd := m.resolveActivePlanReview()
-	if cmd == nil || m.activePlanReview != nil || m.planMode || m.permissionMode != core.PermissionAuto {
+	if cmd == nil || m.activePlanReview != nil || m.planMode || m.permissionMode != core.PermissionWorkspace {
 		t.Fatal("plan implementation must dismiss review and preserve the current permission mode")
 	}
 	mod, planCmd := m.Update(planImplementedMsg{impl: core.PlanImplementation{Submission: core.TurnSubmission{ExecutionID: "implementation"}}, planText: "1. Read code\n2. Run tests"})

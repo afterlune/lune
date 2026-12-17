@@ -33,7 +33,7 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 	}
 
 	service, err := NewWithOptions(runtimeCore, "perm-token", ServerOptions{
-		MaxPermissionMode: core.PermissionAuto,
+		MaxPermissionMode: core.PermissionWorkspace,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -76,15 +76,15 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 		Modes       []string `json:"modes"`
 	}
 	decodeResult(t, rpc.call(t, "session.permission.get", map[string]any{"sessionId": created.ID}), &sessionMode)
-	if sessionMode.Mode != "workspace" || sessionMode.DefaultMode != "workspace" || sessionMode.MaxMode != "auto" {
+	if sessionMode.Mode != "workspace" || sessionMode.DefaultMode != "workspace" || sessionMode.MaxMode != "workspace" {
 		t.Fatalf("session.permission.get = %+v", sessionMode)
 	}
 
 	var sessionUpdated struct {
 		Mode string `json:"mode"`
 	}
-	decodeResult(t, rpc.call(t, "session.permission.set", map[string]any{"sessionId": created.ID, "mode": "auto"}), &sessionUpdated)
-	if sessionUpdated.Mode != "auto" {
+	decodeResult(t, rpc.call(t, "session.permission.set", map[string]any{"sessionId": created.ID, "mode": "read-only"}), &sessionUpdated)
+	if sessionUpdated.Mode != "read-only" {
 		t.Fatalf("session.permission.set = %+v", sessionUpdated)
 	}
 	decodeResult(t, rpc.call(t, "session.setSettings", map[string]any{
@@ -92,11 +92,14 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 		"settings":  map[string]any{"modelProfile": "fixture"},
 	}), new(map[string]bool))
 	decodeResult(t, rpc.call(t, "session.permission.get", map[string]any{"sessionId": created.ID}), &sessionMode)
-	if sessionMode.Mode != "auto" {
+	if sessionMode.Mode != "read-only" {
 		t.Fatalf("session.setSettings without permissionMode reset the permission: %+v", sessionMode)
 	}
 	if reply := rpc.call(t, "session.permission.set", map[string]any{"sessionId": created.ID, "mode": "full-access"}); reply.Error == nil {
-		t.Fatal("expected session full-access to be rejected when maxMode is auto")
+		t.Fatal("expected session full-access to be rejected when maxMode is workspace")
+	}
+	if reply := rpc.call(t, "session.permission.set", map[string]any{"sessionId": created.ID, "mode": "auto"}); reply.Error == nil {
+		t.Fatal("expected retired auto mode to be rejected")
 	}
 
 	var current struct {
@@ -105,20 +108,23 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 		MaxMode string   `json:"maxMode"`
 	}
 	decodeResult(t, rpc.call(t, "permission.get", map[string]any{}), &current)
-	if current.Mode != "workspace" || current.MaxMode != "auto" || len(current.Modes) != 3 {
+	if current.Mode != "workspace" || current.MaxMode != "workspace" || len(current.Modes) != 2 {
 		t.Fatalf("permission.get = %+v", current)
 	}
 
 	var updated struct {
 		Mode string `json:"mode"`
 	}
-	decodeResult(t, rpc.call(t, "permission.set", map[string]any{"mode": "auto"}), &updated)
-	if updated.Mode != "auto" || runtimeCore.PermissionMode() != core.PermissionAuto {
-		t.Fatalf("permission.set auto = %+v, core=%s", updated, runtimeCore.PermissionMode())
+	decodeResult(t, rpc.call(t, "permission.set", map[string]any{"mode": "workspace"}), &updated)
+	if updated.Mode != "workspace" || runtimeCore.PermissionMode() != core.PermissionWorkspace {
+		t.Fatalf("permission.set workspace = %+v, core=%s", updated, runtimeCore.PermissionMode())
 	}
 
 	if reply := rpc.call(t, "permission.set", map[string]any{"mode": "full-access"}); reply.Error == nil {
-		t.Fatal("expected full-access to be rejected when maxMode is auto")
+		t.Fatal("expected full-access to be rejected when maxMode is workspace")
+	}
+	if reply := rpc.call(t, "permission.set", map[string]any{"mode": "auto"}); reply.Error == nil {
+		t.Fatal("expected retired auto mode to be rejected")
 	}
 	if reply := rpc.call(t, "permission.set", map[string]any{"mode": "bogus"}); reply.Error == nil {
 		t.Fatal("expected bogus permission mode to be rejected")

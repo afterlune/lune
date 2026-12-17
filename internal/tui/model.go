@@ -124,7 +124,7 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 		client: client, runtime: runtime, workspace: workspace, sessionID: sessionID,
 		currentModel: currentModel, currentModelProfile: currentModel,
 		reasoningEffort: settings.DefaultReasoningEffort,
-		permissionMode:  core.PermissionAuto, planPermission: core.PermissionAuto,
+		permissionMode:  core.PermissionWorkspace, planPermission: core.PermissionWorkspace,
 		input:    composerState{composer: comp, scanner: filemention.NewScanner(workspace)},
 		viewport: vp, entries: []TranscriptEntry{},
 		view:         viewCache{transcriptDirty: true},

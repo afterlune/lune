@@ -201,16 +201,16 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 			if cmd.Executor == nil && IsSandboxDisabled(cmd.AllowLocalCommand) && mode != PermissionModeFullAccess {
 				return preparedToolAuth{}, errors.New("restricted commands require an OS sandbox")
 			}
-			permissionRequest.offlineCommand = !permissionRequest.networkCommand && (mode == PermissionModeWorkspace || mode == PermissionModeAuto)
+			permissionRequest.offlineCommand = !permissionRequest.networkCommand && mode == PermissionModeWorkspace
 		}
 	}
 	if destructiveReason != "" {
 		if mode == PermissionModeReadOnly {
-			permissionRequest.AutoReviewReason = "Irreversible destructive commands are not allowed in read-only mode: " + destructiveReason
+			permissionRequest.Reason = "Irreversible destructive commands are not allowed in read-only mode: " + destructiveReason
 		} else if PlanModeFromContext(ctx) {
-			permissionRequest.AutoReviewReason = "Irreversible destructive commands are not allowed in Plan mode: " + destructiveReason
+			permissionRequest.Reason = "Irreversible destructive commands are not allowed in Plan mode: " + destructiveReason
 		} else {
-			permissionRequest.AutoReviewReason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason
+			permissionRequest.Reason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason
 		}
 	}
 	return preparedToolAuth{
@@ -538,7 +538,7 @@ func safeInvokeConcurrencyClassifier(ctx context.Context, classifier publictool.
 }
 
 // CanExecuteWithoutApproval reports conservatively whether call can run
-// without triggering interactive approval, auto-review, or a custom policy.
+// without triggering interactive approval or a custom policy.
 func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.OutputFunctionCall) bool {
 	if r == nil || ctx == nil {
 		return false

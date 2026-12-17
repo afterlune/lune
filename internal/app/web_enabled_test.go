@@ -299,13 +299,13 @@ func TestWebHostTLSAndSQLiteEndpoints(t *testing.T) {
 
 	// Workspace permission persistence & live update.
 	permRes := post("/_lune/workspaces/permission", map[string]any{
-		"path": workspaceDir, "permissionMode": "auto",
+		"path": workspaceDir, "permissionMode": "workspace",
 	}, "Bearer lan-secret", "https://10.0.0.5:5173")
-	if permRes.Code != http.StatusOK || !strings.Contains(permRes.Body.String(), `"mode":"auto"`) {
+	if permRes.Code != http.StatusOK || !strings.Contains(permRes.Body.String(), `"mode":"workspace"`) {
 		t.Fatalf("workspaces/permission = %d %s", permRes.Code, permRes.Body.String())
 	}
-	if savedMode, found, permErr := store.LoadWorkspacePermissionMode(workspaceDir); permErr != nil || !found || savedMode != "auto" {
-		t.Fatalf("LoadWorkspacePermissionMode = %q, %v, %v; want auto", savedMode, found, permErr)
+	if savedMode, found, permErr := store.LoadWorkspacePermissionMode(workspaceDir); permErr != nil || !found || savedMode != "workspace" {
+		t.Fatalf("LoadWorkspacePermissionMode = %q, %v, %v; want workspace", savedMode, found, permErr)
 	}
 	badPerm := post("/_lune/workspaces/permission", map[string]any{
 		"path": workspaceDir, "permissionMode": "invalid",

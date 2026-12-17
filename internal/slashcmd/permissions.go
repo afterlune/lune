@@ -7,13 +7,12 @@ import (
 	core "github.com/afterlune/lune/core"
 )
 
-// permissionModes lists the accepted permission modes in display order. The
-// legacy "ask" mode is deliberately absent: "auto" replaced it, and keeping the
-// alias alive would keep the frontends parsing modes themselves.
+// permissionModes lists the accepted permission modes in display order. Removed
+// modes are deliberately absent: persisted values are migrated by the settings
+// and session loaders, while explicit input rejects them.
 var permissionModes = []core.PermissionMode{
 	core.PermissionReadOnly,
 	core.PermissionWorkspace,
-	core.PermissionAuto,
 	core.PermissionFullAccess,
 }
 

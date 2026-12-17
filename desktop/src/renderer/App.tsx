@@ -45,7 +45,7 @@ import {
   Command, Compass, CornerDownRight, Download, File as FileIcon, Folder, FolderOpen, GitFork, Laptop,
   LoaderCircle, Lock, LockKeyhole, Minimize2, MoreHorizontal, PanelLeftClose,
   PanelLeftOpen, PanelRight, Pause, Pencil, Play, Plus, Radio, RefreshCw,
-  RotateCcw, Search, Settings, Shield, ShieldAlert, ShieldCheck, Sparkles,
+  RotateCcw, Search, Settings, Shield, ShieldAlert, Sparkles,
   Square, SquarePen, Target, Terminal, Trash2, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { downloadMarkdown, isSupportedClipboardFile, readAttachment, restoreHistoryAttachments, validateAttachments, type Attachment } from './attachments'
@@ -59,18 +59,16 @@ import { filterMentionItems, indexWorkspaceFiles, matchMentionQuery, type Mentio
 
 const sessionPageSize = 50
 
-type PermissionMode = 'read-only' | 'workspace' | 'auto' | 'full-access'
-const PERMISSION_MODES: readonly PermissionMode[] = ['read-only', 'workspace', 'auto', 'full-access']
+type PermissionMode = 'read-only' | 'workspace' | 'full-access'
+const PERMISSION_MODES: readonly PermissionMode[] = ['read-only', 'workspace', 'full-access']
 const PERM_LABEL: Record<PermissionMode, string> = {
   'read-only': 'Read-only',
   workspace: 'Workspace',
-  auto: 'Auto review',
   'full-access': 'Full access',
 }
 const PERM_DESC: Record<PermissionMode, string> = {
   'read-only': 'Read files and run isolated read-only commands where supported',
   workspace: 'Edit and run offline commands. Ask for network or external access',
-  auto: 'Edit and run offline commands. Auto-review network and external access',
   'full-access': 'Allow tools and user directories without prompts; extremely dangerous commands stay blocked',
 }
 const EFFORT_TIERS: ReadonlyArray<{ value: string; label: string; bars: number }> = [
@@ -4426,9 +4424,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                   onClick={() => setComposerMenu((current) => current === 'permission' ? null : 'permission')}
                 >
                   {permissionMode === 'read-only' ? <Lock size={13} aria-hidden="true" />
-                    : permissionMode === 'auto' ? <ShieldCheck size={13} aria-hidden="true" />
-                      : permissionMode === 'full-access' ? <ShieldAlert size={13} aria-hidden="true" />
-                        : <Shield size={13} aria-hidden="true" />}
+                    : permissionMode === 'full-access' ? <ShieldAlert size={13} aria-hidden="true" />
+                      : <Shield size={13} aria-hidden="true" />}
                   <span className="truncate">{t(PERM_LABEL[permissionMode])}</span>
                   <ChevronDown size={13} className="shrink-0" aria-hidden="true" />
                 </button>
@@ -4940,7 +4937,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                         {item.approval.pathGrant && <p>{summary?.scope} · <code>{item.approval.pathGrant.path}</code></p>}
                         {summary?.command && <pre className="m-0 whitespace-pre-wrap break-all">{summary?.command}</pre>}
                         {summary?.reason && <p className="m-0">{summary?.reason}</p>}
-                        {item.approval.autoReviewReason && <p className="pending-reason m-0 text-[13px] text-ink-secondary">{item.approval.autoReviewReason}</p>}
+                        {item.approval.reason && <p className="pending-reason m-0 text-[13px] text-ink-secondary">{item.approval.reason}</p>}
                         <details open={!summary?.command}><summary>{t('Arguments')}</summary><pre className="json-preview m-0 max-h-[240px] overflow-auto rounded-[9px] border border-line-subtle bg-code p-3 font-mono text-[12px] leading-[1.55] text-ink-secondary">{JSON.stringify(item.approval.arguments, null, 2)}</pre></details>
                         <div className="pending-actions flex flex-wrap items-center justify-end gap-2">
                           <button className={btnPlainDanger} disabled={working} onClick={() => void resolveApproval(item.approval!, 'deny')}>{t('Deny')}</button>

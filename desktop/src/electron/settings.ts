@@ -715,11 +715,12 @@ export class DesktopSettings {
 
   workspacePermissionMode(workspace: string): string {
     const mode = this.preference('workspace.permission:' + workspace)
-    return mode === 'read-only' || mode === 'workspace' || mode === 'auto' || mode === 'full-access' ? mode : 'workspace'
+    if (mode === 'auto') return 'workspace'
+    return mode === 'read-only' || mode === 'workspace' || mode === 'full-access' ? mode : 'workspace'
   }
 
   saveWorkspacePermissionMode(workspace: string, mode: string) {
-    if (mode !== 'read-only' && mode !== 'workspace' && mode !== 'auto' && mode !== 'full-access') {
+    if (mode !== 'read-only' && mode !== 'workspace' && mode !== 'full-access') {
       throw new Error(`Invalid permission mode: ${mode}`)
     }
     this.setPreference('workspace.permission:' + workspace, mode)

@@ -290,7 +290,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 					Tool:                        approvalErr.Request.Tool,
 					Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
 					PathGrant:                   pathGrant,
-					AutoReviewReason:            approvalErr.Request.AutoReviewReason,
+					Reason:                      approvalErr.Request.Reason,
 					Fingerprint:                 approvalErr.Request.Fingerprint,
 					RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
 				}
@@ -450,7 +450,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 			started++
 			inFlight++
 			go func(idx int, call model.OutputFunctionCall) {
-				// Use a deterministic turn+index-scoped invocation ID so replay/recovery matches across serial and parallel execution (C1/C4).
+				// Use a deterministic turn+index-scoped invocation ID so replay and recovery reuse the recorded invocation instead of running the tool again.
 				invocationID := toolInvocationID(batchState, info, batchStart+idx, call)
 				output, err := a.executeBusinessTool(ctx, batchState, call, invocationID)
 				doneCh <- batchCompletion{idx: idx, output: output, err: err}
@@ -502,7 +502,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 				Tool:                        approvalErr.Request.Tool,
 				Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
 				PathGrant:                   pathGrant,
-				AutoReviewReason:            approvalErr.Request.AutoReviewReason,
+				Reason:                      approvalErr.Request.Reason,
 				Fingerprint:                 approvalErr.Request.Fingerprint,
 				RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
 			}

@@ -11,7 +11,6 @@ const (
 	UsagePurposeMain       UsagePurpose = "main"
 	UsagePurposeCompaction UsagePurpose = "compaction"
 	UsagePurposeTeam       UsagePurpose = "team"
-	UsagePurposeValidation UsagePurpose = "validation"
 )
 
 type usagePurposeContextKey struct{}

@@ -131,13 +131,27 @@ func TestStorePersistsWorkspacePermissionMode(t *testing.T) {
 	if _, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || found {
 		t.Fatalf("LoadWorkspacePermissionMode() = found %v, err %v; want false", found, err)
 	}
-	if err := store.SaveWorkspacePermissionMode(workspace, "auto"); err != nil {
+	if err := store.SaveWorkspacePermissionMode(workspace, "workspace"); err != nil {
 		t.Fatal(err)
 	}
-	if mode, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || !found || mode != "auto" {
-		t.Fatalf("LoadWorkspacePermissionMode() = %q, %v, %v; want auto", mode, found, err)
+	if mode, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || !found || mode != "workspace" {
+		t.Fatalf("LoadWorkspacePermissionMode() = %q, %v, %v; want workspace", mode, found, err)
+	}
+	if err := store.SaveWorkspacePermissionMode(workspace, "auto"); err == nil {
+		t.Fatal("SaveWorkspacePermissionMode accepted retired auto mode")
 	}
 	if err := store.SaveWorkspacePermissionMode(workspace, "invalid-mode"); err == nil {
 		t.Fatal("SaveWorkspacePermissionMode accepted an invalid mode")
+	}
+	// Persisted selections from the retired mode load as workspace.
+	key, err := workspaceConfigKey(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.saveSetting(workspacePermissionKeyPrefix+key, "auto"); err != nil {
+		t.Fatal(err)
+	}
+	if mode, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || !found || mode != "workspace" {
+		t.Fatalf("legacy auto LoadWorkspacePermissionMode() = %q, %v, %v; want workspace", mode, found, err)
 	}
 }

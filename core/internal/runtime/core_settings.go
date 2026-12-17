@@ -400,7 +400,7 @@ func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 		AutoCompact: state.AutoCompact, AutoCompactThreshold: state.AutoCompactThreshold,
 		LastInputTokens:    state.LastInputTokens,
 		Execution:          state.Execution,
-		PermissionOverride: state.PermissionOverride,
+		PermissionOverride: migrateLegacyPermissionMode(state.PermissionOverride),
 		PlanMode:           state.PlanMode,
 		PlanAuthorization:  state.PlanAuthorization, NoInteractiveDecisions: state.NoInteractiveDecisions,
 		ResponseText: clonePublicResponseText(state.ResponseText),

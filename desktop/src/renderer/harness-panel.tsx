@@ -1486,7 +1486,7 @@ function ContextInspector({
   const busy = runtime.task.status === 'running' || runtime.task.status === 'queued' || runtime.task.status === 'paused' || runtime.queue.length > 0
   const currentEffort = activeSession?.settings.reasoningEffort || ''
   const currentEffortLabel = EFFORT_LABELS.find((e) => e.value === currentEffort)?.label ?? currentEffort
-  const permModes = allowedPermissionModes?.length ? allowedPermissionModes : ['read-only', 'workspace', 'auto', 'full-access']
+  const permModes = allowedPermissionModes?.length ? allowedPermissionModes : ['read-only', 'workspace', 'full-access']
 
   const kvRowCls = 'flex items-center justify-between gap-2 text-[12.5px] text-ink-secondary [&_code]:truncate [&_code]:font-mono [&_code]:text-[11.5px] [&_code]:text-ink'
 

@@ -290,14 +290,6 @@ func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
 	if len(received.Sandbox.CommandToolchainPaths) != 1 || received.Sandbox.CommandToolchainPaths[0] != toolchainPath {
 		t.Fatalf("sandbox toolchain paths = %#v", received.Sandbox.CommandToolchainPaths)
 	}
-	ask := WithPermissionMode(context.Background(), string(PermissionModeAuto))
-	result = commandTool.Run(ask, json.RawMessage(`{"command":"echo ok"}`))
-	if result.Err != nil {
-		t.Fatal(result.Err)
-	}
-	if received.Sandbox.PermissionMode != string(PermissionModeWorkspace) {
-		t.Fatalf("auto mode sandbox = %q, want workspace after approval", received.Sandbox.PermissionMode)
-	}
 	fullAccess := WithPermissionMode(context.Background(), string(PermissionModeFullAccess))
 	result = commandTool.Run(fullAccess, json.RawMessage(`{"command":"echo ok"}`))
 	if result.Err != nil {
@@ -305,40 +297,6 @@ func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
 	}
 	if received.Sandbox.PermissionMode != string(PermissionModeFullAccess) || received.Sandbox.HomeDir == "" || !received.Sandbox.Network {
 		t.Fatalf("full-access sandbox policy = %#v", received.Sandbox)
-	}
-}
-
-func TestApprovedAutoModeCommandUsesWorkspaceSandbox(t *testing.T) {
-	var received publictool.CommandRequest
-	executor := commandExecutorFunc(func(_ context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
-		received = request
-		return publictool.CommandResult{Output: "ok"}, nil
-	})
-	registered := CommandTool{Workspace: canonicalTestDir(t), Executor: executor}
-	registry, err := NewRegistry(ToolRegistration{
-		Tool:     registered,
-		Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionCommand},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := registry.SetPermissionMode(PermissionModeAuto); err != nil {
-		t.Fatal(err)
-	}
-	approvals := 0
-	registry.SetPermissionApprovalHandler(func(context.Context, PermissionRequest) bool {
-		approvals++
-		return true
-	})
-	result := registry.Run(context.Background(), "command", json.RawMessage(`{"command":"echo ok"}`))
-	if result.Err != nil {
-		t.Fatal(result.Err)
-	}
-	if approvals != 1 {
-		t.Fatalf("auto-mode command approvals = %d, want one", approvals)
-	}
-	if received.Sandbox.PermissionMode != string(PermissionModeWorkspace) {
-		t.Fatalf("approved auto-mode sandbox = %q, want workspace", received.Sandbox.PermissionMode)
 	}
 }
 

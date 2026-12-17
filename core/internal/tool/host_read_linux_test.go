@@ -35,7 +35,7 @@ func TestHostReadWithWorkspaceWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	for _, mode := range []PermissionMode{PermissionModeAuto, PermissionModeWorkspace, PermissionModeReadOnly} {
+	for _, mode := range []PermissionMode{PermissionModeWorkspace, PermissionModeReadOnly} {
 		t.Run(string(mode), func(t *testing.T) {
 			if err := reg.SetPermissionMode(mode); err != nil {
 				t.Fatal(err)

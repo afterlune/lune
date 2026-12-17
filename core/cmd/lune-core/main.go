@@ -51,7 +51,7 @@ func run(args []string) error {
 	tlsKey := flags.String("tls-key", "", "TLS private key PEM file")
 	tokenFile := flags.String("token-file", "", "file containing the remote Bearer token")
 	webOrigins := flags.String("web-origins", "", "comma-separated exact browser origins allowed to connect")
-	permissionModeFlag := flags.String("permission-mode", string(core.PermissionWorkspace), "initial tool permission mode (read-only, workspace, auto, full-access)")
+	permissionModeFlag := flags.String("permission-mode", string(core.PermissionWorkspace), "initial tool permission mode (read-only, workspace, full-access)")
 	maxPermissionModeFlag := flags.String("max-permission-mode", "", "optional maximum permission mode allowed over RPC")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
@@ -266,10 +266,8 @@ func permissionModeOrder(mode core.PermissionMode) int {
 		return 0
 	case core.PermissionWorkspace:
 		return 1
-	case core.PermissionAuto:
-		return 2
 	case core.PermissionFullAccess:
-		return 3
+		return 2
 	default:
 		return -1
 	}
@@ -278,7 +276,7 @@ func permissionModeOrder(mode core.PermissionMode) int {
 func parsePermissionFlag(raw string) (core.PermissionMode, error) {
 	mode := core.PermissionMode(strings.TrimSpace(strings.ToLower(raw)))
 	if permissionModeOrder(mode) < 0 {
-		return "", fmt.Errorf("unknown permission mode %q (use read-only, workspace, auto, full-access)", raw)
+		return "", fmt.Errorf("unknown permission mode %q (use read-only, workspace, full-access)", raw)
 	}
 	return mode, nil
 }

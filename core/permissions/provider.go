@@ -9,8 +9,8 @@ import (
 
 // Mode describes the kernel-enforced ceiling, independently of the profile name.
 type Mode struct {
-	Name, Description                        string
-	WriteWorkspace, Unrestricted, AutoReview bool
+	Name, Description            string
+	WriteWorkspace, Unrestricted bool
 }
 type Provider interface {
 	tool.PermissionPolicy
@@ -28,7 +28,6 @@ func (Default) Modes() []Mode {
 	return []Mode{
 		{Name: "read-only", Description: "Read files and run isolated read-only commands"},
 		{Name: "workspace", Description: "Edit the workspace and ask for network access or external edits", WriteWorkspace: true},
-		{Name: "auto", Description: "Edit the workspace and review network access or external edits", WriteWorkspace: true, AutoReview: true},
 		{Name: "full-access", Description: "Allow current-user access with destructive command checks", WriteWorkspace: true, Unrestricted: true},
 	}
 }

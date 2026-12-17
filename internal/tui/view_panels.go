@@ -592,7 +592,7 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 		titleText = "External directory access"
 	}
 	color := th.AccentBlue
-	if req.AutoReviewReason != "" {
+	if req.Reason != "" {
 		color = th.WarningAmber
 	}
 	if req.RequireExplicitConfirmation {
@@ -621,12 +621,12 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 	} else if args == nil && len(req.Arguments) > 0 {
 		lines = append(lines, wrap(string(req.Arguments)))
 	}
-	if req.AutoReviewReason != "" {
+	if req.Reason != "" {
 		label := "Review: "
 		if req.RequireExplicitConfirmation {
 			label = ""
 		}
-		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Render(wrap(label+req.AutoReviewReason)))
+		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Render(wrap(label+req.Reason)))
 	}
 	pathGrant := approval.Request.PathGrant
 	if pathGrant != nil {

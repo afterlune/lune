@@ -23,7 +23,7 @@ func TestA2AAppAppliesPermissionBeforeServing(t *testing.T) {
 	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"https://example.invalid","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test-model"}},"defaultProfile":"primary"},"runtime":{}}`)
 	old := runA2AServer
 	t.Cleanup(func() { runA2AServer = old })
-	for _, mode := range []core.PermissionMode{core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionAuto, core.PermissionFullAccess, ""} {
+	for _, mode := range []core.PermissionMode{core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionFullAccess, ""} {
 		called := false
 		runA2AServer = func(c *core.Core, _, _ string) error {
 			called = true

@@ -549,7 +549,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	registry.SetToolEventObserver(c.onToolEvent)
 	registry.SetToolCallController(c.executeToolCall)
 	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)
-	registry.SetPermissionAutoReviewHandler(c.autoReviewToolRequest)
 	if permissionPolicy != nil {
 		registry.SetPermissionPolicy(permissionPolicy)
 	}

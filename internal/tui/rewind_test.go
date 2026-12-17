@@ -24,7 +24,7 @@ func TestTerminalPermissionsFollowSession(t *testing.T) {
 	}
 	first := m.sessionID
 	m.startDraftSession()
-	if m.permissionMode != core.PermissionAuto {
+	if m.permissionMode != core.PermissionWorkspace {
 		t.Fatal("permission leaked to new session")
 	}
 	if err := m.ensureSession(ctx); err != nil {

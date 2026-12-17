@@ -115,7 +115,7 @@ func TestAgentIdentityFlowsThroughSharedToolAndApprovalHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.SetPermissionMode(PermissionModeAuto); err != nil {
+	if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {
 		t.Fatal(err)
 	}
 	var approvedAgent string

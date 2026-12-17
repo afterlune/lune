@@ -221,7 +221,7 @@ func (f *fakeCLICore) SetPermissionMode(mode core.PermissionMode) error {
 		return f.permissionErr
 	}
 	switch mode {
-	case core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionAuto, core.PermissionFullAccess:
+	case core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionFullAccess:
 		f.mode = mode
 		return nil
 	default:
@@ -639,38 +639,40 @@ func runCLIWithOptions(t *testing.T, client cliCore, input string, watchKeys key
 	return stdout.String(), stderr.String()
 }
 
-func TestCLIPermissionsCommandSupportsAutoMode(t *testing.T) {
+func TestCLIPermissionsCommandSupportsWorkspaceMode(t *testing.T) {
 	client := &fakeCLICore{}
 	var stdout, stderr bytes.Buffer
-	handleCoreCLIPermissions(client, "/permissions auto", &stdout, &stderr)
-	if client.PermissionMode() != core.PermissionAuto {
-		t.Fatalf("permission mode = %q, want auto", client.PermissionMode())
+	handleCoreCLIPermissions(client, "/permissions workspace", &stdout, &stderr)
+	if client.PermissionMode() != core.PermissionWorkspace {
+		t.Fatalf("permission mode = %q, want workspace", client.PermissionMode())
 	}
-	if !strings.Contains(stdout.String(), "auto") || stderr.Len() != 0 {
-		t.Fatalf("stdout=%q stderr=%q, want Auto mode confirmation", stdout.String(), stderr.String())
+	if !strings.Contains(stdout.String(), "workspace") || stderr.Len() != 0 {
+		t.Fatalf("stdout=%q stderr=%q, want workspace mode confirmation", stdout.String(), stderr.String())
 	}
 
-	// The legacy ask alias is rejected instead of silently mapped to auto.
-	stderr.Reset()
-	handleCoreCLIPermissions(client, "/permissions ask", &stdout, &stderr)
-	if client.PermissionMode() != core.PermissionAuto {
-		t.Fatalf("permission mode = %q, want auto unchanged after a rejected alias", client.PermissionMode())
-	}
-	if !strings.Contains(stderr.String(), "unknown permission mode") {
-		t.Fatalf("stderr=%q, want an unknown-mode error", stderr.String())
+	// Retired modes are rejected instead of silently mapped.
+	for _, retired := range []string{"ask", "auto"} {
+		stderr.Reset()
+		handleCoreCLIPermissions(client, "/permissions "+retired, &stdout, &stderr)
+		if client.PermissionMode() != core.PermissionWorkspace {
+			t.Fatalf("permission mode = %q, want workspace unchanged after rejected %q", client.PermissionMode(), retired)
+		}
+		if !strings.Contains(stderr.String(), "unknown permission mode") {
+			t.Fatalf("/permissions %s stderr=%q, want an unknown-mode error", retired, stderr.String())
+		}
 	}
 
 	// Any other value is rejected with the accepted modes instead of being
 	// forwarded to Core.
 	stderr.Reset()
 	handleCoreCLIPermissions(client, "/permissions nonsense", &stdout, &stderr)
-	if !strings.Contains(stderr.String(), "read-only, workspace, auto, full-access") {
+	if !strings.Contains(stderr.String(), "read-only, workspace, full-access") {
 		t.Fatalf("stderr=%q, want the accepted modes listed", stderr.String())
 	}
 
 	stdout.Reset()
 	handleCoreCLIPermissions(client, "/permissions", &stdout, &stderr)
-	for _, mode := range []string{"read-only", "workspace", "auto", "full-access"} {
+	for _, mode := range []string{"read-only", "workspace", "full-access"} {
 		if !strings.Contains(stdout.String(), mode) {
 			t.Errorf("permission list %q does not contain %q", stdout.String(), mode)
 		}
@@ -715,7 +717,7 @@ func TestCLIToolchainsCommand(t *testing.T) {
 }
 
 func TestCLIPermissionsTableKeepsFrontendsOnOneParser(t *testing.T) {
-	for _, raw := range []string{"ask", "nonsense", "readonly", "full_access"} {
+	for _, raw := range []string{"ask", "auto", "nonsense", "readonly", "full_access"} {
 		client := &fakeCLICore{}
 		initial := client.PermissionMode()
 		var stdout, stderr bytes.Buffer
@@ -754,7 +756,7 @@ func TestChatLoopHelpListsCommandsWithoutStartingTask(t *testing.T) {
 		"/permissions [mode]",
 		"/resume [id|prefix]",
 		"/compact",
-		"read-only, workspace, auto, full-access",
+		"read-only, workspace, full-access",
 	} {
 		if !strings.Contains(stdout, expected) {
 			t.Errorf("help output %q is missing %q", stdout, expected)
@@ -1220,19 +1222,19 @@ func TestCLIPlanMode(t *testing.T) {
 }
 
 func TestCLIPlanModeDoesNotChangePermissions(t *testing.T) {
-	client := &fakeCLICore{mode: core.PermissionAuto, permissionErr: errors.New("permission store unavailable")}
+	client := &fakeCLICore{mode: core.PermissionWorkspace, permissionErr: errors.New("permission store unavailable")}
 	var stdout, stderr bytes.Buffer
-	err := runCoreChatLoopWithOptions(client, bufio.NewReader(strings.NewReader("/plan\n/status\n/exit\n")), &stdout, &stderr, nil, LaunchOptions{PermissionMode: core.PermissionAuto})
+	err := runCoreChatLoopWithOptions(client, bufio.NewReader(strings.NewReader("/plan\n/status\n/exit\n")), &stdout, &stderr, nil, LaunchOptions{PermissionMode: core.PermissionWorkspace})
 	if err != nil {
 		t.Fatalf("runCoreChatLoopWithOptions: %v", err)
 	}
-	if client.PermissionMode() != core.PermissionAuto {
+	if client.PermissionMode() != core.PermissionWorkspace {
 		t.Fatalf("permission mode changed after rejected Plan transition: %s", client.PermissionMode())
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "Permissions: auto (Plan mode: true)") {
+	if !strings.Contains(stdout.String(), "Permissions: workspace (Plan mode: true)") {
 		t.Fatalf("stdout = %q, want original permissions in Plan mode", stdout.String())
 	}
 }
@@ -1828,20 +1830,20 @@ func TestCoreCLILogsSanitizeProcessOutput(t *testing.T) {
 func TestCLIPlanModeReachesSubmittedTurn(t *testing.T) {
 	for _, startup := range []bool{false, true} {
 		t.Run(fmt.Sprint(startup), func(t *testing.T) {
-			client := &fakeCLICore{mode: core.PermissionAuto}
+			client := &fakeCLICore{mode: core.PermissionWorkspace}
 			input := "/plan\nplan this task\n/plan\nimplement this task\n/exit\n"
 			if startup {
 				input = "plan this task\n/plan\nimplement this task\n/exit\n"
 			}
 			var stdout, stderr bytes.Buffer
-			err := runCoreChatLoopWithOptions(client, bufio.NewReader(strings.NewReader(input)), &stdout, &stderr, nil, LaunchOptions{PermissionMode: core.PermissionAuto, PlanMode: startup})
+			err := runCoreChatLoopWithOptions(client, bufio.NewReader(strings.NewReader(input)), &stdout, &stderr, nil, LaunchOptions{PermissionMode: core.PermissionWorkspace, PlanMode: startup})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(client.inputs) != 2 || !client.inputs[0].PlanMode || client.inputs[1].PlanMode {
 				t.Fatalf("requests=%+v", client.inputs)
 			}
-			if client.PermissionMode() != core.PermissionAuto {
+			if client.PermissionMode() != core.PermissionWorkspace {
 				t.Fatalf("restored permissions=%s", client.PermissionMode())
 			}
 		})
@@ -1872,7 +1874,7 @@ func TestCLISessionPermissionSelection(t *testing.T) {
 	}
 	draft := &fakeCLICore{}
 	_, stderr = runCLIDraft(t, draft, "/permissions full-access\nhello\n/new\nhello\n/exit\n", nil)
-	if stderr != "" || draft.inputs[0].PermissionMode != core.PermissionFullAccess || draft.inputs[1].PermissionMode != core.PermissionAuto {
+	if stderr != "" || draft.inputs[0].PermissionMode != core.PermissionFullAccess || draft.inputs[1].PermissionMode != core.PermissionWorkspace {
 		t.Fatal("draft permissions", stderr)
 	}
 }

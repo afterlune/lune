@@ -553,7 +553,7 @@ ipcMain.handle('settings:close-workspace', (event, id: unknown) => {
 ipcMain.handle('settings:save-workspace-permission', (event, workspace: unknown, mode: unknown) => {
   assertMainWindow(event)
   if (typeof workspace !== 'string' || !workspace.trim()) throw new Error('Workspace path is required.')
-  if (mode !== 'read-only' && mode !== 'workspace' && mode !== 'auto' && mode !== 'full-access') throw new Error('Invalid permission mode.')
+  if (mode !== 'read-only' && mode !== 'workspace' && mode !== 'full-access') throw new Error('Invalid permission mode.')
   settings.saveWorkspacePermissionMode(workspacePath(workspace), mode)
 })
 

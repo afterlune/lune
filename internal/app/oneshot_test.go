@@ -388,7 +388,7 @@ func (p burstOneShotProvider) StreamResponse(ctx context.Context, request public
 }
 
 func TestRunOneShotPermissionModes(t *testing.T) {
-	for _, mode := range []core.PermissionMode{"", core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionAuto, core.PermissionFullAccess} {
+	for _, mode := range []core.PermissionMode{"", core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionFullAccess} {
 		t.Run(string(mode), func(t *testing.T) {
 			client, err := core.New(core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ModelConfig: &publicmodel.Config{
 				Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}}, Profiles: map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test"}}, DefaultProfile: "host",

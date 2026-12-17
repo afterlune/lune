@@ -191,7 +191,7 @@ type ApprovalRequest struct {
 	Tool                        string                `json:"tool"`
 	Arguments                   json.RawMessage       `json:"arguments"`
 	PathGrant                   *publictool.PathGrant `json:"pathGrant,omitempty"`
-	AutoReviewReason            string                `json:"autoReviewReason,omitempty"`
+	Reason                      string                `json:"reason,omitempty"`
 	Fingerprint                 string                `json:"fingerprint,omitempty"`
 	RequireExplicitConfirmation bool                  `json:"requireExplicitConfirmation,omitempty"`
 }

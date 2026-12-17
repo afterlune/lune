@@ -21,7 +21,6 @@ type PermissionMode string
 const (
 	PermissionModeReadOnly   PermissionMode = "read-only"
 	PermissionModeWorkspace  PermissionMode = "workspace"
-	PermissionModeAuto       PermissionMode = "auto"
 	PermissionModeFullAccess PermissionMode = "full-access"
 )
 
@@ -39,20 +38,6 @@ func PermissionModeDescription(mode PermissionMode) string {
 	return m.Description
 }
 
-// AutoReviewDecision is the model's structured verdict for an auto-review check.
-type AutoReviewDecision string
-
-const (
-	AutoReviewApprove AutoReviewDecision = "approve"
-	AutoReviewAskUser AutoReviewDecision = "ask_user"
-)
-
-// AutoReviewResult contains the structured decision and rationale from the auto-review model.
-type AutoReviewResult struct {
-	Decision AutoReviewDecision `json:"decision"`
-	Reason   string             `json:"reason"`
-}
-
 // PermissionRequest contains the exact tool input shown before one-time approval.
 type PermissionRequest struct {
 	profileName                  string
@@ -61,7 +46,7 @@ type PermissionRequest struct {
 	Arguments                    json.RawMessage
 	Metadata                     model.ToolMetadata
 	PathGrant                    *publictool.PathGrant
-	AutoReviewReason             string
+	Reason                       string
 	Fingerprint                  string
 	RequireExplicitConfirmation  bool
 	PlanSandboxUnavailableReason string
@@ -84,9 +69,6 @@ type PermissionApprovalHandler func(context.Context, PermissionRequest) bool
 
 // PermissionApprovalDecisionHandler asks the user for an explicit decision (AllowOnce, AllowSession, Deny).
 type PermissionApprovalDecisionHandler func(context.Context, PermissionRequest) ApprovalDecision
-
-// PermissionAutoReviewHandler evaluates whether a tool request is safe to execute without user prompt.
-type PermissionAutoReviewHandler func(context.Context, PermissionRequest) (AutoReviewResult, error)
 
 type permissionModeContextKey struct{}
 type planModeContextKey struct{}
@@ -214,7 +196,6 @@ type permissionSettings struct {
 	mode            PermissionMode
 	approve         PermissionApprovalHandler
 	approveDecision PermissionApprovalDecisionHandler
-	autoReview      PermissionAutoReviewHandler
 	customPolicy    publictool.PermissionPolicy
 }
 
@@ -250,15 +231,6 @@ func (p *permissionSettings) setApprovalHandler(handler PermissionApprovalHandle
 	}
 	p.mu.Lock()
 	p.approve = handler
-	p.mu.Unlock()
-}
-
-func (p *permissionSettings) setAutoReviewHandler(handler PermissionAutoReviewHandler) {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	p.autoReview = handler
 	p.mu.Unlock()
 }
 
@@ -298,7 +270,6 @@ type permissionStaticEvaluation struct {
 	mode                   PermissionMode
 	approve                PermissionApprovalHandler
 	approveDecision        PermissionApprovalDecisionHandler
-	autoReview             PermissionAutoReviewHandler
 	customPolicy           publictool.PermissionPolicy
 	disposition            permissionDisposition
 	planMode               bool
@@ -315,7 +286,7 @@ type permissionStaticEvaluation struct {
 }
 
 func (p *permissionSettings) evaluateStatic(ctx context.Context, request PermissionRequest) permissionStaticEvaluation {
-	mode, approve, approveDecision, autoReview, customPolicy, disposition := p.policy(request.Metadata)
+	mode, approve, approveDecision, customPolicy, disposition := p.policy(request.Metadata)
 	if override := resolvedMode(ctx); override != "" {
 		mode = override
 		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
@@ -384,7 +355,6 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 		mode:                   mode,
 		approve:                approve,
 		approveDecision:        approveDecision,
-		autoReview:             autoReview,
 		customPolicy:           customPolicy,
 		disposition:            disposition,
 		planMode:               planMode,
@@ -464,7 +434,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		return errors.New(reason)
 	}
 	if eval.planDestructiveDenied {
-		reason := strings.TrimSpace(request.AutoReviewReason)
+		reason := strings.TrimSpace(request.Reason)
 		if reason == "" {
 			if eval.mode == PermissionModeReadOnly {
 				reason = fmt.Sprintf("tool %q cannot execute irreversible destructive commands in read-only mode", request.Tool)
@@ -495,11 +465,11 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 
 	// Stage 4: Mandatory human confirmation for irreversible destructive operations.
 	// Runs after host policy Deny and Plan/mode denials, and cannot be waived by
-	// full-access, model auto-review, session-wide approvals, or custom Allow.
+	// full-access, session-wide approvals, or custom Allow.
 	if request.RequireExplicitConfirmation {
 		if !permissionsAllowsExplicitBypass(ctx, request) {
 			if publictool.NoInteractiveDecisions(ctx) {
-				reason := strings.TrimSpace(request.AutoReviewReason)
+				reason := strings.TrimSpace(request.Reason)
 				if reason == "" {
 					reason = fmt.Sprintf("%s requires explicit interactive confirmation", request.Tool)
 				}
@@ -515,7 +485,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		return ctx.Err()
 	}
 
-	// Stage 5: Normal authorization and auto-review.
+	// Stage 5: Normal authorization.
 	if hasCustomVerdict {
 		switch customVerdict.Decision {
 		case publictool.PermissionAllow:
@@ -529,7 +499,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 				approvalRequest.PathGrant = nil
 			}
 			if reason := strings.TrimSpace(customVerdict.Reason); reason != "" {
-				approvalRequest.AutoReviewReason = reason
+				approvalRequest.Reason = reason
 			}
 			if preapproved, ok := PreapprovedRequestFromContext(ctx); ok &&
 				preapprovedRequestMatches(preapproved, approvalRequest, approvalRequest.PathGrant != nil) {
@@ -574,19 +544,6 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	if preapproved, ok := PreapprovedRequestFromContext(ctx); ok && preapprovedRequestMatches(preapproved, approvalRequest, eval.pathNeedsApproval) {
 		if preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession {
 			return ctx.Err()
-		}
-	}
-
-	// In auto mode, try model auto-review first for classified tools.
-	// Unclassified tools always require explicit interactive approval.
-	if eval.mode == PermissionModeAuto && eval.autoReview != nil && request.Metadata.PermissionClass.Valid() {
-		res, err := eval.autoReview(ctx, approvalRequest)
-		if err == nil && res.Decision == AutoReviewApprove {
-			// Auto-review approves THIS invocation only. It NEVER automatically forms session-wide approvals or persistent directory grants.
-			return nil
-		}
-		if res.Reason != "" {
-			approvalRequest.AutoReviewReason = res.Reason
 		}
 	}
 
@@ -637,7 +594,7 @@ func permissionModeFromRegistry(ctx context.Context, permissions *permissionSett
 	if permissions == nil {
 		return PermissionModeFullAccess
 	}
-	mode, _, _, _, _, _ := permissions.policy(metadata)
+	mode, _, _, _, _ := permissions.policy(metadata)
 	return mode
 }
 
@@ -650,14 +607,14 @@ func (p *permissionSettings) setApprovalDecisionHandler(handler PermissionApprov
 	p.mu.Unlock()
 }
 
-func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode, PermissionApprovalHandler, PermissionApprovalDecisionHandler, PermissionAutoReviewHandler, publictool.PermissionPolicy, permissionDisposition) {
+func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode, PermissionApprovalHandler, PermissionApprovalDecisionHandler, publictool.PermissionPolicy, permissionDisposition) {
 	if p == nil {
-		return PermissionModeFullAccess, nil, nil, nil, nil, permissionAllowed
+		return PermissionModeFullAccess, nil, nil, nil, permissionAllowed
 	}
 	p.mu.RLock()
-	mode, approve, approveDecision, autoReview, customPolicy := p.mode, p.approve, p.approveDecision, p.autoReview, p.customPolicy
+	mode, approve, approveDecision, customPolicy := p.mode, p.approve, p.approveDecision, p.customPolicy
 	p.mu.RUnlock()
-	return mode, approve, approveDecision, autoReview, customPolicy, permissionPolicy(mode, metadata.PermissionClass)
+	return mode, approve, approveDecision, customPolicy, permissionPolicy(mode, metadata.PermissionClass)
 }
 
 func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) permissionDisposition {
@@ -741,8 +698,6 @@ func executionMode(m profiles.Mode) PermissionMode {
 		return PermissionModeFullAccess
 	case !m.WriteWorkspace:
 		return PermissionModeReadOnly
-	case m.AutoReview:
-		return PermissionModeAuto
 	default:
 		return PermissionModeWorkspace
 	}

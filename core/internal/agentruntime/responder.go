@@ -136,7 +136,7 @@ type PendingApproval struct {
 	Tool                        string
 	Arguments                   json.RawMessage
 	PathGrant                   *publictool.PathGrant
-	AutoReviewReason            string
+	Reason                      string
 	Fingerprint                 string
 	RequireExplicitConfirmation bool
 }

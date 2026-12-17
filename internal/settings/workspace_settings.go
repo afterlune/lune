@@ -83,7 +83,7 @@ const workspacePermissionKeyPrefix = "workspace.permission:"
 
 func isValidWorkspacePermissionMode(mode string) bool {
 	switch mode {
-	case "read-only", "workspace", "auto", "full-access":
+	case "read-only", "workspace", "full-access":
 		return true
 	default:
 		return false
@@ -100,8 +100,15 @@ func (s *Store) LoadWorkspacePermissionMode(workspace string) (string, bool, err
 		return "", false, err
 	}
 	mode, found, err := s.setting(workspacePermissionKeyPrefix + key)
-	if err != nil || !found || !isValidWorkspacePermissionMode(mode) {
+	if err != nil || !found {
 		return "", false, err
+	}
+	if mode == "auto" {
+		// Removed mode: old workspace selections ran with workspace sandbox boundaries.
+		return "workspace", true, nil
+	}
+	if !isValidWorkspacePermissionMode(mode) {
+		return "", false, nil
 	}
 	return mode, true, nil
 }

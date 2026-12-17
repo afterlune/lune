@@ -207,8 +207,8 @@ func TestPluggablePermissionPolicy(t *testing.T) {
 	}
 
 	approval := waitForApprovalRequest(t, rt, events)
-	if approval.AutoReviewReason != "escalated by custom policy" {
-		t.Fatalf("approval AutoReviewReason = %q, want escalated by custom policy", approval.AutoReviewReason)
+	if approval.Reason != "escalated by custom policy" {
+		t.Fatalf("approval Reason = %q, want escalated by custom policy", approval.Reason)
 	}
 	if safeTool.calls.Load() != 0 {
 		t.Fatalf("safe_tool ran before approval or while blocked: calls=%d", safeTool.calls.Load())

@@ -7,15 +7,32 @@ import (
 	"testing"
 )
 
-func TestCapPermissionMode(t *testing.T) {
-	if got, err := (&Core{}).capPermissionMode(PermissionFullAccess, PermissionAuto); err != nil || got != PermissionAuto {
-		t.Fatalf("full-access capped at auto = %q", got)
+func TestMigrateLegacyPermissionMode(t *testing.T) {
+	for raw, want := range map[string]string{
+		"auto":        "workspace",
+		"read-only":   "read-only",
+		"workspace":   "workspace",
+		"full-access": "full-access",
+		"":            "",
+	} {
+		if got := migrateLegacyPermissionMode(raw); got != want {
+			t.Fatalf("migrateLegacyPermissionMode(%q) = %q, want %q", raw, got, want)
+		}
 	}
-	if got, err := (&Core{}).capPermissionMode(PermissionReadOnly, PermissionAuto); err != nil || got != PermissionReadOnly {
-		t.Fatalf("read-only capped at auto = %q", got)
+}
+
+func TestCapPermissionMode(t *testing.T) {
+	if got, err := (&Core{}).capPermissionMode(PermissionFullAccess, PermissionWorkspace); err != nil || got != PermissionWorkspace {
+		t.Fatalf("full-access capped at workspace = %q", got)
+	}
+	if got, err := (&Core{}).capPermissionMode(PermissionReadOnly, PermissionWorkspace); err != nil || got != PermissionReadOnly {
+		t.Fatalf("read-only capped at workspace = %q", got)
 	}
 	if got, err := (&Core{}).capPermissionMode(PermissionMode("invalid"), PermissionWorkspace); err == nil {
 		t.Fatalf("invalid checkpoint permission capped at workspace = %q", got)
+	}
+	if got, err := (&Core{}).capPermissionMode(PermissionMode("auto"), PermissionWorkspace); err == nil {
+		t.Fatalf("retired auto mode capped at workspace = %q", got)
 	}
 }
 
@@ -32,7 +49,7 @@ func TestTurnPermissionLimitPersistsAlongsideCappedMode(t *testing.T) {
 	}
 	submission, err := runtime.SubmitTurn(context.Background(), TurnRequest{
 		Input:          mustSettingsTaskInput(t, "limited"),
-		PermissionMode: PermissionFullAccess, PermissionLimit: PermissionAuto,
+		PermissionMode: PermissionFullAccess, PermissionLimit: PermissionWorkspace,
 	}, StartIfIdle)
 	if err != nil {
 		t.Fatal(err)
@@ -46,10 +63,10 @@ func TestTurnPermissionLimitPersistsAlongsideCappedMode(t *testing.T) {
 	if err := json.Unmarshal(row.Request, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.PermissionOverride != string(PermissionAuto) || stored.PermissionLimit != string(PermissionAuto) {
+	if stored.PermissionOverride != string(PermissionWorkspace) || stored.PermissionLimit != string(PermissionWorkspace) {
 		provider.release <- struct{}{}
 		_, _ = runtime.WaitTurn(context.Background(), submission.ExecutionID)
-		t.Fatalf("stored mode=%q limit=%q; want both auto", stored.PermissionOverride, stored.PermissionLimit)
+		t.Fatalf("stored mode=%q limit=%q; want both workspace", stored.PermissionOverride, stored.PermissionLimit)
 	}
 	provider.release <- struct{}{}
 	if _, err := runtime.WaitTurn(context.Background(), submission.ExecutionID); err != nil {
@@ -58,7 +75,7 @@ func TestTurnPermissionLimitPersistsAlongsideCappedMode(t *testing.T) {
 }
 
 func TestExplicitTurnPermissionsArePinnedWithoutChangingCore(t *testing.T) {
-	for _, mode := range []PermissionMode{PermissionReadOnly, PermissionWorkspace, PermissionAuto, PermissionFullAccess} {
+	for _, mode := range []PermissionMode{PermissionReadOnly, PermissionWorkspace, PermissionFullAccess} {
 		t.Run(string(mode), func(t *testing.T) {
 			provider := &barrierHostProvider{entered: make(chan string, 2), release: make(chan struct{}, 2)}
 			client := newProgrammaticCore(t, provider)
@@ -109,7 +126,7 @@ func TestExplicitTurnPermissionsArePinnedWithoutChangingCore(t *testing.T) {
 }
 
 func TestPlanPreservesExplicitPermissions(t *testing.T) {
-	for _, mode := range []PermissionMode{"", PermissionReadOnly, PermissionWorkspace, PermissionAuto, PermissionFullAccess} {
+	for _, mode := range []PermissionMode{"", PermissionReadOnly, PermissionWorkspace, PermissionFullAccess} {
 		t.Run(string(mode), func(t *testing.T) {
 			provider := &barrierHostProvider{entered: make(chan string, 1), release: make(chan struct{}, 1)}
 			client := newProgrammaticCore(t, provider)

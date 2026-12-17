@@ -34,6 +34,8 @@ func (c *Core) decodeSession(ctx context.Context, snapshot session.Snapshot) (Se
 		return Session{}, fmt.Errorf("session %q has unsupported data version %d; run lune migrate --state-dir %s", snapshot.ID, saved.DataVersion, c.stateDir)
 	}
 	saved.ID, saved.Workspace, saved.UpdatedAt = snapshot.ID, snapshot.Workspace, snapshot.UpdatedAt
+	saved.Settings.PermissionMode = migrateLegacyPermissionMode(saved.Settings.PermissionMode)
+	saved.Settings.PlanPermissionMode = migrateLegacyPermissionMode(saved.Settings.PlanPermissionMode)
 	if len(saved.History) == 0 {
 		saved.History = json.RawMessage(`null`)
 	}
@@ -43,6 +45,15 @@ func (c *Core) decodeSession(ctx context.Context, snapshot session.Snapshot) (Se
 		}
 	}
 	return saved, nil
+}
+
+// migrateLegacyPermissionMode maps persisted permission modes that no longer
+// exist to their closest current preset. Explicit input rejects removed modes.
+func migrateLegacyPermissionMode(mode string) string {
+	if mode == "auto" {
+		return string(PermissionWorkspace)
+	}
+	return mode
 }
 
 func newID() (string, error) {

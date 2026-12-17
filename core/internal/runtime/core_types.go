@@ -19,8 +19,8 @@ const (
 )
 
 const (
-	PermissionReadOnly   PermissionMode = "read-only"
-	PermissionWorkspace  PermissionMode = "workspace"
-	PermissionAuto       PermissionMode = "auto"
+	PermissionReadOnly  PermissionMode = "read-only"
+	PermissionWorkspace PermissionMode = "workspace"
+
 	PermissionFullAccess PermissionMode = "full-access"
 )

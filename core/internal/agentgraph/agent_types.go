@@ -192,7 +192,7 @@ type PendingToolApproval struct {
 	Tool                        string                `json:"tool"`
 	Arguments                   json.RawMessage       `json:"arguments,omitempty"`
 	PathGrant                   *publictool.PathGrant `json:"path_grant,omitempty"`
-	AutoReviewReason            string                `json:"auto_review_reason,omitempty"`
+	Reason                      string                `json:"reason,omitempty"`
 	Fingerprint                 string                `json:"fingerprint,omitempty"`
 	RequireExplicitConfirmation bool                  `json:"require_explicit_confirmation,omitempty"`
 }

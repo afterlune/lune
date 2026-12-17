@@ -206,12 +206,12 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 	}
 	// An unattended run has nobody to answer an approval prompt, so it must not
 	// inherit the interactive default: runOneShot applies its own conservative
-	// default instead. Interactive terminal sessions default to auto.
+	// default instead. Interactive terminal sessions default to workspace.
 	if isOneShot {
 		return runOneShot(client, effectivePrompt, flags, stdout, stderr)
 	}
 	if flags.PermissionMode == "" {
-		if err := client.SetPermissionMode(core.PermissionAuto); err != nil {
+		if err := client.SetPermissionMode(core.PermissionWorkspace); err != nil {
 			return fmt.Errorf("set default terminal permission mode: %w", err)
 		}
 	}

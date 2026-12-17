@@ -25,9 +25,12 @@ func PermissionPresets(s core.SessionSettings) (core.PermissionMode, core.Permis
 		}
 		switch mode := core.PermissionMode(saved); mode {
 		case "":
-			return core.PermissionAuto
-		case core.PermissionReadOnly, core.PermissionAuto, core.PermissionWorkspace, core.PermissionFullAccess:
+			return core.PermissionWorkspace
+		case core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionFullAccess:
 			return mode
+		case "auto":
+			// Removed mode: old presets ran with workspace sandbox boundaries.
+			return core.PermissionWorkspace
 		default:
 			return core.PermissionReadOnly
 		}

@@ -3,7 +3,6 @@ package tool
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 
@@ -51,12 +50,6 @@ func TestPermissionModesAuthorizeToolsAsDesigned(t *testing.T) {
 		{
 			name:          "workspace",
 			mode:          PermissionModeWorkspace,
-			allowed:       map[string]bool{"read_file": true, "write_file": true, "command": true, "web_fetch": true, "custom_tool": true},
-			needsApproval: map[string]bool{"command": true, "web_fetch": true, "custom_tool": true},
-		},
-		{
-			name:          "auto",
-			mode:          PermissionModeAuto,
 			allowed:       map[string]bool{"read_file": true, "write_file": true, "command": true, "web_fetch": true, "custom_tool": true},
 			needsApproval: map[string]bool{"command": true, "web_fetch": true, "custom_tool": true},
 		},
@@ -229,7 +222,7 @@ func TestAutoModeDenialAndMissingApprovalHandlerBlockTool(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := registry.SetPermissionMode(PermissionModeAuto); err != nil {
+			if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {
 				t.Fatal(err)
 			}
 			registry.SetPermissionApprovalHandler(test.handler)
@@ -291,74 +284,6 @@ func TestSessionApprovalStoreRemembersApprovals(t *testing.T) {
 	}
 	if approvals != 2 {
 		t.Fatalf("expected 2 approvals for new argument, got %d", approvals)
-	}
-}
-
-func TestAutoModeModelReview(t *testing.T) {
-	registeredTool := &permissionTestTool{name: "command"}
-	registry, err := NewRegistry(ToolRegistration{
-		Tool:     registeredTool,
-		Metadata: model.ToolMetadata{PermissionClass: model.ToolPermissionCommand},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := registry.SetPermissionMode(PermissionModeAuto); err != nil {
-		t.Fatal(err)
-	}
-
-	interactiveApprovals := 0
-	registry.SetPermissionApprovalHandler(func(_ context.Context, _ PermissionRequest) bool {
-		interactiveApprovals++
-		return true
-	})
-
-	store := NewSessionApprovalStore(nil)
-	ctx := WithSessionApprovalStore(context.Background(), store)
-
-	// 1. Safe review -> auto approved without interactive prompt
-	registry.SetPermissionAutoReviewHandler(func(_ context.Context, req PermissionRequest) (AutoReviewResult, error) {
-		return AutoReviewResult{Decision: AutoReviewApprove, Reason: "safe dev test"}, nil
-	})
-	res1 := registry.Run(ctx, "command", json.RawMessage(`{"command": "echo test"}`))
-	if res1.Err != nil {
-		t.Fatalf("safe run failed: %v", res1.Err)
-	}
-	if interactiveApprovals != 0 {
-		t.Fatalf("expected 0 interactive approvals for safe review, got %d", interactiveApprovals)
-	}
-
-	// Subsequent run is also reviewed and auto approved without prompt
-	res1Repeat := registry.Run(ctx, "command", json.RawMessage(`{"command": "echo test"}`))
-	if res1Repeat.Err != nil {
-		t.Fatalf("repeated run failed: %v", res1Repeat.Err)
-	}
-	if interactiveApprovals != 0 {
-		t.Fatalf("expected 0 interactive approvals for repeated run, got %d", interactiveApprovals)
-	}
-
-	// 2. Unsafe review -> falls back to interactive approval
-	registry.SetPermissionAutoReviewHandler(func(_ context.Context, req PermissionRequest) (AutoReviewResult, error) {
-		return AutoReviewResult{Decision: AutoReviewAskUser, Reason: "destructive operation"}, nil
-	})
-	res2 := registry.Run(ctx, "command", json.RawMessage(`{"cmd": "rm -rf /"}`))
-	if res2.Err != nil {
-		t.Fatalf("unsafe run failed: %v", res2.Err)
-	}
-	if interactiveApprovals != 1 {
-		t.Fatalf("expected 1 interactive approval for unsafe review fallback, got %d", interactiveApprovals)
-	}
-
-	// 3. Error in review -> falls back to interactive approval
-	registry.SetPermissionAutoReviewHandler(func(_ context.Context, req PermissionRequest) (AutoReviewResult, error) {
-		return AutoReviewResult{Decision: AutoReviewAskUser, Reason: "review timeout"}, errors.New("timeout")
-	})
-	res3 := registry.Run(ctx, "command", json.RawMessage(`{"cmd": "git push --force"}`))
-	if res3.Err != nil {
-		t.Fatalf("error review run failed: %v", res3.Err)
-	}
-	if interactiveApprovals != 2 {
-		t.Fatalf("expected 2 interactive approvals after review error fallback, got %d", interactiveApprovals)
 	}
 }
 
@@ -447,15 +372,17 @@ func TestApprovalFingerprintInvalidation(t *testing.T) {
 	}
 }
 
-// The legacy "ask" mode was folded into "auto"; accepting it again would keep a
-// fifth mode alive in every switch.
-func TestSetPermissionModeRejectsTheRetiredAskMode(t *testing.T) {
-	settings := newPermissionSettings(PermissionModeWorkspace)
-	if err := settings.setMode(PermissionMode("ask")); err == nil {
-		t.Fatal("expected the retired ask mode to be rejected")
-	}
-	if got := settings.modeValue(); got != PermissionModeWorkspace {
-		t.Fatalf("rejected mode still changed the setting: %q", got)
+// Retired modes stay out of every switch; persisted values are migrated by the
+// settings and session loaders instead.
+func TestSetPermissionModeRejectsRetiredModes(t *testing.T) {
+	for _, retired := range []PermissionMode{"ask", "auto"} {
+		settings := newPermissionSettings(PermissionModeWorkspace)
+		if err := settings.setMode(retired); err == nil {
+			t.Fatalf("expected the retired %q mode to be rejected", retired)
+		}
+		if got := settings.modeValue(); got != PermissionModeWorkspace {
+			t.Fatalf("rejected %q mode still changed the setting: %q", retired, got)
+		}
 	}
 }
 
@@ -475,7 +402,6 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 		avail      ToolAvailabilityStatus
 		execDenied bool
 		needsAppr  bool
-		autoReview bool
 	}
 	wantMatrix := map[PermissionMode]map[bool]map[string]expectation{
 		PermissionModeReadOnly: {
@@ -514,26 +440,6 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 				"command":      {avail: ToolAvailable, execDenied: true},
 				"command_stop": {avail: ToolAvailable, execDenied: true},
 				"web_fetch":    {avail: ToolAvailable, needsAppr: true},
-				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
-				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
-			},
-		},
-		PermissionModeAuto: {
-			false: {
-				"read_file":    {avail: ToolAvailable},
-				"write_file":   {avail: ToolAvailable},
-				"command":      {avail: ToolAvailable, autoReview: true},
-				"command_stop": {avail: ToolAvailable, autoReview: true},
-				"web_fetch":    {avail: ToolAvailable, autoReview: true},
-				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
-				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
-			},
-			true: {
-				"read_file":    {avail: ToolAvailable},
-				"write_file":   {avail: ToolAvailable, execDenied: true},
-				"command":      {avail: ToolAvailable, execDenied: true},
-				"command_stop": {avail: ToolAvailable, execDenied: true},
-				"web_fetch":    {avail: ToolAvailable, autoReview: true},
 				"unclass_ro":   {avail: ToolAvailable, needsAppr: true},
 				"unclass_rw":   {avail: ToolAvailable, needsAppr: true},
 			},
@@ -582,14 +488,9 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 					t.Fatal(err)
 				}
 				approvals := map[string]int{}
-				reviews := map[string]int{}
 				registry.SetPermissionApprovalHandler(func(_ context.Context, req PermissionRequest) bool {
 					approvals[req.Tool]++
 					return true
-				})
-				registry.SetPermissionAutoReviewHandler(func(_ context.Context, req PermissionRequest) (AutoReviewResult, error) {
-					reviews[req.Tool]++
-					return AutoReviewResult{Decision: AutoReviewApprove, Reason: "safe"}, nil
 				})
 
 				ctx := WithPlanMode(context.Background(), planMode)
@@ -620,13 +521,6 @@ func TestPermissionAndPlanMatrix(t *testing.T) {
 					}
 					if approvals[tn] != wantAppr {
 						t.Errorf("%s approvals = %d, want %d", tn, approvals[tn], wantAppr)
-					}
-					wantRev := 0
-					if want.autoReview {
-						wantRev = 1
-					}
-					if reviews[tn] != wantRev {
-						t.Errorf("%s auto-reviews = %d, want %d", tn, reviews[tn], wantRev)
 					}
 				}
 			})
@@ -766,31 +660,25 @@ func TestOfflineCommandAndNetworkEscalation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	reviews, prompts := 0, 0
-	r.SetPermissionAutoReviewHandler(func(context.Context, PermissionRequest) (AutoReviewResult, error) {
-		reviews++
-		return AutoReviewResult{Decision: AutoReviewApprove}, nil
-	})
+	prompts := 0
 	r.SetPermissionApprovalDecisionHandler(func(context.Context, PermissionRequest) ApprovalDecision { prompts++; return ApprovalAllowOnce })
 	net := json.RawMessage(`{"command":"echo ok","sandbox_permissions":"network","justification":"check connectivity"}`)
-	for _, mode := range []string{"workspace", "auto"} {
-		ctx := WithPermissionMode(context.Background(), mode)
-		for range 20 {
-			_, out, err := r.authorizedTool(ctx, "command", json.RawMessage(`{"command":"git status"}`))
-			policy, ok := effectiveSandboxPolicyFromContext(out)
-			if err != nil || !ok || policy.Network || policy.ReadOnlyWorkspace || reviews+prompts != 0 {
-				t.Fatalf("%s offline: %v %+v reviews=%d prompts=%d", mode, err, policy, reviews, prompts)
-			}
-		}
-		_, out, err := r.authorizedTool(ctx, "command", net)
+	ctx := WithPermissionMode(context.Background(), "workspace")
+	for range 20 {
+		_, out, err := r.authorizedTool(ctx, "command", json.RawMessage(`{"command":"git status"}`))
 		policy, ok := effectiveSandboxPolicyFromContext(out)
-		if err != nil || !ok || !policy.Network || policy.PermissionMode != "workspace" || reviews+prompts != 1 || (mode == "auto") != (reviews == 1) {
-			t.Fatalf("%s network: %v %+v reviews=%d prompts=%d", mode, err, policy, reviews, prompts)
+		if err != nil || !ok || policy.Network || policy.ReadOnlyWorkspace || prompts != 0 {
+			t.Fatalf("workspace offline: %v %+v prompts=%d", err, policy, prompts)
 		}
-		reviews, prompts = 0, 0
 	}
+	_, out, err := r.authorizedTool(ctx, "command", net)
+	policy, ok := effectiveSandboxPolicyFromContext(out)
+	if err != nil || !ok || !policy.Network || policy.PermissionMode != "workspace" || prompts != 1 {
+		t.Fatalf("workspace network: %v %+v prompts=%d", err, policy, prompts)
+	}
+	prompts = 0
 	for _, ctx := range []context.Context{WithPermissionMode(context.Background(), "read-only"), WithPlanMode(WithPermissionMode(context.Background(), "full-access"), true)} {
-		if _, _, err := r.authorizedTool(ctx, "command", net); err == nil || prompts+reviews != 0 {
+		if _, _, err := r.authorizedTool(ctx, "command", net); err == nil || prompts != 0 {
 			t.Fatal("network escalation escaped isolation")
 		}
 	}

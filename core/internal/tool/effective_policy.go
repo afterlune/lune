@@ -50,11 +50,6 @@ func buildEffectiveCommandSandboxPolicy(
 		mode = PermissionModeWorkspace
 	}
 	sandboxMode := mode
-	if sandboxMode == PermissionModeAuto {
-		// Auto approval is resolved by the Core permission controller. Once
-		// approved, execute with the regular workspace sandbox boundaries.
-		sandboxMode = PermissionModeWorkspace
-	}
 
 	authorization := publictool.PlanAuthorizationFromContext(ctx)
 	planReadOnly := publictool.PlanReadOnlyShell(ctx) || PlanModeFromContext(ctx)

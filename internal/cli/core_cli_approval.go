@@ -101,9 +101,9 @@ func handleCLIApprovalKey(ctx context.Context, runtime cliRuntime, request core.
 }
 
 func formatCLIToolApproval(request core.ApprovalRequest, workspace string) string {
-	autoReview := ""
-	if request.AutoReviewReason != "" {
-		autoReview = "\nModel Review: " + cleanCLIInlineText(request.AutoReviewReason)
+	reviewReason := ""
+	if request.Reason != "" {
+		reviewReason = "\nReason: " + cleanCLIInlineText(request.Reason)
 	}
 	if request.PathGrant != nil {
 		access := "read-only"
@@ -112,10 +112,10 @@ func formatCLIToolApproval(request core.ApprovalRequest, workspace string) strin
 		}
 		if request.RequireExplicitConfirmation {
 			return fmt.Sprintf("Confirm irreversible operation with %s access to %s?%s\nPress 1/Y to allow once, 3/N to deny, or Esc to interrupt the task.",
-				access, cleanCLIInlineText(request.PathGrant.Path), autoReview)
+				access, cleanCLIInlineText(request.PathGrant.Path), reviewReason)
 		}
 		return fmt.Sprintf("Grant %s access to %s and its subdirectories?%s\nPress 1/Y to allow this call once, 2/S to grant for this session, 3/N to deny, or Esc to interrupt the task.",
-			access, cleanCLIInlineText(request.PathGrant.Path), autoReview)
+			access, cleanCLIInlineText(request.PathGrant.Path), reviewReason)
 	}
 	details := ""
 	warning := ""
@@ -143,14 +143,14 @@ func formatCLIToolApproval(request core.ApprovalRequest, workspace string) strin
 		}
 	}
 	if request.Tool == "command" && !request.RequireExplicitConfirmation {
-		return strings.TrimSpace(details+warning+autoReview) + "\n1/Y Allow once · 2/S Allow same action this session · 3/N Deny · Esc Interrupt"
+		return strings.TrimSpace(details+warning+reviewReason) + "\n1/Y Allow once · 2/S Allow same action this session · 3/N Deny · Esc Interrupt"
 	}
 	if request.RequireExplicitConfirmation {
 		return fmt.Sprintf("Confirm irreversible destructive operation: %s?%s%s%s\nPress 1/Y to allow once, 3/N to deny, or Esc to interrupt the task.",
-			cliApprovalSummary(request, workspace), autoReview, details, warning)
+			cliApprovalSummary(request, workspace), reviewReason, details, warning)
 	}
 	return fmt.Sprintf("Allow %s?%s%s%s\nPress 1/Y to approve once, 2/S to allow the same action this session, 3/N to deny, or Esc to interrupt the task.",
-		cliApprovalSummary(request, workspace), autoReview, details, warning)
+		cliApprovalSummary(request, workspace), reviewReason, details, warning)
 }
 
 func cliApprovalSummary(request core.ApprovalRequest, workspace string) string {

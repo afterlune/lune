@@ -34,14 +34,10 @@ func TestPlanModeRequestsReadOnlyOfflineSandboxEvenInFullAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var approvals, autoReviews int
+	var approvals int
 	registry.SetPermissionApprovalHandler(func(_ context.Context, _ PermissionRequest) bool {
 		approvals++
 		return true
-	})
-	registry.SetPermissionAutoReviewHandler(func(_ context.Context, _ PermissionRequest) (AutoReviewResult, error) {
-		autoReviews++
-		return AutoReviewResult{Decision: AutoReviewApprove, Reason: "safe"}, nil
 	})
 
 	ctx := WithPlanMode(context.Background(), true)
@@ -55,8 +51,8 @@ func TestPlanModeRequestsReadOnlyOfflineSandboxEvenInFullAccess(t *testing.T) {
 	if res.Err != nil {
 		t.Fatalf("run: %v", res.Err)
 	}
-	if approvals != 0 || autoReviews != 0 {
-		t.Fatalf("plan sandbox command unexpectedly prompted/reviewed: approvals=%d reviews=%d", approvals, autoReviews)
+	if approvals != 0 {
+		t.Fatalf("plan sandbox command unexpectedly prompted: approvals=%d", approvals)
 	}
 	if !captured.ReadOnlyWorkspace || captured.Network || !captured.IsolateHostRuntime {
 		t.Fatalf("plan sandbox policy = %+v, want ReadOnlyWorkspace=true Network=false IsolateHostRuntime=true", captured)
@@ -112,13 +108,13 @@ func TestReadOnlyShellAndPlanModeFailClosedWithoutSandbox(t *testing.T) {
 		t.Fatal("CommandTool with LUNE_SANDBOX=off allowed read-only shell")
 	}
 
-	// Registry with AllowLocalCommands=true must fail closed in Plan mode across read-only, workspace, auto, AND full-access.
+	// Registry with AllowLocalCommands=true must fail closed in Plan mode across read-only, workspace, AND full-access.
 	registry, err := NewDefaultRegistry(dir, RegistryOptions{AllowLocalCommands: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	for _, mode := range []PermissionMode{PermissionModeReadOnly, PermissionModeWorkspace, PermissionModeAuto, PermissionModeFullAccess} {
+	for _, mode := range []PermissionMode{PermissionModeReadOnly, PermissionModeWorkspace, PermissionModeFullAccess} {
 		if err := registry.SetPermissionMode(mode); err != nil {
 			t.Fatal(err)
 		}
@@ -150,15 +146,14 @@ func TestDestructiveCommandsRequireIndependentExplicitConfirmation(t *testing.T)
 		cmd  string
 	}{
 		{name: "full-access drop database", mode: PermissionModeFullAccess, cmd: `psql -c "DROP DATABASE production"`},
-		{name: "auto flushall skips auto-review", mode: PermissionModeAuto, cmd: `redis-cli FLUSHALL`},
 		{name: "workspace docker volume down", mode: PermissionModeWorkspace, cmd: `docker compose down -v`},
-		{name: "auto prisma reset", mode: PermissionModeAuto, cmd: `npx prisma migrate reset --force`},
+		{name: "workspace prisma reset", mode: PermissionModeWorkspace, cmd: `npx prisma migrate reset --force`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := registry.SetPermissionMode(tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			var prompts, autoReviews int
+			var prompts int
 			var lastReq PermissionRequest
 			allow := false
 			registry.SetPermissionApprovalDecisionHandler(func(_ context.Context, req PermissionRequest) ApprovalDecision {
@@ -169,17 +164,13 @@ func TestDestructiveCommandsRequireIndependentExplicitConfirmation(t *testing.T)
 				}
 				return ApprovalDeny
 			})
-			registry.SetPermissionAutoReviewHandler(func(_ context.Context, _ PermissionRequest) (AutoReviewResult, error) {
-				autoReviews++
-				return AutoReviewResult{Decision: AutoReviewApprove, Reason: "must not be called"}, nil
-			})
 
 			args, _ := json.Marshal(map[string]string{"command": tc.cmd})
 			if res := registry.Run(ctx, "command", args); res.Err == nil {
 				t.Fatal("destructive command ran despite deny")
 			}
-			if prompts != 1 || autoReviews != 0 || !lastReq.RequireExplicitConfirmation {
-				t.Fatalf("prompts=%d autoReviews=%d explicit=%t", prompts, autoReviews, lastReq.RequireExplicitConfirmation)
+			if prompts != 1 || !lastReq.RequireExplicitConfirmation {
+				t.Fatalf("prompts=%d explicit=%t", prompts, lastReq.RequireExplicitConfirmation)
 			}
 
 			// Even pre-populating SessionApprovalStore must not bypass explicit confirmation.
@@ -192,8 +183,8 @@ func TestDestructiveCommandsRequireIndependentExplicitConfirmation(t *testing.T)
 			if res := registry.Run(ctx, "command", args); res.Err != nil {
 				t.Fatalf("confirmed destructive command failed: %v", res.Err)
 			}
-			if prompts != 2 || autoReviews != 0 {
-				t.Fatalf("second run prompts=%d autoReviews=%d, want 2/0", prompts, autoReviews)
+			if prompts != 2 {
+				t.Fatalf("second run prompts=%d, want 2", prompts)
 			}
 
 			// Durable approval mode suspends with RequireExplicitConfirmation=true.
@@ -207,8 +198,8 @@ func TestDestructiveCommandsRequireIndependentExplicitConfirmation(t *testing.T)
 			}
 		})
 	}
-	if len(executed) != 4 {
-		t.Fatalf("executed commands = %d, want 4", len(executed))
+	if len(executed) != 3 {
+		t.Fatalf("executed commands = %d, want 3", len(executed))
 	}
 }
 
@@ -512,7 +503,7 @@ func TestCustomPolicyPrecedenceMatrixAndLegacyConfirmationStoreGuard(t *testing.
 			t.Fatal(err)
 		}
 		defer registry.Close()
-		_ = registry.SetPermissionMode(PermissionModeAuto)
+		_ = registry.SetPermissionMode(PermissionModeWorkspace)
 		registry.SetPermissionPolicy(&staticCustomPolicy{decision: publictool.PermissionRequireApproval})
 		prompts := 0
 		var sawExplicit bool
@@ -665,7 +656,7 @@ func TestCommandAndControlConcurrencySafety(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	_ = registry.SetPermissionMode(PermissionModeAuto)
+	_ = registry.SetPermissionMode(PermissionModeWorkspace)
 
 	planCtx := WithPlanMode(context.Background(), true)
 	normalCtx := context.Background()
@@ -698,6 +689,37 @@ func TestCommandAndControlConcurrencySafety(t *testing.T) {
 	}
 	if (CommandControlTool{Stop: true}).IsConcurrencySafe(normalCtx, json.RawMessage(`{"command_id":"1"}`)) {
 		t.Fatal("command_stop must remain exclusive")
+	}
+}
+
+func TestRealLinuxFullAccessSandboxKeepsSystemDevices(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux real sandbox integration verification only runs on Linux")
+	}
+	helper := sandboxHelperForTest(t)
+	ws := canonicalTestDir(t)
+	registry, err := NewDefaultRegistry(ws, RegistryOptions{SandboxHelperPath: helper})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetPermissionMode(PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.Join([]string{
+		`bytes=$(dd if=/dev/urandom bs=1 count=1 2>/dev/null | wc -c | tr -d ' ')`,
+		`[ "$bytes" = "1" ] || { echo "URANDOM_FAILED bytes=$bytes"; exit 31; }`,
+		`echo ok >/dev/null || { echo "DEVNULL_FAILED"; exit 32; }`,
+		`if command -v git >/dev/null 2>&1; then`,
+		`  d=$(mktemp -d "$TMPDIR/git-probe.XXXXXX") || exit 33`,
+		`  (cd "$d" && git init -q && printf x > f && git add f && git -c user.name=lune -c user.email=lune@example.test commit -q -m probe) || { echo "GIT_FAILED"; exit 34; }`,
+		`fi`,
+		`echo "FULL_ACCESS_DEVICES_OK"`,
+	}, "\n")
+	args, _ := json.Marshal(map[string]string{"command": script})
+	res := registry.Run(context.Background(), "command", args)
+	if res.Err != nil || !strings.Contains(res.Output, "FULL_ACCESS_DEVICES_OK") {
+		t.Fatalf("full-access device check failed: err=%v output=%q", res.Err, res.Output)
 	}
 }
 

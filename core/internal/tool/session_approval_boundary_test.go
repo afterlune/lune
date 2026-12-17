@@ -50,7 +50,7 @@ func TestExecutionFingerprintTracksTheBoundary(t *testing.T) {
 	for name, other := range map[string]string{
 		"sandbox":    ComputeExecutionFingerprint("/work", "workspace", "/bin/sh", nil, true),
 		"workspace":  ComputeExecutionFingerprint("/other", "workspace", "/bin/sh", nil, false),
-		"mode":       ComputeExecutionFingerprint("/work", "auto", "/bin/sh", nil, false),
+		"mode":       ComputeExecutionFingerprint("/work", "read-only", "/bin/sh", nil, false),
 		"shell":      ComputeExecutionFingerprint("/work", "workspace", "cmd.exe", nil, false),
 		"toolchains": ComputeExecutionFingerprint("/work", "workspace", "/bin/sh", []string{"/go"}, false),
 	} {

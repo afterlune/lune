@@ -254,17 +254,6 @@ func (r *Registry) SetPermissionApprovalDecisionHandler(handler PermissionApprov
 	permissions.setApprovalDecisionHandler(handler)
 }
 
-// SetPermissionAutoReviewHandler configures the evaluator for auto mode review.
-func (r *Registry) SetPermissionAutoReviewHandler(handler PermissionAutoReviewHandler) {
-	if r == nil {
-		return
-	}
-	r.mu.RLock()
-	permissions := r.permissions
-	r.mu.RUnlock()
-	permissions.setAutoReviewHandler(handler)
-}
-
 // Register adds a tool and its discovery and safety metadata.
 func (r *Registry) Register(registration ToolRegistration) error {
 	definition, err := prepareRegistration(registration)
@@ -595,7 +584,7 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 		}
 	}
 	if effectiveMode == "" {
-		activeMode, _, _, _, _, disp := permissions.policy(metadata)
+		activeMode, _, _, _, disp := permissions.policy(metadata)
 		effectiveMode = string(activeMode)
 		disposition = disp
 	} else {

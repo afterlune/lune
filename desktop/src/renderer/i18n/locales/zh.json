@@ -399,7 +399,6 @@
   "Quick window shortcut": "快捷窗口热键",
   "quota": "额度不足",
   "rate_limit": "请求频率受限",
-  "Edit and run offline commands. Auto-review network and external access": "读写工作区并直接执行离线命令。自动审查联网和外部访问申请",
   "Edit and run offline commands. Ask for network or external access": "读写工作区并直接执行离线命令。联网或访问外部目录需授权",
   "Read only": "只读",
   "Read resource": "读取资源",

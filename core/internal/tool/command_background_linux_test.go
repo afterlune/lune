@@ -233,7 +233,7 @@ func TestCommandControlPermissionModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	args, _ := json.Marshal(map[string]any{"command_id": started.Command.ID, "wait_ms": 0})
-	for _, mode := range []PermissionMode{PermissionModeReadOnly, PermissionModeWorkspace, PermissionModeAuto, PermissionModeFullAccess} {
+	for _, mode := range []PermissionMode{PermissionModeReadOnly, PermissionModeWorkspace, PermissionModeFullAccess} {
 		if err = registry.SetPermissionMode(mode); err != nil {
 			t.Fatal(err)
 		}

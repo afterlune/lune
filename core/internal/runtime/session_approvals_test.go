@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -115,95 +114,6 @@ func TestSessionApprovalPersistenceAndForkIsolation(t *testing.T) {
 	}
 	if reloaded.Allows("custom_exec", json.RawMessage(`{"target":"build"}`), "ws=/elsewhere") {
 		t.Fatal("reloaded approval leaked across execution boundaries")
-	}
-}
-
-func TestAutoReviewToolRequest(t *testing.T) {
-	safeResponse := hostTextResponse(`{"safe": true, "reason": "standard build task"}`)
-	unsafeResponse := hostTextResponse(`{"safe": false, "reason": "destructive operation"}`)
-	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{safeResponse, unsafeResponse}}
-	client := newProgrammaticCore(t, provider)
-
-	session, err := client.CreateSession(context.Background(), json.RawMessage("null"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: session.ID})
-
-	// 1. Safe tool call -> auto-review returns Decision=approve (single invocation, no persistent approval)
-	toolReq := runtimepermission.PermissionRequest{
-		Tool:      "command",
-		Arguments: json.RawMessage(`{"command": "go build ./..."}`),
-	}
-	reviewRes, err := client.autoReviewToolRequest(ctx, toolReq)
-	if err != nil {
-		t.Fatalf("autoReviewToolRequest failed: %v", err)
-	}
-	if reviewRes.Decision != runtimepermission.AutoReviewApprove {
-		t.Fatalf("expected auto-review to approve safe tool call, got %s", reviewRes.Decision)
-	}
-	instructions := provider.seenRequests[0].Instructions
-	if strings.Contains(instructions, "You are") || !strings.Contains(instructions, "ask_user") || !strings.Contains(instructions, "uncertain") {
-		t.Fatalf("unexpected approval instructions: %q", instructions)
-	}
-
-	saved, err := client.GetSession(context.Background(), session.ID)
-	if err != nil || len(saved.Approvals) != 0 {
-		t.Fatalf("saved approvals should be empty after auto review, got %#v", saved.Approvals)
-	}
-
-	// 2. Unsafe tool call -> auto-review returns Decision=ask_user
-	unsafeToolReq := runtimepermission.PermissionRequest{
-		Tool:      "command",
-		Arguments: json.RawMessage(`{"command": "rm -rf /"}`),
-	}
-	reviewRes, err = client.autoReviewToolRequest(ctx, unsafeToolReq)
-	if err != nil {
-		t.Fatalf("autoReviewToolRequest failed: %v", err)
-	}
-	if reviewRes.Decision != runtimepermission.AutoReviewAskUser {
-		t.Fatalf("expected auto-review to ask user for unsafe tool call, got %s", reviewRes.Decision)
-	}
-}
-
-func TestAutoReviewToolRequestPlanModeInstructions(t *testing.T) {
-	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
-		hostTextResponse(`{"decision": "approve", "reason": "read-only health probe"}`),
-		hostTextResponse(`{"decision": "approve", "reason": "standard build"}`),
-	}}
-	client := newProgrammaticCore(t, provider)
-	session, err := client.CreateSession(context.Background(), json.RawMessage("null"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	baseCtx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: session.ID})
-	req := runtimepermission.PermissionRequest{
-		Tool:      "web_fetch",
-		Arguments: json.RawMessage(`{"url":"http://localhost/readyz"}`),
-	}
-
-	planCtx := runtimepermission.WithPlanMode(baseCtx, true)
-	res, err := client.autoReviewToolRequest(planCtx, req)
-	if err != nil || res.Decision != runtimepermission.AutoReviewApprove {
-		t.Fatalf("plan auto-review = %+v, err=%v", res, err)
-	}
-	planReq := provider.seenRequests[0]
-	if !strings.Contains(planReq.Instructions, "during Plan mode") || !strings.Contains(planReq.Instructions, "ONLY non-mutating") {
-		t.Fatalf("plan auto-review missing Plan instructions: %q", planReq.Instructions)
-	}
-	encodedInput, _ := json.Marshal(planReq.Input)
-	if !strings.Contains(string(encodedInput), "Mode: Plan (non-mutating planning)") {
-		t.Fatalf("plan auto-review input missing Plan mode header: %s", encodedInput)
-	}
-
-	if _, err := client.autoReviewToolRequest(baseCtx, req); err != nil {
-		t.Fatalf("normal auto-review failed: %v", err)
-	}
-	normalReq := provider.seenRequests[1]
-	if strings.Contains(normalReq.Instructions, "during Plan mode") {
-		t.Fatalf("normal auto-review leaked Plan instructions: %q", normalReq.Instructions)
 	}
 }
 

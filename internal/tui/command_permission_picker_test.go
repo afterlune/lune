@@ -8,7 +8,7 @@ import (
 
 // A mode this build does not know must not preselect read-only: pressing Enter in
 // the picker would silently downgrade the permissions the session is running with.
-func TestPermissionPickerFallsBackToAutoForUnknownMode(t *testing.T) {
+func TestPermissionPickerFallsBackToWorkspaceForUnknownMode(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
 	m.client = nil
 	if _, _ = m.handleSlashCommand("/permissions"); m.modals.permission != nil {
@@ -20,8 +20,8 @@ func TestPermissionPickerFallsBackToAutoForUnknownMode(t *testing.T) {
 	if _, _ = m.openPermissionPicker(); m.modals.permission == nil {
 		t.Fatal("expected the permission picker to open")
 	}
-	if got, want := m.modals.permission.Selected, indexOfPermissionMode(core.PermissionAuto); got != want {
-		t.Fatalf("unknown mode preselected index %d, want the auto index %d", got, want)
+	if got, want := m.modals.permission.Selected, indexOfPermissionMode(core.PermissionWorkspace); got != want {
+		t.Fatalf("unknown mode preselected index %d, want the workspace index %d", got, want)
 	}
 
 	m.permissionMode = core.PermissionWorkspace

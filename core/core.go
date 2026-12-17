@@ -1,4 +1,19 @@
 // Package core exposes the agent runtime without terminal presentation details.
+//
+// State changes are persisted before their effects run: tool invocations and
+// approval decisions are stored first, and one invocation ID runs at most once
+// across retry, recovery and crash takeover. Conversation history is
+// append-only apart from compaction; declared tool definitions only grow and
+// instruction text stays byte-stable within a session.
+//
+// Interactive approval offers allow-once, allow-session and deny. Only the
+// user's explicit session choice persists with the session; new and forked
+// sessions inherit neither approvals nor directory grants.
+//
+// Replaceable implementations register through extension slots. Config.Require
+// lists the capabilities each slot must declare, and startup fails when one is
+// missing. A requested sandbox restriction that the OS cannot enforce fails
+// explicitly instead of falling back to direct execution.
 package core
 
 import (
@@ -94,7 +109,6 @@ const (
 const (
 	PermissionReadOnly   = coreruntime.PermissionReadOnly
 	PermissionWorkspace  = coreruntime.PermissionWorkspace
-	PermissionAuto       = coreruntime.PermissionAuto
 	PermissionFullAccess = coreruntime.PermissionFullAccess
 )
 

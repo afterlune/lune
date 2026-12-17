@@ -173,7 +173,7 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 	}
 	m := newTUIModel(client, nil, saved.ID)
 	registryMode := client.PermissionMode()
-	for _, raw := range []string{"ask", "nonsense", "readonly", "full_access"} {
+	for _, raw := range []string{"ask", "auto", "nonsense", "readonly", "full_access"} {
 		m.handleSlashCommand("/permissions " + raw)
 		last := m.entries[len(m.entries)-1].Text
 		if !strings.Contains(last, "Unknown permission mode") {
@@ -184,9 +184,14 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 		}
 	}
 
+	before := m.permissionMode
 	m.handleSlashCommand("/permissions  AUTO ")
-	if m.permissionMode != core.PermissionAuto || client.PermissionMode() != registryMode {
-		t.Fatalf("model=%q client=%q, want auto", m.permissionMode, client.PermissionMode())
+	last := m.entries[len(m.entries)-1].Text
+	if !strings.Contains(last, "Unknown permission mode") {
+		t.Fatalf("/permissions AUTO was accepted: %q", last)
+	}
+	if m.permissionMode != before || client.PermissionMode() != registryMode {
+		t.Fatalf("model=%q client=%q, want unchanged", m.permissionMode, client.PermissionMode())
 	}
 }
 

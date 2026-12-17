@@ -140,7 +140,7 @@ func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) 
 			Tool:                        pa.Tool,
 			Arguments:                   append(json.RawMessage(nil), pa.Arguments...),
 			PathGrant:                   grant,
-			AutoReviewReason:            pa.AutoReviewReason,
+			Reason:                      pa.Reason,
 			Fingerprint:                 pa.Fingerprint,
 			RequireExplicitConfirmation: pa.RequireExplicitConfirmation,
 		})

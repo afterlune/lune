@@ -247,7 +247,7 @@ func TestCancelPlanReviewKeepsPlanModeAndPlan(t *testing.T) {
 	plan := "1. Inspect the implementation\n2. Run focused tests"
 	m := newTUIModel(nil, nil, "plan-cancel")
 	m.planMode = true
-	m.permissionMode = core.PermissionAuto
+	m.permissionMode = core.PermissionWorkspace
 	m.entries = []TranscriptEntry{{Kind: KindPlan, Text: plan}}
 	m.activePlanReview = &ActivePlanReview{ExecutionID: "plan-review", Text: plan, Selected: 2}
 
@@ -256,7 +256,7 @@ func TestCancelPlanReviewKeepsPlanModeAndPlan(t *testing.T) {
 	if m.activePlanReview != nil {
 		t.Fatal("cancel should close the plan review card")
 	}
-	if !m.planMode || m.permissionMode != core.PermissionAuto {
+	if !m.planMode || m.permissionMode != core.PermissionWorkspace {
 		t.Fatalf("cancel should keep Plan mode and the selected permission, plan=%v permission=%q", m.planMode, m.permissionMode)
 	}
 	if len(m.entries) < 2 || m.entries[0].Text != plan || !strings.Contains(strings.ToLower(m.entries[len(m.entries)-1].Text), "continue discussing") {
@@ -312,12 +312,12 @@ func TestShiftTabTogglesPlanModeWithGuards(t *testing.T) {
 	if m.modals.permission == nil {
 		t.Fatal("permissions picker must remain available while Plan mode is active")
 	}
-	m.modals.permission.Selected = 2
+	m.modals.permission.Selected = indexOfPermissionMode(core.PermissionWorkspace)
 	m.handleProfilePickerKeyPress("enter")
-	if m.permissionMode != core.PermissionAuto || client.PermissionMode() != registryMode {
+	if m.permissionMode != core.PermissionWorkspace || client.PermissionMode() != registryMode {
 		t.Fatal("permission picker did not change permissions in Plan mode")
 	}
-	if status := m.renderStatusTable(); !strings.Contains(status, "Permissions:    auto") || !strings.Contains(status, "Plan mode:      true") {
+	if status := m.renderStatusTable(); !strings.Contains(status, "Permissions:    workspace") || !strings.Contains(status, "Plan mode:      true") {
 		t.Fatalf("status did not show independent permissions and Plan mode: %s", status)
 	}
 	m.handleSlashCommand("/permissions full-access")
