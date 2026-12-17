@@ -76,6 +76,19 @@ func (c *connection) startWorkspaceReview(raw json.RawMessage) (any, *rpcError) 
 }
 
 func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, prompt string, analysis core.AnalysisMetadata) (sessionSummary, string, error) {
+	var readMode core.PermissionMode
+	for _, m := range c.server.core.PermissionProvider().Modes() {
+		if m.WriteWorkspace || m.Unrestricted {
+			continue
+		}
+		if allowed, err := c.server.checkedPermissionMode(m.Name, c.server.maxPermissionMode); err == nil {
+			readMode = allowed
+			break
+		}
+	}
+	if readMode == "" {
+		return sessionSummary{}, "", errors.New("workspace review requires a read-only permission profile")
+	}
 	reviewSession, err := c.server.core.CreateSession(c.ctx, nil)
 	if err != nil {
 		return sessionSummary{}, "", err
@@ -123,7 +136,7 @@ func (c *connection) startReadOnlyAnalysis(source core.Session, titlePrefix, pro
 	}
 	submission, submitErr := runtime.SubmitAnalysisTurnWithID(c.ctx, core.TurnRequest{
 		Input:          core.TaskInput{Raw: input},
-		PermissionMode: core.PermissionReadOnly,
+		PermissionMode: readMode,
 	}, core.StartIfIdle, submissionID, submissionDigest[:], analysis)
 	closeErr := runtime.Close(context.Background())
 	if err := errors.Join(submitErr, closeErr); err != nil {

@@ -75,3 +75,14 @@ func ExtremeDangerCommandReason(command string) string {
 	}
 	return ""
 }
+
+// CommandPolicy optionally supplies preflight and noninteractive command checks.
+type CommandPolicy interface {
+	ExtremeDangerCommandReason(string) string
+	DestructiveConfirmReason(string) string
+	HighRiskCommandReason(string) string
+}
+
+func (Default) ExtremeDangerCommandReason(s string) string { return ExtremeDangerCommandReason(s) }
+func (Default) DestructiveConfirmReason(s string) string   { return DestructiveConfirmReason(s) }
+func (Default) HighRiskCommandReason(s string) string      { return HighRiskCommandReason(s) }

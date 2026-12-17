@@ -77,7 +77,7 @@ func (t CommandTool) IsConcurrencySafe(ctx context.Context, raw json.RawMessage)
 	if args.Background || strings.TrimSpace(args.Command) == "" {
 		return false
 	}
-	if extremeDangerCommandReason(args.Command) != "" || destructiveConfirmReason(args.Command) != "" {
+	if commandPolicy(ctx).ExtremeDangerCommandReason(args.Command) != "" || commandPolicy(ctx).DestructiveConfirmReason(args.Command) != "" {
 		return false
 	}
 	return true
@@ -124,17 +124,17 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		}
 	}
 	authorization := publictool.PlanAuthorizationFromContext(ctx)
-	if reason := extremeDangerCommandReason(args.Command); reason != "" {
+	if reason := commandPolicy(ctx).ExtremeDangerCommandReason(args.Command); reason != "" {
 		return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: "command matches a blocked dangerous pattern: " + reason}}
 	}
-	if (PlanModeFromContext(ctx) || publictool.PlanReadOnlyShell(ctx)) && destructiveConfirmReason(args.Command) != "" {
-		reason := "irreversible destructive commands are not allowed in Plan mode: " + destructiveConfirmReason(args.Command)
+	if (PlanModeFromContext(ctx) || publictool.PlanReadOnlyShell(ctx)) && commandPolicy(ctx).DestructiveConfirmReason(args.Command) != "" {
+		reason := "irreversible destructive commands are not allowed in Plan mode: " + commandPolicy(ctx).DestructiveConfirmReason(args.Command)
 		if publictool.NoInteractiveDecisions(ctx) {
 			return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: reason}}
 		}
 		return Result{Err: errors.New(reason)}
 	}
-	if publictool.NoInteractiveDecisions(ctx) && highRiskCommandReason(args.Command) != "" && !commandApproved(args.Command, authorization.ApprovedHighRiskCommands) {
+	if publictool.NoInteractiveDecisions(ctx) && commandPolicy(ctx).HighRiskCommandReason(args.Command) != "" && !commandApproved(args.Command, authorization.ApprovedHighRiskCommands) {
 		return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: "high-risk command is not individually approved in the plan"}}
 	}
 	sandbox, ok := effectiveSandboxPolicyFromContext(ctx)
@@ -223,9 +223,6 @@ func (t CommandTool) supportsReadOnlySandbox() bool {
 	return !IsSandboxDisabled(t.AllowLocalCommand)
 }
 
-func destructiveConfirmReason(cmd string) string   { return profiles.DestructiveConfirmReason(cmd) }
-func extremeDangerCommandReason(cmd string) string { return profiles.ExtremeDangerCommandReason(cmd) }
-func highRiskCommandReason(cmd string) string      { return profiles.HighRiskCommandReason(cmd) }
 func commandApproved(command string, approved []string) bool {
 	normalized := normalizeCommand(command)
 	for _, candidate := range approved {
@@ -269,4 +266,13 @@ func (b *limitedBuffer) String() (string, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String(), b.truncated
+}
+
+type commandPolicyKey struct{}
+
+func commandPolicy(ctx context.Context) profiles.CommandPolicy {
+	if policy, ok := ctx.Value(commandPolicyKey{}).(profiles.CommandPolicy); ok {
+		return policy
+	}
+	return profiles.Default{}
 }

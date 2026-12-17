@@ -76,6 +76,9 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		retry:        ext.NewSlot[ModelRetryPolicy]("policy.retry"),
 	}
 
+	if config.PermissionProvider != nil && isNil(config.PermissionProvider) {
+		return nil, fmt.Errorf("nil permission provider")
+	}
 	if config.PermissionProvider == nil {
 		if err := provide(set.profiles, "default", profiles.Provider(profiles.Default{}), "profiles"); err != nil {
 			return nil, err

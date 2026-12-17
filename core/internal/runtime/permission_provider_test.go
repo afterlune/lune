@@ -2,8 +2,12 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"github.com/afterlune/lune/core/permissions"
 	"github.com/afterlune/lune/core/tool"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -19,7 +23,7 @@ func (auditProfiles) Restrict(a, b string) (string, error) {
 	if a == b && a == "audit" {
 		return a, nil
 	}
-	return "", context.Canceled
+	return "", errors.New("invalid audit limit")
 }
 func (auditProfiles) Authorize(_ context.Context, e tool.PermissionEvaluation) (tool.PermissionVerdict, error) {
 	if e.Mode != "audit" || e.Tool == "read_file" {
@@ -31,11 +35,18 @@ func TestAuditProviderRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
 	cfg.PermissionProvider = auditProfiles{}
+	if err := os.WriteFile(filepath.Join(cfg.Workspace, "fixture.txt"), []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	id := ""
 	for i := 0; i < 2; i++ {
 		c, err := New(cfg)
 		if err != nil {
 			t.Fatal(err)
+		}
+		result := c.registry.Run(ctx, "read_file", []byte(`{"path":"fixture.txt"}`))
+		if result.Err == nil || !strings.Contains(result.Err.Error(), "audit denied") {
+			t.Fatalf("provider was bypassed: %+v", result)
 		}
 		if c.PermissionMode() != "audit" || c.SetPermissionMode(PermissionFullAccess) == nil {
 			t.Fatal("default mode escaped provider")

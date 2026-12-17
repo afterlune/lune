@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	profiles "github.com/afterlune/lune/core/permissions"
 	"log/slog"
 	"maps"
 	"slices"
@@ -616,6 +617,12 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 		disposition = permissionAllowed
 	}
 	defaultVisible := disposition != permissionDenied
+	if !profiles.IsDefault(permissions.provider) && profile.WriteWorkspace {
+		defaultVisible = true
+	}
+	if vp, ok := permissions.provider.(publictool.ToolVisibilityPolicy); ok && !vp.ToolVisible(ctx, name, publicMetadata(metadata), effectiveMode, defaultVisible) {
+		return false
+	}
 	if vp, ok := permissions.customPolicyValue().(publictool.ToolVisibilityPolicy); ok {
 		policyCtx := ctx
 		if policyCtx == nil {

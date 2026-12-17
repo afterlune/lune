@@ -168,6 +168,16 @@ func permissionModeFromContext(ctx context.Context) (PermissionMode, bool) {
 	return mode, ok
 }
 
+type resolvedModeKey struct{}
+
+func resolvedMode(ctx context.Context) PermissionMode {
+	if ctx != nil {
+		if mode, ok := ctx.Value(resolvedModeKey{}).(PermissionMode); ok {
+			return mode
+		}
+	}
+	return PermissionModeFromContext(ctx)
+}
 func PermissionModeFromContext(ctx context.Context) PermissionMode {
 	mode, _ := permissionModeFromContext(ctx)
 	return mode
@@ -187,7 +197,7 @@ func PlanModeFromContext(ctx context.Context) bool {
 		return false
 	}
 	enabled, _ := ctx.Value(planModeContextKey{}).(bool)
-	return enabled || PermissionModeFromContext(ctx) == PermissionModeReadOnly
+	return enabled || resolvedMode(ctx) == PermissionModeReadOnly
 }
 
 type permissionDisposition uint8
@@ -306,11 +316,15 @@ type permissionStaticEvaluation struct {
 
 func (p *permissionSettings) evaluateStatic(ctx context.Context, request PermissionRequest) permissionStaticEvaluation {
 	mode, approve, approveDecision, autoReview, customPolicy, disposition := p.policy(request.Metadata)
-	if override, ok := permissionModeFromContext(ctx); ok {
+	if override := resolvedMode(ctx); override != "" {
 		mode = override
 		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
 	}
-	if _, builtin := p.provider.(profiles.Default); !builtin && p.provider != nil {
+	if p.provider != nil && !profiles.IsDefault(p.provider) {
+		disposition = permissionNeedsApproval
+		if mode == PermissionModeReadOnly && (request.Metadata.PermissionClass == model.ToolPermissionNetwork || request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite) {
+			disposition = permissionDenied
+		}
 		customPolicy = providerPolicy{p.provider, customPolicy}
 	}
 	if mode == PermissionModeReadOnly && request.Metadata.PermissionClass == model.ToolPermissionCommand && publictool.PlanReadOnlyShell(ctx) && request.PlanSandboxUnavailableReason == "" {
@@ -320,7 +334,7 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	planWriteDenied := planMode && request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite
 	planDestructiveDenied := planMode && request.RequireExplicitConfirmation
 	planSandboxUnavailable := planMode && request.PlanSandboxUnavailableReason != ""
-	if request.offlineCommand {
+	if request.offlineCommand && profiles.IsDefault(p.provider) {
 		disposition = permissionAllowed
 	}
 	planApproved := planAuthorizes(ctx, request)
@@ -754,6 +768,9 @@ func (p providerPolicy) Authorize(ctx context.Context, e publictool.PermissionEv
 	if p.legacy != nil {
 		e.DefaultDecision = v.Decision
 		extra, err := p.legacy.Authorize(ctx, e)
+		if err == nil && extra.Decision != publictool.PermissionAllow && extra.Decision != publictool.PermissionRequireApproval && extra.Decision != publictool.PermissionDeny {
+			return extra, errors.New("invalid permission policy verdict")
+		}
 		if err != nil || extra.Decision != publictool.PermissionAllow {
 			return extra, err
 		}

@@ -45,7 +45,7 @@ func buildEffectiveCommandSandboxPolicy(
 ) (publictool.SandboxPolicy, error) {
 	protected := dedupePaths(append(ResolveProtectedPaths(workspace, stateDir).CommandReadOnly, extraProtected...))
 
-	mode := PermissionModeFromContext(ctx)
+	mode := resolvedMode(ctx)
 	if mode == "" {
 		mode = PermissionModeWorkspace
 	}

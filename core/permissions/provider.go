@@ -99,3 +99,11 @@ func Decision(name string, class tool.PermissionClass) tool.PermissionDecisionKi
 	}
 	return tool.PermissionRequireApproval
 }
+
+func IsDefault(p Provider) bool {
+	switch p.(type) {
+	case Default, *Default:
+		return true
+	}
+	return false
+}

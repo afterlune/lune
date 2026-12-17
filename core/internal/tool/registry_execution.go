@@ -93,7 +93,8 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		return preparedToolAuth{}, fmt.Errorf("unknown permission profile %q", profileName)
 	}
 	mode := executionMode(profile)
-	ctx = WithPermissionMode(ctx, string(mode))
+	ctx = context.WithValue(ctx, resolvedModeKey{}, mode)
+	ctx = context.WithValue(ctx, commandPolicyKey{}, permissions.provider)
 	if mode == PermissionModeReadOnly {
 		ctx = WithPlanMode(ctx, true)
 	}
@@ -121,10 +122,10 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		if builtin || json.Unmarshal(arguments, &commandRequest) == nil {
 			commandBackground = commandRequest.Background
 			if commandRequest.Command != "" {
-				if reason := extremeDangerCommandReason(commandRequest.Command); reason != "" {
+				if reason := commandPolicy(ctx).ExtremeDangerCommandReason(commandRequest.Command); reason != "" {
 					return preparedToolAuth{}, &publictool.ExecutionBlockerError{Tool: name, Reason: "command matches a blocked dangerous pattern: " + reason}
 				}
-				destructiveReason = destructiveConfirmReason(commandRequest.Command)
+				destructiveReason = commandPolicy(ctx).DestructiveConfirmReason(commandRequest.Command)
 			}
 		}
 	}
@@ -266,7 +267,7 @@ func (r *Registry) finalizeAuthorizedContext(p preparedToolAuth) (context.Contex
 			Command string `json:"command"`
 		}
 		if json.Unmarshal(p.arguments, &request) == nil && request.Command != "" {
-			if highRiskCommandReason(request.Command) != "" && !commandApproved(request.Command, publictool.PlanAuthorizationFromContext(ctx).ApprovedHighRiskCommands) {
+			if commandPolicy(ctx).HighRiskCommandReason(request.Command) != "" && !commandApproved(request.Command, publictool.PlanAuthorizationFromContext(ctx).ApprovedHighRiskCommands) {
 				return ctx, &publictool.ExecutionBlockerError{Tool: p.name, Reason: "high-risk command is not individually approved in the plan"}
 			}
 		}
