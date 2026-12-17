@@ -600,7 +600,13 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 	} else {
 		disposition = permissionPolicy(PermissionMode(effectiveMode), metadata.PermissionClass)
 	}
-	if effectiveMode == string(PermissionModeReadOnly) && metadata.PermissionClass == model.ToolPermissionCommand {
+	profile, ok := permissions.provider.Resolve(effectiveMode)
+	if !ok {
+		return false
+	}
+	resolved := executionMode(profile)
+	disposition = permissionPolicy(resolved, metadata.PermissionClass)
+	if resolved == PermissionModeReadOnly && metadata.PermissionClass == model.ToolPermissionCommand {
 		r.mu.RLock()
 		cmd, ok := r.tools[name].(CommandTool)
 		r.mu.RUnlock()

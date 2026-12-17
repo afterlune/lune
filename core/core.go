@@ -3,6 +3,7 @@ package core
 
 import (
 	"context"
+	profiles "github.com/afterlune/lune/core/permissions"
 
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/mcp"
@@ -218,6 +219,8 @@ type ModelStreamEvent = coreruntime.ModelStreamEvent
 type PendingModelRecovery = coreruntime.PendingModelRecovery
 type PendingRequest = coreruntime.PendingRequest
 type PendingRequestKind = coreruntime.PendingRequestKind
+type PermissionProvider = profiles.Provider
+type PermissionProfile = profiles.Mode
 type PermissionMode = coreruntime.PermissionMode
 type ProjectConfig = projectconfig.ProjectConfig
 type ProjectRuntimeConfig = projectconfig.RuntimeConfig

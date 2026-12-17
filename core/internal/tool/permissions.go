@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	profiles "github.com/afterlune/lune/core/permissions"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,6 +67,7 @@ type AutoReviewResult struct {
 
 // PermissionRequest contains the exact tool input shown before one-time approval.
 type PermissionRequest struct {
+	profileName                  string
 	Tool                         string
 	AgentID                      string
 	Arguments                    json.RawMessage
@@ -213,6 +215,7 @@ const (
 )
 
 type permissionSettings struct {
+	provider        profiles.Provider
 	mu              sync.RWMutex
 	mode            PermissionMode
 	approve         PermissionApprovalHandler
@@ -222,7 +225,7 @@ type permissionSettings struct {
 }
 
 func newPermissionSettings(mode PermissionMode) *permissionSettings {
-	return &permissionSettings{mode: mode}
+	return &permissionSettings{mode: mode, provider: profiles.Default{}}
 }
 
 func (p *permissionSettings) modeValue() PermissionMode {
@@ -238,9 +241,7 @@ func (p *permissionSettings) setMode(mode PermissionMode) error {
 	if p == nil {
 		return errors.New("permission settings are unavailable")
 	}
-	switch mode {
-	case PermissionModeReadOnly, PermissionModeWorkspace, PermissionModeAuto, PermissionModeFullAccess:
-	default:
+	if _, ok := p.provider.Resolve(string(mode)); !ok {
 		return fmt.Errorf("unknown permission mode %q", mode)
 	}
 	p.mu.Lock()
@@ -324,6 +325,9 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	if override, ok := permissionModeFromContext(ctx); ok {
 		mode = override
 		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
+	}
+	if _, builtin := p.provider.(profiles.Default); !builtin && p.provider != nil {
+		customPolicy = providerPolicy{p.provider, customPolicy}
 	}
 	if mode == PermissionModeReadOnly && request.Metadata.PermissionClass == model.ToolPermissionCommand && publictool.PlanReadOnlyShell(ctx) && request.PlanSandboxUnavailableReason == "" {
 		disposition = permissionAllowed
@@ -419,7 +423,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			pathGrantCopy = &copyGrant
 		}
 		evalInput := publictool.PermissionEvaluation{
-			Mode:            string(eval.mode),
+			Mode:            firstNonEmptyString(request.profileName, string(eval.mode)),
 			Tool:            request.Tool,
 			AgentID:         request.AgentID,
 			Arguments:       append(json.RawMessage(nil), request.Arguments...),
@@ -755,4 +759,51 @@ func ComputeExecutionFingerprint(workspace, permissionMode, shell string, toolch
 		fmt.Sprintf("sandbox=%t", !sandboxDisabled),
 	}
 	return strings.Join(parts, ";")
+}
+
+func (r *Registry) SetPermissionProvider(p profiles.Provider, custom bool) {
+	r.permissions.provider = p
+	if custom {
+		r.permissions.mode = PermissionMode(p.DefaultMode())
+	}
+}
+func (r *Registry) PermissionProvider() profiles.Provider { return r.permissions.provider }
+func executionMode(m profiles.Mode) PermissionMode {
+	switch {
+	case m.Unrestricted:
+		return PermissionModeFullAccess
+	case !m.WriteWorkspace:
+		return PermissionModeReadOnly
+	case m.AutoReview:
+		return PermissionModeAuto
+	default:
+		return PermissionModeWorkspace
+	}
+}
+
+type providerPolicy struct {
+	provider profiles.Provider
+	legacy   publictool.PermissionPolicy
+}
+
+func (p providerPolicy) Authorize(ctx context.Context, e publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
+	v, err := p.provider.Authorize(ctx, e)
+	if err != nil {
+		return v, err
+	}
+	switch v.Decision {
+	case publictool.PermissionAllow, publictool.PermissionRequireApproval:
+	case publictool.PermissionDeny:
+		return v, nil
+	default:
+		return v, errors.New("permission provider returned invalid decision")
+	}
+	if p.legacy != nil {
+		e.DefaultDecision = v.Decision
+		extra, err := p.legacy.Authorize(ctx, e)
+		if err != nil || extra.Decision != publictool.PermissionAllow {
+			return extra, err
+		}
+	}
+	return v, nil
 }

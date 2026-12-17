@@ -149,7 +149,7 @@ func (c *Core) SetSessionPermissionMode(ctx context.Context, sessionID string, m
 	if c == nil || ctx == nil || sessionID == "" {
 		return errors.New("core, context, and session id are required")
 	}
-	if err := validatePermissionOverride(string(mode)); err != nil || mode == "" {
+	if err := c.validatePermissionOverride(string(mode)); err != nil || mode == "" {
 		if err == nil {
 			err = errors.New("permission mode is required")
 		}
@@ -227,7 +227,7 @@ func (c *Core) ProjectAttachmentLimits() AttachmentLimits {
 }
 
 func (c *Core) normalizeSessionModelSettings(settings SessionSettings) (SessionSettings, error) {
-	return normalizeSessionModelSettingsWithCatalog(c.currentConfig().models, settings)
+	return c.normalizeSessionModelSettingsWithCatalog(c.currentConfig().models, settings)
 }
 
 func validEffort(effort string) bool {
@@ -239,7 +239,7 @@ func validEffort(effort string) bool {
 	return false
 }
 
-func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, settings SessionSettings) (SessionSettings, error) {
+func (c *Core) normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, settings SessionSettings) (SessionSettings, error) {
 	if models == nil {
 		return SessionSettings{}, errors.New("model catalog is unavailable")
 	}
@@ -268,11 +268,11 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 			}
 		}
 	}
-	if err := validatePermissionOverride(settings.PlanPermissionMode); err != nil {
+	if err := c.validatePermissionOverride(settings.PlanPermissionMode); err != nil {
 		return SessionSettings{}, err
 	}
 	if settings.PermissionMode != "" {
-		if err := validatePermissionOverride(settings.PermissionMode); err != nil {
+		if err := c.validatePermissionOverride(settings.PermissionMode); err != nil {
 			return SessionSettings{}, err
 		}
 	}
@@ -281,7 +281,7 @@ func normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, set
 
 func (c *Core) normalizeSessionSettings(settings SessionSettings) (SessionSettings, error) {
 	snap := c.currentConfig()
-	return normalizeSessionSettingsWithSnapshot(snap, settings)
+	return c.normalizeSessionSettingsWithSnapshot(snap, settings)
 }
 
 // roleBudgetSettings layers one role's budget overrides over the session
@@ -312,11 +312,11 @@ func validateRoleBudget(role RoleModel) error {
 	return nil
 }
 
-func normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, settings SessionSettings) (SessionSettings, error) {
+func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, settings SessionSettings) (SessionSettings, error) {
 	if snap == nil {
 		return SessionSettings{}, errors.New("core configuration snapshot is unavailable")
 	}
-	settings, err := normalizeSessionModelSettingsWithCatalog(snap.models, settings)
+	settings, err := c.normalizeSessionModelSettingsWithCatalog(snap.models, settings)
 	if err != nil {
 		return SessionSettings{}, err
 	}
@@ -457,40 +457,25 @@ func validateExecutionOptions(options ExecutionOptions) error {
 	return nil
 }
 
-func validatePermissionOverride(mode string) error {
-	if mode == "" || PermissionMode(mode) == PermissionReadOnly || PermissionMode(mode) == PermissionWorkspace || PermissionMode(mode) == PermissionAuto || PermissionMode(mode) == PermissionFullAccess {
+func (c *Core) validatePermissionOverride(mode string) error {
+	if mode == "" {
 		return nil
 	}
-	return fmt.Errorf("unsupported task permission override %q", mode)
-}
-
-func permissionModeRank(mode PermissionMode) int {
-	switch mode {
-	case PermissionReadOnly:
-		return 0
-	case PermissionWorkspace:
-		return 1
-	case PermissionAuto:
-		return 2
-	case PermissionFullAccess:
-		return 3
-	default:
-		return -1
+	if _, ok := c.PermissionProvider().Resolve(mode); !ok {
+		return fmt.Errorf("unsupported task permission override %q", mode)
 	}
+	return nil
 }
-
-func capPermissionMode(mode, limit PermissionMode) PermissionMode {
-	modeRank := permissionModeRank(mode)
-	limitRank := permissionModeRank(limit)
-	if modeRank < 0 {
-		return limit
+func (c *Core) capPermissionMode(a, b PermissionMode) (PermissionMode, error) {
+	m, err := c.PermissionProvider().Restrict(string(a), string(b))
+	if err != nil {
+		return "", err
 	}
-	if limitRank >= 0 && modeRank > limitRank {
-		return limit
+	if _, ok := c.PermissionProvider().Resolve(m); !ok || m == "" {
+		return "", errors.New("invalid permission intersection")
 	}
-	return mode
+	return PermissionMode(m), nil
 }
-
 func mergeExecutionOptions(defaults, overrides ExecutionOptions) ExecutionOptions {
 	if overrides.ModelMaxAttempts != 0 {
 		defaults.ModelMaxAttempts = overrides.ModelMaxAttempts

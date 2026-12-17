@@ -163,7 +163,7 @@ func (c *Core) resolveUserQuestion(ctx context.Context, sessionID string, answer
 		return errors.New("session runtime and exact user question wait identity are required")
 	}
 	if permissionLimit != "" {
-		if err := validatePermissionOverride(string(permissionLimit)); err != nil {
+		if err := c.validatePermissionOverride(string(permissionLimit)); err != nil {
 			return err
 		}
 	}

@@ -64,7 +64,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	if err := validateExecutionOptions(executionOptions); err != nil {
 		return failedRun(err)
 	}
-	if err := validatePermissionOverride(permissionOverride); err != nil {
+	if err := c.validatePermissionOverride(permissionOverride); err != nil {
 		return failedRun(err)
 	}
 	if executionID != "" && c.takeInterruptRequest(executionID) {

@@ -21,7 +21,7 @@ func (c *Core) recoverSessionWithPermissionLimit(ctx context.Context, sessionID 
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
 	if permissionLimit != "" {
-		if err := validatePermissionOverride(string(permissionLimit)); err != nil {
+		if err := c.validatePermissionOverride(string(permissionLimit)); err != nil {
 			return TurnSubmission{}, nil, err
 		}
 	}
@@ -139,7 +139,15 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 			return TurnSubmission{}, nil, fmt.Errorf("decode paused turn request: %w", err)
 		}
 		request.Resume = true
-		if permissionLimit != "" && (request.PermissionLimit == "" || permissionModeRank(permissionLimit) < permissionModeRank(PermissionMode(request.PermissionLimit))) {
+		if permissionLimit != "" {
+			if request.PermissionLimit != "" {
+				var limitErr error
+				permissionLimit, limitErr = c.capPermissionMode(permissionLimit, PermissionMode(request.PermissionLimit))
+				if err := limitErr; err != nil {
+					c.mu.Unlock()
+					return TurnSubmission{}, nil, err
+				}
+			}
 			request.PermissionLimit = string(permissionLimit)
 		}
 		if len(executionOverride) == 1 {

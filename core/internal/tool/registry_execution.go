@@ -43,7 +43,7 @@ func (r *Registry) executionFingerprint(registeredTool Tool, mode PermissionMode
 			fingerprint += ";implementation=" + implementation
 		}
 	}
-	return fingerprint
+	return fingerprint + ";provider=" + r.permissions.provider.Fingerprint()
 }
 
 // executionShell names the shell commands run under, mirroring directExecutor.
@@ -87,7 +87,16 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	if !exists {
 		return preparedToolAuth{}, errors.New("unknown tool: " + name)
 	}
-	mode := permissionModeFromRegistry(ctx, permissions, metadata)
+	profileName := permissionModeFromRegistry(ctx, permissions, metadata)
+	profile, ok := permissions.provider.Resolve(string(profileName))
+	if !ok {
+		return preparedToolAuth{}, fmt.Errorf("unknown permission profile %q", profileName)
+	}
+	mode := executionMode(profile)
+	ctx = WithPermissionMode(ctx, string(mode))
+	if mode == PermissionModeReadOnly {
+		ctx = WithPlanMode(ctx, true)
+	}
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return preparedToolAuth{}, fmt.Errorf("tool %q is currently unavailable", name)
 	}
@@ -146,8 +155,8 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 			}
 		}
 	}
-	fingerprint := r.executionFingerprint(registeredTool, mode)
-	permissionRequest := PermissionRequest{
+	fingerprint := r.executionFingerprint(registeredTool, profileName)
+	permissionRequest := PermissionRequest{profileName: string(profileName),
 		Tool: name, AgentID: model.AgentIDFromContext(ctx), Arguments: append(json.RawMessage(nil), arguments...), Metadata: metadata,
 		PathGrant:                    pathGrant,
 		Fingerprint:                  fingerprint,

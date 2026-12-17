@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	profiles "github.com/afterlune/lune/core/permissions"
 	"reflect"
 	"slices"
 
@@ -26,6 +27,7 @@ type extensionSet struct {
 	lease        *ext.Slot[storage.LeaseGuard]
 	control      *ext.Slot[storage.ControlChannel]
 	executor     *ext.Slot[publictool.CommandExecutor]
+	profiles     *ext.Slot[profiles.Provider]
 	permission   *ext.Slot[publictool.PermissionPolicy]
 	scheduler    *ext.Slot[SubagentScheduler]
 	compactor    *ext.Slot[ContextCompactor]
@@ -65,6 +67,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		lease:        ext.NewSlot[storage.LeaseGuard]("storage.lease"),
 		control:      ext.NewSlot[storage.ControlChannel]("storage.control"),
 		executor:     ext.NewSlot[publictool.CommandExecutor]("exec.command"),
+		profiles:     ext.NewSlot[profiles.Provider]("policy.profiles"),
 		permission:   ext.NewSlot[publictool.PermissionPolicy]("policy.permission"),
 		scheduler:    ext.NewSlot[SubagentScheduler]("agent.scheduler"),
 		compactor:    ext.NewSlot[ContextCompactor]("context.compactor"),
@@ -73,6 +76,13 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		retry:        ext.NewSlot[ModelRetryPolicy]("policy.retry"),
 	}
 
+	if config.PermissionProvider == nil {
+		if err := provide(set.profiles, "default", profiles.Provider(profiles.Default{}), "profiles"); err != nil {
+			return nil, err
+		}
+	} else if err := provideConfigured(set.profiles, config.PermissionProvider); err != nil {
+		return nil, err
+	}
 	registrations := []func() error{
 		func() error { return provideConfigured(set.sessions, config.SessionStore) },
 		func() error {
@@ -177,6 +187,8 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 		return s.control.Requires(caps...)
 	case "exec.command":
 		return s.executor.Requires(caps...)
+	case "policy.profiles":
+		return s.profiles.Requires(caps...)
 	case "policy.permission":
 		return s.permission.Requires(caps...)
 	case "agent.scheduler":
@@ -197,7 +209,7 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 func (s *extensionSet) entries() []ExtensionDiagnostic {
 	return []ExtensionDiagnostic{
 		s.sessions.Entry(), s.graph.Entry(), s.broker.Entry(), s.lease.Entry(),
-		s.control.Entry(), s.executor.Entry(), s.permission.Entry(), s.scheduler.Entry(),
+		s.control.Entry(), s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(), s.scheduler.Entry(),
 		s.compactor.Entry(), s.instructions.Entry(), s.context.Entry(), s.retry.Entry(),
 	}
 }

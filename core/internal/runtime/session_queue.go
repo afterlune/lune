@@ -93,11 +93,11 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		return TurnSubmission{}, nil, err
 	}
 	permissionOverride := string(request.PermissionMode)
-	if err := validatePermissionOverride(permissionOverride); err != nil {
+	if err := c.validatePermissionOverride(permissionOverride); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	if request.PermissionLimit != "" {
-		if err := validatePermissionOverride(string(request.PermissionLimit)); err != nil {
+		if err := c.validatePermissionOverride(string(request.PermissionLimit)); err != nil {
 			return TurnSubmission{}, nil, err
 		}
 	}
@@ -115,11 +115,14 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		}
 	}
 	permissionOverride = string(request.PermissionMode)
-	if err := validatePermissionOverride(permissionOverride); err != nil {
+	if err := c.validatePermissionOverride(permissionOverride); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	if request.PermissionLimit != "" {
-		request.PermissionMode = capPermissionMode(request.PermissionMode, request.PermissionLimit)
+		request.PermissionMode, err = c.capPermissionMode(request.PermissionMode, request.PermissionLimit)
+		if err != nil {
+			return TurnSubmission{}, nil, err
+		}
 		permissionOverride = string(request.PermissionMode)
 	}
 	if request.RequireImageProfile && len(model.TaskInputImages(input)) != 0 {

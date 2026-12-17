@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	profiles "github.com/afterlune/lune/core/permissions"
 	"log/slog"
 	"maps"
 	"os"
@@ -106,7 +107,8 @@ type Config struct {
 	ControlChannel storage.ControlChannel
 	// PermissionPolicy overrides built-in tool authorization decisions while
 	// preserving durable approval continuations and session grants.
-	PermissionPolicy publictool.PermissionPolicy
+	PermissionPolicy   publictool.PermissionPolicy
+	PermissionProvider profiles.Provider
 	// ToolInterceptors wrap authorized tool executions inside Core's idempotency
 	// boundary.
 	ToolInterceptors []publictool.Interceptor
@@ -136,18 +138,18 @@ type MemoryConfig struct {
 }
 
 type runtimeSnapshot struct {
-	models               *model.ProviderCatalog
-	team                 *teamExecutor
-	attachmentLimits     projectconfig.AttachmentLimits
-	taskDefaults         taskSettings
-	executionDefaults    ExecutionOptions
-	personalInstructions string
-	mcpServers           map[string]projectconfig.MCPServerConfig
-	memoryDisabled       bool
-	modelConfig          *publicmodel.Config
-	resolvedModelConfig  model.Config
-	modelProviders       map[string]publicmodel.Provider
-	protocolAdapters     []publicmodel.ProtocolAdapter
+	models                *model.ProviderCatalog
+	team                  *teamExecutor
+	attachmentLimits      projectconfig.AttachmentLimits
+	taskDefaults          taskSettings
+	executionDefaults     ExecutionOptions
+	personalInstructions  string
+	mcpServers            map[string]projectconfig.MCPServerConfig
+	memoryDisabled        bool
+	modelConfig           *publicmodel.Config
+	resolvedModelConfig   model.Config
+	modelProviders        map[string]publicmodel.Provider
+	protocolAdapters      []publicmodel.ProtocolAdapter
 	maxParallelAgents     int
 	commandOutputMaxLines int
 	hostExecution         ExecutionOptions
@@ -420,6 +422,11 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	}
 	eventBroker, _ := extensions.broker.Get()
 	controlChannel, _ := extensions.control.Get()
+	provider, _ := extensions.profiles.Get()
+	if err := profiles.Validate(provider); err != nil {
+		return nil, err
+	}
+	registry.SetPermissionProvider(provider, config.PermissionProvider != nil)
 	permissionPolicy, _ := extensions.permission.Get()
 	scheduler, _ := extensions.scheduler.Get()
 	compactor, _ := extensions.compactor.Get()
@@ -474,18 +481,18 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	}
 	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: scheduler}
 	c.configState.Store(&runtimeSnapshot{
-		models:               models,
-		team:                 team,
-		attachmentLimits:     attachmentLimits,
-		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
-		executionDefaults:    executionDefaults,
-		personalInstructions: config.PersonalInstructions,
-		mcpServers:           projectconfig.CloneMCPServers(mcpServers),
-		memoryDisabled:       config.Memory.Disabled,
-		modelConfig:          config.ModelConfig,
-		resolvedModelConfig:  resolvedModelConfig,
-		modelProviders:       config.ModelProviders,
-		protocolAdapters:     adapters,
+		models:                models,
+		team:                  team,
+		attachmentLimits:      attachmentLimits,
+		taskDefaults:          taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
+		executionDefaults:     executionDefaults,
+		personalInstructions:  config.PersonalInstructions,
+		mcpServers:            projectconfig.CloneMCPServers(mcpServers),
+		memoryDisabled:        config.Memory.Disabled,
+		modelConfig:           config.ModelConfig,
+		resolvedModelConfig:   resolvedModelConfig,
+		modelProviders:        config.ModelProviders,
+		protocolAdapters:      adapters,
 		maxParallelAgents:     config.MaxParallelAgents,
 		commandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines,
 		hostExecution:         config.Execution,
@@ -653,4 +660,11 @@ func (c *Core) CommandOutputMaxLines() int {
 		return 0
 	}
 	return snap.commandOutputMaxLines
+}
+
+func (c *Core) PermissionProvider() profiles.Provider {
+	if c == nil || c.registry == nil {
+		return profiles.Default{}
+	}
+	return c.registry.PermissionProvider()
 }

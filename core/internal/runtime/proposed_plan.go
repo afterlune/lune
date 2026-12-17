@@ -169,14 +169,17 @@ func (r *SessionRuntime) ImplementPlan(ctx context.Context, sourceExecutionID st
 	if executionPermission == "" {
 		executionPermission = r.core.PermissionMode()
 	}
-	if err := validatePermissionOverride(string(executionPermission)); err != nil {
+	if err := r.core.validatePermissionOverride(string(executionPermission)); err != nil {
 		return PlanImplementation{}, err
 	}
 	if options.PermissionLimit != "" {
-		if err := validatePermissionOverride(string(options.PermissionLimit)); err != nil {
+		if err := r.core.validatePermissionOverride(string(options.PermissionLimit)); err != nil {
 			return PlanImplementation{}, err
 		}
-		executionPermission = capPermissionMode(executionPermission, options.PermissionLimit)
+		executionPermission, err = r.core.capPermissionMode(executionPermission, options.PermissionLimit)
+		if err != nil {
+			return PlanImplementation{}, err
+		}
 	}
 
 	targetSessionID := r.sessionID

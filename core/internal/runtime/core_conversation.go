@@ -72,7 +72,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string, planning bool
 	if snap == nil || snap.models == nil {
 		return agentgraph.CompactionResult{}, errors.New("core configuration snapshot is unavailable")
 	}
-	settings, err := normalizeSessionSettingsWithSnapshot(snap, saved.Settings)
+	settings, err := c.normalizeSessionSettingsWithSnapshot(snap, saved.Settings)
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}

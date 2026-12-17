@@ -101,9 +101,9 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		return taskRunSetup{}, fmt.Errorf("paused task provider protocol or compaction capability changed; it remains pinned to %q with serverCompaction=%t", pendingState.Protocol, pendingState.ServerCompaction)
 	}
 	if request.resume {
-		settings, err = normalizeSessionModelSettingsWithCatalog(snap.models, settings)
+		settings, err = c.normalizeSessionModelSettingsWithCatalog(snap.models, settings)
 	} else {
-		settings, err = normalizeSessionSettingsWithSnapshot(snap, settings)
+		settings, err = c.normalizeSessionSettingsWithSnapshot(snap, settings)
 	}
 	if err != nil {
 		return taskRunSetup{}, err
@@ -123,7 +123,11 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			}
 		}
 		if request.permissionLimit != "" {
-			taskOptions.PermissionOverride = string(capPermissionMode(PermissionMode(taskOptions.PermissionOverride), PermissionMode(request.permissionLimit)))
+			capped, err := c.capPermissionMode(PermissionMode(taskOptions.PermissionOverride), PermissionMode(request.permissionLimit))
+			if err != nil {
+				return taskRunSetup{}, err
+			}
+			taskOptions.PermissionOverride = string(capped)
 		}
 		if request.executionOverride {
 			taskOptions.Execution = agentExecutionOptions(mergeTeamExecutionDefaults(snap.executionDefaults, request.executionOptions))

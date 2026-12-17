@@ -8,13 +8,13 @@ import (
 )
 
 func TestCapPermissionMode(t *testing.T) {
-	if got := capPermissionMode(PermissionFullAccess, PermissionAuto); got != PermissionAuto {
+	if got, err := (&Core{}).capPermissionMode(PermissionFullAccess, PermissionAuto); err != nil || got != PermissionAuto {
 		t.Fatalf("full-access capped at auto = %q", got)
 	}
-	if got := capPermissionMode(PermissionReadOnly, PermissionAuto); got != PermissionReadOnly {
+	if got, err := (&Core{}).capPermissionMode(PermissionReadOnly, PermissionAuto); err != nil || got != PermissionReadOnly {
 		t.Fatalf("read-only capped at auto = %q", got)
 	}
-	if got := capPermissionMode(PermissionMode("invalid"), PermissionWorkspace); got != PermissionWorkspace {
+	if got, err := (&Core{}).capPermissionMode(PermissionMode("invalid"), PermissionWorkspace); err == nil {
 		t.Fatalf("invalid checkpoint permission capped at workspace = %q", got)
 	}
 }

@@ -99,7 +99,7 @@ func (r *SessionRuntime) CreateGoal(ctx context.Context, options GoalCreateOptio
 	if objective == "" {
 		return nil, errors.New("goal objective must not be empty")
 	}
-	if err := validatePermissionOverride(string(options.PermissionMode)); err != nil {
+	if err := r.core.validatePermissionOverride(string(options.PermissionMode)); err != nil {
 		return nil, err
 	}
 	if err := validateGoalBudget(options.TokenBudget); err != nil {
@@ -240,7 +240,7 @@ func (r *SessionRuntime) ResumeGoal(ctx context.Context, options ...GoalResumeOp
 		return nil, errors.New("at most one goal resume options value is allowed")
 	}
 	if len(options) > 0 {
-		if err := validatePermissionOverride(string(options[0].PermissionMode)); err != nil {
+		if err := r.core.validatePermissionOverride(string(options[0].PermissionMode)); err != nil {
 			return nil, err
 		}
 	}
