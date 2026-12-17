@@ -22,7 +22,7 @@ func (m *tuiModel) updateLayout() {
 		return
 	}
 	contentWidth := max(20, m.width-4)
-	// renderComposerBand reserves one leading column for the card surface.
+	// renderComposerBand insets the composer content by one leading column.
 	m.input.composer.SetWidth(contentWidth - 1)
 
 	// Measure bottom components height:
@@ -1012,7 +1012,7 @@ func (m *tuiModel) composerPrefixSections(contentWidth int) []string {
 	return sections
 }
 
-// The composer band adds one top padding row and one left padding column.
+// The composer band adds one top rule row and one left padding column.
 func composerOffsetFromSections(sections []string) (x, y int) {
 	y = 1
 	for _, section := range sections {

@@ -1364,28 +1364,53 @@ func TestUserMessageCardHasConsistentPaddingAndWidth(t *testing.T) {
 	}
 }
 
-func TestComposerBandUsesThemeCardBackground(t *testing.T) {
+func TestComposerBandUsesThemeBorderRules(t *testing.T) {
 	previousMode := CurrentThemeMode()
 	t.Cleanup(func() { SetThemeMode(previousMode) })
 
-	for _, test := range []struct {
-		mode ThemeMode
-		bg   string
-	}{
-		{mode: ThemeModeLight, bg: LightTheme.CardBg},
-		{mode: ThemeModeDark, bg: DarkTheme.CardBg},
-	} {
-		SetThemeMode(test.mode)
+	for _, mode := range []ThemeMode{ThemeModeLight, ThemeModeDark} {
+		SetThemeMode(mode)
 		m := newTUIModel(nil, nil, "test-sess")
-		m.input.composer.SetWidth(40)
-		rendered := renderComposerBand(m.input.composer.View(), 40)
-		r, g, b, ok := parseHexRGB(test.bg)
-		if !ok {
-			t.Fatalf("invalid test background %q", test.bg)
+		m.width, m.height = 44, 30
+		m.input.composer.SetValue("first line\nsecond line")
+		m.updateLayout()
+
+		const width = 40
+		rendered := renderComposerBand(m.input.composer.View(), width)
+		lines := strings.Split(rendered, "\n")
+		if len(lines) < 4 {
+			t.Fatalf("%s multiline composer band has %d rows, want at least 4: %q", mode, len(lines), rendered)
 		}
-		want := fmt.Sprintf("48;2;%d;%d;%d", r, g, b)
-		if !strings.Contains(rendered, want) {
-			t.Errorf("%s composer band does not contain its theme background %q: %q", test.mode, test.bg, rendered)
+		rule := strings.Repeat("─", width)
+		if got := ansi.Strip(lines[0]); got != rule {
+			t.Errorf("%s composer top rule = %q, want %q", mode, got, rule)
+		}
+		if got := ansi.Strip(lines[len(lines)-1]); got != rule {
+			t.Errorf("%s composer bottom rule = %q, want %q", mode, got, rule)
+		}
+		plain := ansi.Strip(rendered)
+		for _, content := range []string{"first line", "second line"} {
+			if !strings.Contains(plain, content) {
+				t.Errorf("%s composer band lost %q: %q", mode, content, plain)
+			}
+		}
+
+		r, g, b, ok := parseHexRGB(activeTheme().Border)
+		if !ok {
+			t.Fatalf("invalid border color %q", activeTheme().Border)
+		}
+		wantFg := fmt.Sprintf("38;2;%d;%d;%d", r, g, b)
+		if !strings.Contains(lines[0], wantFg) || !strings.Contains(lines[len(lines)-1], wantFg) {
+			t.Errorf("%s composer rules do not use border color %q: top=%q bottom=%q", mode, activeTheme().Border, lines[0], lines[len(lines)-1])
+		}
+
+		cardR, cardG, cardB, ok := parseHexRGB(activeTheme().CardBg)
+		if !ok {
+			t.Fatalf("invalid test background %q", activeTheme().CardBg)
+		}
+		cardSGR := fmt.Sprintf("48;2;%d;%d;%d", cardR, cardG, cardB)
+		if strings.Contains(rendered, cardSGR) {
+			t.Errorf("%s composer band still paints card background %q: %q", mode, activeTheme().CardBg, rendered)
 		}
 	}
 }

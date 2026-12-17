@@ -529,27 +529,26 @@ func workspaceDirectoryName(workspace string) string {
 
 func (m *tuiModel) applyThemeStyles() {
 	th := activeTheme()
-	bg := lipgloss.Color(th.CardBg)
 
 	styles := textarea.DefaultLightStyles()
-	styles.Focused.Base = lipgloss.NewStyle().Background(bg)
-	styles.Focused.CursorLine = lipgloss.NewStyle().Background(bg)
-	styles.Focused.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Background(bg).Bold(true)
-	styles.Focused.Placeholder = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Background(bg)
-	styles.Focused.Text = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Background(bg)
-	styles.Focused.EndOfBuffer = lipgloss.NewStyle().Background(bg)
+	styles.Focused.Base = lipgloss.NewStyle()
+	styles.Focused.CursorLine = lipgloss.NewStyle()
+	styles.Focused.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Bold(true)
+	styles.Focused.Placeholder = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted))
+	styles.Focused.Text = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary))
+	styles.Focused.EndOfBuffer = lipgloss.NewStyle()
 
 	// High-contrast, clearly visible block cursor
 	styles.Cursor.Color = lipgloss.Color(th.AccentBlue)
 	styles.Cursor.Shape = tea.CursorBlock
 	styles.Cursor.Blink = false
 
-	styles.Blurred.Base = lipgloss.NewStyle().Background(bg)
-	styles.Blurred.CursorLine = lipgloss.NewStyle().Background(bg)
-	styles.Blurred.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Background(bg)
-	styles.Blurred.Placeholder = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Background(bg)
-	styles.Blurred.Text = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Background(bg)
-	styles.Blurred.EndOfBuffer = lipgloss.NewStyle().Background(bg)
+	styles.Blurred.Base = lipgloss.NewStyle()
+	styles.Blurred.CursorLine = lipgloss.NewStyle()
+	styles.Blurred.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted))
+	styles.Blurred.Placeholder = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted))
+	styles.Blurred.Text = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary))
+	styles.Blurred.EndOfBuffer = lipgloss.NewStyle()
 
 	m.input.composer.SetStyles(styles)
 }

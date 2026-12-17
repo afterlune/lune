@@ -51,30 +51,21 @@ func renderScrollPill(m *tuiModel, width int) string {
 	return strings.Repeat(" ", left) + styled
 }
 
-// renderComposerBand renders the input box with a soft gray card background covering at least 3 rows.
+// renderComposerBand renders the input between two full-width rules without a filled card surface.
 func renderComposerBand(inputView string, width int) string {
+	width = max(1, width)
 	th := activeTheme()
+	rule := lipgloss.NewStyle().Foreground(lipgloss.Color(th.Border)).Render(strings.Repeat("─", width))
 	lines := strings.Split(inputView, "\n")
-	var padded []string
-	cardStyle := lipgloss.NewStyle().
-		Background(lipgloss.Color(th.CardBg)).
-		Foreground(lipgloss.Color(th.TextPrimary))
-
-	// Top padding line
-	emptyRow := cardStyle.Render(strings.Repeat(" ", width))
-	padded = append(padded, emptyRow)
-
-	// Middle input line(s)
+	rows := make([]string, 0, len(lines)+2)
+	rows = append(rows, rule)
 	for _, l := range lines {
 		content := " " + l
 		pad := max(0, width-lipgloss.Width(content))
-		padded = append(padded, renderCardSurface(cardStyle, content+strings.Repeat(" ", pad)))
+		rows = append(rows, content+strings.Repeat(" ", pad))
 	}
-
-	// Bottom padding line
-	padded = append(padded, emptyRow)
-
-	return strings.Join(padded, "\n")
+	rows = append(rows, rule)
+	return strings.Join(rows, "\n")
 }
 
 // formatCompactTokens formats token counts into human-readable compact strings (e.g. 500, 12.4k, 200k, 1M).
