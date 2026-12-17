@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Release order: Core (core/vX.Y.Z), any adapter that needs publishing, then Lune (vX.Y.Z).
+# Verify the published tags outside the repository with GOWORK=off; never put local directories in a replace.
 set -euo pipefail
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)

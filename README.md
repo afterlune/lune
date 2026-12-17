@@ -1,7 +1,5 @@
 # Lune
 
-[简体中文](README_CN.md)
-
 ## In your terminal
 
 Ask Lune where to start in a new project. See what it reads and where it suggests looking next.
@@ -17,6 +15,34 @@ Open the project in the Web workspace to browse conversations and read the file 
 ## What Lune does
 
 Lune is a coding agent that can read and edit files and run commands in your project. When a tool needs approval, you can close Lune and come back to the same request later.
+
+The same runtime runs as a terminal app (TUI and line CLI), a browser workspace, a desktop app, an A2A service, and an embeddable Go runtime in `core`.
+
+## Install
+
+**Linux and macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/afterlune/lune/main/scripts/install.sh | sh
+```
+
+**Windows x64** (Windows PowerShell 5.1 or newer)
+
+```powershell
+& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/afterlune/lune/main/scripts/install-release.ps1').Content))
+```
+
+Open a new terminal after installation; on Linux and macOS the script installs into `~/.local/bin`. Run the same command to update; an existing configuration is kept. For a manual install, choose an archive and `SHA256SUMS` from [Releases](https://github.com/afterlune/lune/releases/latest), keep `lune` and `lune-sandbox` together, and add their directory to `PATH`.
+
+## Configure
+
+Connect a ChatGPT plan or OpenRouter account on first launch, or set a provider and API key in `~/.lune/config.json` (`%USERPROFILE%\.lune\config.json` on Windows). Project settings and model profiles live in the workspace `config.json`; [core/config.example.json](core/config.example.json) is the complete reference. Sessions and state live in the project's `.lune/` directory.
+
+Builds use the Go version in `go.mod` (1.27.5). Optional PostgreSQL and Redis storage adapters live under `core/adapters/`.
+
+## Security
+
+Built-in readers can access files readable by the current OS user, including SSH keys and OAuth tokens. Read-only mode prevents writes but cannot keep secrets out of model requests. This applies to interactive, unattended, remote and embedded use. Run untrusted workloads under a dedicated OS account or container with only the required files.
 
 ## Use Core from Go
 
@@ -34,11 +60,12 @@ input, err := core.NewTaskInput("Read README.md and tell me where to start.")
 result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
 ```
 
-The [host integration guide](core/docs/host-integration.md) covers the complete program, tool registration, the demo, and connecting a real model.
+See [core/README.md](core/README.md) for the module guide and approval-recovery demo, [core/docs/runtime-protocol-v1.md](core/docs/runtime-protocol-v1.md) for non-Go clients, and [core/examples](core/examples) for runnable hosts.
 
-## Documentation
+## Contributing
 
-- [Install and configure Lune](docs/quickstart.md)
-- [Terminal controls](TUI.md) · [Web and desktop](docs/desktop-web.md)
-- [Embed Core and register your own tools](core/docs/host-integration.md) · [Runtime API](core/docs/runtime-protocol-v1.md)
-- [All documentation](docs/README.md) · [Apache 2.0](LICENSE)
+Read [AGENTS.md](AGENTS.md) for design principles, rules, and documentation policy.
+
+## License
+
+[Apache License 2.0](LICENSE)

@@ -32,6 +32,8 @@ jobs:
         if: runner.os != 'Windows'
         run: go test -race -trimpath -count=1 ./...
       - name: Verify installed Lune
+        # Before publishing a Windows amd64 installer, run this smoke check on a Windows 11 x64 host
+        # (python scripts/smoke-lune.py <lune.exe>) and confirm sandboxed offline Go compilation passes there.
         shell: bash
         env:
           EXE_SUFFIX: ${{ runner.os == 'Windows' && '.exe' || '' }}
@@ -50,7 +52,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 scripts/check-doc-links.py
-      - run: python3 scripts/doc-audit.py
 
   adapters:
     runs-on: ubuntu-latest

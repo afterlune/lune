@@ -91,7 +91,7 @@ func TestAgentGraphExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 		t.Fatalf("PendingExternalWait = %#v", waitState.PendingExternalWait)
 	}
 
-	// Supply oversized output (>50 KB) to verify C9 truncation applies to external wait results.
+	// Supply oversized output (>50 KB) to verify the tool output budget also truncates external wait results.
 	oversized := strings.Repeat("Z", 80*1024)
 	payload, err := json.Marshal(ExternalWaitResponse{
 		WaitID: "job-1",

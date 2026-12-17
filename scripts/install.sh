@@ -111,7 +111,7 @@ main() {
         $2 ~ ("^lune-v[0-9]+\\.[0-9]+\\.[0-9]+-" target "\\.tar\\.gz$") &&
         length($1) == 64 && $1 !~ /[^a-fA-F0-9]/ { print tolower($1), $2; count++ }
         END { if (count != 1) exit 1 }
-    ' "$stage/SHA256SUMS") || fail "latest stable release has no unique verified package for $target. See https://github.com/afterlune/lune/blob/main/CONTRIBUTING.md#build-and-verify"
+    ' "$stage/SHA256SUMS") || fail "latest stable release has no unique verified package for $target. See https://github.com/afterlune/lune/releases"
     expected=${selection%% *}
     archive=${selection#* }
     version=${archive#lune-}

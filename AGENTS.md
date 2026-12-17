@@ -3,10 +3,10 @@
 Guidance for contributors and AI agents working in this repository.
 本文件写给本仓库的贡献者与 AI agent。
 
-## 设计准则
+## 设计准则 / Design principles
 
-以下五条是用户定下的长期准则，是判断"该不该这么改"的依据；本文件其余规则都由它们派生。
-与其它规则冲突时，以准则为准。
+以下准则用于判断"该不该这么改"；与其它规则冲突时，以准则为准。
+These principles decide whether a change belongs here; they win when they conflict with other rules.
 
 1. **实用性高于象征性**
    不为了"看起来像框架""概念完整""和某项目对齐"而增加能力。任何抽象、接口和功能，都必须解决真实问题。
@@ -18,68 +18,92 @@ Guidance for contributors and AI agents working in this repository.
    如果兼容旧版本会提高核心复杂度，则放弃兼容。必要的迁移成本应由版本升级、迁移工具或调用方承担，而不是由核心长期背负。
 5. **不为假想需求设计**
    不因为"未来可能需要"提前增加抽象。只有真实用例或已经出现的结构性问题，才有资格推动核心设计变化。
+6. **包边界表达真实职责**
+   按职责、状态归属与变更原因组织包与文件；内部实现不得反向依赖公共入口包；文件大小本身不构成拆分的理由。
+7. **清晰直白高于性能工程**
+   不为了微基准性能牺牲可读性，不引入无锁技巧或反直觉抽象；保持单一事实来源，顺应语言原生惯用法。
 
 ## Non-goals / 非目标
 
-### Skill / 技能机制
+The skill mechanism is out of scope: no `/skill` command, no skill loader, no `skills/*.md` (or similar)
+directory convention, and no skill-based capability extension. Extend capabilities through the existing
+mechanisms instead: the tool registry and tool categories with on-demand discovery (`select_tool_category`),
+and the permission modes.
+明确不实现 skill（技能）机制：不提供 `/skill` 命令、不实现 skill 加载器、不引入 `skills/*.md`（或类似）
+目录约定，也不做任何基于 skill 的能力扩展。能力扩展改用既有机制：工具注册表与工具分类按需发现
+（`select_tool_category`），以及权限档位。
 
-- **English:** The skill mechanism is explicitly **out of scope**. Do not implement a skill layer:
-  no `/skill` (or `/skills`) command, no skill loader, no `skills/*.md` (or similar) directory
-  convention, and no skill-based capability extension.
-- **中文：** 明确**不实现** skill（技能）机制。不新增 skill 层：不提供 `/skill`（或 `/skills`）
-  命令、不实现 skill 加载器、不引入 `skills/*.md`（或类似）目录约定，也不做任何基于 skill 的能力扩展。
+## Rules / 规范
 
-Capability extension must go through the existing mechanisms instead:
-能力扩展请改用既有机制：
+### Security and permissions / 安全与权限
 
-- Tool registry plus tool categories with on-demand discovery (`select_tool_category`)
-  — see `core/internal/tool` and `core/internal/agentgraph` in the Core module.
-  工具注册表 + 工具分类按需发现（`select_tool_category`）—— 见 Core 模块中的 `core/internal/tool`、`core/internal/agentgraph`。
-- Normal and Plan have separate permission presets. Plan asks the model to investigate without making changes. Select `read-only` to enforce this restriction. Both modes keep the same tool catalog.
-  普通模式和 Plan 分别保存权限预设。Plan 通过提示词要求模型只调查、不修改。需要强制限制时请选择 `read-only`。两种模式的工具目录一致。
+- Never bypass or weaken authentication, approvals, or authorization checks; default to least privilege.
+  不得绕过或削弱既有认证、审批与授权校验；默认权限最小化。
+- Interactive approvals offer allow once, allow for session, or deny. Only an explicit user choice of
+  session approval is remembered, for that session alone; new or forked sessions do not inherit it.
+  交互式授权提供允许本次、本会话允许、拒绝三项选择。只有用户显式选择的会话级授权才被记住，且仅限该
+  会话，新会话与分叉会话不继承。
+- The isolation boundary is defined by OS sandbox capabilities and explicit permissions, not by string
+  matching. When a requested restriction cannot be enforced, fail explicitly instead of silently relaxing it.
+  隔离边界由 OS 沙箱能力与显式权限定义，字符串匹配不是安全边界；要求的限制无法强制执行时必须显式失败，
+  不得静默放宽。
+- Irreversible destruction of databases or container volumes requires independent human confirmation in
+  every permission mode.
+  不可逆的数据库与容器卷销毁在任何权限档位下都需要独立人工确认。
+- Protected paths and state directories stay protected in every permission mode.
+  保护路径与状态目录在任何权限档位下都保持保护。
+- Secrets, passwords, and tokens must never be hardcoded, committed, logged, or echoed; when missing, fail
+  safely instead of falling back to defaults.
+  密钥、口令、令牌不得硬编码、提交、写入日志或回显；缺失时安全失败，不回退到默认值。
 
-## Permission modes / 权限档位
+### State and execution / 状态与执行
 
-The tool permission setting has four modes:
-工具权限设置有四档：
+- Persist first, then act: a tool call and an approval decision must be stored successfully before they proceed.
+  先落库再执行：工具调用与审批决定必须先成功持久化才可推进。
+- A repeated invocation runs at most once across retry, recovery, and crash takeover.
+  同一调用在重试、恢复、崩溃接管路径中至多执行一次。
+- State changes go through the store only; never mutate in memory and write back later.
+  状态只经 store 变更，不得内存先改、事后补写。
+- History is append-only; compaction is the only path allowed to rewrite it.
+  历史只追加；压缩是唯一允许改写历史的路径。
+- Declared tool definitions and instruction text are contracts: declared definitions never disappear or
+  change, instruction text stays byte-stable, and prompt changes ship with assertion tests.
+  已声明的工具定义与指令文本是契约：已声明定义不得消失或改写，指令保持字节稳定，提示词改动必须带断言测试。
+- Output budgets are hard limits; new tools and paths reuse the same truncation logic.
+  输出预算不可绕过；新增工具与路径复用同一套裁剪逻辑。
+- Replaceable implementations register through extension slots with an owner and capability declaration;
+  missing required capabilities fail at startup.
+  可替换实现必须经槽位登记并声明能力；能力要求不满足时启动失败，不得降级运行。
 
-- `read-only`: Read user-accessible files and run commands only in a verified read-only offline sandbox. Writes and command networking are blocked.
-  `read-only`：读取当前用户可读的文件，仅在可靠的只读断网沙箱中执行命令。禁止写入和命令联网。
-- `workspace`: Edit workspace files and run offline sandboxed commands directly. Ask for network access, external writes and unclassified tools.
-  `workspace`：直接读写工作区并执行离线沙箱命令。联网、写入外部路径和未分类工具需授权。
-- `auto`: Run the same offline commands directly. Review requests for extra access once per invocation. Ask the user on risk or review failure. Unclassified tools require human approval.
-  `auto`：离线沙箱命令直接执行。对额外权限申请进行单次模型审查，存在风险或审查失败时询问用户。未分类工具仍需人工授权。
-- `full-access`: registered tools run without approval and may use current-user filesystem access; known extremely dangerous command patterns are blocked as an additional safeguard.
-  `full-access`：已注册工具均无需授权，可访问当前用户有权访问的文件；已知极度危险命令模式会被额外拦截。
+### Change and verification / 变更与验证
 
-Custom registries default to `read-only`; the built-in registry explicitly uses `workspace`. CLI/TUI sessions start in `auto` unless `--permission <mode>` is provided. Unattended one-shot runs (`lune "prompt"` or piped stdin) start in `workspace` instead, because nobody can answer an approval prompt. In the TUI, `/permissions` opens the permission selector and `/permissions <mode>` selects a mode directly; `Shift+Tab` toggles Plan mode instead of cycling permissions.
-自定义 Registry 默认使用 `read-only`；内置 Registry 显式使用 `workspace`。CLI/TUI 会话默认以 `auto` 启动，可通过 `--permission <mode>` 指定档位。One-Shot 与管道等无人值守运行默认使用 `workspace`，因为没有人能回答审批。TUI 中 `/permissions` 打开权限选择器，`/permissions <mode>` 可直接选择权限档位；`Shift+Tab` 用于切换 Plan 模式，不再循环权限档位。
+- Minimal change: read the implementation, callers, and tests before editing; reuse existing capabilities;
+  keep changes reversible.
+  最小改动：先读实现、调用方与测试；复用既有能力；变更可回滚。
+- Confirm before destructive actions or anything touching production data or host configuration.
+  破坏性操作、影响生产数据或宿主机配置的动作先确认。
+- After a change, run the most relevant tests and checks and report honestly what could not be verified.
+  改动后运行最相关的测试与检查，并如实说明无法验证之处。
+- Where documentation and code disagree, code wins and the documentation gets fixed.
+  文档与代码冲突时以代码为准，并顺手修正文档。
 
-Normal and Plan have separate permission presets. Plan asks the model to investigate without making changes. Select `read-only` to enforce this restriction. Both modes keep the same tool catalog. Independently, built-in file writes block `.git` (and shared worktree `commondir` / custom `core.hooksPath`), `.lune`, `stateDir`, `checkpoints`, and `~/.lune` across all modes; command sandboxes lock hooks/config/state paths read-only on platforms supporting subpath locks. Irreversible destructive database and volume commands require explicit human confirmation independent of `auto` review and `full-access` (though arbitrary shell under `full-access` can still reach host databases).
-普通模式和 Plan 分别保存权限预设。Plan 通过提示词要求模型只调查、不修改。需要强制限制时请选择 `read-only`。两种模式的工具目录一致。全模式下文件工具均禁写 `.git`（含 worktree 共享 `commondir` 与自定义 `core.hooksPath`）、`.lune`、`stateDir`、`checkpoints` 与 `~/.lune`；支持子路径只读锁的沙箱对 hooks/config/状态目录加内核只读保护（Normal 下仍允许正常 git 操作）。不可逆数据库/容器卷销毁命令在所有非只读模式下强制独立人工确认（不走 `auto` 自动评审，也不允许 `full-access` 免审；但需如实注意 `full-access` 下其他 shell 命令仍可能访问宿主机数据库）。
+### Documentation / 文档
 
-`full-access` commands have network access by default. In `workspace` and `auto`, request `sandbox_permissions: "network"` with a nonempty `justification` to enable networking for that command without relaxing filesystem isolation. Direct execution requires `full-access`. `full-access` is also supported when running as root in container environments (e.g. Docker, Podman, WSL). When sandboxing causes container conflicts or native execution is preferred, the OS sandbox can be bypassed using the `--no-sandbox` flag or `LUNE_SANDBOX=off` environment variable.
-`full-access` 命令默认联网。`workspace` 和 `auto` 通过 `sandbox_permissions: "network"` 和非空 `justification` 为当前命令申请联网，文件隔离保持不变。直接执行仅适用于 `full-access`。在容器环境（如 Docker、Podman、WSL）中以 root 运行时亦支持 `full-access` 模式。当沙箱产生容器环境冲突或需要原生执行时，可通过 `--no-sandbox` 参数或 `LUNE_SANDBOX=off` 环境变量跳过 OS 沙箱。
-
-## Conventions / 约定
-
-- Every Go build that produces a repository binary must pass `-trimpath`, including development builds and test helpers that compile executables. Keep scripts and documented build commands consistent.
-  所有会生成仓库二进制文件的 Go 构建均需传入 `-trimpath`，包括开发构建和会编译可执行文件的测试辅助代码。脚本与文档中的构建命令需保持一致。
-- Register each tool with metadata for its category, permission class, and read-only behavior; an empty category means the tool is not discovered by category. Keep permission decisions and read-only batching based on this metadata rather than tool names.
-  注册工具时统一声明类别、权限类别和只读属性；类别为空表示该工具不参与按类别发现。权限判断和只读批处理均读取元数据，不按工具名称判断。
-- Unclassified tools require approval in `read-only`, `workspace`, and `auto` modes; `full-access` allows every registered tool.
-  未分类工具在 `read-only`、`workspace` 和 `auto` 模式下需交互授权；`full-access` 允许所有已注册工具。
-- Interactive tool approvals offer three explicit choices: allow once, allow for session, or deny. Model auto-review in `auto` mode authorizes that single invocation only and never forms persistent session grants automatically. Only explicit user choice of session approval is remembered for the session; subsequent identical operations within the same execution boundary (matching workspace, shell, toolchains, and sandbox mode) do not require re-approval.
-  交互式工具授权提供三项明确选项：允许本次、本会话允许相同操作、拒绝。`auto` 模式下的模型自动审查仅单次放行，绝不自动形成会话持久授权。仅当用户显式选择“本会话允许相同操作”时才在会话中记录；同执行边界（匹配工作区、Shell、工具链和沙箱模式）下的后续相同操作无需重复授权。
-- The `/toolchains` command manages authorized host toolchains (`list`, `detect`, `refresh`), providing read and execute access to compiler and version control installations within command sandboxes.
-  `/toolchains` 命令用于管理已授权的宿主工具链（`list` 查看、`detect` 检测、`refresh` 刷新），为命令沙箱提供编译器与版本控制软件安装目录的读取与执行权限。
-- Built-in file tools can request a session-scoped directory grant for paths outside the workspace. A grant covers that directory and descendants with either `read` or `read_write` access; a write grant also covers reads. Denials are not remembered, grants persist when reopening the same session, and new or forked sessions do not inherit them. Deleting a session deletes its grants. There is no separate grant-management UI. These grants apply only to built-in file tools, never to shell commands.
-  内置文件工具可为工作区外路径请求会话级目录授权。授权范围覆盖指定目录及其子目录，权限为 `read` 或 `read_write`；读写授权也包含读取。拒绝不会被记住；重新打开同一会话时授权继续有效；新会话和分叉会话不继承授权。删除会话即删除授权，不另设授权管理界面。目录授权只作用于内置文件工具，不作用于 Shell 命令。
-- Commands that can be approved interactively are not permanently denied just because they match a high-risk pattern. A narrow denylist blocks known extreme-danger command spellings in every mode, including `full-access`. Shell expansion and arbitrary programs can evade string matching; OS sandbox capabilities and explicit permissions define the isolation boundary; non-interactive plan execution still requires exact authorization for high-risk commands.
-  可交互授权的命令不会仅因匹配一般高风险模式而永久禁止。少数已知极度危险命令写法在所有档位（包括 `full-access`）下会被拦截。Shell 展开和任意程序可绕过字符串匹配；隔离边界由 OS 沙箱能力与显式权限决定；非交互计划执行仍要求对高风险命令逐条精确授权。
-- Follow [the engineering maintenance guide](docs/maintenance.md) for dependency updates, validation commands, generated files, and release builds.
-  依赖更新、验证命令、生成文件和发布构建按[工程维护指南](docs/maintenance.md)执行。
-- Keep the Chinese and English text in this file in sync.
-  本文件的中英文需保持同步。
-- Verify changes against [CONSTRAINTS.md](CONSTRAINTS.md) before merging; it lists the numbered invariants (C1–C19) and the test that guards each one. Design principles above win when they conflict with a constraint.
-  合并前对照 [CONSTRAINTS.md](CONSTRAINTS.md) 核对；其中列出编号约束（C1–C19）与各自的守护测试。约束与本文件准则冲突时，以准则为准。
+- Documentation records only facts code cannot express accurately: project positioning, external
+  dependencies, external contracts, and non-derivable conventions or trade-offs.
+  文档只记录代码无法准确表达的事实：项目定位、外部依赖、对外契约，以及无法从代码推导的约定与取舍。
+- `README.md` introduces the project only. Operational, release, and migration facts live in scripts, CI
+  workflows, CLI help, or the nearest code comment. Local reasons stay in the nearest code comment;
+  host-facing contracts live in Go doc comments on the public API.
+  `README.md` 只做项目介绍。操作、发布与迁移事实写在脚本、CI、CLI help 或就近代码注释；局部实现原因
+  写在就近代码注释；宿主契约写在公共 API 的 Go doc 注释中。
+- Change history, breaking changes, and migration history belong in commit messages and git history, not in
+  documents. Do not record expiring snapshots such as known gaps, acceptance records, file-boundary
+  inventories, or dated status.
+  变更历史、破坏性变更与迁移经过写在提交信息与 git 历史中，不进文档；不记录会过期的现状快照（已知缺口、
+  验收记录、文件边界清单、带日期的状态）。
+- Do not add `docs/*.md` pages or parallel translations; keep the Chinese and English text in this file in sync.
+  不新增 `docs/*.md` 页面，不做多语言镜像文档；本文件的中英文需保持同步。
+- When a rule needs a concrete flag, path list, command, default, or threshold, the value lives in code or
+  CI and the rule refers to the concept, not the enumeration.
+  规则需要具体 flag、路径清单、命令、默认值或阈值时，值以代码与 CI 为准，规则只引用概念，不复述枚举。

@@ -1,10 +1,10 @@
 # Lune Core
 
-[简体中文](README_CN.md) · [Lune project](../README.md) · [Runtime guide](docs/runtime-guide.md)
+[Lune project](../README.md) · [Contributor guidance](../AGENTS.md) · [Runtime Protocol v1](docs/runtime-protocol-v1.md)
 
 > **Security change for all hosts.** Built-in readers can access files readable by the current OS user, including SSH keys and OAuth tokens. Read-only mode prevents writes but cannot keep secrets out of model requests. This applies to interactive, unattended, remote and embedded use. Run untrusted workloads under a dedicated OS account or container with only the required files.
 
-[Run the recovery demo](#try-approval-recovery) · [Embed Core in Go](docs/host-integration.md) · [Documentation](../docs/README.md)
+[Run the recovery demo](#try-approval-recovery) · [Embed Core in Go](#quick-start) · [Examples](examples/)
 
 **An embeddable agent runtime that can pause for human approval and resume after a process restart.**
 
@@ -12,7 +12,7 @@ Embed Lune Core in a Go application or connect from another language over [stdio
 
 ## Try approval recovery
 
-Use Go 1.27.4 or later and a POSIX shell. The example uses a deterministic mock model, a local SQLite state directory, and a tool that returns a fixed string. It needs no API key, Docker, or running service. The first Go build may download dependencies.
+Use Go 1.27.5 or later and a POSIX shell. The example uses a deterministic mock model, a local SQLite state directory, and a tool that returns a fixed string. It needs no API key, Docker, or running service. The first Go build may download dependencies.
 
 ```sh
 git clone https://github.com/afterlune/lune.git
@@ -34,7 +34,7 @@ Task: completed
 
 ![Terminal replay of approval recovery](docs/approval-restart.gif)
 
-Next, [connect a real model](#quick-start) or [register your own tool](docs/runtime-guide.md#host-managed-runtime). See the [design principles](DESIGN_PRINCIPLES.md) for the architecture.
+Next, [connect a real model](#quick-start) or [register your own tool](examples/host-integration). See the [design principles](../AGENTS.md) for the architecture.
 
 ## Install
 
@@ -115,7 +115,7 @@ The workspace supplies `config.json` for model profiles, project runtime setting
 
 This grouped shape is required. Core rejects the previous flat config format. The complete reference, including `runtime`, `attachments`, `mcpServers`, and per-provider options, lives in [config.example.json](config.example.json); a provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
 
-For host registration, storage, approvals, MCP, and session behavior, see the [Core runtime guide](docs/runtime-guide.md). For non-Go clients, see [Runtime Protocol v1](docs/runtime-protocol-v1.md).
+For host registration, storage, approvals, MCP, and session behavior, see the [Go package documentation](https://pkg.go.dev/github.com/afterlune/lune/core) and [examples](examples/). For non-Go clients, see [Runtime Protocol v1](docs/runtime-protocol-v1.md).
 
 ## License
 

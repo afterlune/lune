@@ -219,7 +219,7 @@ func TestExternalWaitSuspendReceiptIsIdempotentAcrossCrashReplay(t *testing.T) {
 		t.Fatalf("calls = %d, want 1", waitTool.calls.Load())
 	}
 
-	// Second execution with same InvocationID replays cached suspend receipt without re-running tool (C4).
+	// Second execution with same InvocationID replays cached suspend receipt without re-running tool.
 	_, secondErr := client.registry.ExecuteCallRecoverable(ctx, call)
 	var secondSuspend *publictool.SuspendError
 	if !errors.As(secondErr, &secondSuspend) || secondSuspend.WaitID != "idemp-wait" {
@@ -272,7 +272,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Verify SaveToolInvocationOutput failure surfaces as ErrToolInvocationPersistence (C1/C17).
+	// Verify a failed invocation write surfaces as ErrToolInvocationPersistence before the tool can run.
 	faultStore.failSaveOutput.Store(true)
 	rec := session.ToolInvocation{
 		RunID:        client.runtime.CheckpointID(saved.ID),
