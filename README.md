@@ -40,6 +40,12 @@ Connect a ChatGPT plan or OpenRouter account on first launch, or set a provider 
 
 Builds use the Go version in `go.mod` (1.27.5). Optional PostgreSQL and Redis storage adapters live under `core/adapters/`.
 
+## Resume a session
+
+Run `lune resume` or type `/resume` in the TUI. Press **← / →** to switch between the current directory and all known workspaces. Search by title, path, or ID, then press **Enter** to continue in the original workspace with its saved permissions.
+
+Use `lune resume --all` to start in the all-directory view. In the line CLI, use `/resume --all` to list sessions and `/resume --all <id-or-prefix>` to open one. [中文说明](docs/resume.zh-CN.md)
+
 ## Security
 
 Built-in readers can access files readable by the current OS user, including SSH keys and OAuth tokens. Read-only mode prevents writes but cannot keep secrets out of model requests. This applies to interactive, unattended, remote and embedded use. Run untrusted workloads under a dedicated OS account or container with only the required files.

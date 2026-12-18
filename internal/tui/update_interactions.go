@@ -98,7 +98,7 @@ func (m *tuiModel) cancelActivePlanReview() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.activePlanReview = nil
-	m.addSystemEntry("Plan review closed. The plan remains in the conversation. Continue discussing or revising it here.")
+	m.addSystemEntry("Review closed · Continue discussing")
 	m.updateLayout()
 	return m, nil
 }
@@ -292,7 +292,7 @@ func (m *tuiModel) toggleReasoningExpansion() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	m.addSystemEntry("No thinking/reasoning blocks found in this session.")
+	m.addSystemEntry("No reasoning blocks")
 	return m, nil
 }
 

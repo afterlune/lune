@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/terminaltext"
 )
 
 // handleCompactionEvent keeps the footer honest while Core compacts the context:
@@ -21,16 +22,16 @@ func (m *tuiModel) handleCompactionEvent(details core.ContextCompactionDetails) 
 	case "started":
 		m.usage.beginCompaction()
 		main := m.ensureAgentMetrics("lead")
-		main.Activity = "Compacting context"
+		main.Activity = "Compacting"
 	case "completed":
 		m.usage.finishCompaction(details.AfterTokens)
 		if !manual {
-			m.addSystemEntry(formatCompactionCompleted(details, mode))
+			m.addSystemEntry(terminaltext.Compacted(mode == "server", details.BeforeTokens, details.AfterTokens))
 		}
 	case "fallback":
 		m.usage.finishCompaction(0)
 		if !manual && mode == "server" {
-			m.addSystemEntry("Provider compaction unavailable. Switching to local summaries.")
+			m.addSystemEntry("Provider compaction unavailable · Using local summary")
 		}
 	case "skipped":
 		m.usage.finishCompaction(0)
@@ -52,38 +53,8 @@ func (m *tuiModel) handleCompactionEvent(details core.ContextCompactionDetails) 
 	m.updateLayout()
 }
 
-// formatCompactionCompleted describes a finished compaction without inventing
-// numbers Core did not report (server compaction has no after-token count).
-func formatCompactionCompleted(details core.ContextCompactionDetails, mode string) string {
-	before, after := details.BeforeTokens, details.AfterTokens
-	switch {
-	case mode == "server" && before > 0:
-		return fmt.Sprintf("Context compacted by the provider: was %s tokens.", formatCompactTokens(before))
-	case mode == "server":
-		return "Context compacted by the provider."
-	case before > 0 && after > 0:
-		return fmt.Sprintf("Context compacted: %s → %s tokens (local summary).",
-			formatCompactTokens(before), formatCompactTokens(after))
-	default:
-		return "Context compacted (local summary)."
-	}
-}
-
 func formatManualCompactionResult(result core.CompactionResult) string {
-	if result.Mode == "compact" {
-		if result.Before > 0 {
-			return fmt.Sprintf("Compacted %d older turns with provider compaction (previous input %s tokens).",
-				result.Turns, formatCompactTokens(result.Before))
-		}
-		return fmt.Sprintf("Compacted %d older turns with provider compaction.", result.Turns)
-	}
-	message := fmt.Sprintf("Compacted %d older turns locally", result.Turns)
-	if result.Before > 0 && result.After > 0 {
-		message += fmt.Sprintf(": %s → %s tokens (local summary).",
-			formatCompactTokens(result.Before), formatCompactTokens(result.After))
-	} else {
-		message += " (local summary)."
-	}
+	message := terminaltext.Compacted(result.Mode == "compact", result.Before, result.After)
 	if result.Fallback {
 		// One marker only; the reason belongs in the log, not the transcript.
 		message += " !"

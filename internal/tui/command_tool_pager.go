@@ -34,7 +34,7 @@ func (m *tuiModel) toolPagerVisibleLines() int {
 func (m *tuiModel) openToolPager(targetIndex int) (tea.Model, tea.Cmd) {
 	indices := m.getToolEntryIndices()
 	if len(indices) == 0 {
-		m.addSystemEntry("No tool executions in current session.")
+		m.addSystemEntry("No tool executions")
 		m.updateLayout()
 		return m, nil
 	}

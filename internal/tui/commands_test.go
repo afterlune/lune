@@ -35,7 +35,7 @@ func TestTitleCommand(t *testing.T) {
 		t.Errorf("expected sessionTitle to be 'Refactor Architecture', got: %s", m.sessionTitle)
 	}
 	lastSys2 := m.entries[len(m.entries)-1].Text
-	if !strings.Contains(lastSys2, "Session title updated to `Refactor Architecture`") {
+	if !strings.Contains(lastSys2, "Title · `Refactor Architecture`") {
 		t.Errorf("expected update notification, got: %s", lastSys2)
 	}
 }
@@ -122,7 +122,7 @@ func TestMCPAuthenticationIsCancelableAndDoesNotBlockInput(t *testing.T) {
 		t.Fatal("expected MCP authorization to start with visible state")
 	}
 	view := ansi.Strip(m.View().Content)
-	if !strings.Contains(view, "Press Esc to") {
+	if !strings.Contains(cleanToolInline(view), "Esc cancel") {
 		t.Fatalf("expected MCP authorization panel to show cancellation instructions, got: %q", view)
 	}
 
@@ -146,7 +146,7 @@ func TestMCPAuthenticationIsCancelableAndDoesNotBlockInput(t *testing.T) {
 	}
 	foundCancel := false
 	for _, entry := range m.entries {
-		if strings.Contains(entry.Text, "Cancelled MCP authorization") {
+		if strings.Contains(entry.Text, "authorization cancelled") {
 			foundCancel = true
 		}
 	}
@@ -317,13 +317,13 @@ func TestToolRecoveryModal(t *testing.T) {
 	// 1. Render test
 	rendered := renderToolRecoveryPanel(rec, 80)
 	stripped := ansi.Strip(rendered)
-	if !strings.Contains(stripped, "Tool Failure Recovery Required") {
+	if !strings.Contains(stripped, "Tool failed") {
 		t.Errorf("expected title in modal, got: %s", stripped)
 	}
 	if !strings.Contains(stripped, "run_command") {
 		t.Errorf("expected tool name in modal, got: %s", stripped)
 	}
-	if !strings.Contains(stripped, "1. Retry tool execution") || !strings.Contains(stripped, "2. Skip this tool call") {
+	if !strings.Contains(stripped, "1. Retry tool") || !strings.Contains(stripped, "2. Skip and continue") {
 		t.Errorf("expected retry and skip options, got: %s", stripped)
 	}
 
@@ -343,7 +343,7 @@ func TestToolRecoveryModal(t *testing.T) {
 
 	// 3. View integration
 	viewStr := ansi.Strip(m.View().Content)
-	if !strings.Contains(viewStr, "Tool Failure Recovery Required") {
+	if !strings.Contains(viewStr, "Tool failed") {
 		t.Errorf("expected View to include tool recovery panel, got: %s", viewStr)
 	}
 }
@@ -766,28 +766,28 @@ func TestProcessCommands(t *testing.T) {
 	// Initially empty ps
 	mWithRuntime.handleSlashCommand("/ps")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
-	if !strings.Contains(lastSys, "No background processes in current session.") {
+	if !strings.Contains(lastSys, "No background processes") {
 		t.Errorf("expected empty processes message, got: %s", lastSys)
 	}
 
 	// Missing process IDs open a selector; with no active processes it reports an empty state.
 	mWithRuntime.handleSlashCommand("/stop")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
-	if !strings.Contains(lastSys, "No active background processes to stop.") {
+	if !strings.Contains(lastSys, "No active processes") {
 		t.Errorf("expected empty stop picker state, got: %s", lastSys)
 	}
 
 	// Stop all when none running
 	mWithRuntime.handleSlashCommand("/stop all")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
-	if !strings.Contains(lastSys, "No active background processes to stop.") {
+	if !strings.Contains(lastSys, "No active processes") {
 		t.Errorf("expected no active processes message, got: %s", lastSys)
 	}
 
 	// Missing process IDs open the log selector; with no processes it reports an empty state.
 	mWithRuntime.handleSlashCommand("/logs")
 	lastSys = mWithRuntime.entries[len(mWithRuntime.entries)-1].Text
-	if !strings.Contains(lastSys, "No background processes in current session.") {
+	if !strings.Contains(lastSys, "No background processes") {
 		t.Errorf("expected empty logs picker state, got: %s", lastSys)
 	}
 

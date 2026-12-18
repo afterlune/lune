@@ -141,7 +141,7 @@ func TestEffortPickerRendering(t *testing.T) {
 	m.reasoningEffort = "high"
 	m.effortPicker = &ActiveEffortPicker{Selected: 4}
 	rendered := ansi.Strip(renderEffortPicker(m, 80))
-	for _, want := range []string{"Reasoning effort", "●", "high · current", "←/→ adjust", "enter apply"} {
+	for _, want := range []string{"Reasoning effort", "●", "high · current", "←→ adjust", "Enter apply"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("expected effort picker to contain %q, got:\n%s", want, rendered)
 		}
@@ -211,7 +211,7 @@ func TestEffortCommandOpensInteractivePicker(t *testing.T) {
 		t.Fatalf("expected reasoningEffort 'high', got: %q", m.reasoningEffort)
 	}
 	last := m.entries[len(m.entries)-1]
-	if !strings.Contains(last.Text, "Reasoning effort set to `high`") {
+	if !strings.Contains(last.Text, "Effort · `high`") {
 		t.Fatalf("expected set confirmation, got: %q", last.Text)
 	}
 

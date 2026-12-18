@@ -37,14 +37,14 @@ func (m *tuiModel) applyThemeMode(mode ThemeMode) {
 	m.refreshViewportContent()
 	m.updateLayout()
 	if m.settingsStore == nil {
-		m.addSystemEntry(fmt.Sprintf("Theme mode set to `%s` for this run; persistence is unavailable.", mode))
+		m.addSystemEntry(fmt.Sprintf("Theme · `%s` (this run only)", mode))
 		return
 	}
 	if err := m.settingsStore.SaveTUITheme(string(mode)); err != nil {
-		m.addSystemEntry(fmt.Sprintf("Theme mode set to `%s` for this run, but could not be saved: %v", mode, err))
+		m.addSystemEntry(fmt.Sprintf("Theme · `%s` for this run · Save failed: %v", mode, err))
 		return
 	}
-	m.addSystemEntry(fmt.Sprintf("Theme mode set to `%s` (active: %s).", mode, CurrentThemeMode()))
+	m.addSystemEntry(fmt.Sprintf("Theme · `%s` (active: %s)", mode, CurrentThemeMode()))
 }
 
 func (m *tuiModel) handleThemePickerKeyPress(keyStr string) (tea.Model, tea.Cmd) {

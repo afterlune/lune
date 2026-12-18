@@ -403,10 +403,10 @@ func TestExpandedRoundSpaciousSpacingAndNoLiveWindowing(t *testing.T) {
 		t.Fatal("expected active execution round to remain live during mid-turn narration")
 	}
 	transcriptText := ansi.Strip(strings.Join(m.view.transcriptLines, "\n"))
-	if strings.Contains(transcriptText, "esc to interrupt") || strings.Contains(transcriptText, "hidden live thought") {
+	if strings.Contains(transcriptText, "Esc interrupt") || strings.Contains(transcriptText, "hidden live thought") {
 		t.Fatalf("working indicator and collapsed live reasoning must stay out of transcriptLines:\n%s", transcriptText)
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "esc to interrupt") {
+	if !strings.Contains(ansi.Strip(m.View().Content), "Esc interrupt") {
 		t.Fatalf("expected pinned working indicator in View().Content")
 	}
 }

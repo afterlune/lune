@@ -278,7 +278,7 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 
 	case "/compact":
 		if m.usage.compacting || m.run.compactInFlight {
-			m.addSystemEntry("Compaction is already in progress.")
+			m.addSystemEntry("Already compacting")
 			return m, nil
 		}
 		client, sessionID, bindingGeneration := m.client, m.sessionID, m.bindingGeneration
@@ -286,11 +286,11 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		m.run.compactionQuitRequested = false
 		m.usage.beginCompaction()
 		ctx := slashcmd.CompactContext{Context: context.Background(), Planning: m.planMode}
-		m.addSystemEntry("Compacting older conversation history…")
+		entryID := m.addSystemEntry("Compacting")
 		m.updateLayout()
 		return m, func() tea.Msg {
 			result, err := client.Compact(ctx, sessionID)
-			return compactDoneMsg{result: result, err: err, sessionID: sessionID, bindingGeneration: bindingGeneration}
+			return compactDoneMsg{entryID: entryID, result: result, err: err, sessionID: sessionID, bindingGeneration: bindingGeneration}
 		}
 
 	case "/fork":
@@ -317,20 +317,20 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) cancelQueuedTurn() (tea.Model, tea.Cmd) {
 	if len(m.run.queuedTurns) == 0 {
-		m.addSystemEntry("No queued tasks to cancel.")
+		m.addSystemEntry("No queued tasks")
 		return m, nil
 	}
 	if m.run.cancelingQueuedExecution != "" {
-		m.addSystemEntry("A queued-task cancellation is already in progress.")
+		m.addSystemEntry("Already cancelling")
 		return m, nil
 	}
 	target := m.run.queuedTurns[len(m.run.queuedTurns)-1]
 	if m.runtime == nil || target.ExecutionID == "" {
-		m.addSystemEntry("This queued task is not ready to cancel yet.")
+		m.addSystemEntry("Queued task not ready yet")
 		return m, nil
 	}
 	m.run.cancelingQueuedExecution = target.ExecutionID
-	m.addSystemEntry("Cancelling the most recently queued task…")
+	entryID := m.addSystemEntry("Cancelling queued task")
 	m.updateLayout()
 	runtime := m.runtime
 	executionID := target.ExecutionID
@@ -341,11 +341,11 @@ func (m *tuiModel) cancelQueuedTurn() (tea.Model, tea.Cmd) {
 	}
 	return m, func() tea.Msg {
 		err := runtime.CancelQueuedTurn(ctx, executionID)
-		return queuedTurnCancelledMsg{executionID: executionID, bindingGeneration: bindingGeneration, err: err}
+		return queuedTurnCancelledMsg{entryID: entryID, executionID: executionID, bindingGeneration: bindingGeneration, err: err}
 	}
 }
 
-const questionPendingNotice = "This task is waiting for your answer. Answer it, or press Esc to stop the task."
+const questionPendingNotice = "Answer or press Esc to stop"
 
 func (m *tuiModel) noteQuestionPending() (tea.Model, tea.Cmd) {
 	if len(m.entries) == 0 || m.entries[len(m.entries)-1].Kind != KindSystem || m.entries[len(m.entries)-1].Text != questionPendingNotice {
@@ -365,13 +365,13 @@ func (m *tuiModel) discardPausedTask(source discardSource) (tea.Model, tea.Cmd) 
 		return m, nil
 	}
 	m.run.discardInFlight = true
-	m.addSystemEntry("Discarding paused task…")
+	entryID := m.addSystemEntry("Discarding paused task")
 	m.updateLayout()
 	runtime := m.runtime
 	bindingGeneration := m.bindingGeneration
 	return m, func() tea.Msg {
 		discarded, err := runtime.DiscardPaused(context.Background())
-		return taskDiscardedMsg{source: source, discarded: discarded, err: err, bindingGeneration: bindingGeneration}
+		return taskDiscardedMsg{entryID: entryID, source: source, discarded: discarded, err: err, bindingGeneration: bindingGeneration}
 	}
 }
 
@@ -406,28 +406,42 @@ func (m *tuiModel) settleQueuedTurnCancellation(msg queuedTurnCancelledMsg) {
 	case msg.err == nil:
 		removeQueuedTurn()
 		updateEntry(KindQueued, " (cancelled)")
-		m.addSystemEntry("Cancelled the most recently queued task.")
+		m.finishSystemEntry(msg.entryID, "Queued task cancelled")
 	case errors.Is(msg.err, core.ErrTurnNotFound):
 		removeQueuedTurn()
 		updateEntry(KindUser, "")
-		m.addSystemEntry("The queued task was already removed from Core.")
+		m.finishSystemEntry(msg.entryID, "Task no longer queued")
 	case errors.Is(msg.err, core.ErrQueuedTurnStarted):
-		m.addSystemEntry("The task has already started; `/cancel-queue` only cancels waiting tasks.")
+		m.finishSystemEntry(msg.entryID, "Task already started · Cannot cancel from queue")
 	default:
-		m.addSystemEntry("Failed to cancel queued task: " + msg.err.Error())
+		m.finishSystemEntry(msg.entryID, "Failed to cancel queued task: "+msg.err.Error())
 	}
-	m.refreshViewportContent()
 	m.updateLayout()
 }
 
-func (m *tuiModel) addSystemEntry(text string) {
+func (m *tuiModel) addSystemEntry(text string) string {
+	now := time.Now()
+	id := fmt.Sprintf("sys-%d", now.UnixNano())
 	m.entries = append(m.entries, TranscriptEntry{
-		ID:        fmt.Sprintf("sys-%d", time.Now().UnixNano()),
-		Kind:      KindSystem,
-		Text:      text,
-		Timestamp: time.Now(),
+		ID: id, Kind: KindSystem, Text: text, Timestamp: now,
 	})
 	m.refreshViewportContent()
+	return id
+}
+
+// A tool event or another notice can arrive while a command is pending.
+func (m *tuiModel) finishSystemEntry(id, text string) {
+	if id != "" {
+		for i := len(m.entries) - 1; i >= 0; i-- {
+			if m.entries[i].ID == id && m.entries[i].Kind == KindSystem {
+				m.entries[i].Text = text
+				m.view.invalidateEntry(i)
+				m.refreshViewportContent()
+				return
+			}
+		}
+	}
+	m.addSystemEntry(text)
 }
 
 const (

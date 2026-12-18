@@ -260,11 +260,11 @@ func (p *ActiveModelPicker) render(heading string, width, visible int) string {
 	group := p.groups[p.provider]
 	pos := p.provider
 	title := heading + " · Provider"
-	hint := "↑↓ select · number or enter open · esc cancel"
+	hint := "↑↓ select · Enter open · Esc cancel"
 	if p.inModels {
 		pos = p.row
 		title = heading + " · " + group.name
-		hint = "↑↓ scroll · type to search · enter select · ← back · esc cancel"
+		hint = "Type to search · Enter select · ← back · Esc cancel"
 	}
 	clean := func(s string) string { return sanitizeAndTruncateLine(s, max(8, width-6)) }
 	lines := []string{styleTextPrimary().Bold(true).Render(clean(title))}

@@ -141,7 +141,7 @@ func (m *tuiModel) upsertSubagentEntry(agentID, agentName, agentRole string, run
 			return
 		}
 	}
-	preview := "Working..."
+	preview := "Working"
 	if !running {
 		preview = "Completed"
 	}
@@ -216,7 +216,7 @@ func (m *tuiModel) recordSubagentToolStarted(agentID, agentName, agentRole, tool
 	if displayName == "" {
 		displayName = agentID
 	}
-	preview := fmt.Sprintf("Running %s...", toolName)
+	preview := fmt.Sprintf("Running %s", toolName)
 	for i := len(m.entries) - 1; i >= 0; i-- {
 		if m.entries[i].Kind == KindSubagent && m.entries[i].AgentID == agentID {
 			if !m.entries[i].SubagentRunning {

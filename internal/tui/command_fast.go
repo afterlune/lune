@@ -44,9 +44,9 @@ func (m *tuiModel) handleFastCommand(parts []string) (tea.Model, tea.Cmd) {
 	m.fastMode = enable
 	m.saveLastSessionDefaults()
 	if enable {
-		m.addSystemEntry("Fast mode enabled for new turns. The provider may charge more or use more of your plan allowance.")
+		m.addSystemEntry("Fast on · New turns may cost more or use more quota")
 	} else {
-		m.addSystemEntry("Fast mode disabled for new turns.")
+		m.addSystemEntry("Fast off · Applies to new turns")
 	}
 	m.updateLayout()
 	return m, nil

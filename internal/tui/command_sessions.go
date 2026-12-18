@@ -3,11 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
-	"github.com/afterlune/lune/internal/settings"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/resume"
+	"github.com/afterlune/lune/internal/settings"
 )
 
 func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
@@ -46,11 +47,12 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	m.orchestrator = orchestrator
 	m.refreshMainContextWindow()
 	m.updateLayout()
-	m.addSystemEntry("Started a fresh session. It is saved with your first message.")
+	m.addSystemEntry("New session")
 	return m, nil
 }
 
 type compactDoneMsg struct {
+	entryID           string
 	result            core.CompactionResult
 	err               error
 	sessionID         string
@@ -65,6 +67,7 @@ type sessionForkedMsg struct {
 }
 
 type taskDiscardedMsg struct {
+	entryID           string
 	source            discardSource
 	discarded         bool
 	err               error
@@ -79,6 +82,7 @@ const (
 )
 
 type queuedTurnCancelledMsg struct {
+	entryID           string
 	executionID       string
 	bindingGeneration uint64
 	err               error
@@ -94,8 +98,15 @@ func (m *tuiModel) handleResumeCommand(parts []string) (tea.Model, tea.Cmd) {
 		m.addSystemEntry("Session management unavailable.")
 		return m, nil
 	}
+	if len(parts) >= 2 && parts[1] == "--all" && len(parts) <= 3 {
+		prefix := ""
+		if len(parts) == 3 {
+			prefix = parts[2]
+		}
+		return m, m.loadSessions(true, prefix)
+	}
 	if len(parts) > 2 {
-		m.addSystemEntry("Usage: `/resume [session-id|prefix]`.")
+		m.addSystemEntry("Usage: `/resume [--all] [session-id|prefix]`.")
 		return m, nil
 	}
 	if len(parts) < 2 {
@@ -138,19 +149,14 @@ func (m *tuiModel) openSessionsModalWithFilter(filter string) (tea.Model, tea.Cm
 		m.addSystemEntry("Session management unavailable.")
 		return m, nil
 	}
-	sessions, err := m.client.ListSessions(context.Background(), 100, false)
+	sessions, err := resume.Local(context.Background(), m.client)
 	if err != nil {
 		m.addSystemEntry("Failed to query sessions: " + err.Error())
 		return m, nil
 	}
 	m.modals.open()
-	m.modals.sessions.open = true
+	m.modals.sessions = sessionsModalState{open: true, filter: strings.TrimSpace(filter), sessionList: sessionList{items: sessions, loaded: true}}
 	m.input.autocompleteOpen = false
-	m.modals.sessions.confirmDelete = false
-	m.modals.sessions.deletingID = ""
-	m.modals.sessions.deleteMode = false
-	m.modals.sessions.items = sessions
-	m.modals.sessions.filter = strings.TrimSpace(filter)
 	m.filterSessions()
 	m.modals.sessions.index = 0
 	for i, s := range m.modals.sessions.filtered {
@@ -173,7 +179,7 @@ func (m *tuiModel) resolveSessionID(prefix string) (string, []core.Session, erro
 	if _, err := m.client.GetSession(ctx, prefix); err == nil {
 		return prefix, nil, nil
 	}
-	sessions, err := m.client.ListSessions(ctx, 100, false)
+	sessions, err := resume.Local(ctx, m.client)
 	if err != nil {
 		return "", nil, err
 	}
@@ -211,7 +217,7 @@ func (m *tuiModel) handleDropCommand(parts []string) (tea.Model, tea.Cmd) {
 				}
 			}
 			if m.modals.sessions.index < 0 {
-				m.addSystemEntry("No other saved sessions are available to delete.")
+				m.addSystemEntry("No other sessions")
 			}
 			m.updateLayout()
 		}
@@ -276,7 +282,7 @@ func (m *tuiModel) filterSessions() {
 	} else {
 		var matches []core.Session
 		for _, s := range m.modals.sessions.items {
-			if strings.Contains(strings.ToLower(s.ID), query) || strings.Contains(strings.ToLower(s.Title), query) {
+			if strings.Contains(strings.ToLower(s.ID), query) || strings.Contains(strings.ToLower(s.Title), query) || strings.Contains(strings.ToLower(s.Workspace), query) {
 				matches = append(matches, s)
 			}
 		}
@@ -345,7 +351,7 @@ func (m *tuiModel) handleSessionsCommand(parts []string) (tea.Model, tea.Cmd) {
 		count++
 	}
 	if count == 0 {
-		m.addSystemEntry("No matching sessions found.")
+		m.addSystemEntry("No matching sessions")
 		return m, nil
 	}
 	lines = append(lines, "\nUse `/resume <id>` to switch sessions.")
@@ -361,7 +367,7 @@ func (m *tuiModel) handleTitleCommand(parts []string) (tea.Model, tea.Cmd) {
 			m.pendingTitle = newTitle
 			m.sessionTitle = newTitle
 			m.updateLayout()
-			m.addSystemEntry(fmt.Sprintf("Title `%s` will be used when the session starts with your first message.", newTitle))
+			m.addSystemEntry(fmt.Sprintf("Title · `%s`", newTitle))
 			return m, nil
 		}
 		if m.client != nil {
@@ -372,7 +378,7 @@ func (m *tuiModel) handleTitleCommand(parts []string) (tea.Model, tea.Cmd) {
 		}
 		m.sessionTitle = newTitle
 		m.updateLayout()
-		m.addSystemEntry(fmt.Sprintf("Session title updated to `%s`.", newTitle))
+		m.addSystemEntry(fmt.Sprintf("Title · `%s`", newTitle))
 	} else {
 		title := m.sessionTitle
 		if title == "" {

@@ -34,7 +34,7 @@ func (m *tuiModel) openModelPicker() (tea.Model, tea.Cmd) {
 	}
 	profiles := m.client.ListModelProfiles()
 	if len(profiles) == 0 {
-		m.addSystemEntry("No model profiles are configured.")
+		m.addSystemEntry("No model profiles")
 		return m, nil
 	}
 	m.modals.open()

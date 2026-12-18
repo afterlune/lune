@@ -13,6 +13,7 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/resume"
 	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
@@ -394,7 +395,7 @@ func handleCoreCLIDetail(client cliCore, runtime cliRuntime, sessionID, line str
 	}
 
 	if len(tools) == 0 {
-		fmt.Fprintln(stdout, "No tool executions found in current session.")
+		fmt.Fprintln(stdout, "No tool executions")
 		return
 	}
 
@@ -437,12 +438,25 @@ func handleCoreCLIResume(client cliCore, currentSessionID, line string, stdout, 
 		handleCoreCLISessions(client, currentSessionID, "/sessions", stdout, stderr)
 		return currentSessionID, nil, nil
 	}
-	if len(fields) != 2 {
-		fmt.Fprintln(stderr, "usage: /resume [session-id|prefix]")
+	ctx := context.Background()
+	targetPrefix := fields[1]
+	if fields[1] == "--all" && len(fields) <= 3 {
+		prefix := ""
+		if len(fields) == 3 {
+			prefix = fields[2]
+		}
+		target, err := resume.Lookup(ctx, client.Workspace(), true, prefix, stdout, stderr)
+		if err != nil || target.ID == "" {
+			return currentSessionID, nil, err
+		}
+		if target.Workspace != client.Workspace() {
+			return currentSessionID, nil, &resume.Switch{From: resume.Target{Workspace: client.Workspace(), ID: currentSessionID}, To: target}
+		}
+		targetPrefix = target.ID
+	} else if len(fields) != 2 {
+		fmt.Fprintln(stderr, "usage: /resume [--all] [session-id|prefix]")
 		return currentSessionID, nil, nil
 	}
-	targetPrefix := fields[1]
-	ctx := context.Background()
 	targetID := ""
 	if _, err := client.GetSession(ctx, targetPrefix); err == nil {
 		targetID = targetPrefix
@@ -559,7 +573,7 @@ func handleCoreCLITitle(client cliCore, sessionID, line string, stdout, stderr i
 		fmt.Fprintf(stderr, "error: set session title: %v\n", err)
 		return ""
 	}
-	fmt.Fprintf(stdout, "Session title set to %q.\n", newTitle)
+	fmt.Fprintf(stdout, "Title · %q\n", newTitle)
 	return newTitle
 }
 
@@ -582,7 +596,7 @@ func handleCoreCLIRewind(client cliCore, sessionID, line string, preview *rewind
 	}
 	total := len(history.Turns)
 	if total == 0 {
-		fmt.Fprintln(stdout, "No user turns in session history.")
+		fmt.Fprintln(stdout, "No user turns")
 		return
 	}
 	if err := preview.Check(sessionID, history, cmd); err != nil {

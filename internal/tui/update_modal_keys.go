@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/resume"
 )
 
 func (m *tuiModel) handleShortcutModalKeyPress(msg tea.KeyPressMsg, keyStr string) (tea.Model, tea.Cmd) {
@@ -113,6 +114,9 @@ func (m *tuiModel) handleSessionsModalKeyPress(msg tea.KeyPressMsg, keyStr strin
 					}
 				}
 				m.modals.sessions.items = updated
+				// A pending or cached all-directory listing may contain the deleted session.
+				m.modals.sessions.other.stop()
+				m.modals.sessions.other = sessionList{}
 				m.filterSessions()
 				m.addSystemEntry("Deleted session: " + targetID)
 				m.updateLayout()
@@ -128,15 +132,21 @@ func (m *tuiModel) handleSessionsModalKeyPress(msg tea.KeyPressMsg, keyStr strin
 		}
 
 		switch keyStr {
+		case "left", "right":
+			if m.modals.sessions.deleteMode {
+				return m, nil
+			}
+			return m, m.switchSessionScope()
 		case "esc":
-			m.modals.sessions.open = false
-			m.modals.sessions.filter = ""
-			m.modals.sessions.confirmDelete = false
-			m.modals.sessions.deletingID = ""
-			m.modals.sessions.deleteMode = false
-			m.updateLayout()
+			m.modals.close()
+			if m.client != nil {
+				m.updateLayout()
+			}
 			return m, nil
 		case "ctrl+d", "delete":
+			if m.client == nil || m.modals.sessions.all {
+				return m, nil
+			}
 			if len(m.modals.sessions.filtered) > 0 && m.modals.sessions.index >= 0 && m.modals.sessions.index < len(m.modals.sessions.filtered) {
 				if m.taskBusy() {
 					m.addSystemEntry("Cannot delete sessions while a task is running.")
@@ -194,18 +204,9 @@ func (m *tuiModel) handleSessionsModalKeyPress(msg tea.KeyPressMsg, keyStr strin
 					m.updateLayout()
 					return m, nil
 				}
-				m.modals.sessions.open = false
-				m.modals.sessions.filter = ""
-				if targetID == m.sessionID {
-					m.addSystemEntry("Already in session: " + targetID)
-					m.updateLayout()
-					return m, nil
-				}
-				return m.switchToSession(targetID)
+				target := m.modals.sessions.filtered[m.modals.sessions.index]
+				return m.selectSession(resume.Target{Workspace: target.Workspace, ID: targetID})
 			}
-			m.modals.sessions.open = false
-			m.modals.sessions.filter = ""
-			m.updateLayout()
 			return m, nil
 		case "backspace":
 			if len(m.modals.sessions.filter) > 0 {

@@ -418,7 +418,7 @@ func TestEscDiscardsActiveQuestion(t *testing.T) {
 	}
 	mod, _ = m.Update(cmd())
 	m = mod.(*tuiModel)
-	if m.activeQuestion != nil || !strings.Contains(m.entries[len(m.entries)-1].Text, "No interrupted task to discard") {
+	if m.activeQuestion != nil || !strings.Contains(m.entries[len(m.entries)-1].Text, "No paused task") {
 		t.Fatalf("Esc did not return from the question after discard settled: active=%+v entries=%+v", m.activeQuestion, m.entries)
 	}
 }
@@ -434,7 +434,7 @@ func TestEscDiscardsActiveToolRecovery(t *testing.T) {
 	}
 	mod, _ = m.Update(cmd())
 	m = mod.(*tuiModel)
-	if m.activeToolRecovery != nil || !strings.Contains(m.entries[len(m.entries)-1].Text, "No interrupted task to discard") {
+	if m.activeToolRecovery != nil || !strings.Contains(m.entries[len(m.entries)-1].Text, "No paused task") {
 		t.Fatalf("Esc did not close tool recovery after discard settled: recovery=%+v entries=%+v", m.activeToolRecovery, m.entries)
 	}
 }
@@ -520,7 +520,7 @@ func TestActiveRecoveryModalNavigationAndEsc(t *testing.T) {
 
 	// Render panel
 	rendered := renderRecoveryPanel(m.activeRecovery, 80)
-	if !strings.Contains(rendered, "Model Recovery Required") {
+	if !strings.Contains(rendered, "Model request paused") {
 		t.Errorf("expected title in recovery panel, got: %s", rendered)
 	}
 	if !strings.Contains(rendered, "rate_limit") {
@@ -809,7 +809,7 @@ func TestDiscardResultKeepsRecoveryOnErrorAndReportsMissingTask(t *testing.T) {
 	if m.activeRecovery != nil || m.pausedCheckpoint != nil || m.run.running {
 		t.Fatalf("missing paused task left stale recovery state: recovery=%+v checkpoint=%+v running=%t", m.activeRecovery, m.pausedCheckpoint, m.run.running)
 	}
-	if !strings.Contains(m.entries[len(m.entries)-1].Text, "No interrupted task to discard") {
+	if !strings.Contains(m.entries[len(m.entries)-1].Text, "No paused task") {
 		t.Fatalf("missing-task outcome not reported: %+v", m.entries)
 	}
 }

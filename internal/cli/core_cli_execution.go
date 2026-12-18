@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/afterlune/lune/core"
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/internal/assistanttext"
 	"github.com/afterlune/lune/internal/mcpnotice"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/lune/core"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func respondCoreWithKeys(ctx context.Context, runtime cliRuntime, workspace string, request core.TurnRequest, watchKeys keyEventWatcher, stderr io.Writer) (core.TurnResult, error, bool) {
@@ -52,7 +52,7 @@ func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, exec
 	progress := &cliProgressWriter{writer: stderr, errors: make(chan error, 1)}
 	stderr = progress
 	if keyEvents != nil {
-		if _, err := fmt.Fprintln(stderr, "Working... Press Esc to interrupt."); err != nil {
+		if _, err := fmt.Fprintln(stderr, "Working · Esc interrupt"); err != nil {
 			return core.TurnResult{}, err, false
 		}
 	}
@@ -260,56 +260,34 @@ func (w *cliProgressWriter) Write(data []byte) (int, error) {
 func writeCLICompactionStatus(stderr io.Writer, event core.ContextCompactionDetails) {
 	switch event.Stage {
 	case "started":
-		_, _ = fmt.Fprintln(stderr, "Compacting context...")
+		_, _ = fmt.Fprintln(stderr, "Compacting")
 	case "completed":
-		if event.Mode == "server" {
-			if event.BeforeTokens > 0 {
-				_, _ = fmt.Fprintf(stderr, "Provider compacted the context (previous input %s tokens).\n", compactCLITokens(event.BeforeTokens))
-			} else {
-				_, _ = fmt.Fprintln(stderr, "Provider compacted the context.")
-			}
-		} else if event.AfterTokens > 0 {
-			_, _ = fmt.Fprintf(stderr, "Context compacted (estimated input %s to %s tokens).\n", compactCLITokens(event.BeforeTokens), compactCLITokens(event.AfterTokens))
-		} else {
-			_, _ = fmt.Fprintln(stderr, "Context compacted locally.")
-		}
+		_, _ = fmt.Fprintln(stderr, terminaltext.Compacted(event.Mode == "server", event.BeforeTokens, event.AfterTokens))
 	case "fallback":
-		message := "Server compaction unavailable; using local compaction"
+		message := "Provider compaction unavailable · Using local summary"
 		if event.Mode == "local" {
-			message = "Local compaction did not reach its target; keeping the best summary"
+			message = "Above target · Keeping best summary"
 		}
 		if reason := compactFallbackReason(event.Err); reason != "" {
 			message += ": " + reason
 		}
-		_, _ = fmt.Fprintln(stderr, message+".")
+		_, _ = fmt.Fprintln(stderr, message)
 	case "skipped":
 		if event.Err != "" {
-			_, _ = fmt.Fprintf(stderr, "Automatic compaction skipped: %s\n", event.Err)
+			_, _ = fmt.Fprintf(stderr, "Compaction skipped: %s\n", event.Err)
 		}
 	case "failed":
-		_, _ = fmt.Fprintf(stderr, "Context compaction failed: %s\n", event.Err)
+		_, _ = fmt.Fprintf(stderr, "Compact failed: %s\n", event.Err)
 	}
 }
 
 func formatCLIManualCompactionResult(result core.CompactionResult) string {
-	if result.Mode == "compact" {
-		if result.Before > 0 {
-			return fmt.Sprintf("Compacted %d older user turn(s) with provider compaction (previous input %s tokens).",
-				result.Turns, compactCLITokens(result.Before))
-		}
-		return fmt.Sprintf("Compacted %d older user turn(s) with provider compaction.", result.Turns)
-	}
-	message := fmt.Sprintf("Compacted %d older user turn(s) locally", result.Turns)
-	if result.Before > 0 && result.After > 0 {
-		message += fmt.Sprintf(": %s → %s tokens.", compactCLITokens(result.Before), compactCLITokens(result.After))
-	} else {
-		message += "."
-	}
+	message := terminaltext.Compacted(result.Mode == "compact", result.Before, result.After)
 	if result.Fallback {
 		if reason := compactFallbackReason(result.FallbackReason); reason != "" {
-			message += " Fallback: " + reason + "."
+			message += " · Fallback: " + reason
 		} else {
-			message += " Fallback was applied."
+			message += " · Fallback"
 		}
 	}
 	return message

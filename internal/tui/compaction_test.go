@@ -32,7 +32,7 @@ func TestCompactDoneMessages(t *testing.T) {
 			t.Fatalf("stale context metrics survived compaction: last=%d cached=%d estimated=%d",
 				m.usage.lastInputTokens, m.usage.lastCachedTokens, m.usage.estimatedInputTokens)
 		}
-		if got := lastEntryText(m); got != "Compacted 3 older turns locally: 621k → 92k tokens (local summary)." {
+		if got := lastEntryText(m); got != "Compacted · 621k → 92k · Local" {
 			t.Fatalf("compacted message = %q", got)
 		}
 	})
@@ -88,7 +88,7 @@ func TestCompactDoneMessages(t *testing.T) {
 		if m.usage.estimatedInputTokens != 621_000 {
 			t.Fatalf("empty compaction changed the estimate: %d", m.usage.estimatedInputTokens)
 		}
-		if got := lastEntryText(m); got != "No older conversation to compact." {
+		if got := lastEntryText(m); got != "Nothing to compact" {
 			t.Fatalf("empty message = %q", got)
 		}
 	})
@@ -126,12 +126,12 @@ func TestCompactCommandStartsAndGuards(t *testing.T) {
 	if cmd == nil || !m.usage.compacting || m.usage.compactionStartedAt.IsZero() {
 		t.Fatalf("compact command did not start: compacting=%t started=%v cmd=%v", m.usage.compacting, m.usage.compactionStartedAt, cmd)
 	}
-	if got := lastEntryText(m); got != "Compacting older conversation history…" {
+	if got := lastEntryText(m); got != "Compacting" {
 		t.Fatalf("start message = %q", got)
 	}
 
 	_, _ = m.handleSlashCommand("/compact")
-	if got := lastEntryText(m); got != "Compaction is already in progress." {
+	if got := lastEntryText(m); got != "Already compacting" {
 		t.Fatalf("re-entry message = %q", got)
 	}
 
@@ -140,7 +140,7 @@ func TestCompactCommandStartsAndGuards(t *testing.T) {
 	if m.run.running {
 		t.Fatalf("submitting during compaction must be refused")
 	}
-	if got := lastEntryText(m); got != "Compaction is in progress; wait for it to finish." {
+	if got := lastEntryText(m); got != "Wait for compaction" {
 		t.Fatalf("submit guard message = %q", got)
 	}
 }
@@ -167,7 +167,7 @@ func TestCompactionFooterStates(t *testing.T) {
 	m.usage.estimatedInputTokens = 621_000
 
 	m.usage.compacting = true
-	if got := formatContextAndTokenSummary(m, 0); !strings.Contains(got, "Context: compacting…/1M") {
+	if got := formatContextAndTokenSummary(m, 0); !strings.Contains(got, "Compacting · 1M window") {
 		t.Fatalf("compacting footer = %q", got)
 	}
 
@@ -199,7 +199,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 		if !m.usage.compacting {
 			t.Fatalf("started compaction must mark the model as compacting")
 		}
-		if got := m.ensureAgentMetrics("lead").Activity; got != "Compacting context" {
+		if got := m.ensureAgentMetrics("lead").Activity; got != "Compacting" {
 			t.Fatalf("lead activity = %q", got)
 		}
 	})
@@ -215,7 +215,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 			t.Fatalf("completed compaction metrics: compacting=%t last=%d estimated=%d",
 				m.usage.compacting, m.usage.lastInputTokens, m.usage.estimatedInputTokens)
 		}
-		if got := lastEntryText(m); got != "Context compacted: 621k → 92k tokens (local summary)." {
+		if got := lastEntryText(m); got != "Compacted · 621k → 92k · Local" {
 			t.Fatalf("completed message = %q", got)
 		}
 	})
@@ -223,7 +223,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 	t.Run("completed server", func(t *testing.T) {
 		m := newTUIModel(nil, nil, "session-auto")
 		m.handleCompactionEvent(core.ContextCompactionDetails{Stage: "completed", Mode: "server", BeforeTokens: 621_000})
-		if got := lastEntryText(m); got != "Context compacted by the provider: was 621k tokens." {
+		if got := lastEntryText(m); got != "Compacted · Provider · 621k before" {
 			t.Fatalf("server message = %q", got)
 		}
 	})
@@ -249,7 +249,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 		if m.usage.compacting {
 			t.Fatalf("fallback must clear the compacting state")
 		}
-		if got := lastEntryText(m); got != "Provider compaction unavailable. Switching to local summaries." {
+		if got := lastEntryText(m); got != "Provider compaction unavailable · Using local summary" {
 			t.Fatalf("fallback marker = %q", got)
 		}
 	})
@@ -421,7 +421,7 @@ func TestCompactingQuitKeyDoubleCtrlC(t *testing.T) {
 	if !m.run.compactionQuitRequested {
 		t.Fatalf("compactionQuitRequested should be set after first Ctrl+C")
 	}
-	if got := lastEntryText(m); !strings.Contains(got, "Compaction is in progress; press Ctrl+C again to quit.") {
+	if got := lastEntryText(m); !strings.Contains(got, "Compacting · Ctrl+C again to quit") {
 		t.Fatalf("expected double Ctrl+C notice, got: %q", got)
 	}
 
@@ -447,5 +447,53 @@ func TestCompactionFailureIsOneTaskNotice(t *testing.T) {
 	m.recordTaskFailure("exec", "unknown")
 	if len(m.entries) != 1 || !strings.Contains(lastEntryText(m), "planning-model") || !strings.Contains(lastEntryText(m), "validation_error") {
 		t.Fatalf("failure entries: %#v", m.entries)
+	}
+}
+
+func TestPendingCommandUpdatesOnlyItsOwnLine(t *testing.T) {
+	m := newTUIModel(nil, nil, "session")
+	m.width, m.height = 100, 28
+	m.updateLayout()
+	_, cmd := m.handleSlashCommand("/compact")
+	if cmd == nil || len(m.entries) != 1 {
+		t.Fatal("missing progress line")
+	}
+	progress := m.entries[0]
+	cancelID := m.addSystemEntry("Cancelling queued task")
+	discardID := m.addSystemEntry("Discarding paused task")
+	m.addSystemEntry("Unrelated event")
+	m.Update(taskDiscardedMsg{entryID: discardID, err: errString("database locked")})
+	m.Update(queuedTurnCancelledMsg{entryID: cancelID, executionID: "queued"})
+	m.Update(compactDoneMsg{entryID: progress.ID, sessionID: m.sessionID, result: core.CompactionResult{Compacted: true, Turns: 2, Before: 24000, After: 8000}})
+	want := []string{"Compacted · 24k → 8k · Local", "Queued task cancelled", "Discard failed: database locked", "Unrelated event"}
+	if len(m.entries) != len(want) || m.entries[0].ID != progress.ID {
+		t.Fatalf("unexpected entries: %+v", m.entries)
+	}
+	for i, text := range want {
+		if m.entries[i].Text != text {
+			t.Errorf("entry %d: %q, want %q", i, m.entries[i].Text, text)
+		}
+	}
+	view := m.View().Content
+	if strings.Contains(view, "Compacting") || !strings.Contains(view, "Compacted") {
+		t.Fatal("stale progress in rendered transcript")
+	}
+	m.Update(compactDoneMsg{entryID: progress.ID, sessionID: m.sessionID, bindingGeneration: m.bindingGeneration + 1})
+	if m.entries[0].Text != want[0] || len(m.entries) != len(want) {
+		t.Fatal("stale completion changed transcript")
+	}
+}
+
+func TestManualCompactionSettlesOnce(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{{nil, "Nothing to compact"}, {errString("model returned an empty summary: private text"), "Compact failed: model returned an empty summary."}} {
+		m := newTUIModel(nil, nil, "session")
+		m.handleSlashCommand("/compact")
+		m.Update(compactDoneMsg{entryID: m.entries[0].ID, err: tc.err, sessionID: m.sessionID})
+		if len(m.entries) != 1 || m.entries[0].Text != tc.want {
+			t.Fatal(m.entries)
+		}
 	}
 }

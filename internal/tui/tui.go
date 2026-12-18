@@ -188,6 +188,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		}
 	}()
 	defer model.cancelMCPAuthentication(false)
+	defer model.modals.close()
 
 	// Always restore terminal state (disable mouse tracking, leave alt screen, show cursor, reset attributes)
 	// even if an unexpected panic or error occurs during execution.
@@ -215,6 +216,9 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 
 	if _, err := program.Run(); err != nil {
 		return fmt.Errorf("run TUI: %w", err)
+	}
+	if model.switchRequest != nil {
+		return model.switchRequest
 	}
 	return nil
 }

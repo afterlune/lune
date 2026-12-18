@@ -425,7 +425,7 @@ func (m *tuiModel) renderAgentsPanel(width int) string {
 			lines = append(lines, "Output: "+sanitizeAndTruncateLine(strings.Join(strings.Fields(entry.Text), " "), max(12, width-14)))
 		}
 		lines = append(lines, "")
-		lines = append(lines, styleTextMuted().Render("backspace/← list · esc close"))
+		lines = append(lines, styleTextMuted().Render("← list · Esc close"))
 	} else {
 		lines = append(lines, lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.AccentBlue)).Render(fmt.Sprintf("Agents · %d", len(ids))))
 		lines = append(lines, styleTextMuted().Render("Select an agent to inspect its live context and usage."))
@@ -458,10 +458,10 @@ func (m *tuiModel) renderAgentsPanel(width int) string {
 			}
 		}
 		if len(ids) == 0 {
-			lines = append(lines, styleTextMuted().Render("No agents in this session."))
+			lines = append(lines, styleTextMuted().Render("No agents"))
 		}
 		lines = append(lines, "")
-		lines = append(lines, styleTextMuted().Render("↑/↓ navigate · enter details · esc close"))
+		lines = append(lines, styleTextMuted().Render("↑↓ select · Enter details · Esc close"))
 	}
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }

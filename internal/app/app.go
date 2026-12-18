@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 	"github.com/afterlune/lune/internal/cli"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/modelauth"
+	"github.com/afterlune/lune/internal/resume"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/toolchains"
 	"github.com/afterlune/lune/internal/tui"
@@ -36,7 +38,7 @@ func Run() error {
 }
 
 // RunWithStreams executes the application with custom arguments and streams.
-func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (runErr error) {
+func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "web" {
 		return runWeb(args[1:], stdout, stderr)
 	}
@@ -72,10 +74,26 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 		workspace = cwd
 	}
 
+	if flags.Resume {
+		var target resume.Target
+		if flags.SessionID == "" && !flags.ForceCLI && (flags.ForceTUI || useTUI(stdin, stdout)) {
+			target, err = tui.PickSession(workspace, flags.ResumeAll, stdin, stdout)
+		} else {
+			target, err = resume.Lookup(context.Background(), workspace, flags.ResumeAll, flags.SessionID, stdout, stderr)
+		}
+		if err != nil || target.ID == "" {
+			return err
+		}
+		workspace, flags.SessionID = target.Workspace, target.ID
+		if !flags.ForceCLI && !flags.ForceTUI && !isTerminal(stdin) {
+			return errors.New("resuming a session requires a terminal or explicit --cli")
+		}
+	}
+
 	// Read standard input if piped (non-terminal), unless interactive --cli or --tui
 	// was explicitly requested without a positional prompt.
 	var pipedInput string
-	if (!flags.ForceCLI && !flags.ForceTUI) || flags.Prompt != "" {
+	if !flags.Resume && ((!flags.ForceCLI && !flags.ForceTUI) || flags.Prompt != "") {
 		var err error
 		pipedInput, err = readPipedStdin(stdin)
 		if err != nil {
@@ -109,6 +127,44 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 		}
 	}
 
+	// Reuse the reader so a workspace handoff cannot discard buffered CLI lines.
+	var input io.Reader
+	if stdin != nil {
+		input = stdin
+		if !interactive {
+			input = bufio.NewReader(stdin)
+		}
+	}
+	var fallback *resume.Target
+	for {
+		err = runWorkspace(flags, workspace, effectivePrompt, interactive, input, stdout, stderr)
+		var change *resume.Switch
+		if errors.As(err, &change) {
+			fallback = &change.From
+			flags.ModelProfile, flags.PermissionMode, flags.PlanMode = "", "", false
+			flags.Resume = true
+			workspace, flags.SessionID = change.To.Workspace, change.To.ID
+			continue
+		}
+		if err != nil && fallback != nil {
+			fmt.Fprintf(stderr, "Cannot resume in %q: %v. Restoring previous workspace.\n", workspace, err)
+			workspace, flags.SessionID = fallback.Workspace, fallback.ID
+			fallback = nil
+			continue
+		}
+		return err
+	}
+}
+
+func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive bool, input io.Reader, stdout, stderr io.Writer) (runErr error) {
+	var err error
+	if flags.Resume && flags.SessionID != "" {
+		// Avoid creating an empty workspace if a mount disappeared while browsing.
+		if _, err := os.Stat(filepath.Join(workspace, ".lune", "sessions.db")); err != nil {
+			return err
+		}
+	}
+	isOneShot := effectivePrompt != ""
 	if interactive {
 		logPath, err := tuiAgentLogPath(workspace)
 		if err != nil {
@@ -151,7 +207,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 			if !interactive {
 				return errors.New("no model is connected; run lune in a terminal and use /login, or configure a provider in config.json")
 			}
-			notice, setupErr := tui.RunModelSetup(connections, stdin, stdout)
+			notice, setupErr := tui.RunModelSetup(connections, input, stdout)
 			if setupErr != nil || notice == "" {
 				return setupErr
 			}
@@ -210,6 +266,15 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 	if isOneShot {
 		return runOneShot(client, effectivePrompt, flags, stdout, stderr)
 	}
+	if flags.Resume && flags.SessionID != "" {
+		saved, err := client.GetSession(context.Background(), flags.SessionID)
+		if err != nil {
+			return fmt.Errorf("open saved session: %w", err)
+		}
+		if saved.Archived || saved.Workspace != client.Workspace() {
+			return errors.New("session is no longer available in this workspace")
+		}
+	}
 	if flags.PermissionMode == "" {
 		if err := client.SetPermissionMode(core.PermissionWorkspace); err != nil {
 			return fmt.Errorf("set default terminal permission mode: %w", err)
@@ -232,7 +297,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 			ModelProfile:          flags.ModelProfile,
 			PermissionMode:        flags.PermissionMode,
 			PlanMode:              flags.PlanMode,
-			Input:                 stdin,
+			Input:                 input,
 			Output:                stdout,
 		})
 	}
@@ -242,7 +307,7 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) (ru
 		ModelProfile:   flags.ModelProfile,
 		PermissionMode: flags.PermissionMode,
 		PlanMode:       flags.PlanMode,
-		Stdin:          stdin,
+		Stdin:          input,
 		Stdout:         stdout,
 		Stderr:         stderr,
 	})

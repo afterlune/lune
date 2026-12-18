@@ -117,12 +117,12 @@ func (p *orchestratorPicker) actions() []string {
 
 func (m *tuiModel) openOrchestrator() (tea.Model, tea.Cmd) {
 	if m.client == nil || m.taskBusy() || m.hasPausedTask() || m.activeCardKind() != cardNone {
-		m.addSystemEntry("Finish the current interaction before changing Orchestrator.")
+		m.addSystemEntry("Finish the pending interaction first")
 		return m, nil
 	}
 	p := &orchestratorPicker{draft: m.orchestrator, profiles: m.client.ListModelProfiles(), defaults: m.client.ProjectContextDefaults()}
 	if len(p.profiles) == 0 {
-		m.addSystemEntry("No model profiles are configured.")
+		m.addSystemEntry("No model profiles")
 		return m, nil
 	}
 	if saved, err := m.client.GetSession(context.Background(), m.sessionID); err == nil {
@@ -483,9 +483,9 @@ func (m *tuiModel) applyOrchestrator(enable bool) {
 	m.saveLastSessionDefaults()
 	m.refreshMainContextWindow()
 	if enable {
-		m.addSystemEntry("Orchestrator enabled.")
+		m.addSystemEntry("Orchestrator on")
 	} else {
-		m.addSystemEntry("Orchestrator disabled. Restored single-model settings.")
+		m.addSystemEntry("Orchestrator off · Single model restored")
 	}
 }
 
@@ -649,7 +649,7 @@ func renderOrchestrator(m *tuiModel, width int) string {
 		if p.err != "" {
 			lines = append(lines, styleTextMuted().Render(clean(p.err)))
 		}
-		lines = append(lines, styleTextMuted().Render(clean("enter save · esc cancel · empty restores default")))
+		lines = append(lines, styleTextMuted().Render(clean("Enter save · Esc cancel · Empty resets")))
 		return renderCardSurface(panelCardStyle(width), strings.Join(lines, "\n"))
 	}
 	lines = append(lines, "")
@@ -657,6 +657,6 @@ func renderOrchestrator(m *tuiModel, width int) string {
 	if width >= orchestratorWideWidth {
 		lines = append(lines, styleTextMuted().Render(clean("dim values inherit the session or project default")))
 	}
-	lines = append(lines, styleTextMuted().Render(clean("↑↓ row · ←→ field · enter edit · r reset · ctrl+s save · esc cancel")))
+	lines = append(lines, styleTextMuted().Render(clean("↑↓ row · ←→ field · Enter edit · R reset · Ctrl+S save · Esc cancel")))
 	return renderCardSurface(panelCardStyle(width), strings.Join(lines, "\n"))
 }

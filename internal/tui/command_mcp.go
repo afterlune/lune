@@ -72,7 +72,7 @@ func (m *tuiModel) handleMCPServerPickerKeyPress(keyStr string) (tea.Model, tea.
 
 func (m *tuiModel) startMCPAuthentication(name string) tea.Cmd {
 	if m.modals.mcp.authCancel != nil {
-		m.addSystemEntry("An MCP authorization is already in progress. Press Esc to cancel it first.")
+		m.addSystemEntry("Authorizing MCP · Esc cancel")
 		return nil
 	}
 	if m.modals.mcp.authRunner == nil {
@@ -100,7 +100,7 @@ func (m *tuiModel) cancelMCPAuthentication(report bool) {
 	m.modals.mcp.authCancel = nil
 	m.modals.mcp.authName = ""
 	if report {
-		m.addSystemEntry(fmt.Sprintf("Cancelled MCP authorization for `%s`.", name))
+		m.addSystemEntry(fmt.Sprintf("MCP · `%s` authorization cancelled", name))
 	}
 	m.updateLayout()
 }
@@ -165,7 +165,7 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 		if err := m.client.EnableMCPServer(name); err != nil {
 			m.addSystemEntry(fmt.Sprintf("Failed to enable MCP server `%s`: %v", name, err))
 		} else {
-			m.addSystemEntry(fmt.Sprintf("MCP server `%s` enabled and tools registered.", name))
+			m.addSystemEntry(fmt.Sprintf("MCP · `%s` enabled", name))
 		}
 	case "disable":
 		if m.taskBusy() {
@@ -179,7 +179,7 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 		if err := m.client.DisableMCPServer(name); err != nil {
 			m.addSystemEntry(fmt.Sprintf("Failed to disable MCP server `%s`: %v", name, err))
 		} else {
-			m.addSystemEntry(fmt.Sprintf("MCP server `%s` disabled and disconnected.", name))
+			m.addSystemEntry(fmt.Sprintf("MCP · `%s` disabled", name))
 		}
 	case "auth":
 		if m.taskBusy() {
@@ -190,7 +190,6 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 			return m.openMCPServerPicker("auth")
 		}
 		name := parts[2]
-		m.addSystemEntry(fmt.Sprintf("Authenticating MCP server `%s`; complete the browser flow or press Esc to cancel.", name))
 		return m, m.startMCPAuthentication(name)
 	default:
 		m.addSystemEntry(fmt.Sprintf("Unknown MCP subcommand `%s`. Usage: `/mcp [list|enable|disable|auth]`", subcommand))

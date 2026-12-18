@@ -111,7 +111,7 @@ func handleCoreCLIMCP(client cliCore, line string, stdout, stderr io.Writer) {
 			fmt.Fprintf(stderr, "error: enable MCP server %q: %s\n", cleanCLIInlineText(name), cleanCLIInlineText(err.Error()))
 			return
 		}
-		fmt.Fprintf(stdout, "MCP server %q enabled.\n", cleanCLIInlineText(name))
+		fmt.Fprintf(stdout, "MCP · %q enabled\n", cleanCLIInlineText(name))
 	case "disable":
 		if len(fields) < 3 {
 			fmt.Fprintln(stderr, "usage: /mcp disable <server-name>")
@@ -122,7 +122,7 @@ func handleCoreCLIMCP(client cliCore, line string, stdout, stderr io.Writer) {
 			fmt.Fprintf(stderr, "error: disable MCP server %q: %s\n", cleanCLIInlineText(name), cleanCLIInlineText(err.Error()))
 			return
 		}
-		fmt.Fprintf(stdout, "MCP server %q disabled.\n", cleanCLIInlineText(name))
+		fmt.Fprintf(stdout, "MCP · %q disabled\n", cleanCLIInlineText(name))
 	case "auth":
 		if len(fields) < 3 {
 			fmt.Fprintln(stderr, "usage: /mcp auth <server-name>")
@@ -133,7 +133,7 @@ func handleCoreCLIMCP(client cliCore, line string, stdout, stderr io.Writer) {
 			fmt.Fprintf(stderr, "error: authenticate MCP server %q: %s\n", cleanCLIInlineText(name), cleanCLIInlineText(err.Error()))
 			return
 		}
-		fmt.Fprintf(stdout, "MCP server %q authentication completed.\n", cleanCLIInlineText(name))
+		fmt.Fprintf(stdout, "MCP · %q authorized\n", cleanCLIInlineText(name))
 	default:
 		fmt.Fprintf(stderr, "Unknown MCP subcommand %q. Usage: /mcp [list|enable|disable|auth]\n", cleanCLIInlineText(subcommand))
 	}

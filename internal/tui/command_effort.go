@@ -34,7 +34,7 @@ func normalizeReasoningEffort(raw string) (string, bool) {
 // openEffortPicker opens the interactive reasoning-effort selector.
 func (m *tuiModel) openEffortPicker() {
 	if card := m.activeCardKind(); card != cardNone && card != cardEffort {
-		m.addSystemEntry("Reasoning effort picker can only be opened after the pending interaction is resolved.")
+		m.addSystemEntry("Finish the pending interaction first")
 		return
 	}
 	current := m.currentReasoningEffort()
@@ -85,7 +85,7 @@ func (m *tuiModel) applyReasoningEffort(value string) (tea.Model, tea.Cmd) {
 	}
 	m.reasoningEffort = value
 	m.saveLastSessionDefaults()
-	m.addSystemEntry(fmt.Sprintf("Reasoning effort set to `%s`.", value))
+	m.addSystemEntry(fmt.Sprintf("Effort · `%s`", value))
 	m.updateLayout()
 	return m, nil
 }

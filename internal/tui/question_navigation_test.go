@@ -67,7 +67,7 @@ func TestQuestionNavigationKeepsIndependentDrafts(t *testing.T) {
 		t.Fatal("pending-request refresh discarded the current drafts")
 	}
 	view := ansi.Strip(renderQuestionPanel(q, 120))
-	if !strings.Contains(view, "←/→ switch question") || !strings.Contains(view, "Question 1/3 (3 unanswered)") {
+	if !strings.Contains(view, "←→ question") || !strings.Contains(view, "Question 1/3 (3 unanswered)") {
 		t.Fatalf("navigation and confirmation status are missing:\n%s", view)
 	}
 }

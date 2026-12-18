@@ -36,10 +36,10 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 		m.reconcileQueue(state, "")
 		switch state.Task.Status {
 		case core.TaskRunning, core.TaskQueued:
-			m.addSystemEntry("Plan mode can only be changed after the current and queued tasks finish.")
+			m.addSystemEntry("Finish pending tasks first")
 			return m, nil
 		case core.TaskPaused:
-			m.addSystemEntry("Plan mode can only be changed after paused tasks are resumed or discarded.")
+			m.addSystemEntry("Resume or discard paused tasks first")
 			return m, nil
 		}
 		if m.run.submissionsInFlight == 0 {
@@ -47,15 +47,15 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 		}
 	}
 	if m.taskBusy() {
-		m.addSystemEntry("Plan mode can only be changed after the current and queued tasks finish.")
+		m.addSystemEntry("Finish pending tasks first")
 		return m, nil
 	}
 	if m.hasPausedTask() {
-		m.addSystemEntry("Plan mode can only be changed after paused tasks are resumed or discarded.")
+		m.addSystemEntry("Resume or discard paused tasks first")
 		return m, nil
 	}
 	if m.activeQuestion != nil || m.activeApproval != nil || m.activePlanReview != nil {
-		m.addSystemEntry("Plan mode can only be changed after the pending interaction is resolved.")
+		m.addSystemEntry("Finish the pending interaction first")
 		return m, nil
 	}
 
@@ -112,7 +112,7 @@ func (m *tuiModel) setSessionPermission(mode core.PermissionMode) {
 		return
 	}
 	m.permissionMode = mode
-	m.addSystemEntry(fmt.Sprintf("Permission mode set to %s.", mode))
+	m.addSystemEntry(fmt.Sprintf("Permissions · %s", mode))
 }
 
 // handleToolchainsCommand handles the /toolchains command.
@@ -252,7 +252,7 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				m.currentModelProfile = targetProfile
 				m.refreshMainContextWindow()
 				m.saveLastSessionDefaults()
-				m.addSystemEntry(fmt.Sprintf("Model `%s` will be used when the session starts with your first message.", label))
+				m.addSystemEntry(fmt.Sprintf("Model · `%s`", label))
 				m.updateLayout()
 				return m, nil
 			}
@@ -274,7 +274,7 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				m.currentModel = m.client.ModelForSession(context.Background(), m.sessionID)
 				m.refreshMainContextWindow()
 				m.saveLastSessionDefaults()
-				m.addSystemEntry(fmt.Sprintf("Active model switched to `%s`.", m.currentModelDisplayName()))
+				m.addSystemEntry(fmt.Sprintf("Model · `%s`", m.currentModelDisplayName()))
 				m.updateLayout()
 			}
 		} else {

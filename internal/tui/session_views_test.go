@@ -249,7 +249,7 @@ func TestSessionsModalInteractions(t *testing.T) {
 	}
 	// Verify view rendering
 	viewStr := ansi.Strip(m.View().Content)
-	if !strings.Contains(viewStr, "Switch Session") || !strings.Contains(viewStr, "Frontend UI feature") || !strings.Contains(viewStr, "• active") {
+	if !strings.Contains(viewStr, "Resume") || !strings.Contains(viewStr, "Frontend UI feature") || !strings.Contains(viewStr, "•") {
 		t.Fatalf("expected modal view with session details, got:\n%s", viewStr)
 	}
 
@@ -523,7 +523,7 @@ func TestToolPagerModalInteractions(t *testing.T) {
 	if m.modals.toolPager.open {
 		t.Fatalf("expected toolPagerOpen to be false when no tools exist")
 	}
-	if len(m.entries) == 0 || !strings.Contains(m.entries[len(m.entries)-1].Text, "No tool executions in current session.") {
+	if len(m.entries) == 0 || !strings.Contains(m.entries[len(m.entries)-1].Text, "No tool executions") {
 		t.Fatalf("expected 'No tool executions' system entry, got %v", m.entries)
 	}
 

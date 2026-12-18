@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/filemention"
+	"github.com/afterlune/lune/internal/resume"
 	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/settings"
 )
@@ -26,6 +27,7 @@ const (
 )
 
 type tuiModel struct {
+	switchRequest    *resume.Switch
 	spinner          spinnerState
 	modelConnections ModelConnections
 	connectionScreen *connectionScreen

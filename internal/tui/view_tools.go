@@ -390,7 +390,7 @@ func renderToolEntry(entry TranscriptEntry, width int) string {
 	output := strings.TrimSpace(entry.ToolOutput)
 	if output == "" {
 		if entry.ToolRunning {
-			bodyLines = append(bodyLines, "  "+styleTextMuted().Render("└ Running..."))
+			bodyLines = append(bodyLines, "  "+styleTextMuted().Render("└ Running"))
 			return header + "\n" + strings.Join(bodyLines, "\n")
 		}
 		if entry.ToolExpanded {
@@ -781,7 +781,7 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 			if durStr != "" {
 				label = fmt.Sprintf("Thinking... (%s)", durStr)
 			} else {
-				label = "Thinking..."
+				label = "Thinking"
 			}
 		} else {
 			if durStr != "" {
@@ -927,7 +927,7 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 		output := strings.TrimSpace(entry.ToolOutput)
 		if output == "" {
 			if entry.ToolRunning {
-				detailLines = append(detailLines, "  "+styleTextMuted().Render("└ Running..."))
+				detailLines = append(detailLines, "  "+styleTextMuted().Render("└ Running"))
 				return strings.Join(detailLines, "\n")
 			}
 			if entry.ToolExpanded {

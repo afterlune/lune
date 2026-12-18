@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/url"
@@ -12,26 +13,48 @@ import (
 
 const currentSchemaVersion = 16
 
-func Open(path string) (*Store, error) {
+// ReadIndex never initializes or migrates the database.
+func ReadIndex(ctx context.Context, path, workspace string) ([]IndexEntry, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve session database path: %w", err)
 	}
+	db, err := openDatabase(absolute, url.Values{"mode": {"ro"}})
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	return (&Store{db: db}).ListIndex(ctx, workspace, false)
+}
+
+func openDatabase(absolute string, params url.Values) (*sql.DB, error) {
 	filePath := filepath.ToSlash(absolute)
 	if filepath.VolumeName(absolute) != "" {
 		filePath = "/" + filePath
 	}
-	params := url.Values{}
-	params.Set("_busy_timeout", "5000")
-	params.Set("_journal_mode", "WAL")
-	params.Set("_synchronous", "FULL")
-	params.Set("_txlock", "immediate")
 	fileURL := url.URL{Scheme: "file", Path: filePath, RawQuery: params.Encode()}
 	db, err := sql.Open("sqlite", fileURL.String())
 	if err != nil {
 		return nil, fmt.Errorf("open session database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+func Open(path string) (*Store, error) {
+	params := url.Values{}
+	params.Set("_busy_timeout", "5000")
+	params.Set("_journal_mode", "WAL")
+	params.Set("_synchronous", "FULL")
+	params.Set("_txlock", "immediate")
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("resolve session database path: %w", err)
+	}
+	db, err := openDatabase(absolute, params)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		_ = db.Close()

@@ -10,106 +10,6 @@ import (
 	"github.com/afterlune/lune/internal/terminaltext"
 )
 
-// renderSessionsModal renders the interactive floating session switcher modal.
-func renderSessionsModal(m *tuiModel, width int) string {
-	th := activeTheme()
-	cardStyle := panelCardStyle(width)
-
-	var lines []string
-
-	total := len(m.modals.sessions.items)
-	filteredCount := len(m.modals.sessions.filtered)
-	countInfo := ""
-	if m.modals.sessions.filter != "" {
-		countInfo = fmt.Sprintf(" (%d/%d)", filteredCount, total)
-	} else if total > 0 {
-		countInfo = fmt.Sprintf(" (%d)", total)
-	}
-
-	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.AccentBlue)).
-		Render("Switch Session") + styleTextMuted().Render(countInfo)
-	lines = append(lines, title)
-
-	filterLabel := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Render("Filter: ")
-	var filterVal string
-	if m.modals.sessions.filter == "" {
-		filterVal = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextMuted)).Italic(true).Render("type to filter...")
-	} else {
-		filterVal = lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Bold(true).Render(m.modals.sessions.filter)
-	}
-	lines = append(lines, filterLabel+filterVal)
-	lines = append(lines, "")
-
-	if filteredCount == 0 {
-		lines = append(lines, "  "+styleTextMuted().Render("No matching sessions found."))
-	} else {
-		maxVisible := 8
-		startIdx := 0
-		if m.modals.sessions.index >= maxVisible {
-			startIdx = m.modals.sessions.index - maxVisible + 1
-		}
-		endIdx := min(filteredCount, startIdx+maxVisible)
-
-		availWidth := max(20, width-4)
-		// marker (2) + shortID (12) + 2 spaces + titleWidth + 2 spaces + time (10) = 28 + titleWidth
-		baseTitleWidth := max(10, availWidth-28)
-
-		for i := startIdx; i < endIdx; i++ {
-			s := m.modals.sessions.filtered[i]
-			marker := "  "
-			if i == m.modals.sessions.index {
-				marker = "› "
-			}
-			shortID := s.ID
-			if len(shortID) > 12 {
-				shortID = shortID[:12]
-			}
-			currentBadge := ""
-			if s.ID == m.sessionID {
-				currentBadge = " • active"
-			}
-			title := sessionDisplayTitle(s)
-			timeStr := formatRelativeTime(s.UpdatedAt)
-
-			rowTitleWidth := max(8, baseTitleWidth-lipgloss.Width(currentBadge))
-			truncTitle := sanitizeAndTruncateLine(title, rowTitleWidth)
-			titlePad := max(0, rowTitleWidth-lipgloss.Width(truncTitle))
-			paddedTitle := truncTitle + strings.Repeat(" ", titlePad)
-
-			if i == m.modals.sessions.index {
-				raw := fmt.Sprintf("%s%-12s  %s%s  %-10s", marker, shortID, paddedTitle, currentBadge, timeStr)
-				pad := max(0, availWidth-lipgloss.Width(raw))
-				lines = append(lines, styleSelectedRow().Render(raw+strings.Repeat(" ", pad)))
-			} else {
-				idStyled := lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Render(fmt.Sprintf("%-12s", shortID))
-				titleStyled := styleTextPrimary().Render(paddedTitle)
-				timeStyled := styleTextMuted().Render(fmt.Sprintf("%-10s", timeStr))
-				badgeStyled := ""
-				if currentBadge != "" {
-					badgeStyled = lipgloss.NewStyle().Foreground(lipgloss.Color(th.SuccessGreen)).Bold(true).Render(currentBadge)
-				}
-				lines = append(lines, fmt.Sprintf("%s%s  %s%s  %s", marker, idStyled, titleStyled, badgeStyled, timeStyled))
-			}
-		}
-	}
-
-	if m.modals.sessions.confirmDelete {
-		lines = append(lines, "")
-		warn := lipgloss.NewStyle().Foreground(lipgloss.Color(th.WarningAmber)).Bold(true).
-			Render(fmt.Sprintf("Delete session %s? (y to confirm · n/esc to cancel)", truncateString(m.modals.sessions.deletingID, 16)))
-		lines = append(lines, "  "+warn)
-	}
-
-	lines = append(lines, "")
-	hint := "↑/↓ navigate · enter select · ctrl+d/del delete · esc close"
-	if m.modals.sessions.deleteMode {
-		hint = "↑/↓ navigate · enter choose session to delete · y confirm · n/esc cancel · esc close"
-	}
-	lines = append(lines, styleTextMuted().Render(hint))
-
-	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
-}
-
 func renderThemePicker(m *tuiModel, width int) string {
 	th := activeTheme()
 	cardStyle := panelCardStyle(width)
@@ -125,7 +25,7 @@ func renderThemePicker(m *tuiModel, width int) string {
 			lines = append(lines, "  "+label)
 		}
 	}
-	lines = append(lines, "", styleTextMuted().Render("↑/↓ navigate · enter apply · esc cancel"))
+	lines = append(lines, "", styleTextMuted().Render("↑↓ select · Enter apply · Esc cancel"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 
@@ -151,7 +51,7 @@ func renderPermissionPicker(m *tuiModel, width int) string {
 			lines = append(lines, "  "+label)
 		}
 	}
-	lines = append(lines, "", styleTextMuted().Render("Read-only enforces isolation. Other Plan modes rely on instructions."), styleTextMuted().Render("↑↓ mode · ←→ permission · enter save · esc cancel"))
+	lines = append(lines, "", styleTextMuted().Render("Read-only enforces isolation. Other Plan modes rely on instructions."), styleTextMuted().Render("↑↓ mode · ←→ permission · Enter save · Esc cancel"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 
@@ -174,7 +74,7 @@ func renderMCPServerPicker(m *tuiModel, width int) string {
 			lines = append(lines, "  "+name)
 		}
 	}
-	lines = append(lines, "", styleTextMuted().Render("↑/↓ navigate · enter select · esc cancel"))
+	lines = append(lines, "", styleTextMuted().Render("↑↓ select · Enter confirm · Esc cancel"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 
@@ -205,13 +105,13 @@ func renderProcessPicker(m *tuiModel, width int) string {
 			lines = append(lines, "  "+row)
 		}
 	}
-	lines = append(lines, "", styleTextMuted().Render("↑/↓ navigate · enter select · esc cancel"))
+	lines = append(lines, "", styleTextMuted().Render("↑↓ select · Enter confirm · Esc cancel"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 
 func renderMCPAuthPanel(m *tuiModel, width int) string {
 	cardStyle := panelCardStyle(width)
-	content := fmt.Sprintf("Authorizing MCP server `%s`\nComplete the browser flow. Press Esc to cancel.", terminaltext.Sanitize(m.modals.mcp.authName))
+	content := fmt.Sprintf("Authorizing MCP server `%s`\nContinue in browser · Esc cancel", terminaltext.Sanitize(m.modals.mcp.authName))
 	return renderCardSurface(cardStyle, content)
 }
 
@@ -222,7 +122,7 @@ func renderToolPagerModal(m *tuiModel, width int) string {
 
 	indices := m.getToolEntryIndices()
 	if len(indices) == 0 {
-		return renderCardSurface(cardStyle, styleTextMuted().Render("No tool executions in current session."))
+		return renderCardSurface(cardStyle, styleTextMuted().Render("No tool executions"))
 	}
 
 	idx := m.modals.toolPager.index
@@ -333,7 +233,7 @@ func renderToolPagerModal(m *tuiModel, width int) string {
 		}
 		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Bold(true).Render(mark+" "+m.input.copyFeedback))
 	} else {
-		hint := styleTextMuted().Render("↑/↓ scroll · pgup/pgdn · [/] switch tool · c copy · esc/q close")
+		hint := styleTextMuted().Render("↑↓ scroll · [ ] tool · C copy · Esc close")
 		lines = append(lines, hint)
 	}
 
@@ -353,7 +253,7 @@ func renderDiffModal(m *tuiModel, width int) string {
 
 	if len(m.modals.diff.files) == 0 {
 		emptyLine := styleTextMuted().Italic(true).Render("No git changes detected in workspace.")
-		hint := styleTextMuted().Render("esc/q/ctrl+d close")
+		hint := styleTextMuted().Render("Esc close")
 		return renderCardSurface(cardStyle, emptyLine+"\n\n"+hint)
 	}
 
@@ -465,7 +365,7 @@ func renderDiffModal(m *tuiModel, width int) string {
 		}
 		lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Bold(true).Render(mark+" "+m.input.copyFeedback))
 	} else {
-		hint := styleTextMuted().Render("1-9 jump · [/] or tab switch · c copy · esc/q close")
+		hint := styleTextMuted().Render("1–9 jump · Tab switch · C copy · Esc close")
 		lines = append(lines, hint)
 	}
 
@@ -532,7 +432,7 @@ func renderShortcutsPanel(width int) string {
 		colsContent = col1 + "\n\n" + col2 + "\n\n" + col3
 	}
 
-	hint := styleTextMuted().Render("esc or ? to close")
+	hint := styleTextMuted().Render("Esc close")
 	panelContent := title + "\n\n" + colsContent + "\n\n" + hint
 
 	cardStyle := panelCardStyle(width)

@@ -43,7 +43,7 @@ func TestQuestionSubmissionRetainsAnswersAndRetriesWithoutDuplicates(t *testing.
 	if m.activeQuestion.currentDraft().Selected != 1 || m.activeQuestion.currentDraft().NoteText != "keep this note" || len(m.activeQuestion.confirmedAnswers()) != 1 {
 		t.Fatalf("refresh reset the submitting batch: %#v", m.activeQuestion)
 	}
-	if !strings.Contains(ansi.Strip(renderQuestionPanel(m.activeQuestion, 100)), "Submitting answers (1)") {
+	if !strings.Contains(ansi.Strip(renderQuestionPanel(m.activeQuestion, 100)), "Submitting") {
 		t.Fatal("submitting state is not visible")
 	}
 	m.Update(cmd()) // A missing runtime produces a real typed failure.
@@ -494,7 +494,7 @@ func TestActiveQuestionEscHierarchy(t *testing.T) {
 	}
 	mod, _ = m.Update(cmd())
 	m = mod.(*tuiModel)
-	if m.activeQuestion != nil || !strings.Contains(m.entries[len(m.entries)-1].Text, "No interrupted task to discard") {
+	if m.activeQuestion != nil || !strings.Contains(m.entries[len(m.entries)-1].Text, "No paused task") {
 		t.Fatalf("expected Esc to close the question after discard settled, got question=%+v entries=%+v", m.activeQuestion, m.entries)
 	}
 }

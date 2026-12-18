@@ -130,7 +130,7 @@ func TestQuestionPanelRendering(t *testing.T) {
 	if !strings.Contains(rendered, "整体代码审查  [Recommended]") {
 		t.Errorf("expected options list, got: %s", rendered)
 	}
-	if !strings.Contains(rendered, "tab to add notes | enter to confirm answer | esc to stop task") {
+	if !strings.Contains(rendered, "Tab notes · Enter confirm · Esc stop task") {
 		t.Errorf("expected question footer controls, got: %s", rendered)
 	}
 }
@@ -467,7 +467,7 @@ func TestFormatDuration(t *testing.T) {
 
 func TestWorkingIndicator(t *testing.T) {
 	working := ansi.Strip(renderWorking(40*time.Second, false))
-	if !strings.Contains(working, "Working (40s • esc to interrupt)") {
+	if !strings.Contains(working, "Working (40s • Esc interrupt)") {
 		t.Errorf("expected Working title, got: %s", working)
 	}
 	if strings.Contains(working, "\n") {
@@ -475,12 +475,12 @@ func TestWorkingIndicator(t *testing.T) {
 	}
 
 	thinking := ansi.Strip(renderWorking(15*time.Second, true))
-	if !strings.Contains(thinking, "Thinking (15s • esc to interrupt)") {
+	if !strings.Contains(thinking, "Thinking (15s • Esc interrupt)") {
 		t.Errorf("expected Thinking title, got: %s", thinking)
 	}
 
 	longer := ansi.Strip(renderWorking(1000*time.Second, false))
-	if !strings.Contains(longer, "Working (16m 40s • esc to interrupt)") {
+	if !strings.Contains(longer, "Working (16m 40s • Esc interrupt)") {
 		t.Errorf("expected Working 16m 40s, got: %s", longer)
 	}
 }
@@ -1033,7 +1033,7 @@ func TestShortcutsPanelRendering(t *testing.T) {
 	if !strings.Contains(strippedWide, "Toggle Plan mode") || !strings.Contains(strippedWide, "Switch permission mode") {
 		t.Errorf("expected Plan and permission shortcut entries, got: %s", strippedWide)
 	}
-	if !strings.Contains(strippedWide, "esc or ? to close") {
+	if !strings.Contains(strippedWide, "Esc close") {
 		t.Errorf("expected close hint, got: %s", strippedWide)
 	}
 
@@ -1982,7 +1982,7 @@ func TestWorkingStatusBandHasVerticalBreathingRoomAndKeepsCopyFeedback(t *testin
 	if statusRow <= 0 || statusRow+2 >= len(lines) {
 		t.Fatalf("unexpected working status row %d in %d-line frame", statusRow, len(lines))
 	}
-	if !strings.Contains(lines[statusRow], "esc to interrupt") {
+	if !strings.Contains(lines[statusRow], "Esc interrupt") {
 		t.Fatalf("row %d did not render working status: %q", statusRow, lines[statusRow])
 	}
 	if strings.TrimSpace(lines[statusRow-1]) != "" {
@@ -1999,7 +1999,7 @@ func TestWorkingStatusBandHasVerticalBreathingRoomAndKeepsCopyFeedback(t *testin
 	m.input.copyFeedback = "Copied 7 chars to host clipboard"
 	m.input.copyFeedbackExpiresAt = time.Now().Add(time.Minute)
 	linesWithCopy := strings.Split(ansi.Strip(m.View().Content), "\n")
-	if !strings.Contains(linesWithCopy[statusRow], "esc to interrupt") {
+	if !strings.Contains(linesWithCopy[statusRow], "Esc interrupt") {
 		t.Fatalf("copy feedback replaced working status row: %q", linesWithCopy[statusRow])
 	}
 	if !strings.Contains(linesWithCopy[statusRow+1], "Copied 7 chars") {
@@ -2017,7 +2017,7 @@ func TestWorkingStatusBandHasVerticalBreathingRoomAndKeepsCopyFeedback(t *testin
 	if overlayStatusRow != overlayComposerY-3 {
 		t.Fatalf("workingStatusRow with overlay = %d, want %d", overlayStatusRow, overlayComposerY-3)
 	}
-	if !strings.Contains(linesWithOverlay[overlayStatusRow], "esc to interrupt") {
+	if !strings.Contains(linesWithOverlay[overlayStatusRow], "Esc interrupt") {
 		t.Fatalf("row %d missing working status below overlay: %q", overlayStatusRow, linesWithOverlay[overlayStatusRow])
 	}
 }
@@ -2036,7 +2036,7 @@ func TestMouseSelectionAndCopyOnWorkingStatusLine(t *testing.T) {
 
 	statusRow := m.workingStatusRow(m.width - 4)
 	line := ansi.Strip(m.currentWorkingLine(m.width - 4))
-	target := "esc to interrupt"
+	target := "Esc interrupt"
 	byteIdx := strings.Index(line, target)
 	if byteIdx < 0 {
 		t.Fatalf("working line missing %q: %q", target, line)
@@ -2075,7 +2075,7 @@ func TestMouseSelectionAndCopyOnWorkingStatusLine(t *testing.T) {
 	if cmd == nil || copied != target || m.input.selectedText != target {
 		t.Fatalf("expected %q copied, got copied=%q selected=%q cmd=%v", target, copied, m.input.selectedText, cmd != nil)
 	}
-	if !strings.Contains(m.input.copyFeedback, "Copied 16 chars") {
+	if !strings.Contains(m.input.copyFeedback, fmt.Sprintf("Copied %d chars", len(target))) {
 		t.Fatalf("unexpected copy feedback: %q", m.input.copyFeedback)
 	}
 

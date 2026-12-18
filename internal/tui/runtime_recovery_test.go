@@ -408,13 +408,13 @@ func TestInterruptCheckpointCardAndBanner(t *testing.T) {
 
 	// Verify View does not render the modal lock banner
 	viewOutput := ansi.Strip(m.View().Content)
-	if strings.Contains(viewOutput, "send a message to continue in a new turn") {
+	if strings.Contains(viewOutput, "Send a message to continue") {
 		t.Errorf("expected View() not to render paused task banner, got:\n%s", viewOutput)
 	}
 
 	// Verify footer does not show paused task modal hint
 	footerText := ansi.Strip(renderFooter(m, 100))
-	if strings.Contains(footerText, "send a message to continue in a new turn") {
+	if strings.Contains(footerText, "Send a message to continue") {
 		t.Errorf("expected footer not to show paused task hint, got: %s", footerText)
 	}
 }
@@ -429,16 +429,16 @@ func TestActiveRecoveryCountdownAndShortcuts(t *testing.T) {
 		Selected:       0,
 	}
 	renderedActive := ansi.Strip(renderRecoveryPanel(recActive, 80))
-	if !strings.Contains(renderedActive, "Model Recovery Required") {
+	if !strings.Contains(renderedActive, "Model request paused") {
 		t.Errorf("expected title in recovery panel, got: %s", renderedActive)
 	}
-	if !strings.Contains(renderedActive, "Rate limit cool-down:") {
+	if !strings.Contains(renderedActive, "Rate limit ·") {
 		t.Errorf("expected cool-down countdown line, got: %s", renderedActive)
 	}
 	if !strings.Contains(renderedActive, "[") || !strings.Contains(renderedActive, "]") {
 		t.Errorf("expected countdown progress bar in recovery panel, got: %s", renderedActive)
 	}
-	if !strings.Contains(renderedActive, "1 retry") || !strings.Contains(renderedActive, "r / d quick action") {
+	if !strings.Contains(renderedActive, "R retry") || !strings.Contains(renderedActive, "Esc discard") {
 		t.Errorf("expected quick action hints in recovery panel, got: %s", renderedActive)
 	}
 
@@ -451,7 +451,7 @@ func TestActiveRecoveryCountdownAndShortcuts(t *testing.T) {
 		Selected:       0,
 	}
 	renderedElapsed := ansi.Strip(renderRecoveryPanel(recElapsed, 80))
-	if !strings.Contains(renderedElapsed, "Cool-down elapsed — Ready to resume execution") {
+	if !strings.Contains(renderedElapsed, "Ready to retry") {
 		t.Errorf("expected cool-down elapsed banner, got: %s", renderedElapsed)
 	}
 
@@ -495,7 +495,7 @@ func TestActiveToolRecoveryDetailsAndShortcuts(t *testing.T) {
 	}
 
 	rendered := ansi.Strip(renderToolRecoveryPanel(rec, 90))
-	if !strings.Contains(rendered, "Tool Failure Recovery Required") {
+	if !strings.Contains(rendered, "Tool failed") {
 		t.Errorf("expected title in modal, got: %s", rendered)
 	}
 	if !strings.Contains(rendered, "Tool: run_command") {
@@ -507,7 +507,7 @@ func TestActiveToolRecoveryDetailsAndShortcuts(t *testing.T) {
 	if !strings.Contains(rendered, "SyntaxError: Unexpected token") {
 		t.Errorf("expected error details in modal, got: %s", rendered)
 	}
-	if !strings.Contains(rendered, "1 / r retry") || !strings.Contains(rendered, "2 / s skip") || !strings.Contains(rendered, "esc stop") {
+	if !strings.Contains(rendered, "R retry") || !strings.Contains(rendered, "S skip") || !strings.Contains(rendered, "Esc stop") {
 		t.Errorf("expected quick action hints in modal, got: %s", rendered)
 	}
 

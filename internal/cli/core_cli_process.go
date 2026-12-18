@@ -33,7 +33,7 @@ func handleCoreCLIPS(runtime cliRuntime, stdout, stderr io.Writer) {
 		return
 	}
 	if len(commands) == 0 {
-		fmt.Fprintln(stdout, "No background processes in current session.")
+		fmt.Fprintln(stdout, "No background processes")
 		return
 	}
 	fmt.Fprintf(stdout, "Background Processes (%d):\n", len(commands))
@@ -87,7 +87,7 @@ func handleCoreCLIStop(runtime cliRuntime, line string, stdout, stderr io.Writer
 			}
 		}
 		if len(active) == 0 {
-			fmt.Fprintln(stdout, "No active background processes to stop.")
+			fmt.Fprintln(stdout, "No active processes")
 			return
 		}
 		var stopped []string

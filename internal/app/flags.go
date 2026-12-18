@@ -17,23 +17,28 @@ const AppVersion = "v0.1.0"
 
 // CLIFlags contains parsed command-line flags and prompt parameters.
 type CLIFlags struct {
-	Workspace      string
-	ModelProfile   string
-	PermissionMode core.PermissionMode
-	SessionID      string
-	PlanMode       bool
-	NoSandbox      bool
-	ForceTUI       bool
-	ForceCLI       bool
-	A2AListen      string
-	Help           bool
-	Version        bool
-	Prompt         string
+	Resume, ResumeAll bool
+	Workspace         string
+	ModelProfile      string
+	PermissionMode    core.PermissionMode
+	SessionID         string
+	PlanMode          bool
+	NoSandbox         bool
+	ForceTUI          bool
+	ForceCLI          bool
+	A2AListen         string
+	Help              bool
+	Version           bool
+	Prompt            string
 }
 
 // ParseFlags parses command line arguments (e.g. os.Args[1:]) into CLIFlags.
 func ParseFlags(args []string) (CLIFlags, error) {
 	var flags CLIFlags
+	if len(args) > 0 && args[0] == "resume" {
+		flags.Resume = true
+		args = args[1:]
+	}
 	var promptParts []string
 	passThrough := false
 
@@ -45,6 +50,10 @@ func ParseFlags(args []string) (CLIFlags, error) {
 			continue
 		}
 
+		if flags.Resume && arg == "--all" {
+			flags.ResumeAll = true
+			continue
+		}
 		if arg == "--" {
 			passThrough = true
 			continue
@@ -201,7 +210,14 @@ func ParseFlags(args []string) (CLIFlags, error) {
 		}
 	}
 
-	if len(promptParts) > 0 {
+	if flags.Resume {
+		if len(promptParts) > 1 || flags.SessionID != "" || flags.A2AListen != "" {
+			return flags, errors.New("usage: lune resume [--all] [id|prefix]")
+		}
+		if len(promptParts) == 1 {
+			flags.SessionID = promptParts[0]
+		}
+	} else if len(promptParts) > 0 {
 		flags.Prompt = strings.TrimSpace(strings.Join(promptParts, " "))
 	}
 
@@ -214,6 +230,7 @@ func PrintHelp(w io.Writer) {
 
 Usage:
   lune [flags] [prompt]
+  lune resume [--all] [id|prefix]       Resume in the original workspace
   lune web [--workspace DIR] [--no-open]  Start the embedded local Web interface
   lune migrate --state-dir <directory>  Back up and upgrade old execution storage
   lune migrate --user-data              Copy old user settings and credentials to ~/.lune

@@ -68,6 +68,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 
 	var cmds []tea.Cmd
 	switch event := msg.(type) {
+	case sessionsLoadedMsg:
+		return m.sessionsLoaded(event)
 	case tea.MouseClickMsg:
 		m.finishStreamReveal()
 		if event.Y >= 0 && event.Y < m.viewport.Height() {
@@ -436,12 +438,12 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.usage.resetCompaction()
 		switch {
 		case msg.err != nil:
-			m.addSystemEntry("Compact failed: " + model.CompactionFailureReason(msg.err) + ".")
+			m.finishSystemEntry(msg.entryID, "Compact failed: "+model.CompactionFailureReason(msg.err)+".")
 		case msg.result.Compacted && msg.result.Turns > 0:
 			m.usage.applyCompactResult(msg.result.After)
-			m.addSystemEntry(formatManualCompactionResult(msg.result))
+			m.finishSystemEntry(msg.entryID, formatManualCompactionResult(msg.result))
 		default:
-			m.addSystemEntry("No older conversation to compact.")
+			m.finishSystemEntry(msg.entryID, "Nothing to compact")
 		}
 		m.updateLayout()
 		return m, nil
@@ -458,7 +460,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if msg.err != nil {
 			m.addSystemEntry(fmt.Sprintf("Failed to authenticate MCP server `%s`: %v", msg.name, msg.err))
 		} else {
-			m.addSystemEntry(fmt.Sprintf("MCP server `%s` authorized successfully.", msg.name))
+			m.addSystemEntry(fmt.Sprintf("MCP · `%s` authorized", msg.name))
 		}
 		m.updateLayout()
 		return m, nil
@@ -476,7 +478,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			m.addSystemEntry("Failed to bind forked session runtime: " + err.Error())
 			return m, nil
 		}
-		m.addSystemEntry("Forked into new session: " + msg.session.ID)
+		m.addSystemEntry("Forked · " + msg.session.ID)
 		return m, m.subscribeRuntimeEvents()
 
 	case planImplementedMsg:
@@ -521,7 +523,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 		m.run.discardInFlight = false
 		if msg.err != nil {
-			m.addSystemEntry("Discard failed: " + msg.err.Error())
+			m.finishSystemEntry(msg.entryID, "Discard failed: "+msg.err.Error())
 			m.updateLayout()
 			return m, nil
 		}
@@ -537,11 +539,11 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		m.run.compactionQuitRequested = false
 		m.usage.resetCompaction()
 		if !msg.discarded {
-			m.addSystemEntry("No interrupted task to discard.")
+			m.finishSystemEntry(msg.entryID, "No paused task")
 		} else if msg.source == discardSourceModelRecovery {
-			m.addSystemEntry("Model recovery discarded.")
+			m.finishSystemEntry(msg.entryID, "Model recovery discarded")
 		} else {
-			m.addSystemEntry("Paused task discarded.")
+			m.finishSystemEntry(msg.entryID, "Paused task discarded")
 		}
 		m.updateLayout()
 		return m, nil

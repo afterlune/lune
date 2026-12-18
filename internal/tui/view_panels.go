@@ -94,7 +94,7 @@ func renderQuestionPanel(q *ActiveQuestion, width int) string {
 	qItem := q.Request.Questions[currIdx]
 	meta := styleTextMuted().Render(fmt.Sprintf("Question %d/%d (%d unanswered)", currIdx+1, total, unanswered))
 	if q.Submitting {
-		meta = styleTextMuted().Render(fmt.Sprintf("Submitting answers (%d)…", confirmed))
+		meta = styleTextMuted().Render("Submitting")
 	}
 	title := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().AccentSoft)).Bold(true).Render(terminaltext.Sanitize(qItem.Question))
 
@@ -125,18 +125,18 @@ func renderQuestionPanel(q *ActiveQuestion, width int) string {
 		optionsRows = append(optionsRows, styleTextPrimary().Render(notesLine))
 	}
 
-	hintText := "↑/↓ select | tab to add notes | enter to confirm answer | esc to stop task"
+	hintText := "↑↓ select · Tab notes · Enter confirm · Esc stop task"
 	if draft.NotesOpen {
-		hintText = "tab to finish notes | enter to confirm answer | esc to close notes"
+		hintText = "Tab finish notes · Enter confirm · Esc close notes"
 	} else if len(qItem.Options) > 0 && draft.Selected == len(qItem.Options) {
-		hintText = "enter to confirm custom answer | esc clears answer, again stops task"
+		hintText = "Enter confirm · Esc clear · Esc again stops task"
 	}
 	if total > 1 {
-		hintText = "←/→ switch question | " + hintText
+		hintText = "←→ question · " + hintText
 	}
 	hint := styleTextMuted().Render(ansi.Wrap(hintText, max(1, width-4), " "))
 	if q.Submitting {
-		hint = styleTextMuted().Render("Waiting for Core to accept answers…")
+		hint = ""
 	}
 	if q.Error != "" {
 		hint = lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().WarningAmber)).Render(terminaltext.Sanitize(q.Error)) + "\n" + hint
@@ -319,9 +319,9 @@ func renderEffortSlider(heading, current string, selected int, withDefault bool,
 	} else if current != "" || withDefault {
 		level += styleTextMuted().Render(" · current " + effortLabel(current))
 	}
-	hint := "←/→ adjust · 1–7 apply · enter apply · esc cancel"
+	hint := "←→ adjust · 1–7 apply · Enter apply · Esc cancel"
 	if withDefault {
-		hint = "←/→ adjust · 0 default · 1–7 select · enter next · ⌫ back · esc cancel"
+		hint = "←→ adjust · 0 default · 1–7 select · Enter next · ⌫ back · Esc cancel"
 	}
 	footer := styleTextMuted().Render(ansi.Wrap(hint, innerWidth, " "))
 	description := styleTextMuted().Render(ansi.Wrap(selectedOption.Description, innerWidth, " "))
@@ -348,7 +348,7 @@ func renderPlanReviewPanel(review *ActivePlanReview, width int) string {
 		{Label: "Keep discussing", Description: "Close review without implementing"},
 	}
 	rows := renderQuestionOptionRows(choices, review.Selected, max(1, width-4))
-	footer := styleTextMuted().Render(ansi.Wrap("1-3 / enter select · esc close review", max(1, width-4), " "))
+	footer := styleTextMuted().Render(ansi.Wrap("1–3 or Enter select · Esc close", max(1, width-4), " "))
 	content := title + "\n\n" + strings.Join(rows, "\n") + "\n\n" + footer
 
 	cardStyle := panelCardStyle(width)
@@ -383,7 +383,7 @@ func renderCountdownProgressBar(remainingSecs, maxSecs, width int) string {
 func renderPausedBanner(width int) string {
 	th := activeTheme()
 	label := lipgloss.NewStyle().Foreground(lipgloss.Color(th.TextPrimary)).Bold(true).Render("Task paused")
-	actions := lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Render(" · send a message to continue in a new turn")
+	actions := lipgloss.NewStyle().Foreground(lipgloss.Color(th.AccentBlue)).Render(" · Send a message to continue")
 	banner := label + actions
 	pad := max(0, (width-lipgloss.Width(banner))/2)
 	return strings.Repeat(" ", pad) + banner
@@ -399,12 +399,12 @@ func renderRecoveryPanel(recovery *ActiveRecovery, width int) string {
 
 	var lines []string
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.WarningAmber)).
-		Render("Model Recovery Required")
+		Render("Model request paused")
 	lines = append(lines, title)
 
 	reason := recovery.Reason
 	if reason == "" {
-		reason = "Model request was interrupted or failed retry deadline."
+		reason = "Request interrupted or timed out"
 	}
 	lines = append(lines, styleTextPrimary().Render("Reason: "+terminaltext.Sanitize(reason)))
 	if recovery.ReconnectAccountID != "" {
@@ -420,45 +420,21 @@ func renderRecoveryPanel(recovery *ActiveRecovery, width int) string {
 				secs = 0
 			}
 			bar := renderCountdownProgressBar(secs, 60, 20)
-			countdownLine := fmt.Sprintf("Rate limit cool-down: %s remaining  %s", remaining, bar)
+			countdownLine := fmt.Sprintf("Rate limit · %s  %s", remaining, bar)
 			lines = append(lines, lipgloss.NewStyle().Foreground(lipgloss.Color(th.WarningAmber)).Bold(true).Render(countdownLine))
-			lines = append(lines, styleTextMuted().Render("   Provider rate limit active. Execution checkpoint is safely preserved."))
+			lines = append(lines, styleTextMuted().Render("Checkpoint saved"))
 		} else {
 			readyLine := lipgloss.NewStyle().Foreground(lipgloss.Color(th.SuccessGreen)).Bold(true).
-				Render("✓ Cool-down elapsed — Ready to resume execution")
+				Render("Ready to retry")
 			lines = append(lines, readyLine)
 		}
 	}
 
 	lines = append(lines, "")
 
-	options := []struct {
-		Label string
-		Desc  string
-	}{
-		{"1. Retry model request", "Resume the paused task and retry model call"},
-		{"2. Discard paused task", "Cancel current execution and return to prompt"},
-	}
-
-	for i, opt := range options {
-		marker := "  "
-		if i == recovery.Selected {
-			marker = "› "
-		}
-		raw := fmt.Sprintf("%s%-28s %s", marker, opt.Label, opt.Desc)
-		if i == recovery.Selected {
-			pad := max(0, width-lipgloss.Width(raw)-4)
-			lines = append(lines, styleSelectedRow().Render(raw+strings.Repeat(" ", pad)))
-		} else {
-			lblStyled := styleTextPrimary().Render(marker + fmt.Sprintf("%-28s ", opt.Label))
-			descStyled := styleTextMuted().Render(opt.Desc)
-			lines = append(lines, lblStyled+descStyled)
-		}
-	}
-
-	lines = append(lines, "")
-	lines = append(lines, styleTextMuted().Render("enter select · esc / 2 discard · 1 retry · r / d quick action"))
-
+	options := []core.UserQuestionOption{{Label: "Retry model request"}, {Label: "Discard paused task"}}
+	lines = append(lines, renderQuestionOptionRows(options, recovery.Selected, width-4)...)
+	lines = append(lines, "", styleTextMuted().Render("Enter select · R retry · Esc discard"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 
@@ -472,7 +448,7 @@ func renderToolRecoveryPanel(recovery *ActiveToolRecovery, width int) string {
 
 	var lines []string
 	title := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.WarningAmber)).
-		Render("Tool Failure Recovery Required")
+		Render("Tool failed")
 	lines = append(lines, title)
 
 	toolLine := fmt.Sprintf("Tool: %s", styleTextPrimary().Bold(true).Render(terminaltext.Sanitize(recovery.ToolName)))
@@ -499,33 +475,9 @@ func renderToolRecoveryPanel(recovery *ActiveToolRecovery, width int) string {
 
 	lines = append(lines, "")
 
-	options := []struct {
-		Label string
-		Desc  string
-	}{
-		{"1. Retry tool execution", "Attempt executing the tool again"},
-		{"2. Skip this tool call", "Bypass execution and continue session"},
-	}
-
-	for i, opt := range options {
-		marker := "  "
-		if i == recovery.Selected {
-			marker = "› "
-		}
-		raw := fmt.Sprintf("%s%-28s %s", marker, opt.Label, opt.Desc)
-		if i == recovery.Selected {
-			pad := max(0, width-lipgloss.Width(raw)-4)
-			lines = append(lines, styleSelectedRow().Render(raw+strings.Repeat(" ", pad)))
-		} else {
-			lblStyled := styleTextPrimary().Render(marker + fmt.Sprintf("%-28s ", opt.Label))
-			descStyled := styleTextMuted().Render(opt.Desc)
-			lines = append(lines, lblStyled+descStyled)
-		}
-	}
-
-	lines = append(lines, "")
-	lines = append(lines, styleTextMuted().Render("enter select · esc stop · 1 / r retry · 2 / s skip"))
-
+	options := []core.UserQuestionOption{{Label: "Retry tool"}, {Label: "Skip and continue"}}
+	lines = append(lines, renderQuestionOptionRows(options, recovery.Selected, width-4)...)
+	lines = append(lines, "", styleTextMuted().Render("Enter select · R retry · S skip · Esc stop"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 

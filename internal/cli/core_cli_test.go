@@ -60,15 +60,15 @@ func TestWriteCLICompactionStatus(t *testing.T) {
 	writeCLICompactionStatus(&stderr, core.ContextCompactionDetails{Stage: "failed", Err: "summary provider unavailable"})
 	got := stderr.String()
 	for _, want := range []string{
-		"Compacting context", "2.4k to 320 tokens", "Server compaction unavailable; using local compaction: provider rejected context_management",
-		"Local compaction did not reach its target; keeping the best summary: local summary remained above target",
+		"Compacting", "2.4k → 320 · Local", "Provider compaction unavailable · Using local summary: provider rejected context_management",
+		"Above target · Keeping best summary: local summary remained above target",
 		"summary provider unavailable",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("CLI status %q is missing %q", got, want)
 		}
 	}
-	if strings.Contains(got, "Provider compacted the context (estimated input") || !strings.Contains(got, "Provider compacted the context (previous input 2.4k tokens)") {
+	if strings.Contains(got, "2.4k → 320 · Provider") || !strings.Contains(got, "Compacted · Provider · 2.4k before") {
 		t.Fatalf("server compaction status reported an unsupported after-token count: %q", got)
 	}
 }
@@ -123,12 +123,12 @@ func TestFormatCLIManualCompactionResult(t *testing.T) {
 		{
 			name:   "local",
 			result: core.CompactionResult{Mode: "summary", Turns: 2, Before: 2400, After: 320, Compacted: true},
-			want:   "Compacted 2 older user turn(s) locally: 2.4k → 320 tokens.",
+			want:   "Compacted · 2.4k → 320 · Local",
 		},
 		{
 			name:   "fallback",
 			result: core.CompactionResult{Mode: "summary", Turns: 1, Before: 2400, After: 900, Fallback: true, Compacted: true},
-			want:   "Fallback was applied.",
+			want:   "· Fallback",
 		},
 		{
 			name: "fallback reasons",
@@ -136,7 +136,7 @@ func TestFormatCLIManualCompactionResult(t *testing.T) {
 				Mode: "summary", Turns: 1, Before: 104000, After: 73249, Fallback: true, Compacted: true,
 				FallbackReason: "provider compaction is unsupported; context remains above target",
 			},
-			want: "Fallback: provider compaction is unsupported; context remains above target.",
+			want: "Fallback: provider compaction is unsupported; context remains above target",
 		},
 	}
 	for _, test := range tests {
@@ -754,7 +754,7 @@ func TestChatLoopHelpListsCommandsWithoutStartingTask(t *testing.T) {
 		"Available commands:",
 		"/help",
 		"/permissions [mode]",
-		"/resume [id|prefix]",
+		"/resume [--all] [id|prefix]",
 		"/compact",
 		"read-only, workspace, full-access",
 	} {
@@ -863,7 +863,7 @@ func TestChatLoopEscapeCancelsActiveTaskAndReturnsToPrompt(t *testing.T) {
 	if !strings.Contains(stdout, "Task interrupted.") {
 		t.Fatalf("stdout = %q, want interruption status", stdout)
 	}
-	if !strings.Contains(stderr, "Press Esc to interrupt") || strings.Contains(stderr, "context canceled") {
+	if !strings.Contains(stderr, "Esc interrupt") || strings.Contains(stderr, "context canceled") {
 		t.Fatalf("stderr = %q, want Esc status without cancellation error", stderr)
 	}
 	if !strings.Contains(logs.String(), "task interrupted by user") || !strings.Contains(logs.String(), "source=escape") {
@@ -1129,7 +1129,7 @@ func TestCLINewStaysDraft(t *testing.T) {
 	if client.sequence != 0 {
 		t.Fatalf("client.sequence = %d, want 0 (/new must not persist a session)", client.sequence)
 	}
-	if !strings.Contains(stdout, "Started a fresh session; it is saved with your first message.") {
+	if !strings.Contains(stdout, "New session") {
 		t.Fatalf("stdout = %q, want draft notice", stdout)
 	}
 }
@@ -1171,7 +1171,7 @@ func TestCLIStatusAndModel(t *testing.T) {
 	if !strings.Contains(stdout, "Available model profiles:") || !strings.Contains(stdout, "mock-model") {
 		t.Fatalf("stdout = %q, want model profiles list", stdout)
 	}
-	if !strings.Contains(stdout, "Active model set to") {
+	if !strings.Contains(stdout, "Model · mock-model") {
 		t.Fatalf("stdout = %q, want model switched message", stdout)
 	}
 }
@@ -1190,7 +1190,7 @@ func TestCLIModelProfilePreservesSessionSettings(t *testing.T) {
 	if got := client.latest.Settings; got.ModelProfile != "fast" || got.ReasoningEffort != "high" || got.ContextWindow == nil || *got.ContextWindow != window || got.ReserveOutputTokens == nil || *got.ReserveOutputTokens != reserve || got.AutoCompact == nil || !*got.AutoCompact || got.AutoCompactThreshold == nil || *got.AutoCompactThreshold != threshold {
 		t.Fatalf("model switch replaced unrelated session settings: %+v", got)
 	}
-	if stderr.Len() != 0 || !strings.Contains(stdout.String(), "Active model set to") {
+	if stderr.Len() != 0 || !strings.Contains(stdout.String(), "Model · mock-model") {
 		t.Fatalf("stdout=%q stderr=%q, want successful model switch", stdout.String(), stderr.String())
 	}
 }
@@ -1210,13 +1210,13 @@ func TestCLIStartupRejectsUnknownModelProfile(t *testing.T) {
 func TestCLIPlanMode(t *testing.T) {
 	client := &fakeCLICore{}
 	stdout, stderr := runCLI(t, client, "/plan\n/permissions workspace\n/plan\n/exit\n", nil)
-	if !strings.Contains(stdout, "Switched to Plan mode (selected permissions apply).") {
+	if !strings.Contains(stdout, "Plan mode on") {
 		t.Fatalf("stdout = %q, want Plan mode enter message", stdout)
 	}
 	if stderr != "" || client.PermissionMode() != core.PermissionWorkspace {
 		t.Fatalf("stderr = %q, permission = %q, want workspace", stderr, client.PermissionMode())
 	}
-	if !strings.Contains(stdout, "Exited Plan mode.") {
+	if !strings.Contains(stdout, "Plan mode off") {
 		t.Fatalf("stdout = %q, want Plan mode exit message", stdout)
 	}
 }
@@ -1268,7 +1268,7 @@ func TestCLITitleAndRewind(t *testing.T) {
 	if stderr != "" {
 		t.Fatalf("stderr = %q, want empty", stderr)
 	}
-	if !strings.Contains(stdout, `Session title set to "My Work".`) {
+	if !strings.Contains(stdout, `Title · "My Work"`) {
 		t.Fatalf("stdout = %q, want title set confirmation", stdout)
 	}
 	if !strings.Contains(stdout, "Current session title: My Work") {
@@ -1288,13 +1288,13 @@ func TestCLIMCPCommands(t *testing.T) {
 	if !strings.Contains(stdout, "MCP Servers:") || !strings.Contains(stdout, "test-mcp") {
 		t.Fatalf("stdout = %q, want mcp list", stdout)
 	}
-	if !strings.Contains(stdout, `MCP server "test-mcp" enabled.`) {
+	if !strings.Contains(stdout, `MCP · "test-mcp" enabled`) {
 		t.Fatalf("stdout = %q, want mcp enable confirmation", stdout)
 	}
-	if !strings.Contains(stdout, `MCP server "test-mcp" disabled.`) {
+	if !strings.Contains(stdout, `MCP · "test-mcp" disabled`) {
 		t.Fatalf("stdout = %q, want mcp disable confirmation", stdout)
 	}
-	if !strings.Contains(stdout, `MCP server "test-mcp" authentication completed.`) {
+	if !strings.Contains(stdout, `MCP · "test-mcp" authorized`) {
 		t.Fatalf("stdout = %q, want mcp auth confirmation", stdout)
 	}
 }
@@ -1308,7 +1308,7 @@ func TestCLIClearAndFork(t *testing.T) {
 	if !strings.Contains(stdout, "\033[H\033[2J") {
 		t.Fatalf("stdout does not contain clear escape sequence")
 	}
-	if !strings.Contains(stdout, "Forked to new session: session-2") {
+	if !strings.Contains(stdout, "Forked · session-2") {
 		t.Fatalf("stdout = %q, want forked session confirmation", stdout)
 	}
 }
@@ -1473,7 +1473,7 @@ func TestCLIPsAndStopCommands(t *testing.T) {
 
 	// 1. Initially empty
 	stdout, _ := runCLI(t, client, "/ps\n/exit\n", nil)
-	if !strings.Contains(stdout, "No background processes in current session.") {
+	if !strings.Contains(stdout, "No background processes") {
 		t.Fatalf("stdout = %q, want empty processes message", stdout)
 	}
 
@@ -1523,7 +1523,7 @@ func TestCLIPsAndStopCommands(t *testing.T) {
 
 	// 6. /stop all when 0 active processes
 	stdout, _ = runCLI(t, client, "/stop all\n/exit\n", nil)
-	if !strings.Contains(stdout, "No active background processes to stop.") {
+	if !strings.Contains(stdout, "No active processes") {
 		t.Fatalf("stdout = %q, want no active processes message", stdout)
 	}
 }
@@ -1590,7 +1590,7 @@ func TestCLIDetailCommand(t *testing.T) {
 	if stderr != "" {
 		t.Fatalf("stderr = %q, want empty", stderr)
 	}
-	if !strings.Contains(stdout, "No tool executions found in current session.") {
+	if !strings.Contains(stdout, "No tool executions") {
 		t.Fatalf("stdout = %q, want 'No tool executions found'", stdout)
 	}
 
@@ -1663,7 +1663,7 @@ func TestCLIEffortAndAgentsCommands(t *testing.T) {
 	if stderr != "" {
 		t.Fatalf("stderr = %q, want empty", stderr)
 	}
-	if !strings.Contains(stdout, "Reasoning effort set to high.") {
+	if !strings.Contains(stdout, "Effort · high") {
 		t.Fatalf("stdout = %q, want effort set confirmation", stdout)
 	}
 

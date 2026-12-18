@@ -93,7 +93,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 			m.run.compactionQuitRequested = true
-			m.addSystemEntry("Compaction is in progress; press Ctrl+C again to quit.")
+			m.addSystemEntry("Compacting · Ctrl+C again to quit")
 			return m, nil
 		}
 		m.cancelMCPAuthentication(false)

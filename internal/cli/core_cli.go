@@ -15,6 +15,7 @@ import (
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/goalcmd"
+	"github.com/afterlune/lune/internal/resume"
 	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
@@ -356,7 +357,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			}
 			sessionID, sessionTitle, workspace = "", "", ""
 			permissions.bind(core.Session{})
-			fmt.Fprintln(stdout, "Started a fresh session; it is saved with your first message.")
+			fmt.Fprintln(stdout, "New session")
 		case line == "/plan":
 			if !planMode {
 				if manager, ok := runtime.(goalcmd.Runtime); ok {
@@ -369,11 +370,11 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 				}
 				planMode = true
 				permissions.plan = true
-				fmt.Fprintln(stdout, "Switched to Plan mode (selected permissions apply).")
+				fmt.Fprintln(stdout, "Plan mode on")
 			} else {
 				planMode = false
 				permissions.plan = false
-				fmt.Fprintln(stdout, "Exited Plan mode.")
+				fmt.Fprintln(stdout, "Plan mode off")
 			}
 		case line == "/status":
 			handleCoreCLIStatus(permissions, cliSessionLabel(sessionID), sessionTitle, planMode, stdout)
@@ -410,8 +411,23 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		case line == "/sessions" || strings.HasPrefix(line, "/sessions "):
 			handleCoreCLISessions(client, sessionID, line, stdout, stderr)
 		case line == "/resume" || strings.HasPrefix(line, "/resume "):
+			if runtime != nil {
+				state, err := runtime.State(ctx)
+				if err != nil {
+					fmt.Fprintf(stderr, "error: inspect current session: %v\n", err)
+					continue
+				}
+				if state.Task.Status == core.TaskRunning || state.Task.Status == core.TaskQueued {
+					fmt.Fprintln(stderr, "Cannot switch sessions while a task is running or queued.")
+					continue
+				}
+			}
 			newID, newRuntime, resumeErr := handleCoreCLIResume(client, sessionID, line, stdout, stderr)
 			if resumeErr != nil {
+				var change *resume.Switch
+				if errors.As(resumeErr, &change) {
+					return change
+				}
 				fmt.Fprintf(stderr, "error: resume session: %v\n", resumeErr)
 			} else if newRuntime != nil {
 				s, err := client.GetSession(ctx, newID)
@@ -467,7 +483,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 					}
 					permissions.bind(newSession)
 					sessionID, sessionTitle, workspace, runtime = newSession.ID, newSession.Title, newSession.Workspace, newRuntime
-					fmt.Fprintf(stdout, "Forked to new session: %s\n", sessionID)
+					fmt.Fprintf(stdout, "Forked · %s\n", sessionID)
 				}
 			}
 		case line == "/permissions" || strings.HasPrefix(line, "/permissions "):
@@ -475,12 +491,12 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		case line == "/toolchains" || strings.HasPrefix(line, "/toolchains "):
 			handleCoreCLIToolchains(client, line, stdout, stderr)
 		case line == "/compact":
-			fmt.Fprintln(stderr, "Compacting context...")
+			fmt.Fprintln(stderr, "Compacting")
 			result, err := client.Compact(slashcmd.CompactContext{Context: ctx, Planning: planMode}, sessionID)
 			if err != nil {
 				fmt.Fprintf(stderr, "error: compact conversation: %v\n", err)
 			} else if !result.Compacted || result.Turns == 0 {
-				fmt.Fprintln(stdout, "No older conversation to compact.")
+				fmt.Fprintln(stdout, "Nothing to compact")
 			} else {
 				fmt.Fprintln(stdout, formatCLIManualCompactionResult(result))
 			}

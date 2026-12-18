@@ -826,7 +826,7 @@ func highlightLineColumns(rawLine string, c1, c2 int, styleSel lipgloss.Style) s
 func (m *tuiModel) renderWorkingLine(width int) string {
 	elapsed := time.Since(m.run.taskStartedAt)
 	summary := m.subagentsStatusSummary()
-	available := width - ansi.StringWidth(formatDuration(elapsed)) - ansi.StringWidth("•  ( • esc to interrupt)")
+	available := width - ansi.StringWidth(formatDuration(elapsed)) - ansi.StringWidth("•  ( • Esc interrupt)")
 	if summary != "" {
 		available -= ansi.StringWidth(" · " + summary)
 	}

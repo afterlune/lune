@@ -59,7 +59,7 @@ func (m *tuiModel) handleRewindCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 	total := len(h.Turns)
 	if total == 0 {
-		m.addSystemEntry("No user turns in session history to rewind.")
+		m.addSystemEntry("No turns to rewind")
 		return m, nil
 	}
 	if cmd.List {

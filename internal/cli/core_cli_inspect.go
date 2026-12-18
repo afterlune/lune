@@ -82,7 +82,7 @@ func handleCoreCLIPermissions(client cliCore, line string, stdout, stderr io.Wri
 		fmt.Fprintln(stderr, err)
 		return
 	}
-	fmt.Fprintf(stdout, "Permission mode set to %s.\n", mode)
+	fmt.Fprintf(stdout, "Permissions · %s\n", mode)
 }
 
 func handleCoreCLIToolchains(client cliCore, line string, stdout, stderr io.Writer) {
@@ -194,7 +194,7 @@ func handleCoreCLIModel(client cliCore, sessionID, line string, stdout, stderr i
 		fmt.Fprintf(stderr, "error: set model: %v\n", err)
 		return
 	}
-	fmt.Fprintf(stdout, "Active model set to %s.\n", client.ModelForSession(ctx, sessionID))
+	fmt.Fprintf(stdout, "Model · %s\n", client.ModelForSession(ctx, sessionID))
 }
 
 func handleCoreCLISessions(client cliCore, currentSessionID, line string, stdout, stderr io.Writer) {
@@ -214,7 +214,7 @@ func handleCoreCLISessions(client cliCore, currentSessionID, line string, stdout
 		return
 	}
 	if len(sessions) == 0 {
-		fmt.Fprintln(stdout, "No sessions found.")
+		fmt.Fprintln(stdout, "No sessions")
 		return
 	}
 	var filtered []core.Session
@@ -431,7 +431,7 @@ func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr 
 		fmt.Fprintf(stderr, "error: set reasoning effort: %v\n", err)
 		return
 	}
-	fmt.Fprintf(stdout, "Reasoning effort set to %s.\n", target)
+	fmt.Fprintf(stdout, "Effort · %s\n", target)
 }
 
 func handleCoreCLIAgents(client cliCore, runtime cliRuntime, sessionID, line string, stdout, stderr io.Writer) {

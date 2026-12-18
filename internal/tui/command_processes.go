@@ -37,9 +37,9 @@ func (m *tuiModel) openProcessPicker(mode processPickerMode) (tea.Model, tea.Cmd
 	}
 	if len(items) == 0 {
 		if mode == processPickerStop {
-			m.addSystemEntry("No active background processes to stop.")
+			m.addSystemEntry("No active processes")
 		} else {
-			m.addSystemEntry("No background processes in current session.")
+			m.addSystemEntry("No background processes")
 		}
 		return m, nil
 	}
@@ -107,7 +107,7 @@ func (m *tuiModel) handlePsCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 
 	if len(commands) == 0 {
-		m.addSystemEntry("No background processes in current session.")
+		m.addSystemEntry("No background processes")
 		return m, nil
 	}
 
@@ -165,7 +165,7 @@ func (m *tuiModel) handleStopCommand(parts []string) (tea.Model, tea.Cmd) {
 			}
 		}
 		if len(active) == 0 {
-			m.addSystemEntry("No active background processes to stop.")
+			m.addSystemEntry("No active processes")
 			return m, nil
 		}
 		var stopped []string

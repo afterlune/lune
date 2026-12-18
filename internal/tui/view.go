@@ -201,9 +201,9 @@ func renderSubagentEntry(entry TranscriptEntry, width int) string {
 	if preview == "" {
 		if entry.SubagentRunning {
 			if entry.SubagentLastTool != "" {
-				preview = fmt.Sprintf("Running %s...", entry.SubagentLastTool)
+				preview = fmt.Sprintf("Running %s", entry.SubagentLastTool)
 			} else {
-				preview = "Working..."
+				preview = "Working"
 			}
 		} else {
 			preview = "Completed"
@@ -251,7 +251,7 @@ func renderReasoningEntry(entry TranscriptEntry, width int) string {
 		if durStr != "" {
 			action = fmt.Sprintf("Thinking... (%s)", durStr)
 		} else {
-			action = "Thinking..."
+			action = "Thinking"
 		}
 	} else {
 		if durStr != "" {
@@ -461,9 +461,9 @@ func renderWorkingActivity(elapsed time.Duration, activity string, subagentsSumm
 func renderWorkingAction(elapsed time.Duration, action string, subagentsSummary ...string) string {
 	bullet := lipgloss.NewStyle().Foreground(lipgloss.Color(activeTheme().TextMuted)).Render("• ")
 	timeStr := formatDuration(elapsed)
-	titleText := fmt.Sprintf("%s (%s • esc to interrupt)", action, timeStr)
+	titleText := fmt.Sprintf("%s (%s • Esc interrupt)", action, timeStr)
 	if len(subagentsSummary) > 0 && subagentsSummary[0] != "" {
-		titleText = fmt.Sprintf("%s (%s · %s • esc to interrupt)", action, timeStr, subagentsSummary[0])
+		titleText = fmt.Sprintf("%s (%s · %s • Esc interrupt)", action, timeStr, subagentsSummary[0])
 	}
 	title := styleTextPrimary().Bold(true).Render(titleText)
 	return bullet + title
@@ -487,7 +487,7 @@ func renderQueuedBand(m *tuiModel, width int) string {
 
 	th := activeTheme()
 	label := lipgloss.NewStyle().Foreground(lipgloss.Color(th.WarningAmber)).Bold(true).Render("Queued › ")
-	hintText := " (/cancel-queue cancels latest waiting task)"
+	hintText := " (/cancel-queue)"
 
 	rows := make([]string, 0, len(queued))
 	for i, entry := range queued {

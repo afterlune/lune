@@ -281,7 +281,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		return m, nil
 	}
 	if m.run.compactInFlight || (m.usage.compacting && !m.run.running) {
-		m.addSystemEntry("Compaction is in progress; wait for it to finish.")
+		m.addSystemEntry("Wait for compaction")
 		return m, nil
 	}
 

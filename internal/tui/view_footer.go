@@ -2,8 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 	"time"
 
@@ -68,29 +66,7 @@ func renderComposerBand(inputView string, width int) string {
 	return strings.Join(rows, "\n")
 }
 
-// formatCompactTokens formats token counts into human-readable compact strings (e.g. 500, 12.4k, 200k, 1M).
-func formatCompactTokens(n int64) string {
-	if n < 0 {
-		n = 0
-	}
-	if n < 1000 {
-		return strconv.FormatInt(n, 10)
-	}
-	if n < 1_000_000 {
-		k := float64(n) / 1000.0
-		if k >= 100 || math.Mod(k, 1) == 0 {
-			return fmt.Sprintf("%.0fk", k)
-		}
-		str := fmt.Sprintf("%.1f", k)
-		return strings.TrimRight(strings.TrimRight(str, "0"), ".") + "k"
-	}
-	m := float64(n) / 1_000_000.0
-	if m >= 100 || math.Mod(m, 1) == 0 {
-		return fmt.Sprintf("%.0fM", m)
-	}
-	str := fmt.Sprintf("%.1f", m)
-	return strings.TrimRight(strings.TrimRight(str, "0"), ".") + "M"
-}
+func formatCompactTokens(n int64) string { return terminaltext.CompactTokens(n) }
 
 // formatContextAndTokenSummary produces the 6 live metrics string for the footer:
 // 1. Used context
@@ -107,8 +83,10 @@ func formatContextAndTokenSummary(m *tuiModel, maxWidth int) string {
 
 	var ctxStr string
 	switch {
-	case m.usage.compacting && (m.run.compactInFlight || !m.run.running):
-		ctxStr = fmt.Sprintf("Context: compacting…/%s", formatCompactTokens(totalCtx))
+	case m.usage.compacting && m.run.compactInFlight:
+		ctxStr = "Context: —/" + formatCompactTokens(totalCtx)
+	case m.usage.compacting && !m.run.running:
+		ctxStr = "Compacting · " + formatCompactTokens(totalCtx) + " window"
 	default:
 		usedCtx := m.usage.usedContext()
 		pct := 0.0
@@ -160,11 +138,11 @@ func renderFooter(m *tuiModel, width int) string {
 	var rightStr string
 	if m.planMode {
 		planLabel := stylePlanPurple().Bold(true).Render("Plan · " + string(m.activePermission()))
-		exitHint := styleTextMuted().Render("(shift+tab to exit)")
+		exitHint := styleTextMuted().Render("· Shift+Tab exit")
 		rightStr = planLabel + " " + exitHint
 	} else {
 		permLabel := styleTextPrimary().Bold(true).Render(string(m.permissionMode))
-		planHint := styleTextMuted().Render(" · shift+tab plan")
+		planHint := styleTextMuted().Render(" · Shift+Tab plan")
 		rightStr = permLabel + planHint
 		if sandboxDisabled {
 			rightStr += styleTextMuted().Render(" · sandbox: off")
@@ -253,21 +231,22 @@ func renderFooter(m *tuiModel, width int) string {
 	// Line 2: 6 token & context diagnostic metrics (left) + contextual hint / shortcuts (right)
 	var line2RightText string
 	if m.run.running {
-		line2RightText = "esc to interrupt"
+		var parts []string
 		if m.totalSubagentsCount() > 0 {
-			line2RightText += " · /agents"
+			parts = append(parts, "/agents")
 		}
 		if n := len(m.run.queuedTurns); n > 0 {
-			line2RightText += fmt.Sprintf(" · %d queued", n)
+			parts = append(parts, fmt.Sprintf("%d queued", n))
 		}
+		line2RightText = strings.Join(parts, " · ")
 	} else if n := len(m.run.queuedTurns); n > 0 {
 		line2RightText = fmt.Sprintf("%d queued · /cancel-queue", n)
 	} else if m.input.composer.Value() == "" && len(m.input.history) > 0 {
-		line2RightText = "esc to edit last message"
+		line2RightText = "Esc edit last"
 	} else if m.totalSubagentsCount() > 0 || m.delegationEnabled() {
-		line2RightText = "? for shortcuts · /agents to inspect"
+		line2RightText = "? shortcuts · /agents"
 	} else {
-		line2RightText = "? for shortcuts"
+		line2RightText = "? shortcuts"
 	}
 
 	if goalHint := m.goalFooter(); goalHint != "" {

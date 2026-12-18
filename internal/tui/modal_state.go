@@ -45,15 +45,30 @@ type modalState struct {
 	permission *ActivePermissionPicker
 }
 
+// A list belongs to one scope for the lifetime of the picker.
+type sessionList struct {
+	items, filtered []core.Session
+	index, skipped  int
+	loaded          bool
+	cancel          context.CancelFunc
+	notice          string
+}
+
+func (l *sessionList) stop() {
+	if l.cancel != nil {
+		l.cancel()
+		l.cancel = nil
+	}
+}
+
 type sessionsModalState struct {
-	open          bool
-	items         []core.Session
-	filtered      []core.Session
-	filter        string
-	index         int
-	confirmDelete bool
-	deletingID    string
-	deleteMode    bool
+	sessionList
+	other          sessionList
+	open, all      bool
+	filter, prefix string
+	confirmDelete  bool
+	deletingID     string
+	deleteMode     bool
 }
 
 type mcpModalState struct {
@@ -135,6 +150,8 @@ func (s *modalState) open() {
 // authentication are owned elsewhere and survive.
 func (s *modalState) close() {
 	s.shortcuts = false
+	s.sessions.stop()
+	s.sessions.other.stop()
 	s.sessions = sessionsModalState{}
 	s.rewind = nil
 	s.mcp.picker = nil
