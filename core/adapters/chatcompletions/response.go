@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	wireTransport "github.com/afterlune/lune/core/internal/modeltransport"
 	"github.com/afterlune/lune/core/model"
 )
 
@@ -67,7 +68,7 @@ func decodeChatResponse(data []byte, fallbackModel string) (*model.ModelResponse
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return nil, err
+		return nil, wireTransport.ProtocolError("invalid_json", err)
 	}
 	if wire.Error != nil && wire.Error.Message != "" {
 		return nil, &model.RequestError{Category: model.ErrorInvalidRequest, Code: fmt.Sprint(wire.Error.Code)}

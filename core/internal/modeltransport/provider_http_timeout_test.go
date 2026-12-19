@@ -44,8 +44,8 @@ func TestModelHTTPClientHasStageTimeouts(t *testing.T) {
 	if !ok {
 		t.Fatalf("transport = %T, want *http.Transport", client.Transport)
 	}
-	if client.Timeout != requestTimeout || transport.TLSHandshakeTimeout != 25*time.Second || transport.ResponseHeaderTimeout != 90*time.Second {
-		t.Fatalf("client timeouts = total %s, TLS %s, headers %s", client.Timeout, transport.TLSHandshakeTimeout, transport.ResponseHeaderTimeout)
+	if client.Timeout != requestTimeout || transport.TLSHandshakeTimeout != 25*time.Second || transport.ResponseHeaderTimeout != 90*time.Second || transport.IdleConnTimeout != idleConnTimeout {
+		t.Fatalf("client timeouts = total %s, TLS %s, headers %s, idle %s", client.Timeout, transport.TLSHandshakeTimeout, transport.ResponseHeaderTimeout, transport.IdleConnTimeout)
 	}
 	if transport.DialContext == nil {
 		t.Fatal("model transport must set a bounded dialer")

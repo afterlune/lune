@@ -2,9 +2,10 @@ package modeltransport
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"regexp"
@@ -140,28 +141,44 @@ func AnnotateRequestError(response *http.Response, err error) error {
 }
 
 func TransportError(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
-	category := publicmodel.ErrorProtocol
+	// Errors from the HTTP client and response stream are connection or proxy
+	// failures, not malformed model data; stream decoders report protocol errors.
+	category := publicmodel.ErrorNetwork
 	var network net.Error
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		category = publicmodel.ErrorTimeout
+	case permanentTransportError(err):
+		category = publicmodel.ErrorInvalidRequest
 	case errors.As(err, &network):
 		if network.Timeout() {
 			category = publicmodel.ErrorTimeout
-		} else {
-			// Certificate and malformed URL errors are permanent.
-			var op *net.OpError
-			if errors.As(err, &op) {
-				category = publicmodel.ErrorNetwork
-			}
 		}
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		category = publicmodel.ErrorNetwork
 	}
 	return &publicmodel.RequestError{Category: category, Cause: err}
+}
+
+// ProtocolError reports model wire data that cannot be decoded or violates the
+// selected protocol. IO failures are classified before they reach this helper.
+func ProtocolError(code string, cause error) error {
+	return &publicmodel.RequestError{Category: publicmodel.ErrorProtocol, Code: code, Cause: cause}
+}
+
+func permanentTransportError(err error) bool {
+	var certificate *tls.CertificateVerificationError
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalidCertificate x509.CertificateInvalidError
+	var systemRoots x509.SystemRootsError
+	return errors.As(err, &certificate) || errors.As(err, &unknownAuthority) ||
+		errors.As(err, &hostname) || errors.As(err, &invalidCertificate) ||
+		errors.As(err, &systemRoots)
 }
 
 func ResponseFailure(responseError *publicmodel.ResponseError) *publicmodel.RequestError {

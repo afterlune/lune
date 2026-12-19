@@ -3,6 +3,7 @@ package anthropic
 import (
 	"encoding/json"
 
+	"github.com/afterlune/lune/core/internal/modeltransport"
 	"github.com/afterlune/lune/core/model"
 )
 
@@ -22,7 +23,7 @@ func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return nil, err
+		return nil, modeltransport.ProtocolError("invalid_json", err)
 	}
 	inputTokens := wire.Usage.InputTokens + wire.Usage.CacheReadInputTokens + wire.Usage.CacheCreationInputTokens
 	result := &model.ModelResponse{
@@ -45,7 +46,7 @@ func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 			Type string `json:"type"`
 		}
 		if err := json.Unmarshal(raw, &header); err != nil {
-			return nil, err
+			return nil, modeltransport.ProtocolError("invalid_json", err)
 		}
 		switch header.Type {
 		case "text":
@@ -53,7 +54,7 @@ func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 				Text string `json:"text"`
 			}
 			if err := json.Unmarshal(raw, &block); err != nil {
-				return nil, err
+				return nil, modeltransport.ProtocolError("invalid_json", err)
 			}
 			result.Output = append(result.Output, model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: block.Text}}})
 		case "tool_use":
@@ -63,7 +64,7 @@ func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 				Input json.RawMessage `json:"input"`
 			}
 			if err := json.Unmarshal(raw, &block); err != nil {
-				return nil, err
+				return nil, modeltransport.ProtocolError("invalid_json", err)
 			}
 			result.Output = append(result.Output, model.OutputFunctionCall{CallID: block.ID, Name: block.Name, Arguments: string(block.Input)})
 		case "thinking":
@@ -72,7 +73,7 @@ func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 				Signature string `json:"signature"`
 			}
 			if err := json.Unmarshal(raw, &block); err != nil {
-				return nil, err
+				return nil, modeltransport.ProtocolError("invalid_json", err)
 			}
 			result.Output = append(result.Output, model.OutputReasoning{Content: []model.ReasoningText{{Text: block.Thinking}}, Signature: block.Signature})
 		default:

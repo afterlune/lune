@@ -41,7 +41,7 @@ func readChatStream(ctx context.Context, body io.Reader, emit func(model.ModelSt
 	err := wire.ScanSSE(ctx, body, func(_ string, data string) error {
 		totalBytes += len(data)
 		if totalBytes > maxStreamBytes {
-			return &model.RequestError{Category: model.ErrorUnknown, Code: "response_too_large"}
+			return wire.ProtocolError("response_too_large", nil)
 		}
 		trimmed := strings.TrimSpace(data)
 		if trimmed == "" {
@@ -81,7 +81,7 @@ func readChatStream(ctx context.Context, body io.Reader, emit func(model.ModelSt
 			} `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(trimmed), &chunk); err != nil {
-			return fmt.Errorf("decode Chat Completions stream chunk: %w", err)
+			return wire.ProtocolError("invalid_json", fmt.Errorf("decode Chat Completions stream chunk: %w", err))
 		}
 		if chunk.Error != nil && chunk.Error.Message != "" {
 			return &model.RequestError{Category: model.ErrorInvalidRequest, Code: fmt.Sprint(chunk.Error.Code)}

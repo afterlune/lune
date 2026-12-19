@@ -343,7 +343,7 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 	}
 	var decoded model.ModelResponse
 	if err := json.Unmarshal(body, &decoded); err != nil {
-		return nil, fmt.Errorf("decode %s Responses response: %w", p.providerID, err)
+		return nil, modeltransport.ProtocolError("invalid_json", fmt.Errorf("decode %s Responses response: %w", p.providerID, err))
 	}
 	if decoded.Status == "failed" && decoded.Error != nil {
 		return &decoded, modeltransport.AnnotateRequestError(response, modeltransport.ResponseFailure(decoded.Error))
@@ -386,7 +386,7 @@ func (p *Provider) CompactResponse(ctx context.Context, request model.ModelReque
 	}
 	var decoded model.ModelResponse
 	if err := json.Unmarshal(body, &decoded); err != nil {
-		return nil, fmt.Errorf("decode %s Responses compact response: %w", p.providerID, err)
+		return nil, modeltransport.ProtocolError("invalid_json", fmt.Errorf("decode %s Responses compact response: %w", p.providerID, err))
 	}
 	if decoded.Status == "failed" && decoded.Error != nil {
 		return &decoded, modeltransport.AnnotateRequestError(response, modeltransport.ResponseFailure(decoded.Error))

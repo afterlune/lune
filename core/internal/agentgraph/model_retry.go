@@ -199,7 +199,7 @@ func defaultRetryDecision(err error, attempt, maxAttempts int, streamStarted boo
 	copied := *requestErr
 	copied.Code = failureIdentifier(copied.Code)
 	copied.RequestID = failureIdentifier(copied.RequestID)
-	if !copied.Retryable() && !streamStarted {
+	if !copied.Retryable() {
 		return &copied, ModelRetryDecision{Action: ModelRetryFail, Category: copied.Category}
 	}
 	delay := time.Second

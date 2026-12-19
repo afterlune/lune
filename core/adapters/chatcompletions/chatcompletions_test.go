@@ -169,3 +169,19 @@ func TestChatCompletionsStreamDetectsPrematureEOFAndErrors(t *testing.T) {
 		t.Fatalf("truncated stream error = %v, want io.ErrUnexpectedEOF", err)
 	}
 }
+
+func TestChatCompletionsStreamClassifiesMalformedDataAsProtocol(t *testing.T) {
+	valid := `data: {"id":"cmpl-1","choices":[{"index":0,"delta":{"content":"first"}}]}` + "\n\n"
+	for name, stream := range map[string]string{
+		"first event": "data: {broken\n\n",
+		"later event": valid + "data: {broken\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := readChatStream(context.Background(), strings.NewReader(stream), nil, "m")
+			var requestErr *model.RequestError
+			if !errors.As(err, &requestErr) || requestErr.Category != model.ErrorProtocol || requestErr.Code != "invalid_json" || requestErr.Retryable() {
+				t.Fatalf("error = %#v", err)
+			}
+		})
+	}
+}

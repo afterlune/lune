@@ -43,7 +43,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			Usage        json.RawMessage `json:"usage"`
 		}
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
-			return fmt.Errorf("decode Anthropic stream event: %w", err)
+			return modeltransport.ProtocolError("invalid_json", fmt.Errorf("decode Anthropic stream event: %w", err))
 		}
 		if event.Type == "error" {
 			return modeltransport.ProviderPayloadError(0, []byte(data))
@@ -78,7 +78,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 				Input json.RawMessage `json:"input"`
 			}
 			if err := json.Unmarshal(event.ContentBlock, &block); err != nil {
-				return err
+				return modeltransport.ProtocolError("invalid_json", err)
 			}
 			state := &anthropicStreamBlock{typeName: block.Type, id: block.ID, name: block.Name}
 			state.text.WriteString(block.Text)
@@ -97,7 +97,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 		case "content_block_delta":
 			block := blocks[event.Index]
 			if block == nil {
-				return fmt.Errorf("Anthropic stream delta has no block at index %d", event.Index)
+				return modeltransport.ProtocolError("invalid_event", fmt.Errorf("Anthropic stream delta has no block at index %d", event.Index))
 			}
 			var delta struct {
 				Type        string `json:"type"`
@@ -107,7 +107,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 				Signature   string `json:"signature"`
 			}
 			if err := json.Unmarshal(event.Delta, &delta); err != nil {
-				return err
+				return modeltransport.ProtocolError("invalid_json", err)
 			}
 			switch delta.Type {
 			case "text_delta":

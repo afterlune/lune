@@ -11,10 +11,13 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 const (
 	requestTimeout       = 2 * time.Minute
+	idleConnTimeout      = 90 * time.Second
 	maxResponseBodyBytes = 8 * 1024 * 1024
 )
 
@@ -25,7 +28,14 @@ func PostJSON(ctx context.Context, client *http.Client, endpoint string, headers
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(encoded)))
 	if err != nil {
-		return nil, fmt.Errorf("create model request: %w", err)
+		return nil, &publicmodel.RequestError{Category: publicmodel.ErrorInvalidRequest, Code: "invalid_endpoint", Cause: err}
+	}
+	if request.URL.Scheme != "http" && request.URL.Scheme != "https" {
+		return nil, &publicmodel.RequestError{
+			Category: publicmodel.ErrorInvalidRequest,
+			Code:     "unsupported_endpoint_scheme",
+			Cause:    fmt.Errorf("unsupported model endpoint scheme %q", request.URL.Scheme),
+		}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
@@ -44,6 +54,7 @@ func NewHTTPClient() *http.Client {
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		ForceAttemptHTTP2:     true,
+		IdleConnTimeout:       idleConnTimeout,
 		TLSHandshakeTimeout:   25 * time.Second,
 		ResponseHeaderTimeout: 90 * time.Second,
 		ExpectContinueTimeout: time.Second,
@@ -79,7 +90,7 @@ func ResponseBody(response *http.Response) ([]byte, error) {
 		return nil, TransportError(err)
 	}
 	if len(body) > maxResponseBodyBytes {
-		return nil, fmt.Errorf("model response exceeds %d bytes", maxResponseBodyBytes)
+		return nil, ProtocolError("response_too_large", fmt.Errorf("model response exceeds %d bytes", maxResponseBodyBytes))
 	}
 	return body, nil
 }
@@ -138,6 +149,9 @@ func ScanSSE(ctx context.Context, body io.Reader, handle func(event, data string
 		}
 	}
 	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			return ProtocolError("sse_event_too_large", err)
+		}
 		return TransportError(err)
 	}
 	return dispatch()
@@ -145,10 +159,10 @@ func ScanSSE(ctx context.Context, body io.Reader, handle func(event, data string
 
 func DecodeSSEJSON(data string, value any) error {
 	if strings.TrimSpace(data) == "[DONE]" {
-		return errors.New("unexpected [DONE] marker in semantic event stream")
+		return ProtocolError("unexpected_done", errors.New("unexpected [DONE] marker in semantic event stream"))
 	}
 	if err := json.Unmarshal([]byte(data), value); err != nil {
-		return fmt.Errorf("decode model stream event: %w", err)
+		return ProtocolError("invalid_json", fmt.Errorf("decode model stream event: %w", err))
 	}
 	return nil
 }
