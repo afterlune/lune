@@ -47,7 +47,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 			return errors.New("current-user profile is unavailable for full-access sandbox")
 		}
 		envOverrides := map[string]string{"TEMP": tempDir, "TMP": tempDir, "HOME": homeDir}
-		return runRestrictedUserProcess(ctx, args, workspace, envOverrides)
+		return runCurrentUserProcess(ctx, args, workspace, envOverrides)
 	}
 	if request.Sandbox.PermissionMode != "workspace" {
 		return fmt.Errorf("unsupported sandbox permission mode %q", request.Sandbox.PermissionMode)
