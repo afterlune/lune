@@ -84,7 +84,6 @@ const (
 	EventContextCompaction        = coreruntime.EventContextCompaction
 	EventToolRecoveryRequired     = coreruntime.EventToolRecoveryRequired
 	EventConfigReloaded           = coreruntime.EventConfigReloaded
-	EventSubagentDispatchRequired = coreruntime.EventSubagentDispatchRequired
 	EventExternalWaitRequired     = coreruntime.EventExternalWaitRequired
 	EventExtension                = coreruntime.EventExtension
 )
@@ -93,9 +92,8 @@ const (
 	PendingModelRecoveryRequest    = coreruntime.PendingModelRecoveryRequest
 	PendingApproval                = coreruntime.PendingApproval
 	PendingUserInteraction         = coreruntime.PendingUserInteraction
-	PendingToolRecovery            = coreruntime.PendingToolRecovery
-	PendingSubagentDispatchRequest = coreruntime.PendingSubagentDispatchRequest
-	PendingExternalWaitRequest     = coreruntime.PendingExternalWaitRequest
+	PendingToolRecovery        = coreruntime.PendingToolRecovery
+	PendingExternalWaitRequest = coreruntime.PendingExternalWaitRequest
 )
 
 const (
@@ -269,17 +267,7 @@ type SuspendError = publictool.SuspendError
 
 type ExternalWaitInfo = coreruntime.ExternalWaitInfo
 type ExternalWaitResult = coreruntime.ExternalWaitResult
-
-type SubagentAssignment = coreruntime.SubagentAssignment
-type SubagentBranchPlan = coreruntime.SubagentBranchPlan
-type SubagentBranchInfo = coreruntime.SubagentBranchInfo
-type SubagentScheduler = coreruntime.SubagentScheduler
-type SubagentProviderResolver = coreruntime.SubagentProviderResolver
-type SubagentResult = coreruntime.SubagentResult
-type SubagentDispatchTask = coreruntime.SubagentDispatchTask
-type SubagentDispatchRequest = coreruntime.SubagentDispatchRequest
-type SubagentDispatchInfo = coreruntime.SubagentDispatchInfo
-type AsyncSubagentDispatcher = coreruntime.AsyncSubagentDispatcher
+type RuntimeConfig = projectconfig.RuntimeConfig
 
 type ContextCompactionRequest = coreruntime.ContextCompactionRequest
 type ContextCompactor = coreruntime.ContextCompactor

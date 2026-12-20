@@ -71,24 +71,6 @@ func cloneState(state State) (State, error) {
 	if clone.FinalResponse, err = model.CloneModelResponse(state.FinalResponse); err != nil {
 		return State{}, fmt.Errorf("clone final response: %w", err)
 	}
-	clone.TeamAssignments = append([]TeamAssignment(nil), state.TeamAssignments...)
-	clone.TeamBranchModes = append([]string(nil), state.TeamBranchModes...)
-	if state.TeamForkBaseInput != nil && (state.TeamForkBaseInput.Text != nil || state.TeamForkBaseInput.Items != nil) {
-		forkInput, err := model.CloneResponseInput(*state.TeamForkBaseInput)
-		if err != nil {
-			return State{}, fmt.Errorf("clone team fork input: %w", err)
-		}
-		clone.TeamForkBaseInput = &forkInput
-	} else {
-		clone.TeamForkBaseInput = nil
-	}
-	if state.PendingSubagentDispatch != nil {
-		dispatch := *state.PendingSubagentDispatch
-		dispatch.Assignments = append([]TeamAssignment(nil), state.PendingSubagentDispatch.Assignments...)
-		dispatch.BranchModes = append([]string(nil), state.PendingSubagentDispatch.BranchModes...)
-		clone.PendingSubagentDispatch = &dispatch
-	}
-	clone.SubagentDispatchResults = append([]TeamMemberResult(nil), state.SubagentDispatchResults...)
 	if state.PendingExternalWait != nil {
 		if len(state.PendingExternalWait.Metadata) > 0 && !json.Valid(state.PendingExternalWait.Metadata) {
 			return State{}, errors.New("clone state: pending external wait metadata is invalid JSON")

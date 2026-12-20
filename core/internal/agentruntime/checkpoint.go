@@ -123,41 +123,6 @@ func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) 
 	return approvals, nil
 }
 
-// PendingSubagentDispatches returns all durable async subagent dispatch waits
-// recorded on the session's active checkpoint.
-func (r *Responder) PendingSubagentDispatches(ctx context.Context, sessionID string) ([]PendingSubagentDispatch, error) {
-	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	var dispatches []PendingSubagentDispatch
-	for _, wait := range pending {
-		if wait.Continuation != agentgraph.SubagentDispatchContinuation {
-			continue
-		}
-		state := findWaitInvocationState(cp, wait)
-		if state == nil || state.PendingSubagentDispatch == nil {
-			continue
-		}
-		d := *state.PendingSubagentDispatch
-		d.Assignments = append([]agentgraph.TeamAssignment(nil), d.Assignments...)
-		d.BranchModes = append([]string(nil), d.BranchModes...)
-		id := d.DispatchID
-		if id == "" {
-			id = wait.CallID
-		}
-		dispatches = append(dispatches, PendingSubagentDispatch{
-			ID:           id,
-			RunID:        cp.RunID,
-			InvocationID: wait.InvocationID,
-			CallID:       wait.CallID,
-			ExecutionID:  state.ExecutionID,
-			Dispatch:     d,
-		})
-	}
-	return dispatches, nil
-}
-
 // PendingExternalWaits returns all durable external wait suspensions recorded on
 // the session's active checkpoint.
 func (r *Responder) PendingExternalWaits(ctx context.Context, sessionID string) ([]PendingExternalWait, error) {

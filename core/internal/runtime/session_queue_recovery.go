@@ -189,17 +189,6 @@ func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool,
 			}
 		}
 	}
-	dispatches, err := c.runtime.PendingSubagentDispatches(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	for _, dispatch := range dispatches {
-		for _, answer := range answers {
-			if answer.InvocationID == dispatch.InvocationID && answer.CallID == dispatch.CallID {
-				return true, nil
-			}
-		}
-	}
 	externalWaits, err := c.runtime.PendingExternalWaits(ctx, sessionID)
 	if err != nil {
 		return false, err
@@ -274,14 +263,6 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			for _, approval := range durableApprovals {
 				approvals = append(approvals, approvalRequestFromPending(approval))
 			}
-			durableDispatches, dispatchErr := c.runtime.PendingSubagentDispatches(ctx, sessionID)
-			if dispatchErr != nil {
-				return dispatchErr
-			}
-			var dispatches []SubagentDispatchInfo
-			for _, dispatch := range durableDispatches {
-				dispatches = append(dispatches, subagentDispatchInfoFromPending(dispatch))
-			}
 			durableWaits, waitErr := c.runtime.PendingExternalWaits(ctx, sessionID)
 			if waitErr != nil {
 				return waitErr
@@ -291,7 +272,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 				externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
 			}
 			status = storage.QueuedTurnPaused
-			waitEvents = buildWaitEvents(sessionID, "", item.ExecutionID, approvals, dispatches, externalWaits)
+			waitEvents = buildWaitEvents(sessionID, "", item.ExecutionID, approvals, externalWaits)
 			if len(waitEvents) == 0 {
 				event.Kind, event.Status = EventTaskFinished, TaskPaused
 			}

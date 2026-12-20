@@ -57,14 +57,6 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		copy := recoveries[i]
 		requests = append(requests, PendingRequest{Kind: PendingToolRecovery, ToolRecovery: &copy})
 	}
-	dispatches, err := c.runtime.PendingSubagentDispatches(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range dispatches {
-		info := subagentDispatchInfoFromPending(item)
-		requests = append(requests, PendingRequest{Kind: PendingSubagentDispatchRequest, SubagentDispatch: &info})
-	}
 	externalWaits, err := c.runtime.PendingExternalWaits(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
@@ -100,28 +92,12 @@ func pendingRequestID(request PendingRequest) string {
 		if request.ModelRecovery != nil {
 			return request.ModelRecovery.CallID
 		}
-	case PendingSubagentDispatchRequest:
-		if request.SubagentDispatch != nil {
-			return request.SubagentDispatch.ID
-		}
 	case PendingExternalWaitRequest:
 		if request.ExternalWait != nil {
 			return request.ExternalWait.ID
 		}
 	}
 	return ""
-}
-
-// CompleteSubagentDispatch records results for a suspended async subagent dispatch
-// and triggers recovery of the paused session.
-func (r *SessionRuntime) CompleteSubagentDispatch(ctx context.Context, dispatchID string, results []SubagentResult) error {
-	if r == nil || r.core == nil || ctx == nil || dispatchID == "" {
-		return errors.New("session runtime, context, and dispatch id are required")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return r.core.CompleteSubagentDispatch(ctx, r.sessionID, dispatchID, results)
 }
 
 func (r *SessionRuntime) ResolveApprovalDecision(ctx context.Context, id string, decision publictool.ApprovalDecision) error {

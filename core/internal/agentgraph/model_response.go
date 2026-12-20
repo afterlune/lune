@@ -16,23 +16,8 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if state.PromptCacheTurnState == "" && response.PromptCacheTurnState != "" {
 		state.PromptCacheTurnState = response.PromptCacheTurnState
 	}
-	clearTeamForkBase(&state)
 	if measured := response.Usage.InputTokens; measured > state.LastInputTokens {
 		state.LastInputTokens = measured
-	}
-	if a.options.Team != nil && request.Input != nil {
-		for _, call := range responseFunctionCalls(response.Output) {
-			if call.Name == teamDispatchToolName {
-				state.TeamForkBaseInput = cloneResponseInput(request.Input)
-				state.TeamForkBaseCache = teamCacheIdentity{
-					Provider: state.Provider, Protocol: state.Protocol, Model: request.Model,
-				}
-				if request.PromptCache != nil {
-					state.TeamForkBaseCache.Key = request.PromptCache.Key
-				}
-				break
-			}
-		}
 	}
 	if serverCompactionRequested {
 		if responseContainsCompaction(response.Output) {
@@ -55,10 +40,6 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		return a.failTask(state, err)
 	}
 	state.History = pruneHistoryBeforeLatestCompaction(*model.NewResponseInputItems(history...))
-	if responseContainsCompaction(response.Output) {
-		state.TeamForked = false
-		state.TeamForkPrefixItems = 0
-	}
 	state.Transcript, err = appendTranscriptOutput(state.Transcript, response.Output)
 	if err != nil {
 		return a.failTask(state, err)
@@ -71,9 +52,6 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	calls := responseFunctionCalls(response.Output)
 	if len(calls) == 0 {
 		state.FinalResponse = response
-		if state.TeamBranch {
-			return a.finishAgent(state)
-		}
 		if a.options.LoadSteeringInputs != nil {
 			inputs, loadErr := a.options.LoadSteeringInputs(ctx, state.ExecutionID, true)
 			if loadErr != nil {
@@ -140,9 +118,6 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		}
 		state.FinalResponse = response
 		state.TaskError = fmt.Sprintf("%v: %d", model.ErrToolCallLimit, state.MaxToolRounds)
-		if state.TeamBranch {
-			return a.finishAgent(state)
-		}
 		return a.finishAgent(state)
 	}
 	state.RoundInvocationIDs = true
@@ -150,9 +125,6 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	state.PendingIndex = 0
 	// PendingBatchOutputs holds only reads validated against this response.
 	state.VisibleTools = visibleNames
-	if state.TeamBranch {
-		return graph.To(state, teamToolNode), nil
-	}
 	a.startBackgroundCompaction(ctx, state, request, compactionThreshold, serverCompactionRequested)
 	return graph.To(state, toolNode), nil
 }

@@ -39,7 +39,6 @@ const (
 	EventContextCompaction        EventKind = "context_compaction"
 	EventToolRecoveryRequired     EventKind = "tool_recovery_required"
 	EventConfigReloaded           EventKind = "config_reloaded"
-	EventSubagentDispatchRequired EventKind = "subagent_dispatch_required"
 	EventExternalWaitRequired     EventKind = "external_wait_required"
 	EventExtension                EventKind = "extension"
 )
@@ -104,7 +103,6 @@ type Event struct {
 	Stream               *ModelStreamEvent         `json:"stream,omitempty"`
 	Compaction           *ContextCompactionDetails `json:"compaction,omitempty"`
 	ToolRecovery         *ToolRecoveryRequest      `json:"toolRecovery,omitempty"`
-	SubagentDispatch     *SubagentDispatchInfo     `json:"subagentDispatch,omitempty"`
 	ExternalWait         *ExternalWaitInfo         `json:"externalWait,omitempty"`
 	Extension            *ExtensionEvent           `json:"extension,omitempty"`
 	MemoryStatus         string                    `json:"memoryStatus,omitempty"`

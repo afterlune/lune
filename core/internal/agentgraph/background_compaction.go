@@ -45,7 +45,7 @@ func (s *compactionScope) stop() {
 }
 
 func (a *Agent) startBackgroundCompaction(ctx context.Context, state State, req model.ModelRequest, threshold int64, server bool) {
-	if state.TeamBranch || !state.AutoCompact || server || a.options.Compactor != nil ||
+	if !state.AutoCompact || server || a.options.Compactor != nil ||
 		threshold <= 0 || req.Input == nil || state.Execution.TokenBudget > 0 || ctx.Err() != nil {
 		return
 	}
@@ -102,9 +102,6 @@ func (a *Agent) startBackgroundCompaction(ctx context.Context, state State, req 
 
 func (a *Agent) takeBackgroundCompaction(ctx context.Context, state State, req model.ModelRequest, before, threshold int64, force bool) (CompactionResult, bool) {
 	var none CompactionResult
-	if state.TeamBranch {
-		return none, false
-	}
 	scope, _ := ctx.Value(compactionScopeKey{}).(*compactionScope)
 	if scope == nil || scope.pending == nil {
 		return none, false

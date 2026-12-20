@@ -30,7 +30,6 @@ type extensionSet struct {
 	executor     *ext.Slot[publictool.CommandExecutor]
 	profiles     *ext.Slot[profiles.Provider]
 	permission   *ext.Slot[publictool.PermissionPolicy]
-	scheduler    *ext.Slot[SubagentScheduler]
 	compactor    *ext.Slot[ContextCompactor]
 	instructions *ext.Slot[InstructionProvider]
 	context      *ext.Slot[RuntimeContextBuilder]
@@ -71,7 +70,6 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		executor:     ext.NewSlot[publictool.CommandExecutor]("exec.command"),
 		profiles:     ext.NewSlot[profiles.Provider]("policy.profiles"),
 		permission:   ext.NewSlot[publictool.PermissionPolicy]("policy.permission"),
-		scheduler:    ext.NewSlot[SubagentScheduler]("agent.scheduler"),
 		compactor:    ext.NewSlot[ContextCompactor]("context.compactor"),
 		instructions: ext.NewSlot[InstructionProvider]("context.instructions"),
 		context:      ext.NewSlot[RuntimeContextBuilder]("context.builder"),
@@ -102,7 +100,6 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		func() error { return provideConfigured(set.control, config.ControlChannel) },
 		func() error { return provideConfigured(set.executor, config.CommandExecutor) },
 		func() error { return provideDefaultFallback(set.permission, config.PermissionPolicy) },
-		func() error { return provideDefaultFallback(set.scheduler, config.SubagentScheduler) },
 		func() error { return provideDefaultFallback(set.compactor, config.ContextCompactor) },
 		func() error { return provideDefaultFallback(set.instructions, config.InstructionProvider) },
 		func() error { return provideDefaultFallback(set.context, config.RuntimeContextBuilder) },
@@ -203,8 +200,6 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 		return s.profiles.Requires(caps...)
 	case "policy.permission":
 		return s.permission.Requires(caps...)
-	case "agent.scheduler":
-		return s.scheduler.Requires(caps...)
 	case "context.compactor":
 		return s.compactor.Requires(caps...)
 	case "context.instructions":
@@ -223,7 +218,7 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 func (s *extensionSet) entries() []ExtensionDiagnostic {
 	return []ExtensionDiagnostic{
 		s.sessions.Entry(), s.graph.Entry(), s.broker.Entry(), s.lease.Entry(),
-		s.control.Entry(), s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(), s.scheduler.Entry(),
+		s.control.Entry(), s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(),
 		s.compactor.Entry(), s.instructions.Entry(), s.context.Entry(), s.retry.Entry(), s.tracer.Entry(),
 	}
 }

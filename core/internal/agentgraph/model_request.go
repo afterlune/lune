@@ -82,40 +82,20 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	}
 	defer cancelRequest()
 	usagePurpose := model.UsagePurposeMain
-	if state.TeamBranch {
-		usagePurpose = model.UsagePurposeTeam
-	}
 	requestCtx = model.WithUsagePurpose(requestCtx, usagePurpose)
 	requester := a.requester
-	if state.TeamBranch {
-		if !state.TeamStarted {
-			state.TeamStarted = true
-			if a.options.OnBranchStarted != nil {
-				a.options.OnBranchStarted(ctx, state)
-			}
-		}
-		if a.options.Team == nil {
-			return a.failTask(state, errors.New("team executor is unavailable"))
-		}
-		var err error
-		requester, err = a.options.Team.Requester(ctx, state)
-		if err != nil {
-			return a.failTask(state, err)
-		}
-	} else {
-		if state.ModelProfile != "" && state.ModelProfile != a.options.Profile {
-			return a.failTask(state, fmt.Errorf("model profile changed from %q to %q; the paused task remains pinned to its original profile", state.ModelProfile, a.options.Profile))
-		}
-		if state.Provider != "" && state.Provider != a.options.Provider || state.Model != "" && state.Model != a.options.Model {
-			return a.failTask(state, errors.New("provider/model changed; the paused task remains pinned to its original profile"))
-		}
-		if state.Protocol == "" {
-			state.Protocol = a.options.Protocol
-			state.ServerCompaction = a.options.ServerCompaction
-			state.SupportsInputAudio = a.options.SupportsInputAudio
-		} else if state.Protocol != a.options.Protocol || state.ServerCompaction != a.options.ServerCompaction || state.SupportsInputAudio != a.options.SupportsInputAudio {
-			return a.failTask(state, errors.New("provider protocol or compaction capability changed; the paused task remains pinned to its original configuration"))
-		}
+	if state.ModelProfile != "" && state.ModelProfile != a.options.Profile {
+		return a.failTask(state, fmt.Errorf("model profile changed from %q to %q; the paused task remains pinned to its original profile", state.ModelProfile, a.options.Profile))
+	}
+	if state.Provider != "" && state.Provider != a.options.Provider || state.Model != "" && state.Model != a.options.Model {
+		return a.failTask(state, errors.New("provider/model changed; the paused task remains pinned to its original profile"))
+	}
+	if state.Protocol == "" {
+		state.Protocol = a.options.Protocol
+		state.ServerCompaction = a.options.ServerCompaction
+		state.SupportsInputAudio = a.options.SupportsInputAudio
+	} else if state.Protocol != a.options.Protocol || state.ServerCompaction != a.options.ServerCompaction || state.SupportsInputAudio != a.options.SupportsInputAudio {
+		return a.failTask(state, errors.New("provider protocol or compaction capability changed; the paused task remains pinned to its original configuration"))
 	}
 	if state.Transcript.Items == nil && state.Transcript.Text == nil {
 		state.Transcript = *model.NewResponseInputItems(state.History.Items...)
@@ -143,9 +123,9 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	request := model.ModelRequest{
 		Model:    activeModel,
 		Tools:    topLevelTools,
-		FastMode: state.FastMode && !state.TeamBranch,
+		FastMode: state.FastMode,
 	}
-	if !state.TeamBranch && state.ResponseText != nil {
+	if state.ResponseText != nil {
 		request.Text = cloneResponseText(state.ResponseText)
 	}
 	if state.ReasoningEffort != "" {
@@ -163,7 +143,6 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	request.Instructions = systemPrompt
 	compactionThreshold := int64(0)
 	serverCompactionRequested := false
-	forkCachePrefixValid := true
 	_, hasCustomTrigger := a.options.Compactor.(ContextCompactionTrigger)
 	// Preserve the configured flag for resumed tasks and provider context keys.
 	if state.ServerCompaction && a.options.LocalCompactionOnly != nil && a.options.LocalCompactionOnly(state.Provider) {
@@ -178,11 +157,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	if state.AutoCompact && state.ContextWindow <= 0 && hasCustomTrigger {
 		var compacted bool
 		state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", false)
-		forkCachePrefixValid = !compacted
-		if compacted {
-			state.TeamForked = false
-			state.TeamForkPrefixItems = 0
-		}
+		_ = compacted
 		if err != nil {
 			if ctx.Err() != nil {
 				return graph.Transition[State]{}, ctx.Err()
@@ -221,11 +196,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 			var compacted bool
 			localPreflight := state.ServerCompaction && !state.ServerCompactionFallback
 			state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", localPreflight)
-			forkCachePrefixValid = !compacted
-			if compacted {
-				state.TeamForked = false
-				state.TeamForkPrefixItems = 0
-			}
+			_ = compacted
 			if err != nil {
 				if ctx.Err() != nil {
 					return graph.Transition[State]{}, ctx.Err()
@@ -259,7 +230,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		if promptCacheCapabilities.AppendOnlyTools {
 			request.ToolChoice = appendOnlyToolChoice(request.Input, visibleNames)
 		}
-		request.PromptCache = requestPromptCacheHint(state, *request, visibleNames, forkCachePrefixValid)
+		request.PromptCache = requestPromptCacheHint(state, *request)
 		sendIndex++
 		requestID := fmt.Sprintf("%s:%s:%d", state.ExecutionID, call.CallID, sendIndex)
 		if taskID != "" {
@@ -324,11 +295,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		request.ContextManagement = nil
 		var compacted bool
 		state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", false)
-		forkCachePrefixValid = !compacted
-		if compacted {
-			state.TeamForked = false
-			state.TeamForkPrefixItems = 0
-		}
+		_ = compacted
 		if err != nil {
 			if ctx.Err() != nil {
 				return graph.Transition[State]{}, ctx.Err()
@@ -350,11 +317,6 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 		var compacted bool
 		var compactErr error
 		state, request, compacted, compactErr = a.prepareCompaction(requestCtx, state, request, "overflow", true)
-		forkCachePrefixValid = !compacted
-		if compacted {
-			state.TeamForked = false
-			state.TeamForkPrefixItems = 0
-		}
 		if compactErr != nil {
 			if ctx.Err() != nil {
 				return graph.Transition[State]{}, ctx.Err()
@@ -393,9 +355,6 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 	return a.handleModelResponse(ctx, state, request, response, visibleNames, compactionThreshold, serverCompactionRequested)
 }
 
-func (a *Agent) tokenBudgetRetryNode(state State) string {
-	if state.TeamBranch {
-		return teamModelNode
-	}
+func (a *Agent) tokenBudgetRetryNode(_ State) string {
 	return modelNode
 }

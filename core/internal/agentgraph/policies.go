@@ -39,7 +39,6 @@ type InstructionLoadRequest struct {
 	SessionID   string
 	ExecutionID string
 	AgentID     string
-	TeamBranch  bool
 	ToolName    string
 	ToolArgs    json.RawMessage
 	Existing    []ProjectInstruction
@@ -56,13 +55,8 @@ type RuntimeContextInput struct {
 	SessionID              string
 	ExecutionID            string
 	AgentID                string
-	TeamBranch             bool
-	TeamDepth              int
-	MaxTeamChildren        int
-	MaxTeamDepth           int
 	PermissionMode         string
 	PlanMode               bool
-	TeamEnabled            bool
 	NoInteractiveDecisions bool
 	Goal                   string
 	PersonalInstructions   string
@@ -105,7 +99,6 @@ type ModelRetryInput struct {
 	SessionID       string
 	ExecutionID     string
 	AgentID         string
-	TeamBranch      bool
 	Model           string
 	Provider        string
 	Attempt         int

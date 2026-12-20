@@ -5,7 +5,6 @@ import (
 	"errors"
 	"reflect"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
 )
@@ -65,19 +64,6 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	}
 
 	executionDefaults := prev.hostExecution
-	if executionDefaults.MaxTeamChildrenPerAgent == 0 {
-		executionDefaults.MaxTeamChildrenPerAgent = resolvedProject.Runtime.MaxTeamChildrenPerAgent
-	}
-	if executionDefaults.MaxTeamChildrenPerAgent == 0 {
-		executionDefaults.MaxTeamChildrenPerAgent = agentgraph.DefaultMaxTeamChildrenPerAgent
-	}
-	if executionDefaults.MaxTeamDepth == 0 {
-		executionDefaults.MaxTeamDepth = resolvedProject.Runtime.MaxTeamDepth
-	}
-	if executionDefaults.MaxTeamDepth == 0 {
-		executionDefaults.MaxTeamDepth = agentgraph.DefaultMaxTeamDepth
-	}
-
 	nextTaskDefaults := taskSettings{
 		ContextWindow:        resolvedProject.Runtime.ContextWindow,
 		ReserveOutputTokens:  resolvedProject.Runtime.ReserveOutputTokens,
@@ -88,13 +74,14 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	configChanged := !reflect.DeepEqual(prev.resolvedModelConfig, nextModelConfig) ||
 		prev.taskDefaults != nextTaskDefaults ||
 		prev.executionDefaults != executionDefaults ||
+		prev.runtimeConfig != resolvedProject.Runtime ||
 		prev.personalInstructions != personalInstructions ||
 		attachmentsChanged
 
 	next := &runtimeSnapshot{
 		models:               models,
-		team:                 &teamExecutor{core: c, models: models, tools: c.registry, scheduler: c.subagentScheduler},
 		attachmentLimits:     resolvedProject.Attachments,
+		runtimeConfig:        resolvedProject.Runtime,
 		taskDefaults:         nextTaskDefaults,
 		executionDefaults:    executionDefaults,
 		personalInstructions: personalInstructions,

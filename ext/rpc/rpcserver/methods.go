@@ -11,6 +11,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/ext/workflow/plan"
 )
@@ -467,9 +468,9 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		})
 	case "subagentDispatch.complete":
 		var params struct {
-			SessionID  string                `json:"sessionId"`
-			DispatchID string                `json:"dispatchId"`
-			Results    []core.SubagentResult `json:"results"`
+			SessionID  string              `json:"sessionId"`
+			DispatchID string              `json:"dispatchId"`
+			Results    []team.MemberResult `json:"results"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
@@ -477,9 +478,10 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.DispatchID) == "" {
 			return nil, &rpcError{Code: -32602, Message: "sessionId and dispatchId are required"}
 		}
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"completed": true}, runtime.CompleteSubagentDispatch(c.ctx, params.DispatchID, params.Results)
-		})
+		if err := team.CompleteAsyncDispatch(c.ctx, c.server.core, params.SessionID, params.DispatchID, params.Results); err != nil {
+			return nil, applicationError(err)
+		}
+		return map[string]bool{"completed": true}, nil
 	case "runtime.subscribe":
 		return c.subscribe(raw)
 	case "runtime.unsubscribe":

@@ -81,9 +81,6 @@ type Config struct {
 	// ToolInterceptors wrap authorized tool executions inside Core's idempotency
 	// boundary.
 	ToolInterceptors []publictool.Interceptor
-	// SubagentScheduler overrides subagent concurrency, routing, and optional
-	// per-branch model providers.
-	SubagentScheduler SubagentScheduler
 	// ContextCompactor overrides context compaction (and optionally trigger thresholds).
 	ContextCompactor ContextCompactor
 	// InstructionProvider overrides workspace instruction discovery on task start and tool calls.
@@ -113,8 +110,8 @@ type Config struct {
 
 type runtimeSnapshot struct {
 	models               *model.ProviderCatalog
-	team                 *teamExecutor
 	attachmentLimits     projectconfig.AttachmentLimits
+	runtimeConfig        projectconfig.RuntimeConfig
 	taskDefaults         taskSettings
 	executionDefaults    ExecutionOptions
 	personalInstructions string
@@ -143,7 +140,6 @@ type Core struct {
 	leaseGuard          storage.LeaseGuard
 	controlChannel      storage.ControlChannel
 	stopControl         func()
-	subagentScheduler   SubagentScheduler
 	compactor           ContextCompactor
 	instructionProvider InstructionProvider
 	contextBuilder      RuntimeContextBuilder
@@ -324,18 +320,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		}
 	}()
 	executionDefaults := config.Execution
-	if executionDefaults.MaxTeamChildrenPerAgent == 0 {
-		executionDefaults.MaxTeamChildrenPerAgent = projectConfig.Runtime.MaxTeamChildrenPerAgent
-	}
-	if executionDefaults.MaxTeamChildrenPerAgent == 0 {
-		executionDefaults.MaxTeamChildrenPerAgent = agentgraph.DefaultMaxTeamChildrenPerAgent
-	}
-	if executionDefaults.MaxTeamDepth == 0 {
-		executionDefaults.MaxTeamDepth = projectConfig.Runtime.MaxTeamDepth
-	}
-	if executionDefaults.MaxTeamDepth == 0 {
-		executionDefaults.MaxTeamDepth = agentgraph.DefaultMaxTeamDepth
-	}
 	if err := extensions.checkRequirements(config.Require); err != nil {
 		return nil, err
 	}
@@ -347,7 +331,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	}
 	registry.SetPermissionProvider(provider, config.PermissionProvider != nil)
 	permissionPolicy, _ := extensions.permission.Get()
-	scheduler, _ := extensions.scheduler.Get()
 	compactor, _ := extensions.compactor.Get()
 	instructionProvider, _ := extensions.instructions.Get()
 	contextBuilder, _ := extensions.context.Get()
@@ -370,7 +353,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		eventBroker:           eventBroker,
 		leaseGuard:            leaseGuard,
 		controlChannel:        controlChannel,
-		subagentScheduler:     scheduler,
 		compactor:             compactor,
 		instructionProvider:   instructionProvider,
 		contextBuilder:        contextBuilder,
@@ -398,11 +380,10 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		sessionLocks: make(map[string]*sessionLockEntry),
 	}
 	attachmentLimits := projectConfig.Attachments
-	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: scheduler}
 	c.configState.Store(&runtimeSnapshot{
 		models:               models,
-		team:                 team,
 		attachmentLimits:     attachmentLimits,
+		runtimeConfig:        projectConfig.Runtime,
 		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
 		executionDefaults:    executionDefaults,
 		personalInstructions: config.PersonalInstructions,
@@ -476,13 +457,22 @@ func (c *Core) currentConfig() *runtimeSnapshot {
 	return c.configState.Load()
 }
 
-// MaxParallelAgents returns the maximum parallel agent limit for team delegations.
+// MaxParallelAgents returns the configured parallel agent limit.
 func (c *Core) MaxParallelAgents() int {
 	snap := c.currentConfig()
-	if snap == nil || snap.team == nil {
+	if snap == nil || snap.models == nil {
 		return 0
 	}
-	return snap.team.MaxParallelAgents()
+	return snap.models.ParallelLimit()
+}
+
+// ProjectRuntimeConfig returns the active project runtime configuration snapshot.
+func (c *Core) ProjectRuntimeConfig() projectconfig.RuntimeConfig {
+	snap := c.currentConfig()
+	if snap == nil {
+		return projectconfig.RuntimeConfig{}
+	}
+	return snap.runtimeConfig
 }
 
 // ExecutionDefaults returns the resolved host and project execution limits.

@@ -102,7 +102,6 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 				SessionID:       identity.SessionID,
 				ExecutionID:     state.ExecutionID,
 				AgentID:         state.AgentID,
-				TeamBranch:      state.TeamBranch,
 				Model:           request.Model,
 				Provider:        state.Provider,
 				Attempt:         attempt,
@@ -223,7 +222,7 @@ func defaultRetryDecision(err error, attempt, maxAttempts int, streamStarted boo
 
 func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (graph.Transition[State], error) {
 	var failure *attemptFailure
-	if errors.As(err, &failure) && !state.TeamBranch {
+	if errors.As(err, &failure) {
 		state.ModelFailure = &failure.failure
 		if a.options.ModelObserver != nil {
 			a.options.ModelObserver(state, "required", failure.failure)
@@ -231,7 +230,7 @@ func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (g
 		return graph.Wait(state, ModelRecoveryContinuation), nil
 	}
 	var requestErr *publicmodel.RequestError
-	if !state.TeamBranch && errors.As(err, &requestErr) {
+	if errors.As(err, &requestErr) {
 		state.ModelFailure = &publicmodel.Failure{
 			Category:   requestErr.Category,
 			StatusCode: requestErr.StatusCode,

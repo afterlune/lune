@@ -39,6 +39,7 @@ type Assignment struct {
 type MemberResult struct {
 	ID          string `json:"id"`
 	Model       string `json:"model"`
+	Provider    string `json:"provider,omitempty"`
 	ContextMode string `json:"context_mode,omitempty"`
 	Text        string `json:"text,omitempty"`
 	Error       string `json:"error,omitempty"`

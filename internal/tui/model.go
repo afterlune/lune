@@ -395,32 +395,31 @@ func (m *tuiModel) maxParallelAgents() int {
 	return 0
 }
 
-func (m *tuiModel) delegationExecution() core.ExecutionOptions {
-	switch m.run.taskSnapshot.Status {
-	case core.TaskRunning, core.TaskQueued, core.TaskPaused:
-		if m.run.taskSnapshot.TaskID != "" {
-			return m.run.taskSnapshot.Execution
-		}
+func (m *tuiModel) delegationLimits() (children, depth int) {
+	if m.client == nil {
+		return 0, 2
 	}
-	if m.client != nil {
-		return m.client.ExecutionDefaults()
+	rt := m.client.ProjectRuntimeConfig()
+	depth = rt.MaxTeamDepth
+	if depth == 0 {
+		depth = 2
 	}
-	return core.ExecutionOptions{}
+	return rt.MaxTeamChildrenPerAgent, depth
 }
 
 func (m *tuiModel) delegationEnabled() bool {
-	limits := m.delegationExecution()
-	return limits.MaxTeamChildrenPerAgent > 0 && limits.MaxTeamDepth > 0
+	children, depth := m.delegationLimits()
+	return children > 0 && depth > 0
 }
 
 func (m *tuiModel) delegationLimitsLabel() string {
-	limits := m.delegationExecution()
+	children, depth := m.delegationLimits()
 	status := "enabled"
-	if !m.delegationEnabled() {
+	if children <= 0 || depth <= 0 {
 		status = "disabled"
 	}
 	return fmt.Sprintf("%s (parallel %d; children per agent %d; depth %d)", status,
-		m.maxParallelAgents(), limits.MaxTeamChildrenPerAgent, limits.MaxTeamDepth)
+		m.maxParallelAgents(), children, depth)
 }
 
 func (m *tuiModel) getFileScanner() *filemention.Scanner {

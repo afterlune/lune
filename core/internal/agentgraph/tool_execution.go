@@ -6,8 +6,16 @@ import (
 	"github.com/afterlune/lune/core/internal/model"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	"github.com/afterlune/lune/core/observe"
+	profiles "github.com/afterlune/lune/core/permissions"
 	publictool "github.com/afterlune/lune/core/tool"
 )
+
+func (a *Agent) profiles() profiles.Provider {
+	if p, ok := a.tools.(interface{ PermissionProvider() profiles.Provider }); ok {
+		return p.PermissionProvider()
+	}
+	return profiles.Default{}
+}
 
 func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callID string) context.Context {
 	toolContext := runtimepermission.WithPermissionMode(ctx, state.PermissionOverride)

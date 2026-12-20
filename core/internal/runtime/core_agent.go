@@ -44,12 +44,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
-	team := snap.team
-	if taskState.subagent.Profile != "" && team != nil {
-		scoped := *team
-		scoped.pinned = taskState.subagent
-		team = &scoped
-	}
 	agent, err := agentgraph.NewWithOptions(requester, c.registry, agentgraph.AgentOptions{
 		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
 		Logger:              c.logger,
@@ -70,7 +64,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			return cfg.LocalCompactionOnly
 		},
 		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
-		Team:            team,
 		DurableApproval: true,
 		ModelObserver: func(state agentgraph.State, stage string, failure publicmodel.Failure) {
 			c.onModelRecoveryEvent(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), taskState.SessionID, state, stage, failure)
@@ -94,27 +87,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 				activeModel = state.ModelOverride
 			}
 			c.onModelStreamForTask(currentTask, state.AgentID, state.AgentName, state.ModelProfile, state.Provider, activeModel, event)
-		},
-		OnBranchStarted: func(ctx context.Context, state agentgraph.State) {
-			identity := publictool.CallIdentityFromContext(ctx)
-			c.emitWithContext(ctx, Event{Kind: EventAgentStarted, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
-				AgentID: state.AgentID, AgentName: state.AgentName, AgentRole: "worker", TeamRunID: state.TeamRunID,
-				AgentTask: state.TeamTask, ContextWindow: state.ContextWindow,
-				ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model, Status: TaskRunning})
-		},
-		OnBranchFinished: func(ctx context.Context, state agentgraph.State, branchErr error) {
-			identity := publictool.CallIdentityFromContext(ctx)
-			status := TaskCompleted
-			if branchErr != nil {
-				status = TaskFailed
-				if errors.Is(branchErr, context.Canceled) {
-					status = TaskCancelled
-				}
-			}
-			c.emitWithContext(ctx, Event{Kind: EventAgentFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
-				AgentID: state.AgentID, AgentName: state.AgentName, AgentRole: "worker", TeamRunID: state.TeamRunID,
-				AgentTask: state.TeamTask, ContextWindow: state.ContextWindow,
-				ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model, Status: status, Err: errorString(branchErr)})
 		},
 		CompactionObserver: func(event agentgraph.ContextCompactionEvent) {
 			currentTask := taskState

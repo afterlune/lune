@@ -56,14 +56,10 @@ func (r *Responder) HasPendingFor(sessionID string, ctx context.Context) (bool, 
 }
 
 func (r *Responder) options() graph.Options {
-	maxConcurrency := r.taskOptions.Execution.MaxConcurrency
-	if maxConcurrency == 0 {
-		maxConcurrency = r.agent.MaxConcurrency()
-	}
 	return graph.Options{
 		Observer: graph.ObserverFunc(r.logGraphEvent), Limiter: r.limiter,
 		MaxSteps: r.taskOptions.Execution.MaxSteps, MaxInvocations: r.taskOptions.Execution.MaxInvocations,
-		MaxConcurrency: maxConcurrency,
+		MaxConcurrency: r.taskOptions.Execution.MaxConcurrency,
 	}
 }
 

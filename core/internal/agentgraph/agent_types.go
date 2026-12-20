@@ -17,21 +17,10 @@ import (
 const ToolApprovalContinuation = "tool_approval"
 const ModelRecoveryContinuation = "model_recovery"
 const TokenBudgetContinuation = "token_budget"
-const SubagentDispatchContinuation = "subagent_dispatch"
 const ExternalWaitContinuation = "external_wait"
 
 // CurrentTaskSettingsVersion identifies the task-settings snapshot stored in checkpoints.
 const CurrentTaskSettingsVersion = 13
-
-const (
-	TeamDispatchTask = "task"
-	TeamDispatchFork = "fork"
-
-	// DefaultMaxTeamChildrenPerAgent disables delegation until a positive limit is configured.
-	DefaultMaxTeamChildrenPerAgent = 0
-	// DefaultMaxTeamDepth counts root as depth zero, allowing children and grandchildren.
-	DefaultMaxTeamDepth = 2
-)
 
 // Requester sends one Responses API request without managing history or tools.
 type Requester interface {
@@ -50,44 +39,6 @@ type StreamingRequester interface {
 // provider-side conversation compaction.
 type CompactionRequester interface {
 	CompactResponse(context.Context, model.ModelRequest) (*model.ModelResponse, error)
-}
-
-type TeamAssignment struct {
-	ID    string `json:"id"`
-	Model string `json:"model"`
-	Task  string `json:"task"`
-}
-
-type TeamMemberResult struct {
-	ID          string `json:"id"`
-	Model       string `json:"model,omitempty"`
-	Provider    string `json:"provider,omitempty"`
-	ContextMode string `json:"context_mode,omitempty"`
-	Text        string `json:"text,omitempty"`
-	Error       string `json:"error,omitempty"`
-}
-
-// PendingSubagentDispatch describes a suspended dispatch_team wait awaiting
-// external or remote subagent completion.
-type PendingSubagentDispatch struct {
-	DispatchID       string           `json:"dispatch_id"`
-	CallID           string           `json:"call_id"`
-	ParentAgentID    string           `json:"parent_agent_id"`
-	DispatchMode     string           `json:"dispatch_mode,omitempty"`
-	MinimumSuccesses int              `json:"minimum_successes,omitempty"`
-	Assignments      []TeamAssignment `json:"assignments"`
-	BranchModes      []string         `json:"branch_modes,omitempty"`
-	Depth            int              `json:"depth"`
-	MaxDepth         int              `json:"max_depth"`
-	PermissionMode   string           `json:"permission_mode,omitempty"`
-	PlanMode         bool             `json:"plan_mode,omitempty"`
-}
-
-// SubagentDispatchResponse is the durable continuation payload supplied when
-// resuming a suspended subagent dispatch wait.
-type SubagentDispatchResponse struct {
-	DispatchID string             `json:"dispatch_id"`
-	Results    []TeamMemberResult `json:"results"`
 }
 
 // PendingExternalWait describes a suspended tool call awaiting an external event,
@@ -113,27 +64,6 @@ type ExternalWaitResponse struct {
 	Err         string            `json:"error,omitempty"`
 }
 
-// AsyncTeamDispatcher may be implemented by TeamExecutor to offload subagent
-// branches asynchronously via SubagentDispatchContinuation instead of running
-// in-process luneGraph branches.
-type AsyncTeamDispatcher interface {
-	DispatchAsync(ctx context.Context, parent State, dispatch PendingSubagentDispatch, branches []State) (bool, error)
-}
-
-type teamCacheIdentity struct {
-	Provider string `json:"provider,omitempty"`
-	Protocol string `json:"protocol,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Key      string `json:"key,omitempty"`
-}
-
-type TeamExecutor interface {
-	Profiles() map[string]model.ModelProfile
-	MaxParallelAgents() int
-	PrepareBranch(context.Context, State, TeamAssignment, TaskOptions) (State, error)
-	Requester(context.Context, State) (Requester, error)
-}
-
 type AgentOptions struct {
 	LoadSteeringInputs         func(context.Context, string, bool) ([]SteeringInput, error)
 	AcknowledgeSteeringInputs  func(context.Context, string, []SteeringInput) ([]SteeringInput, error)
@@ -151,7 +81,6 @@ type AgentOptions struct {
 	SupportsInputAudio         bool
 	Model                      string
 	Execution                  ExecutionOptions
-	Team                       TeamExecutor
 	DurableApproval            bool
 	CustomInstructionProvider  bool
 	ProjectInstructionsForTask func(context.Context, State) ([]ProjectInstruction, error)
@@ -163,8 +92,6 @@ type AgentOptions struct {
 	ToolConcurrencySafe   func(context.Context, model.OutputFunctionCall) bool
 	CurrentPermissionMode func() string
 	StreamObserverFor     func(State, model.ModelStreamEvent)
-	OnBranchStarted       func(context.Context, State)
-	OnBranchFinished      func(context.Context, State, error)
 	StreamObserver        func(model.ModelStreamEvent)
 	CompactionObserver    func(ContextCompactionEvent)
 	Compactor             ContextCompactor
@@ -276,32 +203,8 @@ type State struct {
 	MaxToolRounds            int                          `json:"max_tool_rounds,omitempty"`
 	TaskError                string                       `json:"task_error,omitempty"`
 	FinalResponse            *model.Response              `json:"final_response,omitempty"`
-	TeamBranch               bool                         `json:"team_branch,omitempty"`
-	TeamTaskID               string                       `json:"team_task_id,omitempty"`
-	TeamTask                 string                       `json:"team_task,omitempty"`
-	TeamModel                string                       `json:"team_model,omitempty"`
-	TeamProvider             string                       `json:"team_provider,omitempty"`
-	TeamText                 string                       `json:"team_text,omitempty"`
-	TeamError                string                       `json:"team_error,omitempty"`
-	TeamStarted              bool                         `json:"team_started,omitempty"`
-	TeamRunID                string                       `json:"team_run_id,omitempty"`
-	TeamDispatchID           string                       `json:"team_dispatch_id,omitempty"`
-	TeamAssignments          []TeamAssignment             `json:"team_assignments,omitempty"`
-	TeamMinimumSuccesses     int                          `json:"team_minimum_successes,omitempty"`
-	TeamDispatchMode         string                       `json:"team_dispatch_mode,omitempty"`
-	TeamBranchModes          []string                     `json:"team_branch_modes,omitempty"`
-	TeamForkBaseInput        *model.ResponseInput         `json:"team_fork_base_input,omitempty"`
-	TeamForkBaseCache        teamCacheIdentity            `json:"team_fork_base_cache,omitzero"`
-	TeamForkSourceCache      teamCacheIdentity            `json:"team_fork_source_cache,omitzero"`
-	TeamForked               bool                         `json:"team_forked,omitempty"`
-	TeamForkPrefixItems      int                          `json:"team_fork_prefix_items,omitempty"`
-	TeamDepth                int                          `json:"team_depth,omitempty"`
-	TeamChildrenCreated      int                          `json:"team_children_created,omitempty"`
 	// Extensions stores opaque per-extension JSON state across graph checkpoints.
 	Extensions               map[string]json.RawMessage   `json:"extensions,omitempty"`
-	PendingSubagentDispatch  *PendingSubagentDispatch     `json:"pending_subagent_dispatch,omitempty"`
-	SubagentDispatchResults  []TeamMemberResult           `json:"subagent_dispatch_results,omitempty"`
-	SubagentDispatchReady    bool                         `json:"subagent_dispatch_ready,omitempty"`
 	PendingExternalWait      *PendingExternalWait         `json:"pending_external_wait,omitempty"`
 	ExternalWaitResult       *ExternalWaitResponse        `json:"external_wait_result,omitempty"`
 	ExternalWaitReady        bool                         `json:"external_wait_ready,omitempty"`
@@ -364,12 +267,6 @@ type ExecutionOptions struct {
 	MaxConcurrency   int           `json:"max_concurrency,omitempty"`
 	ModelTimeout     time.Duration `json:"model_timeout,omitempty"`
 	ToolTimeout      time.Duration `json:"tool_timeout,omitempty"`
-	JoinTimeout      time.Duration `json:"join_timeout,omitempty"`
-	TeamEntryTimeout time.Duration `json:"team_entry_timeout,omitempty"`
-	TeamQuorum       int           `json:"team_quorum,omitempty"`
-	// MaxTeamChildrenPerAgent caps cumulative direct children dispatched by one agent.
-	MaxTeamChildrenPerAgent int `json:"max_team_children_per_agent,omitempty"`
-	// MaxTeamDepth counts the root agent as depth zero.
-	MaxTeamDepth int   `json:"max_team_depth,omitempty"`
-	TokenBudget  int64 `json:"token_budget,omitempty"`
+	JoinTimeout  time.Duration `json:"join_timeout,omitempty"`
+	TokenBudget  int64         `json:"token_budget,omitempty"`
 }

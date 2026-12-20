@@ -130,17 +130,6 @@ type PendingApproval struct {
 	RequireExplicitConfirmation bool
 }
 
-// PendingSubagentDispatch describes a durable async subagent dispatch wait
-// captured in a checkpoint.
-type PendingSubagentDispatch struct {
-	ID           string
-	RunID        string
-	InvocationID string
-	CallID       string
-	ExecutionID  string
-	Dispatch     agentgraph.PendingSubagentDispatch
-}
-
 // PendingExternalWait describes a durable external tool suspension wait
 // captured in a checkpoint.
 type PendingExternalWait struct {

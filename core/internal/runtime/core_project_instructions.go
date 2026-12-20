@@ -34,7 +34,6 @@ func (c *Core) projectInstructionsForTask(ctx context.Context, state agentgraph.
 		SessionID:   identity.SessionID,
 		ExecutionID: state.ExecutionID,
 		AgentID:     state.AgentID,
-		TeamBranch:  state.TeamBranch,
 		Existing:    slices.Clone(state.ProjectInstructions),
 	})
 }
@@ -48,7 +47,6 @@ func (c *Core) projectInstructionsForTool(ctx context.Context, state agentgraph.
 		SessionID:   identity.SessionID,
 		ExecutionID: state.ExecutionID,
 		AgentID:     state.AgentID,
-		TeamBranch:  state.TeamBranch,
 		ToolName:    call.Name,
 		ToolArgs:    json.RawMessage(call.Arguments),
 		Existing:    slices.Clone(state.ProjectInstructions),

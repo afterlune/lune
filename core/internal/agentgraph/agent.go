@@ -16,13 +16,9 @@ import (
 )
 
 const (
-	modelNode          = "model_request"
-	toolNode           = "execute_tool"
-	teamModelNode      = "team_model_request"
-	teamToolNode       = "team_execute_tool"
-	teamJoinNode       = "team_join"
-	teamBranchJoinNode = "team_branch_join"
-	machineID          = "lune-v4"
+	modelNode = "model_request"
+	toolNode  = "execute_tool"
+	machineID = "lune-v4"
 )
 
 // Agent runs one model request or one tool call per graph step.
@@ -62,9 +58,6 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	if options.Execution.ModelMaxAttempts < 0 {
 		return nil, errors.New("model maximum attempts must not be negative")
 	}
-	if options.Execution.MaxTeamChildrenPerAgent < 0 || options.Execution.MaxTeamDepth < 0 {
-		return nil, errors.New("team delegation limits must not be negative")
-	}
 	if requester == nil {
 		return nil, errors.New("requester is required")
 	}
@@ -96,26 +89,9 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	if err := workflow.AddNode(graph.NodeSpec[State]{Name: toolNode, Run: agent.executeLeadTool, OnError: graph.FailExecution, Timeout: options.Execution.ToolTimeout}); err != nil {
 		return nil, fmt.Errorf("add tool node: %w", err)
 	}
-
-	if err := workflow.AddNode(graph.NodeSpec[State]{Name: teamModelNode, Run: agent.requestTeam, OnError: graph.FailInvocation, Timeout: options.Execution.ModelTimeout}); err != nil {
-		return nil, fmt.Errorf("add team model node: %w", err)
-	}
-	if err := workflow.AddNode(graph.NodeSpec[State]{Name: teamToolNode, Run: agent.executeTeamTool, OnError: graph.FailInvocation, Timeout: options.Execution.ToolTimeout}); err != nil {
-		return nil, fmt.Errorf("add team tool node: %w", err)
-	}
-	if err := workflow.AddJoin(graph.JoinSpec[State]{Name: teamJoinNode, FanOutSource: toolNode, Merge: agent.mergeTeam, OnError: graph.FailExecution, Timeout: options.Execution.JoinTimeout, CanMerge: agent.teamQuorumReached}); err != nil {
-		return nil, fmt.Errorf("add team join: %w", err)
-	}
-	if err := workflow.AddJoin(graph.JoinSpec[State]{Name: teamBranchJoinNode, FanOutSource: teamToolNode, Merge: agent.mergeTeam, OnError: graph.FailInvocation, Timeout: options.Execution.JoinTimeout, CanMerge: agent.teamQuorumReached}); err != nil {
-		return nil, fmt.Errorf("add team branch join: %w", err)
-	}
 	if err := graph.RegisterJSONContinuation[State, ToolApprovalResponse](workflow, ToolApprovalContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ToolApprovalResponse) (graph.Transition[State], error) {
 		state.ApprovalDecision, state.ApprovalDecisionReady = response.Decision, true
-		nextNode := toolNode
-		if state.TeamBranch {
-			nextNode = teamToolNode
-		}
-		return graph.To(state, nextNode), nil
+		return graph.To(state, toolNode), nil
 	}); err != nil {
 		return nil, fmt.Errorf("register tool approval continuation: %w", err)
 	}
@@ -136,23 +112,6 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	}); err != nil {
 		return nil, fmt.Errorf("register token budget continuation: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, SubagentDispatchResponse](workflow, SubagentDispatchContinuation, func(_ context.Context, _ graph.CallInfo, state State, response SubagentDispatchResponse) (graph.Transition[State], error) {
-		if state.PendingSubagentDispatch == nil {
-			return graph.Transition[State]{}, errors.New("no pending subagent dispatch")
-		}
-		if response.DispatchID != "" && response.DispatchID != state.PendingSubagentDispatch.DispatchID {
-			return graph.Transition[State]{}, fmt.Errorf("subagent dispatch %q does not match pending dispatch %q", response.DispatchID, state.PendingSubagentDispatch.DispatchID)
-		}
-		state.SubagentDispatchResults = append([]TeamMemberResult(nil), response.Results...)
-		state.SubagentDispatchReady = true
-		nextNode := toolNode
-		if state.TeamBranch {
-			nextNode = teamToolNode
-		}
-		return graph.To(state, nextNode), nil
-	}); err != nil {
-		return nil, fmt.Errorf("register subagent dispatch continuation: %w", err)
-	}
 	if err := graph.RegisterJSONContinuation[State, ExternalWaitResponse](workflow, ExternalWaitContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ExternalWaitResponse) (graph.Transition[State], error) {
 		if state.PendingExternalWait == nil {
 			return graph.Transition[State]{}, errors.New("no pending external wait")
@@ -166,11 +125,7 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 		}
 		state.ExternalWaitResult = cloned
 		state.ExternalWaitReady = true
-		nextNode := toolNode
-		if state.TeamBranch {
-			nextNode = teamToolNode
-		}
-		return graph.To(state, nextNode), nil
+		return graph.To(state, toolNode), nil
 	}); err != nil {
 		return nil, fmt.Errorf("register external wait continuation: %w", err)
 	}
@@ -185,14 +140,6 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	}
 	if err := workflow.AddEdge(toolNode, modelNode); err != nil {
 		return nil, fmt.Errorf("add tool-to-model edge: %w", err)
-	}
-	for _, edge := range [][2]string{
-		{toolNode, teamModelNode}, {teamModelNode, teamToolNode}, {teamToolNode, teamToolNode}, {teamToolNode, teamModelNode},
-		{teamModelNode, teamModelNode}, {teamJoinNode, toolNode}, {teamBranchJoinNode, teamToolNode},
-	} {
-		if err := workflow.AddEdge(edge[0], edge[1]); err != nil {
-			return nil, fmt.Errorf("add %s-to-%s edge: %w", edge[0], edge[1], err)
-		}
 	}
 	if err := agent.applyGraphExtensions(workflow); err != nil {
 		return nil, err
@@ -215,9 +162,6 @@ func (a *Agent) Start(ctx context.Context, runID string, history, input *model.R
 func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, transcript, input *model.ResponseInput, taskOptions TaskOptions, store graph.Store[State], options graph.Options) (*graph.Execution[State], graph.Result[State], error) {
 	if taskOptions.MaxToolRounds < 0 {
 		return nil, graph.Result[State]{Status: graph.StatusFailed}, errors.New("MaxToolRounds must not be negative")
-	}
-	if taskOptions.Execution.MaxTeamChildrenPerAgent < 0 || taskOptions.Execution.MaxTeamDepth < 0 {
-		return nil, graph.Result[State]{Status: graph.StatusFailed}, errors.New("team delegation limits must not be negative")
 	}
 	state, err := initialState(history, transcript, input)
 	if err != nil {
@@ -265,7 +209,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.AutoCompact = taskOptions.AutoCompact
 	state.AutoCompactThreshold = taskOptions.AutoCompactThreshold
 	state.LastInputTokens = taskOptions.LastInputTokens
-	state.Execution = effectiveTeamExecution(a.options.Execution, taskOptions.Execution)
+	state.Execution = effectiveExecution(a.options.Execution, taskOptions.Execution)
 	state.PermissionOverride = taskOptions.PermissionOverride
 	state.PlanMode = taskOptions.PlanMode
 	state.PlanAuthorization = taskOptions.PlanAuthorization
@@ -282,21 +226,9 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	return a.runner.Start(ctx, runID, state, store, options)
 }
 
-func effectiveTeamExecution(defaults, options ExecutionOptions) ExecutionOptions {
+func effectiveExecution(defaults, options ExecutionOptions) ExecutionOptions {
 	if options.MaxConcurrency == 0 {
 		options.MaxConcurrency = defaults.MaxConcurrency
-	}
-	if options.MaxTeamChildrenPerAgent == 0 {
-		options.MaxTeamChildrenPerAgent = defaults.MaxTeamChildrenPerAgent
-	}
-	if options.MaxTeamDepth == 0 {
-		options.MaxTeamDepth = defaults.MaxTeamDepth
-	}
-	if options.MaxTeamChildrenPerAgent <= 0 {
-		options.MaxTeamChildrenPerAgent = DefaultMaxTeamChildrenPerAgent
-	}
-	if options.MaxTeamDepth <= 0 {
-		options.MaxTeamDepth = DefaultMaxTeamDepth
 	}
 	return options
 }
@@ -318,19 +250,8 @@ func (a *Agent) Fork(ctx context.Context, newRunID string, source graph.Checkpoi
 }
 
 func RekeyForkState(state State, runID, executionID string) State {
-	oldRunID, oldExecutionID := state.RunID, state.ExecutionID
 	state.RunID, state.ExecutionID = runID, executionID
-	state.TeamDispatchID = rekeyTeamRunID(state.TeamDispatchID, oldRunID, oldExecutionID, runID, executionID)
-	state.TeamRunID = rekeyTeamRunID(state.TeamRunID, oldRunID, oldExecutionID, runID, executionID)
 	return state
-}
-
-func rekeyTeamRunID(value, oldRunID, oldExecutionID, runID, executionID string) string {
-	oldPrefix := oldRunID + ":" + oldExecutionID + ":"
-	if strings.HasPrefix(value, oldPrefix) {
-		return runID + ":" + executionID + ":" + strings.TrimPrefix(value, oldPrefix)
-	}
-	return value
 }
 
 func (a *Agent) Compactor() ContextCompactor {
@@ -338,11 +259,4 @@ func (a *Agent) Compactor() ContextCompactor {
 		return nil
 	}
 	return a.options.Compactor
-}
-
-func (a *Agent) MaxConcurrency() int {
-	if a == nil || a.options.Team == nil {
-		return 0
-	}
-	return a.options.Team.MaxParallelAgents()
 }

@@ -1498,13 +1498,17 @@ func (s *webWorkspaces) delegationViews(id string) []webDelegationView {
 	s.mu.Unlock()
 	views := make([]webDelegationView, 0, len(snaps))
 	for _, snap := range snaps {
-		limits := snap.core.ExecutionDefaults()
+		rt := snap.core.ProjectRuntimeConfig()
+		depth := rt.MaxTeamDepth
+		if depth == 0 {
+			depth = 2
+		}
 		views = append(views, webDelegationView{
 			WorkspaceID:      snap.id,
-			Enabled:          limits.MaxTeamChildrenPerAgent > 0 && limits.MaxTeamDepth > 0,
+			Enabled:          rt.MaxTeamChildrenPerAgent > 0 && depth > 0,
 			Parallel:         snap.core.MaxParallelAgents(),
-			ChildrenPerAgent: limits.MaxTeamChildrenPerAgent,
-			Depth:            limits.MaxTeamDepth,
+			ChildrenPerAgent: rt.MaxTeamChildrenPerAgent,
+			Depth:            depth,
 			Profiles:         len(snap.core.ListModelProfiles()),
 			ConfigStale:      snap.stale,
 		})

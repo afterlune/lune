@@ -21,6 +21,7 @@ import (
 	"github.com/afterlune/lune/ext/coding/prompt"
 	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/ext/workflow/plan"
@@ -45,6 +46,8 @@ type Config struct {
 	BrowserOpener mcp.BrowserOpener
 	// CredentialStorage customizes where OAuth credentials are stored.
 	CredentialStorage mcp.CredentialStorage
+	// TeamOptions optionally enables the external delegate_team tool runner.
+	TeamOptions *team.Options
 }
 
 // Runtime embeds *core.Core and owns the externalized coding tools, command
@@ -56,6 +59,7 @@ type Runtime struct {
 	Toolset  *tools.Toolset
 	AskUser  *askuser.Manager
 	Goals    *goals.Manager
+	Team     *team.Runner
 
 	mcpExt         *mcp.Extension
 	memoryDisabled bool
@@ -186,6 +190,21 @@ func New(cfg Config) (*Runtime, error) {
 			mergedTools = append(mergedTools, reg)
 		}
 	}
+	var teamRunner *team.Runner
+	if cfg.TeamOptions != nil {
+		var teamErr error
+		teamRunner, teamErr = team.NewRunner(*cfg.TeamOptions)
+		if teamErr != nil {
+			if cmdMgr != nil {
+				_ = cmdMgr.Close(context.Background())
+			}
+			_ = toolset.Close(context.Background())
+			return nil, teamErr
+		}
+		if !overrideNames[team.ToolName] {
+			mergedTools = append(mergedTools, teamRunner.Registration())
+		}
+	}
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools
 
@@ -266,6 +285,7 @@ func New(cfg Config) (*Runtime, error) {
 		Toolset:        toolset,
 		AskUser:        askuser.NewManager(c.DocumentStore()),
 		Goals:          goalMgr,
+		Team:           teamRunner,
 		mcpExt:         mcpExt,
 		memoryDisabled: cfg.Memory.Disabled,
 		mcpServers:     mcp.CloneServers(resolvedServers),
@@ -308,6 +328,14 @@ func (r *Runtime) SaveUserQuestionDraftPayload(ctx context.Context, sessionID st
 		return errors.New("askuser manager is unavailable")
 	}
 	return r.AskUser.SaveDraftPayloadChecked(ctx, r.Core, sessionID, wait, payload)
+}
+
+// CompleteSubagentDispatch delivers results for a suspended async delegate_team wait.
+func (r *Runtime) CompleteSubagentDispatch(ctx context.Context, sessionID, dispatchID string, results []team.MemberResult) error {
+	if r == nil || r.Core == nil {
+		return errors.New("runtime is unavailable")
+	}
+	return team.CompleteAsyncDispatch(ctx, r.Core, sessionID, dispatchID, results)
 }
 
 // ImplementPlan validates sourceExecutionID's proposed plan and submits an execution turn.

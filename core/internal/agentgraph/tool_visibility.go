@@ -93,10 +93,6 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 		permissionMode = a.permissionMode(state)
 	}
 	addRuntimeTools := func(definitions []model.ResponseTool) []model.ResponseTool {
-		canDelegate := state.TeamDepth < state.Execution.MaxTeamDepth && state.Execution.MaxTeamChildrenPerAgent > 0
-		if a.options.Team != nil && len(a.options.Team.Profiles()) > 0 && canDelegate {
-			definitions = append(definitions, teamDispatchDefinition(a.options.Team))
-		}
 		return definitions
 	}
 	if len(a.currentCategories()) == 0 {

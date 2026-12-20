@@ -28,28 +28,8 @@ func (a *Agent) executeLeadTool(ctx context.Context, call graph.CallInfo, state 
 	return a.executeTool(ctx, call, state)
 }
 
-func (a *Agent) executeTeamTool(ctx context.Context, call graph.CallInfo, state State) (graph.Transition[State], error) {
-	return a.executeTool(ctx, call, state)
-}
-
 func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state State) (graph.Transition[State], error) {
 	ensureTranscript(&state)
-	if state.SubagentDispatchReady {
-		if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
-			return graph.Transition[State]{}, errors.New("subagent dispatch resume lost its originating tool call")
-		}
-		call := state.PendingCalls[state.PendingIndex]
-		output := model.InputFunctionCallOutput{
-			CallID: call.CallID,
-			Output: model.NewToolOutputText(formatTeamDispatchOutput(state, state.SubagentDispatchResults)),
-		}
-		state.PendingSubagentDispatch = nil
-		state.SubagentDispatchResults = nil
-		state.SubagentDispatchReady = false
-		state = clearTeamDispatchState(state)
-		state = a.appendToolOutput(state, output)
-		return a.nextToolTransition(ctx, state)
-	}
 	if state.ExternalWaitReady {
 		if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
 			return graph.Transition[State]{}, errors.New("external wait resume lost its originating tool call")
@@ -131,22 +111,6 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 	}
 	var output model.InputFunctionCallOutput
 	switch call.Name {
-	case teamDispatchToolName:
-		if a.options.Team == nil || !contains(state.VisibleTools, teamDispatchToolName) {
-			output = model.InputFunctionCallOutput{
-				CallID: call.CallID,
-				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
-			}
-			break
-		}
-		transition, result, err := a.dispatchTeam(ctx, state, call, info.CallID)
-		if err != nil {
-			return graph.Transition[State]{}, err
-		}
-		if result == nil {
-			return transition, nil
-		}
-		output = *result
 	case model.CategorySelectorName:
 		if len(a.currentCategories()) == 0 {
 			output = model.InputFunctionCallOutput{
@@ -186,7 +150,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			state.PendingApproval = nil
 			state.ApprovalDecision = ""
 			state.ApprovalDecisionReady = false
-			if status == runtimepermission.ToolDeniedByPermissionMode && state.NoInteractiveDecisions && !state.TeamBranch && wasVisible {
+			if status == runtimepermission.ToolDeniedByPermissionMode && state.NoInteractiveDecisions && wasVisible {
 				output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Execution blocked: %s is outside the permissions approved for this plan", call.Name))}
 				state = a.appendToolOutput(state, output)
 				return a.nextToolTransition(ctx, state)
@@ -271,7 +235,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 				return graph.Wait(state, ToolApprovalContinuation), nil
 			}
 			var blocker *publictool.ExecutionBlockerError
-			if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
+			if errors.As(err, &blocker) && state.NoInteractiveDecisions {
 				state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("Execution blocked: " + blocker.Error())})
 				return a.nextToolTransition(ctx, state)
 			}
@@ -284,9 +248,6 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		state.PendingApproval = nil
 		state.ApprovalDecision = ""
 		state.ApprovalDecisionReady = false
-	}
-	if call.Name == teamDispatchToolName {
-		state.TeamForkBaseInput = nil
 	}
 	state = a.appendToolOutput(state, output)
 	return a.nextToolTransition(ctx, state)
@@ -313,7 +274,7 @@ func toolInvocationID(state State, info graph.CallInfo, callIndex int, call mode
 
 func (a *Agent) canBatchParallelCall(ctx context.Context, state State, mode string, call model.OutputFunctionCall, baseCallID string) bool {
 	switch call.Name {
-	case teamDispatchToolName, model.CategorySelectorName:
+	case model.CategorySelectorName:
 		return false
 	}
 	if !contains(state.VisibleTools, call.Name) {
@@ -480,7 +441,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 			return graph.Wait(state, ToolApprovalContinuation), true, nil
 		}
 		var blocker *publictool.ExecutionBlockerError
-		if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
+		if errors.As(err, &blocker) && state.NoInteractiveDecisions {
 			state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: failedCall.CallID, Output: model.NewToolOutputText("Execution blocked: " + blocker.Error())})
 			transition, nextErr := a.nextToolTransition(ctx, state)
 			return transition, true, nextErr
@@ -623,9 +584,6 @@ func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutp
 
 func (a *Agent) nextToolTransition(ctx context.Context, state State) (graph.Transition[State], error) {
 	if state.PendingIndex < len(state.PendingCalls) {
-		if state.TeamBranch {
-			return graph.To(state, teamToolNode), nil
-		}
 		return graph.To(state, toolNode), nil
 	}
 	if state.ReadStreak.Count == 3 {
@@ -637,7 +595,7 @@ func (a *Agent) nextToolTransition(ctx context.Context, state State) (graph.Tran
 	state.PendingIndex = 0
 	state.PendingBatchOutputs = nil
 	state.VisibleTools = nil
-	if !state.TeamBranch && a.options.LoadSteeringInputs != nil {
+	if a.options.LoadSteeringInputs != nil {
 		inputs, err := a.options.LoadSteeringInputs(ctx, state.ExecutionID, false)
 		if err != nil {
 			return a.failTask(state, fmt.Errorf("load steering inputs after tool round: %w", err))

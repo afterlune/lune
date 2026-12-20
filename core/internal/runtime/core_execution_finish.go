@@ -22,7 +22,6 @@ type runOutcome struct {
 	AgentContext       json.RawMessage
 	BudgetReason       BudgetReason
 	Approvals          []ApprovalRequest
-	SubagentDispatches []SubagentDispatchInfo
 	ExternalWaits      []ExternalWaitInfo
 	ModelFailure       *ModelFailure
 	Err                error
@@ -43,7 +42,6 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 	pausedByGraph := errors.Is(err, ErrTaskPaused)
 	graphCancelled := errors.Is(err, agentruntime.ErrExecutionCancelled)
 	var approvals []ApprovalRequest
-	var dispatches []SubagentDispatchInfo
 	var externalWaits []ExternalWaitInfo
 	if pausedByGraph && !explicitlyInterrupted {
 		durableApprovals, approvalErr := taskRuntime.PendingToolApprovals(ctx, sessionID)
@@ -53,15 +51,6 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 			approvals = make([]ApprovalRequest, 0, len(durableApprovals))
 			for _, item := range durableApprovals {
 				approvals = append(approvals, approvalRequestFromPending(item))
-			}
-		}
-		durableDispatches, dispatchErr := taskRuntime.PendingSubagentDispatches(ctx, sessionID)
-		if dispatchErr != nil {
-			err = errors.Join(err, dispatchErr)
-		} else if len(durableDispatches) > 0 {
-			dispatches = make([]SubagentDispatchInfo, 0, len(durableDispatches))
-			for _, item := range durableDispatches {
-				dispatches = append(dispatches, subagentDispatchInfoFromPending(item))
 			}
 		}
 		durableWaits, waitErr := taskRuntime.PendingExternalWaits(ctx, sessionID)
@@ -119,7 +108,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 		}
 	}
 	c.mu.Unlock()
-	outcome := runOutcome{Status: status, Response: encoded, Err: err, Approvals: approvals, SubagentDispatches: dispatches, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
+	outcome := runOutcome{Status: status, Response: encoded, Err: err, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
 	if status != TaskCompleted {
 		outcome.Response = nil
 	}

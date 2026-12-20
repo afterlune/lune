@@ -14,6 +14,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/workflow/askuser"
@@ -363,7 +364,7 @@ func TestDelegationFooterUsesEffectiveLimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace})
+	client, err := core.New(core.Config{Workspace: workspace, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,16 +377,8 @@ func TestDelegationFooterUsesEffectiveLimits(t *testing.T) {
 	if !strings.Contains(m.delegationLimitsLabel(), "children per agent 0") || !strings.Contains(m.delegationLimitsLabel(), "parallel 4") {
 		t.Fatalf("diagnostics did not distinguish concurrency and delegation: %s", m.delegationLimitsLabel())
 	}
-	m.restoreRuntimeSnapshot(core.RuntimeState{Task: core.TaskState{
-		TaskID: "task", ExecutionID: "execution", Status: core.TaskPaused,
-		Execution: core.ExecutionOptions{MaxTeamChildrenPerAgent: 3, MaxTeamDepth: 1},
-	}})
-	if !strings.Contains(ansi.Strip(renderFooter(m, 160)), "0 active · 4 parallel") || !strings.Contains(m.delegationLimitsLabel(), "children per agent 3; depth 1") {
-		t.Fatal("paused task's effective limits did not override defaults")
-	}
-	m.restoreRuntimeSnapshot(core.RuntimeState{Task: core.TaskState{Status: core.TaskCompleted}})
 	if m.delegationEnabled() {
-		t.Fatal("finished task's limits leaked into idle defaults")
+		t.Fatal("zero config should leave delegation disabled")
 	}
 }
 

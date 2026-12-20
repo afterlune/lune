@@ -28,8 +28,8 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		return c.commitQueuedTurn(ctx, queued, outcome.Status, outcome.Response, outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext, errorString(outcome.Err), outcome.ModelFailure)
 	}
 	state, _ := c.StateForSession(queued.SessionID)
-	waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.SubagentDispatches, outcome.ExternalWaits)
-	pauseTurn := len(outcome.Approvals) == 0 && len(outcome.SubagentDispatches) == 0 && len(outcome.ExternalWaits) > 0
+	waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.ExternalWaits)
+	pauseTurn := len(outcome.Approvals) == 0 && len(outcome.ExternalWaits) > 0
 	if pauseTurn {
 		pauseTurn = false
 		for _, w := range outcome.ExternalWaits {
@@ -178,8 +178,8 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 	return nil
 }
 
-func buildWaitEvents(sessionID, taskID, executionID string, approvals []ApprovalRequest, dispatches []SubagentDispatchInfo, externalWaits []ExternalWaitInfo) []Event {
-	total := len(approvals) + len(dispatches) + len(externalWaits)
+func buildWaitEvents(sessionID, taskID, executionID string, approvals []ApprovalRequest, externalWaits []ExternalWaitInfo) []Event {
+	total := len(approvals) + len(externalWaits)
 	if total == 0 {
 		return nil
 	}
@@ -193,17 +193,6 @@ func buildWaitEvents(sessionID, taskID, executionID string, approvals []Approval
 			ExecutionID: executionID,
 			AgentID:     copied.AgentID,
 			Approval:    &copied,
-		})
-	}
-	for _, item := range dispatches {
-		copied := cloneSubagentDispatchInfo(item)
-		events = append(events, Event{
-			Kind:             EventSubagentDispatchRequired,
-			SessionID:        sessionID,
-			TaskID:           taskID,
-			ExecutionID:      executionID,
-			AgentID:          copied.ParentAgentID,
-			SubagentDispatch: &copied,
 		})
 	}
 	for _, item := range externalWaits {

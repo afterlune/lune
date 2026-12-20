@@ -113,19 +113,17 @@ const (
 	PendingModelRecoveryRequest PendingRequestKind = "model_recovery"
 	PendingApproval                PendingRequestKind = "approval"
 	PendingUserInteraction         PendingRequestKind = "user_interaction"
-	PendingToolRecovery            PendingRequestKind = "tool_recovery"
-	PendingSubagentDispatchRequest PendingRequestKind = "subagent_dispatch"
-	PendingExternalWaitRequest     PendingRequestKind = "external_wait"
+	PendingToolRecovery        PendingRequestKind = "tool_recovery"
+	PendingExternalWaitRequest PendingRequestKind = "external_wait"
 )
 
 type PendingRequest struct {
-	Kind             PendingRequestKind      `json:"kind"`
-	ModelRecovery    *PendingModelRecovery   `json:"modelRecovery,omitempty"`
-	Approval         *ApprovalRequest        `json:"approval,omitempty"`
-	Interaction      *UserInteractionRequest `json:"interaction,omitempty"`
-	ToolRecovery     *ToolRecoveryRequest    `json:"toolRecovery,omitempty"`
-	SubagentDispatch *SubagentDispatchInfo   `json:"subagentDispatch,omitempty"`
-	ExternalWait     *ExternalWaitInfo       `json:"externalWait,omitempty"`
+	Kind          PendingRequestKind      `json:"kind"`
+	ModelRecovery *PendingModelRecovery   `json:"modelRecovery,omitempty"`
+	Approval      *ApprovalRequest        `json:"approval,omitempty"`
+	Interaction   *UserInteractionRequest `json:"interaction,omitempty"`
+	ToolRecovery  *ToolRecoveryRequest    `json:"toolRecovery,omitempty"`
+	ExternalWait  *ExternalWaitInfo       `json:"externalWait,omitempty"`
 }
 
 // SessionRuntime is a handle to one session's turns, event log and pending
