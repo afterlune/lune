@@ -1,4 +1,4 @@
-package runtime
+﻿package runtime
 
 import (
 	"context"
@@ -6,10 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -80,7 +78,7 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
 			DefaultProfile: "host",
 		},
-		ModelProviders: map[string]publicmodel.Provider{"host": &asyncSubagentLeadProvider{}},
+		ModelProviders: map[string]publicmodel.Provider{"host": &scriptedHostProvider{}},
 	})
 	if err != nil {
 		t.Fatalf("newRuntimeTestCore: %v", err)
@@ -185,210 +183,4 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 
 type modelToolSchemaCheck struct {
 	params string
-}
-
-type asyncTestSubagentScheduler struct {
-	mu         sync.Mutex
-	dispatches []SubagentDispatchRequest
-	async      bool
-}
-
-func (s *asyncTestSubagentScheduler) MaxParallelAgents(defaultLimit int) int {
-	return defaultLimit
-}
-
-func (s *asyncTestSubagentScheduler) Schedule(_ context.Context, _ SubagentAssignment) (SubagentBranchPlan, error) {
-	return SubagentBranchPlan{}, nil
-}
-
-func (s *asyncTestSubagentScheduler) Dispatch(_ context.Context, req SubagentDispatchRequest) (bool, error) {
-	s.mu.Lock()
-	s.dispatches = append(s.dispatches, req)
-	async := s.async
-	s.mu.Unlock()
-	return async, nil
-}
-
-type asyncSubagentLeadProvider struct {
-	mu       sync.Mutex
-	requests []publicmodel.ModelRequest
-}
-
-func (*asyncSubagentLeadProvider) Name() string { return "host" }
-
-func (p *asyncSubagentLeadProvider) CreateResponse(ctx context.Context, req publicmodel.ModelRequest, profile publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
-	return p.StreamResponse(ctx, req, profile, nil)
-}
-
-func (p *asyncSubagentLeadProvider) StreamResponse(_ context.Context, req publicmodel.ModelRequest, _ publicmodel.ModelProfile, _ func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
-	p.mu.Lock()
-	p.requests = append(p.requests, req)
-	step := len(p.requests)
-	p.mu.Unlock()
-
-	if step == 1 {
-		return &publicmodel.ModelResponse{
-			ID: "resp-lead-1", Status: "completed",
-			Output: []publicmodel.ResponseOutputItem{
-				publicmodel.OutputFunctionCall{
-					CallID: "call-dispatch-1",
-					Name:   "delegate_team",
-					Arguments: `{
-						"mode":"task",
-						"tasks":[
-							{"id":"worker-a","model":"host","task":"analyze alpha"},
-							{"id":"worker-b","model":"host","task":"analyze beta"}
-						]
-					}`,
-				},
-			},
-		}, nil
-	}
-
-	return &publicmodel.ModelResponse{
-		ID: "resp-lead-2", Status: "completed",
-		Output: []publicmodel.ResponseOutputItem{
-			publicmodel.OutputMessage{
-				ID: "msg-lead-final", Role: publicmodel.RoleAssistant, Status: "completed",
-				Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: "final synthesized answer"}},
-			},
-		},
-	}, nil
-}
-
-func TestRemoteAsyncSubagentContinuation(t *testing.T) {
-	workspace := t.TempDir()
-	stateDir := t.TempDir()
-	scheduler1 := &asyncTestSubagentScheduler{async: true}
-	provider1 := &asyncSubagentLeadProvider{}
-
-	makeConfig := func(sched SubagentScheduler, prov publicmodel.Provider) Config {
-		return Config{
-			Workspace:         workspace,
-			StateDir:          stateDir,
-			SubagentScheduler: sched,
-			Execution:         ExecutionOptions{MaxTeamChildrenPerAgent: 4, MaxTeamDepth: 2},
-			ModelConfig: &publicmodel.Config{
-				Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
-				Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
-				DefaultProfile: "host",
-			},
-			ModelProviders: map[string]publicmodel.Provider{"host": prov},
-		}
-	}
-
-	core1, err := newRuntimeTestCore(makeConfig(scheduler1, provider1))
-	if err != nil {
-		t.Fatalf("newRuntimeTestCore 1: %v", err)
-	}
-
-	ctx := context.Background()
-	saved, err := core1.CreateSession(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt1, err := core1.OpenSessionRuntime(ctx, saved.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	events1, err := rt1.SubscribeEvents(ctx, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	sub, err := rt1.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "run remote team")}, StartIfIdle)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var dispatchEvent *SubagentDispatchInfo
-	deadline := time.After(5 * time.Second)
-	for dispatchEvent == nil {
-		select {
-		case ev, ok := <-events1:
-			if !ok {
-				t.Fatal("event stream closed before EventSubagentDispatchRequired")
-			}
-			if ev.Kind == EventSubagentDispatchRequired && ev.SubagentDispatch != nil {
-				dispatchEvent = ev.SubagentDispatch
-			}
-		case <-deadline:
-			t.Fatal("timed out waiting for EventSubagentDispatchRequired")
-		}
-	}
-
-	if len(dispatchEvent.Assignments) != 2 || dispatchEvent.DispatchID == "" {
-		t.Fatalf("unexpected dispatch event: %+v", dispatchEvent)
-	}
-
-	scheduler1.mu.Lock()
-	dispatches := append([]SubagentDispatchRequest(nil), scheduler1.dispatches...)
-	scheduler1.mu.Unlock()
-	if len(dispatches) != 1 || len(dispatches[0].Tasks) != 2 {
-		t.Fatalf("AsyncSubagentDispatcher recorded %+v, want 1 batch with 2 tasks", dispatches)
-	}
-	if dispatches[0].SessionID != saved.ID || dispatches[0].ExecutionID != sub.ExecutionID {
-		t.Fatalf("dispatch identity mismatch: got session=%q exec=%q", dispatches[0].SessionID, dispatches[0].ExecutionID)
-	}
-
-	pending1, err := rt1.PendingRequests(ctx)
-	if err != nil || len(pending1) != 1 || pending1[0].Kind != PendingSubagentDispatchRequest || pending1[0].SubagentDispatch == nil {
-		t.Fatalf("PendingRequests before restart = (%+v, %v), want PendingSubagentDispatchRequest", pending1, err)
-	}
-
-	// Simulate Lead node crash/restart before remote subagents finish.
-	if err := rt1.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := core1.Close(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	scheduler2 := &asyncTestSubagentScheduler{async: true}
-	provider2 := &asyncSubagentLeadProvider{}
-	// Seed provider2 with an entry representing step 1 so its next call is treated as step 2.
-	provider2.requests = append(provider2.requests, publicmodel.ModelRequest{})
-
-	core2, err := newRuntimeTestCore(makeConfig(scheduler2, provider2))
-	if err != nil {
-		t.Fatalf("newRuntimeTestCore 2: %v", err)
-	}
-	defer core2.Close(context.Background())
-
-	rt2, err := core2.OpenSessionRuntime(ctx, saved.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rt2.Close(context.Background())
-
-	pending2, err := rt2.PendingRequests(ctx)
-	if err != nil || len(pending2) != 1 || pending2[0].Kind != PendingSubagentDispatchRequest {
-		t.Fatalf("PendingRequests after restart = (%+v, %v), want PendingSubagentDispatchRequest", pending2, err)
-	}
-
-	err = core2.CompleteSubagentDispatch(ctx, saved.ID, dispatchEvent.DispatchID, []SubagentResult{
-		{ID: "worker-a", Model: "test-model", Provider: "host", ContextMode: "task", Text: "REMOTE_ALPHA_OK"},
-		{ID: "worker-b", Model: "test-model", Provider: "host", ContextMode: "task", Text: "REMOTE_BETA_OK"},
-	})
-	if err != nil {
-		t.Fatalf("CompleteSubagentDispatch: %v", err)
-	}
-
-	turnRes, err := rt2.WaitTurn(ctx, sub.ExecutionID)
-	if err != nil || turnRes.Status != TaskCompleted {
-		t.Fatalf("WaitTurn after CompleteSubagentDispatch = (%#v, %v), want TaskCompleted", turnRes, err)
-	}
-
-	pendingAfter, err := rt2.PendingRequests(ctx)
-	if err != nil || len(pendingAfter) != 0 {
-		t.Fatalf("PendingRequests after completion = (%+v, %v), want empty", pendingAfter, err)
-	}
-
-	provider2.mu.Lock()
-	resumedReq := provider2.requests[1]
-	provider2.mu.Unlock()
-	encodedInput, _ := json.Marshal(resumedReq.Input)
-	if !strings.Contains(string(encodedInput), "REMOTE_ALPHA_OK") || !strings.Contains(string(encodedInput), "REMOTE_BETA_OK") {
-		t.Fatalf("Lead resumed model request missing remote subagent outputs: %s", string(encodedInput))
-	}
 }

@@ -326,13 +326,12 @@ func TestBuildWaitEventsIncludesMixedSecondaryWaits(t *testing.T) {
 		"task-1",
 		"exec-1",
 		[]ApprovalRequest{{ID: "app-1", AgentID: "lead/a", Tool: "command"}},
-		[]SubagentDispatchInfo{{ID: "disp-1", DispatchID: "disp-1", ParentAgentID: "lead"}},
 		[]ExternalWaitInfo{{ID: "wait-1", WaitID: "wait-1", AgentID: "lead/b", Tool: "webhook"}},
 	)
-	if len(events) != 3 {
-		t.Fatalf("buildWaitEvents count = %d, want 3", len(events))
+	if len(events) != 2 {
+		t.Fatalf("buildWaitEvents count = %d, want 2", len(events))
 	}
-	if events[0].Kind != EventApprovalRequired || events[1].Kind != EventSubagentDispatchRequired || events[2].Kind != EventExternalWaitRequired {
-		t.Fatalf("event kinds = [%s, %s, %s], want approval, subagent_dispatch, external_wait", events[0].Kind, events[1].Kind, events[2].Kind)
+	if events[0].Kind != EventApprovalRequired || events[1].Kind != EventExternalWaitRequired {
+		t.Fatalf("event kinds = [%s, %s], want approval, external_wait", events[0].Kind, events[1].Kind)
 	}
 }

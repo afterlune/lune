@@ -194,16 +194,6 @@ func (s *Store) migrate(ctx context.Context) error {
 			created_at BIGINT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS runtime_events_session_id ON runtime_events (session_id, id)`,
-		`CREATE TABLE IF NOT EXISTS session_goals (
-			session_id TEXT PRIMARY KEY,
-			goal_id TEXT NOT NULL UNIQUE,
-			data BYTEA NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS goal_usage (
-			goal_id TEXT NOT NULL,
-			request_key TEXT NOT NULL,
-			PRIMARY KEY (goal_id, request_key)
-		)`,
 		`CREATE TABLE IF NOT EXISTS turn_results (
 			session_id TEXT NOT NULL,
 			execution_id TEXT NOT NULL,
@@ -221,14 +211,6 @@ func (s *Store) migrate(ctx context.Context) error {
 			result BYTEA NOT NULL,
 			created_at BIGINT NOT NULL,
 			PRIMARY KEY (session_id, submission_id)
-		)`,
-		`CREATE TABLE IF NOT EXISTS user_question_drafts (
-			session_id TEXT NOT NULL,
-			run_id TEXT NOT NULL,
-			invocation_id TEXT NOT NULL,
-			call_id TEXT NOT NULL,
-			payload BYTEA NOT NULL,
-			PRIMARY KEY (session_id, run_id, invocation_id, call_id)
 		)`,
 		`CREATE TABLE IF NOT EXISTS session_documents (
 			session_id TEXT NOT NULL,
@@ -258,15 +240,6 @@ func (s *Store) migrate(ctx context.Context) error {
 			created_at BIGINT NOT NULL,
 			PRIMARY KEY (session_id, run_id, invocation_id, call_id)
 		)`,
-		`CREATE TABLE IF NOT EXISTS commands (
-			seq BIGSERIAL,
-			session_id TEXT NOT NULL,
-			id TEXT NOT NULL,
-			execution_id TEXT NOT NULL,
-			data BYTEA NOT NULL,
-			PRIMARY KEY (session_id, id)
-		)`,
-		`CREATE INDEX IF NOT EXISTS commands_session_seq ON commands (session_id, seq)`,
 		`CREATE TABLE IF NOT EXISTS execution_token_budgets (
 			execution_id TEXT PRIMARY KEY,
 			session_id TEXT NOT NULL,

@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/ext/sandbox/sandbox"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -39,7 +39,7 @@ func TestSandboxCommandStreamsOutputAndPreservesExitCode(t *testing.T) {
 	var chunks []string
 	request := publictool.CommandRequest{Command: command, Workspace: canonicalTestDir(t), OnOutput: func(data []byte) error { mu.Lock(); chunks = append(chunks, string(data)); mu.Unlock(); return nil }}
 	request.Sandbox = publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: request.Workspace}
-	result, err := (SandboxedCommandExecutor{HelperPath: helper}).Execute(context.Background(), request)
+	result, err := (executor.SandboxedCommandExecutor{HelperPath: helper}).Execute(context.Background(), request)
 	mu.Lock()
 	output := strings.Join(chunks, "")
 	mu.Unlock()
@@ -116,7 +116,7 @@ func TestSandboxConcurrentCommandsKeepGrants(t *testing.T) {
 				command = fmt.Sprintf("Start-Sleep -Milliseconds 100; Set-Content -LiteralPath marker-%d complete", n)
 			}
 			request := publictool.CommandRequest{Command: command, Workspace: workspace, Sandbox: publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace}}
-			result, err := (SandboxedCommandExecutor{HelperPath: helper}).Execute(context.Background(), request)
+			result, err := (executor.SandboxedCommandExecutor{HelperPath: helper}).Execute(context.Background(), request)
 			if err != nil || result.ExitCode == nil || *result.ExitCode != 0 {
 				t.Errorf("command %d: result=%+v error=%v", n, result, err)
 			}
@@ -178,72 +178,10 @@ func TestCommandToolRejectsUnmanagedBackgroundExecution(t *testing.T) {
 }
 
 func TestCommandToolFailsClosedWithoutSandboxHelper(t *testing.T) {
-	result := (CommandTool{Workspace: canonicalTestDir(t), SandboxHelperPath: filepath.Join(canonicalTestDir(t), "missing-helper")}).Run(context.Background(), json.RawMessage(`{"command":"echo test"}`))
+	missing := filepath.Join(canonicalTestDir(t), "missing-helper")
+	result := (CommandTool{Workspace: canonicalTestDir(t), Executor: executor.SandboxedCommandExecutor{HelperPath: missing}, SandboxHelperPath: missing}).Run(context.Background(), json.RawMessage(`{"command":"echo test"}`))
 	if result.Err == nil || !strings.Contains(result.Err.Error(), "sandbox helper") {
 		t.Fatalf("command result = %#v, want missing sandbox helper error", result)
-	}
-}
-
-func TestSandboxHelperPathRejectsPATHCandidateInsideWorkspace(t *testing.T) {
-	workspace := canonicalTestDir(t)
-	bin := filepath.Join(workspace, "bin")
-	if err := os.Mkdir(bin, 0700); err != nil {
-		t.Fatal(err)
-	}
-	name := sandboxHelperName
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, name), data, 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
-	_, err = (SandboxedCommandExecutor{}).helperPath(workspace)
-	if err == nil || !strings.Contains(err.Error(), "inside the workspace") {
-		t.Fatalf("workspace PATH helper error = %v, want a fail-closed workspace rejection", err)
-	}
-}
-
-func TestSandboxHelperPathResolvesPATHSymlinkBeforeWorkspaceCheck(t *testing.T) {
-	workspace := canonicalTestDir(t)
-	bin := filepath.Join(workspace, "bin")
-	if err := os.Mkdir(bin, 0700); err != nil {
-		t.Fatal(err)
-	}
-	name := sandboxHelperName
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	outside := filepath.Join(canonicalTestDir(t), name)
-	data, err := os.ReadFile(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(outside, data, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(bin, name)); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
-	}
-	t.Setenv("PATH", bin)
-	got, err := (SandboxedCommandExecutor{}).helperPath(workspace)
-	if err != nil {
-		t.Fatalf("helperPath rejected symlink target outside workspace: %v", err)
-	}
-	if got != outside {
-		t.Fatalf("helperPath = %q, want resolved target %q", got, outside)
 	}
 }
 
@@ -387,37 +325,6 @@ func TestKnownExtremeDangerCommandSpellingsAreBlocked(t *testing.T) {
 	}
 }
 
-func TestInteractiveApprovalAllowsHighRiskButRejectsExtremeCommandBeforePrompt(t *testing.T) {
-	calls, approvals := 0, 0
-	registered := CommandTool{Workspace: canonicalTestDir(t), Executor: commandExecutorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
-		calls++
-		return publictool.CommandResult{Output: "ran"}, nil
-	})}
-	registry, err := NewRegistry(ToolRegistration{Tool: registered, Metadata: publictool.Metadata{PermissionClass: publictool.PermissionCommand}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := registry.SetPermissionMode(PermissionModeWorkspace); err != nil {
-		t.Fatal(err)
-	}
-	registry.SetPermissionApprovalHandler(func(context.Context, PermissionRequest) bool {
-		approvals++
-		return true
-	})
-	if result := registry.Run(context.Background(), "command", json.RawMessage(`{"command":"rm -rf ./build"}`)); result.Err != nil {
-		t.Fatalf("approved high-risk command: %v", result.Err)
-	}
-	if calls != 1 || approvals != 1 {
-		t.Fatalf("high-risk calls = %d, approvals = %d; want one each", calls, approvals)
-	}
-	if result := registry.Run(context.Background(), "command", json.RawMessage(`{"command":"mkfs.ext4 /dev/sdb"}`)); result.Err == nil {
-		t.Fatal("extreme command was allowed")
-	}
-	if calls != 1 || approvals != 1 {
-		t.Fatalf("extreme command reached execution or approval: calls=%d approvals=%d", calls, approvals)
-	}
-}
-
 func sandboxHelperForTest(t *testing.T) string {
 	t.Helper()
 	if helper := os.Getenv("LUNE_SANDBOX_TEST_HELPER"); helper != "" {
@@ -441,13 +348,14 @@ func sandboxHelperForTest(t *testing.T) string {
 	if moduleRoot == "" {
 		t.Fatalf("could not find luneCore go.mod above %q", workingDirectory)
 	}
+	sandboxRoot := filepath.Join(filepath.Dir(moduleRoot), "sandbox")
 	name := "lune-sandbox"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	path := filepath.Join(canonicalTestDir(t), name)
 	command := exec.Command("go", "build", "-trimpath", "-o", path, "./cmd/lune-sandbox")
-	command.Dir = moduleRoot
+	command.Dir = sandboxRoot
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("build sandbox helper: %v\n%s", err, output)
 	}

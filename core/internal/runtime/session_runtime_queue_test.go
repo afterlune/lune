@@ -237,7 +237,7 @@ func TestSessionRuntimeSteerInputInterruptsFinalResponseBeforePlanFinalization(t
 	if err != nil || result.Status != TaskCompleted {
 		t.Fatalf("parent turn = %#v, error=%v", result, err)
 	}
-	if result.ProposedPlan != nil || !strings.Contains(string(result.Response), "Final follow-up response.") {
+	if !strings.Contains(string(result.Response), "Final follow-up response.") {
 		t.Fatalf("final result retained the earlier response: %#v", result)
 	}
 	provider.mu.Lock()

@@ -1,4 +1,5 @@
-// Command approval-restart demonstrates a durable approval across two processes.
+// Command approval-restart demonstrates durable approval recovery across two
+// Core instances sharing the zero-dependency in-memory storage adapters.
 package main
 
 import (
@@ -8,12 +9,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/tool"
 )
 
@@ -63,43 +64,18 @@ func (t *echoTool) Run(context.Context, json.RawMessage) tool.Result {
 	return tool.Result{Output: "echo"}
 }
 
-// The receipt carries IDs between demo commands. Core owns the persisted wait.
-type receipt struct {
-	SessionID   string
-	ExecutionID string
-	ApprovalID  string
-}
-
 func main() {
-	if len(os.Args) != 3 || (os.Args[1] != "start" && os.Args[1] != "resume") {
-		fmt.Fprintln(os.Stderr, "usage: approval-restart start|resume DEMO_DIRECTORY")
-		os.Exit(2)
-	}
-	if err := run(os.Args[1], os.Args[2]); err != nil {
+	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(mode, dir string) (err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	receiptPath := filepath.Join(dir, "receipt.json")
-	var saved receipt
-	if mode == "resume" {
-		data, err := os.ReadFile(receiptPath)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(data, &saved); err != nil {
-			return err
-		}
-	}
-	echo := &echoTool{}
+func newDemoCore(dir string, sessions *storageMemory.SessionStore, graphs *storageMemory.GraphStore, echo *echoTool) (*core.Core, error) {
 	project := core.DefaultProjectConfig()
-	client, err := core.New(core.Config{
-		Workspace: dir, StateDir: filepath.Join(dir, "state"), ProjectConfig: &project,
+	return core.New(core.Config{
+		Workspace: dir, StateDir: dir, ProjectConfig: &project,
+		SessionStore: sessions, GraphStore: graphs,
 		Logger: slog.New(slog.DiscardHandler),
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"demo": {}},
@@ -113,95 +89,90 @@ func run(mode, dir string) (err error) {
 			PermissionClass: tool.PermissionNetwork, AlwaysVisible: true,
 		}}},
 	})
-	if err != nil {
-		return err
-	}
-	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err = errors.Join(err, client.Shutdown(closeCtx))
-	}()
-
-	if mode == "start" {
-		return start(ctx, client, receiptPath, echo)
-	}
-	return resume(ctx, client, saved, echo)
 }
 
-func start(ctx context.Context, client *core.Core, path string, echo *echoTool) error {
-	if _, found, err := client.LatestSession(ctx); err != nil {
-		return err
-	} else if found {
-		return errors.New("use a fresh demo directory for start")
-	}
-	session, err := client.CreateSession(ctx, json.RawMessage("null"))
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	dir, err := os.MkdirTemp("", "lune-approval-restart-*")
 	if err != nil {
 		return err
 	}
-	runtime, err := client.OpenSessionRuntime(ctx, session.ID)
+	defer os.RemoveAll(dir)
+
+	sessions := storageMemory.NewSessionStore()
+	graphs := storageMemory.NewGraphStore()
+	echo := &echoTool{}
+
+	client1, err := newDemoCore(dir, sessions, graphs, echo)
 	if err != nil {
+		return err
+	}
+	session, err := client1.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		_ = client1.Shutdown(ctx)
+		return err
+	}
+	rt1, err := client1.OpenSessionRuntime(ctx, session.ID)
+	if err != nil {
+		_ = client1.Shutdown(ctx)
 		return err
 	}
 	input, err := core.NewTaskInput("Call the demo echo tool.")
 	if err != nil {
+		_ = client1.Shutdown(ctx)
 		return err
 	}
-	turn, err := runtime.SubmitTurn(ctx, core.TurnRequest{
+	turn, err := rt1.SubmitTurn(ctx, core.TurnRequest{
 		Input: input, PermissionMode: core.PermissionWorkspace,
 	}, core.StartIfIdle)
 	if err != nil {
+		_ = client1.Shutdown(ctx)
 		return err
 	}
-	// Read the persisted request so the first process exits after the graph has saved its wait.
-	ticker := time.NewTicker(15 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		approval, err := pendingApproval(ctx, runtime)
-		if err != nil {
-			return err
-		}
-		if approval != nil {
-			if echo.calls.Load() != 0 {
-				return errors.New("tool ran before approval")
-			}
-			data, err := json.Marshal(receipt{session.ID, turn.ExecutionID, approval.ID})
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(path, data, 0600); err != nil {
-				return err
-			}
-			fmt.Printf("Waiting for approval %s\nTool calls: 0\n", approval.ID)
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("waiting for approval: %w", ctx.Err())
-		case <-ticker.C:
-		}
+	approval, err := waitPendingApproval(ctx, rt1)
+	if err != nil {
+		_ = client1.Shutdown(ctx)
+		return err
 	}
-}
+	if echo.calls.Load() != 0 {
+		_ = client1.Shutdown(ctx)
+		return errors.New("tool ran before approval")
+	}
+	fmt.Printf("Waiting for approval %s\nTool calls: 0\n", approval.ID)
+	if err := client1.Shutdown(ctx); err != nil {
+		return err
+	}
 
-func resume(ctx context.Context, client *core.Core, saved receipt, echo *echoTool) error {
-	runtime, err := client.OpenSessionRuntime(ctx, saved.SessionID)
+	client2, err := newDemoCore(dir, sessions, graphs, echo)
 	if err != nil {
 		return err
 	}
-	approval, err := pendingApproval(ctx, runtime)
+	defer func() {
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer closeCancel()
+		_ = client2.Shutdown(closeCtx)
+	}()
+	rt2, err := client2.OpenSessionRuntime(ctx, session.ID)
 	if err != nil {
 		return err
 	}
-	if approval == nil || approval.ID != saved.ApprovalID {
+	recovered, err := pendingApproval(ctx, rt2)
+	if err != nil {
+		return err
+	}
+	if recovered == nil || recovered.ID != approval.ID {
 		return errors.New("the original approval is not pending")
 	}
 	if echo.calls.Load() != 0 {
 		return errors.New("tool ran before approval")
 	}
-	fmt.Printf("Recovered approval %s\n", approval.ID)
-	if err := runtime.ResolveApprovalDecision(ctx, approval.ID, tool.ApprovalAllowOnce); err != nil {
+	fmt.Printf("Recovered approval %s\n", recovered.ID)
+	if err := rt2.ResolveApprovalDecision(ctx, recovered.ID, tool.ApprovalAllowOnce); err != nil {
 		return err
 	}
-	result, err := runtime.WaitTurn(ctx, saved.ExecutionID)
+	result, err := rt2.WaitTurn(ctx, turn.ExecutionID)
 	if err != nil {
 		return err
 	}
@@ -213,8 +184,27 @@ func resume(ctx context.Context, client *core.Core, saved receipt, echo *echoToo
 	return nil
 }
 
-func pendingApproval(ctx context.Context, runtime *core.SessionRuntime) (*core.ApprovalRequest, error) {
-	pending, err := runtime.PendingRequests(ctx)
+func waitPendingApproval(ctx context.Context, rt *core.SessionRuntime) (*core.ApprovalRequest, error) {
+	ticker := time.NewTicker(15 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		approval, err := pendingApproval(ctx, rt)
+		if err != nil {
+			return nil, err
+		}
+		if approval != nil {
+			return approval, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("waiting for approval: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func pendingApproval(ctx context.Context, rt *core.SessionRuntime) (*core.ApprovalRequest, error) {
+	pending, err := rt.PendingRequests(ctx)
 	if err != nil {
 		return nil, err
 	}

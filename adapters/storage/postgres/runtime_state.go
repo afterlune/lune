@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/storage"
-	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -94,104 +93,6 @@ func (s *Store) LatestRuntimeEventCursor(ctx context.Context, sessionID string) 
 		return 0, fmt.Errorf("read latest runtime event cursor: %w", err)
 	}
 	return cursor, nil
-}
-
-func (s *Store) Goal(ctx context.Context, sessionID string) (*storage.Goal, error) {
-	if s == nil || s.pool == nil || sessionID == "" {
-		return nil, errors.New("postgres session store and session id are required")
-	}
-	var data []byte
-	err := s.pool.QueryRow(ctx, `SELECT data FROM session_goals WHERE session_id = $1`, sessionID).Scan(&data)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read goal: %w", err)
-	}
-	var goal storage.Goal
-	if err := json.Unmarshal(data, &goal); err != nil {
-		return nil, err
-	}
-	return &goal, nil
-}
-
-func (s *Store) ModifyGoal(ctx context.Context, sessionID, requestKey string, mutate func(*storage.Goal) (*storage.Goal, error), event func(*storage.Goal) json.RawMessage) (*storage.Goal, bool, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	defer tx.Rollback(ctx)
-
-	if err := advisoryLockSessionTx(ctx, tx, sessionID); err != nil {
-		return nil, false, err
-	}
-	if err := checkLeaseFenceTx(ctx, tx, sessionID); err != nil {
-		return nil, false, err
-	}
-
-	var data []byte
-	var previous *storage.Goal
-	err = tx.QueryRow(ctx, `SELECT data FROM session_goals WHERE session_id = $1 FOR UPDATE`, sessionID).Scan(&data)
-	if err == nil {
-		previous = &storage.Goal{}
-		if err := json.Unmarshal(data, previous); err != nil {
-			return nil, false, err
-		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, err
-	}
-
-	if requestKey != "" {
-		if previous == nil {
-			return nil, false, nil
-		}
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO goal_usage (goal_id, request_key) VALUES ($1, $2) ON CONFLICT DO NOTHING
-		`, previous.ID, requestKey)
-		if err != nil {
-			return nil, false, err
-		}
-		if tag.RowsAffected() == 0 {
-			return previous, false, nil
-		}
-	}
-
-	next, err := mutate(previous)
-	if err != nil {
-		return nil, false, err
-	}
-	if next == nil {
-		if previous != nil {
-			if _, err = tx.Exec(ctx, `DELETE FROM goal_usage WHERE goal_id = $1`, previous.ID); err != nil {
-				return nil, false, err
-			}
-		}
-		_, err = tx.Exec(ctx, `DELETE FROM session_goals WHERE session_id = $1`, sessionID)
-	} else {
-		if previous != nil && previous.ID != next.ID {
-			if _, err = tx.Exec(ctx, `DELETE FROM goal_usage WHERE goal_id = $1`, previous.ID); err != nil {
-				return nil, false, err
-			}
-		}
-		data, err = json.Marshal(next)
-		if err != nil {
-			return nil, false, err
-		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO session_goals (session_id, goal_id, data) VALUES ($1, $2, $3)
-			ON CONFLICT (session_id) DO UPDATE SET goal_id = EXCLUDED.goal_id, data = EXCLUDED.data
-		`, sessionID, next.ID, data)
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	if _, err := appendRuntimeEventTx(ctx, tx, sessionID, event(next), time.Now()); err != nil {
-		return nil, false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, false, err
-	}
-	return next, true, nil
 }
 
 func (s *Store) PutGraphResumeInput(ctx context.Context, sessionID string, input storage.GraphResumeInput) (bool, error) {
@@ -353,9 +254,6 @@ func (s *Store) DeleteGraphResumeInputs(ctx context.Context, sessionID, runID st
 	if _, err := tx.Exec(ctx, `DELETE FROM graph_resume_inputs WHERE session_id = $1 AND run_id = $2`, sessionID, runID); err != nil {
 		return fmt.Errorf("delete graph resume inputs: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM user_question_drafts WHERE session_id = $1 AND run_id = $2`, sessionID, runID); err != nil {
-		return err
-	}
 	return tx.Commit(ctx)
 }
 
@@ -368,35 +266,6 @@ func (s *Store) HasGraphResumeInput(ctx context.Context, sessionID, runID, invoc
 		)
 	`, sessionID, runID, invocationID, callID).Scan(&exists)
 	return exists, err
-}
-
-func (s *Store) SaveUserQuestionDraft(ctx context.Context, sessionID, runID, invocationID, callID string, payload []byte) error {
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO user_question_drafts (session_id, run_id, invocation_id, call_id, payload)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (session_id, run_id, invocation_id, call_id) DO UPDATE SET payload = EXCLUDED.payload
-	`, sessionID, runID, invocationID, callID, payload)
-	return err
-}
-
-func (s *Store) UserQuestionDraft(ctx context.Context, sessionID, runID, invocationID, callID string) ([]byte, error) {
-	var payload []byte
-	err := s.pool.QueryRow(ctx, `
-		SELECT payload FROM user_question_drafts
-		WHERE session_id = $1 AND run_id = $2 AND invocation_id = $3 AND call_id = $4
-	`, sessionID, runID, invocationID, callID).Scan(&payload)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	return payload, err
-}
-
-func (s *Store) DeleteUserQuestionDraft(ctx context.Context, sessionID, runID, invocationID, callID string) error {
-	_, err := s.pool.Exec(ctx, `
-		DELETE FROM user_question_drafts
-		WHERE session_id = $1 AND run_id = $2 AND invocation_id = $3 AND call_id = $4
-	`, sessionID, runID, invocationID, callID)
-	return err
 }
 
 func (s *Store) SetExecutionTokenBudget(ctx context.Context, sessionID, executionID string, limit int64) error {
@@ -821,137 +690,6 @@ func (s *Store) DeleteToolInvocationsForSession(ctx context.Context, sessionID s
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM tool_invocations WHERE session_id = $1`, sessionID); err != nil {
 		return fmt.Errorf("delete tool invocations for session %q: %w", sessionID, err)
-	}
-	return tx.Commit(ctx)
-}
-
-func (s *Store) SaveCommand(ctx context.Context, record storage.CommandRecord) error {
-	encoded, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if err := checkLeaseFenceTx(ctx, tx, record.Info.SessionID); err != nil {
-		return err
-	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO commands (session_id, id, execution_id, data)
-		SELECT $1, $2, $3, $4
-		WHERE EXISTS (SELECT 1 FROM sessions WHERE id = $5)
-		ON CONFLICT (session_id, id) DO UPDATE SET data = EXCLUDED.data
-	`, record.Info.SessionID, record.Info.ID, record.Info.ExecutionID, encoded, record.Info.SessionID)
-	if err != nil {
-		return fmt.Errorf("save command: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return errors.New("command session no longer exists")
-	}
-	return tx.Commit(ctx)
-}
-
-func (s *Store) GetCommand(ctx context.Context, sessionID, id string) (storage.CommandRecord, error) {
-	var data []byte
-	var record storage.CommandRecord
-	if err := s.pool.QueryRow(ctx, `SELECT data FROM commands WHERE session_id = $1 AND id = $2`, sessionID, id).Scan(&data); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return record, errors.New("command does not exist in this session")
-		}
-		return record, err
-	}
-	err := json.Unmarshal(data, &record)
-	return record, err
-}
-
-func (s *Store) ListCommands(ctx context.Context, sessionID, executionID string) ([]storage.CommandRecord, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT data FROM commands
-		WHERE ($1 = '' OR session_id = $1) AND ($2 = '' OR execution_id = $2)
-		ORDER BY seq
-	`, sessionID, executionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var records []storage.CommandRecord
-	for rows.Next() {
-		var data []byte
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-		var full storage.CommandRecord
-		if err := json.Unmarshal(data, &full); err != nil {
-			return nil, err
-		}
-		records = append(records, storage.CommandRecord{Info: full.Info})
-	}
-	return records, rows.Err()
-}
-
-func (s *Store) InterruptCommands(ctx context.Context) error {
-	records, err := s.ListCommands(ctx, "", "")
-	if err != nil {
-		return err
-	}
-	sessions := make(map[string]bool)
-	for _, record := range records {
-		if record.Info.Status.Active() {
-			sessions[record.Info.SessionID] = true
-		}
-	}
-	for sessionID := range sessions {
-		if err := s.interruptUnownedCommands(ctx, sessionID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// A new worker must not interrupt jobs that still belong to a live worker.
-func (s *Store) interruptUnownedCommands(ctx context.Context, sessionID string) (err error) {
-	lease, err := s.AcquireSession(ctx, sessionID)
-	if errors.Is(err, storage.ErrSessionInUse) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, lease.Release(context.WithoutCancel(ctx))) }()
-	ctx = storage.WithLeaseEpoch(ctx, lease.Epoch())
-	records, err := s.ListCommands(ctx, sessionID, "")
-	if err != nil {
-		return err
-	}
-	for _, record := range records {
-		if !record.Info.Status.Active() {
-			continue
-		}
-		record.Info.Status = publictool.CommandInterrupted
-		record.Info.FinishedAt = time.Now()
-		record.Info.ExitCode = nil
-		record.Error = "The prior process ended without a confirmed result; it was not restarted."
-		if err := s.SaveCommand(ctx, record); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (s *Store) DeleteCommands(ctx context.Context, sessionID string) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	if err := checkLeaseFenceTx(ctx, tx, sessionID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM commands WHERE session_id = $1`, sessionID); err != nil {
-		return err
 	}
 	return tx.Commit(ctx)
 }

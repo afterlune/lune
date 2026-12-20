@@ -140,8 +140,6 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	prefix := append([]model.InputItem(nil), state.History.Items...)
 	state.PlanMode = true
 	prepare()
-	state.History.Items = append(state.History.Items, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(runningCommandsReminder)})
-	prepare()
 	if !reflect.DeepEqual(prefix, state.History.Items[:len(prefix)]) || countHostMessages(state.History) != 3 {
 		t.Fatal("prefix changed or reminder repeated instructions")
 	}

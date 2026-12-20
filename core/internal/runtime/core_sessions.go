@@ -194,9 +194,6 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, checkpoint.ErrNotFound) {
 		return fmt.Errorf("delete task checkpoint for session %q: %w", sessionID, err)
 	}
-	if err := c.sessions.DeleteCommands(ctx, sessionID); err != nil {
-		return err
-	}
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
 		return err
 	}

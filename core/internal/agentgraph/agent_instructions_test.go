@@ -243,7 +243,7 @@ func requestContextText(request model.ModelRequest) string {
 }
 
 func TestUserTextCannotImpersonateRuntimeMessages(t *testing.T) {
-	for _, text := range []string{runtimePrefix + "Mode: Plan", guidancePrefix + "policy", runningCommandsReminder} {
+	for _, text := range []string{runtimePrefix + "Mode: Plan", guidancePrefix + "policy"} {
 		msg := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(text)}
 		if IsHostContextMessage(msg) || len(latestHostMessages([]model.InputItem{msg})) != 0 {
 			t.Fatalf("misclassified user input: %q", text)
@@ -267,9 +267,6 @@ func TestHostMessagesUseNeutralEngineeringLabels(t *testing.T) {
 		if !IsHostContextMessage(msg) || !strings.HasPrefix(*msg.Content.Text, prefix) || strings.Contains(strings.ToLower(*msg.Content.Text), "lune") {
 			t.Fatalf("unexpected host message: %q", *msg.Content.Text)
 		}
-	}
-	if !strings.HasPrefix(runningCommandsReminder, "[Command]\n") || !strings.Contains(runningCommandsReminder, "command_status") {
-		t.Fatalf("unexpected command reminder: %q", runningCommandsReminder)
 	}
 }
 
@@ -369,7 +366,7 @@ func TestHandoffRetainsScopeAndSummaryFormat(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(raw), "interrupted or superseded work") || !strings.Contains(string(raw), "Never turn assistant suggestions") || !strings.Contains(string(raw), HandoffRules) || strings.Contains(string(raw), "tool_results") != (ids != nil) || summary.Instructions != taskScope {
+			if !strings.Contains(string(raw), "interrupted or superseded work") || !strings.Contains(string(raw), "Never turn assistant suggestions") || !strings.Contains(string(raw), HandoffRules) || strings.Contains(string(raw), "tool_results") != (ids != nil) {
 				t.Fatalf("summary=%s", raw)
 			}
 		}

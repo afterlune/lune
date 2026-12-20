@@ -138,19 +138,6 @@ func TestCacheRealAPISmoke(t *testing.T) {
 		t.Fatalf("first task file verification: %v", err)
 	}
 	submit("Read cache-smoke.txt using a file tool, verify it contains beta, then reply briefly. Do not delegate.", false)
-	planned := submit("Plan exactly one change: replace beta with gamma in cache-smoke.txt. No questions or delegation are needed. Do not modify files yet.", true)
-	if planned.ProposedPlan == nil {
-		t.Fatal("missing proposed plan")
-	}
-	implementation, err := rt.ImplementPlan(ctx, planned.ExecutionID, PlanImplementationOptions{Mode: PlanImplementSameContext, PermissionMode: PermissionWorkspace})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wait(implementation.Submission, nil)
-	contents, err = os.ReadFile(filepath.Join(base, "cache-smoke.txt"))
-	if err != nil || !strings.Contains(string(contents), "gamma") {
-		t.Fatalf("implementation file verification: %v", err)
-	}
 	eventMu.Lock()
 	count := approvals
 	eventMu.Unlock()

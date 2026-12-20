@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/ext/sandbox/executor"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -28,7 +29,7 @@ func TestSandboxAppliesPlanPathGrantsAndFullAccessProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	helper := sandboxHelperForTest(t)
-	commandTool := CommandTool{Workspace: workspace, Executor: SandboxedCommandExecutor{HelperPath: helper}}
+	commandTool := CommandTool{Workspace: workspace, Executor: executor.SandboxedCommandExecutor{HelperPath: helper}}
 	quote := func(path string) string { return strings.ReplaceAll(path, "'", "''") }
 	marshalCommand := func(command string) json.RawMessage {
 		t.Helper()
@@ -81,7 +82,7 @@ func TestCommandCancellationStopsShellChildrenPromptly(t *testing.T) {
 	defer cancel()
 	resultChannel := make(chan Result, 1)
 	go func() {
-		resultChannel <- (CommandTool{Workspace: workspace, Executor: SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, command)
+		resultChannel <- (CommandTool{Workspace: workspace, Executor: executor.SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, command)
 	}()
 	deadline := time.Now().Add(30 * time.Second)
 	for {

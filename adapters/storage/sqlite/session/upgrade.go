@@ -77,14 +77,10 @@ func (s *Store) UpgradeExecutions(ctx context.Context, transform func(json.RawMe
 			return 0, err
 		}
 	}
-	for _, table := range []string{"queued_turn_inputs", "tool_invocations", "graph_resume_inputs", "user_question_drafts", "execution_token_reservations", "execution_token_budgets", "commands"} {
+	for _, table := range []string{"queued_turn_inputs", "tool_invocations", "graph_resume_inputs", "execution_token_reservations", "execution_token_budgets"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table); err != nil {
 			return 0, err
 		}
-	}
-	// Never restart an old active goal automatically. Its objective and usage stay.
-	if _, err := tx.ExecContext(ctx, `UPDATE session_goals SET data=CAST(json_set(CAST(data AS TEXT),'$.status','paused','$.stop_reason','Execution engine upgraded; resume explicitly') AS BLOB) WHERE json_extract(CAST(data AS TEXT),'$.status')='active'`); err != nil {
-		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

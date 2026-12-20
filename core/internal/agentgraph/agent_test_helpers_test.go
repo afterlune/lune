@@ -101,3 +101,32 @@ func mustDecodeResponse(t *testing.T, raw string) *model.Response {
 	}
 	return response
 }
+
+func teamTextResponse(text string) *model.Response {
+	return &model.Response{Status: "completed", Output: []model.ResponseOutputItem{
+		model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: text}}},
+	}}
+}
+
+func mustMarshal(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func streamRegistry(t *testing.T) *tool.Registry {
+	t.Helper()
+	reg, err := tool.NewRegistry(toolRegistration(&recordingTool{}, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reg.Close() })
+	return reg
+}
+
+func streamReadCall(callID string) model.OutputFunctionCall {
+	return model.OutputFunctionCall{CallID: callID, Name: "read_file", Arguments: "{}"}
+}

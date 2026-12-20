@@ -6,9 +6,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/afterlune/lune/core/storage"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func TestGoalsDraftsAndTurnResults(t *testing.T) {
@@ -25,56 +22,16 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Goals: initially nil
-	if g, err := store.Goal(ctx, saved.ID); err != nil || g != nil {
-		t.Fatalf("initial Goal = %#v, %v", g, err)
+	// Verify schema v18 drops obsolete tables.
+	var version int
+	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 18 {
+		t.Fatalf("user_version = %d, err = %v; want 18", version, err)
 	}
-	goal, changed, err := store.ModifyGoal(ctx, saved.ID, "", func(prev *Goal) (*Goal, error) {
-		return &Goal{ID: "g1", Revision: 1, Objective: "ship tests", Status: GoalActive, CreatedAt: now, UpdatedAt: now}, nil
-	}, func(g *Goal) json.RawMessage {
-		return json.RawMessage(`{"type":"goal_updated"}`)
-	})
-	if err != nil || !changed || goal.ID != "g1" {
-		t.Fatalf("ModifyGoal create = %#v, %v, %v", goal, changed, err)
-	}
-	// Idempotent requestKey dedupe
-	_, changed2, err := store.ModifyGoal(ctx, saved.ID, "req-1", func(prev *Goal) (*Goal, error) {
-		copy := *prev
-		copy.TokensUsed += 10
-		return &copy, nil
-	}, func(*Goal) json.RawMessage { return json.RawMessage(`{"type":"goal_usage"}`) })
-	if err != nil || !changed2 {
-		t.Fatalf("first requestKey failed: %v, %v", changed2, err)
-	}
-	_, changed3, err := store.ModifyGoal(ctx, saved.ID, "req-1", func(prev *Goal) (*Goal, error) {
-		return prev, nil
-	}, func(*Goal) json.RawMessage { return json.RawMessage(`{"type":"goal_usage"}`) })
-	if err != nil || changed3 {
-		t.Fatalf("duplicate requestKey should not mutate: %v, %v", changed3, err)
-	}
-	if loaded, err := store.Goal(ctx, saved.ID); err != nil || loaded.TokensUsed != 10 {
-		t.Fatalf("Goal after usage = %#v, %v", loaded, err)
-	}
-	// Delete goal
-	if _, changed, err := store.ModifyGoal(ctx, saved.ID, "", func(*Goal) (*Goal, error) { return nil, nil }, func(*Goal) json.RawMessage {
-		return json.RawMessage(`{"type":"goal_cleared"}`)
-	}); err != nil || !changed {
-		t.Fatalf("ModifyGoal delete = %v, %v", changed, err)
-	}
-
-	// UserQuestionDrafts
-	if err := store.SaveUserQuestionDraft(ctx, saved.ID, "r1", "i1", "c1", []byte(`{"q1":"a"}`)); err != nil {
-		t.Fatal(err)
-	}
-	draft, err := store.UserQuestionDraft(ctx, saved.ID, "r1", "i1", "c1")
-	if err != nil || string(draft) != `{"q1":"a"}` {
-		t.Fatalf("UserQuestionDraft = %q, %v", draft, err)
-	}
-	if err := store.DeleteUserQuestionDraft(ctx, saved.ID, "r1", "i1", "c1"); err != nil {
-		t.Fatal(err)
-	}
-	if empty, err := store.UserQuestionDraft(ctx, saved.ID, "r1", "i1", "c1"); err != nil || len(empty) != 0 {
-		t.Fatalf("expected empty draft after delete, got %q, %v", empty, err)
+	for _, table := range []string{"session_goals", "goal_usage", "user_question_drafts", "commands"} {
+		var count int
+		if err := store.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("obsolete table %q still exists (count=%d, err=%v)", table, count, err)
+		}
 	}
 
 	// TurnResult validation & not found
@@ -83,29 +40,6 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 	}
 	if _, ok, err := store.TurnResult(ctx, saved.ID, "missing"); err != nil || ok {
 		t.Fatalf("expected not found, got ok=%v err=%v", ok, err)
-	}
-
-	// Commands CRUD & interrupt
-	rec := storage.CommandRecord{
-		Info: publictool.CommandInfo{
-			ID: "cmd-1", SessionID: saved.ID, ExecutionID: "exec-1",
-			Command: "echo hi", Status: publictool.CommandRunning, StartedAt: now,
-		},
-	}
-	if err := store.SaveCommand(ctx, rec); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := store.GetCommand(ctx, saved.ID, "cmd-1"); err != nil || got.Info.ID != "cmd-1" {
-		t.Fatalf("GetCommand = %#v, %v", got, err)
-	}
-	if list, err := store.ListCommands(ctx, saved.ID, ""); err != nil || len(list) != 1 {
-		t.Fatalf("ListCommands = %#v, %v", list, err)
-	}
-	if err := store.InterruptCommands(ctx); err != nil {
-		t.Fatalf("InterruptCommands = %v", err)
-	}
-	if err := store.DeleteCommands(ctx, saved.ID); err != nil {
-		t.Fatal(err)
 	}
 
 	// GraphResumeInputs

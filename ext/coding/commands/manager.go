@@ -17,7 +17,14 @@ const OutputLimit = 1 << 20
 const ReadLimit = 64 << 10
 const MaxWait = 5 * time.Second
 
-type Record = storage.CommandRecord
+// Record persists managed command metadata, request, and bounded output.
+type Record struct {
+	Info    publictool.CommandInfo    `json:"info"`
+	Request publictool.CommandRequest `json:"request"`
+	Output  []byte                    `json:"output,omitempty"`
+	End     int64                     `json:"end"`
+	Error   string                    `json:"error,omitempty"`
+}
 
 type Store interface {
 	SaveCommand(context.Context, Record) error

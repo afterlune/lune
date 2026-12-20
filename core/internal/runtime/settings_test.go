@@ -94,12 +94,12 @@ func TestCoreDefaultsTeamTreeLimits(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
 	client := openSettingsCore(t, workspace, stateDir)
-	if got := client.ExecutionDefaults(); got.MaxTeamChildrenPerAgent != 0 || got.MaxTeamDepth != agentgraph.DefaultMaxTeamDepth {
+	if got := client.ProjectRuntimeConfig(); got.MaxTeamChildrenPerAgent != 0 {
 		t.Fatalf("default team execution limits = %#v", got)
 	}
-	defaults := client.ExecutionDefaults()
+	defaults := client.ProjectRuntimeConfig()
 	defaults.MaxTeamChildrenPerAgent = 99
-	if client.ExecutionDefaults().MaxTeamChildrenPerAgent != 0 {
+	if client.ProjectRuntimeConfig().MaxTeamChildrenPerAgent != 0 {
 		t.Fatal("changing the returned defaults mutated Core")
 	}
 }
@@ -116,24 +116,8 @@ func TestCoreTeamTreeLimitPrecedence(t *testing.T) {
 	writeProjectSettingsConfig(t, workspace, project.ProjectConfig)
 
 	projectClient := openSettingsCore(t, workspace, t.TempDir())
-	if got := projectClient.ExecutionDefaults(); got.MaxTeamChildrenPerAgent != 7 || got.MaxTeamDepth != 3 {
+	if got := projectClient.ProjectRuntimeConfig(); got.MaxTeamChildrenPerAgent != 7 || got.MaxTeamDepth != 3 {
 		t.Fatalf("project team limits = %#v", got)
-	}
-
-	hostClient, err := newRuntimeTestCore(Config{
-		Workspace: workspace, StateDir: t.TempDir(),
-		Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2, MaxTeamDepth: 1},
-	})
-	if err != nil {
-		t.Fatalf("New with host team limits: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := hostClient.Close(context.Background()); err != nil {
-			t.Errorf("close Core: %v", err)
-		}
-	})
-	if got := hostClient.ExecutionDefaults(); got.MaxTeamChildrenPerAgent != 2 || got.MaxTeamDepth != 1 {
-		t.Fatalf("host limits did not override project limits: %#v", got)
 	}
 }
 

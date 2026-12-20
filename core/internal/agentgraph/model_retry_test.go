@@ -9,10 +9,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
-	graph "github.com/afterlune/luneGraph"
-	checkpointmemory "github.com/afterlune/luneGraph/checkpoint/memory"
 )
 
 type retryRequester struct {
@@ -126,48 +123,6 @@ func TestModelRetryAfterMinimumAndBackoffCap(t *testing.T) {
 		if delay != want[i] {
 			t.Fatalf("backoff=%v", *waits)
 		}
-	}
-}
-
-type transientTeam struct {
-	scriptedTeamExecutor
-	failed *retryRequester
-}
-
-func (t *transientTeam) Requester(ctx context.Context, state State) (Requester, error) {
-	if state.TeamTaskID == "review" {
-		return t.failed, nil
-	}
-	return t.scriptedTeamExecutor.Requester(ctx, state)
-}
-
-func TestModelRetryTeamFailureIsMerged(t *testing.T) {
-	registry, err := tool.NewRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer registry.Close()
-	team := &transientTeam{scriptedTeamExecutor: scriptedTeamExecutor{limit: 2, profiles: map[string]model.ModelProfile{"worker": {Provider: "vendor", Model: "worker"}}}, failed: &retryRequester{failures: 9, err: &publicmodel.RequestError{Category: publicmodel.ErrorUnavailable}}}
-	requester := &scriptedRequester{responses: []*model.Response{
-		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"team","name":"delegate_team","arguments":"{\"tasks\":[{\"id\":\"research\",\"model\":\"worker\",\"task\":\"research\"},{\"id\":\"review\",\"model\":\"worker\",\"task\":\"review\"}]}"}]}`),
-		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"partial result"}]}]}`),
-	}}
-	timing, _ := retryTestAgent()
-	agent, err := NewWithOptions(requester, registry, AgentOptions{
-		Team: team, retry: timing.options.retry,
-		Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := checkpointmemory.New[State](graph.JSONClone[State])
-	if err != nil {
-		t.Fatal(err)
-	}
-	input, _ := model.NewResponseInput("delegate research and review")
-	_, result, err := agent.Start(context.Background(), "team-retry", nil, input, TaskOptions{}, store, graph.Options{MaxSteps: 6})
-	if err != nil || result.Status != graph.StatusCompleted || result.Final == nil || result.Final.ModelFailure != nil || team.failed.calls != 3 {
-		t.Fatalf("status=%s failure=%v attempts=%d error=%v", result.Status, result.Final, team.failed.calls, err)
 	}
 }
 

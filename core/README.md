@@ -6,23 +6,23 @@
 
 [Run the recovery demo](#try-approval-recovery) · [Embed Core in Go](#quick-start) · [Examples](examples/)
 
-**An embeddable agent runtime that can pause for human approval and resume after a process restart.**
+**An embeddable microkernel agent runtime built on `luneGraph` that can pause for human approval and resume after a restart.**
 
-Embed Lune Core in a Go application or connect from another language over [stdio or WebSocket](docs/runtime-protocol-v1.md). Bring your own model provider and tools, or use the included model adapters and MCP integration. [Lune](../README.md) uses it for its terminal and A2A front ends.
+`core` depends only on `github.com/afterlune/luneGraph` and the Go standard library, running a two-node execution loop (`model_request` ↔ `execute_tool`) with durable continuations (`tool_approval`, `model_recovery`, `external_wait`, `token_budget`), persist-first at-most-once tool execution, and extension slots/hooks. Model protocol adapters (`adapters/model`), persistent stores (`adapters/storage/{sqlite,postgres,redis}`), coding/sandbox/MCP/workflow/team extensions (`ext/*`), and the full coding runtime (`preset/coding`) live in separate workspace modules.
+
+Embed Lune Core in a Go application or connect from another language over [stdio or WebSocket](docs/runtime-protocol-v1.md). [Lune](../README.md) uses it for its terminal, Web, desktop, and A2A front ends.
 
 ## Try approval recovery
 
-Use Go 1.27.5 or later and a POSIX shell. The example uses a deterministic mock model, a local SQLite state directory, and a tool that returns a fixed string. It needs no API key, Docker, or running service. The first Go build may download dependencies.
+Use Go 1.27.5 or later. The example uses a deterministic mock model, the zero-dependency in-memory storage adapters (`core/storage/memory`), and a tool that returns a fixed string. It needs no API key, SQLite, Docker, or running service.
 
 ```sh
 git clone https://github.com/afterlune/lune.git
 cd lune/core
-demo_dir=$(mktemp -d)
-go run ./examples/approval-restart start "$demo_dir"
-go run ./examples/approval-restart resume "$demo_dir"
+go run ./examples/approval-restart
 ```
 
-The first command exits with the approval pending. The second process loads that same approval, grants it once, then waits for the original task to complete.
+The first Core instance pauses with the approval pending and shuts down. The second instance recovers that same approval from the shared store, grants it once, and waits for the original task to complete.
 
 ```text
 Waiting for approval c4

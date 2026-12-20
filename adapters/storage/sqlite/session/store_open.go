@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 17
+const currentSchemaVersion = 18
 
 // ReadIndex never initializes or migrates the database.
 func ReadIndex(ctx context.Context, path, workspace string) ([]IndexEntry, error) {
@@ -332,6 +332,17 @@ WHERE json_type(CAST(data AS TEXT), '$.settings.goal') IS NOT NULL;`); err != ni
 			_ = tx.Rollback()
 			_ = db.Close()
 			return nil, fmt.Errorf("migrate legacy goals: %w", err)
+		}
+	}
+	if version < 18 {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS delete_session_goals;
+DROP TABLE IF EXISTS goal_usage;
+DROP TABLE IF EXISTS session_goals;
+DROP TABLE IF EXISTS user_question_drafts;
+DROP TABLE IF EXISTS commands;`); err != nil {
+			_ = tx.Rollback()
+			_ = db.Close()
+			return nil, fmt.Errorf("drop obsolete microkernel tables: %w", err)
 		}
 	}
 	if version < currentSchemaVersion {

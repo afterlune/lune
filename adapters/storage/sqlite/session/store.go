@@ -156,9 +156,6 @@ func (s *Store) Delete(ctx context.Context, id, workspace string) (bool, error) 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM turn_submission_dedup WHERE session_id = ?`, id); err != nil {
 		return false, fmt.Errorf("delete turn submission records: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM user_question_drafts WHERE session_id=?`, id); err != nil {
-		return false, err
-	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_document_receipts WHERE session_id=?`, id); err != nil {
 		return false, fmt.Errorf("delete session document receipts: %w", err)
 	}

@@ -146,14 +146,10 @@ func (s *Store) Delete(ctx context.Context, id, workspace string) (bool, error) 
 		{"runtime events", `DELETE FROM runtime_events WHERE session_id = $1`},
 		{"turn results", `DELETE FROM turn_results WHERE session_id = $1`},
 		{"turn submission records", `DELETE FROM turn_submission_dedup WHERE session_id = $1`},
-		{"user question drafts", `DELETE FROM user_question_drafts WHERE session_id = $1`},
 		{"session document receipts", `DELETE FROM session_document_receipts WHERE session_id = $1`},
 		{"session documents", `DELETE FROM session_documents WHERE session_id = $1`},
 		{"graph resume inputs", `DELETE FROM graph_resume_inputs WHERE session_id = $1`},
-		{"goal usage", `DELETE FROM goal_usage WHERE goal_id IN (SELECT goal_id FROM session_goals WHERE session_id = $1)`},
-		{"session goals", `DELETE FROM session_goals WHERE session_id = $1`},
 		{"tool invocations", `DELETE FROM tool_invocations WHERE session_id = $1`},
-		{"commands", `DELETE FROM commands WHERE session_id = $1`},
 	}
 	for _, stmt := range deleteStmts {
 		if _, err := tx.Exec(ctx, stmt.sql, id); err != nil {

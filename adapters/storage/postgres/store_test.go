@@ -180,25 +180,8 @@ func TestPostgresSessionStoreContract(t *testing.T) {
 	if err := s.UpdateSettings(ctx, "sess-1", "/ws/test", json.RawMessage(`{"model":"gpt"}`)); err != nil {
 		t.Fatal(err)
 	}
-	goal, changed, err := s.ModifyGoal(ctx, "sess-1", "", func(*storage.Goal) (*storage.Goal, error) {
-		return &storage.Goal{
-			ID:        "g1",
-			Revision:  1,
-			Objective: "Ship phase 3",
-			Status:    storage.GoalActive,
-		}, nil
-	}, func(g *storage.Goal) json.RawMessage {
-		return json.RawMessage(`{"kind":"goal_updated"}`)
-	})
-	if err != nil || !changed || goal == nil || goal.ID != "g1" {
-		t.Fatalf("ModifyGoal = (%#v, %t, %v)", goal, changed, err)
-	}
-	loadedGoal, err := s.Goal(ctx, "sess-1")
-	if err != nil || loadedGoal == nil || loadedGoal.Objective != "Ship phase 3" {
-		t.Fatalf("Goal = (%#v, %v)", loadedGoal, err)
-	}
 
-	// Resume inputs + drafts.
+	// Resume inputs.
 	ri := storage.GraphResumeInput{
 		RunID:        "lune-session-sess-1",
 		InvocationID: "inv-1",
@@ -216,12 +199,6 @@ func TestPostgresSessionStoreContract(t *testing.T) {
 		Payload:      []byte(`{"approved":false}`),
 	}); err == nil {
 		t.Fatal("expected conflicting resume payload error")
-	}
-	if err := s.SaveUserQuestionDraft(ctx, "sess-1", ri.RunID, ri.InvocationID, ri.CallID, []byte(`{"draft":1}`)); err != nil {
-		t.Fatal(err)
-	}
-	if draft, err := s.UserQuestionDraft(ctx, "sess-1", ri.RunID, ri.InvocationID, ri.CallID); err != nil || string(draft) != `{"draft":1}` {
-		t.Fatalf("UserQuestionDraft = (%q, %v)", draft, err)
 	}
 	if err := s.MarkGraphResumeInputConsumed(ctx, "sess-1", ri); err != nil {
 		t.Fatal(err)
@@ -637,7 +614,6 @@ func newPGCore(t *testing.T, workspace string, store *Store, provider model.Prov
 	c, err := core.New(core.Config{
 		Workspace:    workspace,
 		StateDir:     t.TempDir(),
-		Memory:       core.MemoryConfig{Disabled: true},
 		SessionStore: store,
 		GraphStore:   store.GraphStore(),
 		LeaseGuard:   store,

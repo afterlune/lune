@@ -140,9 +140,6 @@ func (s *Store) DeleteGraphResumeInputs(ctx context.Context, sessionID, runID st
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM graph_resume_inputs WHERE session_id = ? AND run_id = ?`, sessionID, runID); err != nil {
 		return fmt.Errorf("delete graph resume inputs: %w", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM user_question_drafts WHERE session_id = ? AND run_id = ?`, sessionID, runID); err != nil {
-		return err
-	}
 	return nil
 }
 

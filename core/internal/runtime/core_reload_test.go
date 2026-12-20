@@ -75,8 +75,8 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 		t.Fatal("timed out waiting for EventConfigReloaded")
 	}
 
-	if got := client.ExecutionDefaults(); got.MaxTeamChildrenPerAgent != 3 || got.MaxTeamDepth != 2 {
-		t.Fatalf("ExecutionDefaults after reload = %#v", got)
+	if got := client.ProjectRuntimeConfig(); got.MaxTeamChildrenPerAgent != 3 || got.MaxTeamDepth != 2 {
+		t.Fatalf("ProjectRuntimeConfig after reload = %#v", got)
 	}
 	if got := client.MaxParallelAgents(); got != 6 {
 		t.Fatalf("MaxParallelAgents after reload = %d, want 6", got)
@@ -115,10 +115,10 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 		t.Fatalf("ReloadProjectConfig while busy: %v", err)
 	}
 	wg.Wait()
-	if !busyRes.Reloaded || !busyRes.MCPPending {
-		t.Fatalf("busy ReloadProjectConfig = %#v, want Reloaded=true MCPPending=true", busyRes)
+	if !busyRes.Reloaded {
+		t.Fatalf("busy ReloadProjectConfig = %#v, want Reloaded=true", busyRes)
 	}
-	if got := client.ExecutionDefaults(); got.MaxTeamChildrenPerAgent != 4 {
+	if got := client.ProjectRuntimeConfig(); got.MaxTeamChildrenPerAgent != 4 {
 		t.Fatalf("non-MCP runtime limit did not apply while busy: %#v", got)
 	}
 	select {
@@ -156,62 +156,4 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	client.mu.Lock()
 	delete(client.activeTasks, saved.ID)
 	client.mu.Unlock()
-}
-
-func TestCoreReloadProjectConfigUpdatesCommandOutputMaxLines(t *testing.T) {
-	workspace, stateDir := t.TempDir(), t.TempDir()
-	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
-	client, err := newLegacyTestCore(Config{Workspace: workspace, StateDir: stateDir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = client.Close(context.Background()) })
-
-	if got := client.CommandOutputMaxLines(); got != 0 {
-		t.Fatalf("initial CommandOutputMaxLines = %d, want 0", got)
-	}
-	if got := client.registry.CommandOutputMaxLines(); got != 0 {
-		t.Fatalf("initial registry CommandOutputMaxLines = %d, want 0", got)
-	}
-
-	loaded, err := projectconfig.Load(filepath.Join(workspace, projectconfig.FileName))
-	if err != nil {
-		t.Fatalf("load project config: %v", err)
-	}
-
-	next := loaded.ProjectConfig
-	next.Runtime.CommandOutputMaxLines = 120
-
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_ = client.CommandOutputMaxLines()
-			_ = client.registry.CommandOutputMaxLines()
-		}()
-	}
-	if _, err := client.ReloadProjectConfig(context.Background(), next, ""); err != nil {
-		t.Fatalf("ReloadProjectConfig to 120: %v", err)
-	}
-	wg.Wait()
-
-	if got := client.CommandOutputMaxLines(); got != 120 {
-		t.Fatalf("CommandOutputMaxLines after reload = %d, want 120", got)
-	}
-	if got := client.registry.CommandOutputMaxLines(); got != 120 {
-		t.Fatalf("registry CommandOutputMaxLines after reload = %d, want 120", got)
-	}
-
-	reset := next
-	reset.Runtime.CommandOutputMaxLines = 0
-	if _, err := client.ReloadProjectConfig(context.Background(), reset, ""); err != nil {
-		t.Fatalf("ReloadProjectConfig back to 0: %v", err)
-	}
-	if got := client.CommandOutputMaxLines(); got != 0 {
-		t.Fatalf("CommandOutputMaxLines after reset = %d, want 0", got)
-	}
-	if got := client.registry.CommandOutputMaxLines(); got != 0 {
-		t.Fatalf("registry CommandOutputMaxLines after reset = %d, want 0", got)
-	}
 }

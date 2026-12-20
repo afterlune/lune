@@ -86,6 +86,27 @@ func interruptTestTask(t *testing.T, client *Core, sessionID string) bool {
 	return accepted
 }
 
+func mustJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func textResponse(text string) *publicmodel.ModelResponse {
+	return &publicmodel.ModelResponse{
+		Status: "completed",
+		Output: []publicmodel.ResponseOutputItem{
+			publicmodel.OutputMessage{
+				Role:    publicmodel.RoleAssistant,
+				Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: text}},
+			},
+		},
+	}
+}
+
 func runtimeTestConfig(workspace, stateDir string, provider publicmodel.Provider) Config {
 	return Config{
 		Workspace: workspace, StateDir: stateDir,

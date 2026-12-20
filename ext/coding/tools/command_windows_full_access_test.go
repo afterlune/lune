@@ -17,6 +17,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/afterlune/lune/ext/sandbox/executor"
 	"golang.org/x/sys/windows"
 )
 
@@ -116,7 +117,7 @@ func TestWindowsFullAccessCancellationStopsProcessTree(t *testing.T) {
 	ctx = WithPermissionMode(ctx, string(PermissionModeFullAccess))
 	resultChannel := make(chan Result, 1)
 	go func() {
-		resultChannel <- (CommandTool{Workspace: workspace, Executor: SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, encoded)
+		resultChannel <- (CommandTool{Workspace: workspace, Executor: executor.SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, encoded)
 	}()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -157,7 +158,7 @@ func runFullAccessCommand(t *testing.T, workspace, helper, command string) Resul
 		t.Fatal(err)
 	}
 	ctx := WithPermissionMode(context.Background(), string(PermissionModeFullAccess))
-	return (CommandTool{Workspace: workspace, Executor: SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, encoded)
+	return (CommandTool{Workspace: workspace, Executor: executor.SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, encoded)
 }
 
 func tokenProbeValue(output string) string {

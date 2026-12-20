@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -22,14 +21,12 @@ func BenchmarkRegistryDefinitions(b *testing.B) {
 	}
 	defer registry.Close()
 	definitions := registry.Definitions()
-	request := model.ModelRequest{Tools: definitions}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
 		_ = registry.Definitions()
 	}
 	b.StopTimer()
-	b.ReportMetric(float64(model.EstimateInputTokens(request)), "tokens/request")
 	b.ReportMetric(float64(len(mustJSON(b, definitions))), "schema-bytes")
 }
 

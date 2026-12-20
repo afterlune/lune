@@ -42,10 +42,7 @@ type SessionStore struct {
 	sessions    map[string]storage.Snapshot
 	docs        map[docKey]*storage.Document
 	docReceipts map[receiptKey]bool
-	goals       map[string]*storage.Goal
-	goalUsage   map[string]bool
 	resume      map[resumeKey]*resumeEntry
-	drafts      map[resumeKey][]byte
 	queue       map[string][]storage.QueuedTurn
 	submissions map[submissionKey]submissionEntry
 	events      map[string][]storage.RuntimeEvent
@@ -53,7 +50,6 @@ type SessionStore struct {
 	budgets     map[string]*budgetEntry
 	invocations map[invocationKey]storage.ToolInvocation
 	turnResults map[commandKey]storage.TurnResult
-	commands    map[commandKey]storage.CommandRecord
 }
 
 var _ storage.SessionStore = (*SessionStore)(nil)
@@ -64,17 +60,13 @@ func NewSessionStore() *SessionStore {
 		sessions:    make(map[string]storage.Snapshot),
 		docs:        make(map[docKey]*storage.Document),
 		docReceipts: make(map[receiptKey]bool),
-		goals:       make(map[string]*storage.Goal),
-		goalUsage:   make(map[string]bool),
 		resume:      make(map[resumeKey]*resumeEntry),
-		drafts:      make(map[resumeKey][]byte),
 		queue:       make(map[string][]storage.QueuedTurn),
 		submissions: make(map[submissionKey]submissionEntry),
 		events:      make(map[string][]storage.RuntimeEvent),
 		budgets:     make(map[string]*budgetEntry),
 		invocations: make(map[invocationKey]storage.ToolInvocation),
 		turnResults: make(map[commandKey]storage.TurnResult),
-		commands:    make(map[commandKey]storage.CommandRecord),
 	}
 }
 
@@ -181,7 +173,6 @@ func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, er
 	delete(s.sessions, id)
 	delete(s.queue, id)
 	delete(s.events, id)
-	delete(s.goals, id)
 	for k := range s.docs {
 		if k.sessionID == id {
 			delete(s.docs, k)
@@ -195,11 +186,6 @@ func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, er
 	for k := range s.resume {
 		if k.sessionID == id {
 			delete(s.resume, k)
-		}
-	}
-	for k := range s.drafts {
-		if k.sessionID == id {
-			delete(s.drafts, k)
 		}
 	}
 	for k := range s.submissions {
@@ -220,11 +206,6 @@ func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, er
 	for k := range s.turnResults {
 		if k.sessionID == id {
 			delete(s.turnResults, k)
-		}
-	}
-	for k := range s.commands {
-		if k.sessionID == id {
-			delete(s.commands, k)
 		}
 	}
 	return true, nil
@@ -429,55 +410,6 @@ func (s *SessionStore) ForkPausedTask(_ context.Context, _, _, _, forkSessionID,
 	return nil
 }
 
-func (s *SessionStore) Goal(_ context.Context, sessionID string) (*storage.Goal, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	g := s.goals[sessionID]
-	if g == nil {
-		return nil, nil
-	}
-	cp := *g
-	return &cp, nil
-}
-
-func (s *SessionStore) ModifyGoal(_ context.Context, sessionID, requestKey string, mutate func(*storage.Goal) (*storage.Goal, error), event func(*storage.Goal) json.RawMessage) (*storage.Goal, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	prev := s.goals[sessionID]
-	if requestKey != "" {
-		if prev == nil {
-			return nil, false, nil
-		}
-		uk := prev.ID + "\x00" + requestKey
-		if s.goalUsage[uk] {
-			cp := *prev
-			return &cp, false, nil
-		}
-		s.goalUsage[uk] = true
-	}
-	var prevCopy *storage.Goal
-	if prev != nil {
-		cp := *prev
-		prevCopy = &cp
-	}
-	next, err := mutate(prevCopy)
-	if err != nil {
-		return nil, false, err
-	}
-	if next == nil {
-		delete(s.goals, sessionID)
-	} else {
-		cp := *next
-		s.goals[sessionID] = &cp
-	}
-	if event != nil {
-		if payload := event(next); len(payload) > 0 {
-			s.appendEventLocked(sessionID, payload, time.Now())
-		}
-	}
-	return next, true, nil
-}
-
 func (s *SessionStore) PutGraphResumeInput(_ context.Context, sessionID string, input storage.GraphResumeInput) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -577,26 +509,6 @@ func (s *SessionStore) HasGraphResumeInput(_ context.Context, sessionID, runID, 
 	defer s.mu.Unlock()
 	_, ok := s.resume[resumeKey{sessionID, runID, invocationID, callID}]
 	return ok, nil
-}
-
-func (s *SessionStore) SaveUserQuestionDraft(_ context.Context, sessionID, runID, invocationID, callID string, payload []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.drafts[resumeKey{sessionID, runID, invocationID, callID}] = cloneBytes(payload)
-	return nil
-}
-
-func (s *SessionStore) UserQuestionDraft(_ context.Context, sessionID, runID, invocationID, callID string) ([]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return cloneBytes(s.drafts[resumeKey{sessionID, runID, invocationID, callID}]), nil
-}
-
-func (s *SessionStore) DeleteUserQuestionDraft(_ context.Context, sessionID, runID, invocationID, callID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.drafts, resumeKey{sessionID, runID, invocationID, callID})
-	return nil
 }
 
 func (s *SessionStore) enqueueLocked(queued storage.QueuedTurn, event json.RawMessage) (storage.QueuedTurn, int64) {
@@ -1198,46 +1110,4 @@ func (s *SessionStore) TurnResult(_ context.Context, sessionID, executionID stri
 	defer s.mu.Unlock()
 	r, ok := s.turnResults[commandKey{sessionID, executionID}]
 	return r, ok, nil
-}
-
-func (s *SessionStore) SaveCommand(_ context.Context, record storage.CommandRecord) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.commands[commandKey{record.Info.SessionID, record.Info.ID}] = record
-	return nil
-}
-
-func (s *SessionStore) GetCommand(_ context.Context, sessionID, id string) (storage.CommandRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	r, ok := s.commands[commandKey{sessionID, id}]
-	if !ok {
-		return storage.CommandRecord{}, storage.ErrNotFound
-	}
-	return r, nil
-}
-
-func (s *SessionStore) ListCommands(_ context.Context, sessionID, executionID string) ([]storage.CommandRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []storage.CommandRecord
-	for _, r := range s.commands {
-		if r.Info.SessionID == sessionID && (executionID == "" || r.Info.ExecutionID == executionID) {
-			out = append(out, r)
-		}
-	}
-	return out, nil
-}
-
-func (s *SessionStore) InterruptCommands(context.Context) error { return nil }
-
-func (s *SessionStore) DeleteCommands(_ context.Context, sessionID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k := range s.commands {
-		if k.sessionID == sessionID {
-			delete(s.commands, k)
-		}
-	}
-	return nil
 }

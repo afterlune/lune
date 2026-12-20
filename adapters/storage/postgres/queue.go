@@ -971,48 +971,6 @@ func (s *Store) ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID
 	}
 
 	now := time.Now().UnixNano()
-	rows, err := tx.Query(ctx, `SELECT id, data FROM commands WHERE session_id = $1 AND execution_id = $2 ORDER BY seq`, sourceSessionID, sourceExecutionID)
-	if err != nil {
-		return fmt.Errorf("load source command records: %w", err)
-	}
-	type cmdRow struct {
-		id   string
-		data []byte
-	}
-	var copiedCmds []cmdRow
-	for rows.Next() {
-		var id string
-		var data []byte
-		if err := rows.Scan(&id, &data); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan source command record: %w", err)
-		}
-		var rec storage.CommandRecord
-		if err := json.Unmarshal(data, &rec); err != nil {
-			rows.Close()
-			return fmt.Errorf("decode source command record: %w", err)
-		}
-		rec.Info.SessionID = forkSessionID
-		rec.Info.ExecutionID = forkExecutionID
-		rec.Info.TaskID = ""
-		rewritten, err := json.Marshal(rec)
-		if err != nil {
-			rows.Close()
-			return fmt.Errorf("encode forked command record: %w", err)
-		}
-		copiedCmds = append(copiedCmds, cmdRow{id: id, data: rewritten})
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate source command records: %w", err)
-	}
-	for _, cmd := range copiedCmds {
-		if _, err := tx.Exec(ctx, `INSERT INTO commands (session_id, id, execution_id, data) VALUES ($1, $2, $3, $4)`,
-			forkSessionID, cmd.id, forkExecutionID, cmd.data); err != nil {
-			return fmt.Errorf("copy command records: %w", err)
-		}
-	}
-
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO tool_invocations (
 			run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at

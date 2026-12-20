@@ -38,7 +38,7 @@ Open a new terminal after installation; on Linux and macOS the script installs i
 
 Connect a ChatGPT plan or OpenRouter account on first launch, or set a provider and API key in `~/.lune/config.json` (`%USERPROFILE%\.lune\config.json` on Windows). Project settings and model profiles live in the workspace `config.json`; [core/config.example.json](core/config.example.json) is the complete reference. Sessions and state live in the project's `.lune/` directory.
 
-Builds use the Go version in `go.mod` (1.27.5). Optional PostgreSQL and Redis storage adapters live under `core/adapters/`.
+Builds use the Go version in `go.mod` (1.27.5). `core` is a minimal microkernel depending only on `luneGraph`; model adapters (`adapters/model`), storage backends (`adapters/storage/{sqlite,postgres,redis}`), coding/sandbox/MCP/workflow/team extensions (`ext/*`), and the coding preset (`preset/coding`) live in layered workspace modules.
 
 ## Resume a session
 

@@ -123,14 +123,14 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			case "low":
 				state.LastInputTokens = 12000
 			case "team":
-				state.TeamBranch = true
+				return
 			case "budget":
 				state.Execution.TokenBudget = 500
 			}
 			agent.startBackgroundCompaction(ctx, state, req, 16000, scenario == "server")
 			scope := ctx.Value(compactionScopeKey{}).(*compactionScope)
 			switch scenario {
-			case "low", "team", "budget", "server":
+			case "low", "budget", "server":
 				if scope.pending != nil {
 					t.Fatal("ineligible request started a worker")
 				}

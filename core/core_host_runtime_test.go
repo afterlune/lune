@@ -83,8 +83,8 @@ func TestEmbeddedRuntimeApprovesHostToolAndReopensResult(t *testing.T) {
 	if err := register(original); err != nil {
 		t.Fatal(err)
 	}
-	if err := register(replacement, &hostTool{name: "read_file"}); err == nil || !strings.Contains(err.Error(), "already registered") {
-		t.Fatalf("replace with built-in collision = %v", err)
+	if err := register(replacement, &hostTool{name: "host_echo"}); err == nil || !strings.Contains(err.Error(), "already registered") && !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("replace with duplicate name = %v", err)
 	}
 	if err := core.ReplaceToolGroup("other", []tool.Registration{{Tool: replacement, Metadata: metadata}}); err == nil {
 		t.Fatal("other source replaced an existing tool")

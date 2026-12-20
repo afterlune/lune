@@ -122,7 +122,7 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	if state.FinalResponse.Output[0].(model.OutputMessage).Content[0].(model.OutputText).Annotations[0][9] == 'x' || state.FinalResponse.Output[0].(model.OutputMessage).Content[1].(model.UnknownOutputContentPart).Raw[15] == 'x' || state.FinalResponse.Output[1].(model.UnknownOutputItem).Raw[15] == 'x' {
 		t.Error("response output was shared with the clone")
 	}
-	if state.UserQuestions[0].Options[0].Label != "yes" || string(state.TaskInput) != `{"task":"work"}` || state.ModelFailure.Category == "changed" {
+	if string(state.TaskInput) != `{"task":"work"}` || state.ModelFailure.Category == "changed" {
 		t.Error("state metadata was shared with the clone")
 	}
 	if string(state.ResponseText.Format.Schema) != `{"type":"object"}` || !*state.ResponseText.Format.Strict {

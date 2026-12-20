@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
-
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 var (
@@ -36,16 +34,6 @@ const (
 	ToolInvocationSkipped   = "skipped"
 )
 
-type GoalStatus string
-
-const (
-	GoalActive        GoalStatus = "active"
-	GoalPaused        GoalStatus = "paused"
-	GoalBlocked       GoalStatus = "blocked"
-	GoalBudgetLimited GoalStatus = "budget_limited"
-	GoalComplete      GoalStatus = "complete"
-)
-
 // Snapshot is the persisted state for one workspace session.
 type Snapshot struct {
 	ID        string
@@ -71,23 +59,6 @@ type QueuedTurn struct {
 	Status      string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
-}
-
-// Goal is the durable objective and accounting for one session.
-type Goal struct {
-	ID              string     `json:"id"`
-	Revision        int64      `json:"revision"`
-	Objective       string     `json:"objective"`
-	Status          GoalStatus `json:"status"`
-	TokenBudget     *int64     `json:"token_budget,omitempty"`
-	TokensUsed      int64      `json:"tokens_used"`
-	CachedTokens    int64      `json:"cached_tokens"`
-	Estimated       bool       `json:"estimated,omitempty"`
-	RunMilliseconds int64      `json:"run_milliseconds"`
-	StopReason      string     `json:"stop_reason,omitempty"`
-	EmptyTurns      int        `json:"empty_turns,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 // GraphResumeInput is one durable payload addressed to an exact graph wait.
@@ -136,15 +107,6 @@ type TurnResult struct {
 	UpdatedAt    time.Time
 }
 
-// CommandRecord mirrors command persistence records for SessionStore callers.
-type CommandRecord struct {
-	Info    publictool.CommandInfo    `json:"info"`
-	Request publictool.CommandRequest `json:"request"`
-	Output  []byte                    `json:"output,omitempty"`
-	End     int64                     `json:"end"`
-	Error   string                    `json:"error,omitempty"`
-}
-
 // Document is a namespaced, versioned JSON document scoped to one session.
 type Document struct {
 	SessionID string          `json:"sessionId"`
@@ -169,8 +131,8 @@ type DocumentStore interface {
 	DeleteDocuments(ctx context.Context, sessionID, namespace string) error
 }
 
-// SessionStore persists sessions, queues, goals, resume inputs, tool idempotency
-// records, durable events, token budgets, and background command state.
+// SessionStore persists sessions, queues, resume inputs, tool idempotency
+// records, durable events, token budgets, and extension documents.
 type SessionStore interface {
 	DocumentStore
 	Close() error
@@ -195,8 +157,6 @@ type SessionStore interface {
 	ModifyPathGrants(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 
 	ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID string, request, event json.RawMessage) error
-	Goal(ctx context.Context, sessionID string) (*Goal, error)
-	ModifyGoal(ctx context.Context, sessionID, requestKey string, mutate func(*Goal) (*Goal, error), event func(*Goal) json.RawMessage) (*Goal, bool, error)
 
 	PutGraphResumeInput(ctx context.Context, sessionID string, input GraphResumeInput) (bool, error)
 	// AdmitToolApproval records a decision for an execution that can still resume.
@@ -208,9 +168,6 @@ type SessionStore interface {
 	DeleteGraphResumeInput(ctx context.Context, sessionID string, input GraphResumeInput) error
 	DeleteGraphResumeInputs(ctx context.Context, sessionID, runID string) error
 	HasGraphResumeInput(ctx context.Context, sessionID, runID, invocationID, callID string) (bool, error)
-	SaveUserQuestionDraft(ctx context.Context, sessionID, runID, invocationID, callID string, payload []byte) error
-	UserQuestionDraft(ctx context.Context, sessionID, runID, invocationID, callID string) ([]byte, error)
-	DeleteUserQuestionDraft(ctx context.Context, sessionID, runID, invocationID, callID string) error
 
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
@@ -254,10 +211,4 @@ type SessionStore interface {
 	DeleteToolInvocationsForSession(ctx context.Context, sessionID string) error
 
 	TurnResult(ctx context.Context, sessionID, executionID string) (TurnResult, bool, error)
-
-	SaveCommand(ctx context.Context, record CommandRecord) error
-	GetCommand(ctx context.Context, sessionID, id string) (CommandRecord, error)
-	ListCommands(ctx context.Context, sessionID, executionID string) ([]CommandRecord, error)
-	InterruptCommands(context.Context) error
-	DeleteCommands(ctx context.Context, sessionID string) error
 }
