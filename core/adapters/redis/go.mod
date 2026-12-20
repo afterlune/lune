@@ -9,7 +9,7 @@ require (
 )
 
 require (
-	github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2 // indirect
+	github.com/afterlune/luneGraph v0.0.0-20261220090339-f1a4a3a8dbf2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect

@@ -93,72 +93,84 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	if err := workflow.AddJoin(graph.JoinSpec[State]{Name: teamBranchJoinNode, FanOutSource: teamToolNode, Merge: agent.mergeTeam, OnError: graph.FailInvocation, Timeout: options.Execution.JoinTimeout, CanMerge: agent.teamQuorumReached}); err != nil {
 		return nil, fmt.Errorf("add team branch join: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, []model.UserQuestionResponse](workflow, UserQuestionContinuation, func(_ context.Context, _ graph.CallInfo, state State, answer []model.UserQuestionResponse) (State, error) {
+	if err := graph.RegisterJSONContinuation[State, []model.UserQuestionResponse](workflow, UserQuestionContinuation, func(_ context.Context, _ graph.CallInfo, state State, answer []model.UserQuestionResponse) (graph.Transition[State], error) {
 		state.UserAnswers, state.UserAnswerReady = answer, true
-		return state, nil
+		return graph.To(state, toolNode), nil
 	}); err != nil {
 		return nil, fmt.Errorf("register user question continuation: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, ToolApprovalResponse](workflow, ToolApprovalContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ToolApprovalResponse) (State, error) {
+	if err := graph.RegisterJSONContinuation[State, ToolApprovalResponse](workflow, ToolApprovalContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ToolApprovalResponse) (graph.Transition[State], error) {
 		state.ApprovalDecision, state.ApprovalDecisionReady = response.Decision, true
-		return state, nil
+		nextNode := toolNode
+		if state.TeamBranch {
+			nextNode = teamToolNode
+		}
+		return graph.To(state, nextNode), nil
 	}); err != nil {
 		return nil, fmt.Errorf("register tool approval continuation: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, string](workflow, ModelRecoveryContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (State, error) {
+	if err := graph.RegisterJSONContinuation[State, string](workflow, ModelRecoveryContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (graph.Transition[State], error) {
 		if state.ModelFailure != nil && time.Now().Before(state.ModelFailure.RetryNotBefore) {
-			return state, errors.New("model retry is not ready")
+			return graph.Transition[State]{}, errors.New("model retry is not ready")
 		}
 		if options.ModelObserver != nil && state.ModelFailure != nil {
 			options.ModelObserver(state, "resumed", *state.ModelFailure)
 		}
 		state.ModelFailure = nil
-		return state, nil
+		return graph.To(state, modelNode), nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := graph.RegisterJSONContinuation[State, string](workflow, ExecutionBlockerContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (State, error) {
+	if err := graph.RegisterJSONContinuation[State, string](workflow, ExecutionBlockerContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (graph.Transition[State], error) {
 		if IsCommandCompletionWait(state) {
 			state.BlockerID, state.BlockerTool, state.BlockerReason = "", "", ""
 			state.CommandFinalizeAttempts = 0
-			return state, nil
+			return graph.To(state, modelNode), nil
 		}
-		return state, errors.New("an execution blocker requires an updated plan")
+		return graph.Transition[State]{}, errors.New("an execution blocker requires an updated plan")
 	}); err != nil {
 		return nil, fmt.Errorf("register execution blocker continuation: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, string](workflow, TokenBudgetContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (State, error) {
-		return state, nil
+	if err := graph.RegisterJSONContinuation[State, string](workflow, TokenBudgetContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (graph.Transition[State], error) {
+		return graph.To(state, agent.tokenBudgetRetryNode(state)), nil
 	}); err != nil {
 		return nil, fmt.Errorf("register token budget continuation: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, SubagentDispatchResponse](workflow, SubagentDispatchContinuation, func(_ context.Context, _ graph.CallInfo, state State, response SubagentDispatchResponse) (State, error) {
+	if err := graph.RegisterJSONContinuation[State, SubagentDispatchResponse](workflow, SubagentDispatchContinuation, func(_ context.Context, _ graph.CallInfo, state State, response SubagentDispatchResponse) (graph.Transition[State], error) {
 		if state.PendingSubagentDispatch == nil {
-			return state, errors.New("no pending subagent dispatch")
+			return graph.Transition[State]{}, errors.New("no pending subagent dispatch")
 		}
 		if response.DispatchID != "" && response.DispatchID != state.PendingSubagentDispatch.DispatchID {
-			return state, fmt.Errorf("subagent dispatch %q does not match pending dispatch %q", response.DispatchID, state.PendingSubagentDispatch.DispatchID)
+			return graph.Transition[State]{}, fmt.Errorf("subagent dispatch %q does not match pending dispatch %q", response.DispatchID, state.PendingSubagentDispatch.DispatchID)
 		}
 		state.SubagentDispatchResults = append([]TeamMemberResult(nil), response.Results...)
 		state.SubagentDispatchReady = true
-		return state, nil
+		nextNode := toolNode
+		if state.TeamBranch {
+			nextNode = teamToolNode
+		}
+		return graph.To(state, nextNode), nil
 	}); err != nil {
 		return nil, fmt.Errorf("register subagent dispatch continuation: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, ExternalWaitResponse](workflow, ExternalWaitContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ExternalWaitResponse) (State, error) {
+	if err := graph.RegisterJSONContinuation[State, ExternalWaitResponse](workflow, ExternalWaitContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ExternalWaitResponse) (graph.Transition[State], error) {
 		if state.PendingExternalWait == nil {
-			return state, errors.New("no pending external wait")
+			return graph.Transition[State]{}, errors.New("no pending external wait")
 		}
 		if response.WaitID != "" && response.WaitID != state.PendingExternalWait.WaitID {
-			return state, fmt.Errorf("external wait %q does not match pending wait %q", response.WaitID, state.PendingExternalWait.WaitID)
+			return graph.Transition[State]{}, fmt.Errorf("external wait %q does not match pending wait %q", response.WaitID, state.PendingExternalWait.WaitID)
 		}
 		cloned, cloneErr := cloneExternalWaitResponse(&response)
 		if cloneErr != nil {
-			return state, cloneErr
+			return graph.Transition[State]{}, cloneErr
 		}
 		state.ExternalWaitResult = cloned
 		state.ExternalWaitReady = true
-		return state, nil
+		nextNode := toolNode
+		if state.TeamBranch {
+			nextNode = teamToolNode
+		}
+		return graph.To(state, nextNode), nil
 	}); err != nil {
 		return nil, fmt.Errorf("register external wait continuation: %w", err)
 	}

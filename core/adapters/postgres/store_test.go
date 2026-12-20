@@ -333,6 +333,7 @@ func TestPostgresGraphStoreContract(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lease.Release(context.Background()) })
 	ctx = storage.WithLeaseEpoch(ctx, lease.Epoch())
+	wakeAt := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 
 	cp := graph.Checkpoint[json.RawMessage]{
 		FormatVersion: graph.CheckpointFormatVersion,
@@ -341,15 +342,17 @@ func TestPostgresGraphStoreContract(t *testing.T) {
 		Revision:      1,
 		Invocations: []graph.Invocation[json.RawMessage]{
 			{
-				ID:     "inv-1",
-				CallID: "c1",
-				Node:   "model",
-				Status: graph.InvocationReady,
-				State:  json.RawMessage(`{"step":1}`),
+				ID:      "inv-1",
+				CallID:  "c1",
+				Node:    "model",
+				Status:  graph.InvocationReady,
+				State:   json.RawMessage(`{"step":1}`),
+				Attempt: 2,
+				WakeAt:  wakeAt,
 			},
 		},
 		Groups: []graph.ActivationGroup{
-			{ID: "grp-1"},
+			{ID: "grp-1", CallID: "join-call", Attempt: 3, WakeAt: wakeAt},
 		},
 	}
 	if err := gs.Create(ctx, cp); err != nil {
@@ -360,7 +363,7 @@ func TestPostgresGraphStoreContract(t *testing.T) {
 	}
 
 	loaded, err := gs.Load(ctx, "run-graph-1")
-	if err != nil || loaded.Revision != 1 || len(loaded.Invocations) != 1 || len(loaded.Groups) != 1 {
+	if err != nil || loaded.Revision != 1 || len(loaded.Invocations) != 1 || len(loaded.Groups) != 1 || loaded.Invocations[0].Attempt != 2 || !loaded.Invocations[0].WakeAt.Equal(wakeAt) || loaded.Groups[0].CallID != "join-call" || loaded.Groups[0].Attempt != 3 || !loaded.Groups[0].WakeAt.Equal(wakeAt) {
 		t.Fatalf("Graph Load = (%#v, %v)", loaded, err)
 	}
 

@@ -2,6 +2,7 @@ package stateformat
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -55,5 +56,57 @@ func TestOpenAndUpgradeEdgeCases(t *testing.T) {
 	rep, err := Upgrade(context.Background(), dir, func(r json.RawMessage) (json.RawMessage, error) { return r, nil })
 	if err != nil || !rep.AlreadyCurrent {
 		t.Fatalf("expected AlreadyCurrent=true, got %#v err=%v", rep, err)
+	}
+}
+
+func TestUpgradeRefusesActiveLegacyGraphCheckpoints(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, markerFile), []byte("2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, legacyCheckpointFile)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE checkpoints(run_id TEXT PRIMARY KEY, payload BLOB NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO checkpoints(run_id,payload) VALUES(?,?)`, "paused", []byte(`{"Completed":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Upgrade(context.Background(), dir, func(value json.RawMessage) (json.RawMessage, error) { return value, nil }); err == nil {
+		t.Fatal("Upgrade accepted active legacy graph work")
+	}
+	marker, err := os.ReadFile(filepath.Join(dir, markerFile))
+	if err != nil || string(marker) != "2\n" {
+		t.Fatalf("failed upgrade changed marker: %q, %v", marker, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("failed upgrade changed legacy checkpoint file: %v", err)
+	}
+
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE checkpoints SET payload = ?`, []byte(`{"Completed":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Upgrade(context.Background(), dir, func(value json.RawMessage) (json.RawMessage, error) { return value, nil }); err != nil {
+		t.Fatalf("Upgrade with completed-only legacy work: %v", err)
+	}
+	marker, err = os.ReadFile(filepath.Join(dir, markerFile))
+	if err != nil || string(marker) != Version+"\n" {
+		t.Fatalf("upgraded marker: %q, %v", marker, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("upgrade removed legacy checkpoint file: %v", err)
 	}
 }

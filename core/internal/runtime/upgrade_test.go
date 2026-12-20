@@ -2,15 +2,80 @@ package runtime
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/core/internal/session"
 	"github.com/afterlune/lune/core/internal/stateformat"
 )
+
+func TestVersion3UpgradeRefusesActiveTasksAndPreservesSessions(t *testing.T) {
+	dir := t.TempDir()
+	sessions, err := session.Open(filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := json.RawMessage(`{"data_version":5,"history":[{"type":"message","role":"user","content":"keep me"}]}`)
+	if err := sessions.Create(t.Context(), session.Snapshot{ID: "saved", Workspace: "workspace", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "execution-format"), []byte("2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkpointPath := filepath.Join(dir, "executions-v2.db")
+	checkpoints, err := sql.Open("sqlite", checkpointPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkpoints.Exec(`CREATE TABLE checkpoints(run_id TEXT PRIMARY KEY, payload BLOB NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkpoints.Exec(`INSERT INTO checkpoints(run_id,payload) VALUES(?,?)`, "paused", []byte(`{"Completed":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UpgradeState(t.Context(), dir); err == nil || !strings.Contains(err.Error(), "1 active or paused task") {
+		t.Fatalf("UpgradeState with active task = %v", err)
+	}
+	sessions, err = session.Open(filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := sessions.Get(t.Context(), "saved", "workspace"); err != nil || string(saved.Data) != string(data) {
+		t.Fatalf("session after refused upgrade = %q, %v", saved.Data, err)
+	}
+	if err := sessions.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkpoints.Exec(`UPDATE checkpoints SET payload = ?`, []byte(`{"Completed":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkpoints.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := UpgradeState(t.Context(), dir)
+	if err != nil || report.DiscardedTasks != 0 || report.BackupDirectory == "" {
+		t.Fatalf("UpgradeState with completed task = %+v, %v", report, err)
+	}
+	sessions, err = session.Open(filepath.Join(dir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sessions.Close()
+	if saved, err := sessions.Get(t.Context(), "saved", "workspace"); err != nil || string(saved.Data) != string(data) {
+		t.Fatalf("session after upgrade = %q, %v", saved.Data, err)
+	}
+	if _, err := os.Stat(checkpointPath); err != nil {
+		t.Fatalf("upgrade changed legacy checkpoint file: %v", err)
+	}
+}
 
 func TestOfflineUpgradeKeepsHistoryAndInvalidatesOldWork(t *testing.T) {
 	dir := t.TempDir()

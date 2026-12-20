@@ -19,6 +19,7 @@ import (
 	"github.com/afterlune/lune/core/internal/cachewire"
 	commandruntime "github.com/afterlune/lune/core/internal/command"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
+	sqlite "github.com/afterlune/lune/core/internal/graphsqlite"
 	"github.com/afterlune/lune/core/internal/mcpapi"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/session"
@@ -29,7 +30,6 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
-	"github.com/afterlune/luneGraph/checkpoint/sqlite"
 )
 
 type BuiltInToolSet = tool.BuiltInToolSet

@@ -228,7 +228,7 @@ func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (g
 		if a.options.ModelObserver != nil {
 			a.options.ModelObserver(state, "required", failure.failure)
 		}
-		return graph.Wait(state, ModelRecoveryContinuation, modelNode), nil
+		return graph.Wait(state, ModelRecoveryContinuation), nil
 	}
 	var requestErr *publicmodel.RequestError
 	if !state.TeamBranch && errors.As(err, &requestErr) {

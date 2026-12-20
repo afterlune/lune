@@ -20,7 +20,7 @@ require (
 )
 
 require (
-	github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2 // indirect
+	github.com/afterlune/luneGraph v0.0.0-20261220090339-f1a4a3a8dbf2 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20261008173134-6b8d4baf91b4 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
 	github.com/charmbracelet/x/windows v0.2.2 // indirect

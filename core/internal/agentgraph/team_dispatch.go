@@ -146,11 +146,7 @@ func (a *Agent) dispatchTeam(ctx context.Context, state State, call model.Output
 		}
 		if async {
 			state.PendingSubagentDispatch = &pending
-			nextNode := toolNode
-			if state.TeamBranch {
-				nextNode = teamToolNode
-			}
-			return graph.Wait(state, SubagentDispatchContinuation, nextNode), nil, nil
+			return graph.Wait(state, SubagentDispatchContinuation), nil, nil
 		}
 	}
 	return graph.FanOut(state, branches...), nil, nil

@@ -2,6 +2,8 @@ github.com/afterlune/lune/core v0.1.2 h1:h2pZaioKg2BOyJO9ON5PZqbc226pyd2S+e3VoFV
 github.com/afterlune/lune/core v0.1.2/go.mod h1:92WxKgZclH/3R1+pW2MztffkpPN/qHv968wiUSrYt88=
 github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2 h1:1hQcmki2TIYxIITxX5CAl2xdwG2OJGu946sNvpobcsY=
 github.com/afterlune/luneGraph v0.0.0-20261119062528-952b489a13a2/go.mod h1:g/zTNsXgAPngolhqeeJVBMEaWuRRVjJgGttDNnAayw0=
+github.com/afterlune/luneGraph v0.0.0-20261220090339-f1a4a3a8dbf2 h1:9CN/goZCpfC8vj+6hsVFWd+EOLoW9LzWstbpRCptuG0=
+github.com/afterlune/luneGraph v0.0.0-20261220090339-f1a4a3a8dbf2/go.mod h1:+vKjn2riU9ERN678+ra2m8RYuB9kcZsGKO1q6kOwzsY=
 github.com/alicebob/miniredis/v2 v2.35.0 h1:QwLphYqCEAo1eu1TqPRN2jgVMPBweeQcR21jeqDCONI=
 github.com/alicebob/miniredis/v2 v2.35.0/go.mod h1:TcL7YfarKPGDAthEtl5NBeHZfeUQj6OXMm/+iu5cLMM=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=

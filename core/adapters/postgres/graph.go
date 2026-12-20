@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/afterlune/lune/core/storage"
 	graph "github.com/afterlune/luneGraph"
@@ -22,7 +23,8 @@ type graphInvocationMetadata struct {
 	ChildGroupID string                 `json:"ChildGroupID,omitempty"`
 	BranchIndex  int                    `json:"BranchIndex,omitempty"`
 	Continuation string                 `json:"Continuation,omitempty"`
-	Next         []string               `json:"Next,omitempty"`
+	Attempt      int                    `json:"Attempt,omitempty"`
+	WakeAt       time.Time              `json:"WakeAt,omitempty"`
 }
 
 func toGraphMetadata(v graph.Invocation[json.RawMessage]) graphInvocationMetadata {
@@ -35,7 +37,8 @@ func toGraphMetadata(v graph.Invocation[json.RawMessage]) graphInvocationMetadat
 		ChildGroupID: v.ChildGroupID,
 		BranchIndex:  v.BranchIndex,
 		Continuation: v.Continuation,
-		Next:         v.Next,
+		Attempt:      v.Attempt,
+		WakeAt:       v.WakeAt,
 	}
 }
 
@@ -104,23 +107,6 @@ func encodeGraphChange(c graph.Change[json.RawMessage]) (encodedGraphChange, err
 	return out, nil
 }
 
-func validateGraphHeader(h graph.Header) error {
-	if h.FormatVersion != graph.CheckpointFormatVersion || h.RunID == "" || h.DefinitionID == "" || h.Revision == 0 {
-		return graph.ErrInvalidCheckpoint
-	}
-	return nil
-}
-
-func validateGraphChange(expected uint64, c graph.Change[json.RawMessage]) error {
-	if err := validateGraphHeader(c.Header); err != nil {
-		return err
-	}
-	if c.Header.Revision != expected+1 {
-		return graph.ErrInvalidCheckpoint
-	}
-	return nil
-}
-
 // GraphStore implements storage.GraphStore using the same PostgreSQL pool and
 // session_leases fencing table as Store.
 type GraphStore struct {
@@ -146,11 +132,14 @@ func (g *GraphStore) Create(ctx context.Context, value graph.Checkpoint[json.Raw
 		return errors.New("postgres graph store and context are required")
 	}
 	s := g.store
-	if err := validateGraphHeader(value.Header()); err != nil {
+	if err := checkpoint.ValidateCheckpointHeader(value); err != nil {
 		return err
 	}
 	if value.Revision != 1 {
 		return graph.ErrInvalidCheckpoint
+	}
+	if err := checkpoint.ValidateChange(0, value.Change()); err != nil {
+		return err
 	}
 	change := value.Change()
 	encoded, err := encodeGraphChange(change)
@@ -194,7 +183,7 @@ func (g *GraphStore) Commit(ctx context.Context, expected uint64, c graph.Change
 	if expected == 0 {
 		return graph.ErrInvalidCheckpoint
 	}
-	if err := validateGraphChange(expected, c); err != nil {
+	if err := checkpoint.ValidateChange(expected, c); err != nil {
 		return err
 	}
 	encoded, err := encodeGraphChange(c)
@@ -214,28 +203,31 @@ func (g *GraphStore) Commit(ctx context.Context, expected uint64, c graph.Change
 	var oldPayload []byte
 	err = tx.QueryRow(ctx, `
 		SELECT payload FROM graph_checkpoints
-		WHERE run_id = $1 AND machine_id = $2 AND revision = $3
+		WHERE run_id = $1 AND revision = $2
 		FOR UPDATE
-	`, c.Header.RunID, c.Header.DefinitionID, strconv.FormatUint(expected, 10)).Scan(&oldPayload)
+	`, c.Header.RunID, strconv.FormatUint(expected, 10)).Scan(&oldPayload)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return graph.ErrConflict
 	}
 	if err != nil {
 		return err
 	}
+	if err := checkGraphFormat(oldPayload); err != nil {
+		return err
+	}
 	var old graph.Header
 	if err := json.Unmarshal(oldPayload, &old); err != nil {
 		return fmt.Errorf("header: %w", checkpoint.ErrCorrupt)
 	}
-	if old.Completed || old.RunID != c.Header.RunID || old.DefinitionID != c.Header.DefinitionID || old.Revision != expected {
-		return graph.ErrInvalidCheckpoint
+	if err := checkpoint.ValidateAdvance(old, c); err != nil {
+		return err
 	}
 
 	tag, err := tx.Exec(ctx, `
-		UPDATE graph_checkpoints SET revision = $1, payload = $2, final = $3
-		WHERE run_id = $4 AND machine_id = $5 AND revision = $6
-	`, strconv.FormatUint(c.Header.Revision, 10), encoded.header, encoded.final,
-		c.Header.RunID, c.Header.DefinitionID, strconv.FormatUint(expected, 10))
+		UPDATE graph_checkpoints SET machine_id = $1, revision = $2, payload = $3, final = $4
+		WHERE run_id = $5 AND revision = $6
+	`, c.Header.DefinitionID, strconv.FormatUint(c.Header.Revision, 10), encoded.header, encoded.final,
+		c.Header.RunID, strconv.FormatUint(expected, 10))
 	if err != nil {
 		return err
 	}
@@ -293,6 +285,9 @@ func writeGraphRecordsTx(ctx context.Context, tx pgx.Tx, c graph.Change[json.Raw
 }
 
 func decodeGraphHeader(id, machine, revision string, payload []byte) (graph.Header, error) {
+	if err := checkGraphFormat(payload); err != nil {
+		return graph.Header{}, err
+	}
 	var header graph.Header
 	if err := json.Unmarshal(payload, &header); err != nil {
 		return graph.Header{}, fmt.Errorf("header: %w", checkpoint.ErrCorrupt)
@@ -302,6 +297,16 @@ func decodeGraphHeader(id, machine, revision string, payload []byte) (graph.Head
 		return graph.Header{}, checkpoint.ErrCorrupt
 	}
 	return header, nil
+}
+
+func checkGraphFormat(payload []byte) error {
+	var storedFormat struct {
+		FormatVersion uint32
+	}
+	if err := json.Unmarshal(payload, &storedFormat); err == nil && storedFormat.FormatVersion != 0 && storedFormat.FormatVersion != graph.CheckpointFormatVersion {
+		return fmt.Errorf("%w: stored graph format %d, current format %d", storage.ErrGraphUpgradeRequired, storedFormat.FormatVersion, graph.CheckpointFormatVersion)
+	}
+	return nil
 }
 
 // Load reads a complete checkpoint snapshot in one consistent read-only transaction.
@@ -364,7 +369,8 @@ func (g *GraphStore) Load(ctx context.Context, id string) (graph.Checkpoint[json
 			ChildGroupID: m.ChildGroupID,
 			BranchIndex:  m.BranchIndex,
 			Continuation: m.Continuation,
-			Next:         m.Next,
+			Attempt:      m.Attempt,
+			WakeAt:       m.WakeAt,
 		})
 	}
 	err = rows.Err()

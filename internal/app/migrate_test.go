@@ -10,7 +10,7 @@ import (
 
 func TestMigrationCommandDoesNotRequireProviderOrStdin(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "execution-format"), []byte("2\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "execution-format"), []byte("3\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer

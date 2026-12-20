@@ -159,7 +159,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("Question request rejected: " + err.Error())}
 		} else {
 			state.UserQuestions = questions
-			return graph.Wait(state, UserQuestionContinuation, toolNode), nil
+			return graph.Wait(state, UserQuestionContinuation), nil
 		}
 	case teamDispatchToolName:
 		if a.options.Team == nil || !contains(state.VisibleTools, teamDispatchToolName) {
@@ -296,11 +296,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 				}
 				state.ApprovalDecision = ""
 				state.ApprovalDecisionReady = false
-				nextNode := toolNode
-				if state.TeamBranch {
-					nextNode = teamToolNode
-				}
-				return graph.Wait(state, ToolApprovalContinuation, nextNode), nil
+				return graph.Wait(state, ToolApprovalContinuation), nil
 			}
 			var blocker *publictool.ExecutionBlockerError
 			if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
@@ -508,11 +504,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 			}
 			state.ApprovalDecision = ""
 			state.ApprovalDecisionReady = false
-			nextNode := toolNode
-			if state.TeamBranch {
-				nextNode = teamToolNode
-			}
-			return graph.Wait(state, ToolApprovalContinuation, nextNode), true, nil
+			return graph.Wait(state, ToolApprovalContinuation), true, nil
 		}
 		var blocker *publictool.ExecutionBlockerError
 		if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
@@ -550,7 +542,7 @@ func (a *Agent) blockExecution(ctx context.Context, state State, callID, toolNam
 	if a.options.BlockerObserver != nil {
 		a.options.BlockerObserver(ctx, state, state.BlockerID, state.BlockerTool)
 	}
-	return graph.Wait(state, ExecutionBlockerContinuation, toolNode)
+	return graph.Wait(state, ExecutionBlockerContinuation)
 }
 
 func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCall, suspendErr *publictool.SuspendError) graph.Transition[State] {
@@ -582,11 +574,7 @@ func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCal
 	state.PendingApproval = nil
 	state.ApprovalDecision = ""
 	state.ApprovalDecisionReady = false
-	nextNode := toolNode
-	if state.TeamBranch {
-		nextNode = teamToolNode
-	}
-	return graph.Wait(state, ExternalWaitContinuation, nextNode)
+	return graph.Wait(state, ExternalWaitContinuation)
 }
 
 func (a *Agent) formatExternalWaitOutput(ctx context.Context, response *ExternalWaitResponse) model.ToolOutput {

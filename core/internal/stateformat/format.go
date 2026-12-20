@@ -14,8 +14,9 @@ import (
 	"github.com/afterlune/lune/core/internal/session"
 )
 
-const Version = "2"
-const CheckpointFile = "executions-v2.db"
+const Version = "3"
+const CheckpointFile = "executions-v3.db"
+const legacyCheckpointFile = "executions-v2.db"
 const markerFile = "execution-format"
 const lockFile = ".state.lock"
 
@@ -110,8 +111,9 @@ func writeMarker(dir string, replace bool) error {
 	return nil
 }
 
-// Upgrade never resumes old work. It backs up the session database before any
-// migration, retains legacy checkpoint files, and only installs the marker last.
+// Upgrade never converts graph checkpoints. Format 1 sessions are rewritten and
+// their old work is discarded. Format 2 work is retained only when no active
+// graph checkpoint remains; completed sessions remain available after cutover.
 func Upgrade(ctx context.Context, dir string, transform func(json.RawMessage) (json.RawMessage, error)) (Report, error) {
 	if ctx == nil || transform == nil {
 		return Report{}, errors.New("context and session transformation are required")
@@ -135,6 +137,19 @@ func Upgrade(ctx context.Context, dir string, transform func(json.RawMessage) (j
 		version := strings.TrimSpace(string(data))
 		if version == Version {
 			return Report{AlreadyCurrent: true}, nil
+		}
+		if version == "2" {
+			if err := ensureNoLegacyGraphWork(ctx, filepath.Join(dir, legacyCheckpointFile)); err != nil {
+				return Report{}, err
+			}
+			backup, err := backupSessions(ctx, dir)
+			if err != nil {
+				return Report{}, err
+			}
+			if err := writeMarker(dir, true); err != nil {
+				return Report{BackupDirectory: backup}, err
+			}
+			return Report{BackupDirectory: backup}, nil
 		}
 		if version != "1" {
 			return Report{}, fmt.Errorf("unsupported execution format %q; refusing downgrade", version)
@@ -219,4 +234,90 @@ func Upgrade(ctx context.Context, dir string, transform func(json.RawMessage) (j
 		return report, err
 	}
 	return report, nil
+}
+
+func backupSessions(ctx context.Context, dir string) (string, error) {
+	path := filepath.Join(dir, "sessions.db")
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return "", err
+	}
+	db.SetMaxOpenConns(1)
+	backup, err := os.MkdirTemp(dir, "upgrade-backup-")
+	if err != nil {
+		_ = db.Close()
+		return "", err
+	}
+	backupPath := filepath.Join(backup, "sessions.db")
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backupPath); err != nil {
+		_ = db.Close()
+		return backup, fmt.Errorf("back up session storage: %w", err)
+	}
+	if err := os.Chmod(backupPath, 0600); err != nil {
+		_ = db.Close()
+		return backup, err
+	}
+	if err := db.Close(); err != nil {
+		return backup, err
+	}
+	return backup, nil
+}
+
+func ensureNoLegacyGraphWork(ctx context.Context, path string) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("legacy checkpoint path is not a file: %s", path)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return fmt.Errorf("inspect legacy task checkpoints: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	var tables int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='checkpoints'`).Scan(&tables); err != nil {
+		return fmt.Errorf("inspect legacy task checkpoints: %w", err)
+	}
+	if tables == 0 {
+		return nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT payload FROM checkpoints ORDER BY run_id`)
+	if err != nil {
+		return fmt.Errorf("inspect legacy task checkpoints: %w", err)
+	}
+	defer rows.Close()
+	active := 0
+	for rows.Next() {
+		var payload []byte
+		if err := rows.Scan(&payload); err != nil {
+			return fmt.Errorf("inspect legacy task checkpoints: %w", err)
+		}
+		var header struct {
+			Completed bool
+		}
+		if err := json.Unmarshal(payload, &header); err != nil {
+			return fmt.Errorf("inspect legacy task checkpoints: %w", err)
+		}
+		if !header.Completed {
+			active++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("inspect legacy task checkpoints: %w", err)
+	}
+	if active > 0 {
+		return fmt.Errorf("execution storage contains %d active or paused task(s); finish or cancel them with the previous Lune version before upgrading; no state was changed", active)
+	}
+	return nil
 }

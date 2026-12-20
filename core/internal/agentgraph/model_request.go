@@ -369,7 +369,7 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "server", BeforeTokens: model.EstimateInputTokens(request), Threshold: compactionThreshold, Error: responseErr})
 		}
 		if errors.Is(responseErr, model.ErrTokenBudgetExceeded) {
-			return graph.Wait(state, TokenBudgetContinuation, a.tokenBudgetRetryNode(state)), nil
+			return graph.Wait(state, TokenBudgetContinuation), nil
 		}
 		if ctx.Err() != nil {
 			return graph.Transition[State]{}, responseErr

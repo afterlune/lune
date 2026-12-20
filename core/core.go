@@ -320,6 +320,8 @@ const (
 
 var ErrLeaseLost = storage.ErrLeaseLost
 
+var ErrGraphUpgradeRequired = storage.ErrGraphUpgradeRequired
+
 type PermissionDecisionKind = publictool.PermissionDecisionKind
 
 const (

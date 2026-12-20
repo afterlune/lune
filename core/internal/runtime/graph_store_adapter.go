@@ -102,7 +102,8 @@ func (s *jsonGraphStore) Create(ctx context.Context, cp graph.Checkpoint[agentgr
 				ChildGroupID: inv.ChildGroupID,
 				BranchIndex:  inv.BranchIndex,
 				Continuation: inv.Continuation,
-				Next:         slices.Clone(inv.Next),
+				Attempt:      inv.Attempt,
+				WakeAt:       inv.WakeAt,
 			}
 		}
 	}
@@ -163,7 +164,8 @@ func (s *jsonGraphStore) Load(ctx context.Context, runID string) (graph.Checkpoi
 				ChildGroupID: inv.ChildGroupID,
 				BranchIndex:  inv.BranchIndex,
 				Continuation: inv.Continuation,
-				Next:         slices.Clone(inv.Next),
+				Attempt:      inv.Attempt,
+				WakeAt:       inv.WakeAt,
 			}
 		}
 	}
@@ -189,9 +191,10 @@ func (s *jsonGraphStore) Commit(ctx context.Context, expectedRevision uint64, ch
 		return errors.New("graph checkpoint store is unavailable")
 	}
 	out := graph.Change[json.RawMessage]{
-		Header:            change.Header.Clone(),
-		DeleteInvocations: slices.Clone(change.DeleteInvocations),
-		DeleteGroups:      slices.Clone(change.DeleteGroups),
+		Header:               change.Header.Clone(),
+		ExpectedDefinitionID: change.ExpectedDefinitionID,
+		DeleteInvocations:    slices.Clone(change.DeleteInvocations),
+		DeleteGroups:         slices.Clone(change.DeleteGroups),
 	}
 	if change.Final != nil {
 		raw, err := s.encodeState(*change.Final)
@@ -217,7 +220,8 @@ func (s *jsonGraphStore) Commit(ctx context.Context, expectedRevision uint64, ch
 				ChildGroupID: inv.ChildGroupID,
 				BranchIndex:  inv.BranchIndex,
 				Continuation: inv.Continuation,
-				Next:         slices.Clone(inv.Next),
+				Attempt:      inv.Attempt,
+				WakeAt:       inv.WakeAt,
 			}
 		}
 	}

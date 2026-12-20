@@ -237,7 +237,7 @@ func TestCoreUsesCurrentCheckpointFileAndLeavesLegacyFilesUntouched(t *testing.T
 			t.Fatalf("legacy file %q changed: %q, error=%v", name, got, err)
 		}
 	}
-	if info, err := os.Stat(filepath.Join(stateDir, "executions-v2.db")); err != nil || info.IsDir() {
+	if info, err := os.Stat(filepath.Join(stateDir, "executions-v3.db")); err != nil || info.IsDir() {
 		t.Fatalf("current checkpoint file missing: info=%v error=%v", info, err)
 	}
 }

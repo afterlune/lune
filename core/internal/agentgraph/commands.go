@@ -31,7 +31,7 @@ func (a *Agent) deferCommandCompletion(ctx context.Context, state State) (graph.
 		if a.options.BlockerObserver != nil {
 			a.options.BlockerObserver(ctx, state, state.BlockerID, state.BlockerTool)
 		}
-		return graph.Wait(state, ExecutionBlockerContinuation, modelNode), nil
+		return graph.Wait(state, ExecutionBlockerContinuation), nil
 	}
 	ensureTranscript(&state)
 	message := model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(runningCommandsReminder)}
