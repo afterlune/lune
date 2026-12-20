@@ -180,7 +180,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if IsSandboxDisabled(t.AllowLocalCommand) {
 			executor = DirectCommandExecutor{}
 		} else {
-			executor = SandboxedCommandExecutor{HelperPath: t.SandboxHelperPath}
+			return publictool.Result{Err: errors.New("command sandbox executor is not configured; inject ext/sandbox/executor or enable AllowLocalCommand")}
 		}
 	}
 	result, err := executor.Execute(commandCtx, request)

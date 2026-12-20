@@ -24,7 +24,6 @@ import (
 	"github.com/afterlune/lune/core/internal/mcp"
 	"github.com/afterlune/lune/core/internal/mcpapi"
 	coreruntime "github.com/afterlune/lune/core/internal/runtime"
-	"github.com/afterlune/lune/core/internal/sandbox"
 	runtimetool "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
@@ -417,10 +416,3 @@ func MigrateSessionPayload(data json.RawMessage) (json.RawMessage, error) {
 	return coreruntime.MigrateSessionPayload(data)
 }
 
-// SandboxDiagnostics describes the active OS sandbox backend and fallback status.
-type SandboxDiagnostics = sandbox.DiagnosticsInfo
-
-// InspectSandbox returns capability diagnostics for the current OS sandbox.
-func InspectSandbox() SandboxDiagnostics {
-	return sandbox.Diagnostics()
-}

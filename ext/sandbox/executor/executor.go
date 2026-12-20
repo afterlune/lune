@@ -1,4 +1,4 @@
-package tool
+package executor
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/sandbox"
+	"github.com/afterlune/lune/ext/sandbox/sandbox"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 

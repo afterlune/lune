@@ -40,7 +40,7 @@ mkdirSync(outputDirectory, { recursive: true })
 
 for (const [cwd, packagePath, filename] of [
   [releaseBuild ? buildDirectory : resolve(repositoryRoot, 'ext/rpc'), './cmd/lune-core', `lune-core${suffix}`],
-  [buildDirectory, './cmd/lune-sandbox', `lune-sandbox${suffix}`],
+  [releaseBuild ? buildDirectory : resolve(repositoryRoot, 'ext/sandbox'), './cmd/lune-sandbox', `lune-sandbox${suffix}`],
 ]) {
   const outputPath = resolve(outputDirectory, filename)
   const result = spawnSync(process.env.GO || 'go', ['build', '-trimpath', '-o', outputPath, packagePath], {

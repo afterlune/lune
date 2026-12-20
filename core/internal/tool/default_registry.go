@@ -19,11 +19,8 @@ const (
 	BuiltInToolsNone BuiltInToolSet = "none"
 )
 
-func DefaultCommandExecutor(helperPath string, allowLocal bool) publictool.CommandExecutor {
-	if IsSandboxDisabled(allowLocal) {
-		return DirectCommandExecutor{}
-	}
-	return SandboxedCommandExecutor{HelperPath: helperPath}
+func DefaultCommandExecutor(_ string, _ bool) publictool.CommandExecutor {
+	return DirectCommandExecutor{}
 }
 
 // NewDefaultRegistry creates the built-in workspace and web tools. Call Close

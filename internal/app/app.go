@@ -19,6 +19,7 @@ import (
 	modeladapters "github.com/afterlune/lune/adapters/model"
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
+	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/internal/cli"
 	"github.com/afterlune/lune/internal/engram"
@@ -413,6 +414,13 @@ func startCore(config core.Config, diagnostics io.Writer) (*core.Core, error) {
 			}
 			config.Extensions = append(config.Extensions, sqlStore.Extension())
 		}
+	}
+	if config.CommandExecutor == nil && !config.AllowLocalCommand && os.Getenv("LUNE_ALLOW_LOCAL_COMMAND") != "1" {
+		config.CommandExecutor = sandboxexec.SandboxedCommandExecutor{HelperPath: config.SandboxHelperPath}
+		if config.Require == nil {
+			config.Require = make(map[string][]core.Capability)
+		}
+		config.Require["exec.command"] = append(config.Require["exec.command"], "sandbox-policy")
 	}
 	client, err := core.New(config)
 	if err != nil {

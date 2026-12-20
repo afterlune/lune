@@ -22,6 +22,7 @@ import (
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/rpc/rpcserver"
+	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 )
 
 func main() {
@@ -142,6 +143,8 @@ func run(args []string) error {
 		Workspace: *workspace, StateDir: effectiveStateDir, SandboxHelperPath: *helperPath,
 		ExclusiveState: true, ProjectConfig: projectConfig,
 		ProtocolAdapters: modeladapters.Adapters(),
+		CommandExecutor:  sandboxexec.SandboxedCommandExecutor{HelperPath: *helperPath},
+		Require:          map[string][]core.Capability{"exec.command": {"sandbox-policy"}},
 	}
 	if effectiveStateDir != "" {
 		sqlStore, err = sqlite.Open(ctx, effectiveStateDir, sqlite.Options{Exclusive: true})

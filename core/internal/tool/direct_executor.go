@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -75,3 +76,32 @@ func IsSandboxDisabled(allowLocalCommand bool) bool {
 	noSandbox := strings.ToLower(strings.TrimSpace(os.Getenv("LUNE_NO_SANDBOX")))
 	return noSandbox == "1" || noSandbox == "true" || noSandbox == "yes" || noSandbox == "on"
 }
+
+func commandExitCode(command *exec.Cmd) *int {
+	if command.ProcessState == nil {
+		return nil
+	}
+	code := command.ProcessState.ExitCode()
+	return &code
+}
+
+type commandOutputWriter struct {
+	mu       sync.Mutex
+	buffer   *limitedBuffer
+	callback func([]byte) error
+	err      error
+}
+
+func (w *commandOutputWriter) Write(data []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.callback != nil {
+		if err := w.callback(data); err != nil {
+			w.err = err
+			return 0, err
+		}
+	}
+	return w.buffer.Write(data)
+}
+
+func (w *commandOutputWriter) Error() error { w.mu.Lock(); defer w.mu.Unlock(); return w.err }

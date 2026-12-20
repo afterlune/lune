@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/sandbox/sandbox"
 	"github.com/afterlune/lune/internal/goalcmd"
 )
 
@@ -205,7 +205,7 @@ func (m *tuiModel) renderContextDiagnostics() string {
 	if sandboxDisabled || os.Getenv("LUNE_SANDBOX") == "off" || os.Getenv("LUNE_NO_SANDBOX") == "1" {
 		lines = append(lines, "- Sandbox: Disabled (--no-sandbox / LUNE_SANDBOX=off); Plan commands will fail closed")
 	} else {
-		diag := core.InspectSandbox()
+		diag := sandbox.Diagnostics()
 		if diag.BwrapUnavailableReason != "" {
 			lines = append(lines, fmt.Sprintf("- Sandbox: %s (Bubblewrap unavailable: %s; in-workspace protected subpaths rely on file-tool enforcement)",
 				diag.Backend, diag.BwrapUnavailableReason))

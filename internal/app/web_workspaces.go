@@ -27,6 +27,7 @@ import (
 	modeladapters "github.com/afterlune/lune/adapters/model"
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
+	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/ext/rpc/runtimehost"
 )
 
@@ -249,6 +250,8 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		ProjectConfig:         &projectConfig,
 		CommandToolchainPaths: toolchainRoots,
 		ProtocolAdapters:      modeladapters.Adapters(),
+		CommandExecutor:       sandboxexec.SandboxedCommandExecutor{HelperPath: findSandboxHelper()},
+		Require:               map[string][]core.Capability{"exec.command": {"sandbox-policy"}},
 	}
 	newCore := s.newCore
 	var sqlStore *sqlite.Store

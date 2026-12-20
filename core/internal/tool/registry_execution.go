@@ -192,16 +192,10 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		default:
 			return preparedToolAuth{}, errors.New("unknown sandbox_permissions")
 		}
-		switch cmd.Executor.(type) {
-		case DirectCommandExecutor, *DirectCommandExecutor:
-			if mode != PermissionModeFullAccess {
-				return preparedToolAuth{}, errors.New("restricted commands require an OS sandbox")
-			}
-		case nil, SandboxedCommandExecutor, *SandboxedCommandExecutor:
-			if cmd.Executor == nil && IsSandboxDisabled(cmd.AllowLocalCommand) && mode != PermissionModeFullAccess {
-				return preparedToolAuth{}, errors.New("restricted commands require an OS sandbox")
-			}
+		if reporter, ok := cmd.Executor.(interface{ Capabilities() []string }); ok && slices.Contains(reporter.Capabilities(), "sandbox-policy") {
 			permissionRequest.offlineCommand = !permissionRequest.networkCommand && mode == PermissionModeWorkspace
+		} else if mode != PermissionModeFullAccess {
+			return preparedToolAuth{}, errors.New("restricted commands require an OS sandbox")
 		}
 	}
 	if destructiveReason != "" {

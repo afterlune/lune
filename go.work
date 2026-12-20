@@ -8,4 +8,5 @@ use (
 	./adapters/storage/postgres
 	./adapters/storage/redis
 	./ext/rpc
+	./ext/sandbox
 )
