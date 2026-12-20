@@ -20,7 +20,6 @@ import (
 	"github.com/afterlune/lune/core/model/cachewire"
 	commandruntime "github.com/afterlune/lune/core/internal/command"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
-	"github.com/afterlune/lune/core/internal/mcpapi"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -57,13 +56,7 @@ type Config struct {
 	ProjectConfig     *projectconfig.ProjectConfig
 	ModelConfig       *publicmodel.Config
 	MaxParallelAgents int
-	// RestoreEnabledMCP restores and persists enabled MCP servers across Core
-	// instances. Leave disabled when workspace configuration or state is
-	// controlled by the project rather than the host.
-	RestoreEnabledMCP bool
-	// MCPFactory replaces the MCP manager supplied by the public constructor.
-	MCPFactory       mcpapi.Factory
-	ModelProviders   map[string]publicmodel.Provider
+	ModelProviders    map[string]publicmodel.Provider
 	ProtocolAdapters []publicmodel.ProtocolAdapter
 	Tools            []publictool.Registration
 	CommandExecutor  publictool.CommandExecutor
@@ -81,15 +74,8 @@ type Config struct {
 	// PersonalInstructions supplies user-level guidance shared by this Core's sessions.
 	// New tasks snapshot the text for recovery; changes require creating a new Core.
 	PersonalInstructions string
-	Memory               MemoryConfig
 	// MaxConcurrentCallbacks caps callback work across all sessions in this Core.
 	MaxConcurrentCallbacks int
-	// BrowserOpener customizes how authorization and interaction URLs are opened.
-	// When nil, Core defaults to the host operating system browser.
-	BrowserOpener mcpapi.BrowserOpener
-	// CredentialStorage customizes where OAuth credentials are saved and loaded.
-	// When nil, Core defaults to the operating system keyring.
-	CredentialStorage mcpapi.CredentialStorage
 
 	// SessionStore overrides the durable session, queue, tool-invocation, and
 	// runtime-event store. When nil, Core defaults to local SQLite in StateDir.
@@ -141,13 +127,6 @@ type Config struct {
 	Require map[string][]Capability
 }
 
-// MemoryConfig controls workspace memory integration via the default engram MCP
-// server. Memory is enabled by default; set Disabled to exclude the default
-// engram MCP server.
-type MemoryConfig struct {
-	Disabled bool
-}
-
 type runtimeSnapshot struct {
 	models                *model.ProviderCatalog
 	team                  *teamExecutor
@@ -155,8 +134,6 @@ type runtimeSnapshot struct {
 	taskDefaults          taskSettings
 	executionDefaults     ExecutionOptions
 	personalInstructions  string
-	mcpServers            map[string]projectconfig.MCPServerConfig
-	memoryDisabled        bool
 	modelConfig           *publicmodel.Config
 	resolvedModelConfig   model.Config
 	modelProviders        map[string]publicmodel.Provider
@@ -176,7 +153,6 @@ type Core struct {
 	registry            *tool.Registry
 	runtime             *agentruntime.Responder
 	configState         atomic.Pointer[runtimeSnapshot]
-	mcpManager          mcpapi.Manager
 	checkpoints         graphCheckpointStore
 	sessions            storage.SessionStore
 	ownCheckpoints      bool
@@ -242,7 +218,6 @@ type Core struct {
 type RegistryFactory func(string, ...tool.RegistryOptions) (*tool.Registry, error)
 
 func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, err error) {
-	factory := config.MCPFactory
 	config.ProtocolAdapters = slices.Clone(config.ProtocolAdapters)
 	config.ModelProviders = maps.Clone(config.ModelProviders)
 	logger := config.Logger
@@ -323,7 +298,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if !hasWorkspace {
 		configWorkspace = ""
 	}
-	projectConfig, err := projectconfig.LoadRegistered(configWorkspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, factory != nil)
+	projectConfig, err := projectconfig.LoadRegistered(configWorkspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, true)
 	if err != nil {
 		return nil, err
 	}
@@ -471,10 +446,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		return nil, err
 	}
 	attachmentLimits := projectConfig.Attachments
-	var mcpServers map[string]projectconfig.MCPServerConfig
-	if factory != nil {
-		mcpServers = resolveMCPServers(projectConfig.MCPServers, config.Memory.Disabled)
-	}
 	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: scheduler}
 	c.configState.Store(&runtimeSnapshot{
 		models:                models,
@@ -483,8 +454,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		taskDefaults:          taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
 		executionDefaults:     executionDefaults,
 		personalInstructions:  config.PersonalInstructions,
-		mcpServers:            projectconfig.CloneMCPServers(mcpServers),
-		memoryDisabled:        config.Memory.Disabled,
 		modelConfig:           config.ModelConfig,
 		resolvedModelConfig:   resolvedModelConfig,
 		modelProviders:        config.ModelProviders,
@@ -493,51 +462,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		commandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines,
 		hostExecution:         config.Execution,
 	})
-	closeMCPManager := true
-	defer func() {
-		if closeMCPManager && c.mcpManager != nil {
-			_ = c.mcpManager.Close(context.Background())
-		}
-	}()
-	if factory != nil {
-		mcpWorkspace := workspace
-		if !hasWorkspace {
-			mcpWorkspace = stateDir
-			if mcpWorkspace == "" {
-				mcpWorkspace = os.TempDir()
-			}
-		}
-		mcpStateDir := stateDir
-		if mcpStateDir != "" || len(mcpServers) > 0 {
-			if mcpStateDir == "" {
-				mcpStateDir = os.TempDir()
-			}
-			resolvedLimits := c.ProjectAttachmentLimits()
-			mcpManager, err := factory(mcpapi.Options{
-				Workspace: mcpWorkspace, StateDir: mcpStateDir, Servers: mcpServers,
-				Limits:               mcpapi.Limits{MaxBinaryBlocks: resolvedLimits.MaxFiles, MaxFileBytes: resolvedLimits.MaxFileBytes, MaxTotalBytes: resolvedLimits.MaxTotalBytes},
-				ReplaceToolOverrides: c.replaceMCPToolGroup,
-				OnOverrideChange:     c.publishMCPOverride,
-				Logger:               logger,
-				RequestInteraction:   c.requestUserInteraction,
-				RestoreEnabled:       config.RestoreEnabledMCP,
-				Browser:              config.BrowserOpener,
-				Credentials:          config.CredentialStorage,
-			}, c.replaceToolGroup)
-			if err != nil {
-				return nil, err
-			}
-			if mcpManager == nil {
-				return nil, errors.New("MCP factory returned no manager")
-			}
-			c.mcpManager = mcpManager
-			if config.RestoreEnabledMCP {
-				for _, restoreErr := range mcpManager.RestoreEnabled() {
-					c.logger.Warn("could not restore enabled MCP server", "error_type", fmt.Sprintf("%T", restoreErr))
-				}
-			}
-		}
-	}
 	c.runtime = agentruntime.NewResponder(checkpoints, callbackLimiter, c.logger)
 	if err := c.registerGoalTools(); err != nil {
 		return nil, err
@@ -564,7 +488,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 			return nil, err
 		}
 	}
-	closeCheckpoints, closeSessions, closeRegistry, closeMCPManager = false, false, false, false
+	closeCheckpoints, closeSessions, closeRegistry = false, false, false
 	return c, nil
 }
 
@@ -602,22 +526,6 @@ func (c *Core) currentConfig() *runtimeSnapshot {
 		return nil
 	}
 	return c.configState.Load()
-}
-
-func resolveMCPServers(servers map[string]projectconfig.MCPServerConfig, memoryDisabled bool) map[string]projectconfig.MCPServerConfig {
-	if !memoryDisabled || len(servers) == 0 {
-		return servers
-	}
-	if _, exists := servers["engram"]; !exists {
-		return servers
-	}
-	cloned := make(map[string]projectconfig.MCPServerConfig, len(servers)-1)
-	for name, server := range servers {
-		if name != "engram" {
-			cloned[name] = server
-		}
-	}
-	return cloned
 }
 
 // MaxParallelAgents returns the maximum parallel agent limit for team delegations.

@@ -7,6 +7,8 @@ require (
 	charm.land/bubbletea/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.0.6
 	github.com/afterlune/lune/core v0.1.4-0.20261209134515-8e905d1baabe
+	github.com/afterlune/lune/ext/mcp v0.0.0
+	github.com/afterlune/lune/preset/coding v0.0.0
 	github.com/atotto/clipboard v0.1.4
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/x/ansi v0.11.9
@@ -47,4 +49,9 @@ require (
 	modernc.org/libc v1.79.0 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
+)
+
+replace (
+	github.com/afterlune/lune/ext/mcp => ./ext/mcp
+	github.com/afterlune/lune/preset/coding => ./preset/coding
 )

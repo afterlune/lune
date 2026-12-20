@@ -86,7 +86,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	defer cancel()
 	var calls atomic.Int32
 	config := core.Config{
-		Workspace: t.TempDir(), ProjectConfig: &project, Memory: core.MemoryConfig{Disabled: true},
+		Workspace: t.TempDir(), ProjectConfig: &project,
 		ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		Tools: []tool.Registration{{Tool: cacheFixtureTool{calls: &calls}, Metadata: tool.Metadata{
 			Category: tool.Category{Name: "cache_fixture", Description: "Fixture tools"}, PermissionClass: tool.PermissionWorkspaceWrite,

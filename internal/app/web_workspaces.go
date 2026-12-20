@@ -19,7 +19,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/ptyterm"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
@@ -29,6 +28,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/ext/rpc/runtimehost"
+	"github.com/afterlune/lune/preset/coding"
 )
 
 var errWebConfigRequired = errors.New("configure a model provider and default model in Settings before opening a workspace")
@@ -39,6 +39,7 @@ type webWorkspaceEntry struct {
 	info        os.FileInfo
 	project     core.ProjectConfig
 	core        *core.Core
+	mcp         *coding.Runtime
 	host        *runtimehost.Server
 	closing     bool
 	reloadError string
@@ -255,8 +256,9 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	}
 	newCore := s.newCore
 	var sqlStore *sqlite.Store
+	var mcpRT *coding.Runtime
+	var client *core.Core
 	if newCore == nil {
-		newCore = core.New
 		sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: coreCfg.ExclusiveState})
 		if err != nil {
 			return core.Workspace{}, nil, err
@@ -265,13 +267,17 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		coreCfg.GraphStore = sqlStore.Graph()
 		coreCfg.LeaseGuard = sqlStore
 		coreCfg.Extensions = append(coreCfg.Extensions, sqlStore.Extension())
-	}
-	client, err := newCore(coreCfg)
-	if err != nil {
-		if sqlStore != nil {
+		mcpRT, err = coding.New(coding.Config{Config: coreCfg})
+		if err != nil {
 			_ = sqlStore.Close()
+			return core.Workspace{}, nil, err
 		}
-		return core.Workspace{}, nil, err
+		client = mcpRT.Core
+	} else {
+		client, err = newCore(coreCfg)
+		if err != nil {
+			return core.Workspace{}, nil, err
+		}
 	}
 	initialPerm := core.PermissionWorkspace
 	if savedPerm, ok, permErr := s.store.LoadWorkspacePermissionMode(canonical); permErr == nil && ok {
@@ -283,12 +289,18 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		_ = client.Close(context.Background())
 		return core.Workspace{}, nil, err
 	}
-	host, err := runtimehost.New(client, s.token)
+	var mcpCtrl runtimehost.Options
+	if mcpRT != nil {
+		mcpCtrl.MCP = mcpRT
+	}
+	host, err := runtimehost.NewWithOptions(client, s.token, mcpCtrl)
 	if err != nil {
 		_ = client.Close(context.Background())
 		return core.Workspace{}, nil, err
 	}
-	enableCoreIntegrations(client, coreCfg, s.diagnostics)
+	if mcpRT != nil {
+		enableCoreIntegrations(mcpRT, coreCfg, s.diagnostics)
+	}
 
 	rec, err := s.store.EnsureWorkspace(canonical, touch)
 	if err != nil {
@@ -298,7 +310,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	}
 
 	ws := core.Workspace{ID: rec.ID, Path: canonical}
-	entry := &webWorkspaceEntry{workspace: ws, info: info, project: projectConfig, core: client, host: host}
+	entry := &webWorkspaceEntry{workspace: ws, info: info, project: projectConfig, core: client, mcp: mcpRT, host: host}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
@@ -656,7 +668,13 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	res, reloadErr := entry.core.ReloadProjectConfig(ctx, nextProject, hostPersonalInstructions(nextProject.MCPServers, true))
+	var res core.ConfigReloadResult
+	var reloadErr error
+	if entry.mcp != nil {
+		res, reloadErr = entry.mcp.ReloadProjectConfig(ctx, nextProject, hostPersonalInstructions(nextProject.MCPServers, true))
+	} else {
+		res, reloadErr = entry.core.ReloadProjectConfig(ctx, nextProject, hostPersonalInstructions(nextProject.MCPServers, true))
+	}
 	if reloadErr != nil {
 		s.mu.Lock()
 		entry.stale = true

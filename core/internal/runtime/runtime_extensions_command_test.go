@@ -18,7 +18,6 @@ func TestCoreRoutesCommandsThroughInjectedExecutor(t *testing.T) {
 	var received publictool.CommandRequest
 	client, err := New(Config{
 		Workspace: canonicalTestDir(t), StateDir: t.TempDir(),
-		Memory: MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},

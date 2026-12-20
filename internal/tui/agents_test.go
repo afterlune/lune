@@ -110,7 +110,7 @@ func TestAgentContextWindowUsesProfileAndInheritedProjectCapacity(t *testing.T) 
 	}
 	project.Runtime.ContextWindow = 1_000_000
 	workspace := t.TempDir()
-	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: &project, Memory: core.MemoryConfig{Disabled: true}})
+	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: &project})
 	if err != nil {
 		t.Fatal(err)
 	}

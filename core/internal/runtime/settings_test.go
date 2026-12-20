@@ -77,7 +77,7 @@ func projectSettingsForTest(providers map[string]model.ProviderConfig, profiles 
 
 func openSettingsCore(t *testing.T, workspace, stateDir string) *Core {
 	t.Helper()
-	client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir})
 	if err != nil {
 		t.Fatalf("New Core: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestCoreTeamTreeLimitPrecedence(t *testing.T) {
 	}
 
 	hostClient, err := newRuntimeTestCore(Config{
-		Workspace: workspace, StateDir: t.TempDir(), Memory: MemoryConfig{Disabled: true},
+		Workspace: workspace, StateDir: t.TempDir(),
 		Execution: ExecutionOptions{MaxTeamChildrenPerAgent: 2, MaxTeamDepth: 1},
 	})
 	if err != nil {
@@ -372,7 +372,7 @@ func TestLegacySessionWithoutTaskOverridesInheritsProjectDefaults(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore(), Memory: MemoryConfig{Disabled: true}}
+	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -414,7 +414,7 @@ func TestLegacySessionWithoutSettingsGetsDefaultProfile(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore(), Memory: MemoryConfig{Disabled: true}}
+	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)

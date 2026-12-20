@@ -184,8 +184,8 @@ func (m *tuiModel) renderContextDiagnostics() string {
 	lines = append(lines, "\n**Capabilities & Tools:**")
 	mcpServerCount := 0
 	mcpToolCount := 0
-	if m.client != nil {
-		for _, s := range m.client.MCPServers() {
+	if m.mcp != nil {
+		for _, s := range m.mcp.MCPServers() {
 			if s.Enabled {
 				mcpServerCount++
 				mcpToolCount += s.ToolCount

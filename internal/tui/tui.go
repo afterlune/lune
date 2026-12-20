@@ -10,11 +10,21 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/internal/settings"
 )
 
+// MCPController exposes externalized MCP management to the TUI.
+type MCPController interface {
+	MCPServers() []mcp.ServerStatus
+	EnableMCPServer(string) error
+	DisableMCPServer(string) error
+	AuthenticateMCPServer(context.Context, string) error
+}
+
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
+	MCP                   MCPController
 	SpinnerVerbs          SpinnerVerbs
 	ModelConnections      ModelConnections
 	ModelConnectionNotice string
@@ -138,6 +148,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		model.planPermission = opts.PermissionMode
 	}
 	model.spinner.words = opts.SpinnerVerbs.words()
+	model.mcp = opts.MCP
 	model.terminalTitle = terminalTitle
 	model.modelConnections = opts.ModelConnections
 	defer func() {

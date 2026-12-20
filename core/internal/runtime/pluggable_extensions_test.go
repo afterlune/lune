@@ -165,7 +165,6 @@ func TestPluggablePermissionPolicy(t *testing.T) {
 	core, err := newRuntimeTestCore(Config{
 		Workspace:        t.TempDir(),
 		StateDir:         t.TempDir(),
-		Memory:           MemoryConfig{Disabled: true},
 		PermissionPolicy: policy,
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -352,7 +351,6 @@ func TestPluggableToolInterceptors(t *testing.T) {
 	cfg := testProtocolConfig(Config{
 		Workspace:        workspace,
 		StateDir:         stateDir,
-		Memory:           MemoryConfig{Disabled: true},
 		ToolInterceptors: []publictool.Interceptor{outer, inner},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -550,7 +548,6 @@ func TestPluggableSubagentScheduler(t *testing.T) {
 	core, err := newRuntimeTestCore(Config{
 		Workspace:         t.TempDir(),
 		StateDir:          t.TempDir(),
-		Memory:            MemoryConfig{Disabled: true},
 		MaxParallelAgents: 1,
 		SubagentScheduler: scheduler,
 		Execution: ExecutionOptions{

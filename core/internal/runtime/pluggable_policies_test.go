@@ -136,7 +136,6 @@ func TestPluggableContextCompactor(t *testing.T) {
 		core, err := newRuntimeTestCore(Config{
 			Workspace:        t.TempDir(),
 			StateDir:         t.TempDir(),
-			Memory:           MemoryConfig{Disabled: true},
 			ContextCompactor: compactor,
 			ModelConfig: &publicmodel.Config{
 				Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -256,7 +255,6 @@ func TestPluggableContextCompactor(t *testing.T) {
 		core, err := newRuntimeTestCore(Config{
 			Workspace:        t.TempDir(),
 			StateDir:         t.TempDir(),
-			Memory:           MemoryConfig{Disabled: true},
 			ContextCompactor: compactor,
 			ModelConfig: &publicmodel.Config{
 				Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -413,7 +411,6 @@ func TestPluggableInstructionProviderAndRuntimeContextBuilder(t *testing.T) {
 	core, err := newRuntimeTestCore(Config{
 		Workspace:             workspace,
 		StateDir:              t.TempDir(),
-		Memory:                MemoryConfig{Disabled: true},
 		InstructionProvider:   instrProvider,
 		RuntimeContextBuilder: ctxBuilder,
 		ModelConfig: &publicmodel.Config{
@@ -594,7 +591,6 @@ func TestPluggableModelRetryPolicy(t *testing.T) {
 		core, err := newRuntimeTestCore(Config{
 			Workspace:        t.TempDir(),
 			StateDir:         t.TempDir(),
-			Memory:           MemoryConfig{Disabled: true},
 			ModelRetryPolicy: policy,
 			ModelConfig: &publicmodel.Config{
 				Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -678,7 +674,6 @@ func TestPluggableModelRetryPolicy(t *testing.T) {
 		core, err := newRuntimeTestCore(Config{
 			Workspace:        t.TempDir(),
 			StateDir:         t.TempDir(),
-			Memory:           MemoryConfig{Disabled: true},
 			ModelRetryPolicy: policy,
 			Execution:        ExecutionOptions{ModelMaxAttempts: 1},
 			ModelConfig: &publicmodel.Config{
@@ -736,7 +731,6 @@ func TestPluggableModelRetryPolicy(t *testing.T) {
 		core, err := newRuntimeTestCore(Config{
 			Workspace:        t.TempDir(),
 			StateDir:         t.TempDir(),
-			Memory:           MemoryConfig{Disabled: true},
 			ModelRetryPolicy: policy,
 			Execution:        ExecutionOptions{ModelMaxAttempts: 1},
 			ModelConfig: &publicmodel.Config{

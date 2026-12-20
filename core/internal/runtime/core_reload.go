@@ -7,12 +7,11 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
-	"github.com/afterlune/lune/core/internal/mcpapi"
 	"github.com/afterlune/lune/core/internal/model"
 )
 
 // ConfigReloadResult reports what ReloadProjectConfig applied immediately and
-// whether MCP server updates must wait for active tasks to finish.
+// whether host-managed extension updates must wait for active tasks to finish.
 type ConfigReloadResult struct {
 	Reloaded    bool     `json:"reloaded"`
 	MCPPending  bool     `json:"mcpPending,omitempty"`
@@ -55,7 +54,7 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	if c.workspaceLess {
 		reloadWorkspace = ""
 	}
-	resolvedProject, err := projectconfig.LoadRegistered(reloadWorkspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, c.mcpManager != nil)
+	resolvedProject, err := projectconfig.LoadRegistered(reloadWorkspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, true)
 	if err != nil {
 		return ConfigReloadResult{}, err
 	}
@@ -79,10 +78,6 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		executionDefaults.MaxTeamDepth = agentgraph.DefaultMaxTeamDepth
 	}
 
-	var nextMCP map[string]projectconfig.MCPServerConfig
-	if c.mcpManager != nil {
-		nextMCP = resolveMCPServers(resolvedProject.MCPServers, prev.memoryDisabled)
-	}
 	nextTaskDefaults := taskSettings{
 		ContextWindow:        resolvedProject.Runtime.ContextWindow,
 		ReserveOutputTokens:  resolvedProject.Runtime.ReserveOutputTokens,
@@ -91,7 +86,6 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	}
 	attachmentsChanged := prev.attachmentLimits != resolvedProject.Attachments
 	commandOutputMaxLinesChanged := prev.commandOutputMaxLines != resolvedProject.Runtime.CommandOutputMaxLines
-	mcpChanged := !mcpServerMapsEqual(prev.mcpServers, nextMCP)
 	configChanged := !reflect.DeepEqual(prev.resolvedModelConfig, nextModelConfig) ||
 		prev.taskDefaults != nextTaskDefaults ||
 		prev.executionDefaults != executionDefaults ||
@@ -106,8 +100,6 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		taskDefaults:          nextTaskDefaults,
 		executionDefaults:     executionDefaults,
 		personalInstructions:  personalInstructions,
-		mcpServers:            projectconfig.CloneMCPServers(prev.mcpServers),
-		memoryDisabled:        prev.memoryDisabled,
 		modelConfig:           prev.modelConfig,
 		resolvedModelConfig:   nextModelConfig,
 		modelProviders:        prev.modelProviders,
@@ -117,73 +109,18 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		hostExecution:         prev.hostExecution,
 	}
 
-	var result ConfigReloadResult
-	appliedMCP := false
-	mcpLimits := mcpLimitsFromAttachments(resolvedProject.Attachments)
-	if mcpChanged && c.mcpManager != nil {
-		if c.runtimeConfigMu.TryLock() {
-			c.mu.RLock()
-			idle := !c.closed && !c.closing && !c.hasRunningTasksLocked()
-			c.mu.RUnlock()
-			if idle {
-				for _, mcpErr := range c.mcpManager.UpdateServers(nextMCP, mcpLimits) {
-					c.logger.Warn("update MCP server after config reload", "error_type", errStringType(mcpErr), "error", mcpErr)
-					if mcpErr != nil {
-						result.MCPWarnings = append(result.MCPWarnings, mcpErr.Error())
-					}
-				}
-				next.mcpServers = projectconfig.CloneMCPServers(nextMCP)
-				appliedMCP = true
-			}
-			c.runtimeConfigMu.Unlock()
-		}
-		result.MCPPending = !appliedMCP
-	} else {
-		next.mcpServers = projectconfig.CloneMCPServers(nextMCP)
-	}
-
-	if attachmentsChanged {
-		if c.registry != nil {
-			c.registry.SetImageMaxBytes(resolvedProject.Attachments.ImageMaxBytes())
-		}
-		// Update MCP attachment/binary limits without tearing down connected servers.
-		if c.mcpManager != nil && !appliedMCP {
-			c.mcpManager.SetLimits(mcpLimits)
-		}
+	if attachmentsChanged && c.registry != nil {
+		c.registry.SetImageMaxBytes(resolvedProject.Attachments.ImageMaxBytes())
 	}
 	if commandOutputMaxLinesChanged && c.registry != nil {
 		c.registry.SetCommandOutputMaxLines(resolvedProject.Runtime.CommandOutputMaxLines)
 	}
 
-	if configChanged || appliedMCP {
+	if configChanged {
 		c.configState.Store(next)
 		c.publishLiveAll(Event{Kind: EventConfigReloaded})
 	}
-	result.Reloaded = true
-	return result, nil
-}
-
-func mcpLimitsFromAttachments(attachments projectconfig.AttachmentLimits) mcpapi.Limits {
-	resolved := attachments.Resolved()
-	return mcpapi.Limits{
-		MaxBinaryBlocks: resolved.MaxFiles,
-		MaxFileBytes:    resolved.MaxFileBytes,
-		MaxTotalBytes:   resolved.MaxTotalBytes,
-	}
-}
-
-func mcpServerMapsEqual(a, b map[string]projectconfig.MCPServerConfig) bool {
-	if len(a) == 0 && len(b) == 0 {
-		return true
-	}
-	return reflect.DeepEqual(a, b)
-}
-
-func errStringType(err error) string {
-	if err == nil {
-		return ""
-	}
-	return reflect.TypeOf(err).String()
+	return ConfigReloadResult{Reloaded: true}, nil
 }
 
 func (c *Core) setExecutionDefaultsForTest(options ExecutionOptions) {

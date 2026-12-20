@@ -15,6 +15,7 @@ import (
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 )
 
 // RunOneShot executes a single prompt non-interactively, streaming events to stdout/stderr.
@@ -232,10 +233,12 @@ func awaitOneShotTurn(ctx context.Context, runtime oneShotTurnRuntime, sessionID
 					}
 					_, writeErr = fmt.Fprintf(stderr, "• %s (%s)\n", terminaltext.Sanitize(event.Tool.Name), status)
 				}
-			case core.EventMCPOverrideChanged:
-				if event.MCPOverride != nil {
-					if message := mcpnotice.Format(*event.MCPOverride); message != "" {
-						_, writeErr = fmt.Fprintln(stderr, message)
+			case core.EventExtension:
+				if event.Extension != nil {
+					if change, ok := mcp.DecodeOverrideChange(event.Extension.Extension, event.Extension.Type, event.Extension.Payload); ok {
+						if message := mcpnotice.Format(change); message != "" {
+							_, writeErr = fmt.Fprintln(stderr, message)
+						}
 					}
 				}
 			case core.EventApprovalRequired:

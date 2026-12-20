@@ -215,7 +215,7 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 	}
 	for _, pending := range interactions {
 		select {
-		case pending.response <- userInteractionResult{Err: ErrMCPServerLifecycleChanged}:
+		case pending.response <- userInteractionResult{Err: errors.New("core is closing")}:
 		default:
 		}
 	}
@@ -259,10 +259,6 @@ func (c *Core) waitClosed(ctx context.Context, done <-chan struct{}) error {
 // Once resource shutdown starts, keep admission closed even if a waiter leaves.
 // Storage remains open until every MCP operation has released its ownership.
 func (c *Core) finishClose() {
-	var closeMCP error
-	if c.mcpManager != nil {
-		closeMCP = c.mcpManager.Close(context.Background())
-	}
 	c.mu.Lock()
 	stopControl := c.stopControl
 	c.stopControl = nil
@@ -283,7 +279,7 @@ func (c *Core) finishClose() {
 	}
 	closeLocks := c.closeSessionLocksLocked()
 	closeExt := c.closeInstalledExtensions(context.Background())
-	c.closeErr = errors.Join(c.shutdownDrainErr, closeMCP, closeCheckpoints, closeSessions, closeRegistry, closeLocks, closeExt)
+	c.closeErr = errors.Join(c.shutdownDrainErr, closeCheckpoints, closeSessions, closeRegistry, closeLocks, closeExt)
 	c.closed = true
 	c.closing = false
 	close(c.closeDone)

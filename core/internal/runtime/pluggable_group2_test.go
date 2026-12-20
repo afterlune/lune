@@ -74,7 +74,6 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 	core, err := newRuntimeTestCore(Config{
 		Workspace: workspace,
 		StateDir:  t.TempDir(),
-		Memory:    MemoryConfig{Disabled: true},
 		Tools:     []publictool.Registration{startupTool.registration()},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -267,7 +266,6 @@ func TestRemoteAsyncSubagentContinuation(t *testing.T) {
 		return Config{
 			Workspace:         workspace,
 			StateDir:          stateDir,
-			Memory:            MemoryConfig{Disabled: true},
 			SubagentScheduler: sched,
 			Execution:         ExecutionOptions{MaxTeamChildrenPerAgent: 4, MaxTeamDepth: 2},
 			ModelConfig: &publicmodel.Config{

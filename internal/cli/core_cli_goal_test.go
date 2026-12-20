@@ -47,7 +47,7 @@ func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 	})
 	var stdout, stderr bytes.Buffer
 	input := "/goal\n/goal Finish all requirements\n/goal\n/status\n/goal clear\n/exit\n"
-	if err := runCoreChatLoop(coreCLIApplication{client}, bufio.NewReader(strings.NewReader(input)), &stdout, &stderr, nil); err != nil {
+	if err := runCoreChatLoop(coreCLIApplication{Core: client}, bufio.NewReader(strings.NewReader(input)), &stdout, &stderr, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, text := range []string{"No goal is set", "First round progress", "Final goal answer", "Goal: complete", "Goal cleared"} {
@@ -84,7 +84,7 @@ func TestCLIGoalPauseAndResume(t *testing.T) {
 	})
 	var stdout, stderr bytes.Buffer
 	input := "/goal Initial task\n/goal pause\n/goal resume\n/exit\n"
-	if err := runCoreChatLoop(coreCLIApplication{client}, bufio.NewReader(strings.NewReader(input)), &stdout, &stderr, nil); err != nil {
+	if err := runCoreChatLoop(coreCLIApplication{Core: client}, bufio.NewReader(strings.NewReader(input)), &stdout, &stderr, nil); err != nil {
 		t.Fatal(err)
 	}
 	output := stdout.String()

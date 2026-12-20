@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 )
 
 func TestRunStateStreamsIntoBoundedTailAndKeepsCanonicalText(t *testing.T) {
@@ -87,10 +88,18 @@ func TestStreamDirtyInvalidatesLiveOutputImmediately(t *testing.T) {
 
 func TestMCPOverrideChangeIsShownInTranscript(t *testing.T) {
 	m := newTUIModel(nil, nil, "mcp-override")
+	payload, err := json.Marshal(mcp.OverrideChange{
+		Server: "search", Implementation: "builtin", Reason: "connection_lost",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	updated, _ := m.handleRuntimeEvent(core.Event{
-		Kind: core.EventMCPOverrideChanged,
-		MCPOverride: &core.MCPOverrideChange{
-			Server: "search", Implementation: "builtin", Reason: "connection_lost",
+		Kind: core.EventExtension,
+		Extension: &core.ExtensionEvent{
+			Extension: mcp.ExtensionName,
+			Type:      mcp.EventOverrideChanged,
+			Payload:   payload,
 		},
 	})
 	current := updated.(*tuiModel)

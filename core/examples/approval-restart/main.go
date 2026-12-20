@@ -100,7 +100,6 @@ func run(mode, dir string) (err error) {
 	project := core.DefaultProjectConfig()
 	client, err := core.New(core.Config{
 		Workspace: dir, StateDir: filepath.Join(dir, "state"), ProjectConfig: &project,
-		Memory: core.MemoryConfig{Disabled: true},
 		Logger: slog.New(slog.DiscardHandler),
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"demo": {}},

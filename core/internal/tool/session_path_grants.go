@@ -10,7 +10,6 @@ import (
 )
 
 type sessionPathGrantStoreKey struct{}
-type approvedPathGrantKey struct{}
 
 // SessionPathGrantStore is shared by every agent in one task. New approvals
 // become visible immediately and are also persisted by the runtime.
@@ -77,18 +76,11 @@ func SessionPathGrantStoreFromContext(ctx context.Context) *SessionPathGrantStor
 }
 
 func WithApprovedPathGrant(ctx context.Context, grant publictool.PathGrant) context.Context {
-	if ctx == nil {
-		return nil
-	}
-	return context.WithValue(ctx, approvedPathGrantKey{}, grant)
+	return publictool.WithApprovedPathGrant(ctx, grant)
 }
 
 func ApprovedPathGrantFromContext(ctx context.Context) (publictool.PathGrant, bool) {
-	if ctx == nil {
-		return publictool.PathGrant{}, false
-	}
-	grant, ok := ctx.Value(approvedPathGrantKey{}).(publictool.PathGrant)
-	return grant, ok
+	return publictool.ApprovedPathGrantFromContext(ctx)
 }
 
 // PathGrantAllows reports whether one grant covers the requested directory and

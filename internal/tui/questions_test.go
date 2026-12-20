@@ -341,7 +341,7 @@ func TestDelegationFooterUsesEffectiveLimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace, Memory: core.MemoryConfig{Disabled: true}})
+	client, err := core.New(core.Config{Workspace: workspace})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,7 +439,7 @@ func TestActiveQuestionEscHierarchy(t *testing.T) {
 	m, _ := newApprovalTestModel(t)
 	m.activeQuestion = &ActiveQuestion{
 		Drafts: []questionDraft{{
-			Selected:  1, // "None of the above"
+			Selected:  1, // "None of the above",
 			Custom:    "some answer",
 			NotesOpen: true,
 			NoteText:  "some note",

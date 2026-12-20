@@ -40,27 +40,6 @@ func (c *Core) ReplaceToolGroupWithOverrides(source string, registrations []publ
 	return c.registry.ReplaceGroupWithOverrides(source, converted)
 }
 
-func (c *Core) replaceToolGroup(source string, registrations []publictool.Registration) error {
-	converted, err := tool.HostToolRegistrations(registrations)
-	if err != nil {
-		return err
-	}
-	return c.registry.ReplaceGroup(source, converted)
-}
-
-func (c *Core) replaceMCPToolGroup(serverName, source string, registrations []publictool.Registration) error {
-	converted, err := tool.MCPToolRegistrations(registrations)
-	if err != nil {
-		return err
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if len(registrations) > 0 && (c.closed || c.closing) {
-		return errors.New("core is closed")
-	}
-	return c.registry.ReplaceMCPGroup(serverName, source, converted)
-}
-
 // RequestToolInteraction lets host tools use the session's interaction channel.
 func (c *Core) RequestToolInteraction(ctx context.Context, agentID, source string, request json.RawMessage) (json.RawMessage, error) {
 	return c.requestUserInteraction(ctx, agentID, source, request)

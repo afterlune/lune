@@ -6,39 +6,21 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/mcpapi"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-type MCPOverrideChange = mcpapi.OverrideChange
-
-func (c *Core) publishMCPOverride(change MCPOverrideChange) {
-	c.publishLiveAll(Event{Kind: EventMCPOverrideChanged, MCPOverride: &change})
-}
-
-func (c *Core) MCPServers() []MCPServerStatus {
-	if c == nil || c.mcpManager == nil {
-		return nil
+// WithIdleRuntimeConfigLock runs fn while holding the runtime configuration lock
+// and after confirming the Core is open with no running tasks.
+func (c *Core) WithIdleRuntimeConfigLock(action string, fn func() error) error {
+	if c == nil {
+		return errors.New("core is unavailable")
 	}
-	servers := c.mcpManager.List()
-	result := make([]MCPServerStatus, 0, len(servers))
-	for _, server := range servers {
-		result = append(result, MCPServerStatus{
-			Name: server.Name, Transport: string(server.Transport), Endpoint: server.Endpoint, Command: server.Command, Enabled: server.Enabled,
-			Connected: server.Connected, ToolCount: server.ToolCount, LastError: server.LastError,
-			OverrideImplementation: server.OverrideImplementation, Retrying: server.Retrying,
-		})
-	}
-	return result
-}
-
-func (c *Core) EnableMCPServer(name string) error {
-	if c == nil || c.mcpManager == nil {
-		return errors.New("MCP manager is unavailable")
+	if action == "" {
+		action = "change runtime configuration"
 	}
 	if !c.runtimeConfigMu.TryLock() {
-		return errors.New("cannot change MCP servers while a task is running")
+		return fmt.Errorf("cannot %s while a task is running", action)
 	}
 	defer c.runtimeConfigMu.Unlock()
 	c.mu.RLock()
@@ -49,58 +31,9 @@ func (c *Core) EnableMCPServer(name string) error {
 		return errors.New("core is closed")
 	}
 	if running {
-		return errors.New("cannot change MCP servers while a task is running")
+		return fmt.Errorf("cannot %s while a task is running", action)
 	}
-	return c.mcpManager.Enable(name)
-}
-
-func (c *Core) DisableMCPServer(name string) error {
-	if c == nil || c.mcpManager == nil {
-		return errors.New("MCP manager is unavailable")
-	}
-	if !c.runtimeConfigMu.TryLock() {
-		return errors.New("cannot change MCP servers while a task is running")
-	}
-	defer c.runtimeConfigMu.Unlock()
-	c.mu.RLock()
-	closed := c.closed || c.closing
-	running := c.hasRunningTasksLocked()
-	c.mu.RUnlock()
-	if closed {
-		return errors.New("core is closed")
-	}
-	if running {
-		return errors.New("cannot change MCP servers while a task is running")
-	}
-	return c.mcpManager.Disable(name)
-}
-
-func (c *Core) AuthenticateMCPServer(ctx context.Context, name string) error {
-	if c == nil || c.mcpManager == nil {
-		return errors.New("MCP manager is unavailable")
-	}
-	if !c.runtimeConfigMu.TryLock() {
-		return errors.New("cannot authorize an MCP server while a task is running")
-	}
-	defer c.runtimeConfigMu.Unlock()
-	c.mu.RLock()
-	closed := c.closed || c.closing
-	running := c.hasRunningTasksLocked()
-	c.mu.RUnlock()
-	if closed {
-		return errors.New("core is closed")
-	}
-	if running {
-		return errors.New("cannot authorize an MCP server while a task is running")
-	}
-	return c.mcpManager.Authorize(ctx, name)
-}
-
-func (c *Core) OpenMCPURL(serverName, target string) error {
-	if c == nil || c.mcpManager == nil {
-		return errors.New("MCP manager is unavailable")
-	}
-	return c.mcpManager.OpenElicitationURL(serverName, target)
+	return fn()
 }
 
 // ErrUserInteractionUnsupported indicates the host client does not support interactive MCP callbacks.

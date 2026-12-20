@@ -493,7 +493,6 @@ func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel
 	cfg := testProtocolConfig(Config{
 		Workspace:      sharedWorkspace,
 		StateDir:       t.TempDir(),
-		Memory:         MemoryConfig{Disabled: true},
 		SessionStore:   ss,
 		GraphStore:     gs,
 		EventBroker:    eb,

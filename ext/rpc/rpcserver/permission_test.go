@@ -16,7 +16,6 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 	runtimeCore, err := core.New(core.Config{
 		Workspace: t.TempDir(),
 		StateDir:  t.TempDir(),
-		Memory:    core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},

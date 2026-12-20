@@ -15,7 +15,9 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
+	"github.com/afterlune/lune/ext/mcp"
 	"github.com/coder/websocket"
 )
 
@@ -26,15 +28,30 @@ const maxConnections = 256
 const WebSocketSubprotocol = "lune-core.jsonrpc.v1"
 const browserAuthSubprotocolPrefix = "lune-core-auth."
 
+// MCPController exposes externalized MCP management and prompt/resource access
+// to the RPC server without requiring Core to own MCP.
+type MCPController interface {
+	MCPServers() []mcp.ServerStatus
+	EnableMCPServer(string) error
+	DisableMCPServer(string) error
+	ListMCPPrompts(context.Context, *core.SessionRuntime, string) ([]mcp.Prompt, error)
+	GetMCPPrompt(context.Context, *core.SessionRuntime, string, string, map[string]string) (mcp.PromptResult, error)
+	ListMCPResources(context.Context, *core.SessionRuntime, string) ([]mcp.Resource, error)
+	ListMCPResourceTemplates(context.Context, *core.SessionRuntime, string) ([]mcp.ResourceTemplate, error)
+	ReadMCPResource(context.Context, *core.SessionRuntime, string, string) (*model.ResponseInput, error)
+}
+
 type ServerOptions struct {
 	// AllowedOrigins adds browser origins allowed to connect cross-origin.
 	// The WebSocket request host is always allowed.
 	AllowedOrigins    []string
 	MaxPermissionMode core.PermissionMode
+	MCP               MCPController
 }
 
 type Server struct {
 	core                  *core.Core
+	mcp                   MCPController
 	workspaceInfo         os.FileInfo
 	token                 string
 	origins               []string
@@ -77,7 +94,7 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 	}
 	initialPermissionMode = core.PermissionMode(initial)
 	return &Server{
-		core: client, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
+		core: client, mcp: options.MCP, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),
 		interactiveSessions: make(map[string]int),
 	}, nil
@@ -614,7 +631,7 @@ func applicationError(err error) *rpcError {
 		code = "plan_unavailable"
 	case errors.Is(err, core.ErrPlanOutdated):
 		code = "plan_outdated"
-	case errors.Is(err, core.ErrMCPServerLifecycleChanged):
+	case errors.Is(err, mcp.ErrServerLifecycleChanged):
 		code = "mcp_lifecycle_changed"
 	case errors.Is(err, core.ErrModelRetryNotReady):
 		code = "model_retry_not_ready"
@@ -622,9 +639,9 @@ func applicationError(err error) *rpcError {
 		code = "tool_invocation_persistence"
 	case errors.Is(err, core.ErrUserInteractionUnsupported):
 		code = "user_interaction_unsupported"
-	case errors.Is(err, core.ErrAuthorizationRequired):
+	case errors.Is(err, mcp.ErrAuthorizationRequired):
 		code = "authorization_required"
-	case errors.Is(err, core.ErrCredentialNotFound):
+	case errors.Is(err, mcp.ErrCredentialNotFound):
 		code = "credential_not_found"
 	}
 	return &rpcError{Code: -32000, Message: err.Error(), Data: map[string]string{"code": code}}

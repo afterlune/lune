@@ -24,8 +24,7 @@ func TestFastCommandFollowsActiveProfileAndPersistsDraftChoice(t *testing.T) {
 		},
 		DefaultProfile: "deepseek",
 	}
-	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project,
-		Memory: core.MemoryConfig{Disabled: true}})
+	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project})
 	if err != nil {
 		t.Fatal(err)
 	}

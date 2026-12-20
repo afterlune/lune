@@ -218,7 +218,7 @@ func (p httpTestResponsesProvider) CompactResponse(ctx context.Context, req publ
 // Explicitly opt the local test server into the authenticated Responses contract.
 func openRemoteCompactionCore(t *testing.T, workspace, stateDir string) *Core {
 	t.Helper()
-	cfg := testProtocolConfig(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	cfg := testProtocolConfig(Config{Workspace: workspace, StateDir: stateDir})
 	cfg.ProtocolAdapters[0].NewProvider = func(name string, p publicmodel.ProviderConfig) (publicmodel.Provider, error) {
 		return httpTestResponsesProvider{name: name, baseURL: p.BaseURL, client: http.DefaultClient}, nil
 	}

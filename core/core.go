@@ -21,8 +21,6 @@ import (
 	profiles "github.com/afterlune/lune/core/permissions"
 
 	projectconfig "github.com/afterlune/lune/core/internal/config"
-	"github.com/afterlune/lune/core/internal/mcp"
-	"github.com/afterlune/lune/core/internal/mcpapi"
 	coreruntime "github.com/afterlune/lune/core/internal/runtime"
 	runtimetool "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -88,7 +86,6 @@ const (
 	EventToolRecoveryRequired     = coreruntime.EventToolRecoveryRequired
 	EventExecutionBlocked         = coreruntime.EventExecutionBlocked
 	EventConfigReloaded           = coreruntime.EventConfigReloaded
-	EventMCPOverrideChanged       = coreruntime.EventMCPOverrideChanged
 	EventSubagentDispatchRequired = coreruntime.EventSubagentDispatchRequired
 	EventExternalWaitRequired     = coreruntime.EventExternalWaitRequired
 	EventExtension                = coreruntime.EventExtension
@@ -151,26 +148,11 @@ var (
 	ErrTaskPaused                 = coreruntime.ErrTaskPaused
 	ErrTurnNotFound               = coreruntime.ErrTurnNotFound
 	ErrQueuedTurnStarted          = coreruntime.ErrQueuedTurnStarted
-	ErrMCPServerLifecycleChanged  = coreruntime.ErrMCPServerLifecycleChanged
 	ErrModelRetryNotReady         = coreruntime.ErrModelRetryNotReady
 	ErrSessionInUse               = coreruntime.ErrSessionInUse
 	ErrToolInvocationPersistence  = coreruntime.ErrToolInvocationPersistence
 	ErrUserInteractionUnsupported = coreruntime.ErrUserInteractionUnsupported
-	ErrAuthorizationRequired      = mcp.ErrAuthorizationRequired
-	ErrCredentialNotFound         = mcp.ErrCredentialNotFound
 )
-
-type BrowserOpener = mcp.BrowserOpener
-type CredentialStorage = mcp.CredentialStorage
-type KeyringStorage = mcp.KeyringStorage
-type MemoryCredentialStorage = mcp.MemoryCredentialStorage
-type HeadlessBrowserOpener = mcp.HeadlessBrowserOpener
-type SystemBrowserOpener = mcp.SystemBrowserOpener
-
-// NewMemoryCredentialStorage creates an in-memory credential storage for testing and headless usage.
-func NewMemoryCredentialStorage() *MemoryCredentialStorage {
-	return mcp.NewMemoryCredentialStorage()
-}
 
 type BuiltInToolSet = coreruntime.BuiltInToolSet
 
@@ -201,32 +183,14 @@ type ExtensionDiagnostic = coreruntime.ExtensionDiagnostic
 type EventKind = coreruntime.EventKind
 type ExecutionBlocker = coreruntime.ExecutionBlocker
 type ExecutionOptions = coreruntime.ExecutionOptions
-type MCPPrompt = coreruntime.MCPPrompt
-type MCPPromptArgument = coreruntime.MCPPromptArgument
-type MCPPromptResult = coreruntime.MCPPromptResult
-type MCPResource = coreruntime.MCPResource
-type MCPResourceTemplate = coreruntime.MCPResourceTemplate
-type MCPServerStatus = coreruntime.MCPServerStatus
-type MCPOverrideChange = coreruntime.MCPOverrideChange
 type MCPServerConfig = projectconfig.MCPServerConfig
 type MCPTransport = projectconfig.MCPTransport
-
-// MCPFactory constructs the MCP manager and receives a callback to publish its tools.
-type MCPFactory = mcpapi.Factory
-
-// MCPManager implements MCP operations and lifecycle. Implementations can use
-// the contract types exported by the adapters/mcp package.
-type MCPManager = mcpapi.Manager
-
-// MCPManagerOptions contains the startup configuration for the manager.
-type MCPManagerOptions = mcpapi.Options
 
 const (
 	MCPTransportStdio          MCPTransport = "stdio"
 	MCPTransportStreamableHTTP MCPTransport = "streamable-http"
 )
 
-type MemoryConfig = coreruntime.MemoryConfig
 type ModelFailure = coreruntime.ModelFailure
 type ModelOption = coreruntime.ModelOption
 type ModelStreamEvent = coreruntime.ModelStreamEvent
@@ -383,12 +347,10 @@ type UserQuestionDraftResponse = coreruntime.UserQuestionDraftResponse
 type UserQuestionAnswer = coreruntime.UserQuestionAnswer
 type UserQuestionRequest = coreruntime.UserQuestionRequest
 
-// New constructs a Core runtime with tools and MCP. Callers supply model
-// protocol adapters (for example via adapters/model.WithOverrides) in Config.
+// New constructs a Core runtime with tools. Callers supply model protocol
+// adapters (for example via adapters/model.WithOverrides) and optional
+// extensions (for example ext/mcp) in Config.
 func New(config Config) (*Core, error) {
-	if config.MCPFactory == nil {
-		config.MCPFactory = mcp.NewForRuntime
-	}
 	return coreruntime.NewWithRegistry(config, func(workspace string, opts ...runtimetool.RegistryOptions) (*runtimetool.Registry, error) {
 		return runtimetool.NewRegistryWithBuiltIns(workspace, config.BuiltInTools, opts...)
 	})

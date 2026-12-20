@@ -345,8 +345,7 @@ func TestTerminalModelConnections(t *testing.T) {
 				t.Fatal(err)
 			}
 			client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: &project,
-				ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.DiscardHandler),
-				Memory: core.MemoryConfig{Disabled: true}})
+				ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.DiscardHandler)})
 			if err != nil {
 				t.Fatal(err)
 			}

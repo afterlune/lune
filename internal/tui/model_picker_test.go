@@ -75,7 +75,7 @@ func TestModelPickerShowsOAuthNamesAndSelectsTheStoredProfile(t *testing.T) {
 	config.MCPServers = nil
 	manager.Apply(&config.Models, []modelauth.Account{chatgpt, openRouter}, false)
 	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &config,
-		ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}, Memory: core.MemoryConfig{Disabled: true}})
+		ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}})
 	if err != nil {
 		t.Fatal(err)
 	}

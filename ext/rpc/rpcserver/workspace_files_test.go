@@ -153,7 +153,6 @@ func TestWorkspaceManagerKeepsIndependentQueuesRunning(t *testing.T) {
 
 func workspaceFixtureConfig(provider publicmodel.Provider) core.Config {
 	return core.Config{
-		Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},

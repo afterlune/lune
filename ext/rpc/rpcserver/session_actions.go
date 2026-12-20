@@ -3,11 +3,13 @@ package rpcserver
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 )
 
 type transcriptItem struct {
@@ -356,16 +358,22 @@ func (c *connection) manageMCP(method string, raw json.RawMessage) (any, *rpcErr
 	}
 	switch method {
 	case "mcp.servers":
-		servers := c.server.core.MCPServers()
+		if c.server.mcp == nil {
+			return []mcp.ServerStatus{}, nil
+		}
+		servers := c.server.mcp.MCPServers()
 		if servers == nil {
-			servers = []core.MCPServerStatus{}
+			servers = []mcp.ServerStatus{}
 		}
 		return servers, nil
 	case "mcp.enable":
 		if strings.TrimSpace(params.ServerName) == "" {
 			return nil, &rpcError{Code: -32602, Message: "serverName is required"}
 		}
-		if err := c.server.core.EnableMCPServer(params.ServerName); err != nil {
+		if c.server.mcp == nil {
+			return nil, applicationError(errors.New("MCP manager is unavailable"))
+		}
+		if err := c.server.mcp.EnableMCPServer(params.ServerName); err != nil {
 			return nil, applicationError(err)
 		}
 		return map[string]bool{"enabled": true}, nil
@@ -373,13 +381,19 @@ func (c *connection) manageMCP(method string, raw json.RawMessage) (any, *rpcErr
 		if strings.TrimSpace(params.ServerName) == "" {
 			return nil, &rpcError{Code: -32602, Message: "serverName is required"}
 		}
-		if err := c.server.core.DisableMCPServer(params.ServerName); err != nil {
+		if c.server.mcp == nil {
+			return nil, applicationError(errors.New("MCP manager is unavailable"))
+		}
+		if err := c.server.mcp.DisableMCPServer(params.ServerName); err != nil {
 			return nil, applicationError(err)
 		}
 		return map[string]bool{"enabled": false}, nil
 	}
 	if strings.TrimSpace(params.ServerName) == "" {
 		return nil, &rpcError{Code: -32602, Message: "serverName is required"}
+	}
+	if c.server.mcp == nil {
+		return nil, applicationError(errors.New("MCP manager is unavailable"))
 	}
 	if method == "mcp.getPrompt" && strings.TrimSpace(params.PromptName) == "" {
 		return nil, &rpcError{Code: -32602, Message: "promptName is required"}
@@ -390,27 +404,27 @@ func (c *connection) manageMCP(method string, raw json.RawMessage) (any, *rpcErr
 	return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 		switch method {
 		case "mcp.listPrompts":
-			prompts, err := runtime.ListMCPPrompts(c.ctx, params.ServerName)
+			prompts, err := c.server.mcp.ListMCPPrompts(c.ctx, runtime, params.ServerName)
 			if prompts == nil {
-				prompts = []core.MCPPrompt{}
+				prompts = []mcp.Prompt{}
 			}
 			return prompts, err
 		case "mcp.getPrompt":
-			return runtime.GetMCPPrompt(c.ctx, params.ServerName, params.PromptName, params.Arguments)
+			return c.server.mcp.GetMCPPrompt(c.ctx, runtime, params.ServerName, params.PromptName, params.Arguments)
 		case "mcp.listResources":
-			resources, err := runtime.ListMCPResources(c.ctx, params.ServerName)
+			resources, err := c.server.mcp.ListMCPResources(c.ctx, runtime, params.ServerName)
 			if resources == nil {
-				resources = []core.MCPResource{}
+				resources = []mcp.Resource{}
 			}
 			return resources, err
 		case "mcp.listResourceTemplates":
-			templates, err := runtime.ListMCPResourceTemplates(c.ctx, params.ServerName)
+			templates, err := c.server.mcp.ListMCPResourceTemplates(c.ctx, runtime, params.ServerName)
 			if templates == nil {
-				templates = []core.MCPResourceTemplate{}
+				templates = []mcp.ResourceTemplate{}
 			}
 			return templates, err
 		case "mcp.readResource":
-			return runtime.ReadMCPResource(c.ctx, params.ServerName, params.URI)
+			return c.server.mcp.ReadMCPResource(c.ctx, runtime, params.ServerName, params.URI)
 		default:
 			return nil, fmt.Errorf("unknown MCP method %q", method)
 		}

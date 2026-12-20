@@ -2,7 +2,10 @@
 // automatic memory workflow.
 package engram
 
-import core "github.com/afterlune/lune/core"
+import (
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
+)
 
 const ServerName = "engram"
 
@@ -16,7 +19,7 @@ Discover missing memory tools in the mcp category. Do not write memory in Plan m
 
 // MCPController is the part of Core needed to enable a configured MCP server.
 type MCPController interface {
-	MCPServers() []core.MCPServerStatus
+	MCPServers() []mcp.ServerStatus
 	EnableMCPServer(string) error
 }
 
@@ -50,7 +53,7 @@ func EnsureEnabled(client MCPController, servers map[string]core.MCPServerConfig
 }
 
 // StatusMessage describes the memory integration for the /memory command.
-func StatusMessage(servers []core.MCPServerStatus) string {
+func StatusMessage(servers []mcp.ServerStatus) string {
 	for _, server := range servers {
 		if server.Name != ServerName {
 			continue

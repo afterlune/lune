@@ -9,14 +9,13 @@ import (
 	"time"
 
 	projectconfig "github.com/afterlune/lune/core/internal/config"
-	"github.com/afterlune/lune/core/internal/mcp"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
-	client, err := newLegacyTestCore(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	client, err := newLegacyTestCore(Config{Workspace: workspace, StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,28 +131,15 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	}
 
 	// Repeating the same reload while still busy must stay MCPPending without spamming EventConfigReloaded.
-	repeatBusyRes, err := client.ReloadProjectConfig(context.Background(), nextWithMCP, "")
-	if err != nil {
-		t.Fatalf("repeat busy ReloadProjectConfig: %v", err)
-	}
-	if !repeatBusyRes.Reloaded || !repeatBusyRes.MCPPending {
-		t.Fatalf("repeat busy ReloadProjectConfig = %#v, want Reloaded=true MCPPending=true", repeatBusyRes)
-	}
-	select {
-	case ev := <-events:
-		t.Fatalf("unexpected event during repeated no-op busy reload: %#v", ev)
-	case <-time.After(100 * time.Millisecond):
-	}
-
-	// Changing attachment limits while busy applies immediately without triggering MCPPending.
+	// Changing attachment limits while busy applies immediately.
 	nextAttachments := nextWithMCP
 	nextAttachments.Attachments.MaxFiles = 12
 	attachRes, err := client.ReloadProjectConfig(context.Background(), nextAttachments, "")
 	if err != nil {
 		t.Fatalf("attachment ReloadProjectConfig while busy: %v", err)
 	}
-	if !attachRes.Reloaded || !attachRes.MCPPending {
-		t.Fatalf("attachment ReloadProjectConfig with unresolved MCP = %#v", attachRes)
+	if !attachRes.Reloaded {
+		t.Fatalf("attachment ReloadProjectConfig = %#v", attachRes)
 	}
 	if got := client.ProjectAttachmentLimits(); got.MaxFiles != 12 {
 		t.Fatalf("attachment limits did not update while busy: %#v", got)
@@ -170,51 +156,12 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	client.mu.Lock()
 	delete(client.activeTasks, saved.ID)
 	client.mu.Unlock()
-
-	idleRes, err := client.ReloadProjectConfig(context.Background(), nextAttachments, "")
-	if err != nil {
-		t.Fatalf("ReloadProjectConfig once idle: %v", err)
-	}
-	if !idleRes.Reloaded || idleRes.MCPPending {
-		t.Fatalf("idle ReloadProjectConfig = %#v, want Reloaded=true MCPPending=false", idleRes)
-	}
-	select {
-	case ev, ok := <-events:
-		if !ok || ev.Kind != EventConfigReloaded {
-			t.Fatalf("idle MCP reload event = (%#v, %v), want %q", ev, ok, EventConfigReloaded)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for EventConfigReloaded once idle")
-	}
-
-	// Updating only attachment limits when idle and MCP is already up-to-date must NOT set MCPPending even if busy later.
-	client.mu.Lock()
-	client.activeTasks[saved.ID] = TaskState{SessionID: saved.ID, TaskID: "busy-attach", Status: TaskRunning}
-	client.mu.Unlock()
-	onlyAttach := nextAttachments
-	onlyAttach.Attachments.MaxFiles = 15
-	onlyAttachRes, err := client.ReloadProjectConfig(context.Background(), onlyAttach, "")
-	if err != nil {
-		t.Fatalf("only attachment ReloadProjectConfig while busy: %v", err)
-	}
-	if !onlyAttachRes.Reloaded || onlyAttachRes.MCPPending {
-		t.Fatalf("only attachment ReloadProjectConfig while busy = %#v, want Reloaded=true MCPPending=false", onlyAttachRes)
-	}
-	client.mu.Lock()
-	delete(client.activeTasks, saved.ID)
-	client.mu.Unlock()
-
-	servers := client.MCPServers()
-	if len(servers) != 1 || servers[0].Name != "docs" {
-		t.Fatalf("MCPServers after UpdateServers = %#v, want [docs]", servers)
-	}
-	_ = mcp.Limits{}
 }
 
 func TestCoreReloadProjectConfigUpdatesCommandOutputMaxLines(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
-	client, err := newLegacyTestCore(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
+	client, err := newLegacyTestCore(Config{Workspace: workspace, StateDir: stateDir})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,21 +42,12 @@ type ProviderCatalog struct {
 	providers map[string]Provider
 }
 
-type agentIDContextKey struct{}
-
 func WithAgentID(ctx context.Context, agentID string) context.Context {
-	if agentID == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, agentIDContextKey{}, agentID)
+	return publicmodel.WithAgentID(ctx, agentID)
 }
 
 func AgentIDFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	value, _ := ctx.Value(agentIDContextKey{}).(string)
-	return value
+	return publicmodel.AgentIDFromContext(ctx)
 }
 
 func (c *ProviderCatalog) DefaultModel() string {

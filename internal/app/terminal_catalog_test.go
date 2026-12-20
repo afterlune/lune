@@ -65,7 +65,7 @@ func TestTerminalCatalogRefreshOrderAndOfflineRestart(t *testing.T) {
 	defer store.Close()
 	manager := modelauth.New(store)
 	cat := newTerminalCatalog(store, manager, project)
-	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project, Memory: core.MemoryConfig{Disabled: true}})
+	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project})
 	if err != nil {
 		t.Fatal(err)
 	}

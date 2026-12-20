@@ -70,7 +70,6 @@ type PermissionApprovalHandler func(context.Context, PermissionRequest) bool
 // PermissionApprovalDecisionHandler asks the user for an explicit decision (AllowOnce, AllowSession, Deny).
 type PermissionApprovalDecisionHandler func(context.Context, PermissionRequest) ApprovalDecision
 
-type permissionModeContextKey struct{}
 type planModeContextKey struct{}
 type durableApprovalContextKey struct{}
 type preapprovedRequestContextKey struct{}
@@ -136,18 +135,15 @@ func PreapprovedRequestFromContext(ctx context.Context) (PreapprovedRequest, boo
 // WithPermissionMode scopes an execution-only permission override to a tool call.
 // An empty mode leaves the registry's active mode in effect.
 func WithPermissionMode(ctx context.Context, mode string) context.Context {
-	if ctx == nil || mode == "" {
-		return ctx
-	}
-	return context.WithValue(ctx, permissionModeContextKey{}, PermissionMode(mode))
+	return publictool.WithPermissionMode(ctx, mode)
 }
 
 func permissionModeFromContext(ctx context.Context) (PermissionMode, bool) {
-	if ctx == nil {
+	mode := publictool.PermissionModeFromContext(ctx)
+	if mode == "" {
 		return "", false
 	}
-	mode, ok := ctx.Value(permissionModeContextKey{}).(PermissionMode)
-	return mode, ok
+	return PermissionMode(mode), true
 }
 
 type resolvedModeKey struct{}

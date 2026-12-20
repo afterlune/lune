@@ -85,7 +85,6 @@ func interruptTestTask(t *testing.T, client *Core, sessionID string) bool {
 func runtimeTestConfig(workspace, stateDir string, provider publicmodel.Provider) Config {
 	return Config{
 		Workspace: workspace, StateDir: stateDir,
-		Memory: MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
@@ -121,7 +120,6 @@ func newProgrammaticCore(t *testing.T, provider publicmodel.Provider, hostTools 
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	client, err := newRuntimeTestCore(Config{
 		Workspace: workspace, StateDir: stateDir,
-		Memory: MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},

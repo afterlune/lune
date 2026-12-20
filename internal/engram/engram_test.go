@@ -6,15 +6,16 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 )
 
 type fakeMCPController struct {
-	servers     []core.MCPServerStatus
+	servers     []mcp.ServerStatus
 	enabled     []string
 	enableError error
 }
 
-func (f *fakeMCPController) MCPServers() []core.MCPServerStatus {
+func (f *fakeMCPController) MCPServers() []mcp.ServerStatus {
 	return f.servers
 }
 
@@ -63,7 +64,7 @@ func TestEnsureEnabled(t *testing.T) {
 	})
 
 	t.Run("does not reconnect a restored connection", func(t *testing.T) {
-		client := &fakeMCPController{servers: []core.MCPServerStatus{{Name: ServerName, Enabled: true, Connected: true}}}
+		client := &fakeMCPController{servers: []mcp.ServerStatus{{Name: ServerName, Enabled: true, Connected: true}}}
 		if err := EnsureEnabled(client, configured); err != nil {
 			t.Fatalf("EnsureEnabled() error = %v", err)
 		}
@@ -73,7 +74,7 @@ func TestEnsureEnabled(t *testing.T) {
 	})
 
 	t.Run("retries a restored disconnected server", func(t *testing.T) {
-		client := &fakeMCPController{servers: []core.MCPServerStatus{{Name: ServerName, Enabled: true}}}
+		client := &fakeMCPController{servers: []mcp.ServerStatus{{Name: ServerName, Enabled: true}}}
 		if err := EnsureEnabled(client, configured); err != nil {
 			t.Fatalf("EnsureEnabled() error = %v", err)
 		}
@@ -94,12 +95,12 @@ func TestEnsureEnabled(t *testing.T) {
 func TestStatusMessage(t *testing.T) {
 	tests := []struct {
 		name    string
-		servers []core.MCPServerStatus
+		servers []mcp.ServerStatus
 		want    string
 	}{
 		{name: "missing", want: "automatic memory is off"},
-		{name: "connected", servers: []core.MCPServerStatus{{Name: ServerName, Enabled: true, Connected: true}}, want: "Routine exchanges are not saved"},
-		{name: "disconnected", servers: []core.MCPServerStatus{{Name: ServerName, Enabled: true, LastError: "not found"}}, want: "check `/mcp list`"},
+		{name: "connected", servers: []mcp.ServerStatus{{Name: ServerName, Enabled: true, Connected: true}}, want: "Routine exchanges are not saved"},
+		{name: "disconnected", servers: []mcp.ServerStatus{{Name: ServerName, Enabled: true, LastError: "not found"}}, want: "check `/mcp list`"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

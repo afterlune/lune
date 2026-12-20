@@ -37,7 +37,7 @@ func (p *goalProvider) StreamResponse(ctx context.Context, request publicmodel.M
 
 func newGoalTestCore(t *testing.T, provider *goalProvider) (*Core, *SessionRuntime) {
 	t.Helper()
-	client, err := New(Config{Workspace: t.TempDir(), Memory: MemoryConfig{Disabled: true}, ModelConfig: &publicmodel.Config{
+	client, err := New(Config{Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 		Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
 	}, ModelProviders: map[string]publicmodel.Provider{"host": provider}})

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/filemention"
@@ -55,7 +56,7 @@ type cliCore interface {
 	ListModelProfiles() []core.ModelOption
 	ModelForSession(context.Context, string) string
 	SetSessionSettings(context.Context, string, core.SessionSettings) error
-	MCPServers() []core.MCPServerStatus
+	MCPServers() []mcp.ServerStatus
 	EnableMCPServer(string) error
 	DisableMCPServer(string) error
 	AuthenticateMCPServer(context.Context, string) error

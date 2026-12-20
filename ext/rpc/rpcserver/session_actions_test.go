@@ -13,13 +13,15 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/preset/coding"
 	"github.com/afterlune/lune/core/tool"
 )
 
 func TestDesktopSessionActions(t *testing.T) {
 	provider := &rpcBarrierProvider{tools: make(chan []model.ResponseTool, 1), entered: make(chan struct{}, 4), release: make(chan struct{}, 4), cancelled: make(chan struct{}, 4)}
 	runtimeCore, err := core.New(core.Config{
-		Workspace: t.TempDir(), StateDir: t.TempDir(), Memory: core.MemoryConfig{Disabled: true},
+		Workspace: t.TempDir(), StateDir: t.TempDir(),
 		ModelConfig: &model.Config{
 			Providers: map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles: map[string]model.ModelProfile{
@@ -337,13 +339,15 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 		"docs": {Transport: core.MCPTransportStreamableHTTP, URL: mcpServer.URL},
 	}
 
-	runtimeCore, err := core.New(core.Config{
-		Workspace:       t.TempDir(),
-		StateDir:        t.TempDir(),
-		Memory:          core.MemoryConfig{Disabled: true},
-		ProjectConfig:   &projectCfg,
-		ModelProviders:  map[string]model.Provider{"fixture": provider},
-		CommandExecutor: cmdExec,
+	runtimeCore, err := coding.New(coding.Config{
+		Config: core.Config{
+			Workspace:       t.TempDir(),
+			StateDir:        t.TempDir(),
+			ProjectConfig:   &projectCfg,
+			ModelProviders:  map[string]model.Provider{"fixture": provider},
+			CommandExecutor: cmdExec,
+		},
+		Memory: mcp.MemoryConfig{Disabled: true},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +357,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtimeCore.Close(context.Background()) })
 
-	service, err := New(runtimeCore, "ext-token")
+	service, err := NewWithOptions(runtimeCore.Core, "ext-token", ServerOptions{MCP: runtimeCore})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -518,7 +522,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	}
 
 	// 5. Test MCP inspection, prompts/resources, and subscription-gated user interaction
-	var servers []core.MCPServerStatus
+	var servers []mcp.ServerStatus
 	decodeResult(t, client.call(t, "mcp.servers", map[string]any{}), &servers)
 	if len(servers) != 1 || servers[0].Name != "docs" || servers[0].Enabled {
 		t.Fatalf("mcp.servers = %#v", servers)
@@ -528,17 +532,17 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	if !enabledMap["enabled"] {
 		t.Fatal("mcp.enable did not enable docs server")
 	}
-	var prompts []core.MCPPrompt
+	var prompts []mcp.Prompt
 	decodeResult(t, client.call(t, "mcp.listPrompts", map[string]any{"sessionId": session.ID, "serverName": "docs"}), &prompts)
 	if len(prompts) != 1 || prompts[0].Name != "review" {
 		t.Fatalf("mcp.listPrompts = %#v", prompts)
 	}
-	var resources []core.MCPResource
+	var resources []mcp.Resource
 	decodeResult(t, client.call(t, "mcp.listResources", map[string]any{"sessionId": session.ID, "serverName": "docs"}), &resources)
 	if len(resources) != 1 || resources[0].URI != "urn:doc:1" {
 		t.Fatalf("mcp.listResources = %#v", resources)
 	}
-	var templates []core.MCPResourceTemplate
+	var templates []mcp.ResourceTemplate
 	decodeResult(t, client.call(t, "mcp.listResourceTemplates", map[string]any{"sessionId": session.ID, "serverName": "docs"}), &templates)
 	if len(templates) != 1 || templates[0].URITemplate != "urn:doc:{id}" {
 		t.Fatalf("mcp.listResourceTemplates = %#v", templates)
@@ -599,7 +603,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	}), &map[string]bool{})
 
 	promptReply := <-promptReplyCh
-	var promptResult core.MCPPromptResult
+	var promptResult mcp.PromptResult
 	decodeResult(t, promptReply, &promptResult)
 	if promptResult.Description != "Reviewed prompt" {
 		t.Fatalf("mcp.getPrompt result = %#v", promptResult)

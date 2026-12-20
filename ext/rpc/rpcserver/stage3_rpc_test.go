@@ -81,7 +81,6 @@ func TestRPCResponseTextAndExternalWaitComplete(t *testing.T) {
 	config := core.Config{
 		Workspace: t.TempDir(),
 		StateDir:  t.TempDir(),
-		Memory:    core.MemoryConfig{Disabled: true},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},

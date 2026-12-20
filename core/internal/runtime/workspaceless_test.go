@@ -22,7 +22,6 @@ func TestBuiltInToolsNoneAndWebRunWithoutWorkspace(t *testing.T) {
 		cfg := testProtocolConfig(Config{
 			StateDir:       t.TempDir(),
 			BuiltInTools:   BuiltInToolsNone,
-			Memory:         MemoryConfig{Disabled: true},
 			ModelConfig:    runtimeTestConfig("", "", provider).ModelConfig,
 			ModelProviders: map[string]publicmodel.Provider{"host": provider},
 			Tools:          []publictool.Registration{customReg},
@@ -71,7 +70,6 @@ func TestBuiltInToolsNoneAndWebRunWithoutWorkspace(t *testing.T) {
 		cfg := testProtocolConfig(Config{
 			StateDir:       t.TempDir(),
 			BuiltInTools:   BuiltInToolsWeb,
-			Memory:         MemoryConfig{Disabled: true},
 			ModelConfig:    runtimeTestConfig("", "", &scriptedHostProvider{}).ModelConfig,
 			ModelProviders: map[string]publicmodel.Provider{"host": &scriptedHostProvider{}},
 		})
@@ -102,7 +100,6 @@ func TestWorkspacelessDisklessWithCustomStores(t *testing.T) {
 	}}
 	cfg := testProtocolConfig(Config{
 		BuiltInTools:   BuiltInToolsNone,
-		Memory:         MemoryConfig{Disabled: true},
 		SessionStore:   ss,
 		GraphStore:     gs,
 		LeaseGuard:     leases,

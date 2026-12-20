@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/lune/core"
 )
 
-func Format(change core.MCPOverrideChange) string {
+func Format(change mcp.OverrideChange) string {
 	server := strings.TrimSpace(terminaltext.Sanitize(change.Server))
 	if server == "" {
 		return ""

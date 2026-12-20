@@ -18,6 +18,7 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/slashcmd"
@@ -341,8 +342,8 @@ func (f *fakeCLICore) SetSessionSettings(_ context.Context, sessionID string, se
 	return nil
 }
 
-func (f *fakeCLICore) MCPServers() []core.MCPServerStatus {
-	return []core.MCPServerStatus{
+func (f *fakeCLICore) MCPServers() []mcp.ServerStatus {
+	return []mcp.ServerStatus{
 		{Name: "test-mcp", Transport: "stdio", Command: "test-cmd", Enabled: true, Connected: true, ToolCount: 3},
 	}
 }

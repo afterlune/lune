@@ -17,7 +17,7 @@ func newTestCoreClient(t *testing.T) *core.Core {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir, Memory: core.MemoryConfig{Disabled: true}})
+	client, err := core.New(core.Config{Workspace: tmpDir})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/rpc/rpcserver"
 	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
+	"github.com/afterlune/lune/preset/coding"
 )
 
 func main() {
@@ -157,7 +158,7 @@ func run(args []string) error {
 		cfg.LeaseGuard = sqlStore
 		cfg.Extensions = append(cfg.Extensions, sqlStore.Extension())
 	}
-	client, err := core.New(cfg)
+	client, err := coding.New(coding.Config{Config: cfg})
 	if err != nil {
 		if sqlStore != nil {
 			_ = sqlStore.Close()
@@ -168,9 +169,10 @@ func run(args []string) error {
 		_ = client.Close(context.Background())
 		return err
 	}
-	service, err := rpcserver.NewWithOptions(client, token, rpcserver.ServerOptions{
+	service, err := rpcserver.NewWithOptions(client.Core, token, rpcserver.ServerOptions{
 		AllowedOrigins:    allowedOrigins,
 		MaxPermissionMode: maxPerm,
+		MCP:               client,
 	})
 	if err != nil {
 		_ = client.Close(context.Background())

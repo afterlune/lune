@@ -64,7 +64,7 @@ func TestCacheRealAPISmoke(t *testing.T) {
 	}
 	defer logFile.Close()
 	client, err := newRuntimeTestCore(Config{Workspace: base, StateDir: filepath.Join(base, "state"), ModelConfig: &project.Models,
-		ModelProviders: map[string]model.Provider{profile.Provider: budget}, Memory: MemoryConfig{Disabled: true},
+		ModelProviders: map[string]model.Provider{profile.Provider: budget},
 		Logger: slog.New(slog.NewTextHandler(logFile, nil)), SandboxHelperPath: os.Getenv("LUNE_CACHE_SMOKE_HELPER"),
 		Execution: ExecutionOptions{ModelMaxAttempts: 1, MaxSteps: 64},
 	})

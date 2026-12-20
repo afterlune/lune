@@ -28,6 +28,7 @@ import (
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/toolchains"
 	"github.com/afterlune/lune/internal/tui"
+	"github.com/afterlune/lune/preset/coding"
 )
 
 // maxPipedStdinBytes limits the maximum data read from standard input pipe (10 MB).
@@ -184,7 +185,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		defer slog.SetDefault(previousLogger)
 	}
 
-	var client *core.Core
+	var client *coding.Runtime
 	var connections tui.ModelConnections
 	var catalog *terminalCatalog
 	var connectionNotice string
@@ -232,7 +233,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
 		client, err = startCore(config, stderr)
 		if interactive {
-			connections.Reload = func(ctx context.Context) error { return catalog.reload(ctx, client) }
+			connections.Reload = func(ctx context.Context) error { return catalog.reload(ctx, client.Core) }
 		}
 	}
 	if err != nil {
@@ -261,13 +262,13 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 			return err
 		}
 		fmt.Fprintf(stderr, "Lune A2A server listening on %s\n", flags.A2AListen)
-		return runA2AServer(client, flags.A2AListen, token)
+		return runA2AServer(client.Core, flags.A2AListen, token)
 	}
 	// An unattended run has nobody to answer an approval prompt, so it must not
 	// inherit the interactive default: runOneShot applies its own conservative
 	// default instead. Interactive terminal sessions default to workspace.
 	if isOneShot {
-		return runOneShot(client, effectivePrompt, flags, stdout, stderr)
+		return runOneShot(client.Core, effectivePrompt, flags, stdout, stderr)
 	}
 	if flags.Resume && flags.SessionID != "" {
 		saved, err := client.GetSession(context.Background(), flags.SessionID)
@@ -288,10 +289,11 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		refreshCtx, cancel := context.WithCancel(context.Background())
 		result := make(chan error, 1)
 		done := make(chan struct{})
-		go func() { defer close(done); result <- catalog.refresh(refreshCtx, client) }()
+		go func() { defer close(done); result <- catalog.refresh(refreshCtx, client.Core) }()
 		defer func() { cancel(); <-done }()
 		connections.Refreshed = result
-		return tui.RunWithOptions(client, tui.LaunchOptions{
+		return tui.RunWithOptions(client.Core, tui.LaunchOptions{
+			MCP:                   client,
 			SpinnerVerbs:          userSpinnerVerbs(),
 			NoSandbox:             flags.NoSandbox,
 			ModelConnections:      connections,
@@ -305,7 +307,8 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		})
 	}
 
-	return cli.RunWithOptions(client, cli.LaunchOptions{
+	return cli.RunWithOptions(client.Core, cli.LaunchOptions{
+		MCP:            client,
 		SessionID:      flags.SessionID,
 		ModelProfile:   flags.ModelProfile,
 		PermissionMode: flags.PermissionMode,
@@ -372,14 +375,18 @@ func isTerminal(file *os.File) bool {
 }
 
 func newCore(workspace string, noSandbox ...bool) (*core.Core, error) {
-	return newCoreWithDiagnostics(workspace, os.Stderr, noSandbox...)
+	rt, err := newCoreWithDiagnostics(workspace, os.Stderr, noSandbox...)
+	if err != nil {
+		return nil, err
+	}
+	return rt.Core, nil
 }
 
-func newCoreWithDiagnostics(workspace string, diagnostics io.Writer, noSandbox ...bool) (*core.Core, error) {
+func newCoreWithDiagnostics(workspace string, diagnostics io.Writer, noSandbox ...bool) (*coding.Runtime, error) {
 	return openCore(workspace, diagnostics, len(noSandbox) > 0 && noSandbox[0], false)
 }
 
-func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclusive bool) (*core.Core, error) {
+func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclusive bool) (*coding.Runtime, error) {
 	config, err := workspaceCoreConfig(workspace, diagnostics)
 	if err != nil {
 		return nil, err
@@ -389,7 +396,7 @@ func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclus
 	return startCore(config, diagnostics)
 }
 
-func startCore(config core.Config, diagnostics io.Writer) (*core.Core, error) {
+func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, error) {
 	adapters, err := modeladapters.WithOverrides(config.ProtocolAdapters)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Lune: %w", err)
@@ -422,7 +429,7 @@ func startCore(config core.Config, diagnostics io.Writer) (*core.Core, error) {
 		}
 		config.Require["exec.command"] = append(config.Require["exec.command"], "sandbox-policy")
 	}
-	client, err := core.New(config)
+	client, err := coding.New(coding.Config{Config: config})
 	if err != nil {
 		if sqlStore != nil {
 			_ = sqlStore.Close()
@@ -488,7 +495,7 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 	}
 }
 
-func enableCoreIntegrations(client *core.Core, config core.Config, diagnostics io.Writer) {
+func enableCoreIntegrations(client engram.MCPController, config core.Config, diagnostics io.Writer) {
 	if err := engram.EnsureEnabled(client, config.ProjectConfig.MCPServers); err != nil && diagnostics != nil {
 		fmt.Fprintln(diagnostics, "warning: Engram MCP could not be connected; continuing without automatic memory. Check `/mcp list` or retry with `/mcp enable engram`.")
 	}

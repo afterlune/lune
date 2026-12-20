@@ -21,7 +21,11 @@ type ActiveMCPServerPicker struct {
 }
 
 func (m *tuiModel) openMCPServerPicker(action string) (tea.Model, tea.Cmd) {
-	servers := m.client.MCPServers()
+	if m.mcp == nil {
+		m.addSystemEntry("MCP management is unavailable.")
+		return m, nil
+	}
+	servers := m.mcp.MCPServers()
 	var names []string
 	for _, server := range servers {
 		if action == "enable" && server.Enabled {
@@ -76,7 +80,11 @@ func (m *tuiModel) startMCPAuthentication(name string) tea.Cmd {
 		return nil
 	}
 	if m.modals.mcp.authRunner == nil {
-		m.modals.mcp.authRunner = m.client.AuthenticateMCPServer
+		if m.mcp == nil {
+			m.addSystemEntry("MCP management is unavailable.")
+			return nil
+		}
+		m.modals.mcp.authRunner = m.mcp.AuthenticateMCPServer
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.modals.mcp.authGeneration++
@@ -107,7 +115,7 @@ func (m *tuiModel) cancelMCPAuthentication(report bool) {
 
 // handleMCPCommand handles the /mcp command.
 func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
-	if m.client == nil {
+	if m.mcp == nil {
 		m.addSystemEntry("MCP management is unavailable.")
 		return m, nil
 	}
@@ -117,7 +125,7 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 	switch subcommand {
 	case "list":
-		servers := m.client.MCPServers()
+		servers := m.mcp.MCPServers()
 		if len(servers) == 0 {
 			m.addSystemEntry("No MCP servers configured in `mcpServers` (config.json).")
 			return m, nil
@@ -162,7 +170,7 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 			return m.openMCPServerPicker("enable")
 		}
 		name := parts[2]
-		if err := m.client.EnableMCPServer(name); err != nil {
+		if err := m.mcp.EnableMCPServer(name); err != nil {
 			m.addSystemEntry(fmt.Sprintf("Failed to enable MCP server `%s`: %v", name, err))
 		} else {
 			m.addSystemEntry(fmt.Sprintf("MCP · `%s` enabled", name))
@@ -176,7 +184,7 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 			return m.openMCPServerPicker("disable")
 		}
 		name := parts[2]
-		if err := m.client.DisableMCPServer(name); err != nil {
+		if err := m.mcp.DisableMCPServer(name); err != nil {
 			m.addSystemEntry(fmt.Sprintf("Failed to disable MCP server `%s`: %v", name, err))
 		} else {
 			m.addSystemEntry(fmt.Sprintf("MCP · `%s` disabled", name))
