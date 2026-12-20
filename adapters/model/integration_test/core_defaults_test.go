@@ -8,29 +8,12 @@ import (
 	"testing"
 
 	modeladapters "github.com/afterlune/lune/adapters/model"
-	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/adapters/model/anthropic"
-	"github.com/afterlune/lune/core/adapters/mcp"
 	"github.com/afterlune/lune/adapters/model/responses"
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/tool"
 )
-
-type observedMCPManager struct {
-	*mcp.Manager
-	closed bool
-}
-
-type mcpToolRegistryFunc func(string, []tool.Registration) error
-
-func (f mcpToolRegistryFunc) ReplaceToolGroup(source string, registrations []tool.Registration) error {
-	return f(source, registrations)
-}
-
-func (m *observedMCPManager) Close(ctx context.Context) error {
-	m.closed = true
-	return m.Manager.Close(ctx)
-}
 
 func TestCoreDefaultAssemblyAndStartupOverrides(t *testing.T) {
 	ctx := t.Context()
@@ -50,9 +33,6 @@ func TestCoreDefaultAssemblyAndStartupOverrides(t *testing.T) {
 	client, err := core.New(config)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if servers := client.MCPServers(); len(servers) != 1 || servers[0].Name != "engram" {
-		t.Errorf("default MCP servers = %#v", servers)
 	}
 	if err := client.Close(ctx); err != nil {
 		t.Fatal(err)
@@ -76,34 +56,18 @@ func TestCoreDefaultAssemblyAndStartupOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.ProtocolAdapters = overrides
-	var manager *observedMCPManager
-	config.MCPFactory = func(options core.MCPManagerOptions, publish func(string, []tool.Registration) error) (core.MCPManager, error) {
-		if manager != nil {
-			t.Fatal("MCP factory called again")
-		}
-		backend, err := mcp.New(mcp.Options{
-			Workspace: options.Workspace, StateDir: options.StateDir, Servers: options.Servers,
-			Tools: mcpToolRegistryFunc(publish),
-		})
-		if err != nil {
-			return nil, err
-		}
-		manager = &observedMCPManager{Manager: backend}
-		return manager, nil
-	}
 
 	client, err = core.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close(context.Background())
-	if factoryCalls != 1 || manager == nil {
-		t.Fatalf("startup did not use the supplied factories: protocol calls=%d, MCP=%v", factoryCalls, manager)
+	if factoryCalls != 1 {
+		t.Fatalf("startup did not use the supplied protocol factory: calls=%d", factoryCalls)
 	}
-	retained := config.Tools[0]
-	retained.Tool = &hostTool{name: "list_dir"}
-	if err := client.ReplaceToolGroup("another-source", []tool.Registration{retained}); err == nil || !strings.Contains(err.Error(), "already registered") {
-		t.Fatalf("unrelated default tool was not retained: %v", err)
+	colliding := config.Tools[0]
+	if err := client.ReplaceToolGroup("another-source", []tool.Registration{colliding}); err == nil || !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("duplicate tool registration was not rejected: %v", err)
 	}
 	session, err := client.CreateSession(ctx, json.RawMessage("null"))
 	if err != nil {
@@ -118,40 +82,27 @@ func TestCoreDefaultAssemblyAndStartupOverrides(t *testing.T) {
 		t.Fatalf("replacement tool calls=%d, status=%s, error=%v", replacement.calls.Load(), result.Status, err)
 	}
 
+	// Mutating the caller's adapter slice after New must not affect reload.
 	config.ProtocolAdapters[0].NewProvider = func(string, model.ProviderConfig) (model.Provider, error) {
 		return nil, errors.New("changed caller's adapter slice")
 	}
 	changed := core.DefaultProjectConfig()
 	changed.Models = project.Models
-	changed.MCPServers = map[string]core.MCPServerConfig{"other": {Transport: core.MCPTransportStdio, Command: "fixture"}}
 	if _, err := client.ReloadProjectConfig(ctx, changed, ""); err != nil {
 		t.Fatal(err)
 	}
-	if servers := client.MCPServers(); len(servers) != 1 || servers[0].Name != "other" || factoryCalls != 2 {
-		t.Fatalf("reload did not reuse registered factories: protocol calls=%d, MCP servers=%#v", factoryCalls, servers)
+	if factoryCalls != 2 {
+		t.Fatalf("reload did not reuse registered protocol factory: calls=%d", factoryCalls)
 	}
-	if err := client.Close(ctx); err != nil || !manager.closed {
-		t.Fatalf("custom MCP closed=%t, error=%v", manager.closed, err)
+	if err := client.Close(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	config.Tools = append(config.Tools, config.Tools[0])
-	if invalid, err := core.New(config); err == nil || !strings.Contains(err.Error(), "duplicate startup tool") {
+	if invalid, err := core.New(config); err == nil || !strings.Contains(err.Error(), "already registered") {
 		if invalid != nil {
 			_ = invalid.Close(context.Background())
 		}
 		t.Fatalf("duplicate startup tool error = %v", err)
-	}
-
-	config.Tools = nil
-	config.ProtocolAdapters = modeladapters.Adapters()
-	refused := errors.New("host MCP setup failed")
-	config.MCPFactory = func(core.MCPManagerOptions, func(string, []tool.Registration) error) (core.MCPManager, error) {
-		return nil, refused
-	}
-	if invalid, err := core.New(config); !errors.Is(err, refused) {
-		if invalid != nil {
-			_ = invalid.Close(context.Background())
-		}
-		t.Fatalf("expected custom MCP factory error, got %v", err)
 	}
 }

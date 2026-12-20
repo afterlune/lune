@@ -8,6 +8,7 @@ import (
 
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -16,6 +17,8 @@ func TestSessionApprovalPersistenceAndForkIsolation(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	config := Config{
 		Workspace: workspace, StateDir: stateDir,
+		SessionStore: storageMemory.NewSessionStore(),
+		GraphStore:   storageMemory.NewGraphStore(),
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},

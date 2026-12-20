@@ -228,15 +228,15 @@ func (s *SessionStore) UpdateConversation(_ context.Context, id, workspace strin
 		if len(modelContext) > 0 && json.Valid(modelContext) {
 			_ = json.Unmarshal(modelContext, &mc)
 		}
-		m["modelContext"] = mc
-		m["modelContextKey"] = contextKey
+		m["model_context"] = mc
+		m["model_context_key"] = contextKey
 		if len(agentContext) > 0 && json.Valid(agentContext) {
 			var ac any
 			if err := json.Unmarshal(agentContext, &ac); err == nil {
-				m["agentContext"] = ac
+				m["agent_context"] = ac
 			}
 		} else {
-			delete(m, "agentContext")
+			m["agent_context"] = nil
 		}
 		return nil
 	})
@@ -346,54 +346,67 @@ func (s *SessionStore) UpdateSettings(_ context.Context, id, workspace string, s
 	})
 }
 
-func (s *SessionStore) mutateField(id, workspace, field string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
+var (
+	usageFieldGroup         = []string{"usage_requests", "agent_usage", "task_usage", "session_usage"}
+	taskUsageFieldGroup     = []string{"task_usage"}
+	approvalFieldGroup      = []string{"approvals"}
+	pathGrantFieldGroup     = []string{"path_grants"}
+	approvalGrantFieldGroup = []string{"approvals", "path_grants"}
+)
+
+func mutateFieldsInMap(m map[string]any, fields []string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
+	subset := make(map[string]any, len(fields))
+	for _, f := range fields {
+		if v, ok := m[f]; ok {
+			subset[f] = v
+		} else {
+			subset[f] = nil
+		}
+	}
+	raw, err := json.Marshal(subset)
+	if err != nil {
+		return err
+	}
+	next, err := mutate(raw)
+	if err != nil {
+		return err
+	}
+	var updated map[string]any
+	if err := json.Unmarshal(next, &updated); err != nil {
+		return err
+	}
+	for _, f := range fields {
+		if v, ok := updated[f]; ok {
+			m[f] = v
+		}
+	}
+	return nil
+}
+
+func (s *SessionStore) mutateFields(id, workspace string, fields []string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.mutateSessionMapLocked(id, workspace, false, func(m map[string]any) error {
-		var raw json.RawMessage
-		if existing, ok := m[field]; ok {
-			b, err := json.Marshal(existing)
-			if err != nil {
-				return err
-			}
-			raw = b
-		} else {
-			raw = json.RawMessage("null")
-		}
-		next, err := mutate(raw)
-		if err != nil {
-			return err
-		}
-		var v any
-		if err := json.Unmarshal(next, &v); err != nil {
-			return err
-		}
-		m[field] = v
-		return nil
+		return mutateFieldsInMap(m, fields, mutate)
 	})
 }
 
 func (s *SessionStore) ModifyUsage(_ context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
-	return s.mutateField(id, workspace, "usage", mutate)
+	return s.mutateFields(id, workspace, usageFieldGroup, mutate)
 }
 
 func (s *SessionStore) ResetTaskUsage(_ context.Context, id, workspace string) error {
-	return s.mutateField(id, workspace, "usage", func(raw json.RawMessage) (json.RawMessage, error) {
-		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-			return json.RawMessage(`{"task":{"inputTokens":0,"outputTokens":0,"totalTokens":0}}`), nil
-		}
-		m["task"] = map[string]any{"inputTokens": 0, "outputTokens": 0, "totalTokens": 0}
-		return json.Marshal(m)
+	return s.mutateFields(id, workspace, taskUsageFieldGroup, func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"task_usage":{}}`), nil
 	})
 }
 
 func (s *SessionStore) ModifyApprovals(_ context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
-	return s.mutateField(id, workspace, "approvals", mutate)
+	return s.mutateFields(id, workspace, approvalFieldGroup, mutate)
 }
 
 func (s *SessionStore) ModifyPathGrants(_ context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
-	return s.mutateField(id, workspace, "pathGrants", mutate)
+	return s.mutateFields(id, workspace, pathGrantFieldGroup, mutate)
 }
 
 func (s *SessionStore) ForkPausedTask(_ context.Context, _, _, _, forkSessionID, _, forkExecutionID, forkQueueID string, request, event json.RawMessage) error {
@@ -434,25 +447,7 @@ func (s *SessionStore) AdmitToolApproval(ctx context.Context, sessionID, workspa
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err = s.mutateSessionMapLocked(sessionID, workspace, false, func(m map[string]any) error {
-		b, err := json.Marshal(m)
-		if err != nil {
-			return err
-		}
-		next, err := mutate(b)
-		if err != nil {
-			return err
-		}
-		var nm map[string]any
-		if err := json.Unmarshal(next, &nm); err != nil {
-			return err
-		}
-		for k := range m {
-			delete(m, k)
-		}
-		for k, v := range nm {
-			m[k] = v
-		}
-		return nil
+		return mutateFieldsInMap(m, approvalGrantFieldGroup, mutate)
 	})
 	return inserted, err
 }
@@ -759,13 +754,13 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 			if len(modelContext) > 0 && json.Valid(modelContext) {
 				var mc any
 				_ = json.Unmarshal(modelContext, &mc)
-				m["modelContext"] = mc
+				m["model_context"] = mc
 			}
-			m["modelContextKey"] = contextKey
+			m["model_context_key"] = contextKey
 			if len(agentContext) > 0 && json.Valid(agentContext) {
 				var ac any
 				_ = json.Unmarshal(agentContext, &ac)
-				m["agentContext"] = ac
+				m["agent_context"] = ac
 			}
 			if b, err := json.Marshal(m); err == nil {
 				sn.Data = b

@@ -40,6 +40,21 @@ func (p *portableProvider) StreamResponse(ctx context.Context, req model.ModelRe
 	return reply, err
 }
 
+type geminiWaitTool struct{}
+
+func (geminiWaitTool) Definition() tool.Definition {
+	return tool.Definition{
+		Name: "ask_user", Description: "Suspend waiting for user input.",
+		Parameters: json.RawMessage(`{"type":"object","properties":{"question":{"type":"string"}},"additionalProperties":false}`),
+	}
+}
+
+func (geminiWaitTool) Run(context.Context, json.RawMessage) tool.Result {
+	return tool.Result{Err: &tool.SuspendError{
+		WaitID: "gemini-wait-1", Kind: "user_question", Reason: "waiting for user", PauseTurn: true,
+	}}
+}
+
 func TestGeminiRecoversSignedCallsAndKeepsPublicHistoryPortable(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -56,7 +71,7 @@ func TestGeminiRecoversSignedCallsAndKeepsPublicHistoryPortable(t *testing.T) {
 			if !strings.Contains(string(data), `"thoughtSignature":"signed-echo"`) || !strings.Contains(string(data), `"output":"host tool result"`) {
 				t.Errorf("second request lacks signed call or its result")
 			}
-			parts = `[{"functionCall":{"name":"ask_user","args":{"questions":[{"id":"confirm","question":"Continue?","options":[{"label":"Yes"},{"label":"No"}]}]}},"thoughtSignature":"signed-question"}]`
+			parts = `[{"functionCall":{"name":"ask_user","args":{"question":"Continue?"}},"thoughtSignature":"signed-question"}]`
 		case 3:
 			if !strings.Contains(string(data), `"thoughtSignature":"signed-echo"`) || !strings.Contains(string(data), `"thoughtSignature":"signed-question"`) || !strings.Contains(string(data), `"functionResponse":{"name":"ask_user"`) {
 				t.Errorf("recovered request lacks signed calls or the answer")
@@ -94,9 +109,14 @@ func TestGeminiRecoversSignedCallsAndKeepsPublicHistoryPortable(t *testing.T) {
 			},
 			DefaultProfile: "gemini",
 		},
-		Tools: []tool.Registration{{Tool: echo, Metadata: tool.Metadata{
-			Category: tool.Category{Name: "host", Description: "Host tools"}, PermissionClass: tool.PermissionNetwork, AlwaysVisible: true,
-		}}},
+		Tools: []tool.Registration{
+			{Tool: echo, Metadata: tool.Metadata{
+				Category: tool.Category{Name: "host", Description: "Host tools"}, PermissionClass: tool.PermissionNetwork, AlwaysVisible: true,
+			}},
+			{Tool: geminiWaitTool{}, Metadata: tool.Metadata{
+				Category: tool.Category{Name: "host", Description: "Host tools"}, PermissionClass: tool.PermissionWorkspaceRead, ReadOnly: true, AlwaysVisible: true,
+			}},
+		},
 	}
 	core, err := runtime.New(config)
 	if err != nil {
@@ -167,20 +187,19 @@ func TestGeminiRecoversSignedCallsAndKeepsPublicHistoryPortable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var question *runtime.UserQuestionRequest
+	var wait *runtime.ExternalWaitInfo
 	for _, request := range pending {
-		if request.UserQuestion != nil {
-			question = request.UserQuestion
+		if request.ExternalWait != nil {
+			wait = request.ExternalWait
 			break
 		}
 	}
-	if question == nil {
-		t.Fatal("reopened execution lost the pending question")
+	if wait == nil {
+		t.Fatal("reopened execution lost the pending wait")
 	}
-	err = recovered.ResolveUserQuestion(ctx, runtime.UserQuestionAnswer{
-		ExecutionID: question.ExecutionID, RunID: question.RunID, InvocationID: question.InvocationID, CallID: question.CallID,
-		Answers: []runtime.UserQuestionResponse{{QuestionID: "confirm", Answer: "Yes"}},
-	})
+	err = recovered.CompleteExternalWaitWithPermissionLimit(ctx, wait.ID, runtime.ExternalWaitResult{
+		Output: "Yes",
+	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

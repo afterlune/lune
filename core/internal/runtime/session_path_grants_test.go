@@ -10,6 +10,7 @@ import (
 
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -127,6 +128,8 @@ func quoteSessionGrantPath(path string) string {
 func TestSessionPathGrantDenialRetryPersistenceAndForkIsolation(t *testing.T) {
 	workspace, stateDir, external := canonicalTestDir(t), canonicalTestDir(t), canonicalTestDir(t)
 	config := runtimeTestConfig(workspace, stateDir, &scriptedHostProvider{})
+	config.SessionStore = storageMemory.NewSessionStore()
+	config.GraphStore = storageMemory.NewGraphStore()
 	client, err := New(config)
 	if err != nil {
 		t.Fatal(err)

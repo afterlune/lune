@@ -338,7 +338,6 @@ func newRedisBackedCore(t *testing.T, workspace string, provider model.Provider,
 	c, err := core.New(core.Config{
 		Workspace:      workspace,
 		StateDir:       t.TempDir(),
-		Memory:         core.MemoryConfig{Disabled: true},
 		EventBroker:    broker,
 		ControlChannel: broker,
 		ModelConfig: &model.Config{

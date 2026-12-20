@@ -289,8 +289,10 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			return updateErr
 		}
 		c.notifyEventHub(sessionID)
-		for _, extra := range waitEvents[1:] {
-			c.emitWithContext(ctx, extra)
+		if len(waitEvents) > 1 {
+			for _, extra := range waitEvents[1:] {
+				c.emitWithContext(ctx, extra)
+			}
 		}
 	}
 	// A committed result may survive a crash that happened before checkpoint
