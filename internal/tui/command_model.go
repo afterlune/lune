@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
@@ -63,9 +64,9 @@ func (m *tuiModel) togglePlanMode() (tea.Model, tea.Cmd) {
 		// The footer shows the mode; a transcript line would only repeat it.
 		m.planMode = false
 	} else {
-		if m.runtime != nil {
-			if goal, err := m.runtime.GetGoal(context.Background()); err == nil && goal != nil && goal.Status == core.GoalActive {
-				if _, err := m.runtime.PauseGoal(context.Background()); err != nil {
+		if mgr := m.goalManager(); mgr != nil && m.sessionID != "" {
+			if goal, err := mgr.Get(context.Background(), m.sessionID); err == nil && goal != nil && goal.Status == goals.StatusActive {
+				if _, err := mgr.Pause(context.Background(), m.sessionID); err != nil {
 					m.addSystemEntry("Failed to pause goal before entering Plan mode: " + err.Error())
 					return m, nil
 				}

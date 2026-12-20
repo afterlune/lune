@@ -13,8 +13,6 @@ import (
 type EventKind string
 
 const (
-	EventGoalUpdated              EventKind = "goal_updated"
-	EventGoalCleared              EventKind = "goal_cleared"
 	EventTaskStarted              EventKind = "task_started"
 	EventTaskFinished             EventKind = "task_finished"
 	EventTaskDiscarded            EventKind = "task_discarded"
@@ -57,10 +55,6 @@ type ExtensionEvent struct {
 // Event is a structured runtime notification. Arguments and response payloads
 // are transient; clients should not persist or log them without sanitizing.
 type Event struct {
-	Goal            *Goal                    `json:"goal,omitempty"`
-	GoalID          string                   `json:"goalId,omitempty"`
-	GoalRevision    int64                    `json:"goalRevision,omitempty"`
-	AutomaticGoal   bool                     `json:"automaticGoal,omitempty"`
 	RequestID       string                   `json:"requestId,omitempty"`
 	RequestAttempt  int                      `json:"requestAttempt,omitempty"`
 	RequestChanges  []string                 `json:"requestChanges,omitempty"`

@@ -19,6 +19,7 @@ import (
 	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/coder/websocket"
 )
@@ -81,6 +82,43 @@ func (d defaultAskUserController) SaveUserQuestionDraftPayload(ctx context.Conte
 	return d.manager.SaveDraftPayloadChecked(ctx, d.core, sessionID, wait, payload)
 }
 
+// GoalController exposes externalized session goal operations to the RPC server.
+type GoalController interface {
+	GetGoal(ctx context.Context, sessionID string) (*goals.Goal, error)
+	CreateGoal(ctx context.Context, sessionID string, options goals.CreateOptions) (*goals.Goal, error)
+	EditGoal(ctx context.Context, sessionID, objective string) (*goals.Goal, error)
+	PauseGoal(ctx context.Context, sessionID string) (*goals.Goal, error)
+	ResumeGoal(ctx context.Context, sessionID string, opts ...goals.ResumeOptions) (*goals.Goal, error)
+	SetGoalBudget(ctx context.Context, sessionID string, budget *int64) (*goals.Goal, error)
+	ClearGoal(ctx context.Context, sessionID string) error
+}
+
+type defaultGoalController struct {
+	manager *goals.Manager
+}
+
+func (d defaultGoalController) GetGoal(ctx context.Context, sessionID string) (*goals.Goal, error) {
+	return d.manager.Get(ctx, sessionID)
+}
+func (d defaultGoalController) CreateGoal(ctx context.Context, sessionID string, options goals.CreateOptions) (*goals.Goal, error) {
+	return d.manager.Create(ctx, sessionID, options)
+}
+func (d defaultGoalController) EditGoal(ctx context.Context, sessionID, objective string) (*goals.Goal, error) {
+	return d.manager.Edit(ctx, sessionID, objective)
+}
+func (d defaultGoalController) PauseGoal(ctx context.Context, sessionID string) (*goals.Goal, error) {
+	return d.manager.Pause(ctx, sessionID)
+}
+func (d defaultGoalController) ResumeGoal(ctx context.Context, sessionID string, opts ...goals.ResumeOptions) (*goals.Goal, error) {
+	return d.manager.Resume(ctx, sessionID, opts...)
+}
+func (d defaultGoalController) SetGoalBudget(ctx context.Context, sessionID string, budget *int64) (*goals.Goal, error) {
+	return d.manager.SetBudget(ctx, sessionID, budget)
+}
+func (d defaultGoalController) ClearGoal(ctx context.Context, sessionID string) error {
+	return d.manager.Clear(ctx, sessionID)
+}
+
 type ServerOptions struct {
 	// AllowedOrigins adds browser origins allowed to connect cross-origin.
 	// The WebSocket request host is always allowed.
@@ -89,6 +127,7 @@ type ServerOptions struct {
 	MCP               MCPController
 	Commands          CommandController
 	AskUser           AskUserController
+	Goals             GoalController
 }
 
 type Server struct {
@@ -96,6 +135,7 @@ type Server struct {
 	mcp                   MCPController
 	commands              CommandController
 	askUser               AskUserController
+	goals                 GoalController
 	workspaceInfo         os.FileInfo
 	token                 string
 	origins               []string
@@ -141,8 +181,12 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 	if askUser == nil {
 		askUser = defaultAskUserController{core: client, manager: askuser.NewManager(client.DocumentStore())}
 	}
+	goalCtrl := options.Goals
+	if goalCtrl == nil {
+		goalCtrl = defaultGoalController{manager: goals.NewManager(client)}
+	}
 	return &Server{
-		core: client, mcp: options.MCP, commands: options.Commands, askUser: askUser, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
+		core: client, mcp: options.MCP, commands: options.Commands, askUser: askUser, goals: goalCtrl, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),
 		interactiveSessions: make(map[string]int),
 	}, nil

@@ -22,6 +22,7 @@ import (
 	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/ext/workflow/plan"
 )
 
@@ -54,6 +55,7 @@ type Runtime struct {
 	Commands *commands.Manager
 	Toolset  *tools.Toolset
 	AskUser  *askuser.Manager
+	Goals    *goals.Manager
 
 	mcpExt         *mcp.Extension
 	memoryDisabled bool
@@ -175,14 +177,21 @@ func New(cfg Config) (*Runtime, error) {
 			mergedTools = append(mergedTools, reg)
 		}
 	}
+	goalMgr := goals.NewManager(nil)
 	if !overrideNames[askuser.ToolName] {
 		mergedTools = append(mergedTools, askuser.Registration())
+	}
+	for _, reg := range goalMgr.Store().Tools(goalMgr.ActiveRef) {
+		if reg.Tool != nil && !overrideNames[reg.Tool.Definition().Name] {
+			mergedTools = append(mergedTools, reg)
+		}
 	}
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools
 
 	mcpExt := mcp.NewExtension(nil)
-	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{}, plan.Contributor{})
+	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
+	coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), goalMgr)
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
 	}
@@ -206,6 +215,7 @@ func New(cfg Config) (*Runtime, error) {
 		_ = c.Close(context.Background())
 		return nil, err
 	}
+	goalMgr.SetHost(c)
 
 	mcpWorkspace := c.Workspace()
 	if mcpWorkspace == "" {
@@ -255,6 +265,7 @@ func New(cfg Config) (*Runtime, error) {
 		Commands:       cmdMgr,
 		Toolset:        toolset,
 		AskUser:        askuser.NewManager(c.DocumentStore()),
+		Goals:          goalMgr,
 		mcpExt:         mcpExt,
 		memoryDisabled: cfg.Memory.Disabled,
 		mcpServers:     mcp.CloneServers(resolvedServers),
@@ -305,6 +316,55 @@ func (r *Runtime) ImplementPlan(ctx context.Context, sessionID, sourceExecutionI
 		return plan.Implementation{}, errors.New("runtime is unavailable")
 	}
 	return plan.ImplementPlan(ctx, r.Core, sessionID, sourceExecutionID, options)
+}
+
+func (r *Runtime) GetGoal(ctx context.Context, sessionID string) (*goals.Goal, error) {
+	if r == nil || r.Goals == nil {
+		return nil, errors.New("goals manager is unavailable")
+	}
+	return r.Goals.Get(ctx, sessionID)
+}
+
+func (r *Runtime) CreateGoal(ctx context.Context, sessionID string, options goals.CreateOptions) (*goals.Goal, error) {
+	if r == nil || r.Goals == nil {
+		return nil, errors.New("goals manager is unavailable")
+	}
+	return r.Goals.Create(ctx, sessionID, options)
+}
+
+func (r *Runtime) EditGoal(ctx context.Context, sessionID, objective string) (*goals.Goal, error) {
+	if r == nil || r.Goals == nil {
+		return nil, errors.New("goals manager is unavailable")
+	}
+	return r.Goals.Edit(ctx, sessionID, objective)
+}
+
+func (r *Runtime) PauseGoal(ctx context.Context, sessionID string) (*goals.Goal, error) {
+	if r == nil || r.Goals == nil {
+		return nil, errors.New("goals manager is unavailable")
+	}
+	return r.Goals.Pause(ctx, sessionID)
+}
+
+func (r *Runtime) ResumeGoal(ctx context.Context, sessionID string, opts ...goals.ResumeOptions) (*goals.Goal, error) {
+	if r == nil || r.Goals == nil {
+		return nil, errors.New("goals manager is unavailable")
+	}
+	return r.Goals.Resume(ctx, sessionID, opts...)
+}
+
+func (r *Runtime) SetGoalBudget(ctx context.Context, sessionID string, budget *int64) (*goals.Goal, error) {
+	if r == nil || r.Goals == nil {
+		return nil, errors.New("goals manager is unavailable")
+	}
+	return r.Goals.SetBudget(ctx, sessionID, budget)
+}
+
+func (r *Runtime) ClearGoal(ctx context.Context, sessionID string) error {
+	if r == nil || r.Goals == nil {
+		return errors.New("goals manager is unavailable")
+	}
+	return r.Goals.Clear(ctx, sessionID)
 }
 
 // ListCommands lists background and foreground commands for sessionID.

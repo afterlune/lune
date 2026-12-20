@@ -48,12 +48,8 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 		return Session{}, errors.Join(err, cleanupErr)
 	}
 	defer lease.Close()
-	forkCtx, cancelFork := bindExecutionLease(ctx, lease)
+	_, cancelFork := bindExecutionLease(ctx, lease)
 	defer cancelFork()
-	if _, err := c.copyGoal(forkCtx, sessionID, forked.ID); err != nil {
-		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(forkCtx), forked.ID, c.workspace)
-		return Session{}, errors.Join(err, cleanupErr)
-	}
 	return forked, nil
 }
 
@@ -173,14 +169,6 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, cause
 	}
 	profileID := pending.ModelProfile
-	forkedGoal, err := c.copyGoal(forkCtx, sessionID, forkedSession.ID)
-	if err != nil {
-		return rollback(err)
-	}
-	if forkedGoal != nil && pending.GoalID != "" {
-		turnRequest.GoalID, turnRequest.GoalRevision = forkedGoal.ID, forkedGoal.Revision
-		requestJSON, _ = json.Marshal(turnRequest)
-	}
 	if profileID == "" {
 		profileID = saved.Settings.ModelProfile
 	}
@@ -195,19 +183,11 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	for i := range forkedCheckpoint.Invocations {
 		state := agentgraph.RekeyForkState(forkedCheckpoint.Invocations[i].State, newRunID, newExecutionID)
 		state.Execution = pending.Execution
-		if forkedGoal != nil && state.GoalID != "" {
-			state.GoalID, state.GoalRevision = forkedGoal.ID, forkedGoal.Revision
-			state.Goal = goalInstructions(forkedGoal)
-		}
 		forkedCheckpoint.Invocations[i].State = state
 	}
 	if forkedCheckpoint.Final != nil {
 		state := agentgraph.RekeyForkState(*forkedCheckpoint.Final, newRunID, newExecutionID)
 		state.Execution = pending.Execution
-		if forkedGoal != nil && state.GoalID != "" {
-			state.GoalID, state.GoalRevision = forkedGoal.ID, forkedGoal.Revision
-			state.Goal = goalInstructions(forkedGoal)
-		}
 		forkedCheckpoint.Final = &state
 	}
 	if err := c.checkpoints.Create(forkCtx, forkedCheckpoint); err != nil {

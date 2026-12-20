@@ -140,7 +140,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	if err := c.sessions.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
 		return failedRun(err)
 	}
-	ctx = agentruntime.WithTokenBudget(ctx, &executionTokenBudget{store: c.sessions, executionID: taskOptions.ExecutionID, guard: func(ctx context.Context) error { return c.goalBeforeRequest(ctx, sessionID, taskOptions.ExecutionID) }})
+	ctx = agentruntime.WithTokenBudget(ctx, &executionTokenBudget{store: c.sessions, executionID: taskOptions.ExecutionID})
 	if !resume {
 		if err := c.resetTaskUsage(ctx, sessionID); err != nil {
 			return failedRun(err)

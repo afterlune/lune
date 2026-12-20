@@ -26,7 +26,7 @@ func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	}
-	goalExecution := m.run.taskSnapshot.GoalID != "" || m.run.taskSnapshot.AutomaticGoal
+	goalExecution := m.run.goal != nil && m.run.goal.Status == "active"
 	if !goalExecution {
 		if m.run.interruptedExecutions == nil {
 			m.run.interruptedExecutions = make(map[string]struct{})

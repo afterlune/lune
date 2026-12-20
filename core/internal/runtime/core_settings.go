@@ -167,17 +167,7 @@ func (c *Core) SetSessionPermissionMode(ctx context.Context, sessionID string, m
 			return err
 		}
 		// Serialize the saved preference and release of a temporary launch
-		// override with automatic goal admission. Already queued turns stay pinned.
-		c.goalMu.Lock()
-		defer c.goalMu.Unlock()
-		if err := c.setSessionSettingsOwned(ctx, sessionID, settings); err != nil {
-			return err
-		}
-		if config, ok := c.goalSessions[sessionID]; ok {
-			config.PermissionMode = ""
-			c.goalSessions[sessionID] = config
-		}
-		return nil
+		return c.setSessionSettingsOwned(ctx, sessionID, settings)
 	})
 }
 
@@ -393,7 +383,6 @@ func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 		MaxToolRounds: state.MaxToolRounds, Model: state.ModelOverride, ReasoningEffort: state.ReasoningEffort,
 		FastMode: state.FastMode,
 		Goal:     state.Goal, PersonalInstructions: state.PersonalInstructions,
-		GoalID: state.GoalID, GoalRevision: state.GoalRevision, AutomaticGoal: state.AutomaticGoal,
 		ProjectInstructionsReady: state.ProjectInstructionsReady,
 		ProjectInstructions:      append([]agentgraph.ProjectInstruction(nil), state.ProjectInstructions...),
 		ContextWindow:            state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,

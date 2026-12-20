@@ -203,19 +203,8 @@ type SessionSettings = coreruntime.SessionSettings
 type OrchestratorSettings = coreruntime.OrchestratorSettings
 type RoleModel = coreruntime.RoleModel
 type SessionApproval = coreruntime.SessionApproval
-type Goal = coreruntime.Goal
-type GoalStatus = coreruntime.GoalStatus
-type GoalCreateOptions = coreruntime.GoalCreateOptions
-type GoalResumeOptions = coreruntime.GoalResumeOptions
 
 const (
-	GoalActive             = coreruntime.GoalActive
-	GoalPaused             = coreruntime.GoalPaused
-	GoalBlocked            = coreruntime.GoalBlocked
-	GoalBudgetLimited      = coreruntime.GoalBudgetLimited
-	GoalComplete           = coreruntime.GoalComplete
-	EventGoalUpdated       = coreruntime.EventGoalUpdated
-	EventGoalCleared       = coreruntime.EventGoalCleared
 	EventTaskInputInjected = coreruntime.EventTaskInputInjected
 )
 

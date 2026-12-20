@@ -46,20 +46,6 @@ func TestReadmeAPISignatures(t *testing.T) {
 	}
 	defer runtime.Close(ctx)
 
-	// Goal API signatures
-	budget := int64(1000)
-	_, _ = runtime.CreateGoal(ctx, core.GoalCreateOptions{
-		Objective:              "test",
-		TokenBudget:            &budget,
-		NoInteractiveDecisions: false,
-	})
-	_, _ = runtime.GetGoal(ctx)
-	_, _ = runtime.PauseGoal(ctx)
-	_, _ = runtime.ResumeGoal(ctx)
-	_, _ = runtime.EditGoal(ctx, "new objective")
-	_, _ = runtime.SetGoalBudget(ctx, &budget)
-	_ = runtime.ClearGoal(ctx)
-
 	// Queue management signatures
 	input, _ := core.NewTaskInput("test")
 	_ = runtime.CancelQueuedTurn(ctx, "fake-id")

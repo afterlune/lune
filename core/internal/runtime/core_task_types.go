@@ -78,9 +78,6 @@ type TaskRequest struct {
 type TaskState struct {
 	subagent      agentgraph.SubagentModel
 	leaseEpoch    int64
-	GoalID        string     `json:"goalId,omitempty"`
-	GoalRevision  int64      `json:"goalRevision,omitempty"`
-	AutomaticGoal bool       `json:"automaticGoal,omitempty"`
 	Status        TaskStatus `json:"status"`
 	SessionID     string     `json:"sessionId"`
 	TaskID        string     `json:"taskId,omitempty"`

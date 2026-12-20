@@ -11,8 +11,9 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/mcp"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/goalcmd"
@@ -123,6 +124,16 @@ type cliInputEvent struct {
 }
 
 type keyEventWatcher func() (<-chan cliInputEvent, func(), error)
+
+func goalHostForClient(client cliCore) goals.Host {
+	if host, ok := any(client).(goals.Host); ok {
+		return host
+	}
+	if app, ok := client.(coreCLIApplication); ok && app.Core != nil {
+		return app.Core
+	}
+	return nil
+}
 
 func runCoreChatLoop(client cliCore, reader *bufio.Reader, stdout, stderr io.Writer, watchKeys keyEventWatcher) error {
 	return runCoreChatLoopWithOptions(client, reader, stdout, stderr, watchKeys, LaunchOptions{})
@@ -342,7 +353,13 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 				}
 			}
 			command.PermissionMode = permissions.mode
-			if err := handleCoreCLIGoal(runtime, workspace, command, watchKeys, stdout, stderr); err != nil {
+			var goalRT goalcmd.Runtime
+			if mgr, ok := runtime.(goalcmd.Runtime); ok {
+				goalRT = mgr
+			} else if host := goalHostForClient(client); host != nil && sessionID != "" {
+				goalRT = goalcmd.SessionAdapter(goals.NewManager(host), sessionID)
+			}
+			if err := handleCoreCLIGoal(goalRT, runtime, workspace, command, watchKeys, stdout, stderr); err != nil {
 				return err
 			}
 		case line == "/help":
@@ -361,9 +378,15 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			fmt.Fprintln(stdout, "New session")
 		case line == "/plan":
 			if !planMode {
-				if manager, ok := runtime.(goalcmd.Runtime); ok {
-					if goal, err := manager.GetGoal(ctx); err == nil && goal != nil && goal.Status == core.GoalActive {
-						if _, err := manager.PauseGoal(ctx); err != nil {
+				var goalRT goalcmd.Runtime
+				if mgr, ok := runtime.(goalcmd.Runtime); ok {
+					goalRT = mgr
+				} else if host := goalHostForClient(client); host != nil && sessionID != "" {
+					goalRT = goalcmd.SessionAdapter(goals.NewManager(host), sessionID)
+				}
+				if goalRT != nil {
+					if goal, err := goalRT.GetGoal(ctx); err == nil && goal != nil && goal.Status == goals.StatusActive {
+						if _, err := goalRT.PauseGoal(ctx); err != nil {
 							fmt.Fprintln(stderr, "error: pause goal:", err)
 							continue
 						}

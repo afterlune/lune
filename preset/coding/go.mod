@@ -6,6 +6,7 @@ require (
 	github.com/afterlune/lune/core v0.0.0
 	github.com/afterlune/lune/ext/coding v0.0.0
 	github.com/afterlune/lune/ext/mcp v0.0.0
+	github.com/afterlune/lune/ext/team v0.0.0
 	github.com/afterlune/lune/ext/workflow v0.0.0
 )
 
@@ -22,5 +23,6 @@ replace (
 	github.com/afterlune/lune/ext/coding => ../../ext/coding
 	github.com/afterlune/lune/ext/mcp => ../../ext/mcp
 	github.com/afterlune/lune/ext/sandbox => ../../ext/sandbox
+	github.com/afterlune/lune/ext/team => ../../ext/team
 	github.com/afterlune/lune/ext/workflow => ../../ext/workflow
 )

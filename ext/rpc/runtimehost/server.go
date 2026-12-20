@@ -22,6 +22,7 @@ type Options struct {
 	MCP               rpcserver.MCPController
 	Commands          rpcserver.CommandController
 	AskUser           rpcserver.AskUserController
+	Goals             rpcserver.GoalController
 }
 
 // New creates a host for a single Core. A bearer token is required for every connection.
@@ -42,6 +43,6 @@ func NewWithOptions(client *lunecore.Core, token string, options Options) (*Serv
 		maxMode = client.PermissionMode()
 	}
 	return rpcserver.NewWithOptions(client, token, rpcserver.ServerOptions{
-		AllowedOrigins: options.AllowedOrigins, MaxPermissionMode: maxMode, MCP: options.MCP, Commands: options.Commands, AskUser: options.AskUser,
+		AllowedOrigins: options.AllowedOrigins, MaxPermissionMode: maxMode, MCP: options.MCP, Commands: options.Commands, AskUser: options.AskUser, Goals: options.Goals,
 	})
 }

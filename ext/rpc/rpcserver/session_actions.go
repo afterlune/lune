@@ -12,6 +12,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/ext/workflow/plan"
 )
 
@@ -250,34 +251,37 @@ func (c *connection) manageGoal(method string, raw json.RawMessage) (any, *rpcEr
 	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
 	}
-	return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+	return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
+		if c.server.goals == nil {
+			return nil, errors.New("goal controller is unavailable")
+		}
 		switch method {
 		case "goal.get":
-			goal, err := runtime.GetGoal(c.ctx)
+			goal, err := c.server.goals.GetGoal(c.ctx, params.SessionID)
 			return map[string]any{"goal": goal}, err
 		case "goal.create":
 			noInteractive := false
 			if params.NoInteractiveDecisions != nil {
 				noInteractive = *params.NoInteractiveDecisions
 			}
-			return runtime.CreateGoal(c.ctx, core.GoalCreateOptions{
+			return c.server.goals.CreateGoal(c.ctx, params.SessionID, goals.CreateOptions{
 				Objective:              params.Objective,
 				TokenBudget:            params.TokenBudget,
 				NoInteractiveDecisions: noInteractive,
 			})
 		case "goal.pause":
-			return runtime.PauseGoal(c.ctx)
+			return c.server.goals.PauseGoal(c.ctx, params.SessionID)
 		case "goal.resume":
 			if params.NoInteractiveDecisions != nil {
-				return runtime.ResumeGoal(c.ctx, core.GoalResumeOptions{NoInteractiveDecisions: *params.NoInteractiveDecisions})
+				return c.server.goals.ResumeGoal(c.ctx, params.SessionID, goals.ResumeOptions{NoInteractiveDecisions: *params.NoInteractiveDecisions})
 			}
-			return runtime.ResumeGoal(c.ctx)
+			return c.server.goals.ResumeGoal(c.ctx, params.SessionID)
 		case "goal.edit":
-			return runtime.EditGoal(c.ctx, params.Objective)
+			return c.server.goals.EditGoal(c.ctx, params.SessionID, params.Objective)
 		case "goal.setBudget":
-			return runtime.SetGoalBudget(c.ctx, params.TokenBudget)
+			return c.server.goals.SetGoalBudget(c.ctx, params.SessionID, params.TokenBudget)
 		case "goal.clear":
-			err := runtime.ClearGoal(c.ctx)
+			err := c.server.goals.ClearGoal(c.ctx, params.SessionID)
 			return map[string]bool{"cleared": err == nil}, err
 		default:
 			return nil, fmt.Errorf("unknown goal method %q", method)

@@ -137,7 +137,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 			}
 		}
 	}
-	if !request.AutomaticGoal && hasSessionHistory(request.Input) {
+	if hasSessionHistory(request.Input) {
 		input, err := model.NewResponseInput(request.Input)
 		if err != nil {
 			return err

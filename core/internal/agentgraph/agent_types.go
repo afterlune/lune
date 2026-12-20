@@ -155,7 +155,6 @@ type AgentOptions struct {
 	DurableApproval            bool
 	CustomInstructionProvider  bool
 	ProjectInstructionsForTask func(context.Context, State) ([]ProjectInstruction, error)
-	GoalForTask                func(context.Context, State) (string, error)
 	ProjectInstructionsForTool func(context.Context, State, model.OutputFunctionCall) ([]ProjectInstruction, error)
 	// ToolVisible filters registered tools for each model request.
 	ToolVisible           func(string) bool
@@ -244,9 +243,6 @@ type State struct {
 	AllowedTools             []string                     `json:"allowed_tools,omitempty"`
 	ResponseText             *model.ResponseText          `json:"response_text,omitempty"`
 	Goal                     string                       `json:"goal,omitempty"`
-	GoalID                   string                       `json:"goal_id,omitempty"`
-	GoalRevision             int64                        `json:"goal_revision,omitempty"`
-	AutomaticGoal            bool                         `json:"automatic_goal,omitempty"`
 	PersonalInstructions     string                       `json:"personal_instructions,omitempty"`
 	ProjectInstructionsReady bool                         `json:"project_instructions_ready,omitempty"`
 	ProjectInstructions      []ProjectInstruction         `json:"project_instructions,omitempty"`
@@ -337,9 +333,6 @@ type TaskOptions struct {
 	ReasoningEffort          string
 	FastMode                 bool
 	Goal                     string
-	GoalID                   string
-	GoalRevision             int64
-	AutomaticGoal            bool
 	PersonalInstructions     string
 	ProjectInstructionsReady bool
 	ProjectInstructions      []ProjectInstruction

@@ -78,9 +78,6 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 				return
 			}
 		}
-		if c.goalMayContinue(context.Background(), sessionID) {
-			c.scheduleQueueDrain(sessionID)
-		}
 	}()
 	c.mu.RLock()
 	leaseLost := false
@@ -161,19 +158,6 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			return err
 		}
 		if !claimed {
-			enqueued, err := c.enqueueGoalContinuation(ctx, sessionID)
-			if err != nil {
-				c.mu.RLock()
-				closing := c.closed || c.closing
-				c.mu.RUnlock()
-				if closing {
-					return nil
-				}
-				return err
-			}
-			if enqueued {
-				continue
-			}
 			return
 		}
 		c.mu.RLock()
@@ -190,21 +174,6 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			}
 			continue
 		}
-		if err := c.admitGoalExecution(ctx, sessionID, queued.ExecutionID, request); err != nil {
-			if errors.Is(err, errStaleGoal) {
-				goal, _ := c.sessions.Goal(ctx, sessionID)
-				if goal != nil && goal.ID == request.GoalID && goal.Status != GoalActive {
-					if err := c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnPaused); err != nil {
-						return err
-					}
-					return
-				}
-			}
-			if persistErr := c.failQueuedTurn(ctx, queued, err); persistErr != nil {
-				return persistErr
-			}
-			continue
-		}
 		input, err := model.NewResponseInput(request.Input)
 		if err != nil {
 			if persistErr := c.failQueuedTurn(ctx, queued, err); persistErr != nil {
@@ -216,7 +185,6 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		c.mu.Lock()
 		c.executionRuns[queued.ExecutionID] = runDone
 		c.mu.Unlock()
-		goalStarted := time.Now()
 		outcome := c.run(ctx, sessionID, request.MaxToolRounds, request.Model, request.Execution, request.ExecutionOverride, request.PermissionOverride, request.PermissionLimit, request.PlanMode, request.PlanAuthorization, request.NoInteractiveDecisions, request.ResponseText, request.Resume, input, queued.QueueID, queued.ExecutionID)
 		interrupted := c.beginTaskFinish(queued.ExecutionID)
 		if interrupted {
@@ -236,13 +204,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			persistErr = c.commitRunOutcome(persistCtx, queued, outcome)
 			cancel()
-			if persistErr == nil {
-				c.finishGoalExecution(context.WithoutCancel(ctx), sessionID, queued.ExecutionID, outcome.Response, outcome.Err, time.Since(goalStarted))
-			}
 		}
-		c.goalMu.Lock()
-		delete(c.goalRuns, queued.ExecutionID)
-		c.goalMu.Unlock()
 		c.endTaskFinish(queued.ExecutionID)
 		c.mu.Lock()
 		delete(c.executionRuns, queued.ExecutionID)

@@ -19,11 +19,7 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 	if err != nil {
 		return RuntimeState{}, err
 	}
-	goal, err := r.GetGoal(ctx)
-	if err != nil {
-		return RuntimeState{}, err
-	}
-	result := RuntimeState{Task: state, Goal: goal}
+	result := RuntimeState{Task: state}
 	taskSelected := result.Task.Status == TaskRunning
 	for _, item := range queued {
 		result.Queue = append(result.Queue, QueuedTurnState{QueueID: item.QueueID, Position: item.Position, ExecutionID: item.ExecutionID, Status: item.Status, CreatedAt: item.CreatedAt})
@@ -52,7 +48,7 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 				}
 			}
 			if !recoveryQueued {
-				result.Task = TaskState{SessionID: r.sessionID, ExecutionID: pending.ExecutionID, Status: TaskPaused, GoalID: pending.GoalID, GoalRevision: pending.GoalRevision, AutomaticGoal: pending.AutomaticGoal}
+				result.Task = TaskState{SessionID: r.sessionID, ExecutionID: pending.ExecutionID, Status: TaskPaused}
 			}
 		}
 	}
@@ -66,13 +62,6 @@ func (r *SessionRuntime) Interrupt(ctx context.Context, executionID string) (boo
 	}
 	if err := ctx.Err(); err != nil {
 		return false, err
-	}
-	if r.core.goalRun(executionID).ID != "" {
-		_, err := r.pauseGoal(ctx, false, executionID)
-		if errors.Is(err, errStaleGoal) {
-			return false, nil
-		}
-		return err == nil, err
 	}
 	return r.core.interruptExecution(ctx, r.sessionID, executionID)
 }

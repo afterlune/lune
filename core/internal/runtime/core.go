@@ -164,9 +164,6 @@ type Core struct {
 	sessionLocks   map[string]*sessionLockEntry
 
 	mu                  sync.RWMutex
-	goalMu              sync.Mutex
-	goalSessions        map[string]goalSessionConfig
-	goalRuns            map[string]goalExecution
 	eventHubMu          sync.Mutex
 	runtimeConfigMu     sync.RWMutex
 	active              TaskState
@@ -417,9 +414,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		hostExecution:        config.Execution,
 	})
 	c.runtime = agentruntime.NewResponder(checkpoints, callbackLimiter, c.logger)
-	if err := c.registerGoalTools(); err != nil {
-		return nil, err
-	}
 	registry.SetToolEventObserver(c.onToolEvent)
 	registry.SetToolCallController(c.executeToolCall)
 	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)

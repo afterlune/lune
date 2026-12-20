@@ -5,9 +5,16 @@ import (
 	"fmt"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/internal/goalcmd"
 )
+
+func (m *tuiModel) goalManager() *goals.Manager {
+	if m == nil || m.client == nil {
+		return nil
+	}
+	return goals.NewManager(m.client)
+}
 
 type goalActionMsg struct {
 	sessionID         string
@@ -45,7 +52,7 @@ func (m *tuiModel) handleGoalCommand(raw string) (tea.Model, tea.Cmd) {
 			m.addSystemEntry("No goal is set.")
 			return m, nil
 		}
-		if m.run.goal.Status == core.GoalActive {
+		if m.run.goal.Status == goals.StatusActive {
 			m.addSystemEntry("Pause the goal before editing it.")
 			return m, nil
 		}
@@ -62,18 +69,21 @@ func (m *tuiModel) handleGoalCommand(raw string) (tea.Model, tea.Cmd) {
 		subscription = m.startRuntimeEventSubscription(true)
 	}
 	command.PermissionMode = m.permissionMode
-	runtime, sessionID := m.runtime, m.sessionID
+	mgr, sessionID := m.goalManager(), m.sessionID
 	bindingGeneration := m.bindingGeneration
 	action := func() tea.Msg {
-		_, err := goalcmd.Apply(context.Background(), runtime, command, false)
+		if mgr == nil {
+			return goalActionMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, action: command.Action, err: fmt.Errorf("goal manager is unavailable")}
+		}
+		_, err := goalcmd.Apply(context.Background(), goalcmd.SessionAdapter(mgr, sessionID), command, false)
 		return goalActionMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, action: command.Action, err: err}
 	}
 	return m, tea.Batch(subscription, action)
 }
 
 func (m *tuiModel) refreshGoal() {
-	if m.runtime != nil {
-		if goal, err := m.runtime.GetGoal(context.Background()); err == nil {
+	if mgr := m.goalManager(); mgr != nil && m.sessionID != "" {
+		if goal, err := mgr.Get(context.Background(), m.sessionID); err == nil {
 			m.run.goal = goal
 		}
 	}
@@ -114,7 +124,7 @@ func (m *tuiModel) goalFooter() string {
 	if goal.TokenBudget != nil {
 		text += fmt.Sprintf(" %s/%s", formatCompactTokens(goal.TokensUsed), formatCompactTokens(*goal.TokenBudget))
 	}
-	if m.run.running && m.run.taskSnapshot.GoalID == goal.ID {
+	if m.run.running && goal.Status == goals.StatusActive {
 		text += " · esc to pause"
 	} else {
 		text += " · /goal"

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
 )
 
@@ -27,7 +28,7 @@ type subagentStreamState struct {
 // the run.
 type runState struct {
 	spinnerTools     map[string]string
-	goal             *core.Goal
+	goal             *goals.Goal
 	running          bool
 	taskStartedAt    time.Time
 	runningExecution string

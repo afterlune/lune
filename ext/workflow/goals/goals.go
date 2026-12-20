@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/afterlune/lune/core/ext"
@@ -40,14 +41,19 @@ const (
 
 // Goal is a persistent session objective.
 type Goal struct {
-	ID         string    `json:"id"`
-	Revision   int64     `json:"revision"`
-	Objective  string    `json:"objective"`
-	Status     Status    `json:"status"`
-	StopReason string    `json:"stopReason,omitempty"`
-	TokenLimit int64     `json:"tokenLimit,omitempty"`
-	TokensUsed int64     `json:"tokensUsed,omitempty"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	ID              string    `json:"id"`
+	Revision        int64     `json:"revision"`
+	Objective       string    `json:"objective"`
+	Status          Status    `json:"status"`
+	TokenBudget     *int64    `json:"token_budget,omitempty"`
+	TokensUsed      int64     `json:"tokens_used"`
+	CachedTokens    int64     `json:"cached_tokens"`
+	Estimated       bool      `json:"estimated,omitempty"`
+	RunMilliseconds int64     `json:"run_milliseconds"`
+	StopReason      string    `json:"stop_reason,omitempty"`
+	EmptyTurns      int       `json:"empty_turns,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // EventPayload is the JSON payload emitted for goal updated/cleared events.
@@ -76,6 +82,7 @@ var ErrStaleGoal = errors.New("goal revision is stale")
 
 // Store persists session goals through storage.DocumentStore with atomic events.
 type Store struct {
+	mu   sync.RWMutex
 	docs storage.DocumentStore
 }
 
@@ -84,11 +91,32 @@ func NewStore(docs storage.DocumentStore) *Store {
 	return &Store{docs: docs}
 }
 
+// SetDocs replaces the backing DocumentStore in place so existing tool and
+// ContextContributor holders share the updated store.
+func (s *Store) SetDocs(docs storage.DocumentStore) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.docs = docs
+	s.mu.Unlock()
+}
+
+func (s *Store) docStore() storage.DocumentStore {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.docs
+}
+
 func (s *Store) Get(ctx context.Context, sessionID string) (*Goal, error) {
-	if s == nil || s.docs == nil {
+	docs := s.docStore()
+	if docs == nil {
 		return nil, errors.New("goal document store is unavailable")
 	}
-	doc, ok, err := s.docs.GetDocument(ctx, sessionID, Namespace, ActiveKey)
+	doc, ok, err := docs.GetDocument(ctx, sessionID, Namespace, ActiveKey)
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -102,11 +130,12 @@ func (s *Store) Get(ctx context.Context, sessionID string) (*Goal, error) {
 // Mutate applies fn inside a transactional DocumentStore.MutateDocument call
 // with optional idempotency receiptKey and atomic EventExtension emission.
 func (s *Store) Mutate(ctx context.Context, sessionID, receiptKey string, fn func(*Goal) (*Goal, error)) (*Goal, error) {
-	if s == nil || s.docs == nil {
+	docs := s.docStore()
+	if docs == nil {
 		return nil, errors.New("goal document store is unavailable")
 	}
 	var out *Goal
-	_, _, err := s.docs.MutateDocument(ctx, sessionID, Namespace, ActiveKey, receiptKey,
+	_, _, err := docs.MutateDocument(ctx, sessionID, Namespace, ActiveKey, receiptKey,
 		func(current *storage.Document) (*storage.Document, error) {
 			var cur *Goal
 			if current != nil && len(current.Data) > 0 {

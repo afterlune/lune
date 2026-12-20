@@ -11,6 +11,7 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/internal/mcpnotice"
 )
 
@@ -187,10 +188,14 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			m.view.invalidateLive()
 		}
 		return m, nil
-	case core.EventGoalUpdated, core.EventGoalCleared:
-		m.refreshGoal()
-		m.view.invalidateLive()
-		m.updateLayout()
+	case core.EventExtension:
+		if event.Extension != nil {
+			if _, _, ok := goals.DecodeEvent(event.Extension.Extension, event.Extension.Type, event.Extension.Payload); ok {
+				m.refreshGoal()
+				m.view.invalidateLive()
+				m.updateLayout()
+			}
+		}
 		return m, nil
 	case core.EventTaskStarted:
 		execID := event.ExecutionID
@@ -205,7 +210,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			}
 		}
 		queued := queuedIndex >= 0
-		goalTurn := event.GoalID != "" && m.runtime != nil
+		goalTurn := m.run.goal != nil && m.run.goal.Status == goals.StatusActive && m.runtime != nil
 		if queued {
 			m.run.queuedTurns = append(m.run.queuedTurns[:queuedIndex], m.run.queuedTurns[queuedIndex+1:]...)
 			m.roundsCollapsedByUser = false
@@ -235,7 +240,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		nextTask := core.TaskState{
 			TaskID: event.TaskID, ExecutionID: execID, Status: core.TaskRunning, Execution: limits,
-			GoalID: event.GoalID, GoalRevision: event.GoalRevision, AutomaticGoal: event.AutomaticGoal,
 		}
 		if m.runtime != nil {
 			if state, err := m.runtime.State(context.Background()); err == nil && state.Task.ExecutionID == execID {

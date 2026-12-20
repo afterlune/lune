@@ -175,6 +175,7 @@ func run(args []string) error {
 		MCP:               client,
 		Commands:          client,
 		AskUser:           client,
+		Goals:             client,
 	})
 	if err != nil {
 		_ = client.Close(context.Background())

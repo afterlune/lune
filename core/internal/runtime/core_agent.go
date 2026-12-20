@@ -76,16 +76,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			c.onModelRecoveryEvent(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), taskState.SessionID, state, stage, failure)
 		},
 		ProjectInstructionsForTask: c.projectInstructionsForTask,
-		GoalForTask: func(ctx context.Context, state agentgraph.State) (string, error) {
-			goal, err := c.sessions.Goal(ctx, taskState.SessionID)
-			if err != nil {
-				return "", err
-			}
-			if goal == nil || goal.ID != state.GoalID || goal.Revision != state.GoalRevision {
-				return "", errStaleGoal
-			}
-			return goalInstructions(goal), nil
-		},
 		CustomInstructionProvider:  c.instructionProvider != nil,
 		ProjectInstructionsForTool: c.projectInstructionsForTool,
 		ToolReadOnly: func(name string) bool {

@@ -15,6 +15,7 @@ import (
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/preset/coding"
 	"github.com/afterlune/lune/core/tool"
@@ -493,19 +494,19 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	var goalSession sessionSummary
 	decodeResult(t, client.call(t, "session.create", map[string]any{}), &goalSession)
 	budget := int64(50000)
-	var createdGoal core.Goal
+	var createdGoal goals.Goal
 	decodeResult(t, client.call(t, "goal.create", map[string]any{
 		"sessionId": goalSession.ID, "objective": "Initial goal", "tokenBudget": budget,
 	}), &createdGoal)
 	if createdGoal.Objective != "Initial goal" || createdGoal.TokenBudget == nil || *createdGoal.TokenBudget != budget {
 		t.Fatalf("goal.create = %#v", createdGoal)
 	}
-	var pausedGoal core.Goal
+	var pausedGoal goals.Goal
 	decodeResult(t, client.call(t, "goal.pause", map[string]any{"sessionId": goalSession.ID}), &pausedGoal)
-	if pausedGoal.Status != core.GoalPaused {
+	if pausedGoal.Status != goals.StatusPaused {
 		t.Fatalf("goal.pause status = %q", pausedGoal.Status)
 	}
-	var editedGoal core.Goal
+	var editedGoal goals.Goal
 	decodeResult(t, client.call(t, "goal.edit", map[string]any{
 		"sessionId": goalSession.ID, "objective": "Updated goal objective",
 	}), &editedGoal)
@@ -520,7 +521,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 		t.Fatalf("goal.setBudget = %#v", editedGoal.TokenBudget)
 	}
 	var gotGoal struct {
-		Goal *core.Goal `json:"goal"`
+		Goal *goals.Goal `json:"goal"`
 	}
 	decodeResult(t, client.call(t, "goal.get", map[string]any{"sessionId": goalSession.ID}), &gotGoal)
 	if gotGoal.Goal == nil || gotGoal.Goal.Objective != "Updated goal objective" {

@@ -245,7 +245,7 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, pro
 }
 
 func (m *tuiModel) restoreRuntimeSnapshot(state core.RuntimeState) {
-	m.run.goal = state.Goal
+	m.refreshGoal()
 	m.reconcileQueue(state, "")
 	m.pausedCheckpoint = nil
 	m.run.restoreFrom(state.Task)

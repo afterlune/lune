@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
@@ -362,6 +363,66 @@ func (t teamTool) Run(ctx context.Context, args json.RawMessage) publictool.Resu
 		Results []MemberResult `json:"results"`
 	}{RunID: runID, Results: results})
 	return publictool.Result{Output: string(data), Err: err}
+}
+
+// WaitHost abstracts Core's external wait API for async subagent dispatch.
+type WaitHost interface {
+	PendingExternalWaits(ctx context.Context, sessionID string) ([]core.ExternalWaitInfo, error)
+	CompleteExternalWait(ctx context.Context, sessionID, waitID string, result core.ExternalWaitResult) error
+}
+
+// PendingDispatches returns all suspended async delegate_team waits for sessionID.
+func PendingDispatches(ctx context.Context, host WaitHost, sessionID string) ([]DispatchRequest, error) {
+	if host == nil || ctx == nil || sessionID == "" {
+		return nil, errors.New("wait host, context, and session id are required")
+	}
+	waits, err := host.PendingExternalWaits(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var out []DispatchRequest
+	for _, w := range waits {
+		if w.Kind != WaitKindDispatch {
+			continue
+		}
+		var req DispatchRequest
+		if len(w.Metadata) > 0 && json.Unmarshal(w.Metadata, &req) == nil {
+			out = append(out, req)
+		}
+	}
+	return out, nil
+}
+
+// CompleteAsyncDispatch completes a suspended async delegate_team wait by
+// delivering formatted MemberResult output via Core.CompleteExternalWait.
+func CompleteAsyncDispatch(ctx context.Context, host WaitHost, sessionID, dispatchID string, results []MemberResult) error {
+	if host == nil || ctx == nil || sessionID == "" || dispatchID == "" {
+		return errors.New("wait host, context, session id, and dispatch id are required")
+	}
+	waits, err := host.PendingExternalWaits(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	matched := ""
+	for _, w := range waits {
+		if w.Kind == WaitKindDispatch && (w.ID == dispatchID || w.WaitID == dispatchID) {
+			matched = w.ID
+			break
+		}
+	}
+	if matched == "" {
+		return fmt.Errorf("subagent dispatch %q is no longer pending in this session", dispatchID)
+	}
+	encoded, err := json.Marshal(struct {
+		DispatchID string         `json:"dispatch_id"`
+		Results    []MemberResult `json:"results"`
+	}{DispatchID: dispatchID, Results: results})
+	if err != nil {
+		return err
+	}
+	return host.CompleteExternalWait(ctx, sessionID, matched, core.ExternalWaitResult{
+		Output: string(encoded),
+	})
 }
 
 // Unused import guard for storage package reference.

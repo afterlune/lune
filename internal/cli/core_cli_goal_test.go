@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/ext"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/workflow/goals"
 )
 
 type goalCLIProvider struct{ calls atomic.Int32 }
@@ -32,7 +34,8 @@ func (p *goalCLIProvider) StreamResponse(ctx context.Context, request publicmode
 
 func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 	p := &goalCLIProvider{}
-	client, err := core.New(core.Config{Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
+	goalMgr := goals.NewManager(nil)
+	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: goalMgr.Store().Tools(goalMgr.ActiveRef), TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
 		Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}},
 		DefaultProfile: "main",
@@ -40,6 +43,7 @@ func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	goalMgr.SetHost(client)
 	t.Cleanup(func() {
 		if err := client.Close(context.Background()); err != nil {
 			t.Error(err)
@@ -69,7 +73,8 @@ func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 
 func TestCLIGoalPauseAndResume(t *testing.T) {
 	p := &goalCLIProvider{}
-	client, err := core.New(core.Config{Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
+	goalMgr := goals.NewManager(nil)
+	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: goalMgr.Store().Tools(goalMgr.ActiveRef), TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
 		Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}},
 		DefaultProfile: "main",
@@ -77,6 +82,7 @@ func TestCLIGoalPauseAndResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	goalMgr.SetHost(client)
 	t.Cleanup(func() {
 		if err := client.Close(context.Background()); err != nil {
 			t.Error(err)

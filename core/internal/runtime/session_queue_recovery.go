@@ -113,7 +113,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, idErr
 		}
-		resumeRequest := storedTurnRequest{Input: json.RawMessage("null"), Resume: true, GoalID: pending.GoalID, GoalRevision: pending.GoalRevision, AutomaticGoal: pending.AutomaticGoal, PermissionLimit: string(permissionLimit)}
+		resumeRequest := storedTurnRequest{Input: json.RawMessage("null"), Resume: true, PermissionLimit: string(permissionLimit)}
 		if len(executionOverride) == 1 {
 			resumeRequest.Execution, resumeRequest.ExecutionOverride = executionOverride[0], true
 		}

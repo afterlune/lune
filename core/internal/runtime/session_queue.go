@@ -157,17 +157,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	goal, err := c.sessions.Goal(ctx, sessionID)
-	if err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	goalID := ""
-	var goalRevision int64
-	if goal != nil && goal.Status == GoalActive && !request.PlanMode {
-		goalID, goalRevision = goal.ID, goal.Revision
-	}
 	stored := storedTurnRequest{
-		GoalID: goalID, GoalRevision: goalRevision, AutomaticGoal: request.automaticGoal,
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: request.Execution,
 		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
@@ -243,7 +233,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	queuedTurn := storage.QueuedTurn{
 		SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: storedRequest, Status: storage.QueuedTurnQueued,
 	}
-	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: executionID, QueueID: queueID, ParentExecutionID: steeringParentID, Status: TaskQueued, GoalID: goalID, GoalRevision: goalRevision, AutomaticGoal: request.automaticGoal})
+	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: executionID, QueueID: queueID, ParentExecutionID: steeringParentID, Status: TaskQueued})
 	var queued storage.QueuedTurn
 	var duplicateResult []byte
 	var duplicate bool

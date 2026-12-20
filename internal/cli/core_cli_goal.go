@@ -6,19 +6,23 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/afterlune/lune/internal/goalcmd"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/goals"
+	"github.com/afterlune/lune/internal/goalcmd"
 )
 
-type cliGoalRuntime interface {
+type cliGoalEvents interface {
 	cliRuntime
-	goalcmd.Runtime
 	SubscribeEventsWithReplayComplete(context.Context, int64) (<-chan core.Event, error)
 }
 
-func handleCoreCLIGoal(runtime cliRuntime, workspace string, command goalcmd.Command, watchKeys keyEventWatcher, stdout, stderr io.Writer) error {
-	manager, ok := runtime.(cliGoalRuntime)
-	if !ok {
+func handleCoreCLIGoal(manager goalcmd.Runtime, runtime cliRuntime, workspace string, command goalcmd.Command, watchKeys keyEventWatcher, stdout, stderr io.Writer) error {
+	if manager == nil {
+		fmt.Fprintln(stderr, "Goal management is unavailable.")
+		return nil
+	}
+	evRuntime, ok := runtime.(cliGoalEvents)
+	if !ok && (command.Action == "create" || command.Action == "resume") {
 		fmt.Fprintln(stderr, "Goal management is unavailable.")
 		return nil
 	}
@@ -43,7 +47,7 @@ func handleCoreCLIGoal(runtime cliRuntime, workspace string, command goalcmd.Com
 	}
 	// Subscribe before starting work and discard only the completed historical
 	// replay, so resume does not print results from previous goal turns again.
-	events, err := manager.SubscribeEventsWithReplayComplete(ctx, 0)
+	events, err := evRuntime.SubscribeEventsWithReplayComplete(ctx, 0)
 	if err != nil {
 		return err
 	}
@@ -99,10 +103,10 @@ func handleCoreCLIGoal(runtime cliRuntime, workspace string, command goalcmd.Com
 			if event.Kind == core.EventRuntimeStreamFailed {
 				return fmt.Errorf("goal event stream: %s", event.Err)
 			}
-			if event.Kind != core.EventTaskStarted || event.GoalID != goal.ID {
+			if event.Kind != core.EventTaskStarted {
 				continue
 			}
-			result, callErr, interrupted := awaitCoreExecution(ctx, manager, workspace, event.ExecutionID, events, keys, stderr)
+			result, callErr, interrupted := awaitCoreExecution(ctx, runtime, workspace, event.ExecutionID, events, keys, stderr)
 			if err := printCoreTaskResult(stdout, stderr, result.Response, callErr, interrupted); err != nil {
 				return err
 			}
@@ -113,7 +117,7 @@ func handleCoreCLIGoal(runtime cliRuntime, workspace string, command goalcmd.Com
 			if current == nil || current.ID != goal.ID {
 				return nil
 			}
-			if current.Status != core.GoalActive || result.Status == core.TaskPaused || interrupted {
+			if current.Status != goals.StatusActive || result.Status == core.TaskPaused || interrupted {
 				_, err = fmt.Fprintln(stdout, goalcmd.Summary(current))
 				if result.Status == core.TaskPaused {
 					_, _ = fmt.Fprintln(stdout, "Resolve pending decisions, then use /goal resume to continue.")

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/goals"
 )
 
 func newTestCoreClient(t *testing.T) *core.Core {
@@ -50,9 +51,9 @@ func TestTUIGoalPlanModeRestrictions(t *testing.T) {
 func TestTUIGoalEditPrefill(t *testing.T) {
 	client := newTestCoreClient(t)
 	m := newTUIModel(client, nil, "test-sess")
-	m.run.goal = &core.Goal{
+	m.run.goal = &goals.Goal{
 		ID:        "goal-1",
-		Status:    core.GoalPaused,
+		Status:    goals.StatusPaused,
 		Objective: "Refactor database models",
 	}
 
@@ -64,7 +65,7 @@ func TestTUIGoalEditPrefill(t *testing.T) {
 	}
 
 	// Active goal should disallow editing
-	m.run.goal.Status = core.GoalActive
+	m.run.goal.Status = goals.StatusActive
 	m.handleSlashCommand("/goal edit")
 	lastSys := m.entries[len(m.entries)-1].Text
 	if !strings.Contains(lastSys, "Pause the goal before editing it.") {
@@ -79,9 +80,9 @@ func TestTUIGoalFooter(t *testing.T) {
 	}
 
 	budget := int64(100000)
-	m.run.goal = &core.Goal{
+	m.run.goal = &goals.Goal{
 		ID:          "goal-1",
-		Status:      core.GoalActive,
+		Status:      goals.StatusActive,
 		TokensUsed:  15000,
 		TokenBudget: &budget,
 	}
@@ -93,7 +94,6 @@ func TestTUIGoalFooter(t *testing.T) {
 
 	// When running and task matches goal ID
 	m.run.running = true
-	m.run.taskSnapshot.GoalID = "goal-1"
 	footer = m.goalFooter()
 	if !strings.Contains(footer, "esc to pause") {
 		t.Fatalf("expected 'esc to pause' in running footer, got: %s", footer)

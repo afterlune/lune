@@ -53,7 +53,6 @@ const (
 )
 
 type TurnRequest struct {
-	automaticGoal bool
 	// PermissionMode pins this turn to a host-selected mode. Empty uses Core defaults.
 	PermissionMode PermissionMode
 	// PermissionLimit is an optional host-enforced upper bound that remains in
@@ -93,7 +92,6 @@ type QueuedTurnState struct {
 }
 
 type RuntimeState struct {
-	Goal  *Goal             `json:"goal,omitempty"`
 	Task  TaskState         `json:"task"`
 	Queue []QueuedTurnState `json:"queue"`
 }
@@ -141,9 +139,6 @@ type SessionRuntime struct {
 
 type storedTurnRequest struct {
 	Injected               []agentgraph.SteeringInput   `json:"injected,omitempty"`
-	GoalID                 string                       `json:"goal_id,omitempty"`
-	GoalRevision           int64                        `json:"goal_revision,omitempty"`
-	AutomaticGoal          bool                         `json:"automatic_goal,omitempty"`
 	Input                  json.RawMessage              `json:"input"`
 	Model                  string                       `json:"model,omitempty"`
 	MaxToolRounds          int                          `json:"max_tool_rounds,omitempty"`
@@ -210,11 +205,6 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 	c.mu.Unlock()
 	if reconcile {
 		if err := c.reconcileQueuedTurns(c.withSessionLeaseContext(ctx, sessionID), sessionID); err != nil {
-			return nil, err
-		}
-	}
-	if initialize {
-		if err := c.restoreGoal(c.withSessionLeaseContext(ctx, sessionID), sessionID); err != nil {
 			return nil, err
 		}
 	}
