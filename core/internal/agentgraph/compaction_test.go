@@ -129,7 +129,7 @@ func TestAutomaticCompactionSummarizesOlderHistoryWhenToolClearingIsInsufficient
 		t.Fatalf("summary directive missing from the compaction input: %s", mustMarshal(t, requester.requests[0].Input))
 	}
 	for i, request := range requester.requests {
-		if request.Instructions != taskScope {
+		if request.Instructions != "" {
 			t.Errorf("compaction or task request %d: unexpected default instructions %q", i+1, request.Instructions)
 		}
 	}

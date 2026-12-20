@@ -86,7 +86,7 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 		t.Fatalf("model requests = %d, want 2", len(requester.requests))
 	}
 	for i, request := range requester.requests {
-		if request.Instructions != taskScope {
+		if request.Instructions != "" {
 			t.Errorf("round %d: unexpected default instructions %q", i+1, request.Instructions)
 		}
 	}
@@ -379,7 +379,7 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 func TestHandoffRetainsScopeAndSummaryFormat(t *testing.T) {
 	req := model.ModelRequest{Input: model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Review the configuration flow.")})}
 	before := model.EstimateInputTokens(req)
-	req.Instructions = taskScope
+	req.Instructions = "Follow the latest user direction."
 	t.Logf("offline cold first_request_miss_tokens estimate before=%d after=%d", before, model.EstimateInputTokens(req))
 	for _, condense := range []bool{false, true} {
 		for _, ids := range [][]string{nil, {"call_1"}} {

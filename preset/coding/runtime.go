@@ -17,6 +17,8 @@ import (
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/coding/commands"
+	"github.com/afterlune/lune/ext/coding/instructions"
+	"github.com/afterlune/lune/ext/coding/prompt"
 	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
 )
@@ -174,6 +176,10 @@ func New(cfg Config) (*Runtime, error) {
 	coreCfg.Tools = mergedTools
 
 	mcpExt := mcp.NewExtension(nil)
+	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{})
+	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
+		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
+	}
 	exts := slices.Clone(cfg.Extensions)
 	exts = append(exts, toolset)
 	if cmdMgr != nil {

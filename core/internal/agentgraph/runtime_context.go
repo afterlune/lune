@@ -36,10 +36,8 @@ func (s State) ConversationState() ConversationState {
 	return out
 }
 
-const taskScope = "Follow the latest user direction. Keep earlier constraints unless superseded. Answer questions directly. Investigate side issues only when they block the requested outcome. Once verified, report remaining findings and stop. Your plans and suggestions do not authorize more work. Built-in commands run offline by default in workspace and auto. Run ordinary commands directly. For necessary internet access request sandbox_permissions=network with a short justification. If unsure try offline first. Check partial effects before retrying. Read-only permissions require offline commands. Full access already permits networking."
-
 func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) (State, string, error) {
-	systemPrompt := taskScope
+	systemPrompt := ""
 	previous := latestHostMessages(state.History.Items)
 	task := taskInstructions(state.Goal, state.PlanMode)
 	if !state.PlanMode && (strings.HasPrefix(state.HostContext, "Mode: Plan") || strings.HasPrefix(previous[runtimePrefix], "Mode: ")) {
