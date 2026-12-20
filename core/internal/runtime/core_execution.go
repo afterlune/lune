@@ -101,10 +101,6 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 		return failedRun(err)
 	}
 	defer c.endTask(sessionID, taskID, cancelTask)
-	if err := c.commands.OpenScope(taskOptions.ExecutionID, taskCtx); err != nil {
-		return failedRun(err)
-	}
-	defer c.stopCommands(taskOptions.ExecutionID, "")
 	ctx = taskCtx
 	taskState, _ := c.StateForSession(sessionID)
 	ctx, turnSpan := observe.Start(ctx, c.tracer, observe.SpanTurn,
@@ -116,6 +112,12 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{
 		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.runtime.CheckpointID(sessionID),
 		ExecutionID: taskOptions.ExecutionID, AgentID: "lead",
+	})
+	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
+		Kind:        ext.TurnStarted,
+		SessionID:   sessionID,
+		ExecutionID: taskOptions.ExecutionID,
+		Status:      string(TaskRunning),
 	})
 	ctx = runtimepermission.WithSessionPathGrantStore(ctx, runtimepermission.NewSessionPathGrantStore(saved.PathGrants))
 	ctx = runtimepermission.WithSessionApprovalStore(ctx, runtimepermission.NewSessionApprovalStore(saved.Approvals))

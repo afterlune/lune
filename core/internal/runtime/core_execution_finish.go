@@ -41,10 +41,6 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 	explicitlyInterrupted := c.beginTaskFinish(executionID)
 
 	err := runErr
-	cleanupErr := c.stopCommands(executionScopeID, "")
-	if cleanupErr != nil {
-		err = errors.Join(err, ErrTaskPaused, cleanupErr)
-	}
 	pausedByGraph := errors.Is(err, ErrTaskPaused)
 	graphCancelled := errors.Is(err, agentruntime.ErrExecutionCancelled)
 	var question *UserQuestionRequest

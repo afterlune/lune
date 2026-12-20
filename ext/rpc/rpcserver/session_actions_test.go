@@ -20,7 +20,7 @@ import (
 
 func TestDesktopSessionActions(t *testing.T) {
 	provider := &rpcBarrierProvider{tools: make(chan []model.ResponseTool, 1), entered: make(chan struct{}, 4), release: make(chan struct{}, 4), cancelled: make(chan struct{}, 4)}
-	runtimeCore, err := core.New(core.Config{
+	runtimeCore, err := coding.New(coding.Config{Config: core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
 		ModelConfig: &model.Config{
 			Providers: map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
@@ -31,12 +31,12 @@ func TestDesktopSessionActions(t *testing.T) {
 			DefaultProfile: "fixture",
 		},
 		ModelProviders: map[string]model.Provider{"fixture": provider},
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = runtimeCore.Close(context.Background()) })
-	service, err := New(runtimeCore, "test-token")
+	service, err := NewWithOptions(runtimeCore.Core, "test-token", ServerOptions{MCP: runtimeCore, Commands: runtimeCore})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = runtimeCore.Close(context.Background()) })
 
-	service, err := NewWithOptions(runtimeCore.Core, "ext-token", ServerOptions{MCP: runtimeCore})
+	service, err := NewWithOptions(runtimeCore.Core, "ext-token", ServerOptions{MCP: runtimeCore, Commands: runtimeCore})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -95,12 +95,6 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 			return TurnSubmission{}, nil, err
 		}
 	}
-	if agentgraph.IsCommandCompletionWait(pending) {
-		if err := c.admitCommandCompletionRecovery(ctx, sessionID); err != nil {
-			c.mu.Unlock()
-			return TurnSubmission{}, nil, err
-		}
-	}
 	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		c.mu.Unlock()

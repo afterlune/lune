@@ -18,7 +18,6 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/model/cachewire"
-	commandruntime "github.com/afterlune/lune/core/internal/command"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
@@ -30,14 +29,6 @@ import (
 	graph "github.com/afterlune/luneGraph"
 )
 
-type BuiltInToolSet = tool.BuiltInToolSet
-
-const (
-	BuiltInToolsAll  = tool.BuiltInToolsAll
-	BuiltInToolsWeb  = tool.BuiltInToolsWeb
-	BuiltInToolsNone = tool.BuiltInToolsNone
-)
-
 // Config constructs an embedded runtime. ProjectConfig, when supplied, is the
 // complete project configuration and prevents config.json from being read.
 // Without it, project settings are loaded from config.json. ModelConfig and
@@ -45,9 +36,6 @@ const (
 type Config struct {
 	Workspace string
 	StateDir  string
-	// BuiltInTools selects which built-in tools Core registers. The empty
-	// default preserves the full workspace coding + web toolset and requires a workspace.
-	BuiltInTools BuiltInToolSet
 	// ExclusiveState reserves StateDir for an independently managed Core process.
 	ExclusiveState bool
 	// Logger receives structured logs from this Core and its internal components.
@@ -59,12 +47,7 @@ type Config struct {
 	ModelProviders    map[string]publicmodel.Provider
 	ProtocolAdapters []publicmodel.ProtocolAdapter
 	Tools            []publictool.Registration
-	CommandExecutor  publictool.CommandExecutor
-	Commands         CommandOptions
-	// CommandToolchainPaths grants command sandboxes read and execute access to
-	// host-owned toolchain directories. It is intentionally empty by default and
-	// is not loaded from the shared ProjectConfig.
-	CommandToolchainPaths []string
+	CommandExecutor publictool.CommandExecutor
 	// SandboxHelperPath optionally selects the lune-sandbox companion binary.
 	// When empty, Core searches beside the host executable and then PATH.
 	SandboxHelperPath string
@@ -128,23 +111,21 @@ type Config struct {
 }
 
 type runtimeSnapshot struct {
-	models                *model.ProviderCatalog
-	team                  *teamExecutor
-	attachmentLimits      projectconfig.AttachmentLimits
-	taskDefaults          taskSettings
-	executionDefaults     ExecutionOptions
-	personalInstructions  string
-	modelConfig           *publicmodel.Config
-	resolvedModelConfig   model.Config
-	modelProviders        map[string]publicmodel.Provider
-	protocolAdapters      []publicmodel.ProtocolAdapter
-	maxParallelAgents     int
-	commandOutputMaxLines int
-	hostExecution         ExecutionOptions
+	models               *model.ProviderCatalog
+	team                 *teamExecutor
+	attachmentLimits     projectconfig.AttachmentLimits
+	taskDefaults         taskSettings
+	executionDefaults    ExecutionOptions
+	personalInstructions string
+	modelConfig          *publicmodel.Config
+	resolvedModelConfig  model.Config
+	modelProviders       map[string]publicmodel.Provider
+	protocolAdapters     []publicmodel.ProtocolAdapter
+	maxParallelAgents    int
+	hostExecution        ExecutionOptions
 }
 
 type Core struct {
-	commands            *commandruntime.Manager
 	logger              *slog.Logger
 	cacheWire           cachewire.History
 	workspace           string
@@ -201,9 +182,8 @@ type Core struct {
 	executionRuns       map[string]chan struct{}
 	interruptRequests   map[string]bool
 	// finishingExecutions records whether cancellation was accepted before finishing.
-	finishingExecutions   map[string]bool
-	commandToolchainPaths []string
-	queueDrainWG          sync.WaitGroup
+	finishingExecutions map[string]bool
+	queueDrainWG        sync.WaitGroup
 	sessionOps            sync.WaitGroup
 	closed                bool
 	closing               bool
@@ -224,9 +204,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if logger == nil {
 		logger = slog.Default()
 	}
-	if config.Commands.Timeout < 0 || config.Commands.MaxConcurrent < 0 {
-		return nil, errors.New("command limits must not be negative")
-	}
 	if err := validateExecutionOptions(config.Execution); err != nil {
 		return nil, fmt.Errorf("invalid execution defaults: %w", err)
 	}
@@ -240,28 +217,13 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 			return nil, fmt.Errorf("create callback limiter: %w", err)
 		}
 	}
-	switch config.BuiltInTools {
-	case BuiltInToolsAll, BuiltInToolsWeb, BuiltInToolsNone:
-	default:
-		return nil, fmt.Errorf("unsupported BuiltInTools %q", config.BuiltInTools)
-	}
-	hasWorkspace := config.BuiltInTools == BuiltInToolsAll || config.Workspace != ""
+	hasWorkspace := config.Workspace != ""
 	workspace := config.Workspace
 	if hasWorkspace {
-		if workspace == "" {
-			workspace, err = os.Getwd()
-			if err != nil {
-				return nil, fmt.Errorf("get workspace: %w", err)
-			}
-		}
 		workspace, err = filepath.Abs(workspace)
 		if err != nil {
 			return nil, fmt.Errorf("resolve workspace: %w", err)
 		}
-	}
-	config.CommandToolchainPaths, err = normalizeCommandToolchainPaths(config.CommandToolchainPaths)
-	if err != nil {
-		return nil, err
 	}
 	needsDiskState := config.StateDir != "" || config.SessionStore == nil || config.GraphStore == nil || config.LeaseGuard == nil
 	stateDir := config.StateDir
@@ -286,13 +248,9 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		return nil, err
 	}
 	executor, hasExecutor := extensions.executor.Get()
-	if !hasExecutor {
-		executor = tool.DefaultCommandExecutor(config.SandboxHelperPath, config.AllowLocalCommand)
-		if err := extensions.provideDefaultExecutor(executor); err != nil {
-			return nil, err
-		}
+	if hasExecutor {
+		config.CommandExecutor = executor
 	}
-	config.CommandExecutor = executor
 	leaseGuard, _ := extensions.lease.Get()
 	configWorkspace := workspace
 	if !hasWorkspace {
@@ -315,8 +273,8 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	}
 	registry, err := registryFactory(workspace, tool.RegistryOptions{
 		Tools: hostTools, CommandExecutor: executor, StateDir: stateDir, AllowLocalCommands: config.AllowLocalCommand,
-		SandboxHelperPath: config.SandboxHelperPath, CommandToolchainPaths: config.CommandToolchainPaths,
-		ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(), CommandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines, Logger: logger,
+		SandboxHelperPath: config.SandboxHelperPath, ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(),
+		CommandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines, Logger: logger,
 	})
 	if err != nil {
 		return nil, err
@@ -439,28 +397,23 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		turnWaiters:           make(map[string]chan turnResult),
 		executionRuns:         make(map[string]chan struct{}),
 		interruptRequests:     make(map[string]bool),
-		sessionLocks:          make(map[string]*sessionLockEntry),
-		commandToolchainPaths: config.CommandToolchainPaths,
-	}
-	if err := c.configureCommands(config); err != nil {
-		return nil, err
+		sessionLocks: make(map[string]*sessionLockEntry),
 	}
 	attachmentLimits := projectConfig.Attachments
 	team := &teamExecutor{core: c, models: models, tools: registry, scheduler: scheduler}
 	c.configState.Store(&runtimeSnapshot{
-		models:                models,
-		team:                  team,
-		attachmentLimits:      attachmentLimits,
-		taskDefaults:          taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
-		executionDefaults:     executionDefaults,
-		personalInstructions:  config.PersonalInstructions,
-		modelConfig:           config.ModelConfig,
-		resolvedModelConfig:   resolvedModelConfig,
-		modelProviders:        config.ModelProviders,
-		protocolAdapters:      adapters,
-		maxParallelAgents:     config.MaxParallelAgents,
-		commandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines,
-		hostExecution:         config.Execution,
+		models:               models,
+		team:                 team,
+		attachmentLimits:     attachmentLimits,
+		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
+		executionDefaults:    executionDefaults,
+		personalInstructions: config.PersonalInstructions,
+		modelConfig:          config.ModelConfig,
+		resolvedModelConfig:  resolvedModelConfig,
+		modelProviders:       config.ModelProviders,
+		protocolAdapters:     adapters,
+		maxParallelAgents:    config.MaxParallelAgents,
+		hostExecution:        config.Execution,
 	})
 	c.runtime = agentruntime.NewResponder(checkpoints, callbackLimiter, c.logger)
 	if err := c.registerGoalTools(); err != nil {
@@ -545,36 +498,6 @@ func (c *Core) ExecutionDefaults() ExecutionOptions {
 		return ExecutionOptions{}
 	}
 	return snap.executionDefaults
-}
-
-func (c *Core) SetCommandToolchainPaths(paths []string) error {
-	normalized, err := normalizeCommandToolchainPaths(paths)
-	if err != nil {
-		return err
-	}
-	c.mu.Lock()
-	c.commandToolchainPaths = normalized
-	c.mu.Unlock()
-	if c.registry != nil {
-		c.registry.SetCommandToolchainPaths(normalized)
-	}
-	return nil
-}
-
-func (c *Core) CommandToolchainPaths() []string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return append([]string(nil), c.commandToolchainPaths...)
-}
-
-// CommandOutputMaxLines returns the configured optional maximum line count
-// for command output (0 means unlimited lines, bounded by the 64 KB cap).
-func (c *Core) CommandOutputMaxLines() int {
-	snap := c.currentConfig()
-	if snap == nil {
-		return 0
-	}
-	return snap.commandOutputMaxLines
 }
 
 func (c *Core) PermissionProvider() profiles.Provider {

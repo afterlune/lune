@@ -1,6 +1,0 @@
-package tool
-
-import "github.com/afterlune/lune/core/ext"
-
-// Capabilities reports that direct execution enforces no isolation.
-func (DirectCommandExecutor) Capabilities() []ext.Capability { return nil }

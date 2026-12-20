@@ -70,7 +70,6 @@ type PermissionApprovalHandler func(context.Context, PermissionRequest) bool
 // PermissionApprovalDecisionHandler asks the user for an explicit decision (AllowOnce, AllowSession, Deny).
 type PermissionApprovalDecisionHandler func(context.Context, PermissionRequest) ApprovalDecision
 
-type planModeContextKey struct{}
 type durableApprovalContextKey struct{}
 type preapprovedRequestContextKey struct{}
 
@@ -163,19 +162,12 @@ func PermissionModeFromContext(ctx context.Context) PermissionMode {
 
 // WithPlanMode marks whether a tool call executes under Plan mode's read-only constraint.
 func WithPlanMode(ctx context.Context, enabled bool) context.Context {
-	if ctx == nil || !enabled {
-		return ctx
-	}
-	return context.WithValue(ctx, planModeContextKey{}, true)
+	return publictool.WithPlanMode(ctx, enabled)
 }
 
 // PlanModeFromContext reports whether Plan mode's read-only constraint is active.
 func PlanModeFromContext(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	enabled, _ := ctx.Value(planModeContextKey{}).(bool)
-	return enabled || resolvedMode(ctx) == PermissionModeReadOnly
+	return publictool.PlanModeFromContext(ctx) || resolvedMode(ctx) == PermissionModeReadOnly
 }
 
 type permissionDisposition uint8

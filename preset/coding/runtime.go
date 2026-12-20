@@ -1,10 +1,8 @@
-// Package coding composes the Lune microkernel with externalized coding
-// extensions (currently MCP, with coding tools, workflow, and team composed
-// here as they move out of core).
 package coding
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,14 +12,24 @@ import (
 	"sync"
 
 	"github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/coding/commands"
+	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
 )
 
 // Config configures a coding Runtime.
 type Config struct {
 	core.Config
+	// BuiltInTools selects which built-in coding/web tools Toolset registers.
+	BuiltInTools tools.BuiltInToolSet
+	// Commands configures background and foreground command execution limits.
+	Commands tool.CommandOptions
+	// CommandToolchainPaths grants command sandboxes read-only access to host toolchains.
+	CommandToolchainPaths []string
 	// MCPServers overrides ProjectConfig.MCPServers when non-nil.
 	MCPServers map[string]mcp.ServerConfig
 	// Memory controls the default engram MCP server.
@@ -34,10 +42,13 @@ type Config struct {
 	CredentialStorage mcp.CredentialStorage
 }
 
-// Runtime embeds *core.Core and owns the externalized MCP manager lifecycle.
+// Runtime embeds *core.Core and owns the externalized coding tools, command
+// manager, and MCP manager lifecycles.
 type Runtime struct {
 	*core.Core
-	MCP *mcp.Manager
+	MCP      *mcp.Manager
+	Commands *commands.Manager
+	Toolset  *tools.Toolset
 
 	mcpExt         *mcp.Extension
 	memoryDisabled bool
@@ -45,10 +56,41 @@ type Runtime struct {
 	mcpServers     map[string]mcp.ServerConfig
 }
 
-// New constructs a Core runtime wired with the MCP extension.
+type commandLifecycleExt struct {
+	manager *commands.Manager
+}
+
+func (e commandLifecycleExt) Name() string           { return "lune.coding.commands" }
+func (e commandLifecycleExt) Install(ext.Host) error { return nil }
+func (e commandLifecycleExt) Close(ctx context.Context) error {
+	if e.manager == nil {
+		return nil
+	}
+	return e.manager.Close(ctx)
+}
+
+type commandScopeObserver struct {
+	manager *commands.Manager
+}
+
+func (o commandScopeObserver) OnTurnEvent(_ context.Context, event ext.TurnLifecycleEvent) {
+	if o.manager == nil || event.ExecutionID == "" {
+		return
+	}
+	switch event.Kind {
+	case ext.TurnStarted:
+		_ = o.manager.OpenScope(event.ExecutionID, context.Background())
+	case ext.TurnFinished, ext.TurnPaused:
+		_ = o.manager.StopScope(context.Background(), event.ExecutionID, "")
+	}
+}
+
+// New constructs a Core runtime wired with coding tools, command management,
+// and the MCP extension.
 //
-// Any storage extension supplied in cfg.Extensions stays ahead of the MCP
-// extension so Core's LIFO close shuts down MCP before storage and locks.
+// Any storage extension supplied in cfg.Extensions stays ahead of the command,
+// toolset, and MCP extensions so Core's LIFO close shuts down MCP, commands,
+// and toolset before storage and locks.
 func New(cfg Config) (*Runtime, error) {
 	var rawServers map[string]mcp.ServerConfig
 	if cfg.MCPServers != nil {
@@ -58,12 +100,98 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	resolvedServers := mcp.ResolveServers(rawServers, cfg.Memory.Disabled)
 
-	mcpExt := mcp.NewExtension(nil)
 	coreCfg := cfg.Config
-	coreCfg.Extensions = append(slices.Clone(cfg.Extensions), mcpExt)
+	workspace := coreCfg.Workspace
+	if cfg.BuiltInTools == tools.BuiltInToolsAll && workspace == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("get workspace: %w", err)
+		}
+		workspace = wd
+		coreCfg.Workspace = wd
+	}
+
+	executor := coreCfg.CommandExecutor
+	if executor == nil {
+		executor = tools.DefaultCommandExecutor()
+		coreCfg.CommandExecutor = executor
+	}
+
+	var imageMaxBytes int64
+	var commandOutputMaxLines int
+	if cfg.ProjectConfig != nil {
+		imageMaxBytes = cfg.ProjectConfig.Attachments.ImageMaxBytes()
+		commandOutputMaxLines = cfg.ProjectConfig.Runtime.CommandOutputMaxLines
+	}
+
+	toolset, err := tools.NewToolset(tools.ToolsetOptions{
+		Workspace:             workspace,
+		StateDir:              coreCfg.StateDir,
+		BuiltIns:              cfg.BuiltInTools,
+		CommandExecutor:       executor,
+		SandboxHelperPath:     coreCfg.SandboxHelperPath,
+		CommandToolchainPaths: cfg.CommandToolchainPaths,
+		AllowLocalCommands:    coreCfg.AllowLocalCommand,
+		ImageMaxBytes:         imageMaxBytes,
+		CommandOutputMaxLines: commandOutputMaxLines,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var cmdMgr *commands.Manager
+	if cfg.BuiltInTools == tools.BuiltInToolsAll {
+		var cmdStore commands.Store
+		if coreCfg.SessionStore != nil {
+			cmdStore = commands.NewDocumentStore(coreCfg.SessionStore, "")
+		} else {
+			cmdStore = commands.NewDocumentStore(storageMemory.NewSessionStore(), "")
+		}
+		cmdMgr, err = commands.New(context.Background(), cmdStore, executor, cfg.Commands, nil)
+		if err != nil {
+			_ = toolset.Close(context.Background())
+			return nil, err
+		}
+		toolset.SetCommandManager(cmdMgr)
+		coreCfg.BeforeFinalizeHooks = append(slices.Clone(coreCfg.BeforeFinalizeHooks), commands.NewFinalizeHook(cmdMgr))
+		coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), commandScopeObserver{manager: cmdMgr})
+	}
+
+	// Merge coding tools ahead of caller-supplied overrides (deduplicating by name).
+	overrideNames := make(map[string]bool, len(coreCfg.Tools))
+	for _, reg := range coreCfg.Tools {
+		if reg.Tool != nil {
+			overrideNames[reg.Tool.Definition().Name] = true
+		}
+	}
+	mergedTools := make([]tool.Registration, 0, len(toolset.Registrations())+len(coreCfg.Tools))
+	for _, reg := range toolset.Registrations() {
+		if reg.Tool != nil && !overrideNames[reg.Tool.Definition().Name] {
+			mergedTools = append(mergedTools, reg)
+		}
+	}
+	mergedTools = append(mergedTools, coreCfg.Tools...)
+	coreCfg.Tools = mergedTools
+
+	mcpExt := mcp.NewExtension(nil)
+	exts := slices.Clone(cfg.Extensions)
+	exts = append(exts, toolset)
+	if cmdMgr != nil {
+		exts = append(exts, commandLifecycleExt{manager: cmdMgr})
+	}
+	exts = append(exts, mcpExt)
+	coreCfg.Extensions = exts
 
 	c, err := core.New(coreCfg)
 	if err != nil {
+		if cmdMgr != nil {
+			_ = cmdMgr.Close(context.Background())
+		}
+		_ = toolset.Close(context.Background())
+		return nil, err
+	}
+	if err := c.SetPermissionMode(core.PermissionWorkspace); err != nil {
+		_ = c.Close(context.Background())
 		return nil, err
 	}
 
@@ -112,10 +240,60 @@ func New(cfg Config) (*Runtime, error) {
 	return &Runtime{
 		Core:           c,
 		MCP:            mgr,
+		Commands:       cmdMgr,
+		Toolset:        toolset,
 		mcpExt:         mcpExt,
 		memoryDisabled: cfg.Memory.Disabled,
 		mcpServers:     mcp.CloneServers(resolvedServers),
 	}, nil
+}
+
+// ListCommands lists background and foreground commands for sessionID.
+func (r *Runtime) ListCommands(ctx context.Context, sessionID string) ([]tool.CommandInfo, error) {
+	if r == nil || r.Commands == nil {
+		return nil, nil
+	}
+	return r.Commands.List(ctx, sessionID, "")
+}
+
+// ReadCommand reads bounded output from a command owned by sessionID.
+func (r *Runtime) ReadCommand(ctx context.Context, sessionID, id string, opts tool.CommandReadOptions) (tool.CommandOutput, error) {
+	if r == nil || r.Commands == nil {
+		return tool.CommandOutput{}, errors.New("command manager is unavailable")
+	}
+	return r.Commands.Read(ctx, sessionID, id, "", "", opts)
+}
+
+// StopCommand stops a command owned by sessionID.
+func (r *Runtime) StopCommand(ctx context.Context, sessionID, id string) (tool.CommandOutput, error) {
+	if r == nil || r.Commands == nil {
+		return tool.CommandOutput{}, errors.New("command manager is unavailable")
+	}
+	return r.Commands.Stop(ctx, sessionID, id, "", "")
+}
+
+// CommandToolchainPaths returns the active normalized command toolchain paths.
+func (r *Runtime) CommandToolchainPaths() []string {
+	if r == nil || r.Toolset == nil {
+		return nil
+	}
+	return r.Toolset.CommandToolchainPaths()
+}
+
+// SetCommandToolchainPaths validates and updates command sandbox toolchain paths.
+func (r *Runtime) SetCommandToolchainPaths(paths []string) error {
+	if r == nil || r.Toolset == nil {
+		return errors.New("coding toolset is unavailable")
+	}
+	return r.Toolset.SetCommandToolchainPaths(paths)
+}
+
+// CommandOutputMaxLines returns the active optional maximum line count for command output.
+func (r *Runtime) CommandOutputMaxLines() int {
+	if r == nil || r.Toolset == nil {
+		return 0
+	}
+	return r.Toolset.CommandOutputMaxLines()
 }
 
 // MCPServers returns the status of every configured MCP server.
@@ -164,7 +342,7 @@ func (r *Runtime) OpenMCPURL(serverName, target string) error {
 	return r.MCP.OpenElicitationURL(serverName, target)
 }
 
-// ReloadProjectConfig reloads Core configuration and applies MCP server/limit changes.
+// ReloadProjectConfig reloads Core configuration and applies coding-tool and MCP updates.
 func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectConfig, personalInstructions string) (core.ConfigReloadResult, error) {
 	if r == nil || r.Core == nil {
 		return core.ConfigReloadResult{}, errors.New("runtime is unavailable")
@@ -172,6 +350,10 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	res, err := r.Core.ReloadProjectConfig(ctx, project, personalInstructions)
 	if err != nil {
 		return res, err
+	}
+	if r.Toolset != nil {
+		r.Toolset.SetImageMaxBytes(project.Attachments.ImageMaxBytes())
+		r.Toolset.SetCommandOutputMaxLines(project.Runtime.CommandOutputMaxLines)
 	}
 	if r.MCP == nil {
 		return res, nil
@@ -294,3 +476,5 @@ func mcpServerMapsEqual(a, b map[string]mcp.ServerConfig) bool {
 	}
 	return reflect.DeepEqual(a, b)
 }
+
+var _ = json.RawMessage{}

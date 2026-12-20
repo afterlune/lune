@@ -29,13 +29,13 @@ import (
 )
 
 const (
-	CommandRunning     = coreruntime.CommandRunning
-	CommandStopping    = coreruntime.CommandStopping
-	CommandSucceeded   = coreruntime.CommandSucceeded
-	CommandFailed      = coreruntime.CommandFailed
-	CommandCancelled   = coreruntime.CommandCancelled
-	CommandTimedOut    = coreruntime.CommandTimedOut
-	CommandInterrupted = coreruntime.CommandInterrupted
+	CommandRunning     = publictool.CommandRunning
+	CommandStopping    = publictool.CommandStopping
+	CommandSucceeded   = publictool.CommandSucceeded
+	CommandFailed      = publictool.CommandFailed
+	CommandCancelled   = publictool.CommandCancelled
+	CommandTimedOut    = publictool.CommandTimedOut
+	CommandInterrupted = publictool.CommandInterrupted
 )
 
 const (
@@ -154,22 +154,14 @@ var (
 	ErrUserInteractionUnsupported = coreruntime.ErrUserInteractionUnsupported
 )
 
-type BuiltInToolSet = coreruntime.BuiltInToolSet
-
-const (
-	BuiltInToolsAll  = coreruntime.BuiltInToolsAll
-	BuiltInToolsWeb  = coreruntime.BuiltInToolsWeb
-	BuiltInToolsNone = coreruntime.BuiltInToolsNone
-)
-
 type ApprovalRequest = coreruntime.ApprovalRequest
 type AttachmentLimits = coreruntime.AttachmentLimits
 type BudgetReason = coreruntime.BudgetReason
-type CommandInfo = coreruntime.CommandInfo
-type CommandOptions = coreruntime.CommandOptions
-type CommandOutput = coreruntime.CommandOutput
-type CommandReadOptions = coreruntime.CommandReadOptions
-type CommandStatus = coreruntime.CommandStatus
+type CommandInfo = publictool.CommandInfo
+type CommandOptions = publictool.CommandOptions
+type CommandOutput = publictool.CommandOutput
+type CommandReadOptions = publictool.CommandReadOptions
+type CommandStatus = publictool.CommandStatus
 type Config = coreruntime.Config
 type Capability = coreruntime.Capability
 type ConfigReloadResult = coreruntime.ConfigReloadResult
@@ -347,12 +339,17 @@ type UserQuestionDraftResponse = coreruntime.UserQuestionDraftResponse
 type UserQuestionAnswer = coreruntime.UserQuestionAnswer
 type UserQuestionRequest = coreruntime.UserQuestionRequest
 
-// New constructs a Core runtime with tools. Callers supply model protocol
-// adapters (for example via adapters/model.WithOverrides) and optional
-// extensions (for example ext/mcp) in Config.
+// New constructs a Core microkernel runtime with only the generic tool
+// registry (select_tool_category) and caller-supplied Tools/Extensions.
+// Callers supply model protocol adapters (for example via adapters/model)
+// and domain toolsets (for example preset/coding or ext/coding/tools).
 func New(config Config) (*Core, error) {
-	return coreruntime.NewWithRegistry(config, func(workspace string, opts ...runtimetool.RegistryOptions) (*runtimetool.Registry, error) {
-		return runtimetool.NewRegistryWithBuiltIns(workspace, config.BuiltInTools, opts...)
+	return coreruntime.NewWithRegistry(config, func(_ string, opts ...runtimetool.RegistryOptions) (*runtimetool.Registry, error) {
+		var tools []runtimetool.ToolRegistration
+		if len(opts) > 0 {
+			tools = opts[0].Tools
+		}
+		return runtimetool.NewRegistry(tools...)
 	})
 }
 

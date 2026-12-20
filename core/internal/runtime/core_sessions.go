@@ -181,12 +181,6 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 			return errors.New("cannot delete a session while queued work is starting")
 		}
 	}
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 35*time.Second)
-	cleanupErr := c.commands.StopSession(cleanupCtx, sessionID)
-	cleanupCancel()
-	if cleanupErr != nil {
-		return cleanupErr
-	}
 	// Remove the session row last so interrupted cleanup can be retried.
 	if _, err := c.GetSession(ctx, sessionID); err != nil {
 		return err

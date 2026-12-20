@@ -35,8 +35,12 @@ func stubProtocolAdapter(protocol string) publicmodel.ProtocolAdapter {
 }
 
 func New(config Config) (*Core, error) {
-	return NewWithRegistry(config, func(workspace string, opts ...tool.RegistryOptions) (*tool.Registry, error) {
-		return tool.NewRegistryWithBuiltIns(workspace, config.BuiltInTools, opts...)
+	return NewWithRegistry(config, func(_ string, opts ...tool.RegistryOptions) (*tool.Registry, error) {
+		var tools []tool.ToolRegistration
+		if len(opts) > 0 {
+			tools = opts[0].Tools
+		}
+		return tool.NewRegistry(tools...)
 	})
 }
 

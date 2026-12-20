@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,19 +25,11 @@ func (r *Registry) Run(ctx context.Context, name string, arguments json.RawMessa
 	return r.runWithInterceptors(ctx, registeredTool, callIDFromContext(ctx), name, arguments, metadata)
 }
 
-// executionFingerprint binds a session approval to the workspace, permission mode,
-// shell, toolchains, and sandbox state that produced it.
+// executionFingerprint binds a session approval to the permission provider and
+// optional tool-supplied implementation fingerprint.
 func (r *Registry) executionFingerprint(registeredTool Tool, mode PermissionMode) string {
-	workspace := ""
-	if r.workspaceRoot != nil && r.workspaceRoot.root != nil {
-		workspace = r.workspaceRoot.root.Name()
-	}
-	var toolchains []string
-	if commandTool, ok := registeredTool.(CommandTool); ok {
-		toolchains = commandTool.CommandToolchainPaths
-	}
-	fingerprint := ComputeExecutionFingerprint(workspace, string(mode), executionShell(), toolchains, IsSandboxDisabled(r.allowLocalCommands))
-	if identified, ok := registeredTool.(interface{ ExecutionFingerprint() string }); ok {
+	fingerprint := ComputeExecutionFingerprint("", string(mode), executionShell(), nil, false)
+	if identified, ok := registeredTool.(publictool.FingerprintTool); ok {
 		if implementation := identified.ExecutionFingerprint(); implementation != "" {
 			fingerprint += ";implementation=" + implementation
 		}
@@ -55,15 +46,16 @@ func executionShell() string {
 }
 
 type preparedToolAuth struct {
-	name              string
-	tool              Tool
-	metadata          model.ToolMetadata
-	permissions       *permissionSettings
-	ctx               context.Context
-	request           PermissionRequest
-	pathGrant         *publictool.PathGrant
-	arguments         json.RawMessage
-	commandBackground bool
+	name        string
+	tool        Tool
+	authTool    publictool.AuthorizableTool
+	metadata    model.ToolMetadata
+	permissions *permissionSettings
+	ctx         context.Context
+	request     PermissionRequest
+	prep        publictool.AuthorizationPrep
+	pathGrant   *publictool.PathGrant
+	arguments   json.RawMessage
 }
 
 func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, arguments json.RawMessage) (preparedToolAuth, error) {
@@ -74,12 +66,7 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	registeredTool, exists := r.tools[name]
 	metadata := r.toolMetadata[name]
 	permissions := r.permissions
-	fallbackTool := r.mcpDefaults[name].tool
-	nativeControl, _ := fallbackTool.(CommandControlTool)
-	pathPolicy, _ := registeredTool.(PathAccessTool)
-	if builtInPolicy, ok := fallbackTool.(PathAccessTool); ok {
-		pathPolicy = builtInPolicy
-	}
+	fallbackTool := r.overrideDefaults[name].tool
 	r.mu.RUnlock()
 	if ctx.Value(streamReadKey{}) == true && !validStreamRead(registeredTool, metadata, arguments) {
 		return preparedToolAuth{}, ErrDeferStreamRead
@@ -94,176 +81,77 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	}
 	mode := executionMode(profile)
 	ctx = context.WithValue(ctx, resolvedModeKey{}, mode)
-	ctx = context.WithValue(ctx, commandPolicyKey{}, permissions.provider)
+	if cp, ok := permissions.provider.(publictool.CommandPolicy); ok {
+		ctx = publictool.WithCommandPolicy(ctx, cp)
+	}
 	if mode == PermissionModeReadOnly {
 		ctx = WithPlanMode(ctx, true)
 	}
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return preparedToolAuth{}, fmt.Errorf("tool %q is currently unavailable", name)
 	}
-	// Command IDs issued by the built-in backend remain usable after an MCP
-	// override reconnects. Check ownership before selecting the original backend.
-	if _, native := registeredTool.(CommandControlTool); !native && nativeControl.Manager != nil &&
-		nativeControl.authorizeCommand(ctx, arguments) == nil {
-		registeredTool = nativeControl
+	// An overridden built-in tool may reclaim calls for state it already owns
+	// (for example, a command ID started before an override activated).
+	if fallbackOwner, ok := fallbackTool.(publictool.FallbackOwnerTool); ok && fallbackOwner.OwnsCall(ctx, arguments) {
+		registeredTool = fallbackTool
 	}
-	var (
-		commandRequest    commandArguments
-		destructiveReason string
-		commandBackground bool
-	)
-	if metadata.PermissionClass == model.ToolPermissionCommand {
-		_, builtin := registeredTool.(CommandTool)
-		if builtin {
-			if err := decodeArguments(arguments, &commandRequest); err != nil {
-				return preparedToolAuth{}, fmt.Errorf("invalid command arguments: %w", err)
-			}
-		}
-		if builtin || json.Unmarshal(arguments, &commandRequest) == nil {
-			commandBackground = commandRequest.Background
-			if commandRequest.Command != "" {
-				if reason := commandPolicy(ctx).ExtremeDangerCommandReason(commandRequest.Command); reason != "" {
-					return preparedToolAuth{}, &publictool.ExecutionBlockerError{Tool: name, Reason: "command matches a blocked dangerous pattern: " + reason}
-				}
-				destructiveReason = commandPolicy(ctx).DestructiveConfirmReason(commandRequest.Command)
-			}
+	authTool, _ := registeredTool.(publictool.AuthorizableTool)
+	if authTool == nil {
+		if fallbackAuth, ok := fallbackTool.(publictool.AuthorizableTool); ok {
+			authTool = fallbackAuth
 		}
 	}
-	if control, ok := registeredTool.(CommandControlTool); ok {
-		if err := control.authorizeCommand(ctx, arguments); err != nil {
-			return preparedToolAuth{}, err
-		}
-	}
-	var pathGrant *publictool.PathGrant
-	if pathPolicy != nil {
-		grant, err := pathPolicy.PathAccessRequest(ctx, arguments)
+	var prep publictool.AuthorizationPrep
+	if authTool != nil {
+		var err error
+		prep, err = authTool.PrepareAuthorization(ctx, arguments, string(mode), PlanModeFromContext(ctx))
 		if err != nil {
 			return preparedToolAuth{}, err
 		}
-		pathGrant = grant
-		if err := r.checkFileToolBoundary(ctx, arguments, metadata); err != nil {
-			return preparedToolAuth{}, err
+		if prep.PlanReadOnlyShell {
+			ctx = publictool.WithPlanReadOnlyShell(ctx, true)
 		}
 	}
-	var planSandboxUnavailableReason string
-	if PlanModeFromContext(ctx) && metadata.PermissionClass == model.ToolPermissionCommand {
-		if _, isControl := registeredTool.(CommandControlTool); !isControl {
-			cmdTool, isCmdTool := registeredTool.(CommandTool)
-			if !isCmdTool || !cmdTool.supportsReadOnlySandbox() {
-				planSandboxUnavailableReason = fmt.Sprintf("tool %q requires an active OS read-only, network-isolated sandbox in Plan mode", name)
-			} else {
-				ctx = publictool.WithPlanReadOnlyShell(ctx, true)
-			}
-		}
-	}
-	fingerprint := r.executionFingerprint(registeredTool, profileName)
-	permissionRequest := PermissionRequest{profileName: string(profileName),
-		Tool: name, AgentID: model.AgentIDFromContext(ctx), Arguments: append(json.RawMessage(nil), arguments...), Metadata: metadata,
-		PathGrant:                    pathGrant,
+	fingerprint := r.executionFingerprint(registeredTool, profileName) + prep.ExtraFingerprint
+	permissionRequest := PermissionRequest{
+		profileName:                  string(profileName),
+		Tool:                         name,
+		AgentID:                      model.AgentIDFromContext(ctx),
+		Arguments:                    append(json.RawMessage(nil), arguments...),
+		Metadata:                     metadata,
+		PathGrant:                    prep.PathGrant,
 		Fingerprint:                  fingerprint,
-		RequireExplicitConfirmation:  destructiveReason != "",
-		PlanSandboxUnavailableReason: planSandboxUnavailableReason,
-	}
-	// Only native readers enforce credential pruning. Keep third-party grants
-	// and cross-session output access behind the existing approval boundary.
-	switch registeredTool.(type) {
-	case ReadFileTool, ReadImageTool, ListDirTool, GlobTool, GrepTool:
-		if pathGrant != nil && pathGrant.Access == publictool.PathRead {
-			raw, err := extractTargetPathArgument(arguments)
-			spill := canonicalizeExistingOrMissing(toolOutputDir())
-			permissionRequest.ordinaryHostRead = err == nil && spill != "" &&
-				!pathWithin("/proc", pathGrant.Path) && !pathWithin("/sys", pathGrant.Path) && !pathWithin("/dev", pathGrant.Path) &&
-				!pathWithin(filepath.Clean(toolOutputDir()), filepath.Clean(raw)) &&
-				!pathWithin(spill, pathGrant.Path) && !pathWithin(pathGrant.Path, spill)
-		}
-	}
-	if cmd, ok := registeredTool.(CommandTool); ok && metadata.PermissionClass == model.ToolPermissionCommand {
-		switch commandRequest.SandboxPermissions {
-		case "", "default":
-		case "network":
-			if PlanModeFromContext(ctx) || publictool.PlanReadOnlyShell(ctx) || mode == PermissionModeReadOnly {
-				return preparedToolAuth{}, &publictool.ExecutionBlockerError{Tool: name, Reason: "sandbox_denied: network is unavailable in Plan or read-only mode"}
-			}
-			if strings.TrimSpace(commandRequest.Justification) == "" {
-				return preparedToolAuth{}, errors.New("network access requires justification")
-			}
-			permissionRequest.networkCommand = true
-			permissionRequest.Fingerprint += ";network=requested"
-		default:
-			return preparedToolAuth{}, errors.New("unknown sandbox_permissions")
-		}
-		if reporter, ok := cmd.Executor.(interface{ Capabilities() []string }); ok && slices.Contains(reporter.Capabilities(), "sandbox-policy") {
-			permissionRequest.offlineCommand = !permissionRequest.networkCommand && mode == PermissionModeWorkspace
-		} else if mode != PermissionModeFullAccess {
-			return preparedToolAuth{}, errors.New("restricted commands require an OS sandbox")
-		}
-	}
-	if destructiveReason != "" {
-		if mode == PermissionModeReadOnly {
-			permissionRequest.Reason = "Irreversible destructive commands are not allowed in read-only mode: " + destructiveReason
-		} else if PlanModeFromContext(ctx) {
-			permissionRequest.Reason = "Irreversible destructive commands are not allowed in Plan mode: " + destructiveReason
-		} else {
-			permissionRequest.Reason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason
-		}
+		RequireExplicitConfirmation:  prep.RequireExplicitConfirmation,
+		PlanSandboxUnavailableReason: prep.PlanSandboxUnavailableReason,
+		Reason:                       prep.Reason,
+		ordinaryHostRead:             prep.OrdinaryHostRead,
+		offlineCommand:               prep.OfflineCommand,
+		networkCommand:               prep.NetworkCommand,
 	}
 	return preparedToolAuth{
-		name:              name,
-		tool:              registeredTool,
-		metadata:          metadata,
-		permissions:       permissions,
-		ctx:               ctx,
-		request:           permissionRequest,
-		pathGrant:         pathGrant,
-		arguments:         arguments,
-		commandBackground: commandBackground,
+		name:        name,
+		tool:        registeredTool,
+		authTool:    authTool,
+		metadata:    metadata,
+		permissions: permissions,
+		ctx:         ctx,
+		request:     permissionRequest,
+		prep:        prep,
+		pathGrant:   prep.PathGrant,
+		arguments:   arguments,
 	}, nil
 }
 
 func (r *Registry) finalizeAuthorizedContext(p preparedToolAuth) (context.Context, error) {
 	ctx := p.ctx
-	if cmdTool, isCmdTool := p.tool.(CommandTool); isCmdTool {
-		if PlanModeFromContext(ctx) {
-			ctx = publictool.WithPlanReadOnlyShell(ctx, true)
-		}
-		workspace := cmdTool.Workspace
-		if cmdTool.workspace != nil && cmdTool.workspace.root != nil {
-			if resolved, err := cmdTool.workspace.resolvedPath(); err == nil {
-				workspace = resolved
-			}
-		} else if resolved, err := canonicalWorkspace(workspace); err == nil {
-			workspace = resolved
-		}
-		policy, err := buildEffectiveCommandSandboxPolicy(
-			ctx,
-			workspace,
-			firstNonEmptyString(cmdTool.StateDir, r.stateDir),
-			cmdTool.ProtectedPaths,
-			cmdTool.CommandToolchainPaths,
-			cmdTool.supportsReadOnlySandbox(),
-		)
-		if err != nil {
-			if publictool.NoInteractiveDecisions(ctx) {
-				return ctx, &publictool.ExecutionBlockerError{Tool: p.name, Reason: err.Error()}
-			}
-			return ctx, err
-		}
-		if p.request.networkCommand && !policy.ReadOnlyWorkspace {
-			policy.Network = true
-		}
-		ctx = withEffectiveSandboxPolicy(ctx, policy)
-	}
 	if p.pathGrant != nil {
 		ctx = WithApprovedPathGrant(ctx, *p.pathGrant)
 	}
-	if p.metadata.PermissionClass == model.ToolPermissionCommand && publictool.NoInteractiveDecisions(ctx) {
-		var request struct {
-			Command string `json:"command"`
-		}
-		if json.Unmarshal(p.arguments, &request) == nil && request.Command != "" {
-			if commandPolicy(ctx).HighRiskCommandReason(request.Command) != "" && !commandApproved(request.Command, publictool.PlanAuthorizationFromContext(ctx).ApprovedHighRiskCommands) {
-				return ctx, &publictool.ExecutionBlockerError{Tool: p.name, Reason: "high-risk command is not individually approved in the plan"}
-			}
+	if p.authTool != nil {
+		var err error
+		ctx, err = p.authTool.FinalizeAuthorization(ctx, p.arguments, p.prep)
+		if err != nil {
+			return ctx, err
 		}
 	}
 	return ctx, nil
@@ -283,25 +171,8 @@ func validStreamRead(t Tool, m model.ToolMetadata, args json.RawMessage) bool {
 	if m.PermissionClass != model.ToolPermissionWorkspaceRead || !m.ReadOnly {
 		return false
 	}
-	switch t.(type) {
-	case ReadFileTool:
-		_, _, _, err := parseReadFileArgs(args)
-		return err == nil
-	case ReadImageTool:
-		_, err := parseReadImageArgs(args)
-		return err == nil
-	case ListDirTool:
-		_, _, err := parseListDirArgs(args)
-		return err == nil
-	case GlobTool:
-		_, _, _, err := parseGlobArgs(args)
-		return err == nil
-	case GrepTool:
-		_, _, _, err := parseGrepArgs(args)
-		return err == nil
-	default:
-		return false
-	}
+	sr, ok := t.(publictool.StreamReadableTool)
+	return ok && sr.ValidStreamRead(args)
 }
 
 func (r *Registry) streamReadAllowed(ctx context.Context, p preparedToolAuth) bool {
@@ -397,7 +268,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	}
 	metadata, _ := r.ToolMetadata(call.Name)
 	skipBudget := false
-	if sb, ok := registeredTool.(selfBudgetedTool); ok && sb.selfBudgetsOutput() {
+	if sb, ok := registeredTool.(publictool.SelfBudgetedTool); ok && sb.SelfBudgetsOutput() {
 		skipBudget = true
 	}
 	execute := func() (model.InputFunctionCallOutput, error) {
@@ -507,7 +378,7 @@ func (r *Registry) IsConcurrencySafeCall(ctx context.Context, call model.OutputF
 	r.mu.RLock()
 	registeredTool, exists := r.tools[call.Name]
 	metadata := r.toolMetadata[call.Name]
-	fallbackTool := r.mcpDefaults[call.Name].tool
+	fallbackTool := r.overrideDefaults[call.Name].tool
 	r.mu.RUnlock()
 	if !exists || !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return false
@@ -539,7 +410,7 @@ func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.Out
 	}
 	ctx = r.contextWithPermissionMode(ctx, call.Name)
 	prepared, err := r.prepareToolAuthorization(ctx, call.Name, json.RawMessage(call.Arguments))
-	if err != nil || prepared.commandBackground {
+	if err != nil || prepared.prep.Background {
 		return false
 	}
 	if ctx.Value(streamReadKey{}) == true {
@@ -585,35 +456,6 @@ func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool,
 	return next(ctx, inv)
 }
 
-func (r *Registry) checkFileToolBoundary(ctx context.Context, arguments json.RawMessage, metadata model.ToolMetadata) error {
-	if r == nil {
-		return nil
-	}
-	var workspace string
-	if r.workspaceRoot != nil && r.workspaceRoot.root != nil {
-		workspace = r.workspaceRoot.root.Name()
-	}
-	rawPath, err := extractTargetPathArgument(arguments)
-	if err != nil {
-		return nil
-	}
-	kind := pathFile
-	if metadata.PermissionClass == model.ToolPermissionWorkspaceRead && rawPath == "" {
-		kind = pathDirectory
-	}
-	targetAbs, err := resolveRequestedFileTarget(workspace, rawPath, kind)
-	if err != nil {
-		return nil
-	}
-	if metadata.PermissionClass == model.ToolPermissionWorkspaceWrite {
-		protected := r.currentProtectedPaths(workspace).FileWrite
-		if matched, ok := IsProtectedWriteTarget(targetAbs, protected); ok {
-			return protectedWriteError(rawPath, matched)
-		}
-	}
-	return nil
-}
-
 func firstNonEmptyString(values ...string) string {
 	for _, value := range values {
 		if value != "" {
@@ -621,10 +463,6 @@ func firstNonEmptyString(values ...string) string {
 		}
 	}
 	return ""
-}
-
-type selfBudgetedTool interface {
-	selfBudgetsOutput() bool
 }
 
 func toolCallOutput(ctx context.Context, callID string, result Result, skipBudget bool) (model.InputFunctionCallOutput, bool, int) {

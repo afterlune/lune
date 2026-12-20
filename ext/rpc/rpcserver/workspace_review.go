@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/core/workspacereview"
+	"github.com/afterlune/lune/ext/coding/workspacereview"
 	coremodel "github.com/afterlune/lune/core/model"
 )
 

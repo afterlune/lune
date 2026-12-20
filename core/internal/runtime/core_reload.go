@@ -85,35 +85,29 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		AutoCompactThreshold: resolvedProject.Runtime.AutoCompactThreshold,
 	}
 	attachmentsChanged := prev.attachmentLimits != resolvedProject.Attachments
-	commandOutputMaxLinesChanged := prev.commandOutputMaxLines != resolvedProject.Runtime.CommandOutputMaxLines
 	configChanged := !reflect.DeepEqual(prev.resolvedModelConfig, nextModelConfig) ||
 		prev.taskDefaults != nextTaskDefaults ||
 		prev.executionDefaults != executionDefaults ||
 		prev.personalInstructions != personalInstructions ||
-		attachmentsChanged ||
-		commandOutputMaxLinesChanged
+		attachmentsChanged
 
 	next := &runtimeSnapshot{
-		models:                models,
-		team:                  &teamExecutor{core: c, models: models, tools: c.registry, scheduler: c.subagentScheduler},
-		attachmentLimits:      resolvedProject.Attachments,
-		taskDefaults:          nextTaskDefaults,
-		executionDefaults:     executionDefaults,
-		personalInstructions:  personalInstructions,
-		modelConfig:           prev.modelConfig,
-		resolvedModelConfig:   nextModelConfig,
-		modelProviders:        prev.modelProviders,
-		protocolAdapters:      prev.protocolAdapters,
-		maxParallelAgents:     prev.maxParallelAgents,
-		commandOutputMaxLines: resolvedProject.Runtime.CommandOutputMaxLines,
-		hostExecution:         prev.hostExecution,
+		models:               models,
+		team:                 &teamExecutor{core: c, models: models, tools: c.registry, scheduler: c.subagentScheduler},
+		attachmentLimits:     resolvedProject.Attachments,
+		taskDefaults:         nextTaskDefaults,
+		executionDefaults:    executionDefaults,
+		personalInstructions: personalInstructions,
+		modelConfig:          prev.modelConfig,
+		resolvedModelConfig:  nextModelConfig,
+		modelProviders:       prev.modelProviders,
+		protocolAdapters:     prev.protocolAdapters,
+		maxParallelAgents:    prev.maxParallelAgents,
+		hostExecution:        prev.hostExecution,
 	}
 
 	if attachmentsChanged && c.registry != nil {
 		c.registry.SetImageMaxBytes(resolvedProject.Attachments.ImageMaxBytes())
-	}
-	if commandOutputMaxLinesChanged && c.registry != nil {
-		c.registry.SetCommandOutputMaxLines(resolvedProject.Runtime.CommandOutputMaxLines)
 	}
 
 	if configChanged {

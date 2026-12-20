@@ -7,6 +7,7 @@ require (
 	charm.land/bubbletea/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.0.6
 	github.com/afterlune/lune/core v0.1.4-0.20261209134515-8e905d1baabe
+	github.com/afterlune/lune/ext/coding v0.0.0
 	github.com/afterlune/lune/ext/mcp v0.0.0
 	github.com/afterlune/lune/preset/coding v0.0.0
 	github.com/atotto/clipboard v0.1.4
@@ -52,6 +53,7 @@ require (
 )
 
 replace (
+	github.com/afterlune/lune/ext/coding => ./ext/coding
 	github.com/afterlune/lune/ext/mcp => ./ext/mcp
 	github.com/afterlune/lune/preset/coding => ./preset/coding
 )

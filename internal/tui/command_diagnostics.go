@@ -91,8 +91,8 @@ func (m *tuiModel) renderStatusTable() string {
 			formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens)))
 	}
 
-	if m.runtime != nil {
-		if cmds, err := m.runtime.ListCommands(context.Background()); err == nil && len(cmds) > 0 {
+	if m.commands != nil && m.sessionID != "" {
+		if cmds, err := m.commands.ListCommands(context.Background(), m.sessionID); err == nil && len(cmds) > 0 {
 			active := 0
 			for _, c := range cmds {
 				if c.Status.Active() {
@@ -268,8 +268,8 @@ func (m *tuiModel) renderContextDiagnostics() string {
 
 	// 6. Background Processes
 	lines = append(lines, "\n**Background Processes:**")
-	if m.runtime != nil {
-		if cmds, err := m.runtime.ListCommands(context.Background()); err == nil {
+	if m.commands != nil && m.sessionID != "" {
+		if cmds, err := m.commands.ListCommands(context.Background(), m.sessionID); err == nil {
 			active := 0
 			for _, c := range cmds {
 				if c.Status.Active() {

@@ -139,8 +139,6 @@ type TeamExecutor interface {
 type AgentOptions struct {
 	LoadSteeringInputs         func(context.Context, string, bool) ([]SteeringInput, error)
 	AcknowledgeSteeringInputs  func(context.Context, string, []SteeringInput) ([]SteeringInput, error)
-	ActiveCommands             func(State) bool
-	StopCommands               func(State) error
 	ID                         string
 	Name                       string
 	Logger                     *slog.Logger
@@ -225,7 +223,6 @@ type ContextCompactionEvent struct {
 // codecs preserve typed and unknown multimodal input items.
 type State struct {
 	Subagent                SubagentModel        `json:"subagent_model,omitzero"`
-	CommandFinalizeAttempts int                  `json:"command_finalize_attempts,omitempty"`
 	ModelFailure            *publicmodel.Failure `json:"model_failure,omitempty"`
 	RunID                   string               `json:"run_id,omitempty"`
 	// ExecutionID is stable across resume attempts and namespaces tool calls.

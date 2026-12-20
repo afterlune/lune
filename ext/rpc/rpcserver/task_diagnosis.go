@@ -190,9 +190,12 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string, history
 	if err != nil {
 		return diagnosisEvidence{}, nil, err
 	}
-	commands, err := runtime.ListCommands(c.ctx)
-	if err != nil {
-		return diagnosisEvidence{}, nil, err
+	var commands []core.CommandInfo
+	if c.server.commands != nil {
+		commands, err = c.server.commands.ListCommands(c.ctx, sessionID)
+		if err != nil {
+			return diagnosisEvidence{}, nil, err
+		}
 	}
 
 	filteredEvents := make([]diagnosisEvent, 0, len(events))
@@ -238,7 +241,7 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string, history
 	}
 	logs := make([]diagnosisCommandLog, 0, len(selectedCommands))
 	for _, command := range selectedCommands {
-		output, readErr := runtime.ReadCommand(c.ctx, command.ID, core.CommandReadOptions{})
+		output, readErr := c.server.commands.ReadCommand(c.ctx, sessionID, command.ID, core.CommandReadOptions{})
 		row := diagnosisCommandLog{Command: command.Command, Status: string(command.Status), ExitCode: command.ExitCode}
 		if readErr != nil {
 			row.Error = truncateRunes(readErr.Error(), 800)

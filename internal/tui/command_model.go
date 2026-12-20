@@ -127,7 +127,11 @@ func (m *tuiModel) handleToolchainsCommand(parts []string) (tea.Model, tea.Cmd) 
 	}
 	switch subcmd {
 	case "", "list":
-		current := m.client.CommandToolchainPaths()
+		if m.toolchains == nil {
+			m.addSystemEntry("Command toolchain configuration is unavailable.")
+			return m, nil
+		}
+		current := m.toolchains.CommandToolchainPaths()
 		if len(current) == 0 {
 			m.addSystemEntry("No command toolchains configured for this workspace. Use `/toolchains detect` or `/toolchains refresh`.")
 			return m, nil
@@ -166,7 +170,11 @@ func (m *tuiModel) handleToolchainsCommand(parts []string) (tea.Model, tea.Cmd) 
 			m.addSystemEntry("Failed to save toolchains to user settings: " + err.Error() + "\nCore authorization unchanged. Fix user settings and run `/toolchains refresh` again.")
 			return m, nil
 		}
-		if err := m.client.SetCommandToolchainPaths(roots); err != nil {
+		if m.toolchains == nil {
+			m.addSystemEntry("Command toolchain configuration is unavailable.")
+			return m, nil
+		}
+		if err := m.toolchains.SetCommandToolchainPaths(roots); err != nil {
 			m.addSystemEntry("Saved toolchains to user settings, but Core rejected them: " + err.Error())
 			return m, nil
 		}

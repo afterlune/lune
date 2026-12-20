@@ -19,11 +19,11 @@ const (
 )
 
 func (m *tuiModel) openProcessPicker(mode processPickerMode) (tea.Model, tea.Cmd) {
-	if m.runtime == nil {
+	if m.commands == nil || m.sessionID == "" {
 		m.addSystemEntry("Background process management unavailable (no active session runtime).")
 		return m, nil
 	}
-	commands, err := m.runtime.ListCommands(context.Background())
+	commands, err := m.commands.ListCommands(context.Background(), m.sessionID)
 	if err != nil {
 		m.addSystemEntry("Failed to list background processes: " + err.Error())
 		return m, nil
@@ -100,7 +100,7 @@ func (m *tuiModel) handlePsCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 
 	ctx := context.Background()
-	commands, err := m.runtime.ListCommands(ctx)
+	commands, err := m.commands.ListCommands(ctx, m.sessionID)
 	if err != nil {
 		m.addSystemEntry("Failed to list background processes: " + err.Error())
 		return m, nil
@@ -151,7 +151,7 @@ func (m *tuiModel) handleStopCommand(parts []string) (tea.Model, tea.Cmd) {
 
 	target := strings.ToLower(parts[1])
 	ctx := context.Background()
-	commands, err := m.runtime.ListCommands(ctx)
+	commands, err := m.commands.ListCommands(ctx, m.sessionID)
 	if err != nil {
 		m.addSystemEntry("Failed to list processes: " + err.Error())
 		return m, nil
@@ -175,7 +175,7 @@ func (m *tuiModel) handleStopCommand(parts []string) (tea.Model, tea.Cmd) {
 			if len(shortID) > 8 {
 				shortID = shortID[:8]
 			}
-			if _, err := m.runtime.StopCommand(ctx, cmd.ID); err != nil {
+			if _, err := m.commands.StopCommand(ctx, m.sessionID, cmd.ID); err != nil {
 				failed = append(failed, shortID+": "+err.Error())
 				continue
 			}
@@ -215,7 +215,7 @@ func (m *tuiModel) handleStopCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 
 	match := matches[0]
-	if _, err := m.runtime.StopCommand(ctx, match.ID); err != nil {
+	if _, err := m.commands.StopCommand(ctx, m.sessionID, match.ID); err != nil {
 		m.addSystemEntry("Failed to stop process: " + err.Error())
 		return m, nil
 	}
@@ -250,7 +250,7 @@ func (m *tuiModel) handleLogsCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 
 	ctx := context.Background()
-	commands, err := m.runtime.ListCommands(ctx)
+	commands, err := m.commands.ListCommands(ctx, m.sessionID)
 	if err != nil {
 		m.addSystemEntry("Failed to list processes: " + err.Error())
 		return m, nil
@@ -282,7 +282,7 @@ func (m *tuiModel) handleLogsCommand(parts []string) (tea.Model, tea.Cmd) {
 	}
 
 	match := matches[0]
-	out, err := m.runtime.ReadCommand(ctx, match.ID, core.CommandReadOptions{})
+	out, err := m.commands.ReadCommand(ctx, m.sessionID, match.ID, core.CommandReadOptions{})
 	if err != nil {
 		m.addSystemEntry("Failed to read process output: " + err.Error())
 		return m, nil

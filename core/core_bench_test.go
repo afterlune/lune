@@ -23,7 +23,6 @@ func benchConfig(t testing.TB, workspace, stateDir string) core.Config {
 		ModelProviders: map[string]model.Provider{
 			provider.Name(): provider,
 		},
-		Memory: core.MemoryConfig{Disabled: true},
 	}
 }
 
@@ -114,7 +113,6 @@ func BenchmarkQuestionDraftSave(b *testing.B) {
 		ModelProviders: map[string]model.Provider{
 			provider.Name(): provider,
 		},
-		Memory: core.MemoryConfig{Disabled: true},
 	}
 
 	c, err := core.New(cfg)

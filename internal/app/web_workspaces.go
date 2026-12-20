@@ -242,17 +242,16 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	}
 
 	coreCfg := core.Config{
-		Workspace:             canonical,
-		StateDir:              stateDir,
-		ExclusiveState:        !s.sharedState,
-		Logger:                slog.Default(),
-		PersonalInstructions:  hostPersonalInstructions(projectConfig.MCPServers, true),
-		SandboxHelperPath:     findSandboxHelper(),
-		ProjectConfig:         &projectConfig,
-		CommandToolchainPaths: toolchainRoots,
-		ProtocolAdapters:      modeladapters.Adapters(),
-		CommandExecutor:       sandboxexec.SandboxedCommandExecutor{HelperPath: findSandboxHelper()},
-		Require:               map[string][]core.Capability{"exec.command": {"sandbox-policy"}},
+		Workspace:            canonical,
+		StateDir:             stateDir,
+		ExclusiveState:       !s.sharedState,
+		Logger:               slog.Default(),
+		PersonalInstructions: hostPersonalInstructions(projectConfig.MCPServers, true),
+		SandboxHelperPath:    findSandboxHelper(),
+		ProjectConfig:        &projectConfig,
+		ProtocolAdapters:     modeladapters.Adapters(),
+		CommandExecutor:      sandboxexec.SandboxedCommandExecutor{HelperPath: findSandboxHelper()},
+		Require:              map[string][]core.Capability{"exec.command": {"sandbox-policy"}},
 	}
 	newCore := s.newCore
 	var sqlStore *sqlite.Store
@@ -267,7 +266,10 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		coreCfg.GraphStore = sqlStore.Graph()
 		coreCfg.LeaseGuard = sqlStore
 		coreCfg.Extensions = append(coreCfg.Extensions, sqlStore.Extension())
-		mcpRT, err = coding.New(coding.Config{Config: coreCfg})
+		mcpRT, err = coding.New(coding.Config{
+			Config:                coreCfg,
+			CommandToolchainPaths: toolchainRoots,
+		})
 		if err != nil {
 			_ = sqlStore.Close()
 			return core.Workspace{}, nil, err
@@ -292,6 +294,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	var mcpCtrl runtimehost.Options
 	if mcpRT != nil {
 		mcpCtrl.MCP = mcpRT
+		mcpCtrl.Commands = mcpRT
 	}
 	host, err := runtimehost.NewWithOptions(client, s.token, mcpCtrl)
 	if err != nil {

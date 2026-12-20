@@ -72,23 +72,18 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if len(calls) == 0 {
 		state.FinalResponse = response
 		if state.TeamBranch {
-			state.CommandFinalizeAttempts = 0
 			return a.finishAgent(state)
 		}
-		activeCommands := a.options.ActiveCommands != nil && a.options.ActiveCommands(state)
 		if a.options.LoadSteeringInputs != nil {
-			inputs, loadErr := a.options.LoadSteeringInputs(ctx, state.ExecutionID, !activeCommands)
+			inputs, loadErr := a.options.LoadSteeringInputs(ctx, state.ExecutionID, true)
 			if loadErr != nil {
 				return a.failTask(state, fmt.Errorf("load steering inputs before final response: %w", loadErr))
 			}
 			if len(inputs) > 0 {
 				state.PendingSteeringInputs = inputs
-				state.SteeringFinalizing = !activeCommands
+				state.SteeringFinalizing = true
 				return graph.To(state, modelNode), nil
 			}
-		}
-		if activeCommands {
-			return a.deferCommandCompletion(ctx, state)
 		}
 		if len(a.options.BeforeFinalizeHooks) > 0 {
 			identity := publictool.CallIdentityFromContext(ctx)
@@ -132,7 +127,6 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 				}
 			}
 		}
-		state.CommandFinalizeAttempts = 0
 		return a.finishAgent(state)
 	}
 	if state.MaxToolRounds > 0 && state.ToolRounds >= state.MaxToolRounds {
@@ -151,7 +145,6 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		}
 		return a.finishAgent(state)
 	}
-	state.CommandFinalizeAttempts = 0
 	state.RoundInvocationIDs = true
 	state.PendingCalls = calls
 	state.PendingIndex = 0

@@ -41,17 +41,27 @@ type MCPController interface {
 	ReadMCPResource(context.Context, *core.SessionRuntime, string, string) (*model.ResponseInput, error)
 }
 
+// CommandController exposes externalized background/foreground command
+// inspection and control to the RPC server.
+type CommandController interface {
+	ListCommands(ctx context.Context, sessionID string) ([]core.CommandInfo, error)
+	ReadCommand(ctx context.Context, sessionID, id string, opts core.CommandReadOptions) (core.CommandOutput, error)
+	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)
+}
+
 type ServerOptions struct {
 	// AllowedOrigins adds browser origins allowed to connect cross-origin.
 	// The WebSocket request host is always allowed.
 	AllowedOrigins    []string
 	MaxPermissionMode core.PermissionMode
 	MCP               MCPController
+	Commands          CommandController
 }
 
 type Server struct {
 	core                  *core.Core
 	mcp                   MCPController
+	commands              CommandController
 	workspaceInfo         os.FileInfo
 	token                 string
 	origins               []string
@@ -94,7 +104,7 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 	}
 	initialPermissionMode = core.PermissionMode(initial)
 	return &Server{
-		core: client, mcp: options.MCP, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
+		core: client, mcp: options.MCP, commands: options.Commands, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),
 		interactiveSessions: make(map[string]int),
 	}, nil

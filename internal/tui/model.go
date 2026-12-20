@@ -33,6 +33,8 @@ type tuiModel struct {
 	connectionScreen *connectionScreen
 	client           *core.Core
 	mcp              MCPController
+	commands         CommandController
+	toolchains       ToolchainController
 	runtime          *core.SessionRuntime
 	workspace        string
 	sessionID        string

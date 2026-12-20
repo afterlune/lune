@@ -44,7 +44,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
-	activeCommands, stopCommands := c.commandHooks()
 	team := snap.team
 	if taskState.subagent.Profile != "" && team != nil {
 		scoped := *team
@@ -53,7 +52,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 	}
 	agent, err := agentgraph.NewWithOptions(requester, c.registry, agentgraph.AgentOptions{
 		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
-		Logger: c.logger, ActiveCommands: activeCommands, StopCommands: stopCommands,
+		Logger:              c.logger,
 		Tracer:              c.tracer,
 		BeforeFinalizeHooks: c.beforeFinalizeHooks,
 		ContextContributors: c.contextContributors,
@@ -108,7 +107,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			c.onModelStreamForTask(currentTask, state.AgentID, state.AgentName, state.ModelProfile, state.Provider, activeModel, event)
 		},
 		OnBranchStarted: func(ctx context.Context, state agentgraph.State) {
-			c.commands.OpenAgent(state.ExecutionID, state.AgentID)
 			identity := publictool.CallIdentityFromContext(ctx)
 			c.emitWithContext(ctx, Event{Kind: EventAgentStarted, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 				AgentID: state.AgentID, AgentName: state.AgentName, AgentRole: "worker", TeamRunID: state.TeamRunID,

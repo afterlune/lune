@@ -104,7 +104,7 @@ func hostToolRegistrations(registrations []publictool.Registration, startup, mcp
 			return nil, fmt.Errorf("%w: tool is nil", publictool.ErrInvalidTool)
 		}
 		definition := registration.Tool.Definition()
-		if !mcpOverride && (definition.Name == "command_status" || definition.Name == "command_stop" || (definition.Name == "command" && !startup)) {
+		if !mcpOverride && !startup && (definition.Name == "command_status" || definition.Name == "command_stop" || definition.Name == "command") {
 			return nil, fmt.Errorf("%w: tool name is reserved: %s", publictool.ErrInvalidTool, definition.Name)
 		}
 		if !registration.Metadata.Valid() {

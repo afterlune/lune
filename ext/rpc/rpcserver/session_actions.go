@@ -324,21 +324,27 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 	if params.Cursor < 0 || params.WaitMs < 0 || params.WaitMs > 5000 {
 		return nil, &rpcError{Code: -32602, Message: "cursor must be non-negative and waitMs must be between 0 and 5000"}
 	}
-	return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+	return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
+		if c.server.commands == nil {
+			if method == "command.list" {
+				return []core.CommandInfo{}, nil
+			}
+			return nil, errors.New("command manager is unavailable")
+		}
 		switch method {
 		case "command.list":
-			commands, err := runtime.ListCommands(c.ctx)
+			commands, err := c.server.commands.ListCommands(c.ctx, params.SessionID)
 			if commands == nil {
 				commands = []core.CommandInfo{}
 			}
 			return commands, err
 		case "command.read":
-			return runtime.ReadCommand(c.ctx, params.CommandID, core.CommandReadOptions{
+			return c.server.commands.ReadCommand(c.ctx, params.SessionID, params.CommandID, core.CommandReadOptions{
 				Cursor: params.Cursor,
 				Wait:   time.Duration(params.WaitMs) * time.Millisecond,
 			})
 		case "command.stop":
-			return runtime.StopCommand(c.ctx, params.CommandID)
+			return c.server.commands.StopCommand(c.ctx, params.SessionID, params.CommandID)
 		default:
 			return nil, fmt.Errorf("unknown command method %q", method)
 		}

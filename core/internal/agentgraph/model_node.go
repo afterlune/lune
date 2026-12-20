@@ -2,7 +2,6 @@ package agentgraph
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 
@@ -37,11 +36,6 @@ func taskInstructions(goal string, planMode bool) string {
 }
 
 func (a *Agent) failTask(state State, err error) (graph.Transition[State], error) {
-	if state.TeamBranch && a.options.StopCommands != nil {
-		if cleanupErr := a.options.StopCommands(state); cleanupErr != nil {
-			return graph.Transition[State]{}, errors.Join(err, cleanupErr)
-		}
-	}
 	state.TaskError = err.Error()
 	if state.TeamBranch {
 		state.TeamError = err.Error()
@@ -59,11 +53,6 @@ func (a *Agent) nextModelTransition(state State) graph.Transition[State] {
 }
 
 func (a *Agent) finishAgent(state State) (graph.Transition[State], error) {
-	if state.TeamBranch && a.options.StopCommands != nil {
-		if err := a.options.StopCommands(state); err != nil {
-			return graph.Transition[State]{}, err
-		}
-	}
 	if !state.TeamBranch {
 		a.options.CacheWire.LogSummary(context.Background(), a.options.Logger)
 		return graph.EndExecution(state), nil

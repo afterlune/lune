@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -31,23 +30,15 @@ type Registry struct {
 	categories      map[string]model.ToolCategory
 	categoryOrder   []string
 	uncategorized   int
-	groups          map[string][]string
-	mcpDefaults     map[string]mcpDefaultTool
-	eventObserver   ToolEventObserver
-	callController  ToolCallController
-	interceptors    []publictool.Interceptor
-	permissions     *permissionSettings
-	workspaceRoot   *workspaceIdentity
-	stateDir        string
-	protectedPaths  ProtectedPathSet
-	// allowLocalCommands mirrors the host's sandbox bypass, so approvals granted
-	// with the OS sandbox active are not reused once it is disabled.
-	allowLocalCommands    bool
-	imageMaxBytes         atomic.Int64
-	commandOutputMaxLines atomic.Int64
+	groups           map[string][]string
+	overrideDefaults map[string]overrideDefaultTool
+	eventObserver    ToolEventObserver
+	callController   ToolCallController
+	interceptors     []publictool.Interceptor
+	permissions      *permissionSettings
 }
 
-type mcpDefaultTool struct {
+type overrideDefaultTool struct {
 	tool       Tool
 	definition model.FunctionTool
 }
@@ -138,17 +129,20 @@ func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Regis
 		logger = slog.Default()
 	}
 	registry := &Registry{
-		logger:        logger,
-		tools:         make(map[string]Tool, len(registrations)),
-		toolMetadata:  make(map[string]model.ToolMetadata, len(registrations)),
-		definitions:   make(map[string]model.FunctionTool, len(registrations)),
-		categoryTools: make(map[string][]string),
-		permissions:   newPermissionSettings(PermissionModeReadOnly),
+		logger:           logger,
+		tools:            make(map[string]Tool, len(registrations)),
+		toolMetadata:     make(map[string]model.ToolMetadata, len(registrations)),
+		definitions:      make(map[string]model.FunctionTool, len(registrations)),
+		categoryTools:    make(map[string][]string),
+		overrideDefaults: make(map[string]overrideDefaultTool, len(registrations)),
+		permissions:      newPermissionSettings(PermissionModeReadOnly),
 	}
 	for _, registration := range registrations {
 		if err := registry.Register(registration); err != nil {
 			return nil, err
 		}
+		name := registration.Tool.Definition().Name
+		registry.overrideDefaults[name] = overrideDefaultTool{tool: registration.Tool, definition: registry.definitions[name]}
 	}
 	return registry, nil
 }
@@ -198,17 +192,10 @@ func (r *Registry) SetToolCallController(controller ToolCallController) {
 	r.mu.Unlock()
 }
 
-// Close releases resources retained by the registry. Registries returned by
-// NewDefaultRegistry keep the workspace directory pinned until Close.
+// Close is a no-op for the generic registry; extensions own and close their
+// own workspace handles.
 func (r *Registry) Close() error {
-	if r == nil {
-		return nil
-	}
-	r.mu.Lock()
-	workspaceRoot := r.workspaceRoot
-	r.workspaceRoot = nil
-	r.mu.Unlock()
-	return workspaceRoot.closeRoot()
+	return nil
 }
 
 func (r *Registry) PermissionMode() PermissionMode {
@@ -409,7 +396,7 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 		staged.categoryTools[name] = slices.Clone(entries)
 	}
 	for _, name := range previous {
-		if original, ok := r.mcpDefaults[name]; ok {
+		if original, ok := r.overrideDefaults[name]; ok {
 			staged.tools[name] = original.tool
 			staged.definitions[name] = original.definition
 		} else {
@@ -419,7 +406,7 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 	for i, registration := range registrations {
 		name := names[i]
 		if (mode == groupOverrideMCP && !strings.HasPrefix(name, "mcp__")) || mode == groupOverrideHost {
-			original, allowed := r.mcpDefaults[name]
+			original, allowed := r.overrideDefaults[name]
 			if !allowed {
 				if mode == groupOverrideMCP {
 					return fmt.Errorf("built-in tool %q is unavailable for MCP override", name)
@@ -476,7 +463,7 @@ func (r *Registry) Unregister(name string) bool {
 	if !r.unregister(name) {
 		return false
 	}
-	delete(r.mcpDefaults, name)
+	delete(r.overrideDefaults, name)
 	return true
 }
 
@@ -561,7 +548,7 @@ func (r *Registry) ToolAvailability(ctx context.Context, name, mode string, plan
 	registeredTool, exists := r.tools[name]
 	metadata := r.toolMetadata[name]
 	permissions := r.permissions
-	fallbackTool := r.mcpDefaults[name].tool
+	fallbackTool := r.overrideDefaults[name].tool
 	r.mu.RUnlock()
 	if !exists {
 		return ToolNotFound
@@ -598,9 +585,9 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 	disposition = permissionPolicy(resolved, metadata.PermissionClass)
 	if resolved == PermissionModeReadOnly && metadata.PermissionClass == model.ToolPermissionCommand {
 		r.mu.RLock()
-		cmd, ok := r.tools[name].(CommandTool)
+		cmd, ok := r.tools[name].(publictool.ReadOnlySandboxTool)
 		r.mu.RUnlock()
-		if !ok || !cmd.supportsReadOnlySandbox() {
+		if !ok || !cmd.SupportsReadOnlySandbox() {
 			return false
 		}
 		disposition = permissionAllowed
@@ -691,40 +678,50 @@ func cloneFunctionTool(definition model.FunctionTool) model.FunctionTool {
 	return definition
 }
 
+// SetCommandToolchainPaths forwards toolchain paths to the registered command
+// tool if it supports dynamic updates.
 func (r *Registry) SetCommandToolchainPaths(paths []string) {
+	if r == nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if cmdTool, ok := r.tools["command"].(CommandTool); ok {
-		cmdTool.CommandToolchainPaths = append([]string(nil), paths...)
-		r.tools["command"] = cmdTool
+	type setter interface{ SetCommandToolchainPaths([]string) }
+	if cmd, ok := r.tools["command"].(setter); ok {
+		cmd.SetCommandToolchainPaths(paths)
 	}
-	if original, ok := r.mcpDefaults["command"]; ok {
-		cmdTool := original.tool.(CommandTool)
-		cmdTool.CommandToolchainPaths = append([]string(nil), paths...)
-		original.tool = cmdTool
-		r.mcpDefaults["command"] = original
+	if original, ok := r.overrideDefaults["command"]; ok {
+		if cmd, ok := original.tool.(setter); ok {
+			cmd.SetCommandToolchainPaths(paths)
+		}
 	}
 }
 
 func (r *Registry) CommandToolchainPaths() []string {
+	if r == nil {
+		return nil
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if cmdTool, ok := r.tools["command"].(CommandTool); ok {
-		return append([]string(nil), cmdTool.CommandToolchainPaths...)
+	if cmd, ok := r.tools["command"].(interface{ CommandToolchainPaths() []string }); ok {
+		return cmd.CommandToolchainPaths()
 	}
 	return nil
 }
 
-// SetImageMaxBytes updates the maximum file size allowed by read_image.
+// SetImageMaxBytes forwards the maximum image size limit to read_image if registered.
 func (r *Registry) SetImageMaxBytes(limit int64) {
 	if r == nil {
 		return
 	}
-	r.imageMaxBytes.Store(limit)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if img, ok := r.tools["read_image"].(interface{ SetMaxBytes(int64) }); ok {
+		img.SetMaxBytes(limit)
+	}
 }
 
-// SetCommandOutputMaxLines updates the optional maximum line count allowed
-// for command output. Values <= 0 disable the line limit (64 KB byte cap still applies).
+// SetCommandOutputMaxLines forwards the maximum line limit to command if registered.
 func (r *Registry) SetCommandOutputMaxLines(limit int) {
 	if r == nil {
 		return
@@ -732,25 +729,21 @@ func (r *Registry) SetCommandOutputMaxLines(limit int) {
 	if limit < 0 {
 		limit = 0
 	}
-	r.commandOutputMaxLines.Store(int64(limit))
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if cmd, ok := r.tools["command"].(interface{ SetOutputMaxLines(int) }); ok {
+		cmd.SetOutputMaxLines(limit)
+	}
 }
 
 func (r *Registry) CommandOutputMaxLines() int {
 	if r == nil {
 		return 0
 	}
-	return int(r.commandOutputMaxLines.Load())
-}
-
-func (r *Registry) currentProtectedPaths(workspace string) ProtectedPathSet {
-	if workspace == "" && r != nil && r.workspaceRoot != nil && r.workspaceRoot.root != nil {
-		workspace = r.workspaceRoot.root.Name()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if cmd, ok := r.tools["command"].(interface{ GetOutputMaxLines() int }); ok {
+		return cmd.GetOutputMaxLines()
 	}
-	if workspace != "" {
-		return ResolveProtectedPaths(workspace, r.stateDir)
-	}
-	if r != nil {
-		return r.protectedPaths
-	}
-	return ProtectedPathSet{}
+	return 0
 }

@@ -22,9 +22,24 @@ type MCPController interface {
 	AuthenticateMCPServer(context.Context, string) error
 }
 
+// CommandController exposes externalized background/foreground command control to the TUI.
+type CommandController interface {
+	ListCommands(ctx context.Context, sessionID string) ([]core.CommandInfo, error)
+	ReadCommand(ctx context.Context, sessionID, id string, opts core.CommandReadOptions) (core.CommandOutput, error)
+	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)
+}
+
+// ToolchainController exposes command sandbox toolchain configuration to the TUI.
+type ToolchainController interface {
+	CommandToolchainPaths() []string
+	SetCommandToolchainPaths([]string) error
+}
+
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
 	MCP                   MCPController
+	Commands              CommandController
+	Toolchains            ToolchainController
 	SpinnerVerbs          SpinnerVerbs
 	ModelConnections      ModelConnections
 	ModelConnectionNotice string
@@ -149,6 +164,8 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	}
 	model.spinner.words = opts.SpinnerVerbs.words()
 	model.mcp = opts.MCP
+	model.commands = opts.Commands
+	model.toolchains = opts.Toolchains
 	model.terminalTitle = terminalTitle
 	model.modelConnections = opts.ModelConnections
 	defer func() {

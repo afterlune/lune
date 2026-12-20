@@ -242,9 +242,6 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 // durable receipt that tells recovery to retry cleanup instead of resuming.
 func (c *Core) cleanupDiscardedRun(ctx context.Context, sessionID, executionID string) error {
 	parentID := c.runtime.CheckpointID(sessionID)
-	if err := c.commands.StopSession(ctx, sessionID); err != nil {
-		return err
-	}
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
 		return err
 	}

@@ -173,6 +173,7 @@ func run(args []string) error {
 		AllowedOrigins:    allowedOrigins,
 		MaxPermissionMode: maxPerm,
 		MCP:               client,
+		Commands:          client,
 	})
 	if err != nil {
 		_ = client.Close(context.Background())

@@ -195,7 +195,7 @@ func TestSpillToolOutputUsesUniqueNonOverwritingFilesInSameSession(t *testing.T)
 	if first == "" || second == "" || first == second {
 		t.Fatalf("expected two distinct non-empty spill paths, got %q and %q", first, second)
 	}
-	if !strings.HasPrefix(filepath.Base(first), sanitizeOutputPrefix(longID)+"-") || !strings.HasSuffix(first, ".log") {
+	if !strings.HasPrefix(filepath.Base(first), "run-long-prefix-run-long-prefix-run-long-") || !strings.HasSuffix(first, ".log") {
 		t.Fatalf("spill filename %q did not keep readable prefix", filepath.Base(first))
 	}
 	got1, err := os.ReadFile(first)

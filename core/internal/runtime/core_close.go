@@ -225,13 +225,6 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		}
 		return err
 	}
-	cleanupErr := c.commands.Close(ctx)
-	if cleanupErr != nil {
-		if !preserve {
-			c.abortClose()
-		}
-		return cleanupErr
-	}
 	c.mu.Lock()
 	c.closeDone = make(chan struct{})
 	done := c.closeDone

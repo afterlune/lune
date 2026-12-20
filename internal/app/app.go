@@ -294,6 +294,8 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		connections.Refreshed = result
 		return tui.RunWithOptions(client.Core, tui.LaunchOptions{
 			MCP:                   client,
+			Commands:              client,
+			Toolchains:            client,
 			SpinnerVerbs:          userSpinnerVerbs(),
 			NoSandbox:             flags.NoSandbox,
 			ModelConnections:      connections,
@@ -309,6 +311,8 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 
 	return cli.RunWithOptions(client.Core, cli.LaunchOptions{
 		MCP:            client,
+		Commands:       client,
+		Toolchains:     client,
 		SessionID:      flags.SessionID,
 		ModelProfile:   flags.ModelProfile,
 		PermissionMode: flags.PermissionMode,
@@ -429,7 +433,21 @@ func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, erro
 		}
 		config.Require["exec.command"] = append(config.Require["exec.command"], "sandbox-policy")
 	}
-	client, err := coding.New(coding.Config{Config: config})
+	var toolchainRoots []string
+	if userStore, storeErr := settings.OpenUser(); storeErr == nil {
+		if stored, found, err := userStore.LoadWorkspaceCommandToolchainPaths(config.Workspace); err == nil && found {
+			toolchainRoots = toolchains.AvailablePaths(stored)
+		} else {
+			toolchainRoots = toolchains.AutoDetectRoots()
+		}
+		userStore.Close()
+	} else {
+		toolchainRoots = toolchains.AutoDetectRoots()
+	}
+	client, err := coding.New(coding.Config{
+		Config:                config,
+		CommandToolchainPaths: toolchainRoots,
+	})
 	if err != nil {
 		if sqlStore != nil {
 			_ = sqlStore.Close()
@@ -485,13 +503,12 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 	}
 
 	return core.Config{
-		Workspace:             workspace,
-		StateDir:              filepath.Join(workspace, ".lune"),
-		Logger:                slog.Default(),
-		PersonalInstructions:  hostPersonalInstructions(projectConfig.MCPServers, includeNarration),
-		SandboxHelperPath:     helperPath,
-		ProjectConfig:         &projectConfig,
-		CommandToolchainPaths: toolchainRoots,
+		Workspace:            workspace,
+		StateDir:             filepath.Join(workspace, ".lune"),
+		Logger:               slog.Default(),
+		PersonalInstructions: hostPersonalInstructions(projectConfig.MCPServers, includeNarration),
+		SandboxHelperPath:    helperPath,
+		ProjectConfig:        &projectConfig,
 	}
 }
 

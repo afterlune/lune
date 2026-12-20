@@ -57,17 +57,6 @@ func TestCoreFullLifecycleSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var openedURLs []string
-	var urlMu sync.Mutex
-	browser := core.HeadlessBrowserOpener{
-		OnOpen: func(url string) {
-			urlMu.Lock()
-			openedURLs = append(openedURLs, url)
-			urlMu.Unlock()
-		},
-	}
-	credentials := core.NewMemoryCredentialStorage()
-
 	provider := &smokeStepProvider{
 		steps: []func(request model.ModelRequest) (*model.ModelResponse, error){
 			// Step 1: Lead agent asks clarification
@@ -109,10 +98,8 @@ func TestCoreFullLifecycleSmoke(t *testing.T) {
 	}
 
 	config := core.Config{
-		Workspace:         workspace,
-		StateDir:          stateDir,
-		BrowserOpener:     browser,
-		CredentialStorage: credentials,
+		Workspace: workspace,
+		StateDir:  stateDir,
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{provider.Name(): {Protocol: model.ProtocolResponses}},
 			Profiles:       map[string]model.ModelProfile{"main": {Provider: provider.Name(), Model: "test-model"}},
