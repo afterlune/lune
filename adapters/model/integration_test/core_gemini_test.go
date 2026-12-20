@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	runtime "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/adapters/model/gemini"
+	runtime "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/tool"
 )
 

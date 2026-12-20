@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/afterlune/lune/core/storage"
@@ -51,7 +52,7 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 	s := NewSessionStore()
 	defer s.Close()
 
-	if err := s.Create(ctx, storage.Snapshot{ID: "s2", Workspace: "ws", Data: json.RawMessage(`{"title":"keep","settings":{"model_profile":"main"},"history":[{"role":"user"}]}`)}); err != nil {
+	if err := s.Create(ctx, storage.Snapshot{ID: "s2", Workspace: "ws", Data: json.RawMessage(`{"title":"keep","usage_requests":[{"id":"r0"}],"settings":{"model_profile":"main"},"history":[{"role":"user"}]}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.UpdateConversation(ctx, "s2", "ws", json.RawMessage(`[{"role":"user"},{"role":"assistant"}]`), json.RawMessage(`[{"mc":1}]`), "ctx-key", json.RawMessage(`{"ac":1}`)); err != nil {
@@ -75,12 +76,19 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 		t.Fatalf("unexpected camelCase field in %s", sn.Data)
 	}
 
+	// Whole-group replacement: omitted usage_requests becomes null, title preserved.
 	if err := s.ModifyUsage(ctx, "s2", "ws", func(json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"task_usage":{"total_tokens":5},"session_usage":{"total_tokens":10},"title":"must-ignore"}`), nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ResetTaskUsage(ctx, "s2", "ws"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s2", QueueID: "q1", ExecutionID: "exec-1", Status: storage.QueuedTurnPaused,
+		Request: json.RawMessage(`{}`),
+	}, json.RawMessage(`{"kind":"task_queued"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AdmitToolApproval(ctx, "s2", "ws", "exec-1", storage.GraphResumeInput{
@@ -101,6 +109,9 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 	if m["title"] != "keep" {
 		t.Fatalf("ownership group mutation clobbered title: %s", sn.Data)
 	}
+	if ur, exists := m["usage_requests"]; !exists || ur != nil {
+		t.Fatalf("omitted usage_requests should be written as null, got exists=%t val=%#v (%s)", exists, ur, sn.Data)
+	}
 	if su, _ := m["session_usage"].(map[string]any); su["total_tokens"] != float64(10) {
 		t.Fatalf("session_usage missing or altered: %s", sn.Data)
 	}
@@ -112,5 +123,167 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 	}
 	if pg, _ := m["path_grants"].([]any); len(pg) != 1 {
 		t.Fatalf("path_grants missing: %s", sn.Data)
+	}
+}
+
+func TestAdmitToolApprovalAtomicRollbackAndRetry(t *testing.T) {
+	ctx := context.Background()
+	s := NewSessionStore()
+	defer s.Close()
+
+	if err := s.Create(ctx, storage.Snapshot{ID: "s1", Workspace: "ws", Data: json.RawMessage(`{"title":"keep"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s1", QueueID: "q1", ExecutionID: "exec-1", Status: storage.QueuedTurnPaused,
+		Request: json.RawMessage(`{}`),
+	}, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	in := storage.GraphResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
+
+	// Wrong workspace must not persist the approval input.
+	if inserted, err := s.AdmitToolApproval(ctx, "s1", "other-ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
+		return json.RawMessage(`{"approvals":[{"tool":"bad"}]}`), nil
+	}); err == nil || inserted {
+		t.Fatalf("wrong workspace = (%t, %v), want (false, err)", inserted, err)
+	}
+	if has, err := s.HasGraphResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
+		t.Fatalf("approval input leaked on wrong workspace: has=%t err=%v", has, err)
+	}
+
+	// Callback error must roll back both the approval input and session mutation.
+	boom := errors.New("grant boom")
+	if inserted, err := s.AdmitToolApproval(ctx, "s1", "ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
+		return nil, boom
+	}); !errors.Is(err, boom) || inserted {
+		t.Fatalf("callback error = (%t, %v), want (false, boom)", inserted, err)
+	}
+	if has, err := s.HasGraphResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
+		t.Fatalf("approval input leaked on callback error: has=%t err=%v", has, err)
+	}
+
+	// Retrying with the exact same payload must succeed and run mutate.
+	calls := 0
+	inserted, err := s.AdmitToolApproval(ctx, "s1", "ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
+		calls++
+		return json.RawMessage(`{"approvals":[{"tool":"echo"}],"path_grants":null}`), nil
+	})
+	if err != nil || !inserted || calls != 1 {
+		t.Fatalf("retry = (%t, %v) calls=%d, want (true, nil) calls=1", inserted, err, calls)
+	}
+	// Duplicate retry after commit is an idempotent no-op.
+	inserted, err = s.AdmitToolApproval(ctx, "s1", "ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
+		calls++
+		return json.RawMessage(`{}`), nil
+	})
+	if err != nil || inserted || calls != 1 {
+		t.Fatalf("idempotent retry = (%t, %v) calls=%d, want (false, nil) calls=1", inserted, err, calls)
+	}
+}
+
+func TestAdmitToolApprovalRejectsStaleExecution(t *testing.T) {
+	ctx := context.Background()
+	s := NewSessionStore()
+	defer s.Close()
+
+	if err := s.Create(ctx, storage.Snapshot{ID: "s1", Workspace: "ws", Data: json.RawMessage(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	in := storage.GraphResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
+	called := false
+	mutate := func(json.RawMessage) (json.RawMessage, error) {
+		called = true
+		return json.RawMessage(`{"approvals":[{"tool":"echo"}]}`), nil
+	}
+
+	// Missing execution.
+	if _, err := s.AdmitToolApproval(ctx, "s1", "ws", "missing", in, mutate); err == nil || called {
+		t.Fatalf("missing execution allowed: err=%v called=%t", err, called)
+	}
+	// Non-resume queued turn is not pending for approval.
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s1", QueueID: "q1", ExecutionID: "non-resume", Status: storage.QueuedTurnQueued,
+		Request: json.RawMessage(`{"resume":false}`),
+	}, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AdmitToolApproval(ctx, "s1", "ws", "non-resume", in, mutate); err == nil || called {
+		t.Fatalf("non-resume queued turn allowed: err=%v called=%t", err, called)
+	}
+	if has, err := s.HasGraphResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
+		t.Fatalf("stale approval persisted resume input: has=%t err=%v", has, err)
+	}
+
+	// Queued turn with resume=true is accepted.
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s1", QueueID: "q2", ExecutionID: "resume-ok", Status: storage.QueuedTurnQueued,
+		Request: json.RawMessage(`{"resume":true}`),
+	}, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if inserted, err := s.AdmitToolApproval(ctx, "s1", "ws", "resume-ok", in, mutate); err != nil || !inserted || !called {
+		t.Fatalf("resume queued turn rejected: inserted=%t err=%v called=%t", inserted, err, called)
+	}
+}
+
+func TestCompleteQueuedTurnClearsStaleAndDuplicateContext(t *testing.T) {
+	ctx := context.Background()
+	s := NewSessionStore()
+	defer s.Close()
+
+	if err := s.Create(ctx, storage.Snapshot{
+		ID: "s1", Workspace: "ws",
+		Data: json.RawMessage(`{"history":["old"],"model_context":["stale-mc"],"model_context_key":"old-key","agent_context":{"stale":true}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s1", QueueID: "q1", ExecutionID: "e1", Status: storage.QueuedTurnActive, Request: json.RawMessage(`{}`),
+	}, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	// Empty modelContext and agentContext must overwrite stale values with null.
+	if _, err := s.CompleteQueuedTurn(ctx, "s1", "q1", "e1", "completed", nil, json.RawMessage(`["new"]`), nil, "stale-key", json.RawMessage(`{}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	sn, err := s.Get(ctx, "s1", "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(sn.Data, &m); err != nil {
+		t.Fatal(err)
+	}
+	if mc, ok := m["model_context"]; !ok || mc != nil {
+		t.Fatalf("expected null model_context, got ok=%t val=%#v (%s)", ok, mc, sn.Data)
+	}
+	if ac, ok := m["agent_context"]; !ok || ac != nil {
+		t.Fatalf("expected null agent_context, got ok=%t val=%#v (%s)", ok, ac, sn.Data)
+	}
+
+	// modelContext identical to history must clear model_context and model_context_key.
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s1", QueueID: "q2", ExecutionID: "e2", Status: storage.QueuedTurnActive, Request: json.RawMessage(`{}`),
+	}, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	same := json.RawMessage(`["same"]`)
+	if _, err := s.CompleteQueuedTurn(ctx, "s1", "q2", "e2", "completed", nil, same, same, "should-clear", json.RawMessage(`{}`), json.RawMessage(`{"keep":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	sn, err = s.Get(ctx, "s1", "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = nil
+	if err := json.Unmarshal(sn.Data, &m); err != nil {
+		t.Fatal(err)
+	}
+	if mc, ok := m["model_context"]; !ok || mc != nil {
+		t.Fatalf("expected duplicate model_context cleared to null, got ok=%t val=%#v", ok, mc)
+	}
+	if m["model_context_key"] != "" {
+		t.Fatalf("expected empty model_context_key, got %#v", m["model_context_key"])
 	}
 }

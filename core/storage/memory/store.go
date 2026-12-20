@@ -376,9 +376,7 @@ func mutateFieldsInMap(m map[string]any, fields []string, mutate func(json.RawMe
 		return err
 	}
 	for _, f := range fields {
-		if v, ok := updated[f]; ok {
-			m[f] = v
-		}
+		m[f] = updated[f]
 	}
 	return nil
 }
@@ -439,17 +437,80 @@ func (s *SessionStore) PutGraphResumeInput(_ context.Context, sessionID string, 
 	return true, nil
 }
 
-func (s *SessionStore) AdmitToolApproval(ctx context.Context, sessionID, workspace, _ string, input storage.GraphResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
-	inserted, err := s.PutGraphResumeInput(ctx, sessionID, input)
-	if err != nil || !inserted || mutate == nil {
-		return inserted, err
+func isResumeTurnRequest(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var req struct {
+		Resume bool `json:"resume"`
+	}
+	return json.Unmarshal(raw, &req) == nil && req.Resume
+}
+
+func (s *SessionStore) hasPendingApprovalExecutionLocked(sessionID, executionID string) bool {
+	for _, q := range s.queue[sessionID] {
+		if q.ExecutionID != executionID {
+			continue
+		}
+		if q.Status == storage.QueuedTurnActive || q.Status == storage.QueuedTurnPaused ||
+			(q.Status == storage.QueuedTurnQueued && isResumeTurnRequest(q.Request)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *SessionStore) AdmitToolApproval(_ context.Context, sessionID, workspace, executionID string, input storage.GraphResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
+	if sessionID == "" || workspace == "" || executionID == "" || input.RunID == "" || input.InvocationID == "" || input.CallID == "" || len(input.Payload) == 0 {
+		return false, errors.New("session id, workspace, execution id, wait identity, and payload are required for tool approval")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err = s.mutateSessionMapLocked(sessionID, workspace, false, func(m map[string]any) error {
-		return mutateFieldsInMap(m, approvalGrantFieldGroup, mutate)
-	})
-	return inserted, err
+	k := resumeKey{sessionID, input.RunID, input.InvocationID, input.CallID}
+	d := sha256.Sum256(input.Payload)
+	if existing, ok := s.resume[k]; ok {
+		if existing.digest != d {
+			return false, storage.ErrSubmissionConflict
+		}
+		return false, nil
+	}
+	if !s.hasPendingApprovalExecutionLocked(sessionID, executionID) {
+		return false, errors.New("approval execution is no longer pending in this session")
+	}
+	var (
+		hasSession bool
+		sn         storage.Snapshot
+		encoded    []byte
+	)
+	if mutate != nil {
+		sn, hasSession = s.sessions[sessionID]
+		if !hasSession || sn.Workspace != workspace {
+			return false, storage.ErrNotFound
+		}
+		var m map[string]any
+		if err := json.Unmarshal(sn.Data, &m); err != nil {
+			return false, err
+		}
+		if m == nil {
+			m = make(map[string]any)
+		}
+		if err := mutateFieldsInMap(m, approvalGrantFieldGroup, mutate); err != nil {
+			return false, err
+		}
+		var err error
+		encoded, err = json.Marshal(m)
+		if err != nil {
+			return false, err
+		}
+	}
+	input.Payload = cloneBytes(input.Payload)
+	s.resume[k] = &resumeEntry{input: input, digest: d}
+	if hasSession {
+		sn.Data = encoded
+		sn.UpdatedAt = time.Now()
+		s.sessions[sessionID] = sn
+	}
+	return true, nil
 }
 
 func (s *SessionStore) GraphResumeInputs(_ context.Context, sessionID, runID string) ([]storage.GraphResumeInput, error) {
@@ -732,9 +793,65 @@ func (s *SessionStore) InjectQueuedTurn(_ context.Context, parent, child storage
 }
 
 func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event, agentContext json.RawMessage) (int64, error) {
+	if sessionID == "" || queueID == "" || executionID == "" || status == "" || !json.Valid(event) {
+		return 0, errors.New("session store, turn identity, status, and valid event JSON are required")
+	}
+	if len(response) > 0 && !json.Valid(response) || len(history) > 0 && !json.Valid(history) || len(modelContext) > 0 && !json.Valid(modelContext) || len(agentContext) > 0 && !json.Valid(agentContext) {
+		return 0, errors.New("turn response and conversation must be valid JSON")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	var (
+		hasUpdate bool
+		sn        storage.Snapshot
+		encoded   []byte
+	)
+	if len(history) > 0 {
+		var ok bool
+		sn, ok = s.sessions[sessionID]
+		if !ok {
+			return 0, fmt.Errorf("session %q does not exist", sessionID)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(sn.Data, &m); err != nil {
+			return 0, err
+		}
+		if m == nil {
+			m = make(map[string]any)
+		}
+		var h any
+		if err := json.Unmarshal(history, &h); err != nil {
+			return 0, err
+		}
+		if len(agentContext) == 0 {
+			agentContext = json.RawMessage("null")
+		}
+		if len(modelContext) == 0 {
+			modelContext = json.RawMessage("null")
+		}
+		if bytes.Equal(history, modelContext) {
+			modelContext = json.RawMessage("null")
+			contextKey = ""
+		}
+		var mc, ac any
+		if err := json.Unmarshal(modelContext, &mc); err != nil {
+			return 0, err
+		}
+		if err := json.Unmarshal(agentContext, &ac); err != nil {
+			return 0, err
+		}
+		m["history"] = h
+		m["model_context"] = mc
+		m["model_context_key"] = contextKey
+		m["agent_context"] = ac
+		var err error
+		encoded, err = json.Marshal(m)
+		if err != nil {
+			return 0, err
+		}
+		hasUpdate = true
+	}
 	list := s.queue[sessionID]
 	next := list[:0]
 	for _, q := range list {
@@ -743,34 +860,22 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 		}
 	}
 	s.queue[sessionID] = next
-	if sn, ok := s.sessions[sessionID]; ok {
-		var m map[string]any
-		if json.Unmarshal(sn.Data, &m) == nil {
-			if len(history) > 0 && json.Valid(history) {
-				var h any
-				_ = json.Unmarshal(history, &h)
-				m["history"] = h
-			}
-			if len(modelContext) > 0 && json.Valid(modelContext) {
-				var mc any
-				_ = json.Unmarshal(modelContext, &mc)
-				m["model_context"] = mc
-			}
-			m["model_context_key"] = contextKey
-			if len(agentContext) > 0 && json.Valid(agentContext) {
-				var ac any
-				_ = json.Unmarshal(agentContext, &ac)
-				m["agent_context"] = ac
-			}
-			if b, err := json.Marshal(m); err == nil {
-				sn.Data = b
-				sn.UpdatedAt = now
-				s.sessions[sessionID] = sn
-			}
+	if hasUpdate {
+		sn.Data = encoded
+		sn.UpdatedAt = now
+		s.sessions[sessionID] = sn
+	}
+	var modelFailure json.RawMessage
+	if status == "failed" {
+		var finished struct {
+			ModelFailure json.RawMessage `json:"modelFailure"`
+		}
+		if json.Unmarshal(event, &finished) == nil && len(finished.ModelFailure) > 0 {
+			modelFailure = cloneRaw(finished.ModelFailure)
 		}
 	}
 	s.turnResults[commandKey{sessionID, executionID}] = storage.TurnResult{
-		SessionID: sessionID, ExecutionID: executionID, Status: status, Response: cloneRaw(response), UpdatedAt: now,
+		SessionID: sessionID, ExecutionID: executionID, Status: status, Response: cloneRaw(response), ModelFailure: modelFailure, UpdatedAt: now,
 	}
 	if len(event) > 0 {
 		return s.appendEventLocked(sessionID, event, now), nil

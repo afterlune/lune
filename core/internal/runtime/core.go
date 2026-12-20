@@ -18,11 +18,11 @@ import (
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
-	"github.com/afterlune/lune/core/model/cachewire"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/model/cachewire"
 	"github.com/afterlune/lune/core/observe"
 	"github.com/afterlune/lune/core/storage"
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
@@ -46,9 +46,9 @@ type Config struct {
 	ModelConfig       *publicmodel.Config
 	MaxParallelAgents int
 	ModelProviders    map[string]publicmodel.Provider
-	ProtocolAdapters []publicmodel.ProtocolAdapter
-	Tools            []publictool.Registration
-	CommandExecutor publictool.CommandExecutor
+	ProtocolAdapters  []publicmodel.ProtocolAdapter
+	Tools             []publictool.Registration
+	CommandExecutor   publictool.CommandExecutor
 	// SandboxHelperPath optionally selects the lune-sandbox companion binary.
 	// When empty, Core searches beside the host executable and then PATH.
 	SandboxHelperPath string
@@ -62,10 +62,15 @@ type Config struct {
 	MaxConcurrentCallbacks int
 
 	// SessionStore overrides the durable session, queue, tool-invocation, and
-	// runtime-event store. When nil, Core defaults to local SQLite in StateDir.
+	// runtime-event store. When nil, Core defaults to an ephemeral per-instance
+	// in-memory store (core/storage/memory) that does not persist across restarts;
+	// callers requiring durability must inject a persistent store such as
+	// adapters/storage/sqlite or adapters/storage/postgres.
 	SessionStore storage.SessionStore
-	// GraphStore overrides the checkpoint backend. When nil, Core defaults to
-	// local SQLite in StateDir.
+	// GraphStore overrides the checkpoint backend. When nil, Core defaults to an
+	// ephemeral per-instance in-memory store (core/storage/memory) that does not
+	// persist across restarts; callers requiring durability must inject a
+	// persistent store such as adapters/storage/sqlite or adapters/storage/postgres.
 	GraphStore storage.GraphStore
 	// EventBroker overrides cross-instance live delta and durable wakeup
 	// fan-out. When nil, Core uses process-local channels.
@@ -178,14 +183,14 @@ type Core struct {
 	// finishingExecutions records whether cancellation was accepted before finishing.
 	finishingExecutions map[string]bool
 	queueDrainWG        sync.WaitGroup
-	sessionOps            sync.WaitGroup
-	closed                bool
-	closing               bool
-	preserveOnClose       bool
-	shutdownDrainErr      error
-	closeAttempt          chan struct{}
-	closeDone             chan struct{}
-	closeErr              error
+	sessionOps          sync.WaitGroup
+	closed              bool
+	closing             bool
+	preserveOnClose     bool
+	shutdownDrainErr    error
+	closeAttempt        chan struct{}
+	closeDone           chan struct{}
+	closeErr            error
 }
 
 // RegistryFactory creates a workspace registry with the supplied tools.
@@ -341,43 +346,43 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	}
 
 	c := &Core{
-		logger:                logger,
-		workspace:             storageWorkspace,
-		workspaceLess:         !hasWorkspace,
-		stateDir:              stateDir,
-		registry:              registry,
-		checkpoints:           checkpoints,
-		sessions:              sessions,
-		ownCheckpoints:        ownCheckpoints,
-		ownSessions:           ownSessions,
-		eventBroker:           eventBroker,
-		leaseGuard:            leaseGuard,
-		controlChannel:        controlChannel,
-		compactor:             compactor,
-		instructionProvider:   instructionProvider,
-		contextBuilder:        contextBuilder,
-		retryPolicy:           retryPolicy,
-		tracer:                tracer,
-		beforeFinalizeHooks:   slices.Clone(config.BeforeFinalizeHooks),
-		turnObservers:         slices.Clone(config.TurnObservers),
-		contextContributors:   slices.Clone(config.ContextContributors),
-		graphExtensions:       slices.Clone(config.GraphExtensions),
-		extensions:            extensions,
-		callbackLimiter:       callbackLimiter,
-		liveExecutions:        make(map[string]*graph.Execution[agentgraph.State]),
-		active:                TaskState{Status: TaskIdle},
-		activeTasks:           make(map[string]TaskState),
-		taskCancels:           make(map[string]context.CancelFunc),
-		approvals:             make(map[string]pendingApproval),
-		interactions:          make(map[string]pendingInteraction),
-		interactiveSessions:   make(map[string]bool),
-		eventHubs:             make(map[string]*sessionEventHub),
-		queueDraining:         make(map[string]bool),
-		steeringExecutions:    make(map[string]string),
-		turnWaiters:           make(map[string]chan turnResult),
-		executionRuns:         make(map[string]chan struct{}),
-		interruptRequests:     make(map[string]bool),
-		sessionLocks: make(map[string]*sessionLockEntry),
+		logger:              logger,
+		workspace:           storageWorkspace,
+		workspaceLess:       !hasWorkspace,
+		stateDir:            stateDir,
+		registry:            registry,
+		checkpoints:         checkpoints,
+		sessions:            sessions,
+		ownCheckpoints:      ownCheckpoints,
+		ownSessions:         ownSessions,
+		eventBroker:         eventBroker,
+		leaseGuard:          leaseGuard,
+		controlChannel:      controlChannel,
+		compactor:           compactor,
+		instructionProvider: instructionProvider,
+		contextBuilder:      contextBuilder,
+		retryPolicy:         retryPolicy,
+		tracer:              tracer,
+		beforeFinalizeHooks: slices.Clone(config.BeforeFinalizeHooks),
+		turnObservers:       slices.Clone(config.TurnObservers),
+		contextContributors: slices.Clone(config.ContextContributors),
+		graphExtensions:     slices.Clone(config.GraphExtensions),
+		extensions:          extensions,
+		callbackLimiter:     callbackLimiter,
+		liveExecutions:      make(map[string]*graph.Execution[agentgraph.State]),
+		active:              TaskState{Status: TaskIdle},
+		activeTasks:         make(map[string]TaskState),
+		taskCancels:         make(map[string]context.CancelFunc),
+		approvals:           make(map[string]pendingApproval),
+		interactions:        make(map[string]pendingInteraction),
+		interactiveSessions: make(map[string]bool),
+		eventHubs:           make(map[string]*sessionEventHub),
+		queueDraining:       make(map[string]bool),
+		steeringExecutions:  make(map[string]string),
+		turnWaiters:         make(map[string]chan turnResult),
+		executionRuns:       make(map[string]chan struct{}),
+		interruptRequests:   make(map[string]bool),
+		sessionLocks:        make(map[string]*sessionLockEntry),
 	}
 	attachmentLimits := projectConfig.Attachments
 	c.configState.Store(&runtimeSnapshot{
