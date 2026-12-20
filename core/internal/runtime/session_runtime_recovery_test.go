@@ -156,7 +156,7 @@ func TestSessionRuntimeWaitTurnReturnsPausedThenResumedResult(t *testing.T) {
 		askUserToolCallResponse("Choose a deployment target", []string{"staging"}),
 		hostTextResponse("Deployment ready."),
 	}}
-	client := newProgrammaticCore(t, provider)
+	client := newProgrammaticCore(t, provider, pauseToolRegistration())
 	saved, err := client.CreateSession(context.Background(), json.RawMessage("null"))
 	if err != nil {
 		t.Fatal(err)
@@ -170,15 +170,12 @@ func TestSessionRuntimeWaitTurnReturnsPausedThenResumedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	pausedWait := waitTurnAsync(runtime, submission.ExecutionID)
-	question := waitPendingUserQuestion(t, runtime, submission.ExecutionID)
+	question := waitPendingPause(t, runtime, submission.ExecutionID)
 	paused := waitTurnResult(t, pausedWait)
 	if paused.err != nil || paused.result.Status != TaskPaused || paused.result.ExecutionID != submission.ExecutionID {
 		t.Fatalf("paused WaitTurn result = %#v, error=%v", paused.result, paused.err)
 	}
-	if err := runtime.ResolveUserQuestion(context.Background(), UserQuestionAnswer{
-		ExecutionID: question.ExecutionID, RunID: question.RunID, InvocationID: question.InvocationID, CallID: question.CallID,
-		Answers: []UserQuestionResponse{{QuestionID: "q1", Answer: "staging"}},
-	}); err != nil {
+	if err := runtime.CompleteExternalWaitWithPermissionLimit(context.Background(), question.ID, ExternalWaitResult{Output: "staging"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	resumed := waitTurnResult(t, waitTurnAsync(runtime, submission.ExecutionID))
@@ -191,7 +188,7 @@ func TestSessionRuntimeWaitTurnReportsCancelledAndDiscardedStatuses(t *testing.T
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
 		askUserToolCallResponse("Choose before discarding", []string{"continue"}),
 	}}
-	client := newProgrammaticCore(t, provider)
+	client := newProgrammaticCore(t, provider, pauseToolRegistration())
 	saved, err := client.CreateSession(context.Background(), json.RawMessage("null"))
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +202,7 @@ func TestSessionRuntimeWaitTurnReportsCancelledAndDiscardedStatuses(t *testing.T
 		t.Fatal(err)
 	}
 	firstWait := waitTurnAsync(runtime, first.ExecutionID)
-	question := waitPendingUserQuestion(t, runtime, first.ExecutionID)
+	question := waitPendingPause(t, runtime, first.ExecutionID)
 	paused := waitTurnResult(t, firstWait)
 	if paused.err != nil || paused.result.Status != TaskPaused {
 		t.Fatalf("paused WaitTurn result = %#v, error=%v", paused.result, paused.err)

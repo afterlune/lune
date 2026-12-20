@@ -14,6 +14,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/preset/coding"
 	"github.com/afterlune/lune/core/tool"
 )
@@ -401,14 +402,17 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	decodeResult(t, client.call(t, "turn.submit", map[string]any{
 		"sessionId": session.ID, "submissionId": "q-turn", "input": "Ask me a question",
 	}), &qSub)
-	var qWait core.UserQuestionAnswer
+	var qWait askuser.Answer
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		var pending []core.PendingRequest
+		var pending []struct {
+			Kind         string           `json:"kind"`
+			UserQuestion *askuser.Request `json:"userQuestion"`
+		}
 		decodeResult(t, client.call(t, "runtime.pending", map[string]any{"sessionId": session.ID}), &pending)
 		if len(pending) == 1 && pending[0].UserQuestion != nil {
 			uq := pending[0].UserQuestion
-			qWait = core.UserQuestionAnswer{
+			qWait = askuser.Answer{
 				ExecutionID: uq.ExecutionID, RunID: uq.RunID, InvocationID: uq.InvocationID, CallID: uq.CallID,
 			}
 			break
@@ -422,9 +426,9 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	decodeResult(t, client.call(t, "question.saveDraft", map[string]any{
 		"sessionId": session.ID,
 		"wait":      qWait,
-		"draft": core.UserQuestionDraft{
+		"draft": askuser.Draft{
 			CurrentQuestionID: "q1",
-			Responses: []core.UserQuestionDraftResponse{
+			Responses: []askuser.DraftResponse{
 				{QuestionID: "q1", SelectedOption: 1, Notes: "prefer sqlite"},
 			},
 		},
@@ -432,13 +436,16 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	if !draftSaved["saved"] {
 		t.Fatal("question.saveDraft did not report saved=true")
 	}
-	var pendingWithDraft []core.PendingRequest
+	var pendingWithDraft []struct {
+		Kind         string           `json:"kind"`
+		UserQuestion *askuser.Request `json:"userQuestion"`
+	}
 	decodeResult(t, client.call(t, "runtime.pending", map[string]any{"sessionId": session.ID}), &pendingWithDraft)
 	if len(pendingWithDraft) != 1 || pendingWithDraft[0].UserQuestion == nil || pendingWithDraft[0].UserQuestion.Draft == nil ||
 		pendingWithDraft[0].UserQuestion.Draft.CurrentQuestionID != "q1" {
 		t.Fatalf("pending question draft = %#v", pendingWithDraft)
 	}
-	qWait.Answers = []core.UserQuestionResponse{{QuestionID: "q1", Answer: "SQLite"}}
+	qWait.Answers = []askuser.QuestionResponse{{QuestionID: "q1", Answer: "SQLite"}}
 	decodeResult(t, client.call(t, "question.resolve", map[string]any{
 		"sessionId": session.ID, "answer": qWait,
 	}), & map[string]bool{})

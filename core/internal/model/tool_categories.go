@@ -128,8 +128,6 @@ func PermissionVisibleDefinitions(executor ToolExecutor, definitions []ResponseT
 
 const (
 	CategorySelectorName = "select_tool_category"
-	// UserQuestionToolName is the runtime-owned lead-agent clarification tool.
-	UserQuestionToolName = "ask_user"
 )
 
 // CategorySelectorDefinition builds the virtual tool used to reveal one

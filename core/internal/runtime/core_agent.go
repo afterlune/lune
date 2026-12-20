@@ -71,7 +71,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		},
 		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
 		Team:            team,
-		AskUser:         true,
 		DurableApproval: true,
 		ModelObserver: func(state agentgraph.State, stage string, failure publicmodel.Failure) {
 			c.onModelRecoveryEvent(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), taskState.SessionID, state, stage, failure)

@@ -30,7 +30,6 @@ const (
 	EventUsage                    EventKind = "usage"
 	EventApprovalRequired         EventKind = "approval_required"
 	EventApprovalCancelled        EventKind = "approval_cancelled"
-	EventUserQuestionRequired     EventKind = "user_question_required"
 	EventUserInteractionRequired  EventKind = "user_interaction_required"
 	EventUserInteractionCancelled EventKind = "user_interaction_cancelled"
 	EventAgentStarted             EventKind = "agent_started"
@@ -98,7 +97,6 @@ type Event struct {
 	UsagePurpose         UsagePurpose              `json:"usagePurpose,omitempty"`
 	Approval             *ApprovalRequest          `json:"approval,omitempty"`
 	ApprovalID           string                    `json:"approvalId,omitempty"`
-	UserQuestion         *UserQuestionRequest      `json:"userQuestion,omitempty"`
 	Interaction          *UserInteractionRequest   `json:"interaction,omitempty"`
 	InteractionID        string                    `json:"interactionId,omitempty"`
 	Err                  string                    `json:"error,omitempty"`
@@ -211,32 +209,6 @@ type UserInteractionRequest struct {
 	AgentID    string          `json:"agentId"`
 	ServerName string          `json:"serverName"`
 	Request    json.RawMessage `json:"request"`
-}
-
-// UserQuestionRequest identifies a durable wait for a lead-agent clarification.
-type UserQuestionOption = publicmodel.UserQuestionOption
-type UserQuestionItem = publicmodel.UserQuestionItem
-type UserQuestionResponse = publicmodel.UserQuestionResponse
-
-type UserQuestionRequest struct {
-	ID           string             `json:"id"`
-	AgentID      string             `json:"agentId"`
-	RunID        string             `json:"runId"`
-	InvocationID string             `json:"invocationId"`
-	CallID       string             `json:"callId"`
-	ExecutionID  string             `json:"executionId"`
-	Questions    []UserQuestionItem `json:"questions,omitempty"`
-	Draft        *UserQuestionDraft `json:"draft,omitempty"`
-	DraftPayload json.RawMessage    `json:"draftPayload,omitempty"`
-}
-
-// UserQuestionAnswer resumes exactly one persisted clarification wait.
-type UserQuestionAnswer struct {
-	ExecutionID  string                 `json:"executionId"`
-	RunID        string                 `json:"runId"`
-	InvocationID string                 `json:"invocationId"`
-	CallID       string                 `json:"callId"`
-	Answers      []UserQuestionResponse `json:"answers"`
 }
 
 type userInteractionResult struct {

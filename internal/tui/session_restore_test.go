@@ -220,7 +220,7 @@ func TestLongSessionRestoreStartsAtSnapshotCursor(t *testing.T) {
 		t.Fatalf("restore did not load a complete snapshot: cursor=%d restoring=%t entries=%d review=%v",
 			m.run.lastEventCursor, m.run.restoringSession, len(m.entries), m.activePlanReview)
 	}
-	_, _ = m.submitTurn("现在�?)
+	_, _ = m.submitTurn("现在")
 	_, _ = m.Update(runtimeEventMsg{event: core.Event{
 		Cursor: m.run.lastEventCursor, Kind: core.EventUsage, ExecutionID: "old", Usage: core.Usage{InputTokens: 500},
 	}})

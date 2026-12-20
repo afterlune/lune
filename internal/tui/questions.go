@@ -9,7 +9,15 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
+
+func (m *tuiModel) askUserManager() *askuser.Manager {
+	if m == nil || m.client == nil {
+		return nil
+	}
+	return askuser.NewManager(m.client.DocumentStore())
+}
 
 type questionWaitKey struct {
 	SessionID, ExecutionID, RunID, InvocationID, CallID string
@@ -22,7 +30,7 @@ const (
 	questionAccepted
 )
 
-func recommendedQuestionOptionIndex(options []core.UserQuestionOption) int {
+func recommendedQuestionOptionIndex(options []askuser.QuestionOption) int {
 	for index, option := range options {
 		if option.Recommended {
 			return index
@@ -31,7 +39,7 @@ func recommendedQuestionOptionIndex(options []core.UserQuestionOption) int {
 	return 0
 }
 
-func newActiveQuestion(request core.UserQuestionRequest) *ActiveQuestion {
+func newActiveQuestion(request askuser.Request) *ActiveQuestion {
 	q := &ActiveQuestion{Request: request}
 	q.ensureDrafts()
 	q.restoreDraft()
@@ -82,7 +90,7 @@ func (q *ActiveQuestion) currentDraft() *questionDraft {
 	return &q.Drafts[q.CurrentIndex]
 }
 
-func (d questionDraft) answerText(item core.UserQuestionItem) string {
+func (d questionDraft) answerText(item askuser.QuestionItem) string {
 	answer := "None of the above"
 	if d.Selected >= 0 && d.Selected < len(item.Options) {
 		answer = item.Options[d.Selected].Label
@@ -99,12 +107,12 @@ func (d questionDraft) answerText(item core.UserQuestionItem) string {
 	return answer
 }
 
-func (q *ActiveQuestion) confirmedAnswers() []core.UserQuestionResponse {
+func (q *ActiveQuestion) confirmedAnswers() []askuser.QuestionResponse {
 	q.ensureDrafts()
-	var answers []core.UserQuestionResponse
+	var answers []askuser.QuestionResponse
 	for i, item := range q.Request.Questions {
 		if q.Drafts[i].Confirmed {
-			answers = append(answers, core.UserQuestionResponse{QuestionID: item.ID, Answer: q.Drafts[i].answerText(item)})
+			answers = append(answers, askuser.QuestionResponse{QuestionID: item.ID, Answer: q.Drafts[i].answerText(item)})
 		}
 	}
 	return answers
@@ -144,9 +152,9 @@ func (m *tuiModel) scheduleQuestionDraftSave(q *ActiveQuestion) tea.Cmd {
 	})
 }
 
-func (m *tuiModel) questionDraftValue(q *ActiveQuestion) core.UserQuestionDraft {
+func (m *tuiModel) questionDraftValue(q *ActiveQuestion) askuser.Draft {
 	q.ensureDrafts()
-	draft := core.UserQuestionDraft{Responses: make([]core.UserQuestionDraftResponse, 0, len(q.Request.Questions))}
+	draft := askuser.Draft{Responses: make([]askuser.DraftResponse, 0, len(q.Request.Questions))}
 	if q.CurrentIndex >= 0 && q.CurrentIndex < len(q.Request.Questions) {
 		draft.CurrentQuestionID = q.Request.Questions[q.CurrentIndex].ID
 	}
@@ -156,7 +164,7 @@ func (m *tuiModel) questionDraftValue(q *ActiveQuestion) core.UserQuestionDraft 
 		if selected >= len(item.Options) {
 			selected = -1
 		}
-		draft.Responses = append(draft.Responses, core.UserQuestionDraftResponse{
+		draft.Responses = append(draft.Responses, askuser.DraftResponse{
 			QuestionID: item.ID, SelectedOption: selected, Notes: answer.NoteText,
 			CustomAnswer: answer.Custom, Confirmed: answer.Confirmed,
 		})
@@ -168,23 +176,28 @@ func (m *tuiModel) saveQuestionDraftCommand(q *ActiveQuestion, revision uint64) 
 	if q == nil || m.runtime == nil {
 		return nil
 	}
-	runtime := m.runtime
+	client := m.client
+	mgr := m.askUserManager()
+	sessionID := m.sessionID
 	ctx := m.boundContext
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	key, generation := m.questionKey(q.Request), m.bindingGeneration
 	draft := m.questionDraftValue(q)
-	answer := core.UserQuestionAnswer{
+	answer := askuser.Answer{
 		ExecutionID: q.Request.ExecutionID, RunID: q.Request.RunID,
 		InvocationID: q.Request.InvocationID, CallID: q.Request.CallID,
 	}
 	return func() tea.Msg {
 		m.questionDraftSaveMu.Lock()
 		defer m.questionDraftSaveMu.Unlock()
+		if mgr == nil || client == nil {
+			return questionDraftSavedMsg{key: key, bindingGeneration: generation, revision: revision, err: errors.New("askuser manager is unavailable")}
+		}
 		writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		err := runtime.SaveUserQuestionDraft(writeCtx, answer, draft)
+		err := mgr.SaveDraftChecked(writeCtx, client, sessionID, answer, draft)
 		return questionDraftSavedMsg{key: key, bindingGeneration: generation, revision: revision, err: err}
 	}
 }
@@ -194,9 +207,14 @@ func (m *tuiModel) flushQuestionDraft(ctx context.Context) error {
 	if q == nil || q.Submitting || q.draftRevision <= q.savedRevision || m.runtime == nil {
 		return nil
 	}
-	runtime := m.runtime
+	client := m.client
+	mgr := m.askUserManager()
+	if mgr == nil || client == nil {
+		return nil
+	}
+	sessionID := m.sessionID
 	draft := m.questionDraftValue(q)
-	answer := core.UserQuestionAnswer{
+	answer := askuser.Answer{
 		ExecutionID: q.Request.ExecutionID, RunID: q.Request.RunID,
 		InvocationID: q.Request.InvocationID, CallID: q.Request.CallID,
 	}
@@ -207,7 +225,7 @@ func (m *tuiModel) flushQuestionDraft(ctx context.Context) error {
 	}
 	flushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := runtime.SaveUserQuestionDraft(flushCtx, answer, draft); err != nil {
+	if err := mgr.SaveDraftChecked(flushCtx, client, sessionID, answer, draft); err != nil {
 		return err
 	}
 	q.savedRevision = q.draftRevision
@@ -250,7 +268,7 @@ type questionSubmittedMsg struct {
 	err               error
 }
 
-func (m *tuiModel) questionKey(request core.UserQuestionRequest) questionWaitKey {
+func (m *tuiModel) questionKey(request askuser.Request) questionWaitKey {
 	callID := request.CallID
 	if callID == "" {
 		callID = request.ID
@@ -317,18 +335,20 @@ func (m *tuiModel) submitQuestionBatch(q *ActiveQuestion) tea.Cmd {
 	// Its result must not finalize the resumed attempt under the same execution ID.
 	delete(m.run.awaitingTurns, key.ExecutionID)
 
-	answer := core.UserQuestionAnswer{
+	answer := askuser.Answer{
 		ExecutionID: q.Request.ExecutionID, RunID: q.Request.RunID,
 		InvocationID: q.Request.InvocationID, CallID: q.Request.CallID,
 		Answers: answers,
 	}
-	runtime := m.runtime
+	client := m.client
+	mgr := m.askUserManager()
+	sessionID := m.sessionID
 	bindingGeneration := m.bindingGeneration
 	return func() tea.Msg {
-		if runtime == nil {
+		if mgr == nil || client == nil {
 			return questionSubmittedMsg{key: key, bindingGeneration: bindingGeneration, err: errors.New("session runtime is unavailable")}
 		}
-		return questionSubmittedMsg{key: key, bindingGeneration: bindingGeneration, err: runtime.ResolveUserQuestion(context.Background(), answer)}
+		return questionSubmittedMsg{key: key, bindingGeneration: bindingGeneration, err: mgr.Resolve(context.Background(), client, sessionID, answer, "")}
 	}
 }
 

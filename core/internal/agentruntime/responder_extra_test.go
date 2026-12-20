@@ -70,7 +70,7 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 		t.Fatal("expected non-empty ConversationState JSON")
 	}
 
-	// Seed a waiting checkpoint for PendingHistoryFor / PendingStateFor / PendingUserQuestion / waitingForTokenBudget.
+	// Seed a waiting checkpoint for PendingHistoryFor / PendingStateFor / waitingForTokenBudget.
 	ctx := context.Background()
 	runID := r.CheckpointID("s1")
 	cp := graph.Checkpoint[agentgraph.State]{
@@ -83,7 +83,7 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 			ID:           "i1",
 			CallID:       "c1",
 			Node:         "execute_tool",
-			Continuation: agentgraph.UserQuestionContinuation,
+			Continuation: agentgraph.ExternalWaitContinuation,
 			Status:       graph.InvocationWaiting,
 			State: agentgraph.State{
 				RunID:       runID,
@@ -91,9 +91,9 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 				AgentID:     "lead",
 				History:     *hist,
 				Transcript:  *hist,
-				UserQuestions: []model.UserQuestionItem{{
-					ID: "q1", Question: "Choose?",
-				}},
+				PendingExternalWait: &agentgraph.PendingExternalWait{
+					WaitID: "c1", CallID: "c1", AgentID: "lead", Tool: "wait_tool", Kind: "custom",
+				},
 			},
 		}},
 	}
@@ -106,8 +106,8 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 	if ph, err := r.PendingHistoryFor(ctx, "s1"); err != nil || ph == nil || len(ph.Items) != 1 {
 		t.Fatalf("PendingHistoryFor = %#v, %v", ph, err)
 	}
-	if pq, ok, err := r.PendingUserQuestion(ctx, "s1"); err != nil || !ok || pq.ID != "c1" {
-		t.Fatalf("PendingUserQuestion = %#v, %v, %v", pq, ok, err)
+	if pw, err := r.PendingExternalWaits(ctx, "s1"); err != nil || len(pw) != 1 || pw[0].ID != "c1" {
+		t.Fatalf("PendingExternalWaits = %#v, %v", pw, err)
 	}
 	if loaded, err := r.CheckpointForSession(ctx, "s1"); err != nil || loaded.RunID != runID {
 		t.Fatalf("CheckpointForSession = %#v, %v", loaded, err)

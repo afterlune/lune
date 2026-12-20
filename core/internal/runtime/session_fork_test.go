@@ -13,11 +13,11 @@ import (
 
 func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
-		hostToolCallResponse("ask", "ask_user", `{"questions":[{"id":"q1","question":"Continue?","options":[{"label":"yes","description":"Continue"},{"label":"no","description":"Stop"}]}]}`),
+		askUserToolCallResponse("Continue?", []string{"yes", "no"}),
 		hostTextResponse("fork completed"),
 		hostTextResponse("source completed"),
 	}}
-	client := newProgrammaticCore(t, provider)
+	client := newProgrammaticCore(t, provider, pauseToolRegistration())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	source, err := client.CreateSession(ctx, json.RawMessage("null"))
@@ -35,16 +35,16 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sourceQuestion UserQuestionRequest
+	var sourceQuestion ExternalWaitInfo
 	for _, request := range mustPendingRequests(t, sourceRuntime, ctx) {
-		if request.UserQuestion != nil {
-			sourceQuestion = *request.UserQuestion
+		if request.ExternalWait != nil {
+			sourceQuestion = *request.ExternalWait
 		}
 	}
 	if sourceQuestion.InvocationID == "" || sourceQuestion.CallID == "" {
 		t.Fatalf("source question = %#v", sourceQuestion)
 	}
-	answer, _ := json.Marshal([]UserQuestionResponse{{QuestionID: "q1", Answer: "yes"}})
+	answer, _ := json.Marshal(map[string]any{"wait_id": sourceQuestion.ID, "output": "yes"})
 	inserted, err := client.sessions.PutGraphResumeInput(ctx, source.ID, storage.GraphResumeInput{
 		RunID: sourceQuestion.RunID, InvocationID: sourceQuestion.InvocationID, CallID: sourceQuestion.CallID, Payload: answer,
 	})
@@ -100,10 +100,10 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var forkQuestion UserQuestionRequest
+	var forkQuestion ExternalWaitInfo
 	for _, request := range mustPendingRequests(t, forkRuntime, ctx) {
-		if request.UserQuestion != nil {
-			forkQuestion = *request.UserQuestion
+		if request.ExternalWait != nil {
+			forkQuestion = *request.ExternalWait
 		}
 	}
 	if forkQuestion.RunID != forkRunID || forkQuestion.ExecutionID != forkExecutionID || forkQuestion.InvocationID != sourceQuestion.InvocationID || forkQuestion.CallID != sourceQuestion.CallID {
@@ -116,7 +116,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil || forkResult.Status != TaskCompleted {
 		t.Fatalf("fork result = %#v, error=%v", forkResult, err)
 	}
-	if err := sourceRuntime.ResolveUserQuestion(ctx, UserQuestionAnswer{ExecutionID: sourceQuestion.ExecutionID, RunID: sourceQuestion.RunID, InvocationID: sourceQuestion.InvocationID, CallID: sourceQuestion.CallID, Answers: []UserQuestionResponse{{QuestionID: "q1", Answer: "yes"}}}); err != nil {
+	if err := sourceRuntime.CompleteExternalWait(ctx, sourceQuestion.ID, ExternalWaitResult{Output: "yes"}); err != nil {
 		t.Fatalf("resolve source question: %v", err)
 	}
 	sourceResult, err := sourceRuntime.WaitTurn(ctx, sourceQuestion.ExecutionID)

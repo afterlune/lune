@@ -11,6 +11,7 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type plannerProvider struct{ *scriptedHostProvider }
@@ -115,6 +116,7 @@ func TestOrchestratorCheckpointSurvivesRestartAndSettingsChange(t *testing.T) {
 		askUserToolCallResponse("Choose", []string{"yes"}),
 	}}
 	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	cfg.Tools = []publictool.Registration{pauseToolRegistration()}
 	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model"}
 	c, err := newRuntimeTestCore(cfg)
 	if err != nil {

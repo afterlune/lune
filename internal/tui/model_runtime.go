@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/internal/settings"
 )
 
@@ -281,14 +282,27 @@ func (m *tuiModel) checkPendingState(ctx context.Context) {
 }
 
 func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
-	var foundQuestion *core.UserQuestionRequest
+	var foundQuestion *askuser.Request
 	var foundApproval *core.ApprovalRequest
 	var foundRecovery *core.PendingModelRecovery
 	var foundToolRecovery *core.ToolRecoveryRequest
 	for _, req := range reqs {
-		if req.Kind == core.PendingUserQuestion && req.UserQuestion != nil && foundQuestion == nil {
-			if m.run.questionSubmissions[m.questionKey(*req.UserQuestion)] == 0 {
-				foundQuestion = req.UserQuestion
+		if req.Kind == core.PendingExternalWaitRequest && req.ExternalWait != nil && req.ExternalWait.Kind == askuser.WaitKind && foundQuestion == nil {
+			if parsed, ok := askuser.RequestFromExternalWait(*req.ExternalWait); ok {
+				if mgr := m.askUserManager(); mgr != nil && m.client != nil {
+					if raw, found, err := mgr.GetDraft(context.Background(), m.sessionID, askuser.WaitKey{
+						ExecutionID: parsed.ExecutionID, RunID: parsed.RunID, InvocationID: parsed.InvocationID, CallID: parsed.CallID,
+					}); err == nil && found && len(raw) > 0 {
+						parsed.DraftPayload = append(json.RawMessage(nil), raw...)
+						var d askuser.Draft
+						if json.Unmarshal(raw, &d) == nil {
+							parsed.Draft = &d
+						}
+					}
+				}
+				if m.run.questionSubmissions[m.questionKey(parsed)] == 0 {
+					foundQuestion = &parsed
+				}
 			}
 		}
 		if req.Kind == core.PendingApproval && req.Approval != nil && foundApproval == nil {

@@ -506,3 +506,11 @@ func (c *Core) PermissionProvider() profiles.Provider {
 	}
 	return c.registry.PermissionProvider()
 }
+
+// DocumentStore returns the active generic extension DocumentStore owned by this Core.
+func (c *Core) DocumentStore() storage.DocumentStore {
+	if c == nil {
+		return nil
+	}
+	return c.sessions
+}

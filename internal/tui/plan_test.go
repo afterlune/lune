@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -179,10 +180,10 @@ func TestResumedAnswerIsAppendedAfterQuestionAnswer(t *testing.T) {
 		},
 		{Kind: KindPlan, Text: "Initial plan"},
 	}
-	m.recordQuestionAnswers(&ActiveQuestion{Request: core.UserQuestionRequest{
+	m.recordQuestionAnswers(&ActiveQuestion{Request: askuser.Request{
 		ID:          "question-batch",
 		ExecutionID: executionID,
-		Questions:   []core.UserQuestionItem{{Question: "Which scope?"}},
+		Questions:   []askuser.QuestionItem{{Question: "Which scope?"}},
 	}, Drafts: []questionDraft{{Custom: "TUI", Confirmed: true}}})
 
 	m.run.currentStreamText = "Resumed answer"

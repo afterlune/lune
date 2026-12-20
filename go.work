@@ -11,5 +11,7 @@ use (
 	./ext/mcp
 	./ext/rpc
 	./ext/sandbox
+	./ext/team
+	./ext/workflow
 	./preset/coding
 )

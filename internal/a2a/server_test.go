@@ -20,7 +20,8 @@ type fakeRuntime struct {
 	pending         []core.PendingRequest
 	resolvedID      string
 	approved        bool
-	answered        *core.UserQuestionAnswer
+	waitID          string
+	waitResult      *core.ExternalWaitResult
 	interrupted     string
 	releaseCh       chan core.TurnResult
 	result          *core.TurnResult
@@ -140,15 +141,16 @@ func (f *fakeRuntime) ResolveApproval(id string, allowed bool) error {
 	return nil
 }
 
-func (f *fakeRuntime) ResolveUserQuestion(_ context.Context, answer core.UserQuestionAnswer) error {
+func (f *fakeRuntime) CompleteExternalWait(_ context.Context, waitID string, result core.ExternalWaitResult) error {
 	f.mu.Lock()
-	f.answered = &answer
+	f.waitID = waitID
+	f.waitResult = &result
 	f.pending = nil
 	f.mu.Unlock()
 	f.releaseCh <- core.TurnResult{
 		ExecutionID: "exec-1",
 		Status:      core.TaskCompleted,
-		Response:    json.RawMessage(`"question answered: " + answer.Answers[0].Answer`),
+		Response:    json.RawMessage(`"question answered"`),
 	}
 	return nil
 }

@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/internal/terminaltext"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -150,7 +150,7 @@ func renderQuestionPanel(q *ActiveQuestion, width int) string {
 
 const minInlineQuestionDescriptionWidth = 24
 
-func renderQuestionOptionRows(options []core.UserQuestionOption, selected, width int) []string {
+func renderQuestionOptionRows(options []askuser.QuestionOption, selected, width int) []string {
 	if len(options) == 0 {
 		return nil
 	}
@@ -342,7 +342,7 @@ func effortPickerTrackColor(selected, optionCount int, theme Theme) string {
 func renderPlanReviewPanel(review *ActivePlanReview, width int) string {
 	title := styleTextPrimary().Bold(true).Render("Implement this plan?")
 
-	choices := []core.UserQuestionOption{
+	choices := []askuser.QuestionOption{
 		{Label: "Yes, implement this plan", Description: "Continue in this conversation"},
 		{Label: "Implement in a fresh thread", Description: "Start with only the plan"},
 		{Label: "Keep discussing", Description: "Close review without implementing"},
@@ -432,7 +432,7 @@ func renderRecoveryPanel(recovery *ActiveRecovery, width int) string {
 
 	lines = append(lines, "")
 
-	options := []core.UserQuestionOption{{Label: "Retry model request"}, {Label: "Discard paused task"}}
+	options := []askuser.QuestionOption{{Label: "Retry model request"}, {Label: "Discard paused task"}}
 	lines = append(lines, renderQuestionOptionRows(options, recovery.Selected, width-4)...)
 	lines = append(lines, "", styleTextMuted().Render("Enter select · R retry · Esc discard"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
@@ -475,7 +475,7 @@ func renderToolRecoveryPanel(recovery *ActiveToolRecovery, width int) string {
 
 	lines = append(lines, "")
 
-	options := []core.UserQuestionOption{{Label: "Retry tool"}, {Label: "Skip and continue"}}
+	options := []askuser.QuestionOption{{Label: "Retry tool"}, {Label: "Skip and continue"}}
 	lines = append(lines, renderQuestionOptionRows(options, recovery.Selected, width-4)...)
 	lines = append(lines, "", styleTextMuted().Render("Enter select · R retry · S skip · Esc stop"))
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))

@@ -78,31 +78,6 @@ func findWaitInvocationState(cp graph.Checkpoint[agentgraph.State], wait graph.P
 	return nil
 }
 
-func (r *Responder) PendingUserQuestion(ctx context.Context, sessionID string) (PendingQuestion, bool, error) {
-	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
-	if err != nil {
-		return PendingQuestion{}, false, err
-	}
-	for _, wait := range pending {
-		if wait.Continuation != agentgraph.UserQuestionContinuation {
-			continue
-		}
-		state := findWaitInvocationState(cp, wait)
-		if state == nil {
-			continue
-		}
-		if len(state.UserQuestions) == 0 {
-			return PendingQuestion{}, false, errors.New("legacy single-question checkpoint cannot be resumed; discard and restart this turn")
-		}
-		return PendingQuestion{
-			ID: wait.CallID, AgentID: state.AgentID, RunID: cp.RunID,
-			InvocationID: wait.InvocationID, CallID: wait.CallID, ExecutionID: state.ExecutionID,
-			Questions: state.UserQuestions,
-		}, true, nil
-	}
-	return PendingQuestion{}, false, nil
-}
-
 // PendingToolApprovals returns all durable tool-approval waits recorded on
 // the session's active checkpoint.
 func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) ([]PendingApproval, error) {

@@ -15,20 +15,41 @@ import (
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/charmbracelet/x/ansi"
 )
 
-func questionFixture() core.UserQuestionRequest {
-	return core.UserQuestionRequest{
+func pendingQuestionRequest(request askuser.Request) core.PendingRequest {
+	meta, _ := json.Marshal(request.Questions)
+	return core.PendingRequest{
+		Kind: core.PendingExternalWaitRequest,
+		ExternalWait: &core.ExternalWaitInfo{
+			ID:           request.ID,
+			WaitID:       request.ID,
+			RunID:        request.RunID,
+			InvocationID: request.InvocationID,
+			ExecutionID:  request.ExecutionID,
+			CallID:       request.CallID,
+			AgentID:      request.AgentID,
+			Tool:         askuser.ToolName,
+			Kind:         askuser.WaitKind,
+			Metadata:     meta,
+		},
+	}
+}
+
+func questionFixture() askuser.Request {
+	return askuser.Request{
 		ID: "call", ExecutionID: "execution", RunID: "run", InvocationID: "invocation", CallID: "call",
-		Questions: []core.UserQuestionItem{{ID: "q1", Question: "Which scope?", Options: []core.UserQuestionOption{{Label: "TUI"}, {Label: "Core"}}}},
+		Questions: []askuser.QuestionItem{{ID: "q1", Question: "Which scope?", Options: []askuser.QuestionOption{{Label: "TUI"}, {Label: "Core"}}}},
 	}
 }
 
 func TestQuestionSubmissionRetainsAnswersAndRetriesWithoutDuplicates(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
 	request := questionFixture()
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &request}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(request)})
 	m.activeQuestion.currentDraft().Selected = 1
 	m.activeQuestion.currentDraft().NoteText = "keep this note"
 	_, cmd := m.resolveActiveQuestion()
@@ -39,7 +60,7 @@ func TestQuestionSubmissionRetainsAnswersAndRetriesWithoutDuplicates(t *testing.
 	if duplicate != nil {
 		t.Fatal("repeated enter started a second submission")
 	}
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &request}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(request)})
 	if m.activeQuestion.currentDraft().Selected != 1 || m.activeQuestion.currentDraft().NoteText != "keep this note" || len(m.activeQuestion.confirmedAnswers()) != 1 {
 		t.Fatalf("refresh reset the submitting batch: %#v", m.activeQuestion)
 	}
@@ -68,7 +89,7 @@ func TestPendingQuestionDefaultsToRecommendedOption(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
 	request := questionFixture()
 	request.Questions[0].Options[1].Recommended = true
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &request}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(request)})
 	if m.activeQuestion == nil || m.activeQuestion.currentDraft().Selected != 1 {
 		t.Fatalf("recommended option was not selected: %#v", m.activeQuestion)
 	}
@@ -82,13 +103,13 @@ func TestAnsweredQuestionIdentityDoesNotHideNewQuestionWithSameText(t *testing.T
 	m := newTUIModel(nil, nil, "session")
 	request := questionFixture()
 	m.run.questionSubmissions = map[questionWaitKey]questionSubmissionState{m.questionKey(request): questionAccepted}
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &request}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(request)})
 	if m.activeQuestion != nil {
 		t.Fatal("accepted question reopened")
 	}
 	next := request
 	next.InvocationID = "next-invocation"
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &next}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(next)})
 	if m.activeQuestion == nil || m.activeQuestion.Request.InvocationID != next.InvocationID {
 		t.Fatal("a new question with identical content was hidden")
 	}
@@ -147,7 +168,7 @@ func TestQuestionAnswerAcknowledgementSurvivesDelayedPauseEvents(t *testing.T) {
 func TestQuestionDraftPersistsAcrossRuntimeReopen(t *testing.T) {
 	provider := &questionResumeProvider{started: make(chan struct{}), release: make(chan struct{})}
 	client, err := core.New(core.Config{
-		Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
+		Workspace: t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
 			Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
 		},
@@ -200,7 +221,7 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 	provider := &questionResumeProvider{started: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(provider.release) })
 	client, err := core.New(core.Config{
-		Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
+		Workspace: t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
 			Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
 		},
@@ -308,7 +329,8 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 	}
 	generation := m.run.awaitingTurns[submission.ExecutionID]
 	m.Update(turnFinishedMsg{sessionID: saved.ID, executionID: submission.ExecutionID, generation: 1, result: paused})
-	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventUserQuestionRequired, TaskID: oldTaskID, ExecutionID: submission.ExecutionID, UserQuestion: &request})
+	meta, _ := json.Marshal(request.Questions)
+	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventExternalWaitRequired, TaskID: oldTaskID, ExecutionID: submission.ExecutionID, ExternalWait: &core.ExternalWaitInfo{ID: request.ID, WaitID: request.ID, RunID: request.RunID, InvocationID: request.InvocationID, ExecutionID: request.ExecutionID, CallID: request.CallID, Tool: askuser.ToolName, Kind: askuser.WaitKind, Metadata: meta}})
 	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventTaskFinished, TaskID: oldTaskID, ExecutionID: submission.ExecutionID, Status: core.TaskPaused})
 	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventTaskStarted, TaskID: oldTaskID, ExecutionID: submission.ExecutionID})
 	m.checkPendingState(ctx)
@@ -373,13 +395,13 @@ func TestActiveQuestionCustomAndNotesInput(t *testing.T) {
 		Drafts: []questionDraft{{
 			Selected: 1, // "None of the above"
 		}},
-		Request: core.UserQuestionRequest{
+		Request: askuser.Request{
 			ID: "q-req-1",
-			Questions: []core.UserQuestionItem{
+			Questions: []askuser.QuestionItem{
 				{
 					ID:       "q1",
 					Question: "Choose an option",
-					Options: []core.UserQuestionOption{
+					Options: []askuser.QuestionOption{
 						{Label: "Opt A"},
 					},
 				},
@@ -409,14 +431,14 @@ func TestActiveQuestionCustomAndNotesInput(t *testing.T) {
 }
 
 func TestActiveQuestionRestoresAndSerializesDurableDraft(t *testing.T) {
-	request := core.UserQuestionRequest{
-		Questions: []core.UserQuestionItem{
-			{ID: "target", Options: []core.UserQuestionOption{{Label: "local"}, {Label: "remote"}}},
-			{ID: "scope", Options: []core.UserQuestionOption{{Label: "full"}}},
+	request := askuser.Request{
+		Questions: []askuser.QuestionItem{
+			{ID: "target", Options: []askuser.QuestionOption{{Label: "local"}, {Label: "remote"}}},
+			{ID: "scope", Options: []askuser.QuestionOption{{Label: "full"}}},
 		},
-		Draft: &core.UserQuestionDraft{
+		Draft: &askuser.Draft{
 			CurrentQuestionID: "scope",
-			Responses: []core.UserQuestionDraftResponse{
+			Responses: []askuser.DraftResponse{
 				{QuestionID: "target", SelectedOption: 1, Notes: "keep this", Confirmed: true},
 				{QuestionID: "scope", SelectedOption: -1, CustomAnswer: "only storage"},
 			},
@@ -444,13 +466,13 @@ func TestActiveQuestionEscHierarchy(t *testing.T) {
 			NotesOpen: true,
 			NoteText:  "some note",
 		}},
-		Request: core.UserQuestionRequest{
+		Request: askuser.Request{
 			ID: "q-req-1",
-			Questions: []core.UserQuestionItem{
+			Questions: []askuser.QuestionItem{
 				{
 					ID:       "q1",
 					Question: "Choose an option",
-					Options: []core.UserQuestionOption{
+					Options: []askuser.QuestionOption{
 						{Label: "Opt A"},
 					},
 				},

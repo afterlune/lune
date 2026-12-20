@@ -685,7 +685,7 @@ func TestSessionRuntimeDiscardPausedTurnUnblocksQueue(t *testing.T) {
 		askUserToolCallResponse("Choose before discarding", []string{"continue"}),
 		hostTextResponse("Queued turn complete."),
 	}}
-	client := newProgrammaticCore(t, provider)
+	client := newProgrammaticCore(t, provider, pauseToolRegistration())
 	saved, err := client.CreateSession(context.Background(), json.RawMessage("null"))
 	if err != nil {
 		t.Fatal(err)
@@ -699,7 +699,7 @@ func TestSessionRuntimeDiscardPausedTurnUnblocksQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstWait := waitTurnAsync(runtime, first.ExecutionID)
-	question := waitPendingUserQuestion(t, runtime, first.ExecutionID)
+	question := waitPendingPause(t, runtime, first.ExecutionID)
 	paused := waitTurnResult(t, firstWait)
 	if paused.err != nil || paused.result.Status != TaskPaused {
 		t.Fatalf("first turn did not pause for clarification: %#v, error=%v", paused.result, paused.err)

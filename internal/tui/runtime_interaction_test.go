@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/charmbracelet/x/ansi"
@@ -98,13 +99,13 @@ func TestBatchedQuestionNavigationAndResolution(t *testing.T) {
 	m.height = 30
 
 	m.activeQuestion = &ActiveQuestion{
-		Request: core.UserQuestionRequest{
+		Request: askuser.Request{
 			ID: "req-batch-1",
-			Questions: []core.UserQuestionItem{
+			Questions: []askuser.QuestionItem{
 				{
 					ID:       "q1",
 					Question: "First Question?",
-					Options: []core.UserQuestionOption{
+					Options: []askuser.QuestionOption{
 						{Label: "Choice 1A", Description: "Desc 1A"},
 						{Label: "Choice 1B", Description: "Desc 1B"},
 					},
@@ -112,7 +113,7 @@ func TestBatchedQuestionNavigationAndResolution(t *testing.T) {
 				{
 					ID:       "q2",
 					Question: "Second Question?",
-					Options: []core.UserQuestionOption{
+					Options: []askuser.QuestionOption{
 						{Label: "Choice 2A", Description: "Desc 2A"},
 						{Label: "Choice 2B", Description: "Desc 2B"},
 					},
@@ -120,7 +121,7 @@ func TestBatchedQuestionNavigationAndResolution(t *testing.T) {
 				{
 					ID:       "q3",
 					Question: "Third Question?",
-					Options: []core.UserQuestionOption{
+					Options: []askuser.QuestionOption{
 						{Label: "Choice 3A", Description: "Desc 3A"},
 					},
 				},
@@ -399,9 +400,9 @@ func TestFailedTurnResultShowsModelFailureParameter(t *testing.T) {
 func TestEscDiscardsActiveQuestion(t *testing.T) {
 	m, _ := newApprovalTestModel(t)
 	m.activeQuestion = &ActiveQuestion{
-		Request: core.UserQuestionRequest{
+		Request: askuser.Request{
 			ID: "req-1",
-			Questions: []core.UserQuestionItem{
+			Questions: []askuser.QuestionItem{
 				{ID: "q1", Question: "Test?"},
 			},
 		},
@@ -447,7 +448,7 @@ func TestClearCommand(t *testing.T) {
 	}
 	// Active interactive modal should NOT be wiped by /clear
 	m.activeQuestion = &ActiveQuestion{
-		Request: core.UserQuestionRequest{ID: "q-preserve"},
+		Request: askuser.Request{ID: "q-preserve"},
 	}
 
 	m.handleSlashCommand("/clear")

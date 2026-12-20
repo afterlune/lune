@@ -344,6 +344,8 @@ type SuspendError struct {
 	Reason   string          `json:"reason,omitempty"`
 	ResumeAt *time.Time      `json:"resume_at,omitempty"`
 	Metadata json.RawMessage `json:"metadata,omitempty"`
+	// PauseTurn yields WaitTurn immediately with TaskPaused, for human-in-the-loop waits.
+	PauseTurn bool `json:"pause_turn,omitempty"`
 }
 
 func (e *SuspendError) Error() string {

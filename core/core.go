@@ -73,7 +73,6 @@ const (
 	EventUsage                    = coreruntime.EventUsage
 	EventApprovalRequired         = coreruntime.EventApprovalRequired
 	EventApprovalCancelled        = coreruntime.EventApprovalCancelled
-	EventUserQuestionRequired     = coreruntime.EventUserQuestionRequired
 	EventUserInteractionRequired  = coreruntime.EventUserInteractionRequired
 	EventUserInteractionCancelled = coreruntime.EventUserInteractionCancelled
 	EventAgentStarted             = coreruntime.EventAgentStarted
@@ -94,7 +93,6 @@ const (
 const (
 	PendingModelRecoveryRequest    = coreruntime.PendingModelRecoveryRequest
 	PendingApproval                = coreruntime.PendingApproval
-	PendingUserQuestion            = coreruntime.PendingUserQuestion
 	PendingUserInteraction         = coreruntime.PendingUserInteraction
 	PendingToolRecovery            = coreruntime.PendingToolRecovery
 	PendingExecutionBlocker        = coreruntime.PendingExecutionBlocker
@@ -331,13 +329,6 @@ type ModelRetryDecision = coreruntime.ModelRetryDecision
 type ModelRetryPolicy = coreruntime.ModelRetryPolicy
 
 type UserInteractionRequest = coreruntime.UserInteractionRequest
-type UserQuestionOption = coreruntime.UserQuestionOption
-type UserQuestionItem = coreruntime.UserQuestionItem
-type UserQuestionResponse = coreruntime.UserQuestionResponse
-type UserQuestionDraft = coreruntime.UserQuestionDraft
-type UserQuestionDraftResponse = coreruntime.UserQuestionDraftResponse
-type UserQuestionAnswer = coreruntime.UserQuestionAnswer
-type UserQuestionRequest = coreruntime.UserQuestionRequest
 
 // New constructs a Core microkernel runtime with only the generic tool
 // registry (select_tool_category) and caller-supplied Tools/Extensions.

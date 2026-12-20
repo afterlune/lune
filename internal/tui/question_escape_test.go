@@ -10,7 +10,7 @@ import (
 func TestCtrlCTwiceExitsOnQuestion(t *testing.T) {
 	m := newTUIModel(nil, nil, "session")
 	request := questionFixture()
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &request}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(request)})
 	m.pausedCheckpoint = &PausedCheckpoint{ExecutionID: request.ExecutionID}
 
 	// First Ctrl+C explains

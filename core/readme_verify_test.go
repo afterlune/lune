@@ -70,10 +70,6 @@ func TestReadmeAPISignatures(t *testing.T) {
 	events, _ := runtime.SubscribeEventsWithReplayComplete(ctx, 0)
 	_ = events
 
-	// Question draft payload signature
-	wait := core.UserQuestionAnswer{ExecutionID: "e", RunID: "r", InvocationID: "i", CallID: "c"}
-	_ = runtime.SaveUserQuestionDraftPayload(ctx, wait, []byte("{}"))
-
 	// Plan implementation signature
 	_, _ = runtime.ImplementPlan(ctx, "fake-id", core.PlanImplementationOptions{
 		Mode:           core.PlanImplementSameContext,
@@ -90,8 +86,4 @@ func TestReadmeAPISignatures(t *testing.T) {
 	_ = runtime.ResolveApprovalDecision(ctx, "approval-id", tool.ApprovalAllowOnce)
 	_ = runtime.ResolveApprovalDecision(ctx, "approval-id", tool.ApprovalAllowSession)
 	_ = runtime.ResolveApprovalDecision(ctx, "approval-id", tool.ApprovalDeny)
-
-	// Toolchain paths signature
-	_ = client.CommandToolchainPaths()
-	_ = client.SetCommandToolchainPaths([]string{"/bin"})
 }

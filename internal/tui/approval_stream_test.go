@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 func newApprovalTestModel(t *testing.T) (*tuiModel, *core.SessionRuntime) {
@@ -221,10 +222,10 @@ func TestInteractiveCardRenderAndKeyDispatchConsistency(t *testing.T) {
 		Selected: 0,
 	}
 	m.activeQuestion = &ActiveQuestion{
-		Request: core.UserQuestionRequest{
+		Request: askuser.Request{
 			ID: "q-1",
-			Questions: []core.UserQuestionItem{
-				{ID: "q1", Question: "Proceed?", Options: []core.UserQuestionOption{{Label: "Yes"}}},
+			Questions: []askuser.QuestionItem{
+				{ID: "q1", Question: "Proceed?", Options: []askuser.QuestionOption{{Label: "Yes"}}},
 			},
 		},
 		Drafts: []questionDraft{{Selected: 0}},

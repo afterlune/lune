@@ -28,7 +28,18 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		return c.commitQueuedTurn(ctx, queued, outcome.Status, outcome.Response, outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext, errorString(outcome.Err), outcome.ModelFailure)
 	}
 	state, _ := c.StateForSession(queued.SessionID)
-	if waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.SubagentDispatches, outcome.ExternalWaits); len(waitEvents) > 0 {
+	waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.SubagentDispatches, outcome.ExternalWaits)
+	pauseTurn := len(outcome.Approvals) == 0 && len(outcome.SubagentDispatches) == 0 && len(outcome.ExternalWaits) > 0
+	if pauseTurn {
+		pauseTurn = false
+		for _, w := range outcome.ExternalWaits {
+			if w.PauseTurn {
+				pauseTurn = true
+				break
+			}
+		}
+	}
+	if len(waitEvents) > 0 && !pauseTurn {
 		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
 			return err
 		}
@@ -49,8 +60,8 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	}
 	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
 	c.notifyEventHub(queued.SessionID)
-	if outcome.Question != nil {
-		c.emitWithContext(ctx, Event{Kind: EventUserQuestionRequired, SessionID: queued.SessionID, TaskID: state.TaskID, ExecutionID: queued.ExecutionID, UserQuestion: outcome.Question})
+	for _, extra := range waitEvents {
+		c.emitWithContext(ctx, extra)
 	}
 	return nil
 }

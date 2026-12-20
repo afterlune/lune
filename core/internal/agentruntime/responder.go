@@ -113,17 +113,6 @@ func (r *Responder) persistSessionHistory() error {
 	return saver(id, r.SessionHistory(), r.ModelContextHistory(), contextKey, r.ConversationState())
 }
 
-// PendingQuestion describes a durable lead-agent clarification wait.
-type PendingQuestion struct {
-	ID           string
-	AgentID      string
-	RunID        string
-	InvocationID string
-	CallID       string
-	ExecutionID  string
-	Questions    []model.UserQuestionItem
-}
-
 // PendingApproval describes a durable tool approval wait captured in a checkpoint.
 type PendingApproval struct {
 	PermissionMode              string

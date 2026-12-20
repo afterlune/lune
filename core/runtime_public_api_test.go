@@ -146,7 +146,6 @@ func externalResponseForRequest(request model.ModelRequest) *model.ModelResponse
 func TestExternalGoPackageCanEmbedAndExtendCore(t *testing.T) {
 	client, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
-		Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"external": {Protocol: model.ProtocolResponses}},
 			Profiles:       map[string]model.ModelProfile{"main": {Provider: "external", Model: "test-model"}},
@@ -211,7 +210,6 @@ func TestHostPersonalInstructionsReachTaskRequests(t *testing.T) {
 	provider := &personalInstructionsProvider{}
 	client, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
-		Memory:               core.MemoryConfig{Disabled: true},
 		PersonalInstructions: "Prefers concise answers.",
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"personal": {Protocol: model.ProtocolResponses}},
@@ -256,7 +254,6 @@ func TestCoreLoggerReceivesRuntimeLogsWithoutPayloads(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(logBuffer, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	client, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(), Logger: logger,
-		Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"logging": {Protocol: model.ProtocolResponses}},
 			Profiles:       map[string]model.ModelProfile{"main": {Provider: "logging", Model: "test-model"}},
@@ -343,7 +340,6 @@ func defaultLoggerTestConfig(t *testing.T) core.Config {
 	provider := &personalInstructionsProvider{}
 	return core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
-		Memory: core.MemoryConfig{Disabled: true},
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"personal": {Protocol: model.ProtocolResponses}},
 			Profiles:       map[string]model.ModelProfile{"main": {Provider: "personal", Model: "test-model"}},
@@ -392,16 +388,12 @@ func TestHostProjectConfigSkipsWorkspaceConfigFile(t *testing.T) {
 	}
 	client, err := core.New(core.Config{
 		Workspace: workspace, StateDir: t.TempDir(), ProjectConfig: &project,
-		Memory:         core.MemoryConfig{Disabled: true},
 		ModelProviders: map[string]model.Provider{"personal": &personalInstructionsProvider{}},
 	})
 	if err != nil {
 		t.Fatalf("Core.New with host project config: %v", err)
 	}
 	defer client.Close(context.Background())
-	if servers := client.MCPServers(); len(servers) != 1 || servers[0].Name != "docs" {
-		t.Fatalf("MCP servers = %#v, want docs", servers)
-	}
 	if limits := client.ProjectAttachmentLimits(); limits.MaxFiles != 3 {
 		t.Fatalf("attachment limits = %#v, want max files 3", limits)
 	}

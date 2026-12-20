@@ -14,7 +14,6 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-const UserQuestionContinuation = "user_question"
 const ToolApprovalContinuation = "tool_approval"
 const ModelRecoveryContinuation = "model_recovery"
 const CommandCompletionBlocker = "running_commands"
@@ -96,14 +95,15 @@ type SubagentDispatchResponse struct {
 // PendingExternalWait describes a suspended tool call awaiting an external event,
 // webhook, async job completion, or scheduled timer wakeup.
 type PendingExternalWait struct {
-	WaitID   string          `json:"wait_id"`
-	CallID   string          `json:"call_id"`
-	AgentID  string          `json:"agent_id,omitempty"`
-	Tool     string          `json:"tool"`
-	Kind     string          `json:"kind,omitempty"`
-	Reason   string          `json:"reason,omitempty"`
-	ResumeAt *time.Time      `json:"resume_at,omitempty"`
-	Metadata json.RawMessage `json:"metadata,omitempty"`
+	WaitID    string          `json:"wait_id"`
+	CallID    string          `json:"call_id"`
+	AgentID   string          `json:"agent_id,omitempty"`
+	Tool      string          `json:"tool"`
+	Kind      string          `json:"kind,omitempty"`
+	Reason    string          `json:"reason,omitempty"`
+	ResumeAt  *time.Time      `json:"resume_at,omitempty"`
+	Metadata  json.RawMessage `json:"metadata,omitempty"`
+	PauseTurn bool            `json:"pause_turn,omitempty"`
 }
 
 // ExternalWaitResponse is the durable continuation payload supplied when
@@ -154,7 +154,6 @@ type AgentOptions struct {
 	Model                      string
 	Execution                  ExecutionOptions
 	Team                       TeamExecutor
-	AskUser                    bool
 	DurableApproval            bool
 	CustomInstructionProvider  bool
 	ProjectInstructionsForTask func(context.Context, State) ([]ProjectInstruction, error)
@@ -308,9 +307,6 @@ type State struct {
 	TeamForkPrefixItems      int                          `json:"team_fork_prefix_items,omitempty"`
 	TeamDepth                int                          `json:"team_depth,omitempty"`
 	TeamChildrenCreated      int                          `json:"team_children_created,omitempty"`
-	UserQuestions            []model.UserQuestionItem     `json:"user_questions,omitempty"`
-	UserAnswers              []model.UserQuestionResponse `json:"user_answers,omitempty"`
-	UserAnswerReady          bool                         `json:"user_answer_ready,omitempty"`
 	// Extensions stores opaque per-extension JSON state across graph checkpoints.
 	Extensions               map[string]json.RawMessage   `json:"extensions,omitempty"`
 	PendingSubagentDispatch  *PendingSubagentDispatch     `json:"pending_subagent_dispatch,omitempty"`

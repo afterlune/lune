@@ -46,25 +46,6 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		copy := approvalRequestFromPending(item)
 		requests = append(requests, PendingRequest{Kind: PendingApproval, Approval: &copy})
 	}
-	question, hasQuestion, err := c.runtime.PendingUserQuestion(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if hasQuestion {
-		publicQuestion := publicUserQuestionRequest(question)
-		draft, draftErr := c.sessions.UserQuestionDraft(ctx, r.sessionID, question.RunID, question.InvocationID, question.CallID)
-		if draftErr != nil {
-			return nil, draftErr
-		}
-		if len(draft) > 0 {
-			publicQuestion.DraftPayload = append(json.RawMessage(nil), draft...)
-			var parsed UserQuestionDraft
-			if err := json.Unmarshal(draft, &parsed); err == nil {
-				publicQuestion.Draft = &parsed
-			}
-		}
-		requests = append(requests, PendingRequest{Kind: PendingUserQuestion, UserQuestion: &publicQuestion})
-	}
 	modelRecovery, hasModelRecovery, err := c.pendingModelRecovery(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
@@ -138,10 +119,6 @@ func pendingRequestID(request PendingRequest) string {
 		if request.Approval != nil {
 			return request.Approval.ID
 		}
-	case PendingUserQuestion:
-		if request.UserQuestion != nil {
-			return request.UserQuestion.ID
-		}
 	case PendingUserInteraction:
 		if request.Interaction != nil {
 			return request.Interaction.ID
@@ -190,26 +167,6 @@ func (r *SessionRuntime) ResolveApprovalDecision(ctx context.Context, id string,
 		return err
 	}
 	return r.core.resolveApprovalDecision(ctx, r.sessionID, id, decision)
-}
-
-// ResolveUserQuestion stores an answer and resumes the exact graph continuation.
-func (r *SessionRuntime) ResolveUserQuestion(ctx context.Context, answer UserQuestionAnswer) error {
-	if r == nil || r.core == nil || ctx == nil {
-		return errors.New("session runtime and context are required")
-	}
-	return r.core.resolveUserQuestion(ctx, r.sessionID, answer, "")
-}
-
-// ResolveUserQuestionWithPermissionLimit answers a question and keeps any
-// resulting checkpoint continuation within the current host's permission cap.
-func (r *SessionRuntime) ResolveUserQuestionWithPermissionLimit(ctx context.Context, answer UserQuestionAnswer, limit PermissionMode) error {
-	if r == nil || r.core == nil || ctx == nil {
-		return errors.New("session runtime and context are required")
-	}
-	if limit == "" {
-		return errors.New("a valid permission limit is required")
-	}
-	return r.core.resolveUserQuestion(ctx, r.sessionID, answer, limit)
 }
 
 func (r *SessionRuntime) ResolveUserInteraction(id string, response json.RawMessage) error {

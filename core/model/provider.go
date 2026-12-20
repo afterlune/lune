@@ -85,24 +85,3 @@ type ModelStreamEvent struct {
 	Error               *ResponseError       `json:"error,omitempty"`
 	Raw                 json.RawMessage      `json:"raw,omitempty"`
 }
-
-// UserQuestionOption is one suggested answer and its explanation. At most one
-// option in a question may be recommended.
-type UserQuestionOption struct {
-	Label       string `json:"label"`
-	Description string `json:"description"`
-	Recommended bool   `json:"recommended"`
-}
-
-// UserQuestionItem is one decision within a clarification batch.
-type UserQuestionItem struct {
-	ID       string               `json:"id"`
-	Question string               `json:"question"`
-	Options  []UserQuestionOption `json:"options"`
-}
-
-// UserQuestionResponse is a complete answer addressed to one question.
-type UserQuestionResponse struct {
-	QuestionID string `json:"question_id"`
-	Answer     string `json:"answer"`
-}

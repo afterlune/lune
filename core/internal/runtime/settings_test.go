@@ -18,6 +18,7 @@ import (
 	"github.com/afterlune/lune/core/storage"
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func writeSettingsConfig(t *testing.T, workspace, endpoint string) {
@@ -436,6 +437,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 		hostTextResponse("Deployment ready."),
 	}}
 	config := runtimeTestConfig(workspace, stateDir, provider)
+	config.Tools = []publictool.Registration{pauseToolRegistration()}
 	config.ModelConfig = &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 		Profiles: map[string]publicmodel.ModelProfile{
@@ -476,7 +478,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 		t.Fatal(err)
 	}
 	pausedWait := waitTurnAsync(runtime, submission.ExecutionID)
-	question := waitPendingUserQuestion(t, runtime, submission.ExecutionID)
+	question := waitPendingPause(t, runtime, submission.ExecutionID)
 	paused := waitTurnResult(t, pausedWait)
 	if paused.err != nil || paused.result.Status != TaskPaused {
 		t.Fatalf("task did not pause for clarification: %#v, error=%v", paused.result, paused.err)
@@ -505,10 +507,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := runtime.ResolveUserQuestion(context.Background(), UserQuestionAnswer{
-		ExecutionID: question.ExecutionID, RunID: question.RunID, InvocationID: question.InvocationID, CallID: question.CallID,
-		Answers: []UserQuestionResponse{{QuestionID: "q1", Answer: "staging"}},
-	}); err != nil {
+	if err := runtime.CompleteExternalWaitWithPermissionLimit(context.Background(), question.ID, ExternalWaitResult{Output: "staging"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	resumed := waitTurnResult(t, waitTurnAsync(runtime, submission.ExecutionID))

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -88,82 +87,5 @@ func (c *Core) resolveUserInteraction(sessionID, id string, response json.RawMes
 		return fmt.Errorf("user interaction %q is no longer pending in this session", id)
 	}
 	pending.response <- userInteractionResult{Response: append(json.RawMessage(nil), response...)}
-	return nil
-}
-
-func (c *Core) resolveUserQuestion(ctx context.Context, sessionID string, answer UserQuestionAnswer, permissionLimit PermissionMode) error {
-	if c == nil || ctx == nil || sessionID == "" || answer.ExecutionID == "" || answer.RunID == "" || answer.InvocationID == "" || answer.CallID == "" {
-		return errors.New("session runtime and exact user question wait identity are required")
-	}
-	if permissionLimit != "" {
-		if err := c.validatePermissionOverride(string(permissionLimit)); err != nil {
-			return err
-		}
-	}
-	question, pending, err := c.runtime.PendingUserQuestion(ctx, sessionID)
-	if err != nil {
-		return fmt.Errorf("inspect pending user question: %w", err)
-	}
-	input := storage.GraphResumeInput{RunID: answer.RunID, InvocationID: answer.InvocationID, CallID: answer.CallID}
-	if pending && question.ExecutionID == answer.ExecutionID && question.RunID == answer.RunID && question.InvocationID == answer.InvocationID && question.CallID == answer.CallID {
-		if err := validateQuestionAnswers(question.Questions, answer.Answers); err != nil {
-			return err
-		}
-	}
-	payload, err := json.Marshal(answer.Answers)
-	if err != nil {
-		return err
-	}
-	input.Payload = payload
-	// Serialize receipt admission with task startup. A graph run ID is reused
-	// by later turns, so the execution ID is part of the host wait identity.
-	ctx = c.withSessionLeaseContext(ctx, sessionID)
-	c.mu.Lock()
-	state, known := c.activeTasks[sessionID]
-	if pending && question.ExecutionID != answer.ExecutionID || known && state.ExecutionID != answer.ExecutionID {
-		c.mu.Unlock()
-		return errors.New("user question belongs to a stale execution")
-	}
-	inserted, err := c.sessions.PutGraphResumeInput(ctx, sessionID, input)
-	admittedRunDone := c.executionRuns[question.ExecutionID]
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	matches := pending && question.ExecutionID == answer.ExecutionID && question.RunID == answer.RunID && question.InvocationID == answer.InvocationID && question.CallID == answer.CallID
-	if matches {
-		if err := c.sessions.DeleteUserQuestionDraft(ctx, sessionID, answer.RunID, answer.InvocationID, answer.CallID); err != nil {
-			return err
-		}
-	}
-	if !matches {
-		if inserted {
-			_ = c.sessions.DeleteGraphResumeInput(ctx, sessionID, input)
-			return fmt.Errorf("user question %q is stale or no longer pending in this session", answer.CallID)
-		}
-		return nil
-	}
-	if admittedRunDone != nil {
-		// Wait for this attempt's pause commit, not a later resumed attempt.
-		select {
-		case <-admittedRunDone:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		next, waiting, inspectErr := c.runtime.PendingUserQuestion(ctx, sessionID)
-		if inspectErr != nil {
-			return inspectErr
-		}
-		if !waiting || next.RunID != question.RunID || next.InvocationID != question.InvocationID || next.CallID != question.CallID || next.ExecutionID != question.ExecutionID {
-			return nil
-		}
-	}
-
-	if _, _, err := c.recoverSessionWithPermissionLimit(ctx, sessionID, false, permissionLimit); err != nil {
-		if errors.Is(err, ErrSessionBusy) {
-			return nil
-		}
-		return fmt.Errorf("resume answered user question: %w", err)
-	}
 	return nil
 }

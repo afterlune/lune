@@ -5,6 +5,7 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 // EntryKind identifies the type of conversation item.
@@ -134,7 +135,7 @@ type AutocompleteItem struct {
 // ActiveQuestion holds the state of a pending clarification question.
 type ActiveQuestion struct {
 	Submitting    bool
-	Request       core.UserQuestionRequest
+	Request       askuser.Request
 	CurrentIndex  int
 	Drafts        []questionDraft
 	Error         string

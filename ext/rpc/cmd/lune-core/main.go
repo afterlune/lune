@@ -174,6 +174,7 @@ func run(args []string) error {
 		MaxPermissionMode: maxPerm,
 		MCP:               client,
 		Commands:          client,
+		AskUser:           client,
 	})
 	if err != nil {
 		_ = client.Close(context.Background())

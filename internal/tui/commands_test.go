@@ -880,6 +880,14 @@ func TestToolchainsCommand(t *testing.T) {
 	}
 }
 
+type fakeToolchainController struct{ paths []string }
+
+func (f *fakeToolchainController) CommandToolchainPaths() []string { return f.paths }
+func (f *fakeToolchainController) SetCommandToolchainPaths(p []string) error {
+	f.paths = append([]string(nil), p...)
+	return nil
+}
+
 // A failing user-settings write must be reported and must not leave Core ahead of
 // the configuration the next launch will load.
 func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
@@ -894,8 +902,10 @@ func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
 	}
 	defer client.Close(context.Background())
 
+	tc := &fakeToolchainController{paths: []string{"/initial/bin"}}
 	m := newTUIModel(client, nil, "toolchains-sess")
-	before := client.CommandToolchainPaths()
+	m.toolchains = tc
+	before := tc.CommandToolchainPaths()
 
 	// A regular file blocks the settings directory, so persistence must fail.
 	blocker := filepath.Join(t.TempDir(), "blocker")
@@ -913,7 +923,7 @@ func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
 	if !strings.Contains(last, "Failed to save toolchains") {
 		t.Fatalf("expected a persistence failure message, got: %s", last)
 	}
-	after := client.CommandToolchainPaths()
+	after := tc.CommandToolchainPaths()
 	if len(after) != len(before) {
 		t.Fatalf("Core authorization changed despite the settings failure: %v -> %v", before, after)
 	}

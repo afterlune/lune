@@ -21,6 +21,7 @@ import (
 	"github.com/afterlune/lune/ext/coding/prompt"
 	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 // Config configures a coding Runtime.
@@ -51,6 +52,7 @@ type Runtime struct {
 	MCP      *mcp.Manager
 	Commands *commands.Manager
 	Toolset  *tools.Toolset
+	AskUser  *askuser.Manager
 
 	mcpExt         *mcp.Extension
 	memoryDisabled bool
@@ -166,11 +168,14 @@ func New(cfg Config) (*Runtime, error) {
 			overrideNames[reg.Tool.Definition().Name] = true
 		}
 	}
-	mergedTools := make([]tool.Registration, 0, len(toolset.Registrations())+len(coreCfg.Tools))
+	mergedTools := make([]tool.Registration, 0, len(toolset.Registrations())+len(coreCfg.Tools)+1)
 	for _, reg := range toolset.Registrations() {
 		if reg.Tool != nil && !overrideNames[reg.Tool.Definition().Name] {
 			mergedTools = append(mergedTools, reg)
 		}
+	}
+	if !overrideNames[askuser.ToolName] {
+		mergedTools = append(mergedTools, askuser.Registration())
 	}
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools
@@ -248,10 +253,49 @@ func New(cfg Config) (*Runtime, error) {
 		MCP:            mgr,
 		Commands:       cmdMgr,
 		Toolset:        toolset,
+		AskUser:        askuser.NewManager(c.DocumentStore()),
 		mcpExt:         mcpExt,
 		memoryDisabled: cfg.Memory.Disabled,
 		mcpServers:     mcp.CloneServers(resolvedServers),
 	}, nil
+}
+
+// PendingUserQuestion returns the active ask_user wait for sessionID, if any.
+func (r *Runtime) PendingUserQuestion(ctx context.Context, sessionID string) (*askuser.Request, error) {
+	if r == nil || r.Core == nil || r.AskUser == nil {
+		return nil, nil
+	}
+	return r.AskUser.Pending(ctx, r.Core, sessionID)
+}
+
+// ResolveUserQuestion validates and resolves a pending ask_user wait.
+func (r *Runtime) ResolveUserQuestion(ctx context.Context, sessionID string, answer askuser.Answer) error {
+	return r.ResolveUserQuestionWithPermissionLimit(ctx, sessionID, answer, "")
+}
+
+// ResolveUserQuestionWithPermissionLimit validates and resolves a pending ask_user
+// wait, capping resumption permissions to limit when non-empty.
+func (r *Runtime) ResolveUserQuestionWithPermissionLimit(ctx context.Context, sessionID string, answer askuser.Answer, limit core.PermissionMode) error {
+	if r == nil || r.Core == nil || r.AskUser == nil {
+		return errors.New("askuser manager is unavailable")
+	}
+	return r.AskUser.Resolve(ctx, r.Core, sessionID, answer, limit)
+}
+
+// SaveUserQuestionDraft persists an unsubmitted ask_user draft after validating wait identity.
+func (r *Runtime) SaveUserQuestionDraft(ctx context.Context, sessionID string, wait askuser.Answer, draft askuser.Draft) error {
+	if r == nil || r.Core == nil || r.AskUser == nil {
+		return errors.New("askuser manager is unavailable")
+	}
+	return r.AskUser.SaveDraftChecked(ctx, r.Core, sessionID, wait, draft)
+}
+
+// SaveUserQuestionDraftPayload persists an opaque JSON ask_user draft payload after validating wait identity.
+func (r *Runtime) SaveUserQuestionDraftPayload(ctx context.Context, sessionID string, wait askuser.Answer, payload []byte) error {
+	if r == nil || r.Core == nil || r.AskUser == nil {
+		return errors.New("askuser manager is unavailable")
+	}
+	return r.AskUser.SaveDraftPayloadChecked(ctx, r.Core, sessionID, wait, payload)
 }
 
 // ListCommands lists background and foreground commands for sessionID.

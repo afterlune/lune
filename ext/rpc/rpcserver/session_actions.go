@@ -1,6 +1,7 @@
 package rpcserver
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 type transcriptItem struct {
@@ -282,12 +284,42 @@ func (c *connection) manageGoal(method string, raw json.RawMessage) (any, *rpcEr
 	})
 }
 
+func (s *Server) enrichPendingRequests(ctx context.Context, sessionID string, pending []core.PendingRequest) ([]any, error) {
+	out := make([]any, 0, len(pending))
+	for _, item := range pending {
+		if item.Kind == core.PendingExternalWaitRequest && item.ExternalWait != nil && item.ExternalWait.Kind == askuser.WaitKind {
+			var q *askuser.Request
+			if s.askUser != nil {
+				loaded, err := s.askUser.PendingUserQuestion(ctx, sessionID)
+				if err != nil {
+					return nil, err
+				}
+				q = loaded
+			}
+			if q == nil {
+				if parsed, ok := askuser.RequestFromExternalWait(*item.ExternalWait); ok {
+					q = &parsed
+				}
+			}
+			if q != nil {
+				out = append(out, struct {
+					Kind         string           `json:"kind"`
+					UserQuestion *askuser.Request `json:"userQuestion"`
+				}{Kind: askuser.WaitKind, UserQuestion: q})
+				continue
+			}
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
 func (c *connection) saveQuestionDraft(raw json.RawMessage) (any, *rpcError) {
 	var params struct {
-		SessionID string                  `json:"sessionId"`
-		Wait      core.UserQuestionAnswer `json:"wait"`
-		Draft     *core.UserQuestionDraft `json:"draft,omitempty"`
-		Payload   json.RawMessage         `json:"payload,omitempty"`
+		SessionID string          `json:"sessionId"`
+		Wait      askuser.Answer  `json:"wait"`
+		Draft     *askuser.Draft  `json:"draft,omitempty"`
+		Payload   json.RawMessage `json:"payload,omitempty"`
 	}
 	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
@@ -298,12 +330,15 @@ func (c *connection) saveQuestionDraft(raw json.RawMessage) (any, *rpcError) {
 	if params.Draft == nil && (len(params.Payload) == 0 || !json.Valid(params.Payload)) {
 		return nil, &rpcError{Code: -32602, Message: "draft or valid JSON payload is required"}
 	}
-	return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+	return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
+		if c.server.askUser == nil {
+			return nil, errors.New("ask_user controller is unavailable")
+		}
 		if params.Draft != nil {
-			err := runtime.SaveUserQuestionDraft(c.ctx, params.Wait, *params.Draft)
+			err := c.server.askUser.SaveUserQuestionDraft(c.ctx, params.SessionID, params.Wait, *params.Draft)
 			return map[string]bool{"saved": err == nil}, err
 		}
-		err := runtime.SaveUserQuestionDraftPayload(c.ctx, params.Wait, params.Payload)
+		err := c.server.askUser.SaveUserQuestionDraftPayload(c.ctx, params.SessionID, params.Wait, params.Payload)
 		return map[string]bool{"saved": err == nil}, err
 	})
 }

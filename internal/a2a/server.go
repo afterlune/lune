@@ -12,6 +12,7 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 // SessionRuntime abstracts the Lune session runtime operations needed by the A2A server.
@@ -26,7 +27,7 @@ type SessionRuntime interface {
 	DiscardPaused(context.Context) (bool, error)
 	ResolveToolRecovery(context.Context, string, core.ToolRecoveryDecision) error
 	ResolveUserInteraction(string, json.RawMessage) error
-	ResolveUserQuestion(context.Context, core.UserQuestionAnswer) error
+	CompleteExternalWait(context.Context, string, core.ExternalWaitResult) error
 	Interrupt(context.Context, string) (bool, error)
 	SetUserInteractionAvailable(bool)
 }
@@ -418,8 +419,8 @@ func (s *Server) snapshotTask(task *managedTask) map[string]any {
 	}
 }
 
-func buildUserQuestionAnswer(req core.UserQuestionRequest, text string, data map[string]any) core.UserQuestionAnswer {
-	var answers []core.UserQuestionResponse
+func buildUserQuestionAnswer(req askuser.Request, text string, data map[string]any) askuser.Answer {
+	var answers []askuser.QuestionResponse
 	for _, q := range req.Questions {
 		ans := strings.TrimSpace(text)
 		if data != nil {
@@ -427,12 +428,12 @@ func buildUserQuestionAnswer(req core.UserQuestionRequest, text string, data map
 				ans = strings.TrimSpace(mapped)
 			}
 		}
-		answers = append(answers, core.UserQuestionResponse{
+		answers = append(answers, askuser.QuestionResponse{
 			QuestionID: q.ID,
 			Answer:     ans,
 		})
 	}
-	return core.UserQuestionAnswer{
+	return askuser.Answer{
 		ExecutionID:  req.ExecutionID,
 		RunID:        req.RunID,
 		InvocationID: req.InvocationID,

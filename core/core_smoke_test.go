@@ -12,7 +12,19 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
+	"github.com/afterlune/lune/core/tool"
 )
+
+type smokeSuspendTool struct{}
+
+func (smokeSuspendTool) Definition() tool.Definition {
+	return tool.Definition{Name: "smoke_wait", Description: "Suspend for external input.", Parameters: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)}
+}
+
+func (smokeSuspendTool) Run(_ context.Context, _ json.RawMessage) tool.Result {
+	return tool.Result{Err: &tool.SuspendError{WaitID: "smoke-wait-1", Kind: "smoke", Reason: "waiting"}}
+}
 
 type smokeStepProvider struct {
 	mu    sync.Mutex
@@ -59,33 +71,14 @@ func TestCoreFullLifecycleSmoke(t *testing.T) {
 
 	provider := &smokeStepProvider{
 		steps: []func(request model.ModelRequest) (*model.ModelResponse, error){
-			// Step 1: Lead agent asks clarification
-			func(req model.ModelRequest) (*model.ModelResponse, error) {
-				questions := []core.UserQuestionItem{
-					{
-						ID:       "target_action",
-						Question: "Which action to perform?",
-						Options:  []core.UserQuestionOption{{Label: "Inspect"}, {Label: "Transform"}},
-					},
-				}
-				data, _ := json.Marshal(map[string]any{"questions": questions})
-				return &model.ModelResponse{
-					Status: "completed",
-					Output: []model.ResponseOutputItem{
-						model.OutputFunctionCall{CallID: "ask-1", Name: "ask_user", Arguments: string(data)},
-					},
-				}, nil
-			},
-			// Step 2: After user answers "Inspect", read input.txt
 			func(req model.ModelRequest) (*model.ModelResponse, error) {
 				return &model.ModelResponse{
 					Status: "completed",
 					Output: []model.ResponseOutputItem{
-						model.OutputFunctionCall{CallID: "read-1", Name: "read_file", Arguments: `{"path":"input.txt"}`},
+						model.OutputFunctionCall{CallID: "wait-1", Name: "smoke_wait", Arguments: `{}`},
 					},
 				}, nil
 			},
-			// Step 3: Complete task
 			func(req model.ModelRequest) (*model.ModelResponse, error) {
 				return &model.ModelResponse{
 					Status: "completed",
@@ -98,8 +91,13 @@ func TestCoreFullLifecycleSmoke(t *testing.T) {
 	}
 
 	config := core.Config{
-		Workspace: workspace,
-		StateDir:  stateDir,
+		Workspace:    workspace,
+		StateDir:     stateDir,
+		SessionStore: storageMemory.NewSessionStore(),
+		Tools: []tool.Registration{{
+			Tool:     smokeSuspendTool{},
+			Metadata: tool.Metadata{Category: tool.Category{Name: "smoke", Description: "Smoke test tools."}, PermissionClass: tool.PermissionWorkspaceRead, ReadOnly: true, AlwaysVisible: true},
+		}},
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{provider.Name(): {Protocol: model.ProtocolResponses}},
 			Profiles:       map[string]model.ModelProfile{"main": {Provider: provider.Name(), Model: "test-model"}},
@@ -138,76 +136,31 @@ func TestCoreFullLifecycleSmoke(t *testing.T) {
 		t.Fatalf("SubmitTurn: %v", err)
 	}
 
-	// 1. Wait for task to pause at clarification
-	var wait core.UserQuestionRequest
+	var waitID string
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		reqs, err := runtime.PendingRequests(ctx)
 		if err == nil {
 			for _, r := range reqs {
-				if r.Kind == core.PendingUserQuestion && r.UserQuestion != nil {
-					wait = *r.UserQuestion
+				if r.Kind == core.PendingExternalWaitRequest && r.ExternalWait != nil {
+					waitID = r.ExternalWait.ID
 					break
 				}
 			}
 		}
-		if wait.ID != "" || time.Now().After(deadline) {
+		if waitID != "" || time.Now().After(deadline) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if wait.ID == "" {
-		t.Fatal("expected pending clarification question")
+	if waitID == "" {
+		t.Fatal("expected pending external wait")
 	}
 
-	identity := core.UserQuestionAnswer{
-		ExecutionID:  wait.ExecutionID,
-		RunID:        wait.RunID,
-		InvocationID: wait.InvocationID,
-		CallID:       wait.CallID,
+	if err := runtime.CompleteExternalWait(ctx, waitID, core.ExternalWaitResult{Output: "Inspect"}); err != nil {
+		t.Fatalf("CompleteExternalWait: %v", err)
 	}
 
-	// 2. Test saving opaque draft payload
-	opaquePayload := []byte(`{"ui_stage":"review","selected":"Inspect"}`)
-	if err := runtime.SaveUserQuestionDraftPayload(ctx, identity, opaquePayload); err != nil {
-		t.Fatalf("SaveUserQuestionDraftPayload: %v", err)
-	}
-
-	reqs, err := runtime.PendingRequests(ctx)
-	if err != nil {
-		t.Fatalf("PendingRequests after payload draft: %v", err)
-	}
-	var inspectedReq *core.UserQuestionRequest
-	for _, req := range reqs {
-		if req.Kind == core.PendingUserQuestion && req.UserQuestion != nil {
-			inspectedReq = req.UserQuestion
-			break
-		}
-	}
-	if inspectedReq == nil || string(inspectedReq.DraftPayload) != string(opaquePayload) {
-		t.Fatalf("expected DraftPayload %s, got %+v", string(opaquePayload), inspectedReq)
-	}
-
-	// 3. Test saving structured draft
-	structuredDraft := core.UserQuestionDraft{
-		CurrentQuestionID: "target_action",
-		Responses: []core.UserQuestionDraftResponse{
-			{QuestionID: "target_action", SelectedOption: 0, Confirmed: true},
-		},
-	}
-	if err := runtime.SaveUserQuestionDraft(ctx, identity, structuredDraft); err != nil {
-		t.Fatalf("SaveUserQuestionDraft: %v", err)
-	}
-
-	// 4. Resolve the question
-	identity.Answers = []core.UserQuestionResponse{
-		{QuestionID: "target_action", Answer: "Inspect"},
-	}
-	if err := runtime.ResolveUserQuestion(ctx, identity); err != nil {
-		t.Fatalf("ResolveUserQuestion: %v", err)
-	}
-
-	// 5. Wait for turn result to complete
 	result, err := runtime.WaitTurn(ctx, sub.ExecutionID)
 	if err != nil {
 		t.Fatalf("WaitTurn: %v", err)
@@ -216,7 +169,6 @@ func TestCoreFullLifecycleSmoke(t *testing.T) {
 		t.Fatalf("task status = %s, want %s", result.Status, core.TaskCompleted)
 	}
 
-	// 6. Test session state persistence across close and reopen
 	if err := runtime.Close(context.Background()); err != nil {
 		t.Fatalf("runtime.Close: %v", err)
 	}

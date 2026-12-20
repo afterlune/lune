@@ -141,7 +141,7 @@ func TestInterruptPublishFailureIsReported(t *testing.T) {
 func TestDiscardFailureLeavesCheckpointRecoverable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	c, faults, _ := newFaultyRuntime(t, &scriptedHostProvider{responses: []*publicmodel.ModelResponse{askUserToolCallResponse("choose", []string{"yes"})}})
+	c, faults, _ := newFaultyRuntime(t, &scriptedHostProvider{responses: []*publicmodel.ModelResponse{askUserToolCallResponse("choose", []string{"yes"})}}, pauseToolRegistration())
 	saved, err := c.CreateSession(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

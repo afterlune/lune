@@ -271,7 +271,7 @@ func prepareRegistration(registration ToolRegistration) (model.FunctionTool, err
 	if definition.Name == "" {
 		return model.FunctionTool{}, errors.New("tool name is empty")
 	}
-	if definition.Name == model.UserQuestionToolName || (category.Name != "" && definition.Name == model.CategorySelectorName) {
+	if category.Name != "" && definition.Name == model.CategorySelectorName {
 		return model.FunctionTool{}, errors.New("tool name is reserved: " + definition.Name)
 	}
 	if len(definition.Parameters) == 0 {

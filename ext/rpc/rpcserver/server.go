@@ -18,6 +18,7 @@ import (
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/coder/websocket"
 )
 
@@ -49,6 +50,36 @@ type CommandController interface {
 	StopCommand(ctx context.Context, sessionID, id string) (core.CommandOutput, error)
 }
 
+// AskUserController exposes externalized ask_user draft persistence and
+// resolution to the RPC server.
+type AskUserController interface {
+	PendingUserQuestion(ctx context.Context, sessionID string) (*askuser.Request, error)
+	ResolveUserQuestionWithPermissionLimit(ctx context.Context, sessionID string, answer askuser.Answer, limit core.PermissionMode) error
+	SaveUserQuestionDraft(ctx context.Context, sessionID string, wait askuser.Answer, draft askuser.Draft) error
+	SaveUserQuestionDraftPayload(ctx context.Context, sessionID string, wait askuser.Answer, payload []byte) error
+}
+
+type defaultAskUserController struct {
+	core    *core.Core
+	manager *askuser.Manager
+}
+
+func (d defaultAskUserController) PendingUserQuestion(ctx context.Context, sessionID string) (*askuser.Request, error) {
+	return d.manager.Pending(ctx, d.core, sessionID)
+}
+
+func (d defaultAskUserController) ResolveUserQuestionWithPermissionLimit(ctx context.Context, sessionID string, answer askuser.Answer, limit core.PermissionMode) error {
+	return d.manager.Resolve(ctx, d.core, sessionID, answer, limit)
+}
+
+func (d defaultAskUserController) SaveUserQuestionDraft(ctx context.Context, sessionID string, wait askuser.Answer, draft askuser.Draft) error {
+	return d.manager.SaveDraftChecked(ctx, d.core, sessionID, wait, draft)
+}
+
+func (d defaultAskUserController) SaveUserQuestionDraftPayload(ctx context.Context, sessionID string, wait askuser.Answer, payload []byte) error {
+	return d.manager.SaveDraftPayloadChecked(ctx, d.core, sessionID, wait, payload)
+}
+
 type ServerOptions struct {
 	// AllowedOrigins adds browser origins allowed to connect cross-origin.
 	// The WebSocket request host is always allowed.
@@ -56,12 +87,14 @@ type ServerOptions struct {
 	MaxPermissionMode core.PermissionMode
 	MCP               MCPController
 	Commands          CommandController
+	AskUser           AskUserController
 }
 
 type Server struct {
 	core                  *core.Core
 	mcp                   MCPController
 	commands              CommandController
+	askUser               AskUserController
 	workspaceInfo         os.FileInfo
 	token                 string
 	origins               []string
@@ -103,8 +136,12 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 		return nil, err
 	}
 	initialPermissionMode = core.PermissionMode(initial)
+	askUser := options.AskUser
+	if askUser == nil {
+		askUser = defaultAskUserController{core: client, manager: askuser.NewManager(client.DocumentStore())}
+	}
 	return &Server{
-		core: client, mcp: options.MCP, commands: options.Commands, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
+		core: client, mcp: options.MCP, commands: options.Commands, askUser: askUser, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),
 		interactiveSessions: make(map[string]int),
 	}, nil

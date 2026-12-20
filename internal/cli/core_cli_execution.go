@@ -205,7 +205,7 @@ func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, exec
 						}
 					}
 				}
-			case core.EventUserQuestionRequired, core.EventUserInteractionRequired,
+			case core.EventExternalWaitRequired, core.EventUserInteractionRequired,
 				core.EventToolRecoveryRequired, core.EventModelRecoveryRequired, core.EventExecutionBlocked:
 				fmt.Fprintf(stderr, "Task paused for %s. Send a follow-up message to continue the conversation; it starts a new turn.\n", event.Kind)
 			}

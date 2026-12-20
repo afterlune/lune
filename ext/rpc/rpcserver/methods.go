@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 type helloParams struct {
@@ -325,7 +327,11 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return runtime.PendingRequests(c.ctx)
+			pending, err := runtime.PendingRequests(c.ctx)
+			if err != nil {
+				return nil, err
+			}
+			return c.server.enrichPendingRequests(c.ctx, params.SessionID, pending)
 		})
 	case "turn.submit":
 		return c.submitTurn(raw)
@@ -390,14 +396,17 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		})
 	case "question.resolve":
 		var params struct {
-			SessionID string                  `json:"sessionId"`
-			Answer    core.UserQuestionAnswer `json:"answer"`
+			SessionID string         `json:"sessionId"`
+			Answer    askuser.Answer `json:"answer"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"resolved": true}, runtime.ResolveUserQuestionWithPermissionLimit(c.ctx, params.Answer, c.server.maxPermissionMode)
+		return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
+			if c.server.askUser == nil {
+				return nil, errors.New("ask_user controller is unavailable")
+			}
+			return map[string]bool{"resolved": true}, c.server.askUser.ResolveUserQuestionWithPermissionLimit(c.ctx, params.SessionID, params.Answer, c.server.maxPermissionMode)
 		})
 	case "interaction.resolve":
 		var params struct {

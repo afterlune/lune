@@ -33,9 +33,6 @@ const (
 // ModelStreamEvent is the provider-neutral streaming surface consumed by
 // Agent and Core.
 type ModelStreamEvent = publicmodel.ModelStreamEvent
-type UserQuestionOption = publicmodel.UserQuestionOption
-type UserQuestionItem = publicmodel.UserQuestionItem
-type UserQuestionResponse = publicmodel.UserQuestionResponse
 
 type ProviderCatalog struct {
 	config    Config

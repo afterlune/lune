@@ -109,12 +109,6 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	if err := workflow.AddJoin(graph.JoinSpec[State]{Name: teamBranchJoinNode, FanOutSource: teamToolNode, Merge: agent.mergeTeam, OnError: graph.FailInvocation, Timeout: options.Execution.JoinTimeout, CanMerge: agent.teamQuorumReached}); err != nil {
 		return nil, fmt.Errorf("add team branch join: %w", err)
 	}
-	if err := graph.RegisterJSONContinuation[State, []model.UserQuestionResponse](workflow, UserQuestionContinuation, func(_ context.Context, _ graph.CallInfo, state State, answer []model.UserQuestionResponse) (graph.Transition[State], error) {
-		state.UserAnswers, state.UserAnswerReady = answer, true
-		return graph.To(state, toolNode), nil
-	}); err != nil {
-		return nil, fmt.Errorf("register user question continuation: %w", err)
-	}
 	if err := graph.RegisterJSONContinuation[State, ToolApprovalResponse](workflow, ToolApprovalContinuation, func(_ context.Context, _ graph.CallInfo, state State, response ToolApprovalResponse) (graph.Transition[State], error) {
 		state.ApprovalDecision, state.ApprovalDecisionReady = response.Decision, true
 		nextNode := toolNode

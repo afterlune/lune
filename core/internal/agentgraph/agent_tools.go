@@ -13,85 +13,10 @@ import (
 
 const teamDispatchToolName = "delegate_team"
 
-const askUserToolName = model.UserQuestionToolName
-
-type userQuestionInput struct {
-	Questions []model.UserQuestionItem `json:"questions"`
-}
-
 type teamDispatchRequest struct {
 	Mode             json.RawMessage  `json:"mode,omitempty"`
 	Tasks            []TeamAssignment `json:"tasks"`
 	MinimumSuccesses *int             `json:"minimum_successes,omitempty"`
-}
-
-func askUserDefinition() model.FunctionTool {
-	parameters, _ := json.Marshal(map[string]any{
-		"type": "object", "properties": map[string]any{
-			"questions": map[string]any{"type": "array", "minItems": 1, "description": "Prefer 1 and do not exceed 3 questions.", "items": map[string]any{
-				"type": "object", "properties": map[string]any{
-					"id":       map[string]any{"type": "string", "description": "Unique stable ID within this batch."},
-					"question": map[string]any{"type": "string", "description": "One concise question for the user."},
-					"options": map[string]any{"type": "array", "description": "Provide 2-3 mutually exclusive choices. Put the recommended option first and set recommended: true on it. Do not include an \"Other\" option; the client adds a free-form answer automatically.", "items": map[string]any{"type": "object", "properties": map[string]any{
-						"label":       map[string]any{"type": "string", "description": "User-facing label (1-5 words)."},
-						"description": map[string]any{"type": "string", "description": "A brief phrase that distinguishes this option and explains its impact or tradeoff."},
-						"recommended": map[string]any{"type": "boolean", "description": "Optional: whether this is the recommended default choice; the UI preselects it."},
-					}, "required": []string{"label", "description"}, "additionalProperties": false}},
-				}, "required": []string{"id", "question", "options"}, "additionalProperties": false}},
-		}, "required": []string{"questions"}, "additionalProperties": false,
-	})
-	strict := true
-	return model.FunctionTool{
-		Name: askUserToolName,
-		Description: "Ask the user for clarification or decisions when needed to proceed. Use this instead of asking questions in plain text. " +
-			"In Plan mode, call it before presenting a plan when the request is vague, ambiguous, or conflicts with what you found or earlier user direction; " +
-			"when exploration or planning surfaces a new decision, tradeoff, risk, or requirement the user must own; or when a high-impact choice cannot be resolved by inspection.",
-		Parameters: parameters,
-		Strict:     &strict,
-	}
-}
-
-func parseUserQuestion(arguments string) ([]model.UserQuestionItem, error) {
-	decoder := json.NewDecoder(strings.NewReader(arguments))
-	decoder.DisallowUnknownFields()
-	var input userQuestionInput
-	if err := decoder.Decode(&input); err != nil {
-		return nil, err
-	}
-	if err := decoder.Decode(new(any)); err != io.EOF {
-		return nil, errors.New("expected one JSON object")
-	}
-	if len(input.Questions) == 0 {
-		return nil, errors.New("questions must not be empty")
-	}
-	seen := map[string]bool{}
-	for i := range input.Questions {
-		q := &input.Questions[i]
-		q.ID = strings.TrimSpace(q.ID)
-		q.Question = strings.TrimSpace(q.Question)
-		if q.ID == "" || q.Question == "" || seen[q.ID] {
-			return nil, errors.New("questions require unique IDs and nonempty text")
-		}
-		seen[q.ID] = true
-		for j := range q.Options {
-			o := &q.Options[j]
-			o.Label = strings.TrimSpace(o.Label)
-			o.Description = strings.TrimSpace(o.Description)
-			if o.Label == "" {
-				return nil, errors.New("answer options must not be empty")
-			}
-		}
-		recommended := 0
-		for _, option := range q.Options {
-			if option.Recommended {
-				recommended++
-			}
-		}
-		if recommended > 1 {
-			return nil, errors.New("answer options may have at most one recommendation")
-		}
-	}
-	return input.Questions, nil
 }
 
 func teamDispatchDefinition(team TeamExecutor) model.FunctionTool {

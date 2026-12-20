@@ -9,6 +9,7 @@ require (
 	github.com/afterlune/lune/ext/coding v0.0.0
 	github.com/afterlune/lune/ext/mcp v0.0.0
 	github.com/afterlune/lune/ext/sandbox v0.0.0
+	github.com/afterlune/lune/ext/workflow v0.0.0
 	github.com/afterlune/lune/preset/coding v0.0.0
 	github.com/coder/websocket v1.8.14
 )
@@ -20,5 +21,6 @@ replace (
 	github.com/afterlune/lune/ext/coding => ../coding
 	github.com/afterlune/lune/ext/mcp => ../mcp
 	github.com/afterlune/lune/ext/sandbox => ../sandbox
+	github.com/afterlune/lune/ext/workflow => ../workflow
 	github.com/afterlune/lune/preset/coding => ../../preset/coding
 )

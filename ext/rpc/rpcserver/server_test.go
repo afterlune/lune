@@ -17,6 +17,8 @@ import (
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/coder/websocket"
 )
 
@@ -397,6 +399,7 @@ func TestWSSessionsDisconnectReplayAndShutdown(t *testing.T) {
 func TestBrowserWSSAuthUsesSubprotocolAndOriginAllowlist(t *testing.T) {
 	client, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
+		Tools: []publictool.Registration{askuser.Registration()},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses", BaseURL: "https://fixture.invalid", APIKey: "fixture-key"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
@@ -503,6 +506,7 @@ func TestConnectionSendQueueIsBoundedAndWriterJoins(t *testing.T) {
 func TestSlowWSSWriteTimeoutDoesNotBlockHealthyConnection(t *testing.T) {
 	client, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
+		Tools: []publictool.Registration{askuser.Registration()},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses", BaseURL: "https://fixture.invalid", APIKey: "fixture-key"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
@@ -572,6 +576,7 @@ func TestSlowWSSWriteTimeoutDoesNotBlockHealthyConnection(t *testing.T) {
 func TestStdioWriteTimeoutClosesBlockedPipe(t *testing.T) {
 	client, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
+		Tools: []publictool.Registration{askuser.Registration()},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses", BaseURL: "https://fixture.invalid", APIKey: "fixture-key"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
@@ -633,6 +638,7 @@ func TestWSSConcurrentConflictingQuestionAnswersChooseOne(t *testing.T) {
 	provider := &rpcQuestionProvider{}
 	client, err := core.New(core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
+		Tools: []publictool.Registration{askuser.Registration()},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},

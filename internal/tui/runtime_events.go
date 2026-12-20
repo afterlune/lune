@@ -8,8 +8,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/mcp"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/internal/mcpnotice"
 )
 
@@ -139,7 +140,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		if (event.AgentID == "" || event.AgentID == "lead") && m.run.running && !m.run.restoringSession {
 			m.view.animateTools = true
 		}
-	case core.EventTaskFinished, core.EventTaskDiscarded, core.EventUserQuestionRequired,
+	case core.EventTaskFinished, core.EventTaskDiscarded, core.EventExternalWaitRequired,
 		core.EventUserInteractionRequired, core.EventApprovalRequired, core.EventModelRecoveryRequired,
 		core.EventToolRecoveryRequired, core.EventExecutionBlocked:
 		m.finishToolReveal()
@@ -650,12 +651,14 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			}
 		}
 
-	case core.EventUserQuestionRequired:
+	case core.EventExternalWaitRequired:
+		if event.ExternalWait == nil || event.ExternalWait.Kind != askuser.WaitKind {
+			return m, nil
+		}
 		if m.staleTaskAttempt(event.ExecutionID, event.TaskID) {
 			return m, nil
 		}
-		if event.UserQuestion != nil {
-			request := *event.UserQuestion
+		if request, ok := askuser.RequestFromExternalWait(*event.ExternalWait); ok {
 			if request.ExecutionID == "" {
 				request.ExecutionID = event.ExecutionID
 			}

@@ -212,11 +212,6 @@ func safeEventProjection(event Event) Event {
 		copy.Request = json.RawMessage("null")
 		event.Interaction = &copy
 	}
-	if event.UserQuestion != nil {
-		copy := cloneUserQuestion(*event.UserQuestion)
-		copy.Questions, copy.Draft = nil, nil
-		event.UserQuestion = &copy
-	}
 	if event.Compaction != nil {
 		copy := *event.Compaction
 		copy.Err = ""
@@ -259,13 +254,5 @@ func cloneApproval(request ApprovalRequest) ApprovalRequest {
 
 func cloneInteraction(request UserInteractionRequest) UserInteractionRequest {
 	request.Request = append(json.RawMessage(nil), request.Request...)
-	return request
-}
-
-func cloneUserQuestion(request UserQuestionRequest) UserQuestionRequest {
-	request.Questions = append([]UserQuestionItem(nil), request.Questions...)
-	for i := range request.Questions {
-		request.Questions[i].Options = append([]UserQuestionOption(nil), request.Questions[i].Options...)
-	}
 	return request
 }

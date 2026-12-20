@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -14,12 +15,12 @@ func questionNavigationModel() *tuiModel {
 	m := newTUIModel(nil, nil, "question-navigation")
 	m.width, m.height = 120, 45
 	request := questionFixture()
-	request.Questions = []core.UserQuestionItem{
-		{ID: "first", Question: "First?", Options: []core.UserQuestionOption{{Label: "A"}, {Label: "B"}}},
-		{ID: "second", Question: "Second?", Options: []core.UserQuestionOption{{Label: "C"}, {Label: "D", Recommended: true}}},
+	request.Questions = []askuser.QuestionItem{
+		{ID: "first", Question: "First?", Options: []askuser.QuestionOption{{Label: "A"}, {Label: "B"}}},
+		{ID: "second", Question: "Second?", Options: []askuser.QuestionOption{{Label: "C"}, {Label: "D", Recommended: true}}},
 		{ID: "third", Question: "Third?"},
 	}
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &request}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(request)})
 	return m
 }
 
@@ -62,7 +63,7 @@ func TestQuestionNavigationKeepsIndependentDrafts(t *testing.T) {
 		t.Fatal("navigation must not confirm answers or add a transcript summary")
 	}
 	request := q.Request
-	m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingUserQuestion, UserQuestion: &request}})
+	m.applyPendingRequests([]core.PendingRequest{pendingQuestionRequest(request)})
 	if m.activeQuestion != q || q.currentDraft().NoteText != "第一题备注" {
 		t.Fatal("pending-request refresh discarded the current drafts")
 	}
@@ -98,7 +99,7 @@ func TestQuestionNavigationRevisesAndSubmitsInQuestionOrder(t *testing.T) {
 		t.Fatal("the revised first answer must be reconfirmed before submitting")
 	}
 	cmd := pressQuestionKey(m, tea.KeyEnter)
-	want := []core.UserQuestionResponse{
+	want := []askuser.QuestionResponse{
 		{QuestionID: "first", Answer: "B"},
 		{QuestionID: "second", Answer: "D"},
 		{QuestionID: "third", Answer: "Third answer"},

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -83,9 +83,9 @@ func TestQuestionCardOutranksEffortPicker(t *testing.T) {
 	m.width, m.height = 120, 40
 	m.effortPicker = &ActiveEffortPicker{Selected: 1}
 	m.activeQuestion = &ActiveQuestion{
-		Request: core.UserQuestionRequest{Questions: []core.UserQuestionItem{{
+		Request: askuser.Request{Questions: []askuser.QuestionItem{{
 			Question: "Which file should I edit?",
-			Options:  []core.UserQuestionOption{{Label: "main.go"}, {Label: "docs.md"}},
+			Options:  []askuser.QuestionOption{{Label: "main.go"}, {Label: "docs.md"}},
 		}}},
 	}
 

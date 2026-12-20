@@ -34,18 +34,6 @@ func (a *Agent) executeTeamTool(ctx context.Context, call graph.CallInfo, state 
 
 func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state State) (graph.Transition[State], error) {
 	ensureTranscript(&state)
-	if state.UserAnswerReady {
-		call := state.PendingCalls[state.PendingIndex]
-		encoded, err := json.Marshal(state.UserAnswers)
-		if err != nil {
-			return graph.Transition[State]{}, err
-		}
-		output := model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(string(encoded))}
-		state.UserQuestions = nil
-		state.UserAnswers, state.UserAnswerReady = nil, false
-		state = a.appendToolOutput(state, output)
-		return a.nextToolTransition(ctx, state)
-	}
 	if state.SubagentDispatchReady {
 		if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
 			return graph.Transition[State]{}, errors.New("subagent dispatch resume lost its originating tool call")
@@ -143,24 +131,6 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 	}
 	var output model.InputFunctionCallOutput
 	switch call.Name {
-	case askUserToolName:
-		if state.NoInteractiveDecisions && !state.TeamBranch {
-			return a.blockExecution(ctx, state, call.CallID, call.Name, "execution requires a user decision that was not resolved during planning"), nil
-		}
-		if !a.options.AskUser || state.TeamBranch {
-			output = model.InputFunctionCallOutput{
-				CallID: call.CallID,
-				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, runtimepermission.ToolUnavailableAtRuntime, mode, "")),
-			}
-			break
-		}
-		questions, err := parseUserQuestion(call.Arguments)
-		if err != nil {
-			output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("Question request rejected: " + err.Error())}
-		} else {
-			state.UserQuestions = questions
-			return graph.Wait(state, UserQuestionContinuation), nil
-		}
 	case teamDispatchToolName:
 		if a.options.Team == nil || !contains(state.VisibleTools, teamDispatchToolName) {
 			output = model.InputFunctionCallOutput{
@@ -340,7 +310,7 @@ func toolInvocationID(state State, info graph.CallInfo, callIndex int, call mode
 
 func (a *Agent) canBatchParallelCall(ctx context.Context, state State, mode string, call model.OutputFunctionCall, baseCallID string) bool {
 	switch call.Name {
-	case askUserToolName, teamDispatchToolName, model.CategorySelectorName:
+	case teamDispatchToolName, model.CategorySelectorName:
 		return false
 	}
 	if !contains(state.VisibleTools, call.Name) {
@@ -560,14 +530,15 @@ func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCal
 		metadataCopy = append(json.RawMessage(nil), suspendErr.Metadata...)
 	}
 	state.PendingExternalWait = &PendingExternalWait{
-		WaitID:   waitID,
-		CallID:   call.CallID,
-		AgentID:  state.AgentID,
-		Tool:     call.Name,
-		Kind:     suspendErr.Kind,
-		Reason:   suspendErr.Reason,
-		ResumeAt: resumeAtCopy,
-		Metadata: metadataCopy,
+		WaitID:    waitID,
+		CallID:    call.CallID,
+		AgentID:   state.AgentID,
+		Tool:      call.Name,
+		Kind:      suspendErr.Kind,
+		Reason:    suspendErr.Reason,
+		ResumeAt:  resumeAtCopy,
+		Metadata:  metadataCopy,
+		PauseTurn: suspendErr.PauseTurn,
 	}
 	state.ExternalWaitResult = nil
 	state.ExternalWaitReady = false

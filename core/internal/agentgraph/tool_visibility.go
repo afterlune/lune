@@ -97,9 +97,6 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 		if a.options.Team != nil && len(a.options.Team.Profiles()) > 0 && canDelegate {
 			definitions = append(definitions, teamDispatchDefinition(a.options.Team))
 		}
-		if a.options.AskUser && !state.NoInteractiveDecisions && !state.TeamBranch {
-			definitions = append(definitions, askUserDefinition())
-		}
 		return definitions
 	}
 	if len(a.currentCategories()) == 0 {

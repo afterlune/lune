@@ -11,8 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/ext"
 	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 type integrationProvider struct {
@@ -57,7 +61,7 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	provider := &integrationProvider{question: true}
-	cfg := core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ModelConfig: &publicmodel.Config{
+	cfg := core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
 		Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
 		Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test"}},
 		DefaultProfile: "host",
@@ -65,7 +69,16 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 	dir := filepath.Join(cfg.StateDir, "a2a")
 	open := func() (*core.Core, *Server) {
 		t.Helper()
-		client, err := core.New(cfg)
+		sqlStore, err := sqlite.Open(ctx, cfg.StateDir, sqlite.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		openCfg := cfg
+		openCfg.SessionStore = sqlStore.Session()
+		openCfg.GraphStore = sqlStore.Graph()
+		openCfg.LeaseGuard = sqlStore
+		openCfg.Extensions = []ext.Extension{sqlStore.Extension()}
+		client, err := core.New(openCfg)
 		if err != nil {
 			t.Fatal(err)
 		}

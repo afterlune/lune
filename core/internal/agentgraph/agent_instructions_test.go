@@ -100,7 +100,7 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := NewWithOptions(requester, registry, AgentOptions{AskUser: true})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

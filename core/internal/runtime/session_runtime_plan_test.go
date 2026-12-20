@@ -78,22 +78,15 @@ func TestPlanModeHandoffImplementsInSameContextWithScopedPermission(t *testing.T
 	if !strings.Contains(requestHostText(planningRequest), "Mode: Plan") || !strings.Contains(requestHostText(planningRequest), "<proposed_plan>") || !strings.Contains(requestHostText(planningRequest), "workspace") {
 		t.Fatalf("Plan mode instructions = %q", requestHostText(planningRequest))
 	}
-	foundAskUser := false
 	foundSelectorWithHost := false
 	for _, definition := range planningRequest.Tools {
 		function, ok := definition.(publicmodel.FunctionTool)
 		if !ok {
 			continue
 		}
-		if function.Name == "ask_user" {
-			foundAskUser = true
-		}
 		if function.Name == "select_tool_category" && strings.Contains(function.Description, "host") {
 			foundSelectorWithHost = true
 		}
-	}
-	if !foundAskUser {
-		t.Fatal("Plan mode hid the user-question tool")
 	}
 	if !foundSelectorWithHost {
 		t.Fatal("Plan mode altered tool category catalog instead of following permission mode")

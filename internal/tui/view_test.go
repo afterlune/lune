@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -44,9 +45,9 @@ func TestRenderingRemovesUntrustedTerminalControls(t *testing.T) {
 		t.Fatalf("tool output rendering retained terminal control sequence: %q", toolRendered)
 	}
 
-	question := &ActiveQuestion{Request: core.UserQuestionRequest{Questions: []core.UserQuestionItem{{
+	question := &ActiveQuestion{Request: askuser.Request{Questions: []askuser.QuestionItem{{
 		Question: unsafe,
-		Options:  []core.UserQuestionOption{{Label: unsafe, Description: unsafe}},
+		Options:  []askuser.QuestionOption{{Label: unsafe, Description: unsafe}},
 	}}}}
 	panel := renderQuestionPanel(question, 80)
 	if strings.Contains(panel, "\x1b]52") || strings.ContainsRune(panel, '\a') || strings.ContainsRune(panel, '\u009b') {
@@ -106,12 +107,12 @@ func TestEntryRendering(t *testing.T) {
 
 func TestQuestionPanelRendering(t *testing.T) {
 	q := &ActiveQuestion{
-		Request: core.UserQuestionRequest{
-			Questions: []core.UserQuestionItem{
+		Request: askuser.Request{
+			Questions: []askuser.QuestionItem{
 				{
 					ID:       "q1",
 					Question: "这次分析希望回答什么问题？",
-					Options: []core.UserQuestionOption{
+					Options: []askuser.QuestionOption{
 						{Label: "整体代码审查", Description: "梳理架构并找高优先级问题", Recommended: true},
 						{Label: "定位运行故障", Description: "追查具体报错"},
 					},
@@ -146,9 +147,9 @@ func TestQuestionPanelUsesSoftAccentAndPrimaryInputs(t *testing.T) {
 			Custom:   "custom answer",
 			NoteText: "a note",
 		}},
-		Request: core.UserQuestionRequest{Questions: []core.UserQuestionItem{{
+		Request: askuser.Request{Questions: []askuser.QuestionItem{{
 			Question: "Which scope?",
-			Options:  []core.UserQuestionOption{{Label: "One"}},
+			Options:  []askuser.QuestionOption{{Label: "One"}},
 		}}},
 	}
 	rendered := renderQuestionPanel(q, 100)
@@ -179,9 +180,9 @@ func TestPlanMarkdownUsesSoftAccent(t *testing.T) {
 
 func TestQuestionPanelAlignsDescriptionsByTerminalCellWidth(t *testing.T) {
 	q := &ActiveQuestion{
-		Request: core.UserQuestionRequest{Questions: []core.UserQuestionItem{{
+		Request: askuser.Request{Questions: []askuser.QuestionItem{{
 			ID: "alignment",
-			Options: []core.UserQuestionOption{
+			Options: []askuser.QuestionOption{
 				{Label: "短", Description: "ALIGN_DESC_SHORT"},
 				{Label: "较长 mixed 标签 123", Description: "ALIGN_DESC_LONG"},
 				{Label: "无说明"},
@@ -224,9 +225,9 @@ func TestQuestionPanelAlignsDescriptionsByTerminalCellWidth(t *testing.T) {
 func TestQuestionPanelWrapsDescriptionsBelowLabelsWhenNarrow(t *testing.T) {
 	const width = 48
 	q := &ActiveQuestion{
-		Request: core.UserQuestionRequest{Questions: []core.UserQuestionItem{{
+		Request: askuser.Request{Questions: []askuser.QuestionItem{{
 			ID: "narrow",
-			Options: []core.UserQuestionOption{{
+			Options: []askuser.QuestionOption{{
 				Label:       "较长的选项标签 mixed 123456789",
 				Description: "NARROW_DESCRIPTION wraps below the label and remains visible on the narrow panel",
 			}},
@@ -1312,14 +1313,14 @@ func TestShortOverlayKeepsSelectedChoiceVisible(t *testing.T) {
 }
 
 func TestQuestionOverlayFitsSmallTerminalHeights(t *testing.T) {
-	options := make([]core.UserQuestionOption, 12)
+	options := make([]askuser.QuestionOption, 12)
 	for i := range options {
-		options[i] = core.UserQuestionOption{Label: fmt.Sprintf("Option %d", i+1)}
+		options[i] = askuser.QuestionOption{Label: fmt.Sprintf("Option %d", i+1)}
 	}
 	m := newTUIModel(nil, nil, "small-terminal")
 	m.width = 80
 	m.entries = []TranscriptEntry{{Kind: KindUser, Text: "choose"}}
-	m.activeQuestion = newActiveQuestion(core.UserQuestionRequest{Questions: []core.UserQuestionItem{{
+	m.activeQuestion = newActiveQuestion(askuser.Request{Questions: []askuser.QuestionItem{{
 		ID: "q", Question: "Choose an option", Options: options,
 	}}})
 	m.activeQuestion.currentDraft().Selected = len(options) - 1

@@ -65,8 +65,7 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 			}},
 			model.UnknownOutputItem{Raw: json.RawMessage(`{"type":"future_output"}`)},
 		}},
-		UserQuestions: []model.UserQuestionItem{{ID: "decision", Options: []model.UserQuestionOption{{Label: "yes"}}}},
-		TaskInput:     json.RawMessage(`{"task":"work"}`),
+		TaskInput: json.RawMessage(`{"task":"work"}`),
 	}
 	state.History.Items[1].(model.InputFunctionCallOutput).TranscriptOnly[0] = model.InputText{Text: "transcript only"}
 
@@ -99,7 +98,6 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	clone.FinalResponse.Output[0].(model.OutputMessage).Content[0].(model.OutputText).Annotations[0][9] = 'x'
 	clone.FinalResponse.Output[0].(model.OutputMessage).Content[1].(model.UnknownOutputContentPart).Raw[15] = 'x'
 	clone.FinalResponse.Output[1].(model.UnknownOutputItem).Raw[15] = 'x'
-	clone.UserQuestions[0].Options[0].Label = "changed"
 	clone.TaskInput[9] = 'x'
 	clone.ModelFailure.Category = "changed"
 	clone.ResponseText.Format.Schema[2] = 'X'

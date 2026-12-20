@@ -13,6 +13,7 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 )
 
 const maxActiveTasks = 16
@@ -293,9 +294,9 @@ func pendingID(p core.PendingRequest) string {
 		if p.Approval != nil {
 			return p.Approval.ID
 		}
-	case core.PendingUserQuestion:
-		if p.UserQuestion != nil {
-			return p.UserQuestion.ID
+	case core.PendingExternalWaitRequest:
+		if p.ExternalWait != nil {
+			return p.ExternalWait.ID
 		}
 	case core.PendingModelRecoveryRequest:
 		if p.ModelRecovery != nil {
@@ -325,8 +326,14 @@ func (s *Server) parkTask(t *managedTask, p core.PendingRequest) error {
 			apPayload["require_explicit_confirmation"] = true
 		}
 		payload = apPayload
-	case core.PendingUserQuestion:
-		payload = map[string]any{"questions": p.UserQuestion.Questions, "draft": p.UserQuestion.Draft}
+	case core.PendingExternalWaitRequest:
+		if p.ExternalWait != nil && p.ExternalWait.Kind == askuser.WaitKind {
+			if req, ok := askuser.RequestFromExternalWait(*p.ExternalWait); ok {
+				payload = map[string]any{"questions": req.Questions, "draft": req.Draft}
+			}
+		} else if p.ExternalWait != nil {
+			payload = map[string]any{"tool": p.ExternalWait.Tool, "kind": p.ExternalWait.Kind, "reason": p.ExternalWait.Reason, "metadata": p.ExternalWait.Metadata}
+		}
 	case core.PendingModelRecoveryRequest:
 		payload = map[string]any{"failure": p.ModelRecovery.Failure}
 	case core.PendingToolRecovery:
@@ -341,8 +348,12 @@ func (s *Server) parkTask(t *managedTask, p core.PendingRequest) error {
 	}
 	t.pending = &p
 	t.state = "TASK_STATE_INPUT_REQUIRED"
-	t.statusText = fmt.Sprintf("Input required: %s", p.Kind)
-	t.statusData = map[string]any{"kind": p.Kind, "request_id": id, "payload": payload}
+	statusKind := string(p.Kind)
+	if p.Kind == core.PendingExternalWaitRequest && p.ExternalWait != nil && p.ExternalWait.Kind == askuser.WaitKind {
+		statusKind = askuser.WaitKind
+	}
+	t.statusText = fmt.Sprintf("Input required: %s", statusKind)
+	t.statusData = map[string]any{"kind": statusKind, "request_id": id, "payload": payload}
 	if p.Kind == core.PendingApproval {
 		t.statusData["decisions"] = []string{"allow_once", "allow_session", "deny"}
 	}
@@ -389,15 +400,28 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 			return errors.New("decision must be allow_once, allow_session, or deny")
 		}
 		err = t.runtime.ResolveApprovalDecision(ctx, p.Approval.ID, d)
-	case core.PendingUserQuestion:
-		if len(data) == 0 && len(p.UserQuestion.Questions) != 1 {
-			return errors.New("multiple questions require structured answers")
+	case core.PendingExternalWaitRequest:
+		if p.ExternalWait != nil && p.ExternalWait.Kind == askuser.WaitKind {
+			req, _ := askuser.RequestFromExternalWait(*p.ExternalWait)
+			if len(data) == 0 && len(req.Questions) != 1 {
+				return errors.New("multiple questions require structured answers")
+			}
+			answers, _ := data["answers"].(map[string]any)
+			if len(data) > 0 && answers == nil {
+				return errors.New("answers must be an object keyed by question ID")
+			}
+			ans := buildUserQuestionAnswer(req, text, answers)
+			if err = askuser.ValidateAnswers(req.Questions, ans.Answers); err != nil {
+				return err
+			}
+			encoded, e := json.Marshal(ans.Answers)
+			if e != nil {
+				return e
+			}
+			err = t.runtime.CompleteExternalWait(ctx, p.ExternalWait.ID, core.ExternalWaitResult{Output: string(encoded)})
+		} else {
+			err = errors.New("unsupported external wait kind")
 		}
-		answers, _ := data["answers"].(map[string]any)
-		if len(data) > 0 && answers == nil {
-			return errors.New("answers must be an object keyed by question ID")
-		}
-		err = t.runtime.ResolveUserQuestion(ctx, buildUserQuestionAnswer(*p.UserQuestion, text, answers))
 	case core.PendingUserInteraction:
 		response, ok := data["response"]
 		if !ok {
@@ -566,7 +590,8 @@ func (s *Server) Close(ctx context.Context) error {
 			t.mu.Lock()
 			done := terminal(t.state)
 			// A durable question can be visible before the turn publishes TaskPaused.
-			waitingForQuestion := t.pending != nil && t.pending.Kind == core.PendingUserQuestion
+			waitingForQuestion := t.pending != nil && t.pending.Kind == core.PendingExternalWaitRequest &&
+				t.pending.ExternalWait != nil && t.pending.ExternalWait.Kind == askuser.WaitKind
 			t.mu.Unlock()
 			if done || t.detached {
 				t.opMu.Unlock()

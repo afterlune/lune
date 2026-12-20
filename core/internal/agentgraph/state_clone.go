@@ -82,14 +82,6 @@ func cloneState(state State) (State, error) {
 	} else {
 		clone.TeamForkBaseInput = nil
 	}
-	if state.UserQuestions != nil {
-		clone.UserQuestions = make([]model.UserQuestionItem, len(state.UserQuestions))
-		for index, question := range state.UserQuestions {
-			clone.UserQuestions[index] = question
-			clone.UserQuestions[index].Options = append([]model.UserQuestionOption(nil), question.Options...)
-		}
-	}
-	clone.UserAnswers = append([]model.UserQuestionResponse(nil), state.UserAnswers...)
 	if state.PendingSubagentDispatch != nil {
 		dispatch := *state.PendingSubagentDispatch
 		dispatch.Assignments = append([]TeamAssignment(nil), state.PendingSubagentDispatch.Assignments...)
