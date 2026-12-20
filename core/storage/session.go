@@ -145,9 +145,34 @@ type CommandRecord struct {
 	Error   string                    `json:"error,omitempty"`
 }
 
+// Document is a namespaced, versioned JSON document scoped to one session.
+type Document struct {
+	SessionID string          `json:"sessionId"`
+	Namespace string          `json:"namespace"`
+	Key       string          `json:"key"`
+	Version   int64           `json:"version"`
+	Data      json.RawMessage `json:"data"`
+	UpdatedAt time.Time       `json:"updatedAt"`
+}
+
+// DocumentStore provides transactional CAS, optional idempotent receipt
+// deduplication, and atomic runtime event emission for extensions.
+type DocumentStore interface {
+	GetDocument(ctx context.Context, sessionID, namespace, key string) (*Document, bool, error)
+	ListDocuments(ctx context.Context, sessionID, namespace string) ([]Document, error)
+	MutateDocument(
+		ctx context.Context,
+		sessionID, namespace, key, receiptKey string,
+		mutate func(current *Document) (next *Document, err error),
+		event func(next *Document) json.RawMessage,
+	) (doc *Document, changed bool, err error)
+	DeleteDocuments(ctx context.Context, sessionID, namespace string) error
+}
+
 // SessionStore persists sessions, queues, goals, resume inputs, tool idempotency
 // records, durable events, token budgets, and background command state.
 type SessionStore interface {
+	DocumentStore
 	Close() error
 	Create(ctx context.Context, snapshot Snapshot) error
 	ReplaceDataIfUnchanged(ctx context.Context, id, workspace string, expected, replacement json.RawMessage) (bool, error)

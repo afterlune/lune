@@ -1,6 +1,6 @@
 package tool
 
-import "github.com/afterlune/lune/core/internal/ext"
+import "github.com/afterlune/lune/core/ext"
 
 // Capabilities reports the policy contract this executor enforces. It does not
 // claim that every sandbox mode denies network access or confines the filesystem.

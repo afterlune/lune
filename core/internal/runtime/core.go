@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/cachewire"
@@ -26,6 +27,7 @@ import (
 	"github.com/afterlune/lune/core/internal/stateformat"
 	"github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/observe"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
@@ -123,6 +125,18 @@ type Config struct {
 	RuntimeContextBuilder RuntimeContextBuilder
 	// ModelRetryPolicy overrides model failure classification, backoff, and recovery pause rules.
 	ModelRetryPolicy ModelRetryPolicy
+	// Tracer receives zero-dependency kernel spans and metrics. Defaults to NoopTracer.
+	Tracer observe.Tracer
+	// Extensions lists optional lifecycle bundles installed on this Core.
+	Extensions []ext.Extension
+	// GraphExtensions augment the compiled luneGraph workflow.
+	GraphExtensions []ext.GraphExtension
+	// BeforeFinalizeHooks run when the model returns a final answer with no tool calls.
+	BeforeFinalizeHooks []ext.BeforeFinalizeHook
+	// TurnObservers receive durable turn lifecycle and usage callbacks.
+	TurnObservers []ext.TurnObserver
+	// ContextContributors contribute byte-stable prompt and developer context sections.
+	ContextContributors []ext.ContextContributor
 	// Require lists capabilities each replaceable slot must declare at startup.
 	// A slot that cannot meet a requirement fails construction instead of
 	// silently running degraded. Providers may declare capabilities with a
@@ -179,6 +193,12 @@ type Core struct {
 	instructionProvider InstructionProvider
 	contextBuilder      RuntimeContextBuilder
 	retryPolicy         ModelRetryPolicy
+	tracer              observe.Tracer
+	beforeFinalizeHooks []ext.BeforeFinalizeHook
+	turnObservers       []ext.TurnObserver
+	contextContributors []ext.ContextContributor
+	graphExtensions     []ext.GraphExtension
+	installedExtensions []ext.Extension
 	extensions          *extensionSet
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
@@ -433,6 +453,10 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	instructionProvider, _ := extensions.instructions.Get()
 	contextBuilder, _ := extensions.context.Get()
 	retryPolicy, _ := extensions.retry.Get()
+	tracer, _ := extensions.tracer.Get()
+	if tracer == nil {
+		tracer = observe.NoopTracer{}
+	}
 
 	c := &Core{
 		logger:                logger,
@@ -453,6 +477,11 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		instructionProvider:   instructionProvider,
 		contextBuilder:        contextBuilder,
 		retryPolicy:           retryPolicy,
+		tracer:                tracer,
+		beforeFinalizeHooks:   slices.Clone(config.BeforeFinalizeHooks),
+		turnObservers:         slices.Clone(config.TurnObservers),
+		contextContributors:   slices.Clone(config.ContextContributors),
+		graphExtensions:       slices.Clone(config.GraphExtensions),
 		extensions:            extensions,
 		callbackLimiter:       callbackLimiter,
 		liveExecutions:        make(map[string]*graph.Execution[agentgraph.State]),
@@ -562,6 +591,11 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		}
 		c.stopControl = stop
 		go c.consumeControlSignals(ch)
+	}
+	if len(config.Extensions) > 0 {
+		if err := c.installExtensions(config.Extensions); err != nil {
+			return nil, err
+		}
 	}
 	closeCheckpoints, closeSessions, closeRegistry, closeMCPManager = false, false, false, false
 	keepStateLock = true

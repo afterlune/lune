@@ -93,6 +93,7 @@ const (
 	EventMCPOverrideChanged       = coreruntime.EventMCPOverrideChanged
 	EventSubagentDispatchRequired = coreruntime.EventSubagentDispatchRequired
 	EventExternalWaitRequired     = coreruntime.EventExternalWaitRequired
+	EventExtension                = coreruntime.EventExtension
 )
 
 const (
@@ -197,6 +198,7 @@ type CompactionResult = coreruntime.CompactionResult
 type ContextDefaults = coreruntime.ContextDefaults
 type Core = coreruntime.Core
 type Event = coreruntime.Event
+type ExtensionEvent = coreruntime.ExtensionEvent
 type ExtensionDiagnostic = coreruntime.ExtensionDiagnostic
 type EventKind = coreruntime.EventKind
 type ExecutionBlocker = coreruntime.ExecutionBlocker

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/observe"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -105,6 +107,12 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	defer c.stopCommands(taskOptions.ExecutionID, "")
 	ctx = taskCtx
 	taskState, _ := c.StateForSession(sessionID)
+	ctx, turnSpan := observe.Start(ctx, c.tracer, observe.SpanTurn,
+		observe.String("session_id", sessionID),
+		observe.String("execution_id", taskOptions.ExecutionID),
+		observe.Bool("resumed", resume),
+	)
+	defer turnSpan.End()
 	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{
 		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.runtime.CheckpointID(sessionID),
 		ExecutionID: taskOptions.ExecutionID, AgentID: "lead",
@@ -150,22 +158,59 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	}
 	var response *model.Response
 	if resume {
+		graphCtx, graphSpan := observe.Start(ctx, c.tracer, observe.SpanGraphRecover,
+			observe.String("session_id", sessionID),
+			observe.String("execution_id", taskOptions.ExecutionID),
+		)
 		var inputs []graph.ResumeInput
-		inputs, err = c.graphResumeInputs(ctx, sessionID, taskRuntime.RunID(), true)
+		inputs, err = c.graphResumeInputs(graphCtx, sessionID, taskRuntime.RunID(), true)
 		if err == nil {
-			response, err = taskRuntime.Resume(ctx, inputs)
+			response, err = taskRuntime.Resume(graphCtx, inputs)
 		}
-		if reconcileErr := c.reconcileGraphResumeInputs(ctx, sessionID, taskRuntime.RunID()); reconcileErr != nil {
+		if reconcileErr := c.reconcileGraphResumeInputs(graphCtx, sessionID, taskRuntime.RunID()); reconcileErr != nil {
 			err = errors.Join(err, reconcileErr)
 		}
+		if err != nil {
+			graphSpan.SetStatus(observe.StatusError, "recover_error")
+		} else {
+			graphSpan.SetStatus(observe.StatusOK, "")
+		}
+		graphSpan.End()
 	} else {
 		// A fresh graph starts its wait counter again. Receipts belong to the
 		// previous execution and must not collide with this turn.
-		err = c.sessions.DeleteGraphResumeInputs(ctx, sessionID, taskRuntime.RunID())
+		graphCtx, graphSpan := observe.Start(ctx, c.tracer, observe.SpanGraphStep,
+			observe.String("session_id", sessionID),
+			observe.String("execution_id", taskOptions.ExecutionID),
+		)
+		err = c.sessions.DeleteGraphResumeInputs(graphCtx, sessionID, taskRuntime.RunID())
 		if err == nil {
-			response, err = taskRuntime.Respond(ctx, input)
+			response, err = taskRuntime.Respond(graphCtx, input)
 		}
+		if err != nil {
+			graphSpan.SetStatus(observe.StatusError, "step_error")
+		} else {
+			graphSpan.SetStatus(observe.StatusOK, "")
+		}
+		graphSpan.End()
 	}
-	return c.finishTaskRun(ctx, sessionID, executionID, taskOptions.ExecutionID, response, err, taskRuntime)
+	outcome := c.finishTaskRun(ctx, sessionID, executionID, taskOptions.ExecutionID, response, err, taskRuntime)
+	turnSpan.SetAttributes(observe.String("status", string(outcome.Status)))
+	if outcome.Status == TaskFailed {
+		turnSpan.SetStatus(observe.StatusError, "task_failed")
+	} else {
+		turnSpan.SetStatus(observe.StatusOK, "")
+	}
+	kind := ext.TurnFinished
+	if outcome.Status == TaskPaused {
+		kind = ext.TurnPaused
+	}
+	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
+		Kind:        kind,
+		SessionID:   sessionID,
+		ExecutionID: taskOptions.ExecutionID,
+		Status:      string(outcome.Status),
+	})
+	return outcome
 
 }

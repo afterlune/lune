@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/model"
+	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 
@@ -87,6 +89,48 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		}
 		if activeCommands {
 			return a.deferCommandCompletion(ctx, state)
+		}
+		if len(a.options.BeforeFinalizeHooks) > 0 {
+			identity := publictool.CallIdentityFromContext(ctx)
+			for _, hook := range a.options.BeforeFinalizeHooks {
+				if hook == nil {
+					continue
+				}
+				decision, hookErr := hook.BeforeFinalize(ctx, ext.FinalizeInput{
+					SessionID:   identity.SessionID,
+					RunID:       state.RunID,
+					ExecutionID: state.ExecutionID,
+					AgentID:     state.AgentID,
+					State:       cloneExtensionState(state.Extensions),
+				})
+				if hookErr != nil {
+					return a.failTask(state, hookErr)
+				}
+				if len(decision.StateUpdates) > 0 {
+					state.Extensions = mergeExtensionState(state.Extensions, decision.StateUpdates)
+				}
+				switch decision.Action {
+				case ext.FinalizeInjectMessage:
+					state.FinalResponse = nil
+					ensureTranscript(&state)
+					state.History.Items = append(state.History.Items, model.InputMessage{
+						Role:    model.RoleDeveloper,
+						Content: model.NewMessageText(decision.DeveloperMessage),
+					})
+					return a.nextModelTransition(state), nil
+				case ext.FinalizeSuspend:
+					state.FinalResponse = nil
+					state.PendingExternalWait = &PendingExternalWait{
+						WaitID:   decision.WaitID,
+						AgentID:  state.AgentID,
+						Kind:     decision.WaitKind,
+						Reason:   decision.WaitReason,
+						ResumeAt: decision.WaitResumeAt,
+						Metadata: decision.WaitMetadata,
+					}
+					return graph.Wait(state, ExternalWaitContinuation), nil
+				}
+			}
 		}
 		state.CommandFinalizeAttempts = 0
 		return a.finishAgent(state)

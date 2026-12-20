@@ -46,7 +46,16 @@ const (
 	EventMCPOverrideChanged       EventKind = "mcp_override_changed"
 	EventSubagentDispatchRequired EventKind = "subagent_dispatch_required"
 	EventExternalWaitRequired     EventKind = "external_wait_required"
+	EventExtension                EventKind = "extension"
 )
+
+// ExtensionEvent carries a namespaced durable or live event emitted by an
+// externalized extension without adding domain fields to core.Event.
+type ExtensionEvent struct {
+	Extension string          `json:"extension"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
 
 // Event is a structured runtime notification. Arguments and response payloads
 // are transient; clients should not persist or log them without sanitizing.
@@ -110,6 +119,7 @@ type Event struct {
 	BlockerTool          string                    `json:"blockerTool,omitempty"`
 	SubagentDispatch     *SubagentDispatchInfo     `json:"subagentDispatch,omitempty"`
 	ExternalWait         *ExternalWaitInfo         `json:"externalWait,omitempty"`
+	Extension            *ExtensionEvent           `json:"extension,omitempty"`
 	MemoryStatus         string                    `json:"memoryStatus,omitempty"`
 	MemoryIDs            []string                  `json:"memoryIds,omitempty"`
 }

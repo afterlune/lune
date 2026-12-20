@@ -230,6 +230,23 @@ func (s *Store) migrate(ctx context.Context) error {
 			payload BYTEA NOT NULL,
 			PRIMARY KEY (session_id, run_id, invocation_id, call_id)
 		)`,
+		`CREATE TABLE IF NOT EXISTS session_documents (
+			session_id TEXT NOT NULL,
+			namespace TEXT NOT NULL,
+			doc_key TEXT NOT NULL,
+			version BIGINT NOT NULL,
+			data BYTEA NOT NULL,
+			updated_at BIGINT NOT NULL,
+			PRIMARY KEY (session_id, namespace, doc_key)
+		)`,
+		`CREATE TABLE IF NOT EXISTS session_document_receipts (
+			session_id TEXT NOT NULL,
+			namespace TEXT NOT NULL,
+			doc_key TEXT NOT NULL,
+			receipt_key TEXT NOT NULL,
+			created_at BIGINT NOT NULL,
+			PRIMARY KEY (session_id, namespace, doc_key, receipt_key)
+		)`,
 		`CREATE TABLE IF NOT EXISTS graph_resume_inputs (
 			session_id TEXT NOT NULL,
 			run_id TEXT NOT NULL,

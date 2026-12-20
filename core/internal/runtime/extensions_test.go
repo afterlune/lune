@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/ext"
+	"github.com/afterlune/lune/core/ext"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 

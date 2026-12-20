@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/modeltransport"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -49,6 +50,38 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 	}
 	guidance := joinContext(personalInstructionContext(state.PersonalInstructions), projectInstructionContext(state.ProjectInstructions))
 	text := joinContext(task, guidance)
+	if len(a.options.ContextContributors) > 0 {
+		identity := publictool.CallIdentityFromContext(ctx)
+		for _, contributor := range a.options.ContextContributors {
+			if contributor == nil {
+				continue
+			}
+			contrib, err := contributor.ContributeContext(ctx, ext.ContextRequest{
+				SessionID:      identity.SessionID,
+				ExecutionID:    state.ExecutionID,
+				AgentID:        state.AgentID,
+				PermissionMode: mode,
+				VisibleTools:   append([]string(nil), visible...),
+				State:          cloneExtensionState(state.Extensions),
+			})
+			if err != nil {
+				return state, "", err
+			}
+			if contrib.SystemPromptSection != "" {
+				systemPrompt = joinContext(systemPrompt, contrib.SystemPromptSection)
+			}
+			if contrib.RuntimeSection != "" {
+				task = joinContext(task, contrib.RuntimeSection)
+			}
+			if contrib.GuidanceSection != "" {
+				guidance = joinContext(guidance, contrib.GuidanceSection)
+			}
+			if len(contrib.StateUpdates) > 0 {
+				state.Extensions = mergeExtensionState(state.Extensions, contrib.StateUpdates)
+			}
+		}
+		text = joinContext(task, guidance)
+	}
 	if a.options.ContextBuilder != nil {
 		identity := publictool.CallIdentityFromContext(ctx)
 		out, err := a.options.ContextBuilder.BuildContext(ctx, RuntimeContextInput{

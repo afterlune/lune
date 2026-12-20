@@ -6,9 +6,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/cachewire"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/observe"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -175,6 +177,10 @@ type AgentOptions struct {
 	Compactor             ContextCompactor
 	ContextBuilder        RuntimeContextBuilder
 	RetryPolicy           ModelRetryPolicy
+	Tracer                observe.Tracer
+	BeforeFinalizeHooks   []ext.BeforeFinalizeHook
+	ContextContributors   []ext.ContextContributor
+	GraphExtensions       []ext.GraphExtension
 }
 
 // SteeringInput is a durable user message that should join an active execution
@@ -308,6 +314,8 @@ type State struct {
 	UserQuestions            []model.UserQuestionItem     `json:"user_questions,omitempty"`
 	UserAnswers              []model.UserQuestionResponse `json:"user_answers,omitempty"`
 	UserAnswerReady          bool                         `json:"user_answer_ready,omitempty"`
+	// Extensions stores opaque per-extension JSON state across graph checkpoints.
+	Extensions               map[string]json.RawMessage   `json:"extensions,omitempty"`
 	PendingSubagentDispatch  *PendingSubagentDispatch     `json:"pending_subagent_dispatch,omitempty"`
 	SubagentDispatchResults  []TeamMemberResult           `json:"subagent_dispatch_results,omitempty"`
 	SubagentDispatchReady    bool                         `json:"subagent_dispatch_ready,omitempty"`

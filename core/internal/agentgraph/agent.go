@@ -34,7 +34,23 @@ type Agent struct {
 	options     AgentOptions
 }
 
-var _ Requester = (*model.Client)(nil)
+type workflowBuilder struct {
+	workflow *graph.Graph[State]
+}
+
+func (b workflowBuilder) Workflow() any { return b.workflow }
+
+func (a *Agent) applyGraphExtensions(workflow *graph.Graph[State]) error {
+	for _, extension := range a.options.GraphExtensions {
+		if extension == nil {
+			continue
+		}
+		if err := extension.ConfigureGraph(workflowBuilder{workflow: workflow}); err != nil {
+			return fmt.Errorf("configure graph extension %q: %w", extension.Name(), err)
+		}
+	}
+	return nil
+}
 
 func New(requester Requester, tools model.ToolExecutor) (*Agent, error) {
 	return NewWithOptions(requester, tools, AgentOptions{
@@ -193,6 +209,9 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 		if err := workflow.AddEdge(edge[0], edge[1]); err != nil {
 			return nil, fmt.Errorf("add %s-to-%s edge: %w", edge[0], edge[1], err)
 		}
+	}
+	if err := agent.applyGraphExtensions(workflow); err != nil {
+		return nil, err
 	}
 	runner, err := workflow.Compile(graph.Config[State]{DefinitionID: machineID, Clone: cloneState})
 	if err != nil {

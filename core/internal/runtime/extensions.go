@@ -6,7 +6,8 @@ import (
 	"reflect"
 	"slices"
 
-	"github.com/afterlune/lune/core/internal/ext"
+	"github.com/afterlune/lune/core/ext"
+	"github.com/afterlune/lune/core/observe"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -34,6 +35,7 @@ type extensionSet struct {
 	instructions *ext.Slot[InstructionProvider]
 	context      *ext.Slot[RuntimeContextBuilder]
 	retry        *ext.Slot[ModelRetryPolicy]
+	tracer       *ext.Slot[observe.Tracer]
 }
 
 // capabilityReporter lets a provider declare guarantees it actually enforces.
@@ -74,6 +76,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		instructions: ext.NewSlot[InstructionProvider]("context.instructions"),
 		context:      ext.NewSlot[RuntimeContextBuilder]("context.builder"),
 		retry:        ext.NewSlot[ModelRetryPolicy]("policy.retry"),
+		tracer:       ext.NewSlot[observe.Tracer]("observe.tracer"),
 	}
 
 	if config.PermissionProvider != nil && isNil(config.PermissionProvider) {
@@ -104,6 +107,12 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		func() error { return provideDefaultFallback(set.instructions, config.InstructionProvider) },
 		func() error { return provideDefaultFallback(set.context, config.RuntimeContextBuilder) },
 		func() error { return provideDefaultFallback(set.retry, config.ModelRetryPolicy) },
+		func() error {
+			if isNil(config.Tracer) {
+				return provide(set.tracer, "default", observe.Tracer(observe.NoopTracer{}))
+			}
+			return provideConfigured(set.tracer, config.Tracer)
+		},
 	}
 	for _, register := range registrations {
 		if err := register(); err != nil {
@@ -204,6 +213,8 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 		return s.context.Requires(caps...)
 	case "policy.retry":
 		return s.retry.Requires(caps...)
+	case "observe.tracer":
+		return s.tracer.Requires(caps...)
 	default:
 		return fmt.Errorf("unknown extension slot %q", name)
 	}
@@ -213,7 +224,7 @@ func (s *extensionSet) entries() []ExtensionDiagnostic {
 	return []ExtensionDiagnostic{
 		s.sessions.Entry(), s.graph.Entry(), s.broker.Entry(), s.lease.Entry(),
 		s.control.Entry(), s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(), s.scheduler.Entry(),
-		s.compactor.Entry(), s.instructions.Entry(), s.context.Entry(), s.retry.Entry(),
+		s.compactor.Entry(), s.instructions.Entry(), s.context.Entry(), s.retry.Entry(), s.tracer.Entry(),
 	}
 }
 

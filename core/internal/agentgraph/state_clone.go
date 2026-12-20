@@ -133,7 +133,52 @@ func cloneState(state State) (State, error) {
 	} else {
 		clone.TaskInput = nil
 	}
+	if state.Extensions != nil {
+		clone.Extensions = make(map[string]json.RawMessage, len(state.Extensions))
+		for k, v := range state.Extensions {
+			if len(v) > 0 {
+				if !json.Valid(v) {
+					return State{}, fmt.Errorf("clone state: extension %q state is invalid JSON", k)
+				}
+				clone.Extensions[k] = append(json.RawMessage(nil), v...)
+			} else if v != nil {
+				clone.Extensions[k] = json.RawMessage{}
+			}
+		}
+	}
 	return clone, nil
+}
+
+func cloneExtensionState(src map[string]json.RawMessage) map[string]json.RawMessage {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(src))
+	for k, v := range src {
+		if len(v) > 0 {
+			out[k] = append(json.RawMessage(nil), v...)
+		} else if v != nil {
+			out[k] = json.RawMessage{}
+		}
+	}
+	return out
+}
+
+func mergeExtensionState(dst, updates map[string]json.RawMessage) map[string]json.RawMessage {
+	if len(updates) == 0 {
+		return dst
+	}
+	if dst == nil {
+		dst = make(map[string]json.RawMessage, len(updates))
+	}
+	for k, v := range updates {
+		if len(v) == 0 {
+			delete(dst, k)
+			continue
+		}
+		dst[k] = append(json.RawMessage(nil), v...)
+	}
+	return dst
 }
 
 func clonePlanAuthorization(authorization publictool.PlanAuthorization) publictool.PlanAuthorization {

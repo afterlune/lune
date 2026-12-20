@@ -5,6 +5,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/model"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
+	"github.com/afterlune/lune/core/observe"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -44,15 +45,31 @@ func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callI
 
 func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model.OutputFunctionCall, callID string) (model.InputFunctionCallOutput, error) {
 	toolContext := a.buildBusinessToolContext(ctx, state, callID)
+	toolContext, span := observe.Start(toolContext, a.options.Tracer, observe.SpanToolExecute,
+		observe.String("execution_id", state.ExecutionID),
+		observe.String("agent_id", state.AgentID),
+		observe.String("invocation_id", callID),
+		observe.String("tool", call.Name),
+	)
+	defer span.End()
 	if meta, ok := a.tools.ToolMetadata(call.Name); ok && meta.Timeout > 0 {
 		var cancel context.CancelFunc
 		toolContext, cancel = context.WithTimeout(toolContext, meta.Timeout)
 		defer cancel()
 	}
+	var out model.InputFunctionCallOutput
+	var err error
 	if recoverable, ok := a.tools.(interface {
 		ExecuteCallRecoverable(context.Context, model.OutputFunctionCall) (model.InputFunctionCallOutput, error)
 	}); ok {
-		return recoverable.ExecuteCallRecoverable(toolContext, call)
+		out, err = recoverable.ExecuteCallRecoverable(toolContext, call)
+	} else {
+		out = a.tools.ExecuteCall(toolContext, call)
 	}
-	return a.tools.ExecuteCall(toolContext, call), nil
+	if err != nil {
+		span.SetStatus(observe.StatusError, "tool_error")
+	} else {
+		span.SetStatus(observe.StatusOK, "")
+	}
+	return out, err
 }

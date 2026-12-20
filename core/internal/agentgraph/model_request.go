@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/observe"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
@@ -300,7 +301,20 @@ func (a *Agent) requestModel(ctx context.Context, call graph.CallInfo, state Sta
 				emit = func(model.ModelStreamEvent) error { return nil }
 			}
 		}
-		response, err := a.sendModel(model.WithRequestTrace(requestCtx, trace), state, source, *request, emit)
+		spanCtx, modelSpan := observe.Start(model.WithRequestTrace(requestCtx, trace), a.options.Tracer, observe.SpanModelRequest,
+			observe.String("execution_id", state.ExecutionID),
+			observe.String("agent_id", state.AgentID),
+			observe.String("request_id", requestID),
+			observe.String("provider", state.Provider),
+			observe.String("model", request.Model),
+		)
+		response, err := a.sendModel(spanCtx, state, source, *request, emit)
+		if err != nil {
+			modelSpan.SetStatus(observe.StatusError, "model_error")
+		} else {
+			modelSpan.SetStatus(observe.StatusOK, "")
+		}
+		modelSpan.End()
 		if reader != nil && err == nil {
 			state.PendingBatchOutputs = reader.outputs
 			streamToolErr = reader.toolErr

@@ -229,6 +229,27 @@ END;`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize question drafts: %w", err)
 	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS session_documents (
+		session_id TEXT NOT NULL,
+		namespace TEXT NOT NULL,
+		doc_key TEXT NOT NULL,
+		version INTEGER NOT NULL,
+		data BLOB NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (session_id, namespace, doc_key)
+	);
+	CREATE TABLE IF NOT EXISTS session_document_receipts (
+		session_id TEXT NOT NULL,
+		namespace TEXT NOT NULL,
+		doc_key TEXT NOT NULL,
+		receipt_key TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		PRIMARY KEY (session_id, namespace, doc_key, receipt_key)
+	);`); err != nil {
+		_ = tx.Rollback()
+		_ = db.Close()
+		return nil, fmt.Errorf("initialize session documents: %w", err)
+	}
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS graph_resume_inputs (
 		session_id TEXT NOT NULL,
 		run_id TEXT NOT NULL,
