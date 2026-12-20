@@ -12,16 +12,15 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
-	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
+	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 var (
 	ErrSessionBusy       = errors.New("session already has active or queued work")
-	ErrSessionNotFound   = session.ErrNotFound
+	ErrSessionNotFound   = storage.ErrNotFound
 	ErrTaskPaused        = agentruntime.ErrTaskPaused
 	ErrTurnNotFound      = errors.New("execution id does not exist in this session")
 	ErrQueuedTurnStarted = errors.New("queued turn has already started")
@@ -265,7 +264,7 @@ func (c *Core) pendingState(ctx context.Context, sessionID string) (agentgraph.S
 }
 
 // A terminal receipt wins over a stale checkpoint. Only the queue owner
-// performs cleanup, never a caller merely inspecting a session.
+// performs cleanup, never a caller merely inspecting a storage.
 func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup bool) (agentgraph.State, bool, error) {
 	state, found, err := c.runtime.PendingStateFor(ctx, sessionID)
 	if errors.Is(err, checkpoint.ErrNotFound) {
@@ -294,7 +293,7 @@ func (r *SessionRuntime) SessionID() string {
 	return r.sessionID
 }
 
-// Model returns the configured model for this session.
+// Model returns the configured model for this storage.
 func (r *SessionRuntime) Model(ctx context.Context) string {
 	if r == nil || r.core == nil {
 		return ""
@@ -399,7 +398,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 		return nil, err
 	}
 	for _, item := range queued {
-		if item.Status == session.QueuedTurnPaused {
+		if item.Status == storage.QueuedTurnPaused {
 			return nil, ErrTaskPaused
 		}
 	}
@@ -408,7 +407,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 		activeExecutionID = state.Task.ExecutionID
 	}
 	for _, item := range queued {
-		if item.Status == session.QueuedTurnActive {
+		if item.Status == storage.QueuedTurnActive {
 			activeExecutionID = item.ExecutionID
 			break
 		}
@@ -417,7 +416,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 		return nil, errors.New("running task has no execution id")
 	}
 
-	cancelled, err := c.sessions.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item session.QueuedTurn) json.RawMessage {
+	cancelled, err := c.sessions.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
 		return mustMarshalEvent(Event{
 			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
 			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled because the conversation was edited",
@@ -483,11 +482,11 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 	if !found {
 		return ErrTurnNotFound
 	}
-	if item.Status != session.QueuedTurnQueued {
+	if item.Status != storage.QueuedTurnQueued {
 		return ErrQueuedTurnStarted
 	}
 
-	_, cancelled, err := c.sessions.CancelQueuedTurn(ctx, r.sessionID, executionID, string(TaskCancelled), func(item session.QueuedTurn) json.RawMessage {
+	_, cancelled, err := c.sessions.CancelQueuedTurn(ctx, r.sessionID, executionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
 		return mustMarshalEvent(Event{
 			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
 			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled by user",
@@ -542,7 +541,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		c.queueMutationMu.Unlock()
 		return TurnSubmission{}, nil, ErrTurnNotFound
 	}
-	if queued.Status != session.QueuedTurnQueued {
+	if queued.Status != storage.QueuedTurnQueued {
 		c.queueMutationMu.Unlock()
 		return TurnSubmission{}, nil, ErrQueuedTurnStarted
 	}
@@ -563,7 +562,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 	})
 	updated, cancelled, replaced, err := c.sessions.ReplaceQueuedTurnAndCancelAfter(
 		ctx, r.sessionID, queued.QueueID, executionID, encoded, updatedEvent, string(TaskCancelled),
-		func(item session.QueuedTurn) json.RawMessage {
+		func(item storage.QueuedTurn) json.RawMessage {
 			return mustMarshalEvent(Event{
 				Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
 				ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled because an earlier queued message was edited",
@@ -575,7 +574,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		return TurnSubmission{}, nil, err
 	}
 	if !replaced {
-		if updated.Status == session.QueuedTurnActive {
+		if updated.Status == storage.QueuedTurnActive {
 			return TurnSubmission{}, nil, ErrQueuedTurnStarted
 		}
 		return TurnSubmission{}, nil, ErrTurnNotFound

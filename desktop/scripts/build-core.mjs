@@ -38,13 +38,13 @@ if (releaseBuild) {
 
 mkdirSync(outputDirectory, { recursive: true })
 
-for (const [packagePath, filename] of [
-  ['./cmd/lune-core', `lune-core${suffix}`],
-  ['./cmd/lune-sandbox', `lune-sandbox${suffix}`],
+for (const [cwd, packagePath, filename] of [
+  [releaseBuild ? buildDirectory : resolve(repositoryRoot, 'ext/rpc'), './cmd/lune-core', `lune-core${suffix}`],
+  [buildDirectory, './cmd/lune-sandbox', `lune-sandbox${suffix}`],
 ]) {
   const outputPath = resolve(outputDirectory, filename)
   const result = spawnSync(process.env.GO || 'go', ['build', '-trimpath', '-o', outputPath, packagePath], {
-    cwd: buildDirectory,
+    cwd,
     stdio: 'inherit',
     env: { ...process.env, GOOS: goos, GOARCH: 'amd64', CGO_ENABLED: '0', GOWORK: releaseBuild ? 'off' : resolve(repositoryRoot, 'go.work') },
   })

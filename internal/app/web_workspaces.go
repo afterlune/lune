@@ -24,8 +24,10 @@ import (
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
+	modeladapters "github.com/afterlune/lune/adapters/model"
+	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/core/runtimehost"
+	"github.com/afterlune/lune/ext/rpc/runtimehost"
 )
 
 var errWebConfigRequired = errors.New("configure a model provider and default model in Settings before opening a workspace")
@@ -246,13 +248,26 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		SandboxHelperPath:     findSandboxHelper(),
 		ProjectConfig:         &projectConfig,
 		CommandToolchainPaths: toolchainRoots,
+		ProtocolAdapters:      modeladapters.Adapters(),
 	}
 	newCore := s.newCore
+	var sqlStore *sqlite.Store
 	if newCore == nil {
 		newCore = core.New
+		sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: coreCfg.ExclusiveState})
+		if err != nil {
+			return core.Workspace{}, nil, err
+		}
+		coreCfg.SessionStore = sqlStore.Session()
+		coreCfg.GraphStore = sqlStore.Graph()
+		coreCfg.LeaseGuard = sqlStore
+		coreCfg.Extensions = append(coreCfg.Extensions, sqlStore.Extension())
 	}
 	client, err := newCore(coreCfg)
 	if err != nil {
+		if sqlStore != nil {
+			_ = sqlStore.Close()
+		}
 		return core.Workspace{}, nil, err
 	}
 	initialPerm := core.PermissionWorkspace

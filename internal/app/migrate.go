@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/settings"
 )
@@ -33,7 +34,7 @@ func runMigration(args []string, stdout, stderr io.Writer) error {
 		_, err = fmt.Fprintf(stdout, "User data copied to %s. The old data remains available as a backup.\n", target)
 		return err
 	}
-	report, err := core.UpgradeState(context.Background(), *stateDir)
+	report, err := sqlite.UpgradeState(context.Background(), *stateDir, core.MigrateSessionPayload)
 	if err != nil {
 		return err
 	}

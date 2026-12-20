@@ -2,24 +2,38 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/adapters/responses"
 	publicmodel "github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 )
+
+type failingHostProvider struct {
+	err error
+}
+
+func (failingHostProvider) Name() string { return "host" }
+func (p failingHostProvider) CreateResponse(context.Context, publicmodel.ModelRequest, publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
+	return nil, p.err
+}
+func (p failingHostProvider) StreamResponse(context.Context, publicmodel.ModelRequest, publicmodel.ModelProfile, func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	return nil, p.err
+}
 
 func TestSessionRuntimeWaitTurnResultSurvivesReopen(t *testing.T) {
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("durable response"), hostTextResponse("durable response")}}
 	workspace, stateDir := t.TempDir(), t.TempDir()
+	baseStore := storageMemory.NewSessionStore()
+	graphStore := storageMemory.NewGraphStore()
 	config := runtimeTestConfig(workspace, stateDir, provider)
+	config.SessionStore = baseStore
+	config.GraphStore = graphStore
 	client, err := New(config)
 	if err != nil {
 		t.Fatal(err)
@@ -261,7 +275,12 @@ func TestSessionRuntimeWaitTurnPersistsSafeResponsesFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":{"code":"` + code + `","param":"` + parameter + `","message":"` + private + `"}}`))
 	}))
 	defer server.Close()
-	client := newProgrammaticCore(t, responses.New("host", "", server.URL, server.Client()))
+	client := newProgrammaticCore(t, failingHostProvider{err: &publicmodel.RequestError{
+		StatusCode: http.StatusBadRequest,
+		Code:       code,
+		Parameter:  parameter,
+		Category:   publicmodel.ErrorInvalidRequest,
+	}})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
@@ -305,7 +324,13 @@ func TestSessionRuntimeFinalizesCompletedCheckpointAfterRestartWithoutRerunning(
 		},
 	}}}
 	workspace, stateDir := t.TempDir(), t.TempDir()
+	baseStore := storageMemory.NewSessionStore()
+	faultStore := &failingCommitStore{SessionStore: baseStore, failErr: errors.New("reject turn result")}
+	faultStore.failComplete.Store(true)
+	graphStore := storageMemory.NewGraphStore()
 	config := runtimeTestConfig(workspace, stateDir, provider)
+	config.SessionStore = faultStore
+	config.GraphStore = graphStore
 	client, err := New(config)
 	if err != nil {
 		t.Fatal(err)
@@ -316,15 +341,6 @@ func TestSessionRuntimeFinalizesCompletedCheckpointAfterRestartWithoutRerunning(
 	}
 	runtime, err := client.OpenSessionRuntime(context.Background(), saved.ID)
 	if err != nil {
-		t.Fatal(err)
-	}
-	sessionDB, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(stateDir, "sessions.db"))+"?_busy_timeout=5000")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sessionDB.Close()
-	if _, err := sessionDB.Exec(`CREATE TRIGGER reject_turn_result BEFORE INSERT ON turn_results
-		BEGIN SELECT RAISE(ABORT, 'reject turn result'); END`); err != nil {
 		t.Fatal(err)
 	}
 	submission, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "complete checkpoint")}, StartIfIdle)
@@ -350,10 +366,7 @@ func TestSessionRuntimeFinalizesCompletedCheckpointAfterRestartWithoutRerunning(
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if _, err := sessionDB.Exec(`DROP TRIGGER reject_turn_result`); err != nil {
-		t.Fatal(err)
-	}
-	_ = sessionDB.Close()
+	faultStore.failComplete.Store(false)
 	if err := client.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}

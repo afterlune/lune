@@ -3,6 +3,9 @@ go 1.27.5
 use (
 	.
 	./core
-	./core/adapters/postgres
-	./core/adapters/redis
+	./adapters/model
+	./adapters/storage/sqlite
+	./adapters/storage/postgres
+	./adapters/storage/redis
+	./ext/rpc
 )

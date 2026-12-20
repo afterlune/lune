@@ -7,10 +7,10 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
-func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, outcome runOutcome) error {
+func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
 	if outcome.Status == TaskCancelled {
 		// The worker claimed the parent before any additional inputs arrived.
 		current, found, err := c.sessions.QueuedTurnByExecutionID(ctx, queued.SessionID, queued.ExecutionID)
@@ -29,7 +29,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, 
 	}
 	state, _ := c.StateForSession(queued.SessionID)
 	if waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.SubagentDispatches, outcome.ExternalWaits); len(waitEvents) > 0 {
-		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, session.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
+		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
 			return err
 		}
 		c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
@@ -55,7 +55,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued session.QueuedTurn, 
 	return nil
 }
 
-func (c *Core) commitQueuedTurn(ctx context.Context, queued session.QueuedTurn, status TaskStatus, response, history, modelContext json.RawMessage, contextKey string, agentContext json.RawMessage, taskError string, modelFailure *ModelFailure) error {
+func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, status TaskStatus, response, history, modelContext json.RawMessage, contextKey string, agentContext json.RawMessage, taskError string, modelFailure *ModelFailure) error {
 	taskState, ok := c.StateForSession(queued.SessionID)
 	var taskID string
 	if ok && taskState.ExecutionID == queued.ExecutionID {
@@ -93,7 +93,7 @@ func (c *Core) rememberQueuedTaskStatus(sessionID, executionID, queueID string, 
 
 // Keep the committed prefix and only user-authored inputs from the unfinished
 // turn. Partial assistant output may contain unmatched tool calls.
-func (c *Core) retainTurnInputs(ctx context.Context, queued session.QueuedTurn, outcome *runOutcome) error {
+func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, outcome *runOutcome) error {
 	var request storedTurnRequest
 	if err := json.Unmarshal(queued.Request, &request); err != nil {
 		return err

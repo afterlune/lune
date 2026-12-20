@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -67,7 +67,7 @@ func TestInterruptGoalRejectsAnotherSessionsExecution(t *testing.T) {
 }
 
 func TestRuntimeStateIncludesFullQueueWhenNotRunning(t *testing.T) {
-	for _, headStatus := range []string{session.QueuedTurnPaused, session.QueuedTurnQueued, session.QueuedTurnActive} {
+	for _, headStatus := range []string{storage.QueuedTurnPaused, storage.QueuedTurnQueued, storage.QueuedTurnActive} {
 		t.Run(headStatus, func(t *testing.T) {
 			provider := &goalProvider{respond: func(context.Context, int, publicmodel.ModelRequest) (*publicmodel.ModelResponse, error) {
 				return hostTextResponse("unused"), nil
@@ -75,7 +75,7 @@ func TestRuntimeStateIncludesFullQueueWhenNotRunning(t *testing.T) {
 			client, runtime := newGoalTestCore(t, provider)
 			client.queueDrainWG.Wait()
 			for i := range 3 {
-				_, _, err := client.sessions.EnqueueTurn(t.Context(), session.QueuedTurn{
+				_, _, err := client.sessions.EnqueueTurn(t.Context(), storage.QueuedTurn{
 					SessionID: runtime.sessionID, QueueID: fmt.Sprintf("q%d", i), ExecutionID: fmt.Sprintf("e%d", i), Request: json.RawMessage(`{"input":"queued"}`),
 				}, json.RawMessage(`{}`))
 				if err != nil {
@@ -98,7 +98,7 @@ func TestRuntimeStateIncludesFullQueueWhenNotRunning(t *testing.T) {
 				}
 			}
 			want := TaskQueued
-			if headStatus == session.QueuedTurnPaused {
+			if headStatus == storage.QueuedTurnPaused {
 				want = TaskPaused
 			}
 			if state.Task.ExecutionID != "e0" || state.Task.Status != want {

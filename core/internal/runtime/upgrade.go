@@ -1,22 +1,12 @@
 package runtime
 
 import (
-	"context"
 	"encoding/json"
-
-	"github.com/afterlune/lune/core/internal/stateformat"
 )
 
-type UpgradeReport = stateformat.Report
-
-var ErrUpgradeRequired = stateformat.ErrUpgradeRequired
-
-// UpgradeState runs offline after all Core instances using the directory stop.
-func UpgradeState(ctx context.Context, stateDir string) (UpgradeReport, error) {
-	return stateformat.Upgrade(ctx, stateDir, upgradeSessionPayload)
-}
-
-func upgradeSessionPayload(data json.RawMessage) (json.RawMessage, error) {
+// MigrateSessionPayload upgrades a persisted session JSON payload to the
+// current Core session format while clearing provider-specific continuation state.
+func MigrateSessionPayload(data json.RawMessage) (json.RawMessage, error) {
 	var saved Session
 	if err := json.Unmarshal(data, &saved); err != nil {
 		return nil, err

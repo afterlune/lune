@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/core/adapters/responses"
+	"github.com/afterlune/lune/adapters/model/responses"
 	"github.com/afterlune/lune/core/model"
 	"github.com/coder/websocket"
 )

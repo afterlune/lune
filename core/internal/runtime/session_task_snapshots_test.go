@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -21,9 +21,9 @@ func TestSessionTaskSnapshotsDoNotStartQueuedWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued := session.QueuedTurn{
+	queued := storage.QueuedTurn{
 		SessionID: saved.ID, QueueID: "snapshot-queue", ExecutionID: "snapshot-execution",
-		Request: request, Status: session.QueuedTurnQueued,
+		Request: request, Status: storage.QueuedTurnQueued,
 	}
 	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskQueued})
 	if _, _, err := client.sessions.EnqueueTurn(ctx, queued, event); err != nil {

@@ -1,0 +1,16 @@
+module github.com/afterlune/lune/ext/rpc
+
+go 1.27.5
+
+require (
+	github.com/afterlune/lune/adapters/model v0.0.0
+	github.com/afterlune/lune/adapters/storage/sqlite v0.0.0
+	github.com/afterlune/lune/core v0.0.0
+	github.com/coder/websocket v1.8.14
+)
+
+replace (
+	github.com/afterlune/lune/adapters/model => ../../adapters/model
+	github.com/afterlune/lune/adapters/storage/sqlite => ../../adapters/storage/sqlite
+	github.com/afterlune/lune/core => ../../core
+)

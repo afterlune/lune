@@ -8,7 +8,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/lune/core/internal/tool"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -55,7 +55,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	if !json.Valid(arguments) {
 		arguments = json.RawMessage("null")
 	}
-	record, created, err := c.sessions.StartToolInvocation(ctx, session.ToolInvocation{
+	record, created, err := c.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
 		RunID: identity.RunID, InvocationID: identity.InvocationID, SessionID: identity.SessionID,
 		ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, CallID: call.CallID, Name: call.Name, Arguments: arguments,
 	})
@@ -66,7 +66,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		return c.runAndSaveToolCall(ctx, record, execute)
 	}
 	switch record.Status {
-	case session.ToolInvocationCompleted, session.ToolInvocationSkipped:
+	case storage.ToolInvocationCompleted, storage.ToolInvocationSkipped:
 		output, suspend, err := decodeStoredToolCall(record.Output)
 		if err != nil {
 			return model.InputFunctionCallOutput{}, fmt.Errorf("decode saved tool invocation result: %w", err)
@@ -79,19 +79,19 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Recovered: true,
 		}})
 		return output, nil
-	case session.ToolInvocationRetry:
+	case storage.ToolInvocationRetry:
 		if err := c.sessions.ClaimToolInvocationRetry(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
 		return c.runAndSaveToolCall(ctx, record, execute)
-	case session.ToolInvocationRunning:
+	case storage.ToolInvocationRunning:
 		if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
-		record.Status = session.ToolInvocationUnknown
+		record.Status = storage.ToolInvocationUnknown
 		c.emitToolRecoveryRequired(ctx, identity, record)
 		return model.InputFunctionCallOutput{}, &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
-	case session.ToolInvocationUnknown:
+	case storage.ToolInvocationUnknown:
 		c.emitToolRecoveryRequired(ctx, identity, record)
 		return model.InputFunctionCallOutput{}, &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
 	default:
@@ -99,7 +99,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	}
 }
 
-func (c *Core) runAndSaveToolCall(ctx context.Context, record session.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+func (c *Core) runAndSaveToolCall(ctx context.Context, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 	output, execErr := execute()
 	if execErr != nil {
 		var suspendErr *publictool.SuspendError
@@ -108,7 +108,7 @@ func (c *Core) runAndSaveToolCall(ctx context.Context, record session.ToolInvoca
 			if err != nil {
 				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode suspend receipt: %w", ErrToolInvocationPersistence, err)
 			}
-			if err := c.sessions.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, session.ToolInvocationCompleted, encoded); err != nil {
+			if err := c.sessions.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded); err != nil {
 				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 			}
 			return model.InputFunctionCallOutput{}, suspendErr
@@ -119,13 +119,13 @@ func (c *Core) runAndSaveToolCall(ctx context.Context, record session.ToolInvoca
 	if err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode result: %w", ErrToolInvocationPersistence, err)
 	}
-	if err := c.sessions.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, session.ToolInvocationCompleted, encoded); err != nil {
+	if err := c.sessions.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded); err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 	}
 	return output, nil
 }
 
-func (c *Core) emitToolRecoveryRequired(ctx context.Context, identity publictool.CallIdentity, record session.ToolInvocation) {
+func (c *Core) emitToolRecoveryRequired(ctx context.Context, identity publictool.CallIdentity, record storage.ToolInvocation) {
 	c.emitWithContext(ctx, Event{
 		Kind: EventToolRecoveryRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
 		AgentID: identity.AgentID, ToolRecovery: &ToolRecoveryRequest{
@@ -145,13 +145,13 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 	if err != nil {
 		return err
 	}
-	if record.SessionID != sessionID || record.Status != session.ToolInvocationUnknown {
+	if record.SessionID != sessionID || record.Status != storage.ToolInvocationUnknown {
 		return errors.New("tool invocation is not awaiting recovery in this session")
 	}
-	resolution := session.ToolInvocationRetry
+	resolution := storage.ToolInvocationRetry
 	var output json.RawMessage
 	if decision == ToolRecoverySkip {
-		resolution = session.ToolInvocationSkipped
+		resolution = storage.ToolInvocationSkipped
 		result, encodeErr := encodeToolCallOutput(model.InputFunctionCallOutput{
 			CallID: record.CallID,
 			Output: model.NewToolOutputText("The prior tool outcome is unknown; the host chose to skip retrying this invocation."),
@@ -163,7 +163,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 	} else if decision != ToolRecoveryRetry {
 		return fmt.Errorf("unknown tool recovery decision %q", decision)
 	} else {
-		resolution = session.ToolInvocationRetry
+		resolution = storage.ToolInvocationRetry
 	}
 	return c.sessions.ResolveToolInvocation(c.withSessionLeaseContext(ctx, sessionID), sessionID, record.RunID, invocationID, resolution, output)
 }
@@ -182,7 +182,7 @@ func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]T
 	}
 	requests := make([]ToolRecoveryRequest, 0, len(invocations))
 	for _, record := range invocations {
-		if record.Status == session.ToolInvocationRunning {
+		if record.Status == storage.ToolInvocationRunning {
 			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 				return nil, err
 			}
@@ -202,11 +202,11 @@ func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskStat
 	}
 	var first *ToolRecoveryRequiredError
 	for _, record := range invocations {
-		if record.Status == session.ToolInvocationRunning {
+		if record.Status == storage.ToolInvocationRunning {
 			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 				return err
 			}
-			record.Status = session.ToolInvocationUnknown
+			record.Status = storage.ToolInvocationUnknown
 		}
 		identity := publictool.CallIdentity{
 			SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID,

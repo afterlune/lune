@@ -8,18 +8,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
-type Goal = session.Goal
-type GoalStatus = session.GoalStatus
+type Goal = storage.Goal
+type GoalStatus = storage.GoalStatus
 
 const (
-	GoalActive        = session.GoalActive
-	GoalPaused        = session.GoalPaused
-	GoalBlocked       = session.GoalBlocked
-	GoalBudgetLimited = session.GoalBudgetLimited
-	GoalComplete      = session.GoalComplete
+	GoalActive        = storage.GoalActive
+	GoalPaused        = storage.GoalPaused
+	GoalBlocked       = storage.GoalBlocked
+	GoalBudgetLimited = storage.GoalBudgetLimited
+	GoalComplete      = storage.GoalComplete
 )
 
 type GoalCreateOptions struct {
@@ -196,8 +196,8 @@ func (r *SessionRuntime) pauseGoal(ctx context.Context, wait bool, executionID s
 	for _, item := range queue {
 		var request storedTurnRequest
 		if json.Unmarshal(item.Request, &request) == nil && request.GoalID == goal.ID {
-			if item.Status == session.QueuedTurnQueued && !request.AutomaticGoal {
-				if err := r.core.sessions.SetQueuedTurnStatus(ctx, r.sessionID, item.QueueID, session.QueuedTurnPaused); err != nil {
+			if item.Status == storage.QueuedTurnQueued && !request.AutomaticGoal {
+				if err := r.core.sessions.SetQueuedTurnStatus(ctx, r.sessionID, item.QueueID, storage.QueuedTurnPaused); err != nil {
 					return goal, err
 				}
 				continue
@@ -206,7 +206,7 @@ func (r *SessionRuntime) pauseGoal(ctx context.Context, wait bool, executionID s
 			if interruptErr != nil {
 				return goal, interruptErr
 			}
-			if wait && item.Status == session.QueuedTurnActive {
+			if wait && item.Status == storage.QueuedTurnActive {
 				waiting = append(waiting, item.ExecutionID)
 			}
 		}
@@ -316,12 +316,12 @@ func (r *SessionRuntime) ResumeGoal(ctx context.Context, options ...GoalResumeOp
 	}
 	for _, item := range queued {
 		var request storedTurnRequest
-		if item.Status != session.QueuedTurnPaused || json.Unmarshal(item.Request, &request) != nil || request.GoalID != goal.ID || (found && item.ExecutionID == pending.ExecutionID) {
+		if item.Status != storage.QueuedTurnPaused || json.Unmarshal(item.Request, &request) != nil || request.GoalID != goal.ID || (found && item.ExecutionID == pending.ExecutionID) {
 			continue
 		}
 		request.GoalRevision = goal.Revision
 		encoded, _ := json.Marshal(request)
-		_, err := r.core.sessions.SetQueuedTurnWithEvent(ctx, r.sessionID, item.QueueID, session.QueuedTurnQueued, encoded, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: r.sessionID, ExecutionID: item.ExecutionID, QueueID: item.QueueID, GoalID: goal.ID, GoalRevision: goal.Revision, AutomaticGoal: request.AutomaticGoal, Status: TaskQueued}))
+		_, err := r.core.sessions.SetQueuedTurnWithEvent(ctx, r.sessionID, item.QueueID, storage.QueuedTurnQueued, encoded, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: r.sessionID, ExecutionID: item.ExecutionID, QueueID: item.QueueID, GoalID: goal.ID, GoalRevision: goal.Revision, AutomaticGoal: request.AutomaticGoal, Status: TaskQueued}))
 		if err != nil {
 			return goal, err
 		}
@@ -419,7 +419,7 @@ func (r *SessionRuntime) ClearGoal(ctx context.Context) error {
 	}
 	for _, item := range queued {
 		var request storedTurnRequest
-		if item.Status != session.QueuedTurnPaused || json.Unmarshal(item.Request, &request) != nil || request.GoalID != goal.ID || request.AutomaticGoal {
+		if item.Status != storage.QueuedTurnPaused || json.Unmarshal(item.Request, &request) != nil || request.GoalID != goal.ID || request.AutomaticGoal {
 			continue
 		}
 		request.GoalID, request.GoalRevision = "", 0
@@ -427,7 +427,7 @@ func (r *SessionRuntime) ClearGoal(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, err := r.core.sessions.SetQueuedTurnWithEvent(ctx, r.sessionID, item.QueueID, session.QueuedTurnQueued, encoded, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: r.sessionID, ExecutionID: item.ExecutionID, QueueID: item.QueueID, Status: TaskQueued})); err != nil {
+		if _, err := r.core.sessions.SetQueuedTurnWithEvent(ctx, r.sessionID, item.QueueID, storage.QueuedTurnQueued, encoded, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: r.sessionID, ExecutionID: item.ExecutionID, QueueID: item.QueueID, Status: TaskQueued})); err != nil {
 			return err
 		}
 	}
@@ -466,8 +466,8 @@ func (c *Core) restoreGoal(ctx context.Context, sessionID string) error {
 	}
 	for _, item := range queued {
 		var request storedTurnRequest
-		if item.Status == session.QueuedTurnQueued && json.Unmarshal(item.Request, &request) == nil && request.GoalID == goal.ID {
-			if err := c.sessions.SetQueuedTurnStatus(ctx, sessionID, item.QueueID, session.QueuedTurnPaused); err != nil {
+		if item.Status == storage.QueuedTurnQueued && json.Unmarshal(item.Request, &request) == nil && request.GoalID == goal.ID {
+			if err := c.sessions.SetQueuedTurnStatus(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused); err != nil {
 				return err
 			}
 		}

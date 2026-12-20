@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/modeltransport"
+	"github.com/afterlune/lune/core/model/transport"
 	graph "github.com/afterlune/luneGraph"
 )
 

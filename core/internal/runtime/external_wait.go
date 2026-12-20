@@ -10,9 +10,8 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
-	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
+	publicmodel "github.com/afterlune/lune/core/model"
 )
 
 // ExternalWaitInfo describes a durable tool suspension awaiting an external
@@ -88,7 +87,7 @@ func convertExternalWaitModelOutput(src *publicmodel.ToolOutput) (*model.ToolOut
 }
 
 // CompleteExternalWait records the completion payload for a suspended external wait
-// and schedules resumption of the owning session.
+// and schedules resumption of the owning storage.
 func (c *Core) CompleteExternalWait(ctx context.Context, sessionID, waitID string, result ExternalWaitResult) error {
 	if c == nil || ctx == nil || sessionID == "" || waitID == "" {
 		return errors.New("core, context, session id, and wait id are required")
@@ -125,7 +124,7 @@ func (c *Core) CompleteExternalWait(ctx context.Context, sessionID, waitID strin
 	if err != nil {
 		return err
 	}
-	input := session.GraphResumeInput{
+	input := storage.GraphResumeInput{
 		RunID:        target.RunID,
 		InvocationID: target.InvocationID,
 		CallID:       target.CallID,

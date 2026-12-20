@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
 
@@ -106,7 +106,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
-	var item *session.QueuedTurn
+	var item *storage.QueuedTurn
 	for i := range queued {
 		if queued[i].ExecutionID == pending.ExecutionID {
 			item = &queued[i]
@@ -124,7 +124,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 			resumeRequest.Execution, resumeRequest.ExecutionOverride = executionOverride[0], true
 		}
 		request, _ := json.Marshal(resumeRequest)
-		created, _, enqueueErr := c.sessions.EnqueueTurn(ctx, session.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: request, Status: session.QueuedTurnQueued},
+		created, _, enqueueErr := c.sessions.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: request, Status: storage.QueuedTurnQueued},
 			mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: pending.ExecutionID, QueueID: queueID, Status: TaskQueued}))
 		if enqueueErr != nil {
 			c.mu.Unlock()
@@ -160,12 +160,12 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 			return TurnSubmission{}, nil, err
 		}
 		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
-		if _, err := c.sessions.SetQueuedTurnWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnQueued, encoded, mustMarshalEvent(event)); err != nil {
+		if _, err := c.sessions.SetQueuedTurnWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnQueued, encoded, mustMarshalEvent(event)); err != nil {
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, err
 		}
 		c.notifyEventHub(sessionID)
-		item.Status, item.Request = session.QueuedTurnQueued, encoded
+		item.Status, item.Request = storage.QueuedTurnQueued, encoded
 	}
 	var waiter chan turnResult
 	if wait {
@@ -178,7 +178,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 }
 
 // hasAnsweredApproval matches durable answers to the current waiting invocation.
-// Inputs for completed or superseded waits cannot wake a session.
+// Inputs for completed or superseded waits cannot wake a storage.
 func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
 	answers, err := c.sessions.GraphResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID))
 	if err != nil || len(answers) == 0 {
@@ -233,7 +233,7 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 	if err != nil {
 		return err
 	}
-	if len(queued) == 0 || queued[0].Status != session.QueuedTurnPaused {
+	if len(queued) == 0 || queued[0].Status != storage.QueuedTurnPaused {
 		return nil
 	}
 	_, _, err = c.recoverSessionAdmitted(ctx, sessionID, false)
@@ -250,7 +250,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		return err
 	}
 	for _, item := range queued {
-		if item.Status != session.QueuedTurnActive {
+		if item.Status != storage.QueuedTurnActive {
 			continue
 		}
 		completed, _, finalizeErr := c.completeQueuedTurnFromCheckpoint(ctx, item)
@@ -268,7 +268,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		} else if checkpointErr != nil {
 			return checkpointErr
 		}
-		status := session.QueuedTurnQueued
+		status := storage.QueuedTurnQueued
 		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
 		var waitEvents []Event
 		if found && pending.ExecutionID == item.ExecutionID {
@@ -296,7 +296,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			for _, wait := range durableWaits {
 				externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
 			}
-			status = session.QueuedTurnPaused
+			status = storage.QueuedTurnPaused
 			waitEvents = buildWaitEvents(sessionID, "", item.ExecutionID, approvals, dispatches, externalWaits)
 			if len(waitEvents) == 0 {
 				event.Kind, event.Status = EventTaskFinished, TaskPaused
@@ -304,8 +304,8 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		}
 		var updateErr error
 		if len(waitEvents) > 0 {
-			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, session.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
-		} else if status == session.QueuedTurnPaused {
+			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
+		} else if status == storage.QueuedTurnPaused {
 			_, updateErr = c.sessions.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, string(TaskPaused), mustMarshalEvent(event))
 		} else {
 			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, status, mustMarshalEvent(event))
@@ -330,7 +330,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 	return nil
 }
 
-func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued session.QueuedTurn) (bool, json.RawMessage, error) {
+func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued storage.QueuedTurn) (bool, json.RawMessage, error) {
 	cp, err := c.runtime.CheckpointForSession(ctx, queued.SessionID)
 	if errors.Is(err, checkpoint.ErrNotFound) {
 		return false, nil, nil

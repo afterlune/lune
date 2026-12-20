@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
 func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
@@ -30,10 +30,10 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 		if taskSelected {
 			continue
 		}
-		if item.Status == session.QueuedTurnPaused {
+		if item.Status == storage.QueuedTurnPaused {
 			result.Task = TaskState{SessionID: r.sessionID, ExecutionID: item.ExecutionID, QueueID: item.QueueID, Status: TaskPaused}
 			taskSelected = true
-		} else if item.Status == session.QueuedTurnQueued || item.Status == session.QueuedTurnActive {
+		} else if item.Status == storage.QueuedTurnQueued || item.Status == storage.QueuedTurnActive {
 			result.Task = TaskState{SessionID: r.sessionID, ExecutionID: item.ExecutionID, QueueID: item.QueueID, Status: TaskQueued}
 			taskSelected = true
 		}
@@ -46,7 +46,7 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 		if found {
 			recoveryQueued := false
 			for _, item := range queued {
-				if item.ExecutionID == pending.ExecutionID && (item.Status == session.QueuedTurnQueued || item.Status == session.QueuedTurnActive) {
+				if item.ExecutionID == pending.ExecutionID && (item.Status == storage.QueuedTurnQueued || item.Status == storage.QueuedTurnActive) {
 					recoveryQueued = true
 					break
 				}

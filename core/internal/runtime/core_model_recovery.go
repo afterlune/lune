@@ -6,7 +6,7 @@ import (
 	"errors"
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
@@ -53,7 +53,7 @@ func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {
 	if err != nil || !found {
 		return err
 	}
-	_, err = c.sessions.PutGraphResumeInput(ctx, sessionID, session.GraphResumeInput{RunID: pending.RunID, InvocationID: pending.InvocationID, CallID: pending.CallID, Payload: json.RawMessage(`""`)})
+	_, err = c.sessions.PutGraphResumeInput(ctx, sessionID, storage.GraphResumeInput{RunID: pending.RunID, InvocationID: pending.InvocationID, CallID: pending.CallID, Payload: json.RawMessage(`""`)})
 	return err
 }
 

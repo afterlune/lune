@@ -12,7 +12,7 @@ import (
 
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -650,6 +650,6 @@ func TestPluggableSubagentScheduler(t *testing.T) {
 	if err == nil && res2.Status == TaskCompleted {
 		t.Fatalf("expected subagent scheduling failure after rejectSub=true, got %#v", res2)
 	}
-	_ = session.ErrNotFound
+	_ = storage.ErrNotFound
 	_ = model.ErrCompactionUnsupported
 }

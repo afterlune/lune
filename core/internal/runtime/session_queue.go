@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
 func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool) (TurnSubmission, <-chan turnResult, error) {
@@ -193,7 +193,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		if steeringParentID == "" {
 			if activeQueued, queueErr := c.sessions.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
-					if _, finishing := c.finishingExecutions[item.ExecutionID]; item.Status == session.QueuedTurnActive && !finishing {
+					if _, finishing := c.finishingExecutions[item.ExecutionID]; item.Status == storage.QueuedTurnActive && !finishing {
 						steeringParentID = item.ExecutionID
 						break
 					}
@@ -229,32 +229,32 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		if len(queued) > 0 {
 			unlock()
 			for _, item := range queued {
-				if item.Status == session.QueuedTurnPaused {
+				if item.Status == storage.QueuedTurnPaused {
 					return TurnSubmission{}, nil, ErrTaskPaused
 				}
 			}
 			return TurnSubmission{}, nil, ErrSessionBusy
 		}
 	}
-	queuedTurn := session.QueuedTurn{
-		SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: storedRequest, Status: session.QueuedTurnQueued,
+	queuedTurn := storage.QueuedTurn{
+		SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: storedRequest, Status: storage.QueuedTurnQueued,
 	}
 	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: executionID, QueueID: queueID, ParentExecutionID: steeringParentID, Status: TaskQueued, GoalID: goalID, GoalRevision: goalRevision, AutomaticGoal: request.automaticGoal})
-	var queued session.QueuedTurn
+	var queued storage.QueuedTurn
 	var duplicateResult []byte
 	var duplicate bool
 	if len(replacementHistory) > 0 {
-		queued, _, duplicateResult, duplicate, err = c.sessions.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, expectedHistoryDigest, replacementHistory, func(saved session.QueuedTurn) ([]byte, error) {
+		queued, _, duplicateResult, duplicate, err = c.sessions.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, expectedHistoryDigest, replacementHistory, func(saved storage.QueuedTurn) ([]byte, error) {
 			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position, ReplacedUserTurns: replacedUserTurns})
 		})
 	} else if submissionID == "" {
 		queued, _, err = c.sessions.EnqueueTurn(ctx, queuedTurn, event)
 	} else if len(analysisJSON) > 0 {
-		queued, _, duplicateResult, duplicate, err = c.sessions.EnqueueTurnIdempotentWithAnalysis(ctx, queuedTurn, event, submissionID, digest, func(saved session.QueuedTurn) ([]byte, error) {
+		queued, _, duplicateResult, duplicate, err = c.sessions.EnqueueTurnIdempotentWithAnalysis(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
 			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position})
 		}, analysisJSON)
 	} else {
-		queued, _, duplicateResult, duplicate, err = c.sessions.EnqueueTurnIdempotent(ctx, queuedTurn, event, submissionID, digest, func(saved session.QueuedTurn) ([]byte, error) {
+		queued, _, duplicateResult, duplicate, err = c.sessions.EnqueueTurnIdempotent(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
 			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position})
 		})
 	}

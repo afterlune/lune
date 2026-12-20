@@ -111,7 +111,7 @@ func TestResumeFailedHandoffRestoresCurrentSession(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	original, target := create(src), create(dst)
 	// The index can be read, but the runtime must refuse this newer schema.
-	db, err := sql.Open("sqlite", filepath.Join(dst, ".lune", "sessions.db"))
+	db, err := sql.Open("sqlite", filepath.Join(dst, ".lune", "lune.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

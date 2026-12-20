@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -45,13 +45,13 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		t.Fatalf("source question = %#v", sourceQuestion)
 	}
 	answer, _ := json.Marshal([]UserQuestionResponse{{QuestionID: "q1", Answer: "yes"}})
-	inserted, err := client.sessions.PutGraphResumeInput(ctx, source.ID, session.GraphResumeInput{
+	inserted, err := client.sessions.PutGraphResumeInput(ctx, source.ID, storage.GraphResumeInput{
 		RunID: sourceQuestion.RunID, InvocationID: sourceQuestion.InvocationID, CallID: sourceQuestion.CallID, Payload: answer,
 	})
 	if err != nil || !inserted {
 		t.Fatalf("save source answer receipt: inserted=%t error=%v", inserted, err)
 	}
-	invocation := session.ToolInvocation{
+	invocation := storage.ToolInvocation{
 		RunID: sourceQuestion.RunID, InvocationID: "fork-copy-receipt", SessionID: source.ID,
 		ExecutionID: sourceQuestion.ExecutionID, AgentID: "lead", CallID: "completed-call", Name: "host_echo",
 		Arguments: json.RawMessage(`{}`),
@@ -59,7 +59,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if _, _, err := client.sessions.StartToolInvocation(ctx, invocation); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.sessions.SaveToolInvocationOutput(ctx, invocation.RunID, invocation.InvocationID, session.ToolInvocationCompleted, json.RawMessage(`{"output":"saved"}`)); err != nil {
+	if err := client.sessions.SaveToolInvocationOutput(ctx, invocation.RunID, invocation.InvocationID, storage.ToolInvocationCompleted, json.RawMessage(`{"output":"saved"}`)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,7 +89,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		t.Fatalf("fork execution id = %q, source = %q", forkExecutionID, sourceQuestion.ExecutionID)
 	}
 	clonedTool, err := client.sessions.GetToolInvocation(ctx, forkRunID, invocation.InvocationID)
-	if err != nil || clonedTool.SessionID != fork.ID || clonedTool.ExecutionID != forkExecutionID || clonedTool.Status != session.ToolInvocationCompleted {
+	if err != nil || clonedTool.SessionID != fork.ID || clonedTool.ExecutionID != forkExecutionID || clonedTool.Status != storage.ToolInvocationCompleted {
 		t.Fatalf("forked tool receipt = %#v, error=%v", clonedTool, err)
 	}
 	forkInputs, err := client.sessions.GraphResumeInputs(ctx, fork.ID, forkRunID)

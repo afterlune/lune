@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
 	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
@@ -54,17 +53,17 @@ func (c *Core) interruptExecutionMode(ctx context.Context, sessionID, executionI
 		c.mu.Unlock()
 		return false, err
 	}
-	if queued.Status == session.QueuedTurnActive {
+	if queued.Status == storage.QueuedTurnActive {
 		return c.interruptClaimedLocked(ctx, sessionID, executionID)
 	}
-	if !forward || queued.Status != session.QueuedTurnQueued {
+	if !forward || queued.Status != storage.QueuedTurnQueued {
 		c.mu.Unlock()
 		return false, nil
 	}
 	c.interruptRequests[executionID] = true
 	c.mu.Unlock()
 	event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: queued.QueueID, ExecutionID: executionID, Status: TaskCancelled, Err: "interrupted before the turn started"}
-	_, deleted, err := c.sessions.CancelQueuedTurn(ctx, sessionID, executionID, string(TaskCancelled), func(session.QueuedTurn) json.RawMessage {
+	_, deleted, err := c.sessions.CancelQueuedTurn(ctx, sessionID, executionID, string(TaskCancelled), func(storage.QueuedTurn) json.RawMessage {
 		return mustMarshalEvent(event)
 	})
 	if err == nil && deleted {
@@ -87,7 +86,7 @@ func (c *Core) interruptExecutionMode(ctx context.Context, sessionID, executionI
 		return false, nil
 	}
 	current, exists, lookupErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, executionID)
-	if lookupErr == nil && exists && current.Status == session.QueuedTurnActive {
+	if lookupErr == nil && exists && current.Status == storage.QueuedTurnActive {
 		return c.interruptClaimedLocked(ctx, sessionID, executionID)
 	}
 	delete(c.interruptRequests, executionID)
@@ -161,9 +160,9 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	var paused *session.QueuedTurn
+	var paused *storage.QueuedTurn
 	for i := range queued {
-		if queued[i].Status == session.QueuedTurnPaused {
+		if queued[i].Status == storage.QueuedTurnPaused {
 			paused = &queued[i]
 			break
 		}
@@ -183,7 +182,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		}
 		discardedExecutionID = pending.ExecutionID
 		for _, item := range queued {
-			if item.ExecutionID == discardedExecutionID || item.Status == session.QueuedTurnActive {
+			if item.ExecutionID == discardedExecutionID || item.Status == storage.QueuedTurnActive {
 				return false, ErrSessionBusy
 			}
 		}

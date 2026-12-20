@@ -2,10 +2,8 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,7 +12,7 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -129,17 +127,8 @@ func TestExecutionTokenBudgetPersistsAcrossPauseAndRecovery(t *testing.T) {
 			t.Fatalf("model request output cap = %v, want configured profile cap", request.MaxOutputTokens)
 		}
 	}
-	var budgetRows int
-	db, err := sql.Open("sqlite", filepath.Join(stateDir, "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM execution_token_budgets WHERE execution_id = ?`, paused.ExecutionID).Scan(&budgetRows); err != nil {
-		t.Fatal(err)
-	}
-	if budgetRows != 0 {
-		t.Fatalf("terminal execution retained %d budget rows", budgetRows)
+	if _, ok, err := client.sessions.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
+		t.Fatalf("terminal execution retained budget limit: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -237,17 +226,8 @@ func TestDiscardPausedTaskClearsTokenBudget(t *testing.T) {
 	if discarded, err := runtime.DiscardPaused(ctx); err != nil || !discarded {
 		t.Fatalf("DiscardPaused = %v, error=%v", discarded, err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(stateDir, "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var budgets int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM execution_token_budgets WHERE execution_id = ?`, paused.ExecutionID).Scan(&budgets); err != nil {
-		t.Fatal(err)
-	}
-	if budgets != 0 {
-		t.Fatalf("discarded task retained %d token budget rows", budgets)
+	if _, ok, err := client.sessions.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
+		t.Fatalf("discarded task retained budget limit: ok=%v err=%v", ok, err)
 	}
 }
 
@@ -303,7 +283,8 @@ func (r *concurrentBudgetRequester) CreateResponse(ctx context.Context, _ model.
 }
 
 func TestConcurrentAgentsShareExecutionTokenReservations(t *testing.T) {
-	store, err := session.Open(filepath.Join(t.TempDir(), "sessions.db"))
+	store := storageMemory.NewSessionStore()
+	var err error
 	if err != nil {
 		t.Fatal(err)
 	}

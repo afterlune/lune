@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
 // SessionTaskSnapshot summarizes durable and in-memory task state for a
@@ -44,10 +44,10 @@ func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnaps
 					continue
 				}
 				switch item.Status {
-				case session.QueuedTurnPaused:
+				case storage.QueuedTurnPaused:
 					state = TaskState{SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskPaused}
 					selected = true
-				case session.QueuedTurnQueued, session.QueuedTurnActive:
+				case storage.QueuedTurnQueued, storage.QueuedTurnActive:
 					state = TaskState{SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
 					selected = true
 				}
@@ -60,7 +60,7 @@ func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnaps
 				recoveryQueued := false
 				if pending {
 					for _, item := range queued {
-						if item.ExecutionID == state.ExecutionID && (item.Status == session.QueuedTurnQueued || item.Status == session.QueuedTurnActive) {
+						if item.ExecutionID == state.ExecutionID && (item.Status == storage.QueuedTurnQueued || item.Status == storage.QueuedTurnActive) {
 							recoveryQueued = true
 							break
 						}

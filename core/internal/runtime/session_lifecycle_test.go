@@ -15,7 +15,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
@@ -94,7 +94,7 @@ func TestOfflinePayloadUpgradeAndFutureVersionRejection(t *testing.T) {
 
 	legacyData := json.RawMessage(`{"history":[{"type":"message","role":"user","content":"old"}],"settings":{"model_profile":"review","reasoning_effort":"high"},"title":"Legacy thread","archived":true}`)
 	legacyUpdatedAt := time.Now().Add(-time.Hour)
-	if err := client.sessions.Create(ctx, session.Snapshot{
+	if err := client.sessions.Create(ctx, storage.Snapshot{
 		ID: "legacy", Workspace: workspace, UpdatedAt: legacyUpdatedAt, Data: legacyData,
 	}); err != nil {
 		t.Fatalf("save legacy session: %v", err)
@@ -102,7 +102,7 @@ func TestOfflinePayloadUpgradeAndFutureVersionRejection(t *testing.T) {
 	if _, err := client.GetSession(ctx, "legacy"); err == nil {
 		t.Fatal("read unexpectedly upgraded legacy payload")
 	}
-	upgraded, upgradeErr := upgradeSessionPayload(legacyData)
+	upgraded, upgradeErr := MigrateSessionPayload(legacyData)
 	if upgradeErr != nil {
 		t.Fatal(upgradeErr)
 	}
@@ -140,13 +140,13 @@ func TestOfflinePayloadUpgradeAndFutureVersionRejection(t *testing.T) {
 	}
 
 	versionOne := json.RawMessage(`{"data_version":1,"history":null,"usage_requests":[{"request":204,"available":true,"agent_id":"lead","usage":{"input_tokens":80,"output_tokens":10,"total_tokens":90}},{"request":205,"available":true,"agent_id":"research","usage":{"input_tokens":50,"output_tokens":5,"total_tokens":55}}],"session_usage":{"requests":205,"measured":205,"input":10000}}`)
-	if err := client.sessions.Create(ctx, session.Snapshot{ID: "version-one", Workspace: workspace, Data: versionOne}); err != nil {
+	if err := client.sessions.Create(ctx, storage.Snapshot{ID: "version-one", Workspace: workspace, Data: versionOne}); err != nil {
 		t.Fatalf("save version-one session: %v", err)
 	}
 	if _, err := client.GetSession(ctx, "version-one"); err == nil {
 		t.Fatal("read unexpectedly upgraded legacy payload")
 	}
-	upgraded, upgradeErr = upgradeSessionPayload(versionOne)
+	upgraded, upgradeErr = MigrateSessionPayload(versionOne)
 	if upgradeErr != nil {
 		t.Fatal(upgradeErr)
 	}
@@ -166,7 +166,7 @@ func TestOfflinePayloadUpgradeAndFutureVersionRejection(t *testing.T) {
 	for _, dataVersion := range []int{-1, CurrentSessionDataVersion + 1} {
 		id := "version-" + strconv.Itoa(dataVersion)
 		data, _ := json.Marshal(map[string]any{"data_version": dataVersion, "history": json.RawMessage("null")})
-		if err := client.sessions.Create(ctx, session.Snapshot{ID: id, Workspace: workspace, Data: data}); err != nil {
+		if err := client.sessions.Create(ctx, storage.Snapshot{ID: id, Workspace: workspace, Data: data}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := client.GetSession(ctx, id); err == nil {

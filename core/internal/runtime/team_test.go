@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,7 +12,7 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/internal/tool"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
@@ -116,7 +115,7 @@ func TestTeamBranchesRunConcurrentlyAndJoinInAssignmentOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessionStore, err := session.Open(filepath.Join(t.TempDir(), "sessions.db"))
+	sessionStore := storageMemory.NewSessionStore()
 	if err != nil {
 		t.Fatal(err)
 	}

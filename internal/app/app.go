@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	modeladapters "github.com/afterlune/lune/adapters/model"
+	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/internal/cli"
@@ -160,7 +162,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 	var err error
 	if flags.Resume && flags.SessionID != "" {
 		// Avoid creating an empty workspace if a mount disappeared while browsing.
-		if _, err := os.Stat(filepath.Join(workspace, ".lune", "sessions.db")); err != nil {
+		if _, err := os.Stat(filepath.Join(workspace, ".lune", sqlite.DatabaseFile)); err != nil {
 			return err
 		}
 	}
@@ -387,8 +389,36 @@ func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclus
 }
 
 func startCore(config core.Config, diagnostics io.Writer) (*core.Core, error) {
+	adapters, err := modeladapters.WithOverrides(config.ProtocolAdapters)
+	if err != nil {
+		return nil, fmt.Errorf("initialize Lune: %w", err)
+	}
+	config.ProtocolAdapters = adapters
+	var sqlStore *sqlite.Store
+	if config.SessionStore == nil && config.GraphStore == nil {
+		stateDir := config.StateDir
+		if stateDir == "" && config.Workspace != "" {
+			stateDir = filepath.Join(config.Workspace, ".lune")
+		}
+		if stateDir != "" {
+			sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: config.ExclusiveState})
+			if err != nil {
+				return nil, fmt.Errorf("initialize Lune storage: %w", err)
+			}
+			config.StateDir = sqlStore.StateDir()
+			config.SessionStore = sqlStore.Session()
+			config.GraphStore = sqlStore.Graph()
+			if config.LeaseGuard == nil {
+				config.LeaseGuard = sqlStore
+			}
+			config.Extensions = append(config.Extensions, sqlStore.Extension())
+		}
+	}
 	client, err := core.New(config)
 	if err != nil {
+		if sqlStore != nil {
+			_ = sqlStore.Close()
+		}
 		return nil, fmt.Errorf("initialize Lune: %w", err)
 	}
 	enableCoreIntegrations(client, config, diagnostics)

@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/core/internal/mcpapi"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -171,7 +171,7 @@ func (c *Core) resolveUserQuestion(ctx context.Context, sessionID string, answer
 	if err != nil {
 		return fmt.Errorf("inspect pending user question: %w", err)
 	}
-	input := session.GraphResumeInput{RunID: answer.RunID, InvocationID: answer.InvocationID, CallID: answer.CallID}
+	input := storage.GraphResumeInput{RunID: answer.RunID, InvocationID: answer.InvocationID, CallID: answer.CallID}
 	if pending && question.ExecutionID == answer.ExecutionID && question.RunID == answer.RunID && question.InvocationID == answer.InvocationID && question.CallID == answer.CallID {
 		if err := validateQuestionAnswers(question.Questions, answer.Answers); err != nil {
 			return err

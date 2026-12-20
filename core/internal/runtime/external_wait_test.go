@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -274,7 +273,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	}
 	// Verify a failed invocation write surfaces as ErrToolInvocationPersistence before the tool can run.
 	faultStore.failSaveOutput.Store(true)
-	rec := session.ToolInvocation{
+	rec := storage.ToolInvocation{
 		RunID:        client.runtime.CheckpointID(saved.ID),
 		InvocationID: "inv-save-fail",
 		SessionID:    saved.ID,

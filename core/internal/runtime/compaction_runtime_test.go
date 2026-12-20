@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/adapters/responses"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/model/transport"
 )
 
 func compactionTestConfig(serverURL string) projectconfig.ProjectConfig {
@@ -163,12 +163,64 @@ done:
 	}
 }
 
+type httpTestResponsesProvider struct {
+	name    string
+	baseURL string
+	client  *http.Client
+}
+
+func (p httpTestResponsesProvider) Name() string { return p.name }
+
+func (p httpTestResponsesProvider) post(ctx context.Context, path string, req publicmodel.ModelRequest) (*publicmodel.ModelResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+path, strings.NewReader(string(body)))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented {
+			return nil, publicmodel.ErrCompactionUnsupported
+		}
+		return nil, modeltransport.TransportError(fmt.Errorf("%s status %d", p.name, resp.StatusCode))
+	}
+	var out publicmodel.ModelResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (p httpTestResponsesProvider) CreateResponse(ctx context.Context, req publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
+	return p.post(ctx, "/responses", req)
+}
+
+func (p httpTestResponsesProvider) StreamResponse(ctx context.Context, req publicmodel.ModelRequest, prof publicmodel.ModelProfile, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	reply, err := p.CreateResponse(ctx, req, prof)
+	if err == nil && emit != nil {
+		err = emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: reply})
+	}
+	return reply, err
+}
+
+func (p httpTestResponsesProvider) CompactResponse(ctx context.Context, req publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
+	return p.post(ctx, "/responses/compact", req)
+}
+
 // Explicitly opt the local test server into the authenticated Responses contract.
 func openRemoteCompactionCore(t *testing.T, workspace, stateDir string) *Core {
 	t.Helper()
 	cfg := testProtocolConfig(Config{Workspace: workspace, StateDir: stateDir, Memory: MemoryConfig{Disabled: true}})
 	cfg.ProtocolAdapters[0].NewProvider = func(name string, p publicmodel.ProviderConfig) (publicmodel.Provider, error) {
-		return responses.NewChatGPT(name, p.APIKey, p.BaseURL+"/responses", http.DefaultClient), nil
+		return httpTestResponsesProvider{name: name, baseURL: p.BaseURL, client: http.DefaultClient}, nil
 	}
 	client, err := New(cfg)
 	if err != nil {

@@ -6,12 +6,33 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/afterlune/lune/core/adapters/anthropic"
-	"github.com/afterlune/lune/core/adapters/responses"
 	"github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
+
+type stubProtocolProvider struct {
+	name string
+}
+
+func (p stubProtocolProvider) Name() string { return p.name }
+
+func (stubProtocolProvider) CreateResponse(_ context.Context, _ publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
+	return &publicmodel.ModelResponse{Status: "completed"}, nil
+}
+
+func (stubProtocolProvider) StreamResponse(_ context.Context, _ publicmodel.ModelRequest, _ publicmodel.ModelProfile, _ func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	return &publicmodel.ModelResponse{Status: "completed"}, nil
+}
+
+func stubProtocolAdapter(protocol string) publicmodel.ProtocolAdapter {
+	return publicmodel.ProtocolAdapter{
+		Protocol: protocol,
+		NewProvider: func(name string, _ publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+			return stubProtocolProvider{name: name}, nil
+		},
+	}
+}
 
 func New(config Config) (*Core, error) {
 	return NewWithRegistry(config, func(workspace string, opts ...tool.RegistryOptions) (*tool.Registry, error) {
@@ -121,7 +142,7 @@ func newProgrammaticCore(t *testing.T, provider publicmodel.Provider, hostTools 
 }
 
 func testProtocolConfig(config Config) Config {
-	config.ProtocolAdapters = append([]publicmodel.ProtocolAdapter{responses.Adapter(nil), anthropic.Adapter(nil)}, config.ProtocolAdapters...)
+	config.ProtocolAdapters = append([]publicmodel.ProtocolAdapter{stubProtocolAdapter("responses"), stubProtocolAdapter("anthropic-messages")}, config.ProtocolAdapters...)
 	return config
 }
 

@@ -2,7 +2,7 @@ package runtime
 
 import (
 	projectconfig "github.com/afterlune/lune/core/internal/config"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
 const (
@@ -11,7 +11,7 @@ const (
 )
 
 // ErrSessionInUse indicates that another Core instance already owns a session.
-var ErrSessionInUse = session.ErrSessionInUse
+var ErrSessionInUse = storage.ErrSessionInUse
 
 const (
 	DefaultAttachmentMaxFileBytes  = projectconfig.DefaultAttachmentMaxFileBytes

@@ -4,15 +4,15 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/session"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 )
 
 func BenchmarkCoreEmitDurableEvent(b *testing.B) {
-	store, err := session.Open(filepath.Join(b.TempDir(), "events.db"))
+	store := storageMemory.NewSessionStore()
+	var err error
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -34,7 +34,8 @@ func BenchmarkCoreEmitDurableEvent(b *testing.B) {
 }
 
 func BenchmarkCoreReadPersistedRuntimeEvents(b *testing.B) {
-	store, err := session.Open(filepath.Join(b.TempDir(), "events.db"))
+	store := storageMemory.NewSessionStore()
+	var err error
 	if err != nil {
 		b.Fatal(err)
 	}

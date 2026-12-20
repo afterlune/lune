@@ -3,13 +3,12 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 )
 
 func TestMigrateSessionDataV2ToV4KeepsTranscriptAndDropsUnkeyedContext(t *testing.T) {
@@ -47,7 +46,8 @@ func TestModelContextKeyUsesSelectedProtocolAndEndpointCapability(t *testing.T) 
 
 func TestSessionConversationPersistsProviderContextAndClearsItOnHistoryEdit(t *testing.T) {
 	stateDir := t.TempDir()
-	store, err := session.Open(filepath.Join(stateDir, "sessions.db"))
+	store := storageMemory.NewSessionStore()
+	var err error
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,8 @@ func TestSessionConversationPersistsProviderContextAndClearsItOnHistoryEdit(t *t
 }
 
 func TestSessionConversationDoesNotDuplicateUncompactedContext(t *testing.T) {
-	store, err := session.Open(filepath.Join(t.TempDir(), "sessions.db"))
+	store := storageMemory.NewSessionStore()
+	var err error
 	if err != nil {
 		t.Fatal(err)
 	}

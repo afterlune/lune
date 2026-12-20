@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
 func (c *Core) createSnapshot(ctx context.Context, saved Session) error {
@@ -22,10 +22,10 @@ func (c *Core) createSnapshot(ctx context.Context, saved Session) error {
 	if err != nil {
 		return err
 	}
-	return c.sessions.Create(ctx, session.Snapshot{ID: saved.ID, Workspace: c.workspace, UpdatedAt: saved.UpdatedAt, Data: data})
+	return c.sessions.Create(ctx, storage.Snapshot{ID: saved.ID, Workspace: c.workspace, UpdatedAt: saved.UpdatedAt, Data: data})
 }
 
-func (c *Core) decodeSession(ctx context.Context, snapshot session.Snapshot) (Session, error) {
+func (c *Core) decodeSession(ctx context.Context, snapshot storage.Snapshot) (Session, error) {
 	var saved Session
 	if err := json.Unmarshal(snapshot.Data, &saved); err != nil {
 		return Session{}, fmt.Errorf("decode session %q: %w", snapshot.ID, err)

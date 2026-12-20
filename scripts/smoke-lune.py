@@ -83,7 +83,7 @@ def main():
 
         try:
             run("First task with Lune")
-            dbpath = workspace / ".lune" / "sessions.db"
+            dbpath = workspace / ".lune" / "lune.db"
             with closing(sqlite3.connect(dbpath)) as db:
                 session, = db.execute("SELECT id FROM sessions").fetchone()
             run("--session", session, "Reopen the earlier Lune task")

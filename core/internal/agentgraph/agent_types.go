@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/ext"
-	"github.com/afterlune/lune/core/internal/cachewire"
+	"github.com/afterlune/lune/core/model/cachewire"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/observe"

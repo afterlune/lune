@@ -1,7 +1,7 @@
 package model
 
 import (
-	"github.com/afterlune/lune/core/internal/modeltransport"
+	"github.com/afterlune/lune/core/model/transport"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 

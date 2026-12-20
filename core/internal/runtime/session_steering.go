@@ -8,7 +8,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 )
 
 func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutionID string, finalizing bool) ([]agentgraph.SteeringInput, error) {
@@ -31,7 +31,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		if turnErr != nil {
 			return nil, fmt.Errorf("inspect parent queued turn: %w", turnErr)
 		}
-		if !found || activeTurn.Status != session.QueuedTurnActive {
+		if !found || activeTurn.Status != storage.QueuedTurnActive {
 			return nil, nil
 		}
 	}
@@ -41,7 +41,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 	}
 	inputs := make([]agentgraph.SteeringInput, 0)
 	for _, item := range queued {
-		if item.Status != session.QueuedTurnQueued {
+		if item.Status != storage.QueuedTurnQueued {
 			continue
 		}
 		var request storedTurnRequest
@@ -73,7 +73,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	if err != nil {
 		return nil, err
 	}
-	if !found || parent.Status != session.QueuedTurnActive {
+	if !found || parent.Status != storage.QueuedTurnActive {
 		return nil, errors.New("steering parent is not active")
 	}
 	var active storedTurnRequest
@@ -97,7 +97,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 			}
 			continue
 		}
-		if queued.Status != session.QueuedTurnQueued || queued.QueueID != input.QueueID {
+		if queued.Status != storage.QueuedTurnQueued || queued.QueueID != input.QueueID {
 			continue
 		}
 		var request storedTurnRequest

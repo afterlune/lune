@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/session"
 	"github.com/afterlune/lune/core/storage"
 )
 
@@ -17,18 +16,11 @@ type sessionLeaseHandle interface {
 	Close() error
 }
 
-type fileLockLease struct {
-	lock *session.FileLock
-}
+type localLease struct{}
 
-func (fileLockLease) Epoch() int64          { return 0 }
-func (fileLockLease) Lost() <-chan struct{} { return nil }
-func (l fileLockLease) Close() error {
-	if l.lock == nil {
-		return nil
-	}
-	return l.lock.Close()
-}
+func (localLease) Epoch() int64          { return 0 }
+func (localLease) Lost() <-chan struct{} { return nil }
+func (localLease) Close() error          { return nil }
 
 type guardedSessionLease struct {
 	lease storage.Lease
@@ -96,11 +88,7 @@ func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) 
 		}
 		return guardedSessionLease{lease: lease}, nil
 	}
-	lock, err := session.AcquireSessionLock(c.stateDir, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return fileLockLease{lock: lock}, nil
+	return localLease{}, nil
 }
 
 func (c *Core) sessionLease(sessionID string) sessionLeaseHandle {
@@ -438,9 +426,9 @@ func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEnt
 	return lock.Close()
 }
 
-func hasExecutableQueuedTurn(queued []session.QueuedTurn) bool {
+func hasExecutableQueuedTurn(queued []storage.QueuedTurn) bool {
 	for _, item := range queued {
-		if item.Status == session.QueuedTurnQueued || item.Status == session.QueuedTurnActive {
+		if item.Status == storage.QueuedTurnQueued || item.Status == storage.QueuedTurnActive {
 			return true
 		}
 	}

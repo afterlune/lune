@@ -646,7 +646,7 @@ func (s *SessionStore) EnqueueTurnIdempotent(_ context.Context, queued storage.Q
 	return s.EnqueueTurnIdempotentWithAnalysis(context.Background(), queued, event, submissionID, digest, encodeResult, nil)
 }
 
-func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error), _ json.RawMessage) (storage.QueuedTurn, int64, []byte, bool, error) {
+func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queued storage.QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(storage.QueuedTurn) ([]byte, error), analysis json.RawMessage) (storage.QueuedTurn, int64, []byte, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sk := submissionKey{queued.SessionID, submissionID}
@@ -655,6 +655,21 @@ func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queu
 			return storage.QueuedTurn{}, 0, nil, false, storage.ErrSubmissionConflict
 		}
 		return storage.QueuedTurn{}, 0, cloneBytes(existing.result), true, nil
+	}
+	if len(analysis) > 0 && json.Valid(analysis) {
+		if sn, ok := s.sessions[queued.SessionID]; ok {
+			var m map[string]any
+			if json.Unmarshal(sn.Data, &m) == nil {
+				var a any
+				if json.Unmarshal(analysis, &a) == nil {
+					m["analysis"] = a
+					if b, err := json.Marshal(m); err == nil {
+						sn.Data = b
+						s.sessions[queued.SessionID] = sn
+					}
+				}
+			}
+		}
 	}
 	q, c := s.enqueueLocked(queued, event)
 	var encoded []byte
@@ -727,6 +742,9 @@ func (s *SessionStore) SetQueuedTurnStatus(_ context.Context, sessionID, queueID
 	list := s.queue[sessionID]
 	for i := range list {
 		if list[i].QueueID == queueID {
+			if status == storage.QueuedTurnQueued || status == storage.QueuedTurnActive {
+				delete(s.turnResults, commandKey{sessionID, list[i].ExecutionID})
+			}
 			list[i].Status = status
 			list[i].UpdatedAt = time.Now()
 			return nil
@@ -742,6 +760,9 @@ func (s *SessionStore) SetQueuedTurnWithEvent(_ context.Context, sessionID, queu
 	list := s.queue[sessionID]
 	for i := range list {
 		if list[i].QueueID == queueID {
+			if status == storage.QueuedTurnQueued || status == storage.QueuedTurnActive {
+				delete(s.turnResults, commandKey{sessionID, list[i].ExecutionID})
+			}
 			list[i].Status = status
 			if len(request) > 0 {
 				list[i].Request = cloneRaw(request)

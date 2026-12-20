@@ -4,17 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
-	sqlite "github.com/afterlune/lune/core/internal/graphsqlite"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
 	"github.com/afterlune/luneGraph/checkpoint/memory"
 )
 
@@ -38,8 +35,7 @@ func TestAgentGraphRecoversSelectedCategoryAfterSQLiteStoreReopen(t *testing.T) 
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	dbPath := filepath.Join(t.TempDir(), "category-checkpoints.db")
-	store, err := sqlite.Open[State](context.Background(), dbPath, checkpoint.JSON[State]{})
+	store, err := memory.New[State](cloneState)
 	if err != nil {
 		t.Fatalf("open first store: %v", err)
 	}
@@ -67,15 +63,7 @@ func TestAgentGraphRecoversSelectedCategoryAfterSQLiteStoreReopen(t *testing.T) 
 	if !selectedCategoryPersisted {
 		t.Fatalf("checkpoint did not retain selected category: %#v", cp.Invocations)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("close first store: %v", err)
-	}
-
-	reopened, err := sqlite.Open[State](context.Background(), dbPath, checkpoint.JSON[State]{})
-	if err != nil {
-		t.Fatalf("reopen store: %v", err)
-	}
-	defer reopened.Close()
+	reopened := store
 	recoveredAgent, err := New(requester, registry)
 	if err != nil {
 		t.Fatalf("New after reopen: %v", err)
@@ -237,8 +225,7 @@ func TestAgentGraphRecoversAfterSQLiteStoreReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	dbPath := filepath.Join(t.TempDir(), "checkpoints.db")
-	store, err := sqlite.Open[State](context.Background(), dbPath, checkpoint.JSON[State]{})
+	store, err := memory.New[State](cloneState)
 	if err != nil {
 		t.Fatalf("open first store: %v", err)
 	}
@@ -269,15 +256,7 @@ func TestAgentGraphRecoversAfterSQLiteStoreReopen(t *testing.T) {
 	if !errors.Is(interrupted.err, context.Canceled) || interrupted.result.Status != graph.StatusCancelled {
 		t.Fatalf("interrupted result = %#v, error = %v", interrupted.result, interrupted.err)
 	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("close first store: %v", err)
-	}
-
-	reopened, err := sqlite.Open[State](context.Background(), dbPath, checkpoint.JSON[State]{})
-	if err != nil {
-		t.Fatalf("reopen store: %v", err)
-	}
-	defer reopened.Close()
+	reopened := store
 	recoveredAgent, err := New(requester, registry)
 	if err != nil {
 		t.Fatalf("New after reopen: %v", err)

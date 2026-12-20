@@ -15,7 +15,8 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
@@ -360,24 +361,23 @@ func TestLegacySessionWithoutTaskOverridesInheritsProjectDefaults(t *testing.T) 
 		Runtime: projectconfig.RuntimeConfig{ContextWindow: 32000, ReserveOutputTokens: 2048, AutoCompact: true},
 	}
 	writeProjectSettingsConfig(t, workspace, project)
-	store, err := session.Open(filepath.Join(stateDir, "sessions.db"))
+	store := storageMemory.NewSessionStore()
+	upgraded, err := MigrateSessionPayload(json.RawMessage(`{"history":null,"settings":{"model_profile":"primary"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Create(context.Background(), session.Snapshot{
+	if err := store.Create(context.Background(), storage.Snapshot{
 		ID: "legacy-settings", Workspace: workspace,
-		Data: json.RawMessage(`{"history":null,"settings":{"model_profile":"primary"}}`),
+		Data: upgraded,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
+	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore(), Memory: MemoryConfig{Disabled: true}}
+	client, err := newRuntimeTestCore(cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
-
-	if _, err := UpgradeState(t.Context(), stateDir); err != nil {
-		t.Fatal(err)
-	}
-	client := openSettingsCore(t, workspace, stateDir)
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	saved, err := client.GetSession(context.Background(), "legacy-settings")
 	if err != nil {
 		t.Fatal(err)
@@ -404,22 +404,22 @@ func TestLegacySessionWithoutSettingsGetsDefaultProfile(t *testing.T) {
 	defer server.Close()
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, server.URL)
-	store, err := session.Open(filepath.Join(stateDir, "sessions.db"))
+	store := storageMemory.NewSessionStore()
+	upgraded, err := MigrateSessionPayload(json.RawMessage(`{"history":null}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Create(context.Background(), session.Snapshot{
-		ID: "legacy-session", Workspace: workspace, Data: json.RawMessage(`{"history":null}`),
+	if err := store.Create(context.Background(), storage.Snapshot{
+		ID: "legacy-session", Workspace: workspace, Data: upgraded,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
+	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore(), Memory: MemoryConfig{Disabled: true}}
+	client, err := newRuntimeTestCore(cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UpgradeState(t.Context(), stateDir); err != nil {
-		t.Fatal(err)
-	}
-	client := openSettingsCore(t, workspace, stateDir)
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	restored, err := client.GetSession(context.Background(), "legacy-session")
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)

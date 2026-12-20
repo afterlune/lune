@@ -12,7 +12,7 @@ import (
 	"sync"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/core/adapters/sqlite"
+	"github.com/afterlune/lune/adapters/storage/sqlite"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
 )
@@ -61,7 +61,7 @@ func collect(ctx context.Context, paths []string) ([]core.Session, int, error) {
 	for range min(4, len(paths)) {
 		wg.Go(func() {
 			for path := range jobs {
-				dbPath := filepath.Join(path, ".lune", "sessions.db")
+				dbPath := filepath.Join(path, ".lune", sqlite.DatabaseFile)
 				// A remembered directory need not have a session database.
 				if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 					continue

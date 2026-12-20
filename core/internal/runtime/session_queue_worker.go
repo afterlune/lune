@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
 	"github.com/afterlune/lune/core/storage"
 )
 
@@ -57,13 +56,13 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 			return
 		}
 		for _, item := range queued {
-			if item.Status == session.QueuedTurnPaused {
+			if item.Status == storage.QueuedTurnPaused {
 				if ready, err := c.hasAnsweredApproval(context.Background(), sessionID); err == nil && ready {
 					c.scheduleQueueDrain(sessionID)
 				}
 				return
 			}
-			if item.Status == session.QueuedTurnActive {
+			if item.Status == storage.QueuedTurnActive {
 				if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
 					return
 				}
@@ -74,7 +73,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 				c.scheduleQueueDrain(sessionID)
 				return
 			}
-			if item.Status == session.QueuedTurnQueued {
+			if item.Status == storage.QueuedTurnQueued {
 				c.scheduleQueueDrain(sessionID)
 				return
 			}
@@ -182,7 +181,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		c.mu.RUnlock()
 		if closing {
 			c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.New("core is closing")})
-			return c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, session.QueuedTurnQueued)
+			return c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		}
 		var request storedTurnRequest
 		if err := json.Unmarshal(queued.Request, &request); err != nil {
@@ -195,7 +194,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			if errors.Is(err, errStaleGoal) {
 				goal, _ := c.sessions.Goal(ctx, sessionID)
 				if goal != nil && goal.ID == request.GoalID && goal.Status != GoalActive {
-					if err := c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, session.QueuedTurnPaused); err != nil {
+					if err := c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnPaused); err != nil {
 						return err
 					}
 					return
@@ -232,7 +231,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		if preserve && !interrupted && (len(outcome.History) == 0 || outcome.Status == TaskPaused) {
 			persistErr = c.preserveStoppedTurn(ctx, queued, outcome)
 		} else if closing && !preserve && len(outcome.History) == 0 {
-			persistErr = c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, session.QueuedTurnQueued)
+			persistErr = c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		} else {
 			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			persistErr = c.commitRunOutcome(persistCtx, queued, outcome)
@@ -272,7 +271,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 	}
 }
 
-func (c *Core) preserveStoppedTurn(ctx context.Context, queued session.QueuedTurn, outcome runOutcome) error {
+func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
 	completed, _, err := c.completeQueuedTurnFromCheckpoint(ctx, queued)
 	if err != nil {
 		return err
@@ -290,10 +289,10 @@ func (c *Core) preserveStoppedTurn(ctx context.Context, queued session.QueuedTur
 	}
 	// No matching checkpoint was created. A newly started graph persists its
 	// initial checkpoint before executing callbacks.
-	return c.sessions.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, session.QueuedTurnQueued)
+	return c.sessions.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
 }
 
-func (c *Core) failQueuedTurn(ctx context.Context, queued session.QueuedTurn, err error) error {
+func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, err error) error {
 	if err == nil {
 		err = errors.New("queued task failed without an error")
 	}

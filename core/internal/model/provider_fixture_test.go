@@ -1,40 +1,103 @@
 package model
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"strings"
 
-	"github.com/afterlune/lune/core/adapters/anthropic"
-	"github.com/afterlune/lune/core/adapters/responses"
-	"github.com/afterlune/lune/core/internal/modeltransport"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/model/transport"
 )
 
 var resolveModelID = modeltransport.ModelID
 var transportError = modeltransport.TransportError
 
+type testHTTPProvider struct {
+	name     string
+	apiKey   string
+	endpoint string
+	client   *http.Client
+}
+
+func (p *testHTTPProvider) Name() string { return p.name }
+
+func (p *testHTTPProvider) CreateResponse(ctx context.Context, req ModelRequest, _ ModelProfile) (*ModelResponse, error) {
+	if p.endpoint == "" {
+		return nil, errors.New("missing endpoint")
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	url := p.endpoint
+	if !strings.HasSuffix(url, "/responses") {
+		url = strings.TrimRight(url, "/") + "/responses"
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if p.apiKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
+	client := p.client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return nil, transportError(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, transportError(err)
+	}
+	if resp.StatusCode >= 400 {
+		return nil, &publicmodel.RequestError{StatusCode: resp.StatusCode, Category: publicmodel.ErrorInvalidRequest}
+	}
+	var out ModelResponse
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (p *testHTTPProvider) StreamResponse(ctx context.Context, req ModelRequest, prof ModelProfile, emit func(ModelStreamEvent) error) (*ModelResponse, error) {
+	out, err := p.CreateResponse(ctx, req, prof)
+	if err == nil && emit != nil {
+		err = emit(ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: out})
+	}
+	return out, err
+}
+
 func testProtocols() []publicmodel.ProtocolAdapter {
-	return []publicmodel.ProtocolAdapter{responses.Adapter(nil), anthropic.Adapter(nil)}
+	makeAdapter := func(protocol string) publicmodel.ProtocolAdapter {
+		return publicmodel.ProtocolAdapter{
+			Protocol: protocol,
+			NewProvider: func(name string, cfg publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+				return &testHTTPProvider{name: name, apiKey: cfg.APIKey, endpoint: cfg.BaseURL}, nil
+			},
+		}
+	}
+	return []publicmodel.ProtocolAdapter{makeAdapter("responses"), makeAdapter("anthropic-messages")}
 }
 
 func NewProviderCatalog(config Config) (*ProviderCatalog, error) {
 	return NewProviderCatalogWithHostProviders(config, nil, testProtocols())
 }
 
-func newResponsesProvider(name, key, endpoint string, client *http.Client) *responses.Provider {
-	return responses.New(name, key, endpoint, client)
-}
-func newAnthropicMessagesProvider(name, key, endpoint string, client *http.Client) *anthropic.Provider {
-	return anthropic.New(name, key, endpoint, client)
-}
-
 func newClient(apiKey, endpoint string, httpClient *http.Client, tools ToolExecutor) *Client {
 	return &Client{
-		provider:  newResponsesProvider("provider-a", apiKey, endpoint, httpClient),
+		provider:  &testHTTPProvider{name: "provider-a", apiKey: apiKey, endpoint: endpoint, client: httpClient},
 		profileID: "test-model",
 		profile:   ModelProfile{Provider: "provider-a", Model: "test-model"},
 		tools:     tools,

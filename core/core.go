@@ -17,13 +17,12 @@
 package core
 
 import (
-	"context"
+	"encoding/json"
 	profiles "github.com/afterlune/lune/core/permissions"
 
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/mcp"
 	"github.com/afterlune/lune/core/internal/mcpapi"
-	"github.com/afterlune/lune/core/internal/modeldefaults"
 	coreruntime "github.com/afterlune/lune/core/internal/runtime"
 	"github.com/afterlune/lune/core/internal/sandbox"
 	runtimetool "github.com/afterlune/lune/core/internal/tool"
@@ -385,14 +384,9 @@ type UserQuestionDraftResponse = coreruntime.UserQuestionDraftResponse
 type UserQuestionAnswer = coreruntime.UserQuestionAnswer
 type UserQuestionRequest = coreruntime.UserQuestionRequest
 
-// New constructs a Core runtime with default model adapters, tools and MCP.
-// Explicit adapters and tools replace defaults with the same name.
+// New constructs a Core runtime with tools and MCP. Callers supply model
+// protocol adapters (for example via adapters/model.WithOverrides) in Config.
 func New(config Config) (*Core, error) {
-	adapters, err := modeldefaults.WithOverrides(config.ProtocolAdapters)
-	if err != nil {
-		return nil, err
-	}
-	config.ProtocolAdapters = adapters
 	if config.MCPFactory == nil {
 		config.MCPFactory = mcp.NewForRuntime
 	}
@@ -405,19 +399,22 @@ func New(config Config) (*Core, error) {
 // configuration source.
 func DefaultProjectConfig() ProjectConfig { return projectconfig.DefaultProjectConfig() }
 
+// ValidateModelConfig validates project model providers and profiles against
+// the supplied protocol adapters.
+func ValidateModelConfig(project ProjectConfig, adapters []publicmodel.ProtocolAdapter) error {
+	return coreruntime.ValidateModelConfig(project, adapters)
+}
+
 // NewTaskInput creates a task input from any JSON-serializable value.
 func NewTaskInput[T any](value T) (TaskInput, error) { return coreruntime.NewTaskInput(value) }
 
 // ParseTaskInput parses command-line text as JSON input or plain text.
 func ParseTaskInput(line string) (TaskInput, error) { return coreruntime.ParseTaskInput(line) }
 
-// UpgradeReport describes an offline, backed-up execution format upgrade.
-type UpgradeReport = coreruntime.UpgradeReport
-
-var ErrUpgradeRequired = coreruntime.ErrUpgradeRequired
-
-func UpgradeState(ctx context.Context, stateDir string) (UpgradeReport, error) {
-	return coreruntime.UpgradeState(ctx, stateDir)
+// MigrateSessionPayload upgrades a persisted session JSON payload to the
+// current Core session format for use with offline storage upgraders.
+func MigrateSessionPayload(data json.RawMessage) (json.RawMessage, error) {
+	return coreruntime.MigrateSessionPayload(data)
 }
 
 // SandboxDiagnostics describes the active OS sandbox backend and fallback status.

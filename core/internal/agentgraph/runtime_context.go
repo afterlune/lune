@@ -7,7 +7,7 @@ import (
 
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/modeltransport"
+	"github.com/afterlune/lune/core/model/transport"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 

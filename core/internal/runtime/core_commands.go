@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	graph "github.com/afterlune/luneGraph"
 	"time"
 
@@ -85,7 +85,7 @@ func (c *Core) admitCommandCompletionRecovery(ctx context.Context, sessionID str
 	}
 	for _, invocation := range cp.Invocations {
 		if invocation.Status == graph.InvocationWaiting && invocation.Continuation == agentgraph.ExecutionBlockerContinuation && agentgraph.IsCommandCompletionWait(invocation.State) {
-			_, err = c.sessions.PutGraphResumeInput(ctx, sessionID, session.GraphResumeInput{RunID: cp.RunID, InvocationID: invocation.ID, CallID: invocation.CallID, Payload: json.RawMessage(`""`)})
+			_, err = c.sessions.PutGraphResumeInput(ctx, sessionID, storage.GraphResumeInput{RunID: cp.RunID, InvocationID: invocation.ID, CallID: invocation.CallID, Payload: json.RawMessage(`""`)})
 			return err
 		}
 	}

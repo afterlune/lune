@@ -11,13 +11,12 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
-	"github.com/afterlune/lune/core/internal/tool"
 	"github.com/afterlune/lune/core/storage"
+	"github.com/afterlune/lune/core/internal/tool"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-// State returns the state last changed by any session. Use StateForSession or
+// State returns the state last changed by any storage. Use StateForSession or
 // ActiveTasks when a Core is running multiple sessions concurrently.
 func (c *Core) State() TaskState {
 	if c == nil {
@@ -28,7 +27,7 @@ func (c *Core) State() TaskState {
 	return c.active
 }
 
-// StateForSession returns the most recent task state for one session.
+// StateForSession returns the most recent task state for one storage.
 func (c *Core) StateForSession(sessionID string) (TaskState, bool) {
 	if c == nil || sessionID == "" {
 		return TaskState{}, false
@@ -183,7 +182,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	if err != nil {
 		return err
 	}
-	input := session.GraphResumeInput{
+	input := storage.GraphResumeInput{
 		RunID:        target.RunID,
 		InvocationID: target.InvocationID,
 		CallID:       target.CallID,
@@ -206,7 +205,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 }
 
 // CompleteSubagentDispatch records results for a suspended async subagent
-// dispatch and schedules resumption of the owning session.
+// dispatch and schedules resumption of the owning storage.
 func (c *Core) CompleteSubagentDispatch(ctx context.Context, sessionID, dispatchID string, results []SubagentResult) error {
 	if c == nil || ctx == nil || sessionID == "" || dispatchID == "" {
 		return errors.New("core, context, session id, and dispatch id are required")
@@ -237,7 +236,7 @@ func (c *Core) CompleteSubagentDispatch(ctx context.Context, sessionID, dispatch
 	if err != nil {
 		return err
 	}
-	input := session.GraphResumeInput{
+	input := storage.GraphResumeInput{
 		RunID:        target.RunID,
 		InvocationID: target.InvocationID,
 		CallID:       target.CallID,

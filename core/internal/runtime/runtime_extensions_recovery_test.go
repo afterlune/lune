@@ -9,7 +9,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
@@ -35,12 +35,12 @@ func TestActiveTurnWithoutCheckpointIsNotReplayedAfterUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := client.sessions.EnqueueTurn(ctx, session.QueuedTurn{
+	if _, _, err := client.sessions.EnqueueTurn(ctx, storage.QueuedTurn{
 		SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Request: request,
 	}, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Status: TaskQueued})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.sessions.SetQueuedTurnStatusWithEvent(ctx, saved.ID, queueID, session.QueuedTurnActive,
+	if _, err := client.sessions.SetQueuedTurnStatusWithEvent(ctx, saved.ID, queueID, storage.QueuedTurnActive,
 		mustMarshalEvent(Event{Kind: EventTaskStarted, SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Status: TaskRunning})); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	executionID := "execution-test"
 	invocationID := "tool-unknown-outcome"
 	call := model.OutputFunctionCall{CallID: "call-unknown", Name: "read_file", Arguments: `{}`}
-	if _, _, err := client.sessions.StartToolInvocation(context.Background(), session.ToolInvocation{
+	if _, _, err := client.sessions.StartToolInvocation(context.Background(), storage.ToolInvocation{
 		RunID: runID, InvocationID: invocationID, SessionID: saved.ID, ExecutionID: executionID, AgentID: "lead",
 		CallID: call.CallID, Name: call.Name, Arguments: json.RawMessage(call.Arguments),
 	}); err != nil {
@@ -79,7 +79,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}
 	childInvocationID := "tool-child-unknown-outcome"
 	childRunID := runID + ":team-run:worker"
-	if _, _, err := client.sessions.StartToolInvocation(context.Background(), session.ToolInvocation{
+	if _, _, err := client.sessions.StartToolInvocation(context.Background(), storage.ToolInvocation{
 		RunID: childRunID, InvocationID: childInvocationID, SessionID: saved.ID, ExecutionID: executionID, AgentID: "worker",
 		CallID: "child-call", Name: "mcp__server__write", Arguments: json.RawMessage(`{}`),
 	}); err != nil {

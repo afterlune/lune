@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/session"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint/memory"
 )
 
 type fencedSessionStore struct {
-	*session.Store
+	*storageMemory.SessionStore
 	mu             sync.Mutex
 	minEpoch       map[string]int64
 	observedEpochs []int64
@@ -28,13 +28,14 @@ type fencedSessionStore struct {
 
 func newFencedSessionStore(t *testing.T) *fencedSessionStore {
 	t.Helper()
-	store, err := session.Open(t.TempDir() + "/shared-sessions.db")
+	store := storageMemory.NewSessionStore()
+	var err error
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return &fencedSessionStore{
-		Store:    store,
+		SessionStore: store,
 		minEpoch: make(map[string]int64),
 	}
 }
@@ -66,28 +67,28 @@ func (s *fencedSessionStore) AppendRuntimeEvent(ctx context.Context, sessionID s
 	if err := s.checkWrite(ctx, sessionID); err != nil {
 		return 0, err
 	}
-	return s.Store.AppendRuntimeEvent(ctx, sessionID, payload)
+	return s.SessionStore.AppendRuntimeEvent(ctx, sessionID, payload)
 }
 
 func (s *fencedSessionStore) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event json.RawMessage, agentContext json.RawMessage) (int64, error) {
 	if err := s.checkWrite(ctx, sessionID); err != nil {
 		return 0, err
 	}
-	return s.Store.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, contextKey, event, agentContext)
+	return s.SessionStore.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, contextKey, event, agentContext)
 }
 
 func (s *fencedSessionStore) PauseQueuedTurnWithReason(ctx context.Context, sessionID, queueID, executionID, status, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
 	if err := s.checkWrite(ctx, sessionID); err != nil {
 		return 0, err
 	}
-	return s.Store.PauseQueuedTurnWithReason(ctx, sessionID, queueID, executionID, status, budgetReason, event, modelFailure)
+	return s.SessionStore.PauseQueuedTurnWithReason(ctx, sessionID, queueID, executionID, status, budgetReason, event, modelFailure)
 }
 
 func (s *fencedSessionStore) SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error) {
 	if err := s.checkWrite(ctx, sessionID); err != nil {
 		return 0, err
 	}
-	return s.Store.SetQueuedTurnStatusWithEvent(ctx, sessionID, queueID, status, event)
+	return s.SessionStore.SetQueuedTurnStatusWithEvent(ctx, sessionID, queueID, status, event)
 }
 
 type sharedGraphStore struct {

@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	graph "github.com/afterlune/luneGraph"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
@@ -58,7 +58,7 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 }
 
 // ForkPausedTask clones a paused, nonterminal task checkpoint into a sibling
-// session. The returned session remains paused until Recover is called.
+// storage. The returned session remains paused until Recover is called.
 func (c *Core) ForkPausedTask(ctx context.Context, sessionID string) (Session, error) {
 	if c == nil || ctx == nil || sessionID == "" {
 		return Session{}, errors.New("core, context, and session id are required")
@@ -117,9 +117,9 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, err
 	}
-	var sourceTurn *session.QueuedTurn
+	var sourceTurn *storage.QueuedTurn
 	for i := range queuedTurns {
-		if queuedTurns[i].ExecutionID == pending.ExecutionID && queuedTurns[i].Status == session.QueuedTurnPaused {
+		if queuedTurns[i].ExecutionID == pending.ExecutionID && queuedTurns[i].Status == storage.QueuedTurnPaused {
 			sourceTurn = &queuedTurns[i]
 			break
 		}

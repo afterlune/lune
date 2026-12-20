@@ -17,21 +17,18 @@ import (
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
-	"github.com/afterlune/lune/core/internal/cachewire"
+	"github.com/afterlune/lune/core/model/cachewire"
 	commandruntime "github.com/afterlune/lune/core/internal/command"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
-	sqlite "github.com/afterlune/lune/core/internal/graphsqlite"
 	"github.com/afterlune/lune/core/internal/mcpapi"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
-	"github.com/afterlune/lune/core/internal/stateformat"
 	"github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/observe"
 	"github.com/afterlune/lune/core/storage"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 type BuiltInToolSet = tool.BuiltInToolSet
@@ -207,7 +204,6 @@ type Core struct {
 	// the recovery source after process restart.
 	liveExecutions map[string]*graph.Execution[agentgraph.State]
 	sessionLocks   map[string]*sessionLockEntry
-	stateLock      *session.FileLock
 
 	mu                  sync.RWMutex
 	goalMu              sync.Mutex
@@ -323,26 +319,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	}
 	config.CommandExecutor = executor
 	leaseGuard, _ := extensions.lease.Get()
-	var stateLock *session.FileLock
-	if leaseGuard == nil && stateDir != "" {
-		if config.ExclusiveState {
-			stateLock, err = stateformat.OpenExclusive(stateDir)
-			if err != nil {
-				return nil, fmt.Errorf("reserve state directory exclusively: %w", err)
-			}
-		} else {
-			stateLock, err = stateformat.Open(stateDir)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	keepStateLock := false
-	defer func() {
-		if !keepStateLock && stateLock != nil {
-			_ = stateLock.Close()
-		}
-	}()
 	configWorkspace := workspace
 	if !hasWorkspace {
 		configWorkspace = ""
@@ -385,13 +361,9 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	checkpoints, hasCheckpoints := extensions.graph.Get()
 	ownCheckpoints := false
 	if !hasCheckpoints {
-		sqliteCheckpoints, openErr := sqlite.Open[agentgraph.State](context.Background(), filepath.Join(stateDir, stateformat.CheckpointFile), checkpoint.JSON[agentgraph.State]{})
-		if openErr != nil {
-			return nil, fmt.Errorf("open task checkpoints: %w", openErr)
-		}
-		var defaultCheckpoints graphCheckpointStore = sqliteCheckpoints
-		if err := provide(extensions.graph, "default", defaultCheckpoints, "durable"); err != nil {
-			_ = sqliteCheckpoints.Close()
+		memCheckpoints := newJSONGraphStore(storageMemory.NewGraphStore())
+		if err := provide(extensions.graph, "default", memCheckpoints, "memory"); err != nil {
+			_ = memCheckpoints.Close()
 			return nil, err
 		}
 		checkpoints, _ = extensions.graph.Get()
@@ -406,13 +378,9 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	sessions, hasSessions := extensions.sessions.Get()
 	ownSessions := false
 	if !hasSessions {
-		sqliteSessions, openErr := session.Open(filepath.Join(stateDir, "sessions.db"))
-		if openErr != nil {
-			return nil, openErr
-		}
-		var defaultSessions storage.SessionStore = sqliteSessions
-		if err := provide(extensions.sessions, "default", defaultSessions, "durable"); err != nil {
-			_ = sqliteSessions.Close()
+		var memSessions storage.SessionStore = storageMemory.NewSessionStore()
+		if err := provide(extensions.sessions, "default", memSessions, "memory"); err != nil {
+			_ = memSessions.Close()
 			return nil, err
 		}
 		sessions, _ = extensions.sessions.Get()
@@ -463,7 +431,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		workspace:             storageWorkspace,
 		workspaceLess:         !hasWorkspace,
 		stateDir:              stateDir,
-		stateLock:             stateLock,
 		registry:              registry,
 		checkpoints:           checkpoints,
 		sessions:              sessions,
@@ -598,7 +565,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		}
 	}
 	closeCheckpoints, closeSessions, closeRegistry, closeMCPManager = false, false, false, false
-	keepStateLock = true
 	return c, nil
 }
 
@@ -620,6 +586,14 @@ func (c *Core) consumeControlSignals(ch <-chan storage.ControlSignal) {
 			c.scheduleQueueDrain(sig.SessionID)
 		}
 	}
+}
+
+// ValidateModelConfig validates project model providers and profiles against
+// the supplied protocol adapters.
+func ValidateModelConfig(project projectconfig.ProjectConfig, adapters []publicmodel.ProtocolAdapter) error {
+	cfg := projectconfig.Config{ProjectConfig: project}
+	_, err := model.NewProviderCatalogWithHostProviders(cfg.ModelConfig(), nil, adapters)
+	return err
 }
 
 // currentConfig returns the active immutable runtime configuration snapshot.

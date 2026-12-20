@@ -11,7 +11,7 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/internal/session"
+	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -625,7 +625,7 @@ func TestOpenSessionRuntimeStartsPersistedUnpausedQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := client.sessions.EnqueueTurn(context.Background(), session.QueuedTurn{
+	if _, _, err := client.sessions.EnqueueTurn(context.Background(), storage.QueuedTurn{
 		SessionID: saved.ID, QueueID: "persisted-queue", ExecutionID: "persisted-execution", Request: request,
 	}, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: "persisted-queue", ExecutionID: "persisted-execution", Status: TaskQueued})); err != nil {
 		t.Fatal(err)
@@ -803,7 +803,7 @@ func TestInterruptedSteeringDeduplicatesByExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := session.QueuedTurn{SessionID: saved.ID, ExecutionID: "interrupted", Request: payload}
+	q := storage.QueuedTurn{SessionID: saved.ID, ExecutionID: "interrupted", Request: payload}
 	var first, again runOutcome
 	if err := client.retainTurnInputs(ctx, q, &first); err != nil {
 		t.Fatal(err)
