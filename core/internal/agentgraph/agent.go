@@ -131,11 +131,6 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	}); err != nil {
 		return nil, err
 	}
-	if err := graph.RegisterJSONContinuation[State, string](workflow, ExecutionBlockerContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (graph.Transition[State], error) {
-		return graph.Transition[State]{}, errors.New("an execution blocker requires an updated plan")
-	}); err != nil {
-		return nil, fmt.Errorf("register execution blocker continuation: %w", err)
-	}
 	if err := graph.RegisterJSONContinuation[State, string](workflow, TokenBudgetContinuation, func(_ context.Context, _ graph.CallInfo, state State, _ string) (graph.Transition[State], error) {
 		return graph.To(state, agent.tokenBudgetRetryNode(state)), nil
 	}); err != nil {

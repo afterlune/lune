@@ -12,6 +12,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/plan"
 )
 
 type transcriptItem struct {
@@ -210,9 +211,9 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 		})
 	case "turn.implementPlan":
 		var planParams struct {
-			SessionID         string                      `json:"sessionId"`
-			SourceExecutionID string                      `json:"sourceExecutionId"`
-			Mode              core.PlanImplementationMode `json:"mode,omitempty"`
+			SessionID         string                  `json:"sessionId"`
+			SourceExecutionID string                  `json:"sourceExecutionId"`
+			Mode              plan.ImplementationMode `json:"mode,omitempty"`
 		}
 		if err := c.readParams(raw, &planParams); err != nil {
 			return nil, err
@@ -221,17 +222,17 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 			return nil, &rpcError{Code: -32602, Message: "sourceExecutionId is required"}
 		}
 		if planParams.Mode == "" {
-			planParams.Mode = core.PlanImplementSameContext
+			planParams.Mode = plan.ImplementSameContext
 		}
-		if planParams.Mode != core.PlanImplementSameContext && planParams.Mode != core.PlanImplementNewContext {
+		if planParams.Mode != plan.ImplementSameContext && planParams.Mode != plan.ImplementNewContext {
 			return nil, &rpcError{Code: -32602, Message: "mode must be same_context or new_context"}
 		}
 		permissionMode, modeErr := c.server.sessionPermissionMode(c.ctx, planParams.SessionID, "")
 		if modeErr != nil {
 			return nil, modeErr
 		}
-		return c.withRuntime(c.ctx, planParams.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return runtime.ImplementPlan(c.ctx, planParams.SourceExecutionID, core.PlanImplementationOptions{
+		return c.withRuntime(c.ctx, planParams.SessionID, func(_ *core.SessionRuntime) (any, error) {
+			return plan.ImplementPlan(c.ctx, c.server.core, planParams.SessionID, planParams.SourceExecutionID, plan.ImplementationOptions{
 				Mode: planParams.Mode, PermissionMode: permissionMode, PermissionLimit: c.server.maxPermissionMode,
 			})
 		})

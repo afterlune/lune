@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -568,7 +569,7 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 	if cmd == nil || m.activePlanReview != nil || m.planMode || m.permissionMode != core.PermissionWorkspace {
 		t.Fatal("plan implementation must dismiss review and preserve the current permission mode")
 	}
-	mod, planCmd := m.Update(planImplementedMsg{impl: core.PlanImplementation{Submission: core.TurnSubmission{ExecutionID: "implementation"}}, planText: "1. Read code\n2. Run tests"})
+	mod, planCmd := m.Update(planImplementedMsg{impl: plan.Implementation{Submission: core.TurnSubmission{ExecutionID: "implementation"}}, planText: "1. Read code\n2. Run tests"})
 	m = mod.(*tuiModel)
 	m = settlePlanArchive(t, m, planCmd)
 	if !m.run.running || m.run.runningExecution != "implementation" {

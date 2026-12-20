@@ -152,15 +152,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 	return agent, requester, profile, nil
 }
 
-func (c *Core) onExecutionBlocker(ctx context.Context, state agentgraph.State, blockerID, toolName string) {
-	identity := publictool.CallIdentityFromContext(ctx)
-	c.emitWithContext(ctx, Event{
-		Kind: EventExecutionBlocked, SessionID: identity.SessionID, TaskID: identity.TaskID,
-		ExecutionID: state.ExecutionID, BlockerID: blockerID, BlockerTool: toolName,
-		Status: TaskPaused,
-	})
-}
-
 func (c *Core) configureRuntime(profileID, reasoningEffort string, taskState TaskState) (*agentruntime.Responder, model.ModelProfile, error) {
 	return c.configureRuntimeWithSnapshot(c.currentConfig(), profileID, reasoningEffort, taskState)
 }

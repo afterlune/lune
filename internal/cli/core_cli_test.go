@@ -433,7 +433,7 @@ func (r *fakeCLIRuntime) SubmitTurn(_ context.Context, request core.TurnRequest,
 			r.client.resolved = append(r.client.resolved, false)
 			paused = true
 			if r.events != nil {
-				r.events <- core.Event{Kind: core.EventExecutionBlocked, ExecutionID: executionID, BlockerTool: r.approval.request.Tool}
+				r.events <- core.Event{Kind: core.EventExternalWaitRequired, ExecutionID: executionID}
 			}
 		case r.approval != nil:
 			if r.events != nil {
@@ -986,7 +986,7 @@ func TestChatLoopDeniesApprovalWithoutInteractiveInput(t *testing.T) {
 			if !strings.Contains(stdout, "approved=false") {
 				t.Fatalf("stdout = %q, want denied result", stdout)
 			}
-			for _, expected := range []string{"Task paused for execution_blocked"} {
+			for _, expected := range []string{"Task paused for external_wait_required"} {
 				if !strings.Contains(stderr, expected) {
 					t.Errorf("stderr = %q, missing %q", stderr, expected)
 				}

@@ -68,6 +68,10 @@ type TurnRequest struct {
 	PlanMode               bool
 	PlanAuthorization      publictool.PlanAuthorization
 	NoInteractiveDecisions bool
+	// SubmissionID enables optional idempotent turn submission deduplication.
+	SubmissionID string
+	// SubmissionDigest optionally binds SubmissionID to a specific payload digest.
+	SubmissionDigest []byte
 	ResponseText           *publicmodel.ResponseText
 }
 
@@ -100,10 +104,7 @@ type TaskResult struct {
 	ExecutionID  string          `json:"executionId"`
 	Status       TaskStatus      `json:"status"`
 	Response     json.RawMessage `json:"response,omitempty"`
-	// ProposedPlan is set only for a completed response containing one complete
-	// proposed-plan block. Hosts can offer handoff choices when it is non-nil.
-	ProposedPlan *ProposedPlan `json:"proposedPlan,omitempty"`
-	BudgetReason BudgetReason  `json:"budgetReason,omitempty"`
+	BudgetReason BudgetReason    `json:"budgetReason,omitempty"`
 }
 
 type TurnResult = TaskResult
@@ -115,7 +116,6 @@ const (
 	PendingApproval                PendingRequestKind = "approval"
 	PendingUserInteraction         PendingRequestKind = "user_interaction"
 	PendingToolRecovery            PendingRequestKind = "tool_recovery"
-	PendingExecutionBlocker        PendingRequestKind = "execution_blocker"
 	PendingSubagentDispatchRequest PendingRequestKind = "subagent_dispatch"
 	PendingExternalWaitRequest     PendingRequestKind = "external_wait"
 )
@@ -126,7 +126,6 @@ type PendingRequest struct {
 	Approval         *ApprovalRequest        `json:"approval,omitempty"`
 	Interaction      *UserInteractionRequest `json:"interaction,omitempty"`
 	ToolRecovery     *ToolRecoveryRequest    `json:"toolRecovery,omitempty"`
-	Blocker          *ExecutionBlocker       `json:"blocker,omitempty"`
 	SubagentDispatch *SubagentDispatchInfo   `json:"subagentDispatch,omitempty"`
 	ExternalWait     *ExternalWaitInfo       `json:"externalWait,omitempty"`
 }
@@ -635,15 +634,10 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 					return TurnResult{}, fmt.Errorf("decode model failure: %w", err)
 				}
 			}
-			var plan *ProposedPlan
-			if TaskStatus(stored.Status) == TaskCompleted {
-				plan = extractProposedPlan(response)
-			}
 			return TurnResult{
 				ModelFailure: failure, ExecutionID: stored.ExecutionID,
 				Status:       TaskStatus(stored.Status),
 				Response:     response,
-				ProposedPlan: plan,
 				BudgetReason: BudgetReason(stored.BudgetReason),
 			}, nil
 		}
@@ -699,9 +693,6 @@ func (r *SessionRuntime) GetTurnResult(ctx context.Context, executionID string) 
 		if err := json.Unmarshal(stored.ModelFailure, &result.ModelFailure); err != nil {
 			return TurnResult{}, false, fmt.Errorf("decode model failure: %w", err)
 		}
-	}
-	if result.Status == TaskCompleted {
-		result.ProposedPlan = extractProposedPlan(result.Response)
 	}
 	return result, true, nil
 }

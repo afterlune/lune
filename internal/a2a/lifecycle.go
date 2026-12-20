@@ -253,9 +253,6 @@ func (s *Server) refreshTask(t *managedTask) bool {
 	}
 	if len(reqs) > 0 && !t.cancelRequested {
 		p := reqs[0]
-		if p.Kind == core.PendingExecutionBlocker {
-			return s.finishTask(t, "TASK_STATE_FAILED", "Execution requires replanning", map[string]any{"kind": p.Kind, "payload": p.Blocker}, "")
-		}
 		if err := s.parkTask(t, p); err != nil {
 			return s.finishTask(t, "TASK_STATE_FAILED", err.Error(), nil, "")
 		}

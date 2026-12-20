@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
 )
 
@@ -131,7 +132,7 @@ func TestOrchestratorLivePlanOnce(t *testing.T) {
 		m.Update(submitted)
 		id := submitted.submission.ExecutionID
 		result, err := m.runtime.WaitTurn(ctx, id)
-		if err != nil || result.ProposedPlan == nil {
+		if err != nil || plan.Extract(result.Response) == nil {
 			t.Fatalf("plan: %v %v", err, result)
 		}
 		finished := turnFinishedMsg{executionID: id, result: result}
@@ -152,7 +153,7 @@ func TestOrchestratorLivePlanOnce(t *testing.T) {
 				t.Fatalf("handoff: %+v", impl)
 			}
 			done, err := m.runtime.WaitTurn(ctx, impl.impl.Submission.ExecutionID)
-			if err != nil || done.Status != core.TaskCompleted || done.ProposedPlan != nil || m.permissionMode != core.PermissionReadOnly {
+			if err != nil || done.Status != core.TaskCompleted || plan.Extract(done.Response) != nil || m.permissionMode != core.PermissionReadOnly {
 				t.Fatalf("implementation: %+v %v", done, err)
 			}
 		}

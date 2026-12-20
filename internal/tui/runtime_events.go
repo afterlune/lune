@@ -142,7 +142,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 	case core.EventTaskFinished, core.EventTaskDiscarded, core.EventExternalWaitRequired,
 		core.EventUserInteractionRequired, core.EventApprovalRequired, core.EventModelRecoveryRequired,
-		core.EventToolRecoveryRequired, core.EventExecutionBlocked:
+		core.EventToolRecoveryRequired:
 		m.finishToolReveal()
 	case core.EventModelStream:
 		if event.Stream != nil && event.Stream.Delta != "" && (event.AgentID == "" || event.AgentID == "lead") && (event.Stream.Type == "text_delta" || event.Stream.Type == "") {
@@ -725,7 +725,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			return m, tickClock()
 		}
 
-	case core.EventToolRecoveryRequired, core.EventExecutionBlocked:
+	case core.EventToolRecoveryRequired:
 		m.run.thinking = false
 		m.run.running = false
 		m.checkPendingState(context.Background())

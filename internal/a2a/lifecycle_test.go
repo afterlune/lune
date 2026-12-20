@@ -244,22 +244,3 @@ func TestToolRecoveryRetriesAdvanceWithoutRepeatingDecision(t *testing.T) {
 		t.Fatalf("resolves=%d closes=%d", resolves, closes)
 	}
 }
-func TestCoreBlockerEndsTaskAndPreservesSession(t *testing.T) {
-	rt := newFakeRuntime(core.PendingRequest{Kind: core.PendingExecutionBlocker, Blocker: &core.ExecutionBlocker{ID: "blocked", Reason: "needs authorization"}})
-	s := testServer(t, rt)
-	task := submitFake(t, s)
-	eventuallyTask(t, s, task, "TASK_STATE_FAILED")
-	task.mu.Lock()
-	data := task.statusData
-	task.mu.Unlock()
-	if data["kind"] != core.PendingExecutionBlocker {
-		t.Fatal(data)
-	}
-	rt.mu.Lock()
-	interrupt := rt.interrupted
-	closes := rt.closeCount
-	rt.mu.Unlock()
-	if interrupt != "" || closes != 1 {
-		t.Fatalf("blocker was discarded: %s/%d", interrupt, closes)
-	}
-}

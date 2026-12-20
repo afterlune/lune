@@ -16,8 +16,6 @@ import (
 
 const ToolApprovalContinuation = "tool_approval"
 const ModelRecoveryContinuation = "model_recovery"
-const CommandCompletionBlocker = "running_commands"
-const ExecutionBlockerContinuation = "execution_blocker"
 const TokenBudgetContinuation = "token_budget"
 const SubagentDispatchContinuation = "subagent_dispatch"
 const ExternalWaitContinuation = "external_wait"
@@ -159,7 +157,6 @@ type AgentOptions struct {
 	ProjectInstructionsForTask func(context.Context, State) ([]ProjectInstruction, error)
 	GoalForTask                func(context.Context, State) (string, error)
 	ProjectInstructionsForTool func(context.Context, State, model.OutputFunctionCall) ([]ProjectInstruction, error)
-	BlockerObserver            func(context.Context, State, string, string)
 	// ToolVisible filters registered tools for each model request.
 	ToolVisible           func(string) bool
 	ToolVisibleForMode    func(string, string) bool
@@ -246,9 +243,6 @@ type State struct {
 	NoInteractiveDecisions   bool                         `json:"no_interactive_decisions,omitempty"`
 	AllowedTools             []string                     `json:"allowed_tools,omitempty"`
 	ResponseText             *model.ResponseText          `json:"response_text,omitempty"`
-	BlockerID                string                       `json:"blocker_id,omitempty"`
-	BlockerTool              string                       `json:"blocker_tool,omitempty"`
-	BlockerReason            string                       `json:"blocker_reason,omitempty"`
 	Goal                     string                       `json:"goal,omitempty"`
 	GoalID                   string                       `json:"goal_id,omitempty"`
 	GoalRevision             int64                        `json:"goal_revision,omitempty"`

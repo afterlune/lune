@@ -40,7 +40,6 @@ const (
 	EventModelStream              EventKind = "model_stream"
 	EventContextCompaction        EventKind = "context_compaction"
 	EventToolRecoveryRequired     EventKind = "tool_recovery_required"
-	EventExecutionBlocked         EventKind = "execution_blocked"
 	EventConfigReloaded           EventKind = "config_reloaded"
 	EventSubagentDispatchRequired EventKind = "subagent_dispatch_required"
 	EventExternalWaitRequired     EventKind = "external_wait_required"
@@ -111,22 +110,11 @@ type Event struct {
 	Stream               *ModelStreamEvent         `json:"stream,omitempty"`
 	Compaction           *ContextCompactionDetails `json:"compaction,omitempty"`
 	ToolRecovery         *ToolRecoveryRequest      `json:"toolRecovery,omitempty"`
-	BlockerID            string                    `json:"blockerId,omitempty"`
-	BlockerTool          string                    `json:"blockerTool,omitempty"`
 	SubagentDispatch     *SubagentDispatchInfo     `json:"subagentDispatch,omitempty"`
 	ExternalWait         *ExternalWaitInfo         `json:"externalWait,omitempty"`
 	Extension            *ExtensionEvent           `json:"extension,omitempty"`
 	MemoryStatus         string                    `json:"memoryStatus,omitempty"`
 	MemoryIDs            []string                  `json:"memoryIds,omitempty"`
-}
-
-// ExecutionBlocker is a persisted, non-interactive report for an operation
-// that was not approved before execution started.
-type ExecutionBlocker struct {
-	ID          string `json:"id"`
-	ExecutionID string `json:"executionId"`
-	Tool        string `json:"tool"`
-	Reason      string `json:"reason"`
 }
 
 type ContextCompactionDetails struct {

@@ -15,6 +15,7 @@ import (
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/preset/coding"
 	"github.com/afterlune/lune/core/tool"
 )
@@ -375,14 +376,17 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	decodeResult(t, client.call(t, "turn.submit", map[string]any{
 		"sessionId": session.ID, "submissionId": "plan-1", "input": "Create a plan", "planMode": true,
 	}), &planSub)
-	var planRes core.TaskResult
+	var planRes struct {
+		core.TaskResult
+		ProposedPlan *plan.ProposedPlan `json:"proposedPlan"`
+	}
 	decodeResult(t, client.call(t, "turn.wait", map[string]any{
 		"sessionId": session.ID, "executionId": planSub.ExecutionID,
 	}), &planRes)
 	if planRes.ProposedPlan == nil || !strings.Contains(planRes.ProposedPlan.Text, "Inspect files") {
 		t.Fatalf("proposed plan = %#v", planRes.ProposedPlan)
 	}
-	var impl core.PlanImplementation
+	var impl plan.Implementation
 	decodeResult(t, client.call(t, "turn.implementPlan", map[string]any{
 		"sessionId": session.ID, "sourceExecutionId": planSub.ExecutionID, "mode": "new_context",
 	}), &impl)

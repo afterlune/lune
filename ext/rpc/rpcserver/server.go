@@ -19,6 +19,7 @@ import (
 	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/coder/websocket"
 )
 
@@ -674,9 +675,9 @@ func applicationError(err error) *rpcError {
 		code = "session_in_use"
 	case errors.Is(err, core.ErrQueuedTurnStarted):
 		code = "queued_turn_started"
-	case errors.Is(err, core.ErrPlanUnavailable):
+	case errors.Is(err, plan.ErrPlanUnavailable):
 		code = "plan_unavailable"
-	case errors.Is(err, core.ErrPlanOutdated):
+	case errors.Is(err, plan.ErrPlanOutdated):
 		code = "plan_outdated"
 	case errors.Is(err, mcp.ErrServerLifecycleChanged):
 		code = "mcp_lifecycle_changed"

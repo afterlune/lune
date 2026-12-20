@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/terminaltext"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -18,7 +19,7 @@ import (
 const taskFailureWithoutDetails = "Task failed. Check the Lune TUI log in your user config directory."
 
 type planImplementedMsg struct {
-	impl              core.PlanImplementation
+	impl              plan.Implementation
 	planText          string
 	sessionID         string
 	bindingGeneration uint64
@@ -796,8 +797,10 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 	}
 
 	var planText string
-	if msg.result.ProposedPlan != nil {
-		planText = msg.result.ProposedPlan.Text
+	if msg.result.Status == core.TaskCompleted {
+		if extracted := plan.Extract(msg.result.Response); extracted != nil {
+			planText = extracted.Text
+		}
 	}
 	queuedFollowup := len(m.run.queuedTurns) > 0
 	if m.runtime != nil {

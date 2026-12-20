@@ -208,7 +208,7 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string, history
 			core.EventRuntimeStreamFailed, core.EventCommandStarted, core.EventCommandFinished,
 			core.EventToolFinished, core.EventAgentStarted, core.EventAgentFinished,
 			core.EventModelRetry, core.EventModelRecoveryRequired, core.EventModelRecoveryResumed,
-			core.EventContextCompaction, core.EventToolRecoveryRequired, core.EventExecutionBlocked:
+			core.EventContextCompaction, core.EventToolRecoveryRequired:
 		default:
 			continue
 		}

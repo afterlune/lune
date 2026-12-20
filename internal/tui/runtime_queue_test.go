@@ -2,10 +2,22 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
 )
+
+func mustPlanResponseJSON(text string) []byte {
+	data, _ := json.Marshal(model.ModelResponse{
+		Status: "completed",
+		Output: []model.ResponseOutputItem{model.OutputMessage{
+			Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: "<proposed_plan>\n" + text + "\n</proposed_plan>"}},
+		}},
+	})
+	return data
+}
 
 func TestPlanReviewIgnoresCompletedLocalQueueEntries(t *testing.T) {
 	ctx := context.Background()
@@ -25,14 +37,14 @@ func TestPlanReviewIgnoresCompletedLocalQueueEntries(t *testing.T) {
 	m.run.runningExecution = "plan"
 	m.run.queuedTurns = []QueuedItem{{ExecutionID: "plan"}, {ExecutionID: "stale"}}
 	m.finishTurn(turnFinishedMsg{executionID: "plan", result: core.TurnResult{
-		ExecutionID: "plan", Status: core.TaskCompleted, ProposedPlan: &core.ProposedPlan{Text: "1. Fix the queue"},
+		ExecutionID: "plan", Status: core.TaskCompleted, Response: mustPlanResponseJSON("1. Fix the queue"),
 	}})
 	if m.taskBusy() || m.activePlanReview == nil {
 		t.Fatalf("idle session still looks busy or plan review is missing: busy=%t review=%v", m.taskBusy(), m.activePlanReview)
 	}
 	m.cancelActivePlanReview()
 	m.finishTurn(turnFinishedMsg{executionID: "plan", result: core.TurnResult{
-		ExecutionID: "plan", Status: core.TaskCompleted, ProposedPlan: &core.ProposedPlan{Text: "1. Fix the queue"},
+		ExecutionID: "plan", Status: core.TaskCompleted, Response: mustPlanResponseJSON("1. Fix the queue"),
 	}})
 	if m.activePlanReview != nil {
 		t.Fatal("completion replay reopened the dismissed review")
@@ -55,7 +67,7 @@ func TestCompletedTurnCannotBeQueuedByLateAcknowledgement(t *testing.T) {
 	m.run.submissionsInFlight = 1
 	m.entries = append(m.entries, TranscriptEntry{ID: "input", Kind: KindQueued, Text: "follow-up"})
 	m.finishTurn(turnFinishedMsg{executionID: "done", generation: 1, result: core.TurnResult{
-		ExecutionID: "done", Status: core.TaskCompleted, ProposedPlan: &core.ProposedPlan{Text: "1. Use the result"},
+		ExecutionID: "done", Status: core.TaskCompleted, Response: mustPlanResponseJSON("1. Use the result"),
 	}})
 	_, _ = m.Update(turnSubmittedMsg{
 		entryID: "input", countedSubmission: true,

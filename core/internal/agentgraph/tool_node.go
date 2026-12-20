@@ -187,7 +187,9 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			state.ApprovalDecision = ""
 			state.ApprovalDecisionReady = false
 			if status == runtimepermission.ToolDeniedByPermissionMode && state.NoInteractiveDecisions && !state.TeamBranch && wasVisible {
-				return a.blockExecution(ctx, state, call.CallID, call.Name, fmt.Sprintf("%s is outside the permissions approved for this plan", call.Name)), nil
+				output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Execution blocked: %s is outside the permissions approved for this plan", call.Name))}
+				state = a.appendToolOutput(state, output)
+				return a.nextToolTransition(ctx, state)
 			}
 			if !wasVisible {
 				a.options.Logger.WarnContext(ctx, "tool call is not in the visible tool set",
@@ -270,7 +272,8 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			}
 			var blocker *publictool.ExecutionBlockerError
 			if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
-				return a.blockExecution(ctx, state, call.CallID, blocker.Tool, blocker.Error()), nil
+				state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("Execution blocked: " + blocker.Error())})
+				return a.nextToolTransition(ctx, state)
 			}
 			var suspendErr *publictool.SuspendError
 			if errors.As(err, &suspendErr) {
@@ -478,7 +481,9 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 		}
 		var blocker *publictool.ExecutionBlockerError
 		if errors.As(err, &blocker) && state.NoInteractiveDecisions && !state.TeamBranch {
-			return a.blockExecution(ctx, state, failedCall.CallID, blocker.Tool, blocker.Error()), true, nil
+			state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: failedCall.CallID, Output: model.NewToolOutputText("Execution blocked: " + blocker.Error())})
+			transition, nextErr := a.nextToolTransition(ctx, state)
+			return transition, true, nextErr
 		}
 		var suspendErr *publictool.SuspendError
 		if errors.As(err, &suspendErr) {
@@ -502,17 +507,6 @@ func (a *Agent) replyWithoutToolCalls(ctx context.Context, state State, message 
 		})
 	}
 	return a.nextToolTransition(ctx, state)
-}
-
-func (a *Agent) blockExecution(ctx context.Context, state State, callID, toolName, reason string) graph.Transition[State] {
-	state.BlockerID = state.ExecutionID + ":" + callID
-	state.BlockerTool = toolName
-	state.BlockerReason = reason
-	state.PendingCalls, state.PendingBatchOutputs, state.VisibleTools = nil, nil, nil
-	if a.options.BlockerObserver != nil {
-		a.options.BlockerObserver(ctx, state, state.BlockerID, state.BlockerTool)
-	}
-	return graph.Wait(state, ExecutionBlockerContinuation)
 }
 
 func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCall, suspendErr *publictool.SuspendError) graph.Transition[State] {

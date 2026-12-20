@@ -50,6 +50,10 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if c == nil || ctx == nil || sessionID == "" {
 		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
 	}
+	if submissionID == "" && request.SubmissionID != "" {
+		submissionID = request.SubmissionID
+		digest = request.SubmissionDigest
+	}
 	if submissionID != "" {
 		saved, found, err := c.sessions.TurnSubmission(ctx, sessionID, submissionID, digest)
 		if err != nil {

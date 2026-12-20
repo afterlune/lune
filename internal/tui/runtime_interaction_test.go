@@ -322,7 +322,6 @@ func TestPlanCompletionEventDefersFinalizationUntilWaiterResult(t *testing.T) {
 		sessionID: "test-sess", executionID: executionID,
 		result: core.TurnResult{
 			ExecutionID: executionID, Status: core.TaskCompleted, Response: response,
-			ProposedPlan: &core.ProposedPlan{Text: "## Steps\n1. Inspect"},
 		},
 	})
 	if m.activePlanReview == nil || len(m.entries) != 3 || m.entries[1].Kind != KindPlan || m.entries[2].Text != "After." {

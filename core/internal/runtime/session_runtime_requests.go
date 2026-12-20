@@ -7,10 +7,6 @@ import (
 	"sort"
 
 	publictool "github.com/afterlune/lune/core/tool"
-
-	"github.com/afterlune/lune/core/internal/agentgraph"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest, error) {
@@ -53,13 +49,6 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 	if hasModelRecovery {
 		requests = append(requests, PendingRequest{Kind: PendingModelRecoveryRequest, ModelRecovery: &modelRecovery})
 	}
-	blocker, hasBlocker, err := c.pendingExecutionBlocker(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if hasBlocker {
-		requests = append(requests, PendingRequest{Kind: PendingExecutionBlocker, Blocker: &blocker})
-	}
 	recoveries, err := c.pendingToolRecoveries(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
@@ -93,26 +82,6 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 	return requests, nil
 }
 
-func (c *Core) pendingExecutionBlocker(ctx context.Context, sessionID string) (ExecutionBlocker, bool, error) {
-	cp, err := c.runtime.CheckpointForSession(ctx, sessionID)
-	if errors.Is(err, checkpoint.ErrNotFound) {
-		return ExecutionBlocker{}, false, nil
-	}
-	if err != nil {
-		return ExecutionBlocker{}, false, err
-	}
-	for _, invocation := range cp.Invocations {
-		if invocation.Status != graph.InvocationWaiting || invocation.Continuation != agentgraph.ExecutionBlockerContinuation || invocation.State.BlockerID == "" {
-			continue
-		}
-		return ExecutionBlocker{
-			ID: invocation.State.BlockerID, ExecutionID: invocation.State.ExecutionID,
-			Tool: invocation.State.BlockerTool, Reason: invocation.State.BlockerReason,
-		}, true, nil
-	}
-	return ExecutionBlocker{}, false, nil
-}
-
 func pendingRequestID(request PendingRequest) string {
 	switch request.Kind {
 	case PendingApproval:
@@ -130,10 +99,6 @@ func pendingRequestID(request PendingRequest) string {
 	case PendingModelRecoveryRequest:
 		if request.ModelRecovery != nil {
 			return request.ModelRecovery.CallID
-		}
-	case PendingExecutionBlocker:
-		if request.Blocker != nil {
-			return request.Blocker.ID
 		}
 	case PendingSubagentDispatchRequest:
 		if request.SubagentDispatch != nil {

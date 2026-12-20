@@ -67,7 +67,6 @@ func (c *Core) reconcileGraphResumeInputs(ctx context.Context, sessionID, runID 
 func isSupportedResumeContinuation(continuation string) bool {
 	return continuation == agentgraph.ToolApprovalContinuation ||
 		continuation == agentgraph.ModelRecoveryContinuation ||
-		continuation == agentgraph.ExecutionBlockerContinuation ||
 		continuation == agentgraph.SubagentDispatchContinuation ||
 		continuation == agentgraph.ExternalWaitContinuation
 }

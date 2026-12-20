@@ -105,7 +105,7 @@ func TestCompletedPlanReviewWaitsWhileQueuedInputRemains(t *testing.T) {
 	m.run.queuedTurns = []QueuedItem{{ExecutionID: "queued-input"}}
 	_ = m.finishTurn(turnFinishedMsg{
 		executionID: "parent-execution",
-		result:      core.TurnResult{ExecutionID: "parent-execution", Status: core.TaskCompleted, ProposedPlan: &core.ProposedPlan{Text: "## Steps\n1. Follow up"}},
+		result:      core.TurnResult{ExecutionID: "parent-execution", Status: core.TaskCompleted, Response: mustPlanResponseJSON("## Steps\n1. Follow up")},
 	})
 	if m.activePlanReview != nil {
 		t.Fatalf("plan review appeared while a queued input remained: %#v", m.activePlanReview)

@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/plan"
 )
 
 func (m *tuiModel) resolveActiveQuestion() (tea.Model, tea.Cmd) {
@@ -62,12 +63,12 @@ func (m *tuiModel) resolveActivePlanReview() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	var mode core.PlanImplementationMode
+	var mode plan.ImplementationMode
 	switch review.Selected {
 	case 0:
-		mode = core.PlanImplementSameContext
+		mode = plan.ImplementSameContext
 	case 1:
-		mode = core.PlanImplementNewContext
+		mode = plan.ImplementNewContext
 	default:
 		return m.cancelActivePlanReview()
 	}
@@ -81,14 +82,14 @@ func (m *tuiModel) resolveActivePlanReview() (tea.Model, tea.Cmd) {
 	m.run.submissionsInFlight++
 	m.updateLayout()
 
-	runtime := m.runtime
+	client := m.client
 	sessionID, bindingGeneration := m.sessionID, m.bindingGeneration
 	ctx := m.boundContext
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	return m, func() tea.Msg {
-		impl, err := runtime.ImplementPlan(ctx, review.ExecutionID, core.PlanImplementationOptions{Mode: mode, PermissionMode: permissionMode})
+		impl, err := plan.ImplementPlan(ctx, client, sessionID, review.ExecutionID, plan.ImplementationOptions{Mode: mode, PermissionMode: permissionMode})
 		return planImplementedMsg{impl: impl, planText: review.Text, sessionID: sessionID, bindingGeneration: bindingGeneration, err: err}
 	}
 }

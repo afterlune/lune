@@ -3,6 +3,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	profiles "github.com/afterlune/lune/core/permissions"
@@ -513,4 +514,58 @@ func (c *Core) DocumentStore() storage.DocumentStore {
 		return nil
 	}
 	return c.sessions
+}
+
+// NotifySessionEvents wakes live event subscribers after an extension commits
+// a durable event (for example through DocumentStore.MutateDocument).
+func (c *Core) NotifySessionEvents(sessionID string) {
+	if c == nil || sessionID == "" {
+		return
+	}
+	c.notifyEventHub(sessionID)
+}
+
+// TurnResult loads a persisted turn result for sessionID and executionID without waiting.
+func (c *Core) TurnResult(ctx context.Context, sessionID, executionID string) (storage.TurnResult, bool, error) {
+	if c == nil || ctx == nil || sessionID == "" || executionID == "" {
+		return storage.TurnResult{}, false, errors.New("core, context, session id, and execution id are required")
+	}
+	return c.sessions.TurnResult(ctx, sessionID, executionID)
+}
+
+// RuntimeEventsAfter reads durable runtime events after cursor for sessionID.
+func (c *Core) RuntimeEventsAfter(ctx context.Context, sessionID string, cursor int64, limit int) ([]storage.RuntimeEvent, error) {
+	if c == nil || ctx == nil || sessionID == "" {
+		return nil, errors.New("core, context, and session id are required")
+	}
+	return c.sessions.RuntimeEventsAfter(ctx, sessionID, cursor, limit)
+}
+
+// QueuedTurns lists queued turns for sessionID.
+func (c *Core) QueuedTurns(ctx context.Context, sessionID string) ([]storage.QueuedTurn, error) {
+	if c == nil || ctx == nil || sessionID == "" {
+		return nil, errors.New("core, context, and session id are required")
+	}
+	return c.sessions.QueuedTurns(ctx, sessionID)
+}
+
+// IsSessionRunning reports whether sessionID currently has an active running execution.
+func (c *Core) IsSessionRunning(sessionID string) bool {
+	if c == nil || sessionID == "" {
+		return false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.sessionIsRunningLocked(sessionID)
+}
+
+// CreateSessionWithSettings creates a new session initialized with settings.
+func (c *Core) CreateSessionWithSettings(ctx context.Context, metadata json.RawMessage, settings SessionSettings) (Session, error) {
+	return c.createSession(ctx, metadata, settings)
+}
+
+// SubmitTurn submits a turn to sessionID using the optional queue admission lock.
+func (c *Core) SubmitTurn(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode) (TurnSubmission, error) {
+	sub, _, err := c.submitTurn(ctx, sessionID, request, mode, false)
+	return sub, err
 }

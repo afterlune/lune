@@ -70,18 +70,6 @@ func TestReadmeAPISignatures(t *testing.T) {
 	events, _ := runtime.SubscribeEventsWithReplayComplete(ctx, 0)
 	_ = events
 
-	// Plan implementation signature
-	_, _ = runtime.ImplementPlan(ctx, "fake-id", core.PlanImplementationOptions{
-		Mode:           core.PlanImplementSameContext,
-		PermissionMode: core.PermissionWorkspace,
-		Authorization: core.PlanAuthorization{
-			Paths:                    []tool.PathGrant{{Path: "/tmp", Access: tool.PathReadWrite}},
-			AllowNetwork:             true,
-			AllowedTools:             []string{"read_file"},
-			ApprovedHighRiskCommands: []string{"test"},
-		},
-	})
-
 	// Approval decision signature
 	_ = runtime.ResolveApprovalDecision(ctx, "approval-id", tool.ApprovalAllowOnce)
 	_ = runtime.ResolveApprovalDecision(ctx, "approval-id", tool.ApprovalAllowSession)

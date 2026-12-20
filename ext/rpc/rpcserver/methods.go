@@ -12,6 +12,7 @@ import (
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/plan"
 )
 
 type helloParams struct {
@@ -346,7 +347,18 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return runtime.WaitTurn(c.ctx, params.ExecutionID)
+			res, err := runtime.WaitTurn(c.ctx, params.ExecutionID)
+			if err != nil {
+				return res, err
+			}
+			var proposed *plan.ProposedPlan
+			if res.Status == core.TaskCompleted {
+				proposed = plan.Extract(res.Response)
+			}
+			return struct {
+				core.TurnResult
+				ProposedPlan *plan.ProposedPlan `json:"proposedPlan,omitempty"`
+			}{TurnResult: res, ProposedPlan: proposed}, nil
 		})
 	case "turn.interrupt":
 		var params struct {

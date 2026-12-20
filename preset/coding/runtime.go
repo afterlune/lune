@@ -22,6 +22,7 @@ import (
 	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	"github.com/afterlune/lune/ext/workflow/plan"
 )
 
 // Config configures a coding Runtime.
@@ -181,7 +182,7 @@ func New(cfg Config) (*Runtime, error) {
 	coreCfg.Tools = mergedTools
 
 	mcpExt := mcp.NewExtension(nil)
-	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{})
+	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{}, plan.Contributor{})
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
 	}
@@ -296,6 +297,14 @@ func (r *Runtime) SaveUserQuestionDraftPayload(ctx context.Context, sessionID st
 		return errors.New("askuser manager is unavailable")
 	}
 	return r.AskUser.SaveDraftPayloadChecked(ctx, r.Core, sessionID, wait, payload)
+}
+
+// ImplementPlan validates sourceExecutionID's proposed plan and submits an execution turn.
+func (r *Runtime) ImplementPlan(ctx context.Context, sessionID, sourceExecutionID string, options plan.ImplementationOptions) (plan.Implementation, error) {
+	if r == nil || r.Core == nil {
+		return plan.Implementation{}, errors.New("runtime is unavailable")
+	}
+	return plan.ImplementPlan(ctx, r.Core, sessionID, sourceExecutionID, options)
 }
 
 // ListCommands lists background and foreground commands for sessionID.

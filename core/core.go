@@ -83,7 +83,6 @@ const (
 	EventModelStream              = coreruntime.EventModelStream
 	EventContextCompaction        = coreruntime.EventContextCompaction
 	EventToolRecoveryRequired     = coreruntime.EventToolRecoveryRequired
-	EventExecutionBlocked         = coreruntime.EventExecutionBlocked
 	EventConfigReloaded           = coreruntime.EventConfigReloaded
 	EventSubagentDispatchRequired = coreruntime.EventSubagentDispatchRequired
 	EventExternalWaitRequired     = coreruntime.EventExternalWaitRequired
@@ -95,7 +94,6 @@ const (
 	PendingApproval                = coreruntime.PendingApproval
 	PendingUserInteraction         = coreruntime.PendingUserInteraction
 	PendingToolRecovery            = coreruntime.PendingToolRecovery
-	PendingExecutionBlocker        = coreruntime.PendingExecutionBlocker
 	PendingSubagentDispatchRequest = coreruntime.PendingSubagentDispatchRequest
 	PendingExternalWaitRequest     = coreruntime.PendingExternalWaitRequest
 )
@@ -104,11 +102,6 @@ const (
 	PermissionReadOnly   = coreruntime.PermissionReadOnly
 	PermissionWorkspace  = coreruntime.PermissionWorkspace
 	PermissionFullAccess = coreruntime.PermissionFullAccess
-)
-
-const (
-	PlanImplementSameContext = coreruntime.PlanImplementSameContext
-	PlanImplementNewContext  = coreruntime.PlanImplementNewContext
 )
 
 const (
@@ -139,8 +132,6 @@ const (
 )
 
 var (
-	ErrPlanUnavailable            = coreruntime.ErrPlanUnavailable
-	ErrPlanOutdated               = coreruntime.ErrPlanOutdated
 	ErrSessionBusy                = coreruntime.ErrSessionBusy
 	ErrSessionNotFound            = coreruntime.ErrSessionNotFound
 	ErrTaskPaused                 = coreruntime.ErrTaskPaused
@@ -171,7 +162,6 @@ type Event = coreruntime.Event
 type ExtensionEvent = coreruntime.ExtensionEvent
 type ExtensionDiagnostic = coreruntime.ExtensionDiagnostic
 type EventKind = coreruntime.EventKind
-type ExecutionBlocker = coreruntime.ExecutionBlocker
 type ExecutionOptions = coreruntime.ExecutionOptions
 type MCPServerConfig = projectconfig.MCPServerConfig
 type MCPTransport = projectconfig.MCPTransport
@@ -193,11 +183,6 @@ type PermissionMode = coreruntime.PermissionMode
 type ProjectConfig = projectconfig.ProjectConfig
 type ProjectRuntimeConfig = projectconfig.RuntimeConfig
 type ProjectAttachmentLimits = projectconfig.AttachmentLimits
-type PlanAuthorization = coreruntime.PlanAuthorization
-type PlanImplementation = coreruntime.PlanImplementation
-type PlanImplementationMode = coreruntime.PlanImplementationMode
-type PlanImplementationOptions = coreruntime.PlanImplementationOptions
-type ProposedPlan = coreruntime.ProposedPlan
 type QueuedTurnState = coreruntime.QueuedTurnState
 type ResponseText = publicmodel.ResponseText
 type ResponseTextFormat = publicmodel.ResponseTextFormat
