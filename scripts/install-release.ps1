@@ -65,6 +65,9 @@ try {
     Expand-Archive -LiteralPath $archivePath -DestinationPath $stage
     $files = Join-Path $stage ([IO.Path]::GetFileNameWithoutExtension($archive))
     $binaries = @('lune.exe', 'lune-sandbox.exe')
+    if (Test-Path -LiteralPath (Join-Path $files 'engram.exe')) {
+        $binaries += 'engram.exe'
+    }
     foreach ($name in ($binaries + 'config.example.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $files $name) -PathType Leaf)) {
             throw "Missing file $name in $archive."

@@ -20,9 +20,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: |
-            go.sum
-            core/go.sum
-            core/adapters/*/go.sum
+            go.work.sum
+            '**/go.sum'
       - if: runner.os == 'Linux' || runner.os == 'macOS'
         run: go vet ./...
       - if: runner.os == 'Windows'
@@ -40,7 +39,7 @@ jobs:
         run: |
           smoke_dir=$(mktemp -d)
           go build -trimpath -o "$smoke_dir/lune$EXE_SUFFIX" ./cmd
-          go build -trimpath -o "$smoke_dir/lune-sandbox$EXE_SUFFIX" github.com/afterlune/lune/core/cmd/lune-sandbox
+          go build -trimpath -o "$smoke_dir/lune-sandbox$EXE_SUFFIX" github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox
           py=python
           if command -v python3 >/dev/null 2>&1; then
             py=python3
@@ -73,10 +72,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: |
-            go.sum
-            core/go.sum
-            core/adapters/*/go.sum
-      - run: go -C core/adapters/postgres test -trimpath -count=1 ./...
+            go.work.sum
+            '**/go.sum'
+      - run: go -C adapters/storage/postgres test -trimpath -count=1 ./...
         env:
           LUNE_TEST_POSTGRES_DSN: "postgres://lune:lune@localhost:${{ job.services.postgres.ports['5432'] }}/lune_test?sslmode=disable"
-      - run: go -C core/adapters/redis test -trimpath -count=1 ./...
+      - run: go -C adapters/storage/redis test -trimpath -count=1 ./...

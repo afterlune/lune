@@ -148,11 +148,11 @@ def check_target(release, target, native):
         shutil.rmtree(legacy)
 
         run()
-        names = ["lune" + EXE, "lune-sandbox" + EXE]
+        names = ["lune" + EXE, "lune-sandbox" + EXE, "engram" + EXE]
         installed = [(bin_dir / name).read_bytes() for name in names]
         assert '"models"' in config.read_text()
         config.write_text('{"preserved":true}\n')
-        old = [b"previous app", b"previous helper"]
+        old = [b"previous app", b"previous helper", b"previous engram"]
         for name, content in zip(names, old):
             (bin_dir / name).write_bytes(content)
         for failure, error in (

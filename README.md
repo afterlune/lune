@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/afterlune/lune/main/scripts/install
 & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/afterlune/lune/main/scripts/install-release.ps1').Content))
 ```
 
-Open a new terminal after installation; on Linux and macOS the script installs into `~/.local/bin`. Run the same command to update; an existing configuration is kept. For a manual install, choose an archive and `SHA256SUMS` from [Releases](https://github.com/afterlune/lune/releases/latest), keep `lune` and `lune-sandbox` together, and add their directory to `PATH`.
+Open a new terminal after installation; on Linux and macOS the script installs into `~/.local/bin`. Run the same command to update; an existing configuration is kept. For a manual install, choose an archive and `SHA256SUMS` from [Releases](https://github.com/afterlune/lune/releases/latest), keep `lune`, `lune-sandbox`, and `engram` together, and add their directory to `PATH`.
 
 ## Configure
 

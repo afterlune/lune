@@ -130,12 +130,19 @@ main() {
 
     tar -xzf "$stage/$archive" -C "$stage" || fail "could not extract $archive."
     files="$stage/${archive%.tar.gz}"
-    for name in lune lune-sandbox config.example.json; do
+    binaries='lune lune-sandbox'
+    if [ -e "$files/engram" ] || [ -L "$files/engram" ]; then
+        [ -f "$files/engram" ] && [ ! -L "$files/engram" ] || fail 'engram in the archive is not a regular file.'
+        binaries="$binaries engram"
+    fi
+    for name in $binaries config.example.json; do
         [ -f "$files/$name" ] && [ ! -L "$files/$name" ] || fail "missing regular file $name in $archive."
     done
     config="$HOME/.lune"
-    chmod 755 "$files/lune" "$files/lune-sandbox" || fail 'could not make the binaries executable.'
-    for name in lune lune-sandbox; do
+    for name in $binaries; do
+        chmod 755 "$files/$name" || fail 'could not make the binaries executable.'
+    done
+    for name in $binaries; do
         [ ! -d "$bin/$name" ] || fail "$bin/$name is a directory."
         if [ -e "$bin/$name" ] || [ -L "$bin/$name" ]; then
             cp -pP "$bin/$name" "$stage/previous-$name" || fail "could not back up $bin/$name."
@@ -159,7 +166,7 @@ main() {
         ln "$config_tmp" "$config/config.json" || [ -f "$config/config.json" ] || fail 'could not create config.json.'
     fi
 
-    for name in lune lune-sandbox; do
+    for name in $binaries; do
         changed="$name $changed"
         mv -f "$files/$name" "$bin/$name" || fail "could not install $bin/$name."
     done

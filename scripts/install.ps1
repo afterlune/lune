@@ -2,10 +2,10 @@ $ErrorActionPreference = 'Stop'
 
 $workspaceRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $sourceDirectory = Join-Path $workspaceRoot 'bin'
-$sourceApp = Join-Path $sourceDirectory 'lune.exe'
-$sourceHelper = Join-Path $sourceDirectory 'lune-sandbox.exe'
+$binaryNames = @('lune.exe', 'lune-sandbox.exe', 'engram.exe')
 
-foreach ($sourcePath in @($sourceApp, $sourceHelper)) {
+foreach ($binaryName in $binaryNames) {
+	$sourcePath = Join-Path $sourceDirectory $binaryName
 	if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
 		throw "Missing build output: $sourcePath. Run scripts/build.ps1 first."
 	}
@@ -22,40 +22,6 @@ $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\lune\bin'
 $configDirectory = Join-Path $env:USERPROFILE '.lune'
 $configPath = Join-Path $configDirectory 'config.json'
 
-New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
-Copy-Item -LiteralPath $sourceApp -Destination (Join-Path $installDirectory 'lune.exe') -Force
-Copy-Item -LiteralPath $sourceHelper -Destination (Join-Path $installDirectory 'lune-sandbox.exe') -Force
-
-# Install engram (Persistent memory for AI coding agents via MCP)
-$engramInstalled = $false
-try {
-	Write-Output "Installing / updating engram via 'go install github.com/Gentleman-Programming/engram/v3/cmd/engram@latest'..."
-	& go install -trimpath github.com/Gentleman-Programming/engram/v3/cmd/engram@latest
-	if ($LASTEXITCODE -eq 0) {
-		$goBin = (go env GOBIN).Trim()
-		$goPath = (go env GOPATH).Trim()
-		$candidates = @()
-		if (-not [string]::IsNullOrWhiteSpace($goBin)) {
-			$candidates += (Join-Path $goBin 'engram.exe')
-		}
-		if (-not [string]::IsNullOrWhiteSpace($goPath)) {
-			$candidates += (Join-Path $goPath 'bin\engram.exe')
-		}
-		$candidates += (Join-Path $env:USERPROFILE 'go\bin\engram.exe')
-
-		foreach ($candidate in $candidates) {
-			if (Test-Path -LiteralPath $candidate -PathType Leaf) {
-				Copy-Item -LiteralPath $candidate -Destination (Join-Path $installDirectory 'engram.exe') -Force
-				$engramInstalled = $true
-				Write-Output "Installed engram.exe to $installDirectory"
-				break
-			}
-		}
-	}
-} catch {
-	Write-Warning "Could not build/install engram: $_"
-}
-
 if (-not (Test-Path -LiteralPath $configPath)) {
 	if (-not [string]::IsNullOrWhiteSpace($env:APPDATA)) {
 		$legacyConfig = Join-Path $env:APPDATA 'lune'
@@ -68,6 +34,11 @@ if (-not (Test-Path -LiteralPath $configPath)) {
 	}
 	New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
 	[IO.File]::Copy((Join-Path $workspaceRoot 'config.example.json'), $configPath)
+}
+
+New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
+foreach ($binaryName in $binaryNames) {
+	Copy-Item -LiteralPath (Join-Path $sourceDirectory $binaryName) -Destination (Join-Path $installDirectory $binaryName) -Force
 }
 
 $normalizedInstallDirectory = [System.IO.Path]::GetFullPath($installDirectory).TrimEnd([char]'\')
@@ -102,9 +73,5 @@ if (-not $processPathContainsInstallDirectory) {
 	$env:Path = (($processPathEntries + $normalizedInstallDirectory) -join ';')
 }
 
-if ($engramInstalled) {
-	Write-Output "Installed lune.exe, lune-sandbox.exe, and engram.exe to $installDirectory"
-} else {
-	Write-Output "Installed lune.exe and lune-sandbox.exe to $installDirectory"
-}
+Write-Output "Installed lune.exe, lune-sandbox.exe, and engram.exe to $installDirectory"
 Write-Output "User config: $configPath"

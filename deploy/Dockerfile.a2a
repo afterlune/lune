@@ -9,16 +9,17 @@ RUN cd desktop && npm run build:web && node scripts/embed-web.mjs
 FROM golang:1.27.5-bookworm AS build
 
 WORKDIR /src
-ENV GOWORK=off
-
-COPY go.mod go.sum ./
-RUN go mod download
 COPY . .
 COPY --from=web-build /src/internal/app/webdist ./internal/app/webdist
-RUN CGO_ENABLED=0 go build -trimpath -o /out/lune-sandbox github.com/afterlune/lune/core/cmd/lune-sandbox \
-    && CGO_ENABLED=0 go build -trimpath -o /out/lune ./cmd \
-    && CGO_ENABLED=0 go build -tags lune_web -trimpath -o /out/lune-web ./cmd \
-    && CGO_ENABLED=0 go build -trimpath -o /out/lune-a2a-proxy ./cmd/a2a-proxy
+RUN set -eu; \
+    CGO_ENABLED=0 go build -trimpath -o /out/lune-sandbox github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox; \
+    CGO_ENABLED=0 go build -trimpath -o /out/lune ./cmd; \
+    CGO_ENABLED=0 go build -tags lune_web -trimpath -o /out/lune-web ./cmd; \
+    CGO_ENABLED=0 go build -trimpath -o /out/lune-a2a-proxy ./cmd/a2a-proxy; \
+    engram_version=$(tr -d '[:space:]' < scripts/engram.version); \
+    engram_build_version=${engram_version#v}; \
+    engram_dir=$(GOWORK=off go list -m -f '{{.Dir}}' "github.com/Gentleman-Programming/engram/v3@${engram_version}"); \
+    (cd "$engram_dir" && GOWORK=off CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${engram_build_version}" -o /out/engram ./cmd/engram)
 
 FROM debian:bookworm-slim
 
@@ -33,6 +34,7 @@ RUN apt-get update \
 COPY --from=build /out/lune /usr/local/bin/lune
 COPY --from=build /out/lune-web /usr/local/bin/lune-web
 COPY --from=build /out/lune-sandbox /usr/local/bin/lune-sandbox
+COPY --from=build /out/engram /usr/local/bin/engram
 COPY --from=build /out/lune-a2a-proxy /usr/local/bin/lune-a2a-proxy
 COPY --from=build /usr/local/go /usr/local/go
 COPY deploy/lune-a2a-entrypoint.sh /usr/local/bin/lune-a2a-entrypoint

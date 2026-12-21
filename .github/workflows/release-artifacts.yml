@@ -19,7 +19,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.work.sum
+            '**/go.sum'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.12.0
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
       - name: Build pinned release artifacts
         env:
           RELEASE_VERSION: ${{ inputs.version }}
