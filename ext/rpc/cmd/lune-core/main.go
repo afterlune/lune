@@ -201,6 +201,9 @@ func loadServeProjectConfig(path string) (*core.ProjectConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load explicit serve config: %w", err)
 	}
+	if err := core.CheckLegacyProjectConfig(data, path); err != nil {
+		return nil, err
+	}
 	project := core.DefaultProjectConfig()
 	if err := json.Unmarshal(data, &project); err != nil {
 		return nil, fmt.Errorf("parse explicit serve config: %w", err)

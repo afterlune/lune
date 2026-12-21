@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	commandruntime "github.com/afterlune/lune/ext/coding/commands"
-	"github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
+	commandruntime "github.com/afterlune/lune/ext/coding/commands"
+	"github.com/afterlune/lune/ext/sandbox/executor"
 )
 
 type backgroundCommandStore struct {
@@ -89,7 +89,7 @@ func main() {
 	_ = listener.Close()
 
 	store := &backgroundCommandStore{records: map[string]commandruntime.Record{}}
-	manager, err := commandruntime.New(context.Background(), store, SandboxedCommandExecutor{HelperPath: sandboxHelperForTest(t)}, publictool.CommandOptions{}, nil)
+	manager, err := commandruntime.New(context.Background(), store, executor.SandboxedCommandExecutor{HelperPath: sandboxHelperForTest(t)}, publictool.CommandOptions{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,18 +112,14 @@ func main() {
 		t.Fatal(err)
 	}
 	// The host must be able to reach the service outside the offline namespace.
-	registry, err := NewDefaultRegistry(workspace)
+	toolchainPaths := []string{filepath.Dir(filepath.Dir(goPath))}
+	policy, err := buildEffectiveCommandSandboxPolicy(ctx, workspace, "", nil, toolchainPaths, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer registry.Close()
-	registry.SetCommandToolchainPaths([]string{filepath.Dir(filepath.Dir(goPath))})
-	registry.SetPermissionApprovalDecisionHandler(func(context.Context, PermissionRequest) ApprovalDecision { return ApprovalAllowOnce })
-	_, ctx, err = registry.authorizedTool(ctx, "command", arguments)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := (CommandTool{Workspace: workspace, Manager: manager, CommandToolchainPaths: []string{filepath.Dir(filepath.Dir(goPath))}}).Run(ctx, arguments)
+	policy.Network = true
+	ctx = withEffectiveSandboxPolicy(ctx, policy)
+	result := (CommandTool{Workspace: workspace, Manager: manager, CommandToolchainPaths: toolchainPaths}).Run(ctx, arguments)
 	if result.Err != nil || result.Details == nil || result.Details.Command == nil || !result.Details.Command.Command.Background {
 		t.Fatalf("start service result = %#v", result)
 	}
@@ -223,9 +219,7 @@ func TestCommandControlPermissionModes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	if err = registry.SetCommandManager(manager); err != nil {
-		t.Fatal(err)
-	}
+	registry.SetCommandManager(manager)
 	identity := publictool.CallIdentity{SessionID: "session", ExecutionID: "execution", AgentID: "lead", InvocationID: "start"}
 	ctx := publictool.WithCallIdentity(context.Background(), identity)
 	started, err := manager.Start(ctx, publictool.CommandRequest{Command: "fake service", Background: true}, 0, 0)
@@ -241,16 +235,8 @@ func TestCommandControlPermissionModes(t *testing.T) {
 			t.Fatalf("%s status: %v", mode, result.Err)
 		}
 	}
-	// The built-in service may have started while the MCP server was offline.
-	// After recovery, its ID still routes to the Core command manager.
-	if err := registry.ReplaceMCPGroup("commands", "mcp/1/commands", []ToolRegistration{
-		{Tool: mcpWebOverrideTestTool{name: "command_status"}},
-		{Tool: mcpWebOverrideTestTool{name: "command_stop"}},
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if result := registry.Run(ctx, "command_status", args); result.Err != nil || !strings.Contains(result.Output, started.Command.ID) {
-		t.Fatalf("status for built-in command after override restoration: %#v", result)
+		t.Fatalf("status for built-in command: %#v", result)
 	}
 	metadata, _ := registry.ToolMetadata("command_stop")
 	if metadata.ReadOnly || metadata.PermissionClass != publictool.PermissionCommand {

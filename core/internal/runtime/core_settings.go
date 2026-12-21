@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,16 +81,17 @@ func cloneSessionExtensions(src map[string]json.RawMessage) (map[string]json.Raw
 	}
 	out := make(map[string]json.RawMessage, len(src))
 	for key, raw := range src {
-		if strings.TrimSpace(key) == "" {
-			return nil, errors.New("session extension key must not be empty")
+		if strings.TrimSpace(key) == "" || strings.TrimSpace(key) != key {
+			return nil, errors.New("session extension key must be non-empty and unpadded")
 		}
-		if len(raw) == 0 {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || string(trimmed) == "null" {
 			continue
 		}
-		if !json.Valid(raw) {
+		if !json.Valid(trimmed) {
 			return nil, fmt.Errorf("session extension %q must be valid JSON", key)
 		}
-		out[key] = append(json.RawMessage(nil), raw...)
+		out[key] = append(json.RawMessage(nil), trimmed...)
 	}
 	if len(out) == 0 {
 		return nil, nil
@@ -340,6 +342,14 @@ func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, setti
 	profile, _ := snap.models.Profile(settings.ModelProfile)
 	if _, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow); err != nil {
 		return SessionSettings{}, err
+	}
+	if len(settings.Extensions) > 0 && c.settingsResolver == nil {
+		keys := make([]string, 0, len(settings.Extensions))
+		for key := range settings.Extensions {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		return SessionSettings{}, fmt.Errorf("session extension %q is configured, but no session settings resolver is wired for it", keys[0])
 	}
 	if c.settingsResolver != nil {
 		if err := c.settingsResolver.ValidateSessionSettings(settings, contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models)); err != nil {

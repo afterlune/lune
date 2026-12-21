@@ -23,7 +23,7 @@ func TestIndexAcrossKnownWorkspaces(t *testing.T) {
 	defer store.Close()
 	var first string
 	for i := range 15 {
-		path := filepath.Join(home, fmt.Sprintf("工作�?%d", i))
+		path := filepath.Join(home, fmt.Sprintf("工作区%d", i))
 		if i == 0 {
 			first = path
 		}
@@ -72,7 +72,7 @@ func TestIndexAcrossKnownWorkspaces(t *testing.T) {
 	if items[14].Workspace != first || items[0].UpdatedAt.UnixNano() != 14 || items[0].Title != "共享" {
 		t.Fatal("incorrect metadata or order")
 	}
-	if _, err := Resolve(items, "same"); err == nil || !strings.Contains(err.Error(), "工作�?14") {
+	if _, err := Resolve(items, "same"); err == nil || !strings.Contains(err.Error(), "工作区14") {
 		t.Fatal(err)
 	}
 	local, n, err := List(context.Background(), first, false)

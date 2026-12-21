@@ -49,7 +49,7 @@ const (
 	DefaultAttachmentMaxFiles      = 5
 	DefaultAttachmentMaxFileBytes  = int64(10 << 20)
 	DefaultAttachmentMaxTotalBytes = int64(20 << 20)
-	CurrentSessionDataVersion      = 5
+	CurrentSessionDataVersion      = 6
 )
 
 // EventKind identifies the kind of runtime event emitted on a session stream.

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/afterlune/lune/ext/sandbox/executor"
 )
 
 func TestCommandCancellationStopsShellChildrenPromptly(t *testing.T) {
@@ -28,7 +30,7 @@ func TestCommandCancellationStopsShellChildrenPromptly(t *testing.T) {
 	defer cancel()
 	resultChannel := make(chan Result, 1)
 	go func() {
-		resultChannel <- (CommandTool{Workspace: workspace, Executor: SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, command)
+		resultChannel <- (CommandTool{Workspace: workspace, Executor: executor.SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, command)
 	}()
 	deadline := time.Now().Add(3 * time.Second)
 	for {

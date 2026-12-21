@@ -1,14 +1,19 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
 )
 
-const CurrentSessionDataVersion = 5
+const CurrentSessionDataVersion = 6
 
 func migrateSessionData(saved Session) (Session, bool, error) {
+	return migrateSessionDataWithLegacy(saved, nil)
+}
+
+func migrateSessionDataWithLegacy(saved Session, legacyOrchestrator json.RawMessage) (Session, bool, error) {
 	if saved.DataVersion < 0 {
 		return Session{}, false, fmt.Errorf("invalid negative data version %d", saved.DataVersion)
 	}
@@ -28,12 +33,29 @@ func migrateSessionData(saved Session) (Session, bool, error) {
 			saved = migrateSessionDataV3ToV4(saved)
 		case 4:
 			saved = migrateSessionDataV4ToV5(saved)
+		case 5:
+			saved = migrateSessionDataV5ToV6(saved, legacyOrchestrator)
 		default:
 			return Session{}, false, fmt.Errorf("no migration exists from data version %d", saved.DataVersion)
 		}
 		changed = true
 	}
 	return saved, changed, nil
+}
+
+func migrateSessionDataV5ToV6(saved Session, legacyOrchestrator json.RawMessage) Session {
+	trimmed := bytes.TrimSpace(legacyOrchestrator)
+	if len(trimmed) > 0 && string(trimmed) != "null" && string(trimmed) != "{}" && json.Valid(trimmed) {
+		existing := bytes.TrimSpace(saved.Settings.Extensions["orchestrator"])
+		if len(existing) == 0 || string(existing) == "null" {
+			if saved.Settings.Extensions == nil {
+				saved.Settings.Extensions = make(map[string]json.RawMessage)
+			}
+			saved.Settings.Extensions["orchestrator"] = append(json.RawMessage(nil), trimmed...)
+		}
+	}
+	saved.DataVersion = 6
+	return saved
 }
 
 func migrateSessionDataV4ToV5(saved Session) Session {

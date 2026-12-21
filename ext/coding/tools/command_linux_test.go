@@ -9,6 +9,7 @@ import (
 	"time"
 
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/sandbox/executor"
 )
 
 func TestLinuxSeccompBlocksIoUringAndProcessGroupEscape(t *testing.T) {
@@ -16,7 +17,7 @@ func TestLinuxSeccompBlocksIoUringAndProcessGroupEscape(t *testing.T) {
 		t.Skip("python3 is required for Linux seccomp integration probes")
 	}
 	helper := sandboxHelperForTest(t)
-	executor := SandboxedCommandExecutor{HelperPath: helper}
+	executor := executor.SandboxedCommandExecutor{HelperPath: helper}
 	workspace := t.TempDir()
 	ioUringDenied := `python3 -c 'import ctypes,errno; libc=ctypes.CDLL(None,use_errno=True); result=libc.syscall(425,8,None); assert result == -1 and ctypes.get_errno() == errno.EPERM'`
 	commands := []struct {

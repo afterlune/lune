@@ -39,7 +39,7 @@ func (r *testRegistry) SetPermissionMode(mode PermissionMode) error {
 }
 
 func (r *testRegistry) Run(ctx context.Context, name string, args json.RawMessage) Result {
-	if r.mode == PermissionModeReadOnly {
+	if r.mode == PermissionModeReadOnly && name != "command" {
 		for _, reg := range r.Toolset.Registrations() {
 			if reg.Tool != nil && reg.Tool.Definition().Name == name && !reg.Metadata.ReadOnly {
 				return Result{Err: errors.New("tool is denied in read-only mode")}
@@ -83,4 +83,13 @@ func (r *testRegistry) InstructionDirectoriesForCall(ctx context.Context, name s
 		return nil, false, nil
 	}
 	return scoped.InstructionDirectories(ctx, r.Toolset, args)
+}
+
+func (r *testRegistry) ToolMetadata(name string) (publictool.Metadata, bool) {
+	for _, reg := range r.Toolset.Registrations() {
+		if reg.Tool != nil && reg.Tool.Definition().Name == name {
+			return reg.Metadata, true
+		}
+	}
+	return publictool.Metadata{}, false
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/ext/sandbox/sandbox"
 )
 
@@ -30,7 +31,10 @@ func TestHostReadWithWorkspaceWrites(t *testing.T) {
 		}
 	}
 	ws := canonicalTestDir(t)
-	reg, err := NewDefaultRegistry(ws, RegistryOptions{SandboxHelperPath: helper})
+	reg, err := NewDefaultRegistry(ws, RegistryOptions{
+		SandboxHelperPath: helper,
+		CommandExecutor:   executor.SandboxedCommandExecutor{HelperPath: helper},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

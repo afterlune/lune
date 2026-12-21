@@ -174,6 +174,48 @@ func TestOfflinePayloadUpgradeAndFutureVersionRejection(t *testing.T) {
 			t.Fatalf("GetSession accepted unsupported data_version %d", dataVersion)
 		}
 	}
+
+	// Verify v5 settings.orchestrator migrates into v6 settings.extensions.orchestrator.
+	v5Raw := json.RawMessage(`{"data_version":5,"history":null,"settings":{"model_profile":"review","orchestrator":{"enabled":true,"auto_execute":true,"planning":{"profile":"plan","effort":"high"},"execution":{"profile":"exec"},"subagent":{"profile":"sub"}}}}`)
+	if err := client.sessions.Create(ctx, storage.Snapshot{ID: "version-five", Workspace: workspace, Data: v5Raw}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.GetSession(ctx, "version-five"); err == nil || !strings.Contains(err.Error(), "unsupported data version 5") {
+		t.Fatalf("expected unsupported data version 5 error, got %v", err)
+	}
+	v5Upgraded, err := MigrateSessionPayload(v5Raw)
+	if err != nil {
+		t.Fatalf("MigrateSessionPayload v5: %v", err)
+	}
+	if _, err := client.sessions.ReplaceDataIfUnchanged(ctx, "version-five", workspace, v5Raw, v5Upgraded); err != nil {
+		t.Fatal(err)
+	}
+	migratedV5, err := client.GetSession(ctx, "version-five")
+	if err != nil {
+		t.Fatalf("GetSession v5 after migration: %v", err)
+	}
+	if migratedV5.DataVersion != CurrentSessionDataVersion {
+		t.Fatalf("v5 migrated data_version = %d, want %d", migratedV5.DataVersion, CurrentSessionDataVersion)
+	}
+	orchJSON := string(migratedV5.Settings.Extensions["orchestrator"])
+	for _, want := range []string{`"enabled":true`, `"auto_execute":true`, `"profile":"plan"`, `"profile":"exec"`, `"profile":"sub"`} {
+		if !strings.Contains(orchJSON, want) {
+			t.Fatalf("migrated orchestrator missing %s: %s", want, orchJSON)
+		}
+	}
+	// Existing extensions.orchestrator must not be overwritten by legacy field.
+	v5Both := json.RawMessage(`{"data_version":5,"history":null,"settings":{"model_profile":"review","orchestrator":{"enabled":true},"extensions":{"orchestrator":{"enabled":false}}}}`)
+	bothUpgraded, err := MigrateSessionPayload(v5Both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bothSession Session
+	if err := json.Unmarshal(bothUpgraded, &bothSession); err != nil {
+		t.Fatal(err)
+	}
+	if string(bothSession.Settings.Extensions["orchestrator"]) != `{"enabled":false}` {
+		t.Fatalf("existing extensions.orchestrator was overwritten: %s", bothSession.Settings.Extensions["orchestrator"])
+	}
 }
 
 func TestResumeRejectsCheckpointWithoutTaskSettingsSnapshot(t *testing.T) {

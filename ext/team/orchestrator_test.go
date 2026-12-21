@@ -2,6 +2,8 @@ package team
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	core "github.com/afterlune/lune/core"
@@ -167,5 +169,24 @@ func TestOrchestratorWithCoreSessionSettingsPersistence(t *testing.T) {
 	}
 	if reloaded.Settings.Extensions != nil {
 		t.Fatalf("expected nil Extensions after clearing, got %#v", reloaded.Settings.Extensions)
+	}
+}
+
+func TestOrchestratorResolverRejectsUnknownSessionExtensionKeys(t *testing.T) {
+	resolver := OrchestratorResolver{}
+	settings := core.SessionSettings{
+		Extensions: map[string]json.RawMessage{
+			"orchestratorr": json.RawMessage(`{"enabled":true}`),
+		},
+	}
+	if err := resolver.ValidateSessionSettings(settings, core.ContextDefaults{}, nil); err == nil || !strings.Contains(err.Error(), `unknown session extension "orchestratorr"`) {
+		t.Fatalf("expected unknown session extension error, got %v", err)
+	}
+	// Null values are ignored.
+	settings.Extensions = map[string]json.RawMessage{
+		"orchestratorr": json.RawMessage(`null`),
+	}
+	if err := resolver.ValidateSessionSettings(settings, core.ContextDefaults{}, nil); err != nil {
+		t.Fatalf("expected null unknown extension to be ignored, got %v", err)
 	}
 }

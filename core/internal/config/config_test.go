@@ -114,6 +114,29 @@ func TestValidateExtensionsRequiresRegisteredValidator(t *testing.T) {
 	}
 }
 
+func TestLoadReportsLegacyFieldsWithMigrationHint(t *testing.T) {
+	path := writeConfig(t, `{
+		"models": {"providers": {}, "profiles": {}, "defaultProfile": ""},
+		"runtime": {"maxTeamChildrenPerAgent": 3, "maxTeamDepth": 2, "commandOutputMaxLines": 200},
+		"mcpServers": {"docs": {"transport": "stdio", "command": "docs-mcp"}}
+	}`)
+	_, err := Load(path)
+	if err == nil {
+		t.Fatal("expected legacy config fields error")
+	}
+	for _, want := range []string{
+		"mcpServers -> extensions.mcp",
+		"runtime.maxTeamChildrenPerAgent -> extensions.team.maxChildrenPerAgent",
+		"runtime.maxTeamDepth -> extensions.team.maxDepth",
+		"runtime.commandOutputMaxLines -> extensions.coding.commandOutputMaxLines",
+		"lune migrate --config",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+}
+
 func TestLoadProjectConfigEnablesAutoCompactionByDefault(t *testing.T) {
 	config, err := Load(writeConfig(t, `{
 		"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","model":"model-a"}},"defaultProfile":"lead"},
@@ -160,7 +183,7 @@ func TestLoadRejectsUnknownAndInvalidFields(t *testing.T) {
 		want string
 	}{
 		{"unknown top-level", `{` + base + `,"mispelled":true}`, "unknown field"},
-		{"legacy top-level mcpServers rejected", `{` + base + `,"mcpServers":{}}`, "unknown field"},
+		{"legacy top-level mcpServers rejected", `{` + base + `,"mcpServers":{}}`, "extensions.mcp"},
 		{"unknown provider field", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key","endpoint":"x"}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"modelId alias", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","modelId":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"unknown attachment field", `{` + base + `,"attachments":{"maxFileSize":12}}`, "unknown field"},

@@ -137,7 +137,7 @@ func Upgrade(ctx context.Context, dir string, transform func(json.RawMessage) (j
 	if data, err := os.ReadFile(filepath.Join(dir, markerFile)); err == nil {
 		version := strings.TrimSpace(string(data))
 		if version == Version {
-			return Report{AlreadyCurrent: true}, nil
+			return upgradeFormat4SessionPayloads(ctx, dir, transform)
 		}
 		if version == "2" {
 			if err := ensureNoLegacyGraphWork(ctx, filepath.Join(dir, legacyCheckpointFile)); err != nil {
@@ -321,4 +321,107 @@ func ensureNoLegacyGraphWork(ctx context.Context, path string) error {
 		return fmt.Errorf("execution storage contains %d active or paused task(s); finish or cancel them with the previous Lune version before upgrading; no state was changed", active)
 	}
 	return nil
+}
+
+func upgradeFormat4SessionPayloads(ctx context.Context, dir string, transform func(json.RawMessage) (json.RawMessage, error)) (Report, error) {
+	path := filepath.Join(dir, DatabaseFile)
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return Report{AlreadyCurrent: true}, nil
+	} else if err != nil {
+		return Report{}, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return Report{}, err
+	}
+	db.SetMaxOpenConns(1)
+	var hasSessions int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='sessions'`).Scan(&hasSessions); err != nil {
+		_ = db.Close()
+		return Report{}, err
+	}
+	if hasSessions == 0 {
+		_ = db.Close()
+		return Report{AlreadyCurrent: true}, nil
+	}
+	_ = db.Close()
+
+	store, err := session.Open(path)
+	if err != nil {
+		return Report{}, err
+	}
+	needs, err := store.NeedsSessionPayloadUpgrade(ctx, transform)
+	if err != nil {
+		_ = store.Close()
+		return Report{}, err
+	}
+	if !needs {
+		_ = store.Close()
+		return Report{AlreadyCurrent: true}, nil
+	}
+	if err := store.Close(); err != nil {
+		return Report{}, err
+	}
+
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		return Report{}, err
+	}
+	db.SetMaxOpenConns(1)
+	defer db.Close()
+	var locks []*session.FileLock
+	defer func() {
+		for _, l := range locks {
+			_ = l.Close()
+		}
+	}()
+	rows, err := db.QueryContext(ctx, `SELECT id FROM sessions`)
+	if err != nil {
+		return Report{}, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return Report{}, err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return Report{}, err
+	}
+	for _, id := range ids {
+		l, err := session.AcquireSessionLock(dir, id)
+		if err != nil {
+			return Report{}, err
+		}
+		locks = append(locks, l)
+	}
+	backup, err := os.MkdirTemp(dir, "upgrade-backup-")
+	if err != nil {
+		return Report{}, err
+	}
+	backupPath := filepath.Join(backup, DatabaseFile)
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, backupPath); err != nil {
+		return Report{}, fmt.Errorf("back up session storage: %w", err)
+	}
+	if err := os.Chmod(backupPath, 0600); err != nil {
+		return Report{}, err
+	}
+	if err := db.Close(); err != nil {
+		return Report{}, err
+	}
+	store, err = session.Open(path)
+	if err != nil {
+		return Report{BackupDirectory: backup}, err
+	}
+	defer store.Close()
+	if _, err := store.UpgradeSessionPayloads(ctx, transform); err != nil {
+		return Report{BackupDirectory: backup}, err
+	}
+	if err := store.Close(); err != nil {
+		return Report{BackupDirectory: backup}, err
+	}
+	return Report{BackupDirectory: backup}, nil
 }

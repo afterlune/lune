@@ -87,7 +87,7 @@ func main() {
 }
 ```
 
-The workspace supplies `config.json` for model profiles, project runtime settings, and tool configurations. Provider credentials and model profiles live under `models`; execution defaults live under `runtime`; attachment limits live under `attachments`; external tool servers live under `mcpServers`. `apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
+The workspace supplies `config.json` for model profiles, project runtime settings, and extension configurations. Provider credentials and model profiles live under `models`; kernel execution defaults live under `runtime`; attachment limits live under `attachments`; extension-owned settings live under `extensions` (for example `extensions.mcp`, `extensions.coding`, and `extensions.team`, decoded and validated by the corresponding extensions or `preset/coding`). `apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
 
 ```json
 {
@@ -113,7 +113,7 @@ The workspace supplies `config.json` for model profiles, project runtime setting
 }
 ```
 
-This grouped shape is required. Core rejects the previous flat config format. The complete reference, including `runtime`, `attachments`, `mcpServers`, and per-provider options, lives in [config.example.json](config.example.json); a provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
+This grouped shape is required. Core rejects the previous flat config format and moved legacy fields (run `lune migrate --config <path>` to migrate them into `extensions`). The complete reference, including `runtime`, `attachments`, `extensions`, and per-provider options, lives in [config.example.json](config.example.json); a provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
 
 For host registration, storage, approvals, MCP, and session behavior, see the [Go package documentation](https://pkg.go.dev/github.com/afterlune/lune/core) and [examples](examples/). For non-Go clients, see [Runtime Protocol v1](docs/runtime-protocol-v1.md).
 

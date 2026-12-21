@@ -1,6 +1,7 @@
 package coding
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/afterlune/lune/core"
@@ -73,6 +75,7 @@ type Runtime struct {
 	Team            *team.Runner
 
 	memoryDisabled bool
+	teamExplicit   bool
 	mu             sync.Mutex
 	mcpServers     map[string]mcp.ServerConfig
 }
@@ -167,6 +170,9 @@ func (r *Runtime) TeamConfig() team.Config {
 	if r == nil || r.Core == nil {
 		return team.Config{}
 	}
+	if r.Team != nil {
+		return r.Team.Config()
+	}
 	raw, ok := r.Core.ExtensionConfig(team.ConfigKey)
 	if !ok {
 		return team.Config{}
@@ -176,6 +182,136 @@ func (r *Runtime) TeamConfig() team.Config {
 		return team.Config{}
 	}
 	return cfg
+}
+
+func hasNonNullExtension(extensions map[string]json.RawMessage, key string) bool {
+	if len(extensions) == 0 {
+		return false
+	}
+	trimmed := bytes.TrimSpace(extensions[key])
+	return len(trimmed) > 0 && string(trimmed) != "null"
+}
+
+func modelProfileIDs(c *core.Core) []string {
+	if c == nil {
+		return nil
+	}
+	options := c.ListModelProfiles()
+	ids := make([]string, 0, len(options))
+	for _, opt := range options {
+		ids = append(ids, opt.Profile)
+	}
+	return ids
+}
+
+func modelOptionsMap(c *core.Core) map[string]core.ModelOption {
+	if c == nil {
+		return nil
+	}
+	options := c.ListModelProfiles()
+	out := make(map[string]core.ModelOption, len(options))
+	for _, opt := range options {
+		out[opt.Profile] = opt
+	}
+	return out
+}
+
+func extractAssistantText(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return ""
+	}
+	var items []struct {
+		Type    string `json:"type"`
+		Role    string `json:"role"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(trimmed, &items) == nil {
+		var parts []string
+		for _, item := range items {
+			if item.Role != "" && item.Role != "assistant" {
+				continue
+			}
+			for _, part := range item.Content {
+				if part.Text != "" {
+					parts = append(parts, part.Text)
+				}
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, "\n")
+		}
+	}
+	var direct string
+	if json.Unmarshal(trimmed, &direct) == nil {
+		return direct
+	}
+	return string(trimmed)
+}
+
+func coreTeamMemberRunner(c *core.Core) team.MemberRunner {
+	return func(ctx context.Context, mode string, assignment team.Assignment) (team.MemberResult, error) {
+		result := team.MemberResult{ID: assignment.ID, Model: assignment.Model, ContextMode: mode}
+		if c == nil {
+			return result, errors.New("core is unavailable")
+		}
+		identity := tool.CallIdentityFromContext(ctx)
+		var parentSettings core.SessionSettings
+		hasParent := false
+		if identity.SessionID != "" {
+			if parent, err := c.GetSession(ctx, identity.SessionID); err == nil {
+				parentSettings = parent.Settings
+				hasParent = true
+			}
+		}
+		var child core.Session
+		var err error
+		if mode == team.DispatchFork && identity.SessionID != "" {
+			child, err = c.ForkSession(ctx, identity.SessionID)
+		} else {
+			child, err = c.CreateSession(ctx, json.RawMessage("null"))
+		}
+		if err != nil {
+			return result, err
+		}
+		defer func() {
+			_ = c.DeleteSession(context.WithoutCancel(ctx), child.ID)
+		}()
+		settings := child.Settings
+		if assignment.Model != "" {
+			settings.ModelProfile = assignment.Model
+		}
+		if hasParent {
+			if sub, ok, subErr := team.ResolveSubagentRole(parentSettings, c.ProjectContextDefaults(), modelOptionsMap(c)); subErr == nil && ok {
+				if assignment.Model == "" && sub.Profile != "" {
+					settings.ModelProfile = sub.Profile
+					result.Model = sub.Profile
+				}
+				if sub.Effort != "" {
+					settings.ReasoningEffort = sub.Effort
+				}
+				result.Provider = sub.Provider
+			}
+		}
+		_ = c.SetSessionSettings(ctx, child.ID, settings)
+		input, err := core.NewTaskInput(assignment.Task)
+		if err != nil {
+			return result, err
+		}
+		res, err := c.RunTask(ctx, core.TaskRequest{
+			SessionID:              child.ID,
+			Input:                  input,
+			NoInteractiveDecisions: true,
+		})
+		if err != nil {
+			return result, err
+		}
+		result.Text = extractAssistantText(res.Response)
+		return result, nil
+	}
 }
 
 type commandScopeObserver struct {
@@ -296,20 +432,18 @@ func New(cfg Config) (*Runtime, error) {
 			mergedTools = append(mergedTools, reg)
 		}
 	}
-	var teamRunner *team.Runner
-	if cfg.TeamOptions != nil {
-		var teamErr error
-		teamRunner, teamErr = team.NewRunner(*cfg.TeamOptions)
-		if teamErr != nil {
+	var teamCfg team.Config
+	hasTeamConfig := false
+	if cfg.ProjectConfig != nil && hasNonNullExtension(cfg.ProjectConfig.Extensions, team.ConfigKey) {
+		teamCfg, err = TeamConfigFromProject(*cfg.ProjectConfig)
+		if err != nil {
 			if cmdMgr != nil {
 				_ = cmdMgr.Close(context.Background())
 			}
 			_ = toolset.Close(context.Background())
-			return nil, teamErr
+			return nil, err
 		}
-		if !overrideNames[team.ToolName] {
-			mergedTools = append(mergedTools, teamRunner.Registration())
-		}
+		hasTeamConfig = true
 	}
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools
@@ -367,11 +501,55 @@ func New(cfg Config) (*Runtime, error) {
 				toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
 			}
 		}
+		if cfg.ProjectConfig == nil {
+			if rawTeam, ok := c.ExtensionConfig(team.ConfigKey); ok && hasNonNullExtension(map[string]json.RawMessage{team.ConfigKey: rawTeam}, team.ConfigKey) {
+				if decoded, decErr := team.DecodeConfig(rawTeam); decErr == nil {
+					teamCfg = decoded
+					hasTeamConfig = true
+				}
+			}
+		}
 		if cfg.MCPServers == nil {
 			if rawMCP, ok := c.ExtensionConfig(mcp.ConfigKey); ok {
 				if decoded, decErr := mcp.DecodeServers(rawMCP, MCPToolOverridePolicy()); decErr == nil {
 					resolvedServers = mcp.ResolveServers(decoded, cfg.Memory.Disabled)
 				}
+			}
+		}
+	}
+
+	var teamRunner *team.Runner
+	teamExplicit := cfg.TeamOptions != nil
+	if teamExplicit || hasTeamConfig {
+		var opts team.Options
+		if cfg.TeamOptions != nil {
+			opts = *cfg.TeamOptions
+		}
+		if opts.MaxChildren == 0 {
+			opts.MaxChildren = teamCfg.MaxChildrenPerAgent
+		}
+		if opts.MaxDepth == 0 {
+			opts.MaxDepth = teamCfg.EffectiveDepth()
+		}
+		if opts.MaxParallel == 0 {
+			opts.MaxParallel = c.MaxParallelAgents()
+		}
+		if len(opts.Profiles) == 0 {
+			opts.Profiles = modelProfileIDs(c)
+		}
+		if !opts.AsyncDispatch && opts.RunMember == nil {
+			opts.RunMember = coreTeamMemberRunner(c)
+		}
+		var teamErr error
+		teamRunner, teamErr = team.NewRunner(opts)
+		if teamErr != nil {
+			_ = c.Close(context.Background())
+			return nil, teamErr
+		}
+		if !overrideNames[team.ToolName] {
+			if err := c.ReplaceToolGroup("lune.team", []tool.Registration{teamRunner.Registration()}); err != nil {
+				_ = c.Close(context.Background())
+				return nil, err
 			}
 		}
 	}
@@ -433,6 +611,7 @@ func New(cfg Config) (*Runtime, error) {
 		Goals:           goalMgr,
 		Team:            teamRunner,
 		memoryDisabled:  cfg.Memory.Disabled,
+		teamExplicit:    teamExplicit,
 		mcpServers:      mcp.CloneServers(resolvedServers),
 	}, nil
 }
@@ -669,6 +848,11 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	if err != nil {
 		return ReloadResult{}, err
 	}
+	teamCfg, err := TeamConfigFromProject(project)
+	if err != nil {
+		return ReloadResult{}, err
+	}
+	hasTeamConfig := hasNonNullExtension(project.Extensions, team.ConfigKey)
 	rawMCP, err := MCPServersFromProject(project)
 	if err != nil {
 		return ReloadResult{}, err
@@ -681,6 +865,48 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	if r.Toolset != nil {
 		r.Toolset.SetImageMaxBytes(project.Attachments.ImageMaxBytes())
 		r.Toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
+	}
+	profiles := modelProfileIDs(r.Core)
+	r.mu.Lock()
+	currentTeam := r.Team
+	teamExplicit := r.teamExplicit
+	r.mu.Unlock()
+	switch {
+	case currentTeam != nil && (teamExplicit || hasTeamConfig):
+		currentTeam.UpdateConfig(teamCfg, r.Core.MaxParallelAgents(), profiles)
+		_ = r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
+			return r.Core.ReplaceToolGroup("lune.team", []tool.Registration{currentTeam.Registration()})
+		})
+	case currentTeam == nil && hasTeamConfig:
+		_ = r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
+			runner, teamErr := team.NewRunner(team.Options{
+				Profiles:    profiles,
+				MaxChildren: teamCfg.MaxChildrenPerAgent,
+				MaxDepth:    teamCfg.EffectiveDepth(),
+				MaxParallel: r.Core.MaxParallelAgents(),
+				RunMember:   coreTeamMemberRunner(r.Core),
+			})
+			if teamErr != nil {
+				return teamErr
+			}
+			if err := r.Core.ReplaceToolGroup("lune.team", []tool.Registration{runner.Registration()}); err != nil {
+				return err
+			}
+			r.mu.Lock()
+			r.Team = runner
+			r.mu.Unlock()
+			return nil
+		})
+	case currentTeam != nil && !teamExplicit && !hasTeamConfig:
+		_ = r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
+			if err := r.Core.ReplaceToolGroup("lune.team", nil); err != nil {
+				return err
+			}
+			r.mu.Lock()
+			r.Team = nil
+			r.mu.Unlock()
+			return nil
+		})
 	}
 	if r.MCP == nil {
 		return res, nil

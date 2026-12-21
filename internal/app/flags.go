@@ -234,6 +234,7 @@ Usage:
   lune web [--workspace DIR] [--no-open]  Start the embedded local Web interface
   lune migrate --state-dir <directory>  Back up and upgrade old execution storage
   lune migrate --user-data              Copy old user settings and credentials to ~/.lune
+  lune migrate --config <path>          Move legacy config fields into extensions
 
 Flags:
   -C, --workspace <dir>      Set working directory (default: current directory)

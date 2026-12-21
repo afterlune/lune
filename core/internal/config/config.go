@@ -202,6 +202,41 @@ func Load(path string) (Config, error) {
 // load decodes and validates the project configuration. Hosts that provide
 // model settings or providers defer model-catalog validation until those
 // settings have been merged, while still validating project runtime settings.
+// CheckLegacyFields detects removed top-level/runtime fields that moved into
+// extensions and returns an actionable error pointing to lune migrate --config.
+func CheckLegacyFields(data []byte, path string) error {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil
+	}
+	var moved []string
+	if _, ok := top["mcpServers"]; ok {
+		moved = append(moved, "mcpServers -> extensions.mcp")
+	}
+	if rawRuntime, ok := top["runtime"]; ok {
+		var rt map[string]json.RawMessage
+		if json.Unmarshal(rawRuntime, &rt) == nil {
+			if _, ok := rt["maxTeamChildrenPerAgent"]; ok {
+				moved = append(moved, "runtime.maxTeamChildrenPerAgent -> extensions.team.maxChildrenPerAgent")
+			}
+			if _, ok := rt["maxTeamDepth"]; ok {
+				moved = append(moved, "runtime.maxTeamDepth -> extensions.team.maxDepth")
+			}
+			if _, ok := rt["commandOutputMaxLines"]; ok {
+				moved = append(moved, "runtime.commandOutputMaxLines -> extensions.coding.commandOutputMaxLines")
+			}
+		}
+	}
+	if len(moved) == 0 {
+		return nil
+	}
+	target := path
+	if strings.TrimSpace(target) == "" {
+		target = "<config.json>"
+	}
+	return fmt.Errorf("legacy config fields in %s moved to extensions (%s); run `lune migrate --config %s`", target, strings.Join(moved, ", "), target)
+}
+
 func load(path string, validateModelCatalog bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -217,6 +252,9 @@ func load(path string, validateModelCatalog bool) (Config, error) {
 	}
 	if _, nested := topLevel["runtime"]; !nested {
 		return Config{}, fmt.Errorf("decode %s: expected the grouped models/runtime config format; update it using config.example.json", path)
+	}
+	if err := CheckLegacyFields(data, path); err != nil {
+		return Config{}, err
 	}
 	project := DefaultProjectConfig()
 	project.Runtime.AutoCompactThreshold = 0

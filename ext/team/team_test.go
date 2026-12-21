@@ -61,3 +61,43 @@ func TestTeamRunnerAsyncDispatchSuspends(t *testing.T) {
 		t.Fatalf("unexpected suspend: %+v", suspend)
 	}
 }
+
+func TestTeamRunnerDefaultStoreDepthAndUpdateConfig(t *testing.T) {
+	var seenDepth int
+	r, err := NewRunner(Options{
+		Profiles:    []string{"fast"},
+		MaxChildren: 2,
+		MaxDepth:    1,
+		RunMember: func(ctx context.Context, mode string, a Assignment) (MemberResult, error) {
+			seenDepth = teamDepthFromContext(ctx)
+			return MemberResult{ID: a.ID, Model: a.Model, ContextMode: mode, Text: "ok"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{ExecutionID: "exec-d", InvocationID: "call-d"})
+	args := json.RawMessage(`{"mode":"task","tasks":[{"id":"a","model":"fast","task":"t1"}],"minimum_successes":null}`)
+	if res := r.Registration().Tool.Run(ctx, args); res.Err != nil {
+		t.Fatalf("depth 0 failed: %v", res.Err)
+	}
+	if seenDepth != 1 {
+		t.Fatalf("member saw depth %d, want 1", seenDepth)
+	}
+	if res := r.Registration().Tool.Run(withTeamDepth(ctx, 1), args); res.Err == nil || !strings.Contains(res.Err.Error(), "depth") {
+		t.Fatalf("expected depth limit error, got %v", res.Err)
+	}
+
+	r.UpdateConfig(Config{MaxChildrenPerAgent: 1, MaxDepth: 3}, 4, []string{"fast", "smart"})
+	if got := r.Config(); got.MaxChildrenPerAgent != 1 || got.MaxDepth != 3 {
+		t.Fatalf("Config() = %+v", got)
+	}
+	twoTasks := json.RawMessage(`{"mode":"task","tasks":[{"id":"a","model":"fast","task":"t1"},{"id":"b","model":"smart","task":"t2"}],"minimum_successes":null}`)
+	if res := r.Registration().Tool.Run(ctx, twoTasks); res.Err == nil || !strings.Contains(res.Err.Error(), "exceeds limit 1") {
+		t.Fatalf("expected updated maxChildren limit error, got %v", res.Err)
+	}
+	ctx2 := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{ExecutionID: "exec-d", InvocationID: "call-d2"})
+	if res := r.Registration().Tool.Run(withTeamDepth(ctx2, 2), args); res.Err != nil {
+		t.Fatalf("expected depth 2 allowed after UpdateConfig(MaxDepth=3), got %v", res.Err)
+	}
+}

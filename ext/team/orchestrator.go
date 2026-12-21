@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	core "github.com/afterlune/lune/core"
@@ -244,8 +245,26 @@ func ResolveSubagentRole(settings core.SessionSettings, defaults core.ContextDef
 // extension's Orchestrator role settings.
 type OrchestratorResolver struct{}
 
-// ValidateSessionSettings validates any Orchestrator configuration stored on settings.
+// ValidateSessionSettings validates any Orchestrator configuration stored on
+// settings and rejects any unknown non-null session extension keys.
 func (OrchestratorResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
+	if len(settings.Extensions) > 0 {
+		keys := make([]string, 0, len(settings.Extensions))
+		for key := range settings.Extensions {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			if key == OrchestratorSessionKey {
+				continue
+			}
+			trimmed := bytes.TrimSpace(settings.Extensions[key])
+			if len(trimmed) == 0 || string(trimmed) == "null" {
+				continue
+			}
+			return fmt.Errorf("unknown session extension %q", key)
+		}
+	}
 	orch, err := OrchestratorFromSession(settings)
 	if err != nil {
 		return err

@@ -22,7 +22,7 @@ func TestVersion3UpgradeRefusesActiveTasksAndPreservesSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data := json.RawMessage(`{"data_version":5,"history":[{"type":"message","role":"user","content":"keep me"}]}`)
+	data := json.RawMessage(`{"data_version":6,"history":[{"type":"message","role":"user","content":"keep me"}]}`)
 	if err := sessions.Create(t.Context(), session.Snapshot{ID: "saved", Workspace: "workspace", Data: data}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestOfflineUpgradeKeepsHistoryAndInvalidatesOldWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := json.RawMessage(`{"data_version":5,"history":[{"type":"message","role":"user","content":"keep history"}],"settings":{"model_profile":"main"},"session_usage":{"requests":42,"input":1000},"title":"Keep title","model_context":["old opaque context"],"model_context_key":"old"}`)
+	original := json.RawMessage(`{"data_version":5,"history":[{"type":"message","role":"user","content":"keep history"}],"settings":{"model_profile":"main","orchestrator":{"enabled":true,"auto_execute":true,"planning":{"profile":"p"},"execution":{"profile":"e"},"subagent":{"profile":"s"}}},"session_usage":{"requests":42,"input":1000},"title":"Keep title","model_context":["old opaque context"],"model_context_key":"old"}`)
 	if err := store.Create(t.Context(), session.Snapshot{ID: "saved", Workspace: "workspace", Data: original}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestOfflineUpgradeKeepsHistoryAndInvalidatesOldWork(t *testing.T) {
 	if err := json.Unmarshal(saved.Data, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.SessionUsage.Requests != 42 || decoded.SessionUsage.Input != 1000 || decoded.Title != "Keep title" || decoded.Settings.ModelProfile != "main" || len(decoded.History) == 0 || len(decoded.ModelContext) > 0 {
+	if decoded.DataVersion != core.CurrentSessionDataVersion || decoded.SessionUsage.Requests != 42 || decoded.SessionUsage.Input != 1000 || decoded.Title != "Keep title" || decoded.Settings.ModelProfile != "main" || len(decoded.History) == 0 || len(decoded.ModelContext) > 0 || !strings.Contains(string(decoded.Settings.Extensions["orchestrator"]), `"auto_execute":true`) {
 		t.Fatalf("upgraded data=%s", saved.Data)
 	}
 	result, found, err := store.TurnResult(t.Context(), "saved", "e")
@@ -194,5 +194,61 @@ func TestOfflineUpgradeRollbackAndRetry(t *testing.T) {
 	_ = store.Close()
 	if _, err := stateformat.Upgrade(context.Background(), dir, core.MigrateSessionPayload); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOfflineUpgradeFormat4MigratesV5SessionsInLuneDB(t *testing.T) {
+	dir := t.TempDir()
+	// Initialize a format-4 directory containing lune.db.
+	lock, err := stateformat.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+	path := filepath.Join(dir, stateformat.DatabaseFile)
+	store, err := session.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v5 := json.RawMessage(`{"data_version":5,"history":[{"type":"message","role":"user","content":"hi"}],"settings":{"model_profile":"main","orchestrator":{"enabled":true,"auto_execute":true,"planning":{"profile":"plan"}}}}`)
+	v6 := json.RawMessage(`{"data_version":6,"history":[{"type":"message","role":"user","content":"current"}],"settings":{"model_profile":"main"},"model_context":["keep me"],"model_context_key":"k"}`)
+	if err := store.Create(t.Context(), session.Snapshot{ID: "old-v5", Workspace: "ws", Data: v5}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(t.Context(), session.Snapshot{ID: "cur-v6", Workspace: "ws", Data: v6}); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
+
+	report, err := stateformat.Upgrade(t.Context(), dir, core.MigrateSessionPayload)
+	if err != nil || report.AlreadyCurrent || report.BackupDirectory == "" {
+		t.Fatalf("format-4 upgrade = %+v, err=%v", report, err)
+	}
+	store, err = session.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	gotOld, err := store.Get(t.Context(), "old-v5", "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decodedOld core.Session
+	if err := json.Unmarshal(gotOld.Data, &decodedOld); err != nil {
+		t.Fatal(err)
+	}
+	if decodedOld.DataVersion != core.CurrentSessionDataVersion || !strings.Contains(string(decodedOld.Settings.Extensions["orchestrator"]), `"profile":"plan"`) {
+		t.Fatalf("migrated v5 = %s", gotOld.Data)
+	}
+	gotCur, err := store.Get(t.Context(), "cur-v6", "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotCur.Data) != string(v6) {
+		t.Fatalf("already-current v6 session was rewritten: %s", gotCur.Data)
+	}
+	again, err := stateformat.Upgrade(t.Context(), dir, core.MigrateSessionPayload)
+	if err != nil || !again.AlreadyCurrent {
+		t.Fatalf("repeat format-4 upgrade = %+v, err=%v", again, err)
 	}
 }

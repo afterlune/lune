@@ -11,12 +11,28 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
+	graphmemory "github.com/afterlune/luneGraph/checkpoint/memory"
 )
+
+type teamDepthContextKey struct{}
+
+func teamDepthFromContext(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	depth, _ := ctx.Value(teamDepthContextKey{}).(int)
+	return depth
+}
+
+func withTeamDepth(ctx context.Context, depth int) context.Context {
+	return context.WithValue(ctx, teamDepthContextKey{}, depth)
+}
 
 const (
 	// ToolName is the declared model-visible tool name.
@@ -63,6 +79,7 @@ type MemberRunner func(ctx context.Context, mode string, assignment Assignment) 
 type Options struct {
 	Profiles          []string
 	MaxChildren       int
+	MaxDepth          int
 	MaxParallel       int
 	AsyncDispatch     bool
 	Store             graph.Store[graphState]
@@ -80,12 +97,21 @@ type graphState struct {
 
 // Runner owns an independent luneGraph fan-out/join workflow for delegate_team.
 type Runner struct {
+	mu       sync.RWMutex
 	opts     Options
 	compiled *graph.Runner[graphState]
 }
 
 // NewRunner compiles the standalone team fan-out/join luneGraph workflow.
 func NewRunner(opts Options) (*Runner, error) {
+	if opts.Store == nil && !opts.AsyncDispatch {
+		memStore, err := graphmemory.New[graphState](graph.JSONClone[graphState])
+		if err != nil {
+			return nil, fmt.Errorf("create team graph store: %w", err)
+		}
+		opts.Store = memStore
+	}
+	opts.Profiles = append([]string(nil), opts.Profiles...)
 	r := &Runner{opts: opts}
 	wf := graph.New[graphState]("dispatch")
 	if err := wf.AddNode(graph.NodeSpec[graphState]{
@@ -111,7 +137,10 @@ func NewRunner(opts Options) (*Runner, error) {
 		Name:    "worker",
 		OnError: graph.FailInvocation,
 		Run: func(ctx context.Context, _ graph.CallInfo, state graphState) (graph.Transition[graphState], error) {
-			if r.opts.RunMember == nil {
+			r.mu.RLock()
+			runMember := r.opts.RunMember
+			r.mu.RUnlock()
+			if runMember == nil {
 				state.Result = MemberResult{
 					ID:          state.Assignment.ID,
 					Model:       state.Assignment.Model,
@@ -120,7 +149,7 @@ func NewRunner(opts Options) (*Runner, error) {
 				}
 				return graph.CompleteBranch(state), nil
 			}
-			res, err := r.opts.RunMember(ctx, state.Mode, state.Assignment)
+			res, err := runMember(withTeamDepth(ctx, teamDepthFromContext(ctx)+1), state.Mode, state.Assignment)
 			if err != nil {
 				res = MemberResult{
 					ID:          state.Assignment.ID,
@@ -204,9 +233,41 @@ func RunID(executionID, callID string) string {
 	return "team:" + executionID + ":" + callID
 }
 
+// Config returns the active team limits for this runner.
+func (r *Runner) Config() Config {
+	if r == nil {
+		return Config{}
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return Config{
+		MaxChildrenPerAgent: r.opts.MaxChildren,
+		MaxDepth:            r.opts.MaxDepth,
+	}
+}
+
+// UpdateConfig atomically updates team limits, parallelism, and selectable profiles.
+func (r *Runner) UpdateConfig(cfg Config, maxParallel int, profiles []string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.opts.MaxChildren = cfg.MaxChildrenPerAgent
+	r.opts.MaxDepth = cfg.MaxDepth
+	if maxParallel >= 0 {
+		r.opts.MaxParallel = maxParallel
+	}
+	if profiles != nil {
+		r.opts.Profiles = append([]string(nil), profiles...)
+	}
+	r.mu.Unlock()
+}
+
 // ToolDefinition returns the byte-stable delegate_team tool definition.
 func (r *Runner) ToolDefinition() publictool.Definition {
+	r.mu.RLock()
 	profileIDs := append([]string(nil), r.opts.Profiles...)
+	r.mu.RUnlock()
 	sort.Strings(profileIDs)
 	parameters, _ := json.Marshal(map[string]any{
 		"type": "object",
@@ -276,8 +337,12 @@ func (r *Runner) ParseAssignments(raw json.RawMessage) (mode string, tasks []Ass
 	if len(req.Tasks) == 0 {
 		return "", nil, 0, errors.New("tasks must not be empty")
 	}
-	if r.opts.MaxChildren > 0 && len(req.Tasks) > r.opts.MaxChildren {
-		return "", nil, 0, fmt.Errorf("team size %d exceeds limit %d", len(req.Tasks), r.opts.MaxChildren)
+	r.mu.RLock()
+	maxChildren := r.opts.MaxChildren
+	defaultMinSuccess := r.opts.DefaultMinSuccess
+	r.mu.RUnlock()
+	if maxChildren > 0 && len(req.Tasks) > maxChildren {
+		return "", nil, 0, fmt.Errorf("team size %d exceeds limit %d", len(req.Tasks), maxChildren)
 	}
 	seen := make(map[string]bool, len(req.Tasks))
 	for i := range req.Tasks {
@@ -290,7 +355,7 @@ func (r *Runner) ParseAssignments(raw json.RawMessage) (mode string, tasks []Ass
 			return "", nil, 0, errors.New("team task description must not be empty")
 		}
 	}
-	minSuccess = r.opts.DefaultMinSuccess
+	minSuccess = defaultMinSuccess
 	if req.MinimumSuccesses != nil {
 		minSuccess = *req.MinimumSuccesses
 	}
@@ -321,13 +386,26 @@ func (t teamTool) Run(ctx context.Context, args json.RawMessage) publictool.Resu
 	if err != nil {
 		return publictool.Result{Err: err}
 	}
+	t.runner.mu.RLock()
+	asyncDispatch := t.runner.opts.AsyncDispatch
+	store := t.runner.opts.Store
+	maxParallel := t.runner.opts.MaxParallel
+	maxDepth := t.runner.opts.MaxDepth
+	t.runner.mu.RUnlock()
+	effectiveDepth := maxDepth
+	if effectiveDepth <= 0 {
+		effectiveDepth = DefaultMaxDepth
+	}
+	if depth := teamDepthFromContext(ctx); depth >= effectiveDepth {
+		return publictool.Result{Err: fmt.Errorf("team delegation depth %d exceeds limit %d", depth+1, effectiveDepth)}
+	}
 	identity := publictool.CallIdentityFromContext(ctx)
 	callID := publictool.InvocationID(ctx)
 	if callID == "" {
 		callID = "team-call"
 	}
 	runID := RunID(identity.ExecutionID, callID)
-	if t.runner.opts.AsyncDispatch {
+	if asyncDispatch {
 		meta, _ := json.Marshal(DispatchRequest{
 			DispatchID:       runID,
 			ExecutionID:      identity.ExecutionID,
@@ -345,12 +423,11 @@ func (t teamTool) Run(ctx context.Context, args json.RawMessage) publictool.Resu
 			},
 		}
 	}
-	store := t.runner.opts.Store
 	if store == nil {
 		return publictool.Result{Err: errors.New("team graph store is unavailable")}
 	}
 	_, res, err := t.runner.compiled.Start(ctx, runID, graphState{Mode: mode, Tasks: tasks}, store, graph.Options{
-		MaxConcurrency: t.runner.opts.MaxParallel,
+		MaxConcurrency: maxParallel,
 	})
 	if err != nil {
 		return publictool.Result{Err: err}

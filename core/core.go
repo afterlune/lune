@@ -127,6 +127,12 @@ func MigrateSessionPayload(data json.RawMessage) (json.RawMessage, error) {
 	return coreruntime.MigrateSessionPayload(data)
 }
 
+// CheckLegacyProjectConfig rejects removed top-level/runtime config fields that
+// moved into extensions and reports their target locations.
+func CheckLegacyProjectConfig(data []byte, path string) error {
+	return projectconfig.CheckLegacyFields(data, path)
+}
+
 // Lifecycle
 
 func (c *Core) Close(ctx context.Context) error {
