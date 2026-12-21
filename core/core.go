@@ -48,6 +48,9 @@ func New(config Config) (*Core, error) {
 	}
 	internalCfg := coreruntime.Config{
 		Workspace:                 config.Workspace,
+		WorkspaceIdentity:         config.WorkspaceIdentity,
+		WorkspaceIdentityResolver: config.WorkspaceIdentityResolver,
+		OnWorkspaceRebind:         config.OnWorkspaceRebind,
 		StateDir:                  config.StateDir,
 		ExclusiveState:            config.ExclusiveState,
 		Logger:                    config.Logger,
@@ -121,18 +124,6 @@ func ParseTaskInput(line string) (TaskInput, error) {
 	return TaskInput{Raw: in.Raw}, wrapError(err)
 }
 
-// MigrateSessionPayload upgrades a persisted session JSON payload to the
-// current Core session format for use with offline storage upgraders.
-func MigrateSessionPayload(data json.RawMessage) (json.RawMessage, error) {
-	return coreruntime.MigrateSessionPayload(data)
-}
-
-// CheckLegacyProjectConfig rejects removed top-level/runtime config fields that
-// moved into extensions and reports their target locations.
-func CheckLegacyProjectConfig(data []byte, path string) error {
-	return projectconfig.CheckLegacyFields(data, path)
-}
-
 // Lifecycle
 
 func (c *Core) Close(ctx context.Context) error {
@@ -163,6 +154,23 @@ func (c *Core) Workspace() string {
 		return ""
 	}
 	return c.impl.Workspace()
+}
+
+// StateDir returns the workspace state directory configured for this Core.
+func (c *Core) StateDir() string {
+	if c == nil || c.impl == nil {
+		return ""
+	}
+	return c.impl.StateDir()
+}
+
+// WorkspaceIdentity returns the opaque host-provided identifier captured for
+// this Core's workspace, or "" when none is configured.
+func (c *Core) WorkspaceIdentity() string {
+	if c == nil || c.impl == nil {
+		return ""
+	}
+	return c.impl.WorkspaceIdentity()
 }
 
 func (c *Core) Diagnostics() []ExtensionDiagnostic {
@@ -402,6 +410,16 @@ func (c *Core) DeleteSession(ctx context.Context, sessionID string) error {
 		return errors.New("core is nil")
 	}
 	return wrapError(c.impl.DeleteSession(ctx, sessionID))
+}
+
+// RebindSession binds an idle session to the current workspace directory
+// identity while clearing persisted approvals, path grants, and provider context.
+func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, error) {
+	if c == nil || c.impl == nil {
+		return Session{}, errors.New("core is nil")
+	}
+	saved, err := c.impl.RebindSession(ctx, sessionID)
+	return fromInternalSession(saved), wrapError(err)
 }
 
 func (c *Core) ForkSession(ctx context.Context, sessionID string) (Session, error) {

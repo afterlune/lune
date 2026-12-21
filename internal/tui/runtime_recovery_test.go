@@ -1,6 +1,7 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -99,7 +100,7 @@ func TestSessionsCommandAndResumeGeneratedTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -261,7 +262,7 @@ func TestRewindPreviewAndRestoration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -329,7 +330,7 @@ func TestInterruptCheckpointCardAndBanner(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -554,7 +555,7 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace})
+	client, err := core.New(core.Config{Workspace: workspace, StateDir: t.TempDir(), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -606,9 +607,12 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 			t.Fatalf("task completion must not claim inferred step completion: %s", entry.Text)
 		}
 	}
-	files, err := os.ReadDir(filepath.Join(m.workspace, ".lune", "plans"))
+	files, err := os.ReadDir(filepath.Join(client.StateDir(), "plans"))
 	if err != nil || len(files) != 1 {
-		t.Fatalf("approved plan must remain archived: %v", err)
+		t.Fatalf("approved plan must remain archived under stateDir: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(m.workspace, ".lune")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .lune directory created in workspace: %v", err)
 	}
 }
 

@@ -28,7 +28,6 @@ if (-not $env:LOCALAPPDATA -or -not $env:USERPROFILE) {
 
 $releases = 'https://github.com/afterlune/lune/releases'
 $bin = Join-Path $env:LOCALAPPDATA 'Programs\lune\bin'
-$migrateUserData = $false
 $lock = Join-Path $bin '.lune-install.lock'
 $stage = Join-Path $bin ('.lune-install-' + [Guid]::NewGuid().ToString('N'))
 $configTemp = $null
@@ -77,31 +76,22 @@ try {
         }
     }
 
-    $layout = Join-Path $files 'user-data-layout'
-    if ((Test-Path -LiteralPath $layout -PathType Leaf) -and ([IO.File]::ReadAllText($layout).Trim() -eq 'home-dot-lune')) {
-        $configDirectory = Join-Path $env:USERPROFILE '.lune'
-        $config = Join-Path $configDirectory 'config.json'
-        if ($env:APPDATA -and -not (Test-Path -LiteralPath $config -PathType Leaf)) {
-            $legacy = Join-Path $env:APPDATA 'lune'
-            foreach ($name in @('config.json', 'settings.db', 'logs', 'model-credentials')) {
-                if (Test-Path -LiteralPath (Join-Path $legacy $name)) {
-                    $migrateUserData = $true
-                    break
-                }
-            }
-        }
-    } else {
-        if (-not $env:APPDATA) {
-            throw 'APPDATA is required by this older release.'
-        }
-        $configDirectory = Join-Path $env:APPDATA 'lune'
-        $config = Join-Path $configDirectory 'config.json'
-    }
+    $configDirectory = Join-Path $env:USERPROFILE '.lune'
+    $config = Join-Path $configDirectory 'config.json'
     if (Test-Path -LiteralPath $config) {
         if (-not (Test-Path -LiteralPath $config -PathType Leaf)) {
             throw "$config is not a file."
         }
-    } elseif (-not $migrateUserData) {
+    } else {
+        if ($env:APPDATA) {
+            $legacyConfig = Join-Path $env:APPDATA 'lune'
+            foreach ($legacyEntry in @('config.json', 'settings.db', 'logs', 'model-credentials')) {
+                $legacyTarget = Join-Path $legacyConfig $legacyEntry
+                if (Test-Path -LiteralPath $legacyTarget) {
+                    throw "Legacy user data found at $legacyTarget; Lune now uses $configDirectory and legacy locations are not supported or migrated. Remove or archive $legacyConfig before installing."
+                }
+            }
+        }
         New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
         $configTemp = Join-Path $configDirectory ('.lune-config-' + [Guid]::NewGuid().ToString('N'))
         [IO.File]::Copy((Join-Path $files 'config.example.json'), $configTemp)
@@ -162,9 +152,6 @@ try {
 
 Write-Output "Installed Lune ${version}: $(Join-Path $bin 'lune.exe')"
 Write-Output "User configuration: $config"
-if ($migrateUserData) {
-    Write-Output "Existing Lune data found. Close Lune, then run lune migrate --user-data."
-}
 try {
     Add-LuneToPath $bin
 } catch {

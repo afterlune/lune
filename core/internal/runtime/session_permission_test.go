@@ -7,20 +7,6 @@ import (
 	"testing"
 )
 
-func TestMigrateLegacyPermissionMode(t *testing.T) {
-	for raw, want := range map[string]string{
-		"auto":        "workspace",
-		"read-only":   "read-only",
-		"workspace":   "workspace",
-		"full-access": "full-access",
-		"":            "",
-	} {
-		if got := migrateLegacyPermissionMode(raw); got != want {
-			t.Fatalf("migrateLegacyPermissionMode(%q) = %q, want %q", raw, got, want)
-		}
-	}
-}
-
 func TestCapPermissionMode(t *testing.T) {
 	if got, err := (&Core{}).capPermissionMode(PermissionFullAccess, PermissionWorkspace); err != nil || got != PermissionWorkspace {
 		t.Fatalf("full-access capped at workspace = %q", got)

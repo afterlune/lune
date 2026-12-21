@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -27,13 +28,14 @@ func (r *Toolset) ReadWorkspaceFile(ctx context.Context, relativePath string, ma
 	r.mu.RLock()
 	identity := r.workspaceRoot
 	r.mu.RUnlock()
-	if identity == nil || identity.root == nil {
+	root := identity.currentRoot()
+	if root == nil {
 		return nil, errors.New("workspace root is unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	file, err := identity.root.Open(filepath.FromSlash(relative))
+	file, err := root.Open(filepath.FromSlash(relative))
 	if err != nil {
 		return nil, fmt.Errorf("open workspace file %q: %w", relative, err)
 	}
@@ -71,18 +73,18 @@ func (r *Toolset) WorkspaceResolvedFilePath(ctx context.Context, relativePath st
 	if err != nil {
 		return "", err
 	}
-	identity, err := r.pinnedWorkspaceRoot()
+	root, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	resolved, err := resolveWorkspacePathAtRoot(identity.root.Name(), filepath.FromSlash(relative), mustExist)
+	resolved, err := resolveWorkspacePathAtRoot(root.Name(), filepath.FromSlash(relative), mustExist)
 	if err != nil {
 		return "", err
 	}
-	resolved, err = rootRelativePath(identity.root, resolved)
+	resolved, err = rootRelativePath(root, resolved)
 	if err != nil {
 		return "", err
 	}
@@ -102,18 +104,18 @@ func (r *Toolset) WorkspaceResolvedEntryPath(ctx context.Context, relativePath s
 	if err != nil {
 		return "", false, err
 	}
-	identity, err := r.pinnedWorkspaceRoot()
+	root, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return "", false, err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
-	resolved, info, err := resolveWorkspaceEntryAtRoot(identity.root.Name(), filepath.FromSlash(relative))
+	resolved, info, err := resolveWorkspaceEntryAtRoot(root.Name(), filepath.FromSlash(relative))
 	if err != nil {
 		return "", false, err
 	}
-	resolved, err = rootRelativePath(identity.root, resolved)
+	resolved, err = rootRelativePath(root, resolved)
 	if err != nil {
 		return "", false, err
 	}
@@ -134,14 +136,14 @@ func (r *Toolset) WorkspaceInstructionDirectories(ctx context.Context, relativeP
 	if err != nil {
 		return nil, err
 	}
-	identity, err := r.pinnedWorkspaceRoot()
+	root, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	info, err := identity.root.Stat(filepath.FromSlash(relative))
+	info, err := root.Stat(filepath.FromSlash(relative))
 	if err != nil {
 		return nil, fmt.Errorf("stat workspace path %q: %w", relative, err)
 	}
@@ -150,7 +152,7 @@ func (r *Toolset) WorkspaceInstructionDirectories(ctx context.Context, relativeP
 	}
 	var directories []string
 	seen := make(map[string]struct{})
-	err = walkWorkspaceFrom(ctx, identity.root.FS(), relative, func(name string, entry fs.DirEntry) error {
+	err = walkWorkspaceFrom(ctx, root.FS(), relative, func(name string, entry fs.DirEntry) error {
 		if entry.Name() != "AGENTS.md" {
 			return nil
 		}
@@ -177,14 +179,14 @@ func (r *Toolset) WorkspaceGlobDirectories(ctx context.Context, rawPattern strin
 	if err != nil {
 		return nil, err
 	}
-	identity, err := r.pinnedWorkspaceRoot()
+	root, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return nil, err
 	}
 	var directories []string
 	seen := make(map[string]struct{})
 	matches := 0
-	err = walkWorkspace(ctx, identity.root, func(name string, entry fs.DirEntry) error {
+	err = walkWorkspace(ctx, root, func(name string, entry fs.DirEntry) error {
 		if name == "." || !globMatches(pattern, filepath.ToSlash(name)) {
 			return nil
 		}
@@ -215,14 +217,15 @@ func (r *Toolset) WorkspaceGlobDirectories(ctx context.Context, rawPattern strin
 	return directories, nil
 }
 
-func (r *Toolset) pinnedWorkspaceRoot() (*workspaceIdentity, error) {
+func (r *Toolset) pinnedWorkspaceRoot() (*os.Root, error) {
 	r.mu.RLock()
 	identity := r.workspaceRoot
 	r.mu.RUnlock()
-	if identity == nil || identity.root == nil {
+	root := identity.currentRoot()
+	if root == nil {
 		return nil, errors.New("workspace root is unavailable")
 	}
-	return identity, nil
+	return root, nil
 }
 
 func cleanWorkspaceRelativePath(value string, allowDot bool) (string, error) {

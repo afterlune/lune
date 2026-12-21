@@ -114,26 +114,29 @@ func TestValidateExtensionsRequiresRegisteredValidator(t *testing.T) {
 	}
 }
 
-func TestLoadReportsLegacyFieldsWithMigrationHint(t *testing.T) {
-	path := writeConfig(t, `{
-		"models": {"providers": {}, "profiles": {}, "defaultProfile": ""},
-		"runtime": {"maxTeamChildrenPerAgent": 3, "maxTeamDepth": 2, "commandOutputMaxLines": 200},
-		"mcpServers": {"docs": {"transport": "stdio", "command": "docs-mcp"}}
-	}`)
-	_, err := Load(path)
-	if err == nil {
-		t.Fatal("expected legacy config fields error")
-	}
-	for _, want := range []string{
-		"mcpServers -> extensions.mcp",
-		"runtime.maxTeamChildrenPerAgent -> extensions.team.maxChildrenPerAgent",
-		"runtime.maxTeamDepth -> extensions.team.maxDepth",
-		"runtime.commandOutputMaxLines -> extensions.coding.commandOutputMaxLines",
-		"lune migrate --config",
+func TestLoadRejectsUnknownFields(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "top-level mcpServers",
+			body: `{"models":{"providers":{},"profiles":{},"defaultProfile":""},"runtime":{},"mcpServers":{"docs":{"transport":"stdio","command":"docs-mcp"}}}`,
+			want: "mcpServers",
+		},
+		{
+			name: "runtime maxTeamDepth",
+			body: `{"models":{"providers":{},"profiles":{},"defaultProfile":""},"runtime":{"maxTeamDepth":2}}`,
+			want: "maxTeamDepth",
+		},
 	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q missing %q", err.Error(), want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, tc.body))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load() error = %v, want unknown field %q", err, tc.want)
+			}
+		})
 	}
 }
 
@@ -183,7 +186,7 @@ func TestLoadRejectsUnknownAndInvalidFields(t *testing.T) {
 		want string
 	}{
 		{"unknown top-level", `{` + base + `,"mispelled":true}`, "unknown field"},
-		{"legacy top-level mcpServers rejected", `{` + base + `,"mcpServers":{}}`, "extensions.mcp"},
+		{"legacy top-level mcpServers rejected", `{` + base + `,"mcpServers":{}}`, "unknown field"},
 		{"unknown provider field", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key","endpoint":"x"}},"profiles":{"lead":{"provider":"deepseek","model":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"modelId alias", `{"models":{"providers":{"deepseek":{"protocol":"responses","baseURL":"https://example.com","apiKey":"key"}},"profiles":{"lead":{"provider":"deepseek","modelId":"m"}},"defaultProfile":"lead"},"runtime":{}}`, "unknown field"},
 		{"unknown attachment field", `{` + base + `,"attachments":{"maxFileSize":12}}`, "unknown field"},

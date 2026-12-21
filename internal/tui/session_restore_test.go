@@ -196,7 +196,7 @@ func TestLongSessionRestoreStartsAtSnapshotCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(client.Workspace(), ".lune", "lune.db"))
+	db, err := sql.Open("sqlite", filepath.Join(client.StateDir(), "lune.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

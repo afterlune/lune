@@ -49,7 +49,7 @@ const (
 	DefaultAttachmentMaxFiles      = 5
 	DefaultAttachmentMaxFileBytes  = int64(10 << 20)
 	DefaultAttachmentMaxTotalBytes = int64(20 << 20)
-	CurrentSessionDataVersion      = 6
+	CurrentSessionDataVersion      = 7
 )
 
 // EventKind identifies the kind of runtime event emitted on a session stream.
@@ -154,6 +154,7 @@ var (
 	ErrToolRecoveryRetryNotAllowed = coreruntime.ErrToolRecoveryRetryNotAllowed
 	ErrLeaseLost                   = storage.ErrLeaseLost
 	ErrGraphUpgradeRequired        = storage.ErrGraphUpgradeRequired
+	ErrWorkspaceIdentityMismatch   = coreruntime.ErrWorkspaceIdentityMismatch
 )
 
 // Public subpackage re-exports (all stable public contracts).
@@ -224,6 +225,9 @@ type SessionSettingsResolver interface {
 // Config constructs an embedded Core runtime.
 type Config struct {
 	Workspace                 string
+	WorkspaceIdentity         string
+	WorkspaceIdentityResolver func() (string, error)
+	OnWorkspaceRebind         func(context.Context) error
 	StateDir                  string
 	ExclusiveState            bool
 	Logger                    *slog.Logger
@@ -566,6 +570,7 @@ type ModelOption struct {
 type Session struct {
 	ID                 string                       `json:"id"`
 	Workspace          string                       `json:"workspace"`
+	WorkspaceIdentity  string                       `json:"workspace_identity,omitempty"`
 	UpdatedAt          time.Time                    `json:"updated_at"`
 	DataVersion        int                          `json:"data_version"`
 	Title              string                       `json:"title"`

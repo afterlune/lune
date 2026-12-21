@@ -169,6 +169,7 @@ func TestQuestionAnswerAcknowledgementSurvivesDelayedPauseEvents(t *testing.T) {
 func TestQuestionDraftPersistsAcrossRuntimeReopen(t *testing.T) {
 	provider := &questionResumeProvider{started: make(chan struct{}), release: make(chan struct{})}
 	client, err := core.New(core.Config{
+		ProtocolAdapters: modeladapters.Adapters(),
 		Workspace: t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
 			Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
@@ -222,6 +223,7 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 	provider := &questionResumeProvider{started: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(provider.release) })
 	client, err := core.New(core.Config{
+		ProtocolAdapters: modeladapters.Adapters(),
 		Workspace: t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
 			Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
@@ -360,7 +362,7 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 
 func TestDelegationFooterUsesEffectiveLimits(t *testing.T) {
 	workspace := t.TempDir()
-	config := `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"https://example.invalid","apiKey":"test"}},"profiles":{"main":{"provider":"host","model":"test"}},"defaultProfile":"main"},"runtime":{"maxParallelAgents":0,"maxTeamChildrenPerAgent":0}}`
+	config := `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"https://example.invalid","apiKey":"test"}},"profiles":{"main":{"provider":"host","model":"test"}},"defaultProfile":"main"},"runtime":{"maxParallelAgents":0}}`
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}

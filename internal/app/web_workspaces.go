@@ -22,6 +22,7 @@ import (
 	modeladapters "github.com/afterlune/lune/adapters/model"
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/rpc/runtimehost"
 	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/ext/team"
@@ -225,9 +226,15 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		return core.Workspace{}, nil, errWebConfigRequired
 	}
 
-	stateDir := filepath.Join(canonical, ".lune")
+	if err := codingworkspace.CheckNoLegacyWorkspaceState(canonical); err != nil {
+		return core.Workspace{}, nil, err
+	}
+	stateDir, err := codingworkspace.StateDir(canonical)
+	if err != nil {
+		return core.Workspace{}, nil, err
+	}
 	if stateInfo, lstatErr := os.Lstat(stateDir); lstatErr == nil && (!stateInfo.IsDir() || stateInfo.Mode()&os.ModeSymlink != 0) {
-		return core.Workspace{}, nil, errors.New(".lune must be a real directory in the workspace")
+		return core.Workspace{}, nil, errors.New("workspace state directory must be a real directory")
 	} else if lstatErr != nil && !errors.Is(lstatErr, os.ErrNotExist) {
 		return core.Workspace{}, nil, lstatErr
 	}
@@ -690,13 +697,14 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 		s.mu.Unlock()
 		return false, false, nil, reloadErr
 	}
+	pendingUpdate := res.MCPPending || res.TeamPending
 	s.mu.Lock()
 	entry.project = nextProject
-	entry.mcpPending = res.MCPPending
-	entry.stale = res.MCPPending
+	entry.mcpPending = pendingUpdate
+	entry.stale = pendingUpdate
 	entry.reloadError = strings.Join(res.MCPWarnings, "; ")
 	s.mu.Unlock()
-	return true, res.MCPPending, res.MCPWarnings, nil
+	return true, pendingUpdate, res.MCPWarnings, nil
 }
 
 type webWorkspaceReloadError struct {

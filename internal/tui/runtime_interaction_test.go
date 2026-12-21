@@ -1,6 +1,7 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"encoding/json"
 	"errors"
@@ -740,6 +741,7 @@ func TestEscKeepsQueueCancellationSeparateFromRunningTaskInterrupt(t *testing.T)
 	}
 	provider := &interruptibleTUIProvider{started: make(chan struct{}, 1)}
 	client, err := core.New(core.Config{
+		ProtocolAdapters: modeladapters.Adapters(),
 		Workspace: workspace, StateDir: filepath.Join(workspace, ".lune"), ModelProviders: map[string]publicmodel.Provider{"host": provider},
 	})
 	if err != nil {

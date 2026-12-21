@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 
-	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/adapters/storage/sqlite"
-	"github.com/afterlune/lune/internal/settings"
+	core "github.com/afterlune/lune/core"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/internal/terminaltext"
 )
 
@@ -37,59 +37,108 @@ func Local(ctx context.Context, client *core.Core) ([]core.Session, error) {
 }
 
 func List(ctx context.Context, current string, all bool) ([]core.Session, int, error) {
-	paths := []string{current}
-	if all {
-		store, err := settings.OpenUser()
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	if !all {
+		canonical, err := codingworkspace.CanonicalPath(current)
 		if err != nil {
 			return nil, 0, err
 		}
-		paths, err = store.KnownWorkspaces(ctx, current)
-		store.Close()
+		stateDir, err := codingworkspace.StateDir(canonical)
 		if err != nil {
 			return nil, 0, err
+		}
+		dbPath := filepath.Join(stateDir, sqlite.DatabaseFile)
+		if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+			return nil, 0, nil
+		}
+		entries, err := sqlite.ReadSessionIndex(ctx, dbPath, canonical)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
+			return nil, 1, nil
+		}
+		items := make([]core.Session, 0, len(entries))
+		for _, e := range entries {
+			items = append(items, core.Session{Workspace: canonical, ID: e.ID, Title: e.Title, UpdatedAt: e.UpdatedAt})
+		}
+		sortSessions(items)
+		return items, 0, nil
+	}
+
+	root, err := codingworkspace.WorkspacesRootDir()
+	if err != nil {
+		return nil, 0, err
+	}
+	dirEntries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	var dbPaths []string
+	for _, entry := range dirEntries {
+		if !entry.IsDir() {
+			continue
+		}
+		dbPath := filepath.Join(root, entry.Name(), sqlite.DatabaseFile)
+		if info, statErr := os.Stat(dbPath); statErr == nil && !info.IsDir() {
+			dbPaths = append(dbPaths, dbPath)
 		}
 	}
-	return collect(ctx, paths)
+	return collectAllDBs(ctx, dbPaths)
 }
 
-func collect(ctx context.Context, paths []string) ([]core.Session, int, error) {
+func collectAllDBs(ctx context.Context, dbPaths []string) ([]core.Session, int, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(dbPaths) == 0 {
+		return nil, 0, nil
+	}
 	var items []core.Session
 	var skipped int
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	jobs := make(chan string)
-	for range min(4, len(paths)) {
+	for range min(4, len(dbPaths)) {
 		wg.Go(func() {
-			for path := range jobs {
-				dbPath := filepath.Join(path, ".lune", sqlite.DatabaseFile)
-				// A remembered directory need not have a session database.
-				if _, err := os.Stat(dbPath); os.IsNotExist(err) {
-					continue
-				}
-				entries, err := sqlite.ReadSessionIndex(ctx, dbPath, path)
+			for dbPath := range jobs {
+				entries, err := sqlite.ReadAllSessionIndex(ctx, dbPath)
 				mu.Lock()
 				if err != nil {
 					skipped++
 				} else {
 					for _, e := range entries {
-						items = append(items, core.Session{Workspace: path, ID: e.ID, Title: e.Title, UpdatedAt: e.UpdatedAt})
+						if strings.TrimSpace(e.Workspace) == "" {
+							continue
+						}
+						items = append(items, core.Session{Workspace: e.Workspace, ID: e.ID, Title: e.Title, UpdatedAt: e.UpdatedAt})
 					}
 				}
 				mu.Unlock()
 			}
 		})
 	}
-	for _, path := range paths {
+	for _, dbPath := range dbPaths {
 		if ctx.Err() != nil {
 			break
 		}
-		jobs <- path
+		jobs <- dbPath
 	}
 	close(jobs)
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
+	sortSessions(items)
+	return items, skipped, nil
+}
+
+func sortSessions(items []core.Session) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if !a.UpdatedAt.Equal(b.UpdatedAt) {
@@ -100,7 +149,6 @@ func collect(ctx context.Context, paths []string) ([]core.Session, int, error) {
 		}
 		return a.ID < b.ID
 	})
-	return items, skipped, nil
 }
 
 func Resolve(items []core.Session, prefix string) (Target, error) {

@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/internal/a2a"
 	core "github.com/afterlune/lune/core"
 )
@@ -40,7 +41,16 @@ func serveA2AContext(ctx context.Context, client *core.Core, address, token stri
 	if err != nil {
 		return err
 	}
-	handler, err := a2a.OpenServer(ctx, a2a.NewCoreBackend(client), token, filepath.Join(client.Workspace(), ".lune", "a2a"))
+	stateDir := client.StateDir()
+	if stateDir == "" {
+		var err error
+		stateDir, err = codingworkspace.StateDir(client.Workspace())
+		if err != nil {
+			_ = listener.Close()
+			return err
+		}
+	}
+	handler, err := a2a.OpenServer(ctx, a2a.NewCoreBackend(client), token, filepath.Join(stateDir, "a2a"))
 	if err != nil {
 		_ = listener.Close()
 		return err

@@ -2,69 +2,9 @@ package session
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 )
-
-func TestOpenMigratesToolInvocationLedgerWithExecutionID(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, updated_at INTEGER NOT NULL, data BLOB NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE tool_invocations (
-			run_id TEXT NOT NULL, invocation_id TEXT NOT NULL, session_id TEXT NOT NULL, agent_id TEXT NOT NULL,
-			call_id TEXT NOT NULL, name TEXT NOT NULL, arguments BLOB NOT NULL, status TEXT NOT NULL,
-			output BLOB, updated_at INTEGER NOT NULL, PRIMARY KEY(run_id, invocation_id))`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`PRAGMA user_version = 2`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open v2 database: %v", err)
-	}
-	defer store.Close()
-	var version int
-	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if version != currentSchemaVersion {
-		t.Fatalf("schema version = %d, want %d", version, currentSchemaVersion)
-	}
-	var executionColumn bool
-	rows, err := store.db.Query(`PRAGMA table_info(tool_invocations)`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid, notNull, primaryKey int
-		var name, columnType string
-		var defaultValue any
-		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
-			t.Fatal(err)
-		}
-		if name == "execution_id" {
-			executionColumn = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if !executionColumn {
-		t.Fatal("schema migration did not add execution_id")
-	}
-}
 
 func TestToolInvocationUnknownOutcomeRequiresExplicitResolution(t *testing.T) {
 	store, _ := openTestStore(t)

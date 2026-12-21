@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -143,15 +144,49 @@ func TestStorePersistsWorkspacePermissionMode(t *testing.T) {
 	if err := store.SaveWorkspacePermissionMode(workspace, "invalid-mode"); err == nil {
 		t.Fatal("SaveWorkspacePermissionMode accepted an invalid mode")
 	}
-	// Persisted selections from the retired mode load as workspace.
-	key, err := workspaceConfigKey(workspace)
+	// Persisted selections from removed modes are ignored.
+	key, err := workspaceAuthorizationKey(workspace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := store.saveSetting(workspacePermissionKeyPrefix+key, "auto"); err != nil {
 		t.Fatal(err)
 	}
-	if mode, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || !found || mode != "workspace" {
-		t.Fatalf("legacy auto LoadWorkspacePermissionMode() = %q, %v, %v; want workspace", mode, found, err)
+	if mode, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || found || mode != "" {
+		t.Fatalf("removed auto LoadWorkspacePermissionMode() = %q, %v, %v; want empty/not-found", mode, found, err)
+	}
+}
+
+func TestRecreatedWorkspaceInvalidatesSavedPermissionsAndToolchains(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	workspace := filepath.Join(t.TempDir(), "project")
+	if err := os.MkdirAll(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWorkspacePermissionMode(workspace, "full-access"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveWorkspaceCommandToolchainPaths(workspace, []string{"/opt/bin"}); err != nil {
+		t.Fatal(err)
+	}
+	if mode, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || !found || mode != "full-access" {
+		t.Fatalf("initial permission mode = %q, %v, %v", mode, found, err)
+	}
+	if err := os.RemoveAll(workspace); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if mode, found, err := store.LoadWorkspacePermissionMode(workspace); err != nil || found || mode != "" {
+		t.Fatalf("recreated workspace inherited permission mode = %q, %v, %v", mode, found, err)
+	}
+	if paths, found, err := store.LoadWorkspaceCommandToolchainPaths(workspace); err != nil || found || len(paths) != 0 {
+		t.Fatalf("recreated workspace inherited toolchains = %v, %v, %v", paths, found, err)
 	}
 }

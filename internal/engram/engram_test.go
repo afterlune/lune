@@ -103,8 +103,12 @@ func TestStatusMessage(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := StatusMessage(test.servers); !strings.Contains(got, test.want) {
+			got := StatusMessage(test.servers)
+			if !strings.Contains(got, test.want) {
 				t.Fatalf("StatusMessage() = %q, want substring %q", got, test.want)
+			}
+			if !strings.Contains(got, "extensions.mcp.engram") || strings.Contains(got, "mcpServers.engram") {
+				t.Fatalf("StatusMessage() = %q, want extensions.mcp.engram path", got)
 			}
 		})
 	}

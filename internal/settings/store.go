@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	_ "modernc.org/sqlite"
 )
 
@@ -34,11 +35,7 @@ func UserSettingsPath() (string, error) {
 }
 
 func UserSettingsDirectory() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".lune"), nil
+	return codingworkspace.UserDataDir()
 }
 
 func OpenUser() (*Store, error) {
@@ -143,10 +140,6 @@ CREATE INDEX IF NOT EXISTS idx_workspace_sessions_ws_time
 	if _, err := db.ExecContext(context.Background(), schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("initialize settings database: %w", err)
-	}
-	if err := store.migrateLegacyWorkspaces(); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("migrate legacy workspaces: %w", err)
 	}
 	if runtime.GOOS != "windows" {
 		_ = os.Chmod(path, 0o600)

@@ -28,6 +28,9 @@ func TestUseTUIRequiresBothStreamsToBeTerminals(t *testing.T) {
 }
 
 func TestTUIAgentLogPathIsPrivateAndWorkspaceScoped(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	workspace := t.TempDir()
 	first, err := tuiAgentLogPath(workspace)
 	if err != nil {
@@ -37,11 +40,12 @@ func TestTUIAgentLogPathIsPrivateAndWorkspaceScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if filepath.Dir(first) != filepath.Dir(second) || filepath.Base(first) == filepath.Base(second) {
-		t.Fatalf("workspace log paths = %q and %q, want different names in one private log directory", first, second)
+	wantPrefix := filepath.Join(home, ".lune", "workspaces") + string(filepath.Separator)
+	if !strings.HasPrefix(first, wantPrefix) || !strings.HasPrefix(second, wantPrefix) || first == second {
+		t.Fatalf("workspace log paths = %q and %q, want distinct paths under %q", first, second, wantPrefix)
 	}
-	if strings.Contains(first, workspace) || !strings.HasPrefix(filepath.Base(first), "tui-") {
-		t.Fatalf("log path exposes workspace path or has unexpected name: %q", first)
+	if strings.Contains(first, workspace) || filepath.Base(first) != "tui.log" || filepath.Base(filepath.Dir(first)) != "logs" {
+		t.Fatalf("log path exposes workspace path or has unexpected layout: %q", first)
 	}
 }
 
@@ -531,10 +535,18 @@ func TestHostPersonalInstructionsNarrationContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	project := core.ProjectConfig{Extensions: map[string]json.RawMessage{mcp.ConfigKey: rawMCP}}
-	if cfg := workspaceProjectCoreConfig(ws, project, true); cfg.PersonalInstructions != wantCombined {
+	cfg, err := workspaceProjectCoreConfig(ws, project, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PersonalInstructions != wantCombined {
 		t.Fatalf("workspaceProjectCoreConfig(..., true).PersonalInstructions = %q, want %q", cfg.PersonalInstructions, wantCombined)
 	}
-	if cfg := workspaceProjectCoreConfig(ws, project, false); cfg.PersonalInstructions != wantMemory {
+	cfg, err = workspaceProjectCoreConfig(ws, project, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PersonalInstructions != wantMemory {
 		t.Fatalf("workspaceProjectCoreConfig(..., false).PersonalInstructions = %q, want %q", cfg.PersonalInstructions, wantMemory)
 	}
 }

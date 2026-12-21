@@ -27,6 +27,7 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	codingtools "github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/internal/settings"
 )
 
@@ -338,13 +339,18 @@ func TestTerminalModelConnections(t *testing.T) {
 				}
 			}
 			project := core.DefaultProjectConfig()
-			project.MCPServers = nil
 			manager.Apply(&project.Models, accounts, false)
 			workspace := t.TempDir()
 			if err := os.WriteFile(filepath.Join(workspace, "example.txt"), []byte("fixture text"), 0600); err != nil {
 				t.Fatal(err)
 			}
+			toolset, err := codingtools.NewToolset(codingtools.ToolsetOptions{Workspace: workspace, BuiltIns: codingtools.BuiltInToolsAll})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer toolset.Close(context.Background())
 			client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: &project,
+				Tools:            toolset.Registrations(),
 				ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.DiscardHandler)})
 			if err != nil {
 				t.Fatal(err)

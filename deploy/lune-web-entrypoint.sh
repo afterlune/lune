@@ -2,14 +2,19 @@
 set -eu
 
 config_dir="${HOME}/.lune"
-legacy_config="${XDG_CONFIG_HOME:-$HOME/.config}/lune"
-if [ ! -f "$config_dir/config.json" ]; then
-	for entry in config.json settings.db logs model-credentials; do
-		if [ -e "$legacy_config/$entry" ]; then
-			printf '%s\n' 'Existing Lune data found. Stop the services and run lune migrate --user-data in the container with the same home volume.' >&2
+legacy_config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/lune"
+legacy_web_host_dir="${HOME}/.local/share/lune/web-host"
+if [ ! -e "$config_dir/config.json" ] && [ ! -L "$config_dir/config.json" ]; then
+	for legacy_entry in config.json settings.db logs model-credentials; do
+		if [ -e "$legacy_config_dir/$legacy_entry" ] || [ -L "$legacy_config_dir/$legacy_entry" ]; then
+			printf 'Legacy user data found at %s/%s; Lune now uses %s and legacy locations are not supported or migrated.\n' "$legacy_config_dir" "$legacy_entry" "$config_dir" >&2
 			exit 1
 		fi
 	done
+	if [ -e "$legacy_web_host_dir" ] || [ -L "$legacy_web_host_dir" ]; then
+		printf 'Legacy web host data found at %s; Lune now uses %s and legacy locations are not supported or migrated.\n' "$legacy_web_host_dir" "$config_dir" >&2
+		exit 1
+	fi
 fi
 umask 077
 mkdir -p "$config_dir"

@@ -1,6 +1,8 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
+	sqlite "github.com/afterlune/lune/adapters/storage/sqlite"
 	"context"
 	"os"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/workflow/goals"
 )
 
@@ -18,7 +21,25 @@ func newTestCoreClient(t *testing.T) *core.Core {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	stateDir, err := codingworkspace.StateDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlStore, err := sqlite.Open(context.Background(), stateDir, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = sqlStore.Close()
+	})
+	client, err := core.New(core.Config{
+		Workspace:        tmpDir,
+		StateDir:         stateDir,
+		SessionStore:     sqlStore.Session(),
+		GraphStore:       sqlStore.Graph(),
+		LeaseGuard:       sqlStore,
+		ProtocolAdapters: modeladapters.Adapters(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +50,9 @@ func newTestCoreClient(t *testing.T) *core.Core {
 }
 
 func TestTUIGoalPlanModeRestrictions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	client := newTestCoreClient(t)
 	m := newTUIModel(client, nil, "test-sess")
 	m.planMode = true
@@ -49,6 +73,9 @@ func TestTUIGoalPlanModeRestrictions(t *testing.T) {
 }
 
 func TestTUIGoalEditPrefill(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	client := newTestCoreClient(t)
 	m := newTUIModel(client, nil, "test-sess")
 	m.run.goal = &goals.Goal{

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"encoding/json"
 	"os"
@@ -88,7 +89,7 @@ func TestEffortPickerPersistsWithoutSwitchingModelProfile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}

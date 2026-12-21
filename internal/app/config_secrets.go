@@ -90,9 +90,6 @@ func prepareValidatedUserConfigWithKeyring(path string, document []byte, store p
 	if err != nil {
 		return nil, err
 	}
-	if err := core.CheckLegacyProjectConfig(preflight.candidate, path); err != nil {
-		return nil, err
-	}
 	var projectConfig core.ProjectConfig
 	if err := json.Unmarshal(preflight.candidate, &projectConfig); err != nil {
 		return nil, fmt.Errorf("parse project config: %w", err)

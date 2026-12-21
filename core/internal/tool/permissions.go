@@ -64,9 +64,6 @@ const (
 	ApprovalDeny         = publictool.ApprovalDeny
 )
 
-// PermissionApprovalHandler asks the user to allow one tool call (boolean backward-compatibility).
-type PermissionApprovalHandler func(context.Context, PermissionRequest) bool
-
 // PermissionApprovalDecisionHandler asks the user for an explicit decision (AllowOnce, AllowSession, Deny).
 type PermissionApprovalDecisionHandler func(context.Context, PermissionRequest) ApprovalDecision
 
@@ -182,7 +179,6 @@ type permissionSettings struct {
 	provider        profiles.Provider
 	mu              sync.RWMutex
 	mode            PermissionMode
-	approve         PermissionApprovalHandler
 	approveDecision PermissionApprovalDecisionHandler
 	customPolicy    publictool.PermissionPolicy
 }
@@ -211,15 +207,6 @@ func (p *permissionSettings) setMode(mode PermissionMode) error {
 	p.mode = mode
 	p.mu.Unlock()
 	return nil
-}
-
-func (p *permissionSettings) setApprovalHandler(handler PermissionApprovalHandler) {
-	if p == nil {
-		return
-	}
-	p.mu.Lock()
-	p.approve = handler
-	p.mu.Unlock()
 }
 
 func (p *permissionSettings) setCustomPolicy(policy publictool.PermissionPolicy) {
@@ -256,7 +243,6 @@ const (
 
 type permissionStaticEvaluation struct {
 	mode                   PermissionMode
-	approve                PermissionApprovalHandler
 	approveDecision        PermissionApprovalDecisionHandler
 	customPolicy           publictool.PermissionPolicy
 	disposition            permissionDisposition
@@ -274,7 +260,7 @@ type permissionStaticEvaluation struct {
 }
 
 func (p *permissionSettings) evaluateStatic(ctx context.Context, request PermissionRequest) permissionStaticEvaluation {
-	mode, approve, approveDecision, customPolicy, disposition := p.policy(request.Metadata)
+	mode, approveDecision, customPolicy, disposition := p.policy(request.Metadata)
 	if override := resolvedMode(ctx); override != "" {
 		mode = override
 		disposition = permissionPolicy(mode, request.Metadata.PermissionClass)
@@ -341,7 +327,6 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 
 	return permissionStaticEvaluation{
 		mode:                   mode,
-		approve:                approve,
 		approveDecision:        approveDecision,
 		customPolicy:           customPolicy,
 		disposition:            disposition,
@@ -468,7 +453,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			if DurableApprovalFromContext(ctx) {
 				return &ApprovalRequiredError{Request: confirmRequest}
 			}
-			return requestApproval(ctx, eval.approve, eval.approveDecision, confirmRequest)
+			return requestApproval(ctx, eval.approveDecision, confirmRequest)
 		}
 		return ctx.Err()
 	}
@@ -505,7 +490,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			if DurableApprovalFromContext(ctx) {
 				return &ApprovalRequiredError{Request: approvalRequest}
 			}
-			return requestApproval(ctx, eval.approve, eval.approveDecision, approvalRequest)
+			return requestApproval(ctx, eval.approveDecision, approvalRequest)
 		default:
 			return fmt.Errorf("invalid permission verdict %q for tool %q", customVerdict.Decision, request.Tool)
 		}
@@ -539,7 +524,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 		return &ApprovalRequiredError{Request: approvalRequest}
 	}
 
-	return requestApproval(ctx, eval.approve, eval.approveDecision, approvalRequest)
+	return requestApproval(ctx, eval.approveDecision, approvalRequest)
 }
 
 func preapprovedRequestMatches(preapproved PreapprovedRequest, request PermissionRequest, pathNeedsApproval bool) bool {
@@ -582,7 +567,7 @@ func permissionModeFromRegistry(ctx context.Context, permissions *permissionSett
 	if permissions == nil {
 		return PermissionModeFullAccess
 	}
-	mode, _, _, _, _ := permissions.policy(metadata)
+	mode, _, _, _ := permissions.policy(metadata)
 	return mode
 }
 
@@ -595,14 +580,14 @@ func (p *permissionSettings) setApprovalDecisionHandler(handler PermissionApprov
 	p.mu.Unlock()
 }
 
-func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode, PermissionApprovalHandler, PermissionApprovalDecisionHandler, publictool.PermissionPolicy, permissionDisposition) {
+func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode, PermissionApprovalDecisionHandler, publictool.PermissionPolicy, permissionDisposition) {
 	if p == nil {
-		return PermissionModeFullAccess, nil, nil, nil, permissionAllowed
+		return PermissionModeFullAccess, nil, nil, permissionAllowed
 	}
 	p.mu.RLock()
-	mode, approve, approveDecision, customPolicy := p.mode, p.approve, p.approveDecision, p.customPolicy
+	mode, approveDecision, customPolicy := p.mode, p.approveDecision, p.customPolicy
 	p.mu.RUnlock()
-	return mode, approve, approveDecision, customPolicy, permissionPolicy(mode, metadata.PermissionClass)
+	return mode, approveDecision, customPolicy, permissionPolicy(mode, metadata.PermissionClass)
 }
 
 func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) permissionDisposition {
@@ -616,20 +601,11 @@ func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) perm
 	}
 }
 
-func requestApproval(ctx context.Context, approve PermissionApprovalHandler, approveDecision PermissionApprovalDecisionHandler, request PermissionRequest) error {
-	if approve == nil && approveDecision == nil {
+func requestApproval(ctx context.Context, approveDecision PermissionApprovalDecisionHandler, request PermissionRequest) error {
+	if approveDecision == nil {
 		return fmt.Errorf("tool %q requires approval, but no interactive approval handler is available; use /permissions full-access to allow it without prompting", request.Tool)
 	}
-	var decision ApprovalDecision
-	if approveDecision != nil {
-		decision = approveDecision(ctx, request)
-	} else {
-		if approve(ctx, request) {
-			decision = ApprovalAllowSession
-		} else {
-			decision = ApprovalDeny
-		}
-	}
+	decision := approveDecision(ctx, request)
 	if err := ctx.Err(); err != nil {
 		return err
 	}

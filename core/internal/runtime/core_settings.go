@@ -42,6 +42,20 @@ func (c *Core) Workspace() string {
 	return c.workspace
 }
 
+func (c *Core) WorkspaceIdentity() string {
+	if c == nil {
+		return ""
+	}
+	return c.storedWorkspaceIdentity()
+}
+
+func (c *Core) StateDir() string {
+	if c == nil {
+		return ""
+	}
+	return c.stateDir
+}
+
 func profileOptionsMap(models *model.ProviderCatalog) map[string]ModelOption {
 	if models == nil {
 		return nil
@@ -413,7 +427,7 @@ func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 		AutoCompact: state.AutoCompact, AutoCompactThreshold: state.AutoCompactThreshold,
 		LastInputTokens:    state.LastInputTokens,
 		Execution:          state.Execution,
-		PermissionOverride: migrateLegacyPermissionMode(state.PermissionOverride),
+		PermissionOverride: state.PermissionOverride,
 		PlanMode:           state.PlanMode,
 		PlanAuthorization:  state.PlanAuthorization, NoInteractiveDecisions: state.NoInteractiveDecisions,
 		ResponseText: clonePublicResponseText(state.ResponseText),

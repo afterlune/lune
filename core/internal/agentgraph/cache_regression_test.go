@@ -88,7 +88,13 @@ func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 			defer registry.Close()
 			registry.SetPermissionMode(tc.mode)
 			approvals := 0
-			registry.SetPermissionApprovalHandler(func(context.Context, tool.PermissionRequest) bool { approvals++; return tc.approve })
+			registry.SetPermissionApprovalDecisionHandler(func(context.Context, tool.PermissionRequest) tool.ApprovalDecision {
+				approvals++
+				if tc.approve {
+					return tool.ApprovalAllowSession
+				}
+				return tool.ApprovalDeny
+			})
 			arguments := `{"content":"original generated content"}`
 			encoded, _ := json.Marshal(arguments)
 			requester := &scriptedRequester{responses: []*model.Response{

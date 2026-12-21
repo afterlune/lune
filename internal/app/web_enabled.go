@@ -172,7 +172,7 @@ func runWeb(args []string, stdout, stderr io.Writer) (runErr error) {
 	if err != nil || !run {
 		return err
 	}
-	if err := settings.CheckUserDataMigration(); err != nil {
+	if err := settings.CheckNoLegacyUserData(); err != nil {
 		return err
 	}
 	useTLS := options.tlsCert != "" && options.tlsKey != ""

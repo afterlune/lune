@@ -1,6 +1,7 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"strings"
 	"testing"
@@ -110,7 +111,7 @@ func TestAgentContextWindowUsesProfileAndInheritedProjectCapacity(t *testing.T) 
 	}
 	project.Runtime.ContextWindow = 1_000_000
 	workspace := t.TempDir()
-	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: &project})
+	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: &project, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}

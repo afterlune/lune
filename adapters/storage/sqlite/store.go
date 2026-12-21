@@ -229,8 +229,11 @@ func ReadSessionIndex(ctx context.Context, path, workspace string) ([]storage.In
 	return session.ReadIndex(ctx, path, workspace)
 }
 
-// UpgradeState performs an offline, backed-up upgrade of a state directory to
-// the unified lune.db format.
-func UpgradeState(ctx context.Context, stateDir string, transform func(json.RawMessage) (json.RawMessage, error)) (stateformat.Report, error) {
-	return stateformat.Upgrade(ctx, stateDir, transform)
+// WorkspaceSessionIndexEntry holds session metadata along with its owning workspace.
+type WorkspaceSessionIndexEntry = session.WorkspaceIndexEntry
+
+// ReadAllSessionIndex lists unarchived sessions stored in a local lune.db
+// across all workspaces without initializing the database.
+func ReadAllSessionIndex(ctx context.Context, path string) ([]WorkspaceSessionIndexEntry, error) {
+	return session.ReadAllIndex(ctx, path)
 }

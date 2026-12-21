@@ -112,7 +112,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		timeout = time.Duration(*args.Timeout) * time.Millisecond
 	}
 	workspace := t.Workspace
-	if t.workspace != nil && t.workspace.root != nil {
+	if t.workspace.currentRoot() != nil {
 		resolved, err := t.workspace.resolvedPath()
 		if err != nil {
 			return Result{Err: err}

@@ -58,19 +58,18 @@ else
 fi
 
 if [[ ! -e "${config_path}" && ! -L "${config_path}" ]]; then
-	migrate_user_data=false
-	for entry in "${legacy_config}"/{config.json,settings.db,logs,model-credentials} "${HOME}/.local/share/lune/web-host"; do
-		if [[ -e "${entry}" || -L "${entry}" ]]; then
-			migrate_user_data=true
-			break
+	for legacy_entry in config.json settings.db logs model-credentials; do
+		if [[ -e "${legacy_config}/${legacy_entry}" || -L "${legacy_config}/${legacy_entry}" ]]; then
+			printf 'Legacy user data found at %s/%s; Lune now uses %s and legacy locations are not supported or migrated. Remove or archive %s before installing.\n' "${legacy_config}" "${legacy_entry}" "${config_directory}" "${legacy_config}" >&2
+			exit 1
 		fi
 	done
-	if [[ "${migrate_user_data}" == true ]]; then
-		printf 'Existing Lune data found. Close Lune, then run lune migrate --user-data.\n'
-	else
-		install -d -m 0700 "${config_directory}"
-		install -m 0600 "${workspace_root}/config.example.json" "${config_path}"
+	if [[ -e "${HOME}/.local/share/lune/web-host" || -L "${HOME}/.local/share/lune/web-host" ]]; then
+		printf 'Legacy web host data found at %s/.local/share/lune/web-host; Lune now uses %s and legacy locations are not supported or migrated. Remove or archive it before installing.\n' "${HOME}" "${config_directory}" >&2
+		exit 1
 	fi
+	install -d -m 0700 "${config_directory}"
+	install -m 0600 "${workspace_root}/config.example.json" "${config_path}"
 fi
 
 if [[ "${engram_installed}" == true ]]; then

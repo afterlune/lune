@@ -51,6 +51,9 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	if err != nil {
 		return taskRunSetup{}, err
 	}
+	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return taskRunSetup{}, err
+	}
 	settings := saved.Settings
 	var pendingState agentgraph.State
 	enforceBudget := false

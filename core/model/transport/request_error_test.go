@@ -1,9 +1,26 @@
 package modeltransport
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	publicmodel "github.com/afterlune/lune/core/model"
 )
+
+func TestTransportErrorPreservesRequestError(t *testing.T) {
+	want := &publicmodel.RequestError{
+		Category: publicmodel.ErrorUnknown,
+		Code:     "chatgpt_websocket_ambiguous",
+		Cause:    errors.New("ambiguous close"),
+	}
+	got := TransportError(fmt.Errorf("stream failed: %w", want))
+	var requestErr *publicmodel.RequestError
+	if !errors.As(got, &requestErr) || requestErr != want || requestErr.Retryable() {
+		t.Fatalf("TransportError() = %#v, want %#v (non-retryable)", got, want)
+	}
+}
 
 func TestProviderPayloadErrorKeepsValidatedMissingParameterPath(t *testing.T) {
 	err := ProviderPayloadError(400, []byte(`{"error":{"type":"invalid_request_error","code":"missing_required_parameter","message":"Missing required parameter: 'input[0].content[0].annotations'."}}`))

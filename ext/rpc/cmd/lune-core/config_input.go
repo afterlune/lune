@@ -39,9 +39,6 @@ func readStartupConfig(input io.ReadCloser) (*core.ProjectConfig, io.ReadCloser,
 	if err != nil || len(line) > maxStartupConfig {
 		return nil, nil, errors.New("startup configuration must be one JSON line of at most 1 MiB")
 	}
-	if err := core.CheckLegacyProjectConfig(line, ""); err != nil {
-		return nil, nil, err
-	}
 	decoder := json.NewDecoder(bytes.NewReader(line))
 	decoder.DisallowUnknownFields()
 	var config *core.ProjectConfig

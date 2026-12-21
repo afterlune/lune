@@ -65,7 +65,7 @@ def main():
                 "defaultProfile": "mock",
             },
             "runtime": {},
-            "mcpServers": {},
+            "extensions": {},
         }
         (settings / "config.json").write_text(json.dumps(config), encoding="utf-8")
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -83,8 +83,12 @@ def main():
 
         try:
             run("First task with Lune")
-            dbpath = workspace / ".lune" / "lune.db"
-            with closing(sqlite3.connect(dbpath)) as db:
+            if (workspace / ".lune").exists():
+                raise RuntimeError("unexpected .lune directory created in workspace")
+            dbpaths = sorted((settings / "workspaces").glob("*/lune.db"))
+            if len(dbpaths) != 1:
+                raise RuntimeError(f"expected exactly 1 workspace lune.db, found {dbpaths}")
+            with closing(sqlite3.connect(dbpaths[0])) as db:
                 session, = db.execute("SELECT id FROM sessions").fetchone()
             run("--session", session, "Reopen the earlier Lune task")
             if not any("First task with Lune" in json.dumps(item) for item in Model.requests[1:]):

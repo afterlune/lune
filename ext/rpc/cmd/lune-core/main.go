@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +21,7 @@ import (
 	modeladapters "github.com/afterlune/lune/adapters/model"
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/rpc/rpcserver"
 	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/preset/coding"
@@ -137,7 +138,13 @@ func run(args []string) error {
 	}
 	effectiveStateDir := *stateDir
 	if effectiveStateDir == "" && *workspace != "" {
-		effectiveStateDir = filepath.Join(*workspace, ".lune")
+		if err := codingworkspace.CheckNoLegacyWorkspaceState(*workspace); err != nil {
+			return err
+		}
+		effectiveStateDir, err = codingworkspace.StateDir(*workspace)
+		if err != nil {
+			return err
+		}
 	}
 	var sqlStore *sqlite.Store
 	cfg := core.Config{
@@ -201,12 +208,14 @@ func loadServeProjectConfig(path string) (*core.ProjectConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load explicit serve config: %w", err)
 	}
-	if err := core.CheckLegacyProjectConfig(data, path); err != nil {
-		return nil, err
-	}
 	project := core.DefaultProjectConfig()
-	if err := json.Unmarshal(data, &project); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&project); err != nil {
 		return nil, fmt.Errorf("parse explicit serve config: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, errors.New("parse explicit serve config: expected one JSON object")
 	}
 	if err := project.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid explicit serve config: %w", err)

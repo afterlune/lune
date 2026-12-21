@@ -27,7 +27,7 @@ type managedWorkspace struct {
 }
 
 // WorkspaceManager owns independently configured workspace runtimes.
-// Each managed workspace has exclusive ownership of its .lune state directory.
+// Hosts supply each workspace's StateDir via the configure callback.
 type WorkspaceManager struct {
 	mu      sync.Mutex
 	opened  []*managedWorkspace
@@ -78,14 +78,15 @@ func (m *WorkspaceManager) OpenWorkspace(path string, configure func(string) (Co
 		}
 	}
 	config.Workspace = canonical
-	config.StateDir = filepath.Join(canonical, ".lune")
 	config.ExclusiveState = true
-	state, err := os.Lstat(config.StateDir)
-	if err == nil && (!state.IsDir() || state.Mode()&os.ModeSymlink != 0) {
-		return Workspace{}, nil, errors.New(".lune must be a real directory in the workspace")
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Workspace{}, nil, err
+	if config.StateDir != "" {
+		state, err := os.Lstat(config.StateDir)
+		if err == nil && (!state.IsDir() || state.Mode()&os.ModeSymlink != 0) {
+			return Workspace{}, nil, errors.New("workspace state directory must be a real directory")
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Workspace{}, nil, err
+		}
 	}
 	client, err := New(config)
 	if err != nil {

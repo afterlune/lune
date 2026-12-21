@@ -355,7 +355,11 @@ func ambiguousChatGPTSocketError(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return errors.New("ChatGPT WebSocket closed before the outcome of the request was known")
+	return &model.RequestError{
+		Category: model.ErrorUnknown,
+		Code:     "chatgpt_websocket_ambiguous",
+		Cause:    errors.New("ChatGPT WebSocket closed before the outcome of the request was known"),
+	}
 }
 
 // Bridge WebSocket JSON events into the same decoder and error classifier as SSE.

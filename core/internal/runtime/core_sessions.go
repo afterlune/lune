@@ -49,8 +49,12 @@ func (c *Core) createSession(ctx context.Context, history json.RawMessage, setti
 	if err != nil {
 		return Session{}, err
 	}
+	wsID, err := c.currentWorkspaceIdentity()
+	if err != nil {
+		return Session{}, err
+	}
 	saved := Session{
-		ID: id, Workspace: c.workspace, UpdatedAt: time.Now(), DataVersion: CurrentSessionDataVersion,
+		ID: id, Workspace: c.workspace, WorkspaceIdentity: wsID, UpdatedAt: time.Now(), DataVersion: CurrentSessionDataVersion,
 		Settings: settings, AgentUsage: map[string]UsageTotals{}, AgentUsageComplete: true,
 		History: append(json.RawMessage(nil), history...),
 	}

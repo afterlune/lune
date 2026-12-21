@@ -314,6 +314,52 @@ func (s *Store) ListIndex(ctx context.Context, workspace string, includeArchived
 	return entries, nil
 }
 
+// WorkspaceIndexEntry contains session metadata along with its owning workspace.
+type WorkspaceIndexEntry struct {
+	ID        string
+	Workspace string
+	UpdatedAt time.Time
+	Title     string
+	Archived  bool
+}
+
+// ListAllIndex returns session metadata across all workspaces stored in this
+// SQLite database.
+func (s *Store) ListAllIndex(ctx context.Context, includeArchived bool) ([]WorkspaceIndexEntry, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return nil, errors.New("session store and context are required")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, workspace, updated_at,
+			COALESCE(json_extract(CAST(data AS TEXT), '$.title'), ''),
+			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0)
+		FROM sessions
+		WHERE (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		ORDER BY updated_at DESC, id DESC
+	`, includeArchived)
+	if err != nil {
+		return nil, fmt.Errorf("query all session index: %w", err)
+	}
+	defer rows.Close()
+
+	var entries []WorkspaceIndexEntry
+	for rows.Next() {
+		var entry WorkspaceIndexEntry
+		var updatedAt int64
+		var archived int64
+		if err := rows.Scan(&entry.ID, &entry.Workspace, &updatedAt, &entry.Title, &archived); err != nil {
+			return nil, fmt.Errorf("read all session index: %w", err)
+		}
+		entry.UpdatedAt = time.Unix(0, updatedAt)
+		entry.Archived = archived != 0
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read all session index: %w", err)
+	}
+	return entries, nil
+}
+
 // ListIDsPage returns session IDs without reading the serialized transcript.
 // It keeps task dashboards efficient for sessions with large histories.
 func (s *Store) ListIDsPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error) {

@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"path/filepath"
 	"sync"
 	"testing"
 )
@@ -106,43 +105,5 @@ func TestDeletingSessionClearsItsExecutionTokenLedgers(t *testing.T) {
 	}
 	if budgets != 0 || reservations != 0 {
 		t.Fatalf("deleted session retained %d budget rows and %d reservations", budgets, reservations)
-	}
-}
-
-func TestOpenV11DatabaseAddsTokenBudgetTablesAndPreservesSession(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions-v11.db")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Create(context.Background(), Snapshot{ID: "existing", Workspace: "workspace", Data: []byte(`{"history":null}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`DROP TABLE execution_token_reservations`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`DROP TABLE execution_token_budgets`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(`PRAGMA user_version = 11`); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err = Open(path)
-	if err != nil {
-		t.Fatalf("migrate v11 database: %v", err)
-	}
-	defer store.Close()
-	if _, err := store.Get(context.Background(), "existing", "workspace"); err != nil {
-		t.Fatalf("existing session lost during migration: %v", err)
-	}
-	var version int
-	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if version != currentSchemaVersion {
-		t.Fatalf("schema version = %d, want %d", version, currentSchemaVersion)
 	}
 }

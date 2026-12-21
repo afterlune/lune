@@ -1,6 +1,7 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ func TestFastCommandFollowsActiveProfileAndPersistsDraftChoice(t *testing.T) {
 		},
 		DefaultProfile: "deepseek",
 	}
-	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project})
+	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}

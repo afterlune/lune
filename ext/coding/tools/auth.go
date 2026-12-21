@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	publictool "github.com/afterlune/lune/core/tool"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 )
 
 // Compile-time checks that coding tools implement Core's generic auth interfaces.
@@ -77,11 +78,14 @@ func (t CommandTool) SelfBudgetsOutput() bool       { return t.selfBudgetsOutput
 
 func (t CommandTool) ExecutionFingerprint() string {
 	workspace := t.Workspace
-	if t.workspace != nil && t.workspace.root != nil {
-		workspace = t.workspace.root.Name()
+	if root := t.workspace.currentRoot(); root != nil {
+		workspace = root.Name()
 	}
 	toolchains := t.currentToolchainPaths()
 	parts := []string{"workspace=" + workspace, "sandboxDisabled=" + fmt.Sprint(IsSandboxDisabled(t.AllowLocalCommand))}
+	if wsID, err := codingworkspace.FilesystemIdentity(workspace); err == nil && wsID != "" {
+		parts = append(parts, "workspaceID="+wsID)
+	}
 	if len(toolchains) > 0 {
 		parts = append(parts, "toolchains="+strings.Join(toolchains, ","))
 	}
@@ -145,7 +149,7 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 		ctx = publictool.WithPlanReadOnlyShell(ctx, true)
 	}
 	workspace := t.Workspace
-	if t.workspace != nil && t.workspace.root != nil {
+	if t.workspace.currentRoot() != nil {
 		if resolved, err := t.workspace.resolvedPath(); err == nil {
 			workspace = resolved
 		}

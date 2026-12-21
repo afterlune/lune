@@ -133,21 +133,7 @@ main() {
     for name in lune lune-sandbox config.example.json; do
         [ -f "$files/$name" ] && [ ! -L "$files/$name" ] || fail "missing regular file $name in $archive."
     done
-    # Older release archives still read the configuration from the platform config directory.
-    config="$legacy_config"
-    migrate_user_data=no
-    if [ -f "$files/user-data-layout" ] && [ "$(cat "$files/user-data-layout")" = home-dot-lune ]; then
-        config="$HOME/.lune"
-        if [ ! -f "$config/config.json" ]; then
-            for entry in "$legacy_config/config.json" "$legacy_config/settings.db" "$legacy_config/logs" \
-                "$legacy_config/model-credentials" "$HOME/.local/share/lune/web-host"; do
-                if [ -e "$entry" ] || [ -L "$entry" ]; then
-                    migrate_user_data=yes
-                    break
-                fi
-            done
-        fi
-    fi
+    config="$HOME/.lune"
     chmod 755 "$files/lune" "$files/lune-sandbox" || fail 'could not make the binaries executable.'
     for name in lune lune-sandbox; do
         [ ! -d "$bin/$name" ] || fail "$bin/$name is a directory."
@@ -158,7 +144,15 @@ main() {
 
     if [ -e "$config/config.json" ] || [ -L "$config/config.json" ]; then
         [ -f "$config/config.json" ] || fail "$config/config.json is not a file."
-    elif [ "$migrate_user_data" = no ]; then
+    else
+        for legacy_entry in config.json settings.db logs model-credentials; do
+            if [ -e "$legacy_config/$legacy_entry" ] || [ -L "$legacy_config/$legacy_entry" ]; then
+                fail "legacy user data found at $legacy_config/$legacy_entry; Lune now uses $config and legacy locations are not supported or migrated. Remove or archive $legacy_config before installing."
+            fi
+        done
+        if [ -e "$HOME/.local/share/lune/web-host" ] || [ -L "$HOME/.local/share/lune/web-host" ]; then
+            fail "legacy web host data found at $HOME/.local/share/lune/web-host; Lune now uses $config and legacy locations are not supported or migrated. Remove or archive it before installing."
+        fi
         mkdir -p "$config" || fail "cannot create $config."
         config_tmp=$(mktemp "$config/.lune-config.XXXXXXXX") || fail 'could not stage config.json.'
         cat "$files/config.example.json" > "$config_tmp" || fail 'could not copy the configuration.'
@@ -172,9 +166,6 @@ main() {
     committed=yes
 
     printf 'Installed Lune %s: %s/lune\nUser configuration: %s/config.json\n' "$version" "$bin" "$config"
-    if [ "$migrate_user_data" = yes ]; then
-        printf 'Existing Lune data found. Close Lune, then run "%s/lune" migrate --user-data.\n' "$bin"
-    fi
     case ":${PATH:-}:" in
         *":$bin:"*) ;;
         *)

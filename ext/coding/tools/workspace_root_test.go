@@ -165,7 +165,7 @@ func TestDefaultRegistryRejectsWorkspacePathReplacement(t *testing.T) {
 	defer registry.Close()
 	movedWorkspace := workspace + "-moved"
 	if err := os.Rename(workspace, movedWorkspace); err != nil {
-		openedInfo, openedErr := registry.workspaceRoot.root.Stat(".")
+		openedInfo, openedErr := registry.workspaceRoot.currentRoot().Stat(".")
 		pathInfo, pathErr := os.Stat(workspace)
 		if openedErr != nil || pathErr != nil || !os.SameFile(openedInfo, pathInfo) {
 			t.Fatalf("registry root lost its workspace identity: opened=%v path=%v rename=%v", openedErr, pathErr, err)

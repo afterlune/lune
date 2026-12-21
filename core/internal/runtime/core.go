@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -35,8 +36,11 @@ import (
 // Without it, project settings are loaded from config.json. ModelConfig and
 // MaxParallelAgents overlay the matching catalog and runtime values.
 type Config struct {
-	Workspace string
-	StateDir  string
+	Workspace                 string
+	WorkspaceIdentity         string
+	WorkspaceIdentityResolver func() (string, error)
+	OnWorkspaceRebind         func(context.Context) error
+	StateDir                  string
 	// ExclusiveState reserves StateDir for an independently managed Core process.
 	ExclusiveState bool
 	// Logger receives structured logs from this Core and its internal components.
@@ -140,8 +144,11 @@ type runtimeSnapshot struct {
 type Core struct {
 	logger              *slog.Logger
 	cacheWire           cachewire.History
-	workspace           string
-	workspaceLess       bool
+	workspace                 string
+	workspaceIdentity         atomic.Pointer[string]
+	workspaceIdentityResolver func() (string, error)
+	onWorkspaceRebind         func(context.Context) error
+	workspaceLess             bool
 	stateDir            string
 	registry            *tool.Registry
 	runtime             *agentruntime.Responder
@@ -224,22 +231,23 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 			return nil, fmt.Errorf("create callback limiter: %w", err)
 		}
 	}
-	hasWorkspace := config.Workspace != ""
-	workspace := config.Workspace
-	if hasWorkspace {
-		workspace, err = filepath.Abs(workspace)
-		if err != nil {
-			return nil, fmt.Errorf("resolve workspace: %w", err)
+	workspace := strings.TrimSpace(config.Workspace)
+	hasWorkspace := workspace != ""
+	workspaceIdentity := strings.TrimSpace(config.WorkspaceIdentity)
+	if config.WorkspaceIdentityResolver != nil {
+		resolved, idErr := config.WorkspaceIdentityResolver()
+		if idErr != nil {
+			return nil, fmt.Errorf("resolve workspace identity: %w", idErr)
 		}
+		resolved = strings.TrimSpace(resolved)
+		if resolved == "" {
+			return nil, errors.New("workspace identity resolver returned an empty identity")
+		}
+		workspaceIdentity = resolved
 	}
-	needsDiskState := config.StateDir != "" || config.SessionStore == nil || config.GraphStore == nil || config.LeaseGuard == nil
 	stateDir := config.StateDir
-	if stateDir == "" {
-		if hasWorkspace {
-			stateDir = filepath.Join(workspace, ".lune")
-		} else if needsDiskState {
-			return nil, errors.New("StateDir is required when running without a workspace unless custom SessionStore, GraphStore, and LeaseGuard are provided")
-		}
+	if stateDir == "" && !hasWorkspace && (config.SessionStore == nil || config.GraphStore == nil || config.LeaseGuard == nil) {
+		return nil, errors.New("StateDir is required when running without a workspace unless custom SessionStore, GraphStore, and LeaseGuard are provided")
 	}
 	if stateDir != "" {
 		stateDir, err = filepath.Abs(stateDir)
@@ -361,8 +369,10 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 
 	c := &Core{
 		logger:              logger,
-		workspace:           storageWorkspace,
-		workspaceLess:       !hasWorkspace,
+		workspace:                 storageWorkspace,
+		workspaceIdentityResolver: config.WorkspaceIdentityResolver,
+		onWorkspaceRebind:         config.OnWorkspaceRebind,
+		workspaceLess:             !hasWorkspace,
 		stateDir:            stateDir,
 		registry:            registry,
 		checkpoints:         checkpoints,
@@ -398,6 +408,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		interruptRequests:   make(map[string]bool),
 		sessionLocks:        make(map[string]*sessionLockEntry),
 	}
+	c.storeWorkspaceIdentity(workspaceIdentity)
 	attachmentLimits := projectConfig.Attachments
 	c.configState.Store(&runtimeSnapshot{
 		models:               models,
@@ -416,6 +427,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		hostExecution:        config.Execution,
 	})
 	c.runtime = agentruntime.NewResponder(checkpoints, callbackLimiter, c.logger)
+	registry.SetWorkspaceIdentity(workspaceIdentity)
 	registry.SetToolEventObserver(c.onToolEvent)
 	registry.SetToolCallController(c.executeToolCall)
 	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)

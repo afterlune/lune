@@ -147,6 +147,10 @@ func TransportError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
+	var requestErr *publicmodel.RequestError
+	if errors.As(err, &requestErr) {
+		return requestErr
+	}
 	// Errors from the HTTP client and response stream are connection or proxy
 	// failures, not malformed model data; stream decoders report protocol errors.
 	category := publicmodel.ErrorNetwork

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 )
 
 // interruptRunningTask ends an ongoing execution and records a terminal fence so
@@ -87,19 +88,33 @@ func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *tuiModel) workspaceStateDir() string {
+	if m.client != nil && m.client.StateDir() != "" {
+		return m.client.StateDir()
+	}
+	if m.workspace == "" {
+		return ""
+	}
+	dir, err := codingworkspace.StateDir(m.workspace)
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
 // archivePlan persists the raw markdown content of an approved plan to
-// .lune/plans/ and returns the archived path.
-func archivePlan(workspace, planText string) (string, error) {
-	if workspace == "" || planText == "" {
+// <stateDir>/plans/ and returns the archived path.
+func archivePlan(stateDir, planText string) (string, error) {
+	if stateDir == "" || planText == "" {
 		return "", nil
 	}
-	plansDir := filepath.Join(workspace, ".lune", "plans")
-	if err := os.MkdirAll(plansDir, 0755); err != nil {
+	plansDir := filepath.Join(stateDir, "plans")
+	if err := os.MkdirAll(plansDir, 0700); err != nil {
 		return "", err
 	}
 	filename := fmt.Sprintf("plan-%s.md", time.Now().Format("20060102-150405"))
 	targetPath := filepath.Join(plansDir, filename)
-	if err := os.WriteFile(targetPath, []byte(planText), 0644); err != nil {
+	if err := os.WriteFile(targetPath, []byte(planText), 0600); err != nil {
 		return "", err
 	}
 	return targetPath, nil
@@ -107,12 +122,12 @@ func archivePlan(workspace, planText string) (string, error) {
 
 // planArchiveCmd archives the approved plan in the background so the write never
 // blocks the update goroutine.
-func planArchiveCmd(workspace, planText string) tea.Cmd {
-	if workspace == "" || planText == "" {
+func planArchiveCmd(stateDir, planText string) tea.Cmd {
+	if stateDir == "" || planText == "" {
 		return nil
 	}
 	return func() tea.Msg {
-		path, err := archivePlan(workspace, planText)
+		path, err := archivePlan(stateDir, planText)
 		return planArchivedMsg{path: path, err: err}
 	}
 }

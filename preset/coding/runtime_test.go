@@ -6,12 +6,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/tool"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/team"
 )
@@ -302,6 +306,368 @@ func TestExtensionsTeamAutoWiresAndReloads(t *testing.T) {
 	}
 	if rt.Team != nil {
 		t.Fatal("expected Runtime.Team to be cleared after removing extensions.team")
+	}
+}
+
+type blockingReloadProvider struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *blockingReloadProvider) Name() string { return "stub" }
+
+func (p *blockingReloadProvider) CreateResponse(ctx context.Context, _ model.ModelRequest, _ model.ModelProfile) (*model.ModelResponse, error) {
+	select {
+	case <-p.started:
+	default:
+		close(p.started)
+	}
+	select {
+	case <-p.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{
+		model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: "done"}}},
+	}}, nil
+}
+
+func (p *blockingReloadProvider) StreamResponse(ctx context.Context, req model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+	resp, err := p.CreateResponse(ctx, req, profile)
+	if err != nil {
+		return nil, err
+	}
+	if emit != nil {
+		if err := emit(model.ModelStreamEvent{Type: model.ModelStreamCompleted, Response: resp}); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
+
+func TestReloadProjectConfigDefersTeamUpdateWhileTaskRunning(t *testing.T) {
+	ctx := context.Background()
+	project, _ := testProjectWithProvider()
+	rawTeam, err := team.EncodeConfig(team.Config{MaxChildrenPerAgent: 2, MaxDepth: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Extensions = map[string]json.RawMessage{team.ConfigKey: rawTeam}
+	provider := &blockingReloadProvider{started: make(chan struct{}), release: make(chan struct{})}
+
+	rt, err := New(Config{
+		Config: core.Config{
+			Workspace:      t.TempDir(),
+			StateDir:       t.TempDir(),
+			ProjectConfig:  &project,
+			ModelProviders: map[string]model.Provider{"stub": provider},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+
+	sess, err := rt.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := core.NewTaskInput("hold")
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskDone := make(chan error, 1)
+	go func() {
+		_, runErr := rt.RunTask(ctx, core.TaskRequest{SessionID: sess.ID, Input: input})
+		taskDone <- runErr
+	}()
+	<-provider.started
+
+	rawUpdated, err := team.EncodeConfig(team.Config{MaxChildrenPerAgent: 6, MaxDepth: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := project
+	next.Extensions = map[string]json.RawMessage{team.ConfigKey: rawUpdated}
+	res, err := rt.ReloadProjectConfig(ctx, next, "")
+	if err != nil {
+		close(provider.release)
+		<-taskDone
+		t.Fatalf("ReloadProjectConfig while running: %v", err)
+	}
+	if !res.TeamPending {
+		close(provider.release)
+		<-taskDone
+		t.Fatalf("expected TeamPending=true while task is running, got %+v", res)
+	}
+	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 2 || got.MaxDepth != 1 {
+		close(provider.release)
+		<-taskDone
+		t.Fatalf("TeamConfig mutated while task running: %+v", got)
+	}
+
+	close(provider.release)
+	if err := <-taskDone; err != nil {
+		t.Fatalf("RunTask failed: %v", err)
+	}
+	res, err = rt.ReloadProjectConfig(ctx, next, "")
+	if err != nil || res.TeamPending {
+		t.Fatalf("ReloadProjectConfig after idle = %+v, err=%v", res, err)
+	}
+	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 6 || got.MaxDepth != 3 {
+		t.Fatalf("TeamConfig after idle reload = %+v, want {6 3}", got)
+	}
+}
+
+func TestReloadProjectConfigPreservesExplicitTeamOptions(t *testing.T) {
+	ctx := context.Background()
+	project, providers := testProjectWithProvider()
+	rt, err := New(Config{
+		Config: core.Config{
+			Workspace:      t.TempDir(),
+			StateDir:       t.TempDir(),
+			ProjectConfig:  &project,
+			ModelProviders: providers,
+		},
+		TeamOptions: &team.Options{MaxChildren: 3, MaxDepth: 4, AsyncDispatch: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+
+	if _, err := rt.ReloadProjectConfig(ctx, project, ""); err != nil {
+		t.Fatalf("ReloadProjectConfig without extensions.team: %v", err)
+	}
+	if rt.Team == nil {
+		t.Fatal("explicit TeamOptions runner was removed by reload")
+	}
+	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 3 || got.MaxDepth != 4 {
+		t.Fatalf("explicit TeamOptions overwritten by reload: %+v, want {3 4}", got)
+	}
+}
+
+type recordingCommandExecutor struct {
+	mu   sync.Mutex
+	seen []tool.CommandRequest
+}
+
+func (e *recordingCommandExecutor) Execute(_ context.Context, req tool.CommandRequest) (tool.CommandResult, error) {
+	e.mu.Lock()
+	e.seen = append(e.seen, req)
+	e.mu.Unlock()
+	exitCode := 0
+	return tool.CommandResult{ExitCode: &exitCode, Output: "cmd-ok"}, nil
+}
+
+type queuedToolProvider struct {
+	mu          sync.Mutex
+	steps       []model.OutputFunctionCall
+	toolOutputs []string
+}
+
+func (p *queuedToolProvider) Name() string { return "stub" }
+
+func (p *queuedToolProvider) CreateResponse(_ context.Context, req model.ModelRequest, _ model.ModelProfile) (*model.ModelResponse, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if req.Input != nil {
+		for _, item := range req.Input.Items {
+			if out, ok := item.(model.InputFunctionCallOutput); ok {
+				text := ""
+				if out.Output.Text != nil {
+					text = *out.Output.Text
+				}
+				p.toolOutputs = append(p.toolOutputs, out.CallID+":"+text)
+			}
+		}
+	}
+	if len(p.steps) == 0 {
+		return &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{
+			model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: "done"}}},
+		}}, nil
+	}
+	call := p.steps[0]
+	p.steps = p.steps[1:]
+	return &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{call}}, nil
+}
+
+func (p *queuedToolProvider) StreamResponse(ctx context.Context, req model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+	resp, err := p.CreateResponse(ctx, req, profile)
+	if err != nil {
+		return nil, err
+	}
+	if emit != nil {
+		if err := emit(model.ModelStreamEvent{Type: model.ModelStreamCompleted, Response: resp}); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
+
+func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) {
+	ctx := context.Background()
+	parent := t.TempDir()
+	ws := filepath.Join(parent, "repo")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "old.txt"), []byte("old-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stateDir := t.TempDir()
+	sessions := storageMemory.NewSessionStore()
+	graphs := storageMemory.NewGraphStore()
+	project, _ := testProjectWithProvider()
+	provider := &queuedToolProvider{}
+	cmdExec := &recordingCommandExecutor{}
+
+	open := func() *Runtime {
+		t.Helper()
+		rt, err := New(Config{
+			Config: core.Config{
+				Workspace:       ws,
+				StateDir:        stateDir,
+				ProjectConfig:   &project,
+				ModelProviders:  map[string]model.Provider{"stub": provider},
+				SessionStore:    sessions,
+				GraphStore:      graphs,
+				CommandExecutor: cmdExec,
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.SetPermissionMode(core.PermissionFullAccess); err != nil {
+			_ = rt.Close(ctx)
+			t.Fatal(err)
+		}
+		return rt
+	}
+
+	rt := open()
+	defer func() { _ = rt.Close(ctx) }()
+
+	sess, err := rt.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.WorkspaceIdentity == "" {
+		t.Fatal("expected coding preset to populate session WorkspaceIdentity")
+	}
+
+	// Seed persisted approvals and path grants so RebindSession must actively clear them.
+	snap, err := sessions.Get(ctx, sess.ID, rt.Workspace())
+	if err != nil {
+		t.Fatalf("sessions.Get: %v", err)
+	}
+	var seeded core.Session
+	if err := json.Unmarshal(snap.Data, &seeded); err != nil {
+		t.Fatalf("unmarshal session snapshot: %v", err)
+	}
+	seeded.Approvals = []tool.SessionApproval{{Tool: "command", Fingerprint: "fp-before-rebind"}}
+	seeded.PathGrants = []tool.PathGrant{{Path: parent, Access: tool.PathRead}}
+	seededData, err := json.Marshal(seeded)
+	if err != nil {
+		t.Fatalf("marshal seeded session: %v", err)
+	}
+	replaced, err := sessions.ReplaceDataIfUnchanged(ctx, sess.ID, rt.Workspace(), snap.Data, seededData)
+	if err != nil || !replaced {
+		t.Fatalf("seed session authorizations: replaced=%v err=%v", replaced, err)
+	}
+
+	// Replace the workspace directory at the exact same path (keep old dir alive so inode cannot be reused).
+	oldMoved := filepath.Join(parent, "repo-old")
+	if err := os.Rename(ws, oldMoved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "new.txt"), []byte("recreated-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newInfo, err := os.Stat(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID, err := codingworkspace.FilesystemIdentity(ws)
+	if err != nil || newID == "" || newID == sess.WorkspaceIdentity {
+		t.Fatalf("expected new workspace identity: old=%q new=%q err=%v", sess.WorkspaceIdentity, newID, err)
+	}
+
+	if _, err := rt.OpenSessionRuntime(ctx, sess.ID); !errors.Is(err, core.ErrWorkspaceIdentityMismatch) {
+		t.Fatalf("OpenSessionRuntime before rebind = %v, want ErrWorkspaceIdentityMismatch", err)
+	}
+
+	// Rebind while Runtime stays open so toolset.RebindWorkspace() MUST swap the pinned *os.Root.
+	rebound, err := rt.RebindSession(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("RebindSession: %v", err)
+	}
+	if rebound.WorkspaceIdentity != newID || rt.WorkspaceIdentity() != newID {
+		t.Fatalf("identity after rebind mismatch: session=%q runtime=%q want=%q", rebound.WorkspaceIdentity, rt.WorkspaceIdentity(), newID)
+	}
+	if len(rebound.Approvals) != 0 || len(rebound.PathGrants) != 0 {
+		t.Fatalf("expected cleared authorizations after rebind: approvals=%+v grants=%+v", rebound.Approvals, rebound.PathGrants)
+	}
+
+	// Run real write_file, read_file (new.txt), read_file (old.txt must be absent), and command.
+	provider.mu.Lock()
+	provider.steps = []model.OutputFunctionCall{
+		{CallID: "w1", Name: "write_file", Arguments: `{"path":"written.txt","content":"after-rebind"}`},
+		{CallID: "r1", Name: "read_file", Arguments: `{"path":"new.txt"}`},
+		{CallID: "r2", Name: "read_file", Arguments: `{"path":"old.txt"}`},
+		{CallID: "c1", Name: "command", Arguments: `{"command":"echo ok"}`},
+	}
+	provider.toolOutputs = nil
+	provider.mu.Unlock()
+
+	input, err := core.NewTaskInput("verify tools after rebind")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := rt.RunTask(ctx, core.TaskRequest{SessionID: sess.ID, Input: input})
+	if err != nil || res.Status != core.TaskCompleted {
+		t.Fatalf("RunTask after rebind = %+v err=%v", res, err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(ws, "written.txt"))
+	if err != nil || string(data) != "after-rebind" {
+		t.Fatalf("write_file did not write into recreated workspace: data=%q err=%v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(oldMoved, "written.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("write_file leaked into old workspace: err=%v", err)
+	}
+
+	var sawNew, sawOldMissing, sawCmd bool
+	provider.mu.Lock()
+	outputs := append([]string(nil), provider.toolOutputs...)
+	provider.mu.Unlock()
+	for _, entry := range outputs {
+		if strings.HasPrefix(entry, "r1:") && strings.Contains(entry, "recreated-content") {
+			sawNew = true
+		}
+		if strings.HasPrefix(entry, "r2:") && !strings.Contains(entry, "old-content") {
+			sawOldMissing = true
+		}
+		if strings.HasPrefix(entry, "c1:") && strings.Contains(entry, "cmd-ok") {
+			sawCmd = true
+		}
+	}
+	if !sawNew || !sawOldMissing || !sawCmd {
+		t.Fatalf("unexpected tool outputs after rebind: %v", outputs)
+	}
+
+	cmdExec.mu.Lock()
+	seenCmds := append([]tool.CommandRequest(nil), cmdExec.seen...)
+	cmdExec.mu.Unlock()
+	if len(seenCmds) != 1 {
+		t.Fatalf("expected 1 command execution, got %d", len(seenCmds))
+	}
+	cmdDirInfo, err := os.Stat(seenCmds[0].Workspace)
+	if err != nil || !os.SameFile(newInfo, cmdDirInfo) {
+		t.Fatalf("command workspace did not match recreated directory: ws=%q err=%v", seenCmds[0].Workspace, err)
 	}
 }
 

@@ -26,62 +26,6 @@ func openTestStore(t *testing.T) (*Store, string) {
 	return store, path
 }
 
-func TestOpenMigratesUnversionedSessionMetadata(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE sessions (
-		id TEXT PRIMARY KEY, workspace TEXT NOT NULL, updated_at INTEGER NOT NULL, data BLOB NOT NULL
-	)`); err != nil {
-		t.Fatal(err)
-	}
-	legacy := []byte(`{"history":[{"type":"message","role":"user","content":"hello"}],"settings":{"model_profile":"main"}}`)
-	if _, err := db.Exec(`INSERT INTO sessions(id,workspace,updated_at,data) VALUES(?,?,?,?)`, "legacy", "workspace", int64(7), legacy); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open legacy database: %v", err)
-	}
-	var version int
-	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if version != currentSchemaVersion {
-		t.Fatalf("user_version = %d, want %d", version, currentSchemaVersion)
-	}
-	snapshot, err := store.Get(context.Background(), "legacy", "workspace")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var data map[string]json.RawMessage
-	if err := json.Unmarshal(snapshot.Data, &data); err != nil {
-		t.Fatal(err)
-	}
-	if string(data["title"]) != `""` || string(data["archived"]) != "false" {
-		t.Fatalf("migrated metadata title=%s archived=%s", data["title"], data["archived"])
-	}
-	if !strings.Contains(string(data["history"]), "hello") {
-		t.Fatalf("migration lost history: %s", data["history"])
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	reopened, err := Open(path)
-	if err != nil {
-		t.Fatalf("reopen migrated database: %v", err)
-	}
-	if err := reopened.Close(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestListPageReturnsNewestNonArchivedSessions(t *testing.T) {
 	store, _ := openTestStore(t)
 	ctx := context.Background()
@@ -180,128 +124,22 @@ func TestListIndexReturnsAllMetadataWithoutTranscriptLimit(t *testing.T) {
 	}
 }
 
-func TestOpenMigratesVersionThreeDatabaseToRuntimeTables(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, statement := range []string{
-		`CREATE TABLE sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, updated_at INTEGER NOT NULL, data BLOB NOT NULL)`,
-		`CREATE TABLE tool_invocations (
-			run_id TEXT NOT NULL, invocation_id TEXT NOT NULL, session_id TEXT NOT NULL,
-			execution_id TEXT NOT NULL DEFAULT '', agent_id TEXT NOT NULL, call_id TEXT NOT NULL,
-			name TEXT NOT NULL, arguments BLOB NOT NULL, status TEXT NOT NULL, output BLOB, updated_at INTEGER NOT NULL,
-			PRIMARY KEY (run_id, invocation_id)
-		)`,
-		`PRAGMA user_version = 3`,
-	} {
-		if _, err := db.Exec(statement); err != nil {
+func TestOpenRejectsUnsupportedSchemaVersion(t *testing.T) {
+	for _, version := range []int{15, 99} {
+		path := filepath.Join(t.TempDir(), fmt.Sprintf("sessions-v%d.db", version))
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, err := db.Exec(`INSERT INTO sessions(id, workspace, updated_at, data) VALUES('old', 'workspace', 7, ?)`, []byte(`{"title":"old","history":null}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open v3 database: %v", err)
-	}
-	defer store.Close()
-	var version int
-	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if version != currentSchemaVersion {
-		t.Fatalf("user_version = %d, want %d", version, currentSchemaVersion)
-	}
-	if _, err := store.Get(context.Background(), "old", "workspace"); err != nil {
-		t.Fatalf("old session was not preserved: %v", err)
-	}
-	queued, cursor, err := store.EnqueueTurn(context.Background(), QueuedTurn{
-		SessionID: "old", QueueID: "q1", ExecutionID: "e1", Request: json.RawMessage(`{"input":"hello"}`),
-	}, json.RawMessage(`{"kind":"task_queued"}`))
-	if err != nil || queued.Position != 1 || cursor == 0 {
-		t.Fatalf("enqueue after migration = %#v cursor=%d error=%v", queued, cursor, err)
-	}
-	events, err := store.RuntimeEventsAfter(context.Background(), "old", 0, 10)
-	if err != nil || len(events) != 1 || events[0].Cursor != cursor {
-		t.Fatalf("runtime events = %#v, error=%v", events, err)
-	}
-	deleted, err := store.Delete(context.Background(), "old", "workspace")
-	if err != nil || !deleted {
-		t.Fatalf("delete migrated session = %v, error=%v", deleted, err)
-	}
-	queuedRows, err := store.QueuedTurns(context.Background(), "old")
-	if err != nil || len(queuedRows) != 0 {
-		t.Fatalf("queued rows after session delete = %#v, error=%v", queuedRows, err)
-	}
-	events, err = store.RuntimeEventsAfter(context.Background(), "old", 0, 10)
-	if err != nil || len(events) != 0 {
-		t.Fatalf("events after session delete = %#v, error=%v", events, err)
-	}
-}
-
-func TestOpenMigratesVersionFourDatabaseWithoutBackfillingTurnResults(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, updated_at INTEGER NOT NULL, data BLOB NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO sessions(id, workspace, updated_at, data) VALUES('old', 'workspace', 7, ?)`, []byte(`{"history":null}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`PRAGMA user_version = 4`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("Open v4 database: %v", err)
-	}
-	defer store.Close()
-	var version int
-	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if version != currentSchemaVersion {
-		t.Fatalf("user_version = %d, want %d", version, currentSchemaVersion)
-	}
-	var count int
-	if err := store.db.QueryRow(`SELECT count(*) FROM turn_results`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("migration backfilled %d turn results, want none", count)
-	}
-	if _, err := store.Get(context.Background(), "old", "workspace"); err != nil {
-		t.Fatalf("old session was not preserved: %v", err)
-	}
-}
-
-func TestOpenRejectsNewerSchemaVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`PRAGMA user_version = 99`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Open(path); err == nil {
-		t.Fatal("Open accepted a database from a newer version")
+		if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, version)); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(path); err == nil {
+			t.Fatalf("Open accepted unsupported schema version %d", version)
+		}
 	}
 }
 
@@ -478,39 +316,6 @@ func TestCompleteQueuedTurnAtomicallyPersistsConversationResultAndEvent(t *testi
 	}
 }
 
-func TestV7TurnResultsMigrate(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`CREATE TABLE turn_results (
-		session_id TEXT NOT NULL, execution_id TEXT NOT NULL, status TEXT NOT NULL, response BLOB,
-		budget_reason TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, PRIMARY KEY(session_id, execution_id)
-	)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO turn_results(session_id, execution_id, status, response, updated_at)
-		VALUES('old-session', 'old-execution', 'completed', ?, 7)`, []byte(`{"id":"old-response"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`PRAGMA user_version = 7`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := Open(path)
-	if err != nil {
-		t.Fatalf("open v7 database: %v", err)
-	}
-	defer store.Close()
-	result, found, err := store.TurnResult(context.Background(), "old-session", "old-execution")
-	if err != nil || !found || result.Status != "completed" || string(result.Response) != `{"id":"old-response"}` {
-		t.Fatalf("migrated old result = %#v, found=%v, error=%v", result, found, err)
-	}
-}
-
 func TestReplaceDataIfUnchangedPreservesTimestampAndRejectsStalePayload(t *testing.T) {
 	store, _ := openTestStore(t)
 	ctx := context.Background()
@@ -673,5 +478,41 @@ func TestFieldMutationPreservesJSONScalarConversationFields(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReadAllIndexReturnsSessionsWithWorkspace(t *testing.T) {
+	store, path := openTestStore(t)
+	ctx := context.Background()
+	if err := store.Create(ctx, Snapshot{
+		ID: "s1", Workspace: "/real/ws-a", UpdatedAt: time.Unix(10, 0),
+		Data: json.RawMessage(`{"title":"Active A","archived":false}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(ctx, Snapshot{
+		ID: "s2", Workspace: "/real/ws-b", UpdatedAt: time.Unix(20, 0),
+		Data: json.RawMessage(`{"title":"Active B","archived":false}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(ctx, Snapshot{
+		ID: "s3", Workspace: "/real/ws-a", UpdatedAt: time.Unix(30, 0),
+		Data: json.RawMessage(`{"title":"Archived","archived":true}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ReadAllIndex(ctx, path)
+	if err != nil {
+		t.Fatalf("ReadAllIndex: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("ReadAllIndex returned %d entries, want 2: %+v", len(entries), entries)
+	}
+	if entries[0].ID != "s2" || entries[0].Workspace != "/real/ws-b" || entries[0].Title != "Active B" {
+		t.Fatalf("entry[0] = %+v", entries[0])
+	}
+	if entries[1].ID != "s1" || entries[1].Workspace != "/real/ws-a" || entries[1].Title != "Active A" {
+		t.Fatalf("entry[1] = %+v", entries[1])
 	}
 }

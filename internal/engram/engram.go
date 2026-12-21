@@ -56,9 +56,9 @@ func StatusMessage(servers []mcp.ServerStatus) string {
 			continue
 		}
 		if server.Enabled && server.Connected {
-			return "Engram MCP is connected. Lune asks the agent to load relevant project context at the start of a conversation and save durable findings after significant tasks. Routine exchanges are not saved. Run `/mcp disable engram` to stop it for this runtime, or remove `mcpServers.engram` from the config to keep it off."
+			return "Engram MCP is connected. Lune asks the agent to load relevant project context at the start of a conversation and save durable findings after significant tasks. Routine exchanges are not saved. Run `/mcp disable engram` to stop it for this runtime, or remove `extensions.mcp.engram` from the config to keep it off."
 		}
-		return "Engram MCP is configured but not connected. Lune can continue without automatic memory; check `/mcp list` or run `/mcp enable engram` to retry. Remove `mcpServers.engram` from the config to keep it off."
+		return "Engram MCP is configured but not connected. Lune can continue without automatic memory; check `/mcp list` or run `/mcp enable engram` to retry. Remove `extensions.mcp.engram` from the config to keep it off."
 	}
-	return "Engram MCP is not configured, so automatic memory is off. Add `mcpServers.engram` to the config to enable it."
+	return "Engram MCP is not configured, so automatic memory is off. Add `extensions.mcp.engram` to the config to enable it."
 }

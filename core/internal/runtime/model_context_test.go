@@ -5,29 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/afterlune/lune/core/internal/model"
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
 )
-
-func TestMigrateSessionDataV2ToV4KeepsTranscriptAndDropsUnkeyedContext(t *testing.T) {
-	history := json.RawMessage(`[{"type":"message","role":"user","content":"continue"}]`)
-	saved, changed, err := migrateSessionData(Session{
-		ID: "session", UpdatedAt: time.Unix(10, 0), DataVersion: 2,
-		History: history, ModelContext: json.RawMessage(`[{"type":"compaction","encrypted_content":"stale"}]`),
-		ModelContextKey: "old-key",
-	})
-	if err != nil {
-		t.Fatalf("migrateSessionData: %v", err)
-	}
-	if !changed || saved.DataVersion != CurrentSessionDataVersion || string(saved.History) != string(history) {
-		t.Fatalf("migrated session = %#v, changed=%v", saved, changed)
-	}
-	if len(saved.ModelContext) != 0 || saved.ModelContextKey != "" {
-		t.Fatalf("unkeyed model context survived migration: %#v", saved)
-	}
-}
 
 func TestModelContextKeyUsesSelectedProtocolAndEndpointCapability(t *testing.T) {
 	responses := modelContextKey("vendor", "same-model", model.ProviderConfig{

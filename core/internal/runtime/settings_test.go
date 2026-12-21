@@ -325,13 +325,9 @@ func TestLegacySessionWithoutTaskOverridesInheritsProjectDefaults(t *testing.T) 
 	}
 	writeProjectSettingsConfig(t, workspace, project)
 	store := storageMemory.NewSessionStore()
-	upgraded, err := MigrateSessionPayload(json.RawMessage(`{"history":null,"settings":{"model_profile":"primary"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Create(context.Background(), storage.Snapshot{
 		ID: "legacy-settings", Workspace: workspace,
-		Data: upgraded,
+		Data: json.RawMessage(`{"data_version":7,"history":null,"settings":{"model_profile":"primary"}}`),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -368,12 +364,8 @@ func TestLegacySessionWithoutSettingsGetsDefaultProfile(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, server.URL)
 	store := storageMemory.NewSessionStore()
-	upgraded, err := MigrateSessionPayload(json.RawMessage(`{"history":null}`))
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := store.Create(context.Background(), storage.Snapshot{
-		ID: "legacy-session", Workspace: workspace, Data: upgraded,
+		ID: "legacy-session", Workspace: workspace, Data: json.RawMessage(`{"data_version":7,"history":null}`),
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"path/filepath"
 	"reflect"
@@ -113,7 +114,8 @@ func (p *orchestratorPlanProvider) StreamResponse(ctx context.Context, req publi
 func TestOrchestratorLivePlanOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	c, err := core.New(core.Config{Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
+	c, err := core.New(core.Config{
+		ProtocolAdapters: modeladapters.Adapters(),Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
 		Profiles:  map[string]publicmodel.ModelProfile{"p": {Provider: "host", Model: "planner"}, "e": {Provider: "host", Model: "executor"}}, DefaultProfile: "e"}, ModelProviders: map[string]publicmodel.Provider{"host": &orchestratorPlanProvider{}}, SessionSettingsResolver: team.OrchestratorResolver{}})
 	if err != nil {

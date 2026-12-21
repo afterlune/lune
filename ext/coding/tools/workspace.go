@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 )
 
 // canonicalWorkspace resolves a workspace path to an absolute, symlink-free
@@ -20,13 +22,9 @@ func canonicalWorkspace(workspace string) (string, error) {
 			return "", fmt.Errorf("get current directory: %w", err)
 		}
 	}
-	abs, err := filepath.Abs(workspace)
+	resolved, err := codingworkspace.CanonicalPath(workspace)
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace: %w", err)
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", fmt.Errorf("resolve workspace symlinks: %w", err)
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
@@ -38,33 +36,78 @@ func canonicalWorkspace(workspace string) (string, error) {
 	return resolved, nil
 }
 
-// workspaceIdentity keeps built-in tools anchored to the directory selected
-// when the registry is created.
+// workspaceIdentity keeps built-in tools anchored to the current workspace
+// directory handle and supports explicit rebinding after directory replacement.
 type workspaceIdentity struct {
-	root     *os.Root
-	close    sync.Once
-	closeErr error
+	mu     sync.RWMutex
+	root   *os.Root
+	closed bool
+}
+
+func (identity *workspaceIdentity) currentRoot() *os.Root {
+	if identity == nil {
+		return nil
+	}
+	identity.mu.RLock()
+	root := identity.root
+	identity.mu.RUnlock()
+	return root
 }
 
 func (identity *workspaceIdentity) closeRoot() error {
-	if identity == nil || identity.root == nil {
+	if identity == nil {
 		return nil
 	}
-	identity.close.Do(func() { identity.closeErr = identity.root.Close() })
-	return identity.closeErr
+	identity.mu.Lock()
+	if identity.closed {
+		identity.mu.Unlock()
+		return nil
+	}
+	identity.closed = true
+	root := identity.root
+	identity.root = nil
+	identity.mu.Unlock()
+	if root == nil {
+		return nil
+	}
+	return root.Close()
+}
+
+func (identity *workspaceIdentity) rebind(workspace string) (string, error) {
+	if identity == nil {
+		return "", errors.New("workspace root is unavailable")
+	}
+	next, err := openWorkspaceRoot(workspace)
+	if err != nil {
+		return "", err
+	}
+	identity.mu.Lock()
+	if identity.closed {
+		identity.mu.Unlock()
+		_ = next.Close()
+		return "", errors.New("workspace root is closed")
+	}
+	prev := identity.root
+	identity.root = next
+	identity.mu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
+	}
+	return next.Name(), nil
 }
 
 // resolvedPath verifies that the path used by the sandbox still refers to the
 // directory pinned by the registry's root handle.
 func (identity *workspaceIdentity) resolvedPath() (string, error) {
-	if identity == nil || identity.root == nil {
+	root := identity.currentRoot()
+	if root == nil {
 		return "", errors.New("workspace root is unavailable")
 	}
-	pinned, err := identity.root.Stat(".")
+	pinned, err := root.Stat(".")
 	if err != nil {
 		return "", fmt.Errorf("inspect pinned workspace: %w", err)
 	}
-	path := identity.root.Name()
+	path := root.Name()
 	current, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("inspect workspace path: %w", err)
@@ -98,8 +141,8 @@ func openWorkspaceRoot(workspace string) (*os.Root, error) {
 }
 
 func workspaceRootForTool(workspace string, identity *workspaceIdentity) (*os.Root, func(), error) {
-	if identity != nil && identity.root != nil {
-		return identity.root, func() {}, nil
+	if root := identity.currentRoot(); root != nil {
+		return root, func() {}, nil
 	}
 	root, err := openWorkspaceRoot(workspace)
 	if err != nil {

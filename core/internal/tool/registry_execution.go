@@ -34,6 +34,14 @@ func (r *Registry) executionFingerprint(registeredTool Tool, mode PermissionMode
 			fingerprint += ";implementation=" + implementation
 		}
 	}
+	if r != nil {
+		r.mu.RLock()
+		wsID := r.workspaceIdentity
+		r.mu.RUnlock()
+		if wsID != "" {
+			fingerprint += ";workspace_id=" + wsID
+		}
+	}
 	return fingerprint + ";provider=" + r.permissions.provider.Fingerprint()
 }
 

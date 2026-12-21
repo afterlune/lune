@@ -94,7 +94,7 @@ func (m *tuiModel) handleProcessPickerKeyPress(keyStr string) (tea.Model, tea.Cm
 }
 
 func (m *tuiModel) handlePsCommand(parts []string) (tea.Model, tea.Cmd) {
-	if m.runtime == nil {
+	if m.runtime == nil || m.commands == nil {
 		m.addSystemEntry("Background process management unavailable (no active session runtime).")
 		return m, nil
 	}
@@ -140,7 +140,7 @@ func (m *tuiModel) handlePsCommand(parts []string) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) handleStopCommand(parts []string) (tea.Model, tea.Cmd) {
-	if m.runtime == nil {
+	if m.runtime == nil || m.commands == nil {
 		m.addSystemEntry("Process termination unavailable (no active session runtime).")
 		return m, nil
 	}
@@ -229,7 +229,7 @@ func (m *tuiModel) handleStopCommand(parts []string) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) handleLogsCommand(parts []string) (tea.Model, tea.Cmd) {
-	if m.runtime == nil {
+	if m.runtime == nil || m.commands == nil {
 		m.addSystemEntry("Process logs unavailable (no active session runtime).")
 		return m, nil
 	}

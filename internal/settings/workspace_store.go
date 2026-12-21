@@ -39,8 +39,6 @@ type WorkspaceRecord struct {
 	Sessions      []WorkspaceSessionRecord `json:"sessions,omitempty"`
 }
 
-const workspaceMigrationKey = "migration.workspaces.v1"
-
 func canonicalWorkspacePath(path string, requireDir bool) (string, error) {
 	trimmed := strings.TrimSpace(path)
 	if trimmed == "" {
@@ -104,127 +102,6 @@ func scanWorkspaceSessionRecord(scanner interface{ Scan(...any) error }) (Worksp
 	}
 	rec.Archived = archived != 0
 	return rec, nil
-}
-
-func (s *Store) migrateLegacyWorkspaces() error {
-	var done string
-	err := s.db.QueryRow(`SELECT value FROM app_settings WHERE key = ?`, workspaceMigrationKey).Scan(&done)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("check workspace migration marker: %w", err)
-	}
-	type candidate struct {
-		path      string
-		name      string
-		sessionID string
-		ts        int64
-	}
-	byPath := make(map[string]candidate)
-
-	connRows, err := s.db.Query(`SELECT address, name, touched, coalesce(session, '') FROM web_connections WHERE mode = 'local'`)
-	if err != nil {
-		return fmt.Errorf("read legacy local connections: %w", err)
-	}
-	for connRows.Next() {
-		var addr, name, session string
-		var touched int64
-		if scanErr := connRows.Scan(&addr, &name, &touched, &session); scanErr != nil {
-			connRows.Close()
-			return scanErr
-		}
-		canonical, canonErr := canonicalWorkspacePath(addr, true)
-		if canonErr != nil {
-			continue
-		}
-		if strings.TrimSpace(name) == "" {
-			name = filepath.Base(canonical)
-		}
-		if touched <= 0 {
-			touched = time.Now().UTC().UnixMilli()
-		}
-		byPath[canonical] = candidate{
-			path:      canonical,
-			name:      name,
-			sessionID: strings.TrimSpace(session),
-			ts:        touched,
-		}
-	}
-	if err := connRows.Err(); err != nil {
-		connRows.Close()
-		return err
-	}
-	_ = connRows.Close()
-
-	recentRows, err := s.db.Query(`SELECT path, last_used FROM recent_workspaces`)
-	if err == nil {
-		for recentRows.Next() {
-			var rawPath, lastUsed string
-			if scanErr := recentRows.Scan(&rawPath, &lastUsed); scanErr != nil {
-				recentRows.Close()
-				return scanErr
-			}
-			canonical, canonErr := canonicalWorkspacePath(rawPath, true)
-			if canonErr != nil {
-				continue
-			}
-			var ts int64
-			if parsed, parseErr := time.Parse(time.RFC3339Nano, lastUsed); parseErr == nil {
-				ts = parsed.UTC().UnixMilli()
-			}
-			if ts <= 0 {
-				ts = time.Now().UTC().UnixMilli()
-			}
-			existing, ok := byPath[canonical]
-			if !ok {
-				byPath[canonical] = candidate{
-					path: canonical,
-					name: filepath.Base(canonical),
-					ts:   ts,
-				}
-			} else if ts > existing.ts {
-				existing.ts = ts
-				byPath[canonical] = existing
-			}
-		}
-		if err := recentRows.Err(); err != nil {
-			recentRows.Close()
-			return err
-		}
-		_ = recentRows.Close()
-	}
-
-	var count int
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := tx.QueryRow(`SELECT value FROM app_settings WHERE key = ?`, workspaceMigrationKey).Scan(&done); err == nil {
-		return nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("check workspace migration marker: %w", err)
-	}
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM workspaces`).Scan(&count); err != nil {
-		return fmt.Errorf("count workspaces: %w", err)
-	}
-
-	if count == 0 {
-		for _, item := range byPath {
-			if _, err := tx.Exec(`
-			INSERT INTO workspaces(id, path, name, is_open, last_session_id, created_at, updated_at, last_opened_at)
-			VALUES (?, ?, ?, 1, ?, ?, ?, ?)
-			ON CONFLICT(path) DO NOTHING
-			`, rand.Text(), item.path, item.name, item.sessionID, item.ts, item.ts, item.ts); err != nil {
-				return fmt.Errorf("insert migrated workspace %s: %w", item.path, err)
-			}
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO app_settings(key, value) VALUES(?, '1')`, workspaceMigrationKey); err != nil {
-		return fmt.Errorf("write workspace migration marker: %w", err)
-	}
-	return tx.Commit()
 }
 
 // EnsureWorkspace returns a persistent workspace record with a stable ID.

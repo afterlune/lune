@@ -16,8 +16,12 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/tool"
+	codingprompt "github.com/afterlune/lune/ext/coding/prompt"
+	codingtools "github.com/afterlune/lune/ext/coding/tools"
 )
 
 type cacheFixtureTool struct{ calls *atomic.Int32 }
@@ -79,24 +83,36 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	account := Account{ID: "fixture", Kind: ChatGPT, Connected: true, Selected: "gpt-6-luna", Models: []Model{{ID: "gpt-6-luna"}}}
 	manager.memory[account.ID] = credential{Account: account, Token: "private fixture bearer", Expiry: time.Now().Add(time.Hour)}
 	project := core.DefaultProjectConfig()
-	project.MCPServers = nil
 	manager.Apply(&project.Models, []Account{account}, false)
 	var logs bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var calls atomic.Int32
+	workspace := t.TempDir()
+	toolset, err := codingtools.NewToolset(codingtools.ToolsetOptions{Workspace: workspace, BuiltIns: codingtools.BuiltInToolsAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer toolset.Close(context.Background())
+	sessionStore := storageMemory.NewSessionStore()
+	graphStore := storageMemory.NewGraphStore()
 	config := core.Config{
-		Workspace: t.TempDir(), ProjectConfig: &project,
-		ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
-		Tools: []tool.Registration{{Tool: cacheFixtureTool{calls: &calls}, Metadata: tool.Metadata{
+		Workspace: workspace, ProjectConfig: &project,
+		SessionStore: sessionStore, GraphStore: graphStore,
+		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{}},
+		ProtocolAdapters:    []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+		Tools: append(toolset.Registrations(), tool.Registration{Tool: cacheFixtureTool{calls: &calls}, Metadata: tool.Metadata{
 			Category: tool.Category{Name: "cache_fixture", Description: "Fixture tools"}, PermissionClass: tool.PermissionWorkspaceWrite,
-		}}},
+		}}),
 	}
 	client, err := core.New(config)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close(context.Background())
+	if err := client.SetPermissionMode(core.PermissionWorkspace); err != nil {
+		t.Fatal(err)
+	}
 	session, err := client.CreateSession(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +140,9 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close(context.Background())
+	if err := reopened.SetPermissionMode(core.PermissionWorkspace); err != nil {
+		t.Fatal(err)
+	}
 	for _, modelID := range []string{"", "gpt-5.5"} {
 		input, err := core.NewTaskInput("Continue after restart")
 		if err != nil {

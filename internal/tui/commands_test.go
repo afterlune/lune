@@ -1,6 +1,7 @@
 package tui
 
 import (
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"encoding/json"
 	"os"
@@ -161,7 +162,7 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace})
+	client, err := core.New(core.Config{Workspace: workspace, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +180,7 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 		if !strings.Contains(last, "Unknown permission mode") {
 			t.Fatalf("/permissions %s was accepted: %q", raw, last)
 		}
-		if client.PermissionMode() != core.PermissionWorkspace {
+		if client.PermissionMode() != registryMode {
 			t.Fatalf("/permissions %s changed the client to %q", raw, client.PermissionMode())
 		}
 	}
@@ -733,7 +734,7 @@ func TestProcessCommands(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -748,6 +749,7 @@ func TestProcessCommands(t *testing.T) {
 		t.Fatalf("failed to open session runtime: %v", err)
 	}
 	mWithRuntime := newTUIModel(client, runtime, session.ID)
+	mWithRuntime.commands = emptyCommandController{}
 
 	// Settings commands open real choice pickers when selected without arguments.
 	mWithRuntime.handleSlashCommand("/model")
@@ -854,13 +856,14 @@ func TestToolchainsCommand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close(context.Background())
 
 	m := newTUIModel(client, nil, "toolchains-sess")
+	m.toolchains = &fakeToolchainController{}
 
 	m.handleSlashCommand("/toolchains")
 	last := m.entries[len(m.entries)-1].Text
@@ -897,7 +900,7 @@ func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -933,4 +936,18 @@ func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
 			t.Fatalf("Core authorization changed despite the settings failure: %v -> %v", before, after)
 		}
 	}
+}
+
+type emptyCommandController struct{}
+
+func (emptyCommandController) ListCommands(context.Context, string) ([]core.CommandInfo, error) {
+	return nil, nil
+}
+
+func (emptyCommandController) ReadCommand(context.Context, string, string, core.CommandReadOptions) (core.CommandOutput, error) {
+	return core.CommandOutput{}, nil
+}
+
+func (emptyCommandController) StopCommand(context.Context, string, string) (core.CommandOutput, error) {
+	return core.CommandOutput{}, nil
 }

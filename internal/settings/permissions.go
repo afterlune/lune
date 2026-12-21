@@ -28,9 +28,6 @@ func PermissionPresets(s core.SessionSettings) (core.PermissionMode, core.Permis
 			return core.PermissionWorkspace
 		case core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionFullAccess:
 			return mode
-		case "auto":
-			// Removed mode: old presets ran with workspace sandbox boundaries.
-			return core.PermissionWorkspace
 		default:
 			return core.PermissionReadOnly
 		}

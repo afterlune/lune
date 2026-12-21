@@ -137,28 +137,28 @@ func ValidateServersWithPolicy(servers map[string]ServerConfig, policy *Override
 	for _, name := range names {
 		server := servers[name]
 		if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
-			return fmt.Errorf("mcpServers keys must be non-empty and unpadded")
+			return fmt.Errorf("extensions.mcp keys must be non-empty and unpadded")
 		}
 		switch server.Transport {
 		case TransportStdio:
 			if strings.TrimSpace(server.Command) == "" {
-				return fmt.Errorf("mcpServers[%q] requires a non-empty command for stdio transport", name)
+				return fmt.Errorf("extensions.mcp[%q] requires a non-empty command for stdio transport", name)
 			}
 			if strings.TrimSpace(server.Command) != server.Command {
-				return fmt.Errorf("mcpServers[%q].command must not contain surrounding whitespace", name)
+				return fmt.Errorf("extensions.mcp[%q].command must not contain surrounding whitespace", name)
 			}
 			if strings.ContainsRune(server.Command, '\x00') {
-				return fmt.Errorf("mcpServers[%q].command must not contain NUL", name)
+				return fmt.Errorf("extensions.mcp[%q].command must not contain NUL", name)
 			}
 			if server.URL != "" {
-				return fmt.Errorf("mcpServers[%q].url is only valid for streamable-http transport", name)
+				return fmt.Errorf("extensions.mcp[%q].url is only valid for streamable-http transport", name)
 			}
 			if server.ClientMetadataURL != "" {
-				return fmt.Errorf("mcpServers[%q].clientMetadataURL is only valid for streamable-http transport", name)
+				return fmt.Errorf("extensions.mcp[%q].clientMetadataURL is only valid for streamable-http transport", name)
 			}
 			for index, argument := range server.Args {
 				if strings.ContainsRune(argument, '\x00') {
-					return fmt.Errorf("mcpServers[%q].args[%d] must not contain NUL", name, index)
+					return fmt.Errorf("extensions.mcp[%q].args[%d] must not contain NUL", name, index)
 				}
 			}
 			if err := validateServerEnv(name, server.Env); err != nil {
@@ -169,18 +169,18 @@ func ValidateServersWithPolicy(servers map[string]ServerConfig, policy *Override
 			}
 		case TransportStreamableHTTP:
 			if server.Command != "" || server.Args != nil || server.Env != nil || server.InheritEnv != nil {
-				return fmt.Errorf("mcpServers[%q] command, args, env, and inheritEnv are only valid for stdio transport", name)
+				return fmt.Errorf("extensions.mcp[%q] command, args, env, and inheritEnv are only valid for stdio transport", name)
 			}
 			if err := validateServerURL(server.URL); err != nil {
-				return fmt.Errorf("mcpServers[%q].url: %w", name, err)
+				return fmt.Errorf("extensions.mcp[%q].url: %w", name, err)
 			}
 			if server.ClientMetadataURL != "" {
 				if err := validateClientMetadataURL(server.ClientMetadataURL); err != nil {
-					return fmt.Errorf("mcpServers[%q].clientMetadataURL: %w", name, err)
+					return fmt.Errorf("extensions.mcp[%q].clientMetadataURL: %w", name, err)
 				}
 			}
 		default:
-			return fmt.Errorf("mcpServers[%q].transport must be %q or %q", name, TransportStdio, TransportStreamableHTTP)
+			return fmt.Errorf("extensions.mcp[%q].transport must be %q or %q", name, TransportStdio, TransportStreamableHTTP)
 		}
 		targetNames := make([]string, 0, len(server.ToolOverrides))
 		for targetName := range server.ToolOverrides {
@@ -191,25 +191,25 @@ func ValidateServersWithPolicy(servers map[string]ServerConfig, policy *Override
 		for _, targetName := range targetNames {
 			remoteName := server.ToolOverrides[targetName]
 			if strings.TrimSpace(targetName) == "" || strings.TrimSpace(targetName) != targetName {
-				return fmt.Errorf("mcpServers[%q].toolOverrides keys must be non-empty and unpadded", name)
+				return fmt.Errorf("extensions.mcp[%q].toolOverrides keys must be non-empty and unpadded", name)
 			}
 			if policy != nil {
 				requiredTransport, allowed := policy.AllowedTargets[targetName]
 				if !allowed {
-					return fmt.Errorf("mcpServers[%q].toolOverrides target %q is unsupported", name, targetName)
+					return fmt.Errorf("extensions.mcp[%q].toolOverrides target %q is unsupported", name, targetName)
 				}
 				if requiredTransport != "" && server.Transport != requiredTransport {
-					return fmt.Errorf("mcpServers[%q].toolOverrides[%q] requires %s", name, targetName, requiredTransport)
+					return fmt.Errorf("extensions.mcp[%q].toolOverrides[%q] requires %s", name, targetName, requiredTransport)
 				}
 			}
 			if strings.TrimSpace(remoteName) == "" || strings.TrimSpace(remoteName) != remoteName {
-				return fmt.Errorf("mcpServers[%q].toolOverrides[%q] must be a non-empty, unpadded MCP tool name", name, targetName)
+				return fmt.Errorf("extensions.mcp[%q].toolOverrides[%q] must be a non-empty, unpadded MCP tool name", name, targetName)
 			}
 			if previous, exists := overrideOwners[targetName]; exists {
-				return fmt.Errorf("mcpServers[%q] and mcpServers[%q] both override %q", previous, name, targetName)
+				return fmt.Errorf("extensions.mcp[%q] and extensions.mcp[%q] both override %q", previous, name, targetName)
 			}
 			if remoteNames[remoteName] {
-				return fmt.Errorf("mcpServers[%q].toolOverrides maps multiple built-in tools to MCP tool %q", name, remoteName)
+				return fmt.Errorf("extensions.mcp[%q].toolOverrides maps multiple built-in tools to MCP tool %q", name, remoteName)
 			}
 			remoteNames[remoteName] = true
 			overrideOwners[targetName] = name
@@ -223,7 +223,7 @@ func ValidateServersWithPolicy(servers map[string]ServerConfig, policy *Override
 					}
 				}
 				if matched != 0 && matched != len(group) {
-					return fmt.Errorf("mcpServers[%q].toolOverrides must map %s together", name, strings.Join(group, ", "))
+					return fmt.Errorf("extensions.mcp[%q].toolOverrides must map %s together", name, strings.Join(group, ", "))
 				}
 			}
 		}
@@ -235,11 +235,11 @@ func validateServerInheritedEnv(name string, names []string) error {
 	seen := make(map[string]string, len(names))
 	for index, key := range names {
 		if key == "" || strings.TrimSpace(key) != key || strings.ContainsAny(key, "=\x00") {
-			return fmt.Errorf("mcpServers[%q].inheritEnv[%d] must be a non-empty, unpadded environment name without '=' or NUL", name, index)
+			return fmt.Errorf("extensions.mcp[%q].inheritEnv[%d] must be a non-empty, unpadded environment name without '=' or NUL", name, index)
 		}
 		folded := strings.ToLower(key)
 		if previous, exists := seen[folded]; exists {
-			return fmt.Errorf("mcpServers[%q].inheritEnv contains duplicate names %q and %q", name, previous, key)
+			return fmt.Errorf("extensions.mcp[%q].inheritEnv contains duplicate names %q and %q", name, previous, key)
 		}
 		seen[folded] = key
 	}
@@ -262,17 +262,17 @@ func validateServerEnv(name string, env map[string]string) error {
 	sort.Strings(keys)
 	for _, key := range keys {
 		if key == "" || strings.ContainsAny(key, "=\x00") {
-			return fmt.Errorf("mcpServers[%q].env keys must be non-empty and must not contain '=' or NUL", name)
+			return fmt.Errorf("extensions.mcp[%q].env keys must be non-empty and must not contain '=' or NUL", name)
 		}
 		if strings.ContainsRune(env[key], '\x00') {
-			return fmt.Errorf("mcpServers[%q].env[%q] must not contain NUL", name, key)
+			return fmt.Errorf("extensions.mcp[%q].env[%q] must not contain NUL", name, key)
 		}
 		for _, previous := range keys {
 			if previous == key {
 				break
 			}
 			if strings.EqualFold(previous, key) {
-				return fmt.Errorf("mcpServers[%q].env keys must be unique regardless of case", name)
+				return fmt.Errorf("extensions.mcp[%q].env keys must be unique regardless of case", name)
 			}
 		}
 	}

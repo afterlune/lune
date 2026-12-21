@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 )
 
 // LoadWorkspaceCommandToolchainPaths returns the explicitly authorized host
@@ -17,7 +18,7 @@ func (s *Store) LoadWorkspaceCommandToolchainPaths(workspace string) ([]string, 
 	if s == nil || s.db == nil {
 		return nil, false, errors.New("settings store is closed")
 	}
-	key, err := workspaceConfigKey(workspace)
+	key, err := workspaceAuthorizationKey(workspace)
 	if err != nil {
 		return nil, false, err
 	}
@@ -41,7 +42,7 @@ func (s *Store) SaveWorkspaceCommandToolchainPaths(workspace string, paths []str
 	if s == nil || s.db == nil {
 		return errors.New("settings store is closed")
 	}
-	key, err := workspaceConfigKey(workspace)
+	key, err := workspaceAuthorizationKey(workspace)
 	if err != nil {
 		return err
 	}
@@ -65,18 +66,28 @@ func workspaceConfigKey(workspace string) (string, error) {
 	if strings.TrimSpace(workspace) == "" {
 		return "", errors.New("workspace path is required")
 	}
-	absolute, err := filepath.Abs(workspace)
+	absolute, err := codingworkspace.CanonicalPath(workspace)
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace path: %w", err)
 	}
-	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
-		absolute = resolved
-	}
-	absolute = filepath.Clean(absolute)
 	if runtime.GOOS == "windows" {
 		absolute = strings.ToLower(absolute)
 	}
 	return absolute, nil
+}
+
+// workspaceAuthorizationKey binds per-workspace permissions and toolchain grants
+// to the live filesystem directory object so deleting and recreating the same
+// path never inherits previous approvals.
+func workspaceAuthorizationKey(workspace string) (string, error) {
+	canonical, err := workspaceConfigKey(workspace)
+	if err != nil {
+		return "", err
+	}
+	if fsID, idErr := codingworkspace.FilesystemIdentity(canonical); idErr == nil && fsID != "" {
+		return canonical + "\x00" + fsID, nil
+	}
+	return canonical, nil
 }
 
 const workspacePermissionKeyPrefix = "workspace.permission:"
@@ -95,17 +106,13 @@ func (s *Store) LoadWorkspacePermissionMode(workspace string) (string, bool, err
 	if s == nil || s.db == nil {
 		return "", false, errors.New("settings store is closed")
 	}
-	key, err := workspaceConfigKey(workspace)
+	key, err := workspaceAuthorizationKey(workspace)
 	if err != nil {
 		return "", false, err
 	}
 	mode, found, err := s.setting(workspacePermissionKeyPrefix + key)
 	if err != nil || !found {
 		return "", false, err
-	}
-	if mode == "auto" {
-		// Removed mode: old workspace selections ran with workspace sandbox boundaries.
-		return "workspace", true, nil
 	}
 	if !isValidWorkspacePermissionMode(mode) {
 		return "", false, nil
@@ -122,7 +129,7 @@ func (s *Store) SaveWorkspacePermissionMode(workspace, mode string) error {
 	if !isValidWorkspacePermissionMode(mode) {
 		return fmt.Errorf("unknown permission mode %q", mode)
 	}
-	key, err := workspaceConfigKey(workspace)
+	key, err := workspaceAuthorizationKey(workspace)
 	if err != nil {
 		return err
 	}

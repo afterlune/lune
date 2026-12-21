@@ -140,6 +140,13 @@ def check_target(release, target, native):
             assert not list(bin_dir.glob(".lune-install*")), output
             return output
 
+        legacy.mkdir(parents=True)
+        (legacy / "config.json").write_text('{"legacy":true}\n')
+        legacy_output = run(error="legacy user data found")
+        assert "lune migrate" not in legacy_output.lower(), legacy_output
+        assert not config.exists(), legacy_output
+        shutil.rmtree(legacy)
+
         run()
         names = ["lune" + EXE, "lune-sandbox" + EXE]
         installed = [(bin_dir / name).read_bytes() for name in names]
@@ -159,13 +166,6 @@ def check_target(release, target, native):
         run()
         assert [(bin_dir / name).read_bytes() for name in names] == installed
         assert config.read_text() == '{"preserved":true}\n'
-        config.rename(config.with_name("fixture-config-backup.json"))
-        legacy.mkdir(parents=True)
-        legacy_settings = legacy / "settings.db"
-        legacy_settings.write_bytes(b"legacy OAuth fixture")
-        assert "migrate --user-data" in run()
-        assert not config.exists()
-        assert legacy_settings.read_bytes() == b"legacy OAuth fixture"
         if not EXE:
             profiles = {
                 "bash": [home / ".bashrc", home / ".profile"],

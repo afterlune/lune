@@ -1,6 +1,9 @@
 package tui
 
 import (
+	team "github.com/afterlune/lune/ext/team"
+	modeladapters "github.com/afterlune/lune/adapters/model"
+	sqlite "github.com/afterlune/lune/adapters/storage/sqlite"
 	"context"
 	"os"
 	"path/filepath"
@@ -21,7 +24,25 @@ func newLazySessionTestCore(t *testing.T) *core.Core {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace})
+	stateDir := t.TempDir()
+	sqlStore, err := sqlite.Open(context.Background(), stateDir, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := sqlStore.Close(); err != nil {
+			t.Errorf("close SQLite store: %v", err)
+		}
+	})
+	client, err := core.New(core.Config{
+		Workspace:               workspace,
+		StateDir:                stateDir,
+		SessionStore:            sqlStore.Session(),
+		GraphStore:              sqlStore.Graph(),
+		LeaseGuard:              sqlStore,
+		ProtocolAdapters:        modeladapters.Adapters(),
+		SessionSettingsResolver: team.OrchestratorResolver{},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +110,7 @@ func TestFirstLazySessionTurnSubscribesBeforeLiveOutput(t *testing.T) {
 	release := sync.OnceFunc(func() { close(provider.release) })
 	t.Cleanup(release)
 	client, err := core.New(core.Config{
+		ProtocolAdapters: modeladapters.Adapters(),
 		Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{
 				"host": {Protocol: "responses", BaseURL: "https://example.invalid"},

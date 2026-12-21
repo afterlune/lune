@@ -127,7 +127,7 @@ func (m *tuiModel) handleMCPCommand(parts []string) (tea.Model, tea.Cmd) {
 	case "list":
 		servers := m.mcp.MCPServers()
 		if len(servers) == 0 {
-			m.addSystemEntry("No MCP servers configured in `mcpServers` (config.json).")
+			m.addSystemEntry("No MCP servers configured in `extensions.mcp` (config.json).")
 			return m, nil
 		}
 		var lines []string

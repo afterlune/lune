@@ -34,8 +34,9 @@ type Registry struct {
 	overrideDefaults map[string]overrideDefaultTool
 	eventObserver    ToolEventObserver
 	callController   ToolCallController
-	interceptors     []publictool.Interceptor
-	permissions      *permissionSettings
+	interceptors      []publictool.Interceptor
+	permissions       *permissionSettings
+	workspaceIdentity string
 }
 
 type overrideDefaultTool struct {
@@ -219,16 +220,6 @@ func (r *Registry) SetPermissionMode(mode PermissionMode) error {
 	return permissions.setMode(mode)
 }
 
-func (r *Registry) SetPermissionApprovalHandler(handler PermissionApprovalHandler) {
-	if r == nil {
-		return
-	}
-	r.mu.RLock()
-	permissions := r.permissions
-	r.mu.RUnlock()
-	permissions.setApprovalHandler(handler)
-}
-
 func (r *Registry) SetPermissionApprovalDecisionHandler(handler PermissionApprovalDecisionHandler) {
 	if r == nil {
 		return
@@ -237,6 +228,17 @@ func (r *Registry) SetPermissionApprovalDecisionHandler(handler PermissionApprov
 	permissions := r.permissions
 	r.mu.RUnlock()
 	permissions.setApprovalDecisionHandler(handler)
+}
+
+// SetWorkspaceIdentity records the opaque host-provided workspace identifier
+// bound to session approval fingerprints for this registry.
+func (r *Registry) SetWorkspaceIdentity(id string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.workspaceIdentity = id
+	r.mu.Unlock()
 }
 
 // Register adds a tool and its discovery and safety metadata.
@@ -569,7 +571,7 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 		}
 	}
 	if effectiveMode == "" {
-		activeMode, _, _, _, disp := permissions.policy(metadata)
+		activeMode, _, _, disp := permissions.policy(metadata)
 		effectiveMode = string(activeMode)
 		disposition = disp
 	} else {

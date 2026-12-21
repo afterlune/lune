@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/internal/modelauth"
@@ -64,7 +65,7 @@ func TestTerminalCatalogRefreshOrderAndOfflineRestart(t *testing.T) {
 	defer store.Close()
 	manager := modelauth.New(store)
 	cat := newTerminalCatalog(store, manager, project)
-	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project})
+	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &project, ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}

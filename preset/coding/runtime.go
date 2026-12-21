@@ -21,6 +21,7 @@ import (
 	"github.com/afterlune/lune/ext/coding/instructions"
 	"github.com/afterlune/lune/ext/coding/prompt"
 	"github.com/afterlune/lune/ext/coding/tools"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/askuser"
@@ -55,10 +56,11 @@ type Config struct {
 }
 
 // ReloadResult reports what preset/coding reloaded immediately and whether
-// MCP server updates are deferred until active tasks finish.
+// MCP or team updates are deferred until active tasks finish.
 type ReloadResult struct {
 	Reloaded    bool     `json:"reloaded"`
 	MCPPending  bool     `json:"mcpPending,omitempty"`
+	TeamPending bool     `json:"teamPending,omitempty"`
 	MCPWarnings []string `json:"mcpWarnings,omitempty"`
 }
 
@@ -74,10 +76,12 @@ type Runtime struct {
 	Goals           *goals.Manager
 	Team            *team.Runner
 
-	memoryDisabled bool
-	teamExplicit   bool
-	mu             sync.Mutex
-	mcpServers     map[string]mcp.ServerConfig
+	memoryDisabled   bool
+	teamExplicitOpts *team.Options
+	teamProfiles     []string
+	teamParallel     int
+	mu               sync.Mutex
+	mcpServers       map[string]mcp.ServerConfig
 }
 
 // MCPToolOverridePolicy returns the coding toolset's allowed MCP override targets
@@ -165,23 +169,67 @@ func TeamConfigFromProject(project core.ProjectConfig) (team.Config, error) {
 	return team.DecodeConfig(project.Extensions[team.ConfigKey])
 }
 
-// TeamConfig returns the active team extension configuration for this runtime.
+// TeamConfig returns the active team extension configuration applied to the
+// running team runner. It returns the zero value when no team runner is active.
 func (r *Runtime) TeamConfig() team.Config {
-	if r == nil || r.Core == nil {
+	if r == nil {
 		return team.Config{}
 	}
-	if r.Team != nil {
-		return r.Team.Config()
-	}
-	raw, ok := r.Core.ExtensionConfig(team.ConfigKey)
-	if !ok {
+	r.mu.Lock()
+	runner := r.Team
+	r.mu.Unlock()
+	if runner == nil {
 		return team.Config{}
 	}
-	cfg, err := team.DecodeConfig(raw)
-	if err != nil {
-		return team.Config{}
+	return runner.Config()
+}
+
+func cloneTeamOptions(src *team.Options) *team.Options {
+	if src == nil {
+		return nil
 	}
-	return cfg
+	copied := *src
+	if src.Profiles != nil {
+		copied.Profiles = slices.Clone(src.Profiles)
+	}
+	return &copied
+}
+
+func resolveEffectiveTeamOptions(explicit *team.Options, teamCfg team.Config, maxParallel int, profiles []string, c *core.Core) team.Options {
+	var opts team.Options
+	if explicit != nil {
+		opts = *cloneTeamOptions(explicit)
+		if teamCfg.MaxChildrenPerAgent > 0 {
+			opts.MaxChildren = teamCfg.MaxChildrenPerAgent
+		}
+		if teamCfg.MaxDepth > 0 {
+			opts.MaxDepth = teamCfg.MaxDepth
+		}
+		if opts.MaxDepth <= 0 {
+			opts.MaxDepth = team.DefaultMaxDepth
+		}
+	} else {
+		opts.MaxChildren = teamCfg.MaxChildrenPerAgent
+		opts.MaxDepth = teamCfg.EffectiveDepth()
+	}
+	if opts.MaxParallel == 0 {
+		opts.MaxParallel = maxParallel
+	}
+	if len(opts.Profiles) == 0 {
+		opts.Profiles = slices.Clone(profiles)
+	}
+	if !opts.AsyncDispatch && opts.RunMember == nil {
+		opts.RunMember = coreTeamMemberRunner(c)
+	}
+	return opts
+}
+
+func sortedStringsEqual(a, b []string) bool {
+	ca := slices.Clone(a)
+	cb := slices.Clone(b)
+	slices.Sort(ca)
+	slices.Sort(cb)
+	return slices.Equal(ca, cb)
 }
 
 func hasNonNullExtension(extensions map[string]json.RawMessage, key string) bool {
@@ -351,13 +399,29 @@ func New(cfg Config) (*Runtime, error) {
 
 	coreCfg := cfg.Config
 	workspace := coreCfg.Workspace
-	if cfg.BuiltInTools == tools.BuiltInToolsAll && workspace == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return nil, fmt.Errorf("get workspace: %w", err)
+	if cfg.BuiltInTools == tools.BuiltInToolsAll {
+		if workspace == "" {
+			wd, err := os.Getwd()
+			if err != nil {
+				return nil, fmt.Errorf("get workspace: %w", err)
+			}
+			workspace = wd
 		}
-		workspace = wd
-		coreCfg.Workspace = wd
+		canonical, err := codingworkspace.CanonicalPath(workspace)
+		if err != nil {
+			return nil, fmt.Errorf("resolve workspace: %w", err)
+		}
+		workspace = canonical
+		coreCfg.Workspace = canonical
+		if coreCfg.WorkspaceIdentity == "" && coreCfg.WorkspaceIdentityResolver == nil {
+			identityWorkspace := canonical
+			if _, err := codingworkspace.FilesystemIdentity(identityWorkspace); err != nil {
+				return nil, fmt.Errorf("identify workspace: %w", err)
+			}
+			coreCfg.WorkspaceIdentityResolver = func() (string, error) {
+				return codingworkspace.FilesystemIdentity(identityWorkspace)
+			}
+		}
 	}
 
 	executor := coreCfg.CommandExecutor
@@ -480,6 +544,18 @@ func New(cfg Config) (*Runtime, error) {
 		},
 	})
 	coreCfg.ShutdownHooks = hooks
+	if cfg.BuiltInTools == tools.BuiltInToolsAll {
+		prevRebind := coreCfg.OnWorkspaceRebind
+		coreCfg.OnWorkspaceRebind = func(ctx context.Context) error {
+			if err := toolset.RebindWorkspace(); err != nil {
+				return err
+			}
+			if prevRebind != nil {
+				return prevRebind(ctx)
+			}
+			return nil
+		}
+	}
 
 	c, err := core.New(coreCfg)
 	if err != nil {
@@ -519,33 +595,19 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	var teamRunner *team.Runner
-	teamExplicit := cfg.TeamOptions != nil
-	if teamExplicit || hasTeamConfig {
-		var opts team.Options
-		if cfg.TeamOptions != nil {
-			opts = *cfg.TeamOptions
-		}
-		if opts.MaxChildren == 0 {
-			opts.MaxChildren = teamCfg.MaxChildrenPerAgent
-		}
-		if opts.MaxDepth == 0 {
-			opts.MaxDepth = teamCfg.EffectiveDepth()
-		}
-		if opts.MaxParallel == 0 {
-			opts.MaxParallel = c.MaxParallelAgents()
-		}
-		if len(opts.Profiles) == 0 {
-			opts.Profiles = modelProfileIDs(c)
-		}
-		if !opts.AsyncDispatch && opts.RunMember == nil {
-			opts.RunMember = coreTeamMemberRunner(c)
-		}
+	explicitTeamOpts := cloneTeamOptions(cfg.TeamOptions)
+	var appliedTeamProfiles []string
+	var appliedTeamParallel int
+	if explicitTeamOpts != nil || hasTeamConfig {
+		opts := resolveEffectiveTeamOptions(explicitTeamOpts, teamCfg, c.MaxParallelAgents(), modelProfileIDs(c), c)
 		var teamErr error
 		teamRunner, teamErr = team.NewRunner(opts)
 		if teamErr != nil {
 			_ = c.Close(context.Background())
 			return nil, teamErr
 		}
+		appliedTeamProfiles = slices.Clone(opts.Profiles)
+		appliedTeamParallel = opts.MaxParallel
 		if !overrideNames[team.ToolName] {
 			if err := c.ReplaceToolGroup("lune.team", []tool.Registration{teamRunner.Registration()}); err != nil {
 				_ = c.Close(context.Background())
@@ -609,10 +671,12 @@ func New(cfg Config) (*Runtime, error) {
 		Toolset:         toolset,
 		AskUser:         askuser.NewManager(c.DocumentStore()),
 		Goals:           goalMgr,
-		Team:            teamRunner,
-		memoryDisabled:  cfg.Memory.Disabled,
-		teamExplicit:    teamExplicit,
-		mcpServers:      mcp.CloneServers(resolvedServers),
+		Team:             teamRunner,
+		memoryDisabled:   cfg.Memory.Disabled,
+		teamExplicitOpts: explicitTeamOpts,
+		teamProfiles:     appliedTeamProfiles,
+		teamParallel:     appliedTeamParallel,
+		mcpServers:       mcp.CloneServers(resolvedServers),
 	}, nil
 }
 
@@ -867,46 +931,68 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 		r.Toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
 	}
 	profiles := modelProfileIDs(r.Core)
+	maxParallel := r.Core.MaxParallelAgents()
 	r.mu.Lock()
 	currentTeam := r.Team
-	teamExplicit := r.teamExplicit
+	explicitOpts := cloneTeamOptions(r.teamExplicitOpts)
+	prevProfiles := slices.Clone(r.teamProfiles)
+	prevParallel := r.teamParallel
 	r.mu.Unlock()
-	switch {
-	case currentTeam != nil && (teamExplicit || hasTeamConfig):
-		currentTeam.UpdateConfig(teamCfg, r.Core.MaxParallelAgents(), profiles)
-		_ = r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
-			return r.Core.ReplaceToolGroup("lune.team", []tool.Registration{currentTeam.Registration()})
-		})
-	case currentTeam == nil && hasTeamConfig:
-		_ = r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
-			runner, teamErr := team.NewRunner(team.Options{
-				Profiles:    profiles,
-				MaxChildren: teamCfg.MaxChildrenPerAgent,
-				MaxDepth:    teamCfg.EffectiveDepth(),
-				MaxParallel: r.Core.MaxParallelAgents(),
-				RunMember:   coreTeamMemberRunner(r.Core),
-			})
-			if teamErr != nil {
-				return teamErr
+
+	wantActive := explicitOpts != nil || hasTeamConfig
+	effOpts := resolveEffectiveTeamOptions(explicitOpts, teamCfg, maxParallel, profiles, r.Core)
+	effCfg := team.Config{MaxChildrenPerAgent: effOpts.MaxChildren, MaxDepth: effOpts.MaxDepth}
+	teamChanged := wantActive != (currentTeam != nil)
+	if !teamChanged && wantActive && currentTeam != nil {
+		teamChanged = currentTeam.Config() != effCfg ||
+			prevParallel != effOpts.MaxParallel ||
+			!sortedStringsEqual(prevProfiles, effOpts.Profiles)
+	}
+	if teamChanged {
+		lockEntered := false
+		lockErr := r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
+			lockEntered = true
+			switch {
+			case currentTeam != nil && wantActive:
+				currentTeam.UpdateConfig(effCfg, effOpts.MaxParallel, effOpts.Profiles)
+				if err := r.Core.ReplaceToolGroup("lune.team", []tool.Registration{currentTeam.Registration()}); err != nil {
+					return err
+				}
+				r.mu.Lock()
+				r.teamProfiles = slices.Clone(effOpts.Profiles)
+				r.teamParallel = effOpts.MaxParallel
+				r.mu.Unlock()
+			case currentTeam == nil && wantActive:
+				runner, teamErr := team.NewRunner(effOpts)
+				if teamErr != nil {
+					return teamErr
+				}
+				if err := r.Core.ReplaceToolGroup("lune.team", []tool.Registration{runner.Registration()}); err != nil {
+					return err
+				}
+				r.mu.Lock()
+				r.Team = runner
+				r.teamProfiles = slices.Clone(effOpts.Profiles)
+				r.teamParallel = effOpts.MaxParallel
+				r.mu.Unlock()
+			case currentTeam != nil && !wantActive:
+				if err := r.Core.ReplaceToolGroup("lune.team", nil); err != nil {
+					return err
+				}
+				r.mu.Lock()
+				r.Team = nil
+				r.teamProfiles = nil
+				r.teamParallel = 0
+				r.mu.Unlock()
 			}
-			if err := r.Core.ReplaceToolGroup("lune.team", []tool.Registration{runner.Registration()}); err != nil {
-				return err
-			}
-			r.mu.Lock()
-			r.Team = runner
-			r.mu.Unlock()
 			return nil
 		})
-	case currentTeam != nil && !teamExplicit && !hasTeamConfig:
-		_ = r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
-			if err := r.Core.ReplaceToolGroup("lune.team", nil); err != nil {
-				return err
+		if lockErr != nil {
+			if lockEntered {
+				return ReloadResult{}, lockErr
 			}
-			r.mu.Lock()
-			r.Team = nil
-			r.mu.Unlock()
-			return nil
-		})
+			res.TeamPending = true
+		}
 	}
 	if r.MCP == nil {
 		return res, nil

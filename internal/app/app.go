@@ -3,8 +3,6 @@ package app
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +18,7 @@ import (
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/mcp"
 	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/internal/cli"
@@ -47,9 +46,6 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 	if len(args) > 0 && args[0] == "web" {
 		return runWeb(args[1:], stdout, stderr)
 	}
-	if len(args) > 0 && args[0] == "migrate" {
-		return runMigration(args[1:], stdout, stderr)
-	}
 	flags, err := ParseFlags(args)
 	if err != nil {
 		return err
@@ -64,11 +60,12 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 		PrintVersion(stdout)
 		return nil
 	}
-	if err := settings.CheckUserDataMigration(); err != nil {
-		return err
-	}
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
+
+	if err := settings.CheckNoLegacyUserData(); err != nil {
+		return err
+	}
 
 	workspace := flags.Workspace
 	if workspace == "" {
@@ -163,9 +160,19 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 
 func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive bool, input io.Reader, stdout, stderr io.Writer) (runErr error) {
 	var err error
+	if err := codingworkspace.CheckNoLegacyWorkspaceState(workspace); err != nil {
+		return err
+	}
 	if flags.Resume && flags.SessionID != "" {
 		// Avoid creating an empty workspace if a mount disappeared while browsing.
-		if _, err := os.Stat(filepath.Join(workspace, ".lune", sqlite.DatabaseFile)); err != nil {
+		if _, err := os.Stat(workspace); err != nil {
+			return err
+		}
+		stateDir, err := codingworkspace.StateDir(workspace)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(stateDir, sqlite.DatabaseFile)); err != nil {
 			return err
 		}
 	}
@@ -229,7 +236,11 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 			catalog = newTerminalCatalog(userStore, manager, base)
 			catalog.apply(&project.Models)
 		}
-		config := workspaceProjectCoreConfig(workspace, project, !isOneShot)
+		var config core.Config
+		config, err = workspaceProjectCoreConfig(workspace, project, !isOneShot)
+		if err != nil {
+			return err
+		}
 		config.AllowLocalCommand = flags.NoSandbox
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
 		client, err = startCore(config, stderr)
@@ -411,7 +422,10 @@ func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, erro
 	if config.SessionStore == nil && config.GraphStore == nil {
 		stateDir := config.StateDir
 		if stateDir == "" && config.Workspace != "" {
-			stateDir = filepath.Join(config.Workspace, ".lune")
+			stateDir, err = codingworkspace.StateDir(config.Workspace)
+			if err != nil {
+				return nil, fmt.Errorf("resolve workspace state directory: %w", err)
+			}
 		}
 		if stateDir != "" {
 			sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: config.ExclusiveState})
@@ -464,7 +478,7 @@ func workspaceCoreConfig(workspace string, diagnostics io.Writer) (core.Config, 
 	if err != nil {
 		return core.Config{}, err
 	}
-	return workspaceProjectCoreConfig(workspace, projectConfig, false), nil
+	return workspaceProjectCoreConfig(workspace, projectConfig, false)
 }
 
 const progressNarrationInstructions = `During multi-step work, write 1-2 brief, factual sentences in the user's language before tool or command batches to state what you found and what you are about to do next. Skip narration for trivial single lookups or direct answers.`
@@ -488,7 +502,14 @@ func projectMCPServers(projectConfig core.ProjectConfig) map[string]mcp.ServerCo
 	return servers
 }
 
-func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig, includeNarration bool) core.Config {
+func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig, includeNarration bool) (core.Config, error) {
+	if err := codingworkspace.CheckNoLegacyWorkspaceState(workspace); err != nil {
+		return core.Config{}, err
+	}
+	stateDir, err := codingworkspace.StateDir(workspace)
+	if err != nil {
+		return core.Config{}, err
+	}
 	helperPath := findSandboxHelper()
 	// Core owns the sandbox decision, including LUNE_SANDBOX/LUNE_NO_SANDBOX, so the
 	// host only forwards the explicit flag.
@@ -513,12 +534,12 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 
 	return core.Config{
 		Workspace:            workspace,
-		StateDir:             filepath.Join(workspace, ".lune"),
+		StateDir:             stateDir,
 		Logger:               slog.Default(),
 		PersonalInstructions: hostPersonalInstructions(projectMCPServers(projectConfig), includeNarration),
 		SandboxHelperPath:    helperPath,
 		ProjectConfig:        &projectConfig,
-	}
+	}, nil
 }
 
 func enableCoreIntegrations(client engram.MCPController, config core.Config, diagnostics io.Writer) {
@@ -566,20 +587,11 @@ func findSandboxHelper() string {
 }
 
 func tuiAgentLogPath(workspace string) (string, error) {
-	abs, err := filepath.Abs(workspace)
+	stateDir, err := codingworkspace.StateDir(workspace)
 	if err != nil {
 		return "", err
 	}
-	canonical := filepath.Clean(abs)
-	if resolved, resolveErr := filepath.EvalSymlinks(canonical); resolveErr == nil {
-		canonical = resolved
-	}
-	digest := sha256.Sum256([]byte(canonical))
-	configDirectory, err := settings.UserSettingsDirectory()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(configDirectory, "logs", "tui-"+hex.EncodeToString(digest[:])+".log"), nil
+	return filepath.Join(stateDir, "logs", "tui.log"), nil
 }
 
 // UI preferences are independent of the Core project schema.

@@ -169,7 +169,7 @@ func fileInstructionDirectoriesForPath(ctx context.Context, r *Toolset, args jso
 	if err != nil {
 		return nil, true, err
 	}
-	clean, inWorkspace, err := ProjectInstructionPath(pinned.root.Name(), payload.Path, false)
+	clean, inWorkspace, err := ProjectInstructionPath(pinned.Name(), payload.Path, false)
 	if err != nil {
 		return nil, true, err
 	}
@@ -202,7 +202,7 @@ func listDirInstructionDirectories(ctx context.Context, r *Toolset, args json.Ra
 	if err != nil {
 		return nil, true, err
 	}
-	clean, inWorkspace, err := ProjectInstructionPath(pinned.root.Name(), requested, true)
+	clean, inWorkspace, err := ProjectInstructionPath(pinned.Name(), requested, true)
 	if err != nil {
 		return nil, true, err
 	}
@@ -235,7 +235,7 @@ func grepInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMe
 	if err != nil {
 		return nil, true, err
 	}
-	clean, inWorkspace, err := ProjectInstructionPath(pinned.root.Name(), requested, true)
+	clean, inWorkspace, err := ProjectInstructionPath(pinned.Name(), requested, true)
 	if err != nil {
 		return nil, true, err
 	}
@@ -272,7 +272,7 @@ func globInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMe
 	if err != nil {
 		return nil, true, err
 	}
-	base, inWorkspace, err := ProjectInstructionPath(pinned.root.Name(), payload.Path, true)
+	base, inWorkspace, err := ProjectInstructionPath(pinned.Name(), payload.Path, true)
 	if err != nil || !inWorkspace {
 		return nil, true, err
 	}

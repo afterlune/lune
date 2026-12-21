@@ -92,10 +92,15 @@ func TestWorkspaceFileRPC(t *testing.T) {
 }
 
 func TestWorkspaceManagerKeepsIndependentQueuesRunning(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	ctx := t.Context()
 	provider := &rpcBarrierProvider{entered: make(chan struct{}, 4), release: make(chan struct{})}
 	configure := func(string) (core.Config, error) {
-		return workspaceFixtureConfig(provider), nil
+		cfg := workspaceFixtureConfig(provider)
+		cfg.StateDir = t.TempDir()
+		return cfg, nil
 	}
 	firstPath, secondPath := t.TempDir(), t.TempDir()
 	var manager core.WorkspaceManager
@@ -104,6 +109,11 @@ func TestWorkspaceManagerKeepsIndependentQueuesRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, ws := range []string{firstPath} {
+		if _, err := os.Stat(filepath.Join(ws, ".lune")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected .lune created in workspace %s: %v", ws, err)
+		}
+	}
 	duplicate, same, err := manager.OpenWorkspace(firstPath, nil)
 	if err != nil || duplicate != firstWorkspace || same != first {
 		t.Fatalf("workspace was not reused: %v", err)
@@ -111,6 +121,9 @@ func TestWorkspaceManagerKeepsIndependentQueuesRunning(t *testing.T) {
 	secondWorkspace, second, err := manager.OpenWorkspace(secondPath, configure)
 	if err != nil || firstWorkspace.ID == secondWorkspace.ID {
 		t.Fatalf("second workspace = %v, %v", secondWorkspace, err)
+	}
+	if _, err := os.Stat(filepath.Join(secondPath, ".lune")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected .lune created in second workspace %s: %v", secondPath, err)
 	}
 	firstSession, err := first.CreateSession(ctx, nil)
 	if err != nil {

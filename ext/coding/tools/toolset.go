@@ -49,6 +49,7 @@ type ToolsetOptions struct {
 // and dynamic limits (image max bytes, command output max lines, toolchain paths).
 type Toolset struct {
 	mu            sync.RWMutex
+	workspace     string
 	workspaceRoot *workspaceIdentity
 	stateDir      string
 	protected     ProtectedPathSet
@@ -60,6 +61,31 @@ type Toolset struct {
 	toolchainPaths        []string
 	commandTool           *CommandTool
 	readImageTool         *ReadImageTool
+}
+
+// RebindWorkspace reopens the pinned workspace root handle against the
+// current directory at the toolset's workspace path and refreshes protected paths.
+func (t *Toolset) RebindWorkspace() error {
+	if t == nil {
+		return nil
+	}
+	t.mu.RLock()
+	workspace := t.workspace
+	root := t.workspaceRoot
+	stateDir := t.stateDir
+	t.mu.RUnlock()
+	if root == nil {
+		return nil
+	}
+	resolved, err := root.rebind(workspace)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.workspace = resolved
+	t.protected = ResolveProtectedPaths(resolved, stateDir)
+	t.mu.Unlock()
+	return nil
 }
 
 // Name identifies the coding toolset.
@@ -225,6 +251,7 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		workspacePath := rootHandle.Name()
 		workspaceID := &workspaceIdentity{root: rootHandle}
 		protected := ResolveProtectedPaths(workspacePath, opts.StateDir)
+		ts.workspace = workspacePath
 		ts.workspaceRoot = workspaceID
 		ts.protected = protected
 

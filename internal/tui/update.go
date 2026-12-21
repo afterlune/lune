@@ -508,7 +508,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		}
 		message := "Starting plan implementation."
 		m.addSystemEntry(message)
-		if archive := planArchiveCmd(m.workspace, msg.planText); archive != nil {
+		if archive := planArchiveCmd(m.workspaceStateDir(), msg.planText); archive != nil {
 			planCmds = append(planCmds, archive)
 		}
 		m.run.running = true

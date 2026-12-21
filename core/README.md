@@ -113,7 +113,7 @@ The workspace supplies `config.json` for model profiles, project runtime setting
 }
 ```
 
-This grouped shape is required. Core rejects the previous flat config format and moved legacy fields (run `lune migrate --config <path>` to migrate them into `extensions`). The complete reference, including `runtime`, `attachments`, `extensions`, and per-provider options, lives in [config.example.json](config.example.json); a provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
+This grouped shape is required. Core rejects the previous flat config format and unknown fields; extension settings belong under `extensions`. The complete reference, including `runtime`, `attachments`, `extensions`, and per-provider options, lives in [config.example.json](config.example.json); a provider may enable `serverCompaction: true` only when its registered adapter declares that capability.
 
 For host registration, storage, approvals, MCP, and session behavior, see the [Go package documentation](https://pkg.go.dev/github.com/afterlune/lune/core) and [examples](examples/). For non-Go clients, see [Runtime Protocol v1](docs/runtime-protocol-v1.md).
 
