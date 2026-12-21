@@ -40,7 +40,6 @@ func respondCoreWithKeys(ctx context.Context, runtime cliRuntime, workspace stri
 	if err != nil {
 		return core.TurnResult{}, err, false
 	}
-	runtime.SetUserInteractionAvailable(false)
 	request.NoInteractiveDecisions = keyEvents == nil
 	submission, err := runtime.SubmitTurn(ctx, request, core.StartIfIdle)
 	if err != nil {
@@ -205,7 +204,7 @@ func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, exec
 						}
 					}
 				}
-			case core.EventExternalWaitRequired, core.EventUserInteractionRequired,
+			case core.EventExternalWaitRequired,
 				core.EventToolRecoveryRequired, core.EventModelRecoveryRequired:
 				fmt.Fprintf(stderr, "Task paused for %s. Send a follow-up message to continue the conversation; it starts a new turn.\n", event.Kind)
 			}

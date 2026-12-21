@@ -56,6 +56,13 @@ func TestContextHelpers(t *testing.T) {
 	if InvocationID(ctx) != "inv-1" {
 		t.Fatalf("got %q", InvocationID(ctx))
 	}
+	if AttemptID(nil) != "" || IdempotencyKey(nil) != "" {
+		t.Fatal("expected empty attempt/idempotency fields for nil context")
+	}
+	ctx = WithCallIdentity(ctx, CallIdentity{SessionID: "s1", InvocationID: "inv-1", AttemptID: "att-1", IdempotencyKey: "idem-1"})
+	if AttemptID(ctx) != "att-1" || IdempotencyKey(ctx) != "idem-1" {
+		t.Fatalf("unexpected attempt/idempotency: %q %q", AttemptID(ctx), IdempotencyKey(ctx))
+	}
 
 	if WithPlanAuthorization(nil, PlanAuthorization{}) != nil {
 		t.Fatal("expected nil context")

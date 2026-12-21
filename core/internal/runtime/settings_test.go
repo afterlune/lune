@@ -40,14 +40,14 @@ func writeSettingsConfig(t *testing.T, workspace, endpoint string) {
 	writeProjectSettingsConfig(t, workspace, config)
 }
 
-func TestCloneMCPServerMapCopiesInheritedEnvironment(t *testing.T) {
-	source := map[string]projectconfig.MCPServerConfig{
-		"helper": {Transport: projectconfig.MCPTransportStdio, InheritEnv: []string{"PATH", "HOME"}},
+func TestCloneExtensionsCopiesRawSlices(t *testing.T) {
+	source := map[string]json.RawMessage{
+		"helper": json.RawMessage(`{"enabled":true}`),
 	}
-	clone := projectconfig.CloneMCPServers(source)
-	clone["helper"].InheritEnv[0] = "CHANGED"
-	if source["helper"].InheritEnv[0] != "PATH" {
-		t.Fatal("mutating a cloned MCP configuration changed the source inheritance list")
+	clone := projectconfig.CloneExtensions(source)
+	clone["helper"][0] = '['
+	if string(source["helper"]) != `{"enabled":true}` {
+		t.Fatal("mutating a cloned extension configuration changed the source slice")
 	}
 }
 
@@ -90,34 +90,12 @@ func openSettingsCore(t *testing.T, workspace, stateDir string) *Core {
 	return client
 }
 
-func TestCoreDefaultsTeamTreeLimits(t *testing.T) {
+func TestCoreDefaultsExtensionConfigEmpty(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
 	client := openSettingsCore(t, workspace, stateDir)
-	if got := client.ProjectRuntimeConfig(); got.MaxTeamChildrenPerAgent != 0 {
-		t.Fatalf("default team execution limits = %#v", got)
-	}
-	defaults := client.ProjectRuntimeConfig()
-	defaults.MaxTeamChildrenPerAgent = 99
-	if client.ProjectRuntimeConfig().MaxTeamChildrenPerAgent != 0 {
-		t.Fatal("changing the returned defaults mutated Core")
-	}
-}
-
-func TestCoreTeamTreeLimitPrecedence(t *testing.T) {
-	workspace := t.TempDir()
-	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
-	project, err := projectconfig.Load(filepath.Join(workspace, projectconfig.FileName))
-	if err != nil {
-		t.Fatalf("load project config: %v", err)
-	}
-	project.Runtime.MaxTeamChildrenPerAgent = 7
-	project.Runtime.MaxTeamDepth = 3
-	writeProjectSettingsConfig(t, workspace, project.ProjectConfig)
-
-	projectClient := openSettingsCore(t, workspace, t.TempDir())
-	if got := projectClient.ProjectRuntimeConfig(); got.MaxTeamChildrenPerAgent != 7 || got.MaxTeamDepth != 3 {
-		t.Fatalf("project team limits = %#v", got)
+	if _, ok := client.ExtensionConfig("team"); ok {
+		t.Fatal("expected no team extension config by default")
 	}
 }
 
@@ -213,7 +191,7 @@ func TestSessionModelSettingsPersistAndDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSession after reopen: %v", err)
 	}
-	if restored.Settings != settings {
+	if !reflect.DeepEqual(restored.Settings, settings) {
 		t.Fatalf("restored settings = %#v, want %#v", restored.Settings, settings)
 	}
 	newSession, err := reopened.CreateSession(context.Background(), json.RawMessage("null"))

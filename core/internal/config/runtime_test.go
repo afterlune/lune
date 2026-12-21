@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -26,7 +27,7 @@ func TestLoadForRuntimeMergesHostModelsBeforeValidation(t *testing.T) {
 	path := writeConfig(t, `{
 		"runtime":{"contextWindow":64000,"reserveOutputTokens":4096,"autoCompact":true,"autoCompactThreshold":0.7},
 		"attachments":{"maxFiles":3,"maxFileBytes":1048576,"maxTotalBytes":2097152},
-		"mcpServers":{"docs":{"transport":"stdio","command":"docs-mcp"}}
+		"extensions":{"mcp":{"docs":{"transport":"stdio","command":"docs-mcp"}}}
 	}`)
 	supplied := &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{
@@ -36,7 +37,15 @@ func TestLoadForRuntimeMergesHostModelsBeforeValidation(t *testing.T) {
 		DefaultProfile: "main",
 	}
 
-	loaded, err := LoadForRuntime(filepath.Dir(path), supplied, nil, nil, 2)
+	// Without a validator for "mcp", startup must fail closed.
+	if _, err := LoadForRuntime(filepath.Dir(path), supplied, nil, nil, 2); err == nil || !strings.Contains(err.Error(), "no extension handler is wired") {
+		t.Fatalf("LoadForRuntime without validator err = %v, want missing handler error", err)
+	}
+
+	validators := map[string]func(json.RawMessage) error{
+		"mcp": func(json.RawMessage) error { return nil },
+	}
+	loaded, err := LoadForRuntime(filepath.Dir(path), supplied, nil, nil, 2, validators)
 	if err != nil {
 		t.Fatalf("LoadForRuntime: %v", err)
 	}
@@ -46,41 +55,14 @@ func TestLoadForRuntimeMergesHostModelsBeforeValidation(t *testing.T) {
 	if loaded.Attachments != (AttachmentLimits{MaxFiles: 3, MaxFileBytes: 1048576, MaxTotalBytes: 2097152}) {
 		t.Fatalf("attachment settings = %#v", loaded.Attachments)
 	}
-	if len(loaded.MCPServers) != 1 || loaded.MCPServers["docs"].Command != "docs-mcp" {
-		t.Fatalf("MCP settings = %#v", loaded.MCPServers)
+	if !strings.Contains(string(loaded.Extensions["mcp"]), "docs-mcp") {
+		t.Fatalf("extension mcp = %q", loaded.Extensions["mcp"])
 	}
 	if loaded.Models.DefaultProfile != "main" || loaded.Runtime.MaxParallelAgents != 2 || loaded.Models.Profiles["main"].Model != "host-model" {
 		t.Fatalf("host model settings were not merged: %#v", loaded.ModelConfig())
 	}
 	if loaded.Models.Profiles["main"].ContextWindow != 128000 {
 		t.Fatalf("host model profile context window was not merged: %d", loaded.Models.Profiles["main"].ContextWindow)
-	}
-}
-
-func TestLoadForRuntimeReadsAndValidatesTeamTreeLimits(t *testing.T) {
-	path := writeConfig(t, `{"runtime":{"maxTeamChildrenPerAgent":7,"maxTeamDepth":3}}`)
-	supplied := &publicmodel.Config{
-		Providers: map[string]publicmodel.ProviderConfig{
-			"vendor": {Protocol: "responses", BaseURL: "https://host.example.test/v1", APIKey: "host-key"},
-		},
-		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "host-model"}},
-		DefaultProfile: "main",
-	}
-	loaded, err := LoadForRuntime(filepath.Dir(path), supplied, nil, nil, 0)
-	if err != nil {
-		t.Fatalf("LoadForRuntime: %v", err)
-	}
-	if loaded.Runtime.MaxTeamChildrenPerAgent != 7 || loaded.Runtime.MaxTeamDepth != 3 {
-		t.Fatalf("team limits = (%d, %d)", loaded.Runtime.MaxTeamChildrenPerAgent, loaded.Runtime.MaxTeamDepth)
-	}
-
-	for _, field := range []string{"maxTeamChildrenPerAgent", "maxTeamDepth"} {
-		t.Run("negative "+field, func(t *testing.T) {
-			negativePath := writeConfig(t, `{"runtime":{"`+field+`":-1}}`)
-			if _, err := LoadForRuntime(filepath.Dir(negativePath), supplied, nil, nil, 0); err == nil {
-				t.Fatalf("negative %s was accepted", field)
-			}
-		})
 	}
 }
 
@@ -143,7 +125,7 @@ func TestLoadForRuntimeStillValidatesProjectRuntimeSchema(t *testing.T) {
 		want string
 	}{
 		{name: "unknown field", data: `{"runtime":{},"surprise":true}`, want: "unknown field"},
-		{name: "invalid MCP server", data: `{"runtime":{},"mcpServers":{"docs":{"transport":"stdio"}}}`, want: "requires a non-empty command"},
+		{name: "unhandled extension", data: `{"runtime":{},"extensions":{"mcp":{"docs":{}}}}`, want: "no extension handler is wired"},
 		{name: "invalid attachment limit", data: `{"runtime":{},"attachments":{"maxFiles":-1}}`, want: "attachments.maxFiles must not be negative"},
 	}
 	for _, test := range cases {
@@ -175,22 +157,23 @@ func TestLoadForRuntimeUsesHostProjectConfigWithoutReadingFile(t *testing.T) {
 		DefaultProfile: "main",
 	}
 	project.Runtime.ContextWindow = 64000
-	project.Runtime.MaxTeamChildrenPerAgent = 8
-	project.Runtime.MaxTeamDepth = 3
 	project.Runtime.ReserveOutputTokens = 4096
 	project.Attachments = AttachmentLimits{MaxFiles: 3}
-	project.MCPServers = map[string]MCPServerConfig{
-		"docs": {Transport: MCPTransportStdio, Command: "docs-mcp"},
+	project.Extensions = map[string]json.RawMessage{
+		"team": json.RawMessage(`{"maxChildrenPerAgent":8,"maxDepth":3}`),
 	}
 
-	loaded, err := LoadForRuntime(filepath.Dir(path), nil, nil, &project, 0)
+	validators := map[string]func(json.RawMessage) error{
+		"team": func(json.RawMessage) error { return nil },
+	}
+	loaded, err := LoadForRuntime(filepath.Dir(path), nil, nil, &project, 0, validators)
 	if err != nil {
 		t.Fatalf("LoadForRuntime with host project config: %v", err)
 	}
-	if loaded.ModelConfig().DefaultModel != "main" || loaded.Runtime.ContextWindow != 64000 || loaded.Runtime.ReserveOutputTokens != 4096 || loaded.Runtime.MaxTeamChildrenPerAgent != 8 || loaded.Runtime.MaxTeamDepth != 3 {
+	if loaded.ModelConfig().DefaultModel != "main" || loaded.Runtime.ContextWindow != 64000 || loaded.Runtime.ReserveOutputTokens != 4096 {
 		t.Fatalf("host project config was not applied: %#v", loaded)
 	}
-	if loaded.Attachments.MaxFiles != 3 || loaded.MCPServers["docs"].Command != "docs-mcp" {
+	if loaded.Attachments.MaxFiles != 3 || !strings.Contains(string(loaded.Extensions["team"]), "maxChildrenPerAgent") {
 		t.Fatalf("host runtime settings were not applied: %#v", loaded)
 	}
 }

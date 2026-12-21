@@ -320,27 +320,36 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	if m.activeCardKind() == cardToolRecovery && m.input.composer.Value() == "" {
-		switch keyStr {
-		case "up", "k":
-			if m.activeToolRecovery.Selected > 0 {
-				m.activeToolRecovery.Selected--
-				m.updateLayout()
-			}
-			return m, nil
-		case "down", "j":
-			if m.activeToolRecovery.Selected < 1 {
-				m.activeToolRecovery.Selected++
-				m.updateLayout()
-			}
-			return m, nil
-		case "1", "r":
+		if !m.activeToolRecovery.RetryAllowed {
 			m.activeToolRecovery.Selected = 0
-			return m.resolveActiveToolRecovery()
-		case "2", "s":
-			m.activeToolRecovery.Selected = 1
-			return m.resolveActiveToolRecovery()
-		case "enter":
-			return m.resolveActiveToolRecovery()
+			switch keyStr {
+			case "1", "s", "enter":
+				return m.resolveActiveToolRecovery()
+			}
+			// Let unmatched keys fall through to the composer (e.g. slash commands).
+		} else {
+			switch keyStr {
+			case "up", "k":
+				if m.activeToolRecovery.Selected > 0 {
+					m.activeToolRecovery.Selected--
+					m.updateLayout()
+				}
+				return m, nil
+			case "down", "j":
+				if m.activeToolRecovery.Selected < 1 {
+					m.activeToolRecovery.Selected++
+					m.updateLayout()
+				}
+				return m, nil
+			case "1", "r":
+				m.activeToolRecovery.Selected = 0
+				return m.resolveActiveToolRecovery()
+			case "2", "s":
+				m.activeToolRecovery.Selected = 1
+				return m.resolveActiveToolRecovery()
+			case "enter":
+				return m.resolveActiveToolRecovery()
+			}
 		}
 	}
 

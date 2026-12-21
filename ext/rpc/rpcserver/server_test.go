@@ -197,7 +197,7 @@ func TestWSSessionsDisconnectReplayAndShutdown(t *testing.T) {
 	cfg.SessionStore = sqlStore.Session()
 	cfg.GraphStore = sqlStore.Graph()
 	cfg.LeaseGuard = sqlStore
-	cfg.Extensions = append(cfg.Extensions, sqlStore.Extension())
+	cfg.ShutdownHooks = append(cfg.ShutdownHooks, sqlStore.ShutdownHook())
 	client, err := core.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -358,7 +358,7 @@ func TestWSSessionsDisconnectReplayAndShutdown(t *testing.T) {
 	reopenedCfg.SessionStore = reopenedStore.Session()
 	reopenedCfg.GraphStore = reopenedStore.Graph()
 	reopenedCfg.LeaseGuard = reopenedStore
-	reopenedCfg.Extensions = append(reopenedCfg.Extensions, reopenedStore.Extension())
+	reopenedCfg.ShutdownHooks = append(reopenedCfg.ShutdownHooks, reopenedStore.ShutdownHook())
 	reopened, err := core.New(reopenedCfg)
 	if err != nil {
 		t.Fatalf("reopen Core after WSS shutdown: %v", err)

@@ -39,7 +39,7 @@ func TestBackgroundCompactionOverlapsTools(t *testing.T) {
 			return model.InputFunctionCallOutput{}, ctx.Err()
 		case <-summarizing:
 		}
-		return run()
+		return run(ctx)
 	})
 	var summaries, requests atomic.Int32
 	requester := backgroundRequester(func(ctx context.Context, req model.ModelRequest) (*model.ModelResponse, error) {

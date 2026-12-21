@@ -423,6 +423,18 @@ func (c *connection) manageMCP(method string, raw json.RawMessage) (any, *rpcErr
 			return nil, applicationError(err)
 		}
 		return map[string]bool{"enabled": true}, nil
+	case "mcp.pendingInteractions":
+		if strings.TrimSpace(params.SessionID) == "" {
+			return nil, &rpcError{Code: -32602, Message: "sessionId is required"}
+		}
+		if c.server.mcpInteractions == nil {
+			return []mcp.InteractionRequest{}, nil
+		}
+		pending := c.server.mcpInteractions.PendingMCPInteractions(params.SessionID)
+		if pending == nil {
+			pending = []mcp.InteractionRequest{}
+		}
+		return pending, nil
 	case "mcp.disable":
 		if strings.TrimSpace(params.ServerName) == "" {
 			return nil, &rpcError{Code: -32602, Message: "serverName is required"}

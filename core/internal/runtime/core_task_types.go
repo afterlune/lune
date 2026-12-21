@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -76,7 +75,6 @@ type TaskRequest struct {
 }
 
 type TaskState struct {
-	subagent      agentgraph.SubagentModel
 	leaseEpoch    int64
 	Status        TaskStatus `json:"status"`
 	SessionID     string     `json:"sessionId"`

@@ -198,9 +198,6 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		model.currentModel = client.ModelForSession(ctx, sessionID)
 	}
 
-	if runtime != nil {
-		runtime.SetUserInteractionAvailable(true)
-	}
 	defer func() {
 		if model.run.runtimeCancel != nil {
 			model.run.runtimeCancel()
@@ -209,7 +206,6 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 			model.boundCancel()
 		}
 		if model.runtime != nil {
-			model.runtime.SetUserInteractionAvailable(false)
 			if err := model.runtime.Close(context.Background()); err != nil {
 				slog.Debug("failed to close active session runtime", "error", err)
 			}

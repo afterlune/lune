@@ -19,15 +19,16 @@ import (
 	"sync"
 	"time"
 
+	modeladapters "github.com/afterlune/lune/adapters/model"
+	"github.com/afterlune/lune/adapters/storage/sqlite"
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/rpc/runtimehost"
+	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
+	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/internal/ptyterm"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
-	modeladapters "github.com/afterlune/lune/adapters/model"
-	"github.com/afterlune/lune/adapters/storage/sqlite"
-	core "github.com/afterlune/lune/core"
-	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
-	"github.com/afterlune/lune/ext/rpc/runtimehost"
 	"github.com/afterlune/lune/preset/coding"
 )
 
@@ -246,7 +247,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		StateDir:             stateDir,
 		ExclusiveState:       !s.sharedState,
 		Logger:               slog.Default(),
-		PersonalInstructions: hostPersonalInstructions(projectConfig.MCPServers, true),
+		PersonalInstructions: hostPersonalInstructions(projectMCPServers(projectConfig), true),
 		SandboxHelperPath:    findSandboxHelper(),
 		ProjectConfig:        &projectConfig,
 		ProtocolAdapters:     modeladapters.Adapters(),
@@ -265,7 +266,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		coreCfg.SessionStore = sqlStore.Session()
 		coreCfg.GraphStore = sqlStore.Graph()
 		coreCfg.LeaseGuard = sqlStore
-		coreCfg.Extensions = append(coreCfg.Extensions, sqlStore.Extension())
+		coreCfg.ShutdownHooks = append(coreCfg.ShutdownHooks, sqlStore.ShutdownHook())
 		mcpRT, err = coding.New(coding.Config{
 			Config:                coreCfg,
 			CommandToolchainPaths: toolchainRoots,
@@ -671,12 +672,15 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	var res core.ConfigReloadResult
+	var res coding.ReloadResult
 	var reloadErr error
+	instructions := hostPersonalInstructions(projectMCPServers(nextProject), true)
 	if entry.mcp != nil {
-		res, reloadErr = entry.mcp.ReloadProjectConfig(ctx, nextProject, hostPersonalInstructions(nextProject.MCPServers, true))
+		res, reloadErr = entry.mcp.ReloadProjectConfig(ctx, nextProject, instructions)
 	} else {
-		res, reloadErr = entry.core.ReloadProjectConfig(ctx, nextProject, hostPersonalInstructions(nextProject.MCPServers, true))
+		coreRes, err := entry.core.ReloadProjectConfig(ctx, nextProject, instructions)
+		res = coding.ReloadResult{Reloaded: coreRes.Reloaded}
+		reloadErr = err
 	}
 	if reloadErr != nil {
 		s.mu.Lock()
@@ -1498,16 +1502,18 @@ func (s *webWorkspaces) delegationViews(id string) []webDelegationView {
 	s.mu.Unlock()
 	views := make([]webDelegationView, 0, len(snaps))
 	for _, snap := range snaps {
-		rt := snap.core.ProjectRuntimeConfig()
-		depth := rt.MaxTeamDepth
-		if depth == 0 {
-			depth = 2
+		var teamCfg team.Config
+		if raw, ok := snap.core.ExtensionConfig(team.ConfigKey); ok {
+			if decoded, err := team.DecodeConfig(raw); err == nil {
+				teamCfg = decoded
+			}
 		}
+		depth := teamCfg.EffectiveDepth()
 		views = append(views, webDelegationView{
 			WorkspaceID:      snap.id,
-			Enabled:          rt.MaxTeamChildrenPerAgent > 0 && depth > 0,
+			Enabled:          teamCfg.MaxChildrenPerAgent > 0 && depth > 0,
 			Parallel:         snap.core.MaxParallelAgents(),
-			ChildrenPerAgent: rt.MaxTeamChildrenPerAgent,
+			ChildrenPerAgent: teamCfg.MaxChildrenPerAgent,
 			Depth:            depth,
 			Profiles:         len(snap.core.ListModelProfiles()),
 			ConfigStale:      snap.stale,

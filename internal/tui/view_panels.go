@@ -475,9 +475,17 @@ func renderToolRecoveryPanel(recovery *ActiveToolRecovery, width int) string {
 
 	lines = append(lines, "")
 
-	options := []askuser.QuestionOption{{Label: "Retry tool"}, {Label: "Skip and continue"}}
-	lines = append(lines, renderQuestionOptionRows(options, recovery.Selected, width-4)...)
-	lines = append(lines, "", styleTextMuted().Render("Enter select · R retry · S skip · Esc stop"))
+	if recovery.RetryAllowed {
+		options := []askuser.QuestionOption{{Label: "Retry tool"}, {Label: "Skip and continue"}}
+		lines = append(lines, renderQuestionOptionRows(options, recovery.Selected, width-4)...)
+		lines = append(lines, "", styleTextMuted().Render("Enter select · R retry · S skip · Esc stop"))
+	} else {
+		lines = append(lines, styleTextMuted().Render("Retry is disabled because this tool is neither read-only nor declared idempotent."))
+		lines = append(lines, "")
+		options := []askuser.QuestionOption{{Label: "Skip and continue"}}
+		lines = append(lines, renderQuestionOptionRows(options, 0, width-4)...)
+		lines = append(lines, "", styleTextMuted().Render("Enter select · S skip · Esc stop"))
+	}
 	return renderCardSurface(cardStyle, strings.Join(lines, "\n"))
 }
 

@@ -12,7 +12,6 @@ import (
 
 func TestFastCommandFollowsActiveProfileAndPersistsDraftChoice(t *testing.T) {
 	project := core.DefaultProjectConfig()
-	project.MCPServers = nil
 	project.Models = model.Config{
 		Providers: map[string]model.ProviderConfig{
 			"gpt":      {Protocol: "responses", BaseURL: "https://api.openai.com/v1"},

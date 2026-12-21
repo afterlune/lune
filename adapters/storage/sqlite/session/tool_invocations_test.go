@@ -121,3 +121,28 @@ func TestToolInvocationCanBeSkippedWithoutExecution(t *testing.T) {
 		t.Fatalf("skipped invocation = %#v, created=%v, err=%v", stored, created, err)
 	}
 }
+
+func TestToolInvocationRetryCanReturnToUnknownForLegacyRecovery(t *testing.T) {
+	store, _ := openTestStore(t)
+	ctx := context.Background()
+	initial := ToolInvocation{
+		RunID: "run-retry", InvocationID: "tool-retry", SessionID: "session-retry", ExecutionID: "execution-retry", AgentID: "lead",
+		CallID: "call-retry", Name: "write_file", Arguments: json.RawMessage(`{}`),
+	}
+	if _, _, err := store.StartToolInvocation(ctx, initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkToolInvocationUnknown(ctx, initial.RunID, initial.InvocationID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkToolInvocationUnknown(ctx, initial.RunID, initial.InvocationID); err != nil {
+		t.Fatalf("MarkToolInvocationUnknown from retry: %v", err)
+	}
+	record, err := store.GetToolInvocation(ctx, initial.RunID, initial.InvocationID)
+	if err != nil || record.Status != ToolInvocationUnknown {
+		t.Fatalf("reopened retry = %#v, err=%v; want unknown", record, err)
+	}
+}

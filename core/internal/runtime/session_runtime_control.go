@@ -99,16 +99,3 @@ func (r *SessionRuntime) DiscardPaused(ctx context.Context) (bool, error) {
 	}
 	return deleted, err
 }
-
-func (r *SessionRuntime) SetUserInteractionAvailable(available bool) {
-	if r == nil || r.core == nil {
-		return
-	}
-	r.core.mu.Lock()
-	if available {
-		r.core.interactiveSessions[r.sessionID] = true
-	} else {
-		delete(r.core.interactiveSessions, r.sessionID)
-	}
-	r.core.mu.Unlock()
-}

@@ -76,14 +76,19 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string, planning bool
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}
-	budgetSettings := settings
-	if o := settings.Orchestrator; o.Enabled {
-		lead := o.Lead(planning)
-		settings.ModelProfile, settings.ReasoningEffort = lead.Profile, lead.Effort
-		budgetSettings = roleBudgetSettings(settings, lead)
+	if c.settingsResolver != nil {
+		settings, _, err = c.settingsResolver.ResolveTurnSettings(
+			settings,
+			TurnSettingsIntent{PlanMode: planning},
+			contextDefaultsFromSnapshot(snap),
+			profileOptionsMap(snap.models),
+		)
+		if err != nil {
+			return agentgraph.CompactionResult{}, err
+		}
 	}
 	profile, _ := snap.models.Profile(settings.ModelProfile)
-	effective, err := modelBudget(snap.taskDefaults, budgetSettings, profile.ContextWindow)
+	effective, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
 	if err != nil {
 		return agentgraph.CompactionResult{}, err
 	}

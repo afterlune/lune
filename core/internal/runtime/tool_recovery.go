@@ -8,12 +8,16 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/lune/core/internal/tool"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
 var ErrToolInvocationPersistence = agentruntime.ErrToolInvocationPersistence
+
+// ErrToolRecoveryRetryNotAllowed is returned when a host tries to retry an
+// unknown-outcome tool invocation that is neither read-only nor declared idempotent.
+var ErrToolRecoveryRetryNotAllowed = errors.New("tool recovery retry is not allowed")
 
 type storedToolCallOutput struct {
 	CallID         string                   `json:"call_id"`
@@ -46,10 +50,28 @@ func decodeStoredToolCall(data json.RawMessage) (model.InputFunctionCallOutput, 
 	return model.InputFunctionCallOutput{CallID: stored.CallID, Output: stored.Output, TranscriptOnly: stored.TranscriptOnly.Parts}, nil, nil
 }
 
+func (c *Core) canRetryToolInvocation(ctx context.Context, name string, args json.RawMessage) bool {
+	if c == nil || c.registry == nil {
+		return false
+	}
+	return c.registry.CanRetryAfterUnknown(ctx, name, args)
+}
+
+func withToolAttemptIdentity(ctx context.Context, identity publictool.CallIdentity, idempotencyKey string) (context.Context, error) {
+	attemptID, err := newID()
+	if err != nil {
+		return nil, fmt.Errorf("generate tool attempt id: %w", err)
+	}
+	execIdentity := identity
+	execIdentity.AttemptID = attemptID
+	execIdentity.IdempotencyKey = idempotencyKey
+	return publictool.WithCallIdentity(ctx, execIdentity), nil
+}
+
 func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 	identity := publictool.CallIdentityFromContext(ctx)
 	if identity.SessionID == "" || identity.RunID == "" || identity.InvocationID == "" {
-		return execute()
+		return execute(ctx)
 	}
 	arguments := json.RawMessage(call.Arguments)
 	if !json.Valid(arguments) {
@@ -63,7 +85,11 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 	}
 	if created {
-		return c.runAndSaveToolCall(ctx, record, execute)
+		attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
+		if err != nil {
+			return model.InputFunctionCallOutput{}, err
+		}
+		return c.runAndSaveToolCall(attemptCtx, record, execute)
 	}
 	switch record.Status {
 	case storage.ToolInvocationCompleted, storage.ToolInvocationSkipped:
@@ -80,10 +106,25 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		}})
 		return output, nil
 	case storage.ToolInvocationRetry:
+		if !c.canRetryToolInvocation(ctx, call.Name, arguments) {
+			// Older releases allowed every unknown call to be marked for retry.
+			// Reopen those records so the host can make the safe choice instead of
+			// leaving a permanently non-executable retry outside recovery.
+			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+				return model.InputFunctionCallOutput{}, err
+			}
+			record.Status = storage.ToolInvocationUnknown
+			c.emitToolRecoveryRequired(ctx, identity, record)
+			return model.InputFunctionCallOutput{}, fmt.Errorf("%w: tool %q is neither read-only nor declared idempotent", ErrToolRecoveryRetryNotAllowed, call.Name)
+		}
 		if err := c.sessions.ClaimToolInvocationRetry(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
-		return c.runAndSaveToolCall(ctx, record, execute)
+		attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
+		if err != nil {
+			return model.InputFunctionCallOutput{}, err
+		}
+		return c.runAndSaveToolCall(attemptCtx, record, execute)
 	case storage.ToolInvocationRunning:
 		if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
@@ -100,7 +141,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 }
 
 func (c *Core) runAndSaveToolCall(ctx context.Context, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
-	output, execErr := execute()
+	output, execErr := execute(ctx)
 	if execErr != nil {
 		var suspendErr *publictool.SuspendError
 		if errors.As(execErr, &suspendErr) {
@@ -131,6 +172,7 @@ func (c *Core) emitToolRecoveryRequired(ctx context.Context, identity publictool
 		AgentID: identity.AgentID, ToolRecovery: &ToolRecoveryRequest{
 			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
 			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
+			RetryAllowed: c.canRetryToolInvocation(ctx, record.Name, record.Arguments),
 		},
 	})
 }
@@ -163,6 +205,9 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 	} else if decision != ToolRecoveryRetry {
 		return fmt.Errorf("unknown tool recovery decision %q", decision)
 	} else {
+		if !c.canRetryToolInvocation(ctx, record.Name, record.Arguments) {
+			return fmt.Errorf("%w: tool %q is neither read-only nor declared idempotent; choose skip instead", ErrToolRecoveryRetryNotAllowed, record.Name)
+		}
 		resolution = storage.ToolInvocationRetry
 	}
 	return c.sessions.ResolveToolInvocation(c.withSessionLeaseContext(ctx, sessionID), sessionID, record.RunID, invocationID, resolution, output)
@@ -190,6 +235,7 @@ func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]T
 		requests = append(requests, ToolRecoveryRequest{
 			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
 			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
+			RetryAllowed: c.canRetryToolInvocation(ctx, record.Name, record.Arguments),
 		})
 	}
 	return requests, nil

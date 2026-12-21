@@ -96,8 +96,15 @@ type Config struct {
 	ModelRetryPolicy ModelRetryPolicy
 	// Tracer receives zero-dependency kernel spans and metrics. Defaults to NoopTracer.
 	Tracer observe.Tracer
-	// Extensions lists optional lifecycle bundles installed on this Core.
-	Extensions []ext.Extension
+	// ExtensionConfigValidators validates opaque ProjectConfig.Extensions sections.
+	// Any non-null section present at startup or reload without a matching
+	// validator fails explicitly so unconfigured extensions never silently no-op.
+	ExtensionConfigValidators map[string]func(json.RawMessage) error
+	// SessionSettingsResolver lets an orchestration extension validate opaque
+	// SessionSettings.Extensions entries and resolve turn-level overrides.
+	SessionSettingsResolver SessionSettingsResolver
+	// ShutdownHooks are named cleanup callbacks invoked in LIFO order when Core closes.
+	ShutdownHooks []ext.ShutdownHook
 	// GraphExtensions augment the compiled luneGraph workflow.
 	GraphExtensions []ext.GraphExtension
 	// BeforeFinalizeHooks run when the model returns a final answer with no tool calls.
@@ -117,6 +124,8 @@ type runtimeSnapshot struct {
 	models               *model.ProviderCatalog
 	attachmentLimits     projectconfig.AttachmentLimits
 	runtimeConfig        projectconfig.RuntimeConfig
+	extensionConfigs     map[string]json.RawMessage
+	extensionValidators  map[string]func(json.RawMessage) error
 	taskDefaults         taskSettings
 	executionDefaults    ExecutionOptions
 	personalInstructions string
@@ -149,12 +158,13 @@ type Core struct {
 	instructionProvider InstructionProvider
 	contextBuilder      RuntimeContextBuilder
 	retryPolicy         ModelRetryPolicy
+	settingsResolver    SessionSettingsResolver
 	tracer              observe.Tracer
 	beforeFinalizeHooks []ext.BeforeFinalizeHook
 	turnObservers       []ext.TurnObserver
 	contextContributors []ext.ContextContributor
 	graphExtensions     []ext.GraphExtension
-	installedExtensions []ext.Extension
+	shutdownHooks       []ext.ShutdownHook
 	extensions          *extensionSet
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
@@ -164,22 +174,20 @@ type Core struct {
 	liveExecutions map[string]*graph.Execution[agentgraph.State]
 	sessionLocks   map[string]*sessionLockEntry
 
-	mu                  sync.RWMutex
-	eventHubMu          sync.Mutex
-	runtimeConfigMu     sync.RWMutex
-	active              TaskState
-	activeTasks         map[string]TaskState
-	taskCancels         map[string]context.CancelFunc
-	approvals           map[string]pendingApproval
-	interactions        map[string]pendingInteraction
-	interactiveSessions map[string]bool
-	eventHubs           map[string]*sessionEventHub
-	queueDraining       map[string]bool
-	steeringExecutions  map[string]string
-	queueMutationMu     sync.Mutex
-	turnWaiters         map[string]chan turnResult
-	executionRuns       map[string]chan struct{}
-	interruptRequests   map[string]bool
+	mu                 sync.RWMutex
+	eventHubMu         sync.Mutex
+	runtimeConfigMu    sync.RWMutex
+	active             TaskState
+	activeTasks        map[string]TaskState
+	taskCancels        map[string]context.CancelFunc
+	approvals          map[string]pendingApproval
+	eventHubs          map[string]*sessionEventHub
+	queueDraining      map[string]bool
+	steeringExecutions map[string]string
+	queueMutationMu    sync.Mutex
+	turnWaiters        map[string]chan turnResult
+	executionRuns      map[string]chan struct{}
+	interruptRequests  map[string]bool
 	// finishingExecutions records whether cancellation was accepted before finishing.
 	finishingExecutions map[string]bool
 	queueDrainWG        sync.WaitGroup
@@ -255,7 +263,8 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if !hasWorkspace {
 		configWorkspace = ""
 	}
-	projectConfig, err := projectconfig.LoadRegistered(configWorkspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, true)
+	extensionValidators := maps.Clone(config.ExtensionConfigValidators)
+	projectConfig, err := projectconfig.LoadRegistered(configWorkspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, extensionValidators)
 	if err != nil {
 		return nil, err
 	}
@@ -271,9 +280,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		return nil, err
 	}
 	registry, err := registryFactory(workspace, tool.RegistryOptions{
-		Tools: hostTools, CommandExecutor: executor, StateDir: stateDir, AllowLocalCommands: config.AllowLocalCommand,
-		SandboxHelperPath: config.SandboxHelperPath, ImageMaxBytes: projectConfig.Attachments.ImageMaxBytes(),
-		CommandOutputMaxLines: projectConfig.Runtime.CommandOutputMaxLines, Logger: logger,
+		Tools: hostTools, Logger: logger,
 	})
 	if err != nil {
 		return nil, err
@@ -345,6 +352,13 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		tracer = observe.NoopTracer{}
 	}
 
+	shutdownHooks := make([]ext.ShutdownHook, 0, len(config.ShutdownHooks))
+	for _, hook := range config.ShutdownHooks {
+		if hook.Close != nil {
+			shutdownHooks = append(shutdownHooks, hook)
+		}
+	}
+
 	c := &Core{
 		logger:              logger,
 		workspace:           storageWorkspace,
@@ -362,11 +376,13 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		instructionProvider: instructionProvider,
 		contextBuilder:      contextBuilder,
 		retryPolicy:         retryPolicy,
+		settingsResolver:    config.SessionSettingsResolver,
 		tracer:              tracer,
 		beforeFinalizeHooks: slices.Clone(config.BeforeFinalizeHooks),
 		turnObservers:       slices.Clone(config.TurnObservers),
 		contextContributors: slices.Clone(config.ContextContributors),
 		graphExtensions:     slices.Clone(config.GraphExtensions),
+		shutdownHooks:       shutdownHooks,
 		extensions:          extensions,
 		callbackLimiter:     callbackLimiter,
 		liveExecutions:      make(map[string]*graph.Execution[agentgraph.State]),
@@ -374,8 +390,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		activeTasks:         make(map[string]TaskState),
 		taskCancels:         make(map[string]context.CancelFunc),
 		approvals:           make(map[string]pendingApproval),
-		interactions:        make(map[string]pendingInteraction),
-		interactiveSessions: make(map[string]bool),
 		eventHubs:           make(map[string]*sessionEventHub),
 		queueDraining:       make(map[string]bool),
 		steeringExecutions:  make(map[string]string),
@@ -389,6 +403,8 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		models:               models,
 		attachmentLimits:     attachmentLimits,
 		runtimeConfig:        projectConfig.Runtime,
+		extensionConfigs:     projectconfig.CloneExtensions(projectConfig.Extensions),
+		extensionValidators:  extensionValidators,
 		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
 		executionDefaults:    executionDefaults,
 		personalInstructions: config.PersonalInstructions,
@@ -416,11 +432,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		}
 		c.stopControl = stop
 		go c.consumeControlSignals(ch)
-	}
-	if len(config.Extensions) > 0 {
-		if err := c.installExtensions(config.Extensions); err != nil {
-			return nil, err
-		}
 	}
 	closeCheckpoints, closeSessions, closeRegistry = false, false, false
 	return c, nil
@@ -478,6 +489,25 @@ func (c *Core) ProjectRuntimeConfig() projectconfig.RuntimeConfig {
 		return projectconfig.RuntimeConfig{}
 	}
 	return snap.runtimeConfig
+}
+
+// ExtensionConfig returns a copy of the active opaque JSON configuration
+// section owned by name, if present.
+func (c *Core) ExtensionConfig(name string) (json.RawMessage, bool) {
+	snap := c.currentConfig()
+	if snap == nil || len(snap.extensionConfigs) == 0 {
+		return nil, false
+	}
+	raw, ok := snap.extensionConfigs[name]
+	if !ok {
+		return nil, false
+	}
+	if raw == nil {
+		return nil, true
+	}
+	copied := make(json.RawMessage, len(raw))
+	copy(copied, raw)
+	return copied, true
 }
 
 // ExecutionDefaults returns the resolved host and project execution limits.

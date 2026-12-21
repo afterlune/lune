@@ -24,6 +24,7 @@ import (
 const (
 	landlockCreateRulesetVersion = 1
 	landlockRulePathBeneath      = 1
+	minLandlockTruncateABI       = 3
 )
 
 func runPlatform(ctx context.Context, request publictool.CommandRequest, output io.Writer) error {
@@ -47,6 +48,16 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 		wire.MountNSActive = true
 		command = exec.CommandContext(ctx, info.BwrapPath, bwrapArgs...)
 	} else {
+		paths, err := resolveSandboxPaths(request)
+		if err != nil {
+			return err
+		}
+		if err := validateLandlockFallbackPolicy(request.Sandbox, paths.Workspace, paths.TempDir, paths.CacheDir); err != nil {
+			if info.BwrapUnavailableReason != "" {
+				return fmt.Errorf("%w (Bubblewrap unavailable: %s)", err, info.BwrapUnavailableReason)
+			}
+			return err
+		}
 		command = exec.CommandContext(ctx, self, "exec")
 	}
 	encoded, err := json.Marshal(wire)
@@ -106,12 +117,90 @@ func runChild(request publictool.CommandRequest, netNSIsolated, mountNSActive bo
 	return nil
 }
 
+func validateLandlockABI(abi uintptr) error {
+	if abi < minLandlockTruncateABI {
+		return fmt.Errorf("Landlock ABI %d is insufficient: ABI %d or later is required to restrict file truncation (LANDLOCK_ACCESS_FS_TRUNCATE)", abi, minLandlockTruncateABI)
+	}
+	return nil
+}
+
+func validateLandlockFallbackPolicy(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir string) error {
+	if len(policy.DeniedReadPaths) > 0 {
+		if err := ensureLandlockDoesNotExposeDenied(workspace, policy.Grants, policy.DeniedReadPaths); err != nil {
+			return err
+		}
+	}
+	if len(policy.ProtectedPaths) > 0 {
+		if err := ensureLandlockProtectsProtectedPaths(policy, workspace, tempDir, cacheDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureLandlockProtectsProtectedPaths(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir string) error {
+	var writableRoots []string
+	switch policy.PermissionMode {
+	case "full-access":
+		writableRoots = append(writableRoots, "/")
+	case "workspace":
+		if !policy.ReadOnlyWorkspace {
+			writableRoots = append(writableRoots, canonicalizeSandboxPath(workspace))
+		}
+		if tempDir != "" {
+			writableRoots = append(writableRoots, canonicalizeSandboxPath(tempDir))
+		}
+		if cacheDir != "" {
+			writableRoots = append(writableRoots, canonicalizeSandboxPath(cacheDir))
+		}
+		for _, grant := range policy.Grants {
+			if grant.Access != publictool.PathReadWrite {
+				continue
+			}
+			writableRoots = append(writableRoots, canonicalizeSandboxPath(grant.Path))
+			if resolved, err := filepath.EvalSymlinks(grant.Path); err == nil {
+				writableRoots = append(writableRoots, canonicalizeSandboxPath(resolved))
+			}
+		}
+	default:
+		return fmt.Errorf("unsupported sandbox permission mode %q", policy.PermissionMode)
+	}
+
+	for _, protected := range policy.ProtectedPaths {
+		resolved, _, exists, err := resolveExistingProtectedTarget(protected)
+		if err != nil {
+			return err
+		}
+		candidates := []string{canonicalizeSandboxPath(protected)}
+		if exists && resolved != "" {
+			canonResolved := canonicalizeSandboxPath(resolved)
+			if canonResolved != candidates[0] {
+				candidates = append(candidates, canonResolved)
+			}
+		}
+		for _, candidate := range candidates {
+			if candidate == "" {
+				continue
+			}
+			for _, root := range writableRoots {
+				if root == "" {
+					continue
+				}
+				if sandboxPathWithin(root, candidate) || sandboxPathWithin(candidate, root) {
+					return fmt.Errorf("protected path %q cannot be enforced under writable path %q without Bubblewrap mount isolation", protected, root)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir string, mountNSActive bool) error {
 	if err := validateReadOnlySandboxPolicy(policy); err != nil {
 		return err
 	}
-	if !mountNSActive && len(policy.DeniedReadPaths) > 0 {
-		if err := ensureLandlockDoesNotExposeDenied(workspace, policy.Grants, policy.DeniedReadPaths); err != nil {
+	if !mountNSActive {
+		if err := validateLandlockFallbackPolicy(policy, workspace, tempDir, cacheDir); err != nil {
 			return err
 		}
 	}
@@ -119,8 +208,15 @@ func applyLandlock(policy publictool.SandboxPolicy, workspace, tempDir, cacheDir
 	if errno != 0 {
 		return fmt.Errorf("Landlock is unavailable: %w", errno)
 	}
-	if abi < 1 {
-		return errors.New("Landlock ABI 1 or later is required")
+	if mountNSActive {
+		// Bubblewrap's read-only bind mounts already reject truncation and
+		// writes. Landlock is an additional layer here and does not need the
+		// truncate access right introduced by ABI 3.
+		if abi < 1 {
+			return errors.New("Landlock ABI 1 or later is required")
+		}
+	} else if err := validateLandlockABI(abi); err != nil {
+		return err
 	}
 
 	handled := landlockFilesystemRights(abi)

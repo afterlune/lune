@@ -142,7 +142,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			m.view.animateTools = true
 		}
 	case core.EventTaskFinished, core.EventTaskDiscarded, core.EventExternalWaitRequired,
-		core.EventUserInteractionRequired, core.EventApprovalRequired, core.EventModelRecoveryRequired,
+		core.EventApprovalRequired, core.EventModelRecoveryRequired,
 		core.EventToolRecoveryRequired:
 		m.finishToolReveal()
 	case core.EventModelStream:
@@ -675,13 +675,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			m.run.thinking = false
 			m.run.running = false
 		}
-		m.view.invalidateLive()
-		m.updateLayout()
-
-	case core.EventUserInteractionRequired:
-		m.run.thinking = false
-		m.run.running = false
-		m.checkPendingState(context.Background())
 		m.view.invalidateLive()
 		m.updateLayout()
 

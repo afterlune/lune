@@ -2,10 +2,7 @@
 // automatic memory workflow.
 package engram
 
-import (
-	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/mcp"
-)
+import "github.com/afterlune/lune/ext/mcp"
 
 const ServerName = "engram"
 
@@ -24,14 +21,14 @@ type MCPController interface {
 }
 
 // Configured reports whether the project's MCP configuration includes Engram.
-func Configured(servers map[string]core.MCPServerConfig) bool {
+func Configured(servers map[string]mcp.ServerConfig) bool {
 	_, ok := servers[ServerName]
 	return ok
 }
 
 // Instructions returns the automatic memory protocol only when Engram is
 // configured for this Core.
-func Instructions(servers map[string]core.MCPServerConfig) string {
+func Instructions(servers map[string]mcp.ServerConfig) string {
 	if !Configured(servers) {
 		return ""
 	}
@@ -40,7 +37,7 @@ func Instructions(servers map[string]core.MCPServerConfig) string {
 
 // EnsureEnabled connects the configured Engram server. A restored connection
 // is left alone; a restored but disconnected server is retried.
-func EnsureEnabled(client MCPController, servers map[string]core.MCPServerConfig) error {
+func EnsureEnabled(client MCPController, servers map[string]mcp.ServerConfig) error {
 	if !Configured(servers) {
 		return nil
 	}

@@ -153,7 +153,7 @@ func TestAnalysisLinkSurvivesClientsRestartAndFollowup(t *testing.T) {
 		runtimeCore, err := core.New(core.Config{
 			Workspace: workspace, StateDir: stateDir,
 			SessionStore: sqlStore.Session(), GraphStore: sqlStore.Graph(), LeaseGuard: sqlStore,
-			Extensions: []ext.Extension{sqlStore.Extension()},
+			ShutdownHooks: []ext.ShutdownHook{sqlStore.ShutdownHook()},
 			ModelConfig: &model.Config{
 				Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
 				Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},

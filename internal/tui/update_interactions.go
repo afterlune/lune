@@ -238,7 +238,7 @@ func (m *tuiModel) resolveActiveToolRecovery() (tea.Model, tea.Cmd) {
 	if tr == nil {
 		return m, nil
 	}
-	retry := tr.Selected == 0
+	retry := tr.RetryAllowed && tr.Selected == 0
 	invocationID := tr.InvocationID
 	toolName := tr.ToolName
 	m.activeToolRecovery = nil

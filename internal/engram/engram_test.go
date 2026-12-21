@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/mcp"
 )
 
@@ -28,7 +27,7 @@ func TestInstructionsOnlyWhenConfigured(t *testing.T) {
 	if got := Instructions(nil); got != "" {
 		t.Fatalf("instructions without Engram config = %q, want empty", got)
 	}
-	got := Instructions(map[string]core.MCPServerConfig{ServerName: {}})
+	got := Instructions(map[string]mcp.ServerConfig{ServerName: {}})
 	for _, required := range []string{"durable project memory", "mem_context", "mem_search", "mem_save", "credentials", "Do not write memory in Plan mode"} {
 		if !strings.Contains(got, required) {
 			t.Errorf("memory instructions missing %q", required)
@@ -40,8 +39,8 @@ func TestInstructionsOnlyWhenConfigured(t *testing.T) {
 }
 
 func TestEnsureEnabled(t *testing.T) {
-	configured := map[string]core.MCPServerConfig{ServerName: {}}
-	otherServer := map[string]core.MCPServerConfig{"search": {}}
+	configured := map[string]mcp.ServerConfig{ServerName: {}}
+	otherServer := map[string]mcp.ServerConfig{"search": {}}
 
 	t.Run("does not enable when Engram is absent", func(t *testing.T) {
 		client := &fakeMCPController{}

@@ -41,6 +41,62 @@ func (c *Core) Workspace() string {
 	return c.workspace
 }
 
+func profileOptionsMap(models *model.ProviderCatalog) map[string]ModelOption {
+	if models == nil {
+		return nil
+	}
+	profiles := models.Profiles()
+	out := make(map[string]ModelOption, len(profiles))
+	for id, profile := range profiles {
+		out[id] = ModelOption{
+			Profile:             id,
+			CatalogOrder:        profile.CatalogOrder,
+			Provider:            profile.Provider,
+			Model:               profile.Model,
+			DisplayName:         profile.DisplayName,
+			ContextWindow:       profile.ContextWindow,
+			SupportsInputImages: profile.SupportsInputImages,
+			SupportsFastMode:    models.SupportsFastMode(profile),
+		}
+	}
+	return out
+}
+
+func contextDefaultsFromSnapshot(snap *runtimeSnapshot) ContextDefaults {
+	if snap == nil {
+		return ContextDefaults{}
+	}
+	return ContextDefaults{
+		ContextWindow:        snap.taskDefaults.ContextWindow,
+		ReserveOutputTokens:  snap.taskDefaults.ReserveOutputTokens,
+		AutoCompact:          snap.taskDefaults.AutoCompact,
+		AutoCompactThreshold: snap.taskDefaults.AutoCompactThreshold,
+	}
+}
+
+func cloneSessionExtensions(src map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	if len(src) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]json.RawMessage, len(src))
+	for key, raw := range src {
+		if strings.TrimSpace(key) == "" {
+			return nil, errors.New("session extension key must not be empty")
+		}
+		if len(raw) == 0 {
+			continue
+		}
+		if !json.Valid(raw) {
+			return nil, fmt.Errorf("session extension %q must be valid JSON", key)
+		}
+		out[key] = append(json.RawMessage(nil), raw...)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 // ListModelProfiles returns configured profiles in stable name order.
 func (c *Core) ListModelProfiles() []ModelOption {
 	snap := c.currentConfig()
@@ -242,20 +298,6 @@ func (c *Core) normalizeSessionModelSettingsWithCatalog(models *model.ProviderCa
 		return SessionSettings{}, fmt.Errorf("unsupported reasoning effort %q", settings.ReasoningEffort)
 	}
 	settings.ReasoningEffort = effort
-	if o := settings.Orchestrator; o.Enabled {
-		for _, role := range []RoleModel{o.Planning, o.Execution, o.Subagent} {
-			_, ok := models.Profile(role.Profile)
-			if !ok {
-				return SessionSettings{}, fmt.Errorf("unknown Orchestrator profile %q", role.Profile)
-			}
-			if !validEffort(role.Effort) {
-				return SessionSettings{}, fmt.Errorf("unsupported Orchestrator reasoning effort %q", role.Effort)
-			}
-			if err := validateRoleBudget(role); err != nil {
-				return SessionSettings{}, err
-			}
-		}
-	}
 	if err := c.validatePermissionOverride(settings.PlanPermissionMode); err != nil {
 		return SessionSettings{}, err
 	}
@@ -272,34 +314,6 @@ func (c *Core) normalizeSessionSettings(settings SessionSettings) (SessionSettin
 	return c.normalizeSessionSettingsWithSnapshot(snap, settings)
 }
 
-// roleBudgetSettings layers one role's budget overrides over the session
-// settings. An explicit role window can only tighten the session limit.
-func roleBudgetSettings(settings SessionSettings, role RoleModel) SessionSettings {
-	if role.ContextWindow != nil && (settings.ContextWindow == nil || *settings.ContextWindow <= 0 || *role.ContextWindow < *settings.ContextWindow) {
-		settings.ContextWindow = role.ContextWindow
-	}
-	if role.AutoCompact != nil {
-		settings.AutoCompact = role.AutoCompact
-	}
-	if role.AutoCompactThreshold != nil {
-		settings.AutoCompactThreshold = role.AutoCompactThreshold
-	}
-	return settings
-}
-
-func validateRoleBudget(role RoleModel) error {
-	if role.ContextWindow != nil {
-		if *role.ContextWindow <= 0 {
-			return errors.New("Orchestrator role contextWindow must be positive")
-		}
-	}
-	if role.AutoCompactThreshold != nil && (math.IsNaN(*role.AutoCompactThreshold) || math.IsInf(*role.AutoCompactThreshold, 0) ||
-		*role.AutoCompactThreshold <= 0 || *role.AutoCompactThreshold > 1) {
-		return errors.New("Orchestrator role autoCompactThreshold must be greater than 0 and at most 1")
-	}
-	return nil
-}
-
 func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, settings SessionSettings) (SessionSettings, error) {
 	if snap == nil {
 		return SessionSettings{}, errors.New("core configuration snapshot is unavailable")
@@ -308,6 +322,11 @@ func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, setti
 	if err != nil {
 		return SessionSettings{}, err
 	}
+	clonedExt, err := cloneSessionExtensions(settings.Extensions)
+	if err != nil {
+		return SessionSettings{}, err
+	}
+	settings.Extensions = clonedExt
 	if settings.ContextWindow != nil && *settings.ContextWindow < 0 {
 		return SessionSettings{}, errors.New("contextWindow override must not be negative")
 	}
@@ -322,12 +341,9 @@ func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, setti
 	if _, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow); err != nil {
 		return SessionSettings{}, err
 	}
-	if o := settings.Orchestrator; o.Enabled {
-		for _, role := range []RoleModel{o.Planning, o.Execution, o.Subagent} {
-			profile, _ := snap.models.Profile(role.Profile)
-			if _, err := modelBudget(snap.taskDefaults, roleBudgetSettings(settings, role), profile.ContextWindow); err != nil {
-				return SessionSettings{}, fmt.Errorf("Orchestrator role %q: %w", role.Profile, err)
-			}
+	if c.settingsResolver != nil {
+		if err := c.settingsResolver.ValidateSessionSettings(settings, contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models)); err != nil {
+			return SessionSettings{}, err
 		}
 	}
 	return settings, nil
@@ -376,7 +392,7 @@ func resolveTaskSettingsFromDefaults(effective taskSettings, settings SessionSet
 
 func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 	return agentgraph.TaskOptions{
-		Conversation: state.ConversationState(), Subagent: state.Subagent,
+		Conversation:  state.ConversationState(),
 		ExecutionID:   state.ExecutionID,
 		MaxToolRounds: state.MaxToolRounds, Model: state.ModelOverride, ReasoningEffort: state.ReasoningEffort,
 		FastMode: state.FastMode,

@@ -112,7 +112,7 @@ func (cat *terminalCatalog) reload(ctx context.Context, client *core.Core) error
 		return err
 	}
 	cat.apply(&project.Models)
-	_, err = client.ReloadProjectConfig(ctx, project, hostPersonalInstructions(project.MCPServers, true))
+	_, err = client.ReloadProjectConfig(ctx, project, hostPersonalInstructions(projectMCPServers(project), true))
 	return err
 }
 

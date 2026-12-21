@@ -1,0 +1,171 @@
+package team
+
+import (
+	"context"
+	"testing"
+
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
+)
+
+func TestOrchestratorRejectsInvalidSettingsAndBudgets(t *testing.T) {
+	profiles := map[string]core.ModelOption{
+		"host": {Profile: "host", Provider: "p", Model: "m", ContextWindow: 100_000},
+	}
+	defaults := core.ContextDefaults{AutoCompact: true, AutoCompactThreshold: 0.8}
+	role := RoleModel{Profile: "host"}
+	zero := int64(0)
+	negative := int64(-1)
+	highRatio := 1.5
+	zeroRatio := 0.0
+
+	resolver := OrchestratorResolver{}
+	for _, bad := range []RoleModel{
+		{Profile: "missing"},
+		{Profile: "host", Effort: "auto"},
+		{Profile: "host", ContextWindow: &zero},
+		{Profile: "host", ContextWindow: &negative},
+		{Profile: "host", AutoCompactThreshold: &highRatio},
+		{Profile: "host", AutoCompactThreshold: &zeroRatio},
+	} {
+		var settings core.SessionSettings
+		if err := SetOrchestratorOnSession(&settings, OrchestratorSettings{
+			Enabled: true, Planning: role, Execution: role, Subagent: bad,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := resolver.ValidateSessionSettings(settings, defaults, profiles); err == nil {
+			t.Fatalf("accepted invalid role %+v", bad)
+		}
+	}
+}
+
+func TestOrchestratorResolvesRoleBudgetsAndCapsWindow(t *testing.T) {
+	profiles := map[string]core.ModelOption{
+		"plan":   {Profile: "plan", Provider: "p", Model: "planning-model", ContextWindow: 100_000},
+		"work":   {Profile: "work", Provider: "p", Model: "work-model", ContextWindow: 200_000},
+		"worker": {Profile: "worker", Provider: "p", Model: "worker-model", ContextWindow: 100_000},
+	}
+	autoCompact := true
+	planThreshold := 0.85
+	execThreshold := 0.6
+	overWindow := int64(200_000)
+	execWindow := int64(50_000)
+	subWindow := int64(80_000)
+	subOff := false
+	defaults := core.ContextDefaults{AutoCompact: true, AutoCompactThreshold: 0.8}
+
+	settings := core.SessionSettings{ModelProfile: "work", AutoCompact: &autoCompact, FastMode: true}
+	if err := SetOrchestratorOnSession(&settings, OrchestratorSettings{
+		Enabled:   true,
+		Planning:  RoleModel{Profile: "plan", Effort: "high", ContextWindow: &overWindow, AutoCompactThreshold: &planThreshold},
+		Execution: RoleModel{Profile: "work", Effort: "medium", ContextWindow: &execWindow, AutoCompactThreshold: &execThreshold},
+		Subagent:  RoleModel{Profile: "worker", Effort: "minimal", ContextWindow: &subWindow, AutoCompact: &subOff},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := OrchestratorResolver{}
+	planned, enforce, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{PlanMode: true}, defaults, profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enforce || planned.ModelProfile != "plan" || planned.ReasoningEffort != "high" || planned.FastMode {
+		t.Fatalf("planned = %+v enforce=%v", planned, enforce)
+	}
+	if got := defaults.WindowFor(profiles["plan"].ContextWindow, planned.ContextWindow); got != 100_000 {
+		t.Fatalf("capped planning window = %d, want 100000", got)
+	}
+	if planned.AutoCompactThreshold == nil || *planned.AutoCompactThreshold != 0.85 {
+		t.Fatalf("planning threshold = %v", planned.AutoCompactThreshold)
+	}
+
+	executed, enforce, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{PlanMode: false}, defaults, profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !enforce || executed.ModelProfile != "work" || executed.ReasoningEffort != "medium" ||
+		executed.ContextWindow == nil || *executed.ContextWindow != 50_000 ||
+		executed.AutoCompactThreshold == nil || *executed.AutoCompactThreshold != 0.6 {
+		t.Fatalf("executed = %+v enforce=%v", executed, enforce)
+	}
+
+	if _, _, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{ModelOverride: "other"}, defaults, profiles); err == nil {
+		t.Fatal("expected model override conflict error")
+	}
+
+	sub, ok, err := ResolveSubagentRole(settings, defaults, profiles)
+	if err != nil || !ok {
+		t.Fatalf("ResolveSubagentRole = %+v ok=%v err=%v", sub, ok, err)
+	}
+	if sub.Profile != "worker" || sub.Effort != "minimal" || sub.ContextWindow != 80_000 || sub.AutoCompact {
+		t.Fatalf("subagent role = %+v", sub)
+	}
+}
+
+type noopProvider struct{}
+
+func (noopProvider) Name() string { return "host" }
+func (noopProvider) CreateResponse(context.Context, model.ModelRequest, model.ModelProfile) (*model.ModelResponse, error) {
+	return &model.ModelResponse{Status: "completed"}, nil
+}
+func (noopProvider) StreamResponse(_ context.Context, _ model.ModelRequest, _ model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+	resp := &model.ModelResponse{Status: "completed"}
+	if emit != nil {
+		if err := emit(model.ModelStreamEvent{Type: model.ModelStreamCompleted, Response: resp}); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
+}
+
+func TestOrchestratorWithCoreSessionSettingsPersistence(t *testing.T) {
+	ctx := context.Background()
+	c, err := core.New(core.Config{
+		Workspace: t.TempDir(), StateDir: t.TempDir(),
+		ModelConfig: &model.Config{
+			Providers:      map[string]model.ProviderConfig{"host": {Protocol: model.ProtocolResponses}},
+			Profiles:       map[string]model.ModelProfile{"plan": {Provider: "host", Model: "planning"}, "work": {Provider: "host", Model: "working"}},
+			DefaultProfile: "work",
+		},
+		ModelProviders:          map[string]model.Provider{"host": noopProvider{}},
+		SessionSettingsResolver: OrchestratorResolver{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(ctx)
+
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := OrchestratorSettings{
+		Enabled:   true,
+		Planning:  RoleModel{Profile: "plan", Effort: "high"},
+		Execution: RoleModel{Profile: "work", Effort: "medium"},
+		Subagent:  RoleModel{Profile: "work", Effort: "minimal"},
+	}
+	if err := SetOrchestratorOnSession(&saved.Settings, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := c.GetSession(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := OrchestratorFromSession(reloaded.Settings)
+	if err != nil || got != want {
+		t.Fatalf("round-tripped orchestrator = %+v, want %+v, err=%v", got, want, err)
+	}
+
+	// Clearing removes the extension key cleanly.
+	if err := SetOrchestratorOnSession(&reloaded.Settings, OrchestratorSettings{}); err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Settings.Extensions != nil {
+		t.Fatalf("expected nil Extensions after clearing, got %#v", reloaded.Settings.Extensions)
+	}
+}

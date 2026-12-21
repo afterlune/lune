@@ -8,7 +8,6 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/tool"
 )
@@ -105,49 +104,13 @@ type ResourceTemplate struct {
 // its server was disabled, reconnected, or the Core was closed.
 var ErrServerLifecycleChanged = errors.New("MCP server lifecycle changed")
 
-// Extension wraps a Manager as an ext.Extension so Core closes it during shutdown
-// and publishes override change events through ext.Host.
-type Extension struct {
-	manager *Manager
-	host    ext.Host
-}
-
-// NewExtension wraps an existing Manager as a Core extension.
-func NewExtension(manager *Manager) *Extension {
-	return &Extension{manager: manager}
-}
-
-// SetManager binds a Manager created after Core construction so LIFO shutdown
-// closes MCP before earlier-registered extensions such as storage.
-func (e *Extension) SetManager(manager *Manager) {
-	if e != nil {
-		e.manager = manager
-	}
-}
-
-func (e *Extension) Name() string { return ExtensionName }
-
-func (e *Extension) Install(host ext.Host) error {
-	e.host = host
-	return nil
-}
-
-func (e *Extension) Close(ctx context.Context) error {
-	if e == nil || e.manager == nil {
-		return nil
-	}
-	return e.manager.Close(ctx)
-}
-
-func (e *Extension) EmitOverrideChange(change OverrideChange) {
-	if e == nil || e.host == nil {
-		return
-	}
-	payload, err := json.Marshal(change)
+// EncodeOverrideChange encodes an MCP tool-override extension event payload.
+func EncodeOverrideChange(change OverrideChange) (json.RawMessage, error) {
+	data, err := json.Marshal(change)
 	if err != nil {
-		return
+		return nil, err
 	}
-	_ = e.host.EmitExtensionEvent(context.Background(), "", ExtensionName, EventOverrideChanged, payload)
+	return json.RawMessage(data), nil
 }
 
 // DecodeOverrideChange decodes an MCP tool-override extension event payload.

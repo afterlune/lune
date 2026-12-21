@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/afterlune/lune/core/ext"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -48,7 +47,6 @@ type ToolsetOptions struct {
 
 // Toolset owns the coding/command/web tool instances, the pinned workspace root,
 // and dynamic limits (image max bytes, command output max lines, toolchain paths).
-// It implements ext.Extension so Core closes the pinned workspace handle on shutdown.
 type Toolset struct {
 	mu            sync.RWMutex
 	workspaceRoot *workspaceIdentity
@@ -64,11 +62,8 @@ type Toolset struct {
 	readImageTool         *ReadImageTool
 }
 
-// Name identifies the coding toolset extension.
+// Name identifies the coding toolset.
 func (t *Toolset) Name() string { return "lune.coding.tools" }
-
-// Install implements ext.Extension.
-func (t *Toolset) Install(ext.Host) error { return nil }
 
 // Close releases the pinned workspace root handle.
 func (t *Toolset) Close(context.Context) error {

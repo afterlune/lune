@@ -34,16 +34,19 @@ func testProjectWithProvider() (core.ProjectConfig, map[string]model.Provider) {
 	return project, map[string]model.Provider{"stub": stubProvider{}}
 }
 
-type closeRecorderExt struct {
+type closeRecorderHook struct {
 	name   string
 	events *[]string
 }
 
-func (e *closeRecorderExt) Name() string             { return e.name }
-func (e *closeRecorderExt) Install(ext.Host) error   { return nil }
-func (e *closeRecorderExt) Close(context.Context) error {
-	*e.events = append(*e.events, e.name)
-	return nil
+func (e *closeRecorderHook) hook() ext.ShutdownHook {
+	return ext.ShutdownHook{
+		Name: e.name,
+		Close: func(context.Context) error {
+			*e.events = append(*e.events, e.name)
+			return nil
+		},
+	}
 }
 
 func TestMemoryConfigDisabledExcludesEngram(t *testing.T) {
@@ -136,15 +139,21 @@ func TestReloadProjectConfigUpdatesMCPServers(t *testing.T) {
 			StateDir:       stateDir,
 			ProjectConfig:  &project,
 			ModelProviders: providers,
-			Extensions:     []ext.Extension{&closeRecorderExt{name: "storage", events: &closedOrder}},
+			ShutdownHooks:  []ext.ShutdownHook{(&closeRecorderHook{name: "storage", events: &closedOrder}).hook()},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	next := project
-	next.MCPServers = map[string]core.MCPServerConfig{
-		"docs": {Transport: core.MCPTransportStreamableHTTP, URL: "http://127.0.0.1:1"},
+	rawMCP, err := mcp.EncodeServers(map[string]mcp.ServerConfig{
+		"docs": {Transport: mcp.TransportStreamableHTTP, URL: "http://127.0.0.1:1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Extensions = map[string]json.RawMessage{
+		mcp.ConfigKey: rawMCP,
 	}
 	res, err := rt.ReloadProjectConfig(context.Background(), next, "")
 	if err != nil {

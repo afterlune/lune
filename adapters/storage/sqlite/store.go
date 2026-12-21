@@ -144,18 +144,15 @@ type nonClosingGraph struct {
 func (nonClosingGraph) Close() error           { return nil }
 func (nonClosingGraph) Capabilities() []string { return []string{"durable"} }
 
-type storeExtension struct {
-	store *Store
+// ShutdownHook returns an ext.ShutdownHook that closes this SQLite Store when Core closes.
+func (s *Store) ShutdownHook() ext.ShutdownHook {
+	return ext.ShutdownHook{
+		Name: "storage.sqlite",
+		Close: func(context.Context) error {
+			return s.Close()
+		},
+	}
 }
-
-func (storeExtension) Name() string        { return "storage.sqlite" }
-func (storeExtension) Install(ext.Host) error { return nil }
-func (e storeExtension) Close(context.Context) error {
-	return e.store.Close()
-}
-
-// Extension returns an ext.Extension that closes this SQLite Store when Core closes.
-func (s *Store) Extension() ext.Extension { return storeExtension{store: s} }
 
 // Session returns a storage.SessionStore backed by the shared lune.db.
 // Closing the returned handle is a no-op; call Store.Close() to release resources.

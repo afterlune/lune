@@ -100,7 +100,5 @@ func profileConfigured(catalog *model.Config, id string) bool {
 }
 
 func unconfiguredTerminalProject() core.ProjectConfig {
-	project := core.DefaultProjectConfig()
-	project.MCPServers = nil
-	return project
+	return core.DefaultProjectConfig()
 }

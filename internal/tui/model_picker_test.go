@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/internal/modelauth"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -72,7 +73,6 @@ func TestModelPickerShowsOAuthNamesAndSelectsTheStoredProfile(t *testing.T) {
 		Selected: "vendor/sonnet", Models: []modelauth.Model{{ID: "vendor/sonnet", Name: "Sonnet"}},
 	}
 	config := core.DefaultProjectConfig()
-	config.MCPServers = nil
 	manager.Apply(&config.Models, []modelauth.Account{chatgpt, openRouter}, false)
 	client, err := core.New(core.Config{Workspace: t.TempDir(), ProjectConfig: &config,
 		ProtocolAdapters: []model.ProtocolAdapter{manager.Adapter()}})
@@ -180,8 +180,8 @@ func TestProviderPickerKeepsAccountAndProfileIdentity(t *testing.T) {
 
 func TestOrchestratorSliderAndLabels(t *testing.T) {
 	profile := core.ModelOption{Profile: "chatgpt:fingerprint:hash", Provider: "chatgpt:fingerprint", Model: "gpt-test", DisplayName: "ChatGPT plan · Tiny"}
-	role := core.RoleModel{Profile: profile.Profile, Effort: "high"}
-	p := &orchestratorPicker{profiles: []core.ModelOption{profile}, draft: core.OrchestratorSettings{Planning: role, Execution: role, Subagent: role}}
+	role := team.RoleModel{Profile: profile.Profile, Effort: "high"}
+	p := &orchestratorPicker{profiles: []core.ModelOption{profile}, draft: team.OrchestratorSettings{Planning: role, Execution: role, Subagent: role}}
 	m := newTUIModel(nil, nil, "")
 	m.orchestratorPicker = p
 	p.row, p.field = orchestratorRowPlanning, orchestratorFieldEffort

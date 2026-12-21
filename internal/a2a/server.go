@@ -26,10 +26,8 @@ type SessionRuntime interface {
 	Recover(context.Context, ...core.ExecutionOptions) (core.TurnSubmission, error)
 	DiscardPaused(context.Context) (bool, error)
 	ResolveToolRecovery(context.Context, string, core.ToolRecoveryDecision) error
-	ResolveUserInteraction(string, json.RawMessage) error
 	CompleteExternalWait(context.Context, string, core.ExternalWaitResult) error
 	Interrupt(context.Context, string) (bool, error)
-	SetUserInteractionAvailable(bool)
 }
 
 // Backend abstracts session creation and runtime opening on top of core.Core.

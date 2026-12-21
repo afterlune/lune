@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/resume"
 	"github.com/afterlune/lune/internal/rewind"
@@ -98,7 +99,7 @@ type tuiModel struct {
 	// The effort picker is rendered after the task cards, so it never takes the
 	// keyboard away from a pending question or approval.
 	effortPicker       *ActiveEffortPicker
-	orchestrator       core.OrchestratorSettings
+	orchestrator       team.OrchestratorSettings
 	orchestratorPicker *orchestratorPicker
 
 	settingsStore *settings.Store
@@ -198,7 +199,7 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	}
 	m.reasoningEffort = saved.Settings.ReasoningEffort
 	m.fastMode = saved.Settings.FastMode
-	m.orchestrator = saved.Settings.Orchestrator
+	m.orchestrator, _ = team.OrchestratorFromSession(saved.Settings)
 	if m.reasoningEffort == "" {
 		m.reasoningEffort = settings.DefaultReasoningEffort
 	}
@@ -304,7 +305,7 @@ func (m *tuiModel) resetSessionState() {
 	m.activePlanReview = nil
 	m.effortPicker = nil
 	m.orchestratorPicker = nil
-	m.orchestrator = core.OrchestratorSettings{}
+	m.orchestrator = team.OrchestratorSettings{}
 	m.activeRecovery = nil
 	m.activeToolRecovery = nil
 	m.pausedCheckpoint = nil
@@ -397,14 +398,15 @@ func (m *tuiModel) maxParallelAgents() int {
 
 func (m *tuiModel) delegationLimits() (children, depth int) {
 	if m.client == nil {
-		return 0, 2
+		return 0, team.DefaultMaxDepth
 	}
-	rt := m.client.ProjectRuntimeConfig()
-	depth = rt.MaxTeamDepth
-	if depth == 0 {
-		depth = 2
+	var teamCfg team.Config
+	if raw, ok := m.client.ExtensionConfig(team.ConfigKey); ok {
+		if decoded, err := team.DecodeConfig(raw); err == nil {
+			teamCfg = decoded
+		}
 	}
-	return rt.MaxTeamChildrenPerAgent, depth
+	return teamCfg.MaxChildrenPerAgent, teamCfg.EffectiveDepth()
 }
 
 func (m *tuiModel) delegationEnabled() bool {

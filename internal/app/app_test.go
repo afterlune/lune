@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/settings"
 )
@@ -131,7 +132,7 @@ func writeUserProjectConfigForTest(t *testing.T, config string) {
 }
 
 func TestConfiguredEngramConnectionFailureDoesNotBlockCore(t *testing.T) {
-	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"https://example.invalid","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test-model"}},"defaultProfile":"primary"},"runtime":{},"mcpServers":{"engram":{"transport":"stdio","command":"/definitely-missing/lune-test-engram","args":["mcp","--tools=agent"]}}}`)
+	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"https://example.invalid","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test-model"}},"defaultProfile":"primary"},"runtime":{},"extensions":{"mcp":{"engram":{"transport":"stdio","command":"/definitely-missing/lune-test-engram","args":["mcp","--tools=agent"]}}}}`)
 
 	var diagnostics strings.Builder
 	client, err := newCoreWithDiagnostics(t.TempDir(), &diagnostics)
@@ -429,23 +430,31 @@ func TestConfigExampleIncludesAllTeamLimits(t *testing.T) {
 		t.Fatalf("unmarshal config.example.json: %v", err)
 	}
 
-	runtimeConfig, ok := raw["runtime"].(map[string]any)
+	extConfig, ok := raw["extensions"].(map[string]any)
 	if !ok {
-		t.Fatal("runtime section missing from config.example.json")
+		t.Fatal("extensions section missing from config.example.json")
 	}
-	if _, ok := runtimeConfig["maxTeamChildrenPerAgent"]; !ok {
-		t.Error("runtime.maxTeamChildrenPerAgent missing from config.example.json")
+	teamConfig, ok := extConfig["team"].(map[string]any)
+	if !ok {
+		t.Fatal("extensions.team section missing from config.example.json")
 	}
-	if _, ok := runtimeConfig["maxTeamDepth"]; !ok {
-		t.Error("runtime.maxTeamDepth missing from config.example.json")
+	if _, ok := teamConfig["maxChildrenPerAgent"]; !ok {
+		t.Error("extensions.team.maxChildrenPerAgent missing from config.example.json")
+	}
+	if _, ok := teamConfig["maxDepth"]; !ok {
+		t.Error("extensions.team.maxDepth missing from config.example.json")
 	}
 
 	var cfg struct {
 		Runtime struct {
-			MaxParallelAgents       int `json:"maxParallelAgents"`
-			MaxTeamChildrenPerAgent int `json:"maxTeamChildrenPerAgent"`
-			MaxTeamDepth            int `json:"maxTeamDepth"`
+			MaxParallelAgents int `json:"maxParallelAgents"`
 		} `json:"runtime"`
+		Extensions struct {
+			Team struct {
+				MaxChildrenPerAgent int `json:"maxChildrenPerAgent"`
+				MaxDepth            int `json:"maxDepth"`
+			} `json:"team"`
+		} `json:"extensions"`
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("unmarshal config.example.json into struct: %v", err)
@@ -454,11 +463,11 @@ func TestConfigExampleIncludesAllTeamLimits(t *testing.T) {
 	if cfg.Runtime.MaxParallelAgents != 4 {
 		t.Errorf("expected runtime.maxParallelAgents=4, got %d", cfg.Runtime.MaxParallelAgents)
 	}
-	if cfg.Runtime.MaxTeamChildrenPerAgent != 4 {
-		t.Errorf("expected runtime.maxTeamChildrenPerAgent=4, got %d", cfg.Runtime.MaxTeamChildrenPerAgent)
+	if cfg.Extensions.Team.MaxChildrenPerAgent != 4 {
+		t.Errorf("expected extensions.team.maxChildrenPerAgent=4, got %d", cfg.Extensions.Team.MaxChildrenPerAgent)
 	}
-	if cfg.Runtime.MaxTeamDepth != 2 {
-		t.Errorf("expected runtime.maxTeamDepth=2, got %d", cfg.Runtime.MaxTeamDepth)
+	if cfg.Extensions.Team.MaxDepth != 2 {
+		t.Errorf("expected extensions.team.maxDepth=2, got %d", cfg.Extensions.Team.MaxDepth)
 	}
 
 	// Also verify that with placeholder keys populated, core.New parses and validates config.example.json without schema or configuration errors
@@ -496,7 +505,7 @@ func TestHostPersonalInstructionsNarrationContract(t *testing.T) {
 		t.Fatalf("hostPersonalInstructions(nil, false) = %q, want empty", got)
 	}
 
-	servers := map[string]core.MCPServerConfig{"engram": {}}
+	servers := map[string]mcp.ServerConfig{"engram": {}}
 	wantMemory := engram.Instructions(servers)
 	if wantMemory == "" {
 		t.Fatal("expected non-empty engram instructions when engram server is configured")
@@ -515,7 +524,13 @@ func TestHostPersonalInstructionsNarrationContract(t *testing.T) {
 	}
 
 	ws := t.TempDir()
-	project := core.ProjectConfig{MCPServers: servers}
+	rawMCP, err := mcp.EncodeServers(map[string]mcp.ServerConfig{
+		"engram": {Transport: mcp.TransportStdio, Command: "engram"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := core.ProjectConfig{Extensions: map[string]json.RawMessage{mcp.ConfigKey: rawMCP}}
 	if cfg := workspaceProjectCoreConfig(ws, project, true); cfg.PersonalInstructions != wantCombined {
 		t.Fatalf("workspaceProjectCoreConfig(..., true).PersonalInstructions = %q, want %q", cfg.PersonalInstructions, wantCombined)
 	}

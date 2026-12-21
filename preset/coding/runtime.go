@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -46,38 +45,137 @@ type Config struct {
 	BrowserOpener mcp.BrowserOpener
 	// CredentialStorage customizes where OAuth credentials are stored.
 	CredentialStorage mcp.CredentialStorage
+	// ShutdownHooks are caller-supplied cleanup callbacks run in LIFO order
+	// after preset-managed resources (MCP, commands, toolset) close.
+	// Note: caller hooks live in Config.ShutdownHooks.
 	// TeamOptions optionally enables the external delegate_team tool runner.
 	TeamOptions *team.Options
+}
+
+// ReloadResult reports what preset/coding reloaded immediately and whether
+// MCP server updates are deferred until active tasks finish.
+type ReloadResult struct {
+	Reloaded    bool     `json:"reloaded"`
+	MCPPending  bool     `json:"mcpPending,omitempty"`
+	MCPWarnings []string `json:"mcpWarnings,omitempty"`
 }
 
 // Runtime embeds *core.Core and owns the externalized coding tools, command
 // manager, and MCP manager lifecycles.
 type Runtime struct {
 	*core.Core
-	MCP      *mcp.Manager
-	Commands *commands.Manager
-	Toolset  *tools.Toolset
-	AskUser  *askuser.Manager
-	Goals    *goals.Manager
-	Team     *team.Runner
+	MCP             *mcp.Manager
+	MCPInteractions *mcp.InteractionBroker
+	Commands        *commands.Manager
+	Toolset         *tools.Toolset
+	AskUser         *askuser.Manager
+	Goals           *goals.Manager
+	Team            *team.Runner
 
-	mcpExt         *mcp.Extension
 	memoryDisabled bool
 	mu             sync.Mutex
 	mcpServers     map[string]mcp.ServerConfig
 }
 
-type commandLifecycleExt struct {
-	manager *commands.Manager
+// MCPToolOverridePolicy returns the coding toolset's allowed MCP override targets
+// and atomic override groups.
+func MCPToolOverridePolicy() *mcp.OverridePolicy {
+	return &mcp.OverridePolicy{
+		AllowedTargets: map[string]mcp.Transport{
+			"web_search":     "",
+			"web_fetch":      "",
+			"command":        mcp.TransportStdio,
+			"command_status": mcp.TransportStdio,
+			"command_stop":   mcp.TransportStdio,
+			"list_dir":       mcp.TransportStdio,
+			"glob":           mcp.TransportStdio,
+			"grep":           mcp.TransportStdio,
+			"read_file":      mcp.TransportStdio,
+			"read_image":     mcp.TransportStdio,
+			"write_file":     mcp.TransportStdio,
+			"edit_file":      mcp.TransportStdio,
+		},
+		AtomicGroups: [][]string{
+			{"command", "command_status", "command_stop"},
+		},
+	}
 }
 
-func (e commandLifecycleExt) Name() string           { return "lune.coding.commands" }
-func (e commandLifecycleExt) Install(ext.Host) error { return nil }
-func (e commandLifecycleExt) Close(ctx context.Context) error {
-	if e.manager == nil {
-		return nil
+// ExtensionConfigValidators returns validators for all extension sections owned
+// by the coding preset (mcp, coding, team).
+func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
+	return map[string]func(json.RawMessage) error{
+		mcp.ConfigKey: func(raw json.RawMessage) error {
+			_, err := mcp.DecodeServers(raw, MCPToolOverridePolicy())
+			return err
+		},
+		tools.ConfigKey: func(raw json.RawMessage) error {
+			_, err := tools.DecodeConfig(raw)
+			return err
+		},
+		team.ConfigKey: func(raw json.RawMessage) error {
+			_, err := team.DecodeConfig(raw)
+			return err
+		},
 	}
-	return e.manager.Close(ctx)
+}
+
+// ValidateProjectExtensions validates all coding-preset extension sections on project.
+func ValidateProjectExtensions(project core.ProjectConfig) error {
+	validators := ExtensionConfigValidators()
+	for name, raw := range project.Extensions {
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		v := validators[name]
+		if v == nil {
+			return fmt.Errorf("extension config %q is configured, but no extension handler is wired for it", name)
+		}
+		if err := v(raw); err != nil {
+			return fmt.Errorf("validate extension config %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// MCPServersFromProject decodes MCP server configuration from project.Extensions["mcp"].
+func MCPServersFromProject(project core.ProjectConfig) (map[string]mcp.ServerConfig, error) {
+	if project.Extensions == nil {
+		return nil, nil
+	}
+	return mcp.DecodeServers(project.Extensions[mcp.ConfigKey], MCPToolOverridePolicy())
+}
+
+// CodingConfigFromProject decodes coding toolset configuration from project.Extensions["coding"].
+func CodingConfigFromProject(project core.ProjectConfig) (tools.Config, error) {
+	if project.Extensions == nil {
+		return tools.Config{}, nil
+	}
+	return tools.DecodeConfig(project.Extensions[tools.ConfigKey])
+}
+
+// TeamConfigFromProject decodes team configuration from project.Extensions["team"].
+func TeamConfigFromProject(project core.ProjectConfig) (team.Config, error) {
+	if project.Extensions == nil {
+		return team.Config{}, nil
+	}
+	return team.DecodeConfig(project.Extensions[team.ConfigKey])
+}
+
+// TeamConfig returns the active team extension configuration for this runtime.
+func (r *Runtime) TeamConfig() team.Config {
+	if r == nil || r.Core == nil {
+		return team.Config{}
+	}
+	raw, ok := r.Core.ExtensionConfig(team.ConfigKey)
+	if !ok {
+		return team.Config{}
+	}
+	cfg, err := team.DecodeConfig(raw)
+	if err != nil {
+		return team.Config{}
+	}
+	return cfg
 }
 
 type commandScopeObserver struct {
@@ -97,17 +195,21 @@ func (o commandScopeObserver) OnTurnEvent(_ context.Context, event ext.TurnLifec
 }
 
 // New constructs a Core runtime wired with coding tools, command management,
-// and the MCP extension.
+// and the MCP manager.
 //
-// Any storage extension supplied in cfg.Extensions stays ahead of the command,
-// toolset, and MCP extensions so Core's LIFO close shuts down MCP, commands,
-// and toolset before storage and locks.
+// Any shutdown hook supplied in cfg.ShutdownHooks stays ahead of the command,
+// toolset, and MCP hooks so Core's LIFO close shuts down MCP, commands, and
+// toolset before storage and locks.
 func New(cfg Config) (*Runtime, error) {
 	var rawServers map[string]mcp.ServerConfig
 	if cfg.MCPServers != nil {
 		rawServers = mcp.CloneServers(cfg.MCPServers)
 	} else if cfg.ProjectConfig != nil {
-		rawServers = convertMCPServers(cfg.ProjectConfig.MCPServers)
+		var err error
+		rawServers, err = MCPServersFromProject(*cfg.ProjectConfig)
+		if err != nil {
+			return nil, err
+		}
 	}
 	resolvedServers := mcp.ResolveServers(rawServers, cfg.Memory.Disabled)
 
@@ -132,7 +234,11 @@ func New(cfg Config) (*Runtime, error) {
 	var commandOutputMaxLines int
 	if cfg.ProjectConfig != nil {
 		imageMaxBytes = cfg.ProjectConfig.Attachments.ImageMaxBytes()
-		commandOutputMaxLines = cfg.ProjectConfig.Runtime.CommandOutputMaxLines
+		codingCfg, err := CodingConfigFromProject(*cfg.ProjectConfig)
+		if err != nil {
+			return nil, err
+		}
+		commandOutputMaxLines = codingCfg.CommandOutputMaxLines
 	}
 
 	toolset, err := tools.NewToolset(tools.ToolsetOptions{
@@ -208,19 +314,38 @@ func New(cfg Config) (*Runtime, error) {
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools
 
-	mcpExt := mcp.NewExtension(nil)
+	validators := ExtensionConfigValidators()
+	for name, fn := range coreCfg.ExtensionConfigValidators {
+		validators[name] = fn
+	}
+	coreCfg.ExtensionConfigValidators = validators
+
+	var mgr *mcp.Manager
+	interactions := mcp.NewInteractionBroker(nil)
+	if coreCfg.SessionSettingsResolver == nil {
+		coreCfg.SessionSettingsResolver = team.OrchestratorResolver{}
+	}
 	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
 	coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), goalMgr)
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
 	}
-	exts := slices.Clone(cfg.Extensions)
-	exts = append(exts, toolset)
+	hooks := slices.Clone(cfg.ShutdownHooks)
+	hooks = append(hooks, ext.ShutdownHook{Name: toolset.Name(), Close: toolset.Close})
 	if cmdMgr != nil {
-		exts = append(exts, commandLifecycleExt{manager: cmdMgr})
+		hooks = append(hooks, ext.ShutdownHook{Name: "lune.coding.commands", Close: cmdMgr.Close})
 	}
-	exts = append(exts, mcpExt)
-	coreCfg.Extensions = exts
+	hooks = append(hooks, ext.ShutdownHook{
+		Name: mcp.ExtensionName,
+		Close: func(ctx context.Context) error {
+			interactions.Close()
+			if mgr == nil {
+				return nil
+			}
+			return mgr.Close(ctx)
+		},
+	})
+	coreCfg.ShutdownHooks = hooks
 
 	c, err := core.New(coreCfg)
 	if err != nil {
@@ -236,6 +361,21 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	goalMgr.SetHost(c)
 
+	if cfg.ProjectConfig == nil {
+		if rawCoding, ok := c.ExtensionConfig(tools.ConfigKey); ok {
+			if codingCfg, decErr := tools.DecodeConfig(rawCoding); decErr == nil {
+				toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
+			}
+		}
+		if cfg.MCPServers == nil {
+			if rawMCP, ok := c.ExtensionConfig(mcp.ConfigKey); ok {
+				if decoded, decErr := mcp.DecodeServers(rawMCP, MCPToolOverridePolicy()); decErr == nil {
+					resolvedServers = mcp.ResolveServers(decoded, cfg.Memory.Disabled)
+				}
+			}
+		}
+	}
+
 	mcpWorkspace := c.Workspace()
 	if mcpWorkspace == "" {
 		mcpWorkspace = coreCfg.StateDir
@@ -249,7 +389,7 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	limits := mcpLimitsFromAttachments(c.ProjectAttachmentLimits())
-	mgr, err := mcp.NewManager(mcp.Options{
+	mgr, err = mcp.NewManager(mcp.Options{
 		Workspace:      mcpWorkspace,
 		StateDir:       mcpStateDir,
 		Servers:        resolvedServers,
@@ -262,14 +402,19 @@ func New(cfg Config) (*Runtime, error) {
 		ReplaceToolOverrides: func(_, source string, registrations []tool.Registration) error {
 			return c.ReplaceToolGroupWithOverrides(source, registrations)
 		},
-		OnOverrideChange:   mcpExt.EmitOverrideChange,
-		RequestInteraction: c.RequestToolInteraction,
+		OnOverrideChange: func(change mcp.OverrideChange) {
+			payload, encErr := mcp.EncodeOverrideChange(change)
+			if encErr != nil {
+				return
+			}
+			_ = c.EmitExtensionEvent(context.Background(), "", mcp.ExtensionName, mcp.EventOverrideChanged, payload)
+		},
+		RequestInteraction: interactions.Request,
 	})
 	if err != nil {
 		_ = c.Close(context.Background())
 		return nil, err
 	}
-	mcpExt.SetManager(mgr)
 	if cfg.RestoreEnabledMCP {
 		for _, restoreErr := range mgr.RestoreEnabled() {
 			if coreCfg.Logger != nil {
@@ -279,17 +424,43 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	return &Runtime{
-		Core:           c,
-		MCP:            mgr,
-		Commands:       cmdMgr,
-		Toolset:        toolset,
-		AskUser:        askuser.NewManager(c.DocumentStore()),
-		Goals:          goalMgr,
-		Team:           teamRunner,
-		mcpExt:         mcpExt,
-		memoryDisabled: cfg.Memory.Disabled,
-		mcpServers:     mcp.CloneServers(resolvedServers),
+		Core:            c,
+		MCP:             mgr,
+		MCPInteractions: interactions,
+		Commands:        cmdMgr,
+		Toolset:         toolset,
+		AskUser:         askuser.NewManager(c.DocumentStore()),
+		Goals:           goalMgr,
+		Team:            teamRunner,
+		memoryDisabled:  cfg.Memory.Disabled,
+		mcpServers:      mcp.CloneServers(resolvedServers),
 	}, nil
+}
+
+// SetMCPInteractionAvailable toggles live-only MCP elicitation support for sessionID.
+func (r *Runtime) SetMCPInteractionAvailable(sessionID string, available bool) {
+	if r == nil || r.MCPInteractions == nil {
+		return
+	}
+	r.MCPInteractions.SetSessionAvailable(sessionID, available)
+}
+
+// PendingMCPInteractions returns live-only (non-durable) pending MCP user
+// interactions for sessionID.
+func (r *Runtime) PendingMCPInteractions(sessionID string) []mcp.InteractionRequest {
+	if r == nil || r.MCPInteractions == nil {
+		return nil
+	}
+	return r.MCPInteractions.Pending(sessionID)
+}
+
+// ResolveMCPInteraction delivers a host JSON response to a live pending MCP
+// user interaction owned by sessionID.
+func (r *Runtime) ResolveMCPInteraction(sessionID, id string, response json.RawMessage) error {
+	if r == nil || r.MCPInteractions == nil {
+		return mcp.ErrInteractionUnsupported
+	}
+	return r.MCPInteractions.Resolve(sessionID, id, response)
 }
 
 // PendingUserQuestion returns the active ask_user wait for sessionID, if any.
@@ -490,22 +661,31 @@ func (r *Runtime) OpenMCPURL(serverName, target string) error {
 }
 
 // ReloadProjectConfig reloads Core configuration and applies coding-tool and MCP updates.
-func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectConfig, personalInstructions string) (core.ConfigReloadResult, error) {
+func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectConfig, personalInstructions string) (ReloadResult, error) {
 	if r == nil || r.Core == nil {
-		return core.ConfigReloadResult{}, errors.New("runtime is unavailable")
+		return ReloadResult{}, errors.New("runtime is unavailable")
 	}
-	res, err := r.Core.ReloadProjectConfig(ctx, project, personalInstructions)
+	codingCfg, err := CodingConfigFromProject(project)
 	if err != nil {
-		return res, err
+		return ReloadResult{}, err
 	}
+	rawMCP, err := MCPServersFromProject(project)
+	if err != nil {
+		return ReloadResult{}, err
+	}
+	coreRes, err := r.Core.ReloadProjectConfig(ctx, project, personalInstructions)
+	if err != nil {
+		return ReloadResult{}, err
+	}
+	res := ReloadResult{Reloaded: coreRes.Reloaded}
 	if r.Toolset != nil {
 		r.Toolset.SetImageMaxBytes(project.Attachments.ImageMaxBytes())
-		r.Toolset.SetCommandOutputMaxLines(project.Runtime.CommandOutputMaxLines)
+		r.Toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
 	}
 	if r.MCP == nil {
 		return res, nil
 	}
-	nextMCP := mcp.ResolveServers(convertMCPServers(project.MCPServers), r.memoryDisabled)
+	nextMCP := mcp.ResolveServers(rawMCP, r.memoryDisabled)
 	limits := mcpLimitsFromAttachments(r.Core.ProjectAttachmentLimits())
 
 	r.mu.Lock()
@@ -587,26 +767,6 @@ func (r *Runtime) mcpHostContext(ctx context.Context, sr *core.SessionRuntime) (
 		return nil, errors.New("session runtime is required")
 	}
 	return sr.HostToolContext(ctx)
-}
-
-func convertMCPServers(servers map[string]core.MCPServerConfig) map[string]mcp.ServerConfig {
-	if len(servers) == 0 {
-		return nil
-	}
-	out := make(map[string]mcp.ServerConfig, len(servers))
-	for name, s := range servers {
-		out[name] = mcp.ServerConfig{
-			Transport:         mcp.Transport(s.Transport),
-			Command:           s.Command,
-			Args:              slices.Clone(s.Args),
-			Env:               maps.Clone(s.Env),
-			InheritEnv:        slices.Clone(s.InheritEnv),
-			URL:               s.URL,
-			ClientMetadataURL: s.ClientMetadataURL,
-			ToolOverrides:     maps.Clone(s.ToolOverrides),
-		}
-	}
-	return out
 }
 
 func mcpLimitsFromAttachments(attachments core.AttachmentLimits) mcp.Limits {

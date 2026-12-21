@@ -26,11 +26,9 @@ const (
 	EventToolFinished             EventKind = "tool_finished"
 	EventToolDetails              EventKind = "tool_details"
 	EventUsage                    EventKind = "usage"
-	EventApprovalRequired         EventKind = "approval_required"
-	EventApprovalCancelled        EventKind = "approval_cancelled"
-	EventUserInteractionRequired  EventKind = "user_interaction_required"
-	EventUserInteractionCancelled EventKind = "user_interaction_cancelled"
-	EventAgentStarted             EventKind = "agent_started"
+	EventApprovalRequired      EventKind = "approval_required"
+	EventApprovalCancelled     EventKind = "approval_cancelled"
+	EventAgentStarted          EventKind = "agent_started"
 	EventAgentFinished            EventKind = "agent_finished"
 	EventModelRetry               EventKind = "model_retry"
 	EventModelRecoveryRequired    EventKind = "model_recovery_required"
@@ -89,8 +87,6 @@ type Event struct {
 	UsagePurpose         UsagePurpose              `json:"usagePurpose,omitempty"`
 	Approval             *ApprovalRequest          `json:"approval,omitempty"`
 	ApprovalID           string                    `json:"approvalId,omitempty"`
-	Interaction          *UserInteractionRequest   `json:"interaction,omitempty"`
-	InteractionID        string                    `json:"interactionId,omitempty"`
 	Err                  string                    `json:"error,omitempty"`
 	AgentID              string                    `json:"agentId,omitempty"`
 	AgentName            string                    `json:"agentName,omitempty"`
@@ -142,6 +138,7 @@ type ToolCall struct {
 	ID          string                       `json:"id,omitempty"`
 	// InvocationID remains stable across explicit recovery retries.
 	InvocationID string          `json:"invocationId,omitempty"`
+	AttemptID    string          `json:"attemptId,omitempty"`
 	AgentID      string          `json:"agentId,omitempty"`
 	Name         string          `json:"name,omitempty"`
 	Arguments    json.RawMessage `json:"arguments,omitempty"`
@@ -165,6 +162,7 @@ type ToolRecoveryRequest struct {
 	AgentID      string          `json:"agentId"`
 	Tool         string          `json:"tool"`
 	Arguments    json.RawMessage `json:"arguments"`
+	RetryAllowed bool            `json:"retryAllowed,omitempty"`
 }
 
 type ToolRecoveryRequiredError = agentruntime.ToolRecoveryRequiredError
@@ -182,20 +180,6 @@ type ApprovalRequest struct {
 	RequireExplicitConfirmation bool                  `json:"requireExplicitConfirmation,omitempty"`
 }
 
-// UserInteractionRequest is a transient server request that needs a human
-// response. Request payloads must not be persisted or logged without review.
-type UserInteractionRequest struct {
-	ID         string          `json:"id"`
-	AgentID    string          `json:"agentId"`
-	ServerName string          `json:"serverName"`
-	Request    json.RawMessage `json:"request"`
-}
-
-type userInteractionResult struct {
-	Response json.RawMessage
-	Err      error
-}
-
 type pendingApproval struct {
 	response         chan publictool.ApprovalDecision
 	request          ApprovalRequest
@@ -204,12 +188,4 @@ type pendingApproval struct {
 	sessionID        string
 	taskID           string
 	executionID      string
-}
-
-type pendingInteraction struct {
-	response    chan userInteractionResult
-	request     UserInteractionRequest
-	sessionID   string
-	taskID      string
-	executionID string
 }

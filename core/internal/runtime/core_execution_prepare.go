@@ -53,6 +53,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	}
 	settings := saved.Settings
 	var pendingState agentgraph.State
+	enforceBudget := false
 	if request.resume {
 		var ok bool
 		pendingState, ok, err = c.pendingState(ctx, request.sessionID)
@@ -70,19 +71,16 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		}
 		settings.ReasoningEffort = pendingState.ReasoningEffort
 		// Only the frozen task settings matter when resuming.
-		settings.Orchestrator = OrchestratorSettings{}
-		if sub := pendingState.Subagent; sub.Profile != "" {
-			profile, ok := snap.models.Profile(sub.Profile)
-			if !ok || profile.Model != sub.Model || profile.Provider != sub.Provider {
-				return taskRunSetup{}, fmt.Errorf("paused subagent profile %q changed or is unavailable", sub.Profile)
-			}
-		}
-	} else if o := settings.Orchestrator; o.Enabled {
-		lead := o.Lead(request.planMode)
-		settings.ModelProfile, settings.ReasoningEffort = lead.Profile, lead.Effort
-		settings.FastMode = false
-		if request.modelOverride != "" {
-			return taskRunSetup{}, errors.New("model override conflicts with Orchestrator")
+		settings.Extensions = nil
+	} else if c.settingsResolver != nil {
+		settings, enforceBudget, err = c.settingsResolver.ResolveTurnSettings(
+			settings,
+			TurnSettingsIntent{PlanMode: request.planMode, ModelOverride: request.modelOverride},
+			contextDefaultsFromSnapshot(snap),
+			profileOptionsMap(snap.models),
+		)
+		if err != nil {
+			return taskRunSetup{}, err
 		}
 	}
 	profile, ok := snap.models.Profile(settings.ModelProfile)
@@ -134,11 +132,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		}
 		request.maxRounds = taskOptions.MaxToolRounds
 	} else {
-		budgetSettings := settings
-		if o := settings.Orchestrator; o.Enabled {
-			budgetSettings = roleBudgetSettings(settings, o.Lead(request.planMode))
-		}
-		effective, resolveErr := modelBudget(snap.taskDefaults, budgetSettings, profile.ContextWindow)
+		effective, resolveErr := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
 		if resolveErr != nil {
 			return taskRunSetup{}, resolveErr
 		}
@@ -156,18 +150,6 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			PlanAuthorization:      request.authorization,
 			NoInteractiveDecisions: request.noInteractiveDecisions,
 			ResponseText:           clonePublicResponseText(request.responseText),
-		}
-	}
-	if o := settings.Orchestrator; o.Enabled {
-		sub, _ := snap.models.Profile(o.Subagent.Profile)
-		subBudget, subErr := modelBudget(snap.taskDefaults, roleBudgetSettings(settings, o.Subagent), sub.ContextWindow)
-		if subErr != nil {
-			return taskRunSetup{}, fmt.Errorf("Orchestrator subagent budget: %w", subErr)
-		}
-		taskOptions.Subagent = agentgraph.SubagentModel{
-			Profile: o.Subagent.Profile, Effort: o.Subagent.Effort, Provider: sub.Provider, Model: sub.Model,
-			ContextWindow: subBudget.ContextWindow, ReserveOutputTokens: subBudget.ReserveOutputTokens,
-			AutoCompact: subBudget.AutoCompact, AutoCompactThreshold: subBudget.AutoCompactThreshold,
 		}
 	}
 	if !request.resume && len(saved.AgentContext) > 0 {
@@ -217,20 +199,18 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	if err != nil {
 		return taskRunSetup{}, err
 	}
-	if !request.resume && settings.Orchestrator.Enabled && modelContext != nil {
-		if err := checkRoleContextBudget(taskOptions, modelContext); err != nil {
+	if !request.resume && enforceBudget && modelContext != nil {
+		if err := checkContextBudget(taskOptions, modelContext); err != nil {
 			return taskRunSetup{}, err
 		}
 	}
 	return taskRunSetup{config: snap, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext, contextKey: contextKey}, nil
 }
 
-// checkRoleContextBudget refuses to start an Orchestrator task whose inherited
-// history already exceeds the target role's usable window when automatic
-// compaction is off, so a Planning to Execution handoff never silently sends an
-// over-budget request. With automatic compaction on, the agent compacts the
-// history against the same role budget before its first request.
-func checkRoleContextBudget(options agentgraph.TaskOptions, transcript *model.ResponseInput) error {
+// checkContextBudget refuses to start a task whose inherited history already
+// exceeds the resolved usable window when automatic compaction is off, so a
+// role or profile handoff never silently sends an over-budget request.
+func checkContextBudget(options agentgraph.TaskOptions, transcript *model.ResponseInput) error {
 	if options.ContextWindow <= 0 || options.AutoCompact {
 		return nil
 	}
@@ -242,5 +222,5 @@ func checkRoleContextBudget(options agentgraph.TaskOptions, transcript *model.Re
 	if estimated <= usable {
 		return nil
 	}
-	return fmt.Errorf("session history is about %d tokens, above the %d-token budget of the selected Orchestrator role; enable automatic compaction, raise the role context window, or continue in a new context", estimated, usable)
+	return fmt.Errorf("session history is about %d tokens, above the %d-token budget of the selected model settings; enable automatic compaction, raise the context window, or continue in a new context", estimated, usable)
 }

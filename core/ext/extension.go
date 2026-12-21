@@ -1,22 +1,11 @@
 package ext
 
-import (
-	"context"
-	"encoding/json"
-)
+import "context"
 
-// Extension is an optional lifecycle bundle mounted onto a Core instance.
-type Extension interface {
-	Name() string
-	Install(host Host) error
-	Close(ctx context.Context) error
-}
-
-// Host exposes the narrow runtime surface passed to Extension.Install.
-type Host interface {
-	Workspace() string
-	StateDir() string
-	EmitExtensionEvent(ctx context.Context, sessionID, extension, eventType string, payload json.RawMessage) error
+// ShutdownHook is a named cleanup callback invoked in LIFO order when Core closes.
+type ShutdownHook struct {
+	Name  string
+	Close func(ctx context.Context) error
 }
 
 // GraphBuilder is passed to GraphExtension.ConfigureGraph when compiling the

@@ -10,6 +10,7 @@ import (
 
 	modeladapters "github.com/afterlune/lune/adapters/model"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/preset/coding"
 )
 
 const maxStartupConfig = 1 << 20
@@ -49,6 +50,9 @@ func readStartupConfig(input io.ReadCloser) (*core.ProjectConfig, io.ReadCloser,
 	}
 	if err := config.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("invalid startup configuration: %w", err)
+	}
+	if err := coding.ValidateProjectExtensions(*config); err != nil {
+		return nil, nil, fmt.Errorf("invalid startup extensions: %w", err)
 	}
 	return config, &bufferedInput{Reader: reader, Closer: input}, nil
 }

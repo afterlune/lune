@@ -97,12 +97,6 @@ func (f *fakeRuntime) ResolveToolRecovery(context.Context, string, core.ToolReco
 	f.pending = nil
 	return nil
 }
-func (f *fakeRuntime) ResolveUserInteraction(string, json.RawMessage) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.pending = nil
-	return nil
-}
 func (f *fakeRuntime) ResolveApprovalDecision(_ context.Context, id string, d publictool.ApprovalDecision) error {
 	f.mu.Lock()
 	f.decision = d
@@ -166,8 +160,6 @@ func (f *fakeRuntime) Interrupt(_ context.Context, executionID string) (bool, er
 	}
 	return true, nil
 }
-
-func (f *fakeRuntime) SetUserInteractionAvailable(bool) {}
 
 type fakeBackend struct {
 	rt *fakeRuntime

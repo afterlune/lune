@@ -338,8 +338,14 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 		Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 		DefaultProfile: "fixture",
 	}
-	projectCfg.MCPServers = map[string]core.MCPServerConfig{
-		"docs": {Transport: core.MCPTransportStreamableHTTP, URL: mcpServer.URL},
+	rawMCP, err := mcp.EncodeServers(map[string]mcp.ServerConfig{
+		"docs": {Transport: mcp.TransportStreamableHTTP, URL: mcpServer.URL},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	projectCfg.Extensions = map[string]json.RawMessage{
+		mcp.ConfigKey: rawMCP,
 	}
 
 	runtimeCore, err := coding.New(coding.Config{
@@ -592,21 +598,16 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	var interactionID string
 	deadline = time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		var pending []core.PendingRequest
-		decodeResult(t, secondClient.call(t, "runtime.pending", map[string]any{"sessionId": session.ID}), &pending)
-		for _, item := range pending {
-			if item.Kind == core.PendingUserInteraction && item.Interaction != nil {
-				interactionID = item.Interaction.ID
-				break
-			}
-		}
-		if interactionID != "" {
+		var pending []mcp.InteractionRequest
+		decodeResult(t, secondClient.call(t, "mcp.pendingInteractions", map[string]any{"sessionId": session.ID}), &pending)
+		if len(pending) > 0 {
+			interactionID = pending[0].ID
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if interactionID == "" {
-		t.Fatal("MCP user interaction did not appear in runtime.pending")
+		t.Fatal("MCP user interaction did not appear in mcp.pendingInteractions")
 	}
 	decodeResult(t, secondClient.call(t, "interaction.resolve", map[string]any{
 		"sessionId": session.ID,

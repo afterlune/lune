@@ -185,6 +185,49 @@ func TestSafeWebClientBlocksUnsafeRedirects(t *testing.T) {
 	}
 }
 
+func TestSafeWebClientIgnoresEnvironmentProxy(t *testing.T) {
+	proxyHit := false
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proxyHit = true
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprint(w, "proxied secret")
+	}))
+	defer proxy.Close()
+
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("http_proxy", proxy.URL)
+	t.Setenv("https_proxy", proxy.URL)
+
+	client := newSafeWebHTTPClient()
+	for _, target := range []string{
+		"http://127.0.0.1:1/secret",
+		"http://1.1.1.1:1/direct",
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		cancel()
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err == nil {
+			t.Fatalf("expected request to %q to fail without using proxy", target)
+		}
+	}
+	res := (WebFetchTool{}).Run(context.Background(), json.RawMessage(`{"url":"http://127.0.0.1:1/secret"}`))
+	if res.Err == nil {
+		t.Fatal("WebFetchTool unexpectedly succeeded")
+	}
+	if proxyHit {
+		t.Fatal("safe web client contacted environment HTTP proxy")
+	}
+}
+
 func TestWebFetchExtractsStructuredMarkdownAndXML(t *testing.T) {
 	t.Run("markdown html", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

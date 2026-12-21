@@ -90,7 +90,6 @@ func (s *Server) restoreTasks(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("reopen A2A task %s: %w", task.id, err)
 		}
-		rt.SetUserInteractionAvailable(true)
 		task.runtime = rt
 	}
 	s.pruneLocked()

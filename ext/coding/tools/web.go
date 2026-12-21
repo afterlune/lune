@@ -40,12 +40,13 @@ var blockedWebPrefixes = []netip.Prefix{
 }
 
 type safeWebRoundTripper struct {
-	direct  *http.Transport
-	proxied *http.Transport
+	direct *http.Transport
 }
 
 func newSafeWebHTTPClient() *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	// Never honor HTTP_PROXY/HTTPS_PROXY here: client-side DNS checks cannot
+	// guarantee where an opaque proxy resolves or connects to the target host.
 	direct := &http.Transport{
 		Proxy:             nil,
 		ForceAttemptHTTP2: true,
@@ -69,14 +70,9 @@ func newSafeWebHTTPClient() *http.Client {
 			return nil, lastErr
 		},
 	}
-	proxied := &http.Transport{
-		Proxy:             http.ProxyFromEnvironment,
-		ForceAttemptHTTP2: true,
-		DialContext:       dialer.DialContext,
-	}
 	return &http.Client{
 		Timeout:   webRequestTimeout,
-		Transport: &safeWebRoundTripper{direct: direct, proxied: proxied},
+		Transport: &safeWebRoundTripper{direct: direct},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxWebRedirects {
 				return fmt.Errorf("stopped after %d redirects", maxWebRedirects)
@@ -98,13 +94,6 @@ func (rt *safeWebRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	}
 	if _, err := parseFetchURL(req.URL.String()); err != nil {
 		return nil, err
-	}
-	host := req.URL.Hostname()
-	if proxyURL, err := http.ProxyFromEnvironment(req); err == nil && proxyURL != nil {
-		if _, err := resolveAndCheckWebIPs(req.Context(), host); err != nil {
-			return nil, err
-		}
-		return rt.proxied.RoundTrip(req)
 	}
 	return rt.direct.RoundTrip(req)
 }

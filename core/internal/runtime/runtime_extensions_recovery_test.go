@@ -9,8 +9,8 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
@@ -136,7 +136,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}
 	identity := publictool.CallIdentity{SessionID: saved.ID, TaskID: "resume-task", RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invocationID}
 	executed := false
-	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, func() (model.InputFunctionCallOutput, error) {
+	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, func(context.Context) (model.InputFunctionCallOutput, error) {
 		executed = true
 		return model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("unexpected execution")}, nil
 	})
@@ -154,7 +154,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 		AgentID: "lead", InvocationID: completedID,
 	})
 	executions := 0
-	execute := func() (model.InputFunctionCallOutput, error) {
+	execute := func(context.Context) (model.InputFunctionCallOutput, error) {
 		executions++
 		return model.InputFunctionCallOutput{
 			CallID: completedCall.CallID, Output: model.NewToolOutputText("saved result"),
@@ -168,5 +168,51 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	replayedOutput, err := client.executeToolCall(completedContext, completedCall, execute)
 	if err != nil || executions != 1 || replayedOutput.CallID != firstOutput.CallID || len(replayedOutput.TranscriptOnly) != 1 {
 		t.Fatalf("completed tool replay = %#v, calls=%d, err=%v", replayedOutput, executions, err)
+	}
+}
+
+func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *testing.T) {
+	client := newProgrammaticCore(t, &scriptedHostProvider{})
+	ctx := context.Background()
+	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := client.runtime.CheckpointID(saved.ID)
+	invocationID := "legacy-unsafe-retry"
+	call := model.OutputFunctionCall{CallID: "call-write", Name: "mcp__server__write", Arguments: `{}`}
+	if _, _, err := client.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
+		RunID: runID, InvocationID: invocationID, SessionID: saved.ID, ExecutionID: "execution-test", AgentID: "lead",
+		CallID: call.CallID, Name: call.Name, Arguments: json.RawMessage(call.Arguments),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.sessions.MarkToolInvocationUnknown(ctx, runID, invocationID); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.sessions.ResolveToolInvocation(ctx, saved.ID, runID, invocationID, storage.ToolInvocationRetry, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	identity := publictool.WithCallIdentity(ctx, publictool.CallIdentity{
+		SessionID: saved.ID, RunID: runID, ExecutionID: "execution-test", AgentID: "lead", InvocationID: invocationID,
+	})
+	executed := false
+	_, err = client.executeToolCall(identity, call, func(context.Context) (model.InputFunctionCallOutput, error) {
+		executed = true
+		return model.InputFunctionCallOutput{}, nil
+	})
+	if !errors.Is(err, ErrToolRecoveryRetryNotAllowed) {
+		t.Fatalf("execute legacy retry error = %v, want retry policy rejection", err)
+	}
+	if executed {
+		t.Fatal("non-idempotent tool executed from a legacy retry record")
+	}
+	record, err := client.sessions.GetToolInvocation(ctx, runID, invocationID)
+	if err != nil || record.Status != storage.ToolInvocationUnknown {
+		t.Fatalf("legacy retry record = %#v, err=%v; want unknown for host recovery", record, err)
+	}
+	if err := client.resolveToolRecovery(ctx, saved.ID, invocationID, ToolRecoverySkip); err != nil {
+		t.Fatalf("skip reopened legacy retry: %v", err)
 	}
 }

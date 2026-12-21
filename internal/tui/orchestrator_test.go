@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
 )
@@ -50,14 +51,14 @@ func TestOrchestratorPanel(t *testing.T) {
 	key("right", "enter", "2", "5", "6", "k", "enter")
 	key("right", "enter", "7", "5", "enter")
 	key("ctrl+s")
-	want := core.OrchestratorSettings{
+	want := team.OrchestratorSettings{
 		Enabled:  true,
-		Planning: core.RoleModel{Profile: "primary"},
-		Execution: core.RoleModel{
+		Planning: team.RoleModel{Profile: "primary"},
+		Execution: team.RoleModel{
 			Profile: "primary", Effort: "max",
 			ContextWindow: int64Value(256_000), AutoCompact: boolValue(true), AutoCompactThreshold: floatValue(0.75),
 		},
-		Subagent: core.RoleModel{Profile: "primary"},
+		Subagent: team.RoleModel{Profile: "primary"},
 	}
 	if !reflect.DeepEqual(m.orchestrator, want) || sessionCount(t, c) != 0 {
 		t.Fatalf("panel: %+v", m.orchestrator)
@@ -83,8 +84,9 @@ func TestOrchestratorPanel(t *testing.T) {
 	key("down", "right", "right", "right", "enter", "backspace", "backspace", "backspace", "6", "0", "enter", "ctrl+s")
 	want.Execution.AutoCompactThreshold = floatValue(0.6)
 	saved, err := c.GetSession(ctx, m.sessionID)
-	if err != nil || !reflect.DeepEqual(saved.Settings.Orchestrator, want) {
-		t.Fatalf("single edit: %+v %v", saved.Settings.Orchestrator, err)
+	gotOrch, orchErr := team.OrchestratorFromSession(saved.Settings)
+	if err != nil || orchErr != nil || !reflect.DeepEqual(gotOrch, want) {
+		t.Fatalf("single edit: %+v %v %v", gotOrch, err, orchErr)
 	}
 	m.handleSlashCommand("/orchestrator")
 	key("down", "down", "down", "down", "right", "enter")
@@ -113,7 +115,7 @@ func TestOrchestratorLivePlanOnce(t *testing.T) {
 	defer cancel()
 	c, err := core.New(core.Config{Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
 		Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
-		Profiles:  map[string]publicmodel.ModelProfile{"p": {Provider: "host", Model: "planner"}, "e": {Provider: "host", Model: "executor"}}, DefaultProfile: "e"}, ModelProviders: map[string]publicmodel.Provider{"host": &orchestratorPlanProvider{}}})
+		Profiles:  map[string]publicmodel.ModelProfile{"p": {Provider: "host", Model: "planner"}, "e": {Provider: "host", Model: "executor"}}, DefaultProfile: "e"}, ModelProviders: map[string]publicmodel.Provider{"host": &orchestratorPlanProvider{}}, SessionSettingsResolver: team.OrchestratorResolver{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,7 @@ func TestOrchestratorLivePlanOnce(t *testing.T) {
 		m := newTUIModel(c, nil, "")
 		m.planMode = true
 		m.permissionMode = core.PermissionReadOnly
-		m.orchestrator = core.OrchestratorSettings{Enabled: true, Planning: core.RoleModel{Profile: "p"}, Execution: core.RoleModel{Profile: "e"}, Subagent: core.RoleModel{Profile: "e"}, AutoExecute: automatic}
+		m.orchestrator = team.OrchestratorSettings{Enabled: true, Planning: team.RoleModel{Profile: "p"}, Execution: team.RoleModel{Profile: "e"}, Subagent: team.RoleModel{Profile: "e"}, AutoExecute: automatic}
 		_, cmd := m.submitTurn("plan a change")
 		batch := cmd().(tea.BatchMsg)
 		submitted := batch[len(batch)-1]().(turnSubmittedMsg)
@@ -180,7 +182,7 @@ func TestOrchestratorSkipsReplayedOrPendingPlans(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, _ := newApprovalTestModel(t)
 			m.planMode = true
-			m.orchestrator = core.OrchestratorSettings{Enabled: true, AutoExecute: true}
+			m.orchestrator = team.OrchestratorSettings{Enabled: true, AutoExecute: true}
 			m.run.autoPlanID = "plan"
 			m.activePlanReview = &ActivePlanReview{ExecutionID: "plan", Text: "Update README"}
 			tc.change(m)

@@ -3,19 +3,18 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 
 	"github.com/afterlune/lune/core/ext"
 )
 
-type coreExtensionHost struct {
-	core *Core
-}
-
-func (h coreExtensionHost) Workspace() string { return h.core.workspace }
-func (h coreExtensionHost) StateDir() string  { return h.core.stateDir }
-
-func (h coreExtensionHost) EmitExtensionEvent(ctx context.Context, sessionID, extension, eventType string, payload json.RawMessage) error {
+// EmitExtensionEvent publishes a namespaced extension event. When sessionID is
+// empty it broadcasts live to all subscribers; otherwise it appends durably to
+// the session event stream and wakes subscribers.
+func (c *Core) EmitExtensionEvent(ctx context.Context, sessionID, extension, eventType string, payload json.RawMessage) error {
+	if c == nil {
+		return errors.New("core is unavailable")
+	}
 	event := Event{
 		Kind:      EventExtension,
 		SessionID: sessionID,
@@ -26,40 +25,29 @@ func (h coreExtensionHost) EmitExtensionEvent(ctx context.Context, sessionID, ex
 		},
 	}
 	if sessionID == "" {
-		h.core.publishLiveAll(event)
+		c.publishLiveAll(event)
 		return nil
 	}
-	_, err := h.core.sessions.AppendRuntimeEvent(ctx, sessionID, mustMarshalEvent(event))
+	_, err := c.sessions.AppendRuntimeEvent(ctx, sessionID, mustMarshalEvent(event))
 	if err != nil {
 		return err
 	}
-	h.core.notifyEventHub(sessionID)
+	c.notifyEventHub(sessionID)
 	return nil
 }
 
-func (c *Core) installExtensions(extensions []ext.Extension) error {
-	host := coreExtensionHost{core: c}
-	for _, extension := range extensions {
-		if extension == nil {
+func (c *Core) runShutdownHooks(ctx context.Context) error {
+	var firstErr error
+	for i := len(c.shutdownHooks) - 1; i >= 0; i-- {
+		hook := c.shutdownHooks[i]
+		if hook.Close == nil {
 			continue
 		}
-		if err := extension.Install(host); err != nil {
-			c.closeInstalledExtensions(context.Background())
-			return fmt.Errorf("install extension %q: %w", extension.Name(), err)
-		}
-		c.installedExtensions = append(c.installedExtensions, extension)
-	}
-	return nil
-}
-
-func (c *Core) closeInstalledExtensions(ctx context.Context) error {
-	var firstErr error
-	for i := len(c.installedExtensions) - 1; i >= 0; i-- {
-		if err := c.installedExtensions[i].Close(ctx); err != nil && firstErr == nil {
+		if err := hook.Close(ctx); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	c.installedExtensions = nil
+	c.shutdownHooks = nil
 	return firstErr
 }
 

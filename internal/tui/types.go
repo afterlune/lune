@@ -61,14 +61,14 @@ type TranscriptEntry struct {
 	ToolRawCommand string
 	ToolBackground bool
 	ToolStatus     publictool.CommandStatus
-	ToolExitCode  *int
-	ToolRunning   bool
-	ToolStartedAt time.Time
-	ToolFailed    bool
-	ToolDuration  time.Duration
-	ToolChanges   []publictool.FileChange
-	ToolOutput    string
-	ToolExpanded  bool
+	ToolExitCode   *int
+	ToolRunning    bool
+	ToolStartedAt  time.Time
+	ToolFailed     bool
+	ToolDuration   time.Duration
+	ToolChanges    []publictool.FileChange
+	ToolOutput     string
+	ToolExpanded   bool
 
 	// Subagent specific fields
 	AgentID          string
@@ -205,5 +205,6 @@ type ActiveToolRecovery struct {
 	ToolName     string
 	Arguments    string
 	ErrorOutput  string
-	Selected     int // 0: retry, 1: skip
+	RetryAllowed bool
+	Selected     int // 0: retry, 1: skip (or 0: skip when !RetryAllowed)
 }

@@ -29,7 +29,8 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/adapters/model/responses"
-		"github.com/afterlune/lune/ext/rpc/rpcserver"
+	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/rpc/rpcserver"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/coder/websocket"
 )
@@ -66,7 +67,7 @@ func TestServeRequiresExplicitConfig(t *testing.T) {
 
 func TestLoadServeProjectConfigReadsTheNamedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "selected-config.json")
-	data := `{"models":{"providers":{"selected":{"protocol":"responses","baseURL":"https://example.test","apiKey":"key"}},"profiles":{"main":{"provider":"selected","model":"model"}},"defaultProfile":"main"},"runtime":{},"mcpServers":{"selected":{"transport":"stdio","command":"selected-mcp"}}}`
+	data := `{"models":{"providers":{"selected":{"protocol":"responses","baseURL":"https://example.test","apiKey":"key"}},"profiles":{"main":{"provider":"selected","model":"model"}},"defaultProfile":"main"},"runtime":{},"extensions":{"mcp":{"selected":{"transport":"stdio","command":"selected-mcp"}}}}`
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -74,8 +75,9 @@ func TestLoadServeProjectConfigReadsTheNamedFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadServeProjectConfig: %v", err)
 	}
-	if project.Models.DefaultProfile != "main" || project.MCPServers["selected"].Command != "selected-mcp" {
-		t.Fatalf("loaded project config = %#v", project)
+	servers, err := mcp.DecodeServers(project.Extensions[mcp.ConfigKey], nil)
+	if err != nil || project.Models.DefaultProfile != "main" || servers["selected"].Command != "selected-mcp" {
+		t.Fatalf("loaded project config = %#v, servers=%#v, err=%v", project, servers, err)
 	}
 }
 
@@ -350,8 +352,7 @@ func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
-		Runtime:    core.ProjectRuntimeConfig{AutoCompact: true},
-		MCPServers: map[string]core.MCPServerConfig{},
+		Runtime: core.ProjectRuntimeConfig{AutoCompact: true},
 	}
 	configData, err := json.Marshal(project)
 	if err != nil {
@@ -450,8 +451,7 @@ func TestStdioEOFPreservesActiveTurnBeforeJoiningRequests(t *testing.T) {
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
-		Runtime:    core.ProjectRuntimeConfig{AutoCompact: true},
-		MCPServers: map[string]core.MCPServerConfig{},
+		Runtime: core.ProjectRuntimeConfig{AutoCompact: true},
 	}
 	configData, err := json.Marshal(project)
 	if err != nil {
@@ -603,8 +603,7 @@ func runPythonStdioExample(t *testing.T, binary string) {
 			Profiles:       map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
 			DefaultProfile: "fixture",
 		},
-		Runtime:    core.ProjectRuntimeConfig{AutoCompact: true},
-		MCPServers: map[string]core.MCPServerConfig{},
+		Runtime: core.ProjectRuntimeConfig{AutoCompact: true},
 	}
 	configData, err := json.Marshal(project)
 	if err != nil {

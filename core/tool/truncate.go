@@ -110,15 +110,32 @@ func SplitOutputLines(content string) []string {
 	return segments
 }
 
-func clipOutputLine(line string, maxBytes int) string {
-	if len(line) <= maxBytes {
-		return line
+func clipUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
 	}
-	trimmed := line[:maxBytes]
+	if len(s) <= maxBytes {
+		return s
+	}
+	trimmed := s[:maxBytes]
 	for len(trimmed) > 0 && !utf8.ValidString(trimmed) {
 		trimmed = trimmed[:len(trimmed)-1]
 	}
-	return trimmed + "\n[line truncated at " + FormatOutputSize(maxBytes) + "]\n"
+	return trimmed
+}
+
+func clipOutputLine(line string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(line) <= maxBytes {
+		return line
+	}
+	marker := "\n[line truncated at " + FormatOutputSize(maxBytes) + "]\n"
+	if maxBytes <= len(marker) {
+		return clipUTF8(line, maxBytes)
+	}
+	return clipUTF8(line, maxBytes-len(marker)) + marker
 }
 
 // Notice formats the truncation header and optional full-output spill path.
@@ -156,12 +173,44 @@ func FormatOutputSize(bytes int) string {
 // BudgetOutput trims a model-visible copy and spills the full text to disk so
 // the model can inspect the rest on demand.
 func BudgetOutput(ctx context.Context, content string, limit OutputLimit, keepTail bool) (string, bool) {
-	text, truncation := TruncateOutput(content, limit, keepTail)
-	if !truncation.Truncated {
+	return budgetOutputWithin(ctx, content, limit, keepTail, true)
+}
+
+func budgetOutputWithin(ctx context.Context, content string, limit OutputLimit, keepTail, notify bool) (string, bool) {
+	if limit.MaxBytes <= 0 {
+		limit.MaxBytes = OutputMaxBytes
+	}
+	segments := SplitOutputLines(content)
+	if (limit.MaxLines <= 0 || len(segments) <= limit.MaxLines) && len(content) <= limit.MaxBytes {
 		return content, false
 	}
-	NotifyOutputTruncated(ctx, len(content))
-	return text + "\n\n" + truncation.Notice(keepTail, SpillToolOutput(ctx, content, InvocationID(ctx))), true
+	if notify {
+		NotifyOutputTruncated(ctx, len(content))
+	}
+	spillPath := SpillToolOutput(ctx, content, InvocationID(ctx))
+	const sep = "\n\n"
+	worstNotice := OutputTruncation{
+		Truncated:   true,
+		TruncatedBy: "bytes",
+		TotalLines:  len(segments),
+		TotalBytes:  len(content),
+		OutputLines: len(segments),
+		OutputBytes: len(content),
+	}.Notice(keepTail, spillPath)
+	bodyBudget := limit.MaxBytes - len(sep) - len(worstNotice)
+	for range 6 {
+		if bodyBudget <= 0 {
+			return clipUTF8(worstNotice, limit.MaxBytes), true
+		}
+		text, truncation := TruncateOutput(content, OutputLimit{MaxLines: limit.MaxLines, MaxBytes: bodyBudget}, keepTail)
+		notice := truncation.Notice(keepTail, spillPath)
+		combined := text + sep + notice
+		if len(combined) <= limit.MaxBytes {
+			return combined, true
+		}
+		bodyBudget -= len(combined) - limit.MaxBytes
+	}
+	return clipUTF8(worstNotice, limit.MaxBytes), true
 }
 
 // SpillToolOutput writes untruncated output to a unique file under ToolOutputDir.
@@ -284,42 +333,84 @@ func BudgetTextWithError(ctx context.Context, body string, err error, limit Outp
 	spillPath := SpillToolOutput(ctx, full, InvocationID(ctx))
 	NotifyOutputTruncated(ctx, len(full))
 
-	errReserve := min(len(errLine)+1, max(4*1024, limit.MaxBytes-len(body)))
-	if errReserve > limit.MaxBytes {
-		errReserve = limit.MaxBytes
-	}
-	bodyBudget := limit.MaxBytes - errReserve
-	var (
-		keptBody  string
-		bodyTrunc OutputTruncation
-	)
-	if bodyBudget > 0 {
-		keptBody, bodyTrunc = TruncateOutput(body, OutputLimit{MaxLines: limit.MaxLines, MaxBytes: bodyBudget}, false)
-	}
-	errBudget := limit.MaxBytes - len(keptBody)
-	if keptBody != "" {
-		errBudget--
-	}
-	if errBudget < min(len(errLine), 256) {
-		errBudget = min(len(errLine), 256)
-	}
-	keptErr := clipErrorLine(errLine, errBudget)
-	truncation := OutputTruncation{
+	worstNotice := OutputTruncation{
 		Truncated:   true,
 		TruncatedBy: "bytes",
 		TotalLines:  len(fullLines),
 		TotalBytes:  len(full),
-		OutputLines: bodyTrunc.OutputLines + len(SplitOutputLines(keptErr)),
-		OutputBytes: len(keptBody) + len(keptErr),
+		OutputLines: len(fullLines),
+		OutputBytes: len(full),
+	}.Notice(false, spillPath)
+
+	const bodyNoticeSep = "\n\n"
+	const noticeErrSep = "\n"
+
+	// First try fitting body + notice + error strictly within limit.MaxBytes.
+	overhead := len(bodyNoticeSep) + len(worstNotice) + len(noticeErrSep)
+	available := limit.MaxBytes - overhead
+	if available > 0 {
+		errReserve := min(len(errLine), max(min(4*1024, available), available-len(body)))
+		if errReserve > available {
+			errReserve = available
+		}
+		bodyBudget := available - errReserve
+		for range 6 {
+			if bodyBudget <= 0 {
+				break
+			}
+			keptBody, bodyTrunc := TruncateOutput(body, OutputLimit{MaxLines: limit.MaxLines, MaxBytes: bodyBudget}, false)
+			errBudget := available - len(keptBody)
+			if errBudget < 0 {
+				bodyBudget += errBudget
+				continue
+			}
+			keptErr := clipErrorLine(errLine, errBudget)
+			truncation := OutputTruncation{
+				Truncated:   true,
+				TruncatedBy: "bytes",
+				TotalLines:  len(fullLines),
+				TotalBytes:  len(full),
+				OutputLines: bodyTrunc.OutputLines + len(SplitOutputLines(keptErr)),
+				OutputBytes: len(keptBody) + len(keptErr),
+			}
+			if keptBody != "" {
+				truncation.OutputBytes++
+			}
+			notice := truncation.Notice(false, spillPath)
+			var combined string
+			if keptBody == "" {
+				combined = notice + noticeErrSep + keptErr
+			} else {
+				combined = keptBody + bodyNoticeSep + notice + noticeErrSep + keptErr
+			}
+			if len(combined) <= limit.MaxBytes {
+				return combined, true, len(full)
+			}
+			bodyBudget -= len(combined) - limit.MaxBytes
+		}
 	}
-	if keptBody != "" {
-		truncation.OutputBytes++
+
+	// Next try fitting notice + error strictly within limit.MaxBytes.
+	errOnlyBudget := limit.MaxBytes - len(worstNotice) - len(noticeErrSep)
+	if errOnlyBudget >= 0 {
+		keptErr := clipErrorLine(errLine, errOnlyBudget)
+		truncation := OutputTruncation{
+			Truncated:   true,
+			TruncatedBy: "bytes",
+			TotalLines:  len(fullLines),
+			TotalBytes:  len(full),
+			OutputLines: len(SplitOutputLines(keptErr)),
+			OutputBytes: len(keptErr),
+		}
+		notice := truncation.Notice(false, spillPath)
+		combined := notice + noticeErrSep + keptErr
+		if len(combined) <= limit.MaxBytes {
+			return combined, true, len(full)
+		}
 	}
-	notice := truncation.Notice(false, spillPath)
-	if keptBody == "" {
-		return notice + "\n" + keptErr, true, len(full)
-	}
-	return keptBody + "\n\n" + notice + "\n" + keptErr, true, len(full)
+
+	// Tiny budget fallback: hard-cap the error line to limit.MaxBytes.
+	return clipErrorLine(errLine, limit.MaxBytes), true, len(full)
 }
 
 func clipErrorLine(errLine string, maxBytes int) string {
@@ -331,17 +422,9 @@ func clipErrorLine(errLine string, maxBytes int) string {
 	}
 	const marker = " [error truncated]"
 	if maxBytes <= len(marker) {
-		trimmed := errLine[:maxBytes]
-		for len(trimmed) > 0 && !utf8.ValidString(trimmed) {
-			trimmed = trimmed[:len(trimmed)-1]
-		}
-		return trimmed
+		return clipUTF8(errLine, maxBytes)
 	}
-	keep := errLine[:maxBytes-len(marker)]
-	for len(keep) > 0 && !utf8.ValidString(keep) {
-		keep = keep[:len(keep)-1]
-	}
-	return keep + marker
+	return clipUTF8(errLine, maxBytes-len(marker)) + marker
 }
 
 // BudgetModelOutputWithError budgets text content of output plus err while
@@ -409,34 +492,25 @@ func BudgetManagedCommandOutput(ctx context.Context, output CommandOutput, limit
 
 	origBytes := len(rawOut) + len(rawErr)
 	errReserve := min(len(rawErr), max(4*1024, limit.MaxBytes-len(rawOut)))
+	errFloor := min(len(rawErr), min(256, limit.MaxBytes))
+	if errReserve < errFloor {
+		errReserve = errFloor
+	}
 	if errReserve > limit.MaxBytes {
 		errReserve = limit.MaxBytes
 	}
 	outBudget := limit.MaxBytes - errReserve
-	keptOutBytes := 0
-	if outBudget > 0 {
-		outText, outTrunc := TruncateOutput(rawOut, OutputLimit{MaxLines: limit.MaxLines, MaxBytes: outBudget}, keepTail)
-		keptOutBytes = len(outText)
-		if outTrunc.Truncated {
-			output.Output = outText + "\n\n" + outTrunc.Notice(keepTail, SpillToolOutput(ctx, rawOut, InvocationID(ctx)))
-		}
-	} else if rawOut != "" {
-		outTrunc := OutputTruncation{
-			Truncated:   true,
-			TruncatedBy: "bytes",
-			TotalLines:  len(outLines),
-			TotalBytes:  len(rawOut),
-		}
-		output.Output = outTrunc.Notice(keepTail, SpillToolOutput(ctx, rawOut, InvocationID(ctx)))
+	if outBudget > 0 && rawOut != "" {
+		output.Output, _ = budgetOutputWithin(ctx, rawOut, OutputLimit{MaxLines: limit.MaxLines, MaxBytes: outBudget}, keepTail, false)
+	} else {
+		output.Output = ""
 	}
 
-	errBudget := limit.MaxBytes - keptOutBytes
-	if floor := min(len(rawErr), 256); errBudget < floor {
-		errBudget = floor
-	}
-	if len(rawErr) > errBudget {
-		errText, errTrunc := TruncateOutput(rawErr, OutputLimit{MaxBytes: errBudget}, false)
-		output.Error = errText + "\n\n" + errTrunc.Notice(false, SpillToolOutput(ctx, rawErr, InvocationID(ctx)))
+	errBudget := limit.MaxBytes - len(output.Output)
+	if errBudget <= 0 {
+		output.Error = ""
+	} else if len(rawErr) > errBudget {
+		output.Error, _ = budgetOutputWithin(ctx, rawErr, OutputLimit{MaxBytes: errBudget}, false, false)
 	}
 	NotifyOutputTruncated(ctx, origBytes)
 	return output, true, origBytes

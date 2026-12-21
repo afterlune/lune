@@ -196,7 +196,6 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.Model = a.options.Model
 	state.ModelOverride = strings.TrimSpace(taskOptions.Model)
 	state.ReasoningEffort = taskOptions.ReasoningEffort
-	state.Subagent = taskOptions.Subagent
 	state.FastMode = taskOptions.FastMode
 	state.MaxToolRounds = taskOptions.MaxToolRounds
 	state.TaskSettingsVersion = CurrentTaskSettingsVersion

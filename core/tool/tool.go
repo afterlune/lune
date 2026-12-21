@@ -54,12 +54,22 @@ type Definition = model.FunctionTool
 
 // Tool runs one model-requested operation. Its Definition is snapshotted when
 // registered and must remain stable; build a new Registry to change it. The
-// invocation ID is available via InvocationID(ctx) and stays stable when the
-// host explicitly retries recovery. The same instance may run concurrently
-// across sessions and should return promptly when ctx is canceled.
+// invocation ID is available via InvocationID(ctx); IdempotencyKey(ctx) stays
+// stable across recovery retries while AttemptID(ctx) is distinct per attempt.
+// The same instance may run concurrently across sessions and should return
+// promptly when ctx is canceled.
 type Tool interface {
 	Definition() Definition
 	Run(context.Context, json.RawMessage) Result
+}
+
+// IdempotentTool optionally declares that a non-read-only tool can safely use
+// IdempotencyKey(ctx) to deduplicate a recovery attempt with a distinct
+// AttemptID(ctx). Implementations must enforce that key at the side-effect
+// boundary and fail closed when they cannot establish whether an earlier
+// attempt took effect.
+type IdempotentTool interface {
+	SupportsIdempotentRetry(context.Context, json.RawMessage) bool
 }
 
 // ConcurrencySafeTool optionally declares whether a single invocation with the
@@ -118,12 +128,14 @@ func (r Result) Text() string {
 }
 
 type CallIdentity struct {
-	SessionID    string
-	TaskID       string
-	RunID        string
-	ExecutionID  string
-	AgentID      string
-	InvocationID string
+	SessionID      string
+	TaskID         string
+	RunID          string
+	ExecutionID    string
+	AgentID        string
+	InvocationID   string
+	AttemptID      string
+	IdempotencyKey string
 }
 
 type callIdentityKey struct{}
@@ -154,6 +166,16 @@ func WithInvocationID(ctx context.Context, id string) context.Context {
 
 func InvocationID(ctx context.Context) string {
 	return CallIdentityFromContext(ctx).InvocationID
+}
+
+// AttemptID returns the per-attempt identity assigned for the current tool execution.
+func AttemptID(ctx context.Context) string {
+	return CallIdentityFromContext(ctx).AttemptID
+}
+
+// IdempotencyKey returns the stable deduplication key shared across recovery retries.
+func IdempotencyKey(ctx context.Context) string {
+	return CallIdentityFromContext(ctx).IdempotencyKey
 }
 
 type CommandRequest struct {

@@ -9,17 +9,15 @@ import (
 	"github.com/afterlune/lune/core/internal/model"
 )
 
-// ConfigReloadResult reports what ReloadProjectConfig applied immediately and
-// whether host-managed extension updates must wait for active tasks to finish.
+// ConfigReloadResult reports whether ReloadProjectConfig applied immediately.
 type ConfigReloadResult struct {
-	Reloaded    bool     `json:"reloaded"`
-	MCPPending  bool     `json:"mcpPending,omitempty"`
-	MCPWarnings []string `json:"mcpWarnings,omitempty"`
+	Reloaded bool `json:"reloaded"`
 }
 
 // ReloadProjectConfig validates and atomically swaps model, runtime,
-// attachment, and instruction settings without closing sessions or RPC
-// connections. Running and paused turns retain their checkpointed snapshot.
+// attachment, extension config, and instruction settings without closing
+// sessions or RPC connections. Running and paused turns retain their
+// checkpointed snapshot.
 func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectconfig.ProjectConfig, personalInstructions string) (ConfigReloadResult, error) {
 	if c == nil || ctx == nil {
 		return ConfigReloadResult{}, errors.New("core and context are required")
@@ -53,7 +51,7 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	if c.workspaceLess {
 		reloadWorkspace = ""
 	}
-	resolvedProject, err := projectconfig.LoadRegistered(reloadWorkspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, true)
+	resolvedProject, err := projectconfig.LoadRegistered(reloadWorkspace, prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, prev.extensionValidators)
 	if err != nil {
 		return ConfigReloadResult{}, err
 	}
@@ -70,18 +68,21 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		AutoCompact:          resolvedProject.Runtime.AutoCompact,
 		AutoCompactThreshold: resolvedProject.Runtime.AutoCompactThreshold,
 	}
-	attachmentsChanged := prev.attachmentLimits != resolvedProject.Attachments
+	nextExtensions := projectconfig.CloneExtensions(resolvedProject.Extensions)
 	configChanged := !reflect.DeepEqual(prev.resolvedModelConfig, nextModelConfig) ||
 		prev.taskDefaults != nextTaskDefaults ||
 		prev.executionDefaults != executionDefaults ||
 		prev.runtimeConfig != resolvedProject.Runtime ||
 		prev.personalInstructions != personalInstructions ||
-		attachmentsChanged
+		prev.attachmentLimits != resolvedProject.Attachments ||
+		!reflect.DeepEqual(prev.extensionConfigs, nextExtensions)
 
 	next := &runtimeSnapshot{
 		models:               models,
 		attachmentLimits:     resolvedProject.Attachments,
 		runtimeConfig:        resolvedProject.Runtime,
+		extensionConfigs:     nextExtensions,
+		extensionValidators:  prev.extensionValidators,
 		taskDefaults:         nextTaskDefaults,
 		executionDefaults:    executionDefaults,
 		personalInstructions: personalInstructions,
@@ -91,10 +92,6 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		protocolAdapters:     prev.protocolAdapters,
 		maxParallelAgents:    prev.maxParallelAgents,
 		hostExecution:        prev.hostExecution,
-	}
-
-	if attachmentsChanged && c.registry != nil {
-		c.registry.SetImageMaxBytes(resolvedProject.Attachments.ImageMaxBytes())
 	}
 
 	if configChanged {

@@ -1,9 +1,10 @@
-// Package ext gives replaceable runtime capabilities a single shape: a named
-// slot, an owning provider, an optional capability set, and a dispose function.
+// Package ext gives Core's kernel provider slots a single shape: a named slot,
+// an owning provider, an optional capability set, and a dispose function.
 //
-// Every replaceable implementation registers through a Slot instead of being
-// assigned directly, so Core can report who supplied what and refuse a provider
-// that cannot meet a required capability.
+// Core wires replaceable kernel capabilities (storage, command executor, policy,
+// context, observability) through Slots so startup can report who supplied what
+// and refuse a provider that lacks a required capability. Higher-level tool and
+// feature composition lives explicitly in host/preset code.
 package ext
 
 import (

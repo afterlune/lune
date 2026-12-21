@@ -126,8 +126,8 @@ func (s *Store) PendingToolInvocations(ctx context.Context, sessionID, execution
 
 func (s *Store) MarkToolInvocationUnknown(ctx context.Context, runID, invocationID string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE tool_invocations SET status = ?, updated_at = ?
-		WHERE run_id = ? AND invocation_id = ? AND status = ?`, ToolInvocationUnknown, time.Now().UnixNano(),
-		runID, invocationID, ToolInvocationRunning)
+		WHERE run_id = ? AND invocation_id = ? AND status IN (?, ?)`, ToolInvocationUnknown, time.Now().UnixNano(),
+		runID, invocationID, ToolInvocationRunning, ToolInvocationRetry)
 	if err != nil {
 		return fmt.Errorf("mark tool invocation outcome unknown: %w", err)
 	}
@@ -141,7 +141,7 @@ func (s *Store) MarkToolInvocationUnknown(ctx context.Context, runID, invocation
 			return loadErr
 		}
 		if invocation.Status != ToolInvocationUnknown {
-			return fmt.Errorf("tool invocation is %q, not running", invocation.Status)
+			return fmt.Errorf("tool invocation is %q, not running or awaiting retry", invocation.Status)
 		}
 	}
 	return nil

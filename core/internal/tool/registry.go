@@ -50,6 +50,7 @@ type ToolEvent struct {
 	Details      *publictool.ExecutionDetails `json:"-"`
 	CallID       string
 	InvocationID string
+	AttemptID    string
 	SessionID    string
 	TaskID       string
 	RunID        string
@@ -68,7 +69,7 @@ type ToolEvent struct {
 // return promptly because tool execution calls the observer synchronously.
 type ToolEventObserver func(ToolEvent)
 
-type ToolCallExecution func() (model.InputFunctionCallOutput, error)
+type ToolCallExecution func(context.Context) (model.InputFunctionCallOutput, error)
 
 type ToolCallController func(context.Context, model.OutputFunctionCall, ToolCallExecution) (model.InputFunctionCallOutput, error)
 
@@ -106,18 +107,10 @@ const (
 	ToolUnavailableAtRuntime
 )
 
-// RegistryOptions supplies host extensions and command execution policy to the
-// default workspace registry.
+// RegistryOptions supplies host tools and logger to a tool Registry.
 type RegistryOptions struct {
-	Tools                 []ToolRegistration
-	CommandExecutor       publictool.CommandExecutor
-	SandboxHelperPath     string
-	CommandToolchainPaths []string
-	StateDir              string
-	AllowLocalCommands    bool
-	ImageMaxBytes         int64
-	CommandOutputMaxLines int
-	Logger                *slog.Logger
+	Tools  []ToolRegistration
+	Logger *slog.Logger
 }
 
 func NewRegistry(registrations ...ToolRegistration) (*Registry, error) {
@@ -681,74 +674,4 @@ func cloneFunctionTool(definition model.FunctionTool) model.FunctionTool {
 		definition.Strict = &strict
 	}
 	return definition
-}
-
-// SetCommandToolchainPaths forwards toolchain paths to the registered command
-// tool if it supports dynamic updates.
-func (r *Registry) SetCommandToolchainPaths(paths []string) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	type setter interface{ SetCommandToolchainPaths([]string) }
-	if cmd, ok := unwrapPublicTool(r.tools["command"]).(setter); ok {
-		cmd.SetCommandToolchainPaths(paths)
-	}
-	if original, ok := r.overrideDefaults["command"]; ok {
-		if cmd, ok := unwrapPublicTool(original.tool).(setter); ok {
-			cmd.SetCommandToolchainPaths(paths)
-		}
-	}
-}
-
-func (r *Registry) CommandToolchainPaths() []string {
-	if r == nil {
-		return nil
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if cmd, ok := unwrapPublicTool(r.tools["command"]).(interface{ CommandToolchainPaths() []string }); ok {
-		return cmd.CommandToolchainPaths()
-	}
-	return nil
-}
-
-// SetImageMaxBytes forwards the maximum image size limit to read_image if registered.
-func (r *Registry) SetImageMaxBytes(limit int64) {
-	if r == nil {
-		return
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if img, ok := unwrapPublicTool(r.tools["read_image"]).(interface{ SetMaxBytes(int64) }); ok {
-		img.SetMaxBytes(limit)
-	}
-}
-
-// SetCommandOutputMaxLines forwards the maximum line limit to command if registered.
-func (r *Registry) SetCommandOutputMaxLines(limit int) {
-	if r == nil {
-		return
-	}
-	if limit < 0 {
-		limit = 0
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if cmd, ok := unwrapPublicTool(r.tools["command"]).(interface{ SetOutputMaxLines(int) }); ok {
-		cmd.SetOutputMaxLines(limit)
-	}
-}
-
-func (r *Registry) CommandOutputMaxLines() int {
-	if r == nil {
-		return 0
-	}
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	if cmd, ok := unwrapPublicTool(r.tools["command"]).(interface{ GetOutputMaxLines() int }); ok {
-		return cmd.GetOutputMaxLines()
-	}
-	return 0
 }

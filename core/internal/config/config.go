@@ -9,6 +9,8 @@ import (
 	"io"
 	"math"
 	"os"
+	"sort"
+	"strings"
 
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -23,28 +25,29 @@ const (
 	DefaultAttachmentMaxTotalBytes int64 = 20 << 20
 )
 
-// RuntimeConfig contains project-level task defaults and execution limits.
+// RuntimeConfig contains kernel task defaults and execution limits.
 type RuntimeConfig struct {
 	Permissions struct {
 		Normal string `json:"normal,omitempty"`
 		Plan   string `json:"plan,omitempty"`
 	} `json:"permissions,omitzero"`
-	MaxParallelAgents       int     `json:"maxParallelAgents,omitempty"`
-	MaxTeamChildrenPerAgent int     `json:"maxTeamChildrenPerAgent,omitempty"`
-	MaxTeamDepth            int     `json:"maxTeamDepth,omitempty"`
-	ContextWindow           int64   `json:"contextWindow,omitempty"`
-	AutoCompact             bool    `json:"autoCompact"`
-	AutoCompactThreshold    float64 `json:"autoCompactThreshold,omitempty"`
-	ReserveOutputTokens     int64   `json:"reserveOutputTokens,omitempty"`
-	CommandOutputMaxLines   int     `json:"commandOutputMaxLines,omitempty"`
+	MaxParallelAgents    int     `json:"maxParallelAgents,omitempty"`
+	ContextWindow        int64   `json:"contextWindow,omitempty"`
+	AutoCompact          bool    `json:"autoCompact"`
+	AutoCompactThreshold float64 `json:"autoCompactThreshold,omitempty"`
+	ReserveOutputTokens  int64   `json:"reserveOutputTokens,omitempty"`
 }
 
 // ProjectConfig is the canonical config.json and host-supplied project shape.
 type ProjectConfig struct {
-	Models      publicmodel.Config         `json:"models"`
-	Runtime     RuntimeConfig              `json:"runtime"`
-	Attachments AttachmentLimits           `json:"attachments,omitempty"`
-	MCPServers  map[string]MCPServerConfig `json:"mcpServers,omitempty"`
+	Models      publicmodel.Config `json:"models"`
+	Runtime     RuntimeConfig      `json:"runtime"`
+	Attachments AttachmentLimits   `json:"attachments,omitempty"`
+	// Extensions stores opaque JSON configuration sections owned by external
+	// extensions (for example "mcp", "coding", "team"). Core never parses these
+	// schemas; any non-null section present at startup or reload without a
+	// registered validator fails explicitly.
+	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 // Config is the validated runtime form of ProjectConfig.
@@ -52,16 +55,8 @@ type Config struct {
 	ProjectConfig
 }
 
-// DefaultProjectConfig returns the defaults used by config.json.
+// DefaultProjectConfig returns kernel defaults used by config.json.
 func DefaultProjectConfig() ProjectConfig {
-	project := DefaultEmbeddedProjectConfig()
-	project.MCPServers = map[string]MCPServerConfig{
-		"engram": {Transport: MCPTransportStdio, Command: "engram", Args: []string{"mcp", "--tools=agent"}},
-	}
-	return project
-}
-
-func DefaultEmbeddedProjectConfig() ProjectConfig {
 	return ProjectConfig{
 		Models: publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{},
@@ -71,11 +66,81 @@ func DefaultEmbeddedProjectConfig() ProjectConfig {
 	}
 }
 
+// CloneExtensions returns a deep copy of an extension configuration map.
+func CloneExtensions(extensions map[string]json.RawMessage) map[string]json.RawMessage {
+	if len(extensions) == 0 {
+		return nil
+	}
+	cloned := make(map[string]json.RawMessage, len(extensions))
+	for name, raw := range extensions {
+		if raw == nil {
+			cloned[name] = nil
+			continue
+		}
+		copied := make(json.RawMessage, len(raw))
+		copy(copied, raw)
+		cloned[name] = copied
+	}
+	return cloned
+}
+
+// ValidateExtensions validates opaque extension configuration sections using
+// the supplied validators. Any non-null section without a registered validator
+// fails explicitly so configured extensions never silently no-op.
+func ValidateExtensions(extensions map[string]json.RawMessage, validators map[string]func(json.RawMessage) error) error {
+	if len(extensions) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(extensions))
+	for name := range extensions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
+			return errors.New("extensions keys must be non-empty and unpadded")
+		}
+		trimmed := bytes.TrimSpace(extensions[name])
+		if len(trimmed) == 0 || string(trimmed) == "null" {
+			continue
+		}
+		if !json.Valid(trimmed) {
+			return fmt.Errorf("extension config %q must be valid JSON", name)
+		}
+		validator := validators[name]
+		if validator == nil {
+			return fmt.Errorf("extension config %q is configured, but no extension handler is wired for it", name)
+		}
+		if err := validator(trimmed); err != nil {
+			return fmt.Errorf("validate extension config %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func validateExtensionSyntax(extensions map[string]json.RawMessage) error {
+	for name, raw := range extensions {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(name) != name {
+			return errors.New("extensions keys must be non-empty and unpadded")
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || string(trimmed) == "null" {
+			continue
+		}
+		if !json.Valid(trimmed) {
+			return fmt.Errorf("extension config %q must be valid JSON", name)
+		}
+	}
+	return nil
+}
+
 func (c ProjectConfig) toConfig() Config {
 	return Config{ProjectConfig: c}
 }
 
-// Validate checks the complete host-supplied project configuration.
+// Validate checks the kernel host-supplied project configuration and confirms
+// any extension sections contain valid JSON. Extension schemas are validated by
+// their owning extensions via ValidateExtensions.
 func (c ProjectConfig) Validate() error {
 	config := c.toConfig()
 	config.applyDefaults()
@@ -89,7 +154,6 @@ func ValidateEmbedded(project ProjectConfig) error {
 	if err := config.ModelConfig().ValidateStructure(); err != nil {
 		return err
 	}
-	config.MCPServers = nil
 	return config.validateRuntimeSettings()
 }
 
@@ -132,13 +196,13 @@ func (l AttachmentLimits) ImageMaxBytes() int64 {
 
 // Load reads and validates one project config file.
 func Load(path string) (Config, error) {
-	return load(path, true, true)
+	return load(path, true)
 }
 
 // load decodes and validates the project configuration. Hosts that provide
 // model settings or providers defer model-catalog validation until those
 // settings have been merged, while still validating project runtime settings.
-func load(path string, validateModelCatalog, legacyMCP bool) (Config, error) {
+func load(path string, validateModelCatalog bool) (Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read %s: %w", path, err)
@@ -154,24 +218,11 @@ func load(path string, validateModelCatalog, legacyMCP bool) (Config, error) {
 	if _, nested := topLevel["runtime"]; !nested {
 		return Config{}, fmt.Errorf("decode %s: expected the grouped models/runtime config format; update it using config.example.json", path)
 	}
-	project := DefaultEmbeddedProjectConfig()
-	if legacyMCP {
-		project = DefaultProjectConfig()
-	}
+	project := DefaultProjectConfig()
 	project.Runtime.AutoCompactThreshold = 0
-	if _, hasMCPServers := topLevel["mcpServers"]; hasMCPServers {
-		project.MCPServers = nil
-	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	var destination any = &project
-	if !legacyMCP {
-		destination = &struct {
-			*ProjectConfig
-			MCPServers json.RawMessage `json:"mcpServers"`
-		}{ProjectConfig: &project}
-	}
-	if err := decoder.Decode(destination); err != nil {
+	if err := decoder.Decode(&project); err != nil {
 		return Config{}, fmt.Errorf("decode %s: %w", path, err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
@@ -191,7 +242,6 @@ func load(path string, validateModelCatalog, legacyMCP bool) (Config, error) {
 	return config, nil
 }
 
-// Validate checks project settings, the model catalog, and MCP server configs.
 func (c *Config) applyDefaults() {
 	if c.Runtime.AutoCompact && c.Runtime.AutoCompactThreshold == 0 {
 		c.Runtime.AutoCompactThreshold = DefaultAutoCompactThreshold
@@ -206,7 +256,7 @@ func (c Config) Validate() error {
 }
 
 func (c Config) validateRuntimeSettings() error {
-	if err := ValidateMCPServers(c.MCPServers); err != nil {
+	if err := validateExtensionSyntax(c.Extensions); err != nil {
 		return err
 	}
 	if c.Runtime.MaxParallelAgents < 0 {
@@ -215,17 +265,8 @@ func (c Config) validateRuntimeSettings() error {
 	if c.Runtime.ContextWindow < 0 {
 		return errors.New("runtime.contextWindow must not be negative")
 	}
-	if c.Runtime.MaxTeamChildrenPerAgent < 0 {
-		return errors.New("runtime.maxTeamChildrenPerAgent must not be negative")
-	}
-	if c.Runtime.MaxTeamDepth < 0 {
-		return errors.New("runtime.maxTeamDepth must not be negative")
-	}
 	if c.Runtime.ReserveOutputTokens < 0 {
 		return errors.New("runtime.reserveOutputTokens must not be negative")
-	}
-	if c.Runtime.CommandOutputMaxLines < 0 {
-		return errors.New("runtime.commandOutputMaxLines must not be negative")
 	}
 	if c.Runtime.ContextWindow > 0 && c.Runtime.ReserveOutputTokens >= c.Runtime.ContextWindow {
 		return errors.New("runtime.reserveOutputTokens must be smaller than runtime.contextWindow")

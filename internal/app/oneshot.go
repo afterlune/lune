@@ -53,7 +53,6 @@ func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr
 		return fmt.Errorf("open session runtime: %w", err)
 	}
 	defer runtime.Close(context.Background())
-	runtime.SetUserInteractionAvailable(false)
 
 	streamCtx, stopStream := context.WithCancel(ctx)
 	defer stopStream()

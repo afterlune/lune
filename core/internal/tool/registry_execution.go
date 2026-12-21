@@ -271,10 +271,14 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	if sb, ok := unwrapPublicTool(registeredTool).(publictool.SelfBudgetedTool); ok && sb.SelfBudgetsOutput() {
 		skipBudget = true
 	}
-	execute := func() (model.InputFunctionCallOutput, error) {
+	execute := func(execCtx context.Context) (model.InputFunctionCallOutput, error) {
+		if execCtx == nil {
+			execCtx = ctx
+		}
+		execIdentity := publictool.CallIdentityFromContext(execCtx)
 		r.logger.Info("tool execution started", "tool", call.Name, "call_id", call.CallID)
-		r.observeToolEvent(ToolEvent{Context: ctx, CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
-		result := r.runWithInterceptors(ctx, registeredTool, call.CallID, call.Name, arguments, metadata)
+		r.observeToolEvent(ToolEvent{Context: execCtx, CallID: call.CallID, InvocationID: identity.InvocationID, AttemptID: execIdentity.AttemptID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
+		result := r.runWithInterceptors(execCtx, registeredTool, call.CallID, call.Name, arguments, metadata)
 		duration := time.Since(started)
 		var suspendErr *publictool.SuspendError
 		if errors.As(result.Err, &suspendErr) {
@@ -283,12 +287,12 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 				invalidErr := errors.New("suspend metadata must be valid JSON")
 				details := &publictool.ExecutionDetails{Output: "Error: " + invalidErr.Error()}
 				r.logger.Warn("tool execution finished", "tool", call.Name, "call_id", call.CallID, "duration", duration, "failed", true, "canceled", false)
-				r.observeToolEvent(ToolEvent{Context: ctx,
-					CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
+				r.observeToolEvent(ToolEvent{Context: execCtx,
+					CallID: call.CallID, InvocationID: identity.InvocationID, AttemptID: execIdentity.AttemptID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
 					Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: details,
 					Failed: true,
 				})
-				callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: invalidErr, Details: details}, false)
+				callOutput, _, _ := toolCallOutput(execCtx, call.CallID, Result{Err: invalidErr, Details: details}, false)
 				return callOutput, nil
 			}
 			details := result.Details
@@ -296,8 +300,8 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 				details = &publictool.ExecutionDetails{Output: suspendCopy.Error()}
 			}
 			r.logger.Info("tool execution suspended", "tool", call.Name, "call_id", call.CallID, "wait_id", suspendCopy.WaitID, "duration", duration)
-			r.observeToolEvent(ToolEvent{Context: ctx,
-				CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
+			r.observeToolEvent(ToolEvent{Context: execCtx,
+				CallID: call.CallID, InvocationID: identity.InvocationID, AttemptID: execIdentity.AttemptID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
 				Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: details,
 				Failed: false, Canceled: false,
 			})
@@ -310,7 +314,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			}
 			result.Details = &publictool.ExecutionDetails{Output: output}
 		}
-		callOutput, truncated, origBytes := toolCallOutput(ctx, call.CallID, result, skipBudget)
+		callOutput, truncated, origBytes := toolCallOutput(execCtx, call.CallID, result, skipBudget)
 		if truncated && !result.Details.Truncated {
 			detailsCopy := *result.Details
 			detailsCopy.Truncated = true
@@ -327,8 +331,8 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		} else {
 			r.logger.Info("tool execution finished", attributes...)
 		}
-		r.observeToolEvent(ToolEvent{Context: ctx,
-			CallID: call.CallID, InvocationID: identity.InvocationID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
+		r.observeToolEvent(ToolEvent{Context: execCtx,
+			CallID: call.CallID, InvocationID: identity.InvocationID, AttemptID: execIdentity.AttemptID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID,
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: result.Details,
 			Failed: result.Err != nil, Canceled: errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded),
 		})
@@ -344,7 +348,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		}
 		return output, nil
 	}
-	return execute()
+	return execute(ctx)
 }
 
 func cloneSuspendError(src *publictool.SuspendError, fallbackWaitID string) *publictool.SuspendError {
@@ -400,6 +404,42 @@ func safeInvokeConcurrencyClassifier(ctx context.Context, classifier publictool.
 		}
 	}()
 	return classifier.IsConcurrencySafe(ctx, args)
+}
+
+// CanRetryAfterUnknown reports whether a tool call whose prior outcome is
+// unknown is safe to retry. Only read-only tools or tools explicitly declaring
+// idempotent retry support may be re-executed after an unknown outcome.
+func (r *Registry) CanRetryAfterUnknown(ctx context.Context, name string, args json.RawMessage) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	registeredTool, exists := r.tools[name]
+	metadata := r.toolMetadata[name]
+	fallbackTool := r.overrideDefaults[name].tool
+	r.mu.RUnlock()
+	if !exists || !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
+		return false
+	}
+	if len(args) > 0 && !json.Valid(args) {
+		return false
+	}
+	if metadata.ReadOnly {
+		return true
+	}
+	if idem, ok := unwrapPublicTool(registeredTool).(publictool.IdempotentTool); ok {
+		return safeInvokeIdempotentRetry(ctx, idem, args)
+	}
+	return false
+}
+
+func safeInvokeIdempotentRetry(ctx context.Context, idem publictool.IdempotentTool, args json.RawMessage) (safe bool) {
+	defer func() {
+		if recover() != nil {
+			safe = false
+		}
+	}()
+	return idem.SupportsIdempotentRetry(ctx, args)
 }
 
 // CanExecuteWithoutApproval reports conservatively whether call can run

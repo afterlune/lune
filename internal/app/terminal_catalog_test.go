@@ -48,7 +48,6 @@ func TestTerminalCatalogRefreshOrderAndOfflineRestart(t *testing.T) {
 	}))
 	defer server.Close()
 	project := core.DefaultProjectConfig()
-	project.MCPServers = nil
 	project.Models = model.Config{DefaultProfile: "manual", Providers: map[string]model.ProviderConfig{"local": {Protocol: "responses", BaseURL: server.URL + "/v1"}}, Profiles: map[string]model.ModelProfile{"manual": {Provider: "local", Model: "a", ContextWindow: 9000, DisplayName: "Custom"}, "other": {Provider: "local", Model: "unlisted"}}}
 	data, err := json.Marshal(project)
 	if err != nil {

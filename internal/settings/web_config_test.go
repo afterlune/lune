@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+
+	"github.com/afterlune/lune/preset/coding"
 )
 
 func TestWebConfigUnifiedSQLiteAndInheritance(t *testing.T) {
@@ -296,8 +298,9 @@ func TestWebImportAndConnectionsPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, configured, err := store.EffectiveWebConfig("")
-	if err != nil || !configured || cfg.Models.Providers["openai"].APIKey != "sk-imported" || cfg.MCPServers["engram"].Command != "engram" {
-		t.Fatalf("imported EffectiveWebConfig failed: %#v, %v, %v", cfg, configured, err)
+	importedMCP, mcpErr := coding.MCPServersFromProject(cfg)
+	if err != nil || mcpErr != nil || !configured || cfg.Models.Providers["openai"].APIKey != "sk-imported" || importedMCP["engram"].Command != "engram" {
+		t.Fatalf("imported EffectiveWebConfig failed: %#v, %v, %v, mcp=%#v, mcpErr=%v", cfg, configured, err, importedMCP, mcpErr)
 	}
 
 	// Remote connections + token persistence + session memory.
@@ -458,14 +461,18 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EffectiveWebConfig after MCP merge: %v", err)
 	}
-	gotEnv := cfg.MCPServers["local"].Env
+	mcpServers, err := coding.MCPServersFromProject(cfg)
+	if err != nil {
+		t.Fatalf("MCPServersFromProject: %v", err)
+	}
+	gotEnv := mcpServers["local"].Env
 	if gotEnv["API_TOKEN"] != "s3cr3t-value" || gotEnv["NEW_VAR"] != "1" || len(gotEnv) != 2 {
 		t.Fatalf("merged MCP env = %#v, want API_TOKEN + NEW_VAR only", gotEnv)
 	}
-	if got := cfg.MCPServers["local"].InheritEnv; len(got) != 2 || got[0] != "HOME" || got[1] != "WORK_API_TOKEN" {
+	if got := mcpServers["local"].InheritEnv; len(got) != 2 || got[0] != "HOME" || got[1] != "WORK_API_TOKEN" {
 		t.Fatalf("merged MCP inheritEnv = %#v, want preserved selected names", got)
 	}
-	if got := cfg.MCPServers["local"].ToolOverrides["web_search"]; got != "search" {
+	if got := mcpServers["local"].ToolOverrides["web_search"]; got != "search" {
 		t.Fatalf("merged MCP tool override = %q, want search", got)
 	}
 
@@ -483,8 +490,9 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 		t.Fatalf("SaveWebConfig models without mcpServers: %v", err)
 	}
 	cfg, configured, err := store.EffectiveWebConfig("")
-	if err != nil || !configured || len(cfg.MCPServers) != 2 {
-		t.Fatalf("EffectiveWebConfig lost MCP servers: configured=%v err=%v mcp=%#v", configured, err, cfg.MCPServers)
+	mcpServers, mcpErr := coding.MCPServersFromProject(cfg)
+	if err != nil || mcpErr != nil || !configured || len(mcpServers) != 2 {
+		t.Fatalf("EffectiveWebConfig lost MCP servers: configured=%v err=%v mcpErr=%v mcp=%#v", configured, err, mcpErr, mcpServers)
 	}
 
 	// Clearing mcpServers removes all entries.

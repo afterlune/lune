@@ -188,7 +188,6 @@ func TestRecoveryKindsRemainUsable(t *testing.T) {
 	for _, p := range []core.PendingRequest{
 		{Kind: core.PendingModelRecoveryRequest, ModelRecovery: &core.PendingModelRecovery{CallID: "model"}},
 		{Kind: core.PendingToolRecovery, ToolRecovery: &core.ToolRecoveryRequest{InvocationID: "tool"}},
-		{Kind: core.PendingUserInteraction, Interaction: &core.UserInteractionRequest{ID: "mcp", Request: json.RawMessage(`{"method":"elicitation/create"}`)}},
 	} {
 		t.Run(string(p.Kind), func(t *testing.T) {
 			rt := newFakeRuntime(p)
@@ -202,6 +201,24 @@ func TestRecoveryKindsRemainUsable(t *testing.T) {
 			rt.releaseCh <- core.TurnResult{Status: core.TaskCompleted}
 			eventuallyTask(t, s, task, "TASK_STATE_COMPLETED")
 		})
+	}
+}
+
+func TestToolRecoveryPayloadReportsWhetherRetryIsAllowed(t *testing.T) {
+	for _, retryAllowed := range []bool{false, true} {
+		rt := newFakeRuntime(core.PendingRequest{Kind: core.PendingToolRecovery, ToolRecovery: &core.ToolRecoveryRequest{
+			InvocationID: "tool", Tool: "command", RetryAllowed: retryAllowed,
+		}})
+		s := testServer(t, rt)
+		task := submitFake(t, s)
+		eventuallyTask(t, s, task, "TASK_STATE_INPUT_REQUIRED")
+		task.mu.Lock()
+		payload, _ := task.statusData["payload"].(map[string]any)
+		got, ok := payload["retry_allowed"].(bool)
+		task.mu.Unlock()
+		if !ok || got != retryAllowed {
+			t.Fatalf("retry_allowed = %v, ok=%t; want %t", got, ok, retryAllowed)
+		}
 	}
 }
 func TestCompletionCannotBeOverwrittenByCancellation(t *testing.T) {

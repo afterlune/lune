@@ -1,13 +1,19 @@
 package mcp
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/url"
 	"slices"
 	"sort"
 	"strings"
 )
+
+// ConfigKey identifies the MCP extension configuration section in ProjectConfig.Extensions.
+const ConfigKey = "mcp"
 
 // Transport identifies an MCP server's configured transport.
 type Transport string
@@ -28,6 +34,14 @@ type ServerConfig struct {
 	URL               string            `json:"url,omitempty"`
 	ClientMetadataURL string            `json:"clientMetadataURL,omitempty"`
 	ToolOverrides     map[string]string `json:"toolOverrides,omitempty"`
+}
+
+// OverridePolicy defines which tool names an MCP server may override in a host
+// composition, optional transport requirements per target, and groups of tools
+// that must be overridden together by the same server.
+type OverridePolicy struct {
+	AllowedTargets map[string]Transport
+	AtomicGroups   [][]string
 }
 
 // MemoryConfig controls workspace memory integration via the default engram MCP
@@ -69,8 +83,50 @@ func CloneServers(servers map[string]ServerConfig) map[string]ServerConfig {
 	return cloned
 }
 
-// ValidateServers validates MCP server definitions and tool-override mappings.
+// DecodeServers strictly decodes and validates the MCP extension JSON section.
+func DecodeServers(raw json.RawMessage, policy *OverridePolicy) (map[string]ServerConfig, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
+		return nil, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	var servers map[string]ServerConfig
+	if err := decoder.Decode(&servers); err != nil {
+		return nil, fmt.Errorf("decode mcp config: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, fmt.Errorf("decode mcp config: expected one JSON object")
+	}
+	if err := ValidateServersWithPolicy(servers, policy); err != nil {
+		return nil, err
+	}
+	return servers, nil
+}
+
+// EncodeServers serializes MCP server definitions for ProjectConfig.Extensions.
+func EncodeServers(servers map[string]ServerConfig) (json.RawMessage, error) {
+	if len(servers) == 0 {
+		return nil, nil
+	}
+	data, err := json.Marshal(servers)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(data), nil
+}
+
+// ValidateServers validates MCP server definitions without host-specific tool
+// override allowlists. Hosts with built-in tool override contracts should use
+// ValidateServersWithPolicy.
 func ValidateServers(servers map[string]ServerConfig) error {
+	return ValidateServersWithPolicy(servers, nil)
+}
+
+// ValidateServersWithPolicy validates MCP server definitions and, when policy is
+// non-nil, enforces allowed override targets, transport requirements, and atomic
+// override groups owned by the composing host/preset.
+func ValidateServersWithPolicy(servers map[string]ServerConfig, policy *OverridePolicy) error {
 	names := make([]string, 0, len(servers))
 	for name := range servers {
 		names = append(names, name)
@@ -126,43 +182,50 @@ func ValidateServers(servers map[string]ServerConfig) error {
 		default:
 			return fmt.Errorf("mcpServers[%q].transport must be %q or %q", name, TransportStdio, TransportStreamableHTTP)
 		}
-		builtInNames := make([]string, 0, len(server.ToolOverrides))
-		commandOverrides := 0
-		for builtInName := range server.ToolOverrides {
-			builtInNames = append(builtInNames, builtInName)
+		targetNames := make([]string, 0, len(server.ToolOverrides))
+		for targetName := range server.ToolOverrides {
+			targetNames = append(targetNames, targetName)
 		}
-		sort.Strings(builtInNames)
+		sort.Strings(targetNames)
 		remoteNames := make(map[string]bool, len(server.ToolOverrides))
-		for _, builtInName := range builtInNames {
-			remoteName := server.ToolOverrides[builtInName]
-			switch builtInName {
-			case "web_search", "web_fetch":
-			case "command", "command_status", "command_stop":
-				commandOverrides++
-				if server.Transport != TransportStdio {
-					return fmt.Errorf("mcpServers[%q].toolOverrides[%q] requires stdio", name, builtInName)
+		for _, targetName := range targetNames {
+			remoteName := server.ToolOverrides[targetName]
+			if strings.TrimSpace(targetName) == "" || strings.TrimSpace(targetName) != targetName {
+				return fmt.Errorf("mcpServers[%q].toolOverrides keys must be non-empty and unpadded", name)
+			}
+			if policy != nil {
+				requiredTransport, allowed := policy.AllowedTargets[targetName]
+				if !allowed {
+					return fmt.Errorf("mcpServers[%q].toolOverrides target %q is unsupported", name, targetName)
 				}
-			case "list_dir", "glob", "grep", "read_file", "read_image", "write_file", "edit_file":
-				if server.Transport != TransportStdio {
-					return fmt.Errorf("mcpServers[%q].toolOverrides[%q] requires stdio", name, builtInName)
+				if requiredTransport != "" && server.Transport != requiredTransport {
+					return fmt.Errorf("mcpServers[%q].toolOverrides[%q] requires %s", name, targetName, requiredTransport)
 				}
-			default:
-				return fmt.Errorf("mcpServers[%q].toolOverrides target %q is unsupported", name, builtInName)
 			}
 			if strings.TrimSpace(remoteName) == "" || strings.TrimSpace(remoteName) != remoteName {
-				return fmt.Errorf("mcpServers[%q].toolOverrides[%q] must be a non-empty, unpadded MCP tool name", name, builtInName)
+				return fmt.Errorf("mcpServers[%q].toolOverrides[%q] must be a non-empty, unpadded MCP tool name", name, targetName)
 			}
-			if previous, exists := overrideOwners[builtInName]; exists {
-				return fmt.Errorf("mcpServers[%q] and mcpServers[%q] both override %q", previous, name, builtInName)
+			if previous, exists := overrideOwners[targetName]; exists {
+				return fmt.Errorf("mcpServers[%q] and mcpServers[%q] both override %q", previous, name, targetName)
 			}
 			if remoteNames[remoteName] {
 				return fmt.Errorf("mcpServers[%q].toolOverrides maps multiple built-in tools to MCP tool %q", name, remoteName)
 			}
 			remoteNames[remoteName] = true
-			overrideOwners[builtInName] = name
+			overrideOwners[targetName] = name
 		}
-		if commandOverrides != 0 && commandOverrides != 3 {
-			return fmt.Errorf("mcpServers[%q].toolOverrides must map command, command_status and command_stop together", name)
+		if policy != nil {
+			for _, group := range policy.AtomicGroups {
+				matched := 0
+				for _, targetName := range group {
+					if _, ok := server.ToolOverrides[targetName]; ok {
+						matched++
+					}
+				}
+				if matched != 0 && matched != len(group) {
+					return fmt.Errorf("mcpServers[%q].toolOverrides must map %s together", name, strings.Join(group, ", "))
+				}
+			}
 		}
 	}
 	return nil

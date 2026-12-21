@@ -11,6 +11,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/ext/workflow/plan"
@@ -96,7 +97,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.saveQuestionDraft(raw)
 	case "command.list", "command.read", "command.stop":
 		return c.manageCommand(method, raw)
-	case "mcp.servers", "mcp.enable", "mcp.disable", "mcp.listPrompts", "mcp.getPrompt", "mcp.listResources", "mcp.listResourceTemplates", "mcp.readResource":
+	case "mcp.servers", "mcp.enable", "mcp.disable", "mcp.listPrompts", "mcp.getPrompt", "mcp.listResources", "mcp.listResourceTemplates", "mcp.readResource", "mcp.pendingInteractions":
 		return c.manageMCP(method, raw)
 	case "session.permission.get":
 		var params struct {
@@ -268,9 +269,12 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if getErr != nil {
 			return nil, applicationError(getErr)
 		}
-		settings.Orchestrator = current.Settings.Orchestrator
+		settings.Extensions = current.Settings.Extensions
 		if settings.ModelProfile != "" && settings.ModelProfile != current.Settings.ModelProfile {
-			settings.Orchestrator.Enabled = false
+			if orch, orchErr := team.OrchestratorFromSession(settings); orchErr == nil && orch.Enabled {
+				orch.Enabled = false
+				_ = team.SetOrchestratorOnSession(&settings, orch)
+			}
 		}
 		if params.Settings.PermissionMode == nil {
 			settings.PermissionMode = current.Settings.PermissionMode
@@ -430,9 +434,13 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"resolved": true}, runtime.ResolveUserInteraction(params.ID, params.Response)
-		})
+		if c.server.mcpInteractions == nil {
+			return nil, applicationError(mcp.ErrInteractionUnsupported)
+		}
+		if err := c.server.mcpInteractions.ResolveMCPInteraction(params.SessionID, params.ID, params.Response); err != nil {
+			return nil, applicationError(err)
+		}
+		return map[string]bool{"resolved": true}, nil
 	case "toolRecovery.resolve":
 		var params struct {
 			SessionID    string                    `json:"sessionId"`
@@ -665,13 +673,13 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 	}
 	c.subscriptions[params.SubscriptionID] = sub
 	c.mu.Unlock()
-	c.server.retainInteractiveSession(params.SessionID, runtime)
+	c.server.retainInteractiveSession(params.SessionID)
 	c.eventWG.Add(1)
 	go func() {
 		defer c.eventWG.Done()
 		defer close(sub.done)
 		defer func() {
-			c.server.releaseInteractiveSession(params.SessionID, runtime)
+			c.server.releaseInteractiveSession(params.SessionID)
 			_ = runtime.Close(context.Background())
 		}()
 		select {

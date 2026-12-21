@@ -2,7 +2,8 @@
 
 import (
 	"context"
-	"reflect"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -13,23 +14,61 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-func TestOrchestratorRejectsInvalidSettings(t *testing.T) {
-	c := newProgrammaticCore(t, &scriptedHostProvider{})
+type stubSettingsResolver struct {
+	validateErr error
+	resolveFn   func(SessionSettings, TurnSettingsIntent, ContextDefaults, map[string]ModelOption) (SessionSettings, bool, error)
+}
+
+func (s stubSettingsResolver) ValidateSessionSettings(settings SessionSettings, _ ContextDefaults, _ map[string]ModelOption) error {
+	return s.validateErr
+}
+
+func (s stubSettingsResolver) ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (SessionSettings, bool, error) {
+	if s.resolveFn != nil {
+		return s.resolveFn(settings, intent, defaults, profiles)
+	}
+	return settings, false, nil
+}
+
+func TestSessionSettingsResolverValidatesAndPersistsExtensions(t *testing.T) {
 	ctx := context.Background()
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
+	cfg.SessionSettingsResolver = stubSettingsResolver{validateErr: errors.New("rejected extension settings")}
+	c, err := newRuntimeTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+
 	saved, err := c.CreateSession(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	role := RoleModel{Profile: "host"}
-	for _, bad := range []RoleModel{{Profile: "missing"}, {Profile: "host", Effort: "auto"}} {
-		saved.Settings.Orchestrator = OrchestratorSettings{Enabled: true, Planning: role, Execution: role, Subagent: bad}
-		if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil {
-			t.Fatalf("accepted %v", bad)
-		}
+	saved.Settings.Extensions = map[string]json.RawMessage{"orchestrator": json.RawMessage(`{"enabled":true}`)}
+	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil || !strings.Contains(err.Error(), "rejected extension settings") {
+		t.Fatalf("expected resolver rejection, got %v", err)
+	}
+
+	// Without a rejecting resolver, valid JSON extension settings round-trip opaquely.
+	c.settingsResolver = nil
+	saved.Settings.Extensions["orchestrator"] = json.RawMessage(`{invalid`)
+	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil {
+		t.Fatal("accepted invalid JSON in SessionSettings.Extensions")
+	}
+	saved.Settings.Extensions["orchestrator"] = json.RawMessage(`{"enabled":true}`)
+	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := c.GetSession(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(reloaded.Settings.Extensions["orchestrator"]) != `{"enabled":true}` {
+		t.Fatalf("persisted extensions = %#v", reloaded.Settings.Extensions)
 	}
 }
 
-func TestOrchestratorCheckpointSurvivesRestartAndSettingsChange(t *testing.T) {
+func TestSessionSettingsResolverOverridesTurnAndIgnoresOnResume(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
@@ -38,21 +77,27 @@ func TestOrchestratorCheckpointSurvivesRestartAndSettingsChange(t *testing.T) {
 	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
 	cfg.Tools = []publictool.Registration{pauseToolRegistration()}
 	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model"}
+	cfg.SessionSettingsResolver = stubSettingsResolver{
+		resolveFn: func(settings SessionSettings, intent TurnSettingsIntent, _ ContextDefaults, _ map[string]ModelOption) (SessionSettings, bool, error) {
+			if intent.PlanMode && len(settings.Extensions["custom"]) > 0 {
+				settings.ModelProfile = "plan"
+				settings.ReasoningEffort = "high"
+				return settings, true, nil
+			}
+			return settings, false, nil
+		},
+	}
 	c, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.Close(context.Background())
+
 	saved, err := c.CreateSession(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	saved.Settings.Orchestrator = OrchestratorSettings{
-		Enabled: true, AutoExecute: true,
-		Planning:  RoleModel{Profile: "plan", Effort: "high"},
-		Execution: RoleModel{Profile: "host", Effort: "medium"},
-		Subagent:  RoleModel{Profile: "host", Effort: "minimal"},
-	}
+	saved.Settings.Extensions = map[string]json.RawMessage{"custom": json.RawMessage(`{"active":true}`)}
 	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err != nil {
 		t.Fatal(err)
 	}
@@ -73,21 +118,17 @@ func TestOrchestratorCheckpointSurvivesRestartAndSettingsChange(t *testing.T) {
 	if err := c.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
+
 	reopened, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close(context.Background())
-	rt, err = reopened.OpenSessionRuntime(ctx, saved.ID)
+	reloaded, err := reopened.GetSession(ctx, saved.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rt.Close(ctx)
-	reloaded, err := reopened.GetSession(ctx, saved.ID)
-	if err != nil || !reflect.DeepEqual(reloaded.Settings.Orchestrator, saved.Settings.Orchestrator) {
-		t.Fatalf("reopen: %+v %v", reloaded.Settings, err)
-	}
-	reloaded.Settings.Orchestrator.Enabled = false
+	reloaded.Settings.Extensions = nil
 	if err := reopened.SetSessionSettings(ctx, saved.ID, reloaded.Settings); err != nil {
 		t.Fatal(err)
 	}
@@ -95,131 +136,26 @@ func TestOrchestratorCheckpointSurvivesRestartAndSettingsChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if setup.effectiveModel != "planning-model" || setup.taskOptions.ReasoningEffort != "high" || setup.taskOptions.Subagent.Profile != "host" || setup.taskOptions.Subagent.Effort != "minimal" {
-		t.Fatalf("recovery changed the pinned models: %s %+v", setup.effectiveModel, setup.taskOptions)
+	if setup.effectiveModel != "planning-model" || setup.taskOptions.ReasoningEffort != "high" {
+		t.Fatalf("recovery changed pinned model settings: %s %+v", setup.effectiveModel, setup.taskOptions)
 	}
 }
 
-func TestOrchestratorRoleBudgetsResolvePerRole(t *testing.T) {
-	ctx := context.Background()
-	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
-	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model", ContextWindow: 400_000}
-	cfg.ModelConfig.Profiles["work"] = publicmodel.ModelProfile{Provider: "host", Model: "work-model", ContextWindow: 200_000}
-	cfg.ModelConfig.Profiles["worker"] = publicmodel.ModelProfile{Provider: "host", Model: "worker-model", ContextWindow: 100_000}
-	c, err := newRuntimeTestCore(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close(context.Background())
-	saved, err := c.CreateSession(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	autoCompact := true
-	planThreshold := 0.85
-	execThreshold := 0.6
-	execWindow := int64(50_000)
-	subWindow := int64(80_000)
-	subOff := false
-	saved.Settings.AutoCompact = &autoCompact
-	saved.Settings.Orchestrator = OrchestratorSettings{
-		Enabled:   true,
-		Planning:  RoleModel{Profile: "plan", AutoCompactThreshold: &planThreshold},
-		Execution: RoleModel{Profile: "work", ContextWindow: &execWindow, AutoCompactThreshold: &execThreshold},
-		Subagent:  RoleModel{Profile: "worker", ContextWindow: &subWindow, AutoCompact: &subOff},
-	}
-	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err != nil {
-		t.Fatal(err)
-	}
-	planned, err := c.prepareTaskRun(ctx, taskRunConfig{sessionID: saved.ID, planMode: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if planned.effectiveModel != "planning-model" || planned.taskOptions.ContextWindow != 400_000 ||
-		planned.taskOptions.AutoCompactThreshold != 0.85 || !planned.taskOptions.AutoCompact {
-		t.Fatalf("planning budget: %s %+v", planned.effectiveModel, planned.taskOptions)
-	}
-	executed, err := c.prepareTaskRun(ctx, taskRunConfig{sessionID: saved.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if executed.effectiveModel != "work-model" || executed.taskOptions.ContextWindow != 50_000 ||
-		executed.taskOptions.AutoCompactThreshold != 0.6 || !executed.taskOptions.AutoCompact {
-		t.Fatalf("execution budget: %s %+v", executed.effectiveModel, executed.taskOptions)
-	}
-	sub := executed.taskOptions.Subagent
-	if sub.Profile != "worker" || sub.ContextWindow != 80_000 || sub.AutoCompact {
-		t.Fatalf("subagent budget: %+v", sub)
-	}
-}
-
-func TestOrchestratorRejectsInvalidRoleBudgets(t *testing.T) {
-	ctx := context.Background()
-	c := newProgrammaticCore(t, &scriptedHostProvider{})
-	saved, err := c.CreateSession(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	role := RoleModel{Profile: "host"}
-	zero := int64(0)
-	negative := int64(-1)
-	highRatio := 1.5
-	zeroRatio := 0.0
-	for _, bad := range []RoleModel{
-		{Profile: "host", ContextWindow: &zero},
-		{Profile: "host", ContextWindow: &negative},
-		{Profile: "host", AutoCompactThreshold: &highRatio},
-		{Profile: "host", AutoCompactThreshold: &zeroRatio},
-	} {
-		saved.Settings.Orchestrator = OrchestratorSettings{Enabled: true, Planning: role, Execution: role, Subagent: bad}
-		if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil {
-			t.Fatalf("accepted %v", bad)
-		}
-	}
-}
-
-func TestOrchestratorCapsRoleWindowAtProfile(t *testing.T) {
-	ctx := context.Background()
-	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
-	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model", ContextWindow: 100_000}
-	c, err := newRuntimeTestCore(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close(context.Background())
-	saved, err := c.CreateSession(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	over := int64(200_000)
-	role := RoleModel{Profile: "plan"}
-	saved.Settings.Orchestrator = OrchestratorSettings{
-		Enabled: true, Execution: role, Subagent: role,
-		Planning: RoleModel{Profile: "plan", ContextWindow: &over},
-	}
-	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err != nil {
-		t.Fatal(err)
-	}
-	setup, err := c.prepareTaskRun(ctx, taskRunConfig{sessionID: saved.ID, planMode: true})
-	if err != nil || setup.taskOptions.ContextWindow != 100000 {
-		t.Fatalf("window %d err %v", setup.taskOptions.ContextWindow, err)
-	}
-}
-
-func TestOrchestratorRoleBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T) {
+func TestCheckContextBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T) {
 	transcript := model.NewResponseInputItems(model.InputMessage{
 		Role: model.RoleUser, Content: model.NewMessageText(strings.Repeat("context ", 2000)),
 	})
 	over := agentgraph.TaskOptions{ContextWindow: 500, ReserveOutputTokens: 100}
-	if err := checkRoleContextBudget(over, transcript); err == nil {
+	if err := checkContextBudget(over, transcript); err == nil {
 		t.Fatal("accepted an over-budget history without automatic compaction")
 	}
 	compacting := over
 	compacting.AutoCompact = true
-	if err := checkRoleContextBudget(compacting, transcript); err != nil {
+	if err := checkContextBudget(compacting, transcript); err != nil {
 		t.Fatalf("automatic compaction should handle the handoff: %v", err)
 	}
-	if err := checkRoleContextBudget(agentgraph.TaskOptions{ContextWindow: 100_000, ReserveOutputTokens: 100}, transcript); err != nil {
+	if err := checkContextBudget(agentgraph.TaskOptions{ContextWindow: 100_000, ReserveOutputTokens: 100}, transcript); err != nil {
 		t.Fatalf("unexpected rejection inside budget: %v", err)
 	}
 }
+

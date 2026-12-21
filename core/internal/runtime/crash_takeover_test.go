@@ -158,6 +158,17 @@ func TestDurableToolApprovalResumesAfterCoreRestart(t *testing.T) {
 	if inMemApprovals != 0 {
 		t.Fatalf("durable approval unexpectedly kept %d in-memory approval(s)", inMemApprovals)
 	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		state, ok := client.StateForSession(saved.ID)
+		if ok && state.Status == TaskPaused {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("task did not park for approval: %#v, ok=%t", state, ok)
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if err := rt.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,7 +70,7 @@ func TestSessionTitleArchiveForkAndLatest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForkSession: %v", err)
 	}
-	if fork.ID == source.ID || string(fork.History) != string(history) || fork.Settings != settings || fork.Title != "" || fork.Archived {
+	if fork.ID == source.ID || string(fork.History) != string(history) || !reflect.DeepEqual(fork.Settings, settings) || fork.Title != "" || fork.Archived {
 		t.Fatalf("fork = %#v", fork)
 	}
 	if err := client.SetSessionTitle(ctx, fork.ID, " "); err != nil {

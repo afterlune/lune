@@ -16,6 +16,10 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/coding/tools"
+	"github.com/afterlune/lune/ext/mcp"
+	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/preset/coding"
 )
 
 const WebStartupConfigLimit = 1024 * 1024
@@ -135,7 +139,7 @@ func asJSONMap(value any) (map[string]any, error) {
 }
 
 func parseWebCatalog(document map[string]any) (webCatalog, error) {
-	if err := checkAllowedFields(document, []string{"models", "runtime", "attachments", "mcpServers"}, "the configuration"); err != nil {
+	if err := checkAllowedFields(document, []string{"models", "runtime", "attachments", "mcpServers", "extensions"}, "the configuration"); err != nil {
 		return webCatalog{}, err
 	}
 	modelsMap, err := asJSONMap(document["models"])
@@ -654,30 +658,60 @@ func (s *Store) resolvedWebConfigMap(scope string, doc map[string]any, pending m
 }
 
 func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, error) {
-	data, err := json.Marshal(merged)
+	normalized := cloneMap(merged)
+	extMap := map[string]any{}
+	if existingExt, err := asJSONMap(normalized["extensions"]); err == nil {
+		extMap = cloneMap(existingExt)
+	}
+	if rawMCP, hasMCP := normalized["mcpServers"]; hasMCP {
+		extMap[mcp.ConfigKey] = rawMCP
+		delete(normalized, "mcpServers")
+	}
+	if rtRaw, ok := normalized["runtime"]; ok {
+		if rtMap, err := asJSONMap(rtRaw); err == nil {
+			rtCopy := cloneMap(rtMap)
+			if maxLines, hasLines := rtCopy["commandOutputMaxLines"]; hasLines {
+				codingMap, _ := asJSONMap(extMap[tools.ConfigKey])
+				codingMap = cloneMap(codingMap)
+				codingMap["commandOutputMaxLines"] = maxLines
+				extMap[tools.ConfigKey] = codingMap
+				delete(rtCopy, "commandOutputMaxLines")
+			}
+			teamChanged := false
+			teamMap, _ := asJSONMap(extMap[team.ConfigKey])
+			teamMap = cloneMap(teamMap)
+			if maxChildren, ok := rtCopy["maxTeamChildrenPerAgent"]; ok {
+				teamMap["maxChildrenPerAgent"] = maxChildren
+				delete(rtCopy, "maxTeamChildrenPerAgent")
+				teamChanged = true
+			}
+			if maxDepth, ok := rtCopy["maxTeamDepth"]; ok {
+				teamMap["maxDepth"] = maxDepth
+				delete(rtCopy, "maxTeamDepth")
+				teamChanged = true
+			}
+			if teamChanged {
+				extMap[team.ConfigKey] = teamMap
+			}
+			normalized["runtime"] = rtCopy
+		}
+	}
+	if len(extMap) > 0 {
+		normalized["extensions"] = extMap
+	}
+	data, err := json.Marshal(normalized)
 	if err != nil {
 		return core.ProjectConfig{}, false, err
 	}
 	project := core.DefaultProjectConfig()
-	if _, hasMCP := merged["mcpServers"]; hasMCP {
-		project.MCPServers = nil
-	}
 	if err := json.Unmarshal(data, &project); err != nil {
 		return core.ProjectConfig{}, false, fmt.Errorf("invalid configuration: %w", err)
 	}
 	hasProviders := len(project.Models.Providers) > 0
 	hasProfiles := len(project.Models.Profiles) > 0
 	if !hasProviders && !hasProfiles {
-		if _, explicitMCP := merged["mcpServers"]; explicitMCP && len(project.MCPServers) > 0 {
-			dummy := core.ProjectConfig{
-				Models: publicmodel.Config{
-					Providers:      map[string]publicmodel.ProviderConfig{"__mcp_check": {Protocol: publicmodel.ProtocolResponses, BaseURL: "https://example.invalid", APIKey: "placeholder"}},
-					Profiles:       map[string]publicmodel.ModelProfile{"__mcp_check": {Provider: "__mcp_check", Model: "placeholder"}},
-					DefaultProfile: "__mcp_check",
-				},
-				MCPServers: project.MCPServers,
-			}
-			if err := dummy.Validate(); err != nil {
+		if len(project.Extensions) > 0 {
+			if err := coding.ValidateProjectExtensions(project); err != nil {
 				return core.ProjectConfig{}, false, err
 			}
 		}
@@ -692,7 +726,7 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 				Profiles:       make(map[string]publicmodel.ModelProfile, len(project.Models.Providers)),
 				DefaultProfile: "",
 			},
-			MCPServers: project.MCPServers,
+			Extensions: project.Extensions,
 		}
 		for name, p := range project.Models.Providers {
 			if dummy.Models.DefaultProfile == "" {
@@ -709,9 +743,15 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 		if err := dummy.Validate(); err != nil {
 			return core.ProjectConfig{}, false, err
 		}
+		if err := coding.ValidateProjectExtensions(dummy); err != nil {
+			return core.ProjectConfig{}, false, err
+		}
 		return project, false, nil
 	}
 	if err := project.Validate(); err != nil {
+		return core.ProjectConfig{}, false, err
+	}
+	if err := coding.ValidateProjectExtensions(project); err != nil {
 		return core.ProjectConfig{}, false, err
 	}
 	return project, true, nil

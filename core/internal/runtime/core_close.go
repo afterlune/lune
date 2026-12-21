@@ -197,10 +197,8 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 	}
 	waiters := c.turnWaiters
 	approvals := c.approvals
-	interactions := c.interactions
 	c.turnWaiters = make(map[string]chan turnResult)
 	c.approvals = make(map[string]pendingApproval)
-	c.interactions = make(map[string]pendingInteraction)
 	// Terminal command observers append events through Core and may need c.mu.
 	// Keep new work out via c.closing, but release the lock while joining them.
 	c.mu.Unlock()
@@ -210,12 +208,6 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 	for _, pending := range approvals {
 		select {
 		case pending.response <- publictool.ApprovalDeny:
-		default:
-		}
-	}
-	for _, pending := range interactions {
-		select {
-		case pending.response <- userInteractionResult{Err: errors.New("core is closing")}:
 		default:
 		}
 	}
@@ -271,7 +263,7 @@ func (c *Core) finishClose() {
 		closeRegistry = c.registry.Close()
 	}
 	closeLocks := c.closeSessionLocksLocked()
-	closeExt := c.closeInstalledExtensions(context.Background())
+	closeExt := c.runShutdownHooks(context.Background())
 	c.closeErr = errors.Join(c.shutdownDrainErr, closeCheckpoints, closeSessions, closeRegistry, closeLocks, closeExt)
 	c.closed = true
 	c.closing = false

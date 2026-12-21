@@ -11,8 +11,8 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/storage"
 	"github.com/afterlune/lune/core/internal/tool"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -249,8 +249,8 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 	}
 	epoch, _ := storage.LeaseEpochFromContext(ctx)
 	state := TaskState{
-		leaseEpoch: epoch, subagent: taskOptions.Subagent,
-		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
+		leaseEpoch: epoch,
+		Status:     TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
 		ReserveOutputTokens: taskOptions.ReserveOutputTokens, AutoCompact: taskOptions.AutoCompact,
 		AutoCompactThreshold: taskOptions.AutoCompactThreshold, Goal: taskOptions.Goal, MaxToolRounds: taskOptions.MaxToolRounds,
 		ModelOverride: taskOptions.Model,
@@ -338,7 +338,7 @@ func (c *Core) onToolEvent(event tool.ToolEvent) {
 		kind = EventToolStarted
 	}
 	c.emitWithContext(event.Context, Event{Kind: kind, SessionID: event.SessionID, TaskID: event.TaskID, ExecutionID: event.ExecutionID, Tool: ToolCall{
-		ExecutionID: event.ExecutionID, ID: event.CallID, InvocationID: event.InvocationID, AgentID: event.AgentID, Name: event.Name, Arguments: event.Arguments, Started: event.Started,
+		ExecutionID: event.ExecutionID, ID: event.CallID, InvocationID: event.InvocationID, AttemptID: event.AttemptID, AgentID: event.AgentID, Name: event.Name, Arguments: event.Arguments, Started: event.Started,
 		Details: event.Details, Duration: event.Duration, Recovered: event.Recovered, Failed: event.Failed, Canceled: event.Canceled,
 	}})
 }

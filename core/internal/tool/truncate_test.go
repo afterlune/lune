@@ -225,11 +225,11 @@ func TestBudgetTextWithErrorCapsPureAndCombinedErrorsWithinBudget(t *testing.T) 
 	if !strings.HasPrefix(pureText, "Error: ") || !strings.Contains(pureText, "Warning: truncated output") {
 		t.Fatalf("pure error output missing Error prefix or truncation notice")
 	}
-	if len(pureText) > defaultOutputLimit.maxBytes+512 {
-		t.Fatalf("pure error exceeded budget+notice: %d bytes", len(pureText))
+	if len(pureText) > defaultOutputLimit.maxBytes {
+		t.Fatalf("pure error exceeded hard budget: %d > %d bytes", len(pureText), defaultOutputLimit.maxBytes)
 	}
 
-	// 2. Oversized output + oversized error fits within 64 KB (+ notice) and keeps Error marker.
+	// 2. Oversized output + oversized error fits strictly within 64 KB and keeps Error marker.
 	hugeBody := strings.Repeat("body-line\n", 8000) // ~80 KB
 	combText, truncated, combOrig := budgetTextWithError(ctx, hugeBody, hugeErr, defaultOutputLimit)
 	if !truncated || combOrig != len(hugeBody)+1+len("Error: "+hugeErr.Error()) {
@@ -238,17 +238,98 @@ func TestBudgetTextWithErrorCapsPureAndCombinedErrorsWithinBudget(t *testing.T) 
 	if !strings.Contains(combText, "Warning: truncated output") || !strings.Contains(combText, "\nError: ") || !strings.Contains(combText, "[error truncated]") {
 		t.Fatalf("combined output missing expected notice or error marker")
 	}
-	if len(combText) > defaultOutputLimit.maxBytes+512 {
-		t.Fatalf("combined output exceeded budget+notice: %d bytes", len(combText))
+	if len(combText) > defaultOutputLimit.maxBytes {
+		t.Fatalf("combined output exceeded hard budget: %d > %d bytes", len(combText), defaultOutputLimit.maxBytes)
 	}
 
-	// 3. Small output + oversized error keeps body intact and caps error within 64 KB (+ notice).
+	// 3. Small output + oversized error keeps body intact and caps error strictly within 64 KB.
 	smallBody := "small prefix\n"
 	smallComb, truncated, _ := budgetTextWithError(ctx, smallBody, hugeErr, defaultOutputLimit)
 	if !truncated || !strings.HasPrefix(smallComb, smallBody) || !strings.Contains(smallComb, "\nError: ") {
 		t.Fatalf("small body + huge error malformed: truncated=%v", truncated)
 	}
-	if len(smallComb) > defaultOutputLimit.maxBytes+512 {
-		t.Fatalf("small+huge error exceeded budget+notice: %d bytes", len(smallComb))
+	if len(smallComb) > defaultOutputLimit.maxBytes {
+		t.Fatalf("small+huge error exceeded hard budget: %d > %d bytes", len(smallComb), defaultOutputLimit.maxBytes)
+	}
+}
+
+func TestHardByteBudgetNeverExceeded(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", dir)
+	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{
+		SessionID:    "sess-hard-budget",
+		InvocationID: "inv-hard-budget",
+	})
+
+	// 1. Single-line clipping never exceeds maxBytes, including tiny budgets and UTF-8.
+	for _, tc := range []struct {
+		name     string
+		content  string
+		maxBytes int
+	}{
+		{"ascii_512", strings.Repeat("z", 2048), 512},
+		{"ascii_10", strings.Repeat("z", 100), 10},
+		{"utf8_512", strings.Repeat("界", 500), 512},
+		{"utf8_7", strings.Repeat("界", 20), 7},
+	} {
+		t.Run("clip_"+tc.name, func(t *testing.T) {
+			out, tr := truncateOutput(tc.content, outputLimit{maxBytes: tc.maxBytes}, false)
+			if !tr.Truncated {
+				t.Fatalf("expected truncation")
+			}
+			if len(out) > tc.maxBytes {
+				t.Fatalf("len(out)=%d > maxBytes=%d: %q", len(out), tc.maxBytes, out)
+			}
+		})
+	}
+
+	// 2. BudgetOutput respects exact maxBytes including notice and spill path.
+	multiLine := strings.Repeat("0123456789abcdef\n", 5000)
+	singleLine := strings.Repeat("界", 30000)
+	for _, maxBytes := range []int{defaultOutputLimit.maxBytes, 1024, 256, 40} {
+		for _, keepTail := range []bool{false, true} {
+			for _, content := range []string{multiLine, singleLine} {
+				out, truncated := budgetOutput(ctx, content, outputLimit{maxBytes: maxBytes}, keepTail)
+				if !truncated {
+					t.Fatalf("maxBytes=%d keepTail=%v: expected truncation", maxBytes, keepTail)
+				}
+				if len(out) > maxBytes {
+					t.Fatalf("BudgetOutput maxBytes=%d keepTail=%v: len(out)=%d > %d", maxBytes, keepTail, len(out), maxBytes)
+				}
+			}
+		}
+	}
+
+	// 3. BudgetTextWithError respects exact maxBytes across normal and tiny budgets.
+	hugeErr := errors.New(strings.Repeat("err-line\n", 1000))
+	for _, maxBytes := range []int{1024, 256, 40, 10} {
+		out, truncated, _ := budgetTextWithError(ctx, multiLine, hugeErr, outputLimit{maxBytes: maxBytes})
+		if !truncated {
+			t.Fatalf("BudgetTextWithError maxBytes=%d: expected truncation", maxBytes)
+		}
+		if len(out) > maxBytes {
+			t.Fatalf("BudgetTextWithError maxBytes=%d: len(out)=%d > %d", maxBytes, len(out), maxBytes)
+		}
+		smallOut, truncated, _ := budgetTextWithError(ctx, "hi\n", hugeErr, outputLimit{maxBytes: maxBytes})
+		if !truncated {
+			t.Fatalf("BudgetTextWithError small body maxBytes=%d: expected truncation", maxBytes)
+		}
+		if len(smallOut) > maxBytes {
+			t.Fatalf("BudgetTextWithError small body maxBytes=%d: len(out)=%d > %d", maxBytes, len(smallOut), maxBytes)
+		}
+	}
+
+	// 4. BudgetManagedCommandOutput keeps len(Output)+len(Error) <= maxBytes.
+	for _, maxBytes := range []int{defaultOutputLimit.maxBytes, 1024, 256, 40} {
+		out, truncated, _ := budgetManagedCommandOutput(ctx, publictool.CommandOutput{
+			Output: multiLine,
+			Error:  hugeErr.Error(),
+		}, outputLimit{maxBytes: maxBytes}, true)
+		if !truncated {
+			t.Fatalf("BudgetManagedCommandOutput maxBytes=%d: expected truncation", maxBytes)
+		}
+		if total := len(out.Output) + len(out.Error); total > maxBytes {
+			t.Fatalf("BudgetManagedCommandOutput maxBytes=%d: len(Output)=%d + len(Error)=%d = %d > %d", maxBytes, len(out.Output), len(out.Error), total, maxBytes)
+		}
 	}
 }

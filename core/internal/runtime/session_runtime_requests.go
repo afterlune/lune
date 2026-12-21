@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"sort"
 
@@ -22,12 +21,6 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 			copy := cloneApproval(pending.request)
 			seenApprovals[copy.ID] = true
 			requests = append(requests, PendingRequest{Kind: PendingApproval, Approval: &copy})
-		}
-	}
-	for _, pending := range c.interactions {
-		if pending.sessionID == r.sessionID {
-			copy := cloneInteraction(pending.request)
-			requests = append(requests, PendingRequest{Kind: PendingUserInteraction, Interaction: &copy})
 		}
 	}
 	c.mu.RUnlock()
@@ -80,10 +73,6 @@ func pendingRequestID(request PendingRequest) string {
 		if request.Approval != nil {
 			return request.Approval.ID
 		}
-	case PendingUserInteraction:
-		if request.Interaction != nil {
-			return request.Interaction.ID
-		}
 	case PendingToolRecovery:
 		if request.ToolRecovery != nil {
 			return request.ToolRecovery.InvocationID
@@ -108,16 +97,6 @@ func (r *SessionRuntime) ResolveApprovalDecision(ctx context.Context, id string,
 		return err
 	}
 	return r.core.resolveApprovalDecision(ctx, r.sessionID, id, decision)
-}
-
-func (r *SessionRuntime) ResolveUserInteraction(id string, response json.RawMessage) error {
-	if r == nil || r.core == nil || id == "" {
-		return errors.New("session runtime and interaction id are required")
-	}
-	if len(response) == 0 || !json.Valid(response) {
-		return errors.New("user interaction response must be valid JSON")
-	}
-	return r.core.resolveUserInteraction(r.sessionID, id, response)
 }
 
 func (r *SessionRuntime) ResolveToolRecovery(ctx context.Context, invocationID string, decision ToolRecoveryDecision) error {

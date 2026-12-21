@@ -129,8 +129,15 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	}
 	if request.RequireImageProfile && len(model.TaskInputImages(input)) != 0 {
 		profileID := saved.Settings.ModelProfile
-		if o := saved.Settings.Orchestrator; o.Enabled {
-			profileID = o.Lead(request.PlanMode).Profile
+		if c.settingsResolver != nil {
+			if resolved, _, resolveErr := c.settingsResolver.ResolveTurnSettings(
+				saved.Settings,
+				TurnSettingsIntent{PlanMode: request.PlanMode, ModelOverride: request.Model},
+				contextDefaultsFromSnapshot(snap),
+				profileOptionsMap(snap.models),
+			); resolveErr == nil && resolved.ModelProfile != "" {
+				profileID = resolved.ModelProfile
+			}
 		}
 		profile, ok := snap.models.Profile(profileID)
 		if !ok || !profile.SupportsInputImages || (request.Model != "" && request.Model != profile.Model) {

@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/afterlune/lune/core/internal/model"
@@ -38,11 +37,6 @@ func (c *Core) ReplaceToolGroupWithOverrides(source string, registrations []publ
 		return errors.New("core is closed")
 	}
 	return c.registry.ReplaceGroupWithOverrides(source, converted)
-}
-
-// RequestToolInteraction lets host tools use the session's interaction channel.
-func (c *Core) RequestToolInteraction(ctx context.Context, agentID, source string, request json.RawMessage) (json.RawMessage, error) {
-	return c.requestUserInteraction(ctx, agentID, source, request)
 }
 
 // HostToolContext scopes a host-initiated operation to this session. It carries

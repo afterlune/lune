@@ -19,8 +19,9 @@ import (
 	modeladapters "github.com/afterlune/lune/adapters/model"
 	"github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
-	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/mcp"
+	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/internal/cli"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/modelauth"
@@ -423,7 +424,7 @@ func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, erro
 			if config.LeaseGuard == nil {
 				config.LeaseGuard = sqlStore
 			}
-			config.Extensions = append(config.Extensions, sqlStore.Extension())
+			config.ShutdownHooks = append(config.ShutdownHooks, sqlStore.ShutdownHook())
 		}
 	}
 	if config.CommandExecutor == nil && !config.AllowLocalCommand && os.Getenv("LUNE_ALLOW_LOCAL_COMMAND") != "1" {
@@ -468,7 +469,7 @@ func workspaceCoreConfig(workspace string, diagnostics io.Writer) (core.Config, 
 
 const progressNarrationInstructions = `During multi-step work, write 1-2 brief, factual sentences in the user's language before tool or command batches to state what you found and what you are about to do next. Skip narration for trivial single lookups or direct answers.`
 
-func hostPersonalInstructions(servers map[string]core.MCPServerConfig, includeNarration bool) string {
+func hostPersonalInstructions(servers map[string]mcp.ServerConfig, includeNarration bool) string {
 	memory := engram.Instructions(servers)
 	if !includeNarration {
 		return memory
@@ -477,6 +478,14 @@ func hostPersonalInstructions(servers map[string]core.MCPServerConfig, includeNa
 		return progressNarrationInstructions
 	}
 	return progressNarrationInstructions + "\n\n" + memory
+}
+
+func projectMCPServers(projectConfig core.ProjectConfig) map[string]mcp.ServerConfig {
+	servers, err := coding.MCPServersFromProject(projectConfig)
+	if err != nil {
+		return nil
+	}
+	return servers
 }
 
 func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig, includeNarration bool) core.Config {
@@ -506,14 +515,17 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 		Workspace:            workspace,
 		StateDir:             filepath.Join(workspace, ".lune"),
 		Logger:               slog.Default(),
-		PersonalInstructions: hostPersonalInstructions(projectConfig.MCPServers, includeNarration),
+		PersonalInstructions: hostPersonalInstructions(projectMCPServers(projectConfig), includeNarration),
 		SandboxHelperPath:    helperPath,
 		ProjectConfig:        &projectConfig,
 	}
 }
 
 func enableCoreIntegrations(client engram.MCPController, config core.Config, diagnostics io.Writer) {
-	if err := engram.EnsureEnabled(client, config.ProjectConfig.MCPServers); err != nil && diagnostics != nil {
+	if config.ProjectConfig == nil {
+		return
+	}
+	if err := engram.EnsureEnabled(client, projectMCPServers(*config.ProjectConfig)); err != nil && diagnostics != nil {
 		fmt.Fprintln(diagnostics, "warning: Engram MCP could not be connected; continuing without automatic memory. Check `/mcp list` or retry with `/mcp enable engram`.")
 	}
 }

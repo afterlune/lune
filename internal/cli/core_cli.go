@@ -32,7 +32,6 @@ type cliRuntime interface {
 	Interrupt(context.Context, string) (bool, error)
 	DiscardPaused(context.Context) (bool, error)
 	ResolveApprovalDecision(context.Context, string, publictool.ApprovalDecision) error
-	SetUserInteractionAvailable(bool)
 	ListCommands(context.Context) ([]core.CommandInfo, error)
 	ReadCommand(context.Context, string, core.CommandReadOptions) (core.CommandOutput, error)
 	StopCommand(context.Context, string) (core.CommandOutput, error)

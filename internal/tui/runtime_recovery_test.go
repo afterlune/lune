@@ -492,6 +492,7 @@ func TestActiveToolRecoveryDetailsAndShortcuts(t *testing.T) {
 		ToolName:     "run_command",
 		Arguments:    `{"command":"npm run build"}`,
 		ErrorOutput:  "Exit code 1\nSyntaxError: Unexpected token '<' in bundle.js\n  at build (compiler.js:42)",
+		RetryAllowed: true,
 		Selected:     0,
 	}
 
@@ -527,6 +528,23 @@ func TestActiveToolRecoveryDetailsAndShortcuts(t *testing.T) {
 	m.handleKeyPress(tea.KeyPressMsg{Code: 'k'})
 	if m.activeToolRecovery.Selected != 0 {
 		t.Errorf("expected Selected=0 after 'k', got %d", m.activeToolRecovery.Selected)
+	}
+
+	// Non-retryable tool recovery disables Retry and only offers Skip.
+	nonRetry := &ActiveToolRecovery{
+		InvocationID: "inv-no-retry",
+		CallID:       "call-no-retry",
+		ToolName:     "run_command",
+		Arguments:    `{"command":"deploy.sh"}`,
+		RetryAllowed: false,
+		Selected:     0,
+	}
+	nonRetryRendered := ansi.Strip(renderToolRecoveryPanel(nonRetry, 90))
+	if strings.Contains(nonRetryRendered, "Retry tool") || strings.Contains(nonRetryRendered, "R retry") {
+		t.Errorf("non-retryable modal unexpectedly offered retry: %s", nonRetryRendered)
+	}
+	if !strings.Contains(nonRetryRendered, "Skip and continue") || !strings.Contains(nonRetryRendered, "neither read-only nor declared idempotent") {
+		t.Errorf("non-retryable modal missing skip option or explanation: %s", nonRetryRendered)
 	}
 }
 

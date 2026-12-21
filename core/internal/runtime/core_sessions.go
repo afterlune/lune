@@ -216,7 +216,6 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 	if hub := c.removeEventHub(sessionID, nil); hub != nil {
 		hub.close()
 	}
-	delete(c.interactiveSessions, sessionID)
 	return nil
 }
 

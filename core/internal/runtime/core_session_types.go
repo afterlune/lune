@@ -7,46 +7,34 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-// RoleModel selects an existing profile, plus an optional context budget for
-// that role. Empty effort uses the provider default; nil budget fields inherit
-// the session override, the project default, and then the profile window.
-type RoleModel struct {
-	Profile              string   `json:"profile"`
-	Effort               string   `json:"effort,omitempty"`
-	ContextWindow        *int64   `json:"context_window,omitempty"`
-	AutoCompact          *bool    `json:"auto_compact,omitempty"`
-	AutoCompactThreshold *float64 `json:"auto_compact_threshold,omitempty"`
+// TurnSettingsIntent describes the turn context supplied to a
+// SessionSettingsResolver when resolving per-turn model and budget overrides.
+type TurnSettingsIntent struct {
+	PlanMode      bool
+	ModelOverride string
 }
 
-// OrchestratorSettings retains the last role choices even when disabled.
-type OrchestratorSettings struct {
-	Enabled     bool      `json:"enabled,omitempty"`
-	Planning    RoleModel `json:"planning"`
-	Execution   RoleModel `json:"execution"`
-	Subagent    RoleModel `json:"subagent"`
-	AutoExecute bool      `json:"auto_execute,omitempty"`
-}
-
-func (o OrchestratorSettings) Lead(plan bool) RoleModel {
-	if plan {
-		return o.Planning
-	}
-	return o.Execution
+// SessionSettingsResolver lets an orchestration extension validate opaque
+// SessionSettings.Extensions entries and resolve turn-level model and budget
+// overrides without embedding role topology types in core.
+type SessionSettingsResolver interface {
+	ValidateSessionSettings(settings SessionSettings, defaults ContextDefaults, profiles map[string]ModelOption) error
+	ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (resolved SessionSettings, enforceContextBudget bool, err error)
 }
 
 // SessionSettings contains per-session overrides. Nil context settings inherit
 // the project defaults; a running task keeps its resolved values in checkpoint.
 type SessionSettings struct {
-	PlanPermissionMode   string               `json:"plan_permission_mode,omitempty"`
-	Orchestrator         OrchestratorSettings `json:"orchestrator,omitzero"`
-	ModelProfile         string               `json:"model_profile"`
-	ReasoningEffort      string               `json:"reasoning_effort,omitempty"`
-	FastMode             bool                 `json:"fast_mode,omitempty"`
-	PermissionMode       string               `json:"permission_mode,omitempty"`
-	ContextWindow        *int64               `json:"context_window,omitempty"`
-	ReserveOutputTokens  *int64               `json:"reserve_output_tokens,omitempty"`
-	AutoCompact          *bool                `json:"auto_compact,omitempty"`
-	AutoCompactThreshold *float64             `json:"auto_compact_threshold,omitempty"`
+	PlanPermissionMode   string                     `json:"plan_permission_mode,omitempty"`
+	ModelProfile         string                     `json:"model_profile"`
+	ReasoningEffort      string                     `json:"reasoning_effort,omitempty"`
+	FastMode             bool                       `json:"fast_mode,omitempty"`
+	PermissionMode       string                     `json:"permission_mode,omitempty"`
+	ContextWindow        *int64                     `json:"context_window,omitempty"`
+	ReserveOutputTokens  *int64                     `json:"reserve_output_tokens,omitempty"`
+	AutoCompact          *bool                      `json:"auto_compact,omitempty"`
+	AutoCompactThreshold *float64                   `json:"auto_compact_threshold,omitempty"`
+	Extensions           map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 type taskSettings struct {

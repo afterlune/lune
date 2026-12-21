@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/internal/settings"
 )
@@ -58,10 +59,8 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 	}
 	m.replaceSessionBinding()
 	if m.runtime != nil {
-		// Stop interactive prompts on the outgoing runtime before closing it. A
-		// failed close must not abort the switch: the model would otherwise stay
+		// A failed close must not abort the switch: the model would otherwise stay
 		// bound to a closed runtime with no way back.
-		m.runtime.SetUserInteractionAvailable(false)
 		if err := m.runtime.Close(context.Background()); err != nil {
 			slog.Warn("close previous session runtime", "error", err)
 		}
@@ -76,7 +75,6 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 	m.loadSessionSnapshot(saved)
 	m.restoreRuntimeSnapshot(state)
 	m.applyPendingRequests(pending)
-	rt.SetUserInteractionAvailable(true)
 	m.updateLayout()
 	return nil
 }
@@ -234,7 +232,7 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, pro
 			if m.pendingPermission != "" {
 				settings.PermissionMode = string(m.pendingPermission)
 			}
-			settings.Orchestrator = m.orchestrator
+			_ = team.SetOrchestratorOnSession(settings, m.orchestrator)
 			settings.ReasoningEffort = effort
 			settings.FastMode = fast
 		}); err != nil {
@@ -388,6 +386,7 @@ func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
 				ToolName:     foundToolRecovery.Tool,
 				Arguments:    string(foundToolRecovery.Arguments),
 				ErrorOutput:  errOutput,
+				RetryAllowed: foundToolRecovery.RetryAllowed,
 				Selected:     0,
 			}
 		}

@@ -34,7 +34,6 @@ func TestSessionRuntimeEventLogStoresSafeProjectionAndReplays(t *testing.T) {
 	client.emit(Event{Kind: EventToolStarted, SessionID: saved.ID, Err: "private error",
 		Tool:         ToolCall{Name: "write_file", Arguments: json.RawMessage(`{"content":"private secret"}`)},
 		Approval:     &ApprovalRequest{ID: "approval", Tool: "write_file", Arguments: json.RawMessage(`{"path":"private approval"}`)},
-		Interaction:  &UserInteractionRequest{ID: "interaction", ServerName: "docs", Request: json.RawMessage(`{"prompt":"private interaction"}`)},
 		ToolRecovery: &ToolRecoveryRequest{InvocationID: "invocation", Arguments: json.RawMessage(`{"token":"private recovery"}`)},
 		Compaction:   &ContextCompactionDetails{Stage: "failed", Err: "private compaction error"},
 	})
@@ -55,7 +54,7 @@ func TestSessionRuntimeEventLogStoresSafeProjectionAndReplays(t *testing.T) {
 			t.Fatal("runtime events were not delivered")
 		}
 	}
-	if durable.Cursor == 0 || string(durable.Tool.Arguments) != "null" || durable.Err != "" || durable.Approval == nil || string(durable.Approval.Arguments) != "null" || durable.Interaction == nil || string(durable.Interaction.Request) != "null" || durable.ToolRecovery == nil || string(durable.ToolRecovery.Arguments) != "null" || durable.Compaction == nil || durable.Compaction.Err != "" {
+	if durable.Cursor == 0 || string(durable.Tool.Arguments) != "null" || durable.Err != "" || durable.Approval == nil || string(durable.Approval.Arguments) != "null" || durable.ToolRecovery == nil || string(durable.ToolRecovery.Arguments) != "null" || durable.Compaction == nil || durable.Compaction.Err != "" {
 		t.Fatalf("durable projection = %#v", durable)
 	}
 	if live.Cursor != 0 || live.Stream == nil || live.Stream.Delta != "live-only secret" {
@@ -65,7 +64,7 @@ func TestSessionRuntimeEventLogStoresSafeProjectionAndReplays(t *testing.T) {
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored events = %#v, error=%v", stored, err)
 	}
-	for _, private := range []string{"private secret", "private error", "private approval", "private interaction", "private recovery", "private compaction error", "live-only secret"} {
+	for _, private := range []string{"private secret", "private error", "private approval", "private recovery", "private compaction error", "live-only secret"} {
 		if strings.Contains(string(stored[0].Payload), private) {
 			t.Fatalf("unsafe event payload persisted: %s", stored[0].Payload)
 		}

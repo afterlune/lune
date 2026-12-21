@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -383,12 +384,22 @@ func TestHostProjectConfigSkipsWorkspaceConfigFile(t *testing.T) {
 	}
 	project.Runtime.ContextWindow = 32000
 	project.Attachments = core.ProjectAttachmentLimits{MaxFiles: 3}
-	project.MCPServers = map[string]core.MCPServerConfig{
-		"docs": {Transport: core.MCPTransportStdio, Command: "docs-mcp"},
+	project.Extensions = map[string]json.RawMessage{
+		"mcp": json.RawMessage(`{"docs":{"transport":"stdio","command":"docs-mcp"}}`),
+	}
+	// Standalone core.New must fail closed when an extension section has no validator.
+	if _, err := core.New(core.Config{
+		Workspace: workspace, StateDir: t.TempDir(), ProjectConfig: &project,
+		ModelProviders: map[string]model.Provider{"personal": &personalInstructionsProvider{}},
+	}); err == nil {
+		t.Fatal("expected Core.New to reject unhandled extension config section")
 	}
 	client, err := core.New(core.Config{
 		Workspace: workspace, StateDir: t.TempDir(), ProjectConfig: &project,
 		ModelProviders: map[string]model.Provider{"personal": &personalInstructionsProvider{}},
+		ExtensionConfigValidators: map[string]func(json.RawMessage) error{
+			"mcp": func(json.RawMessage) error { return nil },
+		},
 	})
 	if err != nil {
 		t.Fatalf("Core.New with host project config: %v", err)
@@ -396,5 +407,30 @@ func TestHostProjectConfigSkipsWorkspaceConfigFile(t *testing.T) {
 	defer client.Close(context.Background())
 	if limits := client.ProjectAttachmentLimits(); limits.MaxFiles != 3 {
 		t.Fatalf("attachment limits = %#v, want max files 3", limits)
+	}
+	if raw, ok := client.ExtensionConfig("mcp"); !ok || len(raw) == 0 {
+		t.Fatalf("ExtensionConfig(mcp) = (%q, %v)", raw, ok)
+	}
+}
+
+func TestPublicTypesAreOwnedByCorePackage(t *testing.T) {
+	const wantPkg = "github.com/afterlune/lune/core"
+	checks := []struct {
+		name string
+		typ  reflect.Type
+	}{
+		{"Core", reflect.TypeFor[core.Core]()},
+		{"SessionRuntime", reflect.TypeFor[core.SessionRuntime]()},
+		{"Config", reflect.TypeFor[core.Config]()},
+		{"ProjectConfig", reflect.TypeFor[core.ProjectConfig]()},
+		{"Session", reflect.TypeFor[core.Session]()},
+		{"SessionSettings", reflect.TypeFor[core.SessionSettings]()},
+		{"Event", reflect.TypeFor[core.Event]()},
+		{"PendingRequest", reflect.TypeFor[core.PendingRequest]()},
+	}
+	for _, check := range checks {
+		if got := check.typ.PkgPath(); got != wantPkg {
+			t.Errorf("%s.PkgPath() = %q, want %q", check.name, got, wantPkg)
+		}
 	}
 }

@@ -559,13 +559,13 @@ func (s *Store) MarkToolInvocationUnknown(ctx context.Context, runID, invocation
 	if status == storage.ToolInvocationUnknown {
 		return tx.Commit(ctx)
 	}
-	if status != storage.ToolInvocationRunning {
-		return fmt.Errorf("tool invocation is %q, not running", status)
+	if status != storage.ToolInvocationRunning && status != storage.ToolInvocationRetry {
+		return fmt.Errorf("tool invocation is %q, not running or awaiting retry", status)
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE tool_invocations SET status = $1, updated_at = $2
 		WHERE run_id = $3 AND invocation_id = $4 AND status = $5
-	`, storage.ToolInvocationUnknown, time.Now().UnixNano(), runID, invocationID, storage.ToolInvocationRunning); err != nil {
+	`, storage.ToolInvocationUnknown, time.Now().UnixNano(), runID, invocationID, status); err != nil {
 		return fmt.Errorf("mark tool invocation outcome unknown: %w", err)
 	}
 	return tx.Commit(ctx)

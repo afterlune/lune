@@ -118,7 +118,6 @@ func (s *Server) submitMessage(ctx context.Context, contextID, messageID string,
 	task := &managedTask{id: "lune-task-" + rand.Text(), contextID: sess.ID, sessionID: sess.ID,
 		messageID: messageID, inputHash: inputHash, state: "TASK_STATE_WORKING", runtime: rt, changed: make(chan struct{})}
 	cleanup := func() {
-		rt.SetUserInteractionAvailable(false)
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = rt.Close(cleanupCtx)
@@ -127,7 +126,6 @@ func (s *Server) submitMessage(ctx context.Context, contextID, messageID string,
 		cleanup()
 		return nil, err
 	}
-	rt.SetUserInteractionAvailable(true)
 	sub, err := rt.SubmitTurn(ctx, core.TurnRequest{Input: input}, core.StartIfIdle)
 	if err != nil {
 		cleanup()
@@ -185,9 +183,8 @@ func (s *Server) finishTask(t *managedTask, state, message string, data map[stri
 		return true
 	}
 	t.mu.Unlock()
-	// Release the old handle and its capability before admitting another task in
-	// the same session. Callers serialize finalization with opMu.
-	t.runtime.SetUserInteractionAvailable(false)
+	// Release the old handle before admitting another task in the same
+	// session. Callers serialize finalization with opMu.
 	cleanupCtx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
 	defer cancel()
 	if err := t.runtime.Close(cleanupCtx); err != nil {
@@ -303,10 +300,6 @@ func pendingID(p core.PendingRequest) string {
 		if p.ToolRecovery != nil {
 			return p.ToolRecovery.InvocationID
 		}
-	case core.PendingUserInteraction:
-		if p.Interaction != nil {
-			return p.Interaction.ID
-		}
 	}
 	return ""
 }
@@ -334,9 +327,7 @@ func (s *Server) parkTask(t *managedTask, p core.PendingRequest) error {
 	case core.PendingModelRecoveryRequest:
 		payload = map[string]any{"failure": p.ModelRecovery.Failure}
 	case core.PendingToolRecovery:
-		payload = map[string]any{"tool": p.ToolRecovery.Tool, "arguments": p.ToolRecovery.Arguments, "agent_id": p.ToolRecovery.AgentID}
-	case core.PendingUserInteraction:
-		payload = map[string]any{"server": p.Interaction.ServerName, "request": p.Interaction.Request}
+		payload = map[string]any{"tool": p.ToolRecovery.Tool, "arguments": p.ToolRecovery.Arguments, "agent_id": p.ToolRecovery.AgentID, "retry_allowed": p.ToolRecovery.RetryAllowed}
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -419,16 +410,6 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 		} else {
 			err = errors.New("unsupported external wait kind")
 		}
-	case core.PendingUserInteraction:
-		response, ok := data["response"]
-		if !ok {
-			return errors.New("response is required")
-		}
-		encoded, e := json.Marshal(response)
-		if e != nil {
-			return e
-		}
-		err = t.runtime.ResolveUserInteraction(p.Interaction.ID, encoded)
 	case core.PendingModelRecoveryRequest:
 		if decision == "cancel" {
 			return s.cancelTaskLocked(ctx, t)
@@ -597,7 +578,6 @@ func (s *Server) Close(ctx context.Context) error {
 			state, err := t.runtime.State(ctx)
 			if waitingForQuestion || (err == nil && state.Task.Status == core.TaskPaused) {
 				t.detached = true
-				t.runtime.SetUserInteractionAvailable(false)
 				closeErr = errors.Join(closeErr, t.runtime.Close(ctx))
 				t.opMu.Unlock()
 				continue

@@ -530,7 +530,6 @@ func (r *fakeCLIRuntime) DiscardPaused(context.Context) (bool, error) {
 	return true, nil
 }
 
-func (*fakeCLIRuntime) SetUserInteractionAvailable(bool) {}
 func (r *fakeCLIRuntime) ResolveApproval(id string, allowed bool) error {
 	if r.client.resolveErr != nil {
 		return r.client.resolveErr

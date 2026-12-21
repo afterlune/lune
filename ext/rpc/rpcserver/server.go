@@ -44,6 +44,14 @@ type MCPController interface {
 	ReadMCPResource(context.Context, *core.SessionRuntime, string, string) (*model.ResponseInput, error)
 }
 
+// MCPInteractionController exposes live-only (non-durable) MCP user
+// interaction management to the RPC server.
+type MCPInteractionController interface {
+	SetMCPInteractionAvailable(sessionID string, available bool)
+	PendingMCPInteractions(sessionID string) []mcp.InteractionRequest
+	ResolveMCPInteraction(sessionID, id string, response json.RawMessage) error
+}
+
 // CommandController exposes externalized background/foreground command
 // inspection and control to the RPC server.
 type CommandController interface {
@@ -125,6 +133,7 @@ type ServerOptions struct {
 	AllowedOrigins    []string
 	MaxPermissionMode core.PermissionMode
 	MCP               MCPController
+	MCPInteractions   MCPInteractionController
 	Commands          CommandController
 	AskUser           AskUserController
 	Goals             GoalController
@@ -133,6 +142,7 @@ type ServerOptions struct {
 type Server struct {
 	core                  *core.Core
 	mcp                   MCPController
+	mcpInteractions       MCPInteractionController
 	commands              CommandController
 	askUser               AskUserController
 	goals                 GoalController
@@ -185,15 +195,21 @@ func NewWithOptions(client *core.Core, token string, options ServerOptions) (*Se
 	if goalCtrl == nil {
 		goalCtrl = defaultGoalController{manager: goals.NewManager(client)}
 	}
+	mcpInteractions := options.MCPInteractions
+	if mcpInteractions == nil {
+		if ic, ok := options.MCP.(MCPInteractionController); ok {
+			mcpInteractions = ic
+		}
+	}
 	return &Server{
-		core: client, mcp: options.MCP, commands: options.Commands, askUser: askUser, goals: goalCtrl, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
+		core: client, mcp: options.MCP, mcpInteractions: mcpInteractions, commands: options.Commands, askUser: askUser, goals: goalCtrl, workspaceInfo: workspaceInfo, token: strings.TrimSpace(token), origins: append([]string(nil), options.AllowedOrigins...), maxPermissionMode: maxPermissionMode, initialPermissionMode: initialPermissionMode,
 		clients:             make(map[*websocket.Conn]context.CancelFunc),
 		interactiveSessions: make(map[string]int),
 	}, nil
 }
 
-func (s *Server) retainInteractiveSession(sessionID string, runtime *core.SessionRuntime) {
-	if s == nil || sessionID == "" || runtime == nil {
+func (s *Server) retainInteractiveSession(sessionID string) {
+	if s == nil || sessionID == "" {
 		return
 	}
 	s.mu.Lock()
@@ -203,13 +219,13 @@ func (s *Server) retainInteractiveSession(sessionID string, runtime *core.Sessio
 	s.interactiveSessions[sessionID]++
 	first := s.interactiveSessions[sessionID] == 1
 	s.mu.Unlock()
-	if first {
-		runtime.SetUserInteractionAvailable(true)
+	if first && s.mcpInteractions != nil {
+		s.mcpInteractions.SetMCPInteractionAvailable(sessionID, true)
 	}
 }
 
-func (s *Server) releaseInteractiveSession(sessionID string, runtime *core.SessionRuntime) {
-	if s == nil || sessionID == "" || runtime == nil {
+func (s *Server) releaseInteractiveSession(sessionID string) {
+	if s == nil || sessionID == "" {
 		return
 	}
 	s.mu.Lock()
@@ -221,8 +237,8 @@ func (s *Server) releaseInteractiveSession(sessionID string, runtime *core.Sessi
 		s.interactiveSessions[sessionID] = count - 1
 	}
 	s.mu.Unlock()
-	if last {
-		runtime.SetUserInteractionAvailable(false)
+	if last && s.mcpInteractions != nil {
+		s.mcpInteractions.SetMCPInteractionAvailable(sessionID, false)
 	}
 }
 
@@ -729,7 +745,7 @@ func applicationError(err error) *rpcError {
 		code = "model_retry_not_ready"
 	case errors.Is(err, core.ErrToolInvocationPersistence):
 		code = "tool_invocation_persistence"
-	case errors.Is(err, core.ErrUserInteractionUnsupported):
+	case errors.Is(err, mcp.ErrInteractionUnsupported):
 		code = "user_interaction_unsupported"
 	case errors.Is(err, mcp.ErrAuthorizationRequired):
 		code = "authorization_required"

@@ -156,7 +156,7 @@ func run(args []string) error {
 		cfg.SessionStore = sqlStore.Session()
 		cfg.GraphStore = sqlStore.Graph()
 		cfg.LeaseGuard = sqlStore
-		cfg.Extensions = append(cfg.Extensions, sqlStore.Extension())
+		cfg.ShutdownHooks = append(cfg.ShutdownHooks, sqlStore.ShutdownHook())
 	}
 	client, err := coding.New(coding.Config{Config: cfg})
 	if err != nil {
@@ -207,6 +207,9 @@ func loadServeProjectConfig(path string) (*core.ProjectConfig, error) {
 	}
 	if err := project.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid explicit serve config: %w", err)
+	}
+	if err := coding.ValidateProjectExtensions(project); err != nil {
+		return nil, fmt.Errorf("invalid explicit serve extensions: %w", err)
 	}
 	return &project, nil
 }

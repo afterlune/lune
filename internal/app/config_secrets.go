@@ -13,6 +13,7 @@ import (
 
 	"github.com/afterlune/lune/internal/settings"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/preset/coding"
 	"github.com/go-keyring/keyring"
 )
 
@@ -95,6 +96,9 @@ func prepareValidatedUserConfigWithKeyring(path string, document []byte, store p
 	}
 	if err := projectConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("validate project config: %w", err)
+	}
+	if err := coding.ValidateProjectExtensions(projectConfig); err != nil {
+		return nil, fmt.Errorf("validate project extensions: %w", err)
 	}
 	return persistPreparedUserConfig(path, preflight, store, diagnostics)
 }

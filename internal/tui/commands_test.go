@@ -311,6 +311,7 @@ func TestToolRecoveryModal(t *testing.T) {
 		CallID:       "call-1",
 		ToolName:     "run_command",
 		Arguments:    `{"command":"npm test"}`,
+		RetryAllowed: true,
 		Selected:     0,
 	}
 
