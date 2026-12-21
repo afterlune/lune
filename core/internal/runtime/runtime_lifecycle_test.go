@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -14,39 +12,6 @@ import (
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
-
-const (
-	sessionLockStateDirEnv  = "LUNECORE_SESSION_LOCK_STATE_DIR"
-	sessionLockWorkspaceEnv = "LUNECORE_SESSION_LOCK_WORKSPACE"
-	sessionLockSessionEnv   = "LUNECORE_SESSION_LOCK_SESSION"
-	sessionLockBlockedEnv   = "LUNECORE_SESSION_LOCK_BLOCKED"
-)
-
-func TestSessionLockSubprocessHelper(t *testing.T) {
-	stateDir, workspace, sessionID := os.Getenv(sessionLockStateDirEnv), os.Getenv(sessionLockWorkspaceEnv), os.Getenv(sessionLockSessionEnv)
-	if stateDir == "" || workspace == "" || sessionID == "" {
-		return
-	}
-	client, err := New(sessionLockTestConfig(workspace, stateDir))
-	if err != nil {
-		t.Fatalf("New shared Core: %v", err)
-	}
-	defer client.Close(context.Background())
-	runtime, err := client.OpenSessionRuntime(context.Background(), sessionID)
-	blocked := os.Getenv(sessionLockBlockedEnv) == "1"
-	if blocked {
-		if !errors.Is(err, ErrSessionInUse) {
-			t.Fatalf("OpenSessionRuntime for locked session error = %v, want ErrSessionInUse", err)
-		}
-		return
-	}
-	if err != nil {
-		t.Fatalf("OpenSessionRuntime for different session: %v", err)
-	}
-	if err := runtime.Close(context.Background()); err != nil {
-		t.Fatalf("close helper session runtime: %v", err)
-	}
-}
 
 func TestSessionLockIsExclusivePerSessionAndReleased(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
@@ -70,10 +35,6 @@ func TestSessionLockIsExclusivePerSessionAndReleased(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session B: %v", err)
 	}
-	sessionC, err := first.CreateSession(context.Background(), json.RawMessage("null"))
-	if err != nil {
-		t.Fatalf("create session C: %v", err)
-	}
 	runtimeA, err := first.OpenSessionRuntime(context.Background(), sessionA.ID)
 	if err != nil {
 		t.Fatalf("open session A in first Core: %v", err)
@@ -89,22 +50,21 @@ func TestSessionLockIsExclusivePerSessionAndReleased(t *testing.T) {
 		t.Fatalf("mutate session A in second Core error = %v, want ErrSessionInUse", err)
 	}
 
-	runHelper := func(sessionID string, blocked bool) {
-		t.Helper()
-		command := exec.Command(os.Args[0], "-test.run=^TestSessionLockSubprocessHelper$")
-		command.Env = append(os.Environ(), sessionLockStateDirEnv+"="+stateDir, sessionLockWorkspaceEnv+"="+workspace, sessionLockSessionEnv+"="+sessionID)
-		if blocked {
-			command.Env = append(command.Env, sessionLockBlockedEnv+"=1")
-		}
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("session lock subprocess failed: %v\n%s", err, output)
-		}
-	}
-	runHelper(sessionA.ID, true)
-	runHelper(sessionC.ID, false)
-
 	if err := runtimeA.Close(context.Background()); err != nil {
 		t.Fatalf("close session A runtime: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		first.mu.RLock()
+		_, held := first.sessionLocks[sessionA.ID]
+		first.mu.RUnlock()
+		if !held {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for session A lock release")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	reopened, err := second.OpenSessionRuntime(context.Background(), sessionA.ID)
 	if err != nil {

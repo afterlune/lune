@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/afterlune/lune/core/permissions"
 	"github.com/afterlune/lune/core/tool"
@@ -10,6 +11,18 @@ import (
 	"strings"
 	"testing"
 )
+
+type auditReadFileTool struct{}
+
+func (auditReadFileTool) Definition() tool.Definition {
+	return tool.Definition{
+		Name: "read_file", Description: "Audit test reader.",
+		Parameters: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}`),
+	}
+}
+func (auditReadFileTool) Run(context.Context, json.RawMessage) tool.Result {
+	return tool.Result{Output: "ok"}
+}
 
 type auditProfiles struct{ permissions.Default }
 
@@ -35,6 +48,7 @@ func TestAuditProviderRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
 	cfg.PermissionProvider = auditProfiles{}
+	cfg.Tools = []tool.Registration{{Tool: auditReadFileTool{}, Metadata: tool.Metadata{Category: tool.Category{Name: "files", Description: "Read workspace files."}, PermissionClass: tool.PermissionWorkspaceRead, ReadOnly: true, AlwaysVisible: true}}}
 	if err := os.WriteFile(filepath.Join(cfg.Workspace, "fixture.txt"), []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}

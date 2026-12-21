@@ -31,7 +31,7 @@ type queueFailureProvider struct {
 	respond func(context.Context, int, publicmodel.ModelRequest) (*publicmodel.ModelResponse, error)
 }
 
-func (p *queueFailureProvider) Name() string { return "queue-failure" }
+func (p *queueFailureProvider) Name() string { return "host" }
 
 func (p *queueFailureProvider) CreateResponse(ctx context.Context, req publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
 	return p.respond(ctx, 1, req)

@@ -127,14 +127,17 @@ func (s *SessionStore) ReplaceDataIfUnchanged(_ context.Context, id, workspace s
 	return true, nil
 }
 
-func (s *SessionStore) mutateSessionMapLocked(id, workspace string, touch bool, fn func(map[string]any) error) error {
+func (s *SessionStore) mutateSessionMapLocked(id, workspace string, touch bool, fn func(map[string]json.RawMessage) error) error {
 	sn, ok := s.sessions[id]
 	if !ok || sn.Workspace != workspace {
 		return storage.ErrNotFound
 	}
-	var m map[string]any
+	var m map[string]json.RawMessage
 	if err := json.Unmarshal(sn.Data, &m); err != nil {
 		return err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage)
 	}
 	if err := fn(m); err != nil {
 		return err
@@ -154,13 +157,21 @@ func (s *SessionStore) mutateSessionMapLocked(id, workspace string, touch bool, 
 func (s *SessionStore) UpdateTitle(_ context.Context, id, workspace, title string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]any) error { m["title"] = title; return nil })
+	raw, err := json.Marshal(title)
+	if err != nil {
+		return err
+	}
+	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error { m["title"] = raw; return nil })
 }
 
 func (s *SessionStore) SetArchived(_ context.Context, id, workspace string, archived bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]any) error { m["archived"] = archived; return nil })
+	raw, err := json.Marshal(archived)
+	if err != nil {
+		return err
+	}
+	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error { m["archived"] = raw; return nil })
 }
 
 func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, error) {
@@ -218,25 +229,25 @@ func (s *SessionStore) UpdateHistory(ctx context.Context, id, workspace string, 
 func (s *SessionStore) UpdateConversation(_ context.Context, id, workspace string, history, modelContext json.RawMessage, contextKey string, agentContext json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]any) error {
-		var h any
-		if err := json.Unmarshal(history, &h); err != nil {
-			return err
+	keyRaw, err := json.Marshal(contextKey)
+	if err != nil {
+		return err
+	}
+	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error {
+		if !json.Valid(history) {
+			return errors.New("history must be valid JSON")
 		}
-		m["history"] = h
-		var mc any
+		m["history"] = cloneRaw(history)
 		if len(modelContext) > 0 && json.Valid(modelContext) {
-			_ = json.Unmarshal(modelContext, &mc)
-		}
-		m["model_context"] = mc
-		m["model_context_key"] = contextKey
-		if len(agentContext) > 0 && json.Valid(agentContext) {
-			var ac any
-			if err := json.Unmarshal(agentContext, &ac); err == nil {
-				m["agent_context"] = ac
-			}
+			m["model_context"] = cloneRaw(modelContext)
 		} else {
-			m["agent_context"] = nil
+			m["model_context"] = json.RawMessage("null")
+		}
+		m["model_context_key"] = keyRaw
+		if len(agentContext) > 0 && json.Valid(agentContext) {
+			m["agent_context"] = cloneRaw(agentContext)
+		} else {
+			m["agent_context"] = json.RawMessage("null")
 		}
 		return nil
 	})
@@ -336,12 +347,11 @@ func (s *SessionStore) ListIDsPage(_ context.Context, workspace string, offset, 
 func (s *SessionStore) UpdateSettings(_ context.Context, id, workspace string, settings json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]any) error {
-		var v any
-		if err := json.Unmarshal(settings, &v); err != nil {
-			return err
+	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error {
+		if !json.Valid(settings) {
+			return errors.New("settings must be valid JSON")
 		}
-		m["settings"] = v
+		m["settings"] = cloneRaw(settings)
 		return nil
 	})
 }
@@ -354,13 +364,13 @@ var (
 	approvalGrantFieldGroup = []string{"approvals", "path_grants"}
 )
 
-func mutateFieldsInMap(m map[string]any, fields []string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
-	subset := make(map[string]any, len(fields))
+func mutateFieldsInMap(m map[string]json.RawMessage, fields []string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
+	subset := make(map[string]json.RawMessage, len(fields))
 	for _, f := range fields {
-		if v, ok := m[f]; ok {
-			subset[f] = v
+		if v, ok := m[f]; ok && len(v) > 0 {
+			subset[f] = cloneRaw(v)
 		} else {
-			subset[f] = nil
+			subset[f] = json.RawMessage("null")
 		}
 	}
 	raw, err := json.Marshal(subset)
@@ -371,12 +381,16 @@ func mutateFieldsInMap(m map[string]any, fields []string, mutate func(json.RawMe
 	if err != nil {
 		return err
 	}
-	var updated map[string]any
+	var updated map[string]json.RawMessage
 	if err := json.Unmarshal(next, &updated); err != nil {
 		return err
 	}
 	for _, f := range fields {
-		m[f] = updated[f]
+		if v, ok := updated[f]; ok && len(v) > 0 {
+			m[f] = cloneRaw(v)
+		} else {
+			m[f] = json.RawMessage("null")
+		}
 	}
 	return nil
 }
@@ -384,7 +398,7 @@ func mutateFieldsInMap(m map[string]any, fields []string, mutate func(json.RawMe
 func (s *SessionStore) mutateFields(id, workspace string, fields []string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.mutateSessionMapLocked(id, workspace, false, func(m map[string]any) error {
+	return s.mutateSessionMapLocked(id, workspace, false, func(m map[string]json.RawMessage) error {
 		return mutateFieldsInMap(m, fields, mutate)
 	})
 }
@@ -407,10 +421,37 @@ func (s *SessionStore) ModifyPathGrants(_ context.Context, id, workspace string,
 	return s.mutateFields(id, workspace, pathGrantFieldGroup, mutate)
 }
 
-func (s *SessionStore) ForkPausedTask(_ context.Context, _, _, _, forkSessionID, _, forkExecutionID, forkQueueID string, request, event json.RawMessage) error {
+func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID string, request, event json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	var copiedInv []storage.ToolInvocation
+	for _, inv := range s.invocations {
+		if inv.SessionID == sourceSessionID && inv.RunID == sourceRunID && inv.ExecutionID == sourceExecutionID {
+			cp := inv
+			cp.SessionID = forkSessionID
+			cp.RunID = forkRunID
+			cp.ExecutionID = forkExecutionID
+			cp.Arguments = cloneRaw(inv.Arguments)
+			cp.Output = cloneRaw(inv.Output)
+			copiedInv = append(copiedInv, cp)
+		}
+	}
+	for _, inv := range copiedInv {
+		s.invocations[invocationKey{inv.RunID, inv.InvocationID}] = inv
+	}
+	var copiedResume []*resumeEntry
+	for k, e := range s.resume {
+		if k.sessionID == sourceSessionID && k.runID == sourceRunID {
+			cp := *e
+			cp.input.RunID = forkRunID
+			cp.input.Payload = cloneBytes(e.input.Payload)
+			copiedResume = append(copiedResume, &cp)
+		}
+	}
+	for _, e := range copiedResume {
+		s.resume[resumeKey{forkSessionID, forkRunID, e.input.InvocationID, e.input.CallID}] = e
+	}
 	s.queue[forkSessionID] = append(s.queue[forkSessionID], storage.QueuedTurn{
 		SessionID: forkSessionID, QueueID: forkQueueID, Position: 1, ExecutionID: forkExecutionID,
 		Request: cloneRaw(request), Status: storage.QueuedTurnQueued, CreatedAt: now, UpdatedAt: now,
@@ -487,12 +528,12 @@ func (s *SessionStore) AdmitToolApproval(_ context.Context, sessionID, workspace
 		if !hasSession || sn.Workspace != workspace {
 			return false, storage.ErrNotFound
 		}
-		var m map[string]any
+		var m map[string]json.RawMessage
 		if err := json.Unmarshal(sn.Data, &m); err != nil {
 			return false, err
 		}
 		if m == nil {
-			m = make(map[string]any)
+			m = make(map[string]json.RawMessage)
 		}
 		if err := mutateFieldsInMap(m, approvalGrantFieldGroup, mutate); err != nil {
 			return false, err
@@ -770,22 +811,44 @@ func (s *SessionStore) PauseQueuedTurnWithReason(_ context.Context, sessionID, q
 }
 
 func (s *SessionStore) InjectQueuedTurn(_ context.Context, parent, child storage.QueuedTurn, updatedParent, event json.RawMessage) error {
+	if parent.SessionID == "" || parent.SessionID != child.SessionID || !json.Valid(updatedParent) || !json.Valid(event) {
+		return errors.New("invalid steering input")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	list := s.queue[parent.SessionID]
+	parentFound := false
+	childFound := false
+	for _, q := range list {
+		if q.ExecutionID == parent.ExecutionID && q.Status == storage.QueuedTurnActive && bytes.Equal(q.Request, parent.Request) {
+			parentFound = true
+		}
+		if q.QueueID == child.QueueID && q.ExecutionID == child.ExecutionID && q.Status == storage.QueuedTurnQueued && bytes.Equal(q.Request, child.Request) {
+			childFound = true
+		}
+	}
+	if !parentFound {
+		return errors.New("steering parent changed")
+	}
+	if !childFound {
+		return errors.New("steering input changed")
+	}
 	next := list[:0]
 	for _, q := range list {
-		if q.QueueID == child.QueueID {
+		if q.QueueID == child.QueueID && q.ExecutionID == child.ExecutionID {
 			continue
 		}
-		if q.QueueID == parent.QueueID {
+		if q.ExecutionID == parent.ExecutionID {
 			q.Request = cloneRaw(updatedParent)
 			q.UpdatedAt = now
 		}
 		next = append(next, q)
 	}
 	s.queue[parent.SessionID] = next
+	s.turnResults[commandKey{child.SessionID, child.ExecutionID}] = storage.TurnResult{
+		SessionID: child.SessionID, ExecutionID: child.ExecutionID, Status: "completed", UpdatedAt: now,
+	}
 	if len(event) > 0 {
 		s.appendEventLocked(parent.SessionID, event, now)
 	}
@@ -813,16 +876,12 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 		if !ok {
 			return 0, fmt.Errorf("session %q does not exist", sessionID)
 		}
-		var m map[string]any
+		var m map[string]json.RawMessage
 		if err := json.Unmarshal(sn.Data, &m); err != nil {
 			return 0, err
 		}
 		if m == nil {
-			m = make(map[string]any)
-		}
-		var h any
-		if err := json.Unmarshal(history, &h); err != nil {
-			return 0, err
+			m = make(map[string]json.RawMessage)
 		}
 		if len(agentContext) == 0 {
 			agentContext = json.RawMessage("null")
@@ -834,18 +893,14 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 			modelContext = json.RawMessage("null")
 			contextKey = ""
 		}
-		var mc, ac any
-		if err := json.Unmarshal(modelContext, &mc); err != nil {
+		keyRaw, err := json.Marshal(contextKey)
+		if err != nil {
 			return 0, err
 		}
-		if err := json.Unmarshal(agentContext, &ac); err != nil {
-			return 0, err
-		}
-		m["history"] = h
-		m["model_context"] = mc
-		m["model_context_key"] = contextKey
-		m["agent_context"] = ac
-		var err error
+		m["history"] = cloneRaw(history)
+		m["model_context"] = cloneRaw(modelContext)
+		m["model_context_key"] = keyRaw
+		m["agent_context"] = cloneRaw(agentContext)
 		encoded, err = json.Marshal(m)
 		if err != nil {
 			return 0, err
@@ -1102,6 +1157,9 @@ func (s *SessionStore) StartToolInvocation(_ context.Context, invocation storage
 	if existing, ok := s.invocations[k]; ok {
 		return existing, false, nil
 	}
+	if invocation.Status == "" {
+		invocation.Status = storage.ToolInvocationRunning
+	}
 	invocation.UpdatedAt = time.Now()
 	invocation.Arguments = cloneRaw(invocation.Arguments)
 	invocation.Output = cloneRaw(invocation.Output)
@@ -1136,7 +1194,7 @@ func (s *SessionStore) PendingToolInvocations(_ context.Context, sessionID, exec
 	var out []storage.ToolInvocation
 	for _, inv := range s.invocations {
 		if inv.SessionID == sessionID && (executionID == "" || inv.ExecutionID == executionID) &&
-			(inv.Status == storage.ToolInvocationRunning || inv.Status == storage.ToolInvocationUnknown || inv.Status == storage.ToolInvocationRetry) {
+			(inv.Status == storage.ToolInvocationRunning || inv.Status == storage.ToolInvocationUnknown) {
 			out = append(out, inv)
 		}
 	}
@@ -1179,17 +1237,24 @@ func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invoca
 }
 
 func (s *SessionStore) ResolveToolInvocation(_ context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error {
+	if resolution != storage.ToolInvocationRetry && resolution != storage.ToolInvocationSkipped {
+		return fmt.Errorf("unsupported tool invocation resolution %q", resolution)
+	}
+	if resolution == storage.ToolInvocationSkipped && !json.Valid(output) {
+		return errors.New("skipped tool invocation output must be valid JSON")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := invocationKey{runID, invocationID}
 	inv, ok := s.invocations[k]
-	if !ok || inv.SessionID != sessionID {
-		return storage.ErrNotFound
+	if !ok || inv.SessionID != sessionID || inv.Status != storage.ToolInvocationUnknown {
+		return errors.New("tool invocation is not awaiting recovery")
 	}
 	inv.Status = resolution
 	if len(output) > 0 {
 		inv.Output = cloneRaw(output)
 	}
+	inv.UpdatedAt = time.Now()
 	s.invocations[k] = inv
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,8 +21,16 @@ import (
 )
 
 type stubProtocolProvider struct {
-	name    string
-	baseURL string
+	name                string
+	protocol            string
+	baseURL             string
+	localCompactionOnly bool
+}
+
+func (p stubProtocolProvider) ProtocolCapabilities() publicmodel.ProtocolCapabilities {
+	return publicmodel.ProtocolCapabilities{
+		ServerCompaction: p.protocol == "responses" && !p.localCompactionOnly,
+	}
 }
 
 func (p stubProtocolProvider) Name() string { return p.name }
@@ -30,7 +39,7 @@ func (p stubProtocolProvider) isLocalHTTP() bool {
 	return strings.HasPrefix(p.baseURL, "http://127.0.0.1:") || strings.HasPrefix(p.baseURL, "http://localhost:")
 }
 
-func (p stubProtocolProvider) doPost(ctx context.Context, path string, req publicmodel.ModelRequest) (*publicmodel.ModelResponse, error) {
+func (p stubProtocolProvider) doPost(ctx context.Context, path string, req publicmodel.ModelRequest, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -52,24 +61,10 @@ func (p stubProtocolProvider) doPost(ctx context.Context, path string, req publi
 		return nil, fmt.Errorf("%s status %d", p.name, resp.StatusCode)
 	}
 	if strings.Contains(resp.Header.Get("Content-Type"), "text/event-stream") {
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
-		for scanner.Scan() {
-			line := scanner.Text()
-			if data, ok := strings.CutPrefix(line, "data: "); ok {
-				var envelope struct {
-					Type     string                     `json:"type"`
-					Response *publicmodel.ModelResponse `json:"response"`
-				}
-				if json.Unmarshal([]byte(data), &envelope) == nil && envelope.Response != nil {
-					return envelope.Response, nil
-				}
-			}
+		if p.protocol == "anthropic-messages" {
+			return p.readAnthropicSSE(resp.Body, req.Model, emit)
 		}
-		if err := scanner.Err(); err != nil {
-			return nil, err
-		}
-		return nil, io.EOF
+		return p.readResponsesSSE(resp.Body, emit)
 	}
 	var out publicmodel.ModelResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
@@ -78,14 +73,196 @@ func (p stubProtocolProvider) doPost(ctx context.Context, path string, req publi
 	return &out, nil
 }
 
+func (p stubProtocolProvider) readResponsesSSE(body io.Reader, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for scanner.Scan() {
+		line := scanner.Text()
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		var envelope struct {
+			Type        string                     `json:"type"`
+			ItemID      string                     `json:"item_id"`
+			OutputIndex *int                       `json:"output_index"`
+			Delta       string                     `json:"delta"`
+			Response    *publicmodel.ModelResponse `json:"response"`
+		}
+		if err := json.Unmarshal([]byte(data), &envelope); err != nil {
+			continue
+		}
+		switch envelope.Type {
+		case "response.output_text.delta":
+			if emit != nil {
+				if err := emit(publicmodel.ModelStreamEvent{
+					Type:        publicmodel.ModelStreamTextDelta,
+					ItemID:      envelope.ItemID,
+					OutputIndex: envelope.OutputIndex,
+					Delta:       envelope.Delta,
+				}); err != nil {
+					return nil, err
+				}
+			}
+		case "response.failed":
+			code := "stream_failed"
+			msg := "stream failed"
+			if envelope.Response != nil && envelope.Response.Error != nil {
+				if envelope.Response.Error.Code != "" {
+					code = envelope.Response.Error.Code
+				}
+				if envelope.Response.Error.Message != "" {
+					msg = envelope.Response.Error.Message
+				}
+			}
+			respErr := &publicmodel.ResponseError{Code: code, Message: msg}
+			if envelope.Response != nil && envelope.Response.Error != nil {
+				respErr = envelope.Response.Error
+			}
+			if emit != nil {
+				if err := emit(publicmodel.ModelStreamEvent{
+					Type:     publicmodel.ModelStreamFailed,
+					Response: envelope.Response,
+					Error:    respErr,
+				}); err != nil {
+					return nil, err
+				}
+			}
+			return nil, &publicmodel.RequestError{
+				Category: publicmodel.ErrorUnavailable,
+				Code:     code,
+				Cause:    errors.New(msg),
+			}
+		case "response.completed":
+			if envelope.Response != nil {
+				if emit != nil {
+					if err := emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: envelope.Response}); err != nil {
+						return nil, err
+					}
+				}
+				return envelope.Response, nil
+			}
+		default:
+			if envelope.Response != nil {
+				if emit != nil {
+					if err := emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: envelope.Response}); err != nil {
+						return nil, err
+					}
+				}
+				return envelope.Response, nil
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, io.EOF
+}
+
+func (p stubProtocolProvider) readAnthropicSSE(body io.Reader, defaultModel string, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	var id, modelName string
+	var text strings.Builder
+	var usage publicmodel.ResponseUsage
+	modelName = defaultModel
+	for scanner.Scan() {
+		line := scanner.Text()
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok {
+			continue
+		}
+		var env struct {
+			Type    string `json:"type"`
+			Message struct {
+				ID    string `json:"id"`
+				Model string `json:"model"`
+				Usage struct {
+					InputTokens int `json:"input_tokens"`
+				} `json:"usage"`
+			} `json:"message"`
+			Delta struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"delta"`
+			Usage struct {
+				OutputTokens int `json:"output_tokens"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(data), &env); err != nil {
+			continue
+		}
+		switch env.Type {
+		case "message_start":
+			id = env.Message.ID
+			if env.Message.Model != "" {
+				modelName = env.Message.Model
+			}
+			usage.InputTokens = int64(env.Message.Usage.InputTokens)
+		case "content_block_delta":
+			if env.Delta.Type == "text_delta" {
+				text.WriteString(env.Delta.Text)
+				if emit != nil {
+					idx := 0
+					if err := emit(publicmodel.ModelStreamEvent{
+						Type:        publicmodel.ModelStreamTextDelta,
+						ItemID:      id,
+						OutputIndex: &idx,
+						Delta:       env.Delta.Text,
+					}); err != nil {
+						return nil, err
+					}
+				}
+			}
+		case "message_delta":
+			usage.OutputTokens = int64(env.Usage.OutputTokens)
+		case "message_stop":
+			usage.TotalTokens = usage.InputTokens + usage.OutputTokens
+			reply := &publicmodel.ModelResponse{
+				ID:     id,
+				Status: "completed",
+				Model:  modelName,
+				Output: []publicmodel.ResponseOutputItem{
+					publicmodel.OutputMessage{
+						Role:    publicmodel.RoleAssistant,
+						Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: text.String()}},
+					},
+				},
+				Usage: usage,
+			}
+			if emit != nil {
+				if err := emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: reply}); err != nil {
+					return nil, err
+				}
+			}
+			return reply, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, io.EOF
+}
+
+func (p stubProtocolProvider) endpointPath() string {
+	if p.protocol == "anthropic-messages" {
+		return "/v1/messages"
+	}
+	return "/responses"
+}
+
 func (p stubProtocolProvider) CreateResponse(ctx context.Context, req publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
 	if p.isLocalHTTP() {
-		return p.doPost(ctx, "/responses", req)
+		return p.doPost(ctx, p.endpointPath(), req, nil)
 	}
 	return &publicmodel.ModelResponse{Status: "completed"}, nil
 }
 
 func (p stubProtocolProvider) StreamResponse(ctx context.Context, req publicmodel.ModelRequest, prof publicmodel.ModelProfile, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	if p.isLocalHTTP() {
+		req.Stream = true
+		return p.doPost(ctx, p.endpointPath(), req, emit)
+	}
 	reply, err := p.CreateResponse(ctx, req, prof)
 	if err == nil && emit != nil {
 		err = emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: reply})
@@ -95,7 +272,7 @@ func (p stubProtocolProvider) StreamResponse(ctx context.Context, req publicmode
 
 func (p stubProtocolProvider) CompactResponse(ctx context.Context, req publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
 	if p.isLocalHTTP() {
-		return p.doPost(ctx, "/responses/compact", req)
+		return p.doPost(ctx, "/responses/compact", req, nil)
 	}
 	return &publicmodel.ModelResponse{Status: "completed"}, nil
 }
@@ -109,7 +286,7 @@ func stubProtocolAdapter(protocol string) publicmodel.ProtocolAdapter {
 		Protocol:     protocol,
 		Capabilities: caps,
 		NewProvider: func(name string, cfg publicmodel.ProviderConfig) (publicmodel.Provider, error) {
-			return stubProtocolProvider{name: name, baseURL: cfg.BaseURL}, nil
+			return stubProtocolProvider{name: name, protocol: protocol, baseURL: cfg.BaseURL}, nil
 		},
 	}
 }
@@ -117,6 +294,7 @@ func stubProtocolAdapter(protocol string) publicmodel.ProtocolAdapter {
 type testStateDirStores struct {
 	sessions *storageMemory.SessionStore
 	graphs   *storageMemory.GraphStore
+	leases   *storageMemory.LeaseGuard
 }
 
 var (
@@ -136,6 +314,7 @@ func sharedStoresForStateDir(stateDir string) testStateDirStores {
 		stores = testStateDirStores{
 			sessions: storageMemory.NewSessionStore(),
 			graphs:   storageMemory.NewGraphStore(),
+			leases:   storageMemory.NewLeaseGuard(),
 		}
 		testStateStores[key] = stores
 	}
@@ -143,7 +322,7 @@ func sharedStoresForStateDir(stateDir string) testStateDirStores {
 }
 
 func New(config Config) (*Core, error) {
-	if config.StateDir != "" && (config.SessionStore == nil || config.GraphStore == nil) {
+	if config.StateDir != "" && (config.SessionStore == nil || config.GraphStore == nil || config.LeaseGuard == nil) {
 		stores := sharedStoresForStateDir(config.StateDir)
 		if config.SessionStore == nil {
 			config.SessionStore = stores.sessions
@@ -151,13 +330,15 @@ func New(config Config) (*Core, error) {
 		if config.GraphStore == nil {
 			config.GraphStore = stores.graphs
 		}
+		if config.LeaseGuard == nil {
+			config.LeaseGuard = stores.leases
+		}
 	}
 	return NewWithRegistry(config, func(_ string, opts ...tool.RegistryOptions) (*tool.Registry, error) {
-		var tools []tool.ToolRegistration
 		if len(opts) > 0 {
-			tools = opts[0].Tools
+			return tool.NewRegistryWithOptions(opts[0])
 		}
-		return tool.NewRegistry(tools...)
+		return tool.NewRegistry()
 	})
 }
 

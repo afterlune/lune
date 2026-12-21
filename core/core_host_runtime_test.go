@@ -10,6 +10,7 @@ import (
 
 	runtime "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage/memory"
 	"github.com/afterlune/lune/core/tool"
 )
 
@@ -62,9 +63,14 @@ func TestEmbeddedRuntimeApprovesHostToolAndReopensResult(t *testing.T) {
 	defer cancel()
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	provider := &hostProvider{}
-	config := runtime.Config{Workspace: workspace, StateDir: stateDir, ModelProviders: map[string]model.Provider{"host": provider}, ModelConfig: &model.Config{
-		DefaultProfile: "test", Profiles: map[string]model.ModelProfile{"test": {Provider: "host", Model: "test"}},
-	}}
+	config := runtime.Config{
+		Workspace: workspace, StateDir: stateDir,
+		SessionStore: memory.NewSessionStore(), GraphStore: memory.NewGraphStore(),
+		ModelProviders: map[string]model.Provider{"host": provider},
+		ModelConfig: &model.Config{
+			DefaultProfile: "test", Profiles: map[string]model.ModelProfile{"test": {Provider: "host", Model: "test"}},
+		},
+	}
 	core, err := runtime.New(config)
 	if err != nil {
 		t.Fatal(err)

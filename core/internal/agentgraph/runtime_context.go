@@ -40,7 +40,9 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 	systemPrompt := ""
 	previous := latestHostMessages(state.History.Items)
 	task := taskInstructions(state.Goal, state.PlanMode)
-	if !state.PlanMode && (strings.HasPrefix(state.HostContext, "Mode: Plan") || strings.HasPrefix(previous[runtimePrefix], "Mode: ")) {
+	if state.PlanMode {
+		task = joinContext("Mode: Plan", task)
+	} else if strings.HasPrefix(state.HostContext, "Mode: Plan") || strings.HasPrefix(previous[runtimePrefix], "Mode: ") {
 		task = joinContext("Mode: Normal", task)
 	}
 	if state.NoInteractiveDecisions {

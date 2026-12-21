@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +16,54 @@ import (
 
 	publicmodel "github.com/afterlune/lune/core/model"
 )
+
+type benchHTTPProvider struct {
+	name    string
+	baseURL string
+}
+
+func (p benchHTTPProvider) Name() string { return p.name }
+
+func (p benchHTTPProvider) CreateResponse(ctx context.Context, req publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.baseURL, "/")+"/responses", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		if data, ok := strings.CutPrefix(scanner.Text(), "data: "); ok {
+			var env struct {
+				Response *publicmodel.ModelResponse `json:"response"`
+			}
+			if json.Unmarshal([]byte(data), &env) == nil && env.Response != nil {
+				return env.Response, nil
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, io.EOF
+}
+
+func (p benchHTTPProvider) StreamResponse(ctx context.Context, req publicmodel.ModelRequest, prof publicmodel.ModelProfile, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
+	req.Stream = true
+	reply, err := p.CreateResponse(ctx, req, prof)
+	if err == nil && emit != nil {
+		err = emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: reply})
+	}
+	return reply, err
+}
 
 func TestRunBenchmarkUsesMeasuredCoreUsageWithoutExternalProvider(t *testing.T) {
 	requests := 0
@@ -58,7 +110,13 @@ func TestRunBenchmarkUsesMeasuredCoreUsageWithoutExternalProvider(t *testing.T) 
 		t.Fatal(err)
 	}
 	reportPath := filepath.Join(dir, "report.json")
-	if err := runBenchmark(configPath, casesPath, "primary", reportPath, 1); err != nil {
+	adapters := []publicmodel.ProtocolAdapter{{
+		Protocol: "responses",
+		NewProvider: func(name string, cfg publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+			return benchHTTPProvider{name: name, baseURL: cfg.BaseURL}, nil
+		},
+	}}
+	if err := runBenchmarkWithAdapters(configPath, casesPath, "primary", reportPath, 1, adapters); err != nil {
 		t.Fatalf("runBenchmark: %v", err)
 	}
 	data, err := os.ReadFile(reportPath)

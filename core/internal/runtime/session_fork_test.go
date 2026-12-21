@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
 )
 
 func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
@@ -34,6 +34,19 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	sourceRuntime, err := client.OpenSessionRuntime(ctx, source.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		client.mu.RLock()
+		draining := client.queueDraining[source.ID]
+		client.mu.RUnlock()
+		if !draining {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for source queue drain after pause")
+		}
+		time.Sleep(time.Millisecond)
 	}
 	var sourceQuestion ExternalWaitInfo
 	for _, request := range mustPendingRequests(t, sourceRuntime, ctx) {
@@ -116,8 +129,8 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil || forkResult.Status != TaskCompleted {
 		t.Fatalf("fork result = %#v, error=%v", forkResult, err)
 	}
-	if err := sourceRuntime.CompleteExternalWait(ctx, sourceQuestion.ID, ExternalWaitResult{Output: "yes"}); err != nil {
-		t.Fatalf("resolve source question: %v", err)
+	if _, err := sourceRuntime.Recover(ctx); err != nil {
+		t.Fatalf("recover source: %v", err)
 	}
 	sourceResult, err := sourceRuntime.WaitTurn(ctx, sourceQuestion.ExecutionID)
 	if err != nil || sourceResult.Status != TaskCompleted {

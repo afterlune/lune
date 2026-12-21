@@ -17,6 +17,13 @@ type publicToolAdapter struct {
 
 func (t publicToolAdapter) Definition() model.FunctionTool { return t.definition }
 
+func unwrapPublicTool(t Tool) any {
+	if adapter, ok := t.(publicToolAdapter); ok {
+		return adapter.inner
+	}
+	return t
+}
+
 func (t publicToolAdapter) ExecutionFingerprint() string {
 	identified, ok := t.inner.(interface{ ExecutionFingerprint() string })
 	if !ok {

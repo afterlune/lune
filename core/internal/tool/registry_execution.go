@@ -29,7 +29,7 @@ func (r *Registry) Run(ctx context.Context, name string, arguments json.RawMessa
 // optional tool-supplied implementation fingerprint.
 func (r *Registry) executionFingerprint(registeredTool Tool, mode PermissionMode) string {
 	fingerprint := ComputeExecutionFingerprint("", string(mode), executionShell(), nil, false)
-	if identified, ok := registeredTool.(publictool.FingerprintTool); ok {
+	if identified, ok := unwrapPublicTool(registeredTool).(publictool.FingerprintTool); ok {
 		if implementation := identified.ExecutionFingerprint(); implementation != "" {
 			fingerprint += ";implementation=" + implementation
 		}
@@ -92,12 +92,12 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	}
 	// An overridden built-in tool may reclaim calls for state it already owns
 	// (for example, a command ID started before an override activated).
-	if fallbackOwner, ok := fallbackTool.(publictool.FallbackOwnerTool); ok && fallbackOwner.OwnsCall(ctx, arguments) {
+	if fallbackOwner, ok := unwrapPublicTool(fallbackTool).(publictool.FallbackOwnerTool); ok && fallbackOwner.OwnsCall(ctx, arguments) {
 		registeredTool = fallbackTool
 	}
-	authTool, _ := registeredTool.(publictool.AuthorizableTool)
+	authTool, _ := unwrapPublicTool(registeredTool).(publictool.AuthorizableTool)
 	if authTool == nil {
-		if fallbackAuth, ok := fallbackTool.(publictool.AuthorizableTool); ok {
+		if fallbackAuth, ok := unwrapPublicTool(fallbackTool).(publictool.AuthorizableTool); ok {
 			authTool = fallbackAuth
 		}
 	}
@@ -171,7 +171,7 @@ func validStreamRead(t Tool, m model.ToolMetadata, args json.RawMessage) bool {
 	if m.PermissionClass != model.ToolPermissionWorkspaceRead || !m.ReadOnly {
 		return false
 	}
-	sr, ok := t.(publictool.StreamReadableTool)
+	sr, ok := unwrapPublicTool(t).(publictool.StreamReadableTool)
 	return ok && sr.ValidStreamRead(args)
 }
 
@@ -268,7 +268,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 	}
 	metadata, _ := r.ToolMetadata(call.Name)
 	skipBudget := false
-	if sb, ok := registeredTool.(publictool.SelfBudgetedTool); ok && sb.SelfBudgetsOutput() {
+	if sb, ok := unwrapPublicTool(registeredTool).(publictool.SelfBudgetedTool); ok && sb.SelfBudgetsOutput() {
 		skipBudget = true
 	}
 	execute := func() (model.InputFunctionCallOutput, error) {
@@ -387,7 +387,7 @@ func (r *Registry) IsConcurrencySafeCall(ctx context.Context, call model.OutputF
 	if len(args) > 0 && !json.Valid(args) {
 		return false
 	}
-	if classifier, ok := registeredTool.(publictool.ConcurrencySafeTool); ok {
+	if classifier, ok := unwrapPublicTool(registeredTool).(publictool.ConcurrencySafeTool); ok {
 		return safeInvokeConcurrencyClassifier(ctx, classifier, args)
 	}
 	return metadata.ReadOnly

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	publicmodel "github.com/afterlune/lune/core/model"
+	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type streamReadProvider struct {
@@ -45,7 +47,17 @@ func TestStreamReadDurableBeforeModelCompletion(t *testing.T) {
 	p := &streamReadProvider{scriptedHostProvider: &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
 		hostToolCallResponse("first", "read_file", `{"path":"a.txt"}`), hostTextResponse("done"),
 	}}, finished: make(chan struct{})}
-	client, err := New(testProtocolConfig(runtimeTestConfig(dir, t.TempDir(), p)))
+	cfg := testProtocolConfig(runtimeTestConfig(dir, t.TempDir(), p))
+	cfg.Tools = []publictool.Registration{{
+		Tool: &streamReadFileTool{workspace: dir},
+		Metadata: publictool.Metadata{
+			Category:        publictool.Category{Name: "files", Description: "Read files."},
+			PermissionClass: publictool.PermissionWorkspaceRead,
+			ReadOnly:        true,
+			AlwaysVisible:   true,
+		},
+	}}
+	client, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,4 +123,42 @@ func TestStreamReadDurableBeforeModelCompletion(t *testing.T) {
 			return
 		}
 	}
+}
+
+type streamReadFileTool struct {
+	workspace string
+}
+
+func (t *streamReadFileTool) Definition() publictool.Definition {
+	return publicmodel.FunctionTool{
+		Name:        "read_file",
+		Description: "Read a workspace file.",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`),
+	}
+}
+
+func (t *streamReadFileTool) IsConcurrencySafe(_ context.Context, _ json.RawMessage) bool {
+	return true
+}
+
+func (t *streamReadFileTool) ValidStreamRead(_ json.RawMessage) bool {
+	return true
+}
+
+func (t *streamReadFileTool) Run(_ context.Context, raw json.RawMessage) publictool.Result {
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return publictool.Result{Err: err}
+	}
+	target := args.Path
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(t.workspace, target)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return publictool.Result{Err: err}
+	}
+	return publictool.Result{Output: string(data)}
 }

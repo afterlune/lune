@@ -25,6 +25,10 @@ type benchmarkCase struct {
 }
 
 func runBenchmark(configPath, casesPath, profile, outputPath string, repeat int) error {
+	return runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath, repeat, nil)
+}
+
+func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string, repeat int, adapters []publicmodel.ProtocolAdapter) error {
 	project, err := projectconfig.Load(configPath)
 	if err != nil {
 		return err
@@ -62,7 +66,7 @@ func runBenchmark(configPath, casesPath, profile, outputPath string, repeat int)
 	}
 	for run := 1; run <= repeat; run++ {
 		for _, testCase := range cases {
-			result, err := runCase(configData, modelProfile, profile, protocol, testCase)
+			result, err := runCase(configData, modelProfile, profile, protocol, testCase, adapters)
 			if err != nil {
 				return fmt.Errorf("case %s run %d: %w", testCase.ID, run, err)
 			}
@@ -108,7 +112,7 @@ func validateCases(cases []benchmarkCase) error {
 	return nil
 }
 
-func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile, protocol string, testCase benchmarkCase) (caseReport, error) {
+func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile, protocol string, testCase benchmarkCase, adapters []publicmodel.ProtocolAdapter) (caseReport, error) {
 	workspace, err := os.MkdirTemp("", "lune-tokenbench-workspace-")
 	if err != nil {
 		return caseReport{}, err
@@ -135,7 +139,7 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 			return caseReport{}, err
 		}
 	}
-	client, err := core.New(core.Config{Workspace: workspace, StateDir: stateDir})
+	client, err := core.New(core.Config{Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters})
 	if err != nil {
 		return caseReport{}, err
 	}

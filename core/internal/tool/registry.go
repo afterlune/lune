@@ -20,16 +20,16 @@ import (
 
 // Registry stores tools by their function name.
 type Registry struct {
-	mu              sync.RWMutex
-	logger          *slog.Logger
-	tools           map[string]Tool
-	toolMetadata    map[string]model.ToolMetadata
-	definitions     map[string]model.FunctionTool
-	definitionOrder []string
-	categoryTools   map[string][]string
-	categories      map[string]model.ToolCategory
-	categoryOrder   []string
-	uncategorized   int
+	mu               sync.RWMutex
+	logger           *slog.Logger
+	tools            map[string]Tool
+	toolMetadata     map[string]model.ToolMetadata
+	definitions      map[string]model.FunctionTool
+	definitionOrder  []string
+	categoryTools    map[string][]string
+	categories       map[string]model.ToolCategory
+	categoryOrder    []string
+	uncategorized    int
 	groups           map[string][]string
 	overrideDefaults map[string]overrideDefaultTool
 	eventObserver    ToolEventObserver
@@ -122,6 +122,11 @@ type RegistryOptions struct {
 
 func NewRegistry(registrations ...ToolRegistration) (*Registry, error) {
 	return newRegistry(nil, registrations...)
+}
+
+// NewRegistryWithOptions constructs a Registry using opts.Logger and opts.Tools.
+func NewRegistryWithOptions(opts RegistryOptions) (*Registry, error) {
+	return newRegistry(opts.Logger, opts.Tools...)
 }
 
 func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Registry, error) {
@@ -585,7 +590,7 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 	disposition = permissionPolicy(resolved, metadata.PermissionClass)
 	if resolved == PermissionModeReadOnly && metadata.PermissionClass == model.ToolPermissionCommand {
 		r.mu.RLock()
-		cmd, ok := r.tools[name].(publictool.ReadOnlySandboxTool)
+		cmd, ok := unwrapPublicTool(r.tools[name]).(publictool.ReadOnlySandboxTool)
 		r.mu.RUnlock()
 		if !ok || !cmd.SupportsReadOnlySandbox() {
 			return false
@@ -687,11 +692,11 @@ func (r *Registry) SetCommandToolchainPaths(paths []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	type setter interface{ SetCommandToolchainPaths([]string) }
-	if cmd, ok := r.tools["command"].(setter); ok {
+	if cmd, ok := unwrapPublicTool(r.tools["command"]).(setter); ok {
 		cmd.SetCommandToolchainPaths(paths)
 	}
 	if original, ok := r.overrideDefaults["command"]; ok {
-		if cmd, ok := original.tool.(setter); ok {
+		if cmd, ok := unwrapPublicTool(original.tool).(setter); ok {
 			cmd.SetCommandToolchainPaths(paths)
 		}
 	}
@@ -703,7 +708,7 @@ func (r *Registry) CommandToolchainPaths() []string {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if cmd, ok := r.tools["command"].(interface{ CommandToolchainPaths() []string }); ok {
+	if cmd, ok := unwrapPublicTool(r.tools["command"]).(interface{ CommandToolchainPaths() []string }); ok {
 		return cmd.CommandToolchainPaths()
 	}
 	return nil
@@ -716,7 +721,7 @@ func (r *Registry) SetImageMaxBytes(limit int64) {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if img, ok := r.tools["read_image"].(interface{ SetMaxBytes(int64) }); ok {
+	if img, ok := unwrapPublicTool(r.tools["read_image"]).(interface{ SetMaxBytes(int64) }); ok {
 		img.SetMaxBytes(limit)
 	}
 }
@@ -731,7 +736,7 @@ func (r *Registry) SetCommandOutputMaxLines(limit int) {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if cmd, ok := r.tools["command"].(interface{ SetOutputMaxLines(int) }); ok {
+	if cmd, ok := unwrapPublicTool(r.tools["command"]).(interface{ SetOutputMaxLines(int) }); ok {
 		cmd.SetOutputMaxLines(limit)
 	}
 }
@@ -742,7 +747,7 @@ func (r *Registry) CommandOutputMaxLines() int {
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if cmd, ok := r.tools["command"].(interface{ GetOutputMaxLines() int }); ok {
+	if cmd, ok := unwrapPublicTool(r.tools["command"]).(interface{ GetOutputMaxLines() int }); ok {
 		return cmd.GetOutputMaxLines()
 	}
 	return 0

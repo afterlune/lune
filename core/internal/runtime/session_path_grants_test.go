@@ -27,7 +27,17 @@ func TestExternalSpillReadApprovalPersistsAndIsReusedByRuntime(t *testing.T) {
 		hostToolCallResponse("read-two", "read_file", `{"path":`+quoteSessionGrantPath(filepath.Join(external, "private.txt"))+`}`),
 		hostTextResponse("Second read complete."),
 	}}
-	client, err := New(runtimeTestConfig(workspace, stateDir, provider))
+	cfg := runtimeTestConfig(workspace, stateDir, provider)
+	cfg.Tools = []publictool.Registration{{
+		Tool: &testPathAccessReadFileTool{},
+		Metadata: publictool.Metadata{
+			Category:        publictool.Category{Name: "files", Description: "Workspace file tools."},
+			PermissionClass: publictool.PermissionWorkspaceRead,
+			ReadOnly:        true,
+			AlwaysVisible:   true,
+		},
+	}}
+	client, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,4 +293,45 @@ func canonicalTestDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+type testPathAccessReadFileTool struct{}
+
+func (t *testPathAccessReadFileTool) Definition() publictool.Definition {
+	return publicmodel.FunctionTool{
+		Name:        "read_file",
+		Description: "Read a file with path grant authorization.",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`),
+	}
+}
+
+func (t *testPathAccessReadFileTool) PrepareAuthorization(_ context.Context, raw json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return publictool.AuthorizationPrep{}, err
+	}
+	if !filepath.IsAbs(args.Path) {
+		return publictool.AuthorizationPrep{}, nil
+	}
+	return publictool.AuthorizationPrep{PathGrant: &publictool.PathGrant{Path: filepath.Dir(args.Path), Access: publictool.PathRead}}, nil
+}
+
+func (t *testPathAccessReadFileTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
+	return ctx, nil
+}
+
+func (t *testPathAccessReadFileTool) Run(_ context.Context, raw json.RawMessage) publictool.Result {
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return publictool.Result{Err: err}
+	}
+	data, err := os.ReadFile(args.Path)
+	if err != nil {
+		return publictool.Result{Err: err}
+	}
+	return publictool.Result{Output: string(data)}
 }

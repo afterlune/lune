@@ -1,4 +1,4 @@
-﻿package runtime
+package runtime
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	internaltool "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -69,7 +70,32 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 		alwaysVisible:   true,
 	}
 
-	core, err := newRuntimeTestCore(Config{
+	startupReadTool := &nativeOverrideTool{
+		name:            "read_file",
+		schema:          json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"}},"required":["path"]}`),
+		permissionClass: publictool.PermissionWorkspaceRead,
+		readOnly:        true,
+		alwaysVisible:   true,
+		fn: func(_ context.Context, args json.RawMessage) publictool.Result {
+			var payload struct {
+				Path string `json:"path"`
+			}
+			if err := json.Unmarshal(args, &payload); err != nil {
+				return publictool.Result{Err: err}
+			}
+			data, err := os.ReadFile(filepath.Join(workspace, payload.Path))
+			if err != nil {
+				return publictool.Result{Err: err}
+			}
+			return publictool.Result{Output: string(data)}
+		},
+	}
+
+	baseReadRegs, err := internaltool.StartupToolRegistrations([]publictool.Registration{startupReadTool.registration()})
+	if err != nil {
+		t.Fatalf("StartupToolRegistrations: %v", err)
+	}
+	core, err := NewWithRegistry(testProtocolConfig(Config{
 		Workspace: workspace,
 		StateDir:  t.TempDir(),
 		Tools:     []publictool.Registration{startupTool.registration()},
@@ -79,6 +105,19 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 			DefaultProfile: "host",
 		},
 		ModelProviders: map[string]publicmodel.Provider{"host": &scriptedHostProvider{}},
+	}), func(_ string, opts ...internaltool.RegistryOptions) (*internaltool.Registry, error) {
+		reg, err := internaltool.NewRegistry(baseReadRegs...)
+		if err != nil {
+			return nil, err
+		}
+		if len(opts) > 0 {
+			for _, r := range opts[0].Tools {
+				if err := reg.Register(r); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return reg, nil
 	})
 	if err != nil {
 		t.Fatalf("newRuntimeTestCore: %v", err)

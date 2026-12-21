@@ -140,13 +140,13 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	prefix := append([]model.InputItem(nil), state.History.Items...)
 	state.PlanMode = true
 	prepare()
-	if !reflect.DeepEqual(prefix, state.History.Items[:len(prefix)]) || countHostMessages(state.History) != 3 {
+	if !reflect.DeepEqual(prefix, state.History.Items[:len(prefix)]) || countHostMessages(state.History) != 2 {
 		t.Fatal("prefix changed or reminder repeated instructions")
 	}
 	state.PlanMode = false
 	prepare()
 	prepare()
-	if !strings.Contains(state.HostContext, "Mode: Normal") || countHostMessages(state.History) != 4 {
+	if !strings.Contains(state.HostContext, "Mode: Normal") || countHostMessages(state.History) != 3 {
 		t.Fatalf("unexpected exit: %s", mustMarshal(t, state.History))
 	}
 	for _, text := range []string{"new rule", "user preference", "Mode: Plan", "Mode: Normal"} {

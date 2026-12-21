@@ -89,11 +89,11 @@ const (
 )
 
 const (
-	PendingModelRecoveryRequest    = coreruntime.PendingModelRecoveryRequest
-	PendingApproval                = coreruntime.PendingApproval
-	PendingUserInteraction         = coreruntime.PendingUserInteraction
-	PendingToolRecovery        = coreruntime.PendingToolRecovery
-	PendingExternalWaitRequest = coreruntime.PendingExternalWaitRequest
+	PendingModelRecoveryRequest = coreruntime.PendingModelRecoveryRequest
+	PendingApproval             = coreruntime.PendingApproval
+	PendingUserInteraction      = coreruntime.PendingUserInteraction
+	PendingToolRecovery         = coreruntime.PendingToolRecovery
+	PendingExternalWaitRequest  = coreruntime.PendingExternalWaitRequest
 )
 
 const (
@@ -298,11 +298,10 @@ type UserInteractionRequest = coreruntime.UserInteractionRequest
 // and domain toolsets (for example preset/coding or ext/coding/tools).
 func New(config Config) (*Core, error) {
 	return coreruntime.NewWithRegistry(config, func(_ string, opts ...runtimetool.RegistryOptions) (*runtimetool.Registry, error) {
-		var tools []runtimetool.ToolRegistration
 		if len(opts) > 0 {
-			tools = opts[0].Tools
+			return runtimetool.NewRegistryWithOptions(opts[0])
 		}
-		return runtimetool.NewRegistry(tools...)
+		return runtimetool.NewRegistry()
 	})
 }
 
@@ -327,4 +326,3 @@ func ParseTaskInput(line string) (TaskInput, error) { return coreruntime.ParseTa
 func MigrateSessionPayload(data json.RawMessage) (json.RawMessage, error) {
 	return coreruntime.MigrateSessionPayload(data)
 }
-

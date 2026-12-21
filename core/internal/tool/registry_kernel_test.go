@@ -216,3 +216,110 @@ type staticDenyToApprovalPolicy struct{}
 func (staticDenyToApprovalPolicy) Authorize(context.Context, publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
 	return publictool.PermissionVerdict{Decision: publictool.PermissionRequireApproval}, nil
 }
+
+type hostOptionalIfacesTool struct {
+	name            string
+	streamSafe      bool
+	concurrencySafe bool
+	pathGrant       *publictool.PathGrant
+}
+
+func (t hostOptionalIfacesTool) Definition() publictool.Definition {
+	return publictool.Definition{
+		Name:        t.name,
+		Description: "Host tool with optional interfaces",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+	}
+}
+
+func (t hostOptionalIfacesTool) Run(context.Context, json.RawMessage) publictool.Result {
+	return publictool.Result{Output: "ok"}
+}
+
+func (t hostOptionalIfacesTool) PrepareAuthorization(context.Context, json.RawMessage, string, bool) (publictool.AuthorizationPrep, error) {
+	return publictool.AuthorizationPrep{PathGrant: t.pathGrant}, nil
+}
+
+func (t hostOptionalIfacesTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
+	return ctx, nil
+}
+
+func (t hostOptionalIfacesTool) ValidStreamRead(json.RawMessage) bool { return t.streamSafe }
+
+func (t hostOptionalIfacesTool) IsConcurrencySafe(context.Context, json.RawMessage) bool {
+	return t.concurrencySafe
+}
+
+type plainReadOnlyHostTool struct{ name string }
+
+func (t plainReadOnlyHostTool) Definition() publictool.Definition {
+	return publictool.Definition{
+		Name:        t.name,
+		Description: "Plain read-only host tool",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+	}
+}
+
+func (t plainReadOnlyHostTool) Run(context.Context, json.RawMessage) publictool.Result {
+	return publictool.Result{Output: "plain"}
+}
+
+func TestHostToolAdapterPreservesOptionalInterfaces(t *testing.T) {
+	grant := &publictool.PathGrant{Path: t.TempDir(), Access: publictool.PathRead}
+	hostRegs, err := HostToolRegistrations([]publictool.Registration{
+		{
+			Tool: hostOptionalIfacesTool{name: "host_read", streamSafe: true, concurrencySafe: false, pathGrant: grant},
+			Metadata: publictool.Metadata{
+				Category:        publictool.Category{Name: "files", Description: "Files"},
+				PermissionClass: publictool.PermissionWorkspaceRead,
+				ReadOnly:        true,
+				AlwaysVisible:   true,
+			},
+		},
+		{
+			Tool: plainReadOnlyHostTool{name: "plain_read"},
+			Metadata: publictool.Metadata{
+				Category:        publictool.Category{Name: "files", Description: "Files"},
+				PermissionClass: publictool.PermissionWorkspaceRead,
+				ReadOnly:        true,
+				AlwaysVisible:   true,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("HostToolRegistrations: %v", err)
+	}
+	reg, err := NewRegistry(hostRegs...)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	defer reg.Close()
+	if err := reg.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+
+	// AuthorizableTool must surface its PathGrant.
+	prepared, err := reg.prepareToolAuthorization(context.Background(), "host_read", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("prepareToolAuthorization: %v", err)
+	}
+	if prepared.pathGrant == nil || prepared.pathGrant.Path != grant.Path || prepared.pathGrant.Access != publictool.PathRead {
+		t.Fatalf("pathGrant = %#v, want %#v", prepared.pathGrant, grant)
+	}
+
+	// StreamReadableTool must be honored (validStreamRead returns true for host_read, false for plain_read).
+	if !validStreamRead(reg.tools["host_read"], reg.toolMetadata["host_read"], json.RawMessage(`{}`)) {
+		t.Fatal("expected host_read to satisfy StreamReadableTool")
+	}
+	if validStreamRead(reg.tools["plain_read"], reg.toolMetadata["plain_read"], json.RawMessage(`{}`)) {
+		t.Fatal("expected plain_read not to satisfy StreamReadableTool")
+	}
+
+	// ConcurrencySafeTool overrides Metadata.ReadOnly for host_read, while plain_read falls back to ReadOnly.
+	if reg.IsConcurrencySafeCall(context.Background(), model.OutputFunctionCall{Name: "host_read", Arguments: `{}`}) {
+		t.Fatal("host_read IsConcurrencySafe(false) was ignored")
+	}
+	if !reg.IsConcurrencySafeCall(context.Background(), model.OutputFunctionCall{Name: "plain_read", Arguments: `{}`}) {
+		t.Fatal("plain_read did not fall back to Metadata.ReadOnly=true")
+	}
+}

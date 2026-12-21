@@ -287,3 +287,105 @@ func TestCompleteQueuedTurnClearsStaleAndDuplicateContext(t *testing.T) {
 		t.Fatalf("expected empty model_context_key, got %#v", m["model_context_key"])
 	}
 }
+
+func TestLeaseGuardExclusivityAndRelease(t *testing.T) {
+	ctx := context.Background()
+	g := NewLeaseGuard()
+	l1, err := g.AcquireSession(ctx, "s1")
+	if err != nil {
+		t.Fatalf("AcquireSession s1: %v", err)
+	}
+	if _, err := g.AcquireSession(ctx, "s1"); !errors.Is(err, storage.ErrSessionInUse) {
+		t.Fatalf("re-acquire held session = %v, want ErrSessionInUse", err)
+	}
+	l2, err := g.AcquireSession(ctx, "s2")
+	if err != nil {
+		t.Fatalf("AcquireSession s2: %v", err)
+	}
+	if err := l1.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := l2.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	l3, err := g.AcquireSession(ctx, "s1")
+	if err != nil || l3.Epoch() <= l1.Epoch() {
+		t.Fatalf("re-acquire after release = (%v, %v)", l3, err)
+	}
+	_ = l3.Release(ctx)
+}
+
+func TestStartToolInvocationDefaultsToRunningAndForkCopiesReceipts(t *testing.T) {
+	ctx := context.Background()
+	s := NewSessionStore()
+	defer s.Close()
+
+	inv, inserted, err := s.StartToolInvocation(ctx, storage.ToolInvocation{
+		RunID: "r1", InvocationID: "inv1", SessionID: "s1", ExecutionID: "e1", AgentID: "lead", CallID: "c1", Name: "echo",
+	})
+	if err != nil || !inserted || inv.Status != storage.ToolInvocationRunning {
+		t.Fatalf("StartToolInvocation = (%#v, %t, %v)", inv, inserted, err)
+	}
+	if _, err := s.PutGraphResumeInput(ctx, "s1", storage.GraphResumeInput{
+		RunID: "r1", InvocationID: "inv1", CallID: "c1", Payload: []byte(`"ok"`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForkPausedTask(ctx, "s1", "r1", "e1", "s2", "r2", "e2", "q2", json.RawMessage(`{}`), json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	forkedInv, err := s.GetToolInvocation(ctx, "r2", "inv1")
+	if err != nil || forkedInv.SessionID != "s2" || forkedInv.ExecutionID != "e2" {
+		t.Fatalf("forked invocation = (%#v, %v)", forkedInv, err)
+	}
+	forkedInputs, err := s.GraphResumeInputs(ctx, "s2", "r2")
+	if err != nil || len(forkedInputs) != 1 || string(forkedInputs[0].Payload) != `"ok"` {
+		t.Fatalf("forked resume inputs = (%#v, %v)", forkedInputs, err)
+	}
+}
+
+func TestPendingToolInvocationsExcludesRetryAndInjectRecordsResult(t *testing.T) {
+	ctx := context.Background()
+	s := NewSessionStore()
+	defer s.Close()
+
+	if _, _, err := s.StartToolInvocation(ctx, storage.ToolInvocation{
+		RunID: "r1", InvocationID: "inv-retry", SessionID: "s1", ExecutionID: "e1", AgentID: "lead", CallID: "c1", Name: "echo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkToolInvocationUnknown(ctx, "r1", "inv-retry"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.PendingToolInvocations(ctx, "s1", "e1")
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending unknown = (%#v, %v), want 1", pending, err)
+	}
+	if err := s.ResolveToolInvocation(ctx, "s1", "r1", "inv-retry", storage.ToolInvocationRetry, nil); err != nil {
+		t.Fatalf("ResolveToolInvocation retry: %v", err)
+	}
+	pending, err = s.PendingToolInvocations(ctx, "s1", "e1")
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("pending after retry resolution = (%#v, %v), want 0", pending, err)
+	}
+
+	parent := storage.QueuedTurn{
+		SessionID: "s1", QueueID: "qp", ExecutionID: "ep", Status: storage.QueuedTurnActive, Request: json.RawMessage(`{"input":"p"}`),
+	}
+	child := storage.QueuedTurn{
+		SessionID: "s1", QueueID: "qc", ExecutionID: "ec", Status: storage.QueuedTurnQueued, Request: json.RawMessage(`{"input":"c"}`),
+	}
+	if _, _, err := s.EnqueueTurn(ctx, parent, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.EnqueueTurn(ctx, child, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InjectQueuedTurn(ctx, parent, child, json.RawMessage(`{"input":"p","injected":["c"]}`), json.RawMessage(`{"kind":"injected"}`)); err != nil {
+		t.Fatalf("InjectQueuedTurn: %v", err)
+	}
+	res, ok, err := s.TurnResult(ctx, "s1", "ec")
+	if err != nil || !ok || res.Status != "completed" {
+		t.Fatalf("TurnResult for injected child = (%#v, %t, %v), want completed", res, ok, err)
+	}
+}

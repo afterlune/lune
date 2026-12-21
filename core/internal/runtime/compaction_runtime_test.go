@@ -64,7 +64,7 @@ func TestAutomaticCompactionUsesStoredMeasuredInput(t *testing.T) {
 	provider.ServerCompaction = true
 	cfg.Models.Providers["vendor"] = provider
 	writeProjectSettingsConfig(t, workspace, cfg)
-	client := openSettingsCore(t, workspace, stateDir)
+	client := openLocalCompactionOnlyCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
 	session, err := client.CreateSession(context.Background(), json.RawMessage("null"))
 	if err != nil {
@@ -117,7 +117,7 @@ func TestCoreCompactReturnsResultAndEmitsEvents(t *testing.T) {
 	provider.ServerCompaction = true
 	cfg.Models.Providers["vendor"] = provider
 	writeProjectSettingsConfig(t, workspace, cfg)
-	client := openSettingsCore(t, workspace, stateDir)
+	client := openLocalCompactionOnlyCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
 
 	history := model.NewResponseInputItems(
@@ -219,8 +219,30 @@ func (p httpTestResponsesProvider) CompactResponse(ctx context.Context, req publ
 func openRemoteCompactionCore(t *testing.T, workspace, stateDir string) *Core {
 	t.Helper()
 	cfg := testProtocolConfig(Config{Workspace: workspace, StateDir: stateDir})
-	cfg.ProtocolAdapters[0].NewProvider = func(name string, p publicmodel.ProviderConfig) (publicmodel.Provider, error) {
-		return httpTestResponsesProvider{name: name, baseURL: p.BaseURL, client: http.DefaultClient}, nil
+	for i := range cfg.ProtocolAdapters {
+		if cfg.ProtocolAdapters[i].Protocol == "responses" {
+			cfg.ProtocolAdapters[i].NewProvider = func(name string, p publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+				return stubProtocolProvider{name: name, protocol: "responses", baseURL: p.BaseURL}, nil
+			}
+		}
+	}
+	client, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close(context.Background()) })
+	return client
+}
+
+func openLocalCompactionOnlyCore(t *testing.T, workspace, stateDir string) *Core {
+	t.Helper()
+	cfg := testProtocolConfig(Config{Workspace: workspace, StateDir: stateDir})
+	for i := range cfg.ProtocolAdapters {
+		if cfg.ProtocolAdapters[i].Protocol == "responses" {
+			cfg.ProtocolAdapters[i].NewProvider = func(name string, p publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+				return stubProtocolProvider{name: name, protocol: "responses", baseURL: p.BaseURL, localCompactionOnly: true}, nil
+			}
+		}
 	}
 	client, err := New(cfg)
 	if err != nil {
