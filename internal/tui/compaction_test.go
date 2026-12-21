@@ -288,7 +288,7 @@ func TestCompactionAutoNotices(t *testing.T) {
 func TestCompactionTitleAndPill(t *testing.T) {
 	m := newTUIModel(nil, nil, "session-title")
 	m.usage.compacting = true
-	if got := m.terminalStatePrefix(); got != "compacting · " {
+	if got := m.terminalStatePrefix(); got != "↻ " {
 		t.Fatalf("terminal prefix = %q", got)
 	}
 	m.usage.compactionStartedAt = time.Now().Add(-3 * time.Second)
@@ -296,7 +296,7 @@ func TestCompactionTitleAndPill(t *testing.T) {
 		t.Fatalf("scroll pill = %q", got)
 	}
 	m.run.running = true
-	if got := m.terminalStatePrefix(); got != "running · " {
+	if got := m.terminalStatePrefix(); got != "● " {
 		t.Fatalf("running must win over compacting in the title: %q", got)
 	}
 }

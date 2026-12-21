@@ -504,18 +504,18 @@ func (m *tuiModel) desiredTerminalTitle() string {
 	return m.terminalStatePrefix() + title + " | " + workspaceName
 }
 
-// terminalStatePrefix renders the task state as plain words for the terminal title.
+// terminalStatePrefix renders a compact task-state marker for the terminal title.
 // Decisions take precedence over running work because they block the task.
 func (m *tuiModel) terminalStatePrefix() string {
 	switch {
 	case m.needsUserDecision():
-		return "waiting · "
+		return "? "
 	case m.run.running:
-		return "running · "
+		return "● "
 	case m.usage.compacting:
-		return "compacting · "
+		return "↻ "
 	case m.hasPausedTask():
-		return "paused · "
+		return "Ⅱ "
 	}
 	return ""
 }
