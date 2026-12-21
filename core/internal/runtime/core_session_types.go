@@ -10,8 +10,15 @@ import (
 // TurnSettingsIntent describes the turn context supplied to a
 // SessionSettingsResolver when resolving per-turn model and budget overrides.
 type TurnSettingsIntent struct {
-	PlanMode      bool
 	ModelOverride string
+	ExecutionRole string
+	Extensions    map[string]json.RawMessage
+}
+
+type ResolvedTurnSettings struct {
+	SessionSettings      SessionSettings
+	EnforceContextBudget bool
+	Extensions           map[string]json.RawMessage
 }
 
 // SessionSettingsResolver lets an orchestration extension validate opaque
@@ -19,13 +26,12 @@ type TurnSettingsIntent struct {
 // overrides without embedding role topology types in core.
 type SessionSettingsResolver interface {
 	ValidateSessionSettings(settings SessionSettings, defaults ContextDefaults, profiles map[string]ModelOption) error
-	ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (resolved SessionSettings, enforceContextBudget bool, err error)
+	ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (ResolvedTurnSettings, error)
 }
 
 // SessionSettings contains per-session overrides. Nil context settings inherit
 // the project defaults; a running task keeps its resolved values in checkpoint.
 type SessionSettings struct {
-	PlanPermissionMode   string                     `json:"plan_permission_mode,omitempty"`
 	ModelProfile         string                     `json:"model_profile"`
 	ReasoningEffort      string                     `json:"reasoning_effort,omitempty"`
 	FastMode             bool                       `json:"fast_mode,omitempty"`

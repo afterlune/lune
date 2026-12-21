@@ -111,7 +111,7 @@ func TestExplicitTurnPermissionsArePinnedWithoutChangingCore(t *testing.T) {
 	}
 }
 
-func TestPlanPreservesExplicitPermissions(t *testing.T) {
+func TestExtensionTurnsPreserveExplicitPermissions(t *testing.T) {
 	for _, mode := range []PermissionMode{"", PermissionReadOnly, PermissionWorkspace, PermissionFullAccess} {
 		t.Run(string(mode), func(t *testing.T) {
 			provider := &barrierHostProvider{entered: make(chan string, 1), release: make(chan struct{}, 1)}
@@ -124,7 +124,7 @@ func TestPlanPreservesExplicitPermissions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			submission, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "plan"), PlanMode: true, PermissionMode: mode}, StartIfIdle)
+			submission, err := runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "extension"), Extensions: map[string]json.RawMessage{"custom": json.RawMessage(`{"active":true}`)}, PermissionMode: mode}, StartIfIdle)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -141,10 +141,10 @@ func TestPlanPreservesExplicitPermissions(t *testing.T) {
 			if wantMode == "" {
 				wantMode = client.PermissionMode()
 			}
-			if stored.PermissionOverride != string(wantMode) || !stored.PlanMode {
+			if stored.PermissionOverride != string(wantMode) || string(stored.Extensions["custom"]) != `{"active":true}` {
 				provider.release <- struct{}{}
 				_, _ = runtime.WaitTurn(context.Background(), submission.ExecutionID)
-				t.Fatalf("Plan permission=%q, PlanMode=%t; want %q and true", stored.PermissionOverride, stored.PlanMode, wantMode)
+				t.Fatalf("permission=%q extensions=%#v; want %q and opaque state", stored.PermissionOverride, stored.Extensions, wantMode)
 			}
 			provider.release <- struct{}{}
 			if _, err = runtime.WaitTurn(context.Background(), submission.ExecutionID); err != nil {
@@ -190,10 +190,8 @@ func TestInvalidExplicitPermissionIsRejectedBeforeAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, plan := range []bool{false, true} {
-		if _, err = runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "invalid"), PermissionMode: "invalid", PlanMode: plan}, StartIfIdle); err == nil {
-			t.Fatal("accepted invalid permission")
-		}
+	if _, err = runtime.SubmitTurn(context.Background(), TurnRequest{Input: mustSettingsTaskInput(t, "invalid"), PermissionMode: "invalid"}, StartIfIdle); err == nil {
+		t.Fatal("accepted invalid permission")
 	}
 	state, err := runtime.State(context.Background())
 	if err != nil || len(state.Queue) > 0 {

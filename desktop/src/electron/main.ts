@@ -586,7 +586,6 @@ async function openRuntime(options: DesktopConnectionOptions): Promise<unknown> 
     const permissionMode = settings.workspacePermissionMode(options.workspace)
     const child = spawn(binary, [
       'stdio', '--config-stdin', '--workspace', options.workspace,
-      '--state-dir', join(options.workspace, '.lune'),
       '--sandbox-helper', helper,
       '--permission-mode', permissionMode,
     ], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env } })

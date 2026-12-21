@@ -10,6 +10,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/askuser"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
 )
 
@@ -227,7 +228,11 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, pro
 	if effort != "" || fast || m.orchestrator.Planning.Profile != "" || m.pendingPermission != "" || m.pendingPlanPermission != "" {
 		if err := m.applySessionSettings(ctx, sessionID, func(settings *core.SessionSettings) {
 			if m.pendingPlanPermission != "" {
-				settings.PlanPermissionMode = string(m.pendingPlanPermission)
+				var err error
+				settings.Extensions, err = workflowplan.SetPreferredPermissionMode(settings.Extensions, m.pendingPlanPermission)
+				if err != nil {
+					return
+				}
 			}
 			if m.pendingPermission != "" {
 				settings.PermissionMode = string(m.pendingPermission)

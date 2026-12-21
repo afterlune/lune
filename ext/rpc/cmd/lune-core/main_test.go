@@ -27,11 +27,12 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/adapters/model/responses"
+	core "github.com/afterlune/lune/core"
+	publicmodel "github.com/afterlune/lune/core/model"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/rpc/rpcserver"
-	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/coder/websocket"
 )
 
@@ -236,9 +237,20 @@ func buildStandalone(t *testing.T) string {
 	return path
 }
 
-func startStdioChild(t *testing.T, binary, workspace, stateDir string) *stdioChild {
+func TestStandaloneRejectsWorkspaceStateDirOverride(t *testing.T) {
+	binary := buildStandalone(t)
+	workspace := t.TempDir()
+	command := exec.Command(binary, "stdio", "--workspace", workspace, "--state-dir", filepath.Join(workspace, ".lune"))
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	if err := command.Run(); err == nil || !strings.Contains(stderr.String(), "--state-dir cannot be combined with --workspace") {
+		t.Fatalf("error=%v stderr=%q", err, stderr.String())
+	}
+}
+
+func startStdioChild(t *testing.T, binary, workspace string, config json.RawMessage) *stdioChild {
 	t.Helper()
-	command := exec.Command(binary, "stdio", "--workspace", workspace, "--state-dir", stateDir)
+	command := exec.Command(binary, "stdio", "--config-stdin", "--workspace", workspace)
 	input, err := command.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -250,6 +262,9 @@ func startStdioChild(t *testing.T, binary, workspace, stateDir string) *stdioChi
 	child := &stdioChild{command: command, input: input, output: bufio.NewReader(output)}
 	command.Stderr = &child.stderr
 	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := input.Write(append(append([]byte(nil), config...), '\n')); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -345,7 +360,9 @@ func (c *stdioChild) kill(t *testing.T) {
 
 func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 	binary := buildStandalone(t)
-	workspace, stateDir := t.TempDir(), t.TempDir()
+	workspace, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	project := core.ProjectConfig{
 		Models: publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses", BaseURL: "https://fixture.invalid", APIKey: "fixture"}},
@@ -358,10 +375,7 @@ func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "config.json"), configData, 0600); err != nil {
-		t.Fatal(err)
-	}
-	first := startStdioChild(t, binary, workspace, stateDir)
+	first := startStdioChild(t, binary, workspace, configData)
 	var hello struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
@@ -377,7 +391,7 @@ func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 		t.Fatal("session.create returned an empty ID")
 	}
 
-	second := exec.Command(binary, "stdio", "--workspace", workspace, "--state-dir", stateDir)
+	second := exec.Command(binary, "stdio", "--workspace", workspace)
 	second.Stdin = bytes.NewReader(nil)
 	var secondStdout, secondStderr bytes.Buffer
 	second.Stdout, second.Stderr = &secondStdout, &secondStderr
@@ -386,7 +400,7 @@ func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 	}
 
 	first.stop(t)
-	restarted := startStdioChild(t, binary, workspace, stateDir)
+	restarted := startStdioChild(t, binary, workspace, configData)
 	var sessions []struct {
 		ID string `json:"id"`
 	}
@@ -396,13 +410,13 @@ func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 	}
 	restarted.stop(t)
 
-	forced := startStdioChild(t, binary, workspace, stateDir)
+	forced := startStdioChild(t, binary, workspace, configData)
 	var secondSaved struct {
 		ID string `json:"id"`
 	}
 	forced.call(t, 1, "session.create", map[string]any{}, &secondSaved)
 	forced.kill(t)
-	afterKill := startStdioChild(t, binary, workspace, stateDir)
+	afterKill := startStdioChild(t, binary, workspace, configData)
 	var afterKillSessions []struct {
 		ID string `json:"id"`
 	}
@@ -412,6 +426,10 @@ func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 	}
 	afterKill.stop(t)
 
+	stateDir, err := codingworkspace.StateDir(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(stateDir); err != nil {
 		t.Fatalf("state directory after process restart: %v", err)
 	}
@@ -444,7 +462,9 @@ func TestStdioEOFPreservesActiveTurnBeforeJoiningRequests(t *testing.T) {
 	}))
 	defer modelServer.Close()
 
-	workspace, stateDir := t.TempDir(), t.TempDir()
+	workspace, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	project := core.ProjectConfig{
 		Models: publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses", BaseURL: modelServer.URL, APIKey: "fixture"}},
@@ -457,11 +477,7 @@ func TestStdioEOFPreservesActiveTurnBeforeJoiningRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "config.json"), configData, 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	first := startStdioChild(t, binary, workspace, stateDir)
+	first := startStdioChild(t, binary, workspace, configData)
 	var saved struct {
 		ID string `json:"id"`
 	}
@@ -510,7 +526,7 @@ func TestStdioEOFPreservesActiveTurnBeforeJoiningRequests(t *testing.T) {
 		t.Fatal("stdio EOF did not cancel the active model request")
 	}
 
-	reopened := startStdioChild(t, binary, workspace, stateDir)
+	reopened := startStdioChild(t, binary, workspace, configData)
 	var state struct {
 		Task struct {
 			Status      string `json:"status"`
@@ -609,14 +625,15 @@ func runPythonStdioExample(t *testing.T, binary string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "config.json"), configData, 0600); err != nil {
+	configPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(configPath, configData, 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	script := filepath.Join("..", "..", "..", "..", "core", "examples", "runtime_stdio.py")
 	command := exec.CommandContext(ctx, python, script, binary, workspace,
-		"Ask which environment to use before responding.", "--answer", "local")
+		"Ask which environment to use before responding.", "--config", configPath, "--answer", "local")
 	output, err := command.Output()
 	if err != nil {
 		t.Fatalf("run Python stdio example: %v\n%s", err, output)

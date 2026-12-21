@@ -1,4 +1,4 @@
-package permissions
+package tools
 
 import "regexp"
 
@@ -49,6 +49,26 @@ var destructiveConfirmCommandPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bkubectl\s+delete\b[^;&|]*\b(?:pvc|pv|persistentvolumeclaim|persistentvolumeclaims|persistentvolume|persistentvolumes|namespace|namespaces|ns|statefulset|statefulsets|sts|deployment|deployments|deploy|all)\b`),
 }
 
+type commandRiskPolicy interface {
+	ExtremeDangerCommandReason(string) string
+	DestructiveConfirmReason(string) string
+	HighRiskCommandReason(string) string
+}
+
+type defaultCommandPolicy struct{}
+
+func (defaultCommandPolicy) ExtremeDangerCommandReason(command string) string {
+	return ExtremeDangerCommandReason(command)
+}
+
+func (defaultCommandPolicy) DestructiveConfirmReason(command string) string {
+	return DestructiveConfirmReason(command)
+}
+
+func (defaultCommandPolicy) HighRiskCommandReason(command string) string {
+	return HighRiskCommandReason(command)
+}
+
 func DestructiveConfirmReason(command string) string {
 	for _, pattern := range destructiveConfirmCommandPatterns {
 		if pattern.MatchString(command) {
@@ -75,14 +95,3 @@ func ExtremeDangerCommandReason(command string) string {
 	}
 	return ""
 }
-
-// CommandPolicy optionally supplies preflight and noninteractive command checks.
-type CommandPolicy interface {
-	ExtremeDangerCommandReason(string) string
-	DestructiveConfirmReason(string) string
-	HighRiskCommandReason(string) string
-}
-
-func (Default) ExtremeDangerCommandReason(s string) string { return ExtremeDangerCommandReason(s) }
-func (Default) DestructiveConfirmReason(s string) string   { return DestructiveConfirmReason(s) }
-func (Default) HighRiskCommandReason(s string) string      { return HighRiskCommandReason(s) }

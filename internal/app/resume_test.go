@@ -246,7 +246,7 @@ func TestSymlinkWorkspaceSharesSessionsWithRealPath(t *testing.T) {
 	}
 }
 
-func TestRecreatedWorkspaceRejectsOldSessionUntilRebound(t *testing.T) {
+func TestRecreatedWorkspaceKeepsOldSessionInspectableUntilRebound(t *testing.T) {
 	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"http://127.0.0.1:1","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test"}},"defaultProfile":"primary"},"runtime":{}}`)
 	ctx := context.Background()
 	parent := t.TempDir()
@@ -284,9 +284,18 @@ func TestRecreatedWorkspaceRejectsOldSessionUntilRebound(t *testing.T) {
 	}
 	defer recreated.Close(ctx)
 
-	// Same SQLite database is used, so the old session is still visible and fails closed until rebound.
-	if _, err := recreated.OpenSessionRuntime(ctx, oldSess.ID); !errors.Is(err, core.ErrWorkspaceIdentityMismatch) {
-		t.Fatalf("OpenSessionRuntime on recreated workspace = %v, want ErrWorkspaceIdentityMismatch", err)
+	// Same SQLite database is used, so the old session remains inspectable but cannot run until rebound.
+	if staleRuntime, err := recreated.OpenSessionRuntime(ctx, oldSess.ID); err != nil {
+		t.Fatalf("OpenSessionRuntime on recreated workspace = %v, want inspection access", err)
+	} else {
+		_ = staleRuntime.Close(ctx)
+	}
+	input, err := core.NewTaskInput("must not run before rebind")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recreated.RunTask(ctx, core.TaskRequest{SessionID: oldSess.ID, Input: input}); !errors.Is(err, core.ErrWorkspaceIdentityMismatch) {
+		t.Fatalf("RunTask on recreated workspace = %v, want ErrWorkspaceIdentityMismatch", err)
 	}
 	newSess, err := recreated.CreateSession(ctx, nil)
 	if err != nil {

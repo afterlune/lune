@@ -249,16 +249,16 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		}
 	}
 
+	helperPath := findSandboxHelper()
 	coreCfg := core.Config{
 		Workspace:            canonical,
 		StateDir:             stateDir,
 		ExclusiveState:       !s.sharedState,
 		Logger:               slog.Default(),
 		PersonalInstructions: hostPersonalInstructions(projectMCPServers(projectConfig), true),
-		SandboxHelperPath:    findSandboxHelper(),
 		ProjectConfig:        &projectConfig,
 		ProtocolAdapters:     modeladapters.Adapters(),
-		CommandExecutor:      sandboxexec.SandboxedCommandExecutor{HelperPath: findSandboxHelper()},
+		CommandExecutor:      sandboxexec.SandboxedCommandExecutor{HelperPath: helperPath},
 		Require:              map[string][]core.Capability{"exec.command": {"sandbox-policy"}},
 	}
 	newCore := s.newCore
@@ -280,6 +280,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		mcpRT, err = coding.New(coding.Config{
 			Config:                coreCfg,
 			CommandToolchainPaths: toolchainRoots,
+			SandboxHelperPath:     helperPath,
 		})
 		if err != nil {
 			_ = sqlStore.Close()

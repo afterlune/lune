@@ -127,7 +127,6 @@ func toInternalExecutionOptionsSlice(opts []ExecutionOptions) []coreruntime.Exec
 
 func toInternalSessionSettings(s SessionSettings) coreruntime.SessionSettings {
 	return coreruntime.SessionSettings{
-		PlanPermissionMode:   s.PlanPermissionMode,
 		ModelProfile:         s.ModelProfile,
 		ReasoningEffort:      s.ReasoningEffort,
 		FastMode:             s.FastMode,
@@ -142,7 +141,6 @@ func toInternalSessionSettings(s SessionSettings) coreruntime.SessionSettings {
 
 func fromInternalSessionSettings(s coreruntime.SessionSettings) SessionSettings {
 	return SessionSettings{
-		PlanPermissionMode:   s.PlanPermissionMode,
 		ModelProfile:         s.ModelProfile,
 		ReasoningEffort:      s.ReasoningEffort,
 		FastMode:             s.FastMode,
@@ -485,8 +483,7 @@ func toInternalTurnRequest(r TurnRequest) coreruntime.TurnRequest {
 		Model:                  r.Model,
 		MaxToolRounds:          r.MaxToolRounds,
 		Execution:              toInternalExecutionOptions(r.Execution),
-		PlanMode:               r.PlanMode,
-		PlanAuthorization:      r.PlanAuthorization,
+		Extensions:             cloneRawMap(r.Extensions),
 		NoInteractiveDecisions: r.NoInteractiveDecisions,
 		SubmissionID:           r.SubmissionID,
 		SubmissionDigest:       r.SubmissionDigest,
@@ -709,7 +706,6 @@ func fromInternalEvent(e coreruntime.Event) Event {
 		AgentName:    e.AgentName,
 		AgentRole:    e.AgentRole,
 		AgentTask:    e.AgentTask,
-		TeamRunID:    e.TeamRunID,
 		Provider:     e.Provider,
 		ModelProfile: e.ModelProfile,
 		Model:        e.Model,
@@ -861,7 +857,6 @@ func (a runtimeContextBuilderAdapter) BuildContext(ctx context.Context, input co
 		ExecutionID:            input.ExecutionID,
 		AgentID:                input.AgentID,
 		PermissionMode:         input.PermissionMode,
-		PlanMode:               input.PlanMode,
 		NoInteractiveDecisions: input.NoInteractiveDecisions,
 		Goal:                   input.Goal,
 		PersonalInstructions:   input.PersonalInstructions,
@@ -943,14 +938,18 @@ func (a sessionSettingsResolverAdapter) ValidateSessionSettings(settings corerun
 	)
 }
 
-func (a sessionSettingsResolverAdapter) ResolveTurnSettings(settings coreruntime.SessionSettings, intent coreruntime.TurnSettingsIntent, defaults coreruntime.ContextDefaults, profiles map[string]coreruntime.ModelOption) (coreruntime.SessionSettings, bool, error) {
-	resolved, enforce, err := a.inner.ResolveTurnSettings(
+func (a sessionSettingsResolverAdapter) ResolveTurnSettings(settings coreruntime.SessionSettings, intent coreruntime.TurnSettingsIntent, defaults coreruntime.ContextDefaults, profiles map[string]coreruntime.ModelOption) (coreruntime.ResolvedTurnSettings, error) {
+	resolved, err := a.inner.ResolveTurnSettings(
 		fromInternalSessionSettings(settings),
-		TurnSettingsIntent{PlanMode: intent.PlanMode, ModelOverride: intent.ModelOverride},
+		TurnSettingsIntent{ModelOverride: intent.ModelOverride, ExecutionRole: intent.ExecutionRole, Extensions: cloneRawMap(intent.Extensions)},
 		fromInternalContextDefaults(defaults),
 		fromInternalModelOptionsMap(profiles),
 	)
-	return toInternalSessionSettings(resolved), enforce, err
+	return coreruntime.ResolvedTurnSettings{
+		SessionSettings:      toInternalSessionSettings(resolved.SessionSettings),
+		EnforceContextBudget: resolved.EnforceContextBudget,
+		Extensions:           cloneRawMap(resolved.Extensions),
+	}, err
 }
 
 func adaptSessionSettingsResolver(r SessionSettingsResolver) coreruntime.SessionSettingsResolver {

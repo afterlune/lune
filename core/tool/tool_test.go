@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/afterlune/lune/core/model"
 )
 
 func TestMetadataValid(t *testing.T) {
@@ -64,17 +66,12 @@ func TestContextHelpers(t *testing.T) {
 		t.Fatalf("unexpected attempt/idempotency: %q %q", AttemptID(ctx), IdempotencyKey(ctx))
 	}
 
-	if WithPlanAuthorization(nil, PlanAuthorization{}) != nil {
-		t.Fatal("expected nil context")
+	if WithReadOnlyShell(nil, true) != nil || ReadOnlyShell(nil) {
+		t.Fatal("unexpected nil read-only shell behavior")
 	}
-	if len(PlanAuthorizationFromContext(nil).Paths) != 0 {
-		t.Fatal("expected empty plan auth")
-	}
-	auth := PlanAuthorization{Paths: []PathGrant{{Path: "/tmp", Access: PathRead}}, AllowNetwork: true, AllowedTools: []string{"read_file"}, ApprovedHighRiskCommands: []string{"rm"}}
-	ctx = WithPlanAuthorization(ctx, auth)
-	gotAuth := PlanAuthorizationFromContext(ctx)
-	if !gotAuth.AllowNetwork || len(gotAuth.Paths) != 1 || gotAuth.AllowedTools[0] != "read_file" {
-		t.Fatalf("unexpected plan auth: %#v", gotAuth)
+	ctx = WithReadOnlyShell(ctx, true)
+	if !ReadOnlyShell(ctx) {
+		t.Fatal("expected ReadOnlyShell=true")
 	}
 
 	if WithNoInteractiveDecisions(nil, true) != nil || NoInteractiveDecisions(nil) {
@@ -99,5 +96,10 @@ func TestCommandStatusAndBlockerError(t *testing.T) {
 	}
 	if got := (&ExecutionBlockerError{Tool: "command", Reason: "custom"}).Error(); got != "custom" {
 		t.Fatalf("got %q", got)
+	}
+	structured := model.NewToolOutputText(`{"error":"denied"}`)
+	blocker := &ExecutionBlockerError{Tool: "command", Reason: "denied", ModelOutput: &structured}
+	if got := blocker.ToolOutput(); got.Text == nil || *got.Text != `{"error":"denied"}` {
+		t.Fatalf("structured output = %#v", got)
 	}
 }

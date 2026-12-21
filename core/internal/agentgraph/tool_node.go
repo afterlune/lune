@@ -119,7 +119,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			}
 			break
 		}
-		categories := a.visibleCategories(ctx, state, mode, state.PlanMode)
+		categories := a.visibleCategories(ctx, state, mode)
 		if len(categories) == 0 {
 			output = model.InputFunctionCallOutput{
 				CallID: call.CallID,
@@ -144,14 +144,14 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 		}
 		output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(text)}
 	default:
-		status := a.toolAvailability(ctx, state, mode, state.PlanMode, call.Name)
+		status := a.toolAvailability(ctx, state, mode, call.Name)
 		if status != runtimepermission.ToolAvailable {
 			wasVisible := contains(state.VisibleTools, call.Name)
 			state.PendingApproval = nil
 			state.ApprovalDecision = ""
 			state.ApprovalDecisionReady = false
 			if status == runtimepermission.ToolDeniedByPermissionMode && state.NoInteractiveDecisions && wasVisible {
-				output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Execution blocked: %s is outside the permissions approved for this plan", call.Name))}
+				output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Execution blocked: tool %q is unavailable under the current permissions", call.Name))}
 				state = a.appendToolOutput(state, output)
 				return a.nextToolTransition(ctx, state)
 			}
@@ -171,12 +171,12 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			break
 		}
 		// Discovery is not authorization. Only recover registered categorized tools
-		// that are available through the current mode, Plan mode, and runtime context.
+		// that are available through the current mode and runtime context.
 		if !contains(state.VisibleTools, call.Name) {
 			category := a.categoryForTool(call.Name)
 			discoverableCategory := ""
 			if category != "" {
-				categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, mode, state.PlanMode)
+				categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, mode)
 				if contains(toolNames(categoryDefs[category]), call.Name) {
 					if !contains(state.SelectedCategories, category) {
 						state.SelectedCategories = append(state.SelectedCategories, category)
@@ -236,7 +236,7 @@ func (a *Agent) executeTool(ctx context.Context, info graph.CallInfo, state Stat
 			}
 			var blocker *publictool.ExecutionBlockerError
 			if errors.As(err, &blocker) && state.NoInteractiveDecisions {
-				state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("Execution blocked: " + blocker.Error())})
+				state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: blocker.ToolOutput()})
 				return a.nextToolTransition(ctx, state)
 			}
 			var suspendErr *publictool.SuspendError
@@ -280,7 +280,7 @@ func (a *Agent) canBatchParallelCall(ctx context.Context, state State, mode stri
 	if !contains(state.VisibleTools, call.Name) {
 		return false
 	}
-	if a.toolAvailability(ctx, state, mode, state.PlanMode, call.Name) != runtimepermission.ToolAvailable {
+	if a.toolAvailability(ctx, state, mode, call.Name) != runtimepermission.ToolAvailable {
 		return false
 	}
 	toolCtx := a.buildBusinessToolContext(ctx, state, baseCallID)
@@ -442,7 +442,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, info graph.CallInfo, s
 		}
 		var blocker *publictool.ExecutionBlockerError
 		if errors.As(err, &blocker) && state.NoInteractiveDecisions {
-			state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: failedCall.CallID, Output: model.NewToolOutputText("Execution blocked: " + blocker.Error())})
+			state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: failedCall.CallID, Output: blocker.ToolOutput()})
 			transition, nextErr := a.nextToolTransition(ctx, state)
 			return transition, true, nextErr
 		}
@@ -552,7 +552,7 @@ const repeatReadHint = "The same read returned unchanged evidence three times. U
 func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) {
 	call := state.PendingCalls[state.PendingIndex]
 	meta, ok := a.tools.ToolMetadata(call.Name)
-	if !ok || !meta.ReadOnly || meta.PermissionClass != model.ToolPermissionWorkspaceRead || call.Name == "command_status" || output.Output.Text == nil {
+	if !ok || !meta.ReadOnly || meta.PermissionClass != model.ToolPermissionWorkspaceRead || meta.SuppressRepeatReadHint || output.Output.Text == nil {
 		state.ReadStreak = readStreak{}
 		return
 	}

@@ -11,9 +11,11 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/ext"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/goals"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/engram"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/goalcmd"
@@ -246,7 +248,11 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			return err
 		}
 		if permissions.pendingPlan {
-			created.Settings.PlanPermissionMode = string(permissions.planMode)
+			created.Settings.Extensions, err = workflowplan.SetPreferredPermissionMode(created.Settings.Extensions, permissions.planMode)
+			if err != nil {
+				_ = client.DeleteSession(ctx, created.ID)
+				return err
+			}
 			if err := client.SetSessionSettings(ctx, created.ID, created.Settings); err != nil {
 				_ = client.DeleteSession(ctx, created.ID)
 				return err
@@ -306,7 +312,7 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			}
 			fmt.Fprintln(stdout, "Discarded the paused checkpoint; starting a new turn.")
 		}
-		result, callErr, interrupted := respondCoreWithKeys(ctx, runtime, workspace, core.TurnRequest{Input: input, PlanMode: planMode, PermissionMode: permissions.PermissionMode()}, watchKeys, stderr)
+		result, callErr, interrupted := respondCoreWithKeys(ctx, runtime, workspace, core.TurnRequest{Input: input, Extensions: workflowplan.TurnExtensions(planMode), PermissionMode: permissions.PermissionMode()}, watchKeys, stderr)
 		return printCoreTaskResult(stdout, stderr, result.Response, callErr, interrupted)
 	}
 
@@ -515,7 +521,11 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			handleCoreCLIToolchains(client, line, stdout, stderr)
 		case line == "/compact":
 			fmt.Fprintln(stderr, "Compacting")
-			result, err := client.Compact(slashcmd.CompactContext{Context: ctx, Planning: planMode}, sessionID)
+			compactCtx := ctx
+			if planMode {
+				compactCtx = ext.WithExecutionRole(compactCtx, "planning")
+			}
+			result, err := client.Compact(compactCtx, sessionID)
 			if err != nil {
 				fmt.Fprintf(stderr, "error: compact conversation: %v\n", err)
 			} else if !result.Compacted || result.Turns == 0 {

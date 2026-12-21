@@ -40,11 +40,12 @@ const (
 // not authorization. An empty permission class is treated as unclassified and
 // must fail closed where the active mode requires it.
 type ToolMetadata struct {
-	Category        ToolCategory
-	PermissionClass ToolPermissionClass
-	ReadOnly        bool // Side-effect hint; permission decisions use PermissionClass.
-	AlwaysVisible   bool
-	Timeout         time.Duration
+	Category               ToolCategory
+	PermissionClass        ToolPermissionClass
+	ReadOnly               bool // Side-effect hint; permission decisions use PermissionClass.
+	AlwaysVisible          bool
+	SuppressRepeatReadHint bool
+	Timeout                time.Duration
 }
 
 // ToolAlwaysVisible reports whether a registered function is exposed before
@@ -163,7 +164,7 @@ func CategorySelectorDefinition(categories []ToolCategory) (FunctionTool, error)
 	strict := true
 	return FunctionTool{
 		Name:        CategorySelectorName,
-		Description: "Reveal tools by category. MCP names may omit the server prefix. Categories: " + strings.Join(descriptions, "; "),
+		Description: "Reveal tools by category using a tool's exact registered name or a declared alias. Categories: " + strings.Join(descriptions, "; "),
 		Parameters:  parameters,
 		Strict:      &strict,
 	}, nil

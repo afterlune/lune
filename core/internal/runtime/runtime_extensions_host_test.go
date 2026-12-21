@@ -77,7 +77,3 @@ func TestCoreAcceptsHostProviderAndRegisteredTool(t *testing.T) {
 		t.Fatalf("host tool lifecycle events started=%v finished=%v", started, finished)
 	}
 }
-
-func newLegacyTestCore(config Config) (*Core, error) {
-	return New(testProtocolConfig(config))
-}

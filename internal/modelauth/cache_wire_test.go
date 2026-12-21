@@ -22,6 +22,7 @@ import (
 	"github.com/afterlune/lune/core/tool"
 	codingprompt "github.com/afterlune/lune/ext/coding/prompt"
 	codingtools "github.com/afterlune/lune/ext/coding/tools"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 )
 
 type cacheFixtureTool struct{ calls *atomic.Int32 }
@@ -99,7 +100,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	config := core.Config{
 		Workspace: workspace, ProjectConfig: &project,
 		SessionStore: sessionStore, GraphStore: graphStore,
-		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{}},
+		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{}, workflowplan.Contributor{}},
 		ProtocolAdapters:    []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		Tools: append(toolset.Registrations(), tool.Registration{Tool: cacheFixtureTool{calls: &calls}, Metadata: tool.Metadata{
 			Category: tool.Category{Name: "cache_fixture", Description: "Fixture tools"}, PermissionClass: tool.PermissionWorkspaceWrite,
@@ -127,7 +128,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := client.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, PlanMode: i >= 2})
+		result, err := client.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, Extensions: workflowplan.TurnExtensions(i == 2)})
 		if err != nil || result.Status != core.TaskCompleted {
 			t.Fatalf("fixture task status=%s error=%v", result.Status, err)
 		}
@@ -178,8 +179,18 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		}
 		return count
 	}
-	if countMode(plan, "Mode: Plan") != 1 || countMode(restored, "Mode: Normal") != 1 {
-		t.Fatal("expected one Plan entry and one exit after restart")
+	if planCount, readCount, restoredCount := countMode(plan, "Mode: Plan"), countMode(readOnly, "Mode: Plan"), countMode(restored, "Mode: Plan"); planCount != 1 || readCount != 1 || restoredCount != 1 {
+		t.Fatalf("Plan prompt copies: active=%d read-only=%d restored=%d, want 1/1/1 in append-only history", planCount, readCount, restoredCount)
+	}
+	if countMode(readOnly, "Mode: Normal") != 0 || countMode(restored, "Mode: Normal") != 0 {
+		t.Fatal("Core synthesized a Plan exit prompt instead of letting the extension clear its context")
+	}
+	cleared := false
+	for _, item := range readOnly.Input {
+		cleared = cleared || bytes.Contains(item, []byte("Cleared."))
+	}
+	if !cleared {
+		t.Fatalf("exiting Plan did not clear the extension runtime context: %s", readOnly.Input)
 	}
 	if restored.Key != first.Key || restored.Thread != first.Thread || restored.Instructions != "" ||
 		len(restored.Input) < len(first.Input) || !reflect.DeepEqual(restored.Input[:len(first.Input)], first.Input) {

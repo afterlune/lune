@@ -9,6 +9,7 @@ import (
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/team"
 	"github.com/afterlune/lune/ext/workflow/goals"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
@@ -326,7 +327,12 @@ func (m *tuiModel) savePermissionPair(normal, plan core.PermissionMode, setNorma
 			s.PermissionMode = string(normal)
 		}
 		if setPlan {
-			s.PlanPermissionMode = string(plan)
+			var err error
+			s.Extensions, err = workflowplan.SetPreferredPermissionMode(s.Extensions, plan)
+			if err != nil {
+				m.addSystemEntry("Failed to save permissions: " + err.Error())
+				return
+			}
 		}
 	}); err != nil {
 		m.addSystemEntry("Failed to save permissions: " + err.Error())

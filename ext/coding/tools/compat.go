@@ -73,12 +73,12 @@ const (
 	PermissionModeFullAccess PermissionMode = "full-access"
 )
 
-func PlanModeFromContext(ctx context.Context) bool {
-	return publictool.PlanModeFromContext(ctx) || resolvedMode(ctx) == PermissionModeReadOnly
+func ReadOnlyShellFromContext(ctx context.Context) bool {
+	return publictool.ReadOnlyShell(ctx) || resolvedMode(ctx) == PermissionModeReadOnly
 }
 
-func WithPlanMode(ctx context.Context, enabled bool) context.Context {
-	return publictool.WithPlanMode(ctx, enabled)
+func WithReadOnlyShell(ctx context.Context, enabled bool) context.Context {
+	return publictool.WithReadOnlyShell(ctx, enabled)
 }
 
 func PermissionModeFromContext(ctx context.Context) PermissionMode {

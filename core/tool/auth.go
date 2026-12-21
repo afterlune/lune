@@ -8,23 +8,20 @@ import (
 // AuthorizationPrep carries optional tool-supplied authorization details
 // back to the registry without coupling the kernel to concrete tool structs.
 type AuthorizationPrep struct {
-	PathGrant                    *PathGrant
-	OrdinaryHostRead             bool
-	OfflineCommand               bool
-	NetworkCommand               bool
-	Background                   bool
-	PlanReadOnlyShell            bool
-	ExtraFingerprint             string
-	PlanSandboxUnavailableReason string
-	RequireExplicitConfirmation  bool
-	Reason                       string
+	PathGrant                   *PathGrant
+	OrdinaryHostRead            bool
+	Background                  bool
+	ReadOnlyShell               bool
+	ExtraFingerprint            string
+	RequireExplicitConfirmation bool
+	Reason                      string
 }
 
 // AuthorizableTool lets a tool inspect its own arguments during authorization
 // (for example, resolving a path grant, command risk, or sandbox policy) and
 // enrich the execution context once authorized.
 type AuthorizableTool interface {
-	PrepareAuthorization(ctx context.Context, args json.RawMessage, mode string, planMode bool) (AuthorizationPrep, error)
+	PrepareAuthorization(ctx context.Context, args json.RawMessage, mode string, restricted bool) (AuthorizationPrep, error)
 	FinalizeAuthorization(ctx context.Context, args json.RawMessage, prep AuthorizationPrep) (context.Context, error)
 }
 
@@ -52,14 +49,14 @@ type FingerprintTool interface {
 	ExecutionFingerprint() string
 }
 
+// ApprovalArgumentNormalizer lets a tool canonicalize the arguments stored in
+// a session approval without coupling Core to tool-specific fields.
+type ApprovalArgumentNormalizer interface {
+	NormalizeApprovalArguments(args json.RawMessage, fingerprint string) json.RawMessage
+}
+
 // SelfBudgetedTool lets a tool declare that it already applies output-budget
 // truncation to its own output.
 type SelfBudgetedTool interface {
 	SelfBudgetsOutput() bool
-}
-
-// ReadOnlySandboxTool lets a command tool declare whether it can enforce a
-// read-only, network-isolated OS sandbox (used for read-only/Plan visibility).
-type ReadOnlySandboxTool interface {
-	SupportsReadOnlySandbox() bool
 }

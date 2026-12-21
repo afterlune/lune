@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -72,48 +73,22 @@ func publicToolJSONRoundTrip(source, destination any) error {
 }
 
 func HostToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
-	return hostToolRegistrations(registrations, false, false)
+	return hostToolRegistrations(registrations, false)
 }
 
-// HostOverrideToolRegistrations converts host tools for runtime registration,
-// allowing built-in tool overrides while enforcing that command, command_status,
-// and command_stop are overridden together.
+// HostOverrideToolRegistrations converts host tools for a replaceable group that
+// may override built-in tools. The tool owner declares any atomic constraints.
 func HostOverrideToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
-	commandOverrides := make(map[string]bool, 3)
-	for _, registration := range registrations {
-		if registration.Tool == nil {
-			continue
-		}
-		name := registration.Tool.Definition().Name
-		if name == "command" || name == "command_status" || name == "command_stop" {
-			commandOverrides[name] = true
-		}
-	}
-	if len(commandOverrides) != 0 && len(commandOverrides) != 3 {
-		return nil, fmt.Errorf("%w: command, command_status, and command_stop must be overridden together", publictool.ErrInvalidTool)
-	}
-	return hostToolRegistrations(registrations, false, true)
+	return hostToolRegistrations(registrations, true)
 }
 
-func MCPToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
-	return hostToolRegistrations(registrations, false, true)
-}
-
-// StartupToolRegistrations allows replacing the default command tool at startup.
-func StartupToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
-	return hostToolRegistrations(registrations, true, false)
-}
-
-func hostToolRegistrations(registrations []publictool.Registration, startup, mcpOverride bool) ([]ToolRegistration, error) {
+func hostToolRegistrations(registrations []publictool.Registration, override bool) ([]ToolRegistration, error) {
 	converted := make([]ToolRegistration, 0, len(registrations))
 	for _, registration := range registrations {
 		if registration.Tool == nil {
 			return nil, fmt.Errorf("%w: tool is nil", publictool.ErrInvalidTool)
 		}
 		definition := registration.Tool.Definition()
-		if !mcpOverride && !startup && (definition.Name == "command_status" || definition.Name == "command_stop" || definition.Name == "command") {
-			return nil, fmt.Errorf("%w: tool name is reserved: %s", publictool.ErrInvalidTool, definition.Name)
-		}
 		if !registration.Metadata.Valid() {
 			return nil, fmt.Errorf("%w: tool %q must declare a valid permission class", publictool.ErrInvalidTool, definition.Name)
 		}
@@ -132,8 +107,10 @@ func hostToolRegistrations(registrations []publictool.Registration, startup, mcp
 			Metadata: model.ToolMetadata{
 				Category: category, PermissionClass: model.ToolPermissionClass(registration.Metadata.PermissionClass),
 				ReadOnly: registration.Metadata.ReadOnly, AlwaysVisible: registration.Metadata.AlwaysVisible,
-				Timeout: registration.Metadata.Timeout,
+				SuppressRepeatReadHint: registration.Metadata.SuppressRepeatReadHint,
+				Timeout:                registration.Metadata.Timeout,
 			},
+			Aliases: slices.Clone(registration.Aliases), ReplaceSchema: override && registration.ReplaceSchema,
 		})
 	}
 	return converted, nil
@@ -159,9 +136,10 @@ func publicMetadata(meta model.ToolMetadata) publictool.Metadata {
 			Name:        meta.Category.Name,
 			Description: meta.Category.Description,
 		},
-		PermissionClass: publictool.PermissionClass(meta.PermissionClass),
-		ReadOnly:        meta.ReadOnly,
-		AlwaysVisible:   meta.AlwaysVisible,
-		Timeout:         meta.Timeout,
+		PermissionClass:        publictool.PermissionClass(meta.PermissionClass),
+		ReadOnly:               meta.ReadOnly,
+		AlwaysVisible:          meta.AlwaysVisible,
+		SuppressRepeatReadHint: meta.SuppressRepeatReadHint,
+		Timeout:                meta.Timeout,
 	}
 }

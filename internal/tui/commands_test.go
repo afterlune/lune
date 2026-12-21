@@ -1,9 +1,9 @@
 package tui
 
 import (
-	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"encoding/json"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,7 +162,7 @@ func TestPermissionsCommandRejectsModesOutsideTheRegistry(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: loadTUITestProject(t, workspace), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +734,7 @@ func TestProcessCommands(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProjectConfig: loadTUITestProject(t, tmpDir), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -856,7 +856,7 @@ func TestToolchainsCommand(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProjectConfig: loadTUITestProject(t, tmpDir), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -900,7 +900,7 @@ func TestToolchainsRefreshReportsSettingsFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProjectConfig: loadTUITestProject(t, tmpDir), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}

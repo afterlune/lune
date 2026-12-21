@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,6 +19,31 @@ type testWorkspaceRebind struct {
 	identity string
 	commits  atomic.Int32
 	aborts   atomic.Int32
+}
+
+type dynamicWorkspaceIdentity struct {
+	mu  sync.RWMutex
+	id  string
+	err error
+}
+
+func (d *dynamicWorkspaceIdentity) Resolve() (string, error) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.id, d.err
+}
+
+func (d *dynamicWorkspaceIdentity) SetID(id string) {
+	d.mu.Lock()
+	d.id = id
+	d.err = nil
+	d.mu.Unlock()
+}
+
+func (d *dynamicWorkspaceIdentity) SetError(err error) {
+	d.mu.Lock()
+	d.err = err
+	d.mu.Unlock()
 }
 
 func (r *testWorkspaceRebind) Identity() string { return r.identity }
@@ -45,8 +71,7 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 	sessions := storageMemory.NewSessionStore()
 	graphs := storageMemory.NewGraphStore()
 
-	currentID := "opaque-id-1"
-	var resolverErr error
+	workspaceID := &dynamicWorkspaceIdentity{id: "opaque-id-1"}
 	var prepared []*testWorkspaceRebind
 
 	open := func() *Core {
@@ -54,14 +79,10 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 		cfg := runtimeTestConfig(ws, stateDir, &scriptedHostProvider{})
 		cfg.SessionStore = sessions
 		cfg.GraphStore = graphs
-		cfg.WorkspaceIdentityResolver = func() (string, error) {
-			if resolverErr != nil {
-				return "", resolverErr
-			}
-			return currentID, nil
-		}
+		cfg.WorkspaceIdentityResolver = workspaceID.Resolve
 		cfg.PrepareWorkspaceRebind = func(context.Context) (storage.WorkspaceRebind, error) {
-			preparedRebind := &testWorkspaceRebind{identity: currentID}
+			id, _ := workspaceID.Resolve()
+			preparedRebind := &testWorkspaceRebind{identity: id}
 			prepared = append(prepared, preparedRebind)
 			return preparedRebind, nil
 		}
@@ -95,12 +116,14 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 	}
 
 	// Simulate workspace identity replacement.
-	currentID = "opaque-id-2"
+	workspaceID.SetID("opaque-id-2")
 	reopened := open()
 	defer reopened.Close(ctx)
 
-	if _, err := reopened.OpenSessionRuntime(ctx, saved.ID); !errors.Is(err, ErrWorkspaceIdentityMismatch) {
-		t.Fatalf("OpenSessionRuntime error = %v, want ErrWorkspaceIdentityMismatch", err)
+	if runtime, err := reopened.OpenSessionRuntime(ctx, saved.ID); err != nil {
+		t.Fatalf("OpenSessionRuntime should allow inspection before rebind: %v", err)
+	} else {
+		_ = runtime.Close(ctx)
 	}
 	input, err := NewTaskInput("continue")
 	if err != nil {
@@ -124,8 +147,10 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 	if err := sessions.Create(ctx, storage.Snapshot{ID: "missing-id", Workspace: ws, Data: missingData}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reopened.OpenSessionRuntime(ctx, "missing-id"); !errors.Is(err, ErrWorkspaceIdentityMismatch) {
-		t.Fatalf("missing WorkspaceIdentity error = %v, want ErrWorkspaceIdentityMismatch", err)
+	if runtime, err := reopened.OpenSessionRuntime(ctx, "missing-id"); err != nil {
+		t.Fatalf("missing WorkspaceIdentity open error = %v", err)
+	} else {
+		_ = runtime.Close(ctx)
 	}
 
 	// Rebind updates session, Core.WorkspaceIdentity, registry identity, hook, and clears auth.
@@ -161,7 +186,7 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 	}
 
 	// Simulate resolver changing live while Core stays open, then failing/returning empty.
-	currentID = "opaque-id-3"
+	workspaceID.SetID("opaque-id-3")
 	rebound2, err := reopened.RebindSession(ctx, saved.ID)
 	if err != nil {
 		t.Fatalf("second RebindSession: %v", err)
@@ -173,12 +198,11 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 		t.Fatalf("second prepared rebind = %#v, want one commit", prepared)
 	}
 
-	resolverErr = errors.New("identity backend down")
+	workspaceID.SetError(errors.New("identity backend down"))
 	if _, err := reopened.OpenSessionRuntime(ctx, saved.ID); err == nil || !strings.Contains(err.Error(), "identity backend down") {
 		t.Fatalf("failing resolver error = %v, want identity backend down", err)
 	}
-	resolverErr = nil
-	currentID = "   "
+	workspaceID.SetID("   ")
 	if _, err := reopened.OpenSessionRuntime(ctx, saved.ID); err == nil || !strings.Contains(err.Error(), "empty identity") {
 		t.Fatalf("empty resolver error = %v, want empty identity", err)
 	}
@@ -252,6 +276,69 @@ func TestWorkspaceRebindRequiresGlobalIdle(t *testing.T) {
 	}
 }
 
+func TestWorkspaceRebindLeavesOtherSessionsInspectableAndCleanable(t *testing.T) {
+	ctx := context.Background()
+	workspaceID := &dynamicWorkspaceIdentity{id: "opaque-id-1"}
+	sessions := storageMemory.NewSessionStore()
+	graphs := storageMemory.NewGraphStore()
+	cfg := runtimeTestConfig("logical://workspace/queued-rebind", t.TempDir(), &scriptedHostProvider{})
+	cfg.SessionStore = sessions
+	cfg.GraphStore = graphs
+	cfg.WorkspaceIdentityResolver = workspaceID.Resolve
+	client, err := newRuntimeTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close(ctx)
+	first, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := json.Marshal(storedTurnRequest{Input: json.RawMessage(`"queued"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := storage.QueuedTurn{
+		SessionID: second.ID, QueueID: "queued-queue", ExecutionID: "queued-execution",
+		Request: request, Status: storage.QueuedTurnQueued,
+	}
+	if _, _, err := client.sessions.EnqueueTurn(ctx, queued, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: second.ID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskQueued})); err != nil {
+		t.Fatal(err)
+	}
+
+	workspaceID.SetID("opaque-id-2")
+	if _, err := client.RebindSession(ctx, first.ID); err != nil {
+		t.Fatalf("rebind first session: %v", err)
+	}
+	runtime, err := client.OpenSessionRuntime(ctx, second.ID)
+	if err != nil {
+		t.Fatalf("open mismatched session for recovery: %v", err)
+	}
+	input, err := NewTaskInput("new work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.SubmitTurn(ctx, TurnRequest{Input: input}, StartIfIdle); !errors.Is(err, ErrWorkspaceIdentityMismatch) {
+		t.Fatalf("submit before rebind = %v, want ErrWorkspaceIdentityMismatch", err)
+	}
+	if _, err := runtime.Recover(ctx); !errors.Is(err, ErrWorkspaceIdentityMismatch) {
+		t.Fatalf("recover before rebind = %v, want ErrWorkspaceIdentityMismatch", err)
+	}
+	if err := runtime.ResolveApprovalDecision(ctx, "approval-before-rebind", publictool.ApprovalAllowOnce); !errors.Is(err, ErrWorkspaceIdentityMismatch) {
+		t.Fatalf("approval resolution before rebind = %v, want ErrWorkspaceIdentityMismatch", err)
+	}
+	if err := runtime.CancelQueuedTurn(ctx, queued.ExecutionID); err != nil {
+		t.Fatalf("cancel queued work: %v", err)
+	}
+	if _, err := client.RebindSession(ctx, second.ID); err != nil {
+		t.Fatalf("rebind after cleanup: %v", err)
+	}
+}
+
 func TestSharedWorkspaceStoreRequiresCoordinator(t *testing.T) {
 	cfg := runtimeTestConfig("logical://workspace/shared", t.TempDir(), &scriptedHostProvider{})
 	cfg.SessionStore = sharedMemorySessionStore{SessionStore: storageMemory.NewSessionStore()}
@@ -267,13 +354,13 @@ func TestSharedWorkspaceStoreRequiresCoordinator(t *testing.T) {
 }
 
 func TestWorkspaceRebindAbortsPreparedBindingWhenPersistFails(t *testing.T) {
-	currentID := "id-1"
+	workspaceID := &dynamicWorkspaceIdentity{id: "id-1"}
 	sessions := &failingWorkspaceSessionStore{SessionStore: storageMemory.NewSessionStore()}
 	prepared := &testWorkspaceRebind{identity: "id-2"}
 	cfg := runtimeTestConfig("logical://workspace/rebind", t.TempDir(), &scriptedHostProvider{})
 	cfg.SessionStore = sessions
 	cfg.GraphStore = storageMemory.NewGraphStore()
-	cfg.WorkspaceIdentityResolver = func() (string, error) { return currentID, nil }
+	cfg.WorkspaceIdentityResolver = workspaceID.Resolve
 	cfg.PrepareWorkspaceRebind = func(context.Context) (storage.WorkspaceRebind, error) {
 		return prepared, nil
 	}
@@ -286,7 +373,7 @@ func TestWorkspaceRebindAbortsPreparedBindingWhenPersistFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	currentID = "id-2"
+	workspaceID.SetID("id-2")
 	if _, err := client.RebindSession(context.Background(), saved.ID); err == nil || !strings.Contains(err.Error(), "persist failed") {
 		t.Fatalf("RebindSession error = %v, want persist failed", err)
 	}
@@ -299,10 +386,10 @@ func TestWorkspaceRebindAbortsPreparedBindingWhenPersistFails(t *testing.T) {
 }
 
 func TestCreateSessionRejectsLiveWorkspaceDriftUntilRebind(t *testing.T) {
-	currentID := "id-1"
+	workspaceID := &dynamicWorkspaceIdentity{id: "id-1"}
 	prepared := &testWorkspaceRebind{identity: "id-2"}
 	cfg := runtimeTestConfig("logical://workspace/drift", t.TempDir(), &scriptedHostProvider{})
-	cfg.WorkspaceIdentityResolver = func() (string, error) { return currentID, nil }
+	cfg.WorkspaceIdentityResolver = workspaceID.Resolve
 	cfg.PrepareWorkspaceRebind = func(context.Context) (storage.WorkspaceRebind, error) { return prepared, nil }
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
@@ -313,7 +400,7 @@ func TestCreateSessionRejectsLiveWorkspaceDriftUntilRebind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	currentID = "id-2"
+	workspaceID.SetID("id-2")
 	if _, err := client.CreateSession(context.Background(), nil); !errors.Is(err, ErrWorkspaceIdentityMismatch) {
 		t.Fatalf("CreateSession after drift = %v, want ErrWorkspaceIdentityMismatch", err)
 	}

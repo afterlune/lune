@@ -69,9 +69,18 @@ func (manager *Manager) listTools(ctx context.Context, serverName string, instan
 					continue
 				}
 			}
-			publicName := toolName(serverName, definition.Name)
+			canonicalName := toolName(serverName, definition.Name)
+			publicName := canonicalName
+			var aliases []string
+			replaceSchema := false
 			if builtInName, ok := overrides[definition.Name]; ok {
 				publicName = builtInName
+				replaceSchema = builtInName == "web_search" || builtInName == "web_fetch"
+			} else {
+				aliases = append(aliases, definition.Name)
+				if index := strings.LastIndex(canonicalName, "_"); index > 0 {
+					aliases = append(aliases, canonicalName[:index])
+				}
 			}
 			description := definition.Description
 			if description == "" {
@@ -81,7 +90,7 @@ func (manager *Manager) listTools(ctx context.Context, serverName string, instan
 			tools = append(tools, &remoteTool{
 				serverName: serverName, remoteName: definition.Name,
 				definition: model.FunctionTool{Name: publicName, Description: description, Parameters: append(json.RawMessage(nil), schema...)},
-				readOnly:   definition.Annotations.ReadOnlyHint, bindings: bindings,
+				readOnly:   definition.Annotations.ReadOnlyHint, bindings: bindings, aliases: aliases, replaceSchema: replaceSchema,
 			})
 		}
 		if response.NextCursor == nil || response.NextCursor == "" {

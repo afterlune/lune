@@ -10,6 +10,7 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/ext/team"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
 	"github.com/afterlune/lune/internal/toolchains"
@@ -43,7 +44,10 @@ func (p *cliPermissions) SetPermissionMode(mode core.PermissionMode) error {
 			if err != nil {
 				return err
 			}
-			saved.Settings.PlanPermissionMode = string(mode)
+			saved.Settings.Extensions, err = workflowplan.SetPreferredPermissionMode(saved.Settings.Extensions, mode)
+			if err != nil {
+				return err
+			}
 			if err = p.SetSessionSettings(ctx, p.id, saved.Settings); err != nil {
 				return err
 			}

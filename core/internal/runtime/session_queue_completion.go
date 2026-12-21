@@ -105,8 +105,8 @@ func (c *Core) rememberQueuedTaskStatus(sessionID, executionID, queueID string, 
 // Keep the committed prefix and only user-authored inputs from the unfinished
 // turn. Partial assistant output may contain unmatched tool calls.
 func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, outcome *runOutcome) error {
-	var request storedTurnRequest
-	if err := json.Unmarshal(queued.Request, &request); err != nil {
+	request, err := decodeStoredTurnRequest(queued.Request)
+	if err != nil {
 		return err
 	}
 	saved, err := c.getSession(ctx, queued.SessionID)

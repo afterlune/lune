@@ -11,8 +11,8 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -639,6 +639,38 @@ func TestOpenSessionRuntimeStartsPersistedUnpausedQueue(t *testing.T) {
 	waitStoredTurnStatus(t, client, saved.ID, "persisted-execution", TaskCompleted)
 	if state, err := runtime.State(context.Background()); err != nil || len(state.Queue) != 0 {
 		t.Fatalf("runtime state after persisted turn = %#v, error=%v", state, err)
+	}
+}
+
+func TestOpenSessionRuntimeRejectsLegacyPlanQueueWithoutExecuting(t *testing.T) {
+	provider := &barrierHostProvider{entered: make(chan string, 1), release: make(chan struct{}, 1)}
+	client := newProgrammaticCore(t, provider)
+	ctx := context.Background()
+	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyRequest := json.RawMessage(`{"input":"\"legacy plan\"","plan_mode":true}`)
+	if _, err := decodeStoredTurnRequest(legacyRequest); !errors.Is(err, ErrIncompatibleTurnState) || !strings.Contains(err.Error(), "plan_mode") {
+		t.Fatalf("legacy Plan decoder error = %v", err)
+	}
+	if _, _, err := client.sessions.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: saved.ID, QueueID: "legacy-plan-queue", ExecutionID: "legacy-plan-execution", Request: legacyRequest,
+	}, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: "legacy-plan-queue", ExecutionID: "legacy-plan-execution", Status: TaskQueued})); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := client.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitStoredTurnStatus(t, client, saved.ID, "legacy-plan-execution", TaskFailed)
+	select {
+	case <-provider.entered:
+		t.Fatal("legacy Plan turn reached the model provider")
+	default:
+	}
+	if state, err := runtime.State(ctx); err != nil || len(state.Queue) != 0 {
+		t.Fatalf("runtime state after rejecting legacy Plan = %#v, error=%v", state, err)
 	}
 }
 

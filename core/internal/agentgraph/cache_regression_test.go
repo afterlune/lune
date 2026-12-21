@@ -73,16 +73,13 @@ func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
 func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 	for _, tc := range []struct {
 		mode             tool.PermissionMode
-		plan, approve    bool
 		calls, approvals int
 	}{
-		{tool.PermissionModeReadOnly, false, true, 0, 0},
-		{tool.PermissionModeWorkspace, false, true, 1, 0},
-		{tool.PermissionModeFullAccess, false, true, 1, 0},
-		{tool.PermissionModeFullAccess, true, true, 1, 0},
-		{tool.PermissionModeReadOnly, true, true, 0, 0},
+		{tool.PermissionModeReadOnly, 0, 0},
+		{tool.PermissionModeWorkspace, 1, 0},
+		{tool.PermissionModeFullAccess, 1, 0},
 	} {
-		t.Run(string(tc.mode)+map[bool]string{true: "-plan", false: ""}[tc.plan]+map[bool]string{true: "-allow", false: "-deny"}[tc.approve], func(t *testing.T) {
+		t.Run(string(tc.mode), func(t *testing.T) {
 			writer := &argumentRecordingTool{namedRecordingTool: namedRecordingTool{name: "write_file"}}
 			registry, _ := tool.NewRegistry(toolRegistration(writer, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceWrite, false))
 			defer registry.Close()
@@ -90,10 +87,7 @@ func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 			approvals := 0
 			registry.SetPermissionApprovalDecisionHandler(func(context.Context, tool.PermissionRequest) tool.ApprovalDecision {
 				approvals++
-				if tc.approve {
-					return tool.ApprovalAllowSession
-				}
-				return tool.ApprovalDeny
+				return tool.ApprovalAllowSession
 			})
 			arguments := `{"content":"original generated content"}`
 			encoded, _ := json.Marshal(arguments)
@@ -105,7 +99,7 @@ func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 				t.Fatal(err)
 			}
 			store, _ := memory.New[State](graph.JSONClone[State])
-			_, result, err := agent.Start(context.Background(), "run", nil, model.NewResponseInputText("write"), TaskOptions{PlanMode: tc.plan}, store, graph.Options{})
+			_, result, err := agent.Start(context.Background(), "run", nil, model.NewResponseInputText("write"), TaskOptions{}, store, graph.Options{})
 			if err != nil || result.Status != graph.StatusCompleted {
 				t.Fatalf("run: %v %s", err, result.Status)
 			}
@@ -140,29 +134,23 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	state.Goal = "Ship"
 	state.ProjectInstructions = []ProjectInstruction{{Path: "AGENTS.md", Content: "new rule"}}
 	state.PersonalInstructions = "user preference"
 	prepare()
 	prefix := append([]model.InputItem(nil), state.History.Items...)
-	state.PlanMode = true
 	prepare()
 	if !reflect.DeepEqual(prefix, state.History.Items[:len(prefix)]) || countHostMessages(state.History) != 2 {
 		t.Fatal("prefix changed or reminder repeated instructions")
 	}
-	state.PlanMode = false
-	prepare()
-	prepare()
-	if !strings.Contains(state.HostContext, "Mode: Normal") || countHostMessages(state.History) != 3 {
-		t.Fatalf("unexpected exit: %s", mustMarshal(t, state.History))
-	}
-	for _, text := range []string{"new rule", "user preference", "Mode: Plan", "Mode: Normal"} {
+	for _, text := range []string{"new rule", "user preference"} {
 		if strings.Count(string(mustMarshal(t, state.History)), text) != 1 {
 			t.Fatalf("missing or repeated %q", text)
 		}
 	}
 	tail := state.History.Items[len(state.History.Items)-1:]
 	restored := missingHostMessages(state.History.Items[:len(state.History.Items)-1], tail)
-	if len(restored) != 1 || !strings.Contains(string(mustMarshal(t, restored)), "new rule") {
+	if len(restored) != 1 || !strings.Contains(string(mustMarshal(t, restored)), "Ship") {
 		t.Fatalf("missing guidance: %v", restored)
 	}
 	state.History = *model.NewResponseInputItems(append(restored, tail...)...)
@@ -238,12 +226,14 @@ func TestAppendOnlyToolDiscoveryKeepsTopLevelPrefixStable(t *testing.T) {
 	}
 }
 
-func TestCategorySelectionMatchesMCPAliasesWithoutFallingBackToWholeCategory(t *testing.T) {
+func TestCategorySelectionMatchesDeclaredAliasesWithoutFallingBackToWholeCategory(t *testing.T) {
 	search := &namedRecordingTool{name: "mcp__engram__mem_search_f4b70632"}
 	memContext := &namedRecordingTool{name: "mcp__engram__mem_context_ddc4f4c7"}
+	category := model.ToolCategory{Name: "mcp:engram", Description: "Engram"}
+	metadata := model.ToolMetadata{Category: category, PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true}
 	registry, err := tool.NewRegistry(
-		toolRegistration(search, model.ToolCategory{Name: "mcp:engram", Description: "Engram"}, model.ToolPermissionWorkspaceRead, true),
-		toolRegistration(memContext, model.ToolCategory{Name: "mcp:engram", Description: "Engram"}, model.ToolPermissionWorkspaceRead, true),
+		tool.ToolRegistration{Tool: search, Metadata: metadata, Aliases: []string{"mem_search", "mcp__engram__mem_search"}},
+		tool.ToolRegistration{Tool: memContext, Metadata: metadata, Aliases: []string{"mem_context", "mcp__engram__mem_context"}},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -578,13 +568,13 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 	first := *res1.Final
 	_ = store.Delete(context.Background(), "s1")
 
-	// Task 2: tighten permission mode to read-only (with PlanMode enabled). Historical InputAdditionalTools prefix stays intact,
+	// Task 2: tighten permission mode to read-only. Historical InputAdditionalTools prefix stays intact,
 	// ToolChoice restricts callable tools to read_file only, and calling write_file is rejected.
 	if err := registry.SetPermissionMode(tool.PermissionModeReadOnly); err != nil {
 		t.Fatal(err)
 	}
 	_, res2, err := agent.StartWithTranscript(context.Background(), "s1", &first.History, &first.Transcript, model.NewResponseInputText("plan"), TaskOptions{
-		ExecutionID: "e2", PlanMode: true, Conversation: first.ConversationState(),
+		ExecutionID: "e2", Conversation: first.ConversationState(),
 	}, store, graph.Options{})
 	if err != nil || res2.Final == nil {
 		t.Fatalf("task 2: %v", err)
@@ -614,14 +604,14 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 		t.Fatalf("task 2 additional_tools count = %d, want 1 (preserved prefix)", addCount2)
 	}
 
-	// Task 3: exit Plan mode and restore full-access; write_file must not be re-declared in InputAdditionalTools.
+	// Task 3: restore full-access; write_file must not be re-declared in InputAdditionalTools.
 	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
 		t.Fatal(err)
 	}
 	second := *res2.Final
 	_ = store.Delete(context.Background(), "s1")
 	_, res3, err := agent.StartWithTranscript(context.Background(), "s1", &second.History, &second.Transcript, model.NewResponseInputText("implement"), TaskOptions{
-		ExecutionID: "e3", PlanMode: false, Conversation: second.ConversationState(),
+		ExecutionID: "e3", Conversation: second.ConversationState(),
 	}, store, graph.Options{})
 	if err != nil || res3.Final == nil {
 		t.Fatalf("task 3: %v", err)
@@ -638,7 +628,7 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 	}
 }
 
-func TestPlanModeSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
+func TestExtensionTurnSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	write := &namedRecordingTool{name: "write_file"}
 	registry, err := tool.NewRegistry(
@@ -676,14 +666,14 @@ func TestPlanModeSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
 	}
 	_ = store.Delete(context.Background(), "plan-cache")
 	_, res2, err := agent.StartWithTranscript(context.Background(), "plan-cache", &res1.Final.History, &res1.Final.Transcript, model.NewResponseInputText("plan"), TaskOptions{
-		ExecutionID: "e2", PlanMode: true, Conversation: res1.Final.ConversationState(),
+		ExecutionID: "e2", Extensions: map[string]json.RawMessage{"test.workflow": json.RawMessage(`{"active":true}`)}, Conversation: res1.Final.ConversationState(),
 	}, store, graph.Options{})
 	if err != nil || res2.Final == nil {
 		t.Fatalf("task 2: %v", err)
 	}
 	_ = store.Delete(context.Background(), "plan-cache")
 	_, res3, err := agent.StartWithTranscript(context.Background(), "plan-cache", &res2.Final.History, &res2.Final.Transcript, model.NewResponseInputText("implement"), TaskOptions{
-		ExecutionID: "e3", PlanMode: false, Conversation: res2.Final.ConversationState(),
+		ExecutionID: "e3", Conversation: res2.Final.ConversationState(),
 	}, store, graph.Options{})
 	if err != nil || res3.Final == nil {
 		t.Fatalf("task 3: %v", err)
@@ -692,9 +682,9 @@ func TestPlanModeSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
 		(requester.requests[3].ToolChoice != nil && requester.requests[3].ToolChoice.Allowed != nil) ||
 		!reflect.DeepEqual(requester.requests[1].ToolChoice, requester.requests[2].ToolChoice) ||
 		!reflect.DeepEqual(requester.requests[2].ToolChoice, requester.requests[3].ToolChoice) {
-		t.Fatalf("Normal<->Plan switch unexpectedly narrowed ToolChoice: normal1=%+v plan=%+v normal2=%+v", requester.requests[1].ToolChoice, requester.requests[2].ToolChoice, requester.requests[3].ToolChoice)
+		t.Fatalf("Extension turn switch unexpectedly narrowed ToolChoice: initial=%+v switch=%+v final=%+v", requester.requests[1].ToolChoice, requester.requests[2].ToolChoice, requester.requests[3].ToolChoice)
 	}
 	if !reflect.DeepEqual(requester.requests[1].Tools, requester.requests[2].Tools) || !reflect.DeepEqual(requester.requests[2].Tools, requester.requests[3].Tools) {
-		t.Fatal("Normal<->Plan switch mutated top-level tool catalog")
+		t.Fatal("extension turn switch mutated top-level tool catalog")
 	}
 }

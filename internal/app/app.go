@@ -260,9 +260,8 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		if err != nil {
 			return err
 		}
-		config.AllowLocalCommand = flags.NoSandbox
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
-		client, err = startCore(config, stderr)
+		client, err = startCore(config, findSandboxHelper(), flags.NoSandbox, stderr)
 		if interactive {
 			connections.Reload = func(ctx context.Context) error { return catalog.reload(ctx, client.Core) }
 		}
@@ -426,12 +425,11 @@ func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclus
 	if err != nil {
 		return nil, err
 	}
-	config.AllowLocalCommand = allowLocalCommand
 	config.ExclusiveState = exclusive
-	return startCore(config, diagnostics)
+	return startCore(config, findSandboxHelper(), allowLocalCommand, diagnostics)
 }
 
-func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, error) {
+func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand bool, diagnostics io.Writer) (*coding.Runtime, error) {
 	adapters, err := modeladapters.WithOverrides(config.ProtocolAdapters)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Lune: %w", err)
@@ -463,8 +461,8 @@ func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, erro
 			config.ShutdownHooks = append(config.ShutdownHooks, sqlStore.ShutdownHook())
 		}
 	}
-	if config.CommandExecutor == nil && !config.AllowLocalCommand && os.Getenv("LUNE_ALLOW_LOCAL_COMMAND") != "1" {
-		config.CommandExecutor = sandboxexec.SandboxedCommandExecutor{HelperPath: config.SandboxHelperPath}
+	if config.CommandExecutor == nil && !allowLocalCommand && os.Getenv("LUNE_ALLOW_LOCAL_COMMAND") != "1" {
+		config.CommandExecutor = sandboxexec.SandboxedCommandExecutor{HelperPath: sandboxHelperPath}
 		if config.Require == nil {
 			config.Require = make(map[string][]core.Capability)
 		}
@@ -484,6 +482,8 @@ func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, erro
 	client, err := coding.New(coding.Config{
 		Config:                config,
 		CommandToolchainPaths: toolchainRoots,
+		SandboxHelperPath:     sandboxHelperPath,
+		AllowLocalCommand:     allowLocalCommand,
 	})
 	if err != nil {
 		if sqlStore != nil {
@@ -532,9 +532,6 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 	if err != nil {
 		return core.Config{}, err
 	}
-	helperPath := findSandboxHelper()
-	// Core owns the sandbox decision, including LUNE_SANDBOX/LUNE_NO_SANDBOX, so the
-	// host only forwards the explicit flag.
 	var toolchainRoots []string
 	userStore, storeErr := settings.OpenUser()
 	if storeErr == nil {
@@ -559,7 +556,6 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 		StateDir:             stateDir,
 		Logger:               slog.Default(),
 		PersonalInstructions: hostPersonalInstructions(projectMCPServers(projectConfig), includeNarration),
-		SandboxHelperPath:    helperPath,
 		ProjectConfig:        &projectConfig,
 	}, nil
 }

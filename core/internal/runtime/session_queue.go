@@ -109,6 +109,9 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
+	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return TurnSubmission{}, nil, err
+	}
 	if request.PermissionMode == "" {
 		if saved.Settings.PermissionMode != "" {
 			request.PermissionMode = PermissionMode(saved.Settings.PermissionMode)
@@ -127,18 +130,12 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		}
 		permissionOverride = string(request.PermissionMode)
 	}
+	resolvedTurn, err := c.resolveTurnSettings(saved.Settings, TurnSettingsIntent{ModelOverride: request.Model, Extensions: request.Extensions}, snap)
+	if err != nil {
+		return TurnSubmission{}, nil, err
+	}
 	if request.RequireImageProfile && len(model.TaskInputImages(input)) != 0 {
-		profileID := saved.Settings.ModelProfile
-		if c.settingsResolver != nil {
-			if resolved, _, resolveErr := c.settingsResolver.ResolveTurnSettings(
-				saved.Settings,
-				TurnSettingsIntent{PlanMode: request.PlanMode, ModelOverride: request.Model},
-				contextDefaultsFromSnapshot(snap),
-				profileOptionsMap(snap.models),
-			); resolveErr == nil && resolved.ModelProfile != "" {
-				profileID = resolved.ModelProfile
-			}
-		}
+		profileID := resolvedTurn.SessionSettings.ModelProfile
 		profile, ok := snap.models.Profile(profileID)
 		if !ok || !profile.SupportsInputImages || (request.Model != "" && request.Model != profile.Model) {
 			return TurnSubmission{}, nil, fmt.Errorf("model profile %q is not configured for this image input", profileID)
@@ -167,7 +164,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	stored := storedTurnRequest{
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: request.Execution,
-		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
+		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText), SteerInput: mode == SteerInput,
 	}
 	status := SubmissionQueued

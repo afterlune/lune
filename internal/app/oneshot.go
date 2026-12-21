@@ -9,13 +9,14 @@ import (
 	"strings"
 	"time"
 
+	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/ext/mcp"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/assistanttext"
 	"github.com/afterlune/lune/internal/filemention"
 	"github.com/afterlune/lune/internal/mcpnotice"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/terminaltext"
-	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/mcp"
 )
 
 // RunOneShot executes a single prompt non-interactively, streaming events to stdout/stderr.
@@ -70,7 +71,7 @@ func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr
 
 	turnReq := core.TurnRequest{
 		Input:                  input,
-		PlanMode:               flags.PlanMode,
+		Extensions:             workflowplan.TurnExtensions(flags.PlanMode),
 		NoInteractiveDecisions: true,
 	}
 

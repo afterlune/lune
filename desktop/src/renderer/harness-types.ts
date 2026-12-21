@@ -231,7 +231,6 @@ export interface RuntimeEvent {
   agentName?: string
   agentRole?: string
   agentTask?: string
-  teamRunId?: string
   provider?: string
   modelProfile?: string
   model?: string
@@ -271,7 +270,6 @@ export interface LiveAgentRun {
   name: string
   role?: string
   task?: string
-  teamRunId?: string
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   activity?: string
   currentTool?: string

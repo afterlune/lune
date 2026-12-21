@@ -18,9 +18,9 @@ import (
 	"time"
 	"unicode/utf16"
 
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/sandbox/executor"
 	"github.com/afterlune/lune/ext/sandbox/sandbox"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type commandExecutorFunc func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error)
@@ -200,7 +200,7 @@ func TestCommandToolHasNoHostToolchainGrantByDefault(t *testing.T) {
 	}
 }
 
-func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
+func TestCommandToolPassesApprovedPathGrantsToSandboxExecutor(t *testing.T) {
 	workspace := canonicalTestDir(t)
 	extraPath := canonicalTestDir(t)
 	toolchainPath := canonicalTestDir(t)
@@ -209,11 +209,8 @@ func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
 		received = request
 		return publictool.CommandResult{Output: "ok"}, nil
 	})
-	authorization := publictool.PlanAuthorization{
-		Paths:        []publictool.PathGrant{{Path: extraPath, Access: publictool.PathRead}},
-		AllowNetwork: true,
-	}
-	ctx := publictool.WithPlanAuthorization(context.Background(), authorization)
+	grant := publictool.PathGrant{Path: extraPath, Access: publictool.PathRead}
+	ctx := publictool.WithApprovedPathGrant(context.Background(), grant)
 	commandTool := CommandTool{Workspace: workspace, Executor: executor, CommandToolchainPaths: []string{toolchainPath}}
 	result := commandTool.Run(ctx, json.RawMessage(`{"command":"echo ok"}`))
 	if result.Err != nil {
@@ -222,7 +219,7 @@ func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
 	if received.Sandbox.PermissionMode != string(PermissionModeWorkspace) || received.Sandbox.Workspace != workspace || received.Sandbox.Network {
 		t.Fatalf("sandbox policy = %#v", received.Sandbox)
 	}
-	if len(received.Sandbox.Grants) != 2 || received.Sandbox.Grants[0] != authorization.Paths[0] || received.Sandbox.Grants[1] != (publictool.PathGrant{Path: toolchainPath, Access: publictool.PathRead}) {
+	if len(received.Sandbox.Grants) != 2 || received.Sandbox.Grants[0] != grant || received.Sandbox.Grants[1] != (publictool.PathGrant{Path: toolchainPath, Access: publictool.PathRead}) {
 		t.Fatalf("sandbox grants = %#v", received.Sandbox.Grants)
 	}
 	if len(received.Sandbox.CommandToolchainPaths) != 1 || received.Sandbox.CommandToolchainPaths[0] != toolchainPath {
@@ -238,7 +235,7 @@ func TestCommandToolPassesPlanGrantsToSandboxExecutor(t *testing.T) {
 	}
 }
 
-func TestHighRiskAndOpaqueCommandsNeedExactPlanApproval(t *testing.T) {
+func TestHighRiskAndOpaqueCommandsRequireInteractiveExecution(t *testing.T) {
 	commands := []string{
 		"rm -rf ./build",
 		"find . -delete",
@@ -265,8 +262,8 @@ func TestHighRiskAndOpaqueCommandsNeedExactPlanApproval(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			planContext := publictool.WithNoInteractiveDecisions(context.Background(), true)
-			result := tool.Run(planContext, arguments)
+			nonInteractive := publictool.WithNoInteractiveDecisions(context.Background(), true)
+			result := tool.Run(nonInteractive, arguments)
 			var blocker *publictool.ExecutionBlockerError
 			if !errors.As(result.Err, &blocker) {
 				t.Fatalf("unapproved command error = %v, want an execution blocker", result.Err)
@@ -275,9 +272,7 @@ func TestHighRiskAndOpaqueCommandsNeedExactPlanApproval(t *testing.T) {
 				t.Fatalf("unapproved command reached executor %d times", calls)
 			}
 
-			ctx := publictool.WithPlanAuthorization(planContext, publictool.PlanAuthorization{
-				ApprovedHighRiskCommands: []string{command},
-			})
+			ctx := publictool.WithNoInteractiveDecisions(WithPermissionMode(context.Background(), string(PermissionModeFullAccess)), false)
 			result = tool.Run(ctx, arguments)
 			if result.Err != nil || calls != 1 {
 				t.Fatalf("approved command result = %#v, executor calls = %d", result, calls)
@@ -309,9 +304,9 @@ func TestKnownExtremeDangerCommandSpellingsAreBlocked(t *testing.T) {
 				Command string `json:"command"`
 			}{Command: command})
 			contexts := map[string]context.Context{
-				"ordinary":    context.Background(),
-				"full-access": WithPermissionMode(context.Background(), string(PermissionModeFullAccess)),
-				"exact plan":  publictool.WithPlanAuthorization(publictool.WithNoInteractiveDecisions(context.Background(), true), publictool.PlanAuthorization{ApprovedHighRiskCommands: []string{command}}),
+				"ordinary":        context.Background(),
+				"full-access":     WithPermissionMode(context.Background(), string(PermissionModeFullAccess)),
+				"non-interactive": publictool.WithNoInteractiveDecisions(context.Background(), true),
 			}
 			for name, ctx := range contexts {
 				if result := tool.Run(ctx, arguments); result.Err == nil {

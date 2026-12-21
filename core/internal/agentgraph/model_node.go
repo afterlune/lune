@@ -12,7 +12,7 @@ func (a *Agent) requestLead(ctx context.Context, call graph.CallInfo, state Stat
 	return a.requestModel(ctx, call, state)
 }
 
-func taskInstructions(goal string, _ bool) string {
+func taskInstructions(goal string) string {
 	var text string
 	if goal = strings.TrimSpace(goal); goal != "" {
 		text = joinContext(text, "Task goal: "+strconv.Quote(goal))

@@ -29,7 +29,6 @@ const (
 type RuntimeConfig struct {
 	Permissions struct {
 		Normal string `json:"normal,omitempty"`
-		Plan   string `json:"plan,omitempty"`
 	} `json:"permissions,omitzero"`
 	MaxParallelAgents    int     `json:"maxParallelAgents,omitempty"`
 	ContextWindow        int64   `json:"contextWindow,omitempty"`

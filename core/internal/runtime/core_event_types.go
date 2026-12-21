@@ -13,32 +13,32 @@ import (
 type EventKind string
 
 const (
-	EventTaskStarted              EventKind = "task_started"
-	EventTaskFinished             EventKind = "task_finished"
-	EventTaskDiscarded            EventKind = "task_discarded"
-	EventTaskQueued               EventKind = "task_queued"
-	EventTaskInputInjected        EventKind = "task_input_injected"
-	EventRuntimeStreamFailed      EventKind = "runtime_stream_failed"
-	EventRuntimeReplayComplete    EventKind = "runtime_replay_complete"
-	EventCommandStarted           EventKind = "command_started"
-	EventCommandFinished          EventKind = "command_finished"
-	EventToolStarted              EventKind = "tool_started"
-	EventToolFinished             EventKind = "tool_finished"
-	EventToolDetails              EventKind = "tool_details"
-	EventUsage                    EventKind = "usage"
+	EventTaskStarted           EventKind = "task_started"
+	EventTaskFinished          EventKind = "task_finished"
+	EventTaskDiscarded         EventKind = "task_discarded"
+	EventTaskQueued            EventKind = "task_queued"
+	EventTaskInputInjected     EventKind = "task_input_injected"
+	EventRuntimeStreamFailed   EventKind = "runtime_stream_failed"
+	EventRuntimeReplayComplete EventKind = "runtime_replay_complete"
+	EventCommandStarted        EventKind = "command_started"
+	EventCommandFinished       EventKind = "command_finished"
+	EventToolStarted           EventKind = "tool_started"
+	EventToolFinished          EventKind = "tool_finished"
+	EventToolDetails           EventKind = "tool_details"
+	EventUsage                 EventKind = "usage"
 	EventApprovalRequired      EventKind = "approval_required"
 	EventApprovalCancelled     EventKind = "approval_cancelled"
 	EventAgentStarted          EventKind = "agent_started"
-	EventAgentFinished            EventKind = "agent_finished"
-	EventModelRetry               EventKind = "model_retry"
-	EventModelRecoveryRequired    EventKind = "model_recovery_required"
-	EventModelRecoveryResumed     EventKind = "model_recovery_resumed"
-	EventModelStream              EventKind = "model_stream"
-	EventContextCompaction        EventKind = "context_compaction"
-	EventToolRecoveryRequired     EventKind = "tool_recovery_required"
-	EventConfigReloaded           EventKind = "config_reloaded"
-	EventExternalWaitRequired     EventKind = "external_wait_required"
-	EventExtension                EventKind = "extension"
+	EventAgentFinished         EventKind = "agent_finished"
+	EventModelRetry            EventKind = "model_retry"
+	EventModelRecoveryRequired EventKind = "model_recovery_required"
+	EventModelRecoveryResumed  EventKind = "model_recovery_resumed"
+	EventModelStream           EventKind = "model_stream"
+	EventContextCompaction     EventKind = "context_compaction"
+	EventToolRecoveryRequired  EventKind = "tool_recovery_required"
+	EventConfigReloaded        EventKind = "config_reloaded"
+	EventExternalWaitRequired  EventKind = "external_wait_required"
+	EventExtension             EventKind = "extension"
 )
 
 // ExtensionEvent carries a namespaced durable or live event emitted by an
@@ -92,7 +92,6 @@ type Event struct {
 	AgentName            string                    `json:"agentName,omitempty"`
 	AgentRole            string                    `json:"agentRole,omitempty"`
 	AgentTask            string                    `json:"agentTask,omitempty"`
-	TeamRunID            string                    `json:"teamRunId,omitempty"`
 	Provider             string                    `json:"provider,omitempty"`
 	ModelProfile         string                    `json:"modelProfile,omitempty"`
 	Model                string                    `json:"model,omitempty"`

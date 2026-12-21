@@ -1,10 +1,9 @@
 package tui
 
 import (
-	team "github.com/afterlune/lune/ext/team"
+	"context"
 	modeladapters "github.com/afterlune/lune/adapters/model"
 	sqlite "github.com/afterlune/lune/adapters/storage/sqlite"
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,11 +36,12 @@ func newLazySessionTestCore(t *testing.T) *core.Core {
 	client, err := core.New(core.Config{
 		Workspace:               workspace,
 		StateDir:                stateDir,
+		ProjectConfig:           loadTUITestProject(t, workspace),
 		SessionStore:            sqlStore.Session(),
 		GraphStore:              sqlStore.Graph(),
 		LeaseGuard:              sqlStore,
 		ProtocolAdapters:        modeladapters.Adapters(),
-		SessionSettingsResolver: team.OrchestratorResolver{},
+		SessionSettingsResolver: testTurnResolver{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestFirstLazySessionTurnSubscribesBeforeLiveOutput(t *testing.T) {
 	t.Cleanup(release)
 	client, err := core.New(core.Config{
 		ProtocolAdapters: modeladapters.Adapters(),
-		Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
+		Workspace:        t.TempDir(), ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{
 				"host": {Protocol: "responses", BaseURL: "https://example.invalid"},
 			},

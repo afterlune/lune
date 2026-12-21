@@ -27,15 +27,18 @@ type Category struct {
 	Description string
 }
 
-// Metadata classifies a tool for permission modes, plan-mode filtering, and
+// Metadata classifies a tool for permission modes,
 // whether it is exposed before category discovery.
 type Metadata struct {
 	Category        Category
 	PermissionClass PermissionClass
 	ReadOnly        bool
 	// AlwaysVisible exposes the tool alongside the category selector. Permission
-	// and Plan mode checks still determine whether it is available.
+	// checks still determine whether it is available.
 	AlwaysVisible bool
+	// SuppressRepeatReadHint opts a read-only tool out of repeated-read hints
+	// (for example, a long-polling status reader).
+	SuppressRepeatReadHint bool
 	// Timeout caps a single invocation of this tool; zero uses the graph node's ToolTimeout.
 	Timeout time.Duration
 }
@@ -83,6 +86,11 @@ type ConcurrencySafeTool interface {
 type Registration struct {
 	Tool     Tool
 	Metadata Metadata
+	// Aliases are exact alternative names resolved inside Metadata.Category.
+	Aliases []string
+	// ReplaceSchema lets an override group replace a built-in tool's parameter
+	// schema instead of inheriting it. It has no effect on new tools.
+	ReplaceSchema bool
 }
 
 type Result struct {
@@ -191,7 +199,7 @@ type CommandRequest struct {
 	Sandbox    SandboxPolicy
 }
 
-// PathAccess describes one path scope explicitly approved for a plan.
+// PathAccess describes one explicitly approved path scope.
 type PathAccess string
 
 const (
@@ -200,7 +208,7 @@ const (
 )
 
 // PathGrant adds an absolute directory to a permission snapshot. The snapshot
-// owner determines whether the grant is session-wide or plan-scoped.
+// owner determines the grant lifetime.
 type PathGrant struct {
 	Path   string     `json:"path"`
 	Access PathAccess `json:"access"`
@@ -222,15 +230,6 @@ type SessionApproval struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
-// PlanAuthorization records the host-approved capabilities for one plan run.
-// Paths and high-risk commands are exact grants; an empty value grants nothing.
-type PlanAuthorization struct {
-	Paths                    []PathGrant `json:"paths,omitempty"`
-	AllowNetwork             bool        `json:"allow_network,omitempty"`
-	AllowedTools             []string    `json:"allowed_tools,omitempty"`
-	ApprovedHighRiskCommands []string    `json:"approved_high_risk_commands,omitempty"`
-}
-
 // SandboxPolicy is passed to command executors for every invocation. The
 // built-in executor enforces this policy with the operating system sandbox.
 type SandboxPolicy struct {
@@ -245,7 +244,7 @@ type SandboxPolicy struct {
 	// mounted read-only inside sandboxes that support subpath enforcement.
 	ProtectedPaths []string `json:"protected_paths,omitempty"`
 	// DeniedReadPaths are host credential paths masked or denied inside
-	// Plan / read-only command sandboxes.
+	// restricted read-only command sandboxes.
 	DeniedReadPaths    []string `json:"denied_read_paths,omitempty"`
 	Network            bool     `json:"network,omitempty"`
 	IsolateHostRuntime bool     `json:"isolate_host_runtime,omitempty"`
@@ -259,55 +258,32 @@ type SandboxPolicy struct {
 	HostReadOnly      bool `json:"host_read_only,omitempty"`
 }
 
-type planAuthorizationContextKey struct{}
+type readOnlyShellContextKey struct{}
 
-type planReadOnlyShellContextKey struct{}
-
-// WithPlanReadOnlyShell marks a command context whose shell must run
+// WithReadOnlyShell marks a command context whose shell must run
 // read-only: the workspace is not writable and outbound network is cut.
 // Executors use it to fill SandboxPolicy so the restriction is enforced by OS
 // sandbox policy when supported.
-func WithPlanReadOnlyShell(ctx context.Context, enabled bool) context.Context {
+func WithReadOnlyShell(ctx context.Context, enabled bool) context.Context {
 	if ctx == nil || !enabled {
 		return ctx
 	}
-	return context.WithValue(ctx, planReadOnlyShellContextKey{}, true)
+	return context.WithValue(ctx, readOnlyShellContextKey{}, true)
 }
 
-// PlanReadOnlyShell reports whether the context requests a read-only shell.
-func PlanReadOnlyShell(ctx context.Context) bool {
+// ReadOnlyShell reports whether the context requests a read-only shell.
+func ReadOnlyShell(ctx context.Context) bool {
 	if ctx == nil {
 		return false
 	}
-	enabled, _ := ctx.Value(planReadOnlyShellContextKey{}).(bool)
+	enabled, _ := ctx.Value(readOnlyShellContextKey{}).(bool)
 	return enabled
 }
 
 type noInteractiveDecisionsContextKey struct{}
 
-// WithPlanAuthorization scopes pre-approved plan capabilities to a task.
-func WithPlanAuthorization(ctx context.Context, authorization PlanAuthorization) context.Context {
-	if ctx == nil {
-		return nil
-	}
-	copy := authorization
-	copy.Paths = append([]PathGrant(nil), authorization.Paths...)
-	copy.AllowedTools = append([]string(nil), authorization.AllowedTools...)
-	copy.ApprovedHighRiskCommands = append([]string(nil), authorization.ApprovedHighRiskCommands...)
-	return context.WithValue(ctx, planAuthorizationContextKey{}, copy)
-}
-
-// PlanAuthorizationFromContext returns the capabilities approved for this task.
-func PlanAuthorizationFromContext(ctx context.Context) PlanAuthorization {
-	if ctx == nil {
-		return PlanAuthorization{}
-	}
-	authorization, _ := ctx.Value(planAuthorizationContextKey{}).(PlanAuthorization)
-	return authorization
-}
-
-// WithNoInteractiveDecisions prevents approval and question callbacks after a
-// plan has started. Unapproved operations are reported as blockers.
+// WithNoInteractiveDecisions prevents approval and question callbacks for a
+// non-interactive execution. Unapproved operations are reported as blockers.
 func WithNoInteractiveDecisions(ctx context.Context, disabled bool) context.Context {
 	if ctx == nil {
 		return nil
@@ -338,12 +314,22 @@ type CommandExecutor interface {
 
 var ErrInvalidTool = errors.New("invalid tool registration")
 
-// ExecutionBlockerError means a task needs a permission decision that was not
-// included in its approved plan. Hosts should report the blocker and ask the
-// user to re-plan instead of opening an execution-time approval prompt.
+// ExecutionBlockerError means non-interactive execution cannot proceed without
+// a permission decision. ModelOutput can carry a structured response produced
+// by the tool that raised the blocker.
 type ExecutionBlockerError struct {
-	Tool   string
-	Reason string
+	Tool        string
+	Reason      string
+	ModelOutput *model.ToolOutput
+}
+
+// ToolOutput returns the model-visible blocker output, preferring a structured
+// response supplied by the extension that raised the blocker.
+func (e *ExecutionBlockerError) ToolOutput() model.ToolOutput {
+	if e != nil && e.ModelOutput != nil {
+		return *e.ModelOutput
+	}
+	return model.NewToolOutputText("Execution blocked: " + e.Error())
 }
 
 func (e *ExecutionBlockerError) Error() string {

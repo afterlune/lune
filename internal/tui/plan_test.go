@@ -1,8 +1,8 @@
 package tui
 
 import (
-	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"os"
 	"path/filepath"
 	"strings"
@@ -288,7 +288,7 @@ func TestShiftTabTogglesPlanModeWithGuards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: loadTUITestProject(t, workspace), ProtocolAdapters: modeladapters.Adapters(), SessionSettingsResolver: testTurnResolver{}})
 	if err != nil {
 		t.Fatal(err)
 	}

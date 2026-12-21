@@ -2,7 +2,6 @@ package tool
 
 import (
 	"encoding/json"
-	"runtime"
 	"testing"
 
 	publictool "github.com/afterlune/lune/core/tool"
@@ -40,35 +39,22 @@ func TestSessionApprovalStoreRejectsUnboundAdd(t *testing.T) {
 }
 
 func TestExecutionFingerprintTracksTheBoundary(t *testing.T) {
-	base := ComputeExecutionFingerprint("/work", "workspace", "/bin/sh", nil, false)
+	base := ComputeExecutionFingerprint("/work", "workspace")
 	if base == "" {
 		t.Fatal("fingerprint must not be empty")
 	}
-	if base != ComputeExecutionFingerprint("/work", "workspace", "/bin/sh", nil, false) {
+	if base != ComputeExecutionFingerprint("/work", "workspace") {
 		t.Fatal("fingerprint must be stable")
 	}
 	for name, other := range map[string]string{
-		"sandbox":    ComputeExecutionFingerprint("/work", "workspace", "/bin/sh", nil, true),
-		"workspace":  ComputeExecutionFingerprint("/other", "workspace", "/bin/sh", nil, false),
-		"mode":       ComputeExecutionFingerprint("/work", "read-only", "/bin/sh", nil, false),
-		"shell":      ComputeExecutionFingerprint("/work", "workspace", "cmd.exe", nil, false),
-		"toolchains": ComputeExecutionFingerprint("/work", "workspace", "/bin/sh", []string{"/go"}, false),
+		"workspace": ComputeExecutionFingerprint("/other", "workspace"),
+		"mode":      ComputeExecutionFingerprint("/work", "read-only"),
 	} {
 		if base == other {
 			t.Fatalf("changing the %s must change the fingerprint", name)
 		}
 	}
-	if got := ComputeExecutionFingerprint("", "workspace", executionShell(), nil, false); got == "" {
+	if got := ComputeExecutionFingerprint("", "workspace"); got == "" {
 		t.Fatal("a registry without a workspace root still needs a fingerprint")
-	}
-}
-
-func TestExecutionShellMatchesTheHostPlatform(t *testing.T) {
-	want := "/bin/sh"
-	if runtime.GOOS == "windows" {
-		want = "cmd.exe"
-	}
-	if got := executionShell(); got != want {
-		t.Fatalf("executionShell() = %q, want %q", got, want)
 	}
 }

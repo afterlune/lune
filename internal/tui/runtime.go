@@ -8,6 +8,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/filemention"
 )
 
@@ -337,7 +338,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	}
 	req := core.TurnRequest{
 		Input:          input,
-		PlanMode:       planMode,
+		Extensions:     workflowplan.TurnExtensions(planMode),
 		PermissionMode: permissionMode,
 	}
 	var runtimeEventsCmd tea.Cmd
@@ -353,7 +354,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 		ctx = context.Background()
 	}
 
-	autoPlan := req.PlanMode && m.orchestrator.Enabled && m.orchestrator.AutoExecute
+	autoPlan := planMode && m.orchestrator.Enabled && m.orchestrator.AutoExecute
 	m.run.submissionsInFlight++
 	if m.run.running || m.run.hasInterruptedExecution() {
 		// Queue follow-up turns while work is active or Core is cleaning up an

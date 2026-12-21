@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -32,6 +33,10 @@ import (
 // Config configures a coding Runtime.
 type Config struct {
 	core.Config
+	// SandboxHelperPath optionally selects the command sandbox companion binary.
+	SandboxHelperPath string
+	// AllowLocalCommand explicitly permits unisolated local command execution.
+	AllowLocalCommand bool
 	// BuiltInTools selects which built-in coding/web tools Toolset registers.
 	BuiltInTools tools.BuiltInToolSet
 	// Commands configures background and foreground command execution limits.
@@ -112,6 +117,36 @@ type Runtime struct {
 	mcpServers       map[string]mcp.ServerConfig
 }
 
+type codingTurnResolver struct{}
+
+func (codingTurnResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
+	if err := plan.ValidateSessionExtensions(settings.Extensions); err != nil {
+		return err
+	}
+	teamSettings := settings
+	if len(settings.Extensions) > 0 {
+		teamSettings.Extensions = maps.Clone(settings.Extensions)
+		delete(teamSettings.Extensions, plan.ExtensionKey)
+	}
+	return (team.OrchestratorResolver{}).ValidateSessionSettings(teamSettings, defaults, profiles)
+}
+
+func (codingTurnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
+	for key := range intent.Extensions {
+		if key != plan.ExtensionKey {
+			return core.ResolvedTurnSettings{}, fmt.Errorf("unknown turn extension %q", key)
+		}
+	}
+	active, err := plan.DecodeTurnExtensions(intent.Extensions)
+	if err != nil {
+		return core.ResolvedTurnSettings{}, err
+	}
+	if active && intent.ExecutionRole == "" {
+		intent.ExecutionRole = "planning"
+	}
+	return (team.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
+}
+
 // MCPToolOverridePolicy returns the coding toolset's allowed MCP override targets
 // and atomic override groups.
 func MCPToolOverridePolicy() *mcp.OverridePolicy {
@@ -146,6 +181,10 @@ func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
 		},
 		tools.ConfigKey: func(raw json.RawMessage) error {
 			_, err := tools.DecodeConfig(raw)
+			return err
+		},
+		plan.ConfigKey: func(raw json.RawMessage) error {
+			_, err := plan.DecodeConfig(raw)
 			return err
 		},
 		team.ConfigKey: func(raw json.RawMessage) error {
@@ -474,15 +513,16 @@ func New(cfg Config) (*Runtime, error) {
 		StateDir:              coreCfg.StateDir,
 		BuiltIns:              cfg.BuiltInTools,
 		CommandExecutor:       executor,
-		SandboxHelperPath:     coreCfg.SandboxHelperPath,
+		SandboxHelperPath:     cfg.SandboxHelperPath,
 		CommandToolchainPaths: cfg.CommandToolchainPaths,
-		AllowLocalCommands:    coreCfg.AllowLocalCommand,
+		AllowLocalCommands:    cfg.AllowLocalCommand,
 		ImageMaxBytes:         imageMaxBytes,
 		CommandOutputMaxLines: commandOutputMaxLines,
 	})
 	if err != nil {
 		return nil, err
 	}
+	coreCfg.PermissionPolicy = toolset.PermissionPolicy(coreCfg.PermissionPolicy)
 
 	var cmdMgr *commands.Manager
 	if cfg.BuiltInTools == tools.BuiltInToolsAll {
@@ -549,7 +589,7 @@ func New(cfg Config) (*Runtime, error) {
 	var mgr *mcp.Manager
 	interactions := mcp.NewInteractionBroker(nil)
 	if coreCfg.SessionSettingsResolver == nil {
-		coreCfg.SessionSettingsResolver = team.OrchestratorResolver{}
+		coreCfg.SessionSettingsResolver = codingTurnResolver{}
 	}
 	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
 	coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), goalMgr)

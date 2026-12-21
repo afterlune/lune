@@ -20,20 +20,21 @@ import (
 
 // Registry stores tools by their function name.
 type Registry struct {
-	mu               sync.RWMutex
-	logger           *slog.Logger
-	tools            map[string]Tool
-	toolMetadata     map[string]model.ToolMetadata
-	definitions      map[string]model.FunctionTool
-	definitionOrder  []string
-	categoryTools    map[string][]string
-	categories       map[string]model.ToolCategory
-	categoryOrder    []string
-	uncategorized    int
-	groups           map[string][]string
-	overrideDefaults map[string]overrideDefaultTool
-	eventObserver    ToolEventObserver
-	callController   ToolCallController
+	mu                sync.RWMutex
+	logger            *slog.Logger
+	tools             map[string]Tool
+	toolMetadata      map[string]model.ToolMetadata
+	aliases           map[string][]string
+	definitions       map[string]model.FunctionTool
+	definitionOrder   []string
+	categoryTools     map[string][]string
+	categories        map[string]model.ToolCategory
+	categoryOrder     []string
+	uncategorized     int
+	groups            map[string][]string
+	overrideDefaults  map[string]overrideDefaultTool
+	eventObserver     ToolEventObserver
+	callController    ToolCallController
 	interceptors      []publictool.Interceptor
 	permissions       *permissionSettings
 	workspaceIdentity string
@@ -42,6 +43,7 @@ type Registry struct {
 type overrideDefaultTool struct {
 	tool       Tool
 	definition model.FunctionTool
+	aliases    []string
 }
 
 // ToolEvent describes a tool call. Arguments are transient so clients can build
@@ -79,8 +81,10 @@ var _ model.CategorizedToolExecutor = (*Registry)(nil)
 
 // ToolRegistration associates a tool with its discovery and safety metadata.
 type ToolRegistration struct {
-	Tool     Tool
-	Metadata model.ToolMetadata
+	Tool          Tool
+	Metadata      model.ToolMetadata
+	Aliases       []string
+	ReplaceSchema bool
 }
 
 // PathAccessTool declares the directory scope a filesystem operation will
@@ -97,14 +101,13 @@ type RuntimeAvailabilityTool interface {
 }
 
 // ToolAvailabilityStatus explains why a tool is available or blocked under the
-// current permission mode, Plan mode, and runtime availability.
+// current permission mode and runtime availability.
 type ToolAvailabilityStatus uint8
 
 const (
 	ToolAvailable ToolAvailabilityStatus = iota
 	ToolNotFound
 	ToolDeniedByPermissionMode
-	ToolDeniedByPlanMode
 	ToolUnavailableAtRuntime
 )
 
@@ -131,6 +134,7 @@ func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Regis
 		logger:           logger,
 		tools:            make(map[string]Tool, len(registrations)),
 		toolMetadata:     make(map[string]model.ToolMetadata, len(registrations)),
+		aliases:          make(map[string][]string, len(registrations)),
 		definitions:      make(map[string]model.FunctionTool, len(registrations)),
 		categoryTools:    make(map[string][]string),
 		overrideDefaults: make(map[string]overrideDefaultTool, len(registrations)),
@@ -141,7 +145,7 @@ func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Regis
 			return nil, err
 		}
 		name := registration.Tool.Definition().Name
-		registry.overrideDefaults[name] = overrideDefaultTool{tool: registration.Tool, definition: registry.definitions[name]}
+		registry.overrideDefaults[name] = overrideDefaultTool{tool: registration.Tool, definition: registry.definitions[name], aliases: slices.Clone(registration.Aliases)}
 	}
 	return registry, nil
 }
@@ -277,6 +281,22 @@ func prepareRegistration(registration ToolRegistration) (model.FunctionTool, err
 	if len(definition.Parameters) == 0 {
 		return model.FunctionTool{}, errors.New("tool parameters schema is empty")
 	}
+	seenAliases := make(map[string]struct{}, len(registration.Aliases))
+	for _, alias := range registration.Aliases {
+		if alias == "" || alias != strings.TrimSpace(alias) {
+			return model.FunctionTool{}, errors.New("tool alias must be nonempty and unpadded")
+		}
+		if alias == definition.Name {
+			return model.FunctionTool{}, fmt.Errorf("tool alias %q duplicates the tool name", alias)
+		}
+		if alias == model.CategorySelectorName {
+			return model.FunctionTool{}, errors.New("tool alias is reserved: " + alias)
+		}
+		if _, duplicate := seenAliases[alias]; duplicate {
+			return model.FunctionTool{}, fmt.Errorf("tool alias %q is duplicated", alias)
+		}
+		seenAliases[alias] = struct{}{}
+	}
 
 	return definition, nil
 }
@@ -310,8 +330,19 @@ func (r *Registry) registerPrepared(registration ToolRegistration, definition mo
 	if _, exists := r.tools[definition.Name]; exists {
 		return errors.New("tool is already registered: " + definition.Name)
 	}
+	for _, alias := range registration.Aliases {
+		if err := r.validateAliasLocked(category.Name, definition.Name, alias); err != nil {
+			return err
+		}
+	}
 	r.tools[definition.Name] = registration.Tool
 	r.toolMetadata[definition.Name] = registration.Metadata
+	if len(registration.Aliases) > 0 {
+		if r.aliases == nil {
+			r.aliases = make(map[string][]string)
+		}
+		r.aliases[definition.Name] = slices.Clone(registration.Aliases)
+	}
 	r.definitions[definition.Name] = definition
 	index := sort.SearchStrings(r.definitionOrder, definition.Name)
 	r.definitionOrder = append(r.definitionOrder, "")
@@ -332,11 +363,30 @@ func (r *Registry) registerPrepared(registration ToolRegistration, definition mo
 	return nil
 }
 
+func (r *Registry) validateAliasLocked(category, canonical, alias string) error {
+	for name, metadata := range r.toolMetadata {
+		if name == canonical {
+			continue
+		}
+		if metadata.Category.Name != category {
+			continue
+		}
+		if name == alias {
+			return fmt.Errorf("tool alias %q conflicts with registered tool %q in category %q", alias, name, category)
+		}
+		for _, existing := range r.aliases[name] {
+			if existing == alias {
+				return fmt.Errorf("tool alias %q for %q conflicts with alias of %q in category %q", alias, canonical, name, category)
+			}
+		}
+	}
+	return nil
+}
+
 type groupOverrideMode int
 
 const (
 	groupOverrideNone groupOverrideMode = iota
-	groupOverrideMCP
 	groupOverrideHost
 )
 
@@ -351,15 +401,6 @@ func (r *Registry) ReplaceGroup(source string, registrations []ToolRegistration)
 // or emptying the group restores overridden built-in defaults atomically.
 func (r *Registry) ReplaceGroupWithOverrides(source string, registrations []ToolRegistration) error {
 	return r.replaceGroup(source, registrations, groupOverrideHost)
-}
-
-// ReplaceMCPGroup lets an MCP server replace the built-in tools it has
-// explicitly mapped. Removing the group restores those defaults atomically.
-func (r *Registry) ReplaceMCPGroup(serverName, source string, registrations []ToolRegistration) error {
-	if serverName == "" || serverName != strings.TrimSpace(serverName) {
-		return errors.New("MCP server name must be nonempty and unpadded")
-	}
-	return r.replaceGroup(source, registrations, groupOverrideMCP)
 }
 
 func (r *Registry) replaceGroup(source string, registrations []ToolRegistration, mode groupOverrideMode) error {
@@ -387,7 +428,7 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 		return nil
 	}
 	staged := Registry{
-		tools: maps.Clone(r.tools), toolMetadata: maps.Clone(r.toolMetadata),
+		tools: maps.Clone(r.tools), toolMetadata: maps.Clone(r.toolMetadata), aliases: maps.Clone(r.aliases),
 		definitions: maps.Clone(r.definitions), definitionOrder: slices.Clone(r.definitionOrder),
 		categories: maps.Clone(r.categories), categoryOrder: slices.Clone(r.categoryOrder),
 		categoryTools: make(map[string][]string, len(r.categoryTools)), uncategorized: r.uncategorized,
@@ -399,32 +440,36 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 		if original, ok := r.overrideDefaults[name]; ok {
 			staged.tools[name] = original.tool
 			staged.definitions[name] = original.definition
+			if len(original.aliases) > 0 {
+				staged.aliases[name] = slices.Clone(original.aliases)
+			} else {
+				delete(staged.aliases, name)
+			}
 		} else {
 			staged.unregister(name)
 		}
 	}
 	for i, registration := range registrations {
 		name := names[i]
-		if (mode == groupOverrideMCP && !strings.HasPrefix(name, "mcp__")) || mode == groupOverrideHost {
-			original, allowed := r.overrideDefaults[name]
-			if !allowed {
-				if mode == groupOverrideMCP {
-					return fmt.Errorf("built-in tool %q is unavailable for MCP override", name)
+		if mode == groupOverrideHost {
+			if original, allowed := r.overrideDefaults[name]; allowed {
+				for _, alias := range registration.Aliases {
+					if err := staged.validateAliasLocked(r.toolMetadata[name].Category.Name, name, alias); err != nil {
+						return err
+					}
 				}
-			} else {
 				for otherSource, groupNames := range r.groups {
 					if otherSource != source && slices.Contains(groupNames, name) {
 						return fmt.Errorf("built-in tool %q is already provided by another tool group", name)
 					}
 				}
 				staged.tools[name] = registration.Tool
-				switch name {
-				case "web_search", "web_fetch":
-				default:
+				if !registration.ReplaceSchema {
 					definitions[i].Parameters = original.definition.Parameters
 					definitions[i].Strict = original.definition.Strict
 				}
 				staged.definitions[name] = definitions[i]
+				staged.aliases[name] = slices.Clone(registration.Aliases)
 				continue
 			}
 		}
@@ -436,6 +481,7 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 	r.definitions, r.definitionOrder = staged.definitions, staged.definitionOrder
 	r.categories, r.categoryOrder = staged.categories, staged.categoryOrder
 	r.categoryTools, r.uncategorized = staged.categoryTools, staged.uncategorized
+	r.aliases = staged.aliases
 	if len(registrations) == 0 {
 		delete(r.groups, source)
 	} else {
@@ -477,6 +523,7 @@ func (r *Registry) unregister(name string) bool {
 	}
 	delete(r.tools, name)
 	delete(r.toolMetadata, name)
+	delete(r.aliases, name)
 	delete(r.definitions, name)
 	for index, existing := range r.definitionOrder {
 		if existing == name {
@@ -519,6 +566,30 @@ func (r *Registry) ToolMetadata(name string) (model.ToolMetadata, bool) {
 	return metadata, ok
 }
 
+// ResolveToolNames resolves an exact tool name or a declared alias inside one
+// category. It never applies prefix, suffix, or other name heuristics.
+func (r *Registry) ResolveToolNames(category, requested string) []string {
+	if r == nil || requested == "" {
+		return nil
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if metadata, ok := r.toolMetadata[requested]; ok && metadata.Category.Name == category {
+		return []string{requested}
+	}
+	for name, metadata := range r.toolMetadata {
+		if metadata.Category.Name != category {
+			continue
+		}
+		for _, alias := range r.aliases[name] {
+			if alias == requested {
+				return []string{name}
+			}
+		}
+	}
+	return nil
+}
+
 // ToolVisible reports whether the active permission mode allows the tool
 // directly or permits it after approval.
 func (r *Registry) ToolVisible(name string) bool {
@@ -538,9 +609,9 @@ func (r *Registry) ToolVisibleForMode(name, mode string) bool {
 	return r.permissionAllowsTool(nil, name, mode, metadata, permissions)
 }
 
-// ToolAvailability evaluates whether a tool is usable under the supplied
-// mode, Plan read-only constraint, and runtime availability.
-func (r *Registry) ToolAvailability(ctx context.Context, name, mode string, planMode bool) ToolAvailabilityStatus {
+// ToolAvailability evaluates whether a tool is usable under the supplied mode
+// and runtime availability.
+func (r *Registry) ToolAvailability(ctx context.Context, name, mode string) ToolAvailabilityStatus {
 	if r == nil {
 		return ToolNotFound
 	}
@@ -581,17 +652,7 @@ func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, 
 	if !ok {
 		return false
 	}
-	resolved := executionMode(profile)
-	disposition = permissionPolicy(resolved, metadata.PermissionClass)
-	if resolved == PermissionModeReadOnly && metadata.PermissionClass == model.ToolPermissionCommand {
-		r.mu.RLock()
-		cmd, ok := unwrapPublicTool(r.tools[name]).(publictool.ReadOnlySandboxTool)
-		r.mu.RUnlock()
-		if !ok || !cmd.SupportsReadOnlySandbox() {
-			return false
-		}
-		disposition = permissionAllowed
-	}
+	disposition = permissionPolicy(executionMode(profile), metadata.PermissionClass)
 	defaultVisible := disposition != permissionDenied
 	if !profiles.IsDefault(permissions.provider) && profile.WriteWorkspace {
 		defaultVisible = true

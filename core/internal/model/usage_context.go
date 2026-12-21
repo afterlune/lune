@@ -10,7 +10,6 @@ type UsagePurpose string
 const (
 	UsagePurposeMain       UsagePurpose = "main"
 	UsagePurposeCompaction UsagePurpose = "compaction"
-	UsagePurposeTeam       UsagePurpose = "team"
 )
 
 type usagePurposeContextKey struct{}

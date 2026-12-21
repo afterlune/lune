@@ -180,7 +180,7 @@ func TestStdioOverridesFileAndCommandTools(t *testing.T) {
 	registry := newLocalTestRegistry(t, defaultOverrideBuiltIns(workspace)...)
 	manager, err := NewManager(Options{
 		Workspace: workspace, StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
-		ReplaceToolOverrides: registry.ReplaceMCPGroup,
+		ReplaceToolOverrides: registry.ReplaceOverrides,
 		Servers: map[string]ServerConfig{"local": {
 			Transport: TransportStdio, Command: os.Args[0],
 			Args: []string{"-test.run=^TestMCPStdioHelper$"},

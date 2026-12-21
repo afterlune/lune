@@ -113,6 +113,37 @@ func cloneSessionExtensions(src map[string]json.RawMessage) (map[string]json.Raw
 	return out, nil
 }
 
+func cloneRawJSONMap(src map[string]json.RawMessage) map[string]json.RawMessage {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(src))
+	for key, raw := range src {
+		out[key] = append(json.RawMessage(nil), raw...)
+	}
+	return out
+}
+
+func (c *Core) resolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, snap *runtimeSnapshot) (ResolvedTurnSettings, error) {
+	extensions, err := cloneSessionExtensions(intent.Extensions)
+	if err != nil {
+		return ResolvedTurnSettings{}, err
+	}
+	intent.Extensions = extensions
+	if c.settingsResolver == nil {
+		return ResolvedTurnSettings{SessionSettings: settings, Extensions: extensions}, nil
+	}
+	resolved, err := c.settingsResolver.ResolveTurnSettings(settings, intent, contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models))
+	if err != nil {
+		return ResolvedTurnSettings{}, err
+	}
+	resolved.Extensions, err = cloneSessionExtensions(resolved.Extensions)
+	if err != nil {
+		return ResolvedTurnSettings{}, err
+	}
+	return resolved, nil
+}
+
 // ListModelProfiles returns configured profiles in stable name order.
 func (c *Core) ListModelProfiles() []ModelOption {
 	snap := c.currentConfig()
@@ -314,9 +345,6 @@ func (c *Core) normalizeSessionModelSettingsWithCatalog(models *model.ProviderCa
 		return SessionSettings{}, fmt.Errorf("unsupported reasoning effort %q", settings.ReasoningEffort)
 	}
 	settings.ReasoningEffort = effort
-	if err := c.validatePermissionOverride(settings.PlanPermissionMode); err != nil {
-		return SessionSettings{}, err
-	}
 	if settings.PermissionMode != "" {
 		if err := c.validatePermissionOverride(settings.PermissionMode); err != nil {
 			return SessionSettings{}, err
@@ -428,8 +456,7 @@ func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
 		LastInputTokens:    state.LastInputTokens,
 		Execution:          state.Execution,
 		PermissionOverride: state.PermissionOverride,
-		PlanMode:           state.PlanMode,
-		PlanAuthorization:  state.PlanAuthorization, NoInteractiveDecisions: state.NoInteractiveDecisions,
+		Extensions:         cloneRawJSONMap(state.Extensions), NoInteractiveDecisions: state.NoInteractiveDecisions,
 		ResponseText: clonePublicResponseText(state.ResponseText),
 	}
 }

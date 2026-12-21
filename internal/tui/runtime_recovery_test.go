@@ -1,10 +1,10 @@
 package tui
 
 import (
-	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"encoding/json"
 	"fmt"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,7 +100,7 @@ func TestSessionsCommandAndResumeGeneratedTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProjectConfig: loadTUITestProject(t, tmpDir), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -262,7 +262,7 @@ func TestRewindPreviewAndRestoration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProjectConfig: loadTUITestProject(t, tmpDir), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -330,7 +330,7 @@ func TestInterruptCheckpointCardAndBanner(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: tmpDir, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: tmpDir, ProjectConfig: loadTUITestProject(t, tmpDir), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatalf("failed to create core: %v", err)
 	}
@@ -555,7 +555,7 @@ func TestPlanImplementationUsesRuntimeStatus(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace, StateDir: t.TempDir(), ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: workspace, StateDir: t.TempDir(), ProjectConfig: loadTUITestProject(t, workspace), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}

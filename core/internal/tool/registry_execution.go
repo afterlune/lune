@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -28,29 +27,19 @@ func (r *Registry) Run(ctx context.Context, name string, arguments json.RawMessa
 // executionFingerprint binds a session approval to the permission provider and
 // optional tool-supplied implementation fingerprint.
 func (r *Registry) executionFingerprint(registeredTool Tool, mode PermissionMode) string {
-	fingerprint := ComputeExecutionFingerprint("", string(mode), executionShell(), nil, false)
+	workspaceIdentity := ""
+	if r != nil {
+		r.mu.RLock()
+		workspaceIdentity = r.workspaceIdentity
+		r.mu.RUnlock()
+	}
+	fingerprint := ComputeExecutionFingerprint(workspaceIdentity, string(mode))
 	if identified, ok := unwrapPublicTool(registeredTool).(publictool.FingerprintTool); ok {
 		if implementation := identified.ExecutionFingerprint(); implementation != "" {
 			fingerprint += ";implementation=" + implementation
 		}
 	}
-	if r != nil {
-		r.mu.RLock()
-		wsID := r.workspaceIdentity
-		r.mu.RUnlock()
-		if wsID != "" {
-			fingerprint += ";workspace_id=" + wsID
-		}
-	}
 	return fingerprint + ";provider=" + r.permissions.provider.Fingerprint()
-}
-
-// executionShell names the shell commands run under, mirroring directExecutor.
-func executionShell() string {
-	if runtime.GOOS == "windows" {
-		return "cmd.exe"
-	}
-	return "/bin/sh"
 }
 
 type preparedToolAuth struct {
@@ -89,12 +78,6 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	}
 	mode := executionMode(profile)
 	ctx = context.WithValue(ctx, resolvedModeKey{}, mode)
-	if cp, ok := permissions.provider.(publictool.CommandPolicy); ok {
-		ctx = publictool.WithCommandPolicy(ctx, cp)
-	}
-	if mode == PermissionModeReadOnly {
-		ctx = WithPlanMode(ctx, true)
-	}
 	if !toolRuntimeAvailable(ctx, registeredTool, fallbackTool) {
 		return preparedToolAuth{}, fmt.Errorf("tool %q is currently unavailable", name)
 	}
@@ -112,29 +95,27 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 	var prep publictool.AuthorizationPrep
 	if authTool != nil {
 		var err error
-		prep, err = authTool.PrepareAuthorization(ctx, arguments, string(mode), PlanModeFromContext(ctx))
+		prep, err = authTool.PrepareAuthorization(ctx, arguments, string(mode), mode == PermissionModeReadOnly)
 		if err != nil {
 			return preparedToolAuth{}, err
 		}
-		if prep.PlanReadOnlyShell {
-			ctx = publictool.WithPlanReadOnlyShell(ctx, true)
+		if prep.ReadOnlyShell {
+			ctx = publictool.WithReadOnlyShell(ctx, true)
 		}
 	}
+	ctx = withApprovalArgumentNormalizer(ctx, registeredTool)
 	fingerprint := r.executionFingerprint(registeredTool, profileName) + prep.ExtraFingerprint
 	permissionRequest := PermissionRequest{
-		profileName:                  string(profileName),
-		Tool:                         name,
-		AgentID:                      model.AgentIDFromContext(ctx),
-		Arguments:                    append(json.RawMessage(nil), arguments...),
-		Metadata:                     metadata,
-		PathGrant:                    prep.PathGrant,
-		Fingerprint:                  fingerprint,
-		RequireExplicitConfirmation:  prep.RequireExplicitConfirmation,
-		PlanSandboxUnavailableReason: prep.PlanSandboxUnavailableReason,
-		Reason:                       prep.Reason,
-		ordinaryHostRead:             prep.OrdinaryHostRead,
-		offlineCommand:               prep.OfflineCommand,
-		networkCommand:               prep.NetworkCommand,
+		profileName:                 string(profileName),
+		Tool:                        name,
+		AgentID:                     model.AgentIDFromContext(ctx),
+		Arguments:                   append(json.RawMessage(nil), arguments...),
+		Metadata:                    metadata,
+		PathGrant:                   prep.PathGrant,
+		Fingerprint:                 fingerprint,
+		RequireExplicitConfirmation: prep.RequireExplicitConfirmation,
+		Reason:                      prep.Reason,
+		ordinaryHostRead:            prep.OrdinaryHostRead,
 	}
 	return preparedToolAuth{
 		name:        name,
@@ -264,12 +245,7 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			if publictool.NoInteractiveDecisions(ctx) {
 				return model.InputFunctionCallOutput{}, blocker
 			}
-			if reason, denied := strings.CutPrefix(blocker.Reason, "sandbox_denied: "); denied {
-				data, _ := json.Marshal(map[string]string{"error": "sandbox_denied", "permission": "network", "reason": reason})
-				return model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(string(data))}, nil
-			}
-			callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: blocker}, false)
-			return callOutput, nil
+			return model.InputFunctionCallOutput{CallID: call.CallID, Output: blocker.ToolOutput()}, nil
 		}
 		callOutput, _, _ := toolCallOutput(ctx, call.CallID, Result{Err: permissionErr}, false)
 		return callOutput, nil

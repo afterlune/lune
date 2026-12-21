@@ -13,8 +13,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/core"
 	modeladapters "github.com/afterlune/lune/adapters/model"
+	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/workflow/askuser"
@@ -170,7 +170,7 @@ func TestQuestionDraftPersistsAcrossRuntimeReopen(t *testing.T) {
 	provider := &questionResumeProvider{started: make(chan struct{}), release: make(chan struct{})}
 	client, err := core.New(core.Config{
 		ProtocolAdapters: modeladapters.Adapters(),
-		Workspace: t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
+		Workspace:        t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
 			Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
 		},
@@ -224,7 +224,7 @@ func testQuestionAnswerAcknowledgement(t *testing.T, completeBeforeAck bool) {
 	release := sync.OnceFunc(func() { close(provider.release) })
 	client, err := core.New(core.Config{
 		ProtocolAdapters: modeladapters.Adapters(),
-		Workspace: t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
+		Workspace:        t.TempDir(), Tools: []publictool.Registration{askuser.Registration()}, ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
 			Profiles:  map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}}, DefaultProfile: "main",
 		},
@@ -366,7 +366,7 @@ func TestDelegationFooterUsesEffectiveLimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: loadTUITestProject(t, workspace), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,9 +15,9 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
+	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
-	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -76,9 +76,18 @@ func projectSettingsForTest(providers map[string]model.ProviderConfig, profiles 
 	}
 }
 
+func loadSettingsProject(t *testing.T, workspace string) *projectconfig.ProjectConfig {
+	t.Helper()
+	project, err := projectconfig.Load(filepath.Join(workspace, projectconfig.FileName))
+	if err != nil {
+		t.Fatalf("load project settings: %v", err)
+	}
+	return &project.ProjectConfig
+}
+
 func openSettingsCore(t *testing.T, workspace, stateDir string) *Core {
 	t.Helper()
-	client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir})
+	client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadSettingsProject(t, workspace)})
 	if err != nil {
 		t.Fatalf("New Core: %v", err)
 	}
@@ -331,7 +340,7 @@ func TestLegacySessionWithoutTaskOverridesInheritsProjectDefaults(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
+	cfg := Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadSettingsProject(t, workspace), SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -369,7 +378,7 @@ func TestLegacySessionWithoutSettingsGetsDefaultProfile(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Workspace: workspace, StateDir: stateDir, SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
+	cfg := Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadSettingsProject(t, workspace), SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -148,7 +148,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	case core.EventModelStream:
 		if event.Stream != nil && event.Stream.Delta != "" && (event.AgentID == "" || event.AgentID == "lead") && (event.Stream.Type == "text_delta" || event.Stream.Type == "") {
 			purpose := strings.TrimSpace(event.Stream.Purpose)
-			if purpose == "" || purpose == string(core.UsagePurposeMain) || purpose == string(core.UsagePurposeTeam) {
+			if isUserFacingStreamPurpose(purpose) {
 				m.finishToolReveal()
 			}
 		}
@@ -302,7 +302,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		// Ignore internal background stream purposes (e.g. memory extraction, compaction summary).
 		purpose := strings.TrimSpace(event.Stream.Purpose)
-		if purpose != "" && purpose != string(core.UsagePurposeMain) && purpose != string(core.UsagePurposeTeam) {
+		if !isUserFacingStreamPurpose(purpose) {
 			return m, nil
 		}
 		if event.ExecutionID == "" || event.ExecutionID == m.run.runningExecution || (m.run.runningExecution == "" && event.ExecutionID == m.run.taskSnapshot.ExecutionID) {
@@ -783,4 +783,8 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 	}
 
 	return m, nil
+}
+
+func isUserFacingStreamPurpose(purpose string) bool {
+	return purpose == "" || purpose == string(core.UsagePurposeMain) || purpose == "team"
 }

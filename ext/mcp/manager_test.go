@@ -132,6 +132,11 @@ func TestHTTPManagerRegistersToolsAndPreservesMCPResults(t *testing.T) {
 	if !ok || !metadata.ReadOnly || metadata.PermissionClass != publictool.PermissionNetwork || metadata.AlwaysVisible {
 		t.Fatalf("MCP metadata = %#v, %v; MCP tools should remain deferred by default", metadata, ok)
 	}
+	registration := registry.tools[definition.Name]
+	prefix := definition.Name[:strings.LastIndex(definition.Name, "_")]
+	if len(registration.Aliases) != 2 || registration.Aliases[0] != "echo" || registration.Aliases[1] != prefix {
+		t.Fatalf("MCP tool aliases = %v, want bare and server-prefixed names for %s", registration.Aliases, definition.Name)
+	}
 	output := registry.ExecuteCall(context.Background(), model.OutputFunctionCall{
 		CallID: "call-1", Name: definition.Name, Arguments: `{"tenant":"中国"}`,
 	})
@@ -255,7 +260,7 @@ func TestHTTPManagerOverridesBuiltInWebToolThroughMCP(t *testing.T) {
 	manager, err := NewManager(Options{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
 		ReplaceTools:         replaceTestTools(registry),
-		ReplaceToolOverrides: registry.ReplaceMCPGroup,
+		ReplaceToolOverrides: registry.ReplaceOverrides,
 		Servers: map[string]ServerConfig{
 			"custom-web": {
 				Transport:     TransportStreamableHTTP,
@@ -278,6 +283,12 @@ func TestHTTPManagerOverridesBuiltInWebToolThroughMCP(t *testing.T) {
 	publishFetch.Store(true)
 	if err := manager.Enable("custom-web"); err != nil {
 		t.Fatalf("Enable: %v", err)
+	}
+	for _, remote := range manager.instances["custom-web"].tools {
+		replaceSchema := remote.definition.Name == "web_search" || remote.definition.Name == "web_fetch"
+		if remote.replaceSchema != replaceSchema {
+			t.Fatalf("MCP override %s replaceSchema = %t, want %t", remote.definition.Name, remote.replaceSchema, replaceSchema)
+		}
 	}
 	if !strings.Contains(definitionByName("web_fetch").Description, "fetch_remote") {
 		t.Fatal("web_fetch was not overridden")

@@ -62,8 +62,6 @@ func New(config Config) (*Core, error) {
 		ProtocolAdapters:          config.ProtocolAdapters,
 		Tools:                     config.Tools,
 		CommandExecutor:           config.CommandExecutor,
-		SandboxHelperPath:         config.SandboxHelperPath,
-		AllowLocalCommand:         config.AllowLocalCommand,
 		Execution:                 toInternalExecutionOptions(config.Execution),
 		PersonalInstructions:      config.PersonalInstructions,
 		MaxConcurrentCallbacks:    config.MaxConcurrentCallbacks,
@@ -490,8 +488,7 @@ func (c *Core) RunTask(ctx context.Context, request TaskRequest) (TaskResult, er
 		Model:                  request.Model,
 		MaxToolRounds:          request.MaxToolRounds,
 		Execution:              toInternalExecutionOptions(request.Execution),
-		PlanMode:               request.PlanMode,
-		PlanAuthorization:      request.PlanAuthorization,
+		Extensions:             cloneRawMap(request.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions,
 		ResponseText:           request.ResponseText,
 	})

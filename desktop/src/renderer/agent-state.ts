@@ -21,7 +21,6 @@ export interface AgentSnapshot {
   status: AgentStatus
   activity: string
   task: string
-  teamRunId?: string
   contextMode?: string
   provider?: string
   modelProfile?: string
@@ -397,7 +396,6 @@ export function deriveAgentSnapshots(params: {
       name: live.name || existing?.name || id.split('/').at(-1) || id,
       role: live.role || existing?.role || 'worker',
       task: live.task || existing?.task || '',
-      teamRunId: live.teamRunId || existing?.teamRunId,
       status,
       activity,
       currentTool: live.currentTool,

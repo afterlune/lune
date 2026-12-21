@@ -19,10 +19,7 @@ func (a *Agent) profiles() profiles.Provider {
 
 func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callID string) context.Context {
 	toolContext := runtimepermission.WithPermissionMode(ctx, state.PermissionOverride)
-	toolContext = publictool.WithPlanAuthorization(toolContext, state.PlanAuthorization)
 	toolContext = publictool.WithNoInteractiveDecisions(toolContext, state.NoInteractiveDecisions)
-	profile, known := a.profiles().Resolve(a.permissionMode(state))
-	toolContext = runtimepermission.WithPlanMode(toolContext, known && !profile.WriteWorkspace)
 	toolContext = model.WithAgentID(toolContext, state.AgentID)
 	toolContext = model.WithInputAudioSupport(toolContext, state.SupportsInputAudio)
 	identity := publictool.CallIdentityFromContext(toolContext)

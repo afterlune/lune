@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/internal/slashcmd"
 )
 
@@ -285,7 +286,10 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		m.run.compactInFlight = true
 		m.run.compactionQuitRequested = false
 		m.usage.beginCompaction()
-		ctx := slashcmd.CompactContext{Context: context.Background(), Planning: m.planMode}
+		ctx := context.Background()
+		if m.planMode {
+			ctx = ext.WithExecutionRole(ctx, "planning")
+		}
 		entryID := m.addSystemEntry("Compacting")
 		m.updateLayout()
 		return m, func() tea.Msg {

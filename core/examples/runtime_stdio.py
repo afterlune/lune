@@ -86,14 +86,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("core", type=Path)
     parser.add_argument("workspace", type=Path)
+    parser.add_argument("--config", type=Path, required=True, help="host project configuration JSON")
     parser.add_argument("prompt")
     parser.add_argument("--answer", required=True, help="answer to use for a model clarification")
     args = parser.parse_args()
+    config = args.config.resolve().read_text(encoding="utf-8").strip()
     process = subprocess.Popen(
-        [str(args.core.resolve()), "stdio", "--workspace", str(args.workspace)],
+        [str(args.core.resolve()), "stdio", "--config-stdin", "--workspace", str(args.workspace)],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
     )
     try:
+        process.stdin.write(config + "\n")
+        process.stdin.flush()
         result = run(process, args.prompt, args.answer)
         process.stdin.close()
         if process.wait(timeout=35):

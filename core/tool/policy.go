@@ -26,7 +26,6 @@ type PermissionEvaluation struct {
 	CallIdentity    CallIdentity
 	DefaultDecision PermissionDecisionKind
 	SessionApproved bool
-	PlanApproved    bool
 	PathApproved    bool
 }
 
@@ -38,8 +37,7 @@ type PermissionVerdict struct {
 }
 
 // PermissionPolicy overrides built-in tool authorization decisions while
-// preserving Core's durable approval continuation, plan authorization, and
-// session approval ledger.
+// preserving Core's durable approval continuation and session approval ledger.
 type PermissionPolicy interface {
 	Authorize(ctx context.Context, eval PermissionEvaluation) (PermissionVerdict, error)
 }

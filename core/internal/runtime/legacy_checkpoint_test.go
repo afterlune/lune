@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/core/internal/agentgraph"
@@ -33,6 +34,39 @@ func TestOpenSessionRuntimeKeepsFutureCheckpoint(t *testing.T) {
 	checkpoint, err := client.runtime.CheckpointForSession(ctx, saved.ID)
 	if err != nil || checkpoint.DefinitionID != "lune-v5" {
 		t.Fatalf("future checkpoint = %#v, error=%v; want preserved", checkpoint, err)
+	}
+}
+
+func TestLegacyPlanCheckpointCannotResumeButCanBeDiscarded(t *testing.T) {
+	ctx := context.Background()
+	client := newProgrammaticCore(t, &scriptedHostProvider{})
+	saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runID := client.runtime.CheckpointID(saved.ID)
+	legacyVersion := agentgraph.CurrentTaskSettingsVersion - 1
+	if err := client.checkpoints.Create(ctx, graph.Checkpoint[agentgraph.State]{
+		FormatVersion: graph.CheckpointFormatVersion, RunID: runID, DefinitionID: "lune-v5", Revision: 1, NextID: 2,
+		Invocations: []graph.Invocation[agentgraph.State]{{
+			ID: "legacy-plan", Node: "model_request", Status: graph.InvocationReady,
+			State: agentgraph.State{RunID: runID, ExecutionID: "legacy-plan-execution", TaskSettingsVersion: legacyVersion},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := client.recoverSession(ctx, saved.ID, false); err == nil || !strings.Contains(err.Error(), "cannot resume task checkpoint with task settings version") {
+		t.Fatalf("legacy checkpoint recovery error = %v", err)
+	}
+	runtime, err := client.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discarded, err := runtime.DiscardPaused(ctx); err != nil || !discarded {
+		t.Fatalf("DiscardPaused = %t, error=%v", discarded, err)
+	}
+	if _, _, err := client.recoverSession(ctx, saved.ID, false); err == nil {
+		t.Fatal("discarded legacy Plan checkpoint remained resumable")
 	}
 }
 

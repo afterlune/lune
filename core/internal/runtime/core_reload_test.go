@@ -30,9 +30,10 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 			return nil
 		},
 	}
-	client, err := newLegacyTestCore(Config{
+	client, err := newRuntimeTestCore(Config{
 		Workspace:                 workspace,
 		StateDir:                  stateDir,
+		ProjectConfig:             loadRuntimeTestProject(t, workspace),
 		ExtensionConfigValidators: validators,
 	})
 	if err != nil {

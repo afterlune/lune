@@ -54,7 +54,7 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	return c.waitForTurn(ctx, runtime, submission.ExecutionID, waiter)
 }
 
-func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOverride string, executionOptions ExecutionOptions, executionOverride bool, permissionOverride, permissionLimit string, planMode bool, authorization publictool.PlanAuthorization, noInteractiveDecisions bool, responseText *publicmodel.ResponseText, resume bool, input *model.ResponseInput, queueID, executionID string) runOutcome {
+func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOverride string, executionOptions ExecutionOptions, executionOverride bool, permissionOverride, permissionLimit string, extensions map[string]json.RawMessage, noInteractiveDecisions bool, responseText *publicmodel.ResponseText, resume bool, input *model.ResponseInput, queueID, executionID string) runOutcome {
 	if c == nil || ctx == nil {
 		return failedRun(errors.New("core and context are required"))
 	}
@@ -92,7 +92,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	setup, err := c.prepareTaskRun(ctx, taskRunConfig{
 		sessionID: sessionID, maxRounds: maxRounds, modelOverride: modelOverride,
 		executionOptions: executionOptions, executionOverride: executionOverride,
-		permissionOverride: permissionOverride, planMode: planMode, authorization: authorization,
+		permissionOverride: permissionOverride, extensions: extensions,
 		permissionLimit:        permissionLimit,
 		noInteractiveDecisions: noInteractiveDecisions, responseText: responseText, resume: resume, executionID: executionID,
 	})
@@ -130,7 +130,6 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	ctx = runtimepermission.WithSessionPathGrantStore(ctx, runtimepermission.NewSessionPathGrantStore(saved.PathGrants))
 	ctx = runtimepermission.WithSessionApprovalStore(ctx, runtimepermission.NewSessionApprovalStore(saved.Approvals))
 	ctx = runtimepermission.WithPermissionMode(ctx, taskOptions.PermissionOverride)
-	ctx = publictool.WithPlanAuthorization(ctx, taskOptions.PlanAuthorization)
 	ctx = publictool.WithNoInteractiveDecisions(ctx, taskOptions.NoInteractiveDecisions)
 	if resume {
 		if recoveryErr := c.checkToolRecovery(ctx, sessionID, taskState); recoveryErr != nil {

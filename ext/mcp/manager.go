@@ -87,12 +87,14 @@ type serverInstance struct {
 }
 
 type remoteTool struct {
-	server     *serverInstance
-	serverName string
-	remoteName string
-	definition model.FunctionTool
-	readOnly   bool
-	bindings   []headerBinding
+	server        *serverInstance
+	serverName    string
+	remoteName    string
+	definition    model.FunctionTool
+	readOnly      bool
+	bindings      []headerBinding
+	aliases       []string
+	replaceSchema bool
 }
 
 func NewManager(options Options) (*Manager, error) {

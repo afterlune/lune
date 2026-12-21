@@ -276,9 +276,10 @@ func (t *Toolset) SetCommandManager(manager CommandManagerRef) {
 		reg := publictool.Registration{
 			Tool: control,
 			Metadata: publictool.Metadata{
-				Category:        cmdCat,
-				PermissionClass: perm,
-				ReadOnly:        !stop,
+				Category:               cmdCat,
+				PermissionClass:        perm,
+				ReadOnly:               !stop,
+				SuppressRepeatReadHint: !stop,
 			},
 		}
 		t.registrations = append(t.registrations, reg)

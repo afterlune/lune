@@ -9,7 +9,6 @@ import (
 
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	publicmodel "github.com/afterlune/lune/core/model"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type TaskStatus string
@@ -68,17 +67,16 @@ type TaskRequest struct {
 	Model                  string
 	MaxToolRounds          int
 	Execution              ExecutionOptions
-	PlanMode               bool
-	PlanAuthorization      publictool.PlanAuthorization
+	Extensions             map[string]json.RawMessage
 	NoInteractiveDecisions bool
 	ResponseText           *publicmodel.ResponseText
 }
 
 type TaskState struct {
-	leaseEpoch    int64
-	Status        TaskStatus `json:"status"`
-	SessionID     string     `json:"sessionId"`
-	TaskID        string     `json:"taskId,omitempty"`
+	leaseEpoch int64
+	Status     TaskStatus `json:"status"`
+	SessionID  string     `json:"sessionId"`
+	TaskID     string     `json:"taskId,omitempty"`
 	// ExecutionID identifies the logical run across pause and resume attempts.
 	ExecutionID          string           `json:"executionId,omitempty"`
 	QueueID              string           `json:"queueId,omitempty"`
@@ -107,7 +105,7 @@ type ExecutionOptions struct {
 	MaxConcurrency   int           `json:"max_concurrency,omitempty"`
 	ModelTimeout     time.Duration `json:"model_timeout,omitempty"`
 	ToolTimeout      time.Duration `json:"tool_timeout,omitempty"`
-	JoinTimeout  time.Duration `json:"join_timeout,omitempty"`
+	JoinTimeout      time.Duration `json:"join_timeout,omitempty"`
 	// TokenBudget caps total input and output tokens across the whole execution.
 	// Zero means unlimited when effective; task overrides inherit the host
 	// default at zero. Recovery may raise or replace this absolute total cap.

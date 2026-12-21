@@ -26,9 +26,9 @@ type Default struct{}
 
 func (Default) Modes() []Mode {
 	return []Mode{
-		{Name: "read-only", Description: "Read files and run isolated read-only commands"},
+		{Name: "read-only", Description: "Read files and allow host-approved read-only operations"},
 		{Name: "workspace", Description: "Edit the workspace and ask for network access or external edits", WriteWorkspace: true},
-		{Name: "full-access", Description: "Allow current-user access with destructive command checks", WriteWorkspace: true, Unrestricted: true},
+		{Name: "full-access", Description: "Allow current-user access", WriteWorkspace: true, Unrestricted: true},
 	}
 }
 func (Default) DefaultMode() string { return "workspace" }

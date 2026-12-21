@@ -1441,7 +1441,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             name,
             role: event.agentRole,
             task: event.agentTask,
-            teamRunId: event.teamRunId,
             status: 'running',
             activity: 'Starting',
             toolCount: 0,
@@ -3563,7 +3562,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                 <button type="button" className={btnSecondary} onClick={() => void chooseWorkspace()} aria-label="Browse folders"><FolderOpen size={17} /></button>
               </div>
               <small className="text-[11.5px] font-normal text-ink-muted">
-                Core uses your desktop settings. Sessions are stored in this workspace’s <code className="font-mono">.lune</code> folder.
+                Core uses your desktop settings. Sessions are stored in your Lune user data directory.
               </small>
             </div>
           ) : (
@@ -4280,7 +4279,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         {planMode && (
           <div className="plan-active-strip flex items-center gap-1.5 rounded-[10px] bg-subtle px-2.5 py-1 text-[12px] font-medium text-ink-secondary" role="status">
             <Compass size={13} aria-hidden="true" />
-            <span>{t('Plan mode active (read-only)')}</span>
+            <span>{t('Plan mode active')}</span>
             <button type="button" className="plan-active-exit ml-auto cursor-pointer border-0 bg-transparent text-[11.5px] font-medium text-ink underline" disabled={working} onClick={() => setPlanMode(false)}>{t('Exit Plan')}</button>
           </div>
         )}

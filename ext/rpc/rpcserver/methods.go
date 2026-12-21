@@ -564,7 +564,7 @@ func (c *connection) submitTurn(raw json.RawMessage) (any, *rpcError) {
 		}
 	}
 	request := core.TurnRequest{
-		Input: core.TaskInput{Raw: input}, Model: params.Model, PlanMode: params.PlanMode, RequireImageProfile: len(params.Attachments) > 0,
+		Input: core.TaskInput{Raw: input}, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode), RequireImageProfile: len(params.Attachments) > 0,
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
 	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
@@ -621,7 +621,7 @@ func (c *connection) replaceHistoryAndSubmitTurn(raw json.RawMessage) (any, *rpc
 		}
 	}
 	request := core.TurnRequest{
-		Input: core.TaskInput{Raw: input}, Model: params.Model, PlanMode: params.PlanMode, RequireImageProfile: len(params.Attachments) > 0,
+		Input: core.TaskInput{Raw: input}, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode), RequireImageProfile: len(params.Attachments) > 0,
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
 	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")

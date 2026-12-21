@@ -51,15 +51,23 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"os"
 
 	core "github.com/afterlune/lune/core"
 )
 
 func main() {
 	ctx := context.Background()
-	// Core loads config.json from the workspace by default, or accepts
-	// programmatic model/project settings via core.Config.
-	client, err := core.New(core.Config{Workspace: "."})
+	// The host owns configuration discovery. Core never reads workspace files.
+	data, err := os.ReadFile("config.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	project := core.DefaultProjectConfig()
+	if err := json.Unmarshal(data, &project); err != nil {
+		log.Fatal(err)
+	}
+	client, err := core.New(core.Config{Workspace: ".", ProjectConfig: &project})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -87,7 +95,7 @@ func main() {
 }
 ```
 
-The workspace supplies `config.json` for model profiles, project runtime settings, and extension configurations. Provider credentials and model profiles live under `models`; kernel execution defaults live under `runtime`; attachment limits live under `attachments`; extension-owned settings live under `extensions` (for example `extensions.mcp`, `extensions.coding`, and `extensions.team`, decoded and validated by the corresponding extensions or `preset/coding`). `apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
+The host supplies `ProjectConfig` for model profiles, project runtime settings, and extension configurations. Provider credentials and model profiles live under `models`; kernel execution defaults live under `runtime`; attachment limits live under `attachments`; extension-owned settings live under `extensions` (for example `extensions.mcp`, `extensions.coding`, and `extensions.team`, decoded and validated by the corresponding extensions or `preset/coding`). `apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
 
 ```json
 {

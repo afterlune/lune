@@ -29,9 +29,9 @@ func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissio
 	}
 	for _, category := range state.SelectedCategories {
 		definitions := model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category))
-		definitions = a.visibleDefinitions(ctx, *state, definitions, permissionMode, state.PlanMode)
+		definitions = a.visibleDefinitions(ctx, *state, definitions, permissionMode)
 		if subset, restricted := state.SelectedTools[category]; restricted {
-			definitions = filterDefinitions(definitions, subset)
+			definitions = a.filterDefinitions(category, definitions, subset)
 		}
 		definitions = withoutDefinitions(definitions, declared)
 		if len(definitions) == 0 {
@@ -62,8 +62,11 @@ func (a *Agent) restoreSelectedTools(state *State, selected map[string][]string)
 		available := toolNames(a.categorized.DefinitionsForCategory(category))
 		kept := make([]string, 0, len(names))
 		for _, name := range names {
-			if matches := matchToolNames(available, name); len(matches) > 0 {
-				kept = append(kept, matches[0])
+			for _, match := range a.resolveToolNames(category, name) {
+				if contains(available, match) {
+					kept = append(kept, match)
+					break
+				}
 			}
 		}
 		if len(kept) == 0 {
@@ -87,12 +90,17 @@ func (a *Agent) recordToolSelection(ctx context.Context, state *State, permissio
 		delete(state.SelectedTools, category)
 		return "Category selected. Its tools will be available in the next request."
 	}
-	definitions := a.visibleDefinitions(ctx, *state, model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category)), permissionMode, state.PlanMode)
+	definitions := a.visibleDefinitions(ctx, *state, model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category)), permissionMode)
 	names := toolNames(definitions)
 	known := make([]string, 0, len(requested))
 	unknown := make([]string, 0)
 	for _, name := range requested {
-		matches := matchToolNames(names, name)
+		var matches []string
+		for _, match := range a.resolveToolNames(category, name) {
+			if contains(names, match) {
+				matches = append(matches, match)
+			}
+		}
 		if len(matches) == 0 {
 			unknown = append(unknown, name)
 			continue
@@ -138,60 +146,39 @@ func rememberSelectedTool(state *State, category, name string) {
 	state.SelectedTools[category] = append(state.SelectedTools[category], name)
 }
 
-// matchToolNames resolves a requested name against the declared tools. MCP
-// tools are exposed as mcp__<server>__<name>_<hash>, so a bare or prefixed name
-// must still find its definition.
-func matchToolNames(names []string, requested string) []string {
-	short := requested
-	if index := strings.LastIndex(short, "__"); index >= 0 {
-		short = short[index+2:]
-	}
-	short = trimToolSuffix(short)
-	var matches []string
-	for _, name := range names {
-		candidate := name
-		if index := strings.LastIndex(candidate, "__"); index >= 0 {
-			candidate = candidate[index+2:]
-		}
-		candidate = trimToolSuffix(candidate)
-		if name == requested || candidate == short {
-			matches = append(matches, name)
-		}
-	}
-	return matches
+type toolNameResolver interface {
+	ResolveToolNames(category, requested string) []string
 }
 
-// trimToolSuffix drops the trailing _<hex> that keeps MCP tool names unique.
-func trimToolSuffix(name string) string {
-	index := strings.LastIndex(name, "_")
-	if index <= 0 {
-		return name
+// resolveToolNames accepts exact registered names and aliases declared by the
+// tool owner for the requested category.
+func (a *Agent) resolveToolNames(category, requested string) []string {
+	if resolver, ok := a.tools.(toolNameResolver); ok {
+		return resolver.ResolveToolNames(category, requested)
 	}
-	suffix := name[index+1:]
-	if len(suffix) == 0 || len(suffix) > 16 {
-		return name
+	if meta, ok := a.tools.ToolMetadata(requested); ok && meta.Category.Name == category {
+		return []string{requested}
 	}
-	for _, char := range suffix {
-		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
-			return name
-		}
-	}
-	return name[:index]
+	return nil
 }
 
-// filterDefinitions keeps only the named tools, preserving declaration order.
-func filterDefinitions(definitions []model.ResponseTool, names []string) []model.ResponseTool {
+// filterDefinitions keeps only the named or declared-alias tools, preserving
+// declaration order.
+func (a *Agent) filterDefinitions(category string, definitions []model.ResponseTool, names []string) []model.ResponseTool {
 	filtered := make([]model.ResponseTool, 0, len(definitions))
+	allowed := make(map[string]struct{})
+	for _, name := range names {
+		for _, resolved := range a.resolveToolNames(category, name) {
+			allowed[resolved] = struct{}{}
+		}
+	}
 	for _, definition := range definitions {
 		function, ok := definition.(model.FunctionTool)
 		if !ok {
 			continue
 		}
-		for _, name := range names {
-			if len(matchToolNames([]string{function.Name}, name)) > 0 {
-				filtered = append(filtered, definition)
-				break
-			}
+		if _, ok := allowed[function.Name]; ok {
+			filtered = append(filtered, definition)
 		}
 	}
 	return filtered

@@ -32,8 +32,8 @@ func effectiveSandboxPolicyFromContext(ctx context.Context) (publictool.SandboxP
 	return policy, ok
 }
 
-// buildEffectiveCommandSandboxPolicy converges the permission mode, Plan
-// ceiling, inherited grants, toolchain paths, and dynamic protected paths into a
+// buildEffectiveCommandSandboxPolicy converges the permission mode, read-only
+// execution constraint, inherited grants, toolchain paths, and protected paths into a
 // single non-escalatable execution policy for OS sandboxes.
 func buildEffectiveCommandSandboxPolicy(
 	ctx context.Context,
@@ -51,9 +51,7 @@ func buildEffectiveCommandSandboxPolicy(
 	}
 	sandboxMode := mode
 
-	authorization := publictool.PlanAuthorizationFromContext(ctx)
-	planReadOnly := publictool.PlanReadOnlyShell(ctx) || PlanModeFromContext(ctx)
-	readOnlyShell := sandboxMode == PermissionModeReadOnly || planReadOnly
+	readOnlyShell := sandboxMode == PermissionModeReadOnly || ReadOnlyShellFromContext(ctx)
 
 	if readOnlyShell {
 		if runtime.GOOS == "windows" {
@@ -66,10 +64,9 @@ func buildEffectiveCommandSandboxPolicy(
 		}
 
 		var grants []publictool.PathGrant
-		for _, grant := range authorization.Paths {
-			clamped := grant
-			clamped.Access = publictool.PathRead
-			grants = append(grants, clamped)
+		if grant, ok := publictool.ApprovedPathGrantFromContext(ctx); ok {
+			grant.Access = publictool.PathRead
+			grants = append(grants, grant)
 		}
 		for _, path := range toolchainPaths {
 			grants = append(grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
@@ -89,7 +86,10 @@ func buildEffectiveCommandSandboxPolicy(
 		}, nil
 	}
 
-	grants := append([]publictool.PathGrant(nil), authorization.Paths...)
+	var grants []publictool.PathGrant
+	if grant, ok := publictool.ApprovedPathGrantFromContext(ctx); ok {
+		grants = append(grants, grant)
+	}
 	for _, path := range toolchainPaths {
 		grants = append(grants, publictool.PathGrant{Path: path, Access: publictool.PathRead})
 	}

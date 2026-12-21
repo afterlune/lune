@@ -2,10 +2,54 @@
 package plan
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 
 	"github.com/afterlune/lune/core/ext"
 )
+
+// ExtensionKey names the opaque turn state owned by the Plan extension.
+const ExtensionKey = "lune.workflow.plan"
+
+type turnState struct {
+	Active bool `json:"active,omitempty"`
+}
+
+// TurnExtensions encodes an active Plan turn for core.TurnRequest.Extensions.
+func TurnExtensions(active bool) map[string]json.RawMessage {
+	if !active {
+		return nil
+	}
+	return map[string]json.RawMessage{ExtensionKey: json.RawMessage(`{"active":true}`)}
+}
+
+// IsActive reports whether the execution state requests Plan guidance.
+func IsActive(state map[string]json.RawMessage) bool {
+	active, _ := DecodeTurnExtensions(state)
+	return active
+}
+
+// DecodeTurnExtensions validates the Plan payload in an opaque turn extension map.
+func DecodeTurnExtensions(state map[string]json.RawMessage) (bool, error) {
+	raw := state[ExtensionKey]
+	if len(raw) == 0 {
+		return false, nil
+	}
+	if string(bytes.TrimSpace(raw)) == "null" {
+		return false, errors.New("plan turn extension must be an object")
+	}
+	var decoded turnState
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&decoded); err != nil {
+		return false, fmt.Errorf("decode %s turn extension: %w", ExtensionKey, err)
+	}
+	return decoded.Active, nil
+}
 
 // ModeInstructions is byte-identical to the original kernel planModeInstructions.
 const ModeInstructions = "Mode: Plan\n" +
@@ -16,15 +60,13 @@ const ModeInstructions = "Mode: Plan\n" +
 	"Ask 1-3 concise questions that materially change the plan, lock an assumption, or choose between meaningful tradeoffs. Offer 2-3 mutually exclusive options with the recommended choice first; do not include an \"Other\" option.\n" +
 	"For workspace changes, output a concrete, decision-complete plan in <proposed_plan>...</proposed_plan>. Do not ask \"should I proceed?\". When revising a prior plan, output a complete replacement. For questions, lookups, or diagnosis, answer directly without a plan block."
 
-// Contributor injects ModeInstructions when Plan mode is active for a session.
-type Contributor struct {
-	IsPlanMode func(sessionID string) bool
-}
+// Contributor injects ModeInstructions when Plan mode is active for a turn.
+type Contributor struct{}
 
 func (c Contributor) Name() string { return "lune.workflow.plan" }
 
 func (c Contributor) ContributeContext(_ context.Context, req ext.ContextRequest) (ext.ContextContribution, error) {
-	if c.IsPlanMode == nil || !c.IsPlanMode(req.SessionID) {
+	if !IsActive(req.State) {
 		return ext.ContextContribution{}, nil
 	}
 	return ext.ContextContribution{RuntimeSection: ModeInstructions}, nil

@@ -46,7 +46,7 @@
     "defaultProfile": "deepseek-flash"
   },
   "runtime": {
-    "permissions": {"normal": "workspace", "plan": "workspace"},
+    "permissions": {"normal": "workspace"},
     "maxParallelAgents": 4,
     "contextWindow": 0,
     "autoCompact": true,
@@ -59,6 +59,9 @@
     "maxTotalBytes": 0
   },
   "extensions": {
+    "lune.workflow.plan": {
+      "preferredPermissionMode": "workspace"
+    },
     "coding": {
       "commandOutputMaxLines": 0
     },

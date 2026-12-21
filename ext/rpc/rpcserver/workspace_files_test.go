@@ -91,40 +91,27 @@ func TestWorkspaceFileRPC(t *testing.T) {
 	}
 }
 
-func TestWorkspaceManagerKeepsIndependentQueuesRunning(t *testing.T) {
+func TestIndependentCoresKeepQueuesRunning(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	ctx := t.Context()
 	provider := &rpcBarrierProvider{entered: make(chan struct{}, 4), release: make(chan struct{})}
-	configure := func(string) (core.Config, error) {
+	open := func(workspace string) *core.Core {
+		t.Helper()
 		cfg := workspaceFixtureConfig(provider)
+		cfg.Workspace = workspace
 		cfg.StateDir = t.TempDir()
-		return cfg, nil
+		client, err := core.New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close(context.Background()) })
+		return client
 	}
 	firstPath, secondPath := t.TempDir(), t.TempDir()
-	var manager core.WorkspaceManager
-	t.Cleanup(func() { _ = manager.Shutdown(context.Background()) })
-	firstWorkspace, first, err := manager.OpenWorkspace(firstPath, configure)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ws := range []string{firstPath} {
-		if _, err := os.Stat(filepath.Join(ws, ".lune")); !os.IsNotExist(err) {
-			t.Fatalf("unexpected .lune created in workspace %s: %v", ws, err)
-		}
-	}
-	duplicate, same, err := manager.OpenWorkspace(firstPath, nil)
-	if err != nil || duplicate != firstWorkspace || same != first {
-		t.Fatalf("workspace was not reused: %v", err)
-	}
-	secondWorkspace, second, err := manager.OpenWorkspace(secondPath, configure)
-	if err != nil || firstWorkspace.ID == secondWorkspace.ID {
-		t.Fatalf("second workspace = %v, %v", secondWorkspace, err)
-	}
-	if _, err := os.Stat(filepath.Join(secondPath, ".lune")); !os.IsNotExist(err) {
-		t.Fatalf("unexpected .lune created in second workspace %s: %v", secondPath, err)
-	}
+	first := open(firstPath)
+	second := open(secondPath)
 	firstSession, err := first.CreateSession(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +119,7 @@ func TestWorkspaceManagerKeepsIndependentQueuesRunning(t *testing.T) {
 	if _, err := second.GetSession(ctx, firstSession.ID); err == nil {
 		t.Fatal("second workspace could read first session")
 	}
-	submit := func(client *core.WorkspaceRuntime, id string) func() {
+	submit := func(client *core.Core, id string) func() {
 		t.Helper()
 		if id == "" {
 			session, err := client.CreateSession(ctx, nil)

@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,7 +14,6 @@ import (
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/permissions"
 	"github.com/afterlune/lune/core/storage"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 var reMarkdownCode = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`")
@@ -54,7 +51,6 @@ type ImplementationOptions struct {
 	Mode            ImplementationMode
 	PermissionMode  core.PermissionMode
 	PermissionLimit core.PermissionMode
-	Authorization   publictool.PlanAuthorization
 }
 
 // Implementation identifies the session and queued turn that will execute
@@ -153,46 +149,6 @@ func closeIndex(text string) (int, int) {
 	}
 }
 
-// ValidateAuthorization validates and canonicalizes path grants, tools, and
-// approved high-risk commands for plan execution.
-func ValidateAuthorization(authorization publictool.PlanAuthorization) (publictool.PlanAuthorization, error) {
-	validated := authorization
-	validated.Paths = append([]publictool.PathGrant(nil), authorization.Paths...)
-	validated.AllowedTools = append([]string(nil), authorization.AllowedTools...)
-	validated.ApprovedHighRiskCommands = append([]string(nil), authorization.ApprovedHighRiskCommands...)
-	for index, grant := range validated.Paths {
-		if grant.Access != publictool.PathRead && grant.Access != publictool.PathReadWrite {
-			return publictool.PlanAuthorization{}, fmt.Errorf("path grant %d has unsupported access %q", index, grant.Access)
-		}
-		if !filepath.IsAbs(grant.Path) {
-			return publictool.PlanAuthorization{}, fmt.Errorf("path grant %d must use an absolute path", index)
-		}
-		resolved, err := filepath.EvalSymlinks(grant.Path)
-		if err != nil {
-			return publictool.PlanAuthorization{}, fmt.Errorf("resolve approved path %q: %w", grant.Path, err)
-		}
-		if _, err := os.Stat(resolved); err != nil {
-			return publictool.PlanAuthorization{}, fmt.Errorf("inspect approved path %q: %w", grant.Path, err)
-		}
-		validated.Paths[index].Path = resolved
-	}
-	for index, command := range validated.ApprovedHighRiskCommands {
-		command = strings.TrimSpace(command)
-		if command == "" {
-			return publictool.PlanAuthorization{}, fmt.Errorf("approved high-risk command %d must not be empty", index)
-		}
-		validated.ApprovedHighRiskCommands[index] = command
-	}
-	for index, name := range validated.AllowedTools {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return publictool.PlanAuthorization{}, fmt.Errorf("approved tool %d must not be empty", index)
-		}
-		validated.AllowedTools[index] = name
-	}
-	return validated, nil
-}
-
 // ImplementPlan validates sourceExecutionID contains the latest completed
 // proposed plan for sessionID and submits a follow-up turn to execute it.
 func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID string, options ImplementationOptions) (Implementation, error) {
@@ -204,10 +160,6 @@ func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID 
 		return Implementation{}, fmt.Errorf("unsupported plan implementation mode %q", mode)
 	}
 	plan, source, err := validatePlanSource(ctx, host, sessionID, sourceExecutionID)
-	if err != nil {
-		return Implementation{}, err
-	}
-	authorization, err := ValidateAuthorization(options.Authorization)
 	if err != nil {
 		return Implementation{}, err
 	}
@@ -253,12 +205,11 @@ func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID 
 		digest = sum[:]
 	}
 	submission, err := host.SubmitTurn(ctx, targetSessionID, core.TurnRequest{
-		Input:             input,
-		PermissionMode:    executionPermission,
-		PermissionLimit:   options.PermissionLimit,
-		PlanAuthorization: authorization,
-		SubmissionID:      submissionID,
-		SubmissionDigest:  digest,
+		Input:            input,
+		PermissionMode:   executionPermission,
+		PermissionLimit:  options.PermissionLimit,
+		SubmissionID:     submissionID,
+		SubmissionDigest: digest,
 	}, core.StartIfIdle)
 	if err != nil {
 		if targetSessionID != sessionID {

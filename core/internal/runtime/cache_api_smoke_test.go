@@ -65,8 +65,8 @@ func TestCacheRealAPISmoke(t *testing.T) {
 	defer logFile.Close()
 	client, err := newRuntimeTestCore(Config{Workspace: base, StateDir: filepath.Join(base, "state"), ModelConfig: &project.Models,
 		ModelProviders: map[string]model.Provider{profile.Provider: budget},
-		Logger: slog.New(slog.NewTextHandler(logFile, nil)), SandboxHelperPath: os.Getenv("LUNE_CACHE_SMOKE_HELPER"),
-		Execution: ExecutionOptions{ModelMaxAttempts: 1, MaxSteps: 64},
+		Logger:         slog.New(slog.NewTextHandler(logFile, nil)),
+		Execution:      ExecutionOptions{ModelMaxAttempts: 1, MaxSteps: 64},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -125,19 +125,19 @@ func TestCacheRealAPISmoke(t *testing.T) {
 		}
 		return result
 	}
-	submit := func(text string, plan bool) TurnResult {
+	submit := func(text string) TurnResult {
 		input, err := NewTaskInput(text)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return wait(rt.SubmitTurn(ctx, TurnRequest{Input: input, PlanMode: plan}, StartIfIdle))
+		return wait(rt.SubmitTurn(ctx, TurnRequest{Input: input}, StartIfIdle))
 	}
-	submit("Use tools to write cache-smoke.txt containing alpha, run a shell command that prints the file, then use a file tool to replace alpha with beta. Do these in that order. Do not delegate, ask questions, install anything or run unrelated commands. Reply briefly.", false)
+	submit("Use tools to write cache-smoke.txt containing alpha, run a shell command that prints the file, then use a file tool to replace alpha with beta. Do these in that order. Do not delegate, ask questions, install anything or run unrelated commands. Reply briefly.")
 	contents, err := os.ReadFile(filepath.Join(base, "cache-smoke.txt"))
 	if err != nil || !strings.Contains(string(contents), "beta") {
 		t.Fatalf("first task file verification: %v", err)
 	}
-	submit("Read cache-smoke.txt using a file tool, verify it contains beta, then reply briefly. Do not delegate.", false)
+	submit("Read cache-smoke.txt using a file tool, verify it contains beta, then reply briefly. Do not delegate.")
 	eventMu.Lock()
 	count := approvals
 	eventMu.Unlock()

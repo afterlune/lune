@@ -316,7 +316,7 @@ func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskRes
 	}()
 	submission, waiter, err := c.submitTurn(ctx, request.SessionID, TurnRequest{
 		Input: request.Input, Model: request.Model, MaxToolRounds: request.MaxToolRounds,
-		Execution: request.Execution, PlanMode: request.PlanMode, PlanAuthorization: request.PlanAuthorization,
+		Execution: request.Execution, Extensions: cloneRawJSONMap(request.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: request.ResponseText,
 	}, StartIfIdle, true)
 	if err != nil {

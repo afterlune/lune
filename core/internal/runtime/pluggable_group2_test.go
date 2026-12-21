@@ -91,9 +91,9 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 		},
 	}
 
-	baseReadRegs, err := internaltool.StartupToolRegistrations([]publictool.Registration{startupReadTool.registration()})
+	baseReadRegs, err := internaltool.HostToolRegistrations([]publictool.Registration{startupReadTool.registration()})
 	if err != nil {
-		t.Fatalf("StartupToolRegistrations: %v", err)
+		t.Fatalf("HostToolRegistrations: %v", err)
 	}
 	core, err := NewWithRegistry(testProtocolConfig(Config{
 		Workspace: workspace,
@@ -195,17 +195,18 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 		t.Fatal("expected error overriding startup-replaced tool glob")
 	}
 
-	// Partial command override must be rejected; all three together succeed.
+	// Group atomicity belongs to the tool owner. Core accepts each exact-name
+	// replacement and lets the coding/MCP extension reject incomplete groups.
 	cmdOnly := &nativeOverrideTool{name: "command", permissionClass: publictool.PermissionCommand, alwaysVisible: true}
-	if err := core.ReplaceToolGroupWithOverrides("cmd-group", []publictool.Registration{cmdOnly.registration()}); err == nil {
-		t.Fatal("expected error when overriding command without command_status and command_stop")
+	if err := core.ReplaceToolGroupWithOverrides("cmd-group", []publictool.Registration{cmdOnly.registration()}); err != nil {
+		t.Fatalf("single owner-approved command override failed: %v", err)
 	}
 	cmdStatus := &nativeOverrideTool{name: "command_status", permissionClass: publictool.PermissionCommand, alwaysVisible: true}
 	cmdStop := &nativeOverrideTool{name: "command_stop", permissionClass: publictool.PermissionCommand, alwaysVisible: true}
 	if err := core.ReplaceToolGroupWithOverrides("cmd-group", []publictool.Registration{
 		cmdOnly.registration(), cmdStatus.registration(), cmdStop.registration(),
 	}); err != nil {
-		t.Fatalf("all-3 command override failed: %v", err)
+		t.Fatalf("atomic command group override failed: %v", err)
 	}
 
 	// Clearing host-ext atomically restores built-in read_file and removes host_extra.

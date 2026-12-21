@@ -123,8 +123,9 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		return caseReport{}, err
 	}
 	defer os.RemoveAll(stateDir)
-	if err := os.WriteFile(filepath.Join(workspace, projectconfig.FileName), configData, 0600); err != nil {
-		return caseReport{}, err
+	var project core.ProjectConfig
+	if err := json.Unmarshal(configData, &project); err != nil {
+		return caseReport{}, fmt.Errorf("decode benchmark project config: %w", err)
 	}
 	for name, content := range testCase.Files {
 		path, err := safeRelativePath(name)
@@ -139,7 +140,7 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 			return caseReport{}, err
 		}
 	}
-	client, err := core.New(core.Config{Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters})
+	client, err := core.New(core.Config{Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project})
 	if err != nil {
 		return caseReport{}, err
 	}

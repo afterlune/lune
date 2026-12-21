@@ -54,11 +54,6 @@ type Config struct {
 	ProtocolAdapters  []publicmodel.ProtocolAdapter
 	Tools             []publictool.Registration
 	CommandExecutor   publictool.CommandExecutor
-	// SandboxHelperPath optionally selects the lune-sandbox companion binary.
-	// When empty, Core searches beside the host executable and then PATH.
-	SandboxHelperPath string
-	// Deprecated: local commands now always run through the kernel sandbox.
-	AllowLocalCommand bool
 	Execution         ExecutionOptions
 	// PersonalInstructions supplies user-level guidance shared by this Core's sessions.
 	// New tasks snapshot the text for recovery; changes require creating a new Core.
@@ -269,12 +264,8 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		config.CommandExecutor = executor
 	}
 	leaseGuard, _ := extensions.lease.Get()
-	configWorkspace := workspace
-	if !hasWorkspace {
-		configWorkspace = ""
-	}
 	extensionValidators := maps.Clone(config.ExtensionConfigValidators)
-	projectConfig, err := projectconfig.LoadRegistered(configWorkspace, config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, extensionValidators)
+	projectConfig, err := projectconfig.LoadRegistered(config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, extensionValidators)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +276,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 			storageWorkspace = "default"
 		}
 	}
-	hostTools, err := tool.StartupToolRegistrations(config.Tools)
+	hostTools, err := tool.HostToolRegistrations(config.Tools)
 	if err != nil {
 		return nil, err
 	}

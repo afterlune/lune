@@ -91,7 +91,7 @@ func (r *localTestRegistry) ReplaceGroup(source string, registrations []publicto
 	return nil
 }
 
-func (r *localTestRegistry) ReplaceMCPGroup(_, source string, registrations []publictool.Registration) error {
+func (r *localTestRegistry) ReplaceOverrides(_, source string, registrations []publictool.Registration) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, name := range r.groups[source] {
@@ -237,14 +237,18 @@ func defaultWebBuiltIns() []publictool.Registration {
 		{
 			Tool: stubTool{
 				def: model.FunctionTool{Name: "web_search", Description: "Built-in search", Parameters: json.RawMessage(`{"type":"object"}`)},
-				run: func(context.Context, json.RawMessage) publictool.Result { return publictool.Result{Output: "builtin search"} },
+				run: func(context.Context, json.RawMessage) publictool.Result {
+					return publictool.Result{Output: "builtin search"}
+				},
 			},
 			Metadata: publictool.Metadata{Category: publictool.Category{Name: "web"}, PermissionClass: publictool.PermissionNetwork, AlwaysVisible: true},
 		},
 		{
 			Tool: stubTool{
 				def: model.FunctionTool{Name: "web_fetch", Description: "Built-in fetch", Parameters: json.RawMessage(`{"type":"object"}`)},
-				run: func(context.Context, json.RawMessage) publictool.Result { return publictool.Result{Output: "builtin fetch"} },
+				run: func(context.Context, json.RawMessage) publictool.Result {
+					return publictool.Result{Output: "builtin fetch"}
+				},
 			},
 			Metadata: publictool.Metadata{Category: publictool.Category{Name: "web"}, PermissionClass: publictool.PermissionNetwork, AlwaysVisible: true},
 		},
@@ -257,7 +261,9 @@ func defaultOverrideBuiltIns(workspace string) []publictool.Registration {
 			Tool: stubTool{
 				def: model.FunctionTool{Name: "read_file", Description: "Built-in read_file", Parameters: json.RawMessage(`{"type":"object"}`)},
 				run: func(_ context.Context, args json.RawMessage) publictool.Result {
-					var in struct{ Path string `json:"path"` }
+					var in struct {
+						Path string `json:"path"`
+					}
 					if err := json.Unmarshal(args, &in); err != nil {
 						return publictool.Result{Err: err}
 					}
@@ -273,21 +279,27 @@ func defaultOverrideBuiltIns(workspace string) []publictool.Registration {
 		{
 			Tool: stubTool{
 				def: model.FunctionTool{Name: "command", Description: "Built-in command", Parameters: json.RawMessage(`{"type":"object"}`)},
-				run: func(context.Context, json.RawMessage) publictool.Result { return publictool.Result{Err: errors.New("stub")} },
+				run: func(context.Context, json.RawMessage) publictool.Result {
+					return publictool.Result{Err: errors.New("stub")}
+				},
 			},
 			Metadata: publictool.Metadata{Category: publictool.Category{Name: "workspace"}, PermissionClass: publictool.PermissionCommand},
 		},
 		{
 			Tool: stubTool{
 				def: model.FunctionTool{Name: "command_status", Description: "Built-in command_status", Parameters: json.RawMessage(`{"type":"object"}`)},
-				run: func(context.Context, json.RawMessage) publictool.Result { return publictool.Result{Err: errors.New("stub")} },
+				run: func(context.Context, json.RawMessage) publictool.Result {
+					return publictool.Result{Err: errors.New("stub")}
+				},
 			},
 			Metadata: publictool.Metadata{Category: publictool.Category{Name: "workspace"}, PermissionClass: publictool.PermissionSessionControl, ReadOnly: true},
 		},
 		{
 			Tool: stubTool{
 				def: model.FunctionTool{Name: "command_stop", Description: "Built-in command_stop", Parameters: json.RawMessage(`{"type":"object"}`)},
-				run: func(context.Context, json.RawMessage) publictool.Result { return publictool.Result{Err: errors.New("stub")} },
+				run: func(context.Context, json.RawMessage) publictool.Result {
+					return publictool.Result{Err: errors.New("stub")}
+				},
 			},
 			Metadata: publictool.Metadata{Category: publictool.Category{Name: "workspace"}, PermissionClass: publictool.PermissionSessionControl},
 		},

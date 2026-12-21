@@ -10,7 +10,6 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 type taskRunConfig struct {
@@ -21,8 +20,7 @@ type taskRunConfig struct {
 	executionOverride      bool
 	permissionOverride     string
 	permissionLimit        string
-	planMode               bool
-	authorization          publictool.PlanAuthorization
+	extensions             map[string]json.RawMessage
 	noInteractiveDecisions bool
 	responseText           *publicmodel.ResponseText
 	resume                 bool
@@ -57,6 +55,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	settings := saved.Settings
 	var pendingState agentgraph.State
 	enforceBudget := false
+	var turnExtensions map[string]json.RawMessage
 	if request.resume {
 		var ok bool
 		pendingState, ok, err = c.pendingState(ctx, request.sessionID)
@@ -75,16 +74,17 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		settings.ReasoningEffort = pendingState.ReasoningEffort
 		// Only the frozen task settings matter when resuming.
 		settings.Extensions = nil
-	} else if c.settingsResolver != nil {
-		settings, enforceBudget, err = c.settingsResolver.ResolveTurnSettings(
-			settings,
-			TurnSettingsIntent{PlanMode: request.planMode, ModelOverride: request.modelOverride},
-			contextDefaultsFromSnapshot(snap),
-			profileOptionsMap(snap.models),
-		)
+	} else {
+		resolved, resolveErr := c.resolveTurnSettings(settings, TurnSettingsIntent{
+			ModelOverride: request.modelOverride, Extensions: request.extensions,
+		}, snap)
+		err = resolveErr
 		if err != nil {
 			return taskRunSetup{}, err
 		}
+		settings = resolved.SessionSettings
+		enforceBudget = resolved.EnforceContextBudget
+		turnExtensions = resolved.Extensions
 	}
 	profile, ok := snap.models.Profile(settings.ModelProfile)
 	if !ok {
@@ -142,7 +142,6 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		taskOptions = agentgraph.TaskOptions{
 			MaxToolRounds: request.maxRounds, ReasoningEffort: settings.ReasoningEffort,
 			FastMode: settings.FastMode,
-			PlanMode: request.planMode,
 			Model:    request.modelOverride, PersonalInstructions: snap.personalInstructions,
 			Goal: effective.Goal, ContextWindow: effective.ContextWindow,
 			ReserveOutputTokens: effective.ReserveOutputTokens, AutoCompact: effective.AutoCompact,
@@ -150,7 +149,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			LastInputTokens:        latestLeadInputTokens(saved.UsageRequests, profile.Provider, settings.ModelProfile),
 			Execution:              agentExecutionOptions(mergeExecutionOptions(snap.executionDefaults, request.executionOptions)),
 			PermissionOverride:     request.permissionOverride,
-			PlanAuthorization:      request.authorization,
+			Extensions:             turnExtensions,
 			NoInteractiveDecisions: request.noInteractiveDecisions,
 			ResponseText:           clonePublicResponseText(request.responseText),
 		}

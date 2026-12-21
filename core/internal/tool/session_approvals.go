@@ -11,6 +11,7 @@ import (
 )
 
 type sessionApprovalStoreKey struct{}
+type approvalArgumentNormalizerContextKey struct{}
 
 // SessionApprovalStore is shared across tasks within one session. Approved tool
 // calls become visible immediately and are persisted by the runtime.
@@ -32,7 +33,7 @@ func NewSessionApprovalStore(approvals []publictool.SessionApproval) *SessionApp
 		}
 		store.approvals = append(store.approvals, publictool.SessionApproval{
 			Tool:        a.Tool,
-			Arguments:   approvalArguments(a.Tool, a.Fingerprint, json.RawMessage(a.Arguments)),
+			Arguments:   NormalizeArguments(json.RawMessage(a.Arguments)),
 			Fingerprint: a.Fingerprint,
 		})
 	}
@@ -63,29 +64,41 @@ func NormalizeArguments(raw json.RawMessage) string {
 	return string(canonical)
 }
 
-func approvalArguments(tool, fingerprint string, raw json.RawMessage) string {
-	if tool == "command" && strings.HasSuffix(fingerprint, ";network=requested") {
-		var args map[string]json.RawMessage
-		if json.Unmarshal(raw, &args) == nil && string(args["sandbox_permissions"]) == `"network"` {
-			delete(args, "justification")
-			raw, _ = json.Marshal(args)
+func withApprovalArgumentNormalizer(ctx context.Context, registered Tool) context.Context {
+	normalizer, ok := registered.(publictool.ApprovalArgumentNormalizer)
+	if !ok {
+		normalizer, _ = unwrapPublicTool(registered).(publictool.ApprovalArgumentNormalizer)
+	}
+	if !ok || normalizer == nil || ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, approvalArgumentNormalizerContextKey{}, normalizer)
+}
+
+func normalizeApprovalArguments(ctx context.Context, arguments json.RawMessage, fingerprint string) string {
+	if ctx != nil {
+		if normalizer, ok := ctx.Value(approvalArgumentNormalizerContextKey{}).(publictool.ApprovalArgumentNormalizer); ok && normalizer != nil {
+			arguments = normalizer.NormalizeApprovalArguments(arguments, fingerprint)
 		}
 	}
-	return NormalizeArguments(raw)
+	return NormalizeArguments(arguments)
 }
 
 // Allows reports whether the exact tool call was already approved inside the same
 // execution boundary. A missing fingerprint never matches: approvals are scoped to
 // the workspace, shell, toolchains, and sandbox state that produced them.
 func (s *SessionApprovalStore) Allows(tool string, arguments json.RawMessage, fingerprint string) bool {
+	return s.allowsNormalized(tool, NormalizeArguments(arguments), fingerprint)
+}
+
+func (s *SessionApprovalStore) allowsNormalized(tool, arguments, fingerprint string) bool {
 	if s == nil || tool == "" || fingerprint == "" {
 		return false
 	}
-	norm := approvalArguments(tool, fingerprint, arguments)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, a := range s.approvals {
-		if a.Tool == tool && a.Arguments == norm && a.Fingerprint == fingerprint {
+		if a.Tool == tool && a.Arguments == arguments && a.Fingerprint == fingerprint {
 			return true
 		}
 	}
@@ -99,7 +112,7 @@ func (s *SessionApprovalStore) Add(approval publictool.SessionApproval) {
 		// would either leak across boundaries or never match.
 		return
 	}
-	norm := approvalArguments(approval.Tool, approval.Fingerprint, json.RawMessage(approval.Arguments))
+	norm := NormalizeArguments(json.RawMessage(approval.Arguments))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.approvals {

@@ -2,31 +2,28 @@ package config
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 
 	publicmodel "github.com/afterlune/lune/core/model"
 )
 
-// LoadForRuntime selects the project config.json or a host-supplied project
-// config, then overlays explicit host model settings.
-func LoadForRuntime(workspace string, supplied *publicmodel.Config, hostProviders map[string]publicmodel.Provider, projectConfig *ProjectConfig, maxParallelAgents int, extensionValidators ...map[string]func(json.RawMessage) error) (Config, error) {
+// LoadForRuntime loads a host-supplied project config and overlays explicit
+// host model settings. Core never discovers configuration files.
+func LoadForRuntime(supplied *publicmodel.Config, hostProviders map[string]publicmodel.Provider, projectConfig *ProjectConfig, maxParallelAgents int, extensionValidators ...map[string]func(json.RawMessage) error) (Config, error) {
 	var validators map[string]func(json.RawMessage) error
 	if len(extensionValidators) > 0 {
 		validators = extensionValidators[0]
 	}
-	return loadForRuntime(workspace, supplied, hostProviders, projectConfig, maxParallelAgents, validators, false)
+	return loadForRuntime(supplied, hostProviders, projectConfig, maxParallelAgents, validators, false)
 }
 
 // LoadRegistered loads project settings before the runtime binds registered protocols.
-func LoadRegistered(workspace string, supplied *publicmodel.Config, hostProviders map[string]publicmodel.Provider, projectConfig *ProjectConfig, maxParallelAgents int, extensionValidators map[string]func(json.RawMessage) error) (Config, error) {
-	return loadForRuntime(workspace, supplied, hostProviders, projectConfig, maxParallelAgents, extensionValidators, true)
+func LoadRegistered(supplied *publicmodel.Config, hostProviders map[string]publicmodel.Provider, projectConfig *ProjectConfig, maxParallelAgents int, extensionValidators map[string]func(json.RawMessage) error) (Config, error) {
+	return loadForRuntime(supplied, hostProviders, projectConfig, maxParallelAgents, extensionValidators, true)
 }
 
-func loadForRuntime(workspace string, supplied *publicmodel.Config, hostProviders map[string]publicmodel.Provider, projectConfig *ProjectConfig, maxParallelAgents int, extensionValidators map[string]func(json.RawMessage) error, registeredProtocols bool) (Config, error) {
+func loadForRuntime(supplied *publicmodel.Config, hostProviders map[string]publicmodel.Provider, projectConfig *ProjectConfig, maxParallelAgents int, extensionValidators map[string]func(json.RawMessage) error, registeredProtocols bool) (Config, error) {
 	var loaded Config
 	if projectConfig != nil {
 		loaded = projectConfig.toConfig()
@@ -34,22 +31,8 @@ func loadForRuntime(workspace string, supplied *publicmodel.Config, hostProvider
 		loaded.Models.Profiles = maps.Clone(loaded.Models.Profiles)
 		loaded.Extensions = CloneExtensions(loaded.Extensions)
 		loaded.applyDefaults()
-	} else if workspace == "" {
-		if supplied == nil {
-			return Config{}, errors.New("project config or model config is required when workspace is empty")
-		}
-		loaded = DefaultProjectConfig().toConfig()
 	} else {
-		validateProjectModelCatalog := !registeredProtocols && supplied == nil && len(hostProviders) == 0
-		fileConfig, err := load(filepath.Join(workspace, FileName), validateProjectModelCatalog)
-		if err != nil {
-			if !errors.Is(err, os.ErrNotExist) || supplied == nil {
-				return Config{}, err
-			}
-			loaded = DefaultProjectConfig().toConfig()
-		} else {
-			loaded = fileConfig
-		}
+		loaded = DefaultProjectConfig().toConfig()
 	}
 	if supplied != nil {
 		if loaded.Models.Providers == nil {

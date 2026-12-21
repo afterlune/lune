@@ -56,7 +56,6 @@ type RuntimeContextInput struct {
 	ExecutionID            string
 	AgentID                string
 	PermissionMode         string
-	PlanMode               bool
 	NoInteractiveDecisions bool
 	Goal                   string
 	PersonalInstructions   string

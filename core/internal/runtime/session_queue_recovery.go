@@ -48,7 +48,11 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 			return TurnSubmission{}, nil, err
 		}
 	}
-	if _, err := c.GetSession(ctx, sessionID); err != nil {
+	saved, err := c.GetSession(ctx, sessionID)
+	if err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	c.mu.Lock()
@@ -127,8 +131,8 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 		item = &created
 		c.notifyEventHub(sessionID)
 	} else {
-		var request storedTurnRequest
-		if err := json.Unmarshal(item.Request, &request); err != nil {
+		request, err := decodeStoredTurnRequest(item.Request)
+		if err != nil {
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, fmt.Errorf("decode paused turn request: %w", err)
 		}

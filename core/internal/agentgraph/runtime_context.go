@@ -39,12 +39,7 @@ func (s State) ConversationState() ConversationState {
 func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) (State, string, error) {
 	systemPrompt := ""
 	previous := latestHostMessages(state.History.Items)
-	task := taskInstructions(state.Goal, state.PlanMode)
-	if state.PlanMode {
-		task = joinContext("Mode: Plan", task)
-	} else if strings.HasPrefix(state.HostContext, "Mode: Plan") || strings.HasPrefix(previous[runtimePrefix], "Mode: ") {
-		task = joinContext("Mode: Normal", task)
-	}
+	task := taskInstructions(state.Goal)
 	if state.NoInteractiveDecisions {
 		task = joinContext(task, "Non-interactive. Stop and report if approval or user input is required.")
 	}
@@ -89,7 +84,6 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 			ExecutionID:            state.ExecutionID,
 			AgentID:                state.AgentID,
 			PermissionMode:         mode,
-			PlanMode:               state.PlanMode,
 			NoInteractiveDecisions: state.NoInteractiveDecisions,
 			Goal:                   state.Goal,
 			PersonalInstructions:   state.PersonalInstructions,

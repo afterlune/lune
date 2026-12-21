@@ -3,6 +3,7 @@ package settings
 import (
 	"encoding/json"
 	core "github.com/afterlune/lune/core"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"os"
 	"path/filepath"
 )
@@ -10,7 +11,8 @@ import (
 // PermissionPresets reads only the user config. A checkout cannot grant itself access.
 func PermissionPresets(s core.SessionSettings) (core.PermissionMode, core.PermissionMode) {
 	var cfg struct {
-		Runtime struct{ Permissions struct{ Normal, Plan string } }
+		Runtime    struct{ Permissions struct{ Normal, Plan string } }
+		Extensions map[string]json.RawMessage
 	}
 	if dir, err := UserSettingsDirectory(); err == nil {
 		if raw, err := os.ReadFile(filepath.Join(dir, "config.json")); err == nil {
@@ -32,5 +34,14 @@ func PermissionPresets(s core.SessionSettings) (core.PermissionMode, core.Permis
 			return core.PermissionReadOnly
 		}
 	}
-	return pick(s.PermissionMode, cfg.Runtime.Permissions.Normal), pick(s.PlanPermissionMode, cfg.Runtime.Permissions.Plan)
+	planMode := string(workflowplan.PreferredPermissionMode(s.Extensions))
+	if planMode == "" {
+		if planConfig, err := workflowplan.DecodeConfig(cfg.Extensions[workflowplan.ConfigKey]); err == nil {
+			planMode = string(planConfig.PreferredPermissionMode)
+		}
+	}
+	if planMode == "" {
+		planMode = cfg.Runtime.Permissions.Plan
+	}
+	return pick(s.PermissionMode, cfg.Runtime.Permissions.Normal), pick(planMode, "")
 }

@@ -1,10 +1,10 @@
 package tui
 
 import (
-	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"encoding/json"
 	"errors"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,9 +13,9 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/workflow/askuser"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -742,7 +742,7 @@ func TestEscKeepsQueueCancellationSeparateFromRunningTaskInterrupt(t *testing.T)
 	provider := &interruptibleTUIProvider{started: make(chan struct{}, 1)}
 	client, err := core.New(core.Config{
 		ProtocolAdapters: modeladapters.Adapters(),
-		Workspace: workspace, StateDir: filepath.Join(workspace, ".lune"), ModelProviders: map[string]publicmodel.Provider{"host": provider},
+		Workspace:        workspace, StateDir: t.TempDir(), ProjectConfig: loadTUITestProject(t, workspace), ModelProviders: map[string]publicmodel.Provider{"host": provider},
 	})
 	if err != nil {
 		t.Fatal(err)

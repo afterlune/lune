@@ -89,6 +89,9 @@ func run(args []string) error {
 	if mode != "stdio" && *configStdin {
 		return errors.New("--config-stdin requires stdio mode")
 	}
+	if *workspace != "" && *stateDir != "" {
+		return errors.New("--state-dir cannot be combined with --workspace; workspace state is kept under the Lune user data directory")
+	}
 	if mode == "serve" && strings.TrimSpace(*configFile) == "" {
 		return errors.New("serve requires an explicit --config <path>")
 	}
@@ -137,7 +140,7 @@ func run(args []string) error {
 		}
 	}
 	effectiveStateDir := *stateDir
-	if effectiveStateDir == "" && *workspace != "" {
+	if *workspace != "" {
 		if err := codingworkspace.CheckNoLegacyWorkspaceState(*workspace); err != nil {
 			return err
 		}
@@ -148,7 +151,7 @@ func run(args []string) error {
 	}
 	var sqlStore *sqlite.Store
 	cfg := core.Config{
-		Workspace: *workspace, StateDir: effectiveStateDir, SandboxHelperPath: *helperPath,
+		Workspace: *workspace, StateDir: effectiveStateDir,
 		ExclusiveState: true, ProjectConfig: projectConfig,
 		ProtocolAdapters: modeladapters.Adapters(),
 		CommandExecutor:  sandboxexec.SandboxedCommandExecutor{HelperPath: *helperPath},
@@ -166,7 +169,7 @@ func run(args []string) error {
 		cfg.LeaseGuard = sqlStore
 		cfg.ShutdownHooks = append(cfg.ShutdownHooks, sqlStore.ShutdownHook())
 	}
-	client, err := coding.New(coding.Config{Config: cfg})
+	client, err := coding.New(coding.Config{Config: cfg, SandboxHelperPath: *helperPath})
 	if err != nil {
 		if sqlStore != nil {
 			_ = sqlStore.Close()

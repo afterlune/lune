@@ -123,8 +123,8 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if sourceTurn == nil {
 		return Session{}, errors.New("paused task is missing its durable turn record")
 	}
-	var turnRequest storedTurnRequest
-	if err := json.Unmarshal(sourceTurn.Request, &turnRequest); err != nil {
+	turnRequest, err := decodeStoredTurnRequest(sourceTurn.Request)
+	if err != nil {
 		return Session{}, fmt.Errorf("decode paused task request: %w", err)
 	}
 	if turnRequest.ExecutionOverride {

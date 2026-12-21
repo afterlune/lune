@@ -10,7 +10,7 @@ import (
 )
 
 type toolAvailabilityChecker interface {
-	ToolAvailability(ctx context.Context, name, mode string, planMode bool) runtimepermission.ToolAvailabilityStatus
+	ToolAvailability(ctx context.Context, name, mode string) runtimepermission.ToolAvailabilityStatus
 }
 
 func (a *Agent) toolContextForState(ctx context.Context, state State) context.Context {
@@ -31,13 +31,13 @@ func (a *Agent) toolContextForState(ctx context.Context, state State) context.Co
 	return publictool.WithCallIdentity(ctx, identity)
 }
 
-func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMode string, planMode bool, name string) runtimepermission.ToolAvailabilityStatus {
+func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMode string, name string) runtimepermission.ToolAvailabilityStatus {
 	if permissionMode == "" {
 		permissionMode = a.permissionMode(state)
 	}
 	toolCtx := a.toolContextForState(ctx, state)
 	if checker, ok := a.tools.(toolAvailabilityChecker); ok {
-		status := checker.ToolAvailability(toolCtx, name, permissionMode, planMode)
+		status := checker.ToolAvailability(toolCtx, name, permissionMode)
 		if status != runtimepermission.ToolAvailable {
 			return status
 		}
@@ -96,12 +96,12 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 		return definitions
 	}
 	if len(a.currentCategories()) == 0 {
-		definitions := a.visibleDefinitions(ctx, state, a.tools.Definitions(), permissionMode, state.PlanMode)
+		definitions := a.visibleDefinitions(ctx, state, a.tools.Definitions(), permissionMode)
 		definitions = addRuntimeTools(definitions)
 		return definitions, definitions, toolNames(definitions), nil
 	}
-	categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, permissionMode, state.PlanMode)
-	always := a.visibleDefinitions(ctx, state, model.AlwaysVisibleDefinitions(a.tools), permissionMode, state.PlanMode)
+	categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, permissionMode)
+	always := a.visibleDefinitions(ctx, state, model.AlwaysVisibleDefinitions(a.tools), permissionMode)
 	if len(categories) > 0 {
 		selector, err := model.CategorySelectorDefinition(categories)
 		if err != nil {
@@ -126,7 +126,7 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 		// A provider that keeps tool declarations in the top-level list still
 		// honours the requested subset, so on-demand loading is not GPT-only.
 		if subset, restricted := state.SelectedTools[cat.Name]; restricted {
-			defs = filterDefinitions(defs, subset)
+			defs = a.filterDefinitions(cat.Name, defs, subset)
 		}
 		definitions = append(definitions, defs...)
 	}
@@ -141,18 +141,18 @@ func (a *Agent) currentCategories() []model.ToolCategory {
 	return a.categorized.Categories()
 }
 
-func (a *Agent) visibleCategories(ctx context.Context, state State, permissionMode string, planMode bool) []model.ToolCategory {
-	categories, _ := a.visibleCategoriesWithDefs(ctx, state, permissionMode, planMode)
+func (a *Agent) visibleCategories(ctx context.Context, state State, permissionMode string) []model.ToolCategory {
+	categories, _ := a.visibleCategoriesWithDefs(ctx, state, permissionMode)
 	return categories
 }
 
-func (a *Agent) visibleCategoriesWithDefs(ctx context.Context, state State, permissionMode string, planMode bool) ([]model.ToolCategory, map[string][]model.ResponseTool) {
+func (a *Agent) visibleCategoriesWithDefs(ctx context.Context, state State, permissionMode string) ([]model.ToolCategory, map[string][]model.ResponseTool) {
 	allCategories := a.currentCategories()
 	var categories []model.ToolCategory
 	categoryDefs := make(map[string][]model.ResponseTool, len(allCategories))
 	for _, category := range allCategories {
 		deferred := model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category.Name))
-		defs := a.visibleDefinitions(ctx, state, deferred, permissionMode, planMode)
+		defs := a.visibleDefinitions(ctx, state, deferred, permissionMode)
 		if len(defs) == 0 {
 			continue
 		}
@@ -162,11 +162,11 @@ func (a *Agent) visibleCategoriesWithDefs(ctx context.Context, state State, perm
 	return categories, categoryDefs
 }
 
-func (a *Agent) visibleDefinitions(ctx context.Context, state State, definitions []model.ResponseTool, permissionMode string, planMode bool) []model.ResponseTool {
+func (a *Agent) visibleDefinitions(ctx context.Context, state State, definitions []model.ResponseTool, permissionMode string) []model.ResponseTool {
 	visible := make([]model.ResponseTool, 0, len(definitions))
 	for _, definition := range definitions {
 		function, ok := definition.(model.FunctionTool)
-		if !ok || a.toolAvailability(ctx, state, permissionMode, planMode, function.Name) == runtimepermission.ToolAvailable {
+		if !ok || a.toolAvailability(ctx, state, permissionMode, function.Name) == runtimepermission.ToolAvailable {
 			visible = append(visible, definition)
 		}
 	}
@@ -201,8 +201,6 @@ func unavailableToolMessageForStatus(name string, status runtimepermission.ToolA
 			return fmt.Sprintf("Tool %q is disabled by the current permission mode (%s).", name, permissionMode)
 		}
 		return fmt.Sprintf("Tool %q is disabled by the current permission mode.", name)
-	case runtimepermission.ToolDeniedByPlanMode:
-		return fmt.Sprintf("Tool %q is disabled in Plan mode because it is not read-only.", name)
 	case runtimepermission.ToolUnavailableAtRuntime:
 		return fmt.Sprintf("Tool %q is currently unavailable in this execution context.", name)
 	default:

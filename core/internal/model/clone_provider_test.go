@@ -56,8 +56,9 @@ func TestCloneAndContextHelpers(t *testing.T) {
 	if !InputAudioSupported(ctx) {
 		t.Fatal("InputAudioSupported should be true")
 	}
-	ctx = WithUsagePurpose(ctx, UsagePurposeTeam)
-	if UsagePurposeFromContext(ctx) != UsagePurposeTeam {
+	teamPurpose := UsagePurpose("team")
+	ctx = WithUsagePurpose(ctx, teamPurpose)
+	if UsagePurposeFromContext(ctx) != teamPurpose {
 		t.Fatal("UsagePurposeFromContext mismatch")
 	}
 

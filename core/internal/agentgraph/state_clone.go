@@ -7,7 +7,6 @@ import (
 	"math"
 
 	"github.com/afterlune/lune/core/internal/model"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 func cloneState(state State) (State, error) {
@@ -19,7 +18,6 @@ func cloneState(state State) (State, error) {
 		failure := *state.ModelFailure
 		clone.ModelFailure = &failure
 	}
-	clone.PlanAuthorization = clonePlanAuthorization(state.PlanAuthorization)
 	clone.ResponseText = cloneResponseText(state.ResponseText)
 	clone.ProjectInstructions = append([]ProjectInstruction(nil), state.ProjectInstructions...)
 	var err error
@@ -153,13 +151,6 @@ func mergeExtensionState(dst, updates map[string]json.RawMessage) map[string]jso
 		dst[k] = append(json.RawMessage(nil), v...)
 	}
 	return dst
-}
-
-func clonePlanAuthorization(authorization publictool.PlanAuthorization) publictool.PlanAuthorization {
-	authorization.Paths = append([]publictool.PathGrant(nil), authorization.Paths...)
-	authorization.AllowedTools = append([]string(nil), authorization.AllowedTools...)
-	authorization.ApprovedHighRiskCommands = append([]string(nil), authorization.ApprovedHighRiskCommands...)
-	return authorization
 }
 
 func cloneResponseText(src *model.ResponseText) *model.ResponseText {

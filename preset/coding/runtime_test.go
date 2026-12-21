@@ -596,8 +596,10 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 		t.Fatalf("expected new workspace identity: old=%q new=%q err=%v", sess.WorkspaceIdentity, newID, err)
 	}
 
-	if _, err := rt.OpenSessionRuntime(ctx, sess.ID); !errors.Is(err, core.ErrWorkspaceIdentityMismatch) {
-		t.Fatalf("OpenSessionRuntime before rebind = %v, want ErrWorkspaceIdentityMismatch", err)
+	if staleRuntime, err := rt.OpenSessionRuntime(ctx, sess.ID); err != nil {
+		t.Fatalf("OpenSessionRuntime before rebind = %v, want inspection access", err)
+	} else {
+		_ = staleRuntime.Close(ctx)
 	}
 
 	// Rebind while Runtime stays open so the prepared workspace transaction MUST swap the pinned *os.Root.

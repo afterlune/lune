@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
@@ -33,8 +34,7 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.Compac
 	var compacted agentgraph.CompactionResult
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
-		role, ok := ctx.(interface{ PlanningCompaction() bool })
-		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID, ok && role.PlanningCompaction())
+		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID, ext.ExecutionRoleFromContext(ctx))
 		return err
 	})
 	if c.logger != nil {
@@ -46,7 +46,7 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.Compac
 	return compacted, err
 }
 
-func (c *Core) compactOwned(ctx context.Context, sessionID string, planning bool) (agentgraph.CompactionResult, error) {
+func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string) (agentgraph.CompactionResult, error) {
 
 	c.runtimeConfigMu.RLock()
 	defer c.runtimeConfigMu.RUnlock()
@@ -77,15 +77,15 @@ func (c *Core) compactOwned(ctx context.Context, sessionID string, planning bool
 		return agentgraph.CompactionResult{}, err
 	}
 	if c.settingsResolver != nil {
-		settings, _, err = c.settingsResolver.ResolveTurnSettings(
-			settings,
-			TurnSettingsIntent{PlanMode: planning},
-			contextDefaultsFromSnapshot(snap),
-			profileOptionsMap(snap.models),
+		resolved, resolveErr := c.settingsResolver.ResolveTurnSettings(
+			settings, TurnSettingsIntent{ExecutionRole: executionRole},
+			contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models),
 		)
+		err = resolveErr
 		if err != nil {
 			return agentgraph.CompactionResult{}, err
 		}
+		settings = resolved.SessionSettings
 	}
 	profile, _ := snap.models.Profile(settings.ModelProfile)
 	effective, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)

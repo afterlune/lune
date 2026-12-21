@@ -22,12 +22,12 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 			t.Fatalf("ModeInstructions missing %q", expected)
 		}
 	}
-	inactive := Contributor{IsPlanMode: func(string) bool { return false }}
+	inactive := Contributor{}
 	if contrib, err := inactive.ContributeContext(context.Background(), ext.ContextRequest{SessionID: "s1"}); err != nil || contrib.RuntimeSection != "" {
 		t.Fatalf("inactive contrib = %#v err=%v", contrib, err)
 	}
-	active := Contributor{IsPlanMode: func(string) bool { return true }}
-	contrib, err := active.ContributeContext(context.Background(), ext.ContextRequest{SessionID: "s1"})
+	active := Contributor{}
+	contrib, err := active.ContributeContext(context.Background(), ext.ContextRequest{SessionID: "s1", State: TurnExtensions(true)})
 	if err != nil || contrib.RuntimeSection != ModeInstructions {
 		t.Fatalf("active contrib = %#v err=%v", contrib, err)
 	}

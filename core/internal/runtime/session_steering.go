@@ -44,8 +44,8 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		if item.Status != storage.QueuedTurnQueued {
 			continue
 		}
-		var request storedTurnRequest
-		if err := json.Unmarshal(item.Request, &request); err != nil {
+		request, err := decodeStoredTurnRequest(item.Request)
+		if err != nil {
 			return nil, fmt.Errorf("decode steering input %s: %w", item.ExecutionID, err)
 		}
 		if !request.SteerInput || request.SteerParentExecutionID != parentExecutionID {
@@ -76,8 +76,8 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	if !found || parent.Status != storage.QueuedTurnActive {
 		return nil, errors.New("steering parent is not active")
 	}
-	var active storedTurnRequest
-	if err := json.Unmarshal(parent.Request, &active); err != nil {
+	active, err := decodeStoredTurnRequest(parent.Request)
+	if err != nil {
 		return nil, err
 	}
 	accepted := make([]agentgraph.SteeringInput, 0, len(inputs))
@@ -100,8 +100,8 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 		if queued.Status != storage.QueuedTurnQueued || queued.QueueID != input.QueueID {
 			continue
 		}
-		var request storedTurnRequest
-		if err := json.Unmarshal(queued.Request, &request); err != nil {
+		request, err := decodeStoredTurnRequest(queued.Request)
+		if err != nil {
 			return accepted, err
 		}
 		if !request.SteerInput || request.SteerParentExecutionID != parentExecutionID {

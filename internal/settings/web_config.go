@@ -19,6 +19,7 @@ import (
 	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/team"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/preset/coding"
 )
 
@@ -692,6 +693,19 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 			}
 			if teamChanged {
 				extMap[team.ConfigKey] = teamMap
+			}
+			if permissions, err := asJSONMap(rtCopy["permissions"]); err == nil {
+				if mode, exists := permissions["plan"]; exists {
+					planMap, _ := asJSONMap(extMap[workflowplan.ConfigKey])
+					planMap = cloneMap(planMap)
+					if _, duplicate := planMap["preferredPermissionMode"]; duplicate {
+						return core.ProjectConfig{}, false, errors.New("Plan permission preference is configured in both runtime.permissions.plan and extensions.lune.workflow.plan")
+					}
+					planMap["preferredPermissionMode"] = mode
+					extMap[workflowplan.ConfigKey] = planMap
+					delete(permissions, "plan")
+					rtCopy["permissions"] = permissions
+				}
 			}
 			normalized["runtime"] = rtCopy
 		}

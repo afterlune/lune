@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -105,6 +104,13 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 }
 
 func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr error) {
+	saved, err := c.GetSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return err
+	}
 	if err := c.reconcileQueuedTurns(ctx, sessionID); err != nil {
 		c.logger.Warn("reconcile queued turns before draining", "error", err)
 		return err
@@ -138,8 +144,8 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			if len(queued) == 0 || queued[0].ExecutionID != pending.ExecutionID {
 				return
 			}
-			var request storedTurnRequest
-			if json.Unmarshal(queued[0].Request, &request) != nil || !request.Resume {
+			request, decodeErr := decodeStoredTurnRequest(queued[0].Request)
+			if decodeErr != nil || !request.Resume {
 				return
 			}
 		}
@@ -167,9 +173,9 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.New("core is closing")})
 			return c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		}
-		var request storedTurnRequest
-		if err := json.Unmarshal(queued.Request, &request); err != nil {
-			if persistErr := c.failQueuedTurn(ctx, queued, err); persistErr != nil {
+		request, decodeErr := decodeStoredTurnRequest(queued.Request)
+		if decodeErr != nil {
+			if persistErr := c.failQueuedTurn(ctx, queued, decodeErr); persistErr != nil {
 				return persistErr
 			}
 			continue
@@ -185,7 +191,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		c.mu.Lock()
 		c.executionRuns[queued.ExecutionID] = runDone
 		c.mu.Unlock()
-		outcome := c.run(ctx, sessionID, request.MaxToolRounds, request.Model, request.Execution, request.ExecutionOverride, request.PermissionOverride, request.PermissionLimit, request.PlanMode, request.PlanAuthorization, request.NoInteractiveDecisions, request.ResponseText, request.Resume, input, queued.QueueID, queued.ExecutionID)
+		outcome := c.run(ctx, sessionID, request.MaxToolRounds, request.Model, request.Execution, request.ExecutionOverride, request.PermissionOverride, request.PermissionLimit, request.Extensions, request.NoInteractiveDecisions, request.ResponseText, request.Resume, input, queued.QueueID, queued.ExecutionID)
 		interrupted := c.beginTaskFinish(queued.ExecutionID)
 		if interrupted {
 			outcome.Status = TaskCancelled

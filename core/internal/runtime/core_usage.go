@@ -32,7 +32,6 @@ type UsagePurpose = model.UsagePurpose
 const (
 	UsagePurposeMain       = model.UsagePurposeMain
 	UsagePurposeCompaction = model.UsagePurposeCompaction
-	UsagePurposeTeam       = model.UsagePurposeTeam
 )
 
 type UsageRecord struct {
@@ -142,7 +141,7 @@ func (c *Core) saveUsage(ctx context.Context, id string, record UsageRecord) (Ge
 			saved.AgentUsage = make(map[string]UsageTotals)
 		}
 		agentTotals := saved.AgentUsage[agentID]
-		if record.ExecutionID != "" && (record.Purpose == UsagePurposeMain || record.Purpose == UsagePurposeTeam || record.Purpose == "") {
+		if record.ExecutionID != "" && record.Purpose != UsagePurposeCompaction {
 			if agentTotals.Speeds == nil {
 				agentTotals.Speeds = make(map[string]GenerationMetrics)
 			}

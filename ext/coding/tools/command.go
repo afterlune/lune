@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	profiles "github.com/afterlune/lune/core/permissions"
 	"runtime"
 	"strings"
 	"sync"
@@ -65,11 +64,11 @@ func (CommandTool) Definition() model.FunctionTool {
 	return functionDefinition("command", "Run a non-interactive workspace command. Run directly with default permissions when unsure. On a sandbox denial, check partial effects before changing the command or requesting network. Never automatically replay failed commands. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
 }
 
-// IsConcurrencySafe allows non-background, non-destructive Plan commands to
+// IsConcurrencySafe allows non-background, non-destructive read-only commands to
 // execute concurrently because each runs inside its own read-only, offline OS
 // sandbox with an isolated temporary directory.
 func (t CommandTool) IsConcurrencySafe(ctx context.Context, raw json.RawMessage) bool {
-	if !PlanModeFromContext(ctx) || !t.supportsReadOnlySandbox() {
+	if !ReadOnlyShellFromContext(ctx) || !t.supportsReadOnlySandbox() {
 		return false
 	}
 	var args commandArguments
@@ -125,19 +124,18 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 			return Result{Err: err}
 		}
 	}
-	authorization := publictool.PlanAuthorizationFromContext(ctx)
 	if reason := commandPolicy(ctx).ExtremeDangerCommandReason(args.Command); reason != "" {
 		return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: "command matches a blocked dangerous pattern: " + reason}}
 	}
-	if (PlanModeFromContext(ctx) || publictool.PlanReadOnlyShell(ctx)) && commandPolicy(ctx).DestructiveConfirmReason(args.Command) != "" {
-		reason := "irreversible destructive commands are not allowed in Plan mode: " + commandPolicy(ctx).DestructiveConfirmReason(args.Command)
+	if ReadOnlyShellFromContext(ctx) && commandPolicy(ctx).DestructiveConfirmReason(args.Command) != "" {
+		reason := "irreversible destructive commands are not allowed in read-only mode: " + commandPolicy(ctx).DestructiveConfirmReason(args.Command)
 		if publictool.NoInteractiveDecisions(ctx) {
 			return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: reason}}
 		}
 		return Result{Err: errors.New(reason)}
 	}
-	if publictool.NoInteractiveDecisions(ctx) && commandPolicy(ctx).HighRiskCommandReason(args.Command) != "" && !commandApproved(args.Command, authorization.ApprovedHighRiskCommands) {
-		return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: "high-risk command is not individually approved in the plan"}}
+	if publictool.NoInteractiveDecisions(ctx) && commandPolicy(ctx).HighRiskCommandReason(args.Command) != "" {
+		return Result{Err: &publictool.ExecutionBlockerError{Tool: "command", Reason: "high-risk command requires interactive approval"}}
 	}
 	sandbox, ok := effectiveSandboxPolicyFromContext(ctx)
 	if !ok {
@@ -225,20 +223,6 @@ func (t CommandTool) supportsReadOnlySandbox() bool {
 	return !IsSandboxDisabled(t.AllowLocalCommand)
 }
 
-func commandApproved(command string, approved []string) bool {
-	normalized := normalizeCommand(command)
-	for _, candidate := range approved {
-		if normalizeCommand(candidate) == normalized {
-			return true
-		}
-	}
-	return false
-}
-
-func normalizeCommand(command string) string {
-	return strings.Join(strings.Fields(command), " ")
-}
-
 // limitedBuffer captures command output up to a fixed limit.
 type limitedBuffer struct {
 	mu        sync.Mutex
@@ -270,9 +254,4 @@ func (b *limitedBuffer) String() (string, bool) {
 	return b.buf.String(), b.truncated
 }
 
-func commandPolicy(ctx context.Context) publictool.CommandPolicy {
-	if policy := publictool.CommandPolicyFromContext(ctx); policy != nil {
-		return policy
-	}
-	return profiles.Default{}
-}
+func commandPolicy(context.Context) commandRiskPolicy { return defaultCommandPolicy{} }

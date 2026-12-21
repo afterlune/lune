@@ -210,8 +210,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.LastInputTokens = taskOptions.LastInputTokens
 	state.Execution = effectiveExecution(a.options.Execution, taskOptions.Execution)
 	state.PermissionOverride = taskOptions.PermissionOverride
-	state.PlanMode = taskOptions.PlanMode
-	state.PlanAuthorization = taskOptions.PlanAuthorization
+	state.Extensions = cloneExtensionState(taskOptions.Extensions)
 	state.NoInteractiveDecisions = taskOptions.NoInteractiveDecisions
 	state.ResponseText = cloneResponseText(taskOptions.ResponseText)
 	if input != nil {

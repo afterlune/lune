@@ -1,9 +1,9 @@
 package tui
 
 import (
-	modeladapters "github.com/afterlune/lune/adapters/model"
 	"context"
 	"fmt"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +14,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/workflow/askuser"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -328,7 +328,7 @@ func TestModelUpdateKeys(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace, ProtocolAdapters: modeladapters.Adapters()})
+	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: loadTUITestProject(t, workspace), ProtocolAdapters: modeladapters.Adapters()})
 	if err != nil {
 		t.Fatal(err)
 	}

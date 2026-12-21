@@ -15,7 +15,7 @@ func TestCoreReleasesPinnedWorkspaceRoot(t *testing.T) {
 		defer server.Close()
 		workspace, stateDir := t.TempDir(), t.TempDir()
 		writeSettingsConfig(t, workspace, server.URL)
-		client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir})
+		client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadRuntimeTestProject(t, workspace)})
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
@@ -25,13 +25,17 @@ func TestCoreReleasesPinnedWorkspaceRoot(t *testing.T) {
 		assertWorkspaceCanMove(t, workspace)
 	})
 
-	t.Run("startup failure", func(t *testing.T) {
+	t.Run("workspace config is not read", func(t *testing.T) {
 		workspace, stateDir := t.TempDir(), t.TempDir()
 		if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(`{"unknown":true}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir}); err == nil {
-			t.Fatal("New accepted an invalid workspace config")
+		client, err := newRuntimeTestCore(Config{Workspace: workspace, StateDir: stateDir})
+		if err != nil {
+			t.Fatalf("New unexpectedly read workspace config: %v", err)
+		}
+		if err := client.Close(context.Background()); err != nil {
+			t.Fatalf("Close: %v", err)
 		}
 		assertWorkspaceCanMove(t, workspace)
 	})

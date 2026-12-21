@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/ext/sandbox/executor"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/sandbox/executor"
 )
 
 func TestSandboxAppliesPlanPathGrantsAndFullAccessProfile(t *testing.T) {
@@ -42,9 +42,7 @@ func TestSandboxAppliesPlanPathGrantsAndFullAccessProfile(t *testing.T) {
 		return encoded
 	}
 	approvedCommand := marshalCommand("Get-Content -LiteralPath '" + quote(approvedFile) + "'")
-	approvedContext := publictool.WithPlanAuthorization(context.Background(), publictool.PlanAuthorization{
-		Paths: []publictool.PathGrant{{Path: approvedPath, Access: publictool.PathRead}},
-	})
+	approvedContext := publictool.WithApprovedPathGrant(context.Background(), publictool.PathGrant{Path: approvedPath, Access: publictool.PathRead})
 	result := commandTool.Run(approvedContext, approvedCommand)
 	if result.Err != nil || strings.TrimSpace(result.Output) != "plan-approved" {
 		t.Fatalf("approved path result = %#v", result)

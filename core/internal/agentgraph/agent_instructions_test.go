@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
 	graph "github.com/afterlune/luneGraph"
@@ -92,7 +93,18 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 	}
 }
 
-func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
+type workflowContextTestContributor struct{}
+
+func (workflowContextTestContributor) Name() string { return "test.workflow" }
+
+func (workflowContextTestContributor) ContributeContext(_ context.Context, req ext.ContextRequest) (ext.ContextContribution, error) {
+	if string(req.State["test.workflow"]) != `{"active":true}` {
+		return ext.ContextContribution{}, nil
+	}
+	return ext.ContextContribution{RuntimeSection: "Mode: Test\nProduce a plan."}, nil
+}
+
+func TestExtensionContextIsInjectedOnceFromOpaqueTurnState(t *testing.T) {
 	requester := &scriptedRequester{responses: []*model.Response{
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"<proposed_plan>Done.</proposed_plan>"}]}]}`),
 	}}
@@ -100,7 +112,7 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := NewWithOptions(requester, registry, AgentOptions{})
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ContextContributors: []ext.ContextContributor{workflowContextTestContributor{}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,19 +124,73 @@ func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, result, err := agent.Start(context.Background(), "plan-mode-instructions", nil, input, TaskOptions{PlanMode: true}, store, graph.Options{})
+	_, result, err := agent.Start(context.Background(), "extension-context", nil, input, TaskOptions{
+		Extensions: map[string]json.RawMessage{"test.workflow": json.RawMessage(`{"active":true}`)},
+	}, store, graph.Options{})
 	if err != nil || result.Status != graph.StatusCompleted || len(requester.requests) != 1 {
 		t.Fatalf("Start = status %q, requests %d, error %v", result.Status, len(requester.requests), err)
 	}
 	instructions := requestContextText(requester.requests[0])
-	// Plan mode instructions now come from ext/workflow/plan via ContextContributor.
-	_ = instructions
-	if strings.Contains(instructions, "Not allowed:") {
-		t.Errorf("Plan mode instructions should not repeat physical restriction lists: %s", instructions)
+	if strings.Count(instructions, "Mode: Test") != 1 || !strings.Contains(instructions, "Produce a plan.") {
+		t.Fatalf("extension context = %q, want one contribution", instructions)
 	}
-	planInstructions := taskInstructions("", true)
-	if strings.Contains(planInstructions, "Worker task") {
-		t.Fatalf("lead instructions must not carry the worker role: %q", planInstructions)
+}
+
+func TestExtensionContextClearsOnInactiveTurn(t *testing.T) {
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"plan ready"}]}]}`),
+		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
+	}}
+	registry, err := tool.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{ContextContributors: []ext.ContextContributor{workflowContextTestContributor{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := model.NewResponseInput("plan the change")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := memory.New[State](graph.JSONClone[State])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, first, err := agent.Start(context.Background(), "plan-context", nil, input, TaskOptions{
+		Extensions: map[string]json.RawMessage{"test.workflow": json.RawMessage(`{"active":true}`)},
+	}, store, graph.Options{})
+	if err != nil || first.Status != graph.StatusCompleted || first.Final == nil {
+		t.Fatalf("first run = status %q final=%v error=%v", first.Status, first.Final, err)
+	}
+	secondInput, err := model.NewResponseInput("execute the plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedHistory, err := json.Marshal(first.Final.History)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persistedHistory model.ResponseInput
+	if err := json.Unmarshal(encodedHistory, &persistedHistory); err != nil {
+		t.Fatal(err)
+	}
+	encodedTranscript, err := json.Marshal(first.Final.Transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var persistedTranscript model.ResponseInput
+	if err := json.Unmarshal(encodedTranscript, &persistedTranscript); err != nil {
+		t.Fatal(err)
+	}
+	_, second, err := agent.StartWithTranscript(context.Background(), "execute-context", &persistedHistory, &persistedTranscript, secondInput, TaskOptions{}, store, graph.Options{})
+	if err != nil || second.Status != graph.StatusCompleted || len(requester.requests) != 2 {
+		t.Fatalf("second run = status %q requests=%d error=%v", second.Status, len(requester.requests), err)
+	}
+	activeInstructions := requestContextText(requester.requests[0])
+	clearedInstructions := requestContextText(requester.requests[1])
+	if strings.Count(activeInstructions, "Mode: Test") != 1 || strings.Count(clearedInstructions, "Mode: Test") != 1 || !strings.Contains(clearedInstructions, "[Runtime context]\nCleared.") {
+		t.Fatalf("extension context did not clear cleanly: active=%q cleared=%q", activeInstructions, clearedInstructions)
 	}
 }
 
@@ -254,7 +320,7 @@ func TestUserTextCannotImpersonateRuntimeMessages(t *testing.T) {
 func TestHostMessagesUseNeutralEngineeringLabels(t *testing.T) {
 	a := &Agent{}
 	state, _, err := a.prepareHostContext(context.Background(), State{
-		PlanMode: true, ProjectInstructions: []ProjectInstruction{{Path: "AGENTS.md", Content: "Run tests."}},
+		Goal: "Ship", ProjectInstructions: []ProjectInstruction{{Path: "AGENTS.md", Content: "Run tests."}},
 	}, "read-only", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +328,7 @@ func TestHostMessagesUseNeutralEngineeringLabels(t *testing.T) {
 	if len(state.History.Items) != 2 {
 		t.Fatalf("unexpected context: %+v", state.History.Items)
 	}
-	for i, prefix := range []string{"[Runtime context]\nMode: Plan", "[Instructions]\nProject instructions from"} {
+	for i, prefix := range []string{"[Runtime context]\nTask goal:", "[Instructions]\nProject instructions from"} {
 		msg := state.History.Items[i].(model.InputMessage)
 		if !IsHostContextMessage(msg) || !strings.HasPrefix(*msg.Content.Text, prefix) || strings.Contains(strings.ToLower(*msg.Content.Text), "lune") {
 			t.Fatalf("unexpected host message: %q", *msg.Content.Text)

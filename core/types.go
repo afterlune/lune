@@ -41,7 +41,6 @@ type UsagePurpose string
 const (
 	UsagePurposeMain       UsagePurpose = "main"
 	UsagePurposeCompaction UsagePurpose = "compaction"
-	UsagePurposeTeam       UsagePurpose = "team"
 )
 
 const (
@@ -211,8 +210,17 @@ const (
 // TurnSettingsIntent describes the turn context supplied to a
 // SessionSettingsResolver when resolving per-turn model and budget overrides.
 type TurnSettingsIntent struct {
-	PlanMode      bool
 	ModelOverride string
+	ExecutionRole string
+	Extensions    map[string]json.RawMessage
+}
+
+// ResolvedTurnSettings contains session settings for this turn and opaque
+// extension state that is frozen with the queued turn and task checkpoint.
+type ResolvedTurnSettings struct {
+	SessionSettings      SessionSettings
+	EnforceContextBudget bool
+	Extensions           map[string]json.RawMessage
 }
 
 // SessionSettingsResolver lets an orchestration extension validate opaque
@@ -220,7 +228,7 @@ type TurnSettingsIntent struct {
 // overrides without embedding role topology types in core.
 type SessionSettingsResolver interface {
 	ValidateSessionSettings(settings SessionSettings, defaults ContextDefaults, profiles map[string]ModelOption) error
-	ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (resolved SessionSettings, enforceContextBudget bool, err error)
+	ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (ResolvedTurnSettings, error)
 }
 
 type (
@@ -251,8 +259,6 @@ type Config struct {
 	ProtocolAdapters          []publicmodel.ProtocolAdapter
 	Tools                     []publictool.Registration
 	CommandExecutor           publictool.CommandExecutor
-	SandboxHelperPath         string
-	AllowLocalCommand         bool
 	Execution                 ExecutionOptions
 	PersonalInstructions      string
 	MaxConcurrentCallbacks    int
@@ -283,7 +289,6 @@ type Config struct {
 type RuntimeConfig struct {
 	Permissions struct {
 		Normal string `json:"normal,omitempty"`
-		Plan   string `json:"plan,omitempty"`
 	} `json:"permissions,omitzero"`
 	MaxParallelAgents    int     `json:"maxParallelAgents,omitempty"`
 	ContextWindow        int64   `json:"contextWindow,omitempty"`
@@ -369,7 +374,6 @@ type Event struct {
 	AgentName            string                    `json:"agentName,omitempty"`
 	AgentRole            string                    `json:"agentRole,omitempty"`
 	AgentTask            string                    `json:"agentTask,omitempty"`
-	TeamRunID            string                    `json:"teamRunId,omitempty"`
 	Provider             string                    `json:"provider,omitempty"`
 	ModelProfile         string                    `json:"modelProfile,omitempty"`
 	Model                string                    `json:"model,omitempty"`
@@ -527,7 +531,6 @@ type ExternalWaitResult struct {
 // SessionSettings contains per-session overrides. Extension-owned settings live
 // in Extensions and are validated/resolved by the configured SessionSettingsResolver.
 type SessionSettings struct {
-	PlanPermissionMode   string                     `json:"plan_permission_mode,omitempty"`
 	ModelProfile         string                     `json:"model_profile"`
 	ReasoningEffort      string                     `json:"reasoning_effort,omitempty"`
 	FastMode             bool                       `json:"fast_mode,omitempty"`
@@ -643,8 +646,7 @@ type TaskRequest struct {
 	Model                  string
 	MaxToolRounds          int
 	Execution              ExecutionOptions
-	PlanMode               bool
-	PlanAuthorization      publictool.PlanAuthorization
+	Extensions             map[string]json.RawMessage
 	NoInteractiveDecisions bool
 	ResponseText           *publicmodel.ResponseText
 }
@@ -658,8 +660,7 @@ type TurnRequest struct {
 	Model                  string
 	MaxToolRounds          int
 	Execution              ExecutionOptions
-	PlanMode               bool
-	PlanAuthorization      publictool.PlanAuthorization
+	Extensions             map[string]json.RawMessage
 	NoInteractiveDecisions bool
 	SubmissionID           string
 	SubmissionDigest       []byte
@@ -874,7 +875,6 @@ type RuntimeContextInput struct {
 	ExecutionID            string
 	AgentID                string
 	PermissionMode         string
-	PlanMode               bool
 	NoInteractiveDecisions bool
 	Goal                   string
 	PersonalInstructions   string

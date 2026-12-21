@@ -68,31 +68,31 @@ func TestOrchestratorResolvesRoleBudgetsAndCapsWindow(t *testing.T) {
 	}
 
 	resolver := OrchestratorResolver{}
-	planned, enforce, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{PlanMode: true}, defaults, profiles)
+	planned, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{ExecutionRole: "planning"}, defaults, profiles)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !enforce || planned.ModelProfile != "plan" || planned.ReasoningEffort != "high" || planned.FastMode {
-		t.Fatalf("planned = %+v enforce=%v", planned, enforce)
+	if !planned.EnforceContextBudget || planned.SessionSettings.ModelProfile != "plan" || planned.SessionSettings.ReasoningEffort != "high" || planned.SessionSettings.FastMode {
+		t.Fatalf("planned = %+v", planned)
 	}
-	if got := defaults.WindowFor(profiles["plan"].ContextWindow, planned.ContextWindow); got != 100_000 {
+	if got := defaults.WindowFor(profiles["plan"].ContextWindow, planned.SessionSettings.ContextWindow); got != 100_000 {
 		t.Fatalf("capped planning window = %d, want 100000", got)
 	}
-	if planned.AutoCompactThreshold == nil || *planned.AutoCompactThreshold != 0.85 {
-		t.Fatalf("planning threshold = %v", planned.AutoCompactThreshold)
+	if planned.SessionSettings.AutoCompactThreshold == nil || *planned.SessionSettings.AutoCompactThreshold != 0.85 {
+		t.Fatalf("planning threshold = %v", planned.SessionSettings.AutoCompactThreshold)
 	}
 
-	executed, enforce, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{PlanMode: false}, defaults, profiles)
+	executed, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{}, defaults, profiles)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !enforce || executed.ModelProfile != "work" || executed.ReasoningEffort != "medium" ||
-		executed.ContextWindow == nil || *executed.ContextWindow != 50_000 ||
-		executed.AutoCompactThreshold == nil || *executed.AutoCompactThreshold != 0.6 {
-		t.Fatalf("executed = %+v enforce=%v", executed, enforce)
+	if !executed.EnforceContextBudget || executed.SessionSettings.ModelProfile != "work" || executed.SessionSettings.ReasoningEffort != "medium" ||
+		executed.SessionSettings.ContextWindow == nil || *executed.SessionSettings.ContextWindow != 50_000 ||
+		executed.SessionSettings.AutoCompactThreshold == nil || *executed.SessionSettings.AutoCompactThreshold != 0.6 {
+		t.Fatalf("executed = %+v", executed)
 	}
 
-	if _, _, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{ModelOverride: "other"}, defaults, profiles); err == nil {
+	if _, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{ModelOverride: "other"}, defaults, profiles); err == nil {
 		t.Fatal("expected model override conflict error")
 	}
 

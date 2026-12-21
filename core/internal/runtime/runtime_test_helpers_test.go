@@ -14,11 +14,21 @@ import (
 	"sync"
 	"testing"
 
+	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publictool "github.com/afterlune/lune/core/tool"
 )
+
+func loadRuntimeTestProject(t *testing.T, workspace string) *projectconfig.ProjectConfig {
+	t.Helper()
+	loaded, err := projectconfig.Load(filepath.Join(workspace, projectconfig.FileName))
+	if err != nil {
+		t.Fatalf("load workspace project config: %v", err)
+	}
+	return &loaded.ProjectConfig
+}
 
 type stubProtocolProvider struct {
 	name                string
@@ -464,6 +474,13 @@ func newProgrammaticCore(t *testing.T, provider publicmodel.Provider, hostTools 
 
 func testProtocolConfig(config Config) Config {
 	config.ProtocolAdapters = append([]publicmodel.ProtocolAdapter{stubProtocolAdapter("responses"), stubProtocolAdapter("anthropic-messages")}, config.ProtocolAdapters...)
+	if config.ModelConfig == nil && config.ProjectConfig == nil {
+		config.ModelConfig = &publicmodel.Config{
+			Providers:      map[string]publicmodel.ProviderConfig{"test": {Protocol: "responses"}},
+			Profiles:       map[string]publicmodel.ModelProfile{"test": {Provider: "test", Model: "test-model"}},
+			DefaultProfile: "test",
+		}
+	}
 	return config
 }
 

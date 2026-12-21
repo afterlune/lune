@@ -242,7 +242,8 @@ func (c *Core) waitClosed(ctx context.Context, done <-chan struct{}) error {
 }
 
 // Once resource shutdown starts, keep admission closed even if a waiter leaves.
-// Storage remains open until every MCP operation has released its ownership.
+// Storage remains open until every active tool or extension operation has
+// released its ownership.
 func (c *Core) finishClose() {
 	c.mu.Lock()
 	stopControl := c.stopControl

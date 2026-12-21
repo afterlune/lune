@@ -8,7 +8,6 @@ import (
 
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
-	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
 
@@ -40,11 +39,6 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 				out := model.NewToolOutputParts(model.InputText{Text: "done"})
 				return &out
 			}(),
-		},
-		PlanAuthorization: publictool.PlanAuthorization{
-			Paths:                    []publictool.PathGrant{{Path: "data", Access: publictool.PathRead}},
-			AllowedTools:             []string{"read_file"},
-			ApprovedHighRiskCommands: []string{"rm file"},
 		},
 		History: *model.NewResponseInputItems(
 			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageContentParts(
@@ -88,9 +82,6 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	if !bytes.Equal(cloneJSON, jsonCloneJSON) {
 		t.Fatalf("clone JSON differs from checkpoint clone:\n%s\n%s", cloneJSON, jsonCloneJSON)
 	}
-	clone.PlanAuthorization.Paths[0].Path = "changed"
-	clone.PlanAuthorization.AllowedTools[0] = "write_file"
-	clone.PlanAuthorization.ApprovedHighRiskCommands[0] = "changed"
 	clone.History.Items[0].(model.InputMessage).Content.Parts[0].(model.UnknownContentPart).Raw[30] = 'x'
 	clone.History.Items[0].(model.InputMessage).Content.Parts[1].(model.OutputText).Annotations[0][9] = 'x'
 	clone.History.Items[1].(model.InputFunctionCallOutput).TranscriptOnly[0] = model.InputText{Text: "changed"}
@@ -107,9 +98,6 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	clone.PendingExternalWait.Metadata[2] = 'X'
 	clone.ExternalWaitResult.ModelOutput.Parts[0] = model.InputText{Text: "changed"}
 
-	if state.PlanAuthorization.Paths[0].Path != "data" || state.PlanAuthorization.AllowedTools[0] != "read_file" || state.PlanAuthorization.ApprovedHighRiskCommands[0] != "rm file" {
-		t.Error("plan authorization was shared with the clone")
-	}
 	if state.History.Items[0].(model.InputMessage).Content.Parts[0].(model.UnknownContentPart).Raw[30] == 'x' || state.History.Items[0].(model.InputMessage).Content.Parts[1].(model.OutputText).Annotations[0][9] == 'x' {
 		t.Error("input message content was shared with the clone")
 	}

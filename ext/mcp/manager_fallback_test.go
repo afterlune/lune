@@ -92,8 +92,8 @@ func TestHTTPOverrideFallsBackAndRecoversWithoutRepeatingCall(t *testing.T) {
 	changes := make(chan OverrideChange, 10)
 	manager, err := NewManager(Options{
 		Workspace: workspace, StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
-		ReplaceToolOverrides: registry.ReplaceMCPGroup,
-		OnOverrideChange: func(change OverrideChange) { changes <- change },
+		ReplaceToolOverrides: registry.ReplaceOverrides,
+		OnOverrideChange:     func(change OverrideChange) { changes <- change },
 		Servers: map[string]ServerConfig{"web": {
 			Transport: TransportStreamableHTTP, URL: server.URL,
 			ToolOverrides: map[string]string{"web_search": "search"},

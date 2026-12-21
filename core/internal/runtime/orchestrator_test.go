@@ -1,4 +1,4 @@
-﻿package runtime
+package runtime
 
 import (
 	"context"
@@ -16,18 +16,18 @@ import (
 
 type stubSettingsResolver struct {
 	validateErr error
-	resolveFn   func(SessionSettings, TurnSettingsIntent, ContextDefaults, map[string]ModelOption) (SessionSettings, bool, error)
+	resolveFn   func(SessionSettings, TurnSettingsIntent, ContextDefaults, map[string]ModelOption) (ResolvedTurnSettings, error)
 }
 
 func (s stubSettingsResolver) ValidateSessionSettings(settings SessionSettings, _ ContextDefaults, _ map[string]ModelOption) error {
 	return s.validateErr
 }
 
-func (s stubSettingsResolver) ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (SessionSettings, bool, error) {
+func (s stubSettingsResolver) ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (ResolvedTurnSettings, error) {
 	if s.resolveFn != nil {
 		return s.resolveFn(settings, intent, defaults, profiles)
 	}
-	return settings, false, nil
+	return ResolvedTurnSettings{SessionSettings: settings, Extensions: intent.Extensions}, nil
 }
 
 func TestSessionSettingsResolverValidatesAndPersistsExtensions(t *testing.T) {
@@ -84,13 +84,13 @@ func TestSessionSettingsResolverOverridesTurnAndIgnoresOnResume(t *testing.T) {
 	cfg.Tools = []publictool.Registration{pauseToolRegistration()}
 	cfg.ModelConfig.Profiles["plan"] = publicmodel.ModelProfile{Provider: "host", Model: "planning-model"}
 	cfg.SessionSettingsResolver = stubSettingsResolver{
-		resolveFn: func(settings SessionSettings, intent TurnSettingsIntent, _ ContextDefaults, _ map[string]ModelOption) (SessionSettings, bool, error) {
-			if intent.PlanMode && len(settings.Extensions["custom"]) > 0 {
+		resolveFn: func(settings SessionSettings, intent TurnSettingsIntent, _ ContextDefaults, _ map[string]ModelOption) (ResolvedTurnSettings, error) {
+			if len(intent.Extensions["custom"]) > 0 && len(settings.Extensions["custom"]) > 0 {
 				settings.ModelProfile = "plan"
 				settings.ReasoningEffort = "high"
-				return settings, true, nil
+				return ResolvedTurnSettings{SessionSettings: settings, EnforceContextBudget: true, Extensions: intent.Extensions}, nil
 			}
-			return settings, false, nil
+			return ResolvedTurnSettings{SessionSettings: settings, Extensions: intent.Extensions}, nil
 		},
 	}
 	c, err := newRuntimeTestCore(cfg)
@@ -111,7 +111,7 @@ func TestSessionSettingsResolverOverridesTurnAndIgnoresOnResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "plan"), PlanMode: true}, StartIfIdle)
+	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "plan"), Extensions: map[string]json.RawMessage{"custom": json.RawMessage(`{"active":true}`)}}, StartIfIdle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,6 +145,9 @@ func TestSessionSettingsResolverOverridesTurnAndIgnoresOnResume(t *testing.T) {
 	if setup.effectiveModel != "planning-model" || setup.taskOptions.ReasoningEffort != "high" {
 		t.Fatalf("recovery changed pinned model settings: %s %+v", setup.effectiveModel, setup.taskOptions)
 	}
+	if string(setup.taskOptions.Extensions["custom"]) != `{"active":true}` {
+		t.Fatalf("recovery lost opaque turn state: %#v", setup.taskOptions.Extensions)
+	}
 }
 
 func TestCheckContextBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T) {
@@ -164,4 +167,3 @@ func TestCheckContextBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T
 		t.Fatalf("unexpected rejection inside budget: %v", err)
 	}
 }
-

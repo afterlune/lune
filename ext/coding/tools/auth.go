@@ -6,19 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
+	"github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 )
 
 // Compile-time checks that coding tools implement Core's generic auth interfaces.
 var (
-	_ publictool.AuthorizableTool    = CommandTool{}
-	_ publictool.FingerprintTool     = CommandTool{}
-	_ publictool.ReadOnlySandboxTool = CommandTool{}
-	_ publictool.SelfBudgetedTool    = CommandTool{}
+	_ publictool.AuthorizableTool           = CommandTool{}
+	_ publictool.ApprovalArgumentNormalizer = CommandTool{}
+	_ publictool.FingerprintTool            = CommandTool{}
+	_ publictool.SelfBudgetedTool           = CommandTool{}
 
 	_ publictool.AuthorizableTool  = CommandControlTool{}
 	_ publictool.FallbackOwnerTool = CommandControlTool{}
@@ -85,7 +87,15 @@ func (t CommandTool) ExecutionFingerprint() string {
 		}
 	}
 	toolchains := t.currentToolchainPaths()
-	parts := []string{"workspace=" + workspace, "sandboxDisabled=" + fmt.Sprint(IsSandboxDisabled(t.AllowLocalCommand))}
+	shell := "/bin/sh"
+	if runtime.GOOS == "windows" {
+		shell = "cmd.exe"
+	}
+	parts := []string{
+		"workspace=" + workspace,
+		"shell=" + shell,
+		"sandbox=" + fmt.Sprint(!IsSandboxDisabled(t.AllowLocalCommand)),
+	}
 	if wsID, err := codingworkspace.FilesystemIdentity(workspace); err == nil && wsID != "" {
 		parts = append(parts, "workspaceID="+wsID)
 	}
@@ -95,7 +105,23 @@ func (t CommandTool) ExecutionFingerprint() string {
 	return strings.Join(parts, ";")
 }
 
-func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.RawMessage, mode string, planMode bool) (publictool.AuthorizationPrep, error) {
+func (t CommandTool) NormalizeApprovalArguments(arguments json.RawMessage, fingerprint string) json.RawMessage {
+	if !strings.HasSuffix(fingerprint, ";network=requested") {
+		return arguments
+	}
+	var args map[string]json.RawMessage
+	if json.Unmarshal(arguments, &args) != nil || string(args["sandbox_permissions"]) != `"network"` {
+		return arguments
+	}
+	delete(args, "justification")
+	normalized, err := json.Marshal(args)
+	if err != nil {
+		return arguments
+	}
+	return normalized
+}
+
+func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.RawMessage, mode string, restricted bool) (publictool.AuthorizationPrep, error) {
 	var commandRequest commandArguments
 	if err := decodeArguments(arguments, &commandRequest); err != nil {
 		return publictool.AuthorizationPrep{}, fmt.Errorf("invalid command arguments: %w", err)
@@ -107,49 +133,47 @@ func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.Ra
 			return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "command matches a blocked dangerous pattern: " + reason}
 		}
 		if destructiveReason := commandPolicy(ctx).DestructiveConfirmReason(commandRequest.Command); destructiveReason != "" {
-			prep.RequireExplicitConfirmation = true
-			switch {
-			case PermissionMode(mode) == PermissionModeReadOnly:
-				prep.Reason = "Irreversible destructive commands are not allowed in read-only mode: " + destructiveReason
-			case planMode:
-				prep.Reason = "Irreversible destructive commands are not allowed in Plan mode: " + destructiveReason
-			default:
-				prep.Reason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason
+			if restricted || PermissionMode(mode) == PermissionModeReadOnly {
+				return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "irreversible destructive commands are not allowed in read-only mode: " + destructiveReason}
 			}
+			prep.RequireExplicitConfirmation = true
+			prep.Reason = "Irreversible destructive operation requires explicit confirmation: " + destructiveReason
 		}
 	}
-	if planMode {
+	if restricted || PermissionMode(mode) == PermissionModeReadOnly {
 		if !t.supportsReadOnlySandbox() {
-			prep.PlanSandboxUnavailableReason = fmt.Sprintf("tool %q requires an active OS read-only, network-isolated sandbox in Plan mode", "command")
-		} else {
-			prep.PlanReadOnlyShell = true
+			return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "read-only commands require an active OS read-only, network-isolated sandbox"}
 		}
+		prep.ReadOnlyShell = true
 	}
 	switch commandRequest.SandboxPermissions {
 	case "", "default":
 	case "network":
-		if planMode || publictool.PlanReadOnlyShell(ctx) || prep.PlanReadOnlyShell || PermissionMode(mode) == PermissionModeReadOnly {
-			return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "sandbox_denied: network is unavailable in Plan or read-only mode"}
+		if restricted || prep.ReadOnlyShell || ReadOnlyShellFromContext(ctx) || PermissionMode(mode) == PermissionModeReadOnly {
+			output := model.NewToolOutputText(`{"error":"sandbox_denied","permission":"network","reason":"network is unavailable in read-only mode"}`)
+			return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{
+				Tool: "command", Reason: "network is unavailable in read-only mode", ModelOutput: &output,
+			}
 		}
 		if strings.TrimSpace(commandRequest.Justification) == "" {
 			return publictool.AuthorizationPrep{}, errors.New("network access requires justification")
 		}
-		prep.NetworkCommand = true
 		prep.ExtraFingerprint = ";network=requested"
 	default:
 		return publictool.AuthorizationPrep{}, errors.New("unknown sandbox_permissions")
 	}
-	if reporter, ok := t.Executor.(interface{ Capabilities() []string }); ok && slices.Contains(reporter.Capabilities(), "sandbox-policy") {
-		prep.OfflineCommand = !prep.NetworkCommand && PermissionMode(mode) == PermissionModeWorkspace
-	} else if PermissionMode(mode) != PermissionModeFullAccess {
-		return publictool.AuthorizationPrep{}, errors.New("restricted commands require an OS sandbox")
+	if PermissionMode(mode) != PermissionModeFullAccess {
+		reporter, ok := t.Executor.(interface{ Capabilities() []string })
+		if !ok || !slices.Contains(reporter.Capabilities(), "sandbox-policy") {
+			return publictool.AuthorizationPrep{}, errors.New("restricted commands require an OS sandbox")
+		}
 	}
 	return prep, nil
 }
 
 func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.RawMessage, prep publictool.AuthorizationPrep) (context.Context, error) {
-	if PlanModeFromContext(ctx) {
-		ctx = publictool.WithPlanReadOnlyShell(ctx, true)
+	if prep.ReadOnlyShell {
+		ctx = publictool.WithReadOnlyShell(ctx, true)
 	}
 	workspace := t.Workspace
 	if t.workspace != nil {
@@ -175,17 +199,16 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 		}
 		return ctx, err
 	}
-	if prep.NetworkCommand && !policy.ReadOnlyWorkspace {
+	var commandRequest commandArguments
+	_ = json.Unmarshal(arguments, &commandRequest)
+	if commandRequest.SandboxPermissions == "network" && !policy.ReadOnlyWorkspace {
 		policy.Network = true
 	}
 	ctx = withEffectiveSandboxPolicy(ctx, policy)
 	if publictool.NoInteractiveDecisions(ctx) {
-		var request struct {
-			Command string `json:"command"`
-		}
-		if json.Unmarshal(arguments, &request) == nil && request.Command != "" {
-			if commandPolicy(ctx).HighRiskCommandReason(request.Command) != "" && !commandApproved(request.Command, publictool.PlanAuthorizationFromContext(ctx).ApprovedHighRiskCommands) {
-				return ctx, &publictool.ExecutionBlockerError{Tool: "command", Reason: "high-risk command is not individually approved in the plan"}
+		if commandRequest.Command != "" {
+			if commandPolicy(ctx).HighRiskCommandReason(commandRequest.Command) != "" {
+				return ctx, &publictool.ExecutionBlockerError{Tool: "command", Reason: "high-risk command requires interactive approval"}
 			}
 		}
 	}

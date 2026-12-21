@@ -175,11 +175,12 @@ start if an embedded or standalone Core already has that directory open.
 
 ## Python stdio example
 
-Run the [Python example](../examples/runtime_stdio.py) with a configured
-workspace and the built binary.
+Run the [Python example](../examples/runtime_stdio.py) with the built binary, a
+workspace, and a host-owned project configuration file.
 
 ```sh
 python3 examples/runtime_stdio.py ./lune-core /path/to/workspace \
+  --config ~/.lune/config.json \
   "Ask me which environment to summarize before writing the summary." --answer local
 ```
 

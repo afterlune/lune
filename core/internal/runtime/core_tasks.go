@@ -101,6 +101,13 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	saved, err := c.GetSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	pending, ok := c.approvals[id]
 	if ok && pending.sessionID == sessionID {

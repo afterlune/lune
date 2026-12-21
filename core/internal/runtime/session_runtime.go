@@ -14,7 +14,6 @@ import (
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
-	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
 
@@ -65,8 +64,7 @@ type TurnRequest struct {
 	Model                  string
 	MaxToolRounds          int
 	Execution              ExecutionOptions
-	PlanMode               bool
-	PlanAuthorization      publictool.PlanAuthorization
+	Extensions             map[string]json.RawMessage
 	NoInteractiveDecisions bool
 	// SubmissionID enables optional idempotent turn submission deduplication.
 	SubmissionID string
@@ -135,21 +133,42 @@ type SessionRuntime struct {
 }
 
 type storedTurnRequest struct {
-	Injected               []agentgraph.SteeringInput   `json:"injected,omitempty"`
-	Input                  json.RawMessage              `json:"input"`
-	Model                  string                       `json:"model,omitempty"`
-	MaxToolRounds          int                          `json:"max_tool_rounds,omitempty"`
-	Execution              ExecutionOptions             `json:"execution,omitempty"`
-	ExecutionOverride      bool                         `json:"execution_override,omitempty"`
-	PermissionOverride     string                       `json:"permission_override,omitempty"`
-	PermissionLimit        string                       `json:"permission_limit,omitempty"`
-	PlanMode               bool                         `json:"plan_mode,omitempty"`
-	PlanAuthorization      publictool.PlanAuthorization `json:"plan_authorization,omitempty"`
-	NoInteractiveDecisions bool                         `json:"no_interactive_decisions,omitempty"`
-	ResponseText           *publicmodel.ResponseText    `json:"response_text,omitempty"`
-	SteerInput             bool                         `json:"steer_input,omitempty"`
-	SteerParentExecutionID string                       `json:"steer_parent_execution_id,omitempty"`
-	Resume                 bool                         `json:"resume,omitempty"`
+	Injected               []agentgraph.SteeringInput `json:"injected,omitempty"`
+	Input                  json.RawMessage            `json:"input"`
+	Model                  string                     `json:"model,omitempty"`
+	MaxToolRounds          int                        `json:"max_tool_rounds,omitempty"`
+	Execution              ExecutionOptions           `json:"execution,omitempty"`
+	ExecutionOverride      bool                       `json:"execution_override,omitempty"`
+	PermissionOverride     string                     `json:"permission_override,omitempty"`
+	PermissionLimit        string                     `json:"permission_limit,omitempty"`
+	Extensions             map[string]json.RawMessage `json:"extensions,omitempty"`
+	NoInteractiveDecisions bool                       `json:"no_interactive_decisions,omitempty"`
+	ResponseText           *publicmodel.ResponseText  `json:"response_text,omitempty"`
+	SteerInput             bool                       `json:"steer_input,omitempty"`
+	SteerParentExecutionID string                     `json:"steer_parent_execution_id,omitempty"`
+	Resume                 bool                       `json:"resume,omitempty"`
+}
+
+// ErrIncompatibleTurnState identifies durable turns written with removed
+// extension-specific request fields. They cannot be migrated without guessing
+// whether an old Plan turn was authorized to write or use the network.
+var ErrIncompatibleTurnState = errors.New("incompatible queued turn state; discard it and submit a new turn")
+
+func decodeStoredTurnRequest(raw json.RawMessage) (storedTurnRequest, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return storedTurnRequest{}, err
+	}
+	for _, legacy := range []string{"plan_mode", "plan_authorization"} {
+		if _, exists := fields[legacy]; exists {
+			return storedTurnRequest{}, fmt.Errorf("%w: removed field %q", ErrIncompatibleTurnState, legacy)
+		}
+	}
+	var request storedTurnRequest
+	if err := json.Unmarshal(raw, &request); err != nil {
+		return storedTurnRequest{}, err
+	}
+	return request, nil
 }
 
 type turnResult struct {
@@ -187,8 +206,12 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 	if err != nil {
 		return nil, err
 	}
+	requiresRebind := false
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
-		return nil, err
+		if !errors.Is(err, ErrWorkspaceIdentityMismatch) {
+			return nil, err
+		}
+		requiresRebind = true
 	}
 	hub := c.eventHub(sessionID)
 	c.mu.Lock()
@@ -202,7 +225,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 		c.removeEventHub(sessionID, hub)
 		return nil, err
 	}
-	reconcile := initialize && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID]
+	reconcile := initialize && !requiresRebind && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID]
 	c.mu.Unlock()
 	if reconcile {
 		if err := c.reconcileQueuedTurns(c.withSessionLeaseContext(ctx, sessionID), sessionID); err != nil {
@@ -216,7 +239,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 		c.removeEventHub(sessionID, hub)
 		return nil, errors.New("core is closed")
 	}
-	if initialize {
+	if initialize && !requiresRebind {
 		c.scheduleQueueDrain(sessionID)
 	}
 	keepSessionLock = true
@@ -532,8 +555,8 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		c.queueMutationMu.Unlock()
 		return TurnSubmission{}, nil, ErrQueuedTurnStarted
 	}
-	var stored storedTurnRequest
-	if err := json.Unmarshal(queued.Request, &stored); err != nil {
+	stored, err := decodeStoredTurnRequest(queued.Request)
+	if err != nil {
 		c.queueMutationMu.Unlock()
 		return TurnSubmission{}, nil, fmt.Errorf("decode queued turn request: %w", err)
 	}

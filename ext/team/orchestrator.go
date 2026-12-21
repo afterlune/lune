@@ -274,30 +274,30 @@ func (OrchestratorResolver) ValidateSessionSettings(settings core.SessionSetting
 
 // ResolveTurnSettings applies the active Orchestrator lead role and its context
 // budget overrides for the turn.
-func (OrchestratorResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.SessionSettings, bool, error) {
+func (OrchestratorResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
 	orch, err := OrchestratorFromSession(settings)
 	if err != nil {
-		return settings, false, err
+		return core.ResolvedTurnSettings{}, err
 	}
 	if !orch.Enabled {
-		return settings, false, nil
+		return core.ResolvedTurnSettings{SessionSettings: settings, Extensions: intent.Extensions}, nil
 	}
 	if strings.TrimSpace(intent.ModelOverride) != "" {
-		return settings, false, errors.New("model override conflicts with Orchestrator")
+		return core.ResolvedTurnSettings{}, errors.New("model override conflicts with Orchestrator")
 	}
 	if err := ValidateOrchestrator(orch, settings, defaults, profiles); err != nil {
-		return settings, false, err
+		return core.ResolvedTurnSettings{}, err
 	}
-	lead := orch.Lead(intent.PlanMode)
+	lead := orch.Lead(intent.ExecutionRole == "planning")
 	settings.ModelProfile = lead.Profile
 	settings.ReasoningEffort = lead.Effort
 	settings.FastMode = false
 	settings = RoleBudgetSettings(settings, lead)
 	// Also verify the subagent role resolves cleanly before starting the turn.
 	if _, err := SubagentBudget(orch, settings, defaults, profiles); err != nil {
-		return settings, false, fmt.Errorf("Orchestrator subagent budget: %w", err)
+		return core.ResolvedTurnSettings{}, fmt.Errorf("Orchestrator subagent budget: %w", err)
 	}
-	return settings, true, nil
+	return core.ResolvedTurnSettings{SessionSettings: settings, EnforceContextBudget: true, Extensions: intent.Extensions}, nil
 }
 
 var _ core.SessionSettingsResolver = OrchestratorResolver{}

@@ -18,8 +18,9 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/mcp"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/mcp"
+	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/rewind"
 	"github.com/afterlune/lune/internal/slashcmd"
 )
@@ -1840,7 +1841,7 @@ func TestCLIPlanModeReachesSubmittedTurn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(client.inputs) != 2 || !client.inputs[0].PlanMode || client.inputs[1].PlanMode {
+			if len(client.inputs) != 2 || !workflowplan.IsActive(client.inputs[0].Extensions) || workflowplan.IsActive(client.inputs[1].Extensions) {
 				t.Fatalf("requests=%+v", client.inputs)
 			}
 			if client.PermissionMode() != core.PermissionWorkspace {
