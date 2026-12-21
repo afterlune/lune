@@ -323,11 +323,12 @@ func (s *SessionStore) ListIndex(_ context.Context, workspace string, includeArc
 	out := make([]storage.IndexEntry, 0, len(list))
 	for _, sn := range list {
 		var meta struct {
-			Title    string
-			Archived bool
+			Title             string
+			Archived          bool
+			WorkspaceIdentity string `json:"workspace_identity"`
 		}
 		_ = json.Unmarshal(sn.Data, &meta)
-		out = append(out, storage.IndexEntry{ID: sn.ID, UpdatedAt: sn.UpdatedAt, Title: meta.Title, Archived: meta.Archived})
+		out = append(out, storage.IndexEntry{ID: sn.ID, UpdatedAt: sn.UpdatedAt, Title: meta.Title, Archived: meta.Archived, WorkspaceIdentity: meta.WorkspaceIdentity})
 	}
 	return out, nil
 }
@@ -1200,6 +1201,15 @@ func (s *SessionStore) PendingToolInvocations(_ context.Context, sessionID, exec
 			out = append(out, inv)
 		}
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.Before(out[j].UpdatedAt)
+		}
+		if out[i].RunID != out[j].RunID {
+			return out[i].RunID < out[j].RunID
+		}
+		return out[i].InvocationID < out[j].InvocationID
+	})
 	return out, nil
 }
 

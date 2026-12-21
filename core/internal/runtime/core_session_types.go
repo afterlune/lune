@@ -82,11 +82,12 @@ type Session struct {
 	ID                string          `json:"id"`
 	Workspace         string          `json:"workspace"`
 	WorkspaceIdentity string          `json:"workspace_identity,omitempty"`
+	RequiresRebind    bool            `json:"-"`
 	UpdatedAt         time.Time       `json:"updated_at"`
-	DataVersion int             `json:"data_version"`
-	Title       string          `json:"title"`
-	Archived    bool            `json:"archived"`
-	Settings    SessionSettings `json:"settings"`
+	DataVersion       int             `json:"data_version"`
+	Title             string          `json:"title"`
+	Archived          bool            `json:"archived"`
+	Settings          SessionSettings `json:"settings"`
 	// Analysis links an independent review or diagnosis session to its source.
 	// It is committed together with the analysis turn entering the durable queue.
 	Analysis *AnalysisMetadata `json:"analysis,omitempty"`
@@ -113,10 +114,11 @@ type Session struct {
 // SessionIndexEntry is the lightweight metadata used to enumerate a workspace's
 // sessions without loading conversation histories.
 type SessionIndexEntry struct {
-	ID        string    `json:"id"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Title     string    `json:"title"`
-	Archived  bool      `json:"archived"`
+	ID             string    `json:"id"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Title          string    `json:"title"`
+	Archived       bool      `json:"archived"`
+	RequiresRebind bool      `json:"requires_rebind,omitempty"`
 }
 
 // AnalysisMetadata identifies the source evidence and original execution for

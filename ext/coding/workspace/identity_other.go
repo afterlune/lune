@@ -9,5 +9,5 @@ func canonicalPlatformPath(cleaned string) (string, bool) {
 }
 
 func workspaceFilesystemIdentity(canonical string) (string, error) {
-	return "", fmt.Errorf("workspace filesystem identity is not supported on this platform (%q)", canonical)
+	return "", fmt.Errorf("%w: platform cannot identify %q", ErrFilesystemIdentityUnsupported, canonical)
 }

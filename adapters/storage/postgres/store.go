@@ -45,9 +45,13 @@ type Store struct {
 }
 
 var (
-	_ storage.SessionStore = (*Store)(nil)
-	_ storage.LeaseGuard   = (*Store)(nil)
+	_ storage.SessionStore         = (*Store)(nil)
+	_ storage.LeaseGuard           = (*Store)(nil)
+	_ storage.WorkspaceCoordinator = (*Store)(nil)
 )
+
+// Capabilities reports that PostgreSQL state can be shared by independent Core instances.
+func (*Store) Capabilities() []string { return []string{"durable", "shared"} }
 
 // Open connects (or wraps cfg.Pool), runs idempotent schema migrations, and returns a Store.
 func Open(ctx context.Context, cfg Config) (*Store, error) {

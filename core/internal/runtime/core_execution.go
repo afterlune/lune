@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/observe"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/observe"
 	publictool "github.com/afterlune/lune/core/tool"
 	graph "github.com/afterlune/luneGraph"
 )
@@ -74,6 +75,13 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	}
 	c.runtimeConfigMu.RLock()
 	defer c.runtimeConfigMu.RUnlock()
+	if c.workspaceCoordinator != nil && c.workspace != "" {
+		use, err := c.workspaceCoordinator.AcquireWorkspaceUse(ctx, c.workspace)
+		if err != nil {
+			return failedRun(fmt.Errorf("acquire workspace use lease: %w", err))
+		}
+		defer func() { _ = use.Release(context.WithoutCancel(ctx)) }()
+	}
 	c.mu.RLock()
 	closed := c.closed || c.closing
 	c.mu.RUnlock()

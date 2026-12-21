@@ -49,6 +49,7 @@ type Store struct {
 }
 
 var _ storage.LeaseGuard = (*Store)(nil)
+var _ storage.WorkspaceCoordinator = (*Store)(nil)
 
 // Open acquires the state directory lifecycle lock, opens or initializes
 // lune.db with one shared *sql.DB (WAL, MaxOpenConns(1), immediate txlock,
@@ -132,10 +133,17 @@ func openSharedDB(absPath string) (*sql.DB, error) {
 
 type nonClosingSession struct {
 	*session.Store
+	coordinator storage.WorkspaceCoordinator
 }
 
 func (nonClosingSession) Close() error           { return nil }
-func (nonClosingSession) Capabilities() []string { return []string{"durable"} }
+func (nonClosingSession) Capabilities() []string { return []string{"durable", "shared"} }
+func (s nonClosingSession) AcquireWorkspaceUse(ctx context.Context, workspace string) (storage.WorkspaceUse, error) {
+	return s.coordinator.AcquireWorkspaceUse(ctx, workspace)
+}
+func (s nonClosingSession) TryAcquireWorkspaceRebind(ctx context.Context, workspace string) (storage.WorkspaceUse, error) {
+	return s.coordinator.TryAcquireWorkspaceRebind(ctx, workspace)
+}
 
 type nonClosingGraph struct {
 	*graphsqlite.Store[json.RawMessage]
@@ -156,7 +164,9 @@ func (s *Store) ShutdownHook() ext.ShutdownHook {
 
 // Session returns a storage.SessionStore backed by the shared lune.db.
 // Closing the returned handle is a no-op; call Store.Close() to release resources.
-func (s *Store) Session() storage.SessionStore { return nonClosingSession{s.sessionStore} }
+func (s *Store) Session() storage.SessionStore {
+	return nonClosingSession{Store: s.sessionStore, coordinator: s}
+}
 
 // Graph returns a storage.GraphStore backed by the shared lune.db.
 // Closing the returned handle is a no-op; call Store.Close() to release resources.

@@ -33,15 +33,21 @@ func workspaceFilesystemIdentity(canonical string) (string, error) {
 
 	// Pass a uintptr-sized slot so 64-bit kernels never write past the variable.
 	var gen uintptr
+	strongIdentity := false
 	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), fsIOCGetVersion, uintptr(unsafe.Pointer(&gen))); errno == 0 {
 		fmt.Fprintf(&b, ":gen=%d", uint32(gen))
+		strongIdentity = true
 	}
 
 	var stx unix.Statx_t
 	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_INO|unix.STATX_BTIME, &stx); err == nil {
 		if stx.Mask&unix.STATX_BTIME != 0 {
 			fmt.Fprintf(&b, ":btime=%d.%d", stx.Btime.Sec, stx.Btime.Nsec)
+			strongIdentity = true
 		}
+	}
+	if err := requireFilesystemReuseDiscriminator(canonical, strongIdentity); err != nil {
+		return "", err
 	}
 
 	return b.String(), nil

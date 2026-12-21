@@ -13,12 +13,12 @@ import (
 
 	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/preset/coding"
-	"github.com/afterlune/lune/core/tool"
 )
 
 func TestDesktopSessionActions(t *testing.T) {
@@ -70,6 +70,11 @@ func TestDesktopSessionActions(t *testing.T) {
 	decodeResult(t, second.call(t, "session.fork", map[string]any{"sessionId": id}), &fork)
 	if fork.ID == id {
 		t.Fatal("fork reused the session ID")
+	}
+	var rebound sessionSummary
+	decodeResult(t, second.call(t, "session.rebind", map[string]any{"sessionId": id}), &rebound)
+	if rebound.ID != id {
+		t.Fatalf("session.rebind returned %+v, want session %q", rebound, id)
 	}
 
 	var preview struct {
@@ -238,9 +243,9 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	var mcpRequestMu sync.Mutex
 	mcpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var rpcReq struct {
-			ID     any               `json:"id"`
-			Method string            `json:"method"`
-			Params map[string]any    `json:"params"`
+			ID     any            `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&rpcReq); err != nil {
 			t.Errorf("decode MCP request: %v", err)
@@ -459,7 +464,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	qWait.Answers = []askuser.QuestionResponse{{QuestionID: "q1", Answer: "SQLite"}}
 	decodeResult(t, client.call(t, "question.resolve", map[string]any{
 		"sessionId": session.ID, "answer": qWait,
-	}), & map[string]bool{})
+	}), &map[string]bool{})
 	decodeResult(t, client.call(t, "turn.wait", map[string]any{
 		"sessionId": session.ID, "executionId": qSub.ExecutionID,
 	}), &planRes)

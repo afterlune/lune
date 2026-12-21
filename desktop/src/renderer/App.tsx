@@ -410,7 +410,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [draggingColumn, setDraggingColumn] = useState<'sidebar' | 'harness' | null>(null)
   const compactLayout = narrow || quick
   const [sessionDialog, setSessionDialog] = useState<null | {
-    kind: 'rename' | 'delete' | 'rewind'; sessionId: string; value: string; digest?: string; removed?: number; excerpts?: string[]
+    kind: 'rename' | 'delete' | 'rewind' | 'rebind'; sessionId: string; value: string; digest?: string; removed?: number; excerpts?: string[]
   }>(null)
   const [editResendConfirmation, setEditResendConfirmation] = useState<null | { sessionId: string; turns: number; text: string; attachments: HistoryAttachment[] }>(null)
   const [configReloadPending, setConfigReloadPending] = useState(false)
@@ -2672,7 +2672,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (!client || !sessionDialog) return
     const { kind, sessionId, value, digest } = sessionDialog
     const targetId = sessionId || activeSessionId
-    if (kind === 'rename') {
+    if (kind === 'rebind') {
+      await client.request('session.rebind', { sessionId: targetId })
+      setInfo('Rebound to the current workspace. Conversation history was retained; approvals, path grants, and cached context were cleared.')
+    } else if (kind === 'rename') {
       await client.request('session.setTitle', { sessionId: targetId, title: value })
     } else if (kind === 'delete') {
       await client.request('session.delete', { sessionId: targetId })
@@ -3714,6 +3717,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               <button type="button" className={popoverBtnCls} disabled={working} onClick={() => { setRowMenuId(''); changeArchived(session) }}>
                 <Archive size={13} aria-hidden="true" /><span>{t(session.archived ? 'Unarchive' : 'Archive')}</span>
               </button>
+              {session.requiresRebind && has('session.rebind') && (
+                <button type="button" className={popoverBtnCls} disabled={working || (session.id === activeSessionId && sessionBusy)} onClick={() => { setRowMenuId(''); setSessionDialog({ kind: 'rebind', sessionId: session.id, value: '' }) }}>
+                  <RotateCcw size={13} aria-hidden="true" /><span>{t('Rebind workspace…')}</span>
+                </button>
+              )}
               {has('session.fork') && (
                 <button type="button" className={popoverBtnCls} disabled={working || (session.id === activeSessionId && taskIsRunning)} onClick={() => { setRowMenuId(''); forkSession(session.id) }}>
                   <GitFork size={13} aria-hidden="true" /><span>{t('Fork conversation')}</span>
@@ -5151,9 +5159,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         <div className={cn('modal-backdrop', backdropOverlay, 'p-3 sm:p-5')}>
           <section className="connection-modal w-[min(100%,440px)] rounded-[16px] border border-line bg-canvas p-[18px] sm:p-6 shadow-elev-lg animate-[arrive_.18s_ease_both]" role="dialog" aria-modal="true" aria-labelledby="session-dialog-title">
             <h2 id="session-dialog-title" className="m-0 mb-2 text-[19px] font-semibold tracking-[-0.02em] text-ink">
-              {t(sessionDialog.kind === 'rename' ? 'Rename conversation' : sessionDialog.kind === 'delete' ? 'Delete conversation?' : 'Rewind conversation')}
+              {t(sessionDialog.kind === 'rename' ? 'Rename conversation' : sessionDialog.kind === 'delete' ? 'Delete conversation?' : sessionDialog.kind === 'rebind' ? 'Rebind to the current workspace?' : 'Rewind conversation')}
             </h2>
-            {sessionDialog.kind === 'delete' ? (
+            {sessionDialog.kind === 'rebind' ? (
+              <p className="m-0 mb-3 text-[13.5px] leading-[1.6] text-ink-secondary">{t('Conversation history is retained. All session approvals, path grants, and cached context are cleared.')}</p>
+            ) : sessionDialog.kind === 'delete' ? (
               <p className="m-0 mb-3 text-[13.5px] leading-[1.6] text-ink-secondary">{t('This removes the conversation and its saved history.')}</p>
             ) : (
               <label className="form-field mb-3 flex flex-col gap-1.5 text-[13px] font-medium text-ink-secondary">
@@ -5180,10 +5190,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               <button className={btnPlain} disabled={working} onClick={() => setSessionDialog(null)}>{t('Cancel')}</button>
               <button
                 className={sessionDialog.kind === 'delete' ? btnPrimaryDanger : btnPrimaryCompact}
-                disabled={working || sessionDialog.removed === 0}
+                disabled={working || (sessionDialog.kind === 'rewind' && sessionDialog.removed === 0)}
                 onClick={confirmSessionDialog}
               >
-                {t(sessionDialog.kind === 'rename' ? 'Save' : sessionDialog.kind === 'delete' ? 'Delete' : sessionDialog.digest ? 'Rewind' : 'Preview')}
+                {t(sessionDialog.kind === 'rename' ? 'Save' : sessionDialog.kind === 'delete' ? 'Delete' : sessionDialog.kind === 'rebind' ? 'Rebind' : sessionDialog.digest ? 'Rewind' : 'Preview')}
               </button>
             </div>
           </section>

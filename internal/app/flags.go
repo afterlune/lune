@@ -17,19 +17,19 @@ const AppVersion = "v0.1.0"
 
 // CLIFlags contains parsed command-line flags and prompt parameters.
 type CLIFlags struct {
-	Resume, ResumeAll bool
-	Workspace         string
-	ModelProfile      string
-	PermissionMode    core.PermissionMode
-	SessionID         string
-	PlanMode          bool
-	NoSandbox         bool
-	ForceTUI          bool
-	ForceCLI          bool
-	A2AListen         string
-	Help              bool
-	Version           bool
-	Prompt            string
+	Resume, ResumeAll, Rebind bool
+	Workspace                 string
+	ModelProfile              string
+	PermissionMode            core.PermissionMode
+	SessionID                 string
+	PlanMode                  bool
+	NoSandbox                 bool
+	ForceTUI                  bool
+	ForceCLI                  bool
+	A2AListen                 string
+	Help                      bool
+	Version                   bool
+	Prompt                    string
 }
 
 // ParseFlags parses command line arguments (e.g. os.Args[1:]) into CLIFlags.
@@ -52,6 +52,20 @@ func ParseFlags(args []string) (CLIFlags, error) {
 
 		if flags.Resume && arg == "--all" {
 			flags.ResumeAll = true
+			continue
+		}
+		if flags.Resume && arg == "--rebind" {
+			if i+1 >= len(args) {
+				return flags, fmt.Errorf("flag %s requires a session ID", arg)
+			}
+			i++
+			flags.Rebind = true
+			flags.SessionID = args[i]
+			continue
+		}
+		if flags.Resume && strings.HasPrefix(arg, "--rebind=") {
+			flags.Rebind = true
+			flags.SessionID = strings.TrimPrefix(arg, "--rebind=")
 			continue
 		}
 		if arg == "--" {
@@ -211,10 +225,14 @@ func ParseFlags(args []string) (CLIFlags, error) {
 	}
 
 	if flags.Resume {
-		if len(promptParts) > 1 || flags.SessionID != "" || flags.A2AListen != "" {
+		if flags.Rebind {
+			if flags.ResumeAll || flags.SessionID == "" || len(promptParts) != 0 || flags.A2AListen != "" {
+				return flags, errors.New("usage: lune resume --rebind <session-id> [-C workspace]")
+			}
+		} else if len(promptParts) > 1 || flags.SessionID != "" || flags.A2AListen != "" {
 			return flags, errors.New("usage: lune resume [--all] [id|prefix]")
 		}
-		if len(promptParts) == 1 {
+		if !flags.Rebind && len(promptParts) == 1 {
 			flags.SessionID = promptParts[0]
 		}
 	} else if len(promptParts) > 0 {
@@ -231,6 +249,7 @@ func PrintHelp(w io.Writer) {
 Usage:
   lune [flags] [prompt]
   lune resume [--all] [id|prefix]       Resume in the original workspace
+  lune resume --rebind <session-id>     Rebind a replaced workspace and clear session grants
   lune web [--workspace DIR] [--no-open]  Start the embedded local Web interface
 
 Flags:

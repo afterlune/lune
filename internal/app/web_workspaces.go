@@ -165,7 +165,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	if !filepath.IsAbs(path) {
 		return core.Workspace{}, nil, errors.New("workspace must be an absolute directory path")
 	}
-	canonical, err := filepath.EvalSymlinks(path)
+	canonical, err := codingworkspace.CanonicalPath(path)
 	if err != nil {
 		return core.Workspace{}, nil, err
 	}
@@ -272,6 +272,9 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		}
 		coreCfg.SessionStore = sqlStore.Session()
 		coreCfg.GraphStore = sqlStore.Graph()
+		if coreCfg.WorkspaceCoordinator == nil {
+			coreCfg.WorkspaceCoordinator = sqlStore
+		}
 		coreCfg.LeaseGuard = sqlStore
 		coreCfg.ShutdownHooks = append(coreCfg.ShutdownHooks, sqlStore.ShutdownHook())
 		mcpRT, err = coding.New(coding.Config{

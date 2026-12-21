@@ -345,6 +345,7 @@ func fromInternalSession(s coreruntime.Session) Session {
 		ID:                 s.ID,
 		Workspace:          s.Workspace,
 		WorkspaceIdentity:  s.WorkspaceIdentity,
+		RequiresRebind:     s.RequiresRebind,
 		UpdatedAt:          s.UpdatedAt,
 		DataVersion:        s.DataVersion,
 		Title:              s.Title,

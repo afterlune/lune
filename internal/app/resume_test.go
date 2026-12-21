@@ -48,6 +48,16 @@ func TestResumeCommand(t *testing.T) {
 	}
 }
 
+func TestResumeRebindFlag(t *testing.T) {
+	flags, err := ParseFlags([]string{"resume", "--rebind", "session-id", "-C", "/tmp/work"})
+	if err != nil || !flags.Resume || !flags.Rebind || flags.SessionID != "session-id" {
+		t.Fatalf("flags=%+v err=%v", flags, err)
+	}
+	if _, err := ParseFlags([]string{"resume", "--rebind"}); err == nil {
+		t.Fatal("Parsing --rebind without a session ID succeeded")
+	}
+}
+
 func TestResumeWorkspaceHandoff(t *testing.T) {
 	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"http://127.0.0.1:1","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test"}},"defaultProfile":"primary"},"runtime":{}}`)
 	ctx := context.Background()
@@ -296,6 +306,52 @@ func TestRecreatedWorkspaceRejectsOldSessionUntilRebound(t *testing.T) {
 		t.Fatalf("OpenSessionRuntime after rebind: %v", err)
 	} else {
 		_ = rt.Close(ctx)
+	}
+}
+
+func TestResumeRebindCommandRecoversRecreatedWorkspace(t *testing.T) {
+	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"http://127.0.0.1:1","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test"}},"defaultProfile":"primary"},"runtime":{}}`)
+	ctx := context.Background()
+	parent := t.TempDir()
+	workspace := filepath.Join(parent, "repo")
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	first, err := newCore(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := first.CreateSession(ctx, nil)
+	if err != nil {
+		_ = first.Close(ctx)
+		t.Fatal(err)
+	}
+	if err := first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(workspace, filepath.Join(parent, "old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	var output strings.Builder
+	if err := RunWithStreams([]string{"resume", "--rebind", saved.ID, "-C", workspace}, nil, &output, &output); err != nil {
+		t.Fatalf("resume --rebind: %v\n%s", err, output.String())
+	}
+	if !strings.Contains(output.String(), "Conversation history was retained") {
+		t.Fatalf("rebind output = %q", output.String())
+	}
+	reopened, err := newCore(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close(ctx)
+	if runtime, err := reopened.OpenSessionRuntime(ctx, saved.ID); err != nil {
+		t.Fatalf("OpenSessionRuntime after CLI rebind: %v", err)
+	} else {
+		_ = runtime.Close(ctx)
 	}
 }
 

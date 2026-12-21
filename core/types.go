@@ -155,6 +155,7 @@ var (
 	ErrLeaseLost                   = storage.ErrLeaseLost
 	ErrGraphUpgradeRequired        = storage.ErrGraphUpgradeRequired
 	ErrWorkspaceIdentityMismatch   = coreruntime.ErrWorkspaceIdentityMismatch
+	ErrWorkspaceBusy               = storage.ErrWorkspaceBusy
 )
 
 // Public subpackage re-exports (all stable public contracts).
@@ -222,12 +223,24 @@ type SessionSettingsResolver interface {
 	ResolveTurnSettings(settings SessionSettings, intent TurnSettingsIntent, defaults ContextDefaults, profiles map[string]ModelOption) (resolved SessionSettings, enforceContextBudget bool, err error)
 }
 
+type (
+	WorkspaceUse         = storage.WorkspaceUse
+	WorkspaceCoordinator = storage.WorkspaceCoordinator
+	WorkspaceRebind      = storage.WorkspaceRebind
+)
+
 // Config constructs an embedded Core runtime.
 type Config struct {
-	Workspace                 string
-	WorkspaceIdentity         string
+	// Workspace is an opaque host scope. Filesystem semantics belong to the host or coding extension.
+	Workspace string
+	// WorkspaceIdentity binds sessions and approvals to one active host workspace object.
+	WorkspaceIdentity string
+	// WorkspaceIdentityResolver observes the live host identity so unexpected object replacement fails closed.
 	WorkspaceIdentityResolver func() (string, error)
-	OnWorkspaceRebind         func(context.Context) error
+	// PrepareWorkspaceRebind validates and opens replacement resources without changing active state.
+	PrepareWorkspaceRebind func(context.Context) (WorkspaceRebind, error)
+	// WorkspaceCoordinator excludes task execution while workspace rebind is committing across instances.
+	WorkspaceCoordinator      WorkspaceCoordinator
 	StateDir                  string
 	ExclusiveState            bool
 	Logger                    *slog.Logger
@@ -571,6 +584,7 @@ type Session struct {
 	ID                 string                       `json:"id"`
 	Workspace          string                       `json:"workspace"`
 	WorkspaceIdentity  string                       `json:"workspace_identity,omitempty"`
+	RequiresRebind     bool                         `json:"requires_rebind,omitempty"`
 	UpdatedAt          time.Time                    `json:"updated_at"`
 	DataVersion        int                          `json:"data_version"`
 	Title              string                       `json:"title"`
@@ -592,10 +606,11 @@ type Session struct {
 
 // SessionIndexEntry holds lightweight session metadata without history.
 type SessionIndexEntry struct {
-	ID        string    `json:"id"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Title     string    `json:"title"`
-	Archived  bool      `json:"archived"`
+	ID             string    `json:"id"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	Title          string    `json:"title"`
+	Archived       bool      `json:"archived"`
+	RequiresRebind bool      `json:"requires_rebind,omitempty"`
 }
 
 // AnalysisMetadata links an analysis session to its source session and evidence.

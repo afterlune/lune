@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
+	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 )
 
 // BuiltInToolSet selects which coding tools Toolset registers.
@@ -63,29 +66,96 @@ type Toolset struct {
 	readImageTool         *ReadImageTool
 }
 
-// RebindWorkspace reopens the pinned workspace root handle against the
-// current directory at the toolset's workspace path and refreshes protected paths.
-func (t *Toolset) RebindWorkspace() error {
+// PrepareWorkspaceRebind opens and validates a replacement directory without
+// changing the active root. Commit performs only an atomic in-memory swap.
+func (t *Toolset) PrepareWorkspaceRebind(ctx context.Context) (storage.WorkspaceRebind, error) {
 	if t == nil {
-		return nil
+		return nil, errors.New("coding toolset is unavailable")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	t.mu.RLock()
 	workspace := t.workspace
-	root := t.workspaceRoot
+	identity := t.workspaceRoot
 	stateDir := t.stateDir
 	t.mu.RUnlock()
-	if root == nil {
-		return nil
+	if identity == nil {
+		id, err := codingworkspace.FilesystemIdentity(workspace)
+		if err != nil {
+			return nil, err
+		}
+		return &preparedToolsetWorkspace{toolset: t, workspace: workspace, identity: id, protected: ResolveProtectedPaths(workspace, stateDir)}, nil
 	}
-	resolved, err := root.rebind(workspace)
+	root, err := openWorkspaceRoot(workspace)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	t.mu.Lock()
-	t.workspace = resolved
-	t.protected = ResolveProtectedPaths(resolved, stateDir)
-	t.mu.Unlock()
-	return nil
+	id, err := codingworkspace.FilesystemIdentity(workspace)
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	current, err := os.Stat(root.Name())
+	if err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	if !os.SameFile(opened, current) {
+		_ = root.Close()
+		return nil, errors.New("workspace changed while preparing rebind")
+	}
+	return &preparedToolsetWorkspace{toolset: t, workspace: root.Name(), root: root, identity: id, protected: ResolveProtectedPaths(root.Name(), stateDir)}, nil
+}
+
+type preparedToolsetWorkspace struct {
+	toolset   *Toolset
+	workspace string
+	root      *os.Root
+	identity  string
+	protected ProtectedPathSet
+	done      bool
+}
+
+func (p *preparedToolsetWorkspace) Identity() string { return p.identity }
+
+func (p *preparedToolsetWorkspace) Commit() {
+	if p == nil || p.done {
+		return
+	}
+	p.done = true
+	p.toolset.mu.Lock()
+	p.toolset.workspace = p.workspace
+	p.toolset.protected = p.protected
+	identity := p.toolset.workspaceRoot
+	p.toolset.mu.Unlock()
+	if p.root != nil {
+		if identity != nil {
+			identity.swapRoot(p.root)
+		} else {
+			_ = p.root.Close()
+		}
+		p.root = nil
+	}
+}
+
+func (p *preparedToolsetWorkspace) Abort() {
+	if p == nil || p.done {
+		return
+	}
+	p.done = true
+	if p.root != nil {
+		_ = p.root.Close()
+		p.root = nil
+	}
 }
 
 // Name identifies the coding toolset.
@@ -249,7 +319,7 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 			return nil, err
 		}
 		workspacePath := rootHandle.Name()
-		workspaceID := &workspaceIdentity{root: rootHandle}
+		workspaceID := &workspaceIdentity{root: &workspaceRootLease{root: rootHandle}}
 		protected := ResolveProtectedPaths(workspacePath, opts.StateDir)
 		ts.workspace = workspacePath
 		ts.workspaceRoot = workspaceID

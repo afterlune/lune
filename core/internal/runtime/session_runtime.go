@@ -12,19 +12,19 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 var (
-	ErrSessionBusy       = errors.New("session already has active or queued work")
-	ErrSessionNotFound   = storage.ErrNotFound
+	ErrSessionBusy               = errors.New("session already has active or queued work")
+	ErrSessionNotFound           = storage.ErrNotFound
 	ErrTaskPaused                = agentruntime.ErrTaskPaused
 	ErrTurnNotFound              = errors.New("execution id does not exist in this session")
 	ErrQueuedTurnStarted         = errors.New("queued turn has already started")
-	ErrWorkspaceIdentityMismatch = errors.New("workspace directory was replaced; rebind the session to clear previous approvals and path grants before continuing")
+	ErrWorkspaceIdentityMismatch = errors.New("workspace directory was replaced; run `lune resume --rebind <session-id> -C <workspace>` to clear previous approvals, path grants, and cached context before continuing")
 )
 
 // TaskPausedError identifies a resumable task pause and its optional budget cause.
@@ -72,7 +72,7 @@ type TurnRequest struct {
 	SubmissionID string
 	// SubmissionDigest optionally binds SubmissionID to a specific payload digest.
 	SubmissionDigest []byte
-	ResponseText           *publicmodel.ResponseText
+	ResponseText     *publicmodel.ResponseText
 }
 
 type TurnSubmission struct {

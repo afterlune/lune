@@ -131,6 +131,12 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 			return nil, applicationError(err)
 		}
 		return summarizeSession(saved), nil
+	case "session.rebind":
+		saved, err := c.server.core.RebindSession(c.ctx, params.SessionID)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		return summarizeSession(saved), nil
 	case "session.compact":
 		result, err := c.server.core.Compact(c.ctx, params.SessionID)
 		return result, applicationError(err)

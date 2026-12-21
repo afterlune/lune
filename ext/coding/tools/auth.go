@@ -78,8 +78,11 @@ func (t CommandTool) SelfBudgetsOutput() bool       { return t.selfBudgetsOutput
 
 func (t CommandTool) ExecutionFingerprint() string {
 	workspace := t.Workspace
-	if root := t.workspace.currentRoot(); root != nil {
-		workspace = root.Name()
+	if t.workspace != nil {
+		if root, release, err := t.workspace.acquireRoot(); err == nil {
+			workspace = root.Name()
+			release()
+		}
 	}
 	toolchains := t.currentToolchainPaths()
 	parts := []string{"workspace=" + workspace, "sandboxDisabled=" + fmt.Sprint(IsSandboxDisabled(t.AllowLocalCommand))}
@@ -149,10 +152,12 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 		ctx = publictool.WithPlanReadOnlyShell(ctx, true)
 	}
 	workspace := t.Workspace
-	if t.workspace.currentRoot() != nil {
-		if resolved, err := t.workspace.resolvedPath(); err == nil {
-			workspace = resolved
+	if t.workspace != nil {
+		resolved, err := t.workspace.resolvedPath()
+		if err != nil {
+			return ctx, err
 		}
+		workspace = resolved
 	} else if resolved, err := canonicalWorkspace(workspace); err == nil {
 		workspace = resolved
 	}

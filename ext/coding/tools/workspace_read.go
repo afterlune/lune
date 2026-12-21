@@ -28,10 +28,11 @@ func (r *Toolset) ReadWorkspaceFile(ctx context.Context, relativePath string, ma
 	r.mu.RLock()
 	identity := r.workspaceRoot
 	r.mu.RUnlock()
-	root := identity.currentRoot()
-	if root == nil {
-		return nil, errors.New("workspace root is unavailable")
+	root, release, err := identity.acquireRoot()
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -73,10 +74,11 @@ func (r *Toolset) WorkspaceResolvedFilePath(ctx context.Context, relativePath st
 	if err != nil {
 		return "", err
 	}
-	root, err := r.pinnedWorkspaceRoot()
+	root, release, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return "", err
 	}
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -104,10 +106,11 @@ func (r *Toolset) WorkspaceResolvedEntryPath(ctx context.Context, relativePath s
 	if err != nil {
 		return "", false, err
 	}
-	root, err := r.pinnedWorkspaceRoot()
+	root, release, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return "", false, err
 	}
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -136,10 +139,11 @@ func (r *Toolset) WorkspaceInstructionDirectories(ctx context.Context, relativeP
 	if err != nil {
 		return nil, err
 	}
-	root, err := r.pinnedWorkspaceRoot()
+	root, release, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -179,10 +183,11 @@ func (r *Toolset) WorkspaceGlobDirectories(ctx context.Context, rawPattern strin
 	if err != nil {
 		return nil, err
 	}
-	root, err := r.pinnedWorkspaceRoot()
+	root, release, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	var directories []string
 	seen := make(map[string]struct{})
 	matches := 0
@@ -217,15 +222,14 @@ func (r *Toolset) WorkspaceGlobDirectories(ctx context.Context, rawPattern strin
 	return directories, nil
 }
 
-func (r *Toolset) pinnedWorkspaceRoot() (*os.Root, error) {
+func (r *Toolset) pinnedWorkspaceRoot() (*os.Root, func(), error) {
 	r.mu.RLock()
 	identity := r.workspaceRoot
 	r.mu.RUnlock()
-	root := identity.currentRoot()
-	if root == nil {
-		return nil, errors.New("workspace root is unavailable")
+	if identity == nil {
+		return nil, nil, errors.New("workspace root is unavailable")
 	}
-	return root, nil
+	return identity.acquireRoot()
 }
 
 func cleanWorkspaceRelativePath(value string, allowDot bool) (string, error) {

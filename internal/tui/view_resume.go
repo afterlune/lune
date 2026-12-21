@@ -149,6 +149,9 @@ func sessionRow(s core.Session, width int, selected, active, all bool, now time.
 	if strings.TrimSpace(title) == "" {
 		title = fmt.Sprintf("%.12s", s.ID)
 	}
+	if s.RequiresRebind {
+		title = "[rebind] " + title
+	}
 	text := marker + resumeColumn(title, titleWidth) + "  "
 	if selected {
 		return styleSelectedRow().Render(text + dir + age)

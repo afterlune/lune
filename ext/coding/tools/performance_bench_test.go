@@ -49,7 +49,7 @@ func BenchmarkBuiltinFileTools(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	identity := &workspaceIdentity{root: root}
+	identity := &workspaceIdentity{root: &workspaceRootLease{root: root}}
 	b.Cleanup(func() { _ = identity.closeRoot() })
 	ctx := context.Background()
 	readTool := ReadFileTool{Workspace: workspace, workspace: identity}
@@ -169,7 +169,7 @@ func BenchmarkBuiltinCommandTool(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	identity := &workspaceIdentity{root: root}
+	identity := &workspaceIdentity{root: &workspaceRootLease{root: root}}
 	b.Cleanup(func() { _ = identity.closeRoot() })
 	command := CommandTool{Workspace: workspace, workspace: identity, Executor: benchmarkCommandExecutor{}}
 	args := json.RawMessage(`{"command":"echo benchmark"}`)

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"io"
 
 	tea "charm.land/bubbletea/v2"
@@ -131,6 +132,11 @@ func (m *tuiModel) sessionsLoaded(msg sessionsLoadedMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) selectSession(target resume.Target) (tea.Model, tea.Cmd) {
+	if target.RequiresRebind {
+		m.modals.sessions.notice = fmt.Sprintf("Workspace changed. Run `lune resume --rebind %s -C %q`; approvals and path grants will be cleared.", target.ID, target.Workspace)
+		m.updateLayout()
+		return m, nil
+	}
 	m.modals.close()
 	if m.client != nil {
 		if m.taskBusy() {

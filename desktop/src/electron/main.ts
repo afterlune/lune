@@ -23,7 +23,7 @@ const allowedRuntimeMethods = new Set([
   'review.start', 'review.get',
   'diagnosis.start', 'diagnosis.get',
   'session.create', 'session.get', 'session.history', 'session.historyPage', 'session.list', 'session.search',
-  'session.setSettings', 'session.setTitle', 'session.setArchived', 'session.delete', 'session.fork',
+  'session.setSettings', 'session.setTitle', 'session.setArchived', 'session.delete', 'session.fork', 'session.rebind',
   'session.rewindPreview', 'session.rewind', 'session.compact',
   'turn.replaceHistory',
   'goal.get', 'goal.create', 'goal.pause', 'goal.resume', 'goal.edit', 'goal.setBudget', 'goal.clear',
@@ -702,6 +702,7 @@ ipcMain.handle('runtime:request', async (event, message: { method?: unknown; par
         case 'session.create':
         case 'session.get':
         case 'session.fork':
+        case 'session.rebind':
           if (result && typeof result === 'object' && 'id' in result) {
             settings.upsertWorkspaceSessions(wsPath, [result as { id?: unknown }])
           }

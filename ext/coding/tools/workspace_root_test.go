@@ -165,7 +165,12 @@ func TestDefaultRegistryRejectsWorkspacePathReplacement(t *testing.T) {
 	defer registry.Close()
 	movedWorkspace := workspace + "-moved"
 	if err := os.Rename(workspace, movedWorkspace); err != nil {
-		openedInfo, openedErr := registry.workspaceRoot.currentRoot().Stat(".")
+		root, release, acquireErr := registry.workspaceRoot.acquireRoot()
+		if acquireErr != nil {
+			t.Fatalf("acquire registry root: %v", acquireErr)
+		}
+		openedInfo, openedErr := root.Stat(".")
+		release()
 		pathInfo, pathErr := os.Stat(workspace)
 		if openedErr != nil || pathErr != nil || !os.SameFile(openedInfo, pathInfo) {
 			t.Fatalf("registry root lost its workspace identity: opened=%v path=%v rename=%v", openedErr, pathErr, err)
@@ -184,5 +189,37 @@ func TestDefaultRegistryRejectsWorkspacePathReplacement(t *testing.T) {
 	}
 	if strings.Contains(result.Output, "replacement secret") {
 		t.Fatalf("read returned content from replacement workspace: %q", result.Output)
+	}
+}
+
+func TestWorkspaceRootRebindDefersCloseUntilLeaseRelease(t *testing.T) {
+	workspace := t.TempDir()
+	oldRoot, err := openWorkspaceRoot(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := &workspaceIdentity{root: &workspaceRootLease{root: oldRoot}}
+	t.Cleanup(func() { _ = identity.closeRoot() })
+	acquired, release, err := identity.acquireRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(workspace, workspace+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(workspace, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next, err := openWorkspaceRoot(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.swapRoot(next)
+	if _, err := acquired.Stat("."); err != nil {
+		t.Fatalf("old root closed while leased: %v", err)
+	}
+	release()
+	if _, err := acquired.Stat("."); err == nil {
+		t.Fatal("retired root remained open after its last lease released")
 	}
 }

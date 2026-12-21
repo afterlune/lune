@@ -733,6 +733,10 @@ func applicationError(err error) *rpcError {
 		code = "turn_not_found"
 	case errors.Is(err, core.ErrSessionInUse):
 		code = "session_in_use"
+	case errors.Is(err, core.ErrWorkspaceBusy):
+		code = "workspace_busy"
+	case errors.Is(err, core.ErrWorkspaceIdentityMismatch):
+		code = "workspace_identity_mismatch"
 	case errors.Is(err, core.ErrQueuedTurnStarted):
 		code = "queued_turn_started"
 	case errors.Is(err, plan.ErrPlanUnavailable):

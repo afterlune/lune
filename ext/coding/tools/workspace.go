@@ -37,21 +37,70 @@ func canonicalWorkspace(workspace string) (string, error) {
 }
 
 // workspaceIdentity keeps built-in tools anchored to the current workspace
-// directory handle and supports explicit rebinding after directory replacement.
+// directory handle and supports transactional rebinding after replacement.
+type workspaceRootLease struct {
+	root    *os.Root
+	refs    int
+	retired bool
+}
+
 type workspaceIdentity struct {
-	mu     sync.RWMutex
-	root   *os.Root
+	mu     sync.Mutex
+	root   *workspaceRootLease
 	closed bool
 }
 
-func (identity *workspaceIdentity) currentRoot() *os.Root {
+func (identity *workspaceIdentity) acquireRoot() (*os.Root, func(), error) {
 	if identity == nil {
-		return nil
+		return nil, nil, errors.New("workspace root is unavailable")
 	}
-	identity.mu.RLock()
-	root := identity.root
-	identity.mu.RUnlock()
-	return root
+	identity.mu.Lock()
+	if identity.closed || identity.root == nil {
+		identity.mu.Unlock()
+		return nil, nil, errors.New("workspace root is unavailable")
+	}
+	lease := identity.root
+	lease.refs++
+	root := lease.root
+	identity.mu.Unlock()
+	var once sync.Once
+	return root, func() {
+		once.Do(func() {
+			var closeRoot bool
+			identity.mu.Lock()
+			lease.refs--
+			if lease.retired && lease.refs == 0 && lease.root != nil {
+				closeRoot = true
+			}
+			identity.mu.Unlock()
+			if closeRoot {
+				_ = lease.root.Close()
+			}
+		})
+	}, nil
+}
+
+func (identity *workspaceIdentity) swapRoot(root *os.Root) {
+	if identity == nil || root == nil {
+		return
+	}
+	var closeRoot bool
+	identity.mu.Lock()
+	if identity.closed {
+		identity.mu.Unlock()
+		_ = root.Close()
+		return
+	}
+	previous := identity.root
+	identity.root = &workspaceRootLease{root: root}
+	if previous != nil {
+		previous.retired = true
+		closeRoot = previous.refs == 0
+	}
+	identity.mu.Unlock()
+	if closeRoot {
+		_ = previous.root.Close()
+	}
 }
 
 func (identity *workspaceIdentity) closeRoot() error {
@@ -64,45 +113,27 @@ func (identity *workspaceIdentity) closeRoot() error {
 		return nil
 	}
 	identity.closed = true
-	root := identity.root
+	previous := identity.root
 	identity.root = nil
+	closeRoot := previous != nil && previous.refs == 0
+	if previous != nil {
+		previous.retired = true
+	}
 	identity.mu.Unlock()
-	if root == nil {
-		return nil
+	if closeRoot {
+		return previous.root.Close()
 	}
-	return root.Close()
-}
-
-func (identity *workspaceIdentity) rebind(workspace string) (string, error) {
-	if identity == nil {
-		return "", errors.New("workspace root is unavailable")
-	}
-	next, err := openWorkspaceRoot(workspace)
-	if err != nil {
-		return "", err
-	}
-	identity.mu.Lock()
-	if identity.closed {
-		identity.mu.Unlock()
-		_ = next.Close()
-		return "", errors.New("workspace root is closed")
-	}
-	prev := identity.root
-	identity.root = next
-	identity.mu.Unlock()
-	if prev != nil {
-		_ = prev.Close()
-	}
-	return next.Name(), nil
+	return nil
 }
 
 // resolvedPath verifies that the path used by the sandbox still refers to the
 // directory pinned by the registry's root handle.
 func (identity *workspaceIdentity) resolvedPath() (string, error) {
-	root := identity.currentRoot()
-	if root == nil {
-		return "", errors.New("workspace root is unavailable")
+	root, release, err := identity.acquireRoot()
+	if err != nil {
+		return "", err
 	}
+	defer release()
 	pinned, err := root.Stat(".")
 	if err != nil {
 		return "", fmt.Errorf("inspect pinned workspace: %w", err)
@@ -141,8 +172,8 @@ func openWorkspaceRoot(workspace string) (*os.Root, error) {
 }
 
 func workspaceRootForTool(workspace string, identity *workspaceIdentity) (*os.Root, func(), error) {
-	if root := identity.currentRoot(); root != nil {
-		return root, func() {}, nil
+	if identity != nil {
+		return identity.acquireRoot()
 	}
 	root, err := openWorkspaceRoot(workspace)
 	if err != nil {

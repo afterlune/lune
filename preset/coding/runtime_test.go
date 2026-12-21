@@ -600,7 +600,7 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 		t.Fatalf("OpenSessionRuntime before rebind = %v, want ErrWorkspaceIdentityMismatch", err)
 	}
 
-	// Rebind while Runtime stays open so toolset.RebindWorkspace() MUST swap the pinned *os.Root.
+	// Rebind while Runtime stays open so the prepared workspace transaction MUST swap the pinned *os.Root.
 	rebound, err := rt.RebindSession(ctx, sess.ID)
 	if err != nil {
 		t.Fatalf("RebindSession: %v", err)

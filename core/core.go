@@ -50,7 +50,8 @@ func New(config Config) (*Core, error) {
 		Workspace:                 config.Workspace,
 		WorkspaceIdentity:         config.WorkspaceIdentity,
 		WorkspaceIdentityResolver: config.WorkspaceIdentityResolver,
-		OnWorkspaceRebind:         config.OnWorkspaceRebind,
+		PrepareWorkspaceRebind:    config.PrepareWorkspaceRebind,
+		WorkspaceCoordinator:      config.WorkspaceCoordinator,
 		StateDir:                  config.StateDir,
 		ExclusiveState:            config.ExclusiveState,
 		Logger:                    config.Logger,
@@ -345,10 +346,11 @@ func (c *Core) ListSessionIndex(ctx context.Context, includeArchived bool) ([]Se
 	out := make([]SessionIndexEntry, len(entries))
 	for i, e := range entries {
 		out[i] = SessionIndexEntry{
-			ID:        e.ID,
-			UpdatedAt: e.UpdatedAt,
-			Title:     e.Title,
-			Archived:  e.Archived,
+			ID:             e.ID,
+			UpdatedAt:      e.UpdatedAt,
+			Title:          e.Title,
+			Archived:       e.Archived,
+			RequiresRebind: e.RequiresRebind,
 		}
 	}
 	return out, nil

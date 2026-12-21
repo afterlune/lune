@@ -664,5 +664,9 @@
   "No model profiles are configured in this Core.": "No model profiles are configured in this Core.",
   "Parallel agents": "Parallel agents",
   "The running Core has not applied the saved limits yet. Values below are currently active.": "The running Core has not applied the saved limits yet. Values below are currently active.",
-  "Attachments from this message will be kept.": "Attachments from this message will be kept."
+  "Attachments from this message will be kept.": "Attachments from this message will be kept.",
+  "Rebind workspace…": "Rebind workspace…",
+  "Rebind to the current workspace?": "Rebind to the current workspace?",
+  "Conversation history is retained. All session approvals, path grants, and cached context are cleared.": "Conversation history is retained. All session approvals, path grants, and cached context are cleared.",
+  "Rebind": "Rebind"
 }

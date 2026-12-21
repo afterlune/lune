@@ -664,5 +664,9 @@
   "No model profiles are configured in this Core.": "当前 Core 未配置模型。",
   "Parallel agents": "并行智能体数",
   "The running Core has not applied the saved limits yet. Values below are currently active.": "运行中的 Core 尚未应用已保存的限制；下方显示的是当前实际生效的数值。",
-  "Attachments from this message will be kept.": "这条消息中的附件会一并保留并重新发送。"
+  "Attachments from this message will be kept.": "这条消息中的附件会一并保留并重新发送。",
+  "Rebind workspace…": "重绑到当前工作区…",
+  "Rebind to the current workspace?": "重绑到当前工作区？",
+  "Conversation history is retained. All session approvals, path grants, and cached context are cleared.": "对话历史会保留；该会话的所有审批、路径授权和缓存上下文都会被清除。",
+  "Rebind": "重绑"
 }

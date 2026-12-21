@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/afterlune/lune/core/storage"
 )
 
 func (c *Core) storedWorkspaceIdentity() string {
@@ -26,26 +28,49 @@ func (c *Core) storeWorkspaceIdentity(id string) {
 	c.workspaceIdentity.Store(&copied)
 }
 
-func (c *Core) currentWorkspaceIdentity() (string, error) {
+func (c *Core) workspaceBindingState() (active string, changed bool, err error) {
 	if c == nil || c.workspaceLess || c.workspace == "" {
-		return "", nil
+		return "", false, nil
 	}
-	if c.workspaceIdentityResolver != nil {
-		id, err := c.workspaceIdentityResolver()
-		if err != nil {
-			return "", fmt.Errorf("resolve workspace identity: %w", err)
-		}
-		id = strings.TrimSpace(id)
-		if id == "" {
-			return "", errors.New("workspace identity resolver returned an empty identity")
-		}
-		return id, nil
+	stored := c.storedWorkspaceIdentity()
+	if c.workspaceIdentityResolver == nil {
+		return stored, false, nil
 	}
-	return c.storedWorkspaceIdentity(), nil
+	id, err := c.workspaceIdentityResolver()
+	if err != nil {
+		return "", false, fmt.Errorf("resolve workspace identity: %w", err)
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", false, errors.New("workspace identity resolver returned an empty identity")
+	}
+	return stored, id != stored, nil
+}
+
+func (c *Core) observedWorkspaceIdentity() (string, error) {
+	stored, changed, err := c.workspaceBindingState()
+	if err != nil {
+		return "", err
+	}
+	if changed {
+		return "", fmt.Errorf("%w: workspace at %q is no longer bound to the active runtime; rebind the session before continuing", ErrWorkspaceIdentityMismatch, c.workspace)
+	}
+	return stored, nil
+}
+
+func (c *Core) sessionRequiresRebind(boundIdentity string) bool {
+	active, changed, err := c.workspaceBindingState()
+	if err != nil {
+		return true
+	}
+	if active == "" {
+		return boundIdentity != ""
+	}
+	return changed || boundIdentity == "" || boundIdentity != active
 }
 
 func (c *Core) verifySessionWorkspaceIdentity(saved Session) error {
-	currentID, err := c.currentWorkspaceIdentity()
+	currentID, err := c.observedWorkspaceIdentity()
 	if err != nil {
 		return err
 	}
@@ -64,10 +89,39 @@ func (c *Core) verifySessionWorkspaceIdentity(saved Session) error {
 	return nil
 }
 
+func (c *Core) resolveRebindIdentity(ctx context.Context) (storage.WorkspaceRebind, string, error) {
+	if c.prepareWorkspaceRebind == nil {
+		if c.workspaceIdentityResolver == nil {
+			return nil, c.storedWorkspaceIdentity(), nil
+		}
+		id, err := c.workspaceIdentityResolver()
+		if err != nil {
+			return nil, "", fmt.Errorf("resolve workspace identity: %w", err)
+		}
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil, "", errors.New("workspace identity resolver returned an empty identity")
+		}
+		return nil, id, nil
+	}
+	prepared, err := c.prepareWorkspaceRebind(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("prepare workspace rebind: %w", err)
+	}
+	if prepared == nil {
+		return nil, "", errors.New("workspace rebind provider returned no binding")
+	}
+	id := strings.TrimSpace(prepared.Identity())
+	if id == "" {
+		prepared.Abort()
+		return nil, "", errors.New("workspace rebind provider returned an empty identity")
+	}
+	return prepared, id, nil
+}
+
 // RebindSession explicitly rebinds an idle session to the current workspace
-// identity, invokes the optional OnWorkspaceRebind hook before persisting,
-// clears all persisted approvals, path grants, and provider continuation
-// context, and updates the runtime and tool registry identity.
+// identity. All work that can fail happens before the workspace binding is
+// committed, and no local or shared-store task may run during the transition.
 func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, error) {
 	if c == nil || ctx == nil || sessionID == "" {
 		return Session{}, errors.New("core, context, and session id are required")
@@ -75,15 +129,33 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 	var rebound Session
 	err := c.withSessionLock(sessionID, func() error {
 		leasedCtx := c.withSessionLeaseContext(ctx, sessionID)
+		if !c.runtimeConfigMu.TryLock() {
+			return fmt.Errorf("%w: cannot rebind while another task is running", storage.ErrWorkspaceBusy)
+		}
+		defer c.runtimeConfigMu.Unlock()
+
+		var coordinatorUse storage.WorkspaceUse
+		if c.workspaceCoordinator != nil && c.workspace != "" {
+			var err error
+			coordinatorUse, err = c.workspaceCoordinator.TryAcquireWorkspaceRebind(leasedCtx, c.workspace)
+			if errors.Is(err, storage.ErrWorkspaceBusy) {
+				return fmt.Errorf("%w: another process is using the workspace", storage.ErrWorkspaceBusy)
+			}
+			if err != nil {
+				return fmt.Errorf("acquire workspace rebind lease: %w", err)
+			}
+			defer func() { _ = coordinatorUse.Release(context.WithoutCancel(leasedCtx)) }()
+		}
+
 		c.mu.RLock()
 		closed := c.closed || c.closing
-		running := c.sessionIsRunningLocked(sessionID)
+		running := c.sessionIsRunningLocked(sessionID) || c.hasRunningTasksLocked()
 		c.mu.RUnlock()
 		if closed {
 			return errors.New("core is closed")
 		}
 		if running {
-			return errors.New("cannot rebind a session while its task is running")
+			return fmt.Errorf("%w: wait for all workspace tasks to finish", storage.ErrWorkspaceBusy)
 		}
 		queued, err := c.sessions.QueuedTurns(leasedCtx, sessionID)
 		if err != nil {
@@ -97,6 +169,7 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		} else if hasPending {
 			return errors.New("cannot rebind a session with paused task state")
 		}
+
 		snapshot, err := c.sessions.Get(leasedCtx, sessionID, c.workspace)
 		if err != nil {
 			return err
@@ -108,15 +181,20 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		if saved.DataVersion != CurrentSessionDataVersion {
 			return fmt.Errorf("session %q has unsupported data version %d (expected %d)", sessionID, saved.DataVersion, CurrentSessionDataVersion)
 		}
-		newID, err := c.currentWorkspaceIdentity()
+
+		prepared, newID, err := c.resolveRebindIdentity(leasedCtx)
 		if err != nil {
 			return err
 		}
-		if c.onWorkspaceRebind != nil {
-			if err := c.onWorkspaceRebind(leasedCtx); err != nil {
-				return fmt.Errorf("rebind workspace hooks: %w", err)
-			}
+		committed := false
+		if prepared != nil {
+			defer func() {
+				if !committed {
+					prepared.Abort()
+				}
+			}()
 		}
+
 		saved.ID = snapshot.ID
 		saved.Workspace = c.workspace
 		saved.UpdatedAt = snapshot.UpdatedAt
@@ -125,6 +203,7 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		saved.PathGrants = nil
 		saved.ModelContext = nil
 		saved.ModelContextKey = ""
+		saved.AgentContext = nil
 		replacement, err := json.Marshal(saved)
 		if err != nil {
 			return err
@@ -136,9 +215,14 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		if !replaced {
 			return errors.New("session changed concurrently during rebind")
 		}
+
 		c.storeWorkspaceIdentity(newID)
 		if c.registry != nil {
 			c.registry.SetWorkspaceIdentity(newID)
+		}
+		if prepared != nil {
+			prepared.Commit()
+			committed = true
 		}
 		if len(saved.History) == 0 {
 			saved.History = json.RawMessage(`null`)

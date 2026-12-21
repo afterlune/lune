@@ -49,7 +49,7 @@ func (c *Core) createSession(ctx context.Context, history json.RawMessage, setti
 	if err != nil {
 		return Session{}, err
 	}
-	wsID, err := c.currentWorkspaceIdentity()
+	wsID, err := c.observedWorkspaceIdentity()
 	if err != nil {
 		return Session{}, err
 	}
@@ -129,6 +129,7 @@ func (c *Core) ListSessionIndex(ctx context.Context, includeArchived bool) ([]Se
 	for _, entry := range entries {
 		result = append(result, SessionIndexEntry{
 			ID: entry.ID, UpdatedAt: entry.UpdatedAt, Title: entry.Title, Archived: entry.Archived,
+			RequiresRebind: c.sessionRequiresRebind(entry.WorkspaceIdentity),
 		})
 	}
 	return result, nil

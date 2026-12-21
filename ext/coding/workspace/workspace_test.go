@@ -1,11 +1,21 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestFilesystemIdentityRejectsDevInodeWithoutReuseDiscriminator(t *testing.T) {
+	if err := requireFilesystemReuseDiscriminator("/workspace", true); err != nil {
+		t.Fatalf("strong identity rejected: %v", err)
+	}
+	if err := requireFilesystemReuseDiscriminator("/workspace", false); !errors.Is(err, ErrFilesystemIdentityUnsupported) {
+		t.Fatalf("weak identity error = %v, want ErrFilesystemIdentityUnsupported", err)
+	}
+}
 
 func TestStateDirIsDeterministicPureAndStableAcrossRecreate(t *testing.T) {
 	home := t.TempDir()
@@ -86,6 +96,9 @@ func TestFilesystemIdentityStableAcrossWritesAndChangesOnRecreate(t *testing.T) 
 	}
 	id1, err := FilesystemIdentity(dir)
 	if err != nil {
+		if errors.Is(err, ErrFilesystemIdentityUnsupported) {
+			t.Skip(err)
+		}
 		t.Fatal(err)
 	}
 	if id1 == "" {
@@ -153,5 +166,19 @@ func TestCheckNoLegacyWorkspaceState(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(err.Error()), "lune migrate") {
 		t.Fatalf("error must not mention removed lune migrate command: %v", err)
+	}
+}
+
+func TestFilesystemIdentityFailsWhenDirectoryCannotBeOpened(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permission bits")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := FilesystemIdentity(dir); err == nil {
+		t.Fatal("FilesystemIdentity succeeded for an unreadable directory")
 	}
 }

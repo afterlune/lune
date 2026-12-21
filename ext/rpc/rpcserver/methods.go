@@ -28,6 +28,7 @@ type sessionSummary struct {
 	DataVersion        int                         `json:"dataVersion"`
 	Title              string                      `json:"title"`
 	Archived           bool                        `json:"archived"`
+	RequiresRebind     bool                        `json:"requiresRebind,omitempty"`
 	Settings           sessionSettings             `json:"settings"`
 	Analysis           *core.AnalysisMetadata      `json:"analysis,omitempty"`
 	UsageRequests      []core.UsageRecord          `json:"usageRequests,omitempty"`
@@ -59,7 +60,7 @@ func (s sessionSettings) coreSettings() core.SessionSettings {
 func summarizeSession(session core.Session) sessionSummary {
 	return sessionSummary{
 		ID: session.ID, UpdatedAt: session.UpdatedAt, DataVersion: session.DataVersion,
-		Title: session.Title, Archived: session.Archived,
+		Title: session.Title, Archived: session.Archived, RequiresRebind: session.RequiresRebind,
 		Analysis: session.Analysis,
 		Settings: sessionSettings{
 			ModelProfile: session.Settings.ModelProfile, ReasoningEffort: session.Settings.ReasoningEffort,
@@ -89,7 +90,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.historyPage(raw)
 	case "session.search":
 		return c.searchSessions(raw)
-	case "session.fork", "session.rewindPreview", "session.rewind", "session.compact", "turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.implementPlan":
+	case "session.fork", "session.rebind", "session.rewindPreview", "session.rewind", "session.compact", "turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.implementPlan":
 		return c.manageSession(method, raw)
 	case "goal.get", "goal.create", "goal.pause", "goal.resume", "goal.edit", "goal.setBudget", "goal.clear":
 		return c.manageGoal(method, raw)
@@ -165,7 +166,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			"maxMessageBytes": MaxMessageBytes,
 			"permissionMode":  string(c.server.initialPermissionMode),
 			"capabilities": []string{
-				"session.search", "session.fork", "session.rewind", "session.compact",
+				"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
 				"turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.replaceHistory",
 				"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage",
 				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",

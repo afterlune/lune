@@ -44,10 +44,11 @@ type Snapshot struct {
 
 // IndexEntry contains metadata needed to enumerate sessions without loading payloads.
 type IndexEntry struct {
-	ID        string
-	UpdatedAt time.Time
-	Title     string
-	Archived  bool
+	ID                string
+	UpdatedAt         time.Time
+	Title             string
+	Archived          bool
+	WorkspaceIdentity string
 }
 
 type QueuedTurn struct {

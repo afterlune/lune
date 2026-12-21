@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	commandruntime "github.com/afterlune/lune/ext/coding/commands"
 	"github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
+	commandruntime "github.com/afterlune/lune/ext/coding/commands"
 )
 
 const (
@@ -112,7 +112,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		timeout = time.Duration(*args.Timeout) * time.Millisecond
 	}
 	workspace := t.Workspace
-	if t.workspace.currentRoot() != nil {
+	if t.workspace != nil {
 		resolved, err := t.workspace.resolvedPath()
 		if err != nil {
 			return Result{Err: err}

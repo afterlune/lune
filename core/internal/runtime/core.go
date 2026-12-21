@@ -39,7 +39,8 @@ type Config struct {
 	Workspace                 string
 	WorkspaceIdentity         string
 	WorkspaceIdentityResolver func() (string, error)
-	OnWorkspaceRebind         func(context.Context) error
+	PrepareWorkspaceRebind    func(context.Context) (storage.WorkspaceRebind, error)
+	WorkspaceCoordinator      storage.WorkspaceCoordinator
 	StateDir                  string
 	// ExclusiveState reserves StateDir for an independently managed Core process.
 	ExclusiveState bool
@@ -142,37 +143,38 @@ type runtimeSnapshot struct {
 }
 
 type Core struct {
-	logger              *slog.Logger
-	cacheWire           cachewire.History
+	logger                    *slog.Logger
+	cacheWire                 cachewire.History
 	workspace                 string
 	workspaceIdentity         atomic.Pointer[string]
 	workspaceIdentityResolver func() (string, error)
-	onWorkspaceRebind         func(context.Context) error
+	prepareWorkspaceRebind    func(context.Context) (storage.WorkspaceRebind, error)
+	workspaceCoordinator      storage.WorkspaceCoordinator
 	workspaceLess             bool
-	stateDir            string
-	registry            *tool.Registry
-	runtime             *agentruntime.Responder
-	configState         atomic.Pointer[runtimeSnapshot]
-	checkpoints         graphCheckpointStore
-	sessions            storage.SessionStore
-	ownCheckpoints      bool
-	ownSessions         bool
-	eventBroker         storage.EventBroker
-	leaseGuard          storage.LeaseGuard
-	controlChannel      storage.ControlChannel
-	stopControl         func()
-	compactor           ContextCompactor
-	instructionProvider InstructionProvider
-	contextBuilder      RuntimeContextBuilder
-	retryPolicy         ModelRetryPolicy
-	settingsResolver    SessionSettingsResolver
-	tracer              observe.Tracer
-	beforeFinalizeHooks []ext.BeforeFinalizeHook
-	turnObservers       []ext.TurnObserver
-	contextContributors []ext.ContextContributor
-	graphExtensions     []ext.GraphExtension
-	shutdownHooks       []ext.ShutdownHook
-	extensions          *extensionSet
+	stateDir                  string
+	registry                  *tool.Registry
+	runtime                   *agentruntime.Responder
+	configState               atomic.Pointer[runtimeSnapshot]
+	checkpoints               graphCheckpointStore
+	sessions                  storage.SessionStore
+	ownCheckpoints            bool
+	ownSessions               bool
+	eventBroker               storage.EventBroker
+	leaseGuard                storage.LeaseGuard
+	controlChannel            storage.ControlChannel
+	stopControl               func()
+	compactor                 ContextCompactor
+	instructionProvider       InstructionProvider
+	contextBuilder            RuntimeContextBuilder
+	retryPolicy               ModelRetryPolicy
+	settingsResolver          SessionSettingsResolver
+	tracer                    observe.Tracer
+	beforeFinalizeHooks       []ext.BeforeFinalizeHook
+	turnObservers             []ext.TurnObserver
+	contextContributors       []ext.ContextContributor
+	graphExtensions           []ext.GraphExtension
+	shutdownHooks             []ext.ShutdownHook
+	extensions                *extensionSet
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
 	callbackLimiter *graph.Limiter
@@ -333,6 +335,15 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		sessions, _ = extensions.sessions.Get()
 		ownSessions = true
 	}
+	workspaceCoordinator := config.WorkspaceCoordinator
+	if workspaceCoordinator == nil {
+		workspaceCoordinator, _ = sessions.(storage.WorkspaceCoordinator)
+	}
+	if hasWorkspace && workspaceCoordinator == nil {
+		if reporter, ok := sessions.(interface{ Capabilities() []string }); ok && slices.Contains(reporter.Capabilities(), "shared") {
+			return nil, errors.New("workspace coordinator is required for a shared session store")
+		}
+	}
 	closeSessions := ownSessions
 	defer func() {
 		if closeSessions && sessions != nil {
@@ -368,45 +379,46 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	}
 
 	c := &Core{
-		logger:              logger,
+		logger:                    logger,
 		workspace:                 storageWorkspace,
 		workspaceIdentityResolver: config.WorkspaceIdentityResolver,
-		onWorkspaceRebind:         config.OnWorkspaceRebind,
+		prepareWorkspaceRebind:    config.PrepareWorkspaceRebind,
+		workspaceCoordinator:      workspaceCoordinator,
 		workspaceLess:             !hasWorkspace,
-		stateDir:            stateDir,
-		registry:            registry,
-		checkpoints:         checkpoints,
-		sessions:            sessions,
-		ownCheckpoints:      ownCheckpoints,
-		ownSessions:         ownSessions,
-		eventBroker:         eventBroker,
-		leaseGuard:          leaseGuard,
-		controlChannel:      controlChannel,
-		compactor:           compactor,
-		instructionProvider: instructionProvider,
-		contextBuilder:      contextBuilder,
-		retryPolicy:         retryPolicy,
-		settingsResolver:    config.SessionSettingsResolver,
-		tracer:              tracer,
-		beforeFinalizeHooks: slices.Clone(config.BeforeFinalizeHooks),
-		turnObservers:       slices.Clone(config.TurnObservers),
-		contextContributors: slices.Clone(config.ContextContributors),
-		graphExtensions:     slices.Clone(config.GraphExtensions),
-		shutdownHooks:       shutdownHooks,
-		extensions:          extensions,
-		callbackLimiter:     callbackLimiter,
-		liveExecutions:      make(map[string]*graph.Execution[agentgraph.State]),
-		active:              TaskState{Status: TaskIdle},
-		activeTasks:         make(map[string]TaskState),
-		taskCancels:         make(map[string]context.CancelFunc),
-		approvals:           make(map[string]pendingApproval),
-		eventHubs:           make(map[string]*sessionEventHub),
-		queueDraining:       make(map[string]bool),
-		steeringExecutions:  make(map[string]string),
-		turnWaiters:         make(map[string]chan turnResult),
-		executionRuns:       make(map[string]chan struct{}),
-		interruptRequests:   make(map[string]bool),
-		sessionLocks:        make(map[string]*sessionLockEntry),
+		stateDir:                  stateDir,
+		registry:                  registry,
+		checkpoints:               checkpoints,
+		sessions:                  sessions,
+		ownCheckpoints:            ownCheckpoints,
+		ownSessions:               ownSessions,
+		eventBroker:               eventBroker,
+		leaseGuard:                leaseGuard,
+		controlChannel:            controlChannel,
+		compactor:                 compactor,
+		instructionProvider:       instructionProvider,
+		contextBuilder:            contextBuilder,
+		retryPolicy:               retryPolicy,
+		settingsResolver:          config.SessionSettingsResolver,
+		tracer:                    tracer,
+		beforeFinalizeHooks:       slices.Clone(config.BeforeFinalizeHooks),
+		turnObservers:             slices.Clone(config.TurnObservers),
+		contextContributors:       slices.Clone(config.ContextContributors),
+		graphExtensions:           slices.Clone(config.GraphExtensions),
+		shutdownHooks:             shutdownHooks,
+		extensions:                extensions,
+		callbackLimiter:           callbackLimiter,
+		liveExecutions:            make(map[string]*graph.Execution[agentgraph.State]),
+		active:                    TaskState{Status: TaskIdle},
+		activeTasks:               make(map[string]TaskState),
+		taskCancels:               make(map[string]context.CancelFunc),
+		approvals:                 make(map[string]pendingApproval),
+		eventHubs:                 make(map[string]*sessionEventHub),
+		queueDraining:             make(map[string]bool),
+		steeringExecutions:        make(map[string]string),
+		turnWaiters:               make(map[string]chan turnResult),
+		executionRuns:             make(map[string]chan struct{}),
+		interruptRequests:         make(map[string]bool),
+		sessionLocks:              make(map[string]*sessionLockEntry),
 	}
 	c.storeWorkspaceIdentity(workspaceIdentity)
 	attachmentLimits := projectConfig.Attachments

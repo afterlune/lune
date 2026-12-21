@@ -286,7 +286,8 @@ func (s *Store) ListIndex(ctx context.Context, workspace string, includeArchived
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, updated_at,
 			COALESCE(json_extract(CAST(data AS TEXT), '$.title'), ''),
-			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0)
+			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0),
+			COALESCE(json_extract(CAST(data AS TEXT), '$.workspace_identity'), '')
 		FROM sessions
 		WHERE workspace = ? AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
 		ORDER BY updated_at DESC, id DESC
@@ -301,7 +302,7 @@ func (s *Store) ListIndex(ctx context.Context, workspace string, includeArchived
 		var entry IndexEntry
 		var updatedAt int64
 		var archived int64
-		if err := rows.Scan(&entry.ID, &updatedAt, &entry.Title, &archived); err != nil {
+		if err := rows.Scan(&entry.ID, &updatedAt, &entry.Title, &archived, &entry.WorkspaceIdentity); err != nil {
 			return nil, fmt.Errorf("read session index: %w", err)
 		}
 		entry.UpdatedAt = time.Unix(0, updatedAt)
@@ -316,11 +317,12 @@ func (s *Store) ListIndex(ctx context.Context, workspace string, includeArchived
 
 // WorkspaceIndexEntry contains session metadata along with its owning workspace.
 type WorkspaceIndexEntry struct {
-	ID        string
-	Workspace string
-	UpdatedAt time.Time
-	Title     string
-	Archived  bool
+	ID                string
+	Workspace         string
+	WorkspaceIdentity string
+	UpdatedAt         time.Time
+	Title             string
+	Archived          bool
 }
 
 // ListAllIndex returns session metadata across all workspaces stored in this
@@ -332,7 +334,8 @@ func (s *Store) ListAllIndex(ctx context.Context, includeArchived bool) ([]Works
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, workspace, updated_at,
 			COALESCE(json_extract(CAST(data AS TEXT), '$.title'), ''),
-			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0)
+			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0),
+			COALESCE(json_extract(CAST(data AS TEXT), '$.workspace_identity'), '')
 		FROM sessions
 		WHERE (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
 		ORDER BY updated_at DESC, id DESC
@@ -347,7 +350,7 @@ func (s *Store) ListAllIndex(ctx context.Context, includeArchived bool) ([]Works
 		var entry WorkspaceIndexEntry
 		var updatedAt int64
 		var archived int64
-		if err := rows.Scan(&entry.ID, &entry.Workspace, &updatedAt, &entry.Title, &archived); err != nil {
+		if err := rows.Scan(&entry.ID, &entry.Workspace, &updatedAt, &entry.Title, &archived, &entry.WorkspaceIdentity); err != nil {
 			return nil, fmt.Errorf("read all session index: %w", err)
 		}
 		entry.UpdatedAt = time.Unix(0, updatedAt)

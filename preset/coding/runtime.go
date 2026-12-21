@@ -64,6 +64,34 @@ type ReloadResult struct {
 	MCPWarnings []string `json:"mcpWarnings,omitempty"`
 }
 
+type preparedWorkspaceRebind struct {
+	identity string
+	steps    []core.WorkspaceRebind
+	done     bool
+}
+
+func (p *preparedWorkspaceRebind) Identity() string { return p.identity }
+
+func (p *preparedWorkspaceRebind) Commit() {
+	if p == nil || p.done {
+		return
+	}
+	p.done = true
+	for _, step := range p.steps {
+		step.Commit()
+	}
+}
+
+func (p *preparedWorkspaceRebind) Abort() {
+	if p == nil || p.done {
+		return
+	}
+	p.done = true
+	for _, step := range p.steps {
+		step.Abort()
+	}
+}
+
 // Runtime embeds *core.Core and owns the externalized coding tools, command
 // manager, and MCP manager lifecycles.
 type Runtime struct {
@@ -545,15 +573,31 @@ func New(cfg Config) (*Runtime, error) {
 	})
 	coreCfg.ShutdownHooks = hooks
 	if cfg.BuiltInTools == tools.BuiltInToolsAll {
-		prevRebind := coreCfg.OnWorkspaceRebind
-		coreCfg.OnWorkspaceRebind = func(ctx context.Context) error {
-			if err := toolset.RebindWorkspace(); err != nil {
-				return err
+		prevPrepare := coreCfg.PrepareWorkspaceRebind
+		coreCfg.PrepareWorkspaceRebind = func(ctx context.Context) (core.WorkspaceRebind, error) {
+			toolRebind, err := toolset.PrepareWorkspaceRebind(ctx)
+			if err != nil {
+				return nil, err
 			}
-			if prevRebind != nil {
-				return prevRebind(ctx)
+			result := &preparedWorkspaceRebind{identity: toolRebind.Identity(), steps: []core.WorkspaceRebind{toolRebind}}
+			if prevPrepare != nil {
+				previous, err := prevPrepare(ctx)
+				if err != nil {
+					result.Abort()
+					return nil, err
+				}
+				if previous == nil {
+					result.Abort()
+					return nil, errors.New("workspace rebind provider returned no binding")
+				}
+				if previous.Identity() != result.identity {
+					previous.Abort()
+					result.Abort()
+					return nil, errors.New("workspace rebind providers returned different identities")
+				}
+				result.steps = append(result.steps, previous)
 			}
-			return nil
+			return result, nil
 		}
 	}
 
@@ -664,13 +708,13 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	return &Runtime{
-		Core:            c,
-		MCP:             mgr,
-		MCPInteractions: interactions,
-		Commands:        cmdMgr,
-		Toolset:         toolset,
-		AskUser:         askuser.NewManager(c.DocumentStore()),
-		Goals:           goalMgr,
+		Core:             c,
+		MCP:              mgr,
+		MCPInteractions:  interactions,
+		Commands:         cmdMgr,
+		Toolset:          toolset,
+		AskUser:          askuser.NewManager(c.DocumentStore()),
+		Goals:            goalMgr,
 		Team:             teamRunner,
 		memoryDisabled:   cfg.Memory.Disabled,
 		teamExplicitOpts: explicitTeamOpts,

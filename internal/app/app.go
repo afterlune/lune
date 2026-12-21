@@ -75,6 +75,9 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 		}
 		workspace = cwd
 	}
+	if flags.Rebind {
+		return runWorkspaceRebind(workspace, flags.SessionID, stdout, stderr)
+	}
 
 	if flags.Resume {
 		var target resume.Target
@@ -156,6 +159,22 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 		}
 		return err
 	}
+}
+
+func runWorkspaceRebind(workspace, sessionID string, stdout, stderr io.Writer) (runErr error) {
+	client, err := newCoreWithDiagnostics(workspace, stderr)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		runErr = errors.Join(runErr, client.Close(context.Background()))
+	}()
+	rebound, err := client.RebindSession(context.Background(), sessionID)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "Rebound session %s to the current workspace. Conversation history was retained; approvals, path grants, and cached context were cleared.\n", rebound.ID)
+	return err
 }
 
 func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive bool, input io.Reader, stdout, stderr io.Writer) (runErr error) {
@@ -435,6 +454,9 @@ func startCore(config core.Config, diagnostics io.Writer) (*coding.Runtime, erro
 			config.StateDir = sqlStore.StateDir()
 			config.SessionStore = sqlStore.Session()
 			config.GraphStore = sqlStore.Graph()
+			if config.WorkspaceCoordinator == nil {
+				config.WorkspaceCoordinator = sqlStore
+			}
 			if config.LeaseGuard == nil {
 				config.LeaseGuard = sqlStore
 			}

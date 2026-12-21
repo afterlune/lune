@@ -42,6 +42,7 @@ func (c *Core) decodeSession(ctx context.Context, snapshot storage.Snapshot) (Se
 			saved.Settings.ModelProfile = snap.models.DefaultModel()
 		}
 	}
+	saved.RequiresRebind = c.sessionRequiresRebind(saved.WorkspaceIdentity)
 	return saved, nil
 }
 

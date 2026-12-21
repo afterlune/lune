@@ -96,6 +96,7 @@ export interface SessionSummary {
   dataVersion?: number
   title: string
   archived: boolean
+  requiresRebind?: boolean
   sessionUsage?: UsageTotals
   taskUsage?: UsageTotals
   agentUsage?: Record<string, UsageTotals>

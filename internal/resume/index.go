@@ -17,7 +17,10 @@ import (
 	"github.com/afterlune/lune/internal/terminaltext"
 )
 
-type Target struct{ Workspace, ID string }
+type Target struct {
+	Workspace, ID  string
+	RequiresRebind bool
+}
 
 // Switch returns control to the application so it can restart workspace services.
 type Switch struct{ From, To Target }
@@ -62,7 +65,7 @@ func List(ctx context.Context, current string, all bool) ([]core.Session, int, e
 		}
 		items := make([]core.Session, 0, len(entries))
 		for _, e := range entries {
-			items = append(items, core.Session{Workspace: canonical, ID: e.ID, Title: e.Title, UpdatedAt: e.UpdatedAt})
+			items = append(items, core.Session{Workspace: canonical, ID: e.ID, Title: e.Title, UpdatedAt: e.UpdatedAt, RequiresRebind: sessionRequiresRebind(canonical, e.WorkspaceIdentity)})
 		}
 		sortSessions(items)
 		return items, 0, nil
@@ -116,7 +119,7 @@ func collectAllDBs(ctx context.Context, dbPaths []string) ([]core.Session, int, 
 						if strings.TrimSpace(e.Workspace) == "" {
 							continue
 						}
-						items = append(items, core.Session{Workspace: e.Workspace, ID: e.ID, Title: e.Title, UpdatedAt: e.UpdatedAt})
+						items = append(items, core.Session{Workspace: e.Workspace, ID: e.ID, Title: e.Title, UpdatedAt: e.UpdatedAt, RequiresRebind: sessionRequiresRebind(e.Workspace, e.WorkspaceIdentity)})
 					}
 				}
 				mu.Unlock()
@@ -151,11 +154,19 @@ func sortSessions(items []core.Session) {
 	})
 }
 
+func sessionRequiresRebind(workspace, boundIdentity string) bool {
+	id, err := codingworkspace.FilesystemIdentity(workspace)
+	if err != nil || id == "" {
+		return true
+	}
+	return boundIdentity == "" || boundIdentity != id
+}
+
 func Resolve(items []core.Session, prefix string) (Target, error) {
 	var matches []Target
 	for _, s := range items {
 		if strings.HasPrefix(strings.ToLower(s.ID), strings.ToLower(prefix)) {
-			matches = append(matches, Target{s.Workspace, s.ID})
+			matches = append(matches, Target{Workspace: s.Workspace, ID: s.ID, RequiresRebind: s.RequiresRebind})
 		}
 	}
 	switch len(matches) {
@@ -193,6 +204,10 @@ func printList(out io.Writer, items []core.Session) {
 		return
 	}
 	for _, s := range items {
-		fmt.Fprintf(out, "%s  %s  %s  %s\n", terminaltext.Sanitize(s.ID), s.UpdatedAt.Local().Format("2006-01-02 15:04"), terminaltext.Sanitize(s.Title), terminaltext.Sanitize(s.Workspace))
+		suffix := ""
+		if s.RequiresRebind {
+			suffix = "  [requires rebind]"
+		}
+		fmt.Fprintf(out, "%s  %s  %s  %s%s\n", terminaltext.Sanitize(s.ID), s.UpdatedAt.Local().Format("2006-01-02 15:04"), terminaltext.Sanitize(s.Title), terminaltext.Sanitize(s.Workspace), suffix)
 	}
 }

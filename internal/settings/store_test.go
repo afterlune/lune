@@ -190,3 +190,18 @@ func TestRecreatedWorkspaceInvalidatesSavedPermissionsAndToolchains(t *testing.T
 		t.Fatalf("recreated workspace inherited toolchains = %v, %v, %v", paths, found, err)
 	}
 }
+
+func TestWorkspaceAuthorizationFailsClosedWhenIdentityIsUnavailable(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	missing := filepath.Join(t.TempDir(), "missing")
+	if _, found, err := store.LoadWorkspacePermissionMode(missing); err == nil || found {
+		t.Fatalf("LoadWorkspacePermissionMode on missing workspace = found=%v err=%v, want identity error", found, err)
+	}
+	if err := store.SaveWorkspacePermissionMode(missing, "full-access"); err == nil {
+		t.Fatal("SaveWorkspacePermissionMode persisted a path-only fallback")
+	}
+}

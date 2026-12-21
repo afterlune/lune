@@ -2,9 +2,21 @@ package workspace
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 )
+
+// ErrFilesystemIdentityUnsupported means the filesystem cannot distinguish a
+// directory object from a later object that reuses the same location and inode.
+var ErrFilesystemIdentityUnsupported = errors.New("workspace filesystem identity cannot prevent object reuse")
+
+func requireFilesystemReuseDiscriminator(canonical string, strong bool) error {
+	if !strong {
+		return fmt.Errorf("%w: filesystem at %q provides neither generation nor birth time", ErrFilesystemIdentityUnsupported, canonical)
+	}
+	return nil
+}
 
 // CanonicalPath returns the absolute, symlink-resolved path for a workspace
 // so state directory hashing, session records, and indexes share the same

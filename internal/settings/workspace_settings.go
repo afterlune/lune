@@ -84,10 +84,14 @@ func workspaceAuthorizationKey(workspace string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if fsID, idErr := codingworkspace.FilesystemIdentity(canonical); idErr == nil && fsID != "" {
-		return canonical + "\x00" + fsID, nil
+	fsID, err := codingworkspace.FilesystemIdentity(canonical)
+	if err != nil {
+		return "", fmt.Errorf("identify workspace for authorization: %w", err)
 	}
-	return canonical, nil
+	if strings.TrimSpace(fsID) == "" {
+		return "", errors.New("workspace filesystem identity is empty")
+	}
+	return canonical + "\x00" + fsID, nil
 }
 
 const workspacePermissionKeyPrefix = "workspace.permission:"
