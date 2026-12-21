@@ -864,6 +864,17 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	list := s.queue[sessionID]
+	matchIdx := -1
+	for i, q := range list {
+		if q.QueueID == queueID && q.ExecutionID == executionID && (status != "discarded" || q.Status == storage.QueuedTurnPaused) {
+			matchIdx = i
+			break
+		}
+	}
+	if matchIdx < 0 {
+		return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
+	}
 	now := time.Now()
 	var (
 		hasUpdate bool
@@ -907,14 +918,7 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 		}
 		hasUpdate = true
 	}
-	list := s.queue[sessionID]
-	next := list[:0]
-	for _, q := range list {
-		if q.QueueID != queueID {
-			next = append(next, q)
-		}
-	}
-	s.queue[sessionID] = next
+	s.queue[sessionID] = append(list[:matchIdx], list[matchIdx+1:]...)
 	if hasUpdate {
 		sn.Data = encoded
 		sn.UpdatedAt = now
@@ -941,21 +945,19 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 func (s *SessionStore) DiscardQueuedTurn(_ context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (bool, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
 	list := s.queue[sessionID]
-	found := false
-	next := list[:0]
-	for _, q := range list {
-		if q.QueueID == queueID {
-			found = true
-			continue
+	matchIdx := -1
+	for i, q := range list {
+		if q.QueueID == queueID && q.ExecutionID == executionID && q.Status == storage.QueuedTurnPaused {
+			matchIdx = i
+			break
 		}
-		next = append(next, q)
 	}
-	s.queue[sessionID] = next
-	if !found {
+	if matchIdx < 0 {
 		return false, 0, nil
 	}
+	now := time.Now()
+	s.queue[sessionID] = append(list[:matchIdx], list[matchIdx+1:]...)
 	s.turnResults[commandKey{sessionID, executionID}] = storage.TurnResult{
 		SessionID: sessionID, ExecutionID: executionID, Status: status, UpdatedAt: now,
 	}

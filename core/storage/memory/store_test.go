@@ -389,3 +389,95 @@ func TestPendingToolInvocationsExcludesRetryAndInjectRecordsResult(t *testing.T)
 		t.Fatalf("TurnResult for injected child = (%#v, %t, %v), want completed", res, ok, err)
 	}
 }
+
+func TestCompleteQueuedTurnRejectsMismatchedOrMissingTurn(t *testing.T) {
+	ctx := context.Background()
+	s := NewSessionStore()
+	defer s.Close()
+
+	if err := s.Create(ctx, storage.Snapshot{
+		ID: "s1", Workspace: "ws",
+		Data: json.RawMessage(`{"history":["orig"]}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s1", QueueID: "q1", ExecutionID: "e1", Status: storage.QueuedTurnActive, Request: json.RawMessage(`{}`),
+	}, json.RawMessage(`{"kind":"queued"}`)); err != nil {
+		t.Fatal(err)
+	}
+	cursorBefore, err := s.LatestRuntimeEventCursor(ctx, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertNoSideEffects := func(label, badExecID string) {
+		t.Helper()
+		sn, err := s.Get(ctx, "s1", "ws")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(sn.Data) != `{"history":["orig"]}` {
+			t.Fatalf("%s mutated session data: %s", label, sn.Data)
+		}
+		turns, err := s.QueuedTurns(ctx, "s1")
+		if err != nil || len(turns) != 1 || turns[0].QueueID != "q1" || turns[0].ExecutionID != "e1" {
+			t.Fatalf("%s mutated queue: %#v err=%v", label, turns, err)
+		}
+		if res, ok, err := s.TurnResult(ctx, "s1", badExecID); err != nil || ok {
+			t.Fatalf("%s wrote turn result: (%#v, %t, %v)", label, res, ok, err)
+		}
+		cursorAfter, err := s.LatestRuntimeEventCursor(ctx, "s1")
+		if err != nil || cursorAfter != cursorBefore {
+			t.Fatalf("%s appended event: before=%d after=%d err=%v", label, cursorBefore, cursorAfter, err)
+		}
+	}
+
+	// Wrong executionID for an existing queueID must fail with no side effects.
+	if _, err := s.CompleteQueuedTurn(ctx, "s1", "q1", "wrong-exec", "completed", nil, json.RawMessage(`["bad"]`), nil, "", json.RawMessage(`{"kind":"bad"}`), nil); err == nil {
+		t.Fatal("expected error for mismatched executionID")
+	}
+	assertNoSideEffects("mismatched executionID", "wrong-exec")
+
+	// Missing queueID must fail with no side effects.
+	if _, err := s.CompleteQueuedTurn(ctx, "s1", "missing-q", "e1", "completed", nil, json.RawMessage(`["bad"]`), nil, "", json.RawMessage(`{"kind":"bad"}`), nil); err == nil {
+		t.Fatal("expected error for missing queueID")
+	}
+	assertNoSideEffects("missing queueID", "e1")
+
+	// status="discarded" on an active (non-paused) turn must fail with no side effects.
+	if _, err := s.CompleteQueuedTurn(ctx, "s1", "q1", "e1", "discarded", nil, json.RawMessage(`["bad"]`), nil, "", json.RawMessage(`{"kind":"bad"}`), nil); err == nil {
+		t.Fatal("expected error when discarding active turn via CompleteQueuedTurn")
+	}
+	assertNoSideEffects("discard active via CompleteQueuedTurn", "e1")
+
+	// DiscardQueuedTurn must reject active turn and mismatched executionID without side effects.
+	if deleted, _, err := s.DiscardQueuedTurn(ctx, "s1", "q1", "e1", "discarded", json.RawMessage(`{"kind":"bad"}`)); err != nil || deleted {
+		t.Fatalf("DiscardQueuedTurn active = (%t, %v), want (false, nil)", deleted, err)
+	}
+	assertNoSideEffects("DiscardQueuedTurn active", "e1")
+	if deleted, _, err := s.DiscardQueuedTurn(ctx, "s1", "q1", "wrong-exec", "discarded", json.RawMessage(`{"kind":"bad"}`)); err != nil || deleted {
+		t.Fatalf("DiscardQueuedTurn mismatched = (%t, %v), want (false, nil)", deleted, err)
+	}
+	assertNoSideEffects("DiscardQueuedTurn mismatched", "wrong-exec")
+
+	// Transition to paused, then DiscardQueuedTurn with mismatched executionID still fails.
+	if err := s.SetQueuedTurnStatus(ctx, "s1", "q1", storage.QueuedTurnPaused); err != nil {
+		t.Fatal(err)
+	}
+	if deleted, _, err := s.DiscardQueuedTurn(ctx, "s1", "q1", "wrong-exec", "discarded", json.RawMessage(`{"kind":"bad"}`)); err != nil || deleted {
+		t.Fatalf("DiscardQueuedTurn paused mismatched = (%t, %v), want (false, nil)", deleted, err)
+	}
+	assertNoSideEffects("DiscardQueuedTurn paused mismatched", "wrong-exec")
+
+	// status="discarded" on a paused turn succeeds.
+	if _, err := s.CompleteQueuedTurn(ctx, "s1", "q1", "e1", "discarded", nil, nil, nil, "", json.RawMessage(`{"kind":"discarded"}`), nil); err != nil {
+		t.Fatalf("CompleteQueuedTurn discarded paused turn: %v", err)
+	}
+	if turns, err := s.QueuedTurns(ctx, "s1"); err != nil || len(turns) != 0 {
+		t.Fatalf("expected empty queue after discarding paused turn, got %#v err=%v", turns, err)
+	}
+	if res, ok, err := s.TurnResult(ctx, "s1", "e1"); err != nil || !ok || res.Status != "discarded" {
+		t.Fatalf("TurnResult after discarding paused turn = (%#v, %t, %v)", res, ok, err)
+	}
+}
