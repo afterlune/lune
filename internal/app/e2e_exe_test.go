@@ -193,7 +193,7 @@ func TestLuneExeCLIInteractive(t *testing.T) {
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, exePath, "--cli", "-C", ws)
-	cmd.Stdin = strings.NewReader("/status\n/permissions auto\n/plan\n/plan\nHello from CLI\n/exit\n")
+	cmd.Stdin = strings.NewReader("/status\n/permissions full-access\n/plan\n/plan\nHello from CLI\n/exit\n")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -205,9 +205,9 @@ func TestLuneExeCLIInteractive(t *testing.T) {
 	out := stdout.String()
 	for _, expected := range []string{
 		"gpt-test",
-		"Permission mode set to auto.",
-		"Switched to Plan mode",
-		"Exited Plan mode",
+		"Permissions · full-access",
+		"Plan mode on",
+		"Plan mode off",
 		"internal/tui/view.go:100",
 	} {
 		if !strings.Contains(out, expected) {
@@ -337,9 +337,8 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 	defer windows.CloseHandle(pi.Thread)
 	defer windows.CloseHandle(pi.Process)
 
-	// 1. Wait for initial TUI render in the 120x36 ConPTY
-	waitForOutputSubstring(t, &output, ">_ lune", 8*time.Second)
-	waitForOutputSubstring(t, &output, "› ", 5*time.Second)
+	// 1. Wait for the initial TUI prompt in the 120x36 ConPTY
+	waitForOutputSubstring(t, &output, "› ", 8*time.Second)
 
 	// 2. Open '?' keyboard shortcuts modal and close with Esc
 	_, _ = inFile.WriteString("?")

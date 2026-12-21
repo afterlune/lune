@@ -26,9 +26,6 @@ func truncateOutput(content string, limit outputLimit, keepTail bool) (string, o
 	return publictool.TruncateOutput(content, publictool.OutputLimit{MaxLines: limit.maxLines, MaxBytes: limit.maxBytes}, keepTail)
 }
 
-func splitOutputLines(content string) []string { return publictool.SplitOutputLines(content) }
-func formatOutputSize(bytes int) string        { return publictool.FormatOutputSize(bytes) }
-
 func budgetOutput(ctx context.Context, content string, limit outputLimit, keepTail bool) (string, bool) {
 	return publictool.BudgetOutput(ctx, content, publictool.OutputLimit{MaxLines: limit.maxLines, MaxBytes: limit.maxBytes}, keepTail)
 }
@@ -44,12 +41,6 @@ func budgetManagedCommandOutput(ctx context.Context, output publictool.CommandOu
 func spillToolOutput(ctx context.Context, content, identity string) string {
 	return publictool.SpillToolOutput(ctx, content, identity)
 }
-
-func toolOutputDirForContext(ctx context.Context) (string, bool) {
-	return publictool.ToolOutputDirForContext(ctx)
-}
-
-func toolOutputDir() string { return publictool.ToolOutputDir() }
 
 // BudgetModelToolOutput bounds the text content of a single ToolOutput using
 // the default model-visible output limit while preserving non-text parts.

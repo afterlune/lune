@@ -6,9 +6,13 @@ require (
 	charm.land/bubbles/v2 v2.2.1
 	charm.land/bubbletea/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.0.6
-	github.com/afterlune/lune/core v0.1.4-0.20261209134515-8e905d1baabe
+	github.com/afterlune/lune/adapters/model v0.0.0
+	github.com/afterlune/lune/adapters/storage/sqlite v0.0.0
+	github.com/afterlune/lune/core v0.0.0
 	github.com/afterlune/lune/ext/coding v0.0.0
 	github.com/afterlune/lune/ext/mcp v0.0.0
+	github.com/afterlune/lune/ext/rpc v0.0.0
+	github.com/afterlune/lune/ext/sandbox v0.0.0
 	github.com/afterlune/lune/ext/team v0.0.0
 	github.com/afterlune/lune/ext/workflow v0.0.0
 	github.com/afterlune/lune/preset/coding v0.0.0
@@ -55,8 +59,13 @@ require (
 )
 
 replace (
+	github.com/afterlune/lune/adapters/model => ./adapters/model
+	github.com/afterlune/lune/adapters/storage/sqlite => ./adapters/storage/sqlite
+	github.com/afterlune/lune/core => ./core
 	github.com/afterlune/lune/ext/coding => ./ext/coding
 	github.com/afterlune/lune/ext/mcp => ./ext/mcp
+	github.com/afterlune/lune/ext/rpc => ./ext/rpc
+	github.com/afterlune/lune/ext/sandbox => ./ext/sandbox
 	github.com/afterlune/lune/ext/team => ./ext/team
 	github.com/afterlune/lune/ext/workflow => ./ext/workflow
 	github.com/afterlune/lune/preset/coding => ./preset/coding

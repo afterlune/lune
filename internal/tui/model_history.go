@@ -6,10 +6,9 @@ import (
 	"strings"
 	"time"
 
+	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/internal/assistanttext"
 	tuiMarkdown "github.com/afterlune/lune/internal/tui/markdown"
-	core "github.com/afterlune/lune/core"
-	publictool "github.com/afterlune/lune/core/tool"
 )
 
 // transcriptFromHistory restores conversation transcript entries from stored JSON history.
@@ -229,21 +228,6 @@ func deriveSessionTitleText(text string) string {
 		return ""
 	}
 	return truncateString(line, 40)
-}
-
-func sessionDisplayTitle(s core.Session) string {
-	if t := strings.TrimSpace(s.Title); t != "" && !isTrivialGreeting(t) {
-		return t
-	}
-	if len(s.History) > 0 && string(s.History) != "null" {
-		if t := deriveSessionTitleFromEntries(transcriptFromHistory(s.History)); t != "" {
-			return t
-		}
-	}
-	if t := strings.TrimSpace(s.Title); t != "" {
-		return t
-	}
-	return "<untitled>"
 }
 
 func extractResponseText(response json.RawMessage) string {

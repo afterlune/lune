@@ -127,23 +127,9 @@ func (c *Core) notifyEventHub(sessionID string) {
 	if hub := c.existingEventHub(sessionID); hub != nil {
 		hub.notifyDurable()
 	}
-	if c.eventBroker != nil {
-		_ = c.eventBroker.NotifyDurable(context.Background(), sessionID)
-	}
 }
 
 func (c *Core) publishLiveEvent(event Event) {
-	if c.eventBroker != nil {
-		encoded, err := json.Marshal(event)
-		if err != nil {
-			c.logger.Warn("encode live runtime event", "error", err, "kind", event.Kind)
-			return
-		}
-		if err := c.eventBroker.PublishLive(context.Background(), event.SessionID, encoded); err != nil {
-			c.logger.Warn("publish live runtime event", "error", err, "kind", event.Kind)
-		}
-		return
-	}
 	c.eventHub(event.SessionID).publishLive(event)
 }
 

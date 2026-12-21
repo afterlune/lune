@@ -137,38 +137,6 @@ func TestFilesystemIdentityStableAcrossWritesAndChangesOnRecreate(t *testing.T) 
 	}
 }
 
-func TestCheckNoLegacyWorkspaceState(t *testing.T) {
-	dir := t.TempDir()
-	if err := CheckNoLegacyWorkspaceState(dir); err != nil {
-		t.Fatalf("clean workspace rejected: %v", err)
-	}
-
-	// Project config alone under .lune is allowed.
-	dotLune := filepath.Join(dir, ".lune")
-	if err := os.MkdirAll(dotLune, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dotLune, "config.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := CheckNoLegacyWorkspaceState(dir); err != nil {
-		t.Fatalf("project config rejected as legacy state: %v", err)
-	}
-
-	// Legacy runtime database fails closed without mentioning migration commands.
-	legacyDB := filepath.Join(dotLune, "lune.db")
-	if err := os.WriteFile(legacyDB, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := CheckNoLegacyWorkspaceState(dir)
-	if err == nil {
-		t.Fatal("expected error for legacy workspace state")
-	}
-	if strings.Contains(strings.ToLower(err.Error()), "lune migrate") {
-		t.Fatalf("error must not mention removed lune migrate command: %v", err)
-	}
-}
-
 func TestFilesystemIdentityFailsWhenDirectoryCannotBeOpened(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permission bits")

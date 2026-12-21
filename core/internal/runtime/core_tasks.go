@@ -350,10 +350,6 @@ func (c *Core) onToolEvent(event tool.ToolEvent) {
 	}})
 }
 
-func (c *Core) onModelStream(agentID, agentName, profile, provider, modelID string, event model.ModelStreamEvent) {
-	c.onModelStreamForTask(c.State(), agentID, agentName, profile, provider, modelID, event)
-}
-
 func (c *Core) onModelStreamForTask(state TaskState, agentID, agentName, profile, provider, modelID string, event model.ModelStreamEvent) {
 	stream := &ModelStreamEvent{
 		RequestID: event.RequestID, Purpose: event.Purpose, RequestAttempt: event.RequestAttempt,
@@ -368,14 +364,6 @@ func (c *Core) onModelStreamForTask(state TaskState, agentID, agentName, profile
 		AgentID: agentID, AgentName: agentName, ModelProfile: profile, Provider: provider, Model: modelID,
 		Stream: stream,
 	})
-}
-
-func (c *Core) onUsage(usage model.ResponseUsage) {
-	c.onAgentUsage(usage, "", "", "", "", 0)
-}
-
-func (c *Core) onAgentUsage(usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64) {
-	c.onAgentUsageForTask(c.State(), usage, agentID, profile, provider, modelID, estimatedInputTokens, "", model.RequestTrace{}, model.UsageTiming{})
 }
 
 func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64) {

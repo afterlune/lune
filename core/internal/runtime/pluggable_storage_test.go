@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,7 +35,7 @@ func newFencedSessionStore(t *testing.T) *fencedSessionStore {
 	t.Cleanup(func() { _ = store.Close() })
 	return &fencedSessionStore{
 		SessionStore: store,
-		minEpoch: make(map[string]int64),
+		minEpoch:     make(map[string]int64),
 	}
 }
 
@@ -164,87 +163,6 @@ func (s *sharedGraphStore) Delete(ctx context.Context, runID string) error {
 
 func (s *sharedGraphStore) Close() error { return nil }
 
-type inMemoryBrokerSub struct {
-	broker    *inMemoryEventBroker
-	sessionID string
-	live      chan json.RawMessage
-	changed   chan struct{}
-	once      sync.Once
-}
-
-func (s *inMemoryBrokerSub) Live() <-chan json.RawMessage { return s.live }
-func (s *inMemoryBrokerSub) Changed() <-chan struct{}     { return s.changed }
-func (s *inMemoryBrokerSub) Close() error {
-	s.once.Do(func() {
-		s.broker.remove(s.sessionID, s)
-		close(s.live)
-		close(s.changed)
-	})
-	return nil
-}
-
-type inMemoryEventBroker struct {
-	mu   sync.Mutex
-	subs map[string]map[*inMemoryBrokerSub]struct{}
-}
-
-func newInMemoryEventBroker() *inMemoryEventBroker {
-	return &inMemoryEventBroker{subs: make(map[string]map[*inMemoryBrokerSub]struct{})}
-}
-
-func (b *inMemoryEventBroker) Subscribe(_ context.Context, sessionID string) (storage.EventSubscription, error) {
-	sub := &inMemoryBrokerSub{
-		broker:    b,
-		sessionID: sessionID,
-		live:      make(chan json.RawMessage, 64),
-		changed:   make(chan struct{}, 1),
-	}
-	b.mu.Lock()
-	if b.subs[sessionID] == nil {
-		b.subs[sessionID] = make(map[*inMemoryBrokerSub]struct{})
-	}
-	b.subs[sessionID][sub] = struct{}{}
-	b.mu.Unlock()
-	return sub, nil
-}
-
-func (b *inMemoryEventBroker) remove(sessionID string, sub *inMemoryBrokerSub) {
-	b.mu.Lock()
-	if m := b.subs[sessionID]; m != nil {
-		delete(m, sub)
-		if len(m) == 0 {
-			delete(b.subs, sessionID)
-		}
-	}
-	b.mu.Unlock()
-}
-
-func (b *inMemoryEventBroker) PublishLive(_ context.Context, sessionID string, payload json.RawMessage) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for sub := range b.subs[sessionID] {
-		select {
-		case sub.live <- append(json.RawMessage(nil), payload...):
-		default:
-		}
-	}
-	return nil
-}
-
-func (b *inMemoryEventBroker) NotifyDurable(_ context.Context, sessionID string) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for sub := range b.subs[sessionID] {
-		select {
-		case sub.changed <- struct{}{}:
-		default:
-		}
-	}
-	return nil
-}
-
-func (b *inMemoryEventBroker) Close() error { return nil }
-
 type inMemoryLease struct {
 	guard     *inMemoryLeaseGuard
 	sessionID string
@@ -341,47 +259,6 @@ func (g *inMemoryLeaseGuard) ActiveEpoch(sessionID string) int64 {
 		return cur.epoch
 	}
 	return 0
-}
-
-type inMemoryControlChannel struct {
-	mu   sync.Mutex
-	subs map[uint64]chan storage.ControlSignal
-	next uint64
-}
-
-func newInMemoryControlChannel() *inMemoryControlChannel {
-	return &inMemoryControlChannel{subs: make(map[uint64]chan storage.ControlSignal)}
-}
-
-func (c *inMemoryControlChannel) PublishControl(_ context.Context, sig storage.ControlSignal) error {
-	c.mu.Lock()
-	targets := maps.Clone(c.subs)
-	c.mu.Unlock()
-	for _, ch := range targets {
-		select {
-		case ch <- sig:
-		default:
-		}
-	}
-	return nil
-}
-
-func (c *inMemoryControlChannel) SubscribeControl(context.Context) (<-chan storage.ControlSignal, func(), error) {
-	c.mu.Lock()
-	c.next++
-	id := c.next
-	ch := make(chan storage.ControlSignal, 16)
-	c.subs[id] = ch
-	c.mu.Unlock()
-	var once sync.Once
-	return ch, func() {
-		once.Do(func() {
-			c.mu.Lock()
-			delete(c.subs, id)
-			c.mu.Unlock()
-			close(ch)
-		})
-	}, nil
 }
 
 type crossInstanceStreamingProvider struct {
@@ -488,16 +365,14 @@ func (p *blockingOnceThenTextProvider) StreamResponse(ctx context.Context, _ pub
 	return resp, nil
 }
 
-func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel.Provider, ss storage.SessionStore, gs storage.GraphStore, eb storage.EventBroker, lg storage.LeaseGuard, cc storage.ControlChannel, tools ...publictool.Registration) *Core {
+func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel.Provider, ss storage.SessionStore, gs storage.GraphStore, lg storage.LeaseGuard, tools ...publictool.Registration) *Core {
 	t.Helper()
 	cfg := testProtocolConfig(Config{
-		Workspace:      sharedWorkspace,
-		StateDir:       t.TempDir(),
-		SessionStore:   ss,
-		GraphStore:     gs,
-		EventBroker:    eb,
-		LeaseGuard:     lg,
-		ControlChannel: cc,
+		Workspace:    sharedWorkspace,
+		StateDir:     t.TempDir(),
+		SessionStore: ss,
+		GraphStore:   gs,
+		LeaseGuard:   lg,
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
@@ -522,27 +397,18 @@ func TestPluggableStorageCrossInstanceApprovalTakeover(t *testing.T) {
 	workspace := t.TempDir()
 	ss := newFencedSessionStore(t)
 	gs := newSharedGraphStore(t)
-	broker := newInMemoryEventBroker()
 	leases := newInMemoryLeaseGuard()
-	control := newInMemoryControlChannel()
 
 	echoTool := &countedHostTool{name: "host_echo", permissionClass: publictool.PermissionNetwork}
 	provider := &crossInstanceStreamingProvider{}
 
-	coreA := newPluggableCore(t, workspace, provider, ss, gs, broker, leases, control, echoTool.registration())
-	coreB := newPluggableCore(t, workspace, provider, ss, gs, broker, leases, control, echoTool.registration())
+	coreA := newPluggableCore(t, workspace, provider, ss, gs, leases, echoTool.registration())
+	coreB := newPluggableCore(t, workspace, provider, ss, gs, leases, echoTool.registration())
 
 	saved, err := coreA.CreateSession(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// Persistent subscriber (representing gateway subscribed alongside Core A) watches broker across takeover.
-	brokerSub, err := broker.Subscribe(context.Background(), saved.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer brokerSub.Close()
 
 	rtA, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
 	if err != nil {
@@ -585,33 +451,6 @@ func TestPluggableStorageCrossInstanceApprovalTakeover(t *testing.T) {
 		t.Fatalf("Core B WaitTurn = %#v calls=%d err=%v", res, echoTool.calls.Load(), err)
 	}
 
-	// Confirm Core B emitted live delta and durable notification over EventBroker.
-	gotLiveDelta := false
-	gotDurableCompleted := false
-	deadline := time.After(3 * time.Second)
-	var cursor int64
-	for !gotLiveDelta || !gotDurableCompleted {
-		select {
-		case raw := <-brokerSub.Live():
-			var ev Event
-			if json.Unmarshal(raw, &ev) == nil && ev.Stream != nil && ev.Stream.Delta == "cross-instance-delta" {
-				gotLiveDelta = true
-			}
-		case <-brokerSub.Changed():
-			events, err := ss.RuntimeEventsAfter(context.Background(), saved.ID, cursor, 100)
-			if err == nil {
-				for _, item := range events {
-					cursor = item.Cursor
-					var ev Event
-					if json.Unmarshal(item.Payload, &ev) == nil && ev.Kind == EventTaskFinished && ev.Status == TaskCompleted {
-						gotDurableCompleted = true
-					}
-				}
-			}
-		case <-deadline:
-			t.Fatalf("timed out awaiting broker fanout: gotLiveDelta=%t gotDurableCompleted=%t", gotLiveDelta, gotDurableCompleted)
-		}
-	}
 }
 
 func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
@@ -619,13 +458,12 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 		workspace := t.TempDir()
 		ss := newFencedSessionStore(t)
 		gs := newSharedGraphStore(t)
-		broker := newInMemoryEventBroker()
 		leases := newInMemoryLeaseGuard()
 		provider := &blockingCancelProvider{
 			started:  make(chan struct{}),
 			canceled: make(chan struct{}),
 		}
-		core := newPluggableCore(t, workspace, provider, ss, gs, broker, leases, nil)
+		core := newPluggableCore(t, workspace, provider, ss, gs, leases)
 		saved, err := core.CreateSession(context.Background(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -702,7 +540,6 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 		workspace := t.TempDir()
 		ss := newFencedSessionStore(t)
 		gs := newSharedGraphStore(t)
-		broker := newInMemoryEventBroker()
 		leases := newInMemoryLeaseGuard()
 
 		providerA := &blockingOnceThenTextProvider{
@@ -717,8 +554,8 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 		// Reuse startedB only as signal via second gated provider? Wrap providerB? No, keep providerB simple and use gate.
 		_ = startedB
 
-		coreA := newPluggableCore(t, workspace, providerA, ss, gs, broker, leases, nil)
-		coreB := newPluggableCore(t, workspace, providerB, ss, gs, broker, leases, nil)
+		coreA := newPluggableCore(t, workspace, providerA, ss, gs, leases)
+		coreB := newPluggableCore(t, workspace, providerB, ss, gs, leases)
 
 		saved, err := coreA.CreateSession(context.Background(), nil)
 		if err != nil {
@@ -813,59 +650,4 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 			t.Fatalf("WaitTurn after Core A recovery = (%#v, %v), want completed (sub1=%s)", resA2, err, sub1.ExecutionID)
 		}
 	})
-}
-
-func TestControlChannelRemoteInterrupt(t *testing.T) {
-	workspace := t.TempDir()
-	ss := newFencedSessionStore(t)
-	gs := newSharedGraphStore(t)
-	broker := newInMemoryEventBroker()
-	leases := newInMemoryLeaseGuard()
-	control := newInMemoryControlChannel()
-
-	provider := &blockingCancelProvider{
-		started:  make(chan struct{}),
-		canceled: make(chan struct{}),
-	}
-	coreA := newPluggableCore(t, workspace, provider, ss, gs, broker, leases, control)
-	coreB := newPluggableCore(t, workspace, provider, ss, gs, broker, leases, control)
-
-	saved, err := coreA.CreateSession(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rtA, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rtA.Close(context.Background())
-
-	sub, err := rtA.SubmitTurn(context.Background(), TurnRequest{
-		Input: mustSettingsTaskInput(t, "block until remote interrupt"),
-	}, StartIfIdle)
-	if err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-provider.started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("provider did not start on Core A")
-	}
-
-	// Core B sees the active turn in the shared SessionStore and signals Core A via ControlChannel.
-	accepted, err := coreB.interruptExecution(context.Background(), saved.ID, sub.ExecutionID)
-	if err != nil || !accepted {
-		t.Fatalf("Core B remote interrupt = (%t, %v), want (true, nil)", accepted, err)
-	}
-
-	select {
-	case <-provider.canceled:
-	case <-time.After(3 * time.Second):
-		t.Fatal("ControlChannel interrupt did not cancel Core A")
-	}
-
-	res, err := rtA.WaitTurn(context.Background(), sub.ExecutionID)
-	if err != nil || res.Status != TaskCancelled {
-		t.Fatalf("WaitTurn after remote interrupt = %#v, err=%v", res, err)
-	}
 }

@@ -7,8 +7,9 @@ import (
 	"strings"
 )
 
-// readConfigEnvironmentKeys validates and reads explicit references before any
-// config migration. The returned values are used only for the in-memory config.
+// readConfigEnvironmentKeys validates and reads explicit references before
+// credentials are protected. The returned values are used only for the
+// in-memory config.
 func readConfigEnvironmentKeys(document []byte) (map[string]string, error) {
 	keys := make(map[string]string)
 	_, _, err := mapConfigProviders(document, func(fields map[string]json.RawMessage) (bool, error) {

@@ -24,9 +24,7 @@ type ExtensionDiagnostic = ext.Entry
 type extensionSet struct {
 	sessions     *ext.Slot[storage.SessionStore]
 	graph        *ext.Slot[graphCheckpointStore]
-	broker       *ext.Slot[storage.EventBroker]
 	lease        *ext.Slot[storage.LeaseGuard]
-	control      *ext.Slot[storage.ControlChannel]
 	executor     *ext.Slot[publictool.CommandExecutor]
 	profiles     *ext.Slot[profiles.Provider]
 	permission   *ext.Slot[publictool.PermissionPolicy]
@@ -64,9 +62,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 	set := &extensionSet{
 		sessions:     ext.NewSlot[storage.SessionStore]("storage.session"),
 		graph:        ext.NewSlot[graphCheckpointStore]("storage.graph"),
-		broker:       ext.NewSlot[storage.EventBroker]("storage.broker"),
 		lease:        ext.NewSlot[storage.LeaseGuard]("storage.lease"),
-		control:      ext.NewSlot[storage.ControlChannel]("storage.control"),
 		executor:     ext.NewSlot[publictool.CommandExecutor]("exec.command"),
 		profiles:     ext.NewSlot[profiles.Provider]("policy.profiles"),
 		permission:   ext.NewSlot[publictool.PermissionPolicy]("policy.permission"),
@@ -95,9 +91,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 			}
 			return provideConfiguredWithCapabilities(set.graph, newJSONGraphStore(config.GraphStore), capabilitiesOf(config.GraphStore))
 		},
-		func() error { return provideDefaultFallback(set.broker, config.EventBroker) },
 		func() error { return provideDefaultFallback(set.lease, config.LeaseGuard) },
-		func() error { return provideConfigured(set.control, config.ControlChannel) },
 		func() error { return provideConfigured(set.executor, config.CommandExecutor) },
 		func() error { return provideDefaultFallback(set.permission, config.PermissionPolicy) },
 		func() error { return provideDefaultFallback(set.compactor, config.ContextCompactor) },
@@ -188,12 +182,8 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 		return s.sessions.Requires(caps...)
 	case "storage.graph":
 		return s.graph.Requires(caps...)
-	case "storage.broker":
-		return s.broker.Requires(caps...)
 	case "storage.lease":
 		return s.lease.Requires(caps...)
-	case "storage.control":
-		return s.control.Requires(caps...)
 	case "exec.command":
 		return s.executor.Requires(caps...)
 	case "policy.profiles":
@@ -217,8 +207,8 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 
 func (s *extensionSet) entries() []ExtensionDiagnostic {
 	return []ExtensionDiagnostic{
-		s.sessions.Entry(), s.graph.Entry(), s.broker.Entry(), s.lease.Entry(),
-		s.control.Entry(), s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(),
+		s.sessions.Entry(), s.graph.Entry(), s.lease.Entry(),
+		s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(),
 		s.compactor.Entry(), s.instructions.Entry(), s.context.Entry(), s.retry.Entry(), s.tracer.Entry(),
 	}
 }

@@ -63,10 +63,6 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
-	if err := settings.CheckNoLegacyUserData(); err != nil {
-		return err
-	}
-
 	workspace := flags.Workspace
 	if workspace == "" {
 		cwd, err := os.Getwd()
@@ -179,9 +175,6 @@ func runWorkspaceRebind(workspace, sessionID string, stdout, stderr io.Writer) (
 
 func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive bool, input io.Reader, stdout, stderr io.Writer) (runErr error) {
 	var err error
-	if err := codingworkspace.CheckNoLegacyWorkspaceState(workspace); err != nil {
-		return err
-	}
 	if flags.Resume && flags.SessionID != "" {
 		// Avoid creating an empty workspace if a mount disappeared while browsing.
 		if _, err := os.Stat(workspace); err != nil {
@@ -525,9 +518,6 @@ func projectMCPServers(projectConfig core.ProjectConfig) map[string]mcp.ServerCo
 }
 
 func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig, includeNarration bool) (core.Config, error) {
-	if err := codingworkspace.CheckNoLegacyWorkspaceState(workspace); err != nil {
-		return core.Config{}, err
-	}
 	stateDir, err := codingworkspace.StateDir(workspace)
 	if err != nil {
 		return core.Config{}, err

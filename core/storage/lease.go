@@ -34,23 +34,3 @@ func LeaseEpochFromContext(ctx context.Context) (int64, bool) {
 	epoch, ok := ctx.Value(leaseEpochContextKey{}).(int64)
 	return epoch, ok && epoch > 0
 }
-
-type ControlSignalKind string
-
-const (
-	ControlInterrupt ControlSignalKind = "interrupt"
-	ControlWakeQueue ControlSignalKind = "wake_queue"
-)
-
-// ControlSignal delivers out-of-band execution control notifications across instances.
-type ControlSignal struct {
-	Kind        ControlSignalKind `json:"kind"`
-	SessionID   string            `json:"session_id"`
-	ExecutionID string            `json:"execution_id,omitempty"`
-}
-
-// ControlChannel broadcasts and receives cross-instance runtime control signals.
-type ControlChannel interface {
-	PublishControl(ctx context.Context, signal ControlSignal) error
-	SubscribeControl(ctx context.Context) (<-chan ControlSignal, func(), error)
-}

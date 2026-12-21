@@ -62,6 +62,8 @@ type tuiModel struct {
 	layoutReady                           bool
 	viewport                              viewport.Model
 	entries                               []TranscriptEntry
+	// entrySeq makes transcript entry IDs unique even when the clock is coarse.
+	entrySeq uint64
 	// Input line, autocomplete, prompt history, selection and copy feedback.
 	input                  composerState
 	terminalTitle          *terminalTitleManager
@@ -179,6 +181,14 @@ func (m *tuiModel) replaceSessionBinding() {
 
 func (m *tuiModel) matchesBinding(generation uint64) bool {
 	return generation == 0 || generation == m.bindingGeneration
+}
+
+// nextEntryID returns a transcript entry ID unique within this model. A
+// timestamp is not an identifier: consecutive time.Now calls can return the
+// same value on Windows, and completion messages address entries by ID.
+func (m *tuiModel) nextEntryID(prefix string) string {
+	m.entrySeq++
+	return fmt.Sprintf("%s-%d", prefix, m.entrySeq)
 }
 
 // loadSessionSnapshot restores the session-owned transcript, prompt history, and usage state.

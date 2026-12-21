@@ -97,18 +97,6 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	return ConfigReloadResult{Reloaded: true}, nil
 }
 
-func (c *Core) setExecutionDefaultsForTest(options ExecutionOptions) {
-	c.configMu.Lock()
-	defer c.configMu.Unlock()
-	prev := c.currentConfig()
-	if prev == nil {
-		return
-	}
-	cloned := *prev
-	cloned.executionDefaults = options
-	c.configState.Store(&cloned)
-}
-
 func (c *Core) setAttachmentLimitsForTest(limits projectconfig.AttachmentLimits) {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()

@@ -14,10 +14,6 @@ func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnReq
 	return c.submitTurnWithID(ctx, sessionID, request, mode, wait, "", nil)
 }
 
-func (c *Core) submitTurnAdmitted(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool) (TurnSubmission, <-chan turnResult, error) {
-	return c.submitTurnAdmittedWithID(ctx, sessionID, request, mode, wait, "", nil)
-}
-
 func (c *Core) submitTurnWithID(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte) (TurnSubmission, <-chan turnResult, error) {
 	return c.submitTurnWithIDAndAnalysis(ctx, sessionID, request, mode, wait, submissionID, digest, nil)
 }
@@ -31,10 +27,6 @@ func (c *Core) submitTurnWithIDAndAnalysis(ctx context.Context, sessionID string
 	}
 	defer c.queueMutationMu.Unlock()
 	return c.submitTurnAdmittedWithIDAndAnalysis(ctx, sessionID, request, mode, wait, submissionID, digest, analysis)
-}
-
-func (c *Core) submitTurnAdmittedWithID(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte) (TurnSubmission, <-chan turnResult, error) {
-	return c.submitTurnAdmittedWithIDAndAnalysis(ctx, sessionID, request, mode, wait, submissionID, digest, nil)
 }
 
 func (c *Core) submitTurnAdmittedWithIDAndAnalysis(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte, analysis *AnalysisMetadata) (TurnSubmission, <-chan turnResult, error) {

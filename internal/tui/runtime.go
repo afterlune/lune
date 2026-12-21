@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -359,7 +358,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	if m.run.running || m.run.hasInterruptedExecution() {
 		// Queue follow-up turns while work is active or Core is cleaning up an
 		// explicitly interrupted execution.
-		entryID := fmt.Sprintf("queued-%d", time.Now().UnixNano())
+		entryID := m.nextEntryID("queued")
 		steerInput := m.run.running
 		m.entries = append(m.entries, TranscriptEntry{
 			ID:            entryID,
@@ -384,7 +383,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	}
 
 	// Normal submission when idle
-	entryID := fmt.Sprintf("user-%d", time.Now().UnixNano())
+	entryID := m.nextEntryID("user")
 	m.entries = append(m.entries, TranscriptEntry{
 		ID:            entryID,
 		Kind:          KindUser,

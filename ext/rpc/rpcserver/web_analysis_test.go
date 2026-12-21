@@ -273,15 +273,6 @@ func TestAnalysisLinkSurvivesClientsRestartAndFollowup(t *testing.T) {
 		t.Fatalf("diagnosis restored by id after restart = %+v", afterRestartDiagnosis)
 	}
 
-	var legacy sessionSummary
-	decodeResult(t, reopenedClient.call(t, "session.create", map[string]any{}), &legacy)
-	legacyReply := reopenedClient.call(t, "review.get", map[string]any{
-		"sessionId": legacy.ID, "sourceSessionId": source.ID,
-		"executionId": "", "materialsDigest": review.Session.Analysis.EvidenceDigest,
-	})
-	if legacyReply.Error != nil {
-		t.Fatalf("legacy review lookup failed: %+v", legacyReply.Error)
-	}
 	if err := runtimeCore.DeleteSession(context.Background(), source.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -214,10 +214,6 @@ func (p *permissionSettings) customPolicyValue() publictool.PermissionPolicy {
 	return policy
 }
 
-func (p *permissionSettings) hasCustomPolicy() bool {
-	return p.customPolicyValue() != nil
-}
-
 type permissionStaticOutcome int
 
 const (
@@ -528,13 +524,13 @@ func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) perm
 
 func requestApproval(ctx context.Context, approveDecision PermissionApprovalDecisionHandler, request PermissionRequest) error {
 	if approveDecision == nil {
-		return fmt.Errorf("tool %q requires approval, but no interactive approval handler is available; use /permissions full-access to allow it without prompting", request.Tool)
+		return fmt.Errorf("tool %q requires approval, but no interactive approval handler is available", request.Tool)
 	}
 	decision := approveDecision(ctx, request)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if decision == ApprovalDeny {
+	if decision != ApprovalAllowOnce && decision != ApprovalAllowSession {
 		return fmt.Errorf("permission denied for tool %q", request.Tool)
 	}
 	if decision == ApprovalAllowSession && !request.RequireExplicitConfirmation {

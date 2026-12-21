@@ -246,13 +246,6 @@ func (c *Core) waitClosed(ctx context.Context, done <-chan struct{}) error {
 // released its ownership.
 func (c *Core) finishClose() {
 	c.mu.Lock()
-	stopControl := c.stopControl
-	c.stopControl = nil
-	c.mu.Unlock()
-	if stopControl != nil {
-		stopControl()
-	}
-	c.mu.Lock()
 	var closeCheckpoints, closeSessions, closeRegistry error
 	if c.ownCheckpoints && c.checkpoints != nil {
 		closeCheckpoints = c.checkpoints.Close()

@@ -65,20 +65,15 @@ type Config struct {
 	// runtime-event store. When nil, Core defaults to an ephemeral per-instance
 	// in-memory store (core/storage/memory) that does not persist across restarts;
 	// callers requiring durability must inject a persistent store such as
-	// adapters/storage/sqlite or adapters/storage/postgres.
+	// adapters/storage/sqlite.
 	SessionStore storage.SessionStore
 	// GraphStore overrides the checkpoint backend. When nil, Core defaults to an
 	// ephemeral per-instance in-memory store (core/storage/memory) that does not
 	// persist across restarts; callers requiring durability must inject a
-	// persistent store such as adapters/storage/sqlite or adapters/storage/postgres.
+	// persistent store such as adapters/storage/sqlite.
 	GraphStore storage.GraphStore
-	// EventBroker overrides cross-instance live delta and durable wakeup
-	// fan-out. When nil, Core uses process-local channels.
-	EventBroker storage.EventBroker
 	// LeaseGuard overrides local file locks for distributed session ownership.
 	LeaseGuard storage.LeaseGuard
-	// ControlChannel delivers cross-instance interrupt and queue wakeups.
-	ControlChannel storage.ControlChannel
 	// PermissionPolicy overrides built-in tool authorization decisions while
 	// preserving durable approval continuations and session grants.
 	PermissionPolicy   publictool.PermissionPolicy
@@ -154,10 +149,7 @@ type Core struct {
 	sessions                  storage.SessionStore
 	ownCheckpoints            bool
 	ownSessions               bool
-	eventBroker               storage.EventBroker
 	leaseGuard                storage.LeaseGuard
-	controlChannel            storage.ControlChannel
-	stopControl               func()
 	compactor                 ContextCompactor
 	instructionProvider       InstructionProvider
 	contextBuilder            RuntimeContextBuilder
@@ -345,8 +337,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if err := extensions.checkRequirements(config.Require); err != nil {
 		return nil, err
 	}
-	eventBroker, _ := extensions.broker.Get()
-	controlChannel, _ := extensions.control.Get()
 	provider, _ := extensions.profiles.Get()
 	if err := profiles.Validate(provider); err != nil {
 		return nil, err
@@ -382,9 +372,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		sessions:                  sessions,
 		ownCheckpoints:            ownCheckpoints,
 		ownSessions:               ownSessions,
-		eventBroker:               eventBroker,
 		leaseGuard:                leaseGuard,
-		controlChannel:            controlChannel,
 		compactor:                 compactor,
 		instructionProvider:       instructionProvider,
 		contextBuilder:            contextBuilder,
@@ -440,36 +428,8 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if len(config.ToolInterceptors) > 0 {
 		registry.SetToolInterceptors(config.ToolInterceptors)
 	}
-	if controlChannel != nil {
-		ch, stop, subErr := controlChannel.SubscribeControl(context.Background())
-		if subErr != nil {
-			return nil, fmt.Errorf("subscribe control channel: %w", subErr)
-		}
-		c.stopControl = stop
-		go c.consumeControlSignals(ch)
-	}
 	closeCheckpoints, closeSessions, closeRegistry = false, false, false
 	return c, nil
-}
-
-func (c *Core) consumeControlSignals(ch <-chan storage.ControlSignal) {
-	if ch == nil {
-		return
-	}
-	for sig := range ch {
-		if sig.SessionID == "" {
-			continue
-		}
-		switch sig.Kind {
-		case storage.ControlInterrupt:
-			if sig.ExecutionID != "" {
-				// Broadcasts must never be forwarded by other subscribers.
-				_, _ = c.interruptExecutionMode(context.Background(), sig.SessionID, sig.ExecutionID, false)
-			}
-		case storage.ControlWakeQueue:
-			c.scheduleQueueDrain(sig.SessionID)
-		}
-	}
 }
 
 // ValidateModelConfig validates project model providers and profiles against

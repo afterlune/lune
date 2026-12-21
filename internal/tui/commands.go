@@ -425,7 +425,7 @@ func (m *tuiModel) settleQueuedTurnCancellation(msg queuedTurnCancelledMsg) {
 
 func (m *tuiModel) addSystemEntry(text string) string {
 	now := time.Now()
-	id := fmt.Sprintf("sys-%d", now.UnixNano())
+	id := m.nextEntryID("sys")
 	m.entries = append(m.entries, TranscriptEntry{
 		ID: id, Kind: KindSystem, Text: text, Timestamp: now,
 	})

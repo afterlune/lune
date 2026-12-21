@@ -652,17 +652,6 @@ func responseText(output []model.ResponseOutputItem) string {
 	return strings.TrimSpace(text.String())
 }
 
-func latestUserMessage(items []model.InputItem) int {
-	index := -1
-	for current, item := range items {
-		message, ok := item.(model.InputMessage)
-		if ok && message.Role == model.RoleUser {
-			index = current
-		}
-	}
-	return index
-}
-
 func decodeCompactionSummary(raw string, toolOutputIDs []string) (compactionSummary, error) {
 	raw = strings.TrimSpace(raw)
 	if len(toolOutputIDs) == 0 {

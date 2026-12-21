@@ -26,9 +26,8 @@ var (
 )
 
 const (
-	openTag        = "<proposed_plan>"
-	closeTag       = "</proposed_plan>"
-	compatCloseTag = "<proposed_plan_end/>"
+	openTag  = "<proposed_plan>"
+	closeTag = "</proposed_plan>"
 )
 
 // ProposedPlan is a complete plan emitted by the model.
@@ -133,20 +132,11 @@ func Extract(raw json.RawMessage) *ProposedPlan {
 }
 
 func closeIndex(text string) (int, int) {
-	canonical := strings.Index(text, closeTag)
-	compat := strings.Index(text, compatCloseTag)
-	switch {
-	case canonical < 0 && compat < 0:
+	index := strings.Index(text, closeTag)
+	if index < 0 {
 		return -1, 0
-	case canonical < 0:
-		return compat, len(compatCloseTag)
-	case compat < 0:
-		return canonical, len(closeTag)
-	case canonical < compat:
-		return canonical, len(closeTag)
-	default:
-		return compat, len(compatCloseTag)
 	}
+	return index, len(closeTag)
 }
 
 // ImplementPlan validates sourceExecutionID contains the latest completed

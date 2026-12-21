@@ -276,6 +276,8 @@ func (c *Core) GetSession(ctx context.Context, id string) (Session, error) {
 	return publicSession(saved), err
 }
 
+// publicSession hides provider-native continuation state from public session
+// snapshots; that state stays in the stored model context.
 func publicSession(saved Session) Session {
 	if bytes.Contains(saved.ModelContext, []byte(`"provider_context"`)) && hasProviderContinuation(saved.ModelContext) {
 		saved.ModelContext = nil
@@ -285,12 +287,12 @@ func publicSession(saved Session) Session {
 }
 
 func hasProviderContinuation(history json.RawMessage) bool {
-	// Fast path for existing histories and for legacy provider state.
+	// Fast path for histories without provider state.
 	if !bytes.Contains(history, []byte("provider_context")) && !bytes.Contains(history, []byte(`\u`)) {
 		return false
 	}
 	// The input is independently validated elsewhere. Decode each header
-	// separately so an unrelated legacy item cannot mask a continuation.
+	// separately so an unrelated item cannot mask a continuation.
 	var raw []json.RawMessage
 	if json.Unmarshal(history, &raw) != nil {
 		return false

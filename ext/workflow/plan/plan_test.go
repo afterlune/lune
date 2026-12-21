@@ -30,11 +30,6 @@ func TestExtractProposedPlan(t *testing.T) {
 		t.Fatalf("Extract canonical = %#v", got)
 	}
 
-	compat := Extract(wrap("<proposed_plan>Compat plan<proposed_plan_end/>"))
-	if compat == nil || compat.Text != "Compat plan" {
-		t.Fatalf("Extract compat = %#v", compat)
-	}
-
 	codeMention := Extract(wrap("Use `<proposed_plan>` in docs.\n<proposed_plan>\nReal plan\n</proposed_plan>"))
 	if codeMention == nil || codeMention.Text != "Real plan" {
 		t.Fatalf("Extract with code span = %#v", codeMention)

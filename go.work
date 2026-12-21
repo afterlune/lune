@@ -5,8 +5,6 @@ use (
 	./core
 	./adapters/model
 	./adapters/storage/sqlite
-	./adapters/storage/postgres
-	./adapters/storage/redis
 	./ext/coding
 	./ext/mcp
 	./ext/rpc

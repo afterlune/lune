@@ -453,10 +453,20 @@ func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, source
 	for _, e := range copiedResume {
 		s.resume[resumeKey{forkSessionID, forkRunID, e.input.InvocationID, e.input.CallID}] = e
 	}
+	var modelFailure json.RawMessage
+	var budgetReason string
+	if result, ok := s.turnResults[commandKey{sourceSessionID, sourceExecutionID}]; ok {
+		modelFailure = cloneRaw(result.ModelFailure)
+		budgetReason = result.BudgetReason
+	}
 	s.queue[forkSessionID] = append(s.queue[forkSessionID], storage.QueuedTurn{
 		SessionID: forkSessionID, QueueID: forkQueueID, Position: 1, ExecutionID: forkExecutionID,
-		Request: cloneRaw(request), Status: storage.QueuedTurnQueued, CreatedAt: now, UpdatedAt: now,
+		Request: cloneRaw(request), Status: storage.QueuedTurnPaused, CreatedAt: now, UpdatedAt: now,
 	})
+	s.turnResults[commandKey{forkSessionID, forkExecutionID}] = storage.TurnResult{
+		SessionID: forkSessionID, ExecutionID: forkExecutionID, Status: "paused",
+		ModelFailure: modelFailure, BudgetReason: budgetReason, UpdatedAt: now,
+	}
 	if len(event) > 0 {
 		s.appendEventLocked(forkSessionID, event, now)
 	}
@@ -694,11 +704,87 @@ func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queu
 	return q, c, cloneBytes(encoded), false, nil
 }
 
-func (s *SessionStore) ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued storage.QueuedTurn, workspace string, event json.RawMessage, submissionID string, submissionDigest []byte, _ string, history json.RawMessage, encodeResult func(storage.QueuedTurn) ([]byte, error)) (storage.QueuedTurn, int64, []byte, bool, error) {
-	if err := s.UpdateHistory(ctx, queued.SessionID, workspace, history); err != nil {
+// ReplaceHistoryAndEnqueueTurn applies the history replacement, queue entry,
+// event, and submission receipt under one lock. Like the SQL stores, a replay
+// of an accepted submission returns the recorded result without touching the
+// session again, and a stale history preview is rejected before any mutation.
+func (s *SessionStore) ReplaceHistoryAndEnqueueTurn(_ context.Context, queued storage.QueuedTurn, workspace string, event json.RawMessage, submissionID string, submissionDigest []byte, expectedHistoryDigest string, history json.RawMessage, encodeResult func(storage.QueuedTurn) ([]byte, error)) (storage.QueuedTurn, int64, []byte, bool, error) {
+	if s == nil || queued.SessionID == "" || workspace == "" || queued.QueueID == "" || queued.ExecutionID == "" ||
+		!json.Valid(queued.Request) || !json.Valid(event) || !json.Valid(history) {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("session identity, valid turn/event JSON, and valid replacement history are required")
+	}
+	if submissionID == "" || len(submissionDigest) == 0 || expectedHistoryDigest == "" || encodeResult == nil {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("submission identity, digests, and result encoder are required")
+	}
+	if queued.Status == "" {
+		queued.Status = storage.QueuedTurnQueued
+	}
+	if queued.Status != storage.QueuedTurnQueued {
+		return storage.QueuedTurn{}, 0, nil, false, fmt.Errorf("new queued turn status must be %q", storage.QueuedTurnQueued)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sk := submissionKey{queued.SessionID, submissionID}
+	if existing, ok := s.submissions[sk]; ok {
+		if !bytes.Equal(existing.digest, submissionDigest) {
+			return storage.QueuedTurn{}, 0, nil, false, storage.ErrSubmissionConflict
+		}
+		return storage.QueuedTurn{}, 0, cloneBytes(existing.result), true, nil
+	}
+	sn, ok := s.sessions[queued.SessionID]
+	if !ok || sn.Workspace != workspace {
+		return storage.QueuedTurn{}, 0, nil, false, fmt.Errorf("session %q does not exist in workspace", queued.SessionID)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(sn.Data, &m); err != nil {
+		return storage.QueuedTurn{}, 0, nil, false, fmt.Errorf("decode session history for replacement: %w", err)
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage)
+	}
+	savedHistory := m["history"]
+	if len(savedHistory) == 0 {
+		savedHistory = json.RawMessage("null")
+	}
+	if current := fmt.Sprintf("%x", sha256.Sum256(savedHistory)); current != expectedHistoryDigest {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("session history changed; preview the edit again")
+	}
+	now := time.Now()
+	m["history"] = cloneRaw(history)
+	m["model_context"] = json.RawMessage("null")
+	m["model_context_key"] = json.RawMessage(`""`)
+	m["agent_context"] = json.RawMessage("null")
+	encoded, err := json.Marshal(m)
+	if err != nil {
 		return storage.QueuedTurn{}, 0, nil, false, err
 	}
-	return s.EnqueueTurnIdempotent(ctx, queued, event, submissionID, submissionDigest, encodeResult)
+
+	nextPosition := int64(1)
+	for _, item := range s.queue[queued.SessionID] {
+		if item.Position >= nextPosition {
+			nextPosition = item.Position + 1
+		}
+	}
+	queued.Position = nextPosition
+	queued.CreatedAt, queued.UpdatedAt = now, now
+	queued.Request = cloneRaw(queued.Request)
+	result, err := encodeResult(queued)
+	if err != nil {
+		return storage.QueuedTurn{}, 0, nil, false, err
+	}
+	if !json.Valid(result) {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("submission result encoder returned invalid JSON")
+	}
+
+	// Publish only after every fallible step has succeeded.
+	sn.Data = encoded
+	sn.UpdatedAt = now
+	s.sessions[queued.SessionID] = sn
+	s.queue[queued.SessionID] = append(s.queue[queued.SessionID], queued)
+	cursor := s.appendEventLocked(queued.SessionID, event, now)
+	s.submissions[sk] = submissionEntry{digest: cloneBytes(submissionDigest), result: cloneBytes(result)}
+	return queued, cursor, cloneBytes(result), false, nil
 }
 
 func (s *SessionStore) ClaimNextQueuedTurn(_ context.Context, sessionID string) (storage.QueuedTurn, bool, error) {

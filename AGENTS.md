@@ -16,6 +16,7 @@ These principles decide whether a change belongs here; they win when they confli
    当出现明显更好的实现时，允许并鼓励破坏性更新。不得为了兼容旧 API、旧数据结构或旧行为而永久保留次优设计。
 4. **兼容成本不得污染核心**
    如果兼容旧版本会提高核心复杂度，则放弃兼容。必要的迁移成本应由版本升级、迁移工具或调用方承担，而不是由核心长期背负。
+   本项目只有单一用户：不为旧 API、旧数据或旧行为保留兼容层、迁移路径或弃用别名，直接删除或改写。
 5. **不为假想需求设计**
    不因为"未来可能需要"提前增加抽象。只有真实用例或已经出现的结构性问题，才有资格推动核心设计变化。
 6. **包边界表达真实职责**
@@ -64,8 +65,8 @@ and the permission modes.
   同一调用在重试、恢复、崩溃接管路径中至多执行一次。
 - State changes go through the store only; never mutate in memory and write back later.
   状态只经 store 变更，不得内存先改、事后补写。
-- History is append-only; compaction is the only path allowed to rewrite it.
-  历史只追加；压缩是唯一允许改写历史的路径。
+- History is append-only during execution; only compaction and explicit user-initiated rewind/edit may rewrite it.
+  执行期间历史只追加；只有压缩和用户显式发起的 rewind/edit 可以改写历史。
 - Declared tool definitions and instruction text are contracts: declared definitions never disappear or
   change, instruction text stays byte-stable, and prompt changes ship with assertion tests.
   已声明的工具定义与指令文本是契约：已声明定义不得消失或改写，指令保持字节稳定，提示词改动必须带断言测试。

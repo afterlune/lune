@@ -54,7 +54,9 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 }
 
 // ForkPausedTask clones a paused, nonterminal task checkpoint into a sibling
-// storage. The returned session remains paused until Recover is called.
+// session. The fork is created paused; opening its session runtime starts the
+// normal queue drain, which resumes it immediately when the cloned receipts
+// already answer the pending wait.
 func (c *Core) ForkPausedTask(ctx context.Context, sessionID string) (Session, error) {
 	if c == nil || ctx == nil || sessionID == "" {
 		return Session{}, errors.New("core, context, and session id are required")

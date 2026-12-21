@@ -23,7 +23,7 @@ var (
 	ErrTaskPaused                = agentruntime.ErrTaskPaused
 	ErrTurnNotFound              = errors.New("execution id does not exist in this session")
 	ErrQueuedTurnStarted         = errors.New("queued turn has already started")
-	ErrWorkspaceIdentityMismatch = errors.New("workspace directory was replaced; run `lune resume --rebind <session-id> -C <workspace>` to clear previous approvals, path grants, and cached context before continuing")
+	ErrWorkspaceIdentityMismatch = errors.New("workspace directory was replaced; rebind the session to clear previous approvals, path grants, and cached context before continuing")
 )
 
 // TaskPausedError identifies a resumable task pause and its optional budget cause.
@@ -149,21 +149,7 @@ type storedTurnRequest struct {
 	Resume                 bool                       `json:"resume,omitempty"`
 }
 
-// ErrIncompatibleTurnState identifies durable turns written with removed
-// extension-specific request fields. They cannot be migrated without guessing
-// whether an old Plan turn was authorized to write or use the network.
-var ErrIncompatibleTurnState = errors.New("incompatible queued turn state; discard it and submit a new turn")
-
 func decodeStoredTurnRequest(raw json.RawMessage) (storedTurnRequest, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return storedTurnRequest{}, err
-	}
-	for _, legacy := range []string{"plan_mode", "plan_authorization"} {
-		if _, exists := fields[legacy]; exists {
-			return storedTurnRequest{}, fmt.Errorf("%w: removed field %q", ErrIncompatibleTurnState, legacy)
-		}
-	}
 	var request storedTurnRequest
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return storedTurnRequest{}, err
@@ -611,17 +597,6 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 		return TurnResult{}, err
 	}
 	hub := r.core.eventHub(r.sessionID)
-	var brokerSub storage.EventSubscription
-	var brokerChanged <-chan struct{}
-	if r.core.eventBroker != nil {
-		var subErr error
-		brokerSub, subErr = r.core.eventBroker.Subscribe(ctx, r.sessionID)
-		if subErr != nil {
-			return TurnResult{}, subErr
-		}
-		defer func() { _ = brokerSub.Close() }()
-		brokerChanged = brokerSub.Changed()
-	}
 	r.core.scheduleQueueDrain(r.sessionID)
 	for {
 		changed := hub.changeChannel()
@@ -677,10 +652,6 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 		}
 		select {
 		case <-changed:
-		case _, ok := <-brokerChanged:
-			if !ok {
-				brokerChanged = nil
-			}
 		case <-ctx.Done():
 			return TurnResult{}, ctx.Err()
 		}

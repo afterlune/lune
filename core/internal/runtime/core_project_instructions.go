@@ -10,10 +10,6 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-func (c *Core) initialProjectInstructions(ctx context.Context) ([]agentgraph.ProjectInstruction, error) {
-	return c.initialProjectInstructionsForTask(ctx, "", "")
-}
-
 func (c *Core) initialProjectInstructionsForTask(ctx context.Context, sessionID, executionID string) ([]agentgraph.ProjectInstruction, error) {
 	if c == nil || c.instructionProvider == nil {
 		return nil, nil

@@ -109,25 +109,46 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil || len(forkInputs) != 1 || string(forkInputs[0].Payload) != string(answer) {
 		t.Fatalf("forked continuation receipts = %#v, error=%v", forkInputs, err)
 	}
-	forkRuntime, err := client.OpenSessionRuntime(ctx, fork.ID)
+	// Inspect the pending work through a read-only handle so asserting on it
+	// cannot race the queue drain that a normal open schedules.
+	forkInspector, err := client.OpenSessionRuntimeReadOnly(ctx, fork.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var forkQuestion ExternalWaitInfo
-	for _, request := range mustPendingRequests(t, forkRuntime, ctx) {
+	for _, request := range mustPendingRequests(t, forkInspector, ctx) {
 		if request.ExternalWait != nil {
 			forkQuestion = *request.ExternalWait
 		}
 	}
+	if err := forkInspector.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if forkQuestion.RunID != forkRunID || forkQuestion.ExecutionID != forkExecutionID || forkQuestion.InvocationID != sourceQuestion.InvocationID || forkQuestion.CallID != sourceQuestion.CallID {
 		t.Fatalf("fork question identity = %#v, source = %#v", forkQuestion, sourceQuestion)
 	}
-	if _, err := forkRuntime.Recover(ctx); err != nil {
-		t.Fatalf("recover fork: %v", err)
+
+	// The fork carries the durable answer, so opening its runtime schedules a
+	// drain that resumes the turn without an explicit Recover. Wait for the
+	// auto-resumed turn instead of racing it.
+	forkRuntime, err := client.OpenSessionRuntime(ctx, fork.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	forkResult, err := forkRuntime.WaitTurn(ctx, forkExecutionID)
-	if err != nil || forkResult.Status != TaskCompleted {
-		t.Fatalf("fork result = %#v, error=%v", forkResult, err)
+	deadline = time.Now().Add(5 * time.Second)
+	var forkResult TaskResult
+	for {
+		forkResult, err = forkRuntime.WaitTurn(ctx, forkExecutionID)
+		if err != nil {
+			t.Fatalf("wait for auto-resumed fork: %v", err)
+		}
+		if forkResult.Status == TaskCompleted {
+			break
+		}
+		if forkResult.Status != TaskPaused || time.Now().After(deadline) {
+			t.Fatalf("fork result = %#v, want completion after auto-resume", forkResult)
+		}
+		time.Sleep(time.Millisecond)
 	}
 	if _, err := sourceRuntime.Recover(ctx); err != nil {
 		t.Fatalf("recover source: %v", err)

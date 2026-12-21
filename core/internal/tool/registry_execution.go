@@ -292,11 +292,14 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			return model.InputFunctionCallOutput{}, suspendCopy
 		}
 		if result.Details == nil {
-			output := result.Text()
-			if len(output) > 128*1024 {
-				output = strings.ToValidUTF8(output[:128*1024], "") + "\n[Output truncated]"
+			details := &publictool.ExecutionDetails{Output: result.Text()}
+			if len(details.Output) > 128*1024 {
+				kept, _ := publictool.TruncateOutput(details.Output, publictool.OutputLimit{MaxBytes: 128 * 1024}, false)
+				details.Output = kept + "\n[Output truncated]"
+				details.Truncated = true
+				details.OriginalBytes = len(result.Text())
 			}
-			result.Details = &publictool.ExecutionDetails{Output: output}
+			result.Details = details
 		}
 		callOutput, truncated, origBytes := toolCallOutput(execCtx, call.CallID, result, skipBudget)
 		if truncated && !result.Details.Truncated {

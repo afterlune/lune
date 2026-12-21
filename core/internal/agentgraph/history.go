@@ -77,16 +77,6 @@ func ensureTranscript(state *State) {
 	state.Transcript = *model.NewResponseInputItems(state.History.Items...)
 }
 
-func cloneResponseInput(input *model.ResponseInput) *model.ResponseInput {
-	if input == nil {
-		return nil
-	}
-	if input.Text != nil {
-		return model.NewResponseInputText(*input.Text)
-	}
-	return model.NewResponseInputItems(input.Items...)
-}
-
 func responseFunctionCalls(items []model.ResponseOutputItem) []model.OutputFunctionCall {
 	calls := make([]model.OutputFunctionCall, 0)
 	for _, item := range items {

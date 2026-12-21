@@ -18,7 +18,7 @@ func TestExtensionSetReportsOwners(t *testing.T) {
 	for _, entry := range set.entries() {
 		owners[entry.Slot] = entry.Owner
 	}
-	for _, slot := range []string{"storage.lease", "storage.broker", "context.compactor"} {
+	for _, slot := range []string{"storage.lease", "context.compactor"} {
 		if owners[slot] != "default" {
 			t.Fatalf("%s owner = %q, want default", slot, owners[slot])
 		}

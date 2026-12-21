@@ -61,7 +61,7 @@ func (m *tuiModel) flushStreamTextEntry() {
 	}
 	m.beginRoundIfNeeded()
 	m.entries = append(m.entries, TranscriptEntry{
-		ID:                 fmt.Sprintf("asst-%d", time.Now().UnixNano()),
+		ID:                 m.nextEntryID("asst"),
 		ExecutionID:        m.run.runningExecution,
 		Kind:               KindAssistant,
 		Text:               text,
@@ -258,7 +258,7 @@ func (m *tuiModel) upsertAssistantSegment(executionID, id, text string, turnDur 
 		return
 	}
 	if id == "" {
-		id = fmt.Sprintf("asst-%d", time.Now().UnixNano())
+		id = m.nextEntryID("asst")
 	}
 	m.insertExecutionEntry(TranscriptEntry{ID: id, ExecutionID: executionID, Kind: KindAssistant, Text: trimmed, TurnDuration: turnDur, Timestamp: time.Now()})
 	m.view.invalidateContent()
@@ -290,7 +290,7 @@ func (m *tuiModel) upsertPlanEntry(executionID, text string, entryIDs ...string)
 		}
 	}
 	if entryID == "" {
-		entryID = fmt.Sprintf("plan-%d", time.Now().UnixNano())
+		entryID = m.nextEntryID("plan")
 	}
 	m.insertExecutionEntry(TranscriptEntry{ID: entryID, ExecutionID: executionID, Kind: KindPlan, Text: trimmed, Timestamp: time.Now()})
 	m.view.invalidateContent()

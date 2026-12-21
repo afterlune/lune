@@ -44,7 +44,7 @@ Builds use the Go version in `go.mod` (1.27.5). `core` is a minimal microkernel 
 
 Run `lune resume` or type `/resume` in the TUI. Press **← / →** to switch between the current directory and all known workspaces. Search by title, path, or ID, then press **Enter** to continue in the original workspace with its saved permissions.
 
-Use `lune resume --all` to start in the all-directory view. In the line CLI, use `/resume --all` to list sessions and `/resume --all <id-or-prefix>` to open one. [中文说明](docs/resume.zh-CN.md)
+Use `lune resume --all` to start in the all-directory view. In the line CLI, use `/resume --all` to list sessions and `/resume --all <id-or-prefix>` to open one.
 
 ## Security
 

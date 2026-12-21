@@ -1,6 +1,8 @@
 /.codex/
 /.idea/
 /.tmp-go-cache/
+/.gocache/
+/.gotest-cache/
 /config.json
 /.env
 /deploy/lune-runtime.config.json

@@ -141,9 +141,6 @@ func run(args []string) error {
 	}
 	effectiveStateDir := *stateDir
 	if *workspace != "" {
-		if err := codingworkspace.CheckNoLegacyWorkspaceState(*workspace); err != nil {
-			return err
-		}
 		effectiveStateDir, err = codingworkspace.StateDir(*workspace)
 		if err != nil {
 			return err

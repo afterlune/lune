@@ -3,13 +3,11 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	publicmodel "github.com/afterlune/lune/core/model"
-	"github.com/afterlune/lune/core/storage"
 )
 
 func TestInterruptedInputsSurviveEditReplayAndRestart(t *testing.T) {
@@ -102,39 +100,6 @@ func TestInterruptedInputsSurviveEditReplayAndRestart(t *testing.T) {
 		if strings.Count(history, "original request") != 1 || strings.Count(history, "keep my data") != 1 || strings.Contains(history, "obsolete input") || strings.Contains(history, "withdrawn input") || strings.Index(history, "original request") > strings.Index(history, "keep my data") {
 			t.Fatalf("wrong conversation: %s", history)
 		}
-	}
-}
-
-type failedControl struct{ storage.ControlChannel }
-
-func (failedControl) PublishControl(context.Context, storage.ControlSignal) error {
-	return errors.New("publish failed")
-}
-
-func TestInterruptPublishFailureIsReported(t *testing.T) {
-	ctx := context.Background()
-	provider := &barrierHostProvider{entered: make(chan string, 1), release: make(chan struct{}, 1)}
-	c := newProgrammaticCore(t, provider)
-	saved, err := c.CreateSession(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt, err := c.OpenSessionRuntime(ctx, saved.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "remote")}, StartIfIdle)
-	if err != nil {
-		t.Fatal(err)
-	}
-	receiveProviderInput(t, provider.entered)
-	remote := &Core{sessions: c.sessions, controlChannel: failedControl{}}
-	if ok, err := remote.interruptExecution(ctx, saved.ID, sub.ExecutionID); ok || err == nil {
-		t.Fatalf("remote interrupt: %t %v", ok, err)
-	}
-	provider.release <- struct{}{}
-	if result, err := rt.WaitTurn(ctx, sub.ExecutionID); err != nil || result.Status != TaskCompleted {
-		t.Fatalf("local task: %v %v", result, err)
 	}
 }
 

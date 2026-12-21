@@ -124,13 +124,13 @@ func TestCompleteCoreProposedPlanOpensPlanReview(t *testing.T) {
 	}
 }
 
-func TestCompatProposedPlanFinalizationHidesEndMarker(t *testing.T) {
-	m := newTUIModel(nil, nil, "compat-plan")
-	m.run.currentStreamText = "Before.\n<proposed_plan>## Steps\n1. Inspect<proposed_plan_end/>\nAfter."
-	m.finalizeTurnOutput("## Steps\n1. Inspect", nil, "exec-compat-plan")
+func TestProposedPlanFinalizationHidesEndMarker(t *testing.T) {
+	m := newTUIModel(nil, nil, "plan")
+	m.run.currentStreamText = "Before.\n<proposed_plan>## Steps\n1. Inspect</proposed_plan>\nAfter."
+	m.finalizeTurnOutput("## Steps\n1. Inspect", nil, "exec-plan")
 
 	if m.activePlanReview == nil || m.activePlanReview.Text != "## Steps\n1. Inspect" {
-		t.Fatalf("expected compatibility plan review, got %#v", m.activePlanReview)
+		t.Fatalf("expected plan review, got %#v", m.activePlanReview)
 	}
 	if len(m.entries) != 3 || m.entries[0].Kind != KindAssistant || m.entries[0].Text != "Before." ||
 		m.entries[1].Kind != KindPlan || m.entries[1].Text != "## Steps\n1. Inspect" ||
@@ -138,14 +138,14 @@ func TestCompatProposedPlanFinalizationHidesEndMarker(t *testing.T) {
 		t.Fatalf("plan and surrounding text were not ordered around the plan panel: %#v", m.entries)
 	}
 	for _, entry := range m.entries {
-		if strings.Contains(entry.Text, "proposed_plan_end") || strings.Contains(entry.Text, "<proposed_plan>") {
+		if strings.Contains(entry.Text, "proposed_plan") {
 			t.Fatalf("plan marker leaked into transcript: %#v", m.entries)
 		}
 	}
 
 	// A repeated finalization must update the three existing blocks in place.
-	m.run.currentStreamText = "Before.\n<proposed_plan>## Steps\n1. Inspect<proposed_plan_end/>\nAfter."
-	m.finalizeTurnOutput("## Steps\n1. Inspect", nil, "exec-compat-plan")
+	m.run.currentStreamText = "Before.\n<proposed_plan>## Steps\n1. Inspect</proposed_plan>\nAfter."
+	m.finalizeTurnOutput("## Steps\n1. Inspect", nil, "exec-plan")
 	if len(m.entries) != 3 || m.entries[2].Text != "After." {
 		t.Fatalf("repeated plan finalization duplicated transcript blocks: %#v", m.entries)
 	}
@@ -221,14 +221,14 @@ func TestLiveProposedPlanStaysVisibleWhenClosingTagArrives(t *testing.T) {
 
 	for _, stream := range []string{
 		"Intro.\n## Section <proposed_plan>\n## Steps\n1. Fin",
-		"Intro.\n## Section <proposed_plan>\n## Steps\n1. Finish\n<proposed_plan_end/>\nAfter.",
+		"Intro.\n## Section <proposed_plan>\n## Steps\n1. Finish\n</proposed_plan>\nAfter.",
 	} {
 		m.run.resetStream()
 		m.run.appendStreamDelta(stream)
 		m.view.invalidateContent()
 		m.refreshViewportContent()
 		view := ansi.Strip(m.view.liveContent)
-		if !strings.Contains(view, "Proposed Plan") || !strings.Contains(view, "Steps") || !strings.Contains(view, "1. Fin") || strings.Contains(view, "proposed_plan_end") {
+		if !strings.Contains(view, "Proposed Plan") || !strings.Contains(view, "Steps") || !strings.Contains(view, "1. Fin") || strings.Contains(view, "proposed_plan") {
 			t.Fatalf("live plan disappeared while the stream reached a complete block:\n%s", view)
 		}
 		if strings.HasSuffix(stream, "After.") && strings.Index(view, "Proposed Plan") >= strings.Index(view, "After.") {

@@ -226,9 +226,6 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		return core.Workspace{}, nil, errWebConfigRequired
 	}
 
-	if err := codingworkspace.CheckNoLegacyWorkspaceState(canonical); err != nil {
-		return core.Workspace{}, nil, err
-	}
 	stateDir, err := codingworkspace.StateDir(canonical)
 	if err != nil {
 		return core.Workspace{}, nil, err

@@ -10,8 +10,8 @@ import (
 	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/lune/core/storage"
 	publicmodel "github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/storage"
 )
 
 // ExternalWaitInfo describes a durable tool suspension awaiting an external
@@ -231,14 +231,6 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 			return fmt.Errorf("resume external wait: %w", err)
 		}
 		return nil
-	}
-	if c.controlChannel != nil {
-		if pubErr := c.controlChannel.PublishControl(ctx, storage.ControlSignal{
-			Kind:      storage.ControlWakeQueue,
-			SessionID: sessionID,
-		}); pubErr != nil {
-			c.logger.Warn("publish external wait queue wakeup", "session_id", sessionID, "wait_id", waitID, "error", pubErr)
-		}
 	}
 	c.scheduleQueueDrain(sessionID)
 	return nil

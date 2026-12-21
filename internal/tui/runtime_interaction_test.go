@@ -309,7 +309,7 @@ func TestTurnCompletionEventAndWaiterDeduplicate(t *testing.T) {
 
 func TestPlanCompletionEventDefersFinalizationUntilWaiterResult(t *testing.T) {
 	const executionID = "exec-plan-completion"
-	response := json.RawMessage(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Before.\n<proposed_plan>## Steps\n1. Inspect<proposed_plan_end/>\nAfter."}]}]}`)
+	response := json.RawMessage(`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Before.\n<proposed_plan>## Steps\n1. Inspect</proposed_plan>\nAfter."}]}]}`)
 	m := newTUIModel(nil, nil, "test-sess")
 	m.run.running = true
 	m.run.runningExecution = executionID

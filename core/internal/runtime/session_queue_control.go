@@ -14,18 +14,10 @@ import (
 var errExecutionInterrupted = errors.New("execution interrupted")
 
 func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID string) (bool, error) {
-	return c.interruptExecutionMode(ctx, sessionID, executionID, true)
-}
-
-func (c *Core) interruptExecutionMode(ctx context.Context, sessionID, executionID string, forward bool) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	c.mu.Lock()
-	if !forward && c.sessionLocks[sessionID] == nil {
-		c.mu.Unlock()
-		return false, nil
-	}
 	if interrupted, finishing := c.finishingExecutions[executionID]; finishing {
 		state := c.activeTasks[sessionID]
 		accepted := state.ExecutionID == executionID && interrupted
@@ -56,7 +48,7 @@ func (c *Core) interruptExecutionMode(ctx context.Context, sessionID, executionI
 	if queued.Status == storage.QueuedTurnActive {
 		return c.interruptClaimedLocked(ctx, sessionID, executionID)
 	}
-	if !forward || queued.Status != storage.QueuedTurnQueued {
+	if queued.Status != storage.QueuedTurnQueued {
 		c.mu.Unlock()
 		return false, nil
 	}
@@ -107,11 +99,7 @@ func (c *Core) interruptClaimedLocked(ctx context.Context, sessionID, executionI
 	if local {
 		return true, nil
 	}
-	if c.controlChannel == nil {
-		return false, errors.New("remote interrupt requires a control channel")
-	}
-	err := c.controlChannel.PublishControl(ctx, storage.ControlSignal{Kind: storage.ControlInterrupt, SessionID: sessionID, ExecutionID: executionID})
-	return err == nil, err
+	return false, errors.New("interrupt requires the Core instance that owns the session")
 }
 
 func (c *Core) takeInterruptRequest(executionID string) bool {

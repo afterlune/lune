@@ -305,14 +305,15 @@ func TestSessionsModalInteractions(t *testing.T) {
 		t.Fatalf("expected /resume without args to open modal")
 	}
 
-	// 8. Filter to "data" and press Enter to switch
-	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 'd', Text: "d"}))
+	// 8. Filter to "base" and press Enter to switch. Queries such as "data"
+	// also match the Windows temp workspace path (AppData\Local\Temp).
+	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 'b', Text: "b"}))
 	m = mod.(*tuiModel)
 	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 'a', Text: "a"}))
 	m = mod.(*tuiModel)
-	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 't', Text: "t"}))
+	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 's', Text: "s"}))
 	m = mod.(*tuiModel)
-	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 'a', Text: "a"}))
+	mod, _ = m.Update(tea.KeyPressMsg(tea.Key{Code: 'e', Text: "e"}))
 	m = mod.(*tuiModel)
 	if len(m.modals.sessions.filtered) != 1 || m.modals.sessions.filtered[0].ID != s3.ID {
 		t.Fatalf("expected filtered to match s3, got %d items", len(m.modals.sessions.filtered))

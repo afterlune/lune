@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/afterlune/lune/internal/settings"
 	core "github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/preset/coding"
 	"github.com/go-keyring/keyring"
 )
@@ -105,9 +105,8 @@ func prepareValidatedUserConfigWithKeyring(path string, document []byte, store p
 
 type userConfigPreflight struct {
 	environmentKeys map[string]string
-	defaulted       []byte
+	document        []byte
 	candidate       []byte
-	defaultsChanged bool
 }
 
 func preflightUserConfig(document []byte, store providerKeyring) (userConfigPreflight, error) {
@@ -115,33 +114,28 @@ func preflightUserConfig(document []byte, store providerKeyring) (userConfigPref
 	if err != nil {
 		return userConfigPreflight{}, err
 	}
-	defaulted, defaultsChanged, err := defaultResponsesServerCompaction(document)
-	if err != nil {
-		return userConfigPreflight{}, err
-	}
-	candidate, changed, err := revealConfigSecrets(defaulted, store, environmentKeys)
+	candidate, changed, err := revealConfigSecrets(document, store, environmentKeys)
 	if err != nil {
 		return userConfigPreflight{}, err
 	}
 	if !changed {
-		candidate = defaulted
+		candidate = document
 	}
 	return userConfigPreflight{
-		environmentKeys: environmentKeys, defaulted: defaulted,
-		candidate: candidate, defaultsChanged: defaultsChanged,
+		environmentKeys: environmentKeys, document: document,
+		candidate: candidate,
 	}, nil
 }
 
 func persistPreparedUserConfig(path string, preflight userConfigPreflight, store providerKeyring, diagnostics io.Writer) ([]byte, error) {
-	stored := preflight.defaulted
-	protection, err := protectConfigSecrets(preflight.defaulted, store)
+	stored := preflight.document
+	protection, err := protectConfigSecrets(preflight.document, store)
 	if err != nil {
 		return nil, err
 	}
-	writeConfig := preflight.defaultsChanged
+	writeConfig := protection.changed
 	if protection.changed {
 		stored = protection.document
-		writeConfig = true
 	}
 	if writeConfig {
 		if err := writeUserConfig(path, stored); err != nil {
@@ -168,44 +162,6 @@ func persistPreparedUserConfig(path string, preflight userConfigPreflight, store
 		return revealed, nil
 	}
 	return stored, nil
-}
-
-// defaultResponsesServerCompaction enables provider compaction for existing
-// Responses configs that predate the option. Explicit true and false values are
-// both preserved so users can still disable an incompatible endpoint.
-func defaultResponsesServerCompaction(document []byte) ([]byte, bool, error) {
-	defaulted, changed, err := mapConfigProviders(document, func(fields map[string]json.RawMessage) (bool, error) {
-		rawProtocol, ok := fields["protocol"]
-		if !ok {
-			return false, nil
-		}
-		var protocol string
-		if err := json.Unmarshal(rawProtocol, &protocol); err != nil {
-			return false, fmt.Errorf("read protocol: %w", err)
-		}
-		if protocol != "responses" {
-			return false, nil
-		}
-		if raw, exists := fields["serverCompaction"]; exists {
-			var configured *bool
-			if err := json.Unmarshal(raw, &configured); err != nil {
-				return false, fmt.Errorf("read serverCompaction: %w", err)
-			}
-			if configured != nil {
-				return false, nil
-			}
-		}
-		encoded, err := json.Marshal(true)
-		if err != nil {
-			return false, err
-		}
-		fields["serverCompaction"] = encoded
-		return true, nil
-	})
-	if err != nil || !changed {
-		return document, false, err
-	}
-	return defaulted, true, nil
 }
 
 // configProtectionHint explains what protects the keys on this platform.

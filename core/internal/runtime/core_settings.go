@@ -317,10 +317,6 @@ func (c *Core) ProjectAttachmentLimits() AttachmentLimits {
 	}
 }
 
-func (c *Core) normalizeSessionModelSettings(settings SessionSettings) (SessionSettings, error) {
-	return c.normalizeSessionModelSettingsWithCatalog(c.currentConfig().models, settings)
-}
-
 func validEffort(effort string) bool {
 	switch effort {
 	case "", model.ReasoningEffortNone, model.ReasoningEffortMinimal, model.ReasoningEffortLow,

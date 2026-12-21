@@ -50,7 +50,7 @@ func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
 	}
 	if m.run.currentStreamText != "" {
 		m.entries = append(m.entries, TranscriptEntry{
-			ID:        fmt.Sprintf("asst-%d", time.Now().UnixNano()),
+			ID:        m.nextEntryID("asst"),
 			Kind:      KindAssistant,
 			Text:      m.run.currentStreamText,
 			Timestamp: time.Now(),

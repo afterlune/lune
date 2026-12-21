@@ -334,10 +334,6 @@ func RunGit(ctx context.Context, directory string, args ...string) ([]byte, erro
 	return out, nil
 }
 
-func runGit(ctx context.Context, directory string, args ...string) ([]byte, error) {
-	return RunGit(ctx, directory, args...)
-}
-
 type boundedGitOutput struct {
 	mu       sync.Mutex
 	buffer   bytes.Buffer

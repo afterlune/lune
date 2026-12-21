@@ -83,8 +83,8 @@ func TestEnvironmentConfigKeepsKeysInMemoryWithoutKeyring(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if strings.Contains(string(stored), "env-secret-marker") || !strings.Contains(string(stored), variable) || !strings.Contains(string(stored), "serverCompaction") {
-				t.Fatal("config migration failed to retain only the environment reference")
+			if strings.Contains(string(stored), "env-secret-marker") || !strings.Contains(string(stored), variable) {
+				t.Fatal("stored config should retain only the environment reference")
 			}
 			// A later process resolves a fresh value without rewriting the reference.
 			t.Setenv(variable, "rotated-env-secret")

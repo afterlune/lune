@@ -1,21 +1,14 @@
 package rpcserver
 
 import (
-	"strings"
-
 	core "github.com/afterlune/lune/core"
 )
 
-// resolveAnalysisMetadata restores the durable link for new sessions and
-// validates legacy fields supplied by older clients. Sessions created before
-// analysis metadata was persisted remain readable through the legacy shape.
+// resolveAnalysisMetadata returns the durable analysis link and rejects
+// request fields that disagree with it.
 func resolveAnalysisMetadata(saved core.Session, kind string, requested core.AnalysisMetadata) (core.AnalysisMetadata, bool, *rpcError) {
 	if saved.Analysis == nil {
-		if strings.TrimSpace(requested.SourceSessionID) == "" || len(requested.EvidenceDigest) != 64 {
-			return core.AnalysisMetadata{}, false, &rpcError{Code: -32602, Message: "session has no saved analysis link; sourceSessionId and evidence digest are required"}
-		}
-		requested.Kind = kind
-		return requested, false, nil
+		return core.AnalysisMetadata{}, false, &rpcError{Code: -32602, Message: "session has no saved analysis link"}
 	}
 	metadata := *saved.Analysis
 	if metadata.Kind != kind {

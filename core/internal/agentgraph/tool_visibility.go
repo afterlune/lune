@@ -72,11 +72,6 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 	return runtimepermission.ToolAvailable
 }
 
-func (a *Agent) visibleTools(ctx context.Context, state State, permissionMode string) ([]model.ResponseTool, []string, error) {
-	visible, _, names, err := a.computeRequestTools(ctx, state, permissionMode, false)
-	return visible, names, err
-}
-
 func (a *Agent) requestTools(ctx context.Context, state State, permissionMode string, appendOnly bool) ([]model.ResponseTool, []string, error) {
 	visible, topLevel, names, err := a.computeRequestTools(ctx, state, permissionMode, appendOnly)
 	if err != nil {

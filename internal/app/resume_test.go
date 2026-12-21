@@ -363,22 +363,3 @@ func TestResumeRebindCommandRecoversRecreatedWorkspace(t *testing.T) {
 		_ = runtime.Close(ctx)
 	}
 }
-
-func TestLegacyWorkspaceStateIsRejected(t *testing.T) {
-	writeUserProjectConfigForTest(t, `{"models":{"providers":{"host":{"protocol":"responses","baseURL":"http://127.0.0.1:1","apiKey":"test"}},"profiles":{"primary":{"provider":"host","model":"test"}},"defaultProfile":"primary"},"runtime":{}}`)
-	ws := t.TempDir()
-	legacyDir := filepath.Join(ws, ".lune")
-	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(legacyDir, "lune.db"), []byte("legacy"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := newCore(ws)
-	if err == nil || !strings.Contains(err.Error(), "legacy workspace state") {
-		t.Fatalf("expected legacy workspace state error, got %v", err)
-	}
-	if strings.Contains(strings.ToLower(err.Error()), "lune migrate") {
-		t.Fatalf("error must not mention lune migrate: %v", err)
-	}
-}

@@ -808,8 +808,6 @@ func renderMarkdownTable(headerLine string, rowLines []string, width int, th Pal
 const (
 	proposedPlanOpenTag  = "<proposed_plan>"
 	proposedPlanCloseTag = "</proposed_plan>"
-	// Keep the live renderer aligned with Core's observed provider alias.
-	proposedPlanCompatCloseTag = "<proposed_plan_end/>"
 )
 
 var planTagPatterns = [...]struct {
@@ -818,7 +816,6 @@ var planTagPatterns = [...]struct {
 }{
 	{proposedPlanOpenTag, true},
 	{proposedPlanCloseTag, false},
-	{proposedPlanCompatCloseTag, false},
 }
 
 // ProposedPlanStream is the live rendering split for an assistant response.

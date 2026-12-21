@@ -55,13 +55,6 @@ func check(dir string) error {
 	if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	for _, name := range []string{"sessions.db", "checkpoints-v10.db", "executions-v3.db", "executions-v2.db"} {
-		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.Size() > 0 {
-			return ErrUnsupportedFormat
-		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
 	return writeMarker(dir)
 }
 

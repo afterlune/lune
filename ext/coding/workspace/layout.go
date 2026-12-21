@@ -13,18 +13,6 @@ import (
 
 const maxWorkspaceSlugLen = 40
 
-var legacyWorkspaceEntries = []string{
-	"lune.db",
-	"sessions.db",
-	"execution-format",
-	"executions-v3.db",
-	"executions-v2.db",
-	"checkpoints-v10.db",
-	"mcp-enabled.json",
-	"a2a",
-	"plans",
-}
-
 // UserDataDir returns the user-level Lune data directory (~/.lune).
 func UserDataDir() (string, error) {
 	home, err := os.UserHomeDir()
@@ -74,26 +62,6 @@ func stateDirFor(root, canonical string) string {
 	hashHex := hex.EncodeToString(sum[:8])
 	slug := strings.ToLower(sanitizeWorkspaceSlug(filepath.Base(canonical)))
 	return filepath.Join(root, slug+"-"+hashHex)
-}
-
-// CheckNoLegacyWorkspaceState fails closed when legacy runtime state exists
-// under <workspace>/.lune/. Project configuration files under .lune/ are
-// allowed and ignored by this check.
-func CheckNoLegacyWorkspaceState(workspace string) error {
-	canonical, err := CanonicalPath(workspace)
-	if err != nil {
-		return fmt.Errorf("resolve workspace path: %w", err)
-	}
-	legacyDir := filepath.Join(canonical, ".lune")
-	for _, name := range legacyWorkspaceEntries {
-		target := filepath.Join(legacyDir, name)
-		if _, err := os.Lstat(target); err == nil {
-			return fmt.Errorf("legacy workspace state found at %s; workspace runtime state now lives under ~/.lune/workspaces and legacy state is not supported or migrated — remove or archive %s before continuing", target, target)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("inspect legacy workspace state at %s: %w", target, err)
-		}
-	}
-	return nil
 }
 
 func sanitizeWorkspaceSlug(base string) string {

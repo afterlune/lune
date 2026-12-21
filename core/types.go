@@ -173,13 +173,8 @@ type ResponseTextFormat = publicmodel.ResponseTextFormat
 type SessionApproval = publictool.SessionApproval
 type SessionStore = storage.SessionStore
 type GraphStore = storage.GraphStore
-type EventBroker = storage.EventBroker
-type EventSubscription = storage.EventSubscription
 type LeaseGuard = storage.LeaseGuard
 type Lease = storage.Lease
-type ControlChannel = storage.ControlChannel
-type ControlSignal = storage.ControlSignal
-type ControlSignalKind = storage.ControlSignalKind
 type PermissionDecisionKind = publictool.PermissionDecisionKind
 type PermissionEvaluation = publictool.PermissionEvaluation
 type PermissionVerdict = publictool.PermissionVerdict
@@ -194,11 +189,6 @@ const (
 	TextFormatText       = publicmodel.TextFormatText
 	TextFormatJSONObject = publicmodel.TextFormatJSONObject
 	TextFormatJSONSchema = publicmodel.TextFormatJSONSchema
-)
-
-const (
-	ControlInterrupt = storage.ControlInterrupt
-	ControlWakeQueue = storage.ControlWakeQueue
 )
 
 const (
@@ -264,9 +254,7 @@ type Config struct {
 	MaxConcurrentCallbacks    int
 	SessionStore              storage.SessionStore
 	GraphStore                storage.GraphStore
-	EventBroker               storage.EventBroker
 	LeaseGuard                storage.LeaseGuard
-	ControlChannel            storage.ControlChannel
 	PermissionPolicy          publictool.PermissionPolicy
 	PermissionProvider        profiles.Provider
 	ToolInterceptors          []publictool.Interceptor
