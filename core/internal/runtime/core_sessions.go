@@ -48,9 +48,15 @@ func (c *Core) createLinkedSession(ctx context.Context, history json.RawMessage,
 	if hasProviderContinuation(history) {
 		return Session{}, errors.New("session history cannot contain provider continuation state")
 	}
-	id, err := newID()
-	if err != nil {
-		return Session{}, err
+	var id string
+	if link != nil {
+		id = link.SessionID
+	} else {
+		var err error
+		id, err = newID()
+		if err != nil {
+			return Session{}, err
+		}
 	}
 	wsID, err := c.observedWorkspaceIdentity()
 	if err != nil {
@@ -190,29 +196,17 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		}
 	}
 	// Remove the session row last so interrupted cleanup can be retried.
-	if _, err := c.GetSession(ctx, sessionID); err != nil {
+	if saved, err := c.GetSession(ctx, sessionID); err != nil {
 		return err
+	} else if saved.Delegation != nil {
+		return errManagedChild
 	}
 	queuedTurns, err := c.sessions.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	parentID := c.runtime.CheckpointID(sessionID)
-	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return fmt.Errorf("delete task checkpoint for session %q: %w", sessionID, err)
-	}
-	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
+	if err := c.removeSessionData(ctx, sessionID); err != nil {
 		return err
-	}
-	if err := c.sessions.DeleteResumeInputs(ctx, sessionID, parentID); err != nil {
-		return err
-	}
-	deleted, err := c.sessions.Delete(ctx, sessionID, c.workspace)
-	if err != nil {
-		return err
-	}
-	if !deleted {
-		return fmt.Errorf("session %q does not exist in workspace", sessionID)
 	}
 	for _, queued := range queuedTurns {
 		if waiter := c.turnWaiters[queued.ExecutionID]; waiter != nil {
@@ -398,4 +392,28 @@ func (c *Core) setSessionConversation(ctx context.Context, id string, transcript
 		}
 	}
 	return c.sessions.UpdateConversation(ctx, id, c.workspace, transcriptJSON, contextJSON, contextKeyToSave, agentContext)
+}
+
+func (c *Core) removeSessionData(ctx context.Context, sessionID string) error {
+	if err := c.cleanupChildren(ctx, sessionID); err != nil {
+		return err
+	}
+	parentID := c.runtime.CheckpointID(sessionID)
+	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return fmt.Errorf("delete task checkpoint for session %q: %w", sessionID, err)
+	}
+	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
+		return err
+	}
+	if err := c.sessions.DeleteResumeInputs(ctx, sessionID, parentID); err != nil {
+		return err
+	}
+	deleted, err := c.sessions.Delete(ctx, sessionID, c.workspace)
+	if err != nil {
+		return err
+	}
+	if !deleted {
+		return fmt.Errorf("session %q does not exist in workspace", sessionID)
+	}
+	return nil
 }

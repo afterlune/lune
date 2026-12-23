@@ -26,6 +26,11 @@ func WithLeaseEpoch(ctx context.Context, epoch int64) context.Context {
 	return context.WithValue(ctx, leaseEpochContextKey{}, epoch)
 }
 
+// WithoutLeaseEpoch keeps cancellation while switching to a different session owner.
+func WithoutLeaseEpoch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, leaseEpochContextKey{}, int64(0))
+}
+
 // LeaseEpochFromContext extracts any fencing epoch attached to ctx.
 func LeaseEpochFromContext(ctx context.Context) (int64, bool) {
 	if ctx == nil {

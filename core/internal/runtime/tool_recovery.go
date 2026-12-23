@@ -131,6 +131,15 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		}
 		return c.runAndSaveToolCall(attemptCtx, record, execute)
 	case storage.ToolInvocationRunning:
+		if link, err := c.runningChild(ctx, record); err != nil {
+			return model.InputFunctionCallOutput{}, err
+		} else if link != nil {
+			attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
+			if err != nil {
+				return model.InputFunctionCallOutput{}, err
+			}
+			return c.runAndSaveToolCall(attemptCtx, record, execute)
+		}
 		if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
@@ -189,6 +198,19 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 		return errors.New("core, context, session id, and invocation id are required")
 	}
 	record, err := c.sessions.GetToolInvocationForSession(ctx, sessionID, invocationID)
+	if errors.Is(err, storage.ErrNotFound) {
+		requests, lookupErr := c.pendingToolRecoveries(ctx, sessionID)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		for _, req := range requests {
+			if req.InvocationID == invocationID && req.owner != sessionID {
+				return c.withSessionLock(req.owner, func() error {
+					return c.resolveToolRecovery(storage.WithoutLeaseEpoch(ctx), req.owner, invocationID, decision)
+				})
+			}
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -226,18 +248,39 @@ func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]T
 	if err != nil || !found || pendingState.ExecutionID == "" {
 		return nil, err
 	}
-	invocations, err := c.sessions.PendingToolInvocations(ctx, sessionID, pendingState.ExecutionID)
+	return c.executionRecoveries(ctx, sessionID, pendingState.ExecutionID, "")
+}
+
+// Inspect the entire delegation tree before re-entering any tool. A running
+// delegate with a durable link can be joined, but its writes still need an
+// explicit decision if their receipts are missing.
+func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, agentID string) ([]ToolRecoveryRequest, error) {
+	invocations, err := c.sessions.PendingToolInvocations(ctx, sessionID, executionID)
 	if err != nil {
 		return nil, err
 	}
 	requests := make([]ToolRecoveryRequest, 0, len(invocations))
 	for _, record := range invocations {
+		if link, err := c.runningChild(ctx, record); err != nil {
+			return nil, err
+		} else if link != nil {
+			childRequests, err := c.executionRecoveries(storage.WithoutLeaseEpoch(ctx), link.SessionID, link.ExecutionID, link.AgentID)
+			if err != nil {
+				return nil, err
+			}
+			requests = append(requests, childRequests...)
+			continue
+		}
 		if record.Status == storage.ToolInvocationRunning {
 			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 				return nil, err
 			}
 		}
+		if agentID != "" {
+			record.AgentID = agentID
+		}
 		requests = append(requests, ToolRecoveryRequest{
+			owner:        sessionID,
 			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
 			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
 			RetryAllowed: c.canRetryToolInvocation(ctx, record.Name, record.Arguments),
@@ -247,29 +290,12 @@ func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]T
 }
 
 func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskState TaskState) error {
-	invocations, err := c.sessions.PendingToolInvocations(ctx, sessionID, taskState.ExecutionID)
-	if err != nil {
+	requests, err := c.executionRecoveries(ctx, sessionID, taskState.ExecutionID, "")
+	if err != nil || len(requests) == 0 {
 		return err
 	}
-	var first *ToolRecoveryRequiredError
-	for _, record := range invocations {
-		if record.Status == storage.ToolInvocationRunning {
-			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
-				return err
-			}
-			record.Status = storage.ToolInvocationUnknown
-		}
-		identity := publictool.CallIdentity{
-			SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID,
-			RunID: record.RunID, AgentID: record.AgentID,
-		}
-		c.emitToolRecoveryRequired(ctx, identity, record)
-		if first == nil {
-			first = &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
-		}
+	for i := range requests {
+		c.emitWithContext(ctx, Event{Kind: EventToolRecoveryRequired, SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID, AgentID: requests[i].AgentID, ToolRecovery: &requests[i]})
 	}
-	if first != nil {
-		return first
-	}
-	return nil
+	return &ToolRecoveryRequiredError{InvocationID: requests[0].InvocationID}
 }

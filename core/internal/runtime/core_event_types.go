@@ -156,6 +156,7 @@ const (
 )
 
 type ToolRecoveryRequest struct {
+	owner        string
 	InvocationID string          `json:"invocationId"`
 	CallID       string          `json:"callId"`
 	AgentID      string          `json:"agentId"`

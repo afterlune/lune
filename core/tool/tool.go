@@ -33,7 +33,9 @@ type Metadata struct {
 	Category        Category
 	PermissionClass PermissionClass
 	ReadOnly        bool
-	// Delegates indicates a tool that waits on child turns sharing the runtime concurrency limit.
+	// Delegates yields the concurrency slot while waiting for a child. A tool
+	// using Core.RunChildTask may be re-entered to collect the same execution
+	// after recovery. Keep all side effects inside the managed child.
 	Delegates bool
 	// AlwaysVisible exposes the tool alongside the category selector. Permission
 	// checks still determine whether it is available.

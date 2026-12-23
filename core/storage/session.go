@@ -135,6 +135,8 @@ type DocumentStore interface {
 
 // SessionStore persists sessions, queues, resume inputs, tool idempotency
 // records, durable events, token budgets, and extension documents.
+// Latest and list queries exclude managed child snapshots (a non-null
+// delegation field). Get still resolves them by ID for the queue owner.
 type SessionStore interface {
 	CheckpointStore
 	DocumentStore

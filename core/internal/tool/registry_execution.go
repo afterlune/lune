@@ -263,6 +263,10 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 		r.logger.Info("tool execution started", "tool", call.Name, "call_id", call.CallID)
 		r.observeToolEvent(ToolEvent{Context: execCtx, CallID: call.CallID, InvocationID: identity.InvocationID, AttemptID: execIdentity.AttemptID, SessionID: identity.SessionID, TaskID: identity.TaskID, RunID: identity.RunID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Started: true})
 		result := r.runWithInterceptors(execCtx, registeredTool, call.CallID, call.Name, arguments, metadata)
+		var pause *ChildPause
+		if metadata.Delegates && errors.As(result.Err, &pause) {
+			return model.InputFunctionCallOutput{}, pause.Cause
+		}
 		duration := time.Since(started)
 		var suspendErr *publictool.SuspendError
 		if errors.As(result.Err, &suspendErr) {
@@ -452,6 +456,11 @@ func (r *Registry) CanExecuteWithoutApproval(ctx context.Context, call model.Out
 	}
 	return true
 }
+
+// ChildPause propagates a durable child pause without encoding it as tool output.
+type ChildPause struct{ Cause error }
+
+func (e *ChildPause) Error() string { return e.Cause.Error() }
 
 func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool, callID, name string, arguments json.RawMessage, metadata model.ToolMetadata) Result {
 	if metadata.Timeout > 0 {

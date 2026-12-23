@@ -162,16 +162,24 @@ type turnResult struct {
 }
 
 func (c *Core) OpenSessionRuntime(ctx context.Context, sessionID string) (_ *SessionRuntime, err error) {
-	return c.openSessionRuntime(ctx, sessionID, true)
+	return c.openSessionRuntime(ctx, sessionID, openAndDrain)
 }
 
 // OpenSessionRuntimeReadOnly opens a runtime handle for snapshots and
 // inspection without reconciling or starting queued turns.
 func (c *Core) OpenSessionRuntimeReadOnly(ctx context.Context, sessionID string) (_ *SessionRuntime, err error) {
-	return c.openSessionRuntime(ctx, sessionID, false)
+	return c.openSessionRuntime(ctx, sessionID, openReadOnly)
 }
 
-func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initialize bool) (_ *SessionRuntime, err error) {
+type openMode int
+
+const (
+	openReadOnly openMode = iota
+	openForResume
+	openAndDrain
+)
+
+func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode openMode) (_ *SessionRuntime, err error) {
 	if c == nil || ctx == nil || sessionID == "" {
 		return nil, errors.New("core, context, and session id are required")
 	}
@@ -190,6 +198,9 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 	saved, err := c.GetSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
+	}
+	if saved.Delegation != nil && ctx.Value(childKey{}) != *saved.Delegation {
+		return nil, errManagedChild
 	}
 	requiresRebind := false
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
@@ -210,7 +221,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 		c.removeEventHub(sessionID, hub)
 		return nil, err
 	}
-	reconcile := initialize && !requiresRebind && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID]
+	reconcile := mode != openReadOnly && !requiresRebind && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID]
 	c.mu.Unlock()
 	if reconcile {
 		if err := c.reconcileQueuedTurns(c.withSessionLeaseContext(ctx, sessionID), sessionID); err != nil {
@@ -224,7 +235,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, initial
 		c.removeEventHub(sessionID, hub)
 		return nil, errors.New("core is closed")
 	}
-	if initialize && !requiresRebind {
+	if mode == openAndDrain && !requiresRebind {
 		c.scheduleQueueDrain(sessionID)
 	}
 	keepSessionLock = true

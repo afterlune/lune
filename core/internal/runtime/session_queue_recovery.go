@@ -51,6 +51,12 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
+	if link := saved.Delegation; link != nil {
+		if ctx.Value(childKey{}) != *link {
+			return TurnSubmission{}, nil, errManagedChild
+		}
+		permissionLimit = PermissionMode(saved.Settings.PermissionMode)
+	}
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
 		return TurnSubmission{}, nil, err
 	}
@@ -297,6 +303,10 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 				c.emitWithContext(ctx, extra)
 			}
 		}
+	}
+	// A crash can leave the child index after the terminal parent commit.
+	if err := c.cleanupTerminalChildren(ctx, sessionID); err != nil {
+		return err
 	}
 	// A committed result may survive a crash that happened before checkpoint
 	// deletion. It cannot be resumed and should not block the next turn.

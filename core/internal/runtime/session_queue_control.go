@@ -226,6 +226,9 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 // Delete the checkpoint last. If cleanup fails the terminal result is the
 // durable receipt that tells recovery to retry cleanup instead of resuming.
 func (c *Core) cleanupDiscardedRun(ctx context.Context, sessionID, executionID string) error {
+	if err := c.cleanupChildren(ctx, sessionID); err != nil {
+		return err
+	}
 	parentID := c.runtime.CheckpointID(sessionID)
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
 		return err
@@ -256,6 +259,14 @@ func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executi
 		}
 		return stored, result.err
 	case <-ctx.Done():
+		// Shutdown cancels every active task independently. Turning that signal
+		// into an explicit interrupt would discard the child's checkpoint.
+		c.mu.RLock()
+		preserving := c.preserveOnClose
+		c.mu.RUnlock()
+		if preserving {
+			return TaskResult{}, ctx.Err()
+		}
 		runtime.Interrupt(context.WithoutCancel(ctx), executionID)
 		result := <-waiter
 		stored, storedErr := runtime.WaitTurn(context.Background(), executionID)

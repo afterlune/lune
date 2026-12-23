@@ -31,7 +31,9 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 	owned := false
 	defer func() {
 		c.mu.Lock()
-		c.eventHub(sessionID).setDrainError(drainErr)
+		if hub := c.existingEventHub(sessionID); hub != nil {
+			hub.setDrainError(drainErr)
+		}
 		if c.preserveOnClose && drainErr != nil {
 			c.shutdownDrainErr = errors.Join(c.shutdownDrainErr, drainErr)
 		}
@@ -271,6 +273,9 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 		return persistErr
 	} else {
 		c.notifyEventHub(queued.SessionID)
+		if err := c.cleanupTerminalChildren(ctx, queued.SessionID); err != nil {
+			c.logger.Warn("delete failed turn children", "error", err)
+		}
 		if cleanupErr := c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(ctx), queued.ExecutionID); cleanupErr != nil {
 			c.logger.Warn("delete failed execution token budget", "error", cleanupErr)
 		}

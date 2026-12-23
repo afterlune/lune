@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,6 +86,9 @@ func (s *Store) GetToolInvocationForSession(ctx context.Context, sessionID, invo
 		Scan(&invocation.RunID, &invocation.InvocationID, &invocation.SessionID, &invocation.ExecutionID, &invocation.AgentID, &invocation.CallID,
 			&invocation.Name, &arguments, &invocation.Status, &output, &updatedAt)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ToolInvocation{}, storage.ErrNotFound
+		}
 		return ToolInvocation{}, fmt.Errorf("load tool invocation for session: %w", err)
 	}
 	invocation.Arguments = append(json.RawMessage(nil), arguments...)

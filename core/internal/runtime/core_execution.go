@@ -27,7 +27,8 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	if c == nil || ctx == nil || sessionID == "" {
 		return TaskResult{}, errors.New("core, context, and session id are required")
 	}
-	runtime, err := c.OpenSessionRuntime(ctx, sessionID)
+	// Register the synchronous waiter before a drain can claim an answered wait.
+	runtime, err := c.openSessionRuntime(ctx, sessionID, openForResume)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -134,11 +135,8 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	ctx = publictool.WithNoInteractiveDecisions(ctx, taskOptions.NoInteractiveDecisions)
 	if resume {
 		if recoveryErr := c.checkToolRecovery(ctx, sessionID, taskState); recoveryErr != nil {
-			var required *ToolRecoveryRequiredError
-			if errors.As(recoveryErr, &required) {
-				return runOutcome{Status: TaskPaused, Err: recoveryErr}
-			}
-			return failedRun(recoveryErr)
+			// A failed ledger read cannot establish that the turn is safe to finish.
+			return runOutcome{Status: TaskPaused, Err: recoveryErr}
 		}
 	}
 	taskRuntime, _, err := c.configureRuntimeWithSnapshot(setup.config, settings.ModelProfile, settings.ReasoningEffort, taskState)

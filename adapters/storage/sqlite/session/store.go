@@ -215,7 +215,7 @@ func (s *Store) UpdateConversation(ctx context.Context, id, workspace string, hi
 func (s *Store) Latest(ctx context.Context, workspace string) (*Snapshot, error) {
 	rows, err := s.query(ctx, `
 		SELECT id, workspace, updated_at, data FROM sessions
-		WHERE workspace = ? AND coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0
+		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0
 		ORDER BY updated_at DESC LIMIT 1
 	`, workspace)
 	if err != nil || len(rows) == 0 {
@@ -247,7 +247,7 @@ func (s *Store) List(ctx context.Context, workspace string, limit int, includeAr
 	}
 	return s.query(ctx, `
 		SELECT id, workspace, updated_at, data FROM sessions
-		WHERE workspace = ? AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
 		ORDER BY updated_at DESC LIMIT ?
 	`, workspace, includeArchived, limit)
 }
@@ -270,7 +270,7 @@ func (s *Store) ListPage(ctx context.Context, workspace string, offset, limit in
 	}
 	return s.query(ctx, `
 		SELECT id, workspace, updated_at, data FROM sessions
-		WHERE workspace = ? AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
 		ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
 	`, workspace, includeArchived, limit, offset)
 }
@@ -289,7 +289,7 @@ func (s *Store) ListIndex(ctx context.Context, workspace string, includeArchived
 			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0),
 			COALESCE(json_extract(CAST(data AS TEXT), '$.workspace_identity'), '')
 		FROM sessions
-		WHERE workspace = ? AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
 		ORDER BY updated_at DESC, id DESC
 	`, workspace, includeArchived)
 	if err != nil {
@@ -337,7 +337,7 @@ func (s *Store) ListAllIndex(ctx context.Context, includeArchived bool) ([]Works
 			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0),
 			COALESCE(json_extract(CAST(data AS TEXT), '$.workspace_identity'), '')
 		FROM sessions
-		WHERE (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
 		ORDER BY updated_at DESC, id DESC
 	`, includeArchived)
 	if err != nil {
@@ -382,7 +382,7 @@ func (s *Store) ListIDsPage(ctx context.Context, workspace string, offset, limit
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id FROM sessions
-		WHERE workspace = ? AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
 		ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
 	`, workspace, includeArchived, limit, offset)
 	if err != nil {

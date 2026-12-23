@@ -261,12 +261,13 @@ func (s *SessionStore) listLocked(workspace string, includeArchived bool) []stor
 		if sn.Workspace != workspace {
 			continue
 		}
-		if !includeArchived {
-			var meta struct{ Archived bool }
-			_ = json.Unmarshal(sn.Data, &meta)
-			if meta.Archived {
-				continue
-			}
+		var meta struct {
+			Archived   bool
+			Delegation json.RawMessage
+		}
+		_ = json.Unmarshal(sn.Data, &meta)
+		if len(meta.Delegation) != 0 || (!includeArchived && meta.Archived) {
+			continue
 		}
 		out = append(out, cloneSnap(sn))
 	}

@@ -229,22 +229,21 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 		t.Fatalf("expected stable idempotency key %q, got %q and %q", recoveries[0].InvocationID, firstID.IdempotencyKey, secondID.IdempotencyKey)
 	}
 
-	var sawRecoveredFast bool
+	deadline := time.After(5 * time.Second)
 	for {
 		select {
-		case ev := <-events:
-			if ev.Kind == EventToolFinished && ev.Tool.ID == "call_fast" && ev.Tool.Recovered {
-				sawRecoveredFast = true
+		case ev, ok := <-events:
+			if !ok {
+				t.Fatal("event stream closed before recovered sibling")
 			}
-		default:
-			goto checkedEvents
+			if ev.Kind == EventToolFinished && ev.Tool.ID == "call_fast" && ev.Tool.Recovered {
+				goto recovered
+			}
+		case <-deadline:
+			t.Fatal("expected EventToolFinished with Recovered=true for completed sibling call_fast")
 		}
 	}
-checkedEvents:
-	if !sawRecoveredFast {
-		t.Fatal("expected EventToolFinished with Recovered=true for completed sibling call_fast")
-	}
-
+recovered:
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
 	if len(provider.seenRequests) < 2 {

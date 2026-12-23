@@ -137,6 +137,12 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
+	if link := saved.Delegation; link != nil {
+		if ctx.Value(childKey{}) != *link {
+			return TurnSubmission{}, nil, errManagedChild
+		}
+		executionID = link.ExecutionID
+	}
 	var analysisJSON json.RawMessage
 	if analysis != nil {
 		if (analysis.Kind != "review" && analysis.Kind != "diagnosis") || analysis.SourceSessionID == "" || len(analysis.EvidenceDigest) != 64 {

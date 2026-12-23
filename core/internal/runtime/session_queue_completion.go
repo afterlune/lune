@@ -78,6 +78,9 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	}
 	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, status)
 	c.notifyEventHub(queued.SessionID)
+	if err := c.cleanupChildren(ctx, queued.SessionID); err != nil {
+		c.logger.Warn("delete child sessions", "error", err)
+	}
 	if err := c.runtime.DeleteCompletedRunForSession(ctx, queued.SessionID); err != nil {
 		c.logger.Warn("delete completed execution checkpoint", "error", err)
 	}
