@@ -27,28 +27,18 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 			}
 		}
 		if len(accepted) == 0 && state.SteeringFinalizing && a.options.LoadSteeringInputs != nil {
-			// A user can cancel a queued message after the final-response boundary
-			// observed it but before this step acknowledges it. Recheck while
-			// atomically closing the gate when the queue is still empty.
-			for len(accepted) == 0 {
-				fresh, err := a.options.LoadSteeringInputs(ctx, state.ExecutionID, true)
-				if err != nil {
-					return a.failTask(state, fmt.Errorf("recheck steering inputs before final response: %w", err))
-				}
-				if len(fresh) == 0 {
-					state.PendingSteeringInputs = nil
-					state.SteeringFinalizing = false
-					return a.finishAgent(state)
-				}
-				if a.options.AcknowledgeSteeringInputs != nil {
-					accepted, err = a.options.AcknowledgeSteeringInputs(ctx, state.ExecutionID, fresh)
-					if err != nil {
-						return failAcknowledgement(accepted, fmt.Errorf("acknowledge steering inputs: %w", err))
-					}
-				} else {
-					accepted = fresh
-				}
+			fresh, err := a.options.LoadSteeringInputs(ctx, state.ExecutionID, true)
+			if err != nil {
+				return a.failTask(state, fmt.Errorf("recheck steering inputs before final response: %w", err))
 			}
+			// Receipt replay looks up the IDs in the last checkpoint. Commit
+			// replacement IDs before acknowledging their queue entries.
+			state.PendingSteeringInputs = fresh
+			if len(fresh) > 0 {
+				return StepResult{State: state}, nil
+			}
+			state.SteeringFinalizing = false
+			return a.finalizeResponse(ctx, state)
 		}
 		var appendErr error
 		state, appendErr = appendSteeringInputs(state, accepted)

@@ -62,49 +62,7 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 				return StepResult{State: state}, nil
 			}
 		}
-		if len(a.options.BeforeFinalizeHooks) > 0 {
-			identity := publictool.CallIdentityFromContext(ctx)
-			for _, hook := range a.options.BeforeFinalizeHooks {
-				if hook == nil {
-					continue
-				}
-				decision, hookErr := hook.BeforeFinalize(ctx, ext.FinalizeInput{
-					SessionID:   identity.SessionID,
-					RunID:       state.RunID,
-					ExecutionID: state.ExecutionID,
-					AgentID:     state.AgentID,
-					State:       cloneExtensionState(state.Extensions),
-				})
-				if hookErr != nil {
-					return a.failTask(state, hookErr)
-				}
-				if len(decision.StateUpdates) > 0 {
-					state.Extensions = mergeExtensionState(state.Extensions, decision.StateUpdates)
-				}
-				switch decision.Action {
-				case ext.FinalizeInjectMessage:
-					state.FinalResponse = nil
-					ensureTranscript(&state)
-					state.History.Items = append(state.History.Items, model.InputMessage{
-						Role:    model.RoleDeveloper,
-						Content: model.NewMessageText(decision.DeveloperMessage),
-					})
-					return a.continueModel(state), nil
-				case ext.FinalizeSuspend:
-					state.FinalResponse = nil
-					state.PendingExternalWait = &PendingExternalWait{
-						WaitID:   decision.WaitID,
-						AgentID:  state.AgentID,
-						Kind:     decision.WaitKind,
-						Reason:   decision.WaitReason,
-						ResumeAt: decision.WaitResumeAt,
-						Metadata: decision.WaitMetadata,
-					}
-					return StepResult{State: state, Wait: ExternalWaitContinuation}, nil
-				}
-			}
-		}
-		return a.finishAgent(state)
+		return a.finalizeResponse(ctx, state)
 	}
 	if state.MaxToolRounds > 0 && state.ToolRounds >= state.MaxToolRounds {
 		for _, call := range calls {
@@ -125,4 +83,50 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	state.VisibleTools = visibleNames
 	a.startBackgroundCompaction(ctx, state, request, compactionThreshold, serverCompactionRequested)
 	return StepResult{State: state}, nil
+}
+
+func (a *Agent) finalizeResponse(ctx context.Context, state State) (StepResult, error) {
+	if len(a.options.BeforeFinalizeHooks) > 0 {
+		identity := publictool.CallIdentityFromContext(ctx)
+		for _, hook := range a.options.BeforeFinalizeHooks {
+			if hook == nil {
+				continue
+			}
+			decision, hookErr := hook.BeforeFinalize(ctx, ext.FinalizeInput{
+				SessionID:   identity.SessionID,
+				RunID:       state.RunID,
+				ExecutionID: state.ExecutionID,
+				AgentID:     state.AgentID,
+				State:       cloneExtensionState(state.Extensions),
+			})
+			if hookErr != nil {
+				return a.failTask(state, hookErr)
+			}
+			if len(decision.StateUpdates) > 0 {
+				state.Extensions = mergeExtensionState(state.Extensions, decision.StateUpdates)
+			}
+			switch decision.Action {
+			case ext.FinalizeInjectMessage:
+				state.FinalResponse = nil
+				ensureTranscript(&state)
+				state.History.Items = append(state.History.Items, model.InputMessage{
+					Role:    model.RoleDeveloper,
+					Content: model.NewMessageText(decision.DeveloperMessage),
+				})
+				return a.continueModel(state), nil
+			case ext.FinalizeSuspend:
+				state.FinalResponse = nil
+				state.PendingExternalWait = &PendingExternalWait{
+					WaitID:   decision.WaitID,
+					AgentID:  state.AgentID,
+					Kind:     decision.WaitKind,
+					Reason:   decision.WaitReason,
+					ResumeAt: decision.WaitResumeAt,
+					Metadata: decision.WaitMetadata,
+				}
+				return StepResult{State: state, Wait: ExternalWaitContinuation}, nil
+			}
+		}
+	}
+	return a.finishAgent(state)
 }
