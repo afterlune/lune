@@ -13,7 +13,7 @@ import (
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 

@@ -13,7 +13,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // BuiltInToolSet selects which coding tools Toolset registers.

@@ -22,7 +22,7 @@ import (
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/rpc/runtimehost"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/extensions/subagent"
@@ -46,7 +46,7 @@ type webWorkspaceEntry struct {
 	info        os.FileInfo
 	project     core.ProjectConfig
 	core        *core.Core
-	mcp         *coding.Runtime
+	mcp         *bootstrap.Runtime
 	host        *runtimehost.Server
 	closing     bool
 	reloadError string
@@ -265,7 +265,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	}
 	newCore := s.newCore
 	var sqlStore *sqlite.Store
-	var mcpRT *coding.Runtime
+	var mcpRT *bootstrap.Runtime
 	var client *core.Core
 	if newCore == nil {
 		sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: coreCfg.ExclusiveState})
@@ -278,7 +278,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		}
 		coreCfg.LeaseGuard = sqlStore
 		coreCfg.ShutdownHooks = append(coreCfg.ShutdownHooks, sqlStore.ShutdownHook())
-		mcpRT, err = coding.New(coding.Config{
+		mcpRT, err = bootstrap.New(bootstrap.Config{
 			Config:                coreCfg,
 			CommandToolchainPaths: toolchainRoots,
 			SandboxHelperPath:     helperPath,
@@ -684,14 +684,14 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	var res coding.ReloadResult
+	var res bootstrap.ReloadResult
 	var reloadErr error
 	instructions := hostPersonalInstructions(projectMCPServers(nextProject), true)
 	if entry.mcp != nil {
 		res, reloadErr = entry.mcp.ReloadProjectConfig(ctx, nextProject, instructions)
 	} else {
 		coreRes, err := entry.core.ReloadProjectConfig(ctx, nextProject, instructions)
-		res = coding.ReloadResult{Reloaded: coreRes.Reloaded}
+		res = bootstrap.ReloadResult{Reloaded: coreRes.Reloaded}
 		reloadErr = err
 	}
 	if reloadErr != nil {
@@ -1500,7 +1500,7 @@ func (s *webWorkspaces) delegationViews(id string) []webDelegationView {
 	type snapshot struct {
 		id     string
 		core   *core.Core
-		preset *coding.Runtime
+		preset *bootstrap.Runtime
 		stale  bool
 	}
 	var snaps []snapshot

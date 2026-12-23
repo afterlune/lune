@@ -298,7 +298,7 @@ func TestWebImportAndConnectionsPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, configured, err := store.EffectiveWebConfig("")
-	importedMCP, mcpErr := coding.MCPServersFromProject(cfg)
+	importedMCP, mcpErr := bootstrap.MCPServersFromProject(cfg)
 	if err != nil || mcpErr != nil || !configured || cfg.Models.Providers["openai"].APIKey != "sk-imported" || importedMCP["engram"].Command != "engram" {
 		t.Fatalf("imported EffectiveWebConfig failed: %#v, %v, %v, mcp=%#v, mcpErr=%v", cfg, configured, err, importedMCP, mcpErr)
 	}
@@ -461,7 +461,7 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EffectiveWebConfig after MCP merge: %v", err)
 	}
-	mcpServers, err := coding.MCPServersFromProject(cfg)
+	mcpServers, err := bootstrap.MCPServersFromProject(cfg)
 	if err != nil {
 		t.Fatalf("MCPServersFromProject: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestWebConfigMCPRedactionAndEnvMerge(t *testing.T) {
 		t.Fatalf("SaveWebConfig models without mcpServers: %v", err)
 	}
 	cfg, configured, err := store.EffectiveWebConfig("")
-	mcpServers, mcpErr := coding.MCPServersFromProject(cfg)
+	mcpServers, mcpErr := bootstrap.MCPServersFromProject(cfg)
 	if err != nil || mcpErr != nil || !configured || len(mcpServers) != 2 {
 		t.Fatalf("EffectiveWebConfig lost MCP servers: configured=%v err=%v mcpErr=%v mcp=%#v", configured, err, mcpErr, mcpServers)
 	}

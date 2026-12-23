@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 func TestIndexAcrossKnownWorkspaces(t *testing.T) {

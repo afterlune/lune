@@ -21,7 +21,7 @@ import (
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/rpc/rpcserver"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/internal/bootstrap"
@@ -165,7 +165,7 @@ func run(args []string) error {
 		cfg.LeaseGuard = sqlStore
 		cfg.ShutdownHooks = append(cfg.ShutdownHooks, sqlStore.ShutdownHook())
 	}
-	client, err := coding.New(coding.Config{Config: cfg, SandboxHelperPath: *helperPath})
+	client, err := bootstrap.New(bootstrap.Config{Config: cfg, SandboxHelperPath: *helperPath})
 	if err != nil {
 		if sqlStore != nil {
 			_ = sqlStore.Close()
@@ -220,7 +220,7 @@ func loadServeProjectConfig(path string) (*core.ProjectConfig, error) {
 	if err := project.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid explicit serve config: %w", err)
 	}
-	if err := coding.ValidateProjectExtensions(project); err != nil {
+	if err := bootstrap.ValidateProjectExtensions(project); err != nil {
 		return nil, fmt.Errorf("invalid explicit serve extensions: %w", err)
 	}
 	return &project, nil

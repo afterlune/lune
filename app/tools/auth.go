@@ -12,7 +12,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // Compile-time checks that coding tools implement Core's generic auth interfaces.

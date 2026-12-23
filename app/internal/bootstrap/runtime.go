@@ -1,4 +1,4 @@
-package coding
+package bootstrap
 
 import (
 	"bytes"
@@ -17,11 +17,11 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/coding/commands"
-	"github.com/afterlune/lune/app/extensions/coding/instructions"
-	"github.com/afterlune/lune/app/extensions/coding/prompt"
-	"github.com/afterlune/lune/app/extensions/coding/tools"
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	"github.com/afterlune/lune/app/extensions/commands"
+	"github.com/afterlune/lune/app/extensions/instructions"
+	"github.com/afterlune/lune/app/extensions/prompt"
+	"github.com/afterlune/lune/app/tools"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"

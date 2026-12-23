@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 	_ "modernc.org/sqlite"
 )
 

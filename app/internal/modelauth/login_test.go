@@ -27,7 +27,7 @@ import (
 
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
-	codingtools "github.com/afterlune/lune/app/extensions/coding/tools"
+	codingtools "github.com/afterlune/lune/app/tools"
 	"github.com/afterlune/lune/app/internal/settings"
 )
 

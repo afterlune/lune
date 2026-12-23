@@ -27,8 +27,8 @@ podman run --rm \
 	/bin/sh -ec '
 		cd /src/app/adapters/storage/sqlite
 		/opt/go-toolchain/bin/go test -mod=readonly -count=1 -run "^TestWorkspaceCoordinator" .
-		cd /src/app/extensions/coding/workspace
+		cd /src/app/extensions/workspace
 		/opt/go-toolchain/bin/go test -mod=readonly -count=1 .
-		cd /src/app/extensions/coding/tools
+		cd /src/app/tools
 		/opt/go-toolchain/bin/go test -mod=readonly -count=1 -run "^TestWorkspaceRootRebind" .
 	'

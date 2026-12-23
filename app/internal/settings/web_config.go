@@ -16,7 +16,7 @@ import (
 
 	core "github.com/afterlune/lune/app/internal/host"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/extensions/coding/tools"
+	"github.com/afterlune/lune/app/tools"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/bootstrap"
@@ -708,7 +708,7 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 	hasProfiles := len(project.Models.Profiles) > 0
 	if !hasProviders && !hasProfiles {
 		if len(project.Extensions) > 0 {
-			if err := coding.ValidateProjectExtensions(project); err != nil {
+			if err := bootstrap.ValidateProjectExtensions(project); err != nil {
 				return core.ProjectConfig{}, false, err
 			}
 		}
@@ -740,7 +740,7 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 		if err := dummy.Validate(); err != nil {
 			return core.ProjectConfig{}, false, err
 		}
-		if err := coding.ValidateProjectExtensions(dummy); err != nil {
+		if err := bootstrap.ValidateProjectExtensions(dummy); err != nil {
 			return core.ProjectConfig{}, false, err
 		}
 		return project, false, nil
@@ -748,7 +748,7 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 	if err := project.Validate(); err != nil {
 		return core.ProjectConfig{}, false, err
 	}
-	if err := coding.ValidateProjectExtensions(project); err != nil {
+	if err := bootstrap.ValidateProjectExtensions(project); err != nil {
 		return core.ProjectConfig{}, false, err
 	}
 	return project, true, nil

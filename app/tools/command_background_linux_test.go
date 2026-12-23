@@ -19,7 +19,7 @@ import (
 	"time"
 
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	commandruntime "github.com/afterlune/lune/app/extensions/coding/commands"
+	commandruntime "github.com/afterlune/lune/app/extensions/commands"
 	"github.com/afterlune/lune/app/extensions/sandbox/executor"
 )
 

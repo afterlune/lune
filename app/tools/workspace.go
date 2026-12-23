@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // canonicalWorkspace resolves a workspace path to an absolute, symlink-free

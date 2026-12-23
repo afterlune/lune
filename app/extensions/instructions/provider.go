@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/extensions/coding/tools"
+	"github.com/afterlune/lune/app/tools"
 )
 
 // Provider discovers AGENTS.md files inside a coding Toolset's pinned workspace root.

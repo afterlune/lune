@@ -97,7 +97,7 @@ func prepareValidatedUserConfigWithKeyring(path string, document []byte, store p
 	if err := projectConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("validate project config: %w", err)
 	}
-	if err := coding.ValidateProjectExtensions(projectConfig); err != nil {
+	if err := bootstrap.ValidateProjectExtensions(projectConfig); err != nil {
 		return nil, fmt.Errorf("validate project extensions: %w", err)
 	}
 	return persistPreparedUserConfig(path, preflight, store, diagnostics)

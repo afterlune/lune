@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // WorkspaceSessionRecord represents a persisted session indexed under a workspace.

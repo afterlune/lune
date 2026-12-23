@@ -20,8 +20,8 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	codingprompt "github.com/afterlune/lune/app/extensions/coding/prompt"
-	codingtools "github.com/afterlune/lune/app/extensions/coding/tools"
+	codingprompt "github.com/afterlune/lune/app/extensions/prompt"
+	codingtools "github.com/afterlune/lune/app/tools"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 )
 

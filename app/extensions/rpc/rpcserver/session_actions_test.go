@@ -23,7 +23,7 @@ import (
 
 func TestDesktopSessionActions(t *testing.T) {
 	provider := &rpcBarrierProvider{tools: make(chan []model.ResponseTool, 1), entered: make(chan struct{}, 4), release: make(chan struct{}, 4), cancelled: make(chan struct{}, 4)}
-	runtimeCore, err := coding.New(coding.Config{Config: core.Config{
+	runtimeCore, err := bootstrap.New(bootstrap.Config{Config: core.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
 		ModelConfig: &model.Config{
 			Providers: map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
@@ -353,7 +353,7 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 		mcp.ConfigKey: rawMCP,
 	}
 
-	runtimeCore, err := coding.New(coding.Config{
+	runtimeCore, err := bootstrap.New(bootstrap.Config{
 		Config: core.Config{
 			Workspace:       t.TempDir(),
 			StateDir:        t.TempDir(),

@@ -51,7 +51,7 @@ func readStartupConfig(input io.ReadCloser) (*core.ProjectConfig, io.ReadCloser,
 	if err := config.Validate(); err != nil {
 		return nil, nil, fmt.Errorf("invalid startup configuration: %w", err)
 	}
-	if err := coding.ValidateProjectExtensions(*config); err != nil {
+	if err := bootstrap.ValidateProjectExtensions(*config); err != nil {
 		return nil, nil, fmt.Errorf("invalid startup extensions: %w", err)
 	}
 	return config, &bufferedInput{Reader: reader, Closer: input}, nil

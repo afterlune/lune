@@ -18,7 +18,7 @@ import (
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
-	codingworkspace "github.com/afterlune/lune/app/extensions/coding/workspace"
+	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/internal/cli"
@@ -205,7 +205,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		defer slog.SetDefault(previousLogger)
 	}
 
-	var client *coding.Runtime
+	var client *bootstrap.Runtime
 	var connections tui.ModelConnections
 	var catalog *terminalCatalog
 	var connectionNotice string
@@ -409,11 +409,11 @@ func newCore(workspace string, noSandbox ...bool) (*core.Core, error) {
 	return rt.Core, nil
 }
 
-func newCoreWithDiagnostics(workspace string, diagnostics io.Writer, noSandbox ...bool) (*coding.Runtime, error) {
+func newCoreWithDiagnostics(workspace string, diagnostics io.Writer, noSandbox ...bool) (*bootstrap.Runtime, error) {
 	return openCore(workspace, diagnostics, len(noSandbox) > 0 && noSandbox[0], false)
 }
 
-func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclusive bool) (*coding.Runtime, error) {
+func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclusive bool) (*bootstrap.Runtime, error) {
 	config, err := workspaceCoreConfig(workspace, diagnostics)
 	if err != nil {
 		return nil, err
@@ -422,7 +422,7 @@ func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclus
 	return startCore(config, findSandboxHelper(), allowLocalCommand, diagnostics)
 }
 
-func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand bool, diagnostics io.Writer) (*coding.Runtime, error) {
+func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand bool, diagnostics io.Writer) (*bootstrap.Runtime, error) {
 	adapters, err := modeladapters.WithOverrides(config.ProtocolAdapters)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Lune: %w", err)
@@ -471,7 +471,7 @@ func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand b
 	} else {
 		toolchainRoots = toolchains.AutoDetectRoots()
 	}
-	client, err := coding.New(coding.Config{
+	client, err := bootstrap.New(bootstrap.Config{
 		Config:                config,
 		CommandToolchainPaths: toolchainRoots,
 		SandboxHelperPath:     sandboxHelperPath,
@@ -509,7 +509,7 @@ func hostPersonalInstructions(servers map[string]mcp.ServerConfig, includeNarrat
 }
 
 func projectMCPServers(projectConfig core.ProjectConfig) map[string]mcp.ServerConfig {
-	servers, err := coding.MCPServersFromProject(projectConfig)
+	servers, err := bootstrap.MCPServersFromProject(projectConfig)
 	if err != nil {
 		return nil
 	}

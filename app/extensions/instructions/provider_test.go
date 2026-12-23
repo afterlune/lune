@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/extensions/coding/tools"
+	"github.com/afterlune/lune/app/tools"
 )
 
 func TestProviderDiscoversRootAndScopedAgentsMD(t *testing.T) {

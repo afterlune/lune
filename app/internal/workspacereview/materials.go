@@ -3,7 +3,7 @@ package workspacereview
 import (
 	"context"
 
-	corereview "github.com/afterlune/lune/app/extensions/coding/workspacereview"
+	corereview "github.com/afterlune/lune/app/extensions/workspacereview"
 )
 
 const (
