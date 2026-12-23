@@ -202,3 +202,59 @@ func TestDefaultReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestResumeSteeringAndMedia(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ready := make(chan struct{})
+	var attempts atomic.Int32
+	s, err := lune.NewSession(lune.Config{Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+		if attempts.Add(1) == 1 {
+			close(ready)
+			<-ctx.Done()
+			return lune.Turn{}, ctx.Err()
+		}
+		if len(r.Context) != 2 || r.Context[0].User[1].Media.Data[0] != 1 || r.Context[1].User.Display() != "next" {
+			return lune.Turn{}, errors.New("first resumed request lost input")
+		}
+		return lune.Turn{Text: "ok"}, nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := lune.Content{lune.Text("media"), lune.Binary("image/png", []byte{1})}
+	e, err := s.StartContent(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input[1].Media.Data[0] = 2
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := e.Steer(ctx, "next"); err != nil {
+		t.Fatal(err)
+	}
+	e.Interrupt()
+	if _, err := e.Wait(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	r, err := continueSession(ctx, s, nil)
+	if err != nil || r.Answer != "ok" {
+		t.Fatal(r, err)
+	}
+}
+
+func TestRejectRepeatedCallAcrossSteps(t *testing.T) {
+	var calls int
+	s, err := lune.NewSession(lune.Config{Model: lune.ModelFunc(func(context.Context, lune.Request) (lune.Turn, error) {
+		return lune.Turn{Calls: []lune.Call{{ID: "same", Name: "effect"}}}, nil
+	}), Tools: []lune.Tool{{Definition: lune.Definition{Name: "effect", Access: lune.Write}, Run: lune.TextTool(func(context.Context, string) (string, error) { calls++; return "ok", nil })}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(t.Context(), "once"); err == nil || calls != 1 {
+		t.Fatalf("calls=%d error=%v", calls, err)
+	}
+}

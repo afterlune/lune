@@ -8,6 +8,7 @@ import (
 	"mime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Content preserves the order of text and binary parts in one message.
@@ -42,6 +43,9 @@ func (c Content) Clone() Content {
 
 func (c Content) Validate() error {
 	for _, p := range c {
+		if !utf8.ValidString(p.Text) {
+			return errors.New("invalid UTF-8 content")
+		}
 		if m := p.Media; m != nil {
 			typ, _, err := mime.ParseMediaType(m.MIME)
 			if err != nil || typ != m.MIME || !strings.Contains(typ, "/") || strings.Contains(typ, "*") || len(m.Data) == 0 || p.Text != "" {

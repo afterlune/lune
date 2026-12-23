@@ -69,6 +69,7 @@ type Config struct {
 type Conversation struct {
 	SessionID, ExecutionID string
 	History                []Entry
+	TurnStart              int
 	Pending                []Call
 	Receipts               map[string]Receipt
 	Definitions            []Definition
@@ -148,23 +149,30 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		cfg.Permissions = DefaultPermissions
 	}
 	h.check = func(s Conversation) error {
+		if s.TurnStart < 0 || s.TurnStart > len(s.History) {
+			return errors.New("invalid turn boundary")
+		}
 		if s.Instructions != cfg.Instructions || !slices.Equal(s.Definitions, defs) {
 			return errors.New("session instructions or tool definitions changed")
 		}
 		return nil
 	}
-	h.Begin = func(ctx context.Context, id, text string, prev *Conversation) (Conversation, error) {
+	h.Begin = func(ctx context.Context, id string, input Content, prev *Conversation) (Conversation, error) {
 		s := Conversation{SessionID: id, ExecutionID: newID(), Definitions: slices.Clone(defs), Instructions: cfg.Instructions}
 		if prev != nil {
 			if err := h.check(*prev); err != nil {
 				return s, err
 			}
 			s.History = prev.History
+			s.TurnStart = len(s.History)
 		}
-		if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
+		if err := input.Validate(); err != nil {
+			return s, err
+		}
+		if strings.TrimSpace(input.Display()) == "" {
 			return s, errors.New("invalid user input")
 		}
-		s.History = append(s.History, Entry{User: TextContent(text)})
+		s.History = append(s.History, Entry{User: input})
 		return s, nil
 	}
 	h.Fork = func(s Conversation, id string) (Conversation, error) {
@@ -221,6 +229,11 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		s.Usage.Cached += turn.Usage.Cached
 		s.Pending = slices.Clone(turn.Calls)
 		seen := map[string]bool{}
+		for _, entry := range s.History[s.TurnStart:] {
+			if entry.Call.ID != "" {
+				seen[entry.Call.ID] = true
+			}
+		}
 		s.Receipts = make(map[string]Receipt)
 		for _, call := range s.Pending {
 			if call.ID == "" || seen[call.ID] || tools[call.Name].Run == nil {

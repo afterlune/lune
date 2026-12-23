@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 var (
@@ -140,20 +141,26 @@ func (s *Session[S]) Run(ctx context.Context, text string) (Result[S], error) {
 	return e.Wait(context.Background())
 }
 func (s *Session[S]) Start(ctx context.Context, text string) (*Execution[S], error) {
-	return s.launch(ctx, text, false, nil, nil)
+	return s.StartContent(ctx, TextContent(text))
+}
+
+// StartContent submits ordered text and media parts. The session keeps a
+// detached copy and the caller may reuse its input after StartContent returns.
+func (s *Session[S]) StartContent(ctx context.Context, input Content) (*Execution[S], error) {
+	return s.launch(ctx, input, false, nil, nil)
 }
 func (s *Session[S]) Resume(ctx context.Context) (*Execution[S], error) { return s.Continue(ctx, nil) }
 func (s *Session[S]) Continue(ctx context.Context, reply *ResumeInput) (*Execution[S], error) {
-	return s.launch(ctx, "", true, reply, nil)
+	return s.launch(ctx, nil, true, reply, nil)
 }
 
 // StartState starts a prepared turn in a host-managed conversation. The
 // checkpoint must be absent. Creation uses the same conditional commit as Start.
 func (s *Session[S]) StartState(ctx context.Context, state S) (*Execution[S], error) {
-	return s.launch(ctx, "", false, nil, &state)
+	return s.launch(ctx, nil, false, nil, &state)
 }
 
-func (s *Session[S]) launch(ctx context.Context, text string, resume bool, reply *ResumeInput, initial *S) (*Execution[S], error) {
+func (s *Session[S]) launch(ctx context.Context, input Content, resume bool, reply *ResumeInput, initial *S) (*Execution[S], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -189,7 +196,7 @@ func (s *Session[S]) launch(ctx context.Context, text string, resume bool, reply
 			state = *initial
 			err = nil
 		} else if l.Begin != nil {
-			state, err = l.Begin(ctx, s.id, text, previous)
+			state, err = l.Begin(ctx, s.id, input.Clone(), previous)
 		} else {
 			return nil, errors.New("session requires prepared state")
 		}
@@ -256,7 +263,7 @@ func (e *Execution[S]) enqueue(ctx context.Context, text string, follow bool) er
 	if s.closed || s.active != e {
 		return ErrClosed
 	}
-	if s.loop.Input == nil || strings.TrimSpace(text) == "" {
+	if s.loop.Input == nil || !utf8.ValidString(text) || strings.TrimSpace(text) == "" {
 		return errors.New("unsupported or empty input")
 	}
 	cp, err := s.Snapshot(ctx)

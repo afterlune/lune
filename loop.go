@@ -126,7 +126,7 @@ type Loop[S State] struct {
 	check func(S) error
 	// Begin returns a fresh state for a new turn. A completed predecessor, if
 	// present, is replaced atomically using its revision.
-	Begin   func(context.Context, string, string, *S) (S, error)
+	Begin   func(context.Context, string, Content, *S) (S, error)
 	Answer  func(S) string
 	Input   func(*S, string, bool) error
 	Resolve func(*S, string, Content) error
@@ -190,6 +190,17 @@ func (h Loop[S]) resume(ctx context.Context, cp Checkpoint[S], reply *ResumeInpu
 		}
 	} else if reply != nil {
 		return Result[S]{}, errors.New("no pending request")
+	} else if !cp.State.HasCalls() {
+		// Interrupted model requests can leave acknowledged steering input
+		// queued. Apply it before the first request of the new attempt.
+		for _, input := range cp.Inputs {
+			if !input.FollowUp {
+				if err := h.Checkpoints.commit(ctx, &cp, nil); err != nil {
+					return Result[S]{}, err
+				}
+				break
+			}
+		}
 	}
 	return h.run(ctx, cp)
 }
