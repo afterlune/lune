@@ -1,6 +1,7 @@
 package chatcompletions
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -109,11 +110,8 @@ func decodeChatResponse(data []byte, fallbackModel string) (*model.ModelResponse
 			Content: []model.OutputContentPart{model.OutputText{Text: choice.Message.Content}},
 		})
 	}
-	for index, call := range choice.Message.ToolCalls {
-		callID := call.ID
-		if callID == "" {
-			callID = fmt.Sprintf("call_%d", index)
-		}
+	for _, call := range choice.Message.ToolCalls {
+		callID := chatCallID(call.ID)
 		args := call.Function.Arguments
 		if args == "" {
 			args = "{}"
@@ -125,4 +123,12 @@ func decodeChatResponse(data []byte, fallbackModel string) (*model.ModelResponse
 		})
 	}
 	return result, nil
+}
+
+// Some compatible endpoints omit IDs. The array index repeats each round.
+func chatCallID(id string) string {
+	if id == "" {
+		return "call_" + rand.Text()
+	}
+	return id
 }

@@ -803,3 +803,41 @@ func TestReadFileMediaReachesProviderAndReplays(t *testing.T) {
 		}
 	}
 }
+
+func TestDuplicateCallIDCannotRepeatWrite(t *testing.T) {
+	call := model.OutputFunctionCall{Name: "review_tool", CallID: "same", Arguments: "{}"}
+	response := func(calls ...model.ResponseOutputItem) *model.ModelResponse {
+		return &model.ModelResponse{Status: "completed", Output: calls}
+	}
+	for _, tc := range []struct {
+		name      string
+		responses []*model.ModelResponse
+		want      int32
+	}{
+		{"same response", []*model.ModelResponse{response(call, call)}, 0},
+		{"later round", []*model.ModelResponse{response(call), response(call)}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			w := &countingWriteTool{}
+			p := &planRuntimeProvider{responses: tc.responses}
+			rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, storageMemory.NewSessionStore(), tool.Registration{Tool: w, Metadata: tool.Metadata{Category: tool.Category{Name: "test", Description: "test"}, PermissionClass: tool.PermissionWorkspaceWrite, AlwaysVisible: true}})
+			defer rt.Close(ctx)
+			if err := rt.SetPermissionMode(core.PermissionFullAccess); err != nil {
+				t.Fatal(err)
+			}
+			sess, err := rt.CreateSession(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, err := core.NewTaskInput("write")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = rt.RunTask(ctx, core.TaskRequest{SessionID: sess.ID, Input: input})
+			if err == nil || !strings.Contains(err.Error(), "duplicate tool call ID") || w.calls.Load() != tc.want {
+				t.Fatalf("writes=%d want=%d error=%v", w.calls.Load(), tc.want, err)
+			}
+		})
+	}
+}

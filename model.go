@@ -55,8 +55,10 @@ type Config struct {
 	Instructions string
 	Store        Store
 	// Authorize is required when tools are enabled. It must return a context
-	// derived from ctx with any host grants for this call. An error denies the
-	// batch before new tools start. The host owns durable approval decisions.
+	// derived from ctx with any host grants for this call. Return or wrap
+	// ErrPermissionDenied to refuse the call and skip unstarted batch peers.
+	// Other errors leave the batch pending for retry. The host owns durable
+	// approval decisions.
 	Authorize func(ctx context.Context, tool Definition, call Call) (context.Context, error)
 	Delta     func(string)
 	Limits    Limits
@@ -230,7 +232,7 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		}
 		s.Receipts = make(map[string]Receipt)
 		for _, call := range s.Pending {
-			if call.ID == "" || seen[call.ID] || tools[call.Name].Run == nil {
+			if strings.TrimSpace(call.ID) == "" || seen[call.ID] || tools[call.Name].Run == nil {
 				return StepResult[Conversation]{}, errors.New("invalid tool call")
 			}
 			seen[call.ID] = true
@@ -255,6 +257,7 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			ctx  context.Context
 		}
 		var todo []authorized
+		var deniedID string
 		for _, c := range pending[:n] {
 			if receipt, ok := cp.State.Receipts[c.ID]; ok {
 				if !receipt.Completed {
@@ -267,6 +270,11 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 				return zero, errors.New("unregistered tool")
 			}
 			authorizedCtx, err := cfg.Authorize(ctx, t.Definition, c)
+			if errors.Is(err, ErrPermissionDenied) {
+				deniedID = c.ID
+				todo = nil
+				break
+			}
 			if err != nil {
 				return zero, err
 			}
@@ -320,7 +328,14 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		}
 		s := cp.State
 		for _, c := range pending[:n] {
-			r := s.Receipts[c.ID]
+			r, started := s.Receipts[c.ID]
+			if !started && deniedID != "" {
+				message := "Skipped because another call in this batch was denied."
+				if c.ID == deniedID {
+					message = "Error: permission denied."
+				}
+				r = Receipt{Completed: true, Output: clipContent(TextContent(message), cfg.Limits.MaxOutputBytes)}
+			}
 			if !r.Completed {
 				return zero, ErrUnknownOutcome
 			}

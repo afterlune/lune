@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
 )
@@ -42,7 +43,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 	var jobs chan model.OutputFunctionCall
 	var done chan struct{}
 	var results []*batchCompletion
-	var conflict error
+	var conflict, dispatcherErr error
 	var start time.Time
 	closed := false
 	lastIndex := -1
@@ -59,7 +60,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 		if closed {
 			return nil
 		}
-		if e.ToolCall == nil || e.OutputIndex == nil || e.ToolCall.CallID == "" {
+		if e.ToolCall == nil || e.OutputIndex == nil || strings.TrimSpace(e.ToolCall.CallID) == "" || r.state.SeenCallIDs[e.ToolCall.CallID] {
 			closed = true
 			return nil
 		}
@@ -90,6 +91,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 			done = make(chan struct{})
 			go func() {
 				defer close(done)
+				defer lune.CatchPanic("stream read preflight", &dispatcherErr)
 				results = r.readPrefix(ctx, jobs)
 			}()
 		}
@@ -121,14 +123,6 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 	}
 	if err == nil && response != nil && response.Status != "failed" {
 		final := responseFunctionCalls(response.Output)
-		seen := make(map[string]bool, len(final))
-		for _, c := range final {
-			if seen[c.CallID] {
-				err = fmt.Errorf("duplicate final tool call %q", c.CallID)
-				break
-			}
-			seen[c.CallID] = true
-		}
 		for i, c := range calls {
 			if i >= len(final) || !sameCall(c, final[i]) {
 				err = fmt.Errorf("streamed tool call %q differs from final response", c.CallID)
@@ -142,6 +136,9 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 	close(jobs)
 	<-done
 	jobs = nil
+	if dispatcherErr != nil {
+		return nil, dispatcherErr
+	}
 	if err != nil || response == nil || response.Status == "failed" {
 		return response, err
 	}

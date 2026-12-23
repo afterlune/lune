@@ -77,7 +77,7 @@ func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 		if err := json.Unmarshal(data, &answer); err != nil {
 			return err
 		}
-		if s.PendingApproval == nil || (answer.Decision != tool.ApprovalAllowOnce && answer.Decision != tool.ApprovalAllowSession && answer.Decision != tool.ApprovalDeny) {
+		if !s.approvalMatchesCurrentCall() || (answer.Decision != tool.ApprovalAllowOnce && answer.Decision != tool.ApprovalAllowSession && answer.Decision != tool.ApprovalDeny) {
 			return errors.New("invalid approval reply")
 		}
 		s.ApprovalDecision = answer.Decision

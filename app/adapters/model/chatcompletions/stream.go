@@ -182,10 +182,7 @@ func readChatStream(ctx context.Context, body io.Reader, emit func(model.ModelSt
 		sort.Ints(indices)
 		for _, index := range indices {
 			state := toolCalls[index]
-			callID := state.id
-			if callID == "" {
-				callID = fmt.Sprintf("call_%d", index)
-			}
+			callID := chatCallID(state.id)
 			args := state.args.String()
 			if args == "" {
 				args = "{}"

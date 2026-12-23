@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 
 	"github.com/afterlune/lune/app/internal/host/internal/model"
@@ -35,6 +36,7 @@ func cloneState(state State) (State, error) {
 			clone.SelectedTools[category] = append([]string(nil), names...)
 		}
 	}
+	clone.SeenCallIDs = maps.Clone(state.SeenCallIDs)
 	clone.PendingCalls = append([]model.OutputFunctionCall(nil), state.PendingCalls...)
 	if state.PendingBatchOutputs != nil {
 		clone.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput, len(state.PendingBatchOutputs))

@@ -274,3 +274,88 @@ func TestForkPreservesInvocationIdentityAcrossSessionChanges(t *testing.T) {
 		t.Fatalf("copied receipt no longer matches: %q vs %q", id, got)
 	}
 }
+
+func TestSkippedBatchConsumesApproval(t *testing.T) {
+	for _, decision := range []publictool.ApprovalDecision{publictool.ApprovalAllowOnce, publictool.ApprovalAllowSession, publictool.ApprovalDeny} {
+		for _, fail := range []bool{false, true} {
+			ctx := t.Context()
+			a, err := NewWithOptions(&scriptedRequester{}, streamRegistry(t), AgentOptions{ProjectInstructionsForTool: func(context.Context, State, model.OutputFunctionCall) ([]ProjectInstruction, error) {
+				if fail {
+					return nil, errors.New("instruction lookup failed")
+				}
+				return []ProjectInstruction{{Path: "src/AGENTS.md", Content: "rule"}}, nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := streamReadCall("first")
+			cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
+				PendingCalls:    []model.OutputFunctionCall{call},
+				PendingApproval: &PendingToolApproval{CallID: call.CallID, Tool: call.Name, Arguments: json.RawMessage(call.Arguments)},
+			}}}
+			if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: decision})); err != nil {
+				t.Fatal(err)
+			}
+			step, err := a.executeTool(ctx, cp.State)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := step.State
+			if state.ApprovalDecisionReady || state.ApprovalDecision != "" || state.PendingApproval != nil || state.HasCalls() {
+				t.Fatalf("retained %q after skipping batch (load error=%v)", decision, fail)
+			}
+		}
+	}
+}
+
+func TestApprovalIsBoundToPendingCall(t *testing.T) {
+	a, err := NewWithOptions(&scriptedRequester{}, streamRegistry(t), AgentOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := streamReadCall("new")
+	cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
+		PendingCalls: []model.OutputFunctionCall{call}, PendingApproval: &PendingToolApproval{CallID: "old", Tool: call.Name},
+	}}}
+	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})); err == nil {
+		t.Fatal("accepted reply for another call")
+	}
+	s := cp.State
+	s.ApprovalDecisionReady = true
+	s.ApprovalDecision = publictool.ApprovalAllowOnce
+	if _, err := a.executeTool(t.Context(), s); err == nil {
+		t.Fatal("executed with mismatched approval")
+	}
+	s.PendingApproval.CallID = call.CallID
+	id := toolInvocationID(s, 0, call)
+	if _, ok := tool.PreapprovedRequestFromContext(a.buildBusinessToolContext(t.Context(), s, id)); !ok {
+		t.Fatal("missing matching approval")
+	}
+	if _, ok := tool.PreapprovedRequestFromContext(a.buildBusinessToolContext(t.Context(), s, id+"-other")); ok {
+		t.Fatal("approval leaked to a different invocation")
+	}
+}
+
+func TestCallIDFenceSurvivesCheckpoint(t *testing.T) {
+	ctx := t.Context()
+	call := streamReadCall("once")
+	response := &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{call}}
+	requester := &scriptedRequester{responses: []*model.Response{response, response}}
+	agent, err := newTestAgent(requester, streamRegistry(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+	result, err := agent.startTestTurn(ctx, "review", nil, model.NewResponseInputText("read"), TaskOptions{}, store, Options{MaxSteps: 2})
+	if err != nil || result.Status != StatusBudget {
+		t.Fatalf("pause: %v %v", result.Status, err)
+	}
+	cp, err := store.Load(ctx, "review")
+	if err != nil || !cp.State.SeenCallIDs[call.CallID] || cp.State.HasCalls() {
+		t.Fatalf("missing completed call ID: %v", err)
+	}
+	result, err = agent.Recover(ctx, "review", nil, store, Options{})
+	if err != nil || result.Final == nil || !strings.Contains(result.Final.TaskError, "duplicate tool call ID") {
+		t.Fatalf("replay: %+v %v", result, err)
+	}
+}

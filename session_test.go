@@ -198,8 +198,8 @@ func TestDefaultReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Run(ctx, "third"); err == nil || !strings.Contains(err.Error(), "denied") {
-		t.Fatal(err)
+	if r, err = s.Run(ctx, "third"); err != nil || r.Answer != "Error: permission denied." {
+		t.Fatal(r, err)
 	}
 }
 
@@ -380,5 +380,74 @@ func TestSteeringCommitFailures(t *testing.T) {
 	r, err := continueSession(ctx, reopened, nil)
 	if err != nil || r.Answer != "accepted" || r.Final == nil || len(r.Final.History) != 3 || r.Final.History[1].User.Display() != "accepted" {
 		t.Fatalf("history: %+v %v", r.Final, err)
+	}
+}
+
+func TestExplicitDenialConsumesBatchWithoutStartingPeers(t *testing.T) {
+	ctx := t.Context()
+	var runs atomic.Int32
+	var requests int
+	cfg := lune.Config{
+		Store: &lune.Memory{}, Limits: lune.Limits{MaxParallel: 2},
+		Tools: []lune.Tool{{Definition: lune.Definition{Name: "check", Parallel: true}, Run: lune.TextTool(func(context.Context, string) (string, error) { runs.Add(1); return "ran", nil })}},
+		Authorize: func(ctx context.Context, _ lune.Definition, c lune.Call) (context.Context, error) {
+			if c.ID == "b" {
+				return nil, errors.Join(lune.ErrPermissionDenied, errors.New("private policy detail"))
+			}
+			return ctx, nil
+		},
+		Model: lune.ModelFunc(func(_ context.Context, r lune.Request) (lune.Turn, error) {
+			requests++
+			if requests == 1 {
+				return lune.Turn{Calls: []lune.Call{{ID: "a", Name: "check"}, {ID: "b", Name: "check"}}}, nil
+			}
+			return lune.Turn{Text: "ok"}, nil
+		}),
+	}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Run(ctx, "first")
+	if err != nil || result.Status != lune.StatusCompleted || runs.Load() != 0 {
+		t.Fatalf("result=%v err=%v runs=%d", result, err, runs.Load())
+	}
+	cp, err := s.Snapshot(ctx)
+	if err != nil || cp.State.HasCalls() || len(cp.State.Receipts) != 0 || len(cp.State.History) != 4 {
+		t.Fatalf("pending state after denial: %v", err)
+	}
+	history := cp.State.History
+	if history[1].Call.ID != "a" || !strings.Contains(history[1].Output.Display(), "Skipped") || history[2].Call.ID != "b" || history[2].Output.Display() != "Error: permission denied." {
+		t.Fatalf("history: %+v", history)
+	}
+	reopened, err := lune.OpenSession(ctx, s.ID(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.Run(ctx, "next"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTransientAuthorizationFailureCanResume(t *testing.T) {
+	ctx := t.Context()
+	attempts := 0
+	failure := errors.New("policy unavailable")
+	s, err := lune.NewSession(lune.Config{Model: lune.ModelFunc(model), Authorize: func(ctx context.Context, _ lune.Definition, _ lune.Call) (context.Context, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, failure
+		}
+		return ctx, nil
+	}, Tools: []lune.Tool{{Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(context.Context, string) (string, error) { return "ran", nil })}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(ctx, "first"); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	result, err := continueSession(ctx, s, nil)
+	if err != nil || result.Answer != "ran" || attempts != 2 {
+		t.Fatalf("resume: %v %v", result, err)
 	}
 }

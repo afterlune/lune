@@ -20,7 +20,7 @@ func model(_ context.Context, r lune.Request) (lune.Turn, error) {
 
 func allowUpper(ctx context.Context, d lune.Definition, _ lune.Call) (context.Context, error) {
 	if d.Name != "upper" || d.Access != lune.Read {
-		return nil, errors.New("denied")
+		return nil, lune.ErrPermissionDenied
 	}
 	return ctx, ctx.Err()
 }

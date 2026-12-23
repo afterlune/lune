@@ -31,11 +31,11 @@ func (m Mode) Authorize(ctx context.Context, d lune.Definition, _ lune.Call) (co
 	case lune.Read:
 	case lune.Write:
 		if !p.WriteWorkspace {
-			return nil, fmt.Errorf("tool %q denied in %q mode", d.Name, m)
+			return nil, fmt.Errorf("%w: tool %q in %q mode", lune.ErrPermissionDenied, d.Name, m)
 		}
 	case lune.Network, lune.ExternalWrite:
 		if !p.Unrestricted {
-			return nil, fmt.Errorf("tool %q denied in %q mode", d.Name, m)
+			return nil, fmt.Errorf("%w: tool %q in %q mode", lune.ErrPermissionDenied, d.Name, m)
 		}
 	default:
 		return nil, fmt.Errorf("unknown access for %q", d.Name)

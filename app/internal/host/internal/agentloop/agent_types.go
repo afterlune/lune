@@ -192,6 +192,7 @@ type State struct {
 	PendingApproval          *PendingToolApproval                  `json:"pending_approval,omitempty"`
 	ApprovalDecision         publictool.ApprovalDecision           `json:"approval_decision,omitempty"`
 	ApprovalDecisionReady    bool                                  `json:"approval_decision_ready,omitempty"`
+	SeenCallIDs              map[string]bool                       `json:"seen_call_ids,omitempty"` // Execution-scoped, survives compaction.
 	PendingCalls             []model.OutputFunctionCall            `json:"pending_calls,omitempty"`
 	PendingIndex             int                                   `json:"pending_index,omitempty"`
 	ReadStreak               readStreak                            `json:"read_streak,omitzero"`

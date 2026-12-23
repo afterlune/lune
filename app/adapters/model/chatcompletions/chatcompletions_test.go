@@ -189,3 +189,26 @@ func TestChatCompletionsStreamClassifiesMalformedDataAsProtocol(t *testing.T) {
 		})
 	}
 }
+
+func TestMissingCallIDsAreFreshAcrossResponses(t *testing.T) {
+	const calls = `[{"index":0,"type":"function","function":{"name":"read_file","arguments":"{}"}}]`
+	seen := map[string]bool{}
+	for range 2 {
+		plain, err := decodeChatResponse([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":`+calls+`},"finish_reason":"tool_calls"}]}`), "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sse := "data: " + `{"choices":[{"delta":{"tool_calls":` + calls + `},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+		streamed, err := readChatStream(t.Context(), strings.NewReader(sse), nil, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range []*model.ModelResponse{plain, streamed} {
+			id := r.Output[0].(model.OutputFunctionCall).CallID
+			if id == "" || seen[id] {
+				t.Fatalf("invalid generated ID %q", id)
+			}
+			seen[id] = true
+		}
+	}
+}

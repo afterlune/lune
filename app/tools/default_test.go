@@ -45,8 +45,13 @@ func TestDefaultSessionTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := denied.Run(t.Context(), "write"); err == nil {
-		t.Fatal("write allowed in read-only mode")
+	refusal, err := denied.Run(t.Context(), "write")
+	if err != nil || refusal.Status != lune.StatusCompleted || refusal.Final == nil {
+		t.Fatalf("denial stalled session: %v, %v", refusal.Status, err)
+	}
+	history := refusal.Final.History
+	if len(history) != 4 || history[1].Call.Name != "write_file" || !strings.Contains(history[1].Output.Display(), "permission denied") || history[2].Call.Name != "read_file" {
+		t.Fatal("expected denied write followed by read")
 	}
 	if _, err := os.Stat(filepath.Join(workspace, "sample")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected file: %v", err)

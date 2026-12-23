@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
@@ -34,6 +36,26 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if response.ProviderContext != nil && response.ProviderContext.Protocol != state.Protocol {
 		return a.failTask(state, errors.New("provider returned continuation state for a different protocol"))
 	}
+	calls := responseFunctionCalls(response.Output)
+	// Validate the entire batch before publishing the response or allowing effects.
+	// An invocation receipt also includes round and position, so it cannot catch
+	// a provider repeating the same call at a different position.
+	if len(calls) > 0 {
+		seen := maps.Clone(state.SeenCallIDs)
+		if seen == nil {
+			seen = make(map[string]bool, len(calls))
+		}
+		for _, call := range calls {
+			if strings.TrimSpace(call.CallID) == "" {
+				return a.failTask(state, errors.New("missing tool call ID"))
+			}
+			if seen[call.CallID] {
+				return a.failTask(state, errors.New("duplicate tool call ID in execution"))
+			}
+			seen[call.CallID] = true
+		}
+		state.SeenCallIDs = seen
+	}
 	history, err := model.AppendResponseHistory(append([]model.InputItem(nil), state.History.Items...), response)
 	if err != nil {
 		return a.failTask(state, err)
@@ -48,7 +70,6 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		publicResponse.ProviderContext = nil
 		response = &publicResponse
 	}
-	calls := responseFunctionCalls(response.Output)
 	if len(calls) == 0 {
 		state.FinalResponse = response
 		if a.options.LoadSteeringInputs != nil {
