@@ -120,12 +120,6 @@ func formatToolSummary(toolName, rawArgs, workspace string) string {
 		if p := relPath(strField("path", "file_path", "file")); p != "" {
 			return "Edit " + p
 		}
-	case "list_dir":
-		p := relPath(strField("path", "dir", "directory"))
-		if p == "" {
-			p = "."
-		}
-		return "List " + p
 	case "glob", "find_files":
 		pat := strField("pattern", "glob", "query")
 		p := relPath(strField("path", "dir"))
@@ -135,6 +129,10 @@ func formatToolSummary(toolName, rawArgs, workspace string) string {
 		if pat != "" {
 			return "Find " + pat
 		}
+		if p == "" {
+			p = "."
+		}
+		return "List " + p
 	case "grep", "search_files":
 		pat := strField("pattern", "query", "regex")
 		p := relPath(strField("path", "dir", "include"))

@@ -39,15 +39,15 @@ func makeExplorationWorkspace(t *testing.T) string {
 	return root
 }
 
-func TestListDirToolListsSortedEntriesAndWorkspaceRoot(t *testing.T) {
+func TestGlobToolListsSortedEntriesAndWorkspaceRoot(t *testing.T) {
 	root := makeExplorationWorkspace(t)
-	result := (ListDirTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{}`))
+	result := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{}`))
 	if result.Err != nil {
-		t.Fatalf("list_dir: %v", result.Err)
+		t.Fatalf("glob: %v", result.Err)
 	}
 	for _, name := range []string{".git", ".hidden", "a.txt", "src"} {
 		if !strings.Contains(result.Output, name) {
-			t.Errorf("list_dir output %q does not contain %q", result.Output, name)
+			t.Errorf("glob output %q does not contain %q", result.Output, name)
 		}
 	}
 	if strings.Index(result.Output, ".git") > strings.Index(result.Output, ".hidden") || strings.Index(result.Output, ".hidden") > strings.Index(result.Output, "a.txt") {
@@ -57,13 +57,22 @@ func TestListDirToolListsSortedEntriesAndWorkspaceRoot(t *testing.T) {
 		t.Errorf("entry types are missing: %q", result.Output)
 	}
 
-	nested := (ListDirTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"path":"src"}`))
-	if nested.Err != nil || !strings.Contains(nested.Output, "directory\tnested") || !strings.Contains(nested.Output, "file\tmain.go") {
-		t.Fatalf("list_dir src = %#v", nested)
+	for _, raw := range []string{`{"pattern":null}`, `{"path":".","offset":null,"limit":null}`} {
+		got := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(raw))
+		if got.Err != nil || got.Output != result.Output {
+			t.Fatalf("%s: %#v", raw, got)
+		}
 	}
-	file := (ListDirTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"path":"a.txt"}`))
+	if (GlobTool{}).ValidStreamRead(json.RawMessage(`{"pattern":""}`)) {
+		t.Fatal("accepted empty pattern")
+	}
+	nested := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"path":"src"}`))
+	if nested.Err != nil || !strings.Contains(nested.Output, "directory\tnested") || !strings.Contains(nested.Output, "file\tmain.go") {
+		t.Fatalf("glob src = %#v", nested)
+	}
+	file := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"path":"a.txt"}`))
 	if file.Err == nil || file.Err.Error() != "path is not a directory" {
-		t.Fatalf("list_dir file error = %v, want a directory error", file.Err)
+		t.Fatalf("glob file error = %v, want a directory error", file.Err)
 	}
 }
 
@@ -151,9 +160,9 @@ func TestExplorationToolsRespectCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for name, run := range map[string]func() Result{
-		"list_dir": func() Result { return (ListDirTool{Workspace: root}).Run(ctx, json.RawMessage(`{}`)) },
-		"glob":     func() Result { return (GlobTool{Workspace: root}).Run(ctx, json.RawMessage(`{"pattern":"**/*"}`)) },
-		"grep":     func() Result { return (GrepTool{Workspace: root}).Run(ctx, json.RawMessage(`{"pattern":"x"}`)) },
+		"directory": func() Result { return (GlobTool{Workspace: root}).Run(ctx, json.RawMessage(`{}`)) },
+		"glob":      func() Result { return (GlobTool{Workspace: root}).Run(ctx, json.RawMessage(`{"pattern":"**/*"}`)) },
+		"grep":      func() Result { return (GrepTool{Workspace: root}).Run(ctx, json.RawMessage(`{"pattern":"x"}`)) },
 	} {
 		if result := run(); !errors.Is(result.Err, context.Canceled) {
 			t.Errorf("%s error = %v, want context.Canceled", name, result.Err)
@@ -212,7 +221,7 @@ func TestExplorationToolsAreAllowedInReadOnlyPermissionMode(t *testing.T) {
 		name string
 		args string
 	}{
-		{"list_dir", `{}`},
+		{"glob", `{}`},
 		{"glob", `{"pattern":"**/*.go"}`},
 		{"grep", `{"pattern":"target"}`},
 	}
@@ -236,7 +245,7 @@ func TestExplorationToolsDoNotFollowSymlinksOutsideWorkspace(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Skipf("symlinks are unavailable: %v", err)
 	}
-	result := (ListDirTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"path":"outside-link"}`))
+	result := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"path":"outside-link"}`))
 	if result.Err == nil || !strings.Contains(result.Err.Error(), "resolves outside the workspace") {
 		t.Fatalf("outside symlink result = %#v", result)
 	}
@@ -259,7 +268,7 @@ func TestGlobAndGrepMarkScanLimit(t *testing.T) {
 	}
 }
 
-func TestListDirPaginatesSortedEntries(t *testing.T) {
+func TestGlobPaginatesDirectSortedEntries(t *testing.T) {
 	root := t.TempDir()
 	for index := 0; index < 650; index++ {
 		name := filepath.Join(root, fmt.Sprintf("entry-%04d.txt", index))
@@ -267,13 +276,13 @@ func TestListDirPaginatesSortedEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first := (ListDirTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"limit":200}`))
+	first := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"limit":200}`))
 	if first.Err != nil || !strings.Contains(first.Output, "file\tentry-0000.txt") || !strings.Contains(first.Output, "next_offset=200") {
-		t.Fatalf("list_dir first page = %#v", first)
+		t.Fatalf("glob first page = %#v", first)
 	}
-	second := (ListDirTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"offset":200,"limit":200}`))
+	second := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"offset":200,"limit":200}`))
 	if second.Err != nil || !strings.Contains(second.Output, "file\tentry-0200.txt") || strings.Contains(second.Output, "entry-0199.txt") {
-		t.Fatalf("list_dir second page = %#v", second)
+		t.Fatalf("glob second page = %#v", second)
 	}
 }
 

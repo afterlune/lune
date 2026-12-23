@@ -533,8 +533,8 @@ func TestToolPagerModalInteractions(t *testing.T) {
 	tool1 := TranscriptEntry{
 		ID:          "tool-1",
 		Kind:        KindTool,
-		ToolName:    "list_dir",
-		ToolCommand: "list_dir .",
+		ToolName:    "glob",
+		ToolCommand: "glob .",
 		ToolOutput:  "file1.go\nfile2.go\nfile3.go",
 	}
 	var longOutputBuilder strings.Builder

@@ -415,8 +415,8 @@ func TestExploreSingleLineSummaryAndTruncationAwareFailurePreview(t *testing.T) 
 	if got := formatExploreOutputSummary("read_file", "a\nb\n[next_start_line=3; more=true; line_truncated=false]"); got != "2+ lines" {
 		t.Fatalf("read_file summary = %q, want 2+ lines", got)
 	}
-	if got := formatExploreOutputSummary("list_dir", "Directory is empty.\n[end of results]"); got != "empty" {
-		t.Fatalf("list_dir empty summary = %q, want empty", got)
+	if got := formatExploreOutputSummary("directory", "Directory is empty.\n[end of results]"); got != "empty" {
+		t.Fatalf("glob empty summary = %q, want empty", got)
 	}
 	if got := formatExploreOutputSummary("glob", "a.go\nb.go\nc.go\n[end of results]"); got != "3 files" {
 		t.Fatalf("glob summary = %q, want 3 files", got)

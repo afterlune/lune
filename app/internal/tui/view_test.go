@@ -679,7 +679,7 @@ func TestApprovalPanelExplainsExternalDirectoryGrant(t *testing.T) {
 func TestTranscriptFromHistory(t *testing.T) {
 	history := []byte(`[
 		{"type":"message","role":"user","content":"Hello from past"},
-		{"type":"function_call","name":"list_dir","arguments":"{\"path\":\".\"}"},
+		{"type":"function_call","name":"glob","arguments":"{\"path\":\".\"}"},
 		{"type":"message","role":"assistant","content":"Done listing files"}
 	]`)
 	entries := transcriptFromHistory(history)
@@ -689,7 +689,7 @@ func TestTranscriptFromHistory(t *testing.T) {
 	if entries[0].Kind != KindUser || entries[0].Text != "Hello from past" {
 		t.Errorf("unexpected entry 0: %+v", entries[0])
 	}
-	if entries[1].Kind != KindTool || entries[1].ToolName != "list_dir" {
+	if entries[1].Kind != KindTool || entries[1].ToolName != "glob" {
 		t.Errorf("unexpected entry 1: %+v", entries[1])
 	}
 	if entries[2].Kind != KindAssistant || entries[2].Text != "Done listing files" {
@@ -1465,7 +1465,7 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		},
 		{
 			Kind:        KindTool,
-			ToolName:    "list_dir",
+			ToolName:    "glob",
 			ToolCommand: "List D:\\Git\\lune",
 			ToolOutput:  "cmd/\ninternal/\ngo.mod",
 		},
@@ -1714,7 +1714,7 @@ func TestCtrlOTogglesAllToolRounds(t *testing.T) {
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read go.mod", ToolOutput: "module github.com/afterlune/lune"},
 		{Kind: KindAssistant, Text: "first done"},
 		{Kind: KindUser, Text: "second"},
-		{Kind: KindTool, ToolName: "list_dir", ToolCommand: "List .", ToolOutput: "dir\tinternal"},
+		{Kind: KindTool, ToolName: "glob", ToolCommand: "List .", ToolOutput: "dir\tinternal"},
 	}
 	m.updateLayout()
 
@@ -1952,7 +1952,7 @@ func TestAssistantNarrationStyleDiffersFromReasoning(t *testing.T) {
 // isExploreTool only drives presentation, so pin the current classification: a new
 // read-only tool must be added here deliberately instead of drifting silently.
 func TestIsExploreToolClassifiesReadOnlyTools(t *testing.T) {
-	for _, name := range []string{"read_file", "list_dir", "grep", "glob", "find_files", "search_files", " READ_FILE "} {
+	for _, name := range []string{"read_file", "grep", "glob", "find_files", "search_files", " READ_FILE "} {
 		if !isExploreTool(name) {
 			t.Errorf("%q must render as an exploration tool", name)
 		}

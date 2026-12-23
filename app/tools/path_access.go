@@ -258,10 +258,6 @@ func (t EditFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage
 	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathReadWrite, true)
 }
 
-func (t ListDirTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForDirectory(ctx, t.Workspace, raw, "path")
-}
-
 func (t GlobTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
 	return pathGrantRequestForDirectory(ctx, t.Workspace, raw, "path")
 }

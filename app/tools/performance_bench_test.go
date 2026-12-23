@@ -53,7 +53,6 @@ func BenchmarkBuiltinFileTools(b *testing.B) {
 	b.Cleanup(func() { _ = identity.closeRoot() })
 	ctx := context.Background()
 	readTool := ReadFileTool{Workspace: workspace, workspace: identity}
-	listTool := ListDirTool{Workspace: workspace, workspace: identity}
 	globTool := GlobTool{Workspace: workspace, workspace: identity}
 	grepTool := GrepTool{Workspace: workspace, workspace: identity}
 	writeTool := WriteFileTool{Workspace: workspace, workspace: identity}
@@ -72,8 +71,8 @@ func BenchmarkBuiltinFileTools(b *testing.B) {
 	bench("read_file", func() Result {
 		return readTool.Run(ctx, json.RawMessage(`{"path":"000.go","start_line":1,"limit":100}`))
 	})
-	bench("list_dir", func() Result {
-		return listTool.Run(ctx, json.RawMessage(`{"path":".","offset":0,"limit":100}`))
+	bench("glob_children", func() Result {
+		return globTool.Run(ctx, json.RawMessage(`{"path":".","offset":0,"limit":100}`))
 	})
 	bench("glob", func() Result {
 		return globTool.Run(ctx, json.RawMessage(`{"pattern":"**/*.go","offset":0,"limit":100}`))

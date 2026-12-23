@@ -39,12 +39,12 @@ func TestInstructionDirectoriesForCall(t *testing.T) {
 
 	// List dir
 	args, _ = json.Marshal(map[string]string{"path": "sub"})
-	dirs, relevant, err = reg.InstructionDirectoriesForCall(ctx, "list_dir", args)
+	dirs, relevant, err = reg.InstructionDirectoriesForCall(ctx, "glob", args)
 	if err != nil {
-		t.Fatalf("list_dir failed: %v", err)
+		t.Fatalf("glob failed: %v", err)
 	}
 	if !relevant || len(dirs) == 0 {
-		t.Fatalf("expected relevant directories for list_dir, got %v, %v", dirs, relevant)
+		t.Fatalf("expected relevant directories for glob, got %v, %v", dirs, relevant)
 	}
 
 	// Unknown or unscoped tool
@@ -123,12 +123,12 @@ func TestProjectInstructionPathCrossVolumeAndOutsideWorkspace(t *testing.T) {
 	defer reg.Close()
 
 	args, _ := json.Marshal(map[string]string{"path": crossTarget})
-	dirs, relevant, err := reg.InstructionDirectoriesForCall(context.Background(), "list_dir", args)
+	dirs, relevant, err := reg.InstructionDirectoriesForCall(context.Background(), "glob", args)
 	if err != nil {
 		t.Fatalf("InstructionDirectoriesForCall failed for crossTarget %q: %v", crossTarget, err)
 	}
 	if !relevant {
-		t.Fatal("expected list_dir to still be relevant")
+		t.Fatal("expected glob to still be relevant")
 	}
 	if len(dirs) != 0 {
 		t.Fatalf("expected no workspace instruction directories for external path, got %v", dirs)

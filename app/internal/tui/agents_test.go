@@ -476,7 +476,7 @@ func TestFooterKeepsSubagentCountVisibleWhenCrowded(t *testing.T) {
 
 func TestSummarizeToolRoundRecognizesAskUserAndSubagents(t *testing.T) {
 	entries := []TranscriptEntry{
-		{Kind: KindTool, ToolName: "list_dir"},
+		{Kind: KindTool, ToolName: "glob", ToolCommand: "List ."},
 		{Kind: KindTool, ToolName: "read_file"},
 		{Kind: KindTool, ToolName: "grep"},
 		{Kind: KindTool, ToolName: "ask_user"},

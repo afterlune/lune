@@ -29,8 +29,6 @@ var (
 
 	_ publictool.AuthorizableTool   = ReadFileTool{}
 	_ publictool.StreamReadableTool = ReadFileTool{}
-	_ publictool.AuthorizableTool   = ListDirTool{}
-	_ publictool.StreamReadableTool = ListDirTool{}
 	_ publictool.AuthorizableTool   = GlobTool{}
 	_ publictool.StreamReadableTool = GlobTool{}
 	_ publictool.AuthorizableTool   = GrepTool{}
@@ -270,21 +268,6 @@ func (t ReadFileTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessa
 }
 func (ReadFileTool) ValidStreamRead(args json.RawMessage) bool {
 	_, _, _, err := parseReadFileArgs(args)
-	return err == nil
-}
-
-func (t ListDirTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {
-	grant, err := t.PathAccessRequest(ctx, args)
-	if err != nil {
-		return publictool.AuthorizationPrep{}, err
-	}
-	return publictool.AuthorizationPrep{PathGrant: grant, OrdinaryHostRead: isOrdinaryHostRead(args, grant)}, nil
-}
-func (t ListDirTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
-	return ctx, nil
-}
-func (ListDirTool) ValidStreamRead(args json.RawMessage) bool {
-	_, _, err := parseListDirArgs(args)
 	return err == nil
 }
 

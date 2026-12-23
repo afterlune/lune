@@ -171,10 +171,13 @@ func cliApprovalSummary(request core.ApprovalRequest, workspace string) string {
 		summary = cliApprovalPathSummary("Writing", path)
 	case "edit_file":
 		summary = cliApprovalPathSummary("Editing", path)
-	case "list_dir":
-		summary = cliApprovalPathSummary("Listing", path)
 	case "glob":
-		summary = "Finding project files"
+		var pattern *string
+		if json.Unmarshal(args["pattern"], &pattern) == nil && pattern != nil {
+			summary = "Finding project files"
+		} else {
+			summary = cliApprovalPathSummary("Listing", path)
+		}
 	case "grep":
 		if path == "" {
 			summary = "Searching project files"

@@ -155,7 +155,6 @@ func MCPToolOverridePolicy() *mcp.OverridePolicy {
 			"command":        mcp.TransportStdio,
 			"command_status": mcp.TransportStdio,
 			"command_stop":   mcp.TransportStdio,
-			"list_dir":       mcp.TransportStdio,
 			"glob":           mcp.TransportStdio,
 			"grep":           mcp.TransportStdio,
 			"read_file":      mcp.TransportStdio,

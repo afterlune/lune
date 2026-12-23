@@ -84,6 +84,14 @@ func formatToolOutputHint(hidden, total int, expanded, truncated bool) string {
 	return ""
 }
 
+func toolDisplayKind(entry TranscriptEntry) string {
+	name := strings.ToLower(strings.TrimSpace(entry.ToolName))
+	if name == "glob" && strings.HasPrefix(entry.ToolCommand, "List ") {
+		return "directory"
+	}
+	return name
+}
+
 func formatExploreOutputSummary(toolName, output string) string {
 	trimmed := strings.TrimSpace(output)
 	if trimmed == "" {
@@ -138,7 +146,7 @@ func formatExploreOutputSummary(toolName, output string) string {
 			return "empty"
 		}
 		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "line", "lines"))
-	case "list_dir":
+	case "directory":
 		if len(lines) == 0 || (len(lines) == 1 && strings.TrimSpace(lines[0]) == "Directory is empty.") {
 			return "empty"
 		}
@@ -203,14 +211,14 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 		return "Failed", true
 	}
 
-	name := strings.ToLower(strings.TrimSpace(entry.ToolName))
+	name := toolDisplayKind(entry)
 	if entry.ToolRunning {
 		switch name {
 		case "command", "run_command", "bash", "exec_command", "shell":
 			return "Running", true
 		case "read_file":
 			return "Reading", false
-		case "list_dir":
+		case "directory":
 			return "Listing", false
 		case "grep", "search_files":
 			return "Searching", false
@@ -240,7 +248,7 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 		return "Ran", true
 	case "read_file":
 		return "Read", false
-	case "list_dir":
+	case "directory":
 		return "Listed", false
 	case "grep", "search_files":
 		return "Searched", false
@@ -284,11 +292,11 @@ func toolTargetText(entry TranscriptEntry) string {
 	if commandStr == "" || commandStr == entry.ToolName || commandStr == entry.ToolName+" "+entry.ToolArgs {
 		commandStr = formatToolSummary(entry.ToolName, entry.ToolArgs, "")
 	}
-	switch strings.ToLower(strings.TrimSpace(entry.ToolName)) {
+	switch toolDisplayKind(entry) {
 	case "read_file":
 		return strings.TrimPrefix(commandStr, "Read ")
-	case "list_dir":
-		return strings.TrimPrefix(strings.TrimPrefix(commandStr, "List "), "list_dir ")
+	case "directory":
+		return strings.TrimPrefix(commandStr, "List ")
 	case "grep", "search_files":
 		return strings.TrimPrefix(commandStr, "Search ")
 	case "glob", "find_files":
@@ -496,13 +504,13 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 			if e.ToolFailed || hasNonZeroExit {
 				failedCount++
 			}
-			name := strings.ToLower(strings.TrimSpace(e.ToolName))
+			name := toolDisplayKind(e)
 			if len(e.ToolChanges) > 0 {
 				edits += len(e.ToolChanges)
 				continue
 			}
 			switch name {
-			case "list_dir":
+			case "directory":
 				dirs++
 			case "read_file":
 				files++
@@ -634,7 +642,7 @@ func summarizeCollapsedToolRound(entries []TranscriptEntry) string {
 			line += " [bg]"
 		}
 		if isExploreTool(e.ToolName) && !e.ToolRunning && !isFail {
-			if stat := formatExploreOutputSummary(e.ToolName, e.ToolOutput); stat != "" {
+			if stat := formatExploreOutputSummary(toolDisplayKind(e), e.ToolOutput); stat != "" {
 				line += " · " + stat
 			}
 		}
@@ -896,7 +904,7 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 		if !isFail && !entry.ToolExpanded {
 			summary := ""
 			if isExploreTool(entry.ToolName) {
-				summary = formatExploreOutputSummary(entry.ToolName, entry.ToolOutput)
+				summary = formatExploreOutputSummary(toolDisplayKind(entry), entry.ToolOutput)
 			} else {
 				summary = formatToolOutputLineCount(entry.ToolOutput)
 			}

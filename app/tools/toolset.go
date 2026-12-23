@@ -349,7 +349,6 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		}
 		ts.commandTool = &cmdTool
 		ts.registrations = []publictool.Registration{
-			{Tool: ListDirTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: GlobTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: GrepTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: ReadFileTool{Workspace: workspacePath, workspace: workspaceID, imageMaxBytes: &ts.imageMaxBytes}, Metadata: workspaceRead},

@@ -15,24 +15,24 @@ import (
 )
 
 const (
-	globSchema = `{"type":"object","properties":{"pattern":{"type":"string","description":"Glob pattern relative to path; supports ** for recursive matching"},"path":{"type":"string","description":"Workspace-relative or absolute directory to search; defaults to the workspace root"},"offset":{"type":["integer","null"],"minimum":0,"description":"Zero-based match offset; defaults to 0"},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Maximum matches to return; defaults to 100"}},"required":["pattern","offset","limit"],"additionalProperties":false}`
+	globSchema = `{"type":"object","properties":{"pattern":{"type":["string","null"],"description":"Relative glob pattern. Omit or pass null for direct children only."},"path":{"type":"string","description":"Workspace-relative or absolute directory to search; defaults to the workspace root"},"offset":{"type":["integer","null"],"minimum":0,"description":"Zero-based match offset; defaults to 0"},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Maximum matches to return; defaults to 100"}},"additionalProperties":false}`
 )
 
-// GlobTool returns workspace-relative paths matching a glob pattern.
+// GlobTool lists direct children or matches paths under a directory.
 type GlobTool struct {
 	Workspace string
 	workspace *workspaceIdentity
 }
 
 func (GlobTool) Definition() model.FunctionTool {
-	return functionDefinition("glob", "Find paths matching a pattern under a directory; ** matches recursively. Use offset and limit to page.", globSchema)
+	return optionalPathDefinition("glob", "List sorted direct children of a workspace or absolute directory when pattern is omitted or null. Otherwise find matching paths; ** matches recursively. Use offset and limit to page.", globSchema)
 }
 
 type globArgs struct {
-	Pattern string `json:"pattern"`
-	Path    string `json:"path"`
-	Offset  *int   `json:"offset"`
-	Limit   *int   `json:"limit"`
+	Pattern *string `json:"pattern"`
+	Path    string  `json:"path"`
+	Offset  *int    `json:"offset"`
+	Limit   *int    `json:"limit"`
 }
 
 func parseGlobArgs(raw json.RawMessage) (globArgs, pageRequest, []string, error) {
@@ -44,7 +44,10 @@ func parseGlobArgs(raw json.RawMessage) (globArgs, pageRequest, []string, error)
 	if err != nil {
 		return args, pageRequest{}, nil, fmt.Errorf("invalid glob pagination: %w", err)
 	}
-	pattern, err := parseGlobPattern(args.Pattern)
+	if args.Pattern == nil {
+		return args, page, nil, nil
+	}
+	pattern, err := parseGlobPattern(*args.Pattern)
 	if err != nil {
 		return args, pageRequest{}, nil, err
 	}
@@ -59,7 +62,7 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: err}
 	}
-	matcher := newGlobMatcher(pattern)
+
 	workspaceRoot, closeWorkspace, err := workspaceRootForTool(t.Workspace, t.workspace)
 	if err != nil {
 		return Result{Err: err}
@@ -74,6 +77,10 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: err}
 	}
 	defer closeRoot()
+	if pattern == nil {
+		return listChildren(ctx, root, baseRelative, page)
+	}
+	matcher := newGlobMatcher(pattern)
 	baseWalk := filepath.ToSlash(baseRelative)
 	if baseWalk == "" {
 		baseWalk = "."

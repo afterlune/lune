@@ -109,7 +109,7 @@ func ProjectInstructionPath(workspace, requested string, allowDot bool) (string,
 			return "", false, fmt.Errorf("resolve workspace instruction path: %w", err)
 		}
 		if relative == "." && !allowDot {
-			return "", false, errors.New("path refers to a directory; use list_dir to inspect it")
+			return "", false, errors.New("path refers to a directory; use glob without a pattern to inspect it")
 		}
 		return filepath.ToSlash(relative), true, nil
 	}
@@ -189,41 +189,6 @@ func fileInstructionDirectoriesForPath(ctx context.Context, r *Toolset, args jso
 	return FileInstructionDirectories(ctx, r, clean, resolved)
 }
 
-func listDirInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
-	var payload struct {
-		Path string `json:"path"`
-	}
-	if err := json.Unmarshal(args, &payload); err != nil {
-		return nil, true, fmt.Errorf("decode list_dir arguments for project instruction lookup: %w", err)
-	}
-	requested := payload.Path
-	if strings.TrimSpace(requested) == "" {
-		requested = "."
-	}
-	pinned, release, err := r.pinnedWorkspaceRoot()
-	if err != nil {
-		return nil, true, err
-	}
-	workspace := pinned.Name()
-	release()
-	clean, inWorkspace, err := ProjectInstructionPath(workspace, requested, true)
-	if err != nil {
-		return nil, true, err
-	}
-	if !inWorkspace {
-		return nil, true, nil
-	}
-	clean, err = cleanWorkspaceRelativePath(clean, true)
-	if err != nil {
-		return nil, true, err
-	}
-	resolved, _, err := r.WorkspaceResolvedEntryPath(ctx, clean)
-	if err != nil {
-		return nil, true, err
-	}
-	return []string{resolved}, true, nil
-}
-
 func grepInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
 	var payload struct {
 		Path string `json:"path"`
@@ -267,12 +232,9 @@ func grepInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMe
 }
 
 func globInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
-	var payload struct {
-		Path    string `json:"path"`
-		Pattern string `json:"pattern"`
-	}
-	if err := json.Unmarshal(args, &payload); err != nil {
-		return nil, true, fmt.Errorf("decode glob arguments for project instruction lookup: %w", err)
+	payload, _, _, err := parseGlobArgs(args)
+	if err != nil {
+		return nil, true, err
 	}
 	pinned, release, err := r.pinnedWorkspaceRoot()
 	if err != nil {
@@ -294,7 +256,10 @@ func globInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMe
 		}
 		base = resolved
 	}
-	pattern := payload.Pattern
+	if payload.Pattern == nil {
+		return []string{base}, true, nil
+	}
+	pattern := *payload.Pattern
 	if base != "." {
 		pattern = filepath.ToSlash(filepath.Join(filepath.FromSlash(base), filepath.FromSlash(pattern)))
 	}

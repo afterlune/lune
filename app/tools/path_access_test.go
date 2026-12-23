@@ -78,7 +78,7 @@ func TestRelativeTraversalAndWorkspaceSymlinkEscapeAreRejected(t *testing.T) {
 	if err := os.Symlink(external, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	grant, err = (ListDirTool{Workspace: workspace}).PathAccessRequest(context.Background(), json.RawMessage(`{"path":"outside-link"}`))
+	grant, err = (GlobTool{Workspace: workspace}).PathAccessRequest(context.Background(), json.RawMessage(`{"path":"outside-link"}`))
 	if err == nil || grant != nil {
 		t.Fatalf("workspace symlink escape grant = %#v, error %v", grant, err)
 	}
