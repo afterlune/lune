@@ -1,648 +1,516 @@
-// Package core exposes the agent runtime without terminal presentation details.
-//
-// State changes are persisted before their effects run: tool invocations and
-// approval decisions are stored first, and one invocation ID runs at most once
-// across retry, recovery and crash takeover. Conversation history is
-// append-only apart from compaction; declared tool definitions only grow and
-// instruction text stays byte-stable within a session.
-//
-// Interactive approval offers allow-once, allow-session and deny. Only the
-// user's explicit session choice persists with the session; new and forked
-// sessions inherit neither approvals nor directory grants.
-//
-// Replaceable kernel providers register through provider slots. Config.Require
-// lists the capabilities each slot must declare at startup, and startup fails
-// when one is missing. Higher-level tool and feature composition lives in
-// host/preset code. A requested sandbox restriction that the OS cannot enforce
-// fails explicitly instead of falling back to direct execution.
 package core
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/afterlune/lune"
+	"github.com/afterlune/lune/app/internal/host/ext"
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	coreruntime "github.com/afterlune/lune/app/internal/host/internal/runtime"
-	runtimetool "github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/cachewire"
+	"github.com/afterlune/lune/app/internal/host/observe"
 	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-// Core is the public handle for an embedded Lune microkernel runtime.
-type Core struct {
-	impl *coreruntime.Core
+// Config constructs an embedded runtime. ProjectConfig, when supplied, is the
+// complete project configuration and prevents config.json from being read.
+// Without it, project settings are loaded from config.json. ModelConfig and
+// MaxParallelAgents overlay the matching catalog and runtime values.
+type Config struct {
+	Workspace                 string
+	WorkspaceIdentity         string
+	WorkspaceIdentityResolver func() (string, error)
+	PrepareWorkspaceRebind    func(context.Context) (storage.WorkspaceRebind, error)
+	WorkspaceCoordinator      storage.WorkspaceCoordinator
+	StateDir                  string
+	// ExclusiveState reserves StateDir for an independently managed Core process.
+	ExclusiveState bool
+	// Logger receives structured logs from this Core and its internal components.
+	// When nil, New captures slog.Default() for the Core's lifetime.
+	Logger            *slog.Logger
+	ProjectConfig     *projectconfig.ProjectConfig
+	ModelConfig       *publicmodel.Config
+	MaxParallelAgents int
+	ModelProviders    map[string]publicmodel.Provider
+	ProtocolAdapters  []publicmodel.ProtocolAdapter
+	Tools             []publictool.Registration
+	CommandExecutor   publictool.CommandExecutor
+	Execution         ExecutionOptions
+	// PersonalInstructions supplies user-level guidance shared by this Core's sessions.
+	// New tasks snapshot the text for recovery; changes require creating a new Core.
+	PersonalInstructions string
+	// MaxConcurrentCallbacks caps callback work across all sessions in this Core.
+	MaxConcurrentCallbacks int
+
+	// SessionStore overrides the durable session, queue, tool-invocation, and
+	// runtime-event store. When nil, Core defaults to an ephemeral per-instance
+	// in-memory store (core/storage/memory) that does not persist across restarts;
+	// callers requiring durability must inject a persistent store such as
+	// adapters/storage/sqlite.
+	SessionStore storage.SessionStore
+	// LeaseGuard overrides local file locks for cross-process session ownership.
+	LeaseGuard storage.LeaseGuard
+	// PermissionPolicy overrides built-in tool authorization decisions while
+	// preserving durable approval continuations and session grants.
+	PermissionPolicy   publictool.PermissionPolicy
+	PermissionProvider profiles.Provider
+	// ToolInterceptors wrap authorized tool executions inside Core's idempotency
+	// boundary.
+	ToolInterceptors []publictool.Interceptor
+	// ContextCompactor overrides context compaction (and optionally trigger thresholds).
+	ContextCompactor ContextCompactor
+	// InstructionProvider overrides workspace instruction discovery on task start and tool calls.
+	InstructionProvider InstructionProvider
+	// RuntimeContextBuilder overrides system prompt and runtime context assembly.
+	RuntimeContextBuilder RuntimeContextBuilder
+	// ModelRetryPolicy overrides model failure classification, backoff, and recovery pause rules.
+	ModelRetryPolicy ModelRetryPolicy
+	// Tracer receives zero-dependency kernel spans and metrics. Defaults to NoopTracer.
+	Tracer observe.Tracer
+	// ExtensionConfigValidators validates opaque ProjectConfig.Extensions sections.
+	// Any non-null section present at startup or reload without a matching
+	// validator fails explicitly so unconfigured extensions never silently no-op.
+	ExtensionConfigValidators map[string]func(json.RawMessage) error
+	// SessionSettingsResolver lets an orchestration extension validate opaque
+	// SessionSettings.Extensions entries and resolve turn-level overrides.
+	SessionSettingsResolver SessionSettingsResolver
+	// ShutdownHooks are named cleanup callbacks invoked in LIFO order when Core closes.
+	ShutdownHooks []ext.ShutdownHook
+	// BeforeFinalizeHooks run when the model returns a final answer with no tool calls.
+	BeforeFinalizeHooks []ext.BeforeFinalizeHook
+	// TurnObservers receive durable turn lifecycle and usage callbacks.
+	TurnObservers []ext.TurnObserver
+	// ContextContributors contribute byte-stable prompt and developer context sections.
+	ContextContributors []ext.ContextContributor
+	// Require lists capabilities each replaceable slot must declare at startup.
+	// A slot that cannot meet a requirement fails construction instead of
+	// silently running degraded. Providers may declare capabilities with a
+	// Capabilities() []Capability method.
+	Require map[string][]Capability
 }
 
-// New constructs a Core microkernel runtime with only the generic tool
-// registry (select_tool_category) and caller-supplied Tools/Extensions.
-// Callers supply model protocol adapters (for example via adapters/model)
-// and domain toolsets (for example preset/coding or ext/coding/tools).
-func New(config Config) (*Core, error) {
-	var proj *projectconfig.ProjectConfig
-	if config.ProjectConfig != nil {
-		converted := toInternalProjectConfig(*config.ProjectConfig)
-		proj = &converted
+type runtimeSnapshot struct {
+	models               *model.ProviderCatalog
+	attachmentLimits     projectconfig.AttachmentLimits
+	runtimeConfig        projectconfig.RuntimeConfig
+	extensionConfigs     map[string]json.RawMessage
+	extensionValidators  map[string]func(json.RawMessage) error
+	taskDefaults         taskSettings
+	executionDefaults    ExecutionOptions
+	personalInstructions string
+	modelConfig          *publicmodel.Config
+	resolvedModelConfig  model.Config
+	modelProviders       map[string]publicmodel.Provider
+	protocolAdapters     []publicmodel.ProtocolAdapter
+	maxParallelAgents    int
+	hostExecution        ExecutionOptions
+}
+
+type Core struct {
+	logger                    *slog.Logger
+	cacheWire                 cachewire.History
+	workspace                 string
+	workspaceIdentity         atomic.Pointer[string]
+	workspaceIdentityResolver func() (string, error)
+	prepareWorkspaceRebind    func(context.Context) (storage.WorkspaceRebind, error)
+	workspaceCoordinator      storage.WorkspaceCoordinator
+	workspaceLess             bool
+	stateDir                  string
+	registry                  *tool.Registry
+	configState               atomic.Pointer[runtimeSnapshot]
+	checkpoints               checkpointReader
+	sessions                  storage.SessionStore
+	ownSessions               bool
+	leaseGuard                storage.LeaseGuard
+	compactor                 ContextCompactor
+	instructionProvider       InstructionProvider
+	contextBuilder            RuntimeContextBuilder
+	retryPolicy               ModelRetryPolicy
+	settingsResolver          SessionSettingsResolver
+	tracer                    observe.Tracer
+	beforeFinalizeHooks       []ext.BeforeFinalizeHook
+	turnObservers             []ext.TurnObserver
+	contextContributors       []ext.ContextContributor
+	shutdownHooks             []ext.ShutdownHook
+	extensions                *extensionSet
+	// configMu serializes ReloadConfig and initial snapshot transitions.
+	configMu        sync.Mutex
+	callbackLimiter *lune.Limiter
+	sessionLocks    map[string]*sessionLockEntry
+
+	mu                 sync.RWMutex
+	eventHubMu         sync.Mutex
+	runtimeConfigMu    sync.RWMutex
+	active             TaskState
+	activeTasks        map[string]TaskState
+	approvals          map[string]pendingApproval
+	eventHubs          map[string]*sessionEventHub
+	queueDraining      map[string]bool
+	steeringExecutions map[string]string
+	queueMutationMu    sync.Mutex
+	executions         map[string]*turnExecution
+	queueDrainWG       sync.WaitGroup
+	sessionOps         sync.WaitGroup
+	closed             bool
+	closing            bool
+	preserveOnClose    bool
+	shutdownDrainErr   error
+	closeAttempt       chan struct{}
+	closeDone          chan struct{}
+	closeErr           error
+}
+
+// RegistryFactory creates a workspace registry with the supplied tools.
+type RegistryFactory func(string, ...tool.RegistryOptions) (*tool.Registry, error)
+
+func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, err error) {
+	config.ProtocolAdapters = slices.Clone(config.ProtocolAdapters)
+	config.ModelProviders = maps.Clone(config.ModelProviders)
+	logger := config.Logger
+	if logger == nil {
+		logger = slog.Default()
 	}
-	internalCfg := coreruntime.Config{
-		Workspace:                 config.Workspace,
-		WorkspaceIdentity:         config.WorkspaceIdentity,
-		WorkspaceIdentityResolver: config.WorkspaceIdentityResolver,
-		PrepareWorkspaceRebind:    config.PrepareWorkspaceRebind,
-		WorkspaceCoordinator:      config.WorkspaceCoordinator,
-		StateDir:                  config.StateDir,
-		ExclusiveState:            config.ExclusiveState,
-		Logger:                    config.Logger,
-		ProjectConfig:             proj,
-		ModelConfig:               config.ModelConfig,
-		MaxParallelAgents:         config.MaxParallelAgents,
-		ModelProviders:            config.ModelProviders,
-		ProtocolAdapters:          config.ProtocolAdapters,
-		Tools:                     config.Tools,
-		CommandExecutor:           config.CommandExecutor,
-		Execution:                 toInternalExecutionOptions(config.Execution),
-		PersonalInstructions:      config.PersonalInstructions,
-		MaxConcurrentCallbacks:    config.MaxConcurrentCallbacks,
-		SessionStore:              config.SessionStore,
-		LeaseGuard:                config.LeaseGuard,
-		PermissionPolicy:          config.PermissionPolicy,
-		PermissionProvider:        config.PermissionProvider,
-		ToolInterceptors:          config.ToolInterceptors,
-		ContextCompactor:          adaptCompactor(config.ContextCompactor),
-		InstructionProvider:       adaptInstructionProvider(config.InstructionProvider),
-		RuntimeContextBuilder:     adaptRuntimeContextBuilder(config.RuntimeContextBuilder),
-		ModelRetryPolicy:          adaptModelRetryPolicy(config.ModelRetryPolicy),
-		Tracer:                    config.Tracer,
-		ExtensionConfigValidators: config.ExtensionConfigValidators,
-		SessionSettingsResolver:   adaptSessionSettingsResolver(config.SessionSettingsResolver),
-		ShutdownHooks:             config.ShutdownHooks,
-		BeforeFinalizeHooks:       config.BeforeFinalizeHooks,
-		TurnObservers:             config.TurnObservers,
-		ContextContributors:       config.ContextContributors,
-		Require:                   config.Require,
+	if err := validateExecutionOptions(config.Execution); err != nil {
+		return nil, fmt.Errorf("invalid execution defaults: %w", err)
 	}
-	impl, err := coreruntime.NewWithRegistry(internalCfg, func(_ string, opts ...runtimetool.RegistryOptions) (*runtimetool.Registry, error) {
-		if len(opts) > 0 {
-			return runtimetool.NewRegistryWithOptions(opts[0])
+	if config.MaxConcurrentCallbacks < 0 {
+		return nil, errors.New("maximum concurrent callbacks must not be negative")
+	}
+
+	workspace := strings.TrimSpace(config.Workspace)
+	hasWorkspace := workspace != ""
+	workspaceIdentity := strings.TrimSpace(config.WorkspaceIdentity)
+	if config.WorkspaceIdentityResolver != nil {
+		resolved, idErr := config.WorkspaceIdentityResolver()
+		if idErr != nil {
+			return nil, fmt.Errorf("resolve workspace identity: %w", idErr)
 		}
-		return runtimetool.NewRegistry()
+		resolved = strings.TrimSpace(resolved)
+		if resolved == "" {
+			return nil, errors.New("workspace identity resolver returned an empty identity")
+		}
+		workspaceIdentity = resolved
+	}
+	stateDir := config.StateDir
+	if stateDir == "" && !hasWorkspace && (config.SessionStore == nil || config.LeaseGuard == nil) {
+		return nil, errors.New("StateDir is required when running without a workspace unless custom SessionStore and LeaseGuard are provided")
+	}
+	if stateDir != "" {
+		stateDir, err = filepath.Abs(stateDir)
+		if err != nil {
+			return nil, fmt.Errorf("resolve state directory: %w", err)
+		}
+		if err := os.MkdirAll(stateDir, 0700); err != nil {
+			return nil, fmt.Errorf("create state directory: %w", err)
+		}
+	}
+	extensions, err := newExtensionSet(config)
+	if err != nil {
+		return nil, err
+	}
+	executor, hasExecutor := extensions.executor.Get()
+	if hasExecutor {
+		config.CommandExecutor = executor
+	}
+	leaseGuard, _ := extensions.lease.Get()
+	extensionValidators := maps.Clone(config.ExtensionConfigValidators)
+	projectConfig, err := projectconfig.LoadRegistered(config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, extensionValidators)
+	if err != nil {
+		return nil, err
+	}
+	storageWorkspace := workspace
+	if !hasWorkspace {
+		storageWorkspace = stateDir
+		if storageWorkspace == "" {
+			storageWorkspace = "default"
+		}
+	}
+	hostTools, err := tool.HostToolRegistrations(config.Tools)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := registryFactory(workspace, tool.RegistryOptions{
+		Tools: hostTools, Logger: logger,
 	})
 	if err != nil {
-		return nil, wrapError(err)
+		return nil, err
 	}
-	return &Core{impl: impl}, nil
-}
+	closeRegistry := true
+	defer func() {
+		if closeRegistry {
+			_ = registry.Close()
+		}
+	}()
+	resolvedModelConfig := projectConfig.ModelConfig()
+	adapters := config.ProtocolAdapters
+	models, err := model.NewProviderCatalogWithHostProviders(resolvedModelConfig, config.ModelProviders, adapters)
+	if err != nil {
+		return nil, err
+	}
+	sessions, hasSessions := extensions.sessions.Get()
+	ownSessions := false
+	if !hasSessions {
+		var memSessions storage.SessionStore = storageMemory.NewSessionStore()
+		if err := provide(extensions.sessions, "default", memSessions, "memory"); err != nil {
+			_ = memSessions.Close()
+			return nil, err
+		}
+		sessions, _ = extensions.sessions.Get()
+		ownSessions = true
+	}
+	checkpoints := checkpointReader{agentloop.Checkpoints{Store: sessions}}
+	workspaceCoordinator := config.WorkspaceCoordinator
+	if workspaceCoordinator == nil {
+		workspaceCoordinator, _ = sessions.(storage.WorkspaceCoordinator)
+	}
+	if hasWorkspace && workspaceCoordinator == nil {
+		if reporter, ok := sessions.(interface{ Capabilities() []string }); ok && slices.Contains(reporter.Capabilities(), "shared") {
+			return nil, errors.New("workspace coordinator is required for a shared session store")
+		}
+	}
+	closeSessions := ownSessions
+	defer func() {
+		if closeSessions && sessions != nil {
+			_ = sessions.Close()
+		}
+	}()
+	executionDefaults := config.Execution
+	if err := extensions.checkRequirements(config.Require); err != nil {
+		return nil, err
+	}
+	provider, _ := extensions.profiles.Get()
+	if err := profiles.Validate(provider); err != nil {
+		return nil, err
+	}
+	registry.SetPermissionProvider(provider, config.PermissionProvider != nil)
+	permissionPolicy, _ := extensions.permission.Get()
+	compactor, _ := extensions.compactor.Get()
+	instructionProvider, _ := extensions.instructions.Get()
+	contextBuilder, _ := extensions.context.Get()
+	retryPolicy, _ := extensions.retry.Get()
+	tracer, _ := extensions.tracer.Get()
+	if tracer == nil {
+		tracer = observe.NoopTracer{}
+	}
 
-// DefaultProjectConfig returns default project settings for a host-owned
-// configuration source.
-func DefaultProjectConfig() ProjectConfig {
-	return fromInternalProjectConfig(projectconfig.DefaultProjectConfig())
+	shutdownHooks := make([]ext.ShutdownHook, 0, len(config.ShutdownHooks))
+	for _, hook := range config.ShutdownHooks {
+		if hook.Close != nil {
+			shutdownHooks = append(shutdownHooks, hook)
+		}
+	}
+
+	c := &Core{
+		logger:                    logger,
+		workspace:                 storageWorkspace,
+		workspaceIdentityResolver: config.WorkspaceIdentityResolver,
+		prepareWorkspaceRebind:    config.PrepareWorkspaceRebind,
+		workspaceCoordinator:      workspaceCoordinator,
+		workspaceLess:             !hasWorkspace,
+		stateDir:                  stateDir,
+		registry:                  registry,
+		checkpoints:               checkpoints,
+		sessions:                  sessions,
+		ownSessions:               ownSessions,
+		leaseGuard:                leaseGuard,
+		compactor:                 compactor,
+		instructionProvider:       instructionProvider,
+		contextBuilder:            contextBuilder,
+		retryPolicy:               retryPolicy,
+		settingsResolver:          config.SessionSettingsResolver,
+		tracer:                    tracer,
+		beforeFinalizeHooks:       slices.Clone(config.BeforeFinalizeHooks),
+		turnObservers:             slices.Clone(config.TurnObservers),
+		contextContributors:       slices.Clone(config.ContextContributors),
+		shutdownHooks:             shutdownHooks,
+		extensions:                extensions,
+		callbackLimiter:           lune.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
+		active:                    TaskState{Status: TaskIdle},
+		activeTasks:               make(map[string]TaskState),
+		approvals:                 make(map[string]pendingApproval),
+		eventHubs:                 make(map[string]*sessionEventHub),
+		queueDraining:             make(map[string]bool),
+		steeringExecutions:        make(map[string]string),
+		sessionLocks:              make(map[string]*sessionLockEntry),
+	}
+	c.storeWorkspaceIdentity(workspaceIdentity)
+	attachmentLimits := projectConfig.Attachments
+	c.configState.Store(&runtimeSnapshot{
+		models:               models,
+		attachmentLimits:     attachmentLimits,
+		runtimeConfig:        projectConfig.Runtime,
+		extensionConfigs:     projectconfig.CloneExtensions(projectConfig.Extensions),
+		extensionValidators:  extensionValidators,
+		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
+		executionDefaults:    executionDefaults,
+		personalInstructions: config.PersonalInstructions,
+		modelConfig:          config.ModelConfig,
+		resolvedModelConfig:  resolvedModelConfig,
+		modelProviders:       config.ModelProviders,
+		protocolAdapters:     adapters,
+		maxParallelAgents:    config.MaxParallelAgents,
+		hostExecution:        config.Execution,
+	})
+	registry.SetWorkspaceIdentity(workspaceIdentity)
+	registry.SetToolEventObserver(c.onToolEvent)
+	registry.SetToolCallController(c.executeToolCall)
+	registry.SetPermissionApprovalDecisionHandler(c.requestApprovalDecision)
+	if permissionPolicy != nil {
+		registry.SetPermissionPolicy(permissionPolicy)
+	}
+	if len(config.ToolInterceptors) > 0 {
+		registry.SetToolInterceptors(config.ToolInterceptors)
+	}
+	closeSessions, closeRegistry = false, false
+	return c, nil
 }
 
 // ValidateModelConfig validates project model providers and profiles against
 // the supplied protocol adapters.
-func ValidateModelConfig(project ProjectConfig, adapters []publicmodel.ProtocolAdapter) error {
-	return wrapError(coreruntime.ValidateModelConfig(toInternalProjectConfig(project), adapters))
+func ValidateModelConfig(project projectconfig.ProjectConfig, adapters []publicmodel.ProtocolAdapter) error {
+	cfg := projectconfig.Config{ProjectConfig: project}
+	_, err := model.NewProviderCatalogWithHostProviders(cfg.ModelConfig(), nil, adapters)
+	return err
 }
 
-// NewTaskInput creates a task input from any JSON-serializable value.
-func NewTaskInput[T any](value T) (TaskInput, error) {
-	in, err := coreruntime.NewTaskInput(value)
-	return TaskInput{Raw: in.Raw}, wrapError(err)
-}
-
-// ParseTaskInput parses command-line text as JSON input or plain text.
-func ParseTaskInput(line string) (TaskInput, error) {
-	in, err := coreruntime.ParseTaskInput(line)
-	return TaskInput{Raw: in.Raw}, wrapError(err)
-}
-
-// Lifecycle
-
-func (c *Core) Close(ctx context.Context) error {
-	if c == nil || c.impl == nil {
+// currentConfig returns the active immutable runtime configuration snapshot.
+func (c *Core) currentConfig() *runtimeSnapshot {
+	if c == nil {
 		return nil
 	}
-	return wrapError(c.impl.Close(ctx))
+	return c.configState.Load()
 }
 
-func (c *Core) BeginShutdown() error {
-	if c == nil || c.impl == nil {
-		return nil
-	}
-	return wrapError(c.impl.BeginShutdown())
-}
-
-func (c *Core) Shutdown(ctx context.Context) error {
-	if c == nil || c.impl == nil {
-		return nil
-	}
-	return wrapError(c.impl.Shutdown(ctx))
-}
-
-// Metadata & configuration
-
-func (c *Core) Workspace() string {
-	if c == nil || c.impl == nil {
-		return ""
-	}
-	return c.impl.Workspace()
-}
-
-// StateDir returns the workspace state directory configured for this Core.
-func (c *Core) StateDir() string {
-	if c == nil || c.impl == nil {
-		return ""
-	}
-	return c.impl.StateDir()
-}
-
-// WorkspaceIdentity returns the opaque host-provided identifier captured for
-// this Core's workspace, or "" when none is configured.
-func (c *Core) WorkspaceIdentity() string {
-	if c == nil || c.impl == nil {
-		return ""
-	}
-	return c.impl.WorkspaceIdentity()
-}
-
-func (c *Core) Diagnostics() []ExtensionDiagnostic {
-	if c == nil || c.impl == nil {
-		return nil
-	}
-	return c.impl.Diagnostics()
-}
-
+// MaxParallelAgents returns the configured parallel agent limit.
 func (c *Core) MaxParallelAgents() int {
-	if c == nil || c.impl == nil {
+	snap := c.currentConfig()
+	if snap == nil || snap.models == nil {
 		return 0
 	}
-	return c.impl.MaxParallelAgents()
+	return snap.models.ParallelLimit()
 }
 
+// ProjectRuntimeConfig returns the active project runtime configuration snapshot.
+func (c *Core) ProjectRuntimeConfig() projectconfig.RuntimeConfig {
+	snap := c.currentConfig()
+	if snap == nil {
+		return projectconfig.RuntimeConfig{}
+	}
+	return snap.runtimeConfig
+}
+
+// ExtensionConfig returns a copy of the active opaque JSON configuration
+// section owned by name, if present.
 func (c *Core) ExtensionConfig(name string) (json.RawMessage, bool) {
-	if c == nil || c.impl == nil {
+	snap := c.currentConfig()
+	if snap == nil || len(snap.extensionConfigs) == 0 {
 		return nil, false
 	}
-	return c.impl.ExtensionConfig(name)
+	raw, ok := snap.extensionConfigs[name]
+	if !ok {
+		return nil, false
+	}
+	if raw == nil {
+		return nil, true
+	}
+	copied := make(json.RawMessage, len(raw))
+	copy(copied, raw)
+	return copied, true
 }
 
+// ExecutionDefaults returns the resolved host and project execution limits.
+// A running or paused task keeps its own effective limits in TaskState.Execution.
 func (c *Core) ExecutionDefaults() ExecutionOptions {
-	if c == nil || c.impl == nil {
+	snap := c.currentConfig()
+	if snap == nil {
 		return ExecutionOptions{}
 	}
-	return fromInternalExecutionOptions(c.impl.ExecutionDefaults())
-}
-
-func (c *Core) ProjectContextDefaults() ContextDefaults {
-	if c == nil || c.impl == nil {
-		return ContextDefaults{}
-	}
-	return fromInternalContextDefaults(c.impl.ProjectContextDefaults())
-}
-
-func (c *Core) ProjectAttachmentLimits() AttachmentLimits {
-	if c == nil || c.impl == nil {
-		return AttachmentLimits{}
-	}
-	return fromInternalAttachmentLimits(c.impl.ProjectAttachmentLimits())
+	return snap.executionDefaults
 }
 
 func (c *Core) PermissionProvider() profiles.Provider {
-	if c == nil || c.impl == nil {
+	if c == nil || c.registry == nil {
 		return profiles.Default{}
 	}
-	return c.impl.PermissionProvider()
+	return c.registry.PermissionProvider()
 }
 
-func (c *Core) PermissionMode() PermissionMode {
-	if c == nil || c.impl == nil {
-		return ""
-	}
-	return PermissionMode(c.impl.PermissionMode())
-}
-
-func (c *Core) SetPermissionMode(mode PermissionMode) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.SetPermissionMode(coreruntime.PermissionMode(mode)))
-}
-
-func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig ProjectConfig, personalInstructions string) (ConfigReloadResult, error) {
-	if c == nil || c.impl == nil {
-		return ConfigReloadResult{}, errors.New("core is nil")
-	}
-	res, err := c.impl.ReloadProjectConfig(ctx, toInternalProjectConfig(projectConfig), personalInstructions)
-	return ConfigReloadResult{Reloaded: res.Reloaded}, wrapError(err)
-}
-
-func (c *Core) WithIdleRuntimeConfigLock(action string, fn func() error) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is unavailable")
-	}
-	return wrapError(c.impl.WithIdleRuntimeConfigLock(action, fn))
-}
-
-// Models
-
-func (c *Core) ListModelProfiles() []ModelOption {
-	if c == nil || c.impl == nil {
-		return nil
-	}
-	return fromInternalModelOptions(c.impl.ListModelProfiles())
-}
-
-func (c *Core) ModelSupportsFastMode(profileID string) bool {
-	if c == nil || c.impl == nil {
-		return false
-	}
-	return c.impl.ModelSupportsFastMode(profileID)
-}
-
-func (c *Core) DefaultModelProfile() string {
-	if c == nil || c.impl == nil {
-		return ""
-	}
-	return c.impl.DefaultModelProfile()
-}
-
-func (c *Core) ModelForSession(ctx context.Context, sessionID string) string {
-	if c == nil || c.impl == nil {
-		return ""
-	}
-	return c.impl.ModelForSession(ctx, sessionID)
-}
-
-// Sessions
-
-func (c *Core) CreateSession(ctx context.Context, history json.RawMessage) (Session, error) {
-	if c == nil || c.impl == nil {
-		return Session{}, errors.New("core is nil")
-	}
-	saved, err := c.impl.CreateSession(ctx, history)
-	return fromInternalSession(saved), wrapError(err)
-}
-
-func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMessage, settings SessionSettings) (Session, error) {
-	if c == nil || c.impl == nil {
-		return Session{}, errors.New("core is nil")
-	}
-	saved, err := c.impl.CreateSessionWithSettings(ctx, history, toInternalSessionSettings(settings))
-	return fromInternalSession(saved), wrapError(err)
-}
-
-func (c *Core) GetSession(ctx context.Context, id string) (Session, error) {
-	if c == nil || c.impl == nil {
-		return Session{}, errors.New("core is nil")
-	}
-	saved, err := c.impl.GetSession(ctx, id)
-	return fromInternalSession(saved), wrapError(err)
-}
-
-func (c *Core) LatestSession(ctx context.Context) (Session, bool, error) {
-	if c == nil || c.impl == nil {
-		return Session{}, false, errors.New("core is nil")
-	}
-	saved, ok, err := c.impl.LatestSession(ctx)
-	return fromInternalSession(saved), ok, wrapError(err)
-}
-
-func (c *Core) ListSessions(ctx context.Context, limit int, includeArchived bool) ([]Session, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
-	}
-	list, err := c.impl.ListSessions(ctx, limit, includeArchived)
-	return fromInternalSessions(list), wrapError(err)
-}
-
-func (c *Core) ListSessionPage(ctx context.Context, offset, limit int, includeArchived bool) ([]Session, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
-	}
-	list, err := c.impl.ListSessionPage(ctx, offset, limit, includeArchived)
-	return fromInternalSessions(list), wrapError(err)
-}
-
-func (c *Core) ListSessionIndex(ctx context.Context, includeArchived bool) ([]SessionIndexEntry, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
-	}
-	entries, err := c.impl.ListSessionIndex(ctx, includeArchived)
-	if err != nil {
-		return nil, wrapError(err)
-	}
-	if entries == nil {
-		return nil, nil
-	}
-	out := make([]SessionIndexEntry, len(entries))
-	for i, e := range entries {
-		out[i] = SessionIndexEntry{
-			ID:             e.ID,
-			UpdatedAt:      e.UpdatedAt,
-			Title:          e.Title,
-			Archived:       e.Archived,
-			RequiresRebind: e.RequiresRebind,
-		}
-	}
-	return out, nil
-}
-
-func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnapshot, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
-	}
-	list, err := c.impl.ListSessionTaskSnapshots(ctx)
-	if err != nil {
-		return nil, wrapError(err)
-	}
-	if list == nil {
-		return nil, nil
-	}
-	out := make([]SessionTaskSnapshot, len(list))
-	for i, s := range list {
-		out[i] = SessionTaskSnapshot{
-			SessionID:   s.SessionID,
-			Status:      TaskStatus(s.Status),
-			ExecutionID: s.ExecutionID,
-			QueueCount:  s.QueueCount,
-		}
-	}
-	return out, nil
-}
-
-func (c *Core) SetSessionTitle(ctx context.Context, sessionID, title string) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.SetSessionTitle(ctx, sessionID, title))
-}
-
-func (c *Core) SetSessionArchived(ctx context.Context, sessionID string, archived bool) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.SetSessionArchived(ctx, sessionID, archived))
-}
-
-func (c *Core) SetSessionSettings(ctx context.Context, sessionID string, settings SessionSettings) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.SetSessionSettings(ctx, sessionID, toInternalSessionSettings(settings)))
-}
-
-func (c *Core) SetSessionPermissionMode(ctx context.Context, sessionID string, mode PermissionMode) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.SetSessionPermissionMode(ctx, sessionID, coreruntime.PermissionMode(mode)))
-}
-
-func (c *Core) DeleteSession(ctx context.Context, sessionID string) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.DeleteSession(ctx, sessionID))
-}
-
-// RebindSession binds an idle session to the current workspace directory
-// identity while clearing persisted approvals, path grants, and provider context.
-func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, error) {
-	if c == nil || c.impl == nil {
-		return Session{}, errors.New("core is nil")
-	}
-	saved, err := c.impl.RebindSession(ctx, sessionID)
-	return fromInternalSession(saved), wrapError(err)
-}
-
-func (c *Core) ForkSession(ctx context.Context, sessionID string) (Session, error) {
-	if c == nil || c.impl == nil {
-		return Session{}, errors.New("core is nil")
-	}
-	saved, err := c.impl.ForkSession(ctx, sessionID)
-	return fromInternalSession(saved), wrapError(err)
-}
-
-func (c *Core) RewindSession(ctx context.Context, sessionID string, userTurns int) (int, error) {
-	if c == nil || c.impl == nil {
-		return 0, errors.New("core is nil")
-	}
-	removed, err := c.impl.RewindSession(ctx, sessionID, userTurns)
-	return removed, wrapError(err)
-}
-
-func (c *Core) RewindSessionIfCurrent(ctx context.Context, sessionID string, userTurns int, digest string) (int, error) {
-	if c == nil || c.impl == nil {
-		return 0, errors.New("core is nil")
-	}
-	removed, err := c.impl.RewindSessionIfCurrent(ctx, sessionID, userTurns, digest)
-	return removed, wrapError(err)
-}
-
-func (c *Core) EstimateSessionContext(saved Session, profileID string) (int64, error) {
-	if c == nil || c.impl == nil {
-		return 0, errors.New("core is nil")
-	}
-	est, err := c.impl.EstimateSessionContext(toInternalSession(saved), profileID)
-	return est, wrapError(err)
-}
-
-// Execution & runtime handles
-
-func (c *Core) OpenSessionRuntime(ctx context.Context, sessionID string) (*SessionRuntime, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
-	}
-	rt, err := c.impl.OpenSessionRuntime(ctx, sessionID)
-	if err != nil {
-		return nil, wrapError(err)
-	}
-	return &SessionRuntime{impl: rt}, nil
-}
-
-func (c *Core) OpenSessionRuntimeReadOnly(ctx context.Context, sessionID string) (*SessionRuntime, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
-	}
-	rt, err := c.impl.OpenSessionRuntimeReadOnly(ctx, sessionID)
-	if err != nil {
-		return nil, wrapError(err)
-	}
-	return &SessionRuntime{impl: rt}, nil
-}
-
-func (c *Core) RunTask(ctx context.Context, request TaskRequest) (TaskResult, error) {
-	if c == nil || c.impl == nil {
-		return TaskResult{}, errors.New("core is nil")
-	}
-	res, err := c.impl.RunTask(ctx, coreruntime.TaskRequest{
-		SessionID:       request.SessionID,
-		Input:           coreruntime.TaskInput{Raw: request.Input.Raw},
-		Model:           request.Model,
-		MaxToolRounds:   request.MaxToolRounds,
-		Execution:       toInternalExecutionOptions(request.Execution),
-		Extensions:      cloneRawMap(request.Extensions),
-		PermissionLimit: coreruntime.PermissionMode(request.PermissionLimit), NoInteractiveDecisions: request.NoInteractiveDecisions,
-		ResponseText: request.ResponseText,
-	})
-	return fromInternalTaskResult(res), wrapError(err)
-}
-
-// RunChildTask runs one non-interactive task for a delegating tool invocation.
-// Descendants share the root execution's token budget and usage ledger.
-func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settings SessionSettings, input TaskInput, maxChildren, maxDepth int) (TaskResult, error) {
-	if c == nil || c.impl == nil {
-		return TaskResult{}, errors.New("core is nil")
-	}
-	res, err := c.impl.RunChildTask(ctx, history, toInternalSessionSettings(settings), coreruntime.TaskInput{Raw: input.Raw}, maxChildren, maxDepth)
-	return fromInternalTaskResult(res), err
-}
-
-func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...ExecutionOptions) (TaskResult, error) {
-	if c == nil || c.impl == nil {
-		return TaskResult{}, errors.New("core is nil")
-	}
-	res, err := c.impl.ResumeTask(ctx, sessionID, toInternalExecutionOptionsSlice(options)...)
-	return fromInternalTaskResult(res), wrapError(err)
-}
-
-func (c *Core) SubmitTurn(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode) (TurnSubmission, error) {
-	if c == nil || c.impl == nil {
-		return TurnSubmission{}, errors.New("core is nil")
-	}
-	sub, err := c.impl.SubmitTurn(ctx, sessionID, toInternalTurnRequest(request), coreruntime.SubmissionMode(mode))
-	return fromInternalTurnSubmission(sub), wrapError(err)
-}
-
-func (c *Core) Compact(ctx context.Context, sessionID string) (CompactionResult, error) {
-	if c == nil || c.impl == nil {
-		return CompactionResult{}, errors.New("core is nil")
-	}
-	res, err := c.impl.Compact(ctx, sessionID)
-	return fromInternalCompactionResult(res), wrapError(err)
-}
-
-func (c *Core) State() TaskState {
-	if c == nil || c.impl == nil {
-		return TaskState{Status: TaskFailed}
-	}
-	return fromInternalTaskState(c.impl.State())
-}
-
-func (c *Core) ActiveTasks() []TaskState {
-	if c == nil || c.impl == nil {
-		return nil
-	}
-	list := c.impl.ActiveTasks()
-	if list == nil {
-		return nil
-	}
-	out := make([]TaskState, len(list))
-	for i, s := range list {
-		out[i] = fromInternalTaskState(s)
-	}
-	return out
-}
-
-func (c *Core) IsSessionRunning(sessionID string) bool {
-	if c == nil || c.impl == nil {
-		return false
-	}
-	return c.impl.IsSessionRunning(sessionID)
-}
-
-// Durable inspection & extensions
-
+// DocumentStore returns the active generic extension DocumentStore owned by this Core.
 func (c *Core) DocumentStore() storage.DocumentStore {
-	if c == nil || c.impl == nil {
+	if c == nil {
 		return nil
 	}
-	return c.impl.DocumentStore()
+	return c.sessions
 }
 
+// NotifySessionEvents wakes live event subscribers after an extension commits
+// a durable event (for example through DocumentStore.MutateDocument).
 func (c *Core) NotifySessionEvents(sessionID string) {
-	if c == nil || c.impl == nil {
+	if c == nil || sessionID == "" {
 		return
 	}
-	c.impl.NotifySessionEvents(sessionID)
+	c.notifyEventHub(sessionID)
 }
 
-func (c *Core) EmitExtensionEvent(ctx context.Context, sessionID, extension, eventType string, payload json.RawMessage) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is unavailable")
-	}
-	return wrapError(c.impl.EmitExtensionEvent(ctx, sessionID, extension, eventType, payload))
-}
-
+// TurnResult loads a persisted turn result for sessionID and executionID without waiting.
 func (c *Core) TurnResult(ctx context.Context, sessionID, executionID string) (storage.TurnResult, bool, error) {
-	if c == nil || c.impl == nil {
-		return storage.TurnResult{}, false, errors.New("core is nil")
+	if c == nil || ctx == nil || sessionID == "" || executionID == "" {
+		return storage.TurnResult{}, false, errors.New("core, context, session id, and execution id are required")
 	}
-	res, ok, err := c.impl.TurnResult(ctx, sessionID, executionID)
-	return res, ok, wrapError(err)
+	return c.sessions.TurnResult(ctx, sessionID, executionID)
 }
 
+// RuntimeEventsAfter reads durable runtime events after cursor for sessionID.
 func (c *Core) RuntimeEventsAfter(ctx context.Context, sessionID string, cursor int64, limit int) ([]storage.RuntimeEvent, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
+	if c == nil || ctx == nil || sessionID == "" {
+		return nil, errors.New("core, context, and session id are required")
 	}
-	events, err := c.impl.RuntimeEventsAfter(ctx, sessionID, cursor, limit)
-	return events, wrapError(err)
+	return c.sessions.RuntimeEventsAfter(ctx, sessionID, cursor, limit)
 }
 
+// QueuedTurns lists queued turns for sessionID.
 func (c *Core) QueuedTurns(ctx context.Context, sessionID string) ([]storage.QueuedTurn, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
+	if c == nil || ctx == nil || sessionID == "" {
+		return nil, errors.New("core, context, and session id are required")
 	}
-	turns, err := c.impl.QueuedTurns(ctx, sessionID)
-	return turns, wrapError(err)
+	return c.sessions.QueuedTurns(ctx, sessionID)
 }
 
-// Tool groups
-
-func (c *Core) ReplaceToolGroup(source string, registrations []publictool.Registration) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
+// IsSessionRunning reports whether sessionID currently has an active running execution.
+func (c *Core) IsSessionRunning(sessionID string) bool {
+	if c == nil || sessionID == "" {
+		return false
 	}
-	return wrapError(c.impl.ReplaceToolGroup(source, registrations))
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.sessionIsRunningLocked(sessionID)
 }
 
-func (c *Core) ReplaceToolGroupWithOverrides(source string, registrations []publictool.Registration) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.ReplaceToolGroupWithOverrides(source, registrations))
+// CreateSessionWithSettings creates a new session initialized with settings.
+func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMessage, settings SessionSettings) (Session, error) {
+	return c.createSession(ctx, history, settings)
 }
 
-// External waits
-
-func (c *Core) PendingExternalWaits(ctx context.Context, sessionID string) ([]ExternalWaitInfo, error) {
-	if c == nil || c.impl == nil {
-		return nil, errors.New("core is nil")
-	}
-	waits, err := c.impl.PendingExternalWaits(ctx, sessionID)
-	return fromInternalExternalWaitInfos(waits), wrapError(err)
-}
-
-func (c *Core) CompleteExternalWait(ctx context.Context, sessionID, waitID string, result ExternalWaitResult) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.CompleteExternalWait(ctx, sessionID, waitID, toInternalExternalWaitResult(result)))
-}
-
-func (c *Core) CompleteExternalWaitWithPermissionLimit(ctx context.Context, sessionID, waitID string, result ExternalWaitResult, permissionLimit PermissionMode) error {
-	if c == nil || c.impl == nil {
-		return errors.New("core is nil")
-	}
-	return wrapError(c.impl.CompleteExternalWaitWithPermissionLimit(ctx, sessionID, waitID, toInternalExternalWaitResult(result), coreruntime.PermissionMode(permissionLimit)))
-}
-
-// ModelServiceIdentity returns the provider label and an opaque identity bound
-// to its registered name, protocol and endpoint. Credentials are excluded.
-func (c *Core) ModelServiceIdentity(profile string) (string, string, error) {
-	return c.impl.ModelServiceIdentity(profile)
+// SubmitTurn submits a turn to sessionID using the optional queue admission lock.
+func (c *Core) SubmitTurn(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode) (TurnSubmission, error) {
+	sub, _, err := c.submitTurn(ctx, sessionID, request, mode, false)
+	return sub, err
 }

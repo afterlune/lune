@@ -413,7 +413,7 @@ func TestHostProjectConfigSkipsWorkspaceConfigFile(t *testing.T) {
 	}
 }
 
-func TestPublicTypesAreOwnedByCorePackage(t *testing.T) {
+func TestHostRuntimeTypesAreOwnedByCorePackage(t *testing.T) {
 	const wantPkg = "github.com/afterlune/lune/app/internal/host"
 	checks := []struct {
 		name string
@@ -422,7 +422,6 @@ func TestPublicTypesAreOwnedByCorePackage(t *testing.T) {
 		{"Core", reflect.TypeFor[core.Core]()},
 		{"SessionRuntime", reflect.TypeFor[core.SessionRuntime]()},
 		{"Config", reflect.TypeFor[core.Config]()},
-		{"ProjectConfig", reflect.TypeFor[core.ProjectConfig]()},
 		{"Session", reflect.TypeFor[core.Session]()},
 		{"SessionSettings", reflect.TypeFor[core.SessionSettings]()},
 		{"Event", reflect.TypeFor[core.Event]()},

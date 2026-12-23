@@ -59,7 +59,7 @@ type Config struct {
 	SubagentOptions *subagent.Config
 }
 
-// ReloadResult reports what preset/coding reloaded immediately and whether
+// ReloadResult reports what the application reloaded immediately and whether
 // MCP or subagent updates are deferred until active tasks finish.
 type ReloadResult struct {
 	Reloaded        bool     `json:"reloaded"`

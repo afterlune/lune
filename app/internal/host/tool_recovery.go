@@ -1,0 +1,312 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/storage"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
+)
+
+var errToolNotStarted = errors.New("tool admission failed")
+
+// ErrToolRecoveryRetryNotAllowed is returned when a host tries to retry an
+// unknown-outcome tool invocation that is neither read-only nor declared idempotent.
+var ErrToolRecoveryRetryNotAllowed = errors.New("tool recovery retry is not allowed")
+
+type storedToolCallOutput struct {
+	CallID         string                   `json:"call_id"`
+	Output         model.ToolOutput         `json:"output"`
+	TranscriptOnly model.ToolOutput         `json:"transcript_only"`
+	Suspend        *publictool.SuspendError `json:"suspend,omitempty"`
+}
+
+func encodeToolCallOutput(output model.InputFunctionCallOutput) (json.RawMessage, error) {
+	transcript := model.NewToolOutputParts(output.TranscriptOnly...)
+	stored := storedToolCallOutput{CallID: output.CallID, Output: output.Output, TranscriptOnly: transcript}
+	data, err := json.Marshal(stored)
+	return json.RawMessage(data), err
+}
+
+func encodeToolCallSuspend(callID string, suspend *publictool.SuspendError) (json.RawMessage, error) {
+	stored := storedToolCallOutput{CallID: callID, Suspend: suspend}
+	data, err := json.Marshal(stored)
+	return json.RawMessage(data), err
+}
+
+func decodeStoredToolCall(data json.RawMessage) (model.InputFunctionCallOutput, *publictool.SuspendError, error) {
+	var stored storedToolCallOutput
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return model.InputFunctionCallOutput{}, nil, err
+	}
+	if stored.Suspend != nil {
+		return model.InputFunctionCallOutput{}, stored.Suspend, nil
+	}
+	return model.InputFunctionCallOutput{CallID: stored.CallID, Output: stored.Output, TranscriptOnly: stored.TranscriptOnly.Parts}, nil, nil
+}
+
+func (c *Core) canRetryToolInvocation(ctx context.Context, name string, args json.RawMessage) bool {
+	if c == nil || c.registry == nil {
+		return false
+	}
+	return c.registry.CanRetryAfterUnknown(ctx, name, args)
+}
+
+func withToolAttemptIdentity(ctx context.Context, identity publictool.CallIdentity, idempotencyKey string) (context.Context, error) {
+	attemptID, err := newID()
+	if err != nil {
+		return nil, fmt.Errorf("generate tool attempt id: %w", err)
+	}
+	execIdentity := identity
+	execIdentity.AttemptID = attemptID
+	execIdentity.IdempotencyKey = idempotencyKey
+	return publictool.WithCallIdentity(ctx, execIdentity), nil
+}
+
+func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+	identity := publictool.CallIdentityFromContext(ctx)
+	if meta, _ := c.registry.ToolMetadata(call.Name); meta.Delegates {
+		ctx = context.WithValue(ctx, delegateKey{}, identity)
+	}
+	if identity.SessionID == "" || identity.RunID == "" || identity.InvocationID == "" {
+		return execute(ctx)
+	}
+	arguments := json.RawMessage(call.Arguments)
+	if !json.Valid(arguments) {
+		arguments = json.RawMessage("null")
+	}
+	record, created, err := c.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
+		RunID: identity.RunID, InvocationID: identity.InvocationID, SessionID: identity.SessionID,
+		ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, CallID: call.CallID, Name: call.Name, Arguments: arguments,
+	})
+	if err != nil {
+		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w: %w", errToolNotStarted, ErrToolInvocationPersistence, err)
+	}
+	if created {
+		attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
+		if err != nil {
+			return model.InputFunctionCallOutput{}, err
+		}
+		return runAndSaveToolCall(attemptCtx, c.sessions, record, execute)
+	}
+	switch record.Status {
+	case storage.ToolInvocationCompleted, storage.ToolInvocationSkipped, storage.ToolInvocationResolved:
+		output, suspend, err := decodeStoredToolCall(record.Output)
+		if err != nil {
+			return model.InputFunctionCallOutput{}, fmt.Errorf("decode saved tool invocation result: %w", err)
+		}
+		if suspend != nil {
+			return model.InputFunctionCallOutput{}, suspend
+		}
+		c.emitWithContext(ctx, Event{Kind: EventToolFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, Tool: ToolCall{
+			ID: call.CallID, InvocationID: identity.InvocationID, AgentID: identity.AgentID,
+			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Recovered: true,
+		}})
+		return output, nil
+	case storage.ToolInvocationRetry:
+		if !c.canRetryToolInvocation(ctx, call.Name, arguments) {
+			// Older releases allowed every unknown call to be marked for retry.
+			// Reopen those records so the host can make the safe choice instead of
+			// leaving a permanently non-executable retry outside recovery.
+			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+				return model.InputFunctionCallOutput{}, err
+			}
+			record.Status = storage.ToolInvocationUnknown
+			c.emitToolRecoveryRequired(ctx, identity, record)
+			return model.InputFunctionCallOutput{}, fmt.Errorf("%w: tool %q is neither read-only nor declared idempotent", ErrToolRecoveryRetryNotAllowed, call.Name)
+		}
+		if err := c.sessions.ClaimToolInvocationRetry(ctx, record.RunID, record.InvocationID); err != nil {
+			return model.InputFunctionCallOutput{}, err
+		}
+		attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
+		if err != nil {
+			return model.InputFunctionCallOutput{}, err
+		}
+		return runAndSaveToolCall(attemptCtx, c.sessions, record, execute)
+	case storage.ToolInvocationRunning:
+		if link, err := c.runningChild(ctx, record); err != nil {
+			return model.InputFunctionCallOutput{}, err
+		} else if link != nil {
+			attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
+			if err != nil {
+				return model.InputFunctionCallOutput{}, err
+			}
+			return runAndSaveToolCall(attemptCtx, c.sessions, record, execute)
+		}
+		if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+			return model.InputFunctionCallOutput{}, err
+		}
+		record.Status = storage.ToolInvocationUnknown
+		c.emitToolRecoveryRequired(ctx, identity, record)
+		return model.InputFunctionCallOutput{}, &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
+	case storage.ToolInvocationUnknown:
+		c.emitToolRecoveryRequired(ctx, identity, record)
+		return model.InputFunctionCallOutput{}, &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
+	default:
+		return model.InputFunctionCallOutput{}, fmt.Errorf("tool invocation %q has unsupported state %q", record.InvocationID, record.Status)
+	}
+}
+
+func runAndSaveToolCall(ctx context.Context, store storage.InvocationStore, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+	output, execErr := execute(ctx)
+	if execErr != nil {
+		var suspendErr *publictool.SuspendError
+		if errors.As(execErr, &suspendErr) {
+			encoded, err := encodeToolCallSuspend(record.CallID, suspendErr)
+			if err != nil {
+				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode suspend receipt: %w", ErrToolInvocationPersistence, err)
+			}
+			if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded); err != nil {
+				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
+			}
+			return model.InputFunctionCallOutput{}, suspendErr
+		}
+		return model.InputFunctionCallOutput{}, execErr
+	}
+	encoded, err := encodeToolCallOutput(output)
+	if err != nil {
+		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode result: %w", ErrToolInvocationPersistence, err)
+	}
+	if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded); err != nil {
+		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
+	}
+	return output, nil
+}
+
+func (c *Core) emitToolRecoveryRequired(ctx context.Context, identity publictool.CallIdentity, record storage.ToolInvocation) {
+	c.emitWithContext(ctx, Event{
+		Kind: EventToolRecoveryRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,
+		AgentID: identity.AgentID, ToolRecovery: &ToolRecoveryRequest{
+			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
+			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
+			RetryAllowed: c.canRetryToolInvocation(ctx, record.Name, record.Arguments),
+		},
+	})
+}
+
+// resolveToolRecovery records an explicit recovery choice for a tool call
+// whose process may have stopped after causing a side effect.
+func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID string, choice ToolRecoveryResolution) error {
+	if c == nil || ctx == nil || sessionID == "" || invocationID == "" {
+		return errors.New("core, context, session id, and invocation id are required")
+	}
+	record, err := c.sessions.GetToolInvocationForSession(ctx, sessionID, invocationID)
+	if errors.Is(err, storage.ErrNotFound) {
+		requests, lookupErr := c.pendingToolRecoveries(ctx, sessionID)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		for _, req := range requests {
+			if req.InvocationID == invocationID && req.owner != sessionID {
+				return c.withSessionLock(req.owner, func() error {
+					return c.resolveToolRecovery(ctx, req.owner, invocationID, choice)
+				})
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if record.SessionID != sessionID || record.Status != storage.ToolInvocationUnknown {
+		return errors.New("tool invocation is not awaiting recovery in this session")
+	}
+	resolution := storage.ToolInvocationRetry
+	var output json.RawMessage
+	decision := choice.Decision
+	if decision != ToolRecoveryResolve && choice.Output != "" {
+		return errors.New("only resolve accepts output")
+	}
+	if decision == ToolRecoveryResolve || decision == ToolRecoverySkip {
+		resolution = storage.ToolInvocationSkipped
+		text := "The prior tool outcome is unknown; the host chose to skip retrying this invocation."
+		if decision == ToolRecoveryResolve {
+			if !utf8.ValidString(choice.Output) || strings.TrimSpace(choice.Output) == "" {
+				return errors.New("resolve requires nonempty UTF-8 output")
+			}
+			resolution = storage.ToolInvocationResolved
+			text = "Host-supplied result for an unknown tool outcome: " + choice.Output
+		}
+		bounded, _ := tool.BudgetModelToolOutput(ctx, model.NewToolOutputText(text))
+		result, encodeErr := encodeToolCallOutput(model.InputFunctionCallOutput{
+			CallID: record.CallID, Output: bounded,
+		})
+		if encodeErr != nil {
+			return encodeErr
+		}
+		output = result
+	} else if decision != ToolRecoveryRetry {
+		return fmt.Errorf("unknown tool recovery decision %q", decision)
+	} else {
+		if !c.canRetryToolInvocation(ctx, record.Name, record.Arguments) {
+			return fmt.Errorf("%w: tool %q is neither read-only nor declared idempotent; choose skip or resolve", ErrToolRecoveryRetryNotAllowed, record.Name)
+		}
+		resolution = storage.ToolInvocationRetry
+	}
+	return c.sessions.ResolveToolInvocation(ctx, sessionID, record.RunID, invocationID, resolution, output)
+}
+
+func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]ToolRecoveryRequest, error) {
+	if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
+		return nil, nil
+	}
+	pendingState, found, err := c.pendingState(ctx, sessionID)
+	if err != nil || !found || pendingState.ExecutionID == "" {
+		return nil, err
+	}
+	return c.executionRecoveries(ctx, sessionID, pendingState.ExecutionID, "")
+}
+
+// Inspect the entire delegation tree before re-entering any tool. A running
+// delegate with a durable link can be joined, but its writes still need an
+// explicit decision if their receipts are missing.
+func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, agentID string) ([]ToolRecoveryRequest, error) {
+	invocations, err := c.sessions.PendingToolInvocations(ctx, sessionID, executionID)
+	if err != nil {
+		return nil, err
+	}
+	requests := make([]ToolRecoveryRequest, 0, len(invocations))
+	for _, record := range invocations {
+		if link, err := c.runningChild(ctx, record); err != nil {
+			return nil, err
+		} else if link != nil {
+			childRequests, err := c.executionRecoveries(ctx, link.SessionID, link.ExecutionID, link.AgentID)
+			if err != nil {
+				return nil, err
+			}
+			requests = append(requests, childRequests...)
+			continue
+		}
+		if record.Status == storage.ToolInvocationRunning {
+			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+				return nil, err
+			}
+		}
+		if agentID != "" {
+			record.AgentID = agentID
+		}
+		requests = append(requests, ToolRecoveryRequest{
+			owner:        sessionID,
+			InvocationID: record.InvocationID, CallID: record.CallID, AgentID: record.AgentID,
+			Tool: record.Name, Arguments: append(json.RawMessage(nil), record.Arguments...),
+			RetryAllowed: c.canRetryToolInvocation(ctx, record.Name, record.Arguments),
+		})
+	}
+	return requests, nil
+}
+
+func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskState TaskState) error {
+	requests, err := c.executionRecoveries(ctx, sessionID, taskState.ExecutionID, "")
+	if err != nil || len(requests) == 0 {
+		return err
+	}
+	for i := range requests {
+		c.emitWithContext(ctx, Event{Kind: EventToolRecoveryRequired, SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID, AgentID: requests[i].AgentID, ToolRecovery: &requests[i]})
+	}
+	return &ToolRecoveryRequiredError{InvocationID: requests[0].InvocationID}
+}
