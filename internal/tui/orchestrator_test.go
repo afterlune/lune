@@ -128,6 +128,10 @@ func TestOrchestratorLivePlanOnce(t *testing.T) {
 		m.permissionMode = core.PermissionReadOnly
 		m.orchestrator = subagent.OrchestratorSettings{Enabled: true, Planning: subagent.RoleModel{Profile: "p"}, Execution: subagent.RoleModel{Profile: "e"}, Subagent: subagent.RoleModel{Profile: "e"}, AutoExecute: automatic}
 		_, cmd := m.submitTurn("plan a change")
+		saved, err := c.GetSession(ctx, m.sessionID)
+		if err != nil || saved.Title != "plan a change" {
+			t.Fatalf("title before submission = %q, err = %v", saved.Title, err)
+		}
 		batch := cmd().(tea.BatchMsg)
 		submitted := batch[len(batch)-1]().(turnSubmittedMsg)
 		if submitted.err != nil {

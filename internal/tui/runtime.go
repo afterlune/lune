@@ -307,13 +307,12 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	if strings.TrimSpace(m.sessionTitle) == "" || m.sessionTitle == "<untitled>" || isTrivialGreeting(m.sessionTitle) {
 		if autoTitle := deriveSessionTitleText(text); autoTitle != "" {
 			if !isTrivialGreeting(text) || strings.TrimSpace(m.sessionTitle) == "" || m.sessionTitle == "<untitled>" {
-				m.sessionTitle = autoTitle
+				// The title changes UpdatedAt, which task admission checks against
+				// the prepared snapshot. Finish this write before queuing the turn.
 				if m.client != nil && m.sessionID != "" {
-					client := m.client
-					sid := m.sessionID
-					go func() {
-						_ = client.SetSessionTitle(context.Background(), sid, autoTitle)
-					}()
+					if err := m.client.SetSessionTitle(context.Background(), m.sessionID, autoTitle); err == nil {
+						m.sessionTitle = autoTitle
+					}
 				}
 			}
 		}
