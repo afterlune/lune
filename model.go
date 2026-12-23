@@ -287,7 +287,8 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			if err := save(ctx, c.ID, Receipt{}); err != nil {
 				return struct{}{}, err
 			}
-			output, err := tools[c.Name].Run(ctx, c.Input)
+			callCtx := context.WithValue(ctx, invocationKey{}, invocation{c, cfg.Mode})
+			output, err := tools[c.Name].Run(callCtx, c.Input)
 			if err != nil {
 				return struct{}{}, err
 			}
@@ -370,4 +371,17 @@ func clipContent(parts Content, remaining int) Content {
 		out = append(out, p)
 	}
 	return out.Clone()
+}
+
+type invocationKey struct{}
+type invocation struct {
+	call Call
+	mode Mode
+}
+
+// Invocation reports the current tool call and its configured permission mode.
+// Outside a tool handler both results have their zero values.
+func Invocation(ctx context.Context) (Call, Mode) {
+	v, _ := ctx.Value(invocationKey{}).(invocation)
+	return v.call, v.mode
 }
