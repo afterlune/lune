@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/lune/app/internal/host"
-	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/rewind"
 	"github.com/afterlune/lune/app/internal/slashcmd"
 )

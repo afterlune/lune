@@ -9,8 +9,8 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/subagent"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/charmbracelet/x/ansi"
 )
 

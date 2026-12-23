@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/afterlune/lune/app/extensions/subagent"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/internal/modelauth"
 	"github.com/charmbracelet/x/ansi"
 )

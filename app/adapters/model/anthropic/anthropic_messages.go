@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 const (

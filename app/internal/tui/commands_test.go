@@ -13,8 +13,8 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/filemention"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/workspacereview"
 	"github.com/charmbracelet/x/ansi"

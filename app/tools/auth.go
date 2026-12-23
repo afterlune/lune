@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // Compile-time checks that coding tools implement Core's generic auth interfaces.

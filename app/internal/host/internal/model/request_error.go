@@ -1,8 +1,8 @@
 package model
 
 import (
-	"github.com/afterlune/lune/app/internal/host/model/transport"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 func ResponseFailure(err *ResponseError) *publicmodel.RequestError {

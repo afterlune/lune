@@ -12,8 +12,8 @@ import (
 	"sync"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
-	core "github.com/afterlune/lune/app/internal/host"
 	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 

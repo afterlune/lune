@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
 )
 
 func lifecycleStdio(t *testing.T, env map[string]string) *stdioTransport {

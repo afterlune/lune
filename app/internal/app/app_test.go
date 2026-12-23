@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/internal/engram"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 )
 

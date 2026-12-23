@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/subagent"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 // loadTUITestProject passes a fixture config explicitly to Core. Core itself

@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/subagent"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
 	"github.com/afterlune/lune/app/internal/toolchains"

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 

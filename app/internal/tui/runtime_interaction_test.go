@@ -12,10 +12,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	core "github.com/afterlune/lune/app/internal/host"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	"github.com/charmbracelet/x/ansi"
 )
 

@@ -1,8 +1,8 @@
 package tui
 
 import (
-	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"context"
+	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"slices"
 	"strings"
 	"testing"

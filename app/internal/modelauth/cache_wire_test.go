@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
+	codingprompt "github.com/afterlune/lune/app/extensions/prompt"
+	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	codingprompt "github.com/afterlune/lune/app/extensions/prompt"
 	codingtools "github.com/afterlune/lune/app/tools"
-	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 )
 
 type cacheFixtureTool struct{ calls *atomic.Int32 }

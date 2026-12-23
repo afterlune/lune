@@ -9,9 +9,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/afterlune/lune/app/extensions/workflow/plan"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 	"github.com/charmbracelet/x/ansi"
 )

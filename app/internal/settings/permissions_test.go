@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 func TestPermissionPresetsReadsPlanExtensionAndSessionOverride(t *testing.T) {

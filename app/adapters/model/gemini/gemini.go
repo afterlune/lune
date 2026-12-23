@@ -13,8 +13,8 @@ import (
 	"regexp"
 	"strings"
 
-	wire "github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/model"
+	wire "github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 const (

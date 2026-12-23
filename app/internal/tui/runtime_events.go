@@ -7,11 +7,11 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/app/internal/host"
-	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
+	core "github.com/afterlune/lune/app/internal/host"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/mcpnotice"
 )
 

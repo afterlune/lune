@@ -7,9 +7,9 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/afterlune/lune/app/extensions/workflow/plan"
 	core "github.com/afterlune/lune/app/internal/host"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/workflow/plan"
 )
 
 func (m *tuiModel) resolveActiveQuestion() (tea.Model, tea.Cmd) {

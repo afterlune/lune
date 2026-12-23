@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	core "github.com/afterlune/lune/app/internal/host"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 )
 
 const maxActiveTasks = 16

@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"sort"
 	"testing"
-
 )
 
 func TestWriteEnabledMergesConcurrentManagerUpdates(t *testing.T) {

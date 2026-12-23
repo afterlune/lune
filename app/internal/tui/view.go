@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 	tuiMarkdown "github.com/afterlune/lune/app/internal/tui/markdown"
-	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/charmbracelet/x/ansi"
 )
 

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	wire "github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/model"
+	wire "github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 type chatRequest struct {

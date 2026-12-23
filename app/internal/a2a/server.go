@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	core "github.com/afterlune/lune/app/internal/host"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 )
 
 // SessionRuntime abstracts the Lune session runtime operations needed by the A2A server.

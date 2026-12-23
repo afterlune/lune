@@ -6,7 +6,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-
 )
 
 var errHTTPUnavailable = errors.New("MCP HTTP transport unavailable")

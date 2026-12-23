@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/mcp"
+	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/mcp"
-	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 )
 
 type planRuntimeProvider struct {

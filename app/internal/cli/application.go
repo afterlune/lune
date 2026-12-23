@@ -6,8 +6,8 @@ import (
 	"io"
 	"os"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/mcp"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 // MCPController exposes externalized MCP management to the CLI.

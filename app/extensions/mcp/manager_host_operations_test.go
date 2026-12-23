@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
 )
 
 func TestManagerLifecycleChangeCancelsHostOperations(t *testing.T) {

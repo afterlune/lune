@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/bootstrap"
+	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
 func TestDesktopSessionActions(t *testing.T) {

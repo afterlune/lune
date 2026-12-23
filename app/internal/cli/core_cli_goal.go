@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	"github.com/afterlune/lune/app/internal/goalcmd"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 type cliGoalEvents interface {

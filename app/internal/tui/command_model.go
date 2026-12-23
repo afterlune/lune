@@ -6,10 +6,10 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
 	"github.com/afterlune/lune/app/internal/toolchains"

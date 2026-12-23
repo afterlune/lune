@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 
-	lunecore "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/rpc/rpcserver"
+	lunecore "github.com/afterlune/lune/app/internal/host"
 )
 
 // Server handles authenticated Runtime Protocol WebSocket upgrades at /v1/runtime.

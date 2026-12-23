@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/subagent"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 

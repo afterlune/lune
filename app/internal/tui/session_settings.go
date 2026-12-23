@@ -3,8 +3,8 @@ package tui
 import (
 	"context"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/subagent"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 func applySessionModelProfile(ctx context.Context, client *core.Core, sessionID, profile string) error {

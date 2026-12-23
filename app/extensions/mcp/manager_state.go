@@ -8,8 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
-
-	)
+)
 
 func (manager *Manager) readEnabled() error {
 	data, err := os.ReadFile(manager.stateFile)

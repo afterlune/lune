@@ -9,8 +9,8 @@ import (
 	"io"
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/bootstrap"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 const maxStartupConfig = 1 << 20

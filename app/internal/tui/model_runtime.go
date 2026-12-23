@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"strings"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 )
 

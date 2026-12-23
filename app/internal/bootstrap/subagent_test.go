@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/subagent"
 )
 
 type treeProvider struct {

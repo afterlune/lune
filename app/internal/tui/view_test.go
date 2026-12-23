@@ -13,9 +13,9 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	core "github.com/afterlune/lune/app/internal/host"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	"github.com/charmbracelet/x/ansi"
 )
 

@@ -18,9 +18,9 @@ import (
 	"time"
 	"unicode/utf16"
 
-	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/extensions/sandbox/sandbox"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 type commandExecutorFunc func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error)

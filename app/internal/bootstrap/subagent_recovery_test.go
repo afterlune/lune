@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/subagent"
 )
 
 type receiptFailureStore struct {

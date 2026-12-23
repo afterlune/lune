@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	wireTransport "github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/model"
+	wireTransport "github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 type wireUsage struct {

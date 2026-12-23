@@ -21,16 +21,16 @@ import (
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
-	core "github.com/afterlune/lune/app/internal/host"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/rpc/runtimehost"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/extensions/subagent"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
+	"github.com/afterlune/lune/app/internal/bootstrap"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/ptyterm"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
 	"github.com/afterlune/lune/app/internal/toolchains"
-	"github.com/afterlune/lune/app/internal/bootstrap"
 )
 
 var errWebConfigRequired = errors.New("configure a model provider and default model in Settings before opening a workspace")

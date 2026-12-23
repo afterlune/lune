@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 func newApprovalTestModel(t *testing.T) (*tuiModel, *core.SessionRuntime) {

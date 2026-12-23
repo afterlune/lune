@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/afterlune/lune/app/internal/bootstrap"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
-	"github.com/afterlune/lune/app/internal/bootstrap"
 	"github.com/go-keyring/keyring"
 )
 

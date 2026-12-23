@@ -20,11 +20,11 @@ import (
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
-	core "github.com/afterlune/lune/app/internal/host"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/rpc/rpcserver"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/bootstrap"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 func main() {

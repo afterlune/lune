@@ -8,10 +8,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/extensions/workflow/goals"
 )
 
 type goalCLIProvider struct{ calls atomic.Int32 }

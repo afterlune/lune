@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	core "github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/workflow/askuser"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/coder/websocket"
 )
 

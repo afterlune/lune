@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/assistanttext"
 	"github.com/afterlune/lune/app/internal/filemention"
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/mcpnotice"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/terminaltext"

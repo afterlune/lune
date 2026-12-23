@@ -2,8 +2,8 @@ package settings
 
 import (
 	"encoding/json"
-	core "github.com/afterlune/lune/app/internal/host"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
 	"os"
 	"path/filepath"
 )

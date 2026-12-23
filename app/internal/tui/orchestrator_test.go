@@ -10,10 +10,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
-	core "github.com/afterlune/lune/app/internal/host"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
+	core "github.com/afterlune/lune/app/internal/host"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/settings"
 )
 

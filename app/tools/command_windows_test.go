@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/extensions/sandbox/executor"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 func TestSandboxAppliesPlanPathGrantsAndFullAccessProfile(t *testing.T) {

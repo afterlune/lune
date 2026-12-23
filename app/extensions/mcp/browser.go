@@ -4,7 +4,6 @@ import (
 	"context"
 	"os/exec"
 	"runtime"
-
 )
 
 // SystemBrowserOpener launches the operating system default browser.

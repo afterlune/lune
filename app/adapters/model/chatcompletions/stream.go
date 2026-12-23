@@ -8,18 +8,18 @@ import (
 	"sort"
 	"strings"
 
-	wire "github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/model"
+	wire "github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 const maxStreamBytes = 16 << 20
 
 type streamToolCall struct {
-	index     int
-	id        string
-	name      string
-	args      strings.Builder
-	started   bool
+	index   int
+	id      string
+	name    string
+	args    strings.Builder
+	started bool
 }
 
 func readChatStream(ctx context.Context, body io.Reader, emit func(model.ModelStreamEvent) error, fallbackModel string) (*model.ModelResponse, error) {

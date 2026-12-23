@@ -10,14 +10,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/afterlune/lune/app/extensions/mcp"
+	"github.com/afterlune/lune/app/extensions/subagent"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
-	"github.com/afterlune/lune/app/extensions/mcp"
-	"github.com/afterlune/lune/app/extensions/subagent"
 )
 
 type stubProvider struct{}

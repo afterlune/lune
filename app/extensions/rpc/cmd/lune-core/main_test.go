@@ -28,11 +28,11 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/adapters/model/responses"
-	core "github.com/afterlune/lune/app/internal/host"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/rpc/rpcserver"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
+	core "github.com/afterlune/lune/app/internal/host"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/coder/websocket"
 )
 

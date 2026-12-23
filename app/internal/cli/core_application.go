@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/mcp"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 type coreCLIApplication struct {

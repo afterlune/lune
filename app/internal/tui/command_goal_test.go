@@ -9,9 +9,9 @@ import (
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	sqlite "github.com/afterlune/lune/app/adapters/storage/sqlite"
-	core "github.com/afterlune/lune/app/internal/host"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
+	core "github.com/afterlune/lune/app/internal/host"
 )
 
 func newTestCoreClient(t *testing.T) *core.Core {

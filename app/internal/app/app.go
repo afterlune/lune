@@ -16,19 +16,19 @@ import (
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
-	core "github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/internal/host/model"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
+	"github.com/afterlune/lune/app/internal/bootstrap"
 	"github.com/afterlune/lune/app/internal/cli"
 	"github.com/afterlune/lune/app/internal/engram"
+	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelauth"
 	"github.com/afterlune/lune/app/internal/resume"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/toolchains"
 	"github.com/afterlune/lune/app/internal/tui"
-	"github.com/afterlune/lune/app/internal/bootstrap"
 )
 
 // maxPipedStdinBytes limits the maximum data read from standard input pipe (10 MB).

@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	commandruntime "github.com/afterlune/lune/app/extensions/commands"
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	commandruntime "github.com/afterlune/lune/app/extensions/commands"
 )
 
 const (

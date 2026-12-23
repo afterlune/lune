@@ -1,4 +1,4 @@
-﻿package core
+package core
 
 import (
 	"context"
@@ -440,4 +440,3 @@ func TestPluggableToolInterceptors(t *testing.T) {
 		t.Fatalf("model saw tool output = %q, want redacted+mutated", sawOutput)
 	}
 }
-

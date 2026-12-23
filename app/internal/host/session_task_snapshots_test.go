@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/afterlune/lune/app/internal/host/storage"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func TestSessionTaskSnapshotsDoNotStartQueuedWork(t *testing.T) {

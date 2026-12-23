@@ -6,9 +6,9 @@ import (
 	"io"
 	"strings"
 
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 	"github.com/afterlune/lune/app/internal/workspacereview"
-	core "github.com/afterlune/lune/app/internal/host"
 )
 
 func handleCoreCLIDiff(workspace, line string, stdout, stderr io.Writer) {

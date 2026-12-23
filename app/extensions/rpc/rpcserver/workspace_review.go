@@ -9,8 +9,8 @@ import (
 	"errors"
 	"strings"
 
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/extensions/workspacereview"
+	core "github.com/afterlune/lune/app/internal/host"
 	coremodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
