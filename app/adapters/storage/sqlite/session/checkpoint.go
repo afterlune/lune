@@ -12,7 +12,7 @@ func (s *Store) LoadCheckpoint(ctx context.Context, id string) (storage.Checkpoi
 	cp := storage.Checkpoint{RunID: id}
 	err := s.db.QueryRowContext(ctx, "SELECT execution_id,revision,payload FROM execution_checkpoints WHERE run_id=?", id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
-		return cp, storage.ErrNotFound
+		return cp, storage.ErrCheckpointNotFound
 	}
 	return cp, err
 }
@@ -32,6 +32,9 @@ func checkChanged(result sql.Result, err error) error {
 }
 
 func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput) error {
+	if cp.RunID == "" || cp.ExecutionID == "" || cp.Revision == 0 || cp.Revision == 1 && cp.PreviousExecutionID != "" {
+		return storage.ErrCheckpointConflict
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -40,7 +43,7 @@ func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consu
 	if cp.Revision == 1 {
 		err = checkChanged(tx.ExecContext(ctx, "INSERT INTO execution_checkpoints(run_id,execution_id,revision,payload) VALUES(?,?,1,?) ON CONFLICT DO NOTHING", cp.RunID, cp.ExecutionID, []byte(cp.Payload)))
 	} else {
-		err = checkChanged(tx.ExecContext(ctx, "UPDATE execution_checkpoints SET revision=?,payload=? WHERE run_id=? AND execution_id=? AND revision=?", cp.Revision, []byte(cp.Payload), cp.RunID, cp.ExecutionID, cp.Revision-1))
+		err = checkChanged(tx.ExecContext(ctx, "UPDATE execution_checkpoints SET execution_id=?,revision=?,payload=? WHERE run_id=? AND execution_id=? AND revision=?", cp.ExecutionID, cp.Revision, []byte(cp.Payload), cp.RunID, cp.ExpectedExecutionID(), cp.Revision-1))
 	}
 	if err != nil {
 		return err

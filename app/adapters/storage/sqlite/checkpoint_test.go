@@ -1,7 +1,9 @@
 package sqlite
 
 import (
+	"context"
 	"errors"
+	"github.com/afterlune/lune"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,5 +100,45 @@ func TestStorageFormatIsolation(t *testing.T) {
 		if err != nil || string(data) != "original" {
 			t.Fatalf("%s changed: %v", name, err)
 		}
+	}
+}
+
+func TestPortableSessionReopensForNextTurn(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	open := func() *Store {
+		db, err := Open(ctx, dir, Options{Exclusive: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	db := open()
+	cfg := lune.Config{Store: db.Session(), Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+		return lune.Turn{Text: r.Context[0].User.Display() + r.Context[len(r.Context)-1].User.Display()}, nil
+	})}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Run(ctx, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = open()
+	defer db.Close()
+	cfg.Store = db.Session()
+	s, err = lune.OpenSession(ctx, s.ID(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Run(ctx, "second")
+	if err != nil || result.Answer != "firstsecond" {
+		t.Fatalf("second turn: %+v %v", result, err)
 	}
 }

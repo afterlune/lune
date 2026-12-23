@@ -18,6 +18,16 @@ type Record struct {
 	Payload             json.RawMessage
 }
 
+// ExpectedExecutionID identifies the row to update. Only the first commit
+// of a subsequent turn carries PreviousExecutionID, and it must match the
+// previous row at the expected revision.
+func (r Record) ExpectedExecutionID() string {
+	if r.PreviousExecutionID != "" {
+		return r.PreviousExecutionID
+	}
+	return r.ExecutionID
+}
+
 // Store commits a step only at the next revision. When consuming a
 // reply, the reply and the new state must commit in the same transaction.
 type Store interface {
@@ -64,7 +74,7 @@ func (m *Memory) SaveCheckpoint(ctx context.Context, next Record, reply *ResumeI
 		return err
 	}
 	old, ok := m.rows[next.RunID]
-	if next.RunID == "" || next.ExecutionID == "" || next.Revision != old.Revision+1 || (ok && old.ExecutionID != next.ExecutionID && old.ExecutionID != next.PreviousExecutionID) || !json.Valid(next.Payload) {
+	if next.RunID == "" || next.ExecutionID == "" || next.Revision != old.Revision+1 || (ok && old.ExecutionID != next.ExpectedExecutionID()) || (!ok && next.PreviousExecutionID != "") || !json.Valid(next.Payload) {
 		return ErrCheckpointConflict
 	}
 	if reply != nil && (!ok || reply.RunID != next.RunID) {
@@ -74,6 +84,7 @@ func (m *Memory) SaveCheckpoint(ctx context.Context, next Record, reply *ResumeI
 		m.rows = make(map[string]Record)
 	}
 	next.Payload = append(json.RawMessage(nil), next.Payload...)
+	next.PreviousExecutionID = ""
 	m.rows[next.RunID] = next
 	return nil
 }

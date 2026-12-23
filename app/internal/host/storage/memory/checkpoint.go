@@ -12,7 +12,7 @@ func (s *SessionStore) LoadCheckpoint(ctx context.Context, id string) (storage.C
 	defer s.mu.Unlock()
 	cp, ok := s.checkpoints[id]
 	if !ok {
-		return cp, storage.ErrNotFound
+		return cp, storage.ErrCheckpointNotFound
 	}
 	cp.Payload = cloneBytes(cp.Payload)
 	return cp, nil
@@ -25,7 +25,7 @@ func (s *SessionStore) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint
 		return err
 	}
 	prev, ok := s.checkpoints[cp.RunID]
-	if cp.Revision != prev.Revision+1 || ok && cp.ExecutionID != prev.ExecutionID {
+	if cp.RunID == "" || cp.ExecutionID == "" || cp.Revision != prev.Revision+1 || ok && cp.ExpectedExecutionID() != prev.ExecutionID || !ok && cp.PreviousExecutionID != "" {
 		return storage.ErrCheckpointConflict
 	}
 	if consume != nil {
@@ -37,6 +37,7 @@ func (s *SessionStore) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint
 		reply.input.Payload = nil
 	}
 	cp.Payload = cloneBytes(cp.Payload)
+	cp.PreviousExecutionID = ""
 	s.checkpoints[cp.RunID] = cp
 	return nil
 }
