@@ -193,7 +193,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 			}
 		}
 	}()
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.getSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}

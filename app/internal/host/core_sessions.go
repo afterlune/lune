@@ -196,7 +196,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		}
 	}
 	// Remove the session row last so interrupted cleanup can be retried.
-	if saved, err := c.GetSession(ctx, sessionID); err != nil {
+	if saved, err := c.getSession(ctx, sessionID); err != nil {
 		return err
 	} else if saved.Delegation != nil {
 		return errManagedChild
@@ -246,7 +246,7 @@ func (c *Core) rewindSessionOwned(ctx context.Context, sessionID string, userTur
 	if err := c.requireIdleHistoryLocked(ctx, sessionID); err != nil {
 		return 0, err
 	}
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.getSession(ctx, sessionID)
 	if err != nil {
 		return 0, err
 	}

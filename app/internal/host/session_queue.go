@@ -97,7 +97,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 			return TurnSubmission{}, nil, err
 		}
 	}
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.getSession(ctx, sessionID)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}

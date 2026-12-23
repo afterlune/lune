@@ -32,7 +32,7 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 	if c.sessionIsRunningLocked(sessionID) {
 		return Session{}, errors.New("cannot fork a session while its task is running")
 	}
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.getSession(ctx, sessionID)
 	if err == nil {
 		err = c.checkForkChildren(ctx, saved)
 	}
@@ -81,7 +81,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, errors.New("cannot fork a task while its session is running")
 	}
 
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.getSession(ctx, sessionID)
 	if err == nil {
 		err = c.checkForkChildren(ctx, saved)
 	}

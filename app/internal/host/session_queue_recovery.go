@@ -47,7 +47,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 			return TurnSubmission{}, nil, err
 		}
 	}
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.getSession(ctx, sessionID)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
