@@ -19,8 +19,6 @@ package core
 
 import (
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-
-	runtimetool "github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -32,14 +30,6 @@ type RuntimeConfig = projectconfig.RuntimeConfig
 type ProjectAttachmentLimits = projectconfig.AttachmentLimits
 
 func DefaultProjectConfig() ProjectConfig { return projectconfig.DefaultProjectConfig() }
-func New(config Config) (*Core, error) {
-	return NewWithRegistry(config, func(_ string, opts ...runtimetool.RegistryOptions) (*runtimetool.Registry, error) {
-		if len(opts) > 0 {
-			return runtimetool.NewRegistryWithOptions(opts[0])
-		}
-		return runtimetool.NewRegistry()
-	})
-}
 
 const CommandRunning = publictool.CommandRunning
 const CommandStopping = publictool.CommandStopping

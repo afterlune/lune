@@ -63,14 +63,14 @@ func TestAgentLoopExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"call-1","name":"start_job","arguments":"{}"}]}`),
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"job finished"}]}]}`),
 	}}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
 	input, _ := model.NewResponseInput("run async job")
 	store := newTestStore()
 
-	waitRes, err := agent.Start(context.Background(), "ext-wait-1", nil, input, TaskOptions{}, store, Options{})
+	waitRes, err := agent.startTestTurn(context.Background(), "ext-wait-1", nil, input, TaskOptions{}, store, Options{})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}

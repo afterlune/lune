@@ -120,22 +120,3 @@ func (s *SessionStore) MutateDocument(
 	}
 	return cloneDoc(stored), true, nil
 }
-
-func (s *SessionStore) DeleteDocuments(_ context.Context, sessionID, namespace string) error {
-	if sessionID == "" || namespace == "" {
-		return errors.New("session id and namespace are required")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k := range s.docs {
-		if k.sessionID == sessionID && k.namespace == namespace {
-			delete(s.docs, k)
-		}
-	}
-	for rk := range s.docReceipts {
-		if rk.sessionID == sessionID && rk.namespace == namespace {
-			delete(s.docReceipts, rk)
-		}
-	}
-	return nil
-}

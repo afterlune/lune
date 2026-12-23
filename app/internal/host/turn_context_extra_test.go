@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 
@@ -24,13 +23,12 @@ func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
 	limiter := lune.NewLimiter(2, 0)
 	r := &turnContext{checkpointReader: checkpointReader{store}, limiter: limiter}
 	r.taskOptions = agentloop.TaskOptions{ExecutionID: "exec-1"}
-	r.deferCompletedCleanup = true
 
 	reg, err := tool.NewRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := agentloop.New(dummyRequester{}, reg)
+	agent, err := agentloop.NewWithOptions(dummyRequester{}, reg, agentloop.AgentOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,19 +37,11 @@ func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
 	r.modelName = "m"
 	r.reasoningEffort = "low"
 
-	var savedID string
-	r.SetHistorySaver(func(id string, _, _ *model.ResponseInput, key string, _ json.RawMessage) error {
-		savedID = id + ":" + key
-		return nil
-	})
 	hist := model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("hi")})
 
 	r.SetSessionState("s1", hist, hist, "ctx-k1")
 	if r.ContextKey() != "ctx-k1" {
 		t.Fatalf("ContextKey = %q", r.ContextKey())
-	}
-	if err := r.persistSessionHistory(); err != nil || savedID != "s1:ctx-k1" {
-		t.Fatalf("persistSessionHistory = %v, savedID=%q", err, savedID)
 	}
 	if r.RunID() != r.CheckpointID("s1") {
 		t.Fatalf("RunID mismatch: %q vs %q", r.RunID(), r.CheckpointID("s1"))

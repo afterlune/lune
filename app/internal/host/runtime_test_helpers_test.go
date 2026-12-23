@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -339,12 +338,7 @@ func newTestCore(config Config) (*Core, error) {
 			config.LeaseGuard = stores.leases
 		}
 	}
-	return NewWithRegistry(config, func(_ string, opts ...tool.RegistryOptions) (*tool.Registry, error) {
-		if len(opts) > 0 {
-			return tool.NewRegistryWithOptions(opts[0])
-		}
-		return tool.NewRegistry()
-	})
+	return New(config)
 }
 
 func subscribeTestEvents(t *testing.T, client *Core, sessionID string) <-chan Event {

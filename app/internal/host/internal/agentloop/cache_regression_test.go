@@ -33,7 +33,7 @@ func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first"}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first"}, store, Options{})
 	if err != nil || result.Final == nil {
 		t.Fatalf("first: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
 				t.Fatal(err)
 			}
 			store := newTestStore()
-			result, err := agent.Start(context.Background(), "run", nil, model.NewResponseInputText("write"), TaskOptions{}, store, Options{})
+			result, err := agent.startTestTurn(context.Background(), "run", nil, model.NewResponseInputText("write"), TaskOptions{}, store, Options{})
 			if err != nil || result.Status != StatusCompleted {
 				t.Fatalf("run: %v %s", err, result.Status)
 			}
@@ -187,7 +187,7 @@ func TestAppendOnlyToolDiscoveryKeepsTopLevelPrefixStable(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "cache-tools", nil, model.NewResponseInputText("read a file"), TaskOptions{ExecutionID: "cache-tools"}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "cache-tools", nil, model.NewResponseInputText("read a file"), TaskOptions{ExecutionID: "cache-tools"}, store, Options{})
 	if err != nil || result.Status != StatusCompleted {
 		t.Fatalf("run: status=%s error=%v", result.Status, err)
 	}
@@ -254,7 +254,7 @@ func TestCategorySelectionMatchesDeclaredAliasesWithoutFallingBackToWholeCategor
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "alias-tools", nil, model.NewResponseInputText("search memory"), TaskOptions{ExecutionID: "alias-tools"}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "alias-tools", nil, model.NewResponseInputText("search memory"), TaskOptions{ExecutionID: "alias-tools"}, store, Options{})
 	if err != nil || result.Status != StatusCompleted {
 		t.Fatalf("run: status=%s error=%v", result.Status, err)
 	}
@@ -305,7 +305,7 @@ func TestCategorySelectionRevealsOnlyRequestedTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "partial-tools", nil, model.NewResponseInputText("list a dir"), TaskOptions{ExecutionID: "partial-tools"}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "partial-tools", nil, model.NewResponseInputText("list a dir"), TaskOptions{ExecutionID: "partial-tools"}, store, Options{})
 	if err != nil || result.Status != StatusCompleted {
 		t.Fatalf("run: status=%s error=%v", result.Status, err)
 	}
@@ -441,7 +441,7 @@ func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "subset-top-level", nil, model.NewResponseInputText("read a file"), TaskOptions{ExecutionID: "subset-top-level"}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "subset-top-level", nil, model.NewResponseInputText("read a file"), TaskOptions{ExecutionID: "subset-top-level"}, store, Options{})
 	if err != nil || result.Status != StatusCompleted {
 		t.Fatalf("run: status=%s error=%v", result.Status, err)
 	}
@@ -490,7 +490,7 @@ func TestToolSubsetSurvivesNextTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first"}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first"}, store, Options{})
 	if err != nil || result.Final == nil {
 		t.Fatalf("first: %v", err)
 	}
@@ -559,7 +559,7 @@ func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *t
 	store := newTestStore()
 
 	// Task 1: full-access discovers files (read_file + write_file).
-	res1, err := agent.Start(context.Background(), "s1", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, Options{})
+	res1, err := agent.startTestTurn(context.Background(), "s1", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, Options{})
 	if err != nil || res1.Final == nil {
 		t.Fatalf("task 1: %v", err)
 	}
@@ -658,7 +658,7 @@ func TestExtensionTurnSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
 	}
 	store := newTestStore()
 
-	res1, err := agent.Start(context.Background(), "plan-cache", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, Options{})
+	res1, err := agent.startTestTurn(context.Background(), "plan-cache", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, Options{})
 	if err != nil || res1.Final == nil {
 		t.Fatalf("task 1: %v", err)
 	}

@@ -178,10 +178,8 @@ type Core struct {
 	closeErr           error
 }
 
-// RegistryFactory creates a workspace registry with the supplied tools.
-type RegistryFactory func(string, ...tool.RegistryOptions) (*tool.Registry, error)
-
-func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, err error) {
+// New constructs an application host with the supplied tools and startup bindings.
+func New(config Config) (_ *Core, err error) {
 	config.ProtocolAdapters = slices.Clone(config.ProtocolAdapters)
 	config.ModelProviders = maps.Clone(config.ModelProviders)
 	logger := config.Logger
@@ -247,7 +245,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if err != nil {
 		return nil, err
 	}
-	registry, err := registryFactory(workspace, tool.RegistryOptions{
+	registry, err := tool.NewRegistryWithOptions(tool.RegistryOptions{
 		Tools: hostTools, Logger: logger,
 	})
 	if err != nil {

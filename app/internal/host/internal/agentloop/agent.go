@@ -1,4 +1,5 @@
-// Package agentloop runs the model and tool loop over durable session state.
+// Package agentloop adapts provider requests and host tool protocols to lune.Loop.
+// The root package owns execution, checkpoint transitions and cancellation.
 package agentloop
 
 import (
@@ -13,18 +14,12 @@ import (
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 )
 
-// Agent drives the model and its tools for a single execution.
+// Agent binds model and tool handlers for a single host turn.
 type Agent struct {
 	requester   Requester
 	tools       model.ToolExecutor
 	categorized model.CategorizedToolExecutor
 	options     AgentOptions
-}
-
-func New(requester Requester, tools model.ToolExecutor) (*Agent, error) {
-	return NewWithOptions(requester, tools, AgentOptions{
-		ID: "lead", Name: "Lead",
-	})
 }
 
 func NewWithOptions(requester Requester, tools model.ToolExecutor, options AgentOptions) (*Agent, error) {
@@ -56,10 +51,6 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	}
 
 	return agent, nil
-}
-
-func (a *Agent) Start(ctx context.Context, runID string, history, input *model.ResponseInput, taskOptions TaskOptions, store Checkpoints, options Options) (Result, error) {
-	return a.StartWithTranscript(ctx, runID, history, history, input, taskOptions, store, options)
 }
 
 // StartWithTranscript starts an agent with a provider-specific request context

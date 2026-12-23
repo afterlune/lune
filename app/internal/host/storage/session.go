@@ -120,7 +120,6 @@ type DocumentStore interface {
 		mutate func(current *Document) (next *Document, err error),
 		event func(next *Document) json.RawMessage,
 	) (doc *Document, changed bool, err error)
-	DeleteDocuments(ctx context.Context, sessionID, namespace string) error
 }
 
 // SessionStore persists sessions, queues, resume inputs, tool idempotency
@@ -164,9 +163,7 @@ type SessionStore interface {
 	// in the same transaction. The callback must be pure and may be nil.
 	AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error)
 	ResumeInputs(ctx context.Context, sessionID, runID string) ([]ResumeInput, error)
-	DeleteResumeInput(ctx context.Context, sessionID string, input ResumeInput) error
 	DeleteResumeInputs(ctx context.Context, sessionID, runID string) error
-	HasResumeInput(ctx context.Context, sessionID, runID, invocationID, callID string) (bool, error)
 
 	TurnResult(ctx context.Context, sessionID, executionID string) (TurnResult, bool, error)
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
@@ -185,7 +182,6 @@ type SessionStore interface {
 	// removes the unchanged child and commits its receipt and event.
 	InjectQueuedTurn(ctx context.Context, parent, child QueuedTurn, updatedParent, event json.RawMessage) error
 	CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event json.RawMessage, agentContext json.RawMessage) (int64, error)
-	DiscardQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (bool, int64, error)
 	SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error)
 	CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) json.RawMessage) ([]QueuedTurn, error)
 	CancelQueuedTurn(ctx context.Context, sessionID, executionID, status string, event func(QueuedTurn) json.RawMessage) (QueuedTurn, bool, error)
@@ -198,7 +194,6 @@ type SessionStore interface {
 	DeleteExecutionTokenBudget(ctx context.Context, executionID string) error
 
 	StartToolInvocation(ctx context.Context, invocation ToolInvocation) (ToolInvocation, bool, error)
-	GetToolInvocation(ctx context.Context, runID, invocationID string) (ToolInvocation, error)
 	GetToolInvocationForSession(ctx context.Context, sessionID, invocationID string) (ToolInvocation, error)
 	PendingToolInvocations(ctx context.Context, sessionID, executionID string) ([]ToolInvocation, error)
 	MarkToolInvocationUnknown(ctx context.Context, runID, invocationID string) error

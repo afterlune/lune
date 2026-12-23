@@ -188,24 +188,3 @@ func (s *Store) MutateDocument(
 	}
 	return next, true, nil
 }
-
-func (s *Store) DeleteDocuments(ctx context.Context, sessionID, namespace string) error {
-	if s == nil || s.db == nil {
-		return errors.New("session store is not open")
-	}
-	if sessionID == "" || namespace == "" {
-		return errors.New("session id and namespace are required")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin document delete: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_document_receipts WHERE session_id = ? AND namespace = ?`, sessionID, namespace); err != nil {
-		return fmt.Errorf("delete document receipts %s: %w", namespace, err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM session_documents WHERE session_id = ? AND namespace = ?`, sessionID, namespace); err != nil {
-		return fmt.Errorf("delete documents %s: %w", namespace, err)
-	}
-	return tx.Commit()
-}

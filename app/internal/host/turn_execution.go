@@ -54,11 +54,6 @@ func (r *turnContext) finish(ctx context.Context, result agentloop.Result, runEr
 	}
 	if result.Status == agentloop.StatusCompleted {
 		if result.Final == nil {
-			if !r.deferCompletedCleanup {
-				if err := r.deleteCompletedRun(ctx); err != nil {
-					runErr = errors.Join(runErr, err)
-				}
-			}
 			return nil, errors.Join(runErr, errors.New("agent completed without a final state"))
 		}
 		state := result.Final
@@ -72,26 +67,11 @@ func (r *turnContext) finish(ctx context.Context, result agentloop.Result, runEr
 		r.transcript = model.NewResponseInputItems(responseHistoryItems(&transcript)...)
 		r.historyMu.Unlock()
 		response := state.FinalResponse
-		if !r.deferCompletedCleanup {
-			if err := r.persistSessionHistory(); err != nil {
-				return response, errors.Join(runErr, fmt.Errorf("persist completed session history: %w", err))
-			}
-		}
 		if response == nil {
-			if !r.deferCompletedCleanup {
-				if err := r.deleteCompletedRun(ctx); err != nil {
-					runErr = errors.Join(runErr, err)
-				}
-			}
 			if state.TaskError != "" {
 				return nil, errors.Join(runErr, errors.New(state.TaskError))
 			}
 			return nil, errors.Join(runErr, errors.New("agent completed without a final response"))
-		}
-		if !r.deferCompletedCleanup {
-			if err := r.deleteCompletedRun(ctx); err != nil {
-				return response, errors.Join(runErr, err)
-			}
 		}
 		if state.TaskError != "" {
 			return response, errors.Join(runErr, errors.New(state.TaskError))
@@ -136,15 +116,4 @@ func (r *turnContext) waitingForTokenBudget(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return cp.Wait == agentloop.TokenBudgetContinuation, nil
-}
-
-func (r *turnContext) deleteCompletedRun(ctx context.Context) error {
-	err := r.Checkpoints.Delete(context.WithoutCancel(ctx), r.runID())
-	if errors.Is(err, storage.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("delete completed task checkpoint: %w", err)
-	}
-	return nil
 }

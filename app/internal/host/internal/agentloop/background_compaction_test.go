@@ -79,7 +79,7 @@ func TestBackgroundCompactionOverlapsTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(ctx, "overlap", backgroundHistory(), model.NewResponseInputText("read"), TaskOptions{AutoCompact: true, ContextWindow: 20000}, store, Options{})
+	result, err := agent.startTestTurn(ctx, "overlap", backgroundHistory(), model.NewResponseInputText("read"), TaskOptions{AutoCompact: true, ContextWindow: 20000}, store, Options{})
 	if err != nil || result.Status != StatusCompleted || !applied || requests.Load() != 2 || summaries.Load() != 1 {
 		t.Fatalf("status=%v err=%v applied=%t requests=%d summaries=%d", result.Status, err, applied, requests.Load(), summaries.Load())
 	}
@@ -112,7 +112,7 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 				return subagentTextResponse("handoff"), nil
 			})
 			reg := streamRegistry(t)
-			agent, _ := New(requester, reg)
+			agent, _ := newTestAgent(requester, reg)
 			history := backgroundHistory()
 			history.Items = append(history.Items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")})
 			req := model.ModelRequest{Input: history, Model: "test"}

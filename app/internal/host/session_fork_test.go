@@ -92,7 +92,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if forkExecutionID == "" || forkExecutionID == sourceQuestion.ExecutionID {
 		t.Fatalf("fork execution id = %q, source = %q", forkExecutionID, sourceQuestion.ExecutionID)
 	}
-	clonedTool, err := client.sessions.GetToolInvocation(ctx, forkRunID, invocation.InvocationID)
+	clonedTool, err := client.sessions.GetToolInvocationForSession(ctx, fork.ID, invocation.InvocationID)
 	if err != nil || clonedTool.SessionID != fork.ID || clonedTool.ExecutionID != forkExecutionID || clonedTool.Status != storage.ToolInvocationCompleted {
 		t.Fatalf("forked tool receipt = %#v, error=%v", clonedTool, err)
 	}

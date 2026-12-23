@@ -18,25 +18,17 @@ type turnContext struct {
 	agent  *agentloop.Agent
 
 	checkpointReader
-	limiter               *lune.Limiter
-	lastState             *agentloop.State
-	requester             *UsageTrackingRequester
-	historyMu             sync.RWMutex
-	history               *model.ResponseInput // provider-specific model context
-	transcript            *model.ResponseInput
-	contextKey            string
-	sessionID             string
-	taskOptions           agentloop.TaskOptions
-	modelName             string
-	reasoningEffort       string
-	historySaver          func(string, *model.ResponseInput, *model.ResponseInput, string, json.RawMessage) error
-	deferCompletedCleanup bool
-}
-
-func (r *turnContext) SetHistorySaver(saver func(string, *model.ResponseInput, *model.ResponseInput, string, json.RawMessage) error) {
-	r.historyMu.Lock()
-	r.historySaver = saver
-	r.historyMu.Unlock()
+	limiter         *lune.Limiter
+	lastState       *agentloop.State
+	requester       *UsageTrackingRequester
+	historyMu       sync.RWMutex
+	history         *model.ResponseInput // provider-specific model context
+	transcript      *model.ResponseInput
+	contextKey      string
+	sessionID       string
+	taskOptions     agentloop.TaskOptions
+	modelName       string
+	reasoningEffort string
 }
 
 func (r *turnContext) SetSessionState(id string, transcript, modelContext *model.ResponseInput, contextKey string) {
@@ -82,16 +74,6 @@ func (r *turnContext) ContextKey() string {
 	r.historyMu.RLock()
 	defer r.historyMu.RUnlock()
 	return r.contextKey
-}
-
-func (r *turnContext) persistSessionHistory() error {
-	r.historyMu.RLock()
-	id, saver, contextKey := r.sessionID, r.historySaver, r.contextKey
-	r.historyMu.RUnlock()
-	if saver == nil || id == "" {
-		return nil
-	}
-	return saver(id, r.SessionHistory(), r.ModelContextHistory(), contextKey, r.ConversationState())
 }
 
 // storedApproval describes a durable tool approval wait captured in a checkpoint.

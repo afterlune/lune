@@ -201,7 +201,7 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	if executed {
 		t.Fatal("non-idempotent tool executed from a legacy retry record")
 	}
-	record, err := client.sessions.GetToolInvocation(ctx, runID, invocationID)
+	record, err := client.sessions.GetToolInvocationForSession(ctx, saved.ID, invocationID)
 	if err != nil || record.Status != storage.ToolInvocationUnknown {
 		t.Fatalf("legacy retry record = %#v, err=%v; want unknown for host recovery", record, err)
 	}

@@ -29,7 +29,7 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"read_1","name":"read_file","arguments":"{}"}]}`),
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
 	}}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -38,7 +38,7 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paused, err := agent.Start(context.Background(), "category-recovery", nil, input, TaskOptions{}, store, Options{MaxSteps: 2})
+	paused, err := agent.startTestTurn(context.Background(), "category-recovery", nil, input, TaskOptions{}, store, Options{MaxSteps: 2})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 	if err != nil || !contains(cp.State.SelectedCategories, "files") {
 		t.Fatalf("category lost: %v, %v", cp.State.SelectedCategories, err)
 	}
-	recoveredAgent, err := New(requester, registry)
+	recoveredAgent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatalf("New recovery agent: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestAgentResumesAfterCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	requester := &cancelOnceRequester{started: make(chan struct{})}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestAgentResumesAfterCancellation(t *testing.T) {
 		err    error
 	}, 1)
 	go func() {
-		result, err := agent.Start(ctx, "cancel-poc", nil, input, TaskOptions{}, store, options)
+		result, err := agent.startTestTurn(ctx, "cancel-poc", nil, input, TaskOptions{}, store, options)
 		resultCh <- struct {
 			result Result
 			err    error
@@ -129,7 +129,7 @@ func TestToolInvocationUsesStableCallIDAcrossReplay(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"model-tool-call","name":"replay_tool","arguments":"{}"}]}`),
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
 	}}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestToolInvocationUsesStableCallIDAcrossReplay(t *testing.T) {
 		err    error
 	}, 1)
 	go func() {
-		result, runErr := agent.Start(ctx, "stable-tool-call-id", nil, input, TaskOptions{}, store, Options{})
+		result, runErr := agent.startTestTurn(ctx, "stable-tool-call-id", nil, input, TaskOptions{}, store, Options{})
 		resultCh <- struct {
 			result Result
 			err    error
@@ -193,7 +193,7 @@ func TestAgentResumesFromCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	requester := &cancelOnceRequester{started: make(chan struct{})}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestAgentResumesFromCheckpoint(t *testing.T) {
 		err    error
 	}, 1)
 	go func() {
-		result, runErr := agent.Start(ctx, "checkpoint-cancel", nil, input, TaskOptions{}, store, Options{})
+		result, runErr := agent.startTestTurn(ctx, "checkpoint-cancel", nil, input, TaskOptions{}, store, Options{})
 		resultCh <- struct {
 			result Result
 			err    error
@@ -225,7 +225,7 @@ func TestAgentResumesFromCheckpoint(t *testing.T) {
 	if !errors.Is(interrupted.err, context.Canceled) || interrupted.result.Status != StatusCancelled {
 		t.Fatalf("interrupted result = %#v, error = %v", interrupted.result, interrupted.err)
 	}
-	recoveredAgent, err := New(requester, registry)
+	recoveredAgent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatalf("New recovery agent: %v", err)
 	}

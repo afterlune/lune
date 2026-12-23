@@ -19,7 +19,7 @@ func TestTaskGoalIsAppliedWithoutForcingPlanInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestTaskGoalIsAppliedWithoutForcingPlanInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "goal-instructions", nil, input, TaskOptions{
+	result, err := agent.startTestTurn(context.Background(), "goal-instructions", nil, input, TaskOptions{
 		Goal: "Map the public API and summarize its dependencies.",
 	}, store, Options{})
 	if err != nil {
@@ -60,7 +60,7 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "stable-prefix", nil, input, TaskOptions{
+	result, err := agent.startTestTurn(context.Background(), "stable-prefix", nil, input, TaskOptions{
 		Goal: "Keep the configured session goal stable.",
 	}, store, Options{})
 	if err != nil || result.Status != StatusCompleted {
@@ -113,7 +113,7 @@ func TestExtensionContextIsInjectedOnceFromOpaqueTurnState(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "extension-context", nil, input, TaskOptions{
+	result, err := agent.startTestTurn(context.Background(), "extension-context", nil, input, TaskOptions{
 		Extensions: map[string]json.RawMessage{"test.workflow": json.RawMessage(`{"active":true}`)},
 	}, store, Options{})
 	if err != nil || result.Status != StatusCompleted || len(requester.requests) != 1 {
@@ -143,7 +143,7 @@ func TestExtensionContextClearsOnInactiveTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	first, err := agent.Start(context.Background(), "plan-context", nil, input, TaskOptions{
+	first, err := agent.startTestTurn(context.Background(), "plan-context", nil, input, TaskOptions{
 		Extensions: map[string]json.RawMessage{"test.workflow": json.RawMessage(`{"active":true}`)},
 	}, store, Options{})
 	if err != nil || first.Status != StatusCompleted || first.Final == nil {
@@ -211,7 +211,7 @@ func TestProjectInstructionsPreflightSkipsWholeToolBatch(t *testing.T) {
 	}
 	input := model.NewResponseInputText("inspect and update the source")
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "project-instruction-preflight", nil, input, TaskOptions{}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "project-instruction-preflight", nil, input, TaskOptions{}, store, Options{})
 	if err != nil || result.Status != StatusCompleted {
 		t.Fatalf("Start result=%#v error=%v", result, err)
 	}
@@ -346,7 +346,7 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := New(requester, registry)
+	agent, err := newTestAgent(requester, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.Start(context.Background(), "repeat", nil, input, TaskOptions{}, store, Options{})
+	result, err := agent.startTestTurn(context.Background(), "repeat", nil, input, TaskOptions{}, store, Options{})
 	if err != nil || result.Status != StatusCompleted || len(requester.requests) != 5 {
 		t.Fatalf("status=%v requests=%d err=%v", result.Status, len(requester.requests), err)
 	}

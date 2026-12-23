@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -10,7 +9,6 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/observe"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -55,20 +53,21 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	return c.waitForTurn(ctx, runtime, submission.ExecutionID, waiter)
 }
 
-func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOverride string, executionOptions ExecutionOptions, executionOverride bool, permissionOverride, permissionLimit string, extensions map[string]json.RawMessage, noInteractiveDecisions bool, responseText *publicmodel.ResponseText, resume bool, input *model.ResponseInput, queueID, executionID string) runOutcome {
+func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request storedTurnRequest, input *model.ResponseInput) runOutcome {
+	sessionID, executionID, resume := queued.SessionID, queued.ExecutionID, request.Resume
 	if c == nil || ctx == nil {
 		return failedRun(errors.New("core and context are required"))
 	}
 	if sessionID == "" {
 		return failedRun(errors.New("session id is required"))
 	}
-	if maxRounds < 0 {
+	if request.MaxToolRounds < 0 {
 		return failedRun(errors.New("maximum tool rounds must not be negative"))
 	}
-	if err := validateExecutionOptions(executionOptions); err != nil {
+	if err := validateExecutionOptions(request.Execution); err != nil {
 		return failedRun(err)
 	}
-	if err := c.validatePermissionOverride(permissionOverride); err != nil {
+	if err := c.validatePermissionOverride(request.PermissionOverride); err != nil {
 		return failedRun(err)
 	}
 	if executionID != "" && c.interruptRequested(executionID) {
@@ -90,11 +89,11 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 		return failedRun(errors.New("core is closed"))
 	}
 	setup, err := c.prepareTaskRun(ctx, taskRunConfig{
-		sessionID: sessionID, maxRounds: maxRounds, modelOverride: modelOverride,
-		executionOptions: executionOptions, executionOverride: executionOverride,
-		permissionOverride: permissionOverride, extensions: extensions,
-		permissionLimit:        permissionLimit,
-		noInteractiveDecisions: noInteractiveDecisions, responseText: responseText, resume: resume, executionID: executionID,
+		sessionID: sessionID, maxRounds: request.MaxToolRounds, modelOverride: request.Model,
+		executionOptions: request.Execution, executionOverride: request.ExecutionOverride,
+		permissionOverride: request.PermissionOverride, extensions: request.Extensions,
+		permissionLimit:        request.PermissionLimit,
+		noInteractiveDecisions: request.NoInteractiveDecisions, responseText: request.ResponseText, resume: resume, executionID: executionID,
 	})
 	if err != nil {
 		return failedRun(err)
@@ -103,7 +102,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	effectiveModel, taskOptions := setup.effectiveModel, setup.taskOptions
 	transcript, modelContext, contextKey := setup.transcript, setup.modelContext, setup.contextKey
 	taskCtx, cancelTask := context.WithCancel(ctx)
-	taskID, err := c.beginTask(taskCtx, sessionID, queueID, settings, profile, effectiveModel, taskOptions, saved.UpdatedAt, cancelTask)
+	taskID, err := c.beginTask(taskCtx, sessionID, queued.QueueID, settings, profile, effectiveModel, taskOptions, saved.UpdatedAt, cancelTask)
 	if err != nil {
 		cancelTask()
 		return failedRun(err)
@@ -159,11 +158,6 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	}
 	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
 	taskRuntime.taskOptions = taskOptions
-	taskRuntime.SetHistorySaver(func(id string, transcript, modelContext *model.ResponseInput, key string, agentContext json.RawMessage) error {
-		return c.setSessionConversation(context.WithoutCancel(ctx), id, transcript, modelContext, key, agentContext)
-	})
-	defer taskRuntime.SetHistorySaver(nil)
-	taskRuntime.deferCompletedCleanup = queueID != ""
 	var response *model.Response
 	if resume {
 		runCtx, runSpan := observe.Start(ctx, c.tracer, observe.SpanAgentResume,

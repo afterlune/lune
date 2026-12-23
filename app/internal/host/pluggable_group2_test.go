@@ -3,15 +3,14 @@ package core
 import (
 	"context"
 	"encoding/json"
+	internaltool "github.com/afterlune/lune/app/internal/host/internal/tool"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
-
-	internaltool "github.com/afterlune/lune/app/internal/host/internal/tool"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
-	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 type nativeOverrideTool struct {
@@ -91,38 +90,31 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 		},
 	}
 
-	baseReadRegs, err := internaltool.HostToolRegistrations([]publictool.Registration{startupReadTool.registration()})
-	if err != nil {
-		t.Fatalf("HostToolRegistrations: %v", err)
-	}
-	core, err := NewWithRegistry(testProtocolConfig(Config{
+	core, err := New(testProtocolConfig(Config{
 		Workspace: workspace,
 		StateDir:  t.TempDir(),
-		Tools:     []publictool.Registration{startupTool.registration()},
+		Tools:     []publictool.Registration{startupReadTool.registration()},
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},
 			DefaultProfile: "host",
 		},
 		ModelProviders: map[string]publicmodel.Provider{"host": &scriptedHostProvider{}},
-	}), func(_ string, opts ...internaltool.RegistryOptions) (*internaltool.Registry, error) {
-		reg, err := internaltool.NewRegistry(baseReadRegs...)
-		if err != nil {
-			return nil, err
-		}
-		if len(opts) > 0 {
-			for _, r := range opts[0].Tools {
-				if err := reg.Register(r); err != nil {
-					return nil, err
-				}
-			}
-		}
-		return reg, nil
-	})
+	}))
 	if err != nil {
 		t.Fatalf("newRuntimeTestCore: %v", err)
 	}
 	defer core.Close(context.Background())
+
+	// Only registry defaults are eligible for overrides. A separate host
+	// registration must not become an override target.
+	host, err := internaltool.HostToolRegistrations([]publictool.Registration{startupTool.registration()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.registry.Register(host[0]); err != nil {
+		t.Fatal(err)
+	}
 
 	readOverride := &nativeOverrideTool{
 		name:            "read_file",

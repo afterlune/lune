@@ -349,7 +349,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	}
 
 	// A rejected legacy retry returns to recovery so the host can supply a result.
-	if record, err := client.sessions.GetToolInvocation(ctx, runID, invNonIdemp); err != nil || record.Status != storage.ToolInvocationUnknown {
+	if record, err := client.sessions.GetToolInvocationForSession(ctx, saved.ID, invNonIdemp); err != nil || record.Status != storage.ToolInvocationUnknown {
 		t.Fatalf("rejected retry record = %#v, err=%v; want unknown", record, err)
 	}
 	for _, bad := range []ToolRecoveryResolution{
