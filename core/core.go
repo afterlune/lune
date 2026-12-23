@@ -66,7 +66,6 @@ func New(config Config) (*Core, error) {
 		PersonalInstructions:      config.PersonalInstructions,
 		MaxConcurrentCallbacks:    config.MaxConcurrentCallbacks,
 		SessionStore:              config.SessionStore,
-		GraphStore:                config.GraphStore,
 		LeaseGuard:                config.LeaseGuard,
 		PermissionPolicy:          config.PermissionPolicy,
 		PermissionProvider:        config.PermissionProvider,
@@ -79,7 +78,6 @@ func New(config Config) (*Core, error) {
 		ExtensionConfigValidators: config.ExtensionConfigValidators,
 		SessionSettingsResolver:   adaptSessionSettingsResolver(config.SessionSettingsResolver),
 		ShutdownHooks:             config.ShutdownHooks,
-		GraphExtensions:           config.GraphExtensions,
 		BeforeFinalizeHooks:       config.BeforeFinalizeHooks,
 		TurnObservers:             config.TurnObservers,
 		ContextContributors:       config.ContextContributors,
@@ -288,11 +286,11 @@ func (c *Core) CreateSession(ctx context.Context, history json.RawMessage) (Sess
 	return fromInternalSession(saved), wrapError(err)
 }
 
-func (c *Core) CreateSessionWithSettings(ctx context.Context, metadata json.RawMessage, settings SessionSettings) (Session, error) {
+func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMessage, settings SessionSettings) (Session, error) {
 	if c == nil || c.impl == nil {
 		return Session{}, errors.New("core is nil")
 	}
-	saved, err := c.impl.CreateSessionWithSettings(ctx, metadata, toInternalSessionSettings(settings))
+	saved, err := c.impl.CreateSessionWithSettings(ctx, history, toInternalSessionSettings(settings))
 	return fromInternalSession(saved), wrapError(err)
 }
 
@@ -481,14 +479,14 @@ func (c *Core) RunTask(ctx context.Context, request TaskRequest) (TaskResult, er
 		return TaskResult{}, errors.New("core is nil")
 	}
 	res, err := c.impl.RunTask(ctx, coreruntime.TaskRequest{
-		SessionID:              request.SessionID,
-		Input:                  coreruntime.TaskInput{Raw: request.Input.Raw},
-		Model:                  request.Model,
-		MaxToolRounds:          request.MaxToolRounds,
-		Execution:              toInternalExecutionOptions(request.Execution),
-		Extensions:             cloneRawMap(request.Extensions),
-		NoInteractiveDecisions: request.NoInteractiveDecisions,
-		ResponseText:           request.ResponseText,
+		SessionID:       request.SessionID,
+		Input:           coreruntime.TaskInput{Raw: request.Input.Raw},
+		Model:           request.Model,
+		MaxToolRounds:   request.MaxToolRounds,
+		Execution:       toInternalExecutionOptions(request.Execution),
+		Extensions:      cloneRawMap(request.Extensions),
+		PermissionLimit: coreruntime.PermissionMode(request.PermissionLimit), NoInteractiveDecisions: request.NoInteractiveDecisions,
+		ResponseText: request.ResponseText,
 	})
 	return fromInternalTaskResult(res), wrapError(err)
 }

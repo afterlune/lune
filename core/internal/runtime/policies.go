@@ -1,27 +1,27 @@
 package runtime
 
-import "github.com/afterlune/lune/core/internal/agentgraph"
+import "github.com/afterlune/lune/core/internal/agentloop"
 
-type ContextCompactionRequest = agentgraph.ContextCompactionRequest
-type ContextCompactor = agentgraph.ContextCompactor
-type ContextCompactionTrigger = agentgraph.ContextCompactionTrigger
+type ContextCompactionRequest = agentloop.ContextCompactionRequest
+type ContextCompactor = agentloop.ContextCompactor
+type ContextCompactionTrigger = agentloop.ContextCompactionTrigger
 
-type ProjectInstruction = agentgraph.ProjectInstruction
-type InstructionLoadRequest = agentgraph.InstructionLoadRequest
-type InstructionProvider = agentgraph.InstructionProvider
+type ProjectInstruction = agentloop.ProjectInstruction
+type InstructionLoadRequest = agentloop.InstructionLoadRequest
+type InstructionProvider = agentloop.InstructionProvider
 
-type RuntimeContextInput = agentgraph.RuntimeContextInput
-type RuntimeContextOutput = agentgraph.RuntimeContextOutput
-type RuntimeContextBuilder = agentgraph.RuntimeContextBuilder
+type RuntimeContextInput = agentloop.RuntimeContextInput
+type RuntimeContextOutput = agentloop.RuntimeContextOutput
+type RuntimeContextBuilder = agentloop.RuntimeContextBuilder
 
-type ModelRetryAction = agentgraph.ModelRetryAction
+type ModelRetryAction = agentloop.ModelRetryAction
 
 const (
-	ModelRetryFail  = agentgraph.ModelRetryFail
-	ModelRetryWait  = agentgraph.ModelRetryWait
-	ModelRetryPause = agentgraph.ModelRetryPause
+	ModelRetryFail  = agentloop.ModelRetryFail
+	ModelRetryWait  = agentloop.ModelRetryWait
+	ModelRetryPause = agentloop.ModelRetryPause
 )
 
-type ModelRetryInput = agentgraph.ModelRetryInput
-type ModelRetryDecision = agentgraph.ModelRetryDecision
-type ModelRetryPolicy = agentgraph.ModelRetryPolicy
+type ModelRetryInput = agentloop.ModelRetryInput
+type ModelRetryDecision = agentloop.ModelRetryDecision
+type ModelRetryPolicy = agentloop.ModelRetryPolicy

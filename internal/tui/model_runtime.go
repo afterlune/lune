@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
@@ -237,7 +237,7 @@ func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, pro
 			if m.pendingPermission != "" {
 				settings.PermissionMode = string(m.pendingPermission)
 			}
-			_ = team.SetOrchestratorOnSession(settings, m.orchestrator)
+			_ = subagent.SetOrchestratorOnSession(settings, m.orchestrator)
 			settings.ReasoningEffort = effort
 			settings.FastMode = fast
 		}); err != nil {

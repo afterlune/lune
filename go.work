@@ -9,7 +9,7 @@ use (
 	./ext/mcp
 	./ext/rpc
 	./ext/sandbox
-	./ext/team
+	./ext/subagent
 	./ext/workflow
 	./preset/coding
 )

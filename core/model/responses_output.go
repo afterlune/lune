@@ -47,7 +47,7 @@ func (r *ModelResponse) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Response is an internal alias used by the existing graph and history code.
+// Response is an internal alias used by the existing loop and history code.
 type Response = ModelResponse
 
 type ResponseError struct {

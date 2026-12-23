@@ -42,6 +42,12 @@ type PermissionPolicy interface {
 	Authorize(ctx context.Context, eval PermissionEvaluation) (PermissionVerdict, error)
 }
 
+// DefaultDecisionPolicy lets the scheduler prove that preflight needs no
+// custom decision for a tool. Execution always calls Authorize.
+type DefaultDecisionPolicy interface {
+	UsesDefaultDecision(tool string) bool
+}
+
 // ToolVisibilityPolicy is optionally implemented by a PermissionPolicy to
 // customize which registered tools are advertised to models under a given mode.
 type ToolVisibilityPolicy interface {

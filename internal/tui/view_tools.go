@@ -226,7 +226,7 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 			return "Searching web", true
 		case "web_fetch":
 			return "Fetching", true
-		case "delegate_team":
+		case "subagent":
 			return "Delegating", true
 		case "command_status":
 			return "Checking", false
@@ -258,7 +258,7 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 		return "Searched web", true
 	case "web_fetch":
 		return "Fetched", true
-	case "delegate_team":
+	case "subagent":
 		return "Delegated", true
 	case "command_status":
 		return "Checked", false
@@ -307,7 +307,7 @@ func toolTargetText(entry TranscriptEntry) string {
 		return strings.TrimPrefix(commandStr, "Web search ")
 	case "web_fetch":
 		return strings.TrimPrefix(commandStr, "Fetch ")
-	case "delegate_team":
+	case "subagent":
 		return strings.TrimPrefix(commandStr, "Delegate ")
 	default:
 		return commandStr
@@ -439,6 +439,7 @@ func isCompactExploreStep(e TranscriptEntry) bool {
 	hasNonZeroExit := e.ToolExitCode != nil && *e.ToolExitCode != 0
 	return !e.ToolFailed && !hasNonZeroExit && isExploreTool(e.ToolName)
 }
+
 // isRoundMember checks whether entries[idx] belongs to a contiguous execution round.
 // Mid-turn assistant narration preceding tool calls is contained inside the round,
 // while final answers and question-answer cards stay standalone outside.
@@ -519,7 +520,7 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 				cmds++
 			case "ask_user_question", "ask_question", "ask_user":
 				questions++
-			case "delegate_team":
+			case "subagent":
 				subagents++
 			default:
 				otherTools++

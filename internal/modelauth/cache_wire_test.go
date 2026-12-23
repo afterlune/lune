@@ -96,10 +96,9 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	}
 	defer toolset.Close(context.Background())
 	sessionStore := storageMemory.NewSessionStore()
-	graphStore := storageMemory.NewGraphStore()
 	config := core.Config{
 		Workspace: workspace, ProjectConfig: &project,
-		SessionStore: sessionStore, GraphStore: graphStore,
+		SessionStore:        sessionStore,
 		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{}, workflowplan.Contributor{}},
 		ProtocolAdapters:    []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		Tools: append(toolset.Registrations(), tool.Registration{Tool: cacheFixtureTool{calls: &calls}, Metadata: tool.Metadata{

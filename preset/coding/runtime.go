@@ -10,7 +10,6 @@ import (
 	"os"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/afterlune/lune/core"
@@ -24,7 +23,7 @@ import (
 	"github.com/afterlune/lune/ext/coding/tools"
 	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/mcp"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/ext/workflow/goals"
 	"github.com/afterlune/lune/ext/workflow/plan"
@@ -56,17 +55,17 @@ type Config struct {
 	// ShutdownHooks are caller-supplied cleanup callbacks run in LIFO order
 	// after preset-managed resources (MCP, commands, toolset) close.
 	// Note: caller hooks live in Config.ShutdownHooks.
-	// TeamOptions optionally enables the external delegate_team tool runner.
-	TeamOptions *team.Options
+	// SubagentOptions enables delegation and supplies defaults for extensions.subagent.
+	SubagentOptions *subagent.Config
 }
 
 // ReloadResult reports what preset/coding reloaded immediately and whether
-// MCP or team updates are deferred until active tasks finish.
+// MCP or subagent updates are deferred until active tasks finish.
 type ReloadResult struct {
-	Reloaded    bool     `json:"reloaded"`
-	MCPPending  bool     `json:"mcpPending,omitempty"`
-	TeamPending bool     `json:"teamPending,omitempty"`
-	MCPWarnings []string `json:"mcpWarnings,omitempty"`
+	Reloaded        bool     `json:"reloaded"`
+	MCPPending      bool     `json:"mcpPending,omitempty"`
+	SubagentPending bool     `json:"subagentPending,omitempty"`
+	MCPWarnings     []string `json:"mcpWarnings,omitempty"`
 }
 
 type preparedWorkspaceRebind struct {
@@ -101,20 +100,19 @@ func (p *preparedWorkspaceRebind) Abort() {
 // manager, and MCP manager lifecycles.
 type Runtime struct {
 	*core.Core
-	MCP             *mcp.Manager
-	MCPInteractions *mcp.InteractionBroker
-	Commands        *commands.Manager
-	Toolset         *tools.Toolset
-	AskUser         *askuser.Manager
-	Goals           *goals.Manager
-	Team            *team.Runner
+	MCP                *mcp.Manager
+	MCPInteractions    *mcp.InteractionBroker
+	Commands           *commands.Manager
+	Toolset            *tools.Toolset
+	AskUser            *askuser.Manager
+	Goals              *goals.Manager
+	subagentConfig     subagent.Config
+	subagentOverridden bool
 
-	memoryDisabled   bool
-	teamExplicitOpts *team.Options
-	teamProfiles     []string
-	teamParallel     int
-	mu               sync.Mutex
-	mcpServers       map[string]mcp.ServerConfig
+	memoryDisabled       bool
+	subagentExplicitOpts *subagent.Config
+	mu                   sync.Mutex
+	mcpServers           map[string]mcp.ServerConfig
 }
 
 type codingTurnResolver struct{}
@@ -123,12 +121,12 @@ func (codingTurnResolver) ValidateSessionSettings(settings core.SessionSettings,
 	if err := plan.ValidateSessionExtensions(settings.Extensions); err != nil {
 		return err
 	}
-	teamSettings := settings
+	subagentSettings := settings
 	if len(settings.Extensions) > 0 {
-		teamSettings.Extensions = maps.Clone(settings.Extensions)
-		delete(teamSettings.Extensions, plan.ExtensionKey)
+		subagentSettings.Extensions = maps.Clone(settings.Extensions)
+		delete(subagentSettings.Extensions, plan.ExtensionKey)
 	}
-	return (team.OrchestratorResolver{}).ValidateSessionSettings(teamSettings, defaults, profiles)
+	return (subagent.OrchestratorResolver{}).ValidateSessionSettings(subagentSettings, defaults, profiles)
 }
 
 func (codingTurnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
@@ -144,7 +142,7 @@ func (codingTurnResolver) ResolveTurnSettings(settings core.SessionSettings, int
 	if active && intent.ExecutionRole == "" {
 		intent.ExecutionRole = "planning"
 	}
-	return (team.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
+	return (subagent.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
 }
 
 // MCPToolOverridePolicy returns the coding toolset's allowed MCP override targets
@@ -172,7 +170,7 @@ func MCPToolOverridePolicy() *mcp.OverridePolicy {
 }
 
 // ExtensionConfigValidators returns validators for all extension sections owned
-// by the coding preset (mcp, coding, team).
+// by the coding preset (mcp, coding, subagent).
 func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
 	return map[string]func(json.RawMessage) error{
 		mcp.ConfigKey: func(raw json.RawMessage) error {
@@ -187,8 +185,8 @@ func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
 			_, err := plan.DecodeConfig(raw)
 			return err
 		},
-		team.ConfigKey: func(raw json.RawMessage) error {
-			_, err := team.DecodeConfig(raw)
+		subagent.ConfigKey: func(raw json.RawMessage) error {
+			_, err := subagent.DecodeConfig(raw)
 			return err
 		},
 	}
@@ -228,205 +226,44 @@ func CodingConfigFromProject(project core.ProjectConfig) (tools.Config, error) {
 	return tools.DecodeConfig(project.Extensions[tools.ConfigKey])
 }
 
-// TeamConfigFromProject decodes team configuration from project.Extensions["team"].
-func TeamConfigFromProject(project core.ProjectConfig) (team.Config, error) {
-	if project.Extensions == nil {
-		return team.Config{}, nil
-	}
-	return team.DecodeConfig(project.Extensions[team.ConfigKey])
-}
-
-// TeamConfig returns the active team extension configuration applied to the
-// running team runner. It returns the zero value when no team runner is active.
-func (r *Runtime) TeamConfig() team.Config {
-	if r == nil {
-		return team.Config{}
-	}
+// SubagentConfig returns the applied limits, or zero when the built-in tool is disabled.
+func (r *Runtime) SubagentConfig() subagent.Config {
 	r.mu.Lock()
-	runner := r.Team
-	r.mu.Unlock()
-	if runner == nil {
-		return team.Config{}
-	}
-	return runner.Config()
+	defer r.mu.Unlock()
+	return r.subagentConfig
 }
 
-func cloneTeamOptions(src *team.Options) *team.Options {
-	if src == nil {
-		return nil
+func resolveSubagent(raw json.RawMessage, defaults *subagent.Config, overridden bool) (subagent.Config, error) {
+	raw = bytes.TrimSpace(raw)
+	if overridden || defaults == nil && (len(raw) == 0 || string(raw) == "null") {
+		return subagent.Config{}, nil
 	}
-	copied := *src
-	if src.Profiles != nil {
-		copied.Profiles = slices.Clone(src.Profiles)
+	cfg, err := subagent.DecodeConfig(raw)
+	if err != nil {
+		return subagent.Config{}, err
 	}
-	return &copied
+	if defaults != nil {
+		if defaults.MaxDepth < 0 || defaults.MaxChildrenPerAgent < 0 {
+			return subagent.Config{}, errors.New("invalid subagent limits")
+		}
+		if cfg.MaxDepth == 0 {
+			cfg.MaxDepth = defaults.MaxDepth
+		}
+		if cfg.MaxChildrenPerAgent == 0 {
+			cfg.MaxChildrenPerAgent = defaults.MaxChildrenPerAgent
+		}
+	}
+	cfg.MaxDepth = cfg.EffectiveDepth()
+	cfg.MaxChildrenPerAgent = cfg.EffectiveChildren()
+	return cfg, nil
 }
 
-func resolveEffectiveTeamOptions(explicit *team.Options, teamCfg team.Config, maxParallel int, profiles []string, c *core.Core) team.Options {
-	var opts team.Options
-	if explicit != nil {
-		opts = *cloneTeamOptions(explicit)
-		if teamCfg.MaxChildrenPerAgent > 0 {
-			opts.MaxChildren = teamCfg.MaxChildrenPerAgent
-		}
-		if teamCfg.MaxDepth > 0 {
-			opts.MaxDepth = teamCfg.MaxDepth
-		}
-		if opts.MaxDepth <= 0 {
-			opts.MaxDepth = team.DefaultMaxDepth
-		}
-	} else {
-		opts.MaxChildren = teamCfg.MaxChildrenPerAgent
-		opts.MaxDepth = teamCfg.EffectiveDepth()
+func registerSubagent(c *core.Core, cfg subagent.Config) error {
+	var registrations []tool.Registration
+	if cfg.MaxChildrenPerAgent > 0 {
+		registrations = []tool.Registration{subagent.Registration(c, cfg)}
 	}
-	if opts.MaxParallel == 0 {
-		opts.MaxParallel = maxParallel
-	}
-	if len(opts.Profiles) == 0 {
-		opts.Profiles = slices.Clone(profiles)
-	}
-	if !opts.AsyncDispatch && opts.RunMember == nil {
-		opts.RunMember = coreTeamMemberRunner(c)
-	}
-	return opts
-}
-
-func sortedStringsEqual(a, b []string) bool {
-	ca := slices.Clone(a)
-	cb := slices.Clone(b)
-	slices.Sort(ca)
-	slices.Sort(cb)
-	return slices.Equal(ca, cb)
-}
-
-func hasNonNullExtension(extensions map[string]json.RawMessage, key string) bool {
-	if len(extensions) == 0 {
-		return false
-	}
-	trimmed := bytes.TrimSpace(extensions[key])
-	return len(trimmed) > 0 && string(trimmed) != "null"
-}
-
-func modelProfileIDs(c *core.Core) []string {
-	if c == nil {
-		return nil
-	}
-	options := c.ListModelProfiles()
-	ids := make([]string, 0, len(options))
-	for _, opt := range options {
-		ids = append(ids, opt.Profile)
-	}
-	return ids
-}
-
-func modelOptionsMap(c *core.Core) map[string]core.ModelOption {
-	if c == nil {
-		return nil
-	}
-	options := c.ListModelProfiles()
-	out := make(map[string]core.ModelOption, len(options))
-	for _, opt := range options {
-		out[opt.Profile] = opt
-	}
-	return out
-}
-
-func extractAssistantText(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return ""
-	}
-	var items []struct {
-		Type    string `json:"type"`
-		Role    string `json:"role"`
-		Content []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	if json.Unmarshal(trimmed, &items) == nil {
-		var parts []string
-		for _, item := range items {
-			if item.Role != "" && item.Role != "assistant" {
-				continue
-			}
-			for _, part := range item.Content {
-				if part.Text != "" {
-					parts = append(parts, part.Text)
-				}
-			}
-		}
-		if len(parts) > 0 {
-			return strings.Join(parts, "\n")
-		}
-	}
-	var direct string
-	if json.Unmarshal(trimmed, &direct) == nil {
-		return direct
-	}
-	return string(trimmed)
-}
-
-func coreTeamMemberRunner(c *core.Core) team.MemberRunner {
-	return func(ctx context.Context, mode string, assignment team.Assignment) (team.MemberResult, error) {
-		result := team.MemberResult{ID: assignment.ID, Model: assignment.Model, ContextMode: mode}
-		if c == nil {
-			return result, errors.New("core is unavailable")
-		}
-		identity := tool.CallIdentityFromContext(ctx)
-		var parentSettings core.SessionSettings
-		hasParent := false
-		if identity.SessionID != "" {
-			if parent, err := c.GetSession(ctx, identity.SessionID); err == nil {
-				parentSettings = parent.Settings
-				hasParent = true
-			}
-		}
-		var child core.Session
-		var err error
-		if mode == team.DispatchFork && identity.SessionID != "" {
-			child, err = c.ForkSession(ctx, identity.SessionID)
-		} else {
-			child, err = c.CreateSession(ctx, json.RawMessage("null"))
-		}
-		if err != nil {
-			return result, err
-		}
-		defer func() {
-			_ = c.DeleteSession(context.WithoutCancel(ctx), child.ID)
-		}()
-		settings := child.Settings
-		if assignment.Model != "" {
-			settings.ModelProfile = assignment.Model
-		}
-		if hasParent {
-			if sub, ok, subErr := team.ResolveSubagentRole(parentSettings, c.ProjectContextDefaults(), modelOptionsMap(c)); subErr == nil && ok {
-				if assignment.Model == "" && sub.Profile != "" {
-					settings.ModelProfile = sub.Profile
-					result.Model = sub.Profile
-				}
-				if sub.Effort != "" {
-					settings.ReasoningEffort = sub.Effort
-				}
-				result.Provider = sub.Provider
-			}
-		}
-		_ = c.SetSessionSettings(ctx, child.ID, settings)
-		input, err := core.NewTaskInput(assignment.Task)
-		if err != nil {
-			return result, err
-		}
-		res, err := c.RunTask(ctx, core.TaskRequest{
-			SessionID:              child.ID,
-			Input:                  input,
-			NoInteractiveDecisions: true,
-		})
-		if err != nil {
-			return result, err
-		}
-		result.Text = extractAssistantText(res.Response)
-		return result, nil
-	}
+	return c.ReplaceToolGroup("lune.subagent", registrations)
 }
 
 type commandScopeObserver struct {
@@ -564,19 +401,6 @@ func New(cfg Config) (*Runtime, error) {
 			mergedTools = append(mergedTools, reg)
 		}
 	}
-	var teamCfg team.Config
-	hasTeamConfig := false
-	if cfg.ProjectConfig != nil && hasNonNullExtension(cfg.ProjectConfig.Extensions, team.ConfigKey) {
-		teamCfg, err = TeamConfigFromProject(*cfg.ProjectConfig)
-		if err != nil {
-			if cmdMgr != nil {
-				_ = cmdMgr.Close(context.Background())
-			}
-			_ = toolset.Close(context.Background())
-			return nil, err
-		}
-		hasTeamConfig = true
-	}
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools
 
@@ -661,14 +485,6 @@ func New(cfg Config) (*Runtime, error) {
 				toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
 			}
 		}
-		if cfg.ProjectConfig == nil {
-			if rawTeam, ok := c.ExtensionConfig(team.ConfigKey); ok && hasNonNullExtension(map[string]json.RawMessage{team.ConfigKey: rawTeam}, team.ConfigKey) {
-				if decoded, decErr := team.DecodeConfig(rawTeam); decErr == nil {
-					teamCfg = decoded
-					hasTeamConfig = true
-				}
-			}
-		}
 		if cfg.MCPServers == nil {
 			if rawMCP, ok := c.ExtensionConfig(mcp.ConfigKey); ok {
 				if decoded, decErr := mcp.DecodeServers(rawMCP, MCPToolOverridePolicy()); decErr == nil {
@@ -678,26 +494,20 @@ func New(cfg Config) (*Runtime, error) {
 		}
 	}
 
-	var teamRunner *team.Runner
-	explicitTeamOpts := cloneTeamOptions(cfg.TeamOptions)
-	var appliedTeamProfiles []string
-	var appliedTeamParallel int
-	if explicitTeamOpts != nil || hasTeamConfig {
-		opts := resolveEffectiveTeamOptions(explicitTeamOpts, teamCfg, c.MaxParallelAgents(), modelProfileIDs(c), c)
-		var teamErr error
-		teamRunner, teamErr = team.NewRunner(opts)
-		if teamErr != nil {
-			_ = c.Close(context.Background())
-			return nil, teamErr
-		}
-		appliedTeamProfiles = slices.Clone(opts.Profiles)
-		appliedTeamParallel = opts.MaxParallel
-		if !overrideNames[team.ToolName] {
-			if err := c.ReplaceToolGroup("lune.team", []tool.Registration{teamRunner.Registration()}); err != nil {
-				_ = c.Close(context.Background())
-				return nil, err
-			}
-		}
+	explicitSubagentOpts := cfg.SubagentOptions
+	if explicitSubagentOpts != nil {
+		copied := *explicitSubagentOpts
+		explicitSubagentOpts = &copied
+	}
+	rawSubagent, _ := c.ExtensionConfig(subagent.ConfigKey)
+	overridden := overrideNames[subagent.ToolName]
+	subagentCfg, err := resolveSubagent(rawSubagent, explicitSubagentOpts, overridden)
+	if err == nil && subagentCfg.MaxChildrenPerAgent > 0 {
+		err = registerSubagent(c, subagentCfg)
+	}
+	if err != nil {
+		_ = c.Close(context.Background())
+		return nil, err
 	}
 
 	mcpWorkspace := c.Workspace()
@@ -748,19 +558,18 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	return &Runtime{
-		Core:             c,
-		MCP:              mgr,
-		MCPInteractions:  interactions,
-		Commands:         cmdMgr,
-		Toolset:          toolset,
-		AskUser:          askuser.NewManager(c.DocumentStore()),
-		Goals:            goalMgr,
-		Team:             teamRunner,
-		memoryDisabled:   cfg.Memory.Disabled,
-		teamExplicitOpts: explicitTeamOpts,
-		teamProfiles:     appliedTeamProfiles,
-		teamParallel:     appliedTeamParallel,
-		mcpServers:       mcp.CloneServers(resolvedServers),
+		Core:                 c,
+		MCP:                  mgr,
+		MCPInteractions:      interactions,
+		Commands:             cmdMgr,
+		Toolset:              toolset,
+		AskUser:              askuser.NewManager(c.DocumentStore()),
+		Goals:                goalMgr,
+		subagentConfig:       subagentCfg,
+		subagentOverridden:   overridden,
+		memoryDisabled:       cfg.Memory.Disabled,
+		subagentExplicitOpts: explicitSubagentOpts,
+		mcpServers:           mcp.CloneServers(resolvedServers),
 	}, nil
 }
 
@@ -826,14 +635,6 @@ func (r *Runtime) SaveUserQuestionDraftPayload(ctx context.Context, sessionID st
 		return errors.New("askuser manager is unavailable")
 	}
 	return r.AskUser.SaveDraftPayloadChecked(ctx, r.Core, sessionID, wait, payload)
-}
-
-// CompleteSubagentDispatch delivers results for a suspended async delegate_team wait.
-func (r *Runtime) CompleteSubagentDispatch(ctx context.Context, sessionID, dispatchID string, results []team.MemberResult) error {
-	if r == nil || r.Core == nil {
-		return errors.New("runtime is unavailable")
-	}
-	return team.CompleteAsyncDispatch(ctx, r.Core, sessionID, dispatchID, results)
 }
 
 // ImplementPlan validates sourceExecutionID's proposed plan and submits an execution turn.
@@ -996,11 +797,10 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	if err != nil {
 		return ReloadResult{}, err
 	}
-	teamCfg, err := TeamConfigFromProject(project)
+	next, err := resolveSubagent(project.Extensions[subagent.ConfigKey], r.subagentExplicitOpts, r.subagentOverridden)
 	if err != nil {
 		return ReloadResult{}, err
 	}
-	hasTeamConfig := hasNonNullExtension(project.Extensions, team.ConfigKey)
 	rawMCP, err := MCPServersFromProject(project)
 	if err != nil {
 		return ReloadResult{}, err
@@ -1014,68 +814,23 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 		r.Toolset.SetImageMaxBytes(project.Attachments.ImageMaxBytes())
 		r.Toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
 	}
-	profiles := modelProfileIDs(r.Core)
-	maxParallel := r.Core.MaxParallelAgents()
-	r.mu.Lock()
-	currentTeam := r.Team
-	explicitOpts := cloneTeamOptions(r.teamExplicitOpts)
-	prevProfiles := slices.Clone(r.teamProfiles)
-	prevParallel := r.teamParallel
-	r.mu.Unlock()
-
-	wantActive := explicitOpts != nil || hasTeamConfig
-	effOpts := resolveEffectiveTeamOptions(explicitOpts, teamCfg, maxParallel, profiles, r.Core)
-	effCfg := team.Config{MaxChildrenPerAgent: effOpts.MaxChildren, MaxDepth: effOpts.MaxDepth}
-	teamChanged := wantActive != (currentTeam != nil)
-	if !teamChanged && wantActive && currentTeam != nil {
-		teamChanged = currentTeam.Config() != effCfg ||
-			prevParallel != effOpts.MaxParallel ||
-			!sortedStringsEqual(prevProfiles, effOpts.Profiles)
-	}
-	if teamChanged {
+	if r.SubagentConfig() != next {
 		lockEntered := false
-		lockErr := r.Core.WithIdleRuntimeConfigLock("update team configuration", func() error {
+		lockErr := r.Core.WithIdleRuntimeConfigLock("update subagent configuration", func() error {
 			lockEntered = true
-			switch {
-			case currentTeam != nil && wantActive:
-				currentTeam.UpdateConfig(effCfg, effOpts.MaxParallel, effOpts.Profiles)
-				if err := r.Core.ReplaceToolGroup("lune.team", []tool.Registration{currentTeam.Registration()}); err != nil {
-					return err
-				}
-				r.mu.Lock()
-				r.teamProfiles = slices.Clone(effOpts.Profiles)
-				r.teamParallel = effOpts.MaxParallel
-				r.mu.Unlock()
-			case currentTeam == nil && wantActive:
-				runner, teamErr := team.NewRunner(effOpts)
-				if teamErr != nil {
-					return teamErr
-				}
-				if err := r.Core.ReplaceToolGroup("lune.team", []tool.Registration{runner.Registration()}); err != nil {
-					return err
-				}
-				r.mu.Lock()
-				r.Team = runner
-				r.teamProfiles = slices.Clone(effOpts.Profiles)
-				r.teamParallel = effOpts.MaxParallel
-				r.mu.Unlock()
-			case currentTeam != nil && !wantActive:
-				if err := r.Core.ReplaceToolGroup("lune.team", nil); err != nil {
-					return err
-				}
-				r.mu.Lock()
-				r.Team = nil
-				r.teamProfiles = nil
-				r.teamParallel = 0
-				r.mu.Unlock()
+			if err := registerSubagent(r.Core, next); err != nil {
+				return err
 			}
+			r.mu.Lock()
+			r.subagentConfig = next
+			r.mu.Unlock()
 			return nil
 		})
 		if lockErr != nil {
 			if lockEntered {
 				return ReloadResult{}, lockErr
 			}
-			res.TeamPending = true
+			res.SubagentPending = true
 		}
 	}
 	if r.MCP == nil {
@@ -1179,5 +934,3 @@ func mcpServerMapsEqual(a, b map[string]mcp.ServerConfig) bool {
 	}
 	return reflect.DeepEqual(a, b)
 }
-
-var _ = json.RawMessage{}

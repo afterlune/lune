@@ -656,7 +656,7 @@
   "Active Core delegation": "Active Core delegation",
   "Children per agent": "Children per agent",
   "Delegation depth": "Delegation depth",
-  "Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call delegate_team.": "Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call delegate_team.",
+  "Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call subagent.": "Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call subagent.",
   "Delegation is disabled in the running Core because the child or depth limit is zero.": "Delegation is disabled in the running Core because the child or depth limit is zero.",
   "Disabled in Core": "Disabled in Core",
   "Enabled in Core": "Enabled in Core",

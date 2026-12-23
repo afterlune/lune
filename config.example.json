@@ -65,7 +65,7 @@
     "coding": {
       "commandOutputMaxLines": 0
     },
-    "team": {
+    "subagent": {
       "maxChildrenPerAgent": 4,
       "maxDepth": 2
     },

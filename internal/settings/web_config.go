@@ -18,7 +18,6 @@ import (
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/ext/coding/tools"
 	"github.com/afterlune/lune/ext/mcp"
-	"github.com/afterlune/lune/ext/team"
 	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/preset/coding"
 )
@@ -677,22 +676,6 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 				codingMap["commandOutputMaxLines"] = maxLines
 				extMap[tools.ConfigKey] = codingMap
 				delete(rtCopy, "commandOutputMaxLines")
-			}
-			teamChanged := false
-			teamMap, _ := asJSONMap(extMap[team.ConfigKey])
-			teamMap = cloneMap(teamMap)
-			if maxChildren, ok := rtCopy["maxTeamChildrenPerAgent"]; ok {
-				teamMap["maxChildrenPerAgent"] = maxChildren
-				delete(rtCopy, "maxTeamChildrenPerAgent")
-				teamChanged = true
-			}
-			if maxDepth, ok := rtCopy["maxTeamDepth"]; ok {
-				teamMap["maxDepth"] = maxDepth
-				delete(rtCopy, "maxTeamDepth")
-				teamChanged = true
-			}
-			if teamChanged {
-				extMap[team.ConfigKey] = teamMap
 			}
 			if permissions, err := asJSONMap(rtCopy["permissions"]); err == nil {
 				if mode, exists := permissions["plan"]; exists {

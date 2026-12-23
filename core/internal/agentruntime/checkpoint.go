@@ -6,11 +6,10 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 func (r *Responder) PendingHistoryFor(ctx context.Context, sessionID string) (*model.ResponseInput, error) {
@@ -27,152 +26,98 @@ func (r *Responder) PendingHistoryFor(ctx context.Context, sessionID string) (*m
 	return model.NewResponseInputItems(responseHistoryItems(&state.History)...), nil
 }
 
-func (r *Responder) PendingStateFor(ctx context.Context, sessionID string) (agentgraph.State, bool, error) {
+func (r *Responder) PendingStateFor(ctx context.Context, sessionID string) (agentloop.State, bool, error) {
 	return r.PendingStateForRunID(ctx, r.CheckpointID(sessionID))
 }
 
-func (r *Responder) PendingStateForRunID(ctx context.Context, runID string) (agentgraph.State, bool, error) {
+func (r *Responder) PendingStateForRunID(ctx context.Context, runID string) (agentloop.State, bool, error) {
 	return pendingStateForRunID(ctx, r.store, runID)
-}
-
-func (r *Responder) loadPendingWaits(ctx context.Context, sessionID string) (graph.Checkpoint[agentgraph.State], []graph.PendingInvocation, error) {
-	if ctx == nil {
-		return graph.Checkpoint[agentgraph.State]{}, nil, errors.New("context is nil")
-	}
-	var cp graph.Checkpoint[agentgraph.State]
-	var pending []graph.PendingInvocation
-	if r.execution != nil && r.runID() == r.CheckpointID(sessionID) {
-		pending = r.execution.Pending()
-		var err error
-		cp, err = r.execution.Checkpoint()
-		if err != nil {
-			return graph.Checkpoint[agentgraph.State]{}, nil, err
-		}
-		return cp, pending, nil
-	}
-	var err error
-	cp, err = r.store.Load(ctx, r.CheckpointID(sessionID))
-	if err != nil {
-		if errors.Is(err, checkpoint.ErrNotFound) {
-			return graph.Checkpoint[agentgraph.State]{}, nil, nil
-		}
-		return graph.Checkpoint[agentgraph.State]{}, nil, err
-	}
-	for _, invocation := range cp.Invocations {
-		if invocation.Status == graph.InvocationWaiting {
-			pending = append(pending, graph.PendingInvocation{
-				InvocationID: invocation.ID, CallID: invocation.CallID, Node: invocation.Node, Continuation: invocation.Continuation,
-			})
-		}
-	}
-	return cp, pending, nil
-}
-
-func findWaitInvocationState(cp graph.Checkpoint[agentgraph.State], wait graph.PendingInvocation) *agentgraph.State {
-	for index := range cp.Invocations {
-		invocation := &cp.Invocations[index]
-		if invocation.ID == wait.InvocationID && invocation.CallID == wait.CallID {
-			return &invocation.State
-		}
-	}
-	return nil
 }
 
 // PendingToolApprovals returns all durable tool-approval waits recorded on
 // the session's active checkpoint.
 func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) ([]PendingApproval, error) {
-	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
+	cp, err := r.CheckpointForSession(ctx, sessionID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	var approvals []PendingApproval
-	for _, wait := range pending {
-		if wait.Continuation != agentgraph.ToolApprovalContinuation {
-			continue
-		}
-		state := findWaitInvocationState(cp, wait)
-		if state == nil || state.PendingApproval == nil {
-			continue
-		}
-		pa := state.PendingApproval
-		var grant *publictool.PathGrant
-		if pa.PathGrant != nil {
-			g := *pa.PathGrant
-			grant = &g
-		}
-		agentID := pa.AgentID
-		if agentID == "" {
-			agentID = state.AgentID
-		}
-		approvals = append(approvals, PendingApproval{
-			PermissionMode:              state.PermissionOverride,
-			ID:                          wait.CallID,
-			AgentID:                     agentID,
-			RunID:                       cp.RunID,
-			InvocationID:                wait.InvocationID,
-			CallID:                      wait.CallID,
-			ExecutionID:                 state.ExecutionID,
-			Tool:                        pa.Tool,
-			Arguments:                   append(json.RawMessage(nil), pa.Arguments...),
-			PathGrant:                   grant,
-			Reason:                      pa.Reason,
-			Fingerprint:                 pa.Fingerprint,
-			RequireExplicitConfirmation: pa.RequireExplicitConfirmation,
-		})
+	state := &cp.State
+	if cp.Wait != agentloop.ToolApprovalContinuation || state.PendingApproval == nil {
+		return nil, nil
 	}
-	return approvals, nil
+	pa := state.PendingApproval
+	var grant *publictool.PathGrant
+	if pa.PathGrant != nil {
+		g := *pa.PathGrant
+		grant = &g
+	}
+	agentID := pa.AgentID
+	if agentID == "" {
+		agentID = state.AgentID
+	}
+	return []PendingApproval{{
+		PermissionMode:              state.PermissionOverride,
+		ID:                          cp.WaitID(),
+		AgentID:                     agentID,
+		RunID:                       state.RunID,
+		InvocationID:                cp.WaitOwner,
+		CallID:                      cp.WaitID(),
+		ExecutionID:                 state.ExecutionID,
+		Tool:                        pa.Tool,
+		Arguments:                   append(json.RawMessage(nil), pa.Arguments...),
+		PathGrant:                   grant,
+		Reason:                      pa.Reason,
+		Fingerprint:                 pa.Fingerprint,
+		RequireExplicitConfirmation: pa.RequireExplicitConfirmation,
+	}}, nil
 }
 
 // PendingExternalWaits returns all durable external wait suspensions recorded on
 // the session's active checkpoint.
 func (r *Responder) PendingExternalWaits(ctx context.Context, sessionID string) ([]PendingExternalWait, error) {
-	cp, pending, err := r.loadPendingWaits(ctx, sessionID)
+	cp, err := r.CheckpointForSession(ctx, sessionID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	var waits []PendingExternalWait
-	for _, wait := range pending {
-		if wait.Continuation != agentgraph.ExternalWaitContinuation {
-			continue
-		}
-		state := findWaitInvocationState(cp, wait)
-		if state == nil || state.PendingExternalWait == nil {
-			continue
-		}
-		w := *state.PendingExternalWait
-		if state.PendingExternalWait.ResumeAt != nil {
-			ts := state.PendingExternalWait.ResumeAt.UTC()
-			w.ResumeAt = &ts
-		}
-		if len(state.PendingExternalWait.Metadata) > 0 {
-			w.Metadata = append(json.RawMessage(nil), state.PendingExternalWait.Metadata...)
-		}
-		id := w.WaitID
-		if id == "" {
-			id = wait.CallID
-		}
-		waits = append(waits, PendingExternalWait{
-			ID:           id,
-			RunID:        cp.RunID,
-			InvocationID: wait.InvocationID,
-			CallID:       wait.CallID,
-			ExecutionID:  state.ExecutionID,
-			Wait:         w,
-		})
+	state := &cp.State
+	if cp.Wait != agentloop.ExternalWaitContinuation || state.PendingExternalWait == nil {
+		return nil, nil
 	}
-	return waits, nil
+	w := *state.PendingExternalWait
+	if state.PendingExternalWait.ResumeAt != nil {
+		ts := state.PendingExternalWait.ResumeAt.UTC()
+		w.ResumeAt = &ts
+	}
+	if len(state.PendingExternalWait.Metadata) > 0 {
+		w.Metadata = append(json.RawMessage(nil), state.PendingExternalWait.Metadata...)
+	}
+	id := w.WaitID
+	if id == "" {
+		id = cp.WaitID()
+	}
+	return []PendingExternalWait{{
+		ID:           id,
+		RunID:        state.RunID,
+		InvocationID: cp.WaitOwner,
+		CallID:       cp.WaitID(),
+		ExecutionID:  state.ExecutionID,
+		Wait:         w,
+	}}, nil
 }
 
-// CheckpointForSession uses luneGraph's durable completion contract: Store.Load
-// returns Completed, Final, Failure, and HadLocalFailures, and Store.Delete
-// removes the checkpoint after the session transaction commits.
-func (r *Responder) CheckpointForSession(ctx context.Context, sessionID string) (graph.Checkpoint[agentgraph.State], error) {
+func (r *Responder) CheckpointForSession(ctx context.Context, sessionID string) (agentloop.Checkpoint, error) {
 	return r.store.Load(ctx, r.CheckpointID(sessionID))
 }
 
 func (r *Responder) DeleteCompletedRunForSession(ctx context.Context, sessionID string) error {
 	err := r.store.Delete(context.WithoutCancel(ctx), r.CheckpointID(sessionID))
-	if errors.Is(err, checkpoint.ErrNotFound) {
+	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -181,30 +126,12 @@ func (r *Responder) DeleteCompletedRunForSession(ctx context.Context, sessionID 
 	return nil
 }
 
-func pendingStateForRunID(ctx context.Context, store graph.Store[agentgraph.State], runID string) (agentgraph.State, bool, error) {
-	checkpoint, err := store.Load(ctx, runID)
-	if err != nil {
-		return agentgraph.State{}, false, err
+func pendingStateForRunID(ctx context.Context, store agentloop.Checkpoints, runID string) (agentloop.State, bool, error) {
+	cp, err := store.Load(ctx, runID)
+	if err != nil || cp.Completed {
+		return agentloop.State{}, false, err
 	}
-	if checkpoint.Completed {
-		return agentgraph.State{}, false, nil
-	}
-	for _, invocation := range checkpoint.Invocations {
-		if invocation.ID == "i1" && invocation.Status != graph.InvocationEnded && invocation.Status != graph.InvocationFailed && invocation.Status != graph.InvocationJoined {
-			return invocation.State, true, nil
-		}
-	}
-	for index := len(checkpoint.Invocations) - 1; index >= 0; index-- {
-		invocation := checkpoint.Invocations[index]
-		if invocation.Status == graph.InvocationEnded || invocation.Status == graph.InvocationFailed || invocation.Status == graph.InvocationJoined {
-			continue
-		}
-		return invocation.State, true, nil
-	}
-	if checkpoint.Final != nil {
-		return *checkpoint.Final, true, nil
-	}
-	return agentgraph.State{}, false, nil
+	return cp.State, true, nil
 }
 
 func (r *Responder) runID() string {

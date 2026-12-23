@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	profiles "github.com/afterlune/lune/core/permissions"
 	"log/slog"
 	"maps"
 	"os"
@@ -17,7 +16,7 @@ import (
 	"sync/atomic"
 
 	"github.com/afterlune/lune/core/ext"
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
@@ -25,10 +24,10 @@ import (
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/model/cachewire"
 	"github.com/afterlune/lune/core/observe"
+	profiles "github.com/afterlune/lune/core/permissions"
 	"github.com/afterlune/lune/core/storage"
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publictool "github.com/afterlune/lune/core/tool"
-	graph "github.com/afterlune/luneGraph"
 )
 
 // Config constructs an embedded runtime. ProjectConfig, when supplied, is the
@@ -67,11 +66,6 @@ type Config struct {
 	// callers requiring durability must inject a persistent store such as
 	// adapters/storage/sqlite.
 	SessionStore storage.SessionStore
-	// GraphStore overrides the checkpoint backend. When nil, Core defaults to an
-	// ephemeral per-instance in-memory store (core/storage/memory) that does not
-	// persist across restarts; callers requiring durability must inject a
-	// persistent store such as adapters/storage/sqlite.
-	GraphStore storage.GraphStore
 	// LeaseGuard overrides local file locks for distributed session ownership.
 	LeaseGuard storage.LeaseGuard
 	// PermissionPolicy overrides built-in tool authorization decisions while
@@ -100,8 +94,6 @@ type Config struct {
 	SessionSettingsResolver SessionSettingsResolver
 	// ShutdownHooks are named cleanup callbacks invoked in LIFO order when Core closes.
 	ShutdownHooks []ext.ShutdownHook
-	// GraphExtensions augment the compiled luneGraph workflow.
-	GraphExtensions []ext.GraphExtension
 	// BeforeFinalizeHooks run when the model returns a final answer with no tool calls.
 	BeforeFinalizeHooks []ext.BeforeFinalizeHook
 	// TurnObservers receive durable turn lifecycle and usage callbacks.
@@ -145,9 +137,8 @@ type Core struct {
 	registry                  *tool.Registry
 	runtime                   *agentruntime.Responder
 	configState               atomic.Pointer[runtimeSnapshot]
-	checkpoints               graphCheckpointStore
+	checkpoints               agentloop.Checkpoints
 	sessions                  storage.SessionStore
-	ownCheckpoints            bool
 	ownSessions               bool
 	leaseGuard                storage.LeaseGuard
 	compactor                 ContextCompactor
@@ -159,16 +150,12 @@ type Core struct {
 	beforeFinalizeHooks       []ext.BeforeFinalizeHook
 	turnObservers             []ext.TurnObserver
 	contextContributors       []ext.ContextContributor
-	graphExtensions           []ext.GraphExtension
 	shutdownHooks             []ext.ShutdownHook
 	extensions                *extensionSet
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
-	callbackLimiter *graph.Limiter
-	// liveExecutions keeps warm Graph handles for Advance; checkpoints remain
-	// the recovery source after process restart.
-	liveExecutions map[string]*graph.Execution[agentgraph.State]
-	sessionLocks   map[string]*sessionLockEntry
+	callbackLimiter *agentloop.Limiter
+	sessionLocks    map[string]*sessionLockEntry
 
 	mu                 sync.RWMutex
 	eventHubMu         sync.Mutex
@@ -213,13 +200,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if config.MaxConcurrentCallbacks < 0 {
 		return nil, errors.New("maximum concurrent callbacks must not be negative")
 	}
-	var callbackLimiter *graph.Limiter
-	if config.MaxConcurrentCallbacks > 0 {
-		callbackLimiter, err = graph.NewLimiter(config.MaxConcurrentCallbacks)
-		if err != nil {
-			return nil, fmt.Errorf("create callback limiter: %w", err)
-		}
-	}
+
 	workspace := strings.TrimSpace(config.Workspace)
 	hasWorkspace := workspace != ""
 	workspaceIdentity := strings.TrimSpace(config.WorkspaceIdentity)
@@ -235,8 +216,8 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		workspaceIdentity = resolved
 	}
 	stateDir := config.StateDir
-	if stateDir == "" && !hasWorkspace && (config.SessionStore == nil || config.GraphStore == nil || config.LeaseGuard == nil) {
-		return nil, errors.New("StateDir is required when running without a workspace unless custom SessionStore, GraphStore, and LeaseGuard are provided")
+	if stateDir == "" && !hasWorkspace && (config.SessionStore == nil || config.LeaseGuard == nil) {
+		return nil, errors.New("StateDir is required when running without a workspace unless custom SessionStore and LeaseGuard are provided")
 	}
 	if stateDir != "" {
 		stateDir, err = filepath.Abs(stateDir)
@@ -290,23 +271,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if err != nil {
 		return nil, err
 	}
-	checkpoints, hasCheckpoints := extensions.graph.Get()
-	ownCheckpoints := false
-	if !hasCheckpoints {
-		memCheckpoints := newJSONGraphStore(storageMemory.NewGraphStore())
-		if err := provide(extensions.graph, "default", memCheckpoints, "memory"); err != nil {
-			_ = memCheckpoints.Close()
-			return nil, err
-		}
-		checkpoints, _ = extensions.graph.Get()
-		ownCheckpoints = true
-	}
-	closeCheckpoints := ownCheckpoints
-	defer func() {
-		if closeCheckpoints && checkpoints != nil {
-			_ = checkpoints.Close()
-		}
-	}()
 	sessions, hasSessions := extensions.sessions.Get()
 	ownSessions := false
 	if !hasSessions {
@@ -318,6 +282,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		sessions, _ = extensions.sessions.Get()
 		ownSessions = true
 	}
+	checkpoints := agentloop.Checkpoints{Store: sessions}
 	workspaceCoordinator := config.WorkspaceCoordinator
 	if workspaceCoordinator == nil {
 		workspaceCoordinator, _ = sessions.(storage.WorkspaceCoordinator)
@@ -370,7 +335,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		registry:                  registry,
 		checkpoints:               checkpoints,
 		sessions:                  sessions,
-		ownCheckpoints:            ownCheckpoints,
 		ownSessions:               ownSessions,
 		leaseGuard:                leaseGuard,
 		compactor:                 compactor,
@@ -382,11 +346,9 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		beforeFinalizeHooks:       slices.Clone(config.BeforeFinalizeHooks),
 		turnObservers:             slices.Clone(config.TurnObservers),
 		contextContributors:       slices.Clone(config.ContextContributors),
-		graphExtensions:           slices.Clone(config.GraphExtensions),
 		shutdownHooks:             shutdownHooks,
 		extensions:                extensions,
-		callbackLimiter:           callbackLimiter,
-		liveExecutions:            make(map[string]*graph.Execution[agentgraph.State]),
+		callbackLimiter:           agentloop.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
 		active:                    TaskState{Status: TaskIdle},
 		activeTasks:               make(map[string]TaskState),
 		taskCancels:               make(map[string]context.CancelFunc),
@@ -417,7 +379,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		maxParallelAgents:    config.MaxParallelAgents,
 		hostExecution:        config.Execution,
 	})
-	c.runtime = agentruntime.NewResponder(checkpoints, callbackLimiter, c.logger)
+	c.runtime = agentruntime.NewResponder(checkpoints, c.callbackLimiter, c.logger)
 	registry.SetWorkspaceIdentity(workspaceIdentity)
 	registry.SetToolEventObserver(c.onToolEvent)
 	registry.SetToolCallController(c.executeToolCall)
@@ -428,7 +390,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 	if len(config.ToolInterceptors) > 0 {
 		registry.SetToolInterceptors(config.ToolInterceptors)
 	}
-	closeCheckpoints, closeSessions, closeRegistry = false, false, false
+	closeSessions, closeRegistry = false, false
 	return c, nil
 }
 
@@ -554,8 +516,8 @@ func (c *Core) IsSessionRunning(sessionID string) bool {
 }
 
 // CreateSessionWithSettings creates a new session initialized with settings.
-func (c *Core) CreateSessionWithSettings(ctx context.Context, metadata json.RawMessage, settings SessionSettings) (Session, error) {
-	return c.createSession(ctx, metadata, settings)
+func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMessage, settings SessionSettings) (Session, error) {
+	return c.createSession(ctx, history, settings)
 }
 
 // SubmitTurn submits a turn to sessionID using the optional queue admission lock.

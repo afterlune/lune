@@ -17,9 +17,8 @@ type TaskStatus string
 type BudgetReason = agentruntime.BudgetReason
 
 const (
-	BudgetMaxSteps       = agentruntime.BudgetMaxSteps
-	BudgetMaxInvocations = agentruntime.BudgetMaxInvocations
-	BudgetMaxTokens      = agentruntime.BudgetMaxTokens
+	BudgetMaxSteps  = agentruntime.BudgetMaxSteps
+	BudgetMaxTokens = agentruntime.BudgetMaxTokens
 )
 
 const (
@@ -61,8 +60,9 @@ func ParseTaskInput(line string) (TaskInput, error) {
 }
 
 type TaskRequest struct {
-	SessionID string
-	Input     TaskInput
+	PermissionLimit PermissionMode
+	SessionID       string
+	Input           TaskInput
 	// Model optionally overrides the selected profile's API model identifier for this task.
 	Model                  string
 	MaxToolRounds          int
@@ -101,11 +101,9 @@ type ExecutionOptions struct {
 	// ModelMaxAttempts includes the first request; zero defaults to three, one disables retry.
 	ModelMaxAttempts int           `json:"model_max_attempts,omitempty"`
 	MaxSteps         int           `json:"max_steps,omitempty"`
-	MaxInvocations   int           `json:"max_invocations,omitempty"`
 	MaxConcurrency   int           `json:"max_concurrency,omitempty"`
 	ModelTimeout     time.Duration `json:"model_timeout,omitempty"`
 	ToolTimeout      time.Duration `json:"tool_timeout,omitempty"`
-	JoinTimeout      time.Duration `json:"join_timeout,omitempty"`
 	// TokenBudget caps total input and output tokens across the whole execution.
 	// Zero means unlimited when effective; task overrides inherit the host
 	// default at zero. Recovery may raise or replace this absolute total cap.

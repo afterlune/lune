@@ -6,7 +6,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 )
 
@@ -14,20 +14,20 @@ import (
 // compaction: recent turns are kept verbatim, old tool outputs are pruned first,
 // and only then is a structured summary requested. It returns the measured
 // before/after estimates so hosts can report the result.
-func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, error) {
+func (r *Responder) Compact(ctx context.Context) (agentloop.CompactionResult, error) {
 	if ctx == nil {
-		return agentgraph.CompactionResult{}, errors.New("context is nil")
+		return agentloop.CompactionResult{}, errors.New("context is nil")
 	}
 	if err := ctx.Err(); err != nil {
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
 	if r.requester == nil {
-		return agentgraph.CompactionResult{}, errors.New("conversation compaction is unavailable")
+		return agentloop.CompactionResult{}, errors.New("conversation compaction is unavailable")
 	}
 	if pending, err := r.HasPending(); err != nil {
-		return agentgraph.CompactionResult{}, errors.New("inspect pending task: " + err.Error())
+		return agentloop.CompactionResult{}, errors.New("inspect pending task: " + err.Error())
 	} else if pending {
-		return agentgraph.CompactionResult{}, errors.New("a task is paused in this session; continue it or start a new session before compacting")
+		return agentloop.CompactionResult{}, errors.New("a task is paused in this session; continue it or start a new session before compacting")
 	}
 
 	history := r.ModelContextHistory()
@@ -35,7 +35,7 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 	hasCustomCompactor := r.agent != nil && r.agent.Compactor() != nil
 	if hasCustomCompactor {
 		if len(items) == 0 {
-			return agentgraph.CompactionResult{}, nil
+			return agentloop.CompactionResult{}, nil
 		}
 	} else {
 		userTurns := 0
@@ -45,7 +45,7 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 			}
 		}
 		if userTurns <= 1 {
-			return agentgraph.CompactionResult{}, nil
+			return agentloop.CompactionResult{}, nil
 		}
 	}
 
@@ -53,12 +53,12 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 	before := model.EstimateInputTokens(request)
 	if r.taskOptions.ServerCompaction {
 		remoteRequest := request
-		remoteRequest.Instructions = "Compact this conversation into a context checkpoint for another LLM that will continue the task. Preserve the current goal, user constraints and preferences, decisions, unresolved work, important paths and IDs, and useful completed tool results. Return the compacted context for continued use. " + agentgraph.HandoffRules
+		remoteRequest.Instructions = "Compact this conversation into a context checkpoint for another LLM that will continue the task. Preserve the current goal, user constraints and preferences, decisions, unresolved work, important paths and IDs, and useful completed tool results. Return the compacted context for continued use. " + agentloop.HandoffRules
 		response, err := r.requester.CompactResponse(ctx, remoteRequest)
 		if err == nil {
 			result, items, convertErr := serverCompactionResult(request, response)
 			if convertErr != nil {
-				return agentgraph.CompactionResult{Before: before, Backend: "server"}, convertErr
+				return agentloop.CompactionResult{Before: before, Backend: "server"}, convertErr
 			}
 			r.historyMu.Lock()
 			r.history = model.NewResponseInputItems(items...)
@@ -66,10 +66,10 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 			return result, nil
 		}
 		if ctx.Err() != nil {
-			return agentgraph.CompactionResult{Before: before, Backend: "server"}, ctx.Err()
+			return agentloop.CompactionResult{Before: before, Backend: "server"}, ctx.Err()
 		}
 		if !errors.Is(err, model.ErrCompactionUnsupported) {
-			return agentgraph.CompactionResult{Before: before, Backend: "server"}, err
+			return agentloop.CompactionResult{Before: before, Backend: "server"}, err
 		}
 		result, localErr := r.compactLocally(ctx, request)
 		result.Fallback = true
@@ -83,8 +83,8 @@ func (r *Responder) Compact(ctx context.Context) (agentgraph.CompactionResult, e
 	return r.compactLocally(ctx, request)
 }
 
-func (r *Responder) compactLocally(ctx context.Context, request model.ModelRequest) (agentgraph.CompactionResult, error) {
-	options := agentgraph.CompactionOptions{
+func (r *Responder) compactLocally(ctx context.Context, request model.ModelRequest) (agentloop.CompactionResult, error) {
+	options := agentloop.CompactionOptions{
 		ContextWindow:       r.taskOptions.ContextWindow,
 		ReserveOutputTokens: r.taskOptions.ReserveOutputTokens,
 		Ratio:               r.taskOptions.AutoCompactThreshold,
@@ -116,12 +116,12 @@ func (r *Responder) compactLocally(ctx context.Context, request model.ModelReque
 		return summary, nil
 	}
 
-	var result agentgraph.CompactionResult
+	var result agentloop.CompactionResult
 	var err error
 	if r.agent != nil && r.agent.Compactor() != nil {
 		before := model.EstimateInputTokens(request)
-		threshold := agentgraph.DefaultCompactionThreshold(options.ContextWindow, options.ReserveOutputTokens, options.Ratio, before, true)
-		result, err = r.agent.Compactor().Compact(ctx, agentgraph.ContextCompactionRequest{
+		threshold := agentloop.DefaultCompactionThreshold(options.ContextWindow, options.ReserveOutputTokens, options.Ratio, before, true)
+		result, err = r.agent.Compactor().Compact(ctx, agentloop.ContextCompactionRequest{
 			Request:             request,
 			ContextWindow:       options.ContextWindow,
 			ReserveOutputTokens: options.ReserveOutputTokens,
@@ -131,9 +131,9 @@ func (r *Responder) compactLocally(ctx context.Context, request model.ModelReque
 			Reason:              "manual",
 			Summarize:           summarize,
 		})
-		result = agentgraph.NormalizeCompactionResult(request, before, threshold, result)
+		result = agentloop.NormalizeCompactionResult(request, before, threshold, result)
 	} else {
-		result, err = agentgraph.CompactHistory(ctx, request, options, summarize)
+		result, err = agentloop.CompactHistory(ctx, request, options, summarize)
 	}
 	if err != nil {
 		return result, err
@@ -146,9 +146,9 @@ func (r *Responder) compactLocally(ctx context.Context, request model.ModelReque
 	return result, nil
 }
 
-func serverCompactionResult(request model.ModelRequest, response *model.ModelResponse) (agentgraph.CompactionResult, []model.InputItem, error) {
+func serverCompactionResult(request model.ModelRequest, response *model.ModelResponse) (agentloop.CompactionResult, []model.InputItem, error) {
 	before := model.EstimateInputTokens(request)
-	result := agentgraph.CompactionResult{Before: before, Backend: "server", Mode: "compact"}
+	result := agentloop.CompactionResult{Before: before, Backend: "server", Mode: "compact"}
 	if response == nil {
 		return result, nil, errors.New("provider returned no compacted response")
 	}

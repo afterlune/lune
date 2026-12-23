@@ -62,8 +62,9 @@ type QueuedTurn struct {
 	UpdatedAt   time.Time
 }
 
-// GraphResumeInput is one durable payload addressed to an exact graph wait.
-type GraphResumeInput struct {
+// ResumeInput is one durable payload addressed to an exact execution wait.
+type ResumeInput struct {
+	SessionID    string // Set by ResumeInputs for atomic consumption.
 	RunID        string
 	InvocationID string
 	CallID       string
@@ -135,6 +136,7 @@ type DocumentStore interface {
 // SessionStore persists sessions, queues, resume inputs, tool idempotency
 // records, durable events, token budgets, and extension documents.
 type SessionStore interface {
+	CheckpointStore
 	DocumentStore
 	Close() error
 	Create(ctx context.Context, snapshot Snapshot) error
@@ -159,16 +161,15 @@ type SessionStore interface {
 
 	ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID string, request, event json.RawMessage) error
 
-	PutGraphResumeInput(ctx context.Context, sessionID string, input GraphResumeInput) (bool, error)
+	PutResumeInput(ctx context.Context, sessionID string, input ResumeInput) (bool, error)
 	// AdmitToolApproval records a decision for an execution that can still resume.
 	// On first insertion, mutate may update the session's approvals and path grants
 	// in the same transaction. The callback must be pure and may be nil.
-	AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input GraphResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error)
-	GraphResumeInputs(ctx context.Context, sessionID, runID string) ([]GraphResumeInput, error)
-	MarkGraphResumeInputConsumed(ctx context.Context, sessionID string, input GraphResumeInput) error
-	DeleteGraphResumeInput(ctx context.Context, sessionID string, input GraphResumeInput) error
-	DeleteGraphResumeInputs(ctx context.Context, sessionID, runID string) error
-	HasGraphResumeInput(ctx context.Context, sessionID, runID, invocationID, callID string) (bool, error)
+	AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error)
+	ResumeInputs(ctx context.Context, sessionID, runID string) ([]ResumeInput, error)
+	DeleteResumeInput(ctx context.Context, sessionID string, input ResumeInput) error
+	DeleteResumeInputs(ctx context.Context, sessionID, runID string) error
+	HasResumeInput(ctx context.Context, sessionID, runID, invocationID, callID string) (bool, error)
 
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)

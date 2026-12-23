@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -154,7 +154,7 @@ func TestCheckContextBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T
 	transcript := model.NewResponseInputItems(model.InputMessage{
 		Role: model.RoleUser, Content: model.NewMessageText(strings.Repeat("context ", 2000)),
 	})
-	over := agentgraph.TaskOptions{ContextWindow: 500, ReserveOutputTokens: 100}
+	over := agentloop.TaskOptions{ContextWindow: 500, ReserveOutputTokens: 100}
 	if err := checkContextBudget(over, transcript); err == nil {
 		t.Fatal("accepted an over-budget history without automatic compaction")
 	}
@@ -163,7 +163,7 @@ func TestCheckContextBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T
 	if err := checkContextBudget(compacting, transcript); err != nil {
 		t.Fatalf("automatic compaction should handle the handoff: %v", err)
 	}
-	if err := checkContextBudget(agentgraph.TaskOptions{ContextWindow: 100_000, ReserveOutputTokens: 100}, transcript); err != nil {
+	if err := checkContextBudget(agentloop.TaskOptions{ContextWindow: 100_000, ReserveOutputTokens: 100}, transcript); err != nil {
 		t.Fatalf("unexpected rejection inside budget: %v", err)
 	}
 }

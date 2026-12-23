@@ -7,16 +7,15 @@ import (
 
 var (
 	ErrTaskPaused                = errors.New("session task is paused; resolve its pending request, recover, or discard it")
-	ErrExecutionCancelled        = errors.New("agent graph execution was cancelled")
+	ErrExecutionCancelled        = errors.New("agent execution was cancelled")
 	ErrToolInvocationPersistence = errors.New("tool invocation could not be durably recorded")
 )
 
 type BudgetReason string
 
 const (
-	BudgetMaxSteps       BudgetReason = "max_steps"
-	BudgetMaxInvocations BudgetReason = "max_invocations"
-	BudgetMaxTokens      BudgetReason = "max_tokens"
+	BudgetMaxSteps  BudgetReason = "max_steps"
+	BudgetMaxTokens BudgetReason = "max_tokens"
 )
 
 type TaskPausedError struct {

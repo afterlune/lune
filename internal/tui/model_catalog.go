@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	"github.com/afterlune/lune/internal/terminaltext"
 )
 
@@ -313,7 +313,7 @@ func (m *tuiModel) checkAvailableModels() bool {
 		return true
 	}
 	if o := m.orchestrator; o.Enabled {
-		for _, role := range []team.RoleModel{o.Planning, o.Execution, o.Subagent} {
+		for _, role := range []subagent.RoleModel{o.Planning, o.Execution, o.Subagent} {
 			if !m.profileExists(role.Profile) {
 				m.addSystemEntry("A selected model is unavailable. Choose another in /orchestrator.")
 				return false

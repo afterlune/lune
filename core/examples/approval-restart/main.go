@@ -71,11 +71,10 @@ func main() {
 	}
 }
 
-func newDemoCore(dir string, sessions *storageMemory.SessionStore, graphs *storageMemory.GraphStore, echo *echoTool) (*core.Core, error) {
+func newDemoCore(dir string, sessions *storageMemory.SessionStore, echo *echoTool) (*core.Core, error) {
 	project := core.DefaultProjectConfig()
 	return core.New(core.Config{
-		Workspace: dir, StateDir: dir, ProjectConfig: &project,
-		SessionStore: sessions, GraphStore: graphs,
+		Workspace: dir, SessionStore: sessions, StateDir: dir, ProjectConfig: &project,
 		Logger: slog.New(slog.DiscardHandler),
 		ModelConfig: &model.Config{
 			Providers:      map[string]model.ProviderConfig{"demo": {}},
@@ -102,10 +101,9 @@ func run() error {
 	defer os.RemoveAll(dir)
 
 	sessions := storageMemory.NewSessionStore()
-	graphs := storageMemory.NewGraphStore()
 	echo := &echoTool{}
 
-	client1, err := newDemoCore(dir, sessions, graphs, echo)
+	client1, err := newDemoCore(dir, sessions, echo)
 	if err != nil {
 		return err
 	}
@@ -145,7 +143,7 @@ func run() error {
 		return err
 	}
 
-	client2, err := newDemoCore(dir, sessions, graphs, echo)
+	client2, err := newDemoCore(dir, sessions, echo)
 	if err != nil {
 		return err
 	}

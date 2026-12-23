@@ -6,14 +6,14 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 )
 
 // LastSessionSettings holds the model choices a user expects to keep when the
 // next session starts. Each session still stores its own settings; this is only
 // the workspace-level memory of what was used last.
 type LastSessionSettings struct {
-	Orchestrator    team.OrchestratorSettings
+	Orchestrator    subagent.OrchestratorSettings
 	ModelProfile    string
 	ReasoningEffort string
 	FastMode        bool

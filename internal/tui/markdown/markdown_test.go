@@ -30,7 +30,7 @@ func TestSplitCodeComment(t *testing.T) {
 func TestLipglossTableWrapping(t *testing.T) {
 	headers := []string{"阶段", "模块", "关键动作", "交付物"}
 	rows := [][]string{
-		{"阶段 1：重构 Core Engine", "internal/agentgraph", "引入并实现 RunOne(ctx, turn, opts)；复用 existing compiler 与 checkpointing。", "internal/agentgraph/engine.go"},
+		{"阶段 1：重构 Core Engine", "internal/agentloop", "引入并实现 RunOne(ctx, turn, opts)；复用 existing compiler 与 checkpointing。", "internal/agentloop/engine.go"},
 	}
 
 	tbl := table.New().
@@ -51,7 +51,7 @@ func TestLipglossTableWrapping(t *testing.T) {
 }
 
 func TestAnsiWrapMixed(t *testing.T) {
-	text := "这是一个用于测试中英文混排自动折行的长句子 This is a long sentence for testing word wrap in terminals 带有代码 `internal/agentgraph/engine.go` 和强调 **阶段 1** 以及标点符号。"
+	text := "这是一个用于测试中英文混排自动折行的长句子 This is a long sentence for testing word wrap in terminals 带有代码 `internal/agentloop/engine.go` 和强调 **阶段 1** 以及标点符号。"
 	wrapped := ansi.Wrap(text, 40, " ,.:;!?、。，；！？")
 	t.Logf("Wrapped (width 40):\n%s\n", wrapped)
 	for _, line := range strings.Split(wrapped, "\n") {
@@ -69,7 +69,7 @@ func TestRenderMarkdownComplete(t *testing.T) {
 ## 实施步骤
 | 阶段 | 模块 | 关键动作 | 交付物 |
 | :--- | :--- | :--- | :--- |
-| **阶段 1：重构 Core Engine** | ` + "`internal/agentgraph`" + ` | 引入并实现 ` + "`RunOne(ctx, turn, opts)`" + `；复用 existing compiler 与 checkpointing。 | ` + "`internal/agentgraph/engine.go`" + ` |
+| **阶段 1：重构 Core Engine** | ` + "`internal/agentloop`" + ` | 引入并实现 ` + "`RunOne(ctx, turn, opts)`" + `；复用 existing compiler 与 checkpointing。 | ` + "`internal/agentloop/engine.go`" + ` |
 | **阶段 2：重写 SessionRuntime** | ` + "`session_runtime.go`" + ` | SubmitTurn 内部替换为基于 RunOne 的按轮单次循环；清理冗余事件通道。 | 运行测试无回归 |
 
 ### 详细要点

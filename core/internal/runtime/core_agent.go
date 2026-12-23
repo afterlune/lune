@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -13,7 +13,7 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState TaskState) (*agentgraph.Agent, *agentruntime.UsageTrackingRequester, model.ModelProfile, error) {
+func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState TaskState) (*agentloop.Agent, *agentruntime.UsageTrackingRequester, model.ModelProfile, error) {
 	if snap == nil {
 		snap = c.currentConfig()
 	}
@@ -44,18 +44,17 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
-	agent, err := agentgraph.NewWithOptions(requester, c.registry, agentgraph.AgentOptions{
+	agent, err := agentloop.NewWithOptions(requester, c.registry, agentloop.AgentOptions{
 		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
 		Logger:              c.logger,
 		Tracer:              c.tracer,
 		BeforeFinalizeHooks: c.beforeFinalizeHooks,
 		ContextContributors: c.contextContributors,
-		GraphExtensions:     c.graphExtensions,
-		CacheWire: &c.cacheWire,
-		LoadSteeringInputs: func(ctx context.Context, executionID string, finalizing bool) ([]agentgraph.SteeringInput, error) {
+		CacheWire:           &c.cacheWire,
+		LoadSteeringInputs: func(ctx context.Context, executionID string, finalizing bool) ([]agentloop.SteeringInput, error) {
 			return c.loadSteeringInputs(ctx, taskState.SessionID, executionID, finalizing)
 		},
-		AcknowledgeSteeringInputs: func(ctx context.Context, executionID string, inputs []agentgraph.SteeringInput) ([]agentgraph.SteeringInput, error) {
+		AcknowledgeSteeringInputs: func(ctx context.Context, executionID string, inputs []agentloop.SteeringInput) ([]agentloop.SteeringInput, error) {
 			return c.acknowledgeSteeringInputs(ctx, taskState.SessionID, executionID, inputs)
 		},
 		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction,
@@ -65,7 +64,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		},
 		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
 		DurableApproval: true,
-		ModelObserver: func(state agentgraph.State, stage string, failure publicmodel.Failure) {
+		ModelObserver: func(state agentloop.State, stage string, failure publicmodel.Failure) {
 			c.onModelRecoveryEvent(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), taskState.SessionID, state, stage, failure)
 		},
 		ProjectInstructionsForTask: c.projectInstructionsForTask,
@@ -77,7 +76,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		},
 		ToolConcurrencySafe:   c.registry.IsConcurrencySafeCall,
 		CurrentPermissionMode: func() string { return string(c.PermissionMode()) },
-		StreamObserverFor: func(state agentgraph.State, event model.ModelStreamEvent) {
+		StreamObserverFor: func(state agentloop.State, event model.ModelStreamEvent) {
 			currentTask := taskState
 			if current, ok := c.StateForSession(taskState.SessionID); ok {
 				currentTask = current
@@ -88,7 +87,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			}
 			c.onModelStreamForTask(currentTask, state.AgentID, state.AgentName, state.ModelProfile, state.Provider, activeModel, event)
 		},
-		CompactionObserver: func(event agentgraph.ContextCompactionEvent) {
+		CompactionObserver: func(event agentloop.ContextCompactionEvent) {
 			currentTask := taskState
 			if current, ok := c.StateForSession(taskState.SessionID); ok {
 				currentTask = current

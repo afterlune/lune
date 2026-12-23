@@ -13,7 +13,7 @@ require (
 	github.com/afterlune/lune/ext/mcp v0.0.0
 	github.com/afterlune/lune/ext/rpc v0.0.0
 	github.com/afterlune/lune/ext/sandbox v0.0.0
-	github.com/afterlune/lune/ext/team v0.0.0
+	github.com/afterlune/lune/ext/subagent v0.0.0
 	github.com/afterlune/lune/ext/workflow v0.0.0
 	github.com/afterlune/lune/preset/coding v0.0.0
 	github.com/atotto/clipboard v0.1.4
@@ -29,7 +29,6 @@ require (
 )
 
 require (
-	github.com/afterlune/luneGraph v0.0.0-20261220090339-f1a4a3a8dbf2 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20261008173134-6b8d4baf91b4 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
 	github.com/charmbracelet/x/windows v0.2.2 // indirect
@@ -66,7 +65,7 @@ replace (
 	github.com/afterlune/lune/ext/mcp => ./ext/mcp
 	github.com/afterlune/lune/ext/rpc => ./ext/rpc
 	github.com/afterlune/lune/ext/sandbox => ./ext/sandbox
-	github.com/afterlune/lune/ext/team => ./ext/team
+	github.com/afterlune/lune/ext/subagent => ./ext/subagent
 	github.com/afterlune/lune/ext/workflow => ./ext/workflow
 	github.com/afterlune/lune/preset/coding => ./preset/coding
 )

@@ -303,7 +303,6 @@ func stubProtocolAdapter(protocol string) publicmodel.ProtocolAdapter {
 
 type testStateDirStores struct {
 	sessions *storageMemory.SessionStore
-	graphs   *storageMemory.GraphStore
 	leases   *storageMemory.LeaseGuard
 }
 
@@ -323,7 +322,6 @@ func sharedStoresForStateDir(stateDir string) testStateDirStores {
 	if !ok {
 		stores = testStateDirStores{
 			sessions: storageMemory.NewSessionStore(),
-			graphs:   storageMemory.NewGraphStore(),
 			leases:   storageMemory.NewLeaseGuard(),
 		}
 		testStateStores[key] = stores
@@ -332,13 +330,10 @@ func sharedStoresForStateDir(stateDir string) testStateDirStores {
 }
 
 func New(config Config) (*Core, error) {
-	if config.StateDir != "" && (config.SessionStore == nil || config.GraphStore == nil || config.LeaseGuard == nil) {
+	if config.StateDir != "" && (config.SessionStore == nil || config.LeaseGuard == nil) {
 		stores := sharedStoresForStateDir(config.StateDir)
 		if config.SessionStore == nil {
 			config.SessionStore = stores.sessions
-		}
-		if config.GraphStore == nil {
-			config.GraphStore = stores.graphs
 		}
 		if config.LeaseGuard == nil {
 			config.LeaseGuard = stores.leases

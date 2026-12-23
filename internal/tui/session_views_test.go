@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	modeladapters "github.com/afterlune/lune/adapters/model"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	core "github.com/afterlune/lune/core"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -146,10 +146,10 @@ func TestSessionSnapshotRestoresLeadContextUsage(t *testing.T) {
 		wantContextWindow int64
 	}{
 		{
-			name: "latest team request does not replace lead context",
+			name: "latest subagent request does not replace lead context",
 			records: []core.UsageRecord{
 				{AgentID: "lead", Purpose: core.UsagePurposeMain, Usage: core.Usage{InputTokens: 42000}, ContextWindow: 1000000},
-				{AgentID: "lead/researcher", Purpose: core.UsagePurpose("team"), Usage: core.Usage{InputTokens: 180000}, EstimatedInputTokens: 180000},
+				{AgentID: "lead/researcher", Purpose: core.UsagePurpose("subagent"), Usage: core.Usage{InputTokens: 180000}, EstimatedInputTokens: 180000},
 			},
 			wantInput: 42000, wantContextWindow: 1000000,
 		},
@@ -157,7 +157,7 @@ func TestSessionSnapshotRestoresLeadContextUsage(t *testing.T) {
 			name: "lead estimate is restored when measured input is absent",
 			records: []core.UsageRecord{
 				{AgentID: "lead", Purpose: core.UsagePurposeMain, EstimatedInputTokens: 55000, ContextWindow: 800000},
-				{AgentID: "lead/reviewer", Purpose: core.UsagePurpose("team"), EstimatedInputTokens: 90000},
+				{AgentID: "lead/reviewer", Purpose: core.UsagePurpose("subagent"), EstimatedInputTokens: 90000},
 			},
 			wantEstimated: 55000, wantContextWindow: 800000,
 		},

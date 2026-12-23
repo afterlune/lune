@@ -117,6 +117,17 @@ func handleCoreCLIGoal(manager goalcmd.Runtime, runtime cliRuntime, workspace st
 			if current == nil || current.ID != goal.ID {
 				return nil
 			}
+			// A fast follow-up turn may have updated the goal before this reader
+			// printed the previous result. Consume its start event and answer too.
+			if current.Status != goals.StatusActive && result.Status == core.TaskCompleted && !interrupted {
+				state, err := runtime.State(ctx)
+				if err != nil {
+					return err
+				}
+				if state.Task.ExecutionID != "" && state.Task.ExecutionID != event.ExecutionID {
+					continue
+				}
+			}
 			if current.Status != goals.StatusActive || result.Status == core.TaskPaused || interrupted {
 				_, err = fmt.Fprintln(stdout, goalcmd.Summary(current))
 				if result.Status == core.TaskPaused {

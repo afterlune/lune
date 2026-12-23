@@ -42,30 +42,27 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 		t.Fatalf("expected not found, got ok=%v err=%v", ok, err)
 	}
 
-	// GraphResumeInputs
-	in := GraphResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"ok"`)}
-	if inserted, err := store.PutGraphResumeInput(ctx, saved.ID, in); err != nil || !inserted {
-		t.Fatalf("PutGraphResumeInput = %v, %v", inserted, err)
+	// ResumeInputs
+	in := ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"ok"`)}
+	if inserted, err := store.PutResumeInput(ctx, saved.ID, in); err != nil || !inserted {
+		t.Fatalf("PutResumeInput = %v, %v", inserted, err)
 	}
-	if inserted, err := store.PutGraphResumeInput(ctx, saved.ID, in); err != nil || inserted {
-		t.Fatalf("idempotent PutGraphResumeInput = %v, %v", inserted, err)
+	if inserted, err := store.PutResumeInput(ctx, saved.ID, in); err != nil || inserted {
+		t.Fatalf("idempotent PutResumeInput = %v, %v", inserted, err)
 	}
-	if _, err := store.PutGraphResumeInput(ctx, saved.ID, GraphResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"diff"`)}); err == nil {
+	if _, err := store.PutResumeInput(ctx, saved.ID, ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"diff"`)}); err == nil {
 		t.Fatal("expected conflict error for differing payload")
 	}
-	if has, err := store.HasGraphResumeInput(ctx, saved.ID, "r1", "i1", "c1"); err != nil || !has {
-		t.Fatalf("HasGraphResumeInput = %v, %v", has, err)
+	if has, err := store.HasResumeInput(ctx, saved.ID, "r1", "i1", "c1"); err != nil || !has {
+		t.Fatalf("HasResumeInput = %v, %v", has, err)
 	}
-	if list, err := store.GraphResumeInputs(ctx, saved.ID, "r1"); err != nil || len(list) != 1 {
-		t.Fatalf("GraphResumeInputs = %#v, %v", list, err)
+	if list, err := store.ResumeInputs(ctx, saved.ID, "r1"); err != nil || len(list) != 1 {
+		t.Fatalf("ResumeInputs = %#v, %v", list, err)
 	}
-	if err := store.MarkGraphResumeInputConsumed(ctx, saved.ID, in); err != nil {
+	if err := store.DeleteResumeInput(ctx, saved.ID, in); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DeleteGraphResumeInput(ctx, saved.ID, in); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.DeleteGraphResumeInputs(ctx, saved.ID, "r1"); err != nil {
+	if err := store.DeleteResumeInputs(ctx, saved.ID, "r1"); err != nil {
 		t.Fatal(err)
 	}
 

@@ -31,6 +31,10 @@ type codingPermissionPolicy struct {
 	inner   publictool.PermissionPolicy
 }
 
+func (p codingPermissionPolicy) UsesDefaultDecision(tool string) bool {
+	return p.inner == nil && tool != "command"
+}
+
 func (p codingPermissionPolicy) Authorize(ctx context.Context, eval publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
 	if p.inner != nil {
 		return p.inner.Authorize(ctx, eval)

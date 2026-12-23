@@ -161,7 +161,6 @@ func run(args []string) error {
 		}
 		cfg.StateDir = sqlStore.StateDir()
 		cfg.SessionStore = sqlStore.Session()
-		cfg.GraphStore = sqlStore.Graph()
 		cfg.WorkspaceCoordinator = sqlStore
 		cfg.LeaseGuard = sqlStore
 		cfg.ShutdownHooks = append(cfg.ShutdownHooks, sqlStore.ShutdownHook())

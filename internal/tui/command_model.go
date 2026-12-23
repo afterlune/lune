@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	"github.com/afterlune/lune/ext/workflow/goals"
 	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
@@ -272,9 +272,9 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 				if settings.ModelProfile != targetProfile {
 					settings.FastMode = false
 				}
-				if orch, orchErr := team.OrchestratorFromSession(*settings); orchErr == nil && orch.Enabled {
+				if orch, orchErr := subagent.OrchestratorFromSession(*settings); orchErr == nil && orch.Enabled {
 					orch.Enabled = false
-					_ = team.SetOrchestratorOnSession(settings, orch)
+					_ = subagent.SetOrchestratorOnSession(settings, orch)
 				}
 				settings.ModelProfile = targetProfile
 				fast = settings.FastMode

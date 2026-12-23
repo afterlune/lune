@@ -25,7 +25,7 @@ func TestAdmitToolApprovalAtomic(t *testing.T) {
 	if _, claimed, err := store.ClaimNextQueuedTurn(ctx, id); err != nil || !claimed {
 		t.Fatalf("claim = %v, %v", claimed, err)
 	}
-	input := GraphResumeInput{RunID: "run", InvocationID: "inv", CallID: "call"}
+	input := ResumeInput{RunID: "run", InvocationID: "inv", CallID: "call"}
 	grant := func(json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"approvals":[{"tool":"fixture"}],"path_grants":[{"path":"/x","access":"read"}]}`), nil
 	}
@@ -84,7 +84,7 @@ func TestAdmitToolApprovalAtomic(t *testing.T) {
 	}
 
 	// Fail the receipt write after the grant update, and verify both roll back.
-	if _, err := store.db.Exec(`CREATE TRIGGER fail_approval BEFORE INSERT ON graph_resume_inputs
+	if _, err := store.db.Exec(`CREATE TRIGGER fail_approval BEFORE INSERT ON resume_inputs
 		WHEN NEW.call_id = 'rollback' BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestAdmitToolApprovalAtomic(t *testing.T) {
 	if err != nil || string(got.Data) != string(saved.Data) {
 		t.Fatalf("authorization changed after rollback: %#v, %v", got, err)
 	}
-	if exists, err := store.HasGraphResumeInput(ctx, id, input.RunID, input.InvocationID, input.CallID); exists || err != nil {
+	if exists, err := store.HasResumeInput(ctx, id, input.RunID, input.InvocationID, input.CallID); exists || err != nil {
 		t.Fatalf("rollback receipt exists=%t, error=%v", exists, err)
 	}
 }

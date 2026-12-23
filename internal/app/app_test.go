@@ -423,7 +423,7 @@ func TestRunWithStreamsOneShotPermissionDefault(t *testing.T) {
 	}
 }
 
-func TestConfigExampleIncludesAllTeamLimits(t *testing.T) {
+func TestConfigExampleIncludesAllSubagentLimits(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "config.example.json"))
 	if err != nil {
 		t.Fatalf("read config.example.json: %v", err)
@@ -438,15 +438,15 @@ func TestConfigExampleIncludesAllTeamLimits(t *testing.T) {
 	if !ok {
 		t.Fatal("extensions section missing from config.example.json")
 	}
-	teamConfig, ok := extConfig["team"].(map[string]any)
+	subagentConfig, ok := extConfig["subagent"].(map[string]any)
 	if !ok {
-		t.Fatal("extensions.team section missing from config.example.json")
+		t.Fatal("extensions.subagent section missing from config.example.json")
 	}
-	if _, ok := teamConfig["maxChildrenPerAgent"]; !ok {
-		t.Error("extensions.team.maxChildrenPerAgent missing from config.example.json")
+	if _, ok := subagentConfig["maxChildrenPerAgent"]; !ok {
+		t.Error("extensions.subagent.maxChildrenPerAgent missing from config.example.json")
 	}
-	if _, ok := teamConfig["maxDepth"]; !ok {
-		t.Error("extensions.team.maxDepth missing from config.example.json")
+	if _, ok := subagentConfig["maxDepth"]; !ok {
+		t.Error("extensions.subagent.maxDepth missing from config.example.json")
 	}
 
 	var cfg struct {
@@ -454,10 +454,10 @@ func TestConfigExampleIncludesAllTeamLimits(t *testing.T) {
 			MaxParallelAgents int `json:"maxParallelAgents"`
 		} `json:"runtime"`
 		Extensions struct {
-			Team struct {
+			Subagent struct {
 				MaxChildrenPerAgent int `json:"maxChildrenPerAgent"`
 				MaxDepth            int `json:"maxDepth"`
-			} `json:"team"`
+			} `json:"subagent"`
 		} `json:"extensions"`
 	}
 	if err := json.Unmarshal(data, &cfg); err != nil {
@@ -467,11 +467,11 @@ func TestConfigExampleIncludesAllTeamLimits(t *testing.T) {
 	if cfg.Runtime.MaxParallelAgents != 4 {
 		t.Errorf("expected runtime.maxParallelAgents=4, got %d", cfg.Runtime.MaxParallelAgents)
 	}
-	if cfg.Extensions.Team.MaxChildrenPerAgent != 4 {
-		t.Errorf("expected extensions.team.maxChildrenPerAgent=4, got %d", cfg.Extensions.Team.MaxChildrenPerAgent)
+	if cfg.Extensions.Subagent.MaxChildrenPerAgent != 4 {
+		t.Errorf("expected extensions.subagent.maxChildrenPerAgent=4, got %d", cfg.Extensions.Subagent.MaxChildrenPerAgent)
 	}
-	if cfg.Extensions.Team.MaxDepth != 2 {
-		t.Errorf("expected extensions.team.maxDepth=2, got %d", cfg.Extensions.Team.MaxDepth)
+	if cfg.Extensions.Subagent.MaxDepth != 2 {
+		t.Errorf("expected extensions.subagent.maxDepth=2, got %d", cfg.Extensions.Subagent.MaxDepth)
 	}
 
 	// Also verify that with placeholder keys populated, core.New parses and validates config.example.json without schema or configuration errors

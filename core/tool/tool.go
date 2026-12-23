@@ -33,13 +33,15 @@ type Metadata struct {
 	Category        Category
 	PermissionClass PermissionClass
 	ReadOnly        bool
+	// Delegates indicates a tool that waits on child turns sharing the runtime concurrency limit.
+	Delegates bool
 	// AlwaysVisible exposes the tool alongside the category selector. Permission
 	// checks still determine whether it is available.
 	AlwaysVisible bool
 	// SuppressRepeatReadHint opts a read-only tool out of repeated-read hints
 	// (for example, a long-polling status reader).
 	SuppressRepeatReadHint bool
-	// Timeout caps a single invocation of this tool; zero uses the graph node's ToolTimeout.
+	// Timeout caps a single invocation of this tool; zero uses the step's ToolTimeout.
 	Timeout time.Duration
 }
 
@@ -136,14 +138,15 @@ func (r Result) Text() string {
 }
 
 type CallIdentity struct {
-	SessionID      string
-	TaskID         string
-	RunID          string
-	ExecutionID    string
-	AgentID        string
-	InvocationID   string
-	AttemptID      string
-	IdempotencyKey string
+	ModelProfile, PermissionMode string
+	SessionID                    string
+	TaskID                       string
+	RunID                        string
+	ExecutionID                  string
+	AgentID                      string
+	InvocationID                 string
+	AttemptID                    string
+	IdempotencyKey               string
 }
 
 type callIdentityKey struct{}

@@ -12,7 +12,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -103,8 +103,8 @@ func TestCoreDefaultsExtensionConfigEmpty(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
 	client := openSettingsCore(t, workspace, stateDir)
-	if _, ok := client.ExtensionConfig("team"); ok {
-		t.Fatal("expected no team extension config by default")
+	if _, ok := client.ExtensionConfig("subagent"); ok {
+		t.Fatal("expected no subagent extension config by default")
 	}
 }
 
@@ -340,7 +340,7 @@ func TestLegacySessionWithoutTaskOverridesInheritsProjectDefaults(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadSettingsProject(t, workspace), SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
+	cfg := Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadSettingsProject(t, workspace), SessionStore: store}
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -378,7 +378,7 @@ func TestLegacySessionWithoutSettingsGetsDefaultProfile(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadSettingsProject(t, workspace), SessionStore: store, GraphStore: storageMemory.NewGraphStore()}
+	cfg := Config{Workspace: workspace, StateDir: stateDir, ProjectConfig: loadSettingsProject(t, workspace), SessionStore: store}
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -492,7 +492,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	if !found {
 		t.Fatal("resumed task state was not retained")
 	}
-	assertTaskOptionsSnapshot(t, agentgraph.TaskOptions{
+	assertTaskOptionsSnapshot(t, agentloop.TaskOptions{
 		Goal: resumedState.Goal, ContextWindow: resumedState.ContextWindow, ReserveOutputTokens: resumedState.ReserveOutputTokens,
 		AutoCompact: resumedState.AutoCompact, AutoCompactThreshold: resumedState.AutoCompactThreshold,
 	}, taskSettings{
@@ -519,10 +519,10 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	}
 }
 
-func assertTaskSettingsSnapshot(t *testing.T, state agentgraph.State, want taskSettings) {
+func assertTaskSettingsSnapshot(t *testing.T, state agentloop.State, want taskSettings) {
 	t.Helper()
-	if state.TaskSettingsVersion != agentgraph.CurrentTaskSettingsVersion {
-		t.Fatalf("task settings version = %d, want %d", state.TaskSettingsVersion, agentgraph.CurrentTaskSettingsVersion)
+	if state.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
+		t.Fatalf("task settings version = %d, want %d", state.TaskSettingsVersion, agentloop.CurrentTaskSettingsVersion)
 	}
 	got := taskSettings{
 		Goal: state.Goal, ContextWindow: state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
@@ -533,7 +533,7 @@ func assertTaskSettingsSnapshot(t *testing.T, state agentgraph.State, want taskS
 	}
 }
 
-func assertTaskOptionsSnapshot(t *testing.T, options agentgraph.TaskOptions, want taskSettings) {
+func assertTaskOptionsSnapshot(t *testing.T, options agentloop.TaskOptions, want taskSettings) {
 	t.Helper()
 	got := taskSettings{
 		Goal: options.Goal, ContextWindow: options.ContextWindow, ReserveOutputTokens: options.ReserveOutputTokens,

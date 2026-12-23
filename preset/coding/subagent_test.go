@@ -1,0 +1,152 @@
+package coding
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/afterlune/lune/core"
+	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/ext/subagent"
+)
+
+type treeProvider struct {
+	mu       sync.Mutex
+	requests []string
+	parallel chan struct{}
+	arrived  int
+}
+
+func (*treeProvider) Name() string { return "stub" }
+func (p *treeProvider) CreateResponse(ctx context.Context, req model.ModelRequest, _ model.ModelProfile) (*model.ModelResponse, error) {
+	raw, _ := json.Marshal(req.Input)
+	input := string(raw)
+	p.mu.Lock()
+	p.requests = append(p.requests, input)
+	p.mu.Unlock()
+	var calls []model.ResponseOutputItem
+	call := func(task, access string) {
+		calls = append(calls, model.OutputFunctionCall{CallID: task, Name: subagent.ToolName, Arguments: fmt.Sprintf(`{"task":%q,"access":%q}`, task, access)})
+	}
+	switch {
+	case strings.Contains(input, "function_call_output"):
+		if p.parallel == nil && strings.Contains(input, "root-work") && !strings.Contains(input, "excess-work") {
+			call("excess-work", "read")
+		}
+	case strings.Contains(input, "fork-work"):
+		calls = append(calls, model.OutputFunctionCall{CallID: "fork", Name: subagent.ToolName, Arguments: `{"task":"inspect","mode":"fork"}`})
+		call("write-request", "write")
+	case strings.Contains(input, "root-work"):
+		call("child-work", "read")
+		if p.parallel != nil {
+			call("sibling-work", "read")
+		}
+	case p.parallel != nil:
+		p.mu.Lock()
+		p.arrived++
+		if p.arrived == 2 {
+			close(p.parallel)
+		}
+		p.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-p.parallel:
+		}
+	case strings.Contains(input, `"child-work"`):
+		call("unsafe-work", "write")
+		call("grandchild-work", "read")
+	case strings.Contains(input, "grandchild-work"):
+		call("too-deep-work", "read")
+	}
+	if len(calls) == 0 {
+		calls = append(calls, model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: "worker-done"}}})
+	}
+	return &model.ModelResponse{Status: "completed", Output: calls}, nil
+}
+
+func (p *treeProvider) StreamResponse(ctx context.Context, req model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+	res, err := p.CreateResponse(ctx, req, profile)
+	if err == nil && emit != nil {
+		err = emit(model.ModelStreamEvent{Type: model.ModelStreamCompleted, Response: res})
+	}
+	return res, err
+}
+
+func TestSubagentTree(t *testing.T) {
+	for _, n := range []int{1, 2} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			project, _ := testProjectWithProvider()
+			project.Runtime.MaxParallelAgents = n
+			provider := &treeProvider{}
+			if n == 2 {
+				provider.parallel = make(chan struct{})
+			}
+			rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: map[string]model.Provider{"stub": provider}}, SubagentOptions: &subagent.Config{MaxChildrenPerAgent: n, MaxDepth: 2}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rt.Close(context.Background())
+			sess, err := rt.CreateSession(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, _ := core.NewTaskInput("root-work")
+			res, err := rt.RunTask(ctx, core.TaskRequest{SessionID: sess.ID, Input: input})
+			provider.mu.Lock()
+			defer provider.mu.Unlock()
+			trace := strings.Join(provider.requests, "\n")
+			if err != nil || res.Status != core.TaskCompleted {
+				t.Fatalf("result %+v err %v trace %s", res, err, trace)
+			}
+			want := []string{"worker-done"}
+			if n == 1 {
+				want = append(want, "depth limit", "child limit", "parent permission")
+			}
+			for _, term := range want {
+				if !strings.Contains(trace, term) {
+					t.Fatalf("missing %s in %s", term, trace)
+				}
+			}
+		})
+	}
+}
+
+func TestSubagentForkAndTurnPermissionLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	project, _ := testProjectWithProvider()
+	provider := &treeProvider{}
+	rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: map[string]model.Provider{"stub": provider}}, SubagentOptions: &subagent.Config{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	if err := rt.SetPermissionMode(core.PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := rt.CreateSession(ctx, json.RawMessage(`[{"role":"user","type":"message","content":"committed-history"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := core.NewTaskInput("fork-work")
+	res, err := rt.RunTask(ctx, core.TaskRequest{SessionID: sess.ID, Input: input, PermissionLimit: core.PermissionReadOnly})
+	if err != nil || res.Status != core.TaskCompleted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	sessions, err := rt.ListSessions(ctx, 100, true)
+	if err != nil || len(sessions) != 1 || sessions[0].ID != sess.ID {
+		t.Fatalf("child cleanup failed: %d sessions, %v", len(sessions), err)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if len(provider.requests) != 3 || !strings.Contains(provider.requests[1], "committed-history") || strings.Contains(provider.requests[1], "fork-work") || !strings.Contains(provider.requests[2], "parent permission") || !strings.Contains(provider.requests[2], "worker-done") {
+		t.Fatalf("unexpected delegation trace %v", provider.requests)
+	}
+}

@@ -7,12 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
-	graph "github.com/afterlune/luneGraph"
 )
 
 func TestActiveTurnWithoutCheckpointIsNotReplayedAfterUpgrade(t *testing.T) {
@@ -78,21 +77,15 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 		t.Fatalf("StartToolInvocation: %v", err)
 	}
 	childInvocationID := "tool-child-unknown-outcome"
-	childRunID := runID + ":team-run:worker"
+	childRunID := runID + ":subagent-run:worker"
 	if _, _, err := client.sessions.StartToolInvocation(context.Background(), storage.ToolInvocation{
 		RunID: childRunID, InvocationID: childInvocationID, SessionID: saved.ID, ExecutionID: executionID, AgentID: "worker",
 		CallID: "child-call", Name: "mcp__server__write", Arguments: json.RawMessage(`{}`),
 	}); err != nil {
 		t.Fatalf("StartToolInvocation for child: %v", err)
 	}
-	if err := client.checkpoints.Create(context.Background(), graph.Checkpoint[agentgraph.State]{
-		FormatVersion: graph.CheckpointFormatVersion, RunID: runID, DefinitionID: "lune-v2", Revision: 1, NextID: 2,
-		Invocations: []graph.Invocation[agentgraph.State]{{
-			ID: "active-tool", Node: "execute_tool", Status: graph.InvocationReady,
-			State: agentgraph.State{RunID: runID, ExecutionID: executionID, PendingIndex: 0,
-				PendingCalls: []model.OutputFunctionCall{call}},
-		}},
-	}); err != nil {
+	if err := client.checkpoints.Create(context.Background(), agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: executionID, PendingIndex: 0,
+		PendingCalls: []model.OutputFunctionCall{call}}}}); err != nil {
 		t.Fatalf("create pending checkpoint: %v", err)
 	}
 	runtime, err := client.OpenSessionRuntime(context.Background(), saved.ID)

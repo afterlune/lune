@@ -43,7 +43,7 @@ type ProjectConfig struct {
 	Runtime     RuntimeConfig      `json:"runtime"`
 	Attachments AttachmentLimits   `json:"attachments,omitempty"`
 	// Extensions stores opaque JSON configuration sections owned by external
-	// extensions (for example "mcp", "coding", "team"). Core never parses these
+	// extensions (for example "mcp", "coding", "subagent"). Core never parses these
 	// schemas; any non-null section present at startup or reload without a
 	// registered validator fails explicitly.
 	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`

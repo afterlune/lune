@@ -255,7 +255,7 @@ func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTur
 		outcome.Status = TaskPaused
 		return c.commitRunOutcome(ctx, queued, outcome)
 	}
-	// No matching checkpoint was created. A newly started graph persists its
+	// No matching checkpoint was created. A newly started loop persists its
 	// initial checkpoint before executing callbacks.
 	return c.sessions.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
 }

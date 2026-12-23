@@ -246,10 +246,7 @@ func (c *Core) waitClosed(ctx context.Context, done <-chan struct{}) error {
 // released its ownership.
 func (c *Core) finishClose() {
 	c.mu.Lock()
-	var closeCheckpoints, closeSessions, closeRegistry error
-	if c.ownCheckpoints && c.checkpoints != nil {
-		closeCheckpoints = c.checkpoints.Close()
-	}
+	var closeSessions, closeRegistry error
 	if c.ownSessions && c.sessions != nil {
 		closeSessions = c.sessions.Close()
 	}
@@ -258,7 +255,7 @@ func (c *Core) finishClose() {
 	}
 	closeLocks := c.closeSessionLocksLocked()
 	closeExt := c.runShutdownHooks(context.Background())
-	c.closeErr = errors.Join(c.shutdownDrainErr, closeCheckpoints, closeSessions, closeRegistry, closeLocks, closeExt)
+	c.closeErr = errors.Join(c.shutdownDrainErr, closeSessions, closeRegistry, closeLocks, closeExt)
 	c.closed = true
 	c.closing = false
 	close(c.closeDone)

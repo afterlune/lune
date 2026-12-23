@@ -2,8 +2,6 @@ package tui
 
 import (
 	"context"
-	modeladapters "github.com/afterlune/lune/adapters/model"
-	sqlite "github.com/afterlune/lune/adapters/storage/sqlite"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +10,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	modeladapters "github.com/afterlune/lune/adapters/model"
+	sqlite "github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
@@ -38,7 +38,6 @@ func newLazySessionTestCore(t *testing.T) *core.Core {
 		StateDir:                stateDir,
 		ProjectConfig:           loadTUITestProject(t, workspace),
 		SessionStore:            sqlStore.Session(),
-		GraphStore:              sqlStore.Graph(),
 		LeaseGuard:              sqlStore,
 		ProtocolAdapters:        modeladapters.Adapters(),
 		SessionSettingsResolver: testTurnResolver{},

@@ -5,12 +5,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 )
 
 type UsageTrackingRequester struct {
-	inner           agentgraph.Requester
+	inner           agentloop.Requester
 	mu              sync.RWMutex
 	observer        func(model.ResponseUsage, string, string, string, string, int64)
 	contextObserver func(context.Context, model.ResponseUsage, string, string, string, string, int64)
@@ -30,7 +30,7 @@ func (r *UsageTrackingRequester) currentTime() time.Time {
 }
 
 func (r *UsageTrackingRequester) PromptCacheCapabilities(modelID string) model.PromptCacheCapabilities {
-	capability, ok := r.inner.(agentgraph.PromptCacheRequester)
+	capability, ok := r.inner.(agentloop.PromptCacheRequester)
 	if !ok {
 		return model.PromptCacheCapabilities{}
 	}
@@ -55,7 +55,7 @@ func (r *UsageTrackingRequester) CreateResponse(ctx context.Context, request mod
 }
 
 func (r *UsageTrackingRequester) CompactResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {
-	compactor, ok := r.inner.(agentgraph.CompactionRequester)
+	compactor, ok := r.inner.(agentloop.CompactionRequester)
 	if !ok {
 		return nil, model.ErrCompactionUnsupported
 	}
@@ -73,7 +73,7 @@ func (r *UsageTrackingRequester) CompactResponse(ctx context.Context, request mo
 }
 
 func (r *UsageTrackingRequester) StreamResponse(ctx context.Context, request model.ModelRequest, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
-	streaming, ok := r.inner.(agentgraph.StreamingRequester)
+	streaming, ok := r.inner.(agentloop.StreamingRequester)
 	if !ok {
 		return r.CreateResponse(ctx, request)
 	}
@@ -232,7 +232,7 @@ func (r *Responder) SetUsageObserver(observer func(model.ResponseUsage)) {
 	}
 }
 
-func NewUsageTrackingRequester(inner agentgraph.Requester, agentID, profile, providerName, modelName string) *UsageTrackingRequester {
+func NewUsageTrackingRequester(inner agentloop.Requester, agentID, profile, providerName, modelName string) *UsageTrackingRequester {
 	return &UsageTrackingRequester{inner: inner, agentID: agentID, profile: profile, providerName: providerName, modelName: modelName}
 }
 

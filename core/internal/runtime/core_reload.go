@@ -91,6 +91,7 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	}
 
 	if configChanged {
+		c.callbackLimiter.SetLimit(models.ParallelLimit())
 		c.configState.Store(next)
 		c.publishLiveAll(Event{Kind: EventConfigReloaded})
 	}

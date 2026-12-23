@@ -1,43 +1,39 @@
-// Package agentruntime adapts luneGraph execution for the core agent.
 package agentruntime
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"sync"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	publictool "github.com/afterlune/lune/core/tool"
-	graph "github.com/afterlune/luneGraph"
 )
 
 const activeRunID = "lune-cli-active"
 
 type Responder struct {
 	logger                *slog.Logger
-	agent                 *agentgraph.Agent
-	store                 graph.Store[agentgraph.State]
-	limiter               *graph.Limiter
-	execution             *graph.Execution[agentgraph.State]
-	lastState             *agentgraph.State
+	agent                 *agentloop.Agent
+	store                 agentloop.Checkpoints
+	limiter               *agentloop.Limiter
+	lastState             *agentloop.State
 	requester             *UsageTrackingRequester
 	historyMu             sync.RWMutex
 	history               *model.ResponseInput // provider-specific model context
 	transcript            *model.ResponseInput
 	contextKey            string
 	sessionID             string
-	taskOptions           agentgraph.TaskOptions
+	taskOptions           agentloop.TaskOptions
 	modelName             string
 	reasoningEffort       string
 	historySaver          func(string, *model.ResponseInput, *model.ResponseInput, string, json.RawMessage) error
 	deferCompletedCleanup bool
 }
 
-func (r *Responder) SetTaskOptions(options agentgraph.TaskOptions) { r.taskOptions = options }
+func (r *Responder) SetTaskOptions(options agentloop.TaskOptions) { r.taskOptions = options }
 
-func (r *Responder) SetRunModel(agent *agentgraph.Agent, requester *UsageTrackingRequester, modelName, reasoningEffort string) {
+func (r *Responder) SetRunModel(agent *agentloop.Agent, requester *UsageTrackingRequester, modelName, reasoningEffort string) {
 	r.agent = agent
 	r.requester = requester
 	r.modelName = modelName
@@ -138,33 +134,21 @@ type PendingExternalWait struct {
 	InvocationID string
 	CallID       string
 	ExecutionID  string
-	Wait         agentgraph.PendingExternalWait
+	Wait         agentloop.PendingExternalWait
 }
 
-func NewResponder(store graph.Store[agentgraph.State], limiter *graph.Limiter, logger *slog.Logger) *Responder {
+func NewResponder(store agentloop.Checkpoints, limiter *agentloop.Limiter, logger *slog.Logger) *Responder {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Responder{store: store, limiter: limiter, logger: logger}
 }
 
-func (r *Responder) SetExecution(execution *graph.Execution[agentgraph.State]) {
-	r.execution = execution
-}
-
-func (r *Responder) Execution() *graph.Execution[agentgraph.State] {
-	return r.execution
-}
-
-func (r *Responder) LastState() (agentgraph.State, bool) {
+func (r *Responder) LastState() (agentloop.State, bool) {
 	if r == nil || r.lastState == nil {
-		return agentgraph.State{}, false
+		return agentloop.State{}, false
 	}
 	return *r.lastState, true
-}
-
-func (r *Responder) Fork(ctx context.Context, newRunID string, source graph.Checkpoint[agentgraph.State]) (graph.Checkpoint[agentgraph.State], error) {
-	return r.agent.Fork(ctx, newRunID, source)
 }
 
 // ConversationState returns host metadata, separate from user-authored history.

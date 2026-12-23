@@ -51,13 +51,13 @@ func (p *planRuntimeProvider) snapshotRequests() []model.ModelRequest {
 	return append([]model.ModelRequest(nil), p.requests...)
 }
 
-func newPlanCodingRuntime(t *testing.T, workspace, stateDir string, provider model.Provider, sessions core.SessionStore, graphs core.GraphStore, extraTools ...tool.Registration) *Runtime {
+func newPlanCodingRuntime(t *testing.T, workspace, stateDir string, provider model.Provider, sessions core.SessionStore, extraTools ...tool.Registration) *Runtime {
 	t.Helper()
 	project, _ := testProjectWithProvider()
 	config := core.Config{
 		Workspace: workspace, StateDir: stateDir, ProjectConfig: &project,
 		ModelProviders: map[string]model.Provider{"stub": provider},
-		SessionStore:   sessions, GraphStore: graphs, Tools: extraTools,
+		SessionStore:   sessions, Tools: extraTools,
 	}
 	runtime, err := New(Config{Config: config, Memory: mcp.MemoryConfig{Disabled: true}})
 	if err != nil {
@@ -91,7 +91,7 @@ func TestCodingPlanTurnInjectsInstructionsAndClearsAfterExit(t *testing.T) {
 		completedText("done"),
 	}}
 	workspace := t.TempDir()
-	runtime := newPlanCodingRuntime(t, workspace, t.TempDir(), provider, nil, nil)
+	runtime := newPlanCodingRuntime(t, workspace, t.TempDir(), provider, nil)
 	defer runtime.Close(context.Background())
 	ctx := context.Background()
 	session, err := runtime.CreateSession(ctx, json.RawMessage("null"))
@@ -162,7 +162,7 @@ func (p *queuedPlanProvider) StreamResponse(ctx context.Context, request model.M
 
 func TestQueuedPlanTurnPreservesOpaqueExtensionState(t *testing.T) {
 	provider := &queuedPlanProvider{entered: make(chan struct{}), release: make(chan struct{})}
-	runtime := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), provider, nil, nil)
+	runtime := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), provider, nil)
 	defer runtime.Close(context.Background())
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -245,8 +245,8 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 		completedText("<proposed_plan>Resume the paused task.</proposed_plan>"),
 	}}
 	workspace, stateDir := t.TempDir(), t.TempDir()
-	sessions, graphs := storageMemory.NewSessionStore(), storageMemory.NewGraphStore()
-	runtime := newPlanCodingRuntime(t, workspace, stateDir, provider, sessions, graphs, planPauseRegistration())
+	sessions := storageMemory.NewSessionStore()
+	runtime := newPlanCodingRuntime(t, workspace, stateDir, provider, sessions, planPauseRegistration())
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	session, err := runtime.CreateSession(ctx, json.RawMessage("null"))
@@ -272,7 +272,7 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reopened := newPlanCodingRuntime(t, workspace, stateDir, provider, sessions, graphs, planPauseRegistration())
+	reopened := newPlanCodingRuntime(t, workspace, stateDir, provider, sessions, planPauseRegistration())
 	defer reopened.Close(context.Background())
 	result, err := reopened.ResumeTask(ctx, session.ID)
 	if err != nil || result.Status != core.TaskCompleted || workflowplan.Extract(result.Response) == nil {

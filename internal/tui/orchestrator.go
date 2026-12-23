@@ -10,7 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -44,7 +44,7 @@ const (
 const orchestratorWideWidth = 52
 
 type orchestratorPicker struct {
-	draft      team.OrchestratorSettings
+	draft      subagent.OrchestratorSettings
 	profiles   []core.ModelOption
 	defaults   core.ContextDefaults
 	session    core.SessionSettings
@@ -84,7 +84,7 @@ func orchestratorFieldName(field int) string {
 }
 
 // role returns the draft role under the current row, or nil on non-role rows.
-func (p *orchestratorPicker) role() *team.RoleModel {
+func (p *orchestratorPicker) role() *subagent.RoleModel {
 	switch p.row {
 	case orchestratorRowPlanning:
 		return &p.draft.Planning
@@ -96,8 +96,8 @@ func (p *orchestratorPicker) role() *team.RoleModel {
 	return nil
 }
 
-func (p *orchestratorPicker) roles() []*team.RoleModel {
-	return []*team.RoleModel{&p.draft.Planning, &p.draft.Execution, &p.draft.Subagent}
+func (p *orchestratorPicker) roles() []*subagent.RoleModel {
+	return []*subagent.RoleModel{&p.draft.Planning, &p.draft.Execution, &p.draft.Subagent}
 }
 
 func (p *orchestratorPicker) option(profile string) (core.ModelOption, bool) {
@@ -132,7 +132,7 @@ func (m *tuiModel) openOrchestrator() (tea.Model, tea.Cmd) {
 	if p.draft.Planning.Profile == "" {
 		for _, profile := range p.profiles {
 			if profile.Profile == m.currentModelProfile || profile.Model == m.currentModelProfile {
-				role := team.RoleModel{Profile: profile.Profile}
+				role := subagent.RoleModel{Profile: profile.Profile}
 				p.draft.Planning, p.draft.Execution, p.draft.Subagent = role, role, role
 				if profile.Profile == m.currentModelProfile {
 					break
@@ -413,12 +413,12 @@ func formatPercent(ratio float64) string {
 	return strconv.FormatFloat(percent, 'f', -1, 64) + "%"
 }
 
-func (p *orchestratorPicker) defaultContextWindow(role team.RoleModel) int64 {
+func (p *orchestratorPicker) defaultContextWindow(role subagent.RoleModel) int64 {
 	option, _ := p.option(role.Profile)
 	return p.defaults.WindowFor(option.ContextWindow, p.session.ContextWindow, role.ContextWindow)
 }
 
-func (p *orchestratorPicker) contextLabel(role team.RoleModel) (string, bool) {
+func (p *orchestratorPicker) contextLabel(role subagent.RoleModel) (string, bool) {
 	if role.ContextWindow != nil {
 		return formatTokenCount(p.defaultContextWindow(role)), false
 	}
@@ -428,7 +428,7 @@ func (p *orchestratorPicker) contextLabel(role team.RoleModel) (string, bool) {
 	return "unset", true
 }
 
-func (p *orchestratorPicker) effectiveCompact(role team.RoleModel) (bool, float64) {
+func (p *orchestratorPicker) effectiveCompact(role subagent.RoleModel) (bool, float64) {
 	on, ratio := p.defaults.AutoCompact, p.defaults.AutoCompactThreshold
 	if p.session.AutoCompact != nil {
 		on = *p.session.AutoCompact
@@ -448,7 +448,7 @@ func (p *orchestratorPicker) effectiveCompact(role team.RoleModel) (bool, float6
 	return on, ratio
 }
 
-func (p *orchestratorPicker) compactLabel(role team.RoleModel) (string, bool) {
+func (p *orchestratorPicker) compactLabel(role subagent.RoleModel) (string, bool) {
 	on, ratio := p.effectiveCompact(role)
 	muted := role.AutoCompact == nil && role.AutoCompactThreshold == nil
 	if !on {
@@ -468,14 +468,14 @@ func (m *tuiModel) applyOrchestrator(enable bool) {
 		return
 	}
 	if enable {
-		for _, role := range []team.RoleModel{next.Planning, next.Execution, next.Subagent} {
+		for _, role := range []subagent.RoleModel{next.Planning, next.Execution, next.Subagent} {
 			if !m.profileExists(role.Profile) {
 				m.addSystemEntry("A model is no longer available. Reopen /orchestrator and select another model.")
 				return
 			}
 		}
 	}
-	if err := m.mutateSessionSettings(func(s *core.SessionSettings) { _ = team.SetOrchestratorOnSession(s, next) }); err != nil {
+	if err := m.mutateSessionSettings(func(s *core.SessionSettings) { _ = subagent.SetOrchestratorOnSession(s, next) }); err != nil {
 		m.addSystemEntry("Could not update Orchestrator: " + err.Error())
 		return
 	}

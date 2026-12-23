@@ -286,7 +286,7 @@ func TestCoreLoggerReceivesRuntimeLogsWithoutPayloads(t *testing.T) {
 		t.Fatalf("RunTask result=%#v error=%v logs:\n%s", result, err, logBuffer.String())
 	}
 	logs := logBuffer.String()
-	for _, expected := range []string{"graph execution", "agent model request started", "tool execution started", "tool execution finished"} {
+	for _, expected := range []string{"agent execution", "agent model request started", "tool execution started", "tool execution finished"} {
 		if !strings.Contains(logs, expected) {
 			t.Errorf("configured logger is missing %q record; logs:\n%s", expected, logs)
 		}

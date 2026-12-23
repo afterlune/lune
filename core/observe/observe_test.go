@@ -89,12 +89,12 @@ func TestNoopSafety(t *testing.T) {
 
 func TestMemoryTracerRecordsSpansAndMetrics(t *testing.T) {
 	tracer := &memoryTracer{}
-	for _, name := range []string{SpanTurn, SpanGraphStep, SpanGraphRecover, SpanModelRequest, SpanToolExecute} {
+	for _, name := range []string{SpanTurn, SpanAgentRun, SpanAgentResume, SpanModelRequest, SpanToolExecute} {
 		ctx, span := Start(context.Background(), tracer, name, String("session_id", "s1"))
 		if got := SpanFromContext(ctx); got != span {
 			t.Fatalf("SpanFromContext did not return started span for %s", name)
 		}
-		span.SetAttributes(Bool("resumed", name == SpanGraphRecover))
+		span.SetAttributes(Bool("resumed", name == SpanAgentResume))
 		span.AddEvent("checkpoint")
 		span.SetStatus(StatusOK, "")
 		span.End()

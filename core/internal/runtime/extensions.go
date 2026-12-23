@@ -2,12 +2,12 @@ package runtime
 
 import (
 	"fmt"
-	profiles "github.com/afterlune/lune/core/permissions"
 	"reflect"
 	"slices"
 
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/observe"
+	profiles "github.com/afterlune/lune/core/permissions"
 	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
 )
@@ -23,7 +23,6 @@ type ExtensionDiagnostic = ext.Entry
 // The values read from these slots are the values passed to the live runtime.
 type extensionSet struct {
 	sessions     *ext.Slot[storage.SessionStore]
-	graph        *ext.Slot[graphCheckpointStore]
 	lease        *ext.Slot[storage.LeaseGuard]
 	executor     *ext.Slot[publictool.CommandExecutor]
 	profiles     *ext.Slot[profiles.Provider]
@@ -60,8 +59,8 @@ func normalizeCapabilities(capabilities []Capability) []Capability {
 
 func newExtensionSet(config Config) (*extensionSet, error) {
 	set := &extensionSet{
-		sessions:     ext.NewSlot[storage.SessionStore]("storage.session"),
-		graph:        ext.NewSlot[graphCheckpointStore]("storage.graph"),
+		sessions: ext.NewSlot[storage.SessionStore]("storage.session"),
+
 		lease:        ext.NewSlot[storage.LeaseGuard]("storage.lease"),
 		executor:     ext.NewSlot[publictool.CommandExecutor]("exec.command"),
 		profiles:     ext.NewSlot[profiles.Provider]("policy.profiles"),
@@ -85,12 +84,6 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 	}
 	registrations := []func() error{
 		func() error { return provideConfigured(set.sessions, config.SessionStore) },
-		func() error {
-			if isNil(config.GraphStore) {
-				return nil
-			}
-			return provideConfiguredWithCapabilities(set.graph, newJSONGraphStore(config.GraphStore), capabilitiesOf(config.GraphStore))
-		},
 		func() error { return provideDefaultFallback(set.lease, config.LeaseGuard) },
 		func() error { return provideConfigured(set.executor, config.CommandExecutor) },
 		func() error { return provideDefaultFallback(set.permission, config.PermissionPolicy) },
@@ -180,8 +173,6 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 	switch name {
 	case "storage.session":
 		return s.sessions.Requires(caps...)
-	case "storage.graph":
-		return s.graph.Requires(caps...)
 	case "storage.lease":
 		return s.lease.Requires(caps...)
 	case "exec.command":
@@ -207,7 +198,7 @@ func (s *extensionSet) requires(name string, caps []Capability) error {
 
 func (s *extensionSet) entries() []ExtensionDiagnostic {
 	return []ExtensionDiagnostic{
-		s.sessions.Entry(), s.graph.Entry(), s.lease.Entry(),
+		s.sessions.Entry(), s.lease.Entry(),
 		s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(),
 		s.compactor.Entry(), s.instructions.Entry(), s.context.Entry(), s.retry.Entry(), s.tracer.Entry(),
 	}

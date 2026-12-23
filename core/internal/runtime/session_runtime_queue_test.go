@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
@@ -797,7 +797,7 @@ func TestInterruptedSteeringDeduplicatesByExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := *model.NewResponseInputText("same steering")
-	payload, err := json.Marshal(storedTurnRequest{Input: json.RawMessage(`"original"`), Injected: []agentgraph.SteeringInput{
+	payload, err := json.Marshal(storedTurnRequest{Input: json.RawMessage(`"original"`), Injected: []agentloop.SteeringInput{
 		{ExecutionID: "a", Input: input}, {ExecutionID: "a", Input: input}, {ExecutionID: "b", Input: input},
 	}})
 	if err != nil {

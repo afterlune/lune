@@ -9,12 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 var (
@@ -133,7 +132,7 @@ type SessionRuntime struct {
 }
 
 type storedTurnRequest struct {
-	Injected               []agentgraph.SteeringInput `json:"injected,omitempty"`
+	Injected               []agentloop.SteeringInput  `json:"injected,omitempty"`
 	Input                  json.RawMessage            `json:"input"`
 	Model                  string                     `json:"model,omitempty"`
 	MaxToolRounds          int                        `json:"max_tool_rounds,omitempty"`
@@ -255,23 +254,23 @@ func (r *SessionRuntime) Close(ctx context.Context) error {
 	return nil
 }
 
-func (c *Core) pendingState(ctx context.Context, sessionID string) (agentgraph.State, bool, error) {
+func (c *Core) pendingState(ctx context.Context, sessionID string) (agentloop.State, bool, error) {
 	return c.readPendingState(ctx, sessionID, false)
 }
 
 // A terminal receipt wins over a stale checkpoint. Only the queue owner
 // performs cleanup, never a caller merely inspecting a storage.
-func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup bool) (agentgraph.State, bool, error) {
+func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup bool) (agentloop.State, bool, error) {
 	state, found, err := c.runtime.PendingStateFor(ctx, sessionID)
-	if errors.Is(err, checkpoint.ErrNotFound) {
-		return agentgraph.State{}, false, nil
+	if errors.Is(err, storage.ErrNotFound) {
+		return agentloop.State{}, false, nil
 	}
 	if err != nil || !found || state.ExecutionID == "" {
 		return state, found, err
 	}
 	receipt, ok, err := c.sessions.TurnResult(ctx, sessionID, state.ExecutionID)
 	if err != nil {
-		return agentgraph.State{}, false, err
+		return agentloop.State{}, false, err
 	}
 	if !ok || (receipt.Status != string(TaskDiscarded) && receipt.Status != string(TaskCancelled)) {
 		return state, true, nil
@@ -279,7 +278,7 @@ func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup b
 	if cleanup {
 		err = c.cleanupDiscardedRun(ctx, sessionID, state.ExecutionID)
 	}
-	return agentgraph.State{}, false, err
+	return agentloop.State{}, false, err
 }
 
 func (r *SessionRuntime) SessionID() string {

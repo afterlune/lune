@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/afterlune/lune/core/model/cachewire"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/model/cachewire"
 )
 
 // ObservePromptCacheRequest lets a host transport report the final Responses
 // payload after applying its own wire transformations. Diagnostics are active
-// only when the request context carries a graph model attempt.
+// only when the request context carries a loop model attempt.
 func ObservePromptCacheRequest(request *http.Request, body map[string]json.RawMessage) {
 	cachewire.ObserveRequest(request, body)
 }

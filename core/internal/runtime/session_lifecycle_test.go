@@ -13,12 +13,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 func TestSessionTitleArchiveForkAndLatest(t *testing.T) {
@@ -120,16 +118,7 @@ func TestResumeRejectsCheckpointWithoutTaskSettingsSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID := client.runtime.CheckpointID(saved.ID)
-	if err := client.checkpoints.Create(context.Background(), graph.Checkpoint[agentgraph.State]{
-		FormatVersion: graph.CheckpointFormatVersion,
-		RunID:         runID,
-		DefinitionID:  "lune-v2",
-		Revision:      1,
-		NextID:        2,
-		Invocations: []graph.Invocation[agentgraph.State]{
-			{ID: "old-invocation", Node: "model_request", Status: graph.InvocationReady, State: agentgraph.State{RunID: runID}},
-		},
-	}); err != nil {
+	if err := client.checkpoints.Create(context.Background(), agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: "test-execution"}}}); err != nil {
 		t.Fatalf("create old checkpoint: %v", err)
 	}
 
@@ -231,7 +220,7 @@ func TestRewindSessionPreservesWholeTurnsAndRejectsPausedTasks(t *testing.T) {
 	}
 }
 
-func TestDeleteSessionDeletesItsGraphCheckpoint(t *testing.T) {
+func TestDeleteSessionDeletesItsCheckpoint(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	workspace, stateDir := t.TempDir(), t.TempDir()
@@ -259,7 +248,7 @@ func TestDeleteSessionDeletesItsGraphCheckpoint(t *testing.T) {
 	if _, err := client.GetSession(context.Background(), saved.ID); err == nil {
 		t.Fatal("deleted session still exists")
 	}
-	if _, err := client.checkpoints.Load(context.Background(), parentID); !errors.Is(err, checkpoint.ErrNotFound) {
+	if _, err := client.checkpoints.Load(context.Background(), parentID); !errors.Is(err, storage.ErrNotFound) {
 		t.Fatalf("checkpoint %q after delete: %v", parentID, err)
 	}
 	if err := client.DeleteSession(context.Background(), saved.ID); err == nil {
@@ -269,12 +258,7 @@ func TestDeleteSessionDeletesItsGraphCheckpoint(t *testing.T) {
 
 func createBareTestCheckpoint(t *testing.T, client *Core, runID string) {
 	t.Helper()
-	if err := client.checkpoints.Create(context.Background(), graph.Checkpoint[agentgraph.State]{
-		FormatVersion: graph.CheckpointFormatVersion,
-		RunID:         runID,
-		DefinitionID:  "lune-v2",
-		Revision:      1,
-	}); err != nil {
+	if err := client.checkpoints.Create(context.Background(), agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: "test-execution"}}}); err != nil {
 		t.Fatalf("create checkpoint %q: %v", runID, err)
 	}
 }

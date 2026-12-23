@@ -13,8 +13,6 @@ func TestSessionAndDocumentStore(t *testing.T) {
 	ctx := context.Background()
 	s := NewSessionStore()
 	defer s.Close()
-	gs := NewGraphStore()
-	defer gs.Close()
 
 	if err := s.Create(ctx, storage.Snapshot{ID: "s1", Workspace: "ws", Data: json.RawMessage(`{"title":"hello"}`)}); err != nil {
 		t.Fatal(err)
@@ -91,7 +89,7 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 	}, json.RawMessage(`{"kind":"task_queued"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AdmitToolApproval(ctx, "s2", "ws", "exec-1", storage.GraphResumeInput{
+	if _, err := s.AdmitToolApproval(ctx, "s2", "ws", "exec-1", storage.ResumeInput{
 		RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`),
 	}, func(json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"approvals":[{"tool":"echo"}],"path_grants":[{"path":"/ext","access":"read"}],"title":"must-ignore"}`), nil
@@ -140,7 +138,7 @@ func TestAdmitToolApprovalAtomicRollbackAndRetry(t *testing.T) {
 	}, json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	in := storage.GraphResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
+	in := storage.ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
 
 	// Wrong workspace must not persist the approval input.
 	if inserted, err := s.AdmitToolApproval(ctx, "s1", "other-ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
@@ -148,7 +146,7 @@ func TestAdmitToolApprovalAtomicRollbackAndRetry(t *testing.T) {
 	}); err == nil || inserted {
 		t.Fatalf("wrong workspace = (%t, %v), want (false, err)", inserted, err)
 	}
-	if has, err := s.HasGraphResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
+	if has, err := s.HasResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
 		t.Fatalf("approval input leaked on wrong workspace: has=%t err=%v", has, err)
 	}
 
@@ -159,7 +157,7 @@ func TestAdmitToolApprovalAtomicRollbackAndRetry(t *testing.T) {
 	}); !errors.Is(err, boom) || inserted {
 		t.Fatalf("callback error = (%t, %v), want (false, boom)", inserted, err)
 	}
-	if has, err := s.HasGraphResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
+	if has, err := s.HasResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
 		t.Fatalf("approval input leaked on callback error: has=%t err=%v", has, err)
 	}
 
@@ -190,7 +188,7 @@ func TestAdmitToolApprovalRejectsStaleExecution(t *testing.T) {
 	if err := s.Create(ctx, storage.Snapshot{ID: "s1", Workspace: "ws", Data: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	in := storage.GraphResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
+	in := storage.ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
 	called := false
 	mutate := func(json.RawMessage) (json.RawMessage, error) {
 		called = true
@@ -211,7 +209,7 @@ func TestAdmitToolApprovalRejectsStaleExecution(t *testing.T) {
 	if _, err := s.AdmitToolApproval(ctx, "s1", "ws", "non-resume", in, mutate); err == nil || called {
 		t.Fatalf("non-resume queued turn allowed: err=%v called=%t", err, called)
 	}
-	if has, err := s.HasGraphResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
+	if has, err := s.HasResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
 		t.Fatalf("stale approval persisted resume input: has=%t err=%v", has, err)
 	}
 
@@ -326,7 +324,7 @@ func TestStartToolInvocationDefaultsToRunningAndForkCopiesReceipts(t *testing.T)
 	if err != nil || !inserted || inv.Status != storage.ToolInvocationRunning {
 		t.Fatalf("StartToolInvocation = (%#v, %t, %v)", inv, inserted, err)
 	}
-	if _, err := s.PutGraphResumeInput(ctx, "s1", storage.GraphResumeInput{
+	if _, err := s.PutResumeInput(ctx, "s1", storage.ResumeInput{
 		RunID: "r1", InvocationID: "inv1", CallID: "c1", Payload: []byte(`"ok"`),
 	}); err != nil {
 		t.Fatal(err)
@@ -338,7 +336,7 @@ func TestStartToolInvocationDefaultsToRunningAndForkCopiesReceipts(t *testing.T)
 	if err != nil || forkedInv.SessionID != "s2" || forkedInv.ExecutionID != "e2" {
 		t.Fatalf("forked invocation = (%#v, %v)", forkedInv, err)
 	}
-	forkedInputs, err := s.GraphResumeInputs(ctx, "s2", "r2")
+	forkedInputs, err := s.ResumeInputs(ctx, "s2", "r2")
 	if err != nil || len(forkedInputs) != 1 || string(forkedInputs[0].Payload) != `"ok"` {
 		t.Fatalf("forked resume inputs = (%#v, %v)", forkedInputs, err)
 	}

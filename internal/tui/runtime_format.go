@@ -159,14 +159,11 @@ func formatToolSummary(toolName, rawArgs, workspace string) string {
 			}
 			return rawURL
 		}
-	case "delegate_team":
-		if tasks, ok := args["tasks"].([]any); ok && len(tasks) > 0 {
-			if len(tasks) == 1 {
-				return "1 subagent"
-			}
-			return fmt.Sprintf("%d subagents", len(tasks))
+	case "subagent":
+		if task, ok := args["task"].(string); ok && task != "" {
+			return task
 		}
-		return "subagent team"
+		return "subagent"
 	}
 
 	return formatGenericToolSummary(name, args)

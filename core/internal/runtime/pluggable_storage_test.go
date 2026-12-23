@@ -14,8 +14,6 @@ import (
 	"github.com/afterlune/lune/core/storage"
 	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publictool "github.com/afterlune/lune/core/tool"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint/memory"
 )
 
 type fencedSessionStore struct {
@@ -90,28 +88,21 @@ func (s *fencedSessionStore) SetQueuedTurnStatusWithEvent(ctx context.Context, s
 	return s.SessionStore.SetQueuedTurnStatusWithEvent(ctx, sessionID, queueID, status, event)
 }
 
-type sharedGraphStore struct {
-	inner          *memory.Store[json.RawMessage]
+type sharedCheckpointStore struct {
+	storage.SessionStore
 	mu             sync.Mutex
 	minEpoch       map[string]int64
 	observedEpochs []int64
 }
 
-func newSharedGraphStore(t *testing.T) *sharedGraphStore {
+func newSharedCheckpointStore(t *testing.T) *sharedCheckpointStore {
 	t.Helper()
-	store, err := memory.New(func(s json.RawMessage) (json.RawMessage, error) {
-		return append(json.RawMessage(nil), s...), nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &sharedGraphStore{
-		inner:    store,
+	return &sharedCheckpointStore{
 		minEpoch: make(map[string]int64),
 	}
 }
 
-func (s *sharedGraphStore) SetMinEpoch(runID string, epoch int64) {
+func (s *sharedCheckpointStore) SetMinEpoch(runID string, epoch int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if epoch > s.minEpoch[runID] {
@@ -119,7 +110,7 @@ func (s *sharedGraphStore) SetMinEpoch(runID string, epoch int64) {
 	}
 }
 
-func (s *sharedGraphStore) checkWrite(ctx context.Context, runID string) error {
+func (s *sharedCheckpointStore) checkWrite(ctx context.Context, runID string) error {
 	epoch, ok := storage.LeaseEpochFromContext(ctx)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -132,36 +123,18 @@ func (s *sharedGraphStore) checkWrite(ctx context.Context, runID string) error {
 	return nil
 }
 
-func (s *sharedGraphStore) Create(ctx context.Context, cp graph.Checkpoint[json.RawMessage]) error {
+func (s *sharedCheckpointStore) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, in *storage.ResumeInput) error {
 	if err := s.checkWrite(ctx, cp.RunID); err != nil {
 		return err
 	}
-	return s.inner.Create(ctx, cp)
+	return s.SessionStore.SaveCheckpoint(ctx, cp, in)
 }
-
-func (s *sharedGraphStore) Load(ctx context.Context, runID string) (graph.Checkpoint[json.RawMessage], error) {
-	return s.inner.Load(ctx, runID)
-}
-
-func (s *sharedGraphStore) LoadHeader(ctx context.Context, runID string) (graph.Header, error) {
-	return s.inner.LoadHeader(ctx, runID)
-}
-
-func (s *sharedGraphStore) Commit(ctx context.Context, expected uint64, change graph.Change[json.RawMessage]) error {
-	if err := s.checkWrite(ctx, change.Header.RunID); err != nil {
+func (s *sharedCheckpointStore) DeleteCheckpoint(ctx context.Context, id, execution string, rev uint64) error {
+	if err := s.checkWrite(ctx, id); err != nil {
 		return err
 	}
-	return s.inner.Commit(ctx, expected, change)
+	return s.SessionStore.DeleteCheckpoint(ctx, id, execution, rev)
 }
-
-func (s *sharedGraphStore) Delete(ctx context.Context, runID string) error {
-	if err := s.checkWrite(ctx, runID); err != nil {
-		return err
-	}
-	return s.inner.Delete(ctx, runID)
-}
-
-func (s *sharedGraphStore) Close() error { return nil }
 
 type inMemoryLease struct {
 	guard     *inMemoryLeaseGuard
@@ -365,13 +338,13 @@ func (p *blockingOnceThenTextProvider) StreamResponse(ctx context.Context, _ pub
 	return resp, nil
 }
 
-func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel.Provider, ss storage.SessionStore, gs storage.GraphStore, lg storage.LeaseGuard, tools ...publictool.Registration) *Core {
+func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel.Provider, ss storage.SessionStore, gs *sharedCheckpointStore, lg storage.LeaseGuard, tools ...publictool.Registration) *Core {
 	t.Helper()
+	gs.SessionStore = ss
 	cfg := testProtocolConfig(Config{
 		Workspace:    sharedWorkspace,
 		StateDir:     t.TempDir(),
-		SessionStore: ss,
-		GraphStore:   gs,
+		SessionStore: gs,
 		LeaseGuard:   lg,
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -396,7 +369,7 @@ func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel
 func TestPluggableStorageCrossInstanceApprovalTakeover(t *testing.T) {
 	workspace := t.TempDir()
 	ss := newFencedSessionStore(t)
-	gs := newSharedGraphStore(t)
+	gs := newSharedCheckpointStore(t)
 	leases := newInMemoryLeaseGuard()
 
 	echoTool := &countedHostTool{name: "host_echo", permissionClass: publictool.PermissionNetwork}
@@ -457,7 +430,7 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 	t.Run("lease_loss_cancels_inflight_and_propagates_epoch", func(t *testing.T) {
 		workspace := t.TempDir()
 		ss := newFencedSessionStore(t)
-		gs := newSharedGraphStore(t)
+		gs := newSharedCheckpointStore(t)
 		leases := newInMemoryLeaseGuard()
 		provider := &blockingCancelProvider{
 			started:  make(chan struct{}),
@@ -502,13 +475,13 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 		}
 
 		gs.mu.Lock()
-		graphEpochs := append([]int64(nil), gs.observedEpochs...)
+		checkpointEpochs := append([]int64(nil), gs.observedEpochs...)
 		gs.mu.Unlock()
 		ss.mu.Lock()
 		sessionEpochs := append([]int64(nil), ss.observedEpochs...)
 		ss.mu.Unlock()
-		if len(graphEpochs) == 0 || graphEpochs[0] != 1 {
-			t.Fatalf("expected GraphStore lease epoch 1, got %v", graphEpochs)
+		if len(checkpointEpochs) == 0 || checkpointEpochs[0] != 1 {
+			t.Fatalf("expected CheckpointStore lease epoch 1, got %v", checkpointEpochs)
 		}
 		if len(sessionEpochs) == 0 || sessionEpochs[0] != 1 {
 			t.Fatalf("expected SessionStore lease epoch 1, got %v", sessionEpochs)
@@ -517,7 +490,7 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 
 	t.Run("fencing_rejects_stale_epoch_writes", func(t *testing.T) {
 		ss := newFencedSessionStore(t)
-		gs := newSharedGraphStore(t)
+		gs := newSharedCheckpointStore(t)
 
 		ss.SetMinEpoch("s1", 2)
 		gs.SetMinEpoch("run-1", 2)
@@ -526,20 +499,15 @@ func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
 		if _, err := ss.AppendRuntimeEvent(staleCtx, "s1", json.RawMessage(`{"kind":"test"}`)); !errors.Is(err, storage.ErrLeaseLost) {
 			t.Fatalf("SessionStore stale epoch err = %v, want ErrLeaseLost", err)
 		}
-		if err := gs.Create(staleCtx, graph.Checkpoint[json.RawMessage]{
-			FormatVersion: graph.CheckpointFormatVersion,
-			RunID:         "run-1",
-			DefinitionID:  "d1",
-			Revision:      1,
-		}); !errors.Is(err, storage.ErrLeaseLost) {
-			t.Fatalf("GraphStore stale epoch err = %v, want ErrLeaseLost", err)
+		if err := gs.SaveCheckpoint(staleCtx, storage.Checkpoint{RunID: "run-1", Revision: 1}, nil); !errors.Is(err, storage.ErrLeaseLost) {
+			t.Fatalf("CheckpointStore stale epoch err = %v, want ErrLeaseLost", err)
 		}
 	})
 
 	t.Run("original_worker_recovers_after_lease_loss_and_takeover", func(t *testing.T) {
 		workspace := t.TempDir()
 		ss := newFencedSessionStore(t)
-		gs := newSharedGraphStore(t)
+		gs := newSharedCheckpointStore(t)
 		leases := newInMemoryLeaseGuard()
 
 		providerA := &blockingOnceThenTextProvider{

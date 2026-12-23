@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -167,7 +167,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(agentgraph.ExternalWaitResponse{
+	payload, err := json.Marshal(agentloop.ExternalWaitResponse{
 		WaitID:      target.ID,
 		Output:      result.Output,
 		ModelOutput: convertedOutput,
@@ -176,7 +176,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 	if err != nil {
 		return err
 	}
-	input := storage.GraphResumeInput{
+	input := storage.ResumeInput{
 		RunID:        target.RunID,
 		InvocationID: target.InvocationID,
 		CallID:       target.CallID,
@@ -194,7 +194,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
 	}
 	admittedRunDone := c.executionRuns[target.ExecutionID]
-	inserted, err := c.sessions.PutGraphResumeInput(leaseCtx, sessionID, input)
+	inserted, err := c.sessions.PutResumeInput(leaseCtx, sessionID, input)
 	c.mu.Unlock()
 	if err != nil {
 		return err

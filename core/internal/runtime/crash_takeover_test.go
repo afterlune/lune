@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/storage"
@@ -437,6 +437,7 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	var firstDeltaReqID string
+	seen1 := make(chan struct{}, 1)
 	var wg1 sync.WaitGroup
 	wg1.Add(1)
 	go func() {
@@ -444,6 +445,10 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 		for ev := range events1 {
 			if ev.Kind == EventModelStream && ev.Stream != nil && ev.Stream.Delta == "partial-before-crash" {
 				firstDeltaReqID = ev.Stream.RequestID
+				select {
+				case seen1 <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()
@@ -458,6 +463,11 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 	paused, err := rt.WaitTurn(context.Background(), sub.ExecutionID)
 	if err != nil || paused.Status != TaskPaused {
 		t.Fatalf("first WaitTurn = %#v, err=%v", paused, err)
+	}
+	// WaitTurn only fences durable completion, not the live event reader.
+	select {
+	case <-seen1:
+	case <-time.After(3 * time.Second):
 	}
 	cancel1()
 	wg1.Wait()
@@ -487,6 +497,7 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 		t.Fatal(err)
 	}
 	var secondDeltaReqID string
+	seen2 := make(chan struct{}, 1)
 	var wg2 sync.WaitGroup
 	wg2.Add(1)
 	go func() {
@@ -494,6 +505,10 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 		for ev := range events2 {
 			if ev.Kind == EventModelStream && ev.Stream != nil && ev.Stream.Delta == "recovered-answer" {
 				secondDeltaReqID = ev.Stream.RequestID
+				select {
+				case seen2 <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()
@@ -504,6 +519,11 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 	completed, err := reopenedRT.WaitTurn(context.Background(), sub.ExecutionID)
 	if err != nil || completed.Status != TaskCompleted {
 		t.Fatalf("recovered WaitTurn = %#v, err=%v", completed, err)
+	}
+	// WaitTurn only fences durable completion, not the live event reader.
+	select {
+	case <-seen2:
+	case <-time.After(3 * time.Second):
 	}
 	cancel2()
 	wg2.Wait()
@@ -572,12 +592,12 @@ func TestApprovalCommittedBeforeWakeResumesOnOpen(t *testing.T) {
 			break
 		}
 	}
-	payload, err := json.Marshal(agentgraph.ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})
+	payload, err := json.Marshal(agentloop.ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Simulate stopping after the decision transaction, before the wakeup.
-	inserted, err := first.sessions.AdmitToolApproval(ctx, saved.ID, cfg.Workspace, sub.ExecutionID, storage.GraphResumeInput{
+	inserted, err := first.sessions.AdmitToolApproval(ctx, saved.ID, cfg.Workspace, sub.ExecutionID, storage.ResumeInput{
 		RunID: second.RunID, InvocationID: second.InvocationID, CallID: second.CallID, Payload: payload,
 	}, nil)
 	if err != nil || !inserted {

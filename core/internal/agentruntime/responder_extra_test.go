@@ -6,11 +6,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint/memory"
+	"github.com/afterlune/lune/core/storage/memory"
 )
 
 type dummyRequester struct{}
@@ -20,23 +19,17 @@ func (dummyRequester) CreateResponse(context.Context, model.ModelRequest) (*mode
 }
 
 func TestResponderLifecycleAndCheckpoints(t *testing.T) {
-	store, err := memory.New[agentgraph.State](graph.JSONClone[agentgraph.State])
-	if err != nil {
-		t.Fatal(err)
-	}
-	limiter, err := graph.NewLimiter(2)
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := agentloop.Checkpoints{Store: memory.NewSessionStore()}
+	limiter := agentloop.NewLimiter(2, 0)
 	r := NewResponder(store, limiter, nil)
-	r.SetTaskOptions(agentgraph.TaskOptions{ExecutionID: "exec-1"})
+	r.SetTaskOptions(agentloop.TaskOptions{ExecutionID: "exec-1"})
 	r.DeferCompletedCleanup(true)
 
 	reg, err := tool.NewRegistry()
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent, err := agentgraph.New(dummyRequester{}, reg)
+	agent, err := agentloop.New(dummyRequester{}, reg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,10 +55,6 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 	if _, ok := r.LastState(); ok {
 		t.Fatal("expected no LastState initially")
 	}
-	r.SetExecution(nil)
-	if r.Execution() != nil {
-		t.Fatal("expected nil execution")
-	}
 	if len(r.ConversationState()) == 0 {
 		t.Fatal("expected non-empty ConversationState JSON")
 	}
@@ -73,30 +62,18 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 	// Seed a waiting checkpoint for PendingHistoryFor / PendingStateFor / waitingForTokenBudget.
 	ctx := context.Background()
 	runID := r.CheckpointID("s1")
-	cp := graph.Checkpoint[agentgraph.State]{
-		FormatVersion: graph.CheckpointFormatVersion,
-		RunID:         runID,
-		DefinitionID:  "lune-v4",
-		Revision:      1,
-		NextID:        2,
-		Invocations: []graph.Invocation[agentgraph.State]{{
-			ID:           "i1",
-			CallID:       "c1",
-			Node:         "execute_tool",
-			Continuation: agentgraph.ExternalWaitContinuation,
-			Status:       graph.InvocationWaiting,
-			State: agentgraph.State{
-				RunID:       runID,
-				ExecutionID: "exec-1",
-				AgentID:     "lead",
-				History:     *hist,
-				Transcript:  *hist,
-				PendingExternalWait: &agentgraph.PendingExternalWait{
-					WaitID: "c1", CallID: "c1", AgentID: "lead", Tool: "wait_tool", Kind: "custom",
-				},
+	cp := agentloop.Checkpoint{StepResult: agentloop.StepResult{Wait: agentloop.ExternalWaitContinuation,
+		State: agentloop.State{
+			RunID:       runID,
+			ExecutionID: "exec-1",
+			AgentID:     "lead",
+			History:     *hist,
+			Transcript:  *hist,
+			PendingExternalWait: &agentloop.PendingExternalWait{
+				WaitID: "c1", CallID: "c1", AgentID: "lead", Tool: "wait_tool", Kind: "custom",
 			},
-		}},
-	}
+		},
+	}}
 	if err := store.Create(ctx, cp); err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +86,8 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 	if pw, err := r.PendingExternalWaits(ctx, "s1"); err != nil || len(pw) != 1 || pw[0].ID != "c1" {
 		t.Fatalf("PendingExternalWaits = %#v, %v", pw, err)
 	}
-	if loaded, err := r.CheckpointForSession(ctx, "s1"); err != nil || loaded.RunID != runID {
+	if loaded, err := r.CheckpointForSession(ctx, "s1"); err != nil || loaded.State.RunID != runID {
 		t.Fatalf("CheckpointForSession = %#v, %v", loaded, err)
-	}
-	if _, err := r.Fork(ctx, "fork-run", cp); err == nil {
-		// Synthetic checkpoint without full header may be rejected; either nil or validation error is fine.
 	}
 	if waiting, err := r.waitingForTokenBudget(ctx); err != nil || waiting {
 		t.Fatalf("waitingForTokenBudget = %v, %v", waiting, err)

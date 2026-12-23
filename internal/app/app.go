@@ -429,7 +429,7 @@ func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand b
 	}
 	config.ProtocolAdapters = adapters
 	var sqlStore *sqlite.Store
-	if config.SessionStore == nil && config.GraphStore == nil {
+	if config.SessionStore == nil {
 		stateDir := config.StateDir
 		if stateDir == "" && config.Workspace != "" {
 			stateDir, err = codingworkspace.StateDir(config.Workspace)
@@ -444,7 +444,6 @@ func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand b
 			}
 			config.StateDir = sqlStore.StateDir()
 			config.SessionStore = sqlStore.Session()
-			config.GraphStore = sqlStore.Graph()
 			if config.WorkspaceCoordinator == nil {
 				config.WorkspaceCoordinator = sqlStore
 			}

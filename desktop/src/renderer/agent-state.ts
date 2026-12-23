@@ -84,101 +84,39 @@ function isLeadRecord(agentId?: string, purpose?: string): boolean {
   return p === '' || p === 'main'
 }
 
-export function parseDelegateTeamHistory(timeline: TimelineEntry[]): HistoricalSubagentResult[] {
+export function parseSubagentHistory(timeline: TimelineEntry[]): HistoricalSubagentResult[] {
   const byId = new Map<string, HistoricalSubagentResult>()
 
   for (const entry of timeline) {
     if (entry.kind !== 'tool_round') continue
     for (const call of entry.calls) {
-      if (call.name !== 'delegate_team') continue
+      if (call.name !== 'subagent') continue
 
-      const taskMap = new Map<string, { task: string; model?: string }>()
+      if (!call.output) continue
+      let task = ''
+      let model: string | undefined
+      let mode = 'task'
+      let text = call.output
+      let name = call.callId
       try {
-        const args = JSON.parse(call.arguments || '{}') as {
-          tasks?: Array<{ id?: unknown; model?: unknown; task?: unknown }>
-        }
-        if (Array.isArray(args.tasks)) {
-          for (const item of args.tasks) {
-            const memberId = typeof item.id === 'string' ? item.id.trim() : ''
-            if (!memberId) continue
-            taskMap.set(memberId, {
-              task: typeof item.task === 'string' ? item.task : '',
-              model: typeof item.model === 'string' ? item.model.trim() : undefined,
-            })
-          }
-        }
+        const args = JSON.parse(call.arguments)
+        if (typeof args.task === 'string') task = args.task
+        if (typeof args.model === 'string') model = args.model
+        if (args.mode === 'fork') mode = 'fork'
+        const result = JSON.parse(call.output)
+        if (typeof result.id === 'string') name = result.id
+        if (typeof result.model === 'string') model = result.model
+        if (typeof result.text === 'string') text = result.text
       } catch {
-        /* malformed arguments JSON; output alone can still describe members */
+        // Errors and budget-truncated results may only contain plain text.
       }
-
-      const rawOutput = (call.output ?? '').trim()
-      const cleaned = rawOutput.replace(/\nDelegation remaining for this agent:[^\n]*$/, '').trim()
-      if (cleaned.startsWith('Team results:')) {
-        const body = cleaned.slice('Team results:'.length).trim()
-        const sections = body ? body.split(/\n\n## /) : []
-        for (let idx = 0; idx < sections.length; idx++) {
-          const section = idx === 0 && sections[idx].startsWith('## ')
-            ? sections[idx].slice(3)
-            : sections[idx]
-          const nl = section.indexOf('\n')
-          const header = (nl < 0 ? section : section.slice(0, nl)).trim()
-          let rest = nl < 0 ? '' : section.slice(nl + 1).trim()
-          const headerMatch = /^(.+?)\s+\(model\s+([^)]*)\)$/.exec(header)
-          const memberId = (headerMatch ? headerMatch[1] : header).trim()
-          if (!memberId) continue
-          const reportedModel = headerMatch ? headerMatch[2].trim() : undefined
-
-          let contextMode: string | undefined
-          if (rest.startsWith('Context: forked')) {
-            contextMode = 'forked'
-            rest = rest.slice('Context: forked'.length).trim()
-          } else if (rest.startsWith('Context: task-only')) {
-            contextMode = 'task-only'
-            rest = rest.slice('Context: task-only'.length).trim()
-          }
-
-          let status: 'completed' | 'failed' | 'cancelled' = 'completed'
-          let error: string | undefined
-          let outputText = rest
-          if (rest.startsWith('Failed:')) {
-            error = rest.slice('Failed:'.length).trim()
-            status = /cancel/i.test(error) ? 'cancelled' : 'failed'
-            outputText = ''
-          }
-
-          const meta = taskMap.get(memberId)
-          const fullId = memberId.startsWith('lead/') ? memberId : `lead/${memberId}`
-          byId.set(fullId, {
-            id: fullId,
-            name: memberId,
-            role: 'worker',
-            task: meta?.task ?? '',
-            modelProfile: meta?.model,
-            model: reportedModel || meta?.model,
-            contextMode,
-            status,
-            outputText,
-            error,
-          })
-        }
-      }
-
-      for (const [memberId, meta] of taskMap) {
-        const fullId = memberId.startsWith('lead/') ? memberId : `lead/${memberId}`
-        if (!byId.has(fullId)) {
-          byId.set(fullId, {
-            id: fullId,
-            name: memberId,
-            role: 'worker',
-            task: meta.task,
-            modelProfile: meta.model,
-            model: meta.model,
-            status: call.failed ? 'failed' : 'completed',
-            outputText: rawOutput,
-            error: call.failed ? rawOutput || 'Delegation failed' : undefined,
-          })
-        }
-      }
+      const id = 'lead/' + name
+      byId.set(id, {
+        id, name, role: 'subagent', task, modelProfile: model, contextMode: mode,
+        status: call.failed ? 'failed' : 'completed',
+        outputText: call.failed ? '' : text,
+        error: call.failed ? text : undefined,
+      })
     }
   }
 
@@ -323,8 +261,8 @@ export function deriveAgentSnapshots(params: {
     return clean
   }
 
-  // 1) Historical delegate_team tool outputs
-  for (const hist of parseDelegateTeamHistory(timeline)) {
+  // 1) Historical subagent tool outputs
+  for (const hist of parseSubagentHistory(timeline)) {
     const preview = latestLinePreview(hist.outputText) || compactSingleLine(hist.error || hist.task, 160)
     subMap.set(hist.id, {
       id: hist.id,

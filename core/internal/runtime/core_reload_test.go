@@ -17,7 +17,7 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, "http://127.0.0.1:1")
 	validators := map[string]func(json.RawMessage) error{
-		"team": func(raw json.RawMessage) error {
+		"subagent": func(raw json.RawMessage) error {
 			var cfg struct {
 				MaxChildren int `json:"maxChildrenPerAgent"`
 			}
@@ -75,7 +75,7 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	next.Runtime.MaxParallelAgents = 6
 	next.Attachments.MaxFiles = 9
 	next.Extensions = map[string]json.RawMessage{
-		"team": json.RawMessage(`{"maxChildrenPerAgent":3}`),
+		"subagent": json.RawMessage(`{"maxChildrenPerAgent":3}`),
 	}
 
 	res, err := client.ReloadProjectConfig(context.Background(), next, "custom instructions")
@@ -96,8 +96,8 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 		t.Fatal("timed out waiting for EventConfigReloaded")
 	}
 
-	if got, ok := client.ExtensionConfig("team"); !ok || string(got) != `{"maxChildrenPerAgent":3}` {
-		t.Fatalf("ExtensionConfig(team) = (%q, %v)", got, ok)
+	if got, ok := client.ExtensionConfig("subagent"); !ok || string(got) != `{"maxChildrenPerAgent":3}` {
+		t.Fatalf("ExtensionConfig(subagent) = (%q, %v)", got, ok)
 	}
 	if got := client.MaxParallelAgents(); got != 6 {
 		t.Fatalf("MaxParallelAgents after reload = %d, want 6", got)

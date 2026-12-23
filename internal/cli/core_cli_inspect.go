@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
@@ -326,7 +326,7 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 
 	// Session token usage and the last model request's context budget.
 	if s, err := client.GetSession(ctx, sessionID); err == nil {
-		if o, orchErr := team.OrchestratorFromSession(s.Settings); orchErr == nil && o.Enabled {
+		if o, orchErr := subagent.OrchestratorFromSession(s.Settings); orchErr == nil && o.Enabled {
 			role := o.Lead(planMode)
 			s.Settings.ModelProfile = role.Profile
 			if role.ContextWindow != nil && (s.Settings.ContextWindow == nil || *role.ContextWindow < *s.Settings.ContextWindow) {

@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/afterlune/lune/core/internal/model"
-	"github.com/afterlune/luneGraph/checkpoint"
+	"github.com/afterlune/lune/core/storage"
 )
 
 func (c *Core) CreateSession(ctx context.Context, history json.RawMessage) (Session, error) {
@@ -195,14 +195,13 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		return err
 	}
 	parentID := c.runtime.CheckpointID(sessionID)
-	delete(c.liveExecutions, parentID)
-	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, checkpoint.ErrNotFound) {
+	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return fmt.Errorf("delete task checkpoint for session %q: %w", sessionID, err)
 	}
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
 		return err
 	}
-	if err := c.sessions.DeleteGraphResumeInputs(ctx, sessionID, parentID); err != nil {
+	if err := c.sessions.DeleteResumeInputs(ctx, sessionID, parentID); err != nil {
 		return err
 	}
 	deleted, err := c.sessions.Delete(ctx, sessionID, c.workspace)

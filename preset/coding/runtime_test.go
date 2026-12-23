@@ -17,7 +17,7 @@ import (
 	"github.com/afterlune/lune/core/tool"
 	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/mcp"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 )
 
 type stubProvider struct{}
@@ -198,22 +198,22 @@ func TestReloadProjectConfigUpdatesMCPServers(t *testing.T) {
 	}
 }
 
-type teamScriptedProvider struct {
+type subagentScriptedProvider struct {
 	called bool
 }
 
-func (p *teamScriptedProvider) Name() string { return "stub" }
+func (p *subagentScriptedProvider) Name() string { return "stub" }
 
-func (p *teamScriptedProvider) CreateResponse(_ context.Context, req model.ModelRequest, _ model.ModelProfile) (*model.ModelResponse, error) {
+func (p *subagentScriptedProvider) CreateResponse(_ context.Context, req model.ModelRequest, _ model.ModelProfile) (*model.ModelResponse, error) {
 	if !p.called {
 		for _, def := range req.Tools {
-			if fn, ok := def.(model.FunctionTool); ok && fn.Name == team.ToolName {
+			if fn, ok := def.(model.FunctionTool); ok && fn.Name == subagent.ToolName {
 				p.called = true
 				return &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{
 					model.OutputFunctionCall{
-						CallID:    "team-1",
-						Name:      team.ToolName,
-						Arguments: `{"mode":"task","tasks":[{"id":"worker-a","model":"main","task":"say hi"}],"minimum_successes":null}`,
+						CallID:    "subagent-1",
+						Name:      subagent.ToolName,
+						Arguments: `{"mode":"task","model":"main","task":"say hi"}`,
 					},
 				}}, nil
 			}
@@ -224,7 +224,7 @@ func (p *teamScriptedProvider) CreateResponse(_ context.Context, req model.Model
 	}}, nil
 }
 
-func (p *teamScriptedProvider) StreamResponse(ctx context.Context, req model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
+func (p *subagentScriptedProvider) StreamResponse(ctx context.Context, req model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
 	resp, err := p.CreateResponse(ctx, req, profile)
 	if err != nil {
 		return nil, err
@@ -237,15 +237,15 @@ func (p *teamScriptedProvider) StreamResponse(ctx context.Context, req model.Mod
 	return resp, nil
 }
 
-func TestExtensionsTeamAutoWiresAndReloads(t *testing.T) {
+func TestExtensionsSubagentAutoWiresAndReloads(t *testing.T) {
 	ctx := context.Background()
 	project, _ := testProjectWithProvider()
-	rawTeam, err := team.EncodeConfig(team.Config{MaxChildrenPerAgent: 2, MaxDepth: 1})
+	rawSubagent, err := subagent.EncodeConfig(subagent.Config{MaxChildrenPerAgent: 2, MaxDepth: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	project.Extensions = map[string]json.RawMessage{team.ConfigKey: rawTeam}
-	provider := &teamScriptedProvider{}
+	project.Extensions = map[string]json.RawMessage{subagent.ConfigKey: rawSubagent}
+	provider := &subagentScriptedProvider{}
 
 	rt, err := New(Config{
 		Config: core.Config{
@@ -256,14 +256,14 @@ func TestExtensionsTeamAutoWiresAndReloads(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("New with extensions.team: %v", err)
+		t.Fatalf("New with extensions.subagent: %v", err)
 	}
 	defer rt.Close(ctx)
-	if rt.Team == nil {
-		t.Fatal("expected extensions.team to wire Runtime.Team automatically")
+	if rt.SubagentConfig().MaxChildrenPerAgent == 0 {
+		t.Fatal("expected extensions.subagent to wire the subagent tool automatically")
 	}
-	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 2 || got.MaxDepth != 1 {
-		t.Fatalf("TeamConfig() = %+v", got)
+	if got := rt.SubagentConfig(); got.MaxChildrenPerAgent != 2 || got.MaxDepth != 1 {
+		t.Fatalf("SubagentConfig() = %+v", got)
 	}
 	if err := rt.SetPermissionMode(core.PermissionFullAccess); err != nil {
 		t.Fatal(err)
@@ -281,31 +281,31 @@ func TestExtensionsTeamAutoWiresAndReloads(t *testing.T) {
 		t.Fatalf("RunTask = %+v err=%v", res, err)
 	}
 	if !provider.called {
-		t.Fatal("delegate_team tool was not exposed to the model")
+		t.Fatal("subagent tool was not exposed to the model")
 	}
 
-	// Reload with updated team limits.
-	rawUpdated, err := team.EncodeConfig(team.Config{MaxChildrenPerAgent: 5, MaxDepth: 3})
+	// Reload with updated subagent limits.
+	rawUpdated, err := subagent.EncodeConfig(subagent.Config{MaxChildrenPerAgent: 5, MaxDepth: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
 	next := project
-	next.Extensions = map[string]json.RawMessage{team.ConfigKey: rawUpdated}
+	next.Extensions = map[string]json.RawMessage{subagent.ConfigKey: rawUpdated}
 	if _, err := rt.ReloadProjectConfig(ctx, next, ""); err != nil {
-		t.Fatalf("ReloadProjectConfig update team: %v", err)
+		t.Fatalf("ReloadProjectConfig update subagent: %v", err)
 	}
-	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 5 || got.MaxDepth != 3 {
-		t.Fatalf("TeamConfig after reload = %+v", got)
+	if got := rt.SubagentConfig(); got.MaxChildrenPerAgent != 5 || got.MaxDepth != 3 {
+		t.Fatalf("SubagentConfig after reload = %+v", got)
 	}
 
-	// Reload without extensions.team disables Runtime.Team.
+	// Reload without extensions.subagent disables the subagent tool.
 	disabled := project
 	disabled.Extensions = nil
 	if _, err := rt.ReloadProjectConfig(ctx, disabled, ""); err != nil {
-		t.Fatalf("ReloadProjectConfig disable team: %v", err)
+		t.Fatalf("ReloadProjectConfig disable subagent: %v", err)
 	}
-	if rt.Team != nil {
-		t.Fatal("expected Runtime.Team to be cleared after removing extensions.team")
+	if rt.SubagentConfig().MaxChildrenPerAgent != 0 {
+		t.Fatal("expected the subagent tool to be cleared after removing extensions.subagent")
 	}
 }
 
@@ -345,14 +345,14 @@ func (p *blockingReloadProvider) StreamResponse(ctx context.Context, req model.M
 	return resp, nil
 }
 
-func TestReloadProjectConfigDefersTeamUpdateWhileTaskRunning(t *testing.T) {
+func TestReloadProjectConfigDefersSubagentUpdateWhileTaskRunning(t *testing.T) {
 	ctx := context.Background()
 	project, _ := testProjectWithProvider()
-	rawTeam, err := team.EncodeConfig(team.Config{MaxChildrenPerAgent: 2, MaxDepth: 1})
+	rawSubagent, err := subagent.EncodeConfig(subagent.Config{MaxChildrenPerAgent: 2, MaxDepth: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	project.Extensions = map[string]json.RawMessage{team.ConfigKey: rawTeam}
+	project.Extensions = map[string]json.RawMessage{subagent.ConfigKey: rawSubagent}
 	provider := &blockingReloadProvider{started: make(chan struct{}), release: make(chan struct{})}
 
 	rt, err := New(Config{
@@ -383,27 +383,27 @@ func TestReloadProjectConfigDefersTeamUpdateWhileTaskRunning(t *testing.T) {
 	}()
 	<-provider.started
 
-	rawUpdated, err := team.EncodeConfig(team.Config{MaxChildrenPerAgent: 6, MaxDepth: 3})
+	rawUpdated, err := subagent.EncodeConfig(subagent.Config{MaxChildrenPerAgent: 6, MaxDepth: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
 	next := project
-	next.Extensions = map[string]json.RawMessage{team.ConfigKey: rawUpdated}
+	next.Extensions = map[string]json.RawMessage{subagent.ConfigKey: rawUpdated}
 	res, err := rt.ReloadProjectConfig(ctx, next, "")
 	if err != nil {
 		close(provider.release)
 		<-taskDone
 		t.Fatalf("ReloadProjectConfig while running: %v", err)
 	}
-	if !res.TeamPending {
+	if !res.SubagentPending {
 		close(provider.release)
 		<-taskDone
-		t.Fatalf("expected TeamPending=true while task is running, got %+v", res)
+		t.Fatalf("expected SubagentPending=true while task is running, got %+v", res)
 	}
-	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 2 || got.MaxDepth != 1 {
+	if got := rt.SubagentConfig(); got.MaxChildrenPerAgent != 2 || got.MaxDepth != 1 {
 		close(provider.release)
 		<-taskDone
-		t.Fatalf("TeamConfig mutated while task running: %+v", got)
+		t.Fatalf("SubagentConfig mutated while task running: %+v", got)
 	}
 
 	close(provider.release)
@@ -411,15 +411,15 @@ func TestReloadProjectConfigDefersTeamUpdateWhileTaskRunning(t *testing.T) {
 		t.Fatalf("RunTask failed: %v", err)
 	}
 	res, err = rt.ReloadProjectConfig(ctx, next, "")
-	if err != nil || res.TeamPending {
+	if err != nil || res.SubagentPending {
 		t.Fatalf("ReloadProjectConfig after idle = %+v, err=%v", res, err)
 	}
-	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 6 || got.MaxDepth != 3 {
-		t.Fatalf("TeamConfig after idle reload = %+v, want {6 3}", got)
+	if got := rt.SubagentConfig(); got.MaxChildrenPerAgent != 6 || got.MaxDepth != 3 {
+		t.Fatalf("SubagentConfig after idle reload = %+v, want {6 3}", got)
 	}
 }
 
-func TestReloadProjectConfigPreservesExplicitTeamOptions(t *testing.T) {
+func TestReloadProjectConfigPreservesExplicitSubagentOptions(t *testing.T) {
 	ctx := context.Background()
 	project, providers := testProjectWithProvider()
 	rt, err := New(Config{
@@ -429,7 +429,7 @@ func TestReloadProjectConfigPreservesExplicitTeamOptions(t *testing.T) {
 			ProjectConfig:  &project,
 			ModelProviders: providers,
 		},
-		TeamOptions: &team.Options{MaxChildren: 3, MaxDepth: 4, AsyncDispatch: true},
+		SubagentOptions: &subagent.Config{MaxChildrenPerAgent: 3, MaxDepth: 4},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -437,13 +437,13 @@ func TestReloadProjectConfigPreservesExplicitTeamOptions(t *testing.T) {
 	defer rt.Close(ctx)
 
 	if _, err := rt.ReloadProjectConfig(ctx, project, ""); err != nil {
-		t.Fatalf("ReloadProjectConfig without extensions.team: %v", err)
+		t.Fatalf("ReloadProjectConfig without extensions.subagent: %v", err)
 	}
-	if rt.Team == nil {
-		t.Fatal("explicit TeamOptions runner was removed by reload")
+	if rt.SubagentConfig().MaxChildrenPerAgent == 0 {
+		t.Fatal("explicit SubagentOptions runner was removed by reload")
 	}
-	if got := rt.TeamConfig(); got.MaxChildrenPerAgent != 3 || got.MaxDepth != 4 {
-		t.Fatalf("explicit TeamOptions overwritten by reload: %+v, want {3 4}", got)
+	if got := rt.SubagentConfig(); got.MaxChildrenPerAgent != 3 || got.MaxDepth != 4 {
+		t.Fatalf("explicit SubagentOptions overwritten by reload: %+v, want {3 4}", got)
 	}
 }
 
@@ -517,7 +517,6 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 	}
 	stateDir := t.TempDir()
 	sessions := storageMemory.NewSessionStore()
-	graphs := storageMemory.NewGraphStore()
 	project, _ := testProjectWithProvider()
 	provider := &queuedToolProvider{}
 	cmdExec := &recordingCommandExecutor{}
@@ -531,7 +530,6 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 				ProjectConfig:   &project,
 				ModelProviders:  map[string]model.Provider{"stub": provider},
 				SessionStore:    sessions,
-				GraphStore:      graphs,
 				CommandExecutor: cmdExec,
 			},
 		})

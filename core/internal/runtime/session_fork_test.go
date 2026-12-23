@@ -58,7 +58,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		t.Fatalf("source question = %#v", sourceQuestion)
 	}
 	answer, _ := json.Marshal(map[string]any{"wait_id": sourceQuestion.ID, "output": "yes"})
-	inserted, err := client.sessions.PutGraphResumeInput(ctx, source.ID, storage.GraphResumeInput{
+	inserted, err := client.sessions.PutResumeInput(ctx, source.ID, storage.ResumeInput{
 		RunID: sourceQuestion.RunID, InvocationID: sourceQuestion.InvocationID, CallID: sourceQuestion.CallID, Payload: answer,
 	})
 	if err != nil || !inserted {
@@ -85,19 +85,10 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forkCheckpoint.RunID != forkRunID || forkCheckpoint.Revision != 1 {
-		t.Fatalf("fork checkpoint identity = run %q revision %d", forkCheckpoint.RunID, forkCheckpoint.Revision)
+	if forkCheckpoint.State.RunID != forkRunID || forkCheckpoint.Revision != 1 {
+		t.Fatalf("fork checkpoint identity = run %q revision %d", forkCheckpoint.State.RunID, forkCheckpoint.Revision)
 	}
-	var forkExecutionID string
-	for _, item := range forkCheckpoint.Invocations {
-		if item.State.ExecutionID != "" {
-			forkExecutionID = item.State.ExecutionID
-			if item.State.RunID != forkRunID {
-				t.Fatalf("fork invocation run id = %q, want %q", item.State.RunID, forkRunID)
-			}
-			break
-		}
-	}
+	forkExecutionID := forkCheckpoint.State.ExecutionID
 	if forkExecutionID == "" || forkExecutionID == sourceQuestion.ExecutionID {
 		t.Fatalf("fork execution id = %q, source = %q", forkExecutionID, sourceQuestion.ExecutionID)
 	}
@@ -105,7 +96,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil || clonedTool.SessionID != fork.ID || clonedTool.ExecutionID != forkExecutionID || clonedTool.Status != storage.ToolInvocationCompleted {
 		t.Fatalf("forked tool receipt = %#v, error=%v", clonedTool, err)
 	}
-	forkInputs, err := client.sessions.GraphResumeInputs(ctx, fork.ID, forkRunID)
+	forkInputs, err := client.sessions.ResumeInputs(ctx, fork.ID, forkRunID)
 	if err != nil || len(forkInputs) != 1 || string(forkInputs[0].Payload) != string(answer) {
 		t.Fatalf("forked continuation receipts = %#v, error=%v", forkInputs, err)
 	}

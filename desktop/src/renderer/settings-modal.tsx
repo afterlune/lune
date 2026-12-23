@@ -776,6 +776,19 @@ export function SettingsModal({
     await commitDocument(nextDoc, undefined, t('Default model updated.'))
   }
 
+  const subagentConfig = asObject(doc.extensions).subagent
+  const delegation = asObject(subagentConfig)
+  const childLimit = subagentConfig ? Number(delegation.maxChildrenPerAgent) || 4 : 0
+  const updateDelegation = (field: 'maxChildrenPerAgent' | 'maxDepth', value: number) => {
+    const extensions = { ...asObject(doc.extensions) }
+    const limits = { ...delegation, [field]: value }
+    if (field === 'maxChildrenPerAgent' && !value) delete extensions.subagent
+    else extensions.subagent = limits
+    const next = { ...doc, extensions }
+    setDoc(next)
+    setRawJSON(JSON.stringify(next, null, 2))
+  }
+
   const updateConfigField = (section: 'runtime' | 'attachments', field: string, value: number | boolean | '') => {
     const values = { ...asObject(doc[section]) }
     if (value === '' || value === 0) delete values[field]
@@ -2005,7 +2018,7 @@ export function SettingsModal({
                     {t(activeDelegation.configStale
                       ? 'The running Core has not applied the saved limits yet. Values below are currently active.'
                       : activeDelegation.enabled && activeDelegation.profiles > 0
-                        ? 'Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call delegate_team.'
+                        ? 'Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call subagent.'
                         : activeDelegation.profiles === 0
                           ? 'No model profiles are configured in this Core.'
                           : 'Delegation is disabled in the running Core because the child or depth limit is zero.')}
@@ -2030,17 +2043,17 @@ export function SettingsModal({
                       <input type="number" className={fieldInput} min={0} placeholder="0" value={Number(asObject(doc.runtime).contextWindow) || ''} onChange={(e) => updateConfigField('runtime', 'contextWindow', e.target.value ? Number(e.target.value) : '')} />
                     </label>
                     <label className={formFieldCls}>{t('Children per agent (0 = disabled)')}
-                      <input type="number" className={fieldInput} min={0} placeholder="0" value={Number(asObject(doc.runtime).maxTeamChildrenPerAgent) || ''} onChange={(e) => updateConfigField('runtime', 'maxTeamChildrenPerAgent', e.target.value ? Number(e.target.value) : '')} />
+                      <input type="number" className={fieldInput} min={0} placeholder="0" value={childLimit || ''} onChange={(e) => updateDelegation('maxChildrenPerAgent', Number(e.target.value))} />
                     </label>
                     <label className={formFieldCls}>{t('Delegation depth (0 = default: 2)')}
-                      <input type="number" className={fieldInput} min={0} placeholder="0" value={Number(asObject(doc.runtime).maxTeamDepth) || ''} onChange={(e) => updateConfigField('runtime', 'maxTeamDepth', e.target.value ? Number(e.target.value) : '')} />
+                      <input type="number" className={fieldInput} min={0} placeholder="0" disabled={!childLimit} value={Number(delegation.maxDepth) || ''} onChange={(e) => updateDelegation('maxDepth', Number(e.target.value))} />
                     </label>
                     <label className={formFieldCls}>{t('Command output max lines (0 = unlimited)')}
                       <input type="number" className={fieldInput} min={0} placeholder="0" value={Number(asObject(doc.runtime).commandOutputMaxLines) || ''} onChange={(e) => updateConfigField('runtime', 'commandOutputMaxLines', e.target.value ? Number(e.target.value) : '')} />
                     </label>
                   </div>
-                  {(Number(asObject(doc.runtime).maxTeamChildrenPerAgent) || 0) <= 0 &&
-                    ((Number(asObject(doc.runtime).maxParallelAgents) || 0) > 0 || (Number(asObject(doc.runtime).maxTeamDepth) || 0) > 0) && (
+                  {childLimit === 0 &&
+                    ((Number(asObject(doc.runtime).maxParallelAgents) || 0) > 0 || (Number(delegation.maxDepth) || 0) > 0) && (
                       <p className="m-0 text-[12px] leading-[1.45] text-ink-secondary">
                         {t('Set "Children per agent" above 0 (e.g. 4) to enable multi-agent delegation; 0 keeps delegation turned off.')}
                       </p>

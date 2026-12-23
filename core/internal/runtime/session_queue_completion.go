@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/storage"
 )
@@ -79,7 +79,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, status)
 	c.notifyEventHub(queued.SessionID)
 	if err := c.runtime.DeleteCompletedRunForSession(ctx, queued.SessionID); err != nil {
-		c.logger.Warn("delete completed graph checkpoint", "error", err)
+		c.logger.Warn("delete completed execution checkpoint", "error", err)
 	}
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, queued.SessionID); err != nil {
 		c.logger.Warn("delete completed tool invocation records", "error", err)
@@ -113,7 +113,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 	if err != nil {
 		return err
 	}
-	var conversation agentgraph.ConversationState
+	var conversation agentloop.ConversationState
 	if len(saved.AgentContext) != 0 {
 		if err := json.Unmarshal(saved.AgentContext, &conversation); err != nil {
 			return err

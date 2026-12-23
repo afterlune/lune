@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	core "github.com/afterlune/lune/core"
 	"github.com/coder/websocket"
 )
 
@@ -32,7 +31,7 @@ func TestWebTerminalEndpoint(t *testing.T) {
 		token: "term-secret",
 		entries: map[string]*webWorkspaceEntry{
 			wsID: {
-				workspace: core.Workspace{ID: wsID, Path: dir},
+				workspace: webWorkspace{ID: wsID, Path: dir},
 				info:      info,
 			},
 		},

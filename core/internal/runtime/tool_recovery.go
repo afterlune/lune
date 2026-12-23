@@ -13,6 +13,8 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
+var errToolNotStarted = errors.New("tool admission failed")
+
 var ErrToolInvocationPersistence = agentruntime.ErrToolInvocationPersistence
 
 // ErrToolRecoveryRetryNotAllowed is returned when a host tries to retry an
@@ -82,7 +84,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, CallID: call.CallID, Name: call.Name, Arguments: arguments,
 	})
 	if err != nil {
-		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
+		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w: %w", errToolNotStarted, ErrToolInvocationPersistence, err)
 	}
 	if created {
 		attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)

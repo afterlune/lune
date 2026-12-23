@@ -30,9 +30,8 @@ const (
 type BudgetReason string
 
 const (
-	BudgetMaxSteps       BudgetReason = "max_steps"
-	BudgetMaxInvocations BudgetReason = "max_invocations"
-	BudgetMaxTokens      BudgetReason = "max_tokens"
+	BudgetMaxSteps  BudgetReason = "max_steps"
+	BudgetMaxTokens BudgetReason = "max_tokens"
 )
 
 // UsagePurpose classifies a model request recorded in session usage history.
@@ -152,7 +151,7 @@ var (
 	ErrToolInvocationPersistence   = coreruntime.ErrToolInvocationPersistence
 	ErrToolRecoveryRetryNotAllowed = coreruntime.ErrToolRecoveryRetryNotAllowed
 	ErrLeaseLost                   = storage.ErrLeaseLost
-	ErrGraphUpgradeRequired        = storage.ErrGraphUpgradeRequired
+	ErrCheckpointUpgradeRequired   = storage.ErrCheckpointUpgradeRequired
 	ErrWorkspaceIdentityMismatch   = coreruntime.ErrWorkspaceIdentityMismatch
 	ErrWorkspaceBusy               = storage.ErrWorkspaceBusy
 )
@@ -172,7 +171,6 @@ type ResponseText = publicmodel.ResponseText
 type ResponseTextFormat = publicmodel.ResponseTextFormat
 type SessionApproval = publictool.SessionApproval
 type SessionStore = storage.SessionStore
-type GraphStore = storage.GraphStore
 type LeaseGuard = storage.LeaseGuard
 type Lease = storage.Lease
 type PermissionDecisionKind = publictool.PermissionDecisionKind
@@ -238,22 +236,23 @@ type Config struct {
 	// PrepareWorkspaceRebind validates and opens replacement resources without changing active state.
 	PrepareWorkspaceRebind func(context.Context) (WorkspaceRebind, error)
 	// WorkspaceCoordinator excludes task execution while workspace rebind is committing across instances.
-	WorkspaceCoordinator      WorkspaceCoordinator
-	StateDir                  string
-	ExclusiveState            bool
-	Logger                    *slog.Logger
-	ProjectConfig             *ProjectConfig
-	ModelConfig               *publicmodel.Config
-	MaxParallelAgents         int
-	ModelProviders            map[string]publicmodel.Provider
-	ProtocolAdapters          []publicmodel.ProtocolAdapter
-	Tools                     []publictool.Registration
-	CommandExecutor           publictool.CommandExecutor
-	Execution                 ExecutionOptions
-	PersonalInstructions      string
-	MaxConcurrentCallbacks    int
+	WorkspaceCoordinator   WorkspaceCoordinator
+	StateDir               string
+	ExclusiveState         bool
+	Logger                 *slog.Logger
+	ProjectConfig          *ProjectConfig
+	ModelConfig            *publicmodel.Config
+	MaxParallelAgents      int
+	ModelProviders         map[string]publicmodel.Provider
+	ProtocolAdapters       []publicmodel.ProtocolAdapter
+	Tools                  []publictool.Registration
+	CommandExecutor        publictool.CommandExecutor
+	Execution              ExecutionOptions
+	PersonalInstructions   string
+	MaxConcurrentCallbacks int
+	// SessionStore owns conversation data, execution checkpoints, tool receipts and replies.
+	// The default in-memory store is scoped to one Core instance.
 	SessionStore              storage.SessionStore
-	GraphStore                storage.GraphStore
 	LeaseGuard                storage.LeaseGuard
 	PermissionPolicy          publictool.PermissionPolicy
 	PermissionProvider        profiles.Provider
@@ -266,7 +265,6 @@ type Config struct {
 	ExtensionConfigValidators map[string]func(json.RawMessage) error
 	SessionSettingsResolver   SessionSettingsResolver
 	ShutdownHooks             []ext.ShutdownHook
-	GraphExtensions           []ext.GraphExtension
 	BeforeFinalizeHooks       []ext.BeforeFinalizeHook
 	TurnObservers             []ext.TurnObserver
 	ContextContributors       []ext.ContextContributor
@@ -629,6 +627,8 @@ type TaskInput struct {
 
 // TaskRequest submits a synchronous task run.
 type TaskRequest struct {
+	// PermissionLimit caps the session mode for this turn, including recovery.
+	PermissionLimit        PermissionMode
 	SessionID              string
 	Input                  TaskInput
 	Model                  string
@@ -717,11 +717,9 @@ type TaskState struct {
 type ExecutionOptions struct {
 	ModelMaxAttempts int           `json:"model_max_attempts,omitempty"`
 	MaxSteps         int           `json:"max_steps,omitempty"`
-	MaxInvocations   int           `json:"max_invocations,omitempty"`
 	MaxConcurrency   int           `json:"max_concurrency,omitempty"`
 	ModelTimeout     time.Duration `json:"model_timeout,omitempty"`
 	ToolTimeout      time.Duration `json:"tool_timeout,omitempty"`
-	JoinTimeout      time.Duration `json:"join_timeout,omitempty"`
 	TokenBudget      int64         `json:"token_budget,omitempty"`
 }
 

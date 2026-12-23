@@ -6,9 +6,9 @@
 
 [Run the recovery demo](#try-approval-recovery) · [Embed Core in Go](#quick-start) · [Examples](examples/)
 
-**An embeddable microkernel agent runtime built on `luneGraph` that can pause for human approval and resume after a restart.**
+**An embeddable microkernel agent runtime that can pause for human approval and resume after a restart.**
 
-`core` depends only on `github.com/afterlune/luneGraph` and the Go standard library, running a two-node execution loop (`model_request` ↔ `execute_tool`) with durable continuations (`tool_approval`, `model_recovery`, `external_wait`, `token_budget`), persist-first at-most-once tool execution, and extension slots/hooks. Model protocol adapters (`adapters/model`), persistent stores (`adapters/storage/{sqlite,postgres,redis}`), coding/sandbox/MCP/workflow/team extensions (`ext/*`), and the full coding runtime (`preset/coding`) live in separate workspace modules.
+`core` uses only the Go standard library and runs a native Think–Act–Observe–Repeat loop with durable continuations (`tool_approval`, `model_recovery`, `external_wait`, `token_budget`), persist-first at-most-once tool execution, and extension slots/hooks. Model protocol adapters (`adapters/model`), persistent stores (`adapters/storage/sqlite`), coding/sandbox/MCP/workflow/subagent extensions (`ext/*`), and the full coding runtime (`preset/coding`) live in separate workspace modules.
 
 Embed Lune Core in a Go application or connect from another language over [stdio or WebSocket](docs/runtime-protocol-v1.md). [Lune](../README.md) uses it for its terminal, Web, desktop, and A2A front ends.
 
@@ -95,7 +95,7 @@ func main() {
 }
 ```
 
-The host supplies `ProjectConfig` for model profiles, project runtime settings, and extension configurations. Provider credentials and model profiles live under `models`; kernel execution defaults live under `runtime`; attachment limits live under `attachments`; extension-owned settings live under `extensions` (for example `extensions.mcp`, `extensions.coding`, and `extensions.team`, decoded and validated by the corresponding extensions or `preset/coding`). `apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
+The host supplies `ProjectConfig` for model profiles, project runtime settings, and extension configurations. Provider credentials and model profiles live under `models`; kernel execution defaults live under `runtime`; attachment limits live under `attachments`; extension-owned settings live under `extensions` (for example `extensions.mcp`, `extensions.coding`, and `extensions.subagent`, decoded and validated by the corresponding extensions or `preset/coding`). `apiKey` is optional for compatible endpoints that do not require authentication; Core omits the authentication header when it is empty.
 
 ```json
 {

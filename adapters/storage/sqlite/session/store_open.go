@@ -100,6 +100,7 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		return nil, fmt.Errorf("unsupported session database schema version %d (expected %d)", version, currentSchemaVersion)
 	}
 	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS execution_checkpoints(run_id TEXT PRIMARY KEY,execution_id TEXT NOT NULL,revision INTEGER NOT NULL,payload BLOB NOT NULL) WITHOUT ROWID`,
 		`CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,
 			workspace TEXT NOT NULL,
@@ -180,7 +181,7 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 			created_at INTEGER NOT NULL,
 			PRIMARY KEY (session_id, namespace, doc_key, receipt_key)
 		)`,
-		`CREATE TABLE IF NOT EXISTS graph_resume_inputs (
+		`CREATE TABLE IF NOT EXISTS resume_inputs (
 			session_id TEXT NOT NULL,
 			run_id TEXT NOT NULL,
 			invocation_id TEXT NOT NULL,

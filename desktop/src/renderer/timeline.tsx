@@ -178,7 +178,7 @@ const TimelineHistory = memo(function TimelineHistory({
         if (entry.kind === 'tool_round') {
           const names = [...new Set(entry.calls.map((c) => c.name))].slice(0, 3).join(', ')
           const hasFailure = entry.calls.some((c) => c.failed)
-          const hasTeamCall = entry.calls.some((c) => c.name === 'delegate_team')
+          const hasSubagentCall = entry.calls.some((c) => c.name === 'subagent')
           return (
             <details
               className={cn(
@@ -192,7 +192,7 @@ const TimelineHistory = memo(function TimelineHistory({
                 <Terminal size={14} aria-hidden="true" />
                 <span>{t('Tool calls')}</span>
                 {names && <span className="tool-summary-names truncate font-mono text-[11.5px] text-ink-muted">{names}</span>}
-                {hasTeamCall && onInspectAgent && (
+                {hasSubagentCall && onInspectAgent && (
                   <button
                     type="button"
                     className="ml-2 inline-flex cursor-pointer items-center gap-1 rounded-[6px] border border-line bg-canvas px-2 py-[1px] font-sans text-[11px] font-medium text-ink-secondary hover:bg-hover hover:text-ink"

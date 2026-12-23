@@ -92,11 +92,9 @@ func toInternalExecutionOptions(o ExecutionOptions) coreruntime.ExecutionOptions
 	return coreruntime.ExecutionOptions{
 		ModelMaxAttempts: o.ModelMaxAttempts,
 		MaxSteps:         o.MaxSteps,
-		MaxInvocations:   o.MaxInvocations,
 		MaxConcurrency:   o.MaxConcurrency,
 		ModelTimeout:     o.ModelTimeout,
 		ToolTimeout:      o.ToolTimeout,
-		JoinTimeout:      o.JoinTimeout,
 		TokenBudget:      o.TokenBudget,
 	}
 }
@@ -105,11 +103,9 @@ func fromInternalExecutionOptions(o coreruntime.ExecutionOptions) ExecutionOptio
 	return ExecutionOptions{
 		ModelMaxAttempts: o.ModelMaxAttempts,
 		MaxSteps:         o.MaxSteps,
-		MaxInvocations:   o.MaxInvocations,
 		MaxConcurrency:   o.MaxConcurrency,
 		ModelTimeout:     o.ModelTimeout,
 		ToolTimeout:      o.ToolTimeout,
-		JoinTimeout:      o.JoinTimeout,
 		TokenBudget:      o.TokenBudget,
 	}
 }

@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/storage"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 func (c *Core) ForkSession(ctx context.Context, sessionID string) (Session, error) {
@@ -92,23 +90,10 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, fmt.Errorf("load paused task checkpoint: %w", err)
 	}
 	if sourceCheckpoint.Completed {
-		return Session{}, graph.ErrRunCompleted
+		return Session{}, errors.New("cannot fork a completed task")
 	}
-	var pending agentgraph.State
-	foundPending := false
-	for _, invocation := range sourceCheckpoint.Invocations {
-		switch invocation.Status {
-		case graph.InvocationEnded, graph.InvocationFailed, graph.InvocationJoined:
-			continue
-		default:
-			pending, foundPending = invocation.State, true
-			break
-		}
-		if foundPending {
-			break
-		}
-	}
-	if !foundPending || pending.ExecutionID == "" || pending.TaskSettingsVersion != agentgraph.CurrentTaskSettingsVersion {
+	pending := sourceCheckpoint.State
+	if pending.ExecutionID == "" || pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
 		return Session{}, errors.New("session does not contain a forkable paused task")
 	}
 	queuedTurns, err := c.sessions.QueuedTurns(ctx, sessionID)
@@ -160,38 +145,18 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	newRunID := c.runtime.CheckpointID(forkedSession.ID)
 	rollback := func(cause error) (Session, error) {
 		cause = errors.Join(cause, c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(forkCtx), newExecutionID))
-		if deleteErr := c.checkpoints.Delete(context.WithoutCancel(forkCtx), newRunID); deleteErr != nil && !errors.Is(deleteErr, checkpoint.ErrNotFound) {
+		if deleteErr := c.checkpoints.Delete(context.WithoutCancel(forkCtx), newRunID); deleteErr != nil && !errors.Is(deleteErr, storage.ErrNotFound) {
 			cause = errors.Join(cause, deleteErr)
 		}
 		cause = errors.Join(cause, c.sessions.DeleteToolInvocationsForSession(context.WithoutCancel(forkCtx), forkedSession.ID))
-		cause = errors.Join(cause, c.sessions.DeleteGraphResumeInputs(context.WithoutCancel(forkCtx), forkedSession.ID, newRunID))
+		cause = errors.Join(cause, c.sessions.DeleteResumeInputs(context.WithoutCancel(forkCtx), forkedSession.ID, newRunID))
 		if _, deleteErr := c.sessions.Delete(context.WithoutCancel(forkCtx), forkedSession.ID, c.workspace); deleteErr != nil {
 			cause = errors.Join(cause, deleteErr)
 		}
 		return Session{}, cause
 	}
-	profileID := pending.ModelProfile
-	if profileID == "" {
-		profileID = saved.Settings.ModelProfile
-	}
-	forkRuntime, _, err := c.configureRuntime(profileID, pending.ReasoningEffort, TaskState{SessionID: forkedSession.ID, Execution: coreExecutionOptions(pending.Execution)})
-	if err != nil {
-		return rollback(fmt.Errorf("prepare paused task fork: %w", err))
-	}
-	forkedCheckpoint, err := forkRuntime.Fork(ctx, newRunID, sourceCheckpoint)
-	if err != nil {
-		return rollback(fmt.Errorf("clone paused task checkpoint: %w", err))
-	}
-	for i := range forkedCheckpoint.Invocations {
-		state := agentgraph.RekeyForkState(forkedCheckpoint.Invocations[i].State, newRunID, newExecutionID)
-		state.Execution = pending.Execution
-		forkedCheckpoint.Invocations[i].State = state
-	}
-	if forkedCheckpoint.Final != nil {
-		state := agentgraph.RekeyForkState(*forkedCheckpoint.Final, newRunID, newExecutionID)
-		state.Execution = pending.Execution
-		forkedCheckpoint.Final = &state
-	}
+	forkedCheckpoint := sourceCheckpoint
+	forkedCheckpoint.State = agentloop.RekeyForkState(pending, newRunID, newExecutionID)
 	if err := c.checkpoints.Create(forkCtx, forkedCheckpoint); err != nil {
 		return rollback(fmt.Errorf("save forked task checkpoint: %w", err))
 	}

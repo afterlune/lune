@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/core/ext"
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -24,14 +24,14 @@ func (c *Core) hasPending(ctx context.Context, sessionID string) (bool, error) {
 }
 
 // CompactionResult describes one manual compaction pass for hosts.
-type CompactionResult = agentgraph.CompactionResult
+type CompactionResult = agentloop.CompactionResult
 
-func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.CompactionResult, error) {
+func (c *Core) Compact(ctx context.Context, sessionID string) (agentloop.CompactionResult, error) {
 	if c == nil || ctx == nil || sessionID == "" {
-		return agentgraph.CompactionResult{}, errors.New("core, context, and session id are required")
+		return agentloop.CompactionResult{}, errors.New("core, context, and session id are required")
 	}
 	started := time.Now()
-	var compacted agentgraph.CompactionResult
+	var compacted agentloop.CompactionResult
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
 		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID, ext.ExecutionRoleFromContext(ctx))
@@ -46,7 +46,7 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentgraph.Compac
 	return compacted, err
 }
 
-func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string) (agentgraph.CompactionResult, error) {
+func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string) (agentloop.CompactionResult, error) {
 
 	c.runtimeConfigMu.RLock()
 	defer c.runtimeConfigMu.RUnlock()
@@ -54,27 +54,27 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	closed := c.closed || c.closing
 	c.mu.RUnlock()
 	if closed {
-		return agentgraph.CompactionResult{}, errors.New("core is closed")
+		return agentloop.CompactionResult{}, errors.New("core is closed")
 	}
 	saved, err := c.getSession(ctx, sessionID)
 	if err != nil {
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
 	var transcript *model.ResponseInput
 	if len(saved.History) > 0 {
 		var decoded model.ResponseInput
 		if err := json.Unmarshal(saved.History, &decoded); err != nil {
-			return agentgraph.CompactionResult{}, err
+			return agentloop.CompactionResult{}, err
 		}
 		transcript = &decoded
 	}
 	snap := c.currentConfig()
 	if snap == nil || snap.models == nil {
-		return agentgraph.CompactionResult{}, errors.New("core configuration snapshot is unavailable")
+		return agentloop.CompactionResult{}, errors.New("core configuration snapshot is unavailable")
 	}
 	settings, err := c.normalizeSessionSettingsWithSnapshot(snap, saved.Settings)
 	if err != nil {
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
 	if c.settingsResolver != nil {
 		resolved, resolveErr := c.settingsResolver.ResolveTurnSettings(
@@ -83,25 +83,25 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		)
 		err = resolveErr
 		if err != nil {
-			return agentgraph.CompactionResult{}, err
+			return agentloop.CompactionResult{}, err
 		}
 		settings = resolved.SessionSettings
 	}
 	profile, _ := snap.models.Profile(settings.ModelProfile)
 	effective, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
 	if err != nil {
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
 	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
 	if !ok {
-		return agentgraph.CompactionResult{}, fmt.Errorf("provider %q is not configured", profile.Provider)
+		return agentloop.CompactionResult{}, fmt.Errorf("provider %q is not configured", profile.Provider)
 	}
 	contextKey := modelContextKey(profile.Provider, profile.Model, providerConfig)
 	modelContext, err := workingContext(saved, contextKey, transcript)
 	if err != nil {
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
-	compactOptions := agentgraph.TaskOptions{
+	compactOptions := agentloop.TaskOptions{
 		Execution:       agentExecutionOptions(snap.executionDefaults),
 		ReasoningEffort: settings.ReasoningEffort, Goal: effective.Goal,
 		ContextWindow: effective.ContextWindow, ReserveOutputTokens: effective.ReserveOutputTokens,
@@ -113,7 +113,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	}
 	taskID, err := c.beginManualCompaction(ctx, sessionID, settings, profile, compactOptions, saved)
 	if err != nil {
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
 	defer func() {
 		c.endTask(sessionID, taskID, nil)
@@ -128,15 +128,15 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	taskRuntime, _, err := c.configureRuntimeWithSnapshot(snap, settings.ModelProfile, settings.ReasoningEffort, taskState)
 	if err != nil {
 		c.finishTaskState(sessionID, TaskFailed, err)
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
 	if err := c.resetTaskUsage(ctx, sessionID); err != nil {
 		c.finishTaskState(sessionID, TaskFailed, err)
-		return agentgraph.CompactionResult{}, err
+		return agentloop.CompactionResult{}, err
 	}
 	if len(saved.AgentContext) > 0 {
 		if err := json.Unmarshal(saved.AgentContext, &compactOptions.Conversation); err != nil {
-			return agentgraph.CompactionResult{}, err
+			return agentloop.CompactionResult{}, err
 		}
 	}
 	taskRuntime.SetTaskOptions(compactOptions)
@@ -196,7 +196,7 @@ func (c *Core) saveHistoryUsage(ctx context.Context, sessionID string, runtime *
 	return c.setSessionConversation(ctx, sessionID, runtime.SessionHistory(), runtime.ModelContextHistory(), runtime.ContextKey(), runtime.ConversationState())
 }
 
-func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile model.ModelProfile, options agentgraph.TaskOptions, saved Session) (string, error) {
+func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile model.ModelProfile, options agentloop.TaskOptions, saved Session) (string, error) {
 	pending, err := c.hasPending(ctx, sessionID)
 	if err != nil {
 		return "", err

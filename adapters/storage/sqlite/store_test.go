@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/core/storage"
-	graph "github.com/afterlune/luneGraph"
 )
 
 func TestUnifiedLuneDBHostsSessionsDocumentsAndCheckpoints(t *testing.T) {
@@ -30,7 +29,7 @@ func TestUnifiedLuneDBHostsSessionsDocumentsAndCheckpoints(t *testing.T) {
 		}
 	}
 
-	// Verify session + document + graph tables all coexist in the same DB.
+	// Verify session + document + loop tables all coexist in the same DB.
 	tables := map[string]bool{}
 	rows, err := store.DB().QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table'`)
 	if err != nil {
@@ -45,13 +44,13 @@ func TestUnifiedLuneDBHostsSessionsDocumentsAndCheckpoints(t *testing.T) {
 		tables[name] = true
 	}
 	rows.Close()
-	for _, want := range []string{"sessions", "session_documents", "session_document_receipts", "tool_invocations", "checkpoints", "invocations", "groups"} {
+	for _, want := range []string{"sessions", "session_documents", "session_document_receipts", "tool_invocations", "execution_checkpoints"} {
 		if !tables[want] {
 			t.Fatalf("missing table %q in unified %s; got %v", want, DatabaseFile, tables)
 		}
 	}
 
-	// SessionStore + DocumentStore + LeaseGuard + GraphStore all work over shared DB.
+	// SessionStore + DocumentStore + LeaseGuard + CheckpointStore all work over shared DB.
 	sess := store.Session()
 	if err := sess.Create(ctx, storage.Snapshot{ID: "s1", Workspace: "ws", Data: json.RawMessage(`{"title":"unified"}`)}); err != nil {
 		t.Fatal(err)
@@ -69,15 +68,11 @@ func TestUnifiedLuneDBHostsSessionsDocumentsAndCheckpoints(t *testing.T) {
 	if err := lease.Release(ctx); err != nil {
 		t.Fatalf("lease.Release: %v", err)
 	}
-	gs := store.Graph()
-	if err := gs.Create(ctx, graph.Checkpoint[json.RawMessage]{
-		FormatVersion: graph.CheckpointFormatVersion,
-		RunID:         "run-1", DefinitionID: "lune-v4", Revision: 1,
-	}); err != nil {
-		t.Fatalf("graph Create: %v", err)
+	if err := sess.SaveCheckpoint(ctx, storage.Checkpoint{RunID: "run-1", ExecutionID: "exec", Revision: 1, Payload: json.RawMessage("{}")}, nil); err != nil {
+		t.Fatal(err)
 	}
-	loaded, err := gs.Load(ctx, "run-1")
+	loaded, err := sess.LoadCheckpoint(ctx, "run-1")
 	if err != nil || loaded.RunID != "run-1" {
-		t.Fatalf("graph Load: %+v, %v", loaded.Header(), err)
+		t.Fatalf("loop Load: %+v, %v", loaded, err)
 	}
 }

@@ -656,7 +656,7 @@
   "Active Core delegation": "当前 Core 委派状态",
   "Children per agent": "每个智能体的子任务数",
   "Delegation depth": "委派深度",
-  "Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call delegate_team.": "当前运行的 Core 已启用委派。若没有显示子智能体，模型可能没有调用 delegate_team。",
+  "Delegation is available in the running Core. If no subagents appear, the model may have chosen not to call subagent.": "当前运行的 Core 已启用委派。若没有显示子智能体，模型可能没有调用 subagent。",
   "Delegation is disabled in the running Core because the child or depth limit is zero.": "当前运行的 Core 的子任务数或委派深度为零，委派已关闭。",
   "Disabled in Core": "Core 已关闭委派",
   "Enabled in Core": "Core 已启用",

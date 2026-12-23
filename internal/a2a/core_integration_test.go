@@ -75,7 +75,6 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 		}
 		openCfg := cfg
 		openCfg.SessionStore = sqlStore.Session()
-		openCfg.GraphStore = sqlStore.Graph()
 		openCfg.LeaseGuard = sqlStore
 		openCfg.ShutdownHooks = []ext.ShutdownHook{sqlStore.ShutdownHook()}
 		client, err := core.New(openCfg)

@@ -65,7 +65,7 @@ func TestEmbeddedRuntimeApprovesHostToolAndReopensResult(t *testing.T) {
 	provider := &hostProvider{}
 	config := runtime.Config{
 		Workspace: workspace, StateDir: stateDir,
-		SessionStore: memory.NewSessionStore(), GraphStore: memory.NewGraphStore(),
+		SessionStore:   memory.NewSessionStore(),
 		ModelProviders: map[string]model.Provider{"host": provider},
 		ModelConfig: &model.Config{
 			DefaultProfile: "test", Profiles: map[string]model.ModelProfile{"test": {Provider: "host", Model: "test"}},

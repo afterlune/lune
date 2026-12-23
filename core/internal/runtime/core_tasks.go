@@ -8,7 +8,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
@@ -185,11 +185,11 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 			return json.Marshal(saved)
 		}
 	}
-	payload, err := json.Marshal(agentgraph.ToolApprovalResponse{Decision: decision})
+	payload, err := json.Marshal(agentloop.ToolApprovalResponse{Decision: decision})
 	if err != nil {
 		return err
 	}
-	input := storage.GraphResumeInput{
+	input := storage.ResumeInput{
 		RunID:        target.RunID,
 		InvocationID: target.InvocationID,
 		CallID:       target.CallID,
@@ -211,7 +211,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	return nil
 }
 
-func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, settings SessionSettings, profile model.ModelProfile, modelName string, taskOptions agentgraph.TaskOptions, expectedUpdatedAt time.Time, cancel context.CancelFunc) (string, error) {
+func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, settings SessionSettings, profile model.ModelProfile, modelName string, taskOptions agentloop.TaskOptions, expectedUpdatedAt time.Time, cancel context.CancelFunc) (string, error) {
 	if ctx == nil {
 		return "", errors.New("context is nil")
 	}
@@ -321,7 +321,7 @@ func (c *Core) finishTaskState(sessionID string, status TaskStatus, err error) {
 	if state.QueueID != "" {
 		if status != TaskPaused {
 			// The queue worker commits terminal state, result, conversation, and
-			// event together after the graph has produced a durable checkpoint.
+			// event together after the loop has produced a durable checkpoint.
 			return
 		}
 		persistErr := c.persistQueuedEvent(ctx, event, func(payload json.RawMessage) (int64, error) {

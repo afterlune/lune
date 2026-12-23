@@ -12,7 +12,7 @@ import (
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/mcp"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	"github.com/afterlune/lune/ext/workflow/askuser"
 	"github.com/afterlune/lune/ext/workflow/plan"
 )
@@ -272,9 +272,9 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		}
 		settings.Extensions = current.Settings.Extensions
 		if settings.ModelProfile != "" && settings.ModelProfile != current.Settings.ModelProfile {
-			if orch, orchErr := team.OrchestratorFromSession(settings); orchErr == nil && orch.Enabled {
+			if orch, orchErr := subagent.OrchestratorFromSession(settings); orchErr == nil && orch.Enabled {
 				orch.Enabled = false
-				_ = team.SetOrchestratorOnSession(&settings, orch)
+				_ = subagent.SetOrchestratorOnSession(&settings, orch)
 			}
 		}
 		if params.Settings.PermissionMode == nil {
@@ -475,22 +475,6 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 				Err:         params.Error,
 			})
 		})
-	case "subagentDispatch.complete":
-		var params struct {
-			SessionID  string              `json:"sessionId"`
-			DispatchID string              `json:"dispatchId"`
-			Results    []team.MemberResult `json:"results"`
-		}
-		if err := c.readParams(raw, &params); err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.DispatchID) == "" {
-			return nil, &rpcError{Code: -32602, Message: "sessionId and dispatchId are required"}
-		}
-		if err := team.CompleteAsyncDispatch(c.ctx, c.server.core, params.SessionID, params.DispatchID, params.Results); err != nil {
-			return nil, applicationError(err)
-		}
-		return map[string]bool{"completed": true}, nil
 	case "runtime.subscribe":
 		return c.subscribe(raw)
 	case "runtime.unsubscribe":

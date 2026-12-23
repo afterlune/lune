@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 )
 
@@ -85,4 +85,4 @@ func TestUsageTrackingRequesterKeepsReservationWithoutCertainUsage(t *testing.T)
 	}
 }
 
-var _ agentgraph.Requester = (*tokenBudgetProbeRequester)(nil)
+var _ agentloop.Requester = (*tokenBudgetProbeRequester)(nil)

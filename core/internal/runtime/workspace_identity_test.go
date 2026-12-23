@@ -69,7 +69,6 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 	ws := "logical://workspace/alpha"
 	stateDir := t.TempDir()
 	sessions := storageMemory.NewSessionStore()
-	graphs := storageMemory.NewGraphStore()
 
 	workspaceID := &dynamicWorkspaceIdentity{id: "opaque-id-1"}
 	var prepared []*testWorkspaceRebind
@@ -78,7 +77,6 @@ func TestWorkspaceIdentityMismatchBlocksAndRebindClearsAuthorizations(t *testing
 		t.Helper()
 		cfg := runtimeTestConfig(ws, stateDir, &scriptedHostProvider{})
 		cfg.SessionStore = sessions
-		cfg.GraphStore = graphs
 		cfg.WorkspaceIdentityResolver = workspaceID.Resolve
 		cfg.PrepareWorkspaceRebind = func(context.Context) (storage.WorkspaceRebind, error) {
 			id, _ := workspaceID.Resolve()
@@ -280,10 +278,8 @@ func TestWorkspaceRebindLeavesOtherSessionsInspectableAndCleanable(t *testing.T)
 	ctx := context.Background()
 	workspaceID := &dynamicWorkspaceIdentity{id: "opaque-id-1"}
 	sessions := storageMemory.NewSessionStore()
-	graphs := storageMemory.NewGraphStore()
 	cfg := runtimeTestConfig("logical://workspace/queued-rebind", t.TempDir(), &scriptedHostProvider{})
 	cfg.SessionStore = sessions
-	cfg.GraphStore = graphs
 	cfg.WorkspaceIdentityResolver = workspaceID.Resolve
 	client, err := newRuntimeTestCore(cfg)
 	if err != nil {
@@ -359,7 +355,6 @@ func TestWorkspaceRebindAbortsPreparedBindingWhenPersistFails(t *testing.T) {
 	prepared := &testWorkspaceRebind{identity: "id-2"}
 	cfg := runtimeTestConfig("logical://workspace/rebind", t.TempDir(), &scriptedHostProvider{})
 	cfg.SessionStore = sessions
-	cfg.GraphStore = storageMemory.NewGraphStore()
 	cfg.WorkspaceIdentityResolver = workspaceID.Resolve
 	cfg.PrepareWorkspaceRebind = func(context.Context) (storage.WorkspaceRebind, error) {
 		return prepared, nil

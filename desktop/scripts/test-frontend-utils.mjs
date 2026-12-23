@@ -15,7 +15,7 @@ import {
   saveLastSessionSettings,
   sessionDefaultsScopeKey,
 } from '../src/renderer/session-defaults.ts'
-import { deriveAgentSnapshots, parseDelegateTeamHistory } from '../src/renderer/agent-state.ts'
+import { deriveAgentSnapshots, parseSubagentHistory } from '../src/renderer/agent-state.ts'
 import { restoreHistoryAttachments } from '../src/renderer/attachments.ts'
 
 test('providerOriginsDiffer ignores paths and default ports but detects scheme/host/port changes', () => {
@@ -88,7 +88,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
         request_id: 'r2',
         available: true,
         agent_id: 'worker-1',
-        purpose: 'team',
+        purpose: 'subagent',
         usage: { input_tokens: 60_000, output_tokens: 2_000, total_tokens: 62_000 },
       },
     ],
@@ -107,7 +107,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
     cursor: 10,
     requestId: 'r3',
     agentId: 'worker-2',
-    usagePurpose: 'team',
+    usagePurpose: 'subagent',
     usage: {
       input_tokens: 90_000,
       input_tokens_details: { cached_tokens: 80_000 },
@@ -197,7 +197,7 @@ test('session-defaults handles scoped memory, explicit Auto override, and delete
   assert.equal(resolved.nextSettings.reasoningEffort, 'max')
 })
 
-test('parseDelegateTeamHistory & deriveAgentSnapshots aggregate live + historical subagents and usage', () => {
+test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical subagents and usage', () => {
   const timeline = [
     { kind: 'message', id: 'u1', role: 'user', text: 'Inspect codebase in parallel' },
     {
@@ -206,35 +206,26 @@ test('parseDelegateTeamHistory & deriveAgentSnapshots aggregate live + historica
       calls: [
         {
           callId: 'c1',
-          name: 'delegate_team',
-          arguments: JSON.stringify({
-            tasks: [
-              { id: 'research', model: 'flash', task: 'Read backend handlers' },
-              { id: 'review', model: 'pro', task: 'Check permission checks' },
-            ],
-          }),
-          output: [
-            'Team results:',
-            '',
-            '## research (model flash)',
-            'Context: task-only',
-            'Found 3 HTTP routes.',
-            '',
-            '## review (model pro)',
-            'Context: forked',
-            'Failed: request timed out',
-            'Delegation remaining for this agent: 2; maximum depth: 2.',
-          ].join('\n'),
+          name: 'subagent',
+          arguments: JSON.stringify({ model: 'flash', task: 'Read backend handlers' }),
+          output: JSON.stringify({ id: 'research', model: 'flash', mode: 'task', text: 'Found 3 HTTP routes.' }),
+        },
+        {
+          callId: 'review',
+          name: 'subagent',
+          arguments: JSON.stringify({ mode: 'fork', model: 'pro', task: 'Check permission checks' }),
+          output: 'request timed out',
+          failed: true,
         },
       ],
     },
   ]
 
-  const parsed = parseDelegateTeamHistory(timeline)
+  const parsed = parseSubagentHistory(timeline)
   assert.equal(parsed.length, 2)
   assert.equal(parsed[0].id, 'lead/research')
   assert.equal(parsed[0].status, 'completed')
-  assert.equal(parsed[0].contextMode, 'task-only')
+  assert.equal(parsed[0].contextMode, 'task')
   assert.equal(parsed[0].outputText, 'Found 3 HTTP routes.')
   assert.equal(parsed[1].id, 'lead/review')
   assert.equal(parsed[1].status, 'failed')
@@ -269,7 +260,7 @@ test('parseDelegateTeamHistory & deriveAgentSnapshots aggregate live + historica
     cursor: 20,
     requestId: 'sub-1',
     agentId: 'lead/research',
-    usagePurpose: 'team',
+    usagePurpose: 'subagent',
     modelProfile: 'flash',
     contextWindow: 128_000,
     usage: { input_tokens: 32_000, input_tokens_details: { cached_tokens: 16_000 }, output_tokens: 1_200, total_tokens: 33_200 },

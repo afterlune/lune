@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
+	core "github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/internal/ptyterm"
 	"github.com/afterlune/lune/internal/settings"
-	core "github.com/afterlune/lune/core"
 )
 
 func TestLocalWebAdmission(t *testing.T) {
@@ -75,8 +75,8 @@ func TestClosingWorkspaceOnlyClosesItsTerminals(t *testing.T) {
 	second := &workspaceTerminalStub{}
 	workspaces := &webWorkspaces{
 		entries: map[string]*webWorkspaceEntry{
-			"first":  {workspace: core.Workspace{ID: "first"}},
-			"second": {workspace: core.Workspace{ID: "second"}},
+			"first":  {workspace: webWorkspace{ID: "first"}},
+			"second": {workspace: webWorkspace{ID: "second"}},
 		},
 	}
 	if !workspaces.trackTerminal(first, "first", true) || !workspaces.trackTerminal(second, "second", true) {
@@ -233,7 +233,8 @@ func TestWebHostTLSAndSQLiteEndpoints(t *testing.T) {
 		t.Fatalf("config/get before runtime update = %d %s", configRes.Code, configRes.Body.String())
 	}
 	beforeHotReloadCore := ws.entries[oldWorkspaceID].core
-	configView.Document["runtime"] = map[string]any{"maxParallelAgents": 6, "maxTeamChildrenPerAgent": 3, "maxTeamDepth": 2}
+	configView.Document["runtime"] = map[string]any{"maxParallelAgents": 6}
+	configView.Document["extensions"] = map[string]any{"subagent": map[string]any{"maxChildrenPerAgent": 3, "maxDepth": 2}}
 	runtimeSave := post("/_lune/config/save", map[string]any{
 		"scope":    "",
 		"document": configView.Document,

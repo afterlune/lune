@@ -47,7 +47,7 @@ func consumeInjectedFailure(counter *atomic.Int32) bool {
 	}
 }
 
-func (s *faultySessionStore) AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input storage.GraphResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
+func (s *faultySessionStore) AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input storage.ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
 	if consumeInjectedFailure(&s.approvalFailures) {
 		return false, errors.New("injected approval persistence failure")
 	}

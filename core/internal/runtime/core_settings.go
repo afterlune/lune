@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	projectconfig "github.com/afterlune/lune/core/internal/config"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
@@ -19,18 +19,18 @@ import (
 
 type PermissionMode string
 
-func agentExecutionOptions(options ExecutionOptions) agentgraph.ExecutionOptions {
-	return agentgraph.ExecutionOptions{
-		ModelMaxAttempts: options.ModelMaxAttempts, MaxSteps: options.MaxSteps, MaxInvocations: options.MaxInvocations, MaxConcurrency: options.MaxConcurrency,
-		ModelTimeout: options.ModelTimeout, ToolTimeout: options.ToolTimeout, JoinTimeout: options.JoinTimeout,
+func agentExecutionOptions(options ExecutionOptions) agentloop.ExecutionOptions {
+	return agentloop.ExecutionOptions{
+		ModelMaxAttempts: options.ModelMaxAttempts, MaxSteps: options.MaxSteps, MaxConcurrency: options.MaxConcurrency,
+		ModelTimeout: options.ModelTimeout, ToolTimeout: options.ToolTimeout,
 		TokenBudget: options.TokenBudget,
 	}
 }
 
-func coreExecutionOptions(options agentgraph.ExecutionOptions) ExecutionOptions {
+func coreExecutionOptions(options agentloop.ExecutionOptions) ExecutionOptions {
 	return ExecutionOptions{
-		ModelMaxAttempts: options.ModelMaxAttempts, MaxSteps: options.MaxSteps, MaxInvocations: options.MaxInvocations, MaxConcurrency: options.MaxConcurrency,
-		ModelTimeout: options.ModelTimeout, ToolTimeout: options.ToolTimeout, JoinTimeout: options.JoinTimeout,
+		ModelMaxAttempts: options.ModelMaxAttempts, MaxSteps: options.MaxSteps, MaxConcurrency: options.MaxConcurrency,
+		ModelTimeout: options.ModelTimeout, ToolTimeout: options.ToolTimeout,
 		TokenBudget: options.TokenBudget,
 	}
 }
@@ -438,15 +438,15 @@ func resolveTaskSettingsFromDefaults(effective taskSettings, settings SessionSet
 	return effective, nil
 }
 
-func taskOptionsFromState(state agentgraph.State) agentgraph.TaskOptions {
-	return agentgraph.TaskOptions{
+func taskOptionsFromState(state agentloop.State) agentloop.TaskOptions {
+	return agentloop.TaskOptions{
 		Conversation:  state.ConversationState(),
 		ExecutionID:   state.ExecutionID,
 		MaxToolRounds: state.MaxToolRounds, Model: state.ModelOverride, ReasoningEffort: state.ReasoningEffort,
 		FastMode: state.FastMode,
 		Goal:     state.Goal, PersonalInstructions: state.PersonalInstructions,
 		ProjectInstructionsReady: state.ProjectInstructionsReady,
-		ProjectInstructions:      append([]agentgraph.ProjectInstruction(nil), state.ProjectInstructions...),
+		ProjectInstructions:      append([]agentloop.ProjectInstruction(nil), state.ProjectInstructions...),
 		ContextWindow:            state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
 		AutoCompact: state.AutoCompact, AutoCompactThreshold: state.AutoCompactThreshold,
 		LastInputTokens:    state.LastInputTokens,
@@ -498,10 +498,10 @@ func clonePublicResponseText(src *publicmodel.ResponseText) *publicmodel.Respons
 }
 
 func validateExecutionOptions(options ExecutionOptions) error {
-	if options.ModelMaxAttempts < 0 || options.MaxSteps < 0 || options.MaxInvocations < 0 || options.MaxConcurrency < 0 || options.TokenBudget < 0 {
+	if options.ModelMaxAttempts < 0 || options.MaxSteps < 0 || options.MaxConcurrency < 0 || options.TokenBudget < 0 {
 		return errors.New("execution limits must not be negative")
 	}
-	if options.ModelTimeout < 0 || options.ToolTimeout < 0 || options.JoinTimeout < 0 {
+	if options.ModelTimeout < 0 || options.ToolTimeout < 0 {
 		return errors.New("execution timeouts must not be negative")
 	}
 	return nil
@@ -533,9 +533,6 @@ func mergeExecutionOptions(defaults, overrides ExecutionOptions) ExecutionOption
 	if overrides.MaxSteps != 0 {
 		defaults.MaxSteps = overrides.MaxSteps
 	}
-	if overrides.MaxInvocations != 0 {
-		defaults.MaxInvocations = overrides.MaxInvocations
-	}
 	if overrides.MaxConcurrency != 0 {
 		defaults.MaxConcurrency = overrides.MaxConcurrency
 	}
@@ -545,21 +542,14 @@ func mergeExecutionOptions(defaults, overrides ExecutionOptions) ExecutionOption
 	if overrides.ToolTimeout != 0 {
 		defaults.ToolTimeout = overrides.ToolTimeout
 	}
-	if overrides.JoinTimeout != 0 {
-		defaults.JoinTimeout = overrides.JoinTimeout
-	}
 	if overrides.TokenBudget != 0 {
 		defaults.TokenBudget = overrides.TokenBudget
 	}
 	return defaults
 }
 
-func mergeTeamExecutionDefaults(_, options ExecutionOptions) ExecutionOptions {
-	return options
-}
-
 func checkpointSettingsVersionError(version int) error {
-	return fmt.Errorf("cannot resume task checkpoint with task settings version %d (current version %d); discard it and start a new task", version, agentgraph.CurrentTaskSettingsVersion)
+	return fmt.Errorf("cannot resume task checkpoint with task settings version %d (current version %d); discard it and start a new task", version, agentloop.CurrentTaskSettingsVersion)
 }
 
 func (c *Core) PermissionMode() PermissionMode {

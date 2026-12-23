@@ -18,7 +18,6 @@ func TestSessionApprovalPersistenceAndForkIsolation(t *testing.T) {
 	config := Config{
 		Workspace: workspace, StateDir: stateDir,
 		SessionStore: storageMemory.NewSessionStore(),
-		GraphStore:   storageMemory.NewGraphStore(),
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
 			Profiles:       map[string]publicmodel.ModelProfile{"host": {Provider: "host", Model: "test-model"}},

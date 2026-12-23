@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
 )
@@ -33,7 +33,7 @@ type taskRunSetup struct {
 	settings       SessionSettings
 	profile        model.ModelProfile
 	effectiveModel string
-	taskOptions    agentgraph.TaskOptions
+	taskOptions    agentloop.TaskOptions
 	transcript     *model.ResponseInput
 	modelContext   *model.ResponseInput
 	contextKey     string
@@ -53,7 +53,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		return taskRunSetup{}, err
 	}
 	settings := saved.Settings
-	var pendingState agentgraph.State
+	var pendingState agentloop.State
 	enforceBudget := false
 	var turnExtensions map[string]json.RawMessage
 	if request.resume {
@@ -65,7 +65,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		if !ok {
 			return taskRunSetup{}, errors.New("no paused task exists in this session")
 		}
-		if pendingState.TaskSettingsVersion != agentgraph.CurrentTaskSettingsVersion {
+		if pendingState.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
 			return taskRunSetup{}, checkpointSettingsVersionError(pendingState.TaskSettingsVersion)
 		}
 		if pendingState.ModelProfile != "" {
@@ -110,7 +110,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		return taskRunSetup{}, err
 	}
 	profile, _ = snap.models.Profile(settings.ModelProfile)
-	var taskOptions agentgraph.TaskOptions
+	var taskOptions agentloop.TaskOptions
 	if request.resume {
 		taskOptions = taskOptionsFromState(pendingState)
 		if taskOptions.PermissionOverride == "" {
@@ -131,7 +131,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			taskOptions.PermissionOverride = string(capped)
 		}
 		if request.executionOverride {
-			taskOptions.Execution = agentExecutionOptions(mergeTeamExecutionDefaults(snap.executionDefaults, request.executionOptions))
+			taskOptions.Execution = agentExecutionOptions(request.executionOptions)
 		}
 		request.maxRounds = taskOptions.MaxToolRounds
 	} else {
@@ -139,7 +139,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		if resolveErr != nil {
 			return taskRunSetup{}, resolveErr
 		}
-		taskOptions = agentgraph.TaskOptions{
+		taskOptions = agentloop.TaskOptions{
 			MaxToolRounds: request.maxRounds, ReasoningEffort: settings.ReasoningEffort,
 			FastMode: settings.FastMode,
 			Model:    request.modelOverride, PersonalInstructions: snap.personalInstructions,
@@ -212,7 +212,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 // checkContextBudget refuses to start a task whose inherited history already
 // exceeds the resolved usable window when automatic compaction is off, so a
 // role or profile handoff never silently sends an over-budget request.
-func checkContextBudget(options agentgraph.TaskOptions, transcript *model.ResponseInput) error {
+func checkContextBudget(options agentloop.TaskOptions, transcript *model.ResponseInput) error {
 	if options.ContextWindow <= 0 || options.AutoCompact {
 		return nil
 	}

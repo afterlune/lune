@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	workflowplan "github.com/afterlune/lune/ext/workflow/plan"
 )
 
@@ -28,24 +28,24 @@ func loadTUITestProject(t *testing.T, workspace string) *core.ProjectConfig {
 }
 
 type testTurnResolver struct {
-	team.OrchestratorResolver
+	subagent.OrchestratorResolver
 }
 
 func (testTurnResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
 	if err := workflowplan.ValidateSessionExtensions(settings.Extensions); err != nil {
 		return err
 	}
-	teamSettings := settings
+	subagentSettings := settings
 	if len(settings.Extensions) > 0 {
-		teamSettings.Extensions = maps.Clone(settings.Extensions)
-		delete(teamSettings.Extensions, workflowplan.ExtensionKey)
+		subagentSettings.Extensions = maps.Clone(settings.Extensions)
+		delete(subagentSettings.Extensions, workflowplan.ExtensionKey)
 	}
-	return (team.OrchestratorResolver{}).ValidateSessionSettings(teamSettings, defaults, profiles)
+	return (subagent.OrchestratorResolver{}).ValidateSessionSettings(subagentSettings, defaults, profiles)
 }
 
 func (testTurnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
 	if workflowplan.IsActive(intent.Extensions) && intent.ExecutionRole == "" {
 		intent.ExecutionRole = "planning"
 	}
-	return (team.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
+	return (subagent.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
 }

@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	storageMemory "github.com/afterlune/lune/core/storage/memory"
 	publicmodel "github.com/afterlune/lune/core/model"
+	storageMemory "github.com/afterlune/lune/core/storage/memory"
 )
 
 type executionBudgetProvider struct {
@@ -329,7 +329,7 @@ func TestConcurrentAgentsShareExecutionTokenReservations(t *testing.T) {
 }
 
 func TestOlderCheckpointKeepsItsVersionAndUnlimitedTokenBudget(t *testing.T) {
-	var state agentgraph.State
+	var state agentloop.State
 	if err := json.Unmarshal([]byte(`{"task_settings_version":9,"execution":{"max_steps":3}}`), &state); err != nil {
 		t.Fatal(err)
 	}

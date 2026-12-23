@@ -6,25 +6,23 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
 	"github.com/afterlune/lune/core/internal/agentruntime"
 	"github.com/afterlune/lune/core/internal/model"
-	graph "github.com/afterlune/luneGraph"
 )
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.
 type runOutcome struct {
-	Status             TaskStatus
-	Response           json.RawMessage
-	History            json.RawMessage
-	ModelContext       json.RawMessage
-	ContextKey         string
-	AgentContext       json.RawMessage
-	BudgetReason       BudgetReason
-	Approvals          []ApprovalRequest
-	ExternalWaits      []ExternalWaitInfo
-	ModelFailure       *ModelFailure
-	Err                error
+	Status        TaskStatus
+	Response      json.RawMessage
+	History       json.RawMessage
+	ModelContext  json.RawMessage
+	ContextKey    string
+	AgentContext  json.RawMessage
+	BudgetReason  BudgetReason
+	Approvals     []ApprovalRequest
+	ExternalWaits []ExternalWaitInfo
+	ModelFailure  *ModelFailure
+	Err           error
 }
 
 func failedRun(err error) runOutcome {
@@ -39,11 +37,11 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 	explicitlyInterrupted := c.beginTaskFinish(executionID)
 
 	err := runErr
-	pausedByGraph := errors.Is(err, ErrTaskPaused)
-	graphCancelled := errors.Is(err, agentruntime.ErrExecutionCancelled)
+	paused := errors.Is(err, ErrTaskPaused)
+	cancelled := errors.Is(err, agentruntime.ErrExecutionCancelled)
 	var approvals []ApprovalRequest
 	var externalWaits []ExternalWaitInfo
-	if pausedByGraph && !explicitlyInterrupted {
+	if paused && !explicitlyInterrupted {
 		durableApprovals, approvalErr := taskRuntime.PendingToolApprovals(ctx, sessionID)
 		if approvalErr != nil {
 			err = errors.Join(err, approvalErr)
@@ -74,7 +72,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 	status := TaskCompleted
 	if explicitlyInterrupted {
 		status = TaskCancelled
-	} else if pausedByGraph || graphCancelled {
+	} else if paused || cancelled {
 		status = TaskPaused
 	} else if err != nil {
 		status = TaskFailed
@@ -82,12 +80,12 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 			status = TaskPaused
 		}
 	} else if response == nil && ctx.Err() != nil {
-		// A cancelled graph can return no response and no error. Preserve its
+		// A cancelled loop can return no response and no error. Preserve its
 		// checkpoint instead of reporting a completed turn with no response.
 		status = TaskPaused
 		err = ctx.Err()
 	}
-	if !explicitlyInterrupted {
+	if !explicitlyInterrupted && !errors.Is(err, errToolNotStarted) {
 		if pending, pendingErr := c.hasPending(ctx, sessionID); pendingErr == nil && pending && status != TaskCompleted {
 			status = TaskPaused
 		}
@@ -96,18 +94,6 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, execut
 		status = TaskFailed
 		err = errors.Join(err, errors.New("agent task completed without a response"))
 	}
-	c.mu.Lock()
-	if execution := taskRuntime.Execution(); execution != nil {
-		if c.liveExecutions == nil {
-			c.liveExecutions = make(map[string]*graph.Execution[agentgraph.State])
-		}
-		if status == TaskPaused {
-			c.liveExecutions[taskRuntime.RunID()] = execution
-		} else {
-			delete(c.liveExecutions, taskRuntime.RunID())
-		}
-	}
-	c.mu.Unlock()
 	outcome := runOutcome{Status: status, Response: encoded, Err: err, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
 	if status != TaskCompleted {
 		outcome.Response = nil

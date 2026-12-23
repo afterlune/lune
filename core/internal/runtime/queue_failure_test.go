@@ -56,7 +56,6 @@ func TestFailedOutcomeCommitStopsDrainUntilSessionReopens(t *testing.T) {
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	cfg := runtimeTestConfig(workspace, stateDir, p)
 	cfg.SessionStore = fs
-	cfg.GraphStore = storageMemory.NewGraphStore()
 	client, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

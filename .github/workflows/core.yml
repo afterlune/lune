@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
-          cache-dependency-path: core/go.sum
+          cache-dependency-path: core/go.mod
       - run: go vet ./...
       - name: Verify approval recovery across restarts
         shell: bash
@@ -36,6 +36,6 @@ jobs:
         run: go test -race -trimpath ./... -count=1 -p 1
       - name: Race-check runtime and tool lifecycle
         if: runner.os == 'Linux'
-        run: go test -race -trimpath -p 1 ./internal/runtime ./internal/tool ./internal/agentgraph ./storage/memory
+        run: go test -race -trimpath -p 1 ./internal/runtime ./internal/tool ./internal/agentloop ./storage/memory
       - name: Scan Go vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

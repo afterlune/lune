@@ -11,8 +11,8 @@ import (
 	"time"
 
 	core "github.com/afterlune/lune/core"
-	"github.com/afterlune/lune/ext/mcp"
 	publictool "github.com/afterlune/lune/core/tool"
+	"github.com/afterlune/lune/ext/mcp"
 	"github.com/afterlune/lune/internal/assistanttext"
 	"github.com/afterlune/lune/internal/mcpnotice"
 	"github.com/afterlune/lune/internal/terminaltext"
@@ -110,6 +110,12 @@ func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, exec
 				pendingKey = nil
 			}
 			switch event.Kind {
+			case core.EventTaskFinished:
+				// Leave subsequent goal turns on the shared stream for the outer loop.
+				// A paused turn may still publish an approval request.
+				if event.Status == core.TaskCompleted && event.ExecutionID == executionID {
+					events = nil
+				}
 			case core.EventRuntimeStreamFailed:
 				reason := cleanCLIInlineText(event.Err)
 				if reason == "" {

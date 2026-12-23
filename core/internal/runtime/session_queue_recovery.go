@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/storage"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 func (c *Core) recoverSession(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
@@ -78,14 +77,14 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 		return TurnSubmission{}, nil, errors.New("no paused task exists in this session")
 	}
 	if pending.ExecutionID == "" {
-		if pending.TaskSettingsVersion != agentgraph.CurrentTaskSettingsVersion {
+		if pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, checkpointSettingsVersionError(pending.TaskSettingsVersion)
 		}
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, errors.New("paused task checkpoint is missing its execution identity; discard it and start a new task")
 	}
-	if pending.TaskSettingsVersion != agentgraph.CurrentTaskSettingsVersion {
+	if pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, checkpointSettingsVersionError(pending.TaskSettingsVersion)
 	}
@@ -178,7 +177,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 // hasAnsweredApproval matches durable answers to the current waiting invocation.
 // Inputs for completed or superseded waits cannot wake a storage.
 func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
-	answers, err := c.sessions.GraphResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID))
+	answers, err := c.sessions.ResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID))
 	if err != nil || len(answers) == 0 {
 		return false, err
 	}
@@ -247,7 +246,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		if completed {
 			continue
 		}
-		if _, checkpointErr := c.runtime.CheckpointForSession(ctx, sessionID); errors.Is(checkpointErr, checkpoint.ErrNotFound) {
+		if _, checkpointErr := c.runtime.CheckpointForSession(ctx, sessionID); errors.Is(checkpointErr, storage.ErrNotFound) {
 			if err := c.failQueuedTurn(ctx, item, errors.New("active task checkpoint is missing; refusing to replay a turn that may have completed tool side effects")); err != nil {
 				return err
 			}
@@ -305,7 +304,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		if err := c.runtime.DeleteCompletedRunForSession(ctx, sessionID); err != nil {
 			return err
 		}
-	} else if err != nil && !errors.Is(err, checkpoint.ErrNotFound) {
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
 	return nil
@@ -313,7 +312,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 
 func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued storage.QueuedTurn) (bool, json.RawMessage, error) {
 	cp, err := c.runtime.CheckpointForSession(ctx, queued.SessionID)
-	if errors.Is(err, checkpoint.ErrNotFound) {
+	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil, nil
 	}
 	if err != nil {
@@ -322,7 +321,7 @@ func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued stor
 	if !cp.Completed {
 		return false, nil, nil
 	}
-	state := cp.Final
+	state := &cp.State
 	if state != nil && state.ExecutionID != "" && state.ExecutionID != queued.ExecutionID {
 		return false, nil, nil
 	}
@@ -343,7 +342,7 @@ func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued stor
 		if err != nil {
 			return true, nil, fmt.Errorf("encode completed model context: %w", err)
 		}
-		if state.FinalResponse != nil && state.TaskError == "" && cp.Failure == nil {
+		if state.FinalResponse != nil && state.TaskError == "" {
 			response, err = json.Marshal(state.FinalResponse)
 			if err != nil {
 				return true, nil, fmt.Errorf("encode completed turn response: %w", err)

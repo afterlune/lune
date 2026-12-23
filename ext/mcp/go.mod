@@ -9,7 +9,6 @@ require (
 )
 
 require (
-	github.com/afterlune/luneGraph v0.0.0-20261220090339-f1a4a3a8dbf2 // indirect
 	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/ebitengine/purego v0.10.2 // indirect
 	github.com/go-freedesktop/secretservice v0.1.0 // indirect

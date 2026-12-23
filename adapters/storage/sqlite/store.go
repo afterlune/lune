@@ -1,12 +1,11 @@
 // Package sqlite provides a single-file SQLite persistence backend (lune.db)
-// exposing storage.SessionStore, storage.GraphStore, and storage.LeaseGuard
+// exposing storage.SessionStore, and storage.LeaseGuard
 // over one shared *sql.DB connection.
 package sqlite
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -14,18 +13,15 @@ import (
 	"path/filepath"
 	"sync"
 
-	graphsqlite "github.com/afterlune/lune/adapters/storage/sqlite/graph"
 	"github.com/afterlune/lune/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/adapters/storage/sqlite/stateformat"
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/storage"
-	"github.com/afterlune/luneGraph/checkpoint"
 
 	_ "modernc.org/sqlite"
 )
 
 // DatabaseFile is the unified SQLite database filename holding session state,
-// generic extension documents, durable events, tool invocations, and luneGraph
 // checkpoints.
 const DatabaseFile = stateformat.DatabaseFile
 
@@ -35,11 +31,10 @@ type Options struct {
 }
 
 // Store owns one shared SQLite file (lune.db) and the state directory lock.
-// Pass Store.Session(), Store.Graph(), and Store (as storage.LeaseGuard) into
+// Pass Store.Session(), and Store (as storage.LeaseGuard) into
 // core.Config.
 type Store struct {
 	sessionStore *session.Store
-	graphStore   *graphsqlite.Store[json.RawMessage]
 	db           *sql.DB
 	stateDir     string
 	stateLock    *session.FileLock
@@ -54,7 +49,6 @@ var _ storage.WorkspaceCoordinator = (*Store)(nil)
 // Open acquires the state directory lifecycle lock, opens or initializes
 // lune.db with one shared *sql.DB (WAL, MaxOpenConns(1), immediate txlock,
 // FULL synchronous, foreign keys ON), and prepares both session/document and
-// luneGraph checkpoint tables.
 func Open(ctx context.Context, stateDir string, opts Options) (*Store, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -90,21 +84,13 @@ func Open(ctx context.Context, stateDir string, opts Options) (*Store, error) {
 		_ = lock.Close()
 		return nil, err
 	}
-	graphStore, err := graphsqlite.OpenWithDB[json.RawMessage](ctx, db, checkpoint.JSON[json.RawMessage]{})
-	if err != nil {
-		_ = db.Close()
-		_ = lock.Close()
-		return nil, err
-	}
 	if err := os.Chmod(dbPath, 0600); err != nil {
-		_ = graphStore.Close()
 		_ = db.Close()
 		_ = lock.Close()
 		return nil, fmt.Errorf("secure database permissions: %w", err)
 	}
 	return &Store{
 		sessionStore: sessStore,
-		graphStore:   graphStore,
 		db:           db,
 		stateDir:     absDir,
 		stateLock:    lock,
@@ -145,13 +131,6 @@ func (s nonClosingSession) TryAcquireWorkspaceRebind(ctx context.Context, worksp
 	return s.coordinator.TryAcquireWorkspaceRebind(ctx, workspace)
 }
 
-type nonClosingGraph struct {
-	*graphsqlite.Store[json.RawMessage]
-}
-
-func (nonClosingGraph) Close() error           { return nil }
-func (nonClosingGraph) Capabilities() []string { return []string{"durable"} }
-
 // ShutdownHook returns an ext.ShutdownHook that closes this SQLite Store when Core closes.
 func (s *Store) ShutdownHook() ext.ShutdownHook {
 	return ext.ShutdownHook{
@@ -168,17 +147,13 @@ func (s *Store) Session() storage.SessionStore {
 	return nonClosingSession{Store: s.sessionStore, coordinator: s}
 }
 
-// Graph returns a storage.GraphStore backed by the shared lune.db.
-// Closing the returned handle is a no-op; call Store.Close() to release resources.
-func (s *Store) Graph() storage.GraphStore { return nonClosingGraph{s.graphStore} }
-
 // DB exposes the underlying shared SQLite handle for diagnostics/tests.
 func (s *Store) DB() *sql.DB { return s.db }
 
 // StateDir returns the absolute state directory owning lune.db.
 func (s *Store) StateDir() string { return s.stateDir }
 
-// Close closes the graph wrapper, the shared *sql.DB, and releases the state
+// Close closes the the shared *sql.DB, and releases the state
 // directory lock.
 func (s *Store) Close() error {
 	if s == nil {
@@ -192,17 +167,14 @@ func (s *Store) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 
-	var graphErr, dbErr, lockErr error
-	if s.graphStore != nil {
-		graphErr = s.graphStore.Close()
-	}
+	var dbErr, lockErr error
 	if s.db != nil {
 		dbErr = s.db.Close()
 	}
 	if s.stateLock != nil {
 		lockErr = s.stateLock.Close()
 	}
-	return errors.Join(graphErr, dbErr, lockErr)
+	return errors.Join(dbErr, lockErr)
 }
 
 type fileLease struct {

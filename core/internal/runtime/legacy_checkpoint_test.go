@@ -6,9 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/core/model"
-	graph "github.com/afterlune/luneGraph"
 )
 
 func TestOpenSessionRuntimeKeepsFutureCheckpoint(t *testing.T) {
@@ -19,20 +18,14 @@ func TestOpenSessionRuntimeKeepsFutureCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID := client.runtime.CheckpointID(saved.ID)
-	if err := client.checkpoints.Create(ctx, graph.Checkpoint[agentgraph.State]{
-		FormatVersion: graph.CheckpointFormatVersion, RunID: runID, DefinitionID: "lune-v5", Revision: 1, NextID: 2,
-		Invocations: []graph.Invocation[agentgraph.State]{{
-			ID: "i1", Node: "model_request", Status: graph.InvocationReady,
-			State: agentgraph.State{RunID: runID, ExecutionID: "future-execution", TaskSettingsVersion: agentgraph.CurrentTaskSettingsVersion + 1},
-		}},
-	}); err != nil {
+	if err := client.checkpoints.Create(ctx, agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: "future-execution", TaskSettingsVersion: agentloop.CurrentTaskSettingsVersion + 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.OpenSessionRuntime(ctx, saved.ID); err != nil {
 		t.Fatalf("OpenSessionRuntime: %v", err)
 	}
 	checkpoint, err := client.runtime.CheckpointForSession(ctx, saved.ID)
-	if err != nil || checkpoint.DefinitionID != "lune-v5" {
+	if err != nil || checkpoint.State.ExecutionID != "future-execution" {
 		t.Fatalf("future checkpoint = %#v, error=%v; want preserved", checkpoint, err)
 	}
 }
@@ -45,14 +38,8 @@ func TestLegacyPlanCheckpointCannotResumeButCanBeDiscarded(t *testing.T) {
 		t.Fatal(err)
 	}
 	runID := client.runtime.CheckpointID(saved.ID)
-	legacyVersion := agentgraph.CurrentTaskSettingsVersion - 1
-	if err := client.checkpoints.Create(ctx, graph.Checkpoint[agentgraph.State]{
-		FormatVersion: graph.CheckpointFormatVersion, RunID: runID, DefinitionID: "lune-v5", Revision: 1, NextID: 2,
-		Invocations: []graph.Invocation[agentgraph.State]{{
-			ID: "legacy-plan", Node: "model_request", Status: graph.InvocationReady,
-			State: agentgraph.State{RunID: runID, ExecutionID: "legacy-plan-execution", TaskSettingsVersion: legacyVersion},
-		}},
-	}); err != nil {
+	legacyVersion := agentloop.CurrentTaskSettingsVersion - 1
+	if err := client.checkpoints.Create(ctx, agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: "legacy-plan-execution", TaskSettingsVersion: legacyVersion}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := client.recoverSession(ctx, saved.ID, false); err == nil || !strings.Contains(err.Error(), "cannot resume task checkpoint with task settings version") {

@@ -25,7 +25,7 @@ import (
 	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/rpc/runtimehost"
 	sandboxexec "github.com/afterlune/lune/ext/sandbox/executor"
-	"github.com/afterlune/lune/ext/team"
+	"github.com/afterlune/lune/ext/subagent"
 	"github.com/afterlune/lune/internal/ptyterm"
 	"github.com/afterlune/lune/internal/settings"
 	"github.com/afterlune/lune/internal/slashcmd"
@@ -36,8 +36,13 @@ import (
 var errWebConfigRequired = errors.New("configure a model provider and default model in Settings before opening a workspace")
 var errWebWorkspaceBusy = errors.New("workspace has running or queued work; retry after it finishes")
 
+type webWorkspace struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
 type webWorkspaceEntry struct {
-	workspace   core.Workspace
+	workspace   webWorkspace
 	info        os.FileInfo
 	project     core.ProjectConfig
 	core        *core.Core
@@ -137,16 +142,16 @@ func (s *webWorkspaces) clearRecovery(workspaceID string) {
 	s.mu.Unlock()
 }
 
-func (s *webWorkspaces) open(path string) (core.Workspace, error) {
+func (s *webWorkspaces) open(path string) (webWorkspace, error) {
 	return s.openWithOptions(path, true)
 }
 
-func (s *webWorkspaces) openWithOptions(path string, touch bool) (core.Workspace, error) {
+func (s *webWorkspaces) openWithOptions(path string, touch bool) (webWorkspace, error) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	ws, entry, err := s.openLocked(path, touch)
 	if err != nil {
-		return core.Workspace{}, err
+		return webWorkspace{}, err
 	}
 	if entry != nil && s.store != nil {
 		_, _ = s.syncEntrySessions(context.Background(), entry)
@@ -154,38 +159,38 @@ func (s *webWorkspaces) openWithOptions(path string, touch bool) (core.Workspace
 	return ws, nil
 }
 
-func (s *webWorkspaces) openLocked(path string, touch bool) (core.Workspace, *webWorkspaceEntry, error) {
+func (s *webWorkspaces) openLocked(path string, touch bool) (webWorkspace, *webWorkspaceEntry, error) {
 	return s.openLockedWithProject(path, touch, nil)
 }
 
-func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override *core.ProjectConfig) (core.Workspace, *webWorkspaceEntry, error) {
+func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override *core.ProjectConfig) (webWorkspace, *webWorkspaceEntry, error) {
 	if s.store == nil {
-		return core.Workspace{}, nil, errors.New("web settings store is unavailable")
+		return webWorkspace{}, nil, errors.New("web settings store is unavailable")
 	}
 	if !filepath.IsAbs(path) {
-		return core.Workspace{}, nil, errors.New("workspace must be an absolute directory path")
+		return webWorkspace{}, nil, errors.New("workspace must be an absolute directory path")
 	}
 	canonical, err := codingworkspace.CanonicalPath(path)
 	if err != nil {
-		return core.Workspace{}, nil, err
+		return webWorkspace{}, nil, err
 	}
 	for _, component := range strings.Split(filepath.ToSlash(canonical), "/") {
 		if strings.EqualFold(component, ".lune") {
-			return core.Workspace{}, nil, errors.New("cannot open a Lune state directory as a workspace")
+			return webWorkspace{}, nil, errors.New("cannot open a Lune state directory as a workspace")
 		}
 	}
 	info, err := os.Stat(canonical)
 	if err != nil {
-		return core.Workspace{}, nil, err
+		return webWorkspace{}, nil, err
 	}
 	if !info.IsDir() {
-		return core.Workspace{}, nil, errors.New("workspace must be a directory")
+		return webWorkspace{}, nil, errors.New("workspace must be a directory")
 	}
 
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
-		return core.Workspace{}, nil, errors.New("workspace host is shutting down")
+		return webWorkspace{}, nil, errors.New("workspace host is shutting down")
 	}
 	for _, id := range s.order {
 		existing := s.entries[id]
@@ -203,14 +208,14 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		}
 		if existing.workspace.Path == canonical {
 			s.mu.Unlock()
-			return core.Workspace{}, nil, errors.New("the open workspace directory was replaced")
+			return webWorkspace{}, nil, errors.New("the open workspace directory was replaced")
 		}
 	}
 	s.mu.Unlock()
 
 	projectConfig, configured, err := s.store.EffectiveWebConfig(canonical)
 	if err != nil {
-		return core.Workspace{}, nil, err
+		return webWorkspace{}, nil, err
 	}
 	if override != nil {
 		projectConfig = *override
@@ -223,17 +228,17 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		}
 		s.needsSetup = true
 		s.mu.Unlock()
-		return core.Workspace{}, nil, errWebConfigRequired
+		return webWorkspace{}, nil, errWebConfigRequired
 	}
 
 	stateDir, err := codingworkspace.StateDir(canonical)
 	if err != nil {
-		return core.Workspace{}, nil, err
+		return webWorkspace{}, nil, err
 	}
 	if stateInfo, lstatErr := os.Lstat(stateDir); lstatErr == nil && (!stateInfo.IsDir() || stateInfo.Mode()&os.ModeSymlink != 0) {
-		return core.Workspace{}, nil, errors.New("workspace state directory must be a real directory")
+		return webWorkspace{}, nil, errors.New("workspace state directory must be a real directory")
 	} else if lstatErr != nil && !errors.Is(lstatErr, os.ErrNotExist) {
-		return core.Workspace{}, nil, lstatErr
+		return webWorkspace{}, nil, lstatErr
 	}
 
 	var toolchainRoots []string
@@ -265,10 +270,9 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	if newCore == nil {
 		sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: coreCfg.ExclusiveState})
 		if err != nil {
-			return core.Workspace{}, nil, err
+			return webWorkspace{}, nil, err
 		}
 		coreCfg.SessionStore = sqlStore.Session()
-		coreCfg.GraphStore = sqlStore.Graph()
 		if coreCfg.WorkspaceCoordinator == nil {
 			coreCfg.WorkspaceCoordinator = sqlStore
 		}
@@ -281,13 +285,13 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		})
 		if err != nil {
 			_ = sqlStore.Close()
-			return core.Workspace{}, nil, err
+			return webWorkspace{}, nil, err
 		}
 		client = mcpRT.Core
 	} else {
 		client, err = newCore(coreCfg)
 		if err != nil {
-			return core.Workspace{}, nil, err
+			return webWorkspace{}, nil, err
 		}
 	}
 	initialPerm := core.PermissionWorkspace
@@ -298,7 +302,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	}
 	if err := client.SetPermissionMode(initialPerm); err != nil {
 		_ = client.Close(context.Background())
-		return core.Workspace{}, nil, err
+		return webWorkspace{}, nil, err
 	}
 	var mcpCtrl runtimehost.Options
 	if mcpRT != nil {
@@ -308,7 +312,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	host, err := runtimehost.NewWithOptions(client, s.token, mcpCtrl)
 	if err != nil {
 		_ = client.Close(context.Background())
-		return core.Workspace{}, nil, err
+		return webWorkspace{}, nil, err
 	}
 	if mcpRT != nil {
 		enableCoreIntegrations(mcpRT, coreCfg, s.diagnostics)
@@ -318,17 +322,17 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	if err != nil {
 		_ = host.Shutdown(context.Background())
 		_ = client.Close(context.Background())
-		return core.Workspace{}, nil, err
+		return webWorkspace{}, nil, err
 	}
 
-	ws := core.Workspace{ID: rec.ID, Path: canonical}
+	ws := webWorkspace{ID: rec.ID, Path: canonical}
 	entry := &webWorkspaceEntry{workspace: ws, info: info, project: projectConfig, core: client, mcp: mcpRT, host: host}
 	s.mu.Lock()
 	if s.closing {
 		s.mu.Unlock()
 		_ = host.Shutdown(context.Background())
 		_ = client.Close(context.Background())
-		return core.Workspace{}, nil, errors.New("workspace host is shutting down")
+		return webWorkspace{}, nil, errors.New("workspace host is shutting down")
 	}
 	if s.entries == nil {
 		s.entries = make(map[string]*webWorkspaceEntry)
@@ -408,7 +412,7 @@ func (s *webWorkspaces) syncEntrySessions(ctx context.Context, entry *webWorkspa
 	return saved, nil
 }
 
-func (s *webWorkspaces) workspaceView(ws core.Workspace) webWorkspaceView {
+func (s *webWorkspaces) workspaceView(ws webWorkspace) webWorkspaceView {
 	name := filepath.Base(ws.Path)
 	if name == "" || name == string(filepath.Separator) {
 		name = ws.Path
@@ -535,13 +539,13 @@ func (s *webWorkspaces) closeWorkspaceLocked(id string, persistClose bool) error
 	return entry.host.Shutdown(ctx)
 }
 
-func (s *webWorkspaces) reloadAffected(scope string) ([]core.Workspace, bool, bool, []string, error) {
+func (s *webWorkspaces) reloadAffected(scope string) ([]webWorkspace, bool, bool, []string, error) {
 	s.lifecycleMu.Lock()
 	defer s.lifecycleMu.Unlock()
 	return s.reloadAffectedLocked(scope)
 }
 
-func (s *webWorkspaces) reloadAffectedLocked(scope string) ([]core.Workspace, bool, bool, []string, error) {
+func (s *webWorkspaces) reloadAffectedLocked(scope string) ([]webWorkspace, bool, bool, []string, error) {
 	canonicalScope := strings.TrimSpace(scope)
 	if canonicalScope != "" {
 		if resolved, err := filepath.EvalSymlinks(canonicalScope); err == nil {
@@ -698,7 +702,7 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 		s.mu.Unlock()
 		return false, false, nil, reloadErr
 	}
-	pendingUpdate := res.MCPPending || res.TeamPending
+	pendingUpdate := res.MCPPending || res.SubagentPending
 	s.mu.Lock()
 	entry.project = nextProject
 	entry.mcpPending = pendingUpdate
@@ -864,7 +868,7 @@ func (s *webWorkspaces) configSavedResult(scope string) (map[string]any, error) 
 	return result, nil
 }
 
-func (s *webWorkspaces) listOpened() []core.Workspace {
+func (s *webWorkspaces) listOpened() []webWorkspace {
 	s.mu.Lock()
 	entriesCopy := make(map[string]*webWorkspaceEntry, len(s.entries))
 	for id, entry := range s.entries {
@@ -874,7 +878,7 @@ func (s *webWorkspaces) listOpened() []core.Workspace {
 	store := s.store
 	s.mu.Unlock()
 
-	items := make([]core.Workspace, 0, len(entriesCopy))
+	items := make([]webWorkspace, 0, len(entriesCopy))
 	seen := make(map[string]struct{}, len(entriesCopy))
 	if store != nil {
 		if recs, err := store.ListWorkspaces(true); err == nil {
@@ -1201,7 +1205,7 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		result = map[string]any{"ok": err == nil, "preferences": preferences}
 	case "/_lune/open-workspace":
-		var ws core.Workspace
+		var ws webWorkspace
 		ws, err = s.open(input.Path)
 		if err == nil {
 			result = s.workspaceView(ws)
@@ -1494,9 +1498,10 @@ func (s *webWorkspaces) delegationViews(id string) []webDelegationView {
 
 	s.mu.Lock()
 	type snapshot struct {
-		id    string
-		core  *core.Core
-		stale bool
+		id     string
+		core   *core.Core
+		preset *coding.Runtime
+		stale  bool
 	}
 	var snaps []snapshot
 	ids := s.order
@@ -1505,24 +1510,22 @@ func (s *webWorkspaces) delegationViews(id string) []webDelegationView {
 	}
 	for _, wid := range ids {
 		if entry := s.entries[wid]; entry != nil {
-			snaps = append(snaps, snapshot{id: wid, core: entry.core, stale: entry.stale})
+			snaps = append(snaps, snapshot{id: wid, core: entry.core, preset: entry.mcp, stale: entry.stale})
 		}
 	}
 	s.mu.Unlock()
 	views := make([]webDelegationView, 0, len(snaps))
 	for _, snap := range snaps {
-		var teamCfg team.Config
-		if raw, ok := snap.core.ExtensionConfig(team.ConfigKey); ok {
-			if decoded, err := team.DecodeConfig(raw); err == nil {
-				teamCfg = decoded
-			}
+		var subagentCfg subagent.Config
+		if snap.preset != nil {
+			subagentCfg = snap.preset.SubagentConfig()
 		}
-		depth := teamCfg.EffectiveDepth()
+		depth := subagentCfg.EffectiveDepth()
 		views = append(views, webDelegationView{
 			WorkspaceID:      snap.id,
-			Enabled:          teamCfg.MaxChildrenPerAgent > 0 && depth > 0,
+			Enabled:          subagentCfg.MaxChildrenPerAgent > 0 && depth > 0,
 			Parallel:         snap.core.MaxParallelAgents(),
-			ChildrenPerAgent: teamCfg.MaxChildrenPerAgent,
+			ChildrenPerAgent: subagentCfg.MaxChildrenPerAgent,
 			Depth:            depth,
 			Profiles:         len(snap.core.ListModelProfiles()),
 			ConfigStale:      snap.stale,

@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
+	"github.com/afterlune/lune/core/storage"
 )
 
 func (r *Responder) Respond(ctx context.Context, input *model.ResponseInput) (*model.Response, error) {
@@ -21,22 +19,12 @@ func (r *Responder) Respond(ctx context.Context, input *model.ResponseInput) (*m
 	runID := r.runID()
 	transcript := r.SessionHistory()
 	modelContext := r.ModelContextHistory()
-	execution, result, err := r.agent.StartWithTranscript(ctx, runID, modelContext, transcript, input, r.taskOptions, r.store, r.options())
-	r.execution = execution
+	result, err := r.agent.StartWithTranscript(ctx, runID, modelContext, transcript, input, r.taskOptions, r.store, r.options())
 	return r.finish(ctx, result, err)
 }
 
-func (r *Responder) Resume(ctx context.Context, inputs []graph.ResumeInput) (*model.Response, error) {
-	runID := r.runID()
-	var result graph.Result[agentgraph.State]
-	var err error
-	if r.execution != nil {
-		advanceCtx, finish := agentgraph.WithCompactionScope(ctx)
-		defer finish()
-		result, err = r.execution.Advance(advanceCtx, inputs, r.options())
-	} else {
-		r.execution, result, err = r.agent.Recover(ctx, runID, inputs, r.store, r.options())
-	}
+func (r *Responder) Resume(ctx context.Context, input *storage.ResumeInput) (*model.Response, error) {
+	result, err := r.agent.Recover(ctx, r.runID(), input, r.store, r.options())
 	return r.finish(ctx, result, err)
 }
 
@@ -46,7 +34,7 @@ func (r *Responder) HasPending() (bool, error) {
 
 func (r *Responder) HasPendingFor(sessionID string, ctx context.Context) (bool, error) {
 	cp, err := r.store.Load(ctx, r.CheckpointID(sessionID))
-	if errors.Is(err, checkpoint.ErrNotFound) {
+	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
@@ -55,58 +43,23 @@ func (r *Responder) HasPendingFor(sessionID string, ctx context.Context) (bool, 
 	return !cp.Completed, nil
 }
 
-func (r *Responder) options() graph.Options {
-	return graph.Options{
-		Observer: graph.ObserverFunc(r.logGraphEvent), Limiter: r.limiter,
-		MaxSteps: r.taskOptions.Execution.MaxSteps, MaxInvocations: r.taskOptions.Execution.MaxInvocations,
-		MaxConcurrency: r.taskOptions.Execution.MaxConcurrency,
-	}
+func (r *Responder) options() agentloop.Options {
+	return agentloop.Options{PermissionOverride: r.taskOptions.PermissionOverride, MaxSteps: r.taskOptions.Execution.MaxSteps, Limiter: r.limiter}
 }
 
-func (r *Responder) logGraphEvent(ctx context.Context, event graph.Event) {
-	level := slog.LevelDebug
-	if event.Operation == graph.OperationStart || event.Operation == graph.OperationResume || event.Operation == graph.OperationAdvance || event.Operation == graph.OperationRecover || event.Operation == graph.OperationDelete {
-		level = slog.LevelInfo
-	}
-	if event.Err != nil {
-		level = slog.LevelError
-	}
-	attrs := []slog.Attr{
-		slog.String("operation", string(event.Operation)),
-		slog.String("phase", string(event.Phase)),
-		slog.String("run_id", event.RunID),
-		slog.String("node", event.Node),
-		slog.String("status", string(event.Status)),
-	}
-	if event.CallID != "" {
-		attrs = append(attrs, slog.String("call_id", event.CallID))
-	}
-	if event.Err != nil {
-		attrs = append(attrs, slog.String("error_type", fmt.Sprintf("%T", event.Err)))
-	}
-	r.logger.LogAttrs(ctx, level, "graph execution", attrs...)
-}
-
-func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.State], runErr error) (*model.Response, error) {
+func (r *Responder) finish(ctx context.Context, result agentloop.Result, runErr error) (*model.Response, error) {
 	if result.Final != nil {
 		state := *result.Final
 		r.lastState = &state
 	}
-	if (result.Status == graph.StatusBudget || result.Status == graph.StatusCancelled) && result.Final != nil &&
-		result.Final.FinalResponse != nil && result.Final.TaskError == "" {
-		// The user response is ready. Optional post-response memory extraction
-		// cannot turn the completed task back into a pause or cancellation.
-		result.Status = graph.StatusCompleted
-		runErr = nil
-	}
-	if result.Status == graph.StatusCompleted || result.Status == graph.StatusCompletedWithFailures {
+	if result.Status == agentloop.StatusCompleted {
 		if result.Final == nil {
 			if !r.deferCompletedCleanup {
 				if err := r.deleteCompletedRun(ctx); err != nil {
 					runErr = errors.Join(runErr, err)
 				}
 			}
-			return nil, errors.Join(runErr, errors.New("agent graph completed without a final state"))
+			return nil, errors.Join(runErr, errors.New("agent completed without a final state"))
 		}
 		state := result.Final
 		history := model.NewResponseInputItems(state.History.Items...)
@@ -133,7 +86,7 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 			if state.TaskError != "" {
 				return nil, errors.Join(runErr, errors.New(state.TaskError))
 			}
-			return nil, errors.Join(runErr, errors.New("agent graph completed without a final response"))
+			return nil, errors.Join(runErr, errors.New("agent completed without a final response"))
 		}
 		if !r.deferCompletedCleanup {
 			if err := r.deleteCompletedRun(ctx); err != nil {
@@ -145,28 +98,14 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 		}
 		return response, runErr
 	}
-	if result.Status == graph.StatusFailed {
-		// Only remove a persisted graph failure. Store conflicts, ledger errors,
-		// and unresolved tool outcomes can leave a valid checkpoint to recover.
-		var recoveryRequired *ToolRecoveryRequiredError
-		preserveCheckpoint := errors.Is(runErr, graph.ErrConflict) || errors.Is(runErr, ErrToolInvocationPersistence) || errors.As(runErr, &recoveryRequired)
-		if result.Header.Failure != nil && !preserveCheckpoint && !r.deferCompletedCleanup {
-			if err := r.deleteCompletedRun(ctx); err != nil {
-				runErr = errors.Join(runErr, err)
-			}
-		}
-		if runErr == nil {
-			runErr = errors.New("agent graph failed")
-		}
-	}
-	if result.Status == graph.StatusCancelled || result.Status == graph.StatusBudget || result.Status == graph.StatusWaiting {
+	if result.Status == agentloop.StatusCancelled || result.Status == agentloop.StatusBudget || result.Status == agentloop.StatusWaiting {
 		attrs := []any{"run_id", r.runID(), "status", result.Status}
 		if result.BudgetReason != "" {
 			attrs = append(attrs, "budget_reason", string(result.BudgetReason))
 		}
 		r.logger.Warn("agent task remains resumable", attrs...)
-		if result.Status == graph.StatusWaiting || result.Status == graph.StatusBudget {
-			if result.Status == graph.StatusBudget {
+		if result.Status == agentloop.StatusWaiting || result.Status == agentloop.StatusBudget {
+			if result.Status == agentloop.StatusBudget {
 				return nil, &TaskPausedError{BudgetReason: BudgetReason(result.BudgetReason)}
 			}
 			waitingForTokens, inspectErr := r.waitingForTokenBudget(ctx)
@@ -178,7 +117,7 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 			}
 			return nil, ErrTaskPaused
 		}
-		if result.Status == graph.StatusCancelled {
+		if result.Status == agentloop.StatusCancelled {
 			return nil, errors.Join(runErr, ErrExecutionCancelled)
 		}
 	}
@@ -186,27 +125,22 @@ func (r *Responder) finish(ctx context.Context, result graph.Result[agentgraph.S
 }
 
 func (r *Responder) waitingForTokenBudget(ctx context.Context) (bool, error) {
-	if r == nil || r.store == nil {
+	if r == nil || r.store.Store == nil {
 		return false, nil
 	}
 	cp, err := r.store.Load(ctx, r.runID())
-	if errors.Is(err, checkpoint.ErrNotFound) {
+	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	for _, invocation := range cp.Invocations {
-		if invocation.Status == graph.InvocationWaiting && invocation.Continuation == agentgraph.TokenBudgetContinuation {
-			return true, nil
-		}
-	}
-	return false, nil
+	return cp.Wait == agentloop.TokenBudgetContinuation, nil
 }
 
 func (r *Responder) deleteCompletedRun(ctx context.Context) error {
 	err := r.store.Delete(context.WithoutCancel(ctx), r.runID())
-	if errors.Is(err, checkpoint.ErrNotFound) {
+	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}
 	if err != nil {

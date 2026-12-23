@@ -98,7 +98,7 @@ func TestGeminiRecoversSignedCallsAndKeepsPublicHistoryPortable(t *testing.T) {
 	echo := &hostTool{name: "host_echo"}
 	config := runtime.Config{
 		Workspace: t.TempDir(), StateDir: t.TempDir(),
-		SessionStore: memory.NewSessionStore(), GraphStore: memory.NewGraphStore(),
+		SessionStore:     memory.NewSessionStore(),
 		ProtocolAdapters: []model.ProtocolAdapter{gemini.Adapter(server.Client())},
 		ModelProviders:   map[string]model.Provider{"portable": portable},
 		ModelConfig: &model.Config{

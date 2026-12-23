@@ -2,12 +2,12 @@ package tui
 
 import (
 	"context"
-	modeladapters "github.com/afterlune/lune/adapters/model"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	modeladapters "github.com/afterlune/lune/adapters/model"
 	core "github.com/afterlune/lune/core"
 	publicmodel "github.com/afterlune/lune/core/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -61,7 +61,7 @@ func TestWorkerUsageDoesNotOverwriteMainSpeedAndAgentsPanelIsInteractive(t *test
 	m.agentMetrics["lead"] = &agentRuntimeMetrics{ID: "lead", Name: "Main agent", Status: "Running", Speed: core.GenerationMetrics{GenerationTPS: 42}}
 	m.agentMetrics["lead/worker"] = &agentRuntimeMetrics{ID: "lead/worker", Name: "worker", Role: "worker", Status: "Running", ContextWindow: 128000}
 	m.processRuntimeEventNoRefresh(core.Event{
-		Kind: core.EventUsage, AgentID: "lead/worker", UsagePurpose: core.UsagePurpose("team"),
+		Kind: core.EventUsage, AgentID: "lead/worker", UsagePurpose: core.UsagePurpose("subagent"),
 		ContextWindow: 128000,
 		Usage:         core.Usage{InputTokens: 900, InputTokensDetails: core.TokenInputDetails{CachedTokens: 300}, OutputTokens: 100, TotalTokens: 1000},
 	})
@@ -480,7 +480,7 @@ func TestSummarizeToolRoundRecognizesAskUserAndSubagents(t *testing.T) {
 		{Kind: KindTool, ToolName: "read_file"},
 		{Kind: KindTool, ToolName: "grep"},
 		{Kind: KindTool, ToolName: "ask_user"},
-		{Kind: KindTool, ToolName: "delegate_team"},
+		{Kind: KindTool, ToolName: "subagent"},
 	}
 	summary := summarizeToolRound(entries)
 	if !strings.Contains(summary, "Explored 1 directory, 1 file, 1 search") {
@@ -504,7 +504,7 @@ func TestSubagentUsageDoesNotReplaceLeadContextMetrics(t *testing.T) {
 		Usage: core.Usage{InputTokens: 42000, OutputTokens: 200},
 	})
 	m.handleRuntimeEvent(core.Event{
-		Kind: core.EventUsage, AgentID: "lead/researcher", UsagePurpose: core.UsagePurpose("team"),
+		Kind: core.EventUsage, AgentID: "lead/researcher", UsagePurpose: core.UsagePurpose("subagent"),
 		EstimatedInputTokens: 180000, Usage: core.Usage{InputTokens: 180000, OutputTokens: 1000},
 	})
 	m.handleRuntimeEvent(core.Event{

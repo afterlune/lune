@@ -29,10 +29,10 @@ func (s *Store) ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID
 		forkRunID, forkSessionID, forkExecutionID, sourceSessionID, sourceRunID, sourceExecutionID); err != nil {
 		return fmt.Errorf("copy forked task tool receipts: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO graph_resume_inputs(
+	if _, err := tx.ExecContext(ctx, `INSERT INTO resume_inputs(
 		session_id, run_id, invocation_id, call_id, payload, digest, consumed, created_at
 	) SELECT ?, ?, invocation_id, call_id, payload, digest, consumed, created_at
-		FROM graph_resume_inputs WHERE session_id = ? AND run_id = ?`,
+		FROM resume_inputs WHERE session_id = ? AND run_id = ?`,
 		forkSessionID, forkRunID, sourceSessionID, sourceRunID); err != nil {
 		return fmt.Errorf("copy forked task continuation receipts: %w", err)
 	}

@@ -12,8 +12,8 @@ import (
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	publicmodel "github.com/afterlune/lune/core/model"
 	"github.com/afterlune/lune/core/observe"
+	"github.com/afterlune/lune/core/storage"
 	publictool "github.com/afterlune/lune/core/tool"
-	graph "github.com/afterlune/luneGraph"
 )
 
 func (c *Core) RunTask(ctx context.Context, request TaskRequest) (TaskResult, error) {
@@ -160,48 +160,38 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	})
 	defer taskRuntime.SetHistorySaver(nil)
 	taskRuntime.DeferCompletedCleanup(queueID != "")
-	if resume {
-		c.mu.RLock()
-		taskRuntime.SetExecution(c.liveExecutions[taskRuntime.RunID()])
-		c.mu.RUnlock()
-	}
 	var response *model.Response
 	if resume {
-		graphCtx, graphSpan := observe.Start(ctx, c.tracer, observe.SpanGraphRecover,
+		runCtx, runSpan := observe.Start(ctx, c.tracer, observe.SpanAgentResume,
 			observe.String("session_id", sessionID),
 			observe.String("execution_id", taskOptions.ExecutionID),
 		)
-		var inputs []graph.ResumeInput
-		inputs, err = c.graphResumeInputs(graphCtx, sessionID, taskRuntime.RunID(), true)
+		var reply *storage.ResumeInput
+		reply, err = c.pendingReply(runCtx, sessionID)
 		if err == nil {
-			response, err = taskRuntime.Resume(graphCtx, inputs)
-		}
-		if reconcileErr := c.reconcileGraphResumeInputs(graphCtx, sessionID, taskRuntime.RunID()); reconcileErr != nil {
-			err = errors.Join(err, reconcileErr)
+			response, err = taskRuntime.Resume(runCtx, reply)
 		}
 		if err != nil {
-			graphSpan.SetStatus(observe.StatusError, "recover_error")
+			runSpan.SetStatus(observe.StatusError, "recover_error")
 		} else {
-			graphSpan.SetStatus(observe.StatusOK, "")
+			runSpan.SetStatus(observe.StatusOK, "")
 		}
-		graphSpan.End()
+		runSpan.End()
 	} else {
-		// A fresh graph starts its wait counter again. Receipts belong to the
-		// previous execution and must not collide with this turn.
-		graphCtx, graphSpan := observe.Start(ctx, c.tracer, observe.SpanGraphStep,
+		runCtx, runSpan := observe.Start(ctx, c.tracer, observe.SpanAgentRun,
 			observe.String("session_id", sessionID),
 			observe.String("execution_id", taskOptions.ExecutionID),
 		)
-		err = c.sessions.DeleteGraphResumeInputs(graphCtx, sessionID, taskRuntime.RunID())
+		err = c.sessions.DeleteResumeInputs(runCtx, sessionID, taskRuntime.RunID())
 		if err == nil {
-			response, err = taskRuntime.Respond(graphCtx, input)
+			response, err = taskRuntime.Respond(runCtx, input)
 		}
 		if err != nil {
-			graphSpan.SetStatus(observe.StatusError, "step_error")
+			runSpan.SetStatus(observe.StatusError, "step_error")
 		} else {
-			graphSpan.SetStatus(observe.StatusOK, "")
+			runSpan.SetStatus(observe.StatusOK, "")
 		}
-		graphSpan.End()
+		runSpan.End()
 	}
 	outcome := c.finishTaskRun(ctx, sessionID, executionID, taskOptions.ExecutionID, response, err, taskRuntime)
 	turnSpan.SetAttributes(observe.String("status", string(outcome.Status)))

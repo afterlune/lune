@@ -45,7 +45,7 @@ func TestGenerationMetricsRecoverAndIsolateAttempts(t *testing.T) {
 	}
 	worker := record
 	worker.AgentID = "lead/sub"
-	worker.Purpose = UsagePurpose("team")
+	worker.Purpose = UsagePurpose("subagent")
 	if got := save(worker); got.Requests != 1 {
 		t.Fatalf("worker: %+v", got)
 	}

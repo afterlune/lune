@@ -2,13 +2,13 @@ package tui
 
 import (
 	"context"
-	modeladapters "github.com/afterlune/lune/adapters/model"
-	sqlite "github.com/afterlune/lune/adapters/storage/sqlite"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	modeladapters "github.com/afterlune/lune/adapters/model"
+	sqlite "github.com/afterlune/lune/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/core"
 	codingworkspace "github.com/afterlune/lune/ext/coding/workspace"
 	"github.com/afterlune/lune/ext/workflow/goals"
@@ -37,7 +37,6 @@ func newTestCoreClient(t *testing.T) *core.Core {
 		StateDir:         stateDir,
 		ProjectConfig:    loadTUITestProject(t, tmpDir),
 		SessionStore:     sqlStore.Session(),
-		GraphStore:       sqlStore.Graph(),
 		LeaseGuard:       sqlStore,
 		ProtocolAdapters: modeladapters.Adapters(),
 	})

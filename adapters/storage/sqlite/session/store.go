@@ -176,7 +176,7 @@ func (s *Store) UpdateHistory(ctx context.Context, id, workspace string, history
 
 // UpdateConversation atomically replaces the canonical transcript and its
 // active provider context. A single SQL update keeps them consistent with the
-// graph checkpoint lifecycle.
+// execution checkpoint lifecycle.
 func (s *Store) UpdateConversation(ctx context.Context, id, workspace string, history, modelContext json.RawMessage, contextKey string, agentContext json.RawMessage) error {
 	if s == nil || s.db == nil {
 		return errors.New("session store is not open")

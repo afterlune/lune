@@ -19,7 +19,7 @@ type invocationKey struct{ runID, invocationID string }
 type commandKey struct{ sessionID, id string }
 type submissionKey struct{ sessionID, submissionID string }
 type resumeEntry struct {
-	input    storage.GraphResumeInput
+	input    storage.ResumeInput
 	digest   [32]byte
 	consumed bool
 }
@@ -39,6 +39,7 @@ type budgetEntry struct {
 // SessionStore is a thread-safe in-memory implementation of storage.SessionStore.
 type SessionStore struct {
 	mu          sync.Mutex
+	checkpoints map[string]storage.Checkpoint
 	sessions    map[string]storage.Snapshot
 	docs        map[docKey]*storage.Document
 	docReceipts map[receiptKey]bool
@@ -57,6 +58,7 @@ var _ storage.SessionStore = (*SessionStore)(nil)
 // NewSessionStore creates a new empty in-memory SessionStore.
 func NewSessionStore() *SessionStore {
 	return &SessionStore{
+		checkpoints: make(map[string]storage.Checkpoint),
 		sessions:    make(map[string]storage.Snapshot),
 		docs:        make(map[docKey]*storage.Document),
 		docReceipts: make(map[receiptKey]bool),
@@ -473,7 +475,7 @@ func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, source
 	return nil
 }
 
-func (s *SessionStore) PutGraphResumeInput(_ context.Context, sessionID string, input storage.GraphResumeInput) (bool, error) {
+func (s *SessionStore) PutResumeInput(_ context.Context, sessionID string, input storage.ResumeInput) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := resumeKey{sessionID, input.RunID, input.InvocationID, input.CallID}
@@ -512,7 +514,7 @@ func (s *SessionStore) hasPendingApprovalExecutionLocked(sessionID, executionID 
 	return false
 }
 
-func (s *SessionStore) AdmitToolApproval(_ context.Context, sessionID, workspace, executionID string, input storage.GraphResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
+func (s *SessionStore) AdmitToolApproval(_ context.Context, sessionID, workspace, executionID string, input storage.ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
 	if sessionID == "" || workspace == "" || executionID == "" || input.RunID == "" || input.InvocationID == "" || input.CallID == "" || len(input.Payload) == 0 {
 		return false, errors.New("session id, workspace, execution id, wait identity, and payload are required for tool approval")
 	}
@@ -565,13 +567,14 @@ func (s *SessionStore) AdmitToolApproval(_ context.Context, sessionID, workspace
 	return true, nil
 }
 
-func (s *SessionStore) GraphResumeInputs(_ context.Context, sessionID, runID string) ([]storage.GraphResumeInput, error) {
+func (s *SessionStore) ResumeInputs(_ context.Context, sessionID, runID string) ([]storage.ResumeInput, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []storage.GraphResumeInput
+	var out []storage.ResumeInput
 	for k, e := range s.resume {
 		if k.sessionID == sessionID && k.runID == runID && !e.consumed {
 			cp := e.input
+			cp.SessionID = sessionID
 			cp.Payload = cloneBytes(cp.Payload)
 			out = append(out, cp)
 		}
@@ -585,23 +588,14 @@ func (s *SessionStore) GraphResumeInputs(_ context.Context, sessionID, runID str
 	return out, nil
 }
 
-func (s *SessionStore) MarkGraphResumeInputConsumed(_ context.Context, sessionID string, input storage.GraphResumeInput) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e, ok := s.resume[resumeKey{sessionID, input.RunID, input.InvocationID, input.CallID}]; ok {
-		e.consumed = true
-	}
-	return nil
-}
-
-func (s *SessionStore) DeleteGraphResumeInput(_ context.Context, sessionID string, input storage.GraphResumeInput) error {
+func (s *SessionStore) DeleteResumeInput(_ context.Context, sessionID string, input storage.ResumeInput) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.resume, resumeKey{sessionID, input.RunID, input.InvocationID, input.CallID})
 	return nil
 }
 
-func (s *SessionStore) DeleteGraphResumeInputs(_ context.Context, sessionID, runID string) error {
+func (s *SessionStore) DeleteResumeInputs(_ context.Context, sessionID, runID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for k := range s.resume {
@@ -612,7 +606,7 @@ func (s *SessionStore) DeleteGraphResumeInputs(_ context.Context, sessionID, run
 	return nil
 }
 
-func (s *SessionStore) HasGraphResumeInput(_ context.Context, sessionID, runID, invocationID, callID string) (bool, error) {
+func (s *SessionStore) HasResumeInput(_ context.Context, sessionID, runID, invocationID, callID string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := s.resume[resumeKey{sessionID, runID, invocationID, callID}]

@@ -126,9 +126,9 @@ func TestLoadRejectsUnknownFields(t *testing.T) {
 			want: "mcpServers",
 		},
 		{
-			name: "runtime maxTeamDepth",
-			body: `{"models":{"providers":{},"profiles":{},"defaultProfile":""},"runtime":{"maxTeamDepth":2}}`,
-			want: "maxTeamDepth",
+			name: "runtime maxSubagentDepth",
+			body: `{"models":{"providers":{},"profiles":{},"defaultProfile":""},"runtime":{"maxSubagentDepth":2}}`,
+			want: "maxSubagentDepth",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

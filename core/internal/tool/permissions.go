@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	profiles "github.com/afterlune/lune/core/permissions"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"github.com/afterlune/lune/core/internal/model"
+	profiles "github.com/afterlune/lune/core/permissions"
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
@@ -265,8 +265,9 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	}
 
 	outcome := permissionStaticNeedsApproval
+	passthrough, ok := customPolicy.(publictool.DefaultDecisionPolicy)
 	switch {
-	case customPolicy != nil:
+	case customPolicy != nil && !(ok && passthrough.UsesDefaultDecision(request.Tool)):
 		outcome = permissionStaticNeedsCustomPolicy
 	case disposition == permissionDenied:
 		outcome = permissionStaticDeny

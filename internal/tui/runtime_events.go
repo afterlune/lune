@@ -786,5 +786,5 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 }
 
 func isUserFacingStreamPurpose(purpose string) bool {
-	return purpose == "" || purpose == string(core.UsagePurposeMain) || purpose == "team"
+	return purpose == "" || purpose == string(core.UsagePurposeMain) || purpose == "subagent"
 }

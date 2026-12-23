@@ -8,7 +8,6 @@ import (
 
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/storage"
-	"github.com/afterlune/luneGraph/checkpoint"
 )
 
 var errExecutionInterrupted = errors.New("execution interrupted")
@@ -175,9 +174,8 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 			}
 		}
 	}
-	parentID := c.runtime.CheckpointID(sessionID)
 	pendingApprovals, err := c.runtime.PendingToolApprovals(ctx, sessionID)
-	if err != nil && !errors.Is(err, checkpoint.ErrNotFound) {
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return false, err
 	}
 	// The session transaction is the point of no return. Until it commits
@@ -193,7 +191,6 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		}
 		c.notifyEventHub(sessionID)
 	}
-	delete(c.liveExecutions, parentID)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
 	defer cancel()
 	cleanupErr := c.cleanupDiscardedRun(cleanupCtx, sessionID, discardedExecutionID)
@@ -233,7 +230,7 @@ func (c *Core) cleanupDiscardedRun(ctx context.Context, sessionID, executionID s
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
 		return err
 	}
-	if err := c.sessions.DeleteGraphResumeInputs(ctx, sessionID, parentID); err != nil {
+	if err := c.sessions.DeleteResumeInputs(ctx, sessionID, parentID); err != nil {
 		return err
 	}
 	if executionID != "" {
@@ -241,7 +238,7 @@ func (c *Core) cleanupDiscardedRun(ctx context.Context, sessionID, executionID s
 			return err
 		}
 	}
-	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, checkpoint.ErrNotFound) {
+	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
 	return nil
@@ -305,7 +302,7 @@ func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskRes
 	submission, waiter, err := c.submitTurn(ctx, request.SessionID, TurnRequest{
 		Input: request.Input, Model: request.Model, MaxToolRounds: request.MaxToolRounds,
 		Execution: request.Execution, Extensions: cloneRawJSONMap(request.Extensions),
-		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: request.ResponseText,
+		PermissionLimit: request.PermissionLimit, NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: request.ResponseText,
 	}, StartIfIdle, true)
 	if err != nil {
 		return TaskResult{}, err

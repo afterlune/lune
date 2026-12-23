@@ -218,7 +218,7 @@ func (r *Registry) ExecuteCall(ctx context.Context, call model.OutputFunctionCal
 }
 
 // ExecuteCallRecoverable allows Core to persist the tool result before the
-// graph advances to the next checkpoint.
+// loop advances to the next checkpoint.
 func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.OutputFunctionCall) (model.InputFunctionCallOutput, error) {
 	ctx = withCallID(ctx, call.CallID)
 	ctx = r.contextWithPermissionMode(ctx, call.Name)

@@ -6,12 +6,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/storage"
 )
 
-func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutionID string, finalizing bool) ([]agentgraph.SteeringInput, error) {
+func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutionID string, finalizing bool) ([]agentloop.SteeringInput, error) {
 	if c == nil || ctx == nil || sessionID == "" || parentExecutionID == "" {
 		return nil, errors.New("core, context, session id, and parent execution id are required")
 	}
@@ -39,7 +39,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 	if err != nil {
 		return nil, fmt.Errorf("list steering inputs: %w", err)
 	}
-	inputs := make([]agentgraph.SteeringInput, 0)
+	inputs := make([]agentloop.SteeringInput, 0)
 	for _, item := range queued {
 		if item.Status != storage.QueuedTurnQueued {
 			continue
@@ -55,7 +55,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		if err != nil {
 			return nil, fmt.Errorf("decode steering input %s payload: %w", item.ExecutionID, err)
 		}
-		inputs = append(inputs, agentgraph.SteeringInput{QueueID: item.QueueID, ExecutionID: item.ExecutionID, Input: *input})
+		inputs = append(inputs, agentloop.SteeringInput{QueueID: item.QueueID, ExecutionID: item.ExecutionID, Input: *input})
 	}
 	if finalizing && len(inputs) == 0 {
 		delete(c.steeringExecutions, sessionID)
@@ -63,7 +63,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 	return inputs, nil
 }
 
-func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentExecutionID string, inputs []agentgraph.SteeringInput) ([]agentgraph.SteeringInput, error) {
+func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentExecutionID string, inputs []agentloop.SteeringInput) ([]agentloop.SteeringInput, error) {
 	if c == nil || ctx == nil || sessionID == "" || parentExecutionID == "" {
 		return nil, errors.New("core, context, session id, and parent execution id are required")
 	}
@@ -80,7 +80,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	if err != nil {
 		return nil, err
 	}
-	accepted := make([]agentgraph.SteeringInput, 0, len(inputs))
+	accepted := make([]agentloop.SteeringInput, 0, len(inputs))
 	for _, input := range inputs {
 		queued, found, err := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, input.ExecutionID)
 		if err != nil {
@@ -88,7 +88,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 		}
 		if !found {
 			// A checkpoint can predate the receipt. Replay the version actually
-			// accepted, including any edits made after the graph loaded it.
+			// accepted, including any edits made after the loop loaded it.
 			for _, saved := range active.Injected {
 				if saved.ExecutionID == input.ExecutionID {
 					accepted = append(accepted, saved)

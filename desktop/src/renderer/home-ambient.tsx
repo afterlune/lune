@@ -5,7 +5,7 @@ const CONTROLS =
 
 const CODE_PHRASES = [
   'core.run()',
-  'delegate_team()',
+  'subagent()',
   'runtime.subscribe()',
   'session.rewind()',
   'ctx.tools',

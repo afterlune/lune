@@ -40,9 +40,11 @@ const (
 // not authorization. An empty permission class is treated as unclassified and
 // must fail closed where the active mode requires it.
 type ToolMetadata struct {
-	Category               ToolCategory
-	PermissionClass        ToolPermissionClass
-	ReadOnly               bool // Side-effect hint; permission decisions use PermissionClass.
+	Category        ToolCategory
+	PermissionClass ToolPermissionClass
+	ReadOnly        bool // Side-effect hint; permission decisions use PermissionClass.
+	// Delegates indicates a tool that waits on child turns sharing the runtime concurrency limit.
+	Delegates              bool
 	AlwaysVisible          bool
 	SuppressRepeatReadHint bool
 	Timeout                time.Duration

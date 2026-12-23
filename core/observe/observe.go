@@ -59,10 +59,10 @@ type Tracer interface {
 
 type noopSpan struct{}
 
-func (noopSpan) SetAttributes(...Attribute)  {}
+func (noopSpan) SetAttributes(...Attribute)    {}
 func (noopSpan) AddEvent(string, ...Attribute) {}
-func (noopSpan) SetStatus(Status, string)    {}
-func (noopSpan) End()                        {}
+func (noopSpan) SetStatus(Status, string)      {}
+func (noopSpan) End()                          {}
 
 // NoopTracer is the default tracer when no host adapter is registered.
 type NoopTracer struct{}
@@ -126,8 +126,8 @@ func RecordHistogram(ctx context.Context, tracer Tracer, name string, value floa
 // Canonical kernel span names.
 const (
 	SpanTurn         = "lune.turn"
-	SpanGraphStep    = "lune.graph.step"
-	SpanGraphRecover = "lune.graph.recover"
+	SpanAgentRun     = "lune.agent.run"
+	SpanAgentResume  = "lune.agent.resume"
 	SpanModelRequest = "lune.model.request"
 	SpanToolExecute  = "lune.tool.execute"
 )

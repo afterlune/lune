@@ -195,7 +195,6 @@ func TestWSSessionsDisconnectReplayAndShutdown(t *testing.T) {
 	}
 	cfg := config
 	cfg.SessionStore = sqlStore.Session()
-	cfg.GraphStore = sqlStore.Graph()
 	cfg.LeaseGuard = sqlStore
 	cfg.ShutdownHooks = append(cfg.ShutdownHooks, sqlStore.ShutdownHook())
 	client, err := core.New(cfg)
@@ -356,7 +355,6 @@ func TestWSSessionsDisconnectReplayAndShutdown(t *testing.T) {
 	}
 	reopenedCfg := config
 	reopenedCfg.SessionStore = reopenedStore.Session()
-	reopenedCfg.GraphStore = reopenedStore.Graph()
 	reopenedCfg.LeaseGuard = reopenedStore
 	reopenedCfg.ShutdownHooks = append(reopenedCfg.ShutdownHooks, reopenedStore.ShutdownHook())
 	reopened, err := core.New(reopenedCfg)

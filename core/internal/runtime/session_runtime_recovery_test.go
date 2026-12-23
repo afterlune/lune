@@ -30,10 +30,8 @@ func TestSessionRuntimeWaitTurnResultSurvivesReopen(t *testing.T) {
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("durable response"), hostTextResponse("durable response")}}
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	baseStore := storageMemory.NewSessionStore()
-	graphStore := storageMemory.NewGraphStore()
 	config := runtimeTestConfig(workspace, stateDir, provider)
 	config.SessionStore = baseStore
-	config.GraphStore = graphStore
 	client, err := New(config)
 	if err != nil {
 		t.Fatal(err)
@@ -324,10 +322,8 @@ func TestSessionRuntimeFinalizesCompletedCheckpointAfterRestartWithoutRerunning(
 	baseStore := storageMemory.NewSessionStore()
 	faultStore := &failingCommitStore{SessionStore: baseStore, failErr: errors.New("reject turn result")}
 	faultStore.failComplete.Store(true)
-	graphStore := storageMemory.NewGraphStore()
 	config := runtimeTestConfig(workspace, stateDir, provider)
 	config.SessionStore = faultStore
-	config.GraphStore = graphStore
 	client, err := New(config)
 	if err != nil {
 		t.Fatal(err)

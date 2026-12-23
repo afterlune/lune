@@ -60,9 +60,9 @@ func TestToolVerbTensesAvoidDuplication(t *testing.T) {
 			forbid: []string{"Called Fetch"},
 		},
 		{
-			name:   "finished delegate team",
-			entry:  TranscriptEntry{Kind: KindTool, ToolName: "delegate_team", ToolArgs: `{"tasks":[{"id":"a"},{"id":"b"}]}`},
-			want:   "Delegated 2 subagents",
+			name:   "finished delegate subagent",
+			entry:  TranscriptEntry{Kind: KindTool, ToolName: "subagent", ToolArgs: `{"task":"Inspect files"}`},
+			want:   "Delegated Inspect files",
 			forbid: []string{"Called Delegate"},
 		},
 		{
@@ -118,11 +118,11 @@ func TestGenericToolSummaryPrioritizesKeysAndFiltersEmpties(t *testing.T) {
 		"empty": "",
 		"tags": [],
 		"query": "context compaction",
-		"path": "core/internal/agentgraph",
+		"path": "core/internal/agentloop",
 		"limit": 10,
 		"extra": true
 	}`, "")
-	if !strings.HasPrefix(summary, `docs/search · query="context compaction", path="core/internal/agentgraph", limit=10 +2 more`) {
+	if !strings.HasPrefix(summary, `docs/search · query="context compaction", path="core/internal/agentloop", limit=10 +2 more`) {
 		t.Fatalf("unexpected generic summary: %q", summary)
 	}
 

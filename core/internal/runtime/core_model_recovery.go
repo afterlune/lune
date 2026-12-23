@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/afterlune/lune/core/internal/agentgraph"
-	"github.com/afterlune/lune/core/storage"
+	"github.com/afterlune/lune/core/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/core/model"
-	graph "github.com/afterlune/luneGraph"
-	"github.com/afterlune/luneGraph/checkpoint"
+	"github.com/afterlune/lune/core/storage"
 )
 
 var ErrModelRetryNotReady = errors.New("model retry is not ready; wait until RetryNotBefore")
@@ -34,16 +32,14 @@ func (r *SessionRuntime) PendingModelRecovery(ctx context.Context) (PendingModel
 
 func (c *Core) pendingModelRecovery(ctx context.Context, sessionID string) (PendingModelRecovery, bool, error) {
 	cp, err := c.runtime.CheckpointForSession(ctx, sessionID)
-	if errors.Is(err, checkpoint.ErrNotFound) {
+	if errors.Is(err, storage.ErrNotFound) {
 		return PendingModelRecovery{}, false, nil
 	}
 	if err != nil {
 		return PendingModelRecovery{}, false, err
 	}
-	for _, invocation := range cp.Invocations {
-		if invocation.Status == graph.InvocationWaiting && invocation.Continuation == agentgraph.ModelRecoveryContinuation && invocation.State.ModelFailure != nil {
-			return PendingModelRecovery{RunID: cp.RunID, InvocationID: invocation.ID, CallID: invocation.CallID, ExecutionID: invocation.State.ExecutionID, Failure: *invocation.State.ModelFailure}, true, nil
-		}
+	if cp.Wait == agentloop.ModelRecoveryContinuation && cp.State.ModelFailure != nil {
+		return PendingModelRecovery{RunID: cp.State.RunID, InvocationID: cp.WaitOwner, CallID: cp.WaitID(), ExecutionID: cp.State.ExecutionID, Failure: *cp.State.ModelFailure}, true, nil
 	}
 	return PendingModelRecovery{}, false, nil
 }
@@ -53,7 +49,7 @@ func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {
 	if err != nil || !found {
 		return err
 	}
-	_, err = c.sessions.PutGraphResumeInput(ctx, sessionID, storage.GraphResumeInput{RunID: pending.RunID, InvocationID: pending.InvocationID, CallID: pending.CallID, Payload: json.RawMessage(`""`)})
+	_, err = c.sessions.PutResumeInput(ctx, sessionID, storage.ResumeInput{RunID: pending.RunID, InvocationID: pending.InvocationID, CallID: pending.CallID, Payload: json.RawMessage(`""`)})
 	return err
 }
 
@@ -65,7 +61,7 @@ func (c *Core) modelFailureArtifact(ctx context.Context, sessionID string) (json
 	return json.Marshal(state.ModelFailure)
 }
 
-func (c *Core) onModelRecoveryEvent(ctx context.Context, sessionID string, state agentgraph.State, stage string, failure publicmodel.Failure) {
+func (c *Core) onModelRecoveryEvent(ctx context.Context, sessionID string, state agentloop.State, stage string, failure publicmodel.Failure) {
 	kind := EventModelRetry
 	if stage == "required" {
 		kind = EventModelRecoveryRequired
