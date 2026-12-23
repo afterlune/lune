@@ -250,10 +250,6 @@ func (t ReadFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage
 	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathRead, true)
 }
 
-func (t ReadImageTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathRead, true)
-}
-
 func (t WriteFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
 	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathReadWrite, false)
 }

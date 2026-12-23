@@ -63,7 +63,7 @@ func TestChatCompletionsRequestEncodingToolsImagesAndStructuredOutput(t *testing
 			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Inspect workspace")},
 			model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Running tools")},
 			model.InputFunctionCall{CallID: "call-1", Name: "read_file", Arguments: `{"path":"a.txt"}`},
-			model.InputFunctionCall{CallID: "call-2", Name: "read_image", Arguments: `{"path":"b.png"}`},
+			model.InputFunctionCall{CallID: "call-2", Name: "read_file", Arguments: `{"path":"b.png"}`},
 			model.InputFunctionCallOutput{CallID: "call-1", Output: model.NewToolOutputText("alpha")},
 			model.InputFunctionCallOutput{CallID: "call-2", Output: model.NewToolOutputParts(
 				model.InputText{Text: "Loaded png"},

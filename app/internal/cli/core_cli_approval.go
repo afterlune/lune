@@ -165,7 +165,7 @@ func cliApprovalSummary(request core.ApprovalRequest, workspace string) string {
 	path := cliApprovalPath(pathValue, workspace)
 	summary := "Working on a tool request"
 	switch request.Tool {
-	case "read_file", "read_image":
+	case "read_file":
 		summary = cliApprovalPathSummary("Reading", path)
 	case "write_file":
 		summary = cliApprovalPathSummary("Writing", path)

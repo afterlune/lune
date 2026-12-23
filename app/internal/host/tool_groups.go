@@ -62,6 +62,7 @@ func (r *SessionRuntime) HostToolContext(ctx context.Context) (context.Context, 
 	if snap := r.core.currentConfig(); snap != nil && snap.models != nil {
 		profile, configured = snap.models.Profile(session.Settings.ModelProfile)
 	}
+	ctx = model.WithInputImageSupport(ctx, configured && profile.SupportsInputImages)
 	ctx = model.WithInputAudioSupport(ctx, configured && profile.SupportsInputAudio)
 	return ctx, nil
 }

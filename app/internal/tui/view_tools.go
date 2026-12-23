@@ -117,6 +117,23 @@ func formatExploreOutputSummary(toolName, output string) string {
 
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
 	case "read_file":
+		// Matches "Loaded <fmt> image (<bytes> bytes) from <path>."
+		const prefix = "Loaded "
+		if strings.HasPrefix(trimmed, prefix) {
+			rest := strings.TrimPrefix(trimmed, prefix)
+			if imgIdx := strings.Index(rest, " image ("); imgIdx > 0 {
+				imgFmt := rest[:imgIdx]
+				afterParen := rest[imgIdx+len(" image ("):]
+				if byteIdx := strings.Index(afterParen, " bytes)"); byteIdx > 0 {
+					if n, err := strconv.Atoi(afterParen[:byteIdx]); err == nil {
+						if n >= 1024 {
+							return fmt.Sprintf("%s, %d KB", imgFmt, n/1024)
+						}
+						return fmt.Sprintf("%s, %d B", imgFmt, n)
+					}
+				}
+			}
+		}
 		if len(lines) == 0 {
 			return "empty"
 		}
@@ -150,24 +167,7 @@ func formatExploreOutputSummary(toolName, output string) string {
 			return "no matches"
 		}
 		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "file", "files"))
-	case "read_image":
-		// Matches "Loaded <fmt> image (<bytes> bytes) from <path>."
-		const prefix = "Loaded "
-		if strings.HasPrefix(trimmed, prefix) {
-			rest := strings.TrimPrefix(trimmed, prefix)
-			if imgIdx := strings.Index(rest, " image ("); imgIdx > 0 {
-				imgFmt := rest[:imgIdx]
-				afterParen := rest[imgIdx+len(" image ("):]
-				if byteIdx := strings.Index(afterParen, " bytes)"); byteIdx > 0 {
-					if n, err := strconv.Atoi(afterParen[:byteIdx]); err == nil {
-						if n >= 1024 {
-							return fmt.Sprintf("%s, %d KB", imgFmt, n/1024)
-						}
-						return fmt.Sprintf("%s, %d B", imgFmt, n)
-					}
-				}
-			}
-		}
+
 	}
 	return ""
 }
@@ -210,8 +210,6 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 			return "Running", true
 		case "read_file":
 			return "Reading", false
-		case "read_image":
-			return "Viewing", false
 		case "list_dir":
 			return "Listing", false
 		case "grep", "search_files":
@@ -242,8 +240,6 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 		return "Ran", true
 	case "read_file":
 		return "Read", false
-	case "read_image":
-		return "Viewed", false
 	case "list_dir":
 		return "Listed", false
 	case "grep", "search_files":
@@ -291,8 +287,6 @@ func toolTargetText(entry TranscriptEntry) string {
 	switch strings.ToLower(strings.TrimSpace(entry.ToolName)) {
 	case "read_file":
 		return strings.TrimPrefix(commandStr, "Read ")
-	case "read_image":
-		return strings.TrimPrefix(commandStr, "Viewed image ")
 	case "list_dir":
 		return strings.TrimPrefix(strings.TrimPrefix(commandStr, "List "), "list_dir ")
 	case "grep", "search_files":
@@ -510,7 +504,7 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 			switch name {
 			case "list_dir":
 				dirs++
-			case "read_file", "read_image":
+			case "read_file":
 				files++
 			case "grep", "glob", "find_files", "search_files":
 				searches++

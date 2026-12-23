@@ -45,6 +45,8 @@ type ToolsetOptions struct {
 	CommandToolchainPaths []string
 	AllowLocalCommands    bool
 	ImageMaxBytes         int64
+	// SupportsInputImages enables image results for embedded sessions using Default.
+	SupportsInputImages   bool
 	CommandOutputMaxLines int
 }
 
@@ -63,7 +65,6 @@ type Toolset struct {
 	commandOutputMaxLines atomic.Int64
 	toolchainPaths        []string
 	commandTool           *CommandTool
-	readImageTool         *ReadImageTool
 }
 
 // PrepareWorkspaceRebind opens and validates a replacement directory without
@@ -186,7 +187,7 @@ func (t *Toolset) Registrations() []publictool.Registration {
 	return out
 }
 
-// SetImageMaxBytes updates the maximum file size accepted by read_image.
+// SetImageMaxBytes updates the maximum file size accepted by read_file.
 func (t *Toolset) SetImageMaxBytes(limit int64) {
 	if t == nil {
 		return
@@ -332,12 +333,6 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		workspaceWrite := publictool.Metadata{Category: filesCategory, PermissionClass: publictool.PermissionWorkspaceWrite, AlwaysVisible: true}
 		commandMeta := publictool.Metadata{Category: commandCategory, PermissionClass: publictool.PermissionCommand, AlwaysVisible: true}
 
-		imgTool := ReadImageTool{
-			Workspace:       workspacePath,
-			workspace:       workspaceID,
-			MaxFileBytes:    opts.ImageMaxBytes,
-			maxFileBytesRef: &ts.imageMaxBytes,
-		}
 		cmdTool := CommandTool{
 			Workspace:             workspacePath,
 			workspace:             workspaceID,
@@ -352,14 +347,12 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 			toolchainPathsRef:     &ts.toolchainPaths,
 			toolchainMu:           &ts.mu,
 		}
-		ts.readImageTool = &imgTool
 		ts.commandTool = &cmdTool
 		ts.registrations = []publictool.Registration{
 			{Tool: ListDirTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: GlobTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: GrepTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
-			{Tool: ReadFileTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
-			{Tool: imgTool, Metadata: workspaceRead},
+			{Tool: ReadFileTool{Workspace: workspacePath, workspace: workspaceID, imageMaxBytes: &ts.imageMaxBytes}, Metadata: workspaceRead},
 			{Tool: WriteFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
 			{Tool: EditFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
 			{Tool: cmdTool, Metadata: commandMeta},

@@ -79,6 +79,7 @@ type AgentOptions struct {
 	Protocol                   string
 	ServerCompaction           bool
 	LocalCompactionOnly        func(provider string) bool
+	SupportsInputImages        bool
 	SupportsInputAudio         bool
 	Model                      string
 	Execution                  ExecutionOptions

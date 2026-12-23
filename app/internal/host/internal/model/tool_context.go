@@ -15,3 +15,7 @@ func WithInputAudioSupport(ctx context.Context, supported bool) context.Context 
 func InputAudioSupported(ctx context.Context) bool {
 	return publicmodel.InputAudioSupported(ctx)
 }
+
+func WithInputImageSupport(ctx context.Context, supported bool) context.Context {
+	return publicmodel.WithInputImageSupport(ctx, supported)
+}

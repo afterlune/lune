@@ -21,7 +21,7 @@ func Default(opts ToolsetOptions) (*Toolset, []lune.Tool, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defaults, err := embedded.Bind(set.Registrations(), set.PermissionPolicy(nil))
+	defaults, err := embedded.Bind(set.Registrations(), set.PermissionPolicy(nil), opts.SupportsInputImages)
 	if err != nil {
 		_ = set.Close(context.Background())
 		return nil, nil, err

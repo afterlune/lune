@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -83,17 +84,20 @@ func TestRelativeTraversalAndWorkspaceSymlinkEscapeAreRejected(t *testing.T) {
 	}
 }
 
-func TestReadImageToolReturnsBoundedMultimodalOutput(t *testing.T) {
+func TestReadFileReturnsBoundedMultimodalOutput(t *testing.T) {
 	workspace := canonicalTestDir(t)
 	imagePath := filepath.Join(workspace, "pixel.webp")
 	data := []byte("RIFF\x04\x00\x00\x00WEBP")
 	if err := os.WriteFile(imagePath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tool := ReadImageTool{Workspace: workspace, MaxFileBytes: int64(len(data))}
-	result := tool.Run(context.Background(), json.RawMessage(`{"path":"pixel.webp"}`))
+	ctx := model.WithInputImageSupport(t.Context(), true)
+	var limit atomic.Int64
+	limit.Store(int64(len(data)))
+	tool := ReadFileTool{Workspace: workspace, imageMaxBytes: &limit}
+	result := tool.Run(ctx, json.RawMessage(`{"path":"pixel.webp"}`))
 	if result.Err != nil {
-		t.Fatalf("read_image: %v", result.Err)
+		t.Fatalf("read_file: %v", result.Err)
 	}
 	if result.ModelOutput == nil || len(result.ModelOutput.Parts) != 2 {
 		t.Fatalf("ModelOutput = %#v", result.ModelOutput)
@@ -102,8 +106,8 @@ func TestReadImageToolReturnsBoundedMultimodalOutput(t *testing.T) {
 	if !ok || !strings.HasPrefix(image.ImageURL, "data:image/webp;base64,") {
 		t.Fatalf("image part = %#v", result.ModelOutput.Parts[1])
 	}
-	tool.MaxFileBytes = int64(len(data) - 1)
-	if result := tool.Run(context.Background(), json.RawMessage(`{"path":"pixel.webp"}`)); result.Err == nil || !strings.Contains(result.Err.Error(), "attachment limit") {
+	limit.Store(int64(len(data) - 1))
+	if result := tool.Run(ctx, json.RawMessage(`{"path":"pixel.webp"}`)); result.Err == nil || !strings.Contains(result.Err.Error(), "attachment limit") {
 		t.Fatalf("oversized image result = %#v", result)
 	}
 }
@@ -120,4 +124,35 @@ func canonicalTestDir(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func TestReadFileDetectsContentBeforePagination(t *testing.T) {
+	dir := canonicalTestDir(t)
+	tool := ReadFileTool{Workspace: dir}
+	for _, tc := range []struct {
+		name, data, args, want string
+		vision                 bool
+	}{
+		{"no-vision", "\x89PNG\r\n\x1a\n", "", "image input", false},
+		{"pagination", "\xff\xd8\xff", `,"limit":1`, "only to text", true},
+		{"gif", "GIF89a", "", "unsupported binary", true},
+		{"binary", "abc\x00def", "", "unsupported binary", true},
+		{"png", "\x89PNG\r\n\x1a\n", `,"start_line":null,"limit":null`, "Loaded png", true},
+		{"jpeg", "\xff\xd8\xff", "", "Loaded jpeg", true},
+		{"text", "hello\n", "", "1 | hello", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, "mislabeled.jpg"), []byte(tc.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			result := tool.Run(model.WithInputImageSupport(t.Context(), tc.vision), json.RawMessage(`{"path":"mislabeled.jpg"`+tc.args+`}`))
+			text := result.Output
+			if result.Err != nil {
+				text = result.Err.Error()
+			}
+			if !strings.Contains(text, tc.want) {
+				t.Fatalf("%s: %s", tc.name, text)
+			}
+		})
+	}
 }

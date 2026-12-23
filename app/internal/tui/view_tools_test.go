@@ -421,8 +421,8 @@ func TestExploreSingleLineSummaryAndTruncationAwareFailurePreview(t *testing.T) 
 	if got := formatExploreOutputSummary("glob", "a.go\nb.go\nc.go\n[end of results]"); got != "3 files" {
 		t.Fatalf("glob summary = %q, want 3 files", got)
 	}
-	if got := formatExploreOutputSummary("read_image", "Loaded png image (2048 bytes) from shot.png."); got != "png, 2 KB" {
-		t.Fatalf("read_image summary = %q, want png, 2 KB", got)
+	if got := formatExploreOutputSummary("read_file", "Loaded png image (2048 bytes) from shot.png."); got != "png, 2 KB" {
+		t.Fatalf("read_file summary = %q, want png, 2 KB", got)
 	}
 
 	exitOne := 1

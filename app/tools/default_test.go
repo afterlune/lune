@@ -23,7 +23,7 @@ func TestDefaultSessionTools(t *testing.T) {
 	for _, d := range defaults {
 		names[d.Name] = true
 	}
-	for _, name := range []string{"read_file", "write_file", "edit_file", "command", "web_search", "web_fetch", "glob", "grep", "list_dir", "read_image"} {
+	for _, name := range []string{"read_file", "write_file", "edit_file", "command", "web_search", "web_fetch", "glob", "grep", "list_dir"} {
 		if !names[name] {
 			t.Errorf("missing %q", name)
 		}
@@ -56,5 +56,36 @@ func TestDefaultSessionTools(t *testing.T) {
 	result, err := s.Run(t.Context(), "write and read")
 	if err != nil || !strings.Contains(result.Answer, "example") {
 		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestEmbeddedImageBudget(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "picture"), []byte("\x89PNG\r\n\x1a\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		vision bool
+		limit  int
+		want   string
+	}{{false, 1024, "image input"}, {true, 1024, "image/png"}, {true, 45, "exceeds the tool output budget"}} {
+		set, defaults, err := tools.Default(tools.ToolsetOptions{Workspace: dir, StateDir: t.TempDir(), SupportsInputImages: tc.vision})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer set.Close(context.Background())
+		s, err := lune.NewSession(lune.Config{Defaults: defaults, Authorize: access.ReadOnly.Authorize, Limits: lune.Limits{MaxOutputBytes: tc.limit}, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+			if len(r.Context) == 1 {
+				return lune.Turn{Calls: []lune.Call{{ID: "img", Name: "read_file", Input: `{"path":"picture"}`}}}, nil
+			}
+			return lune.Turn{Text: r.Context[1].Output.Display()}, nil
+		})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := s.Run(t.Context(), "read")
+		if err != nil || !strings.Contains(result.Answer, tc.want) {
+			t.Fatalf("want %q, got %q, %v", tc.want, result.Answer, err)
+		}
 	}
 }

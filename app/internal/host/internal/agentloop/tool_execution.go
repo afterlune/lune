@@ -22,6 +22,7 @@ func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callI
 	toolContext := runtimepermission.WithPermissionMode(ctx, state.PermissionOverride)
 	toolContext = publictool.WithNoInteractiveDecisions(toolContext, state.NoInteractiveDecisions)
 	toolContext = model.WithAgentID(toolContext, state.AgentID)
+	toolContext = model.WithInputImageSupport(toolContext, a.options.SupportsInputImages && (state.ModelOverride == "" || state.ModelOverride == a.options.Model))
 	toolContext = model.WithInputAudioSupport(toolContext, state.SupportsInputAudio)
 	identity := publictool.CallIdentityFromContext(toolContext)
 	identity.ModelProfile = state.ModelProfile

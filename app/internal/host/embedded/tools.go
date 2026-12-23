@@ -17,7 +17,7 @@ import (
 
 // Bind routes portable calls through the same authorization and output
 // handling as the application. Interactive requests fail closed.
-func Bind(registrations []tool.Registration, policy tool.PermissionPolicy) ([]lune.Tool, error) {
+func Bind(registrations []tool.Registration, policy tool.PermissionPolicy, supportsImages bool) ([]lune.Tool, error) {
 	regs, err := registry.HostToolRegistrations(registrations)
 	if err != nil {
 		return nil, err
@@ -53,6 +53,7 @@ func Bind(registrations []tool.Registration, policy tool.PermissionPolicy) ([]lu
 				return nil, errors.New("unsupported tool permission mode")
 			}
 			ctx = tool.WithNoInteractiveDecisions(ctx, true)
+			ctx = model.WithInputImageSupport(ctx, supportsImages)
 
 			output, err := r.ExecuteCallRecoverable(ctx, model.OutputFunctionCall{CallID: call.ID, Name: call.Name, Arguments: input})
 			if err != nil {

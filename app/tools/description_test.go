@@ -22,7 +22,7 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 		"web_fetch":  WebFetchTool{}.Definition(),
 	}
 	want := map[string][]string{
-		"read_file":  {"line range", "line numbers", "next start_line", "more content", "workspace or absolute"},
+		"read_file":  {"line range", "line numbers", "next start_line", "more content", "workspace or absolute", "png", "jpeg", "webp"},
 		"write_file": {"create or replace", "complete contents"},
 		"edit_file":  {"unique exact text match", "large files", "chunks"},
 		"list_dir":   {"sorted", "offset and limit", "workspace or absolute"},

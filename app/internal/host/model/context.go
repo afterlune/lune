@@ -36,3 +36,16 @@ func InputAudioSupported(ctx context.Context) bool {
 	supported, _ := ctx.Value(inputAudioSupportKey{}).(bool)
 	return supported
 }
+
+type inputImageSupportKey struct{}
+
+// WithInputImageSupport carries the active profile's image capability into tool execution.
+func WithInputImageSupport(ctx context.Context, supported bool) context.Context {
+	return context.WithValue(ctx, inputImageSupportKey{}, supported)
+}
+
+// InputImagesSupported reports whether the caller explicitly enabled image results.
+func InputImagesSupported(ctx context.Context) bool {
+	supported, _ := ctx.Value(inputImageSupportKey{}).(bool)
+	return supported
+}

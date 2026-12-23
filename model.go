@@ -364,6 +364,20 @@ func register(cfg Config) (map[string]Tool, []Definition, error) {
 }
 
 func clipContent(parts Content, remaining int) Content {
+	// A clipped image must not leave a success message without its payload.
+	if parts.MediaBytes() > 0 {
+		left := remaining
+		for _, p := range parts {
+			left -= len(p.Text)
+			if p.Media != nil {
+				if len(p.Media.Data) > left {
+					parts = TextContent("Error: media exceeds the tool output budget")
+					break
+				}
+				left -= len(p.Media.Data)
+			}
+		}
+	}
 	var out Content
 	for _, p := range parts {
 		if p.Media != nil {

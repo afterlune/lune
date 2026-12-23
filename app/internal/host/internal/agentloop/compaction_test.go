@@ -794,7 +794,7 @@ func TestSingleTurnLongToolLoopCompactsCleanlyWithoutOrphanedCalls(t *testing.T)
 func TestSingleTurnImageToolOutputCompactsWhenExceeded(t *testing.T) {
 	request := model.ModelRequest{Model: "test-model", Input: model.NewResponseInputItems(
 		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Inspect screenshot")},
-		model.InputFunctionCall{CallID: "call-img", Name: "read_image", Arguments: `{"path":"screen.png"}`},
+		model.InputFunctionCall{CallID: "call-img", Name: "read_file", Arguments: `{"path":"screen.png"}`},
 		model.InputFunctionCallOutput{
 			ID: "out-img", Status: "completed", CallID: "call-img",
 			Output: model.NewToolOutputParts(

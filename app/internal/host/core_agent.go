@@ -72,7 +72,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			cfg, _ := snap.models.ProviderConfig(provider)
 			return cfg.LocalCompactionOnly
 		},
-		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
+		SupportsInputImages: profile.SupportsInputImages, SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
 		DurableApproval: true,
 		ModelObserver: func(state agentloop.State, stage string, failure publicmodel.Failure) {
 			c.onModelRecoveryEvent(context.Background(), taskState.SessionID, state, stage, failure)
