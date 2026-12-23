@@ -1,4 +1,4 @@
-package agentruntime
+package runtime
 
 import (
 	"context"
@@ -12,7 +12,9 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-func (r *Responder) PendingHistoryFor(ctx context.Context, sessionID string) (*model.ResponseInput, error) {
+type checkpointReader struct{ agentloop.Checkpoints }
+
+func (r checkpointReader) PendingHistoryFor(ctx context.Context, sessionID string) (*model.ResponseInput, error) {
 	state, ok, err := r.PendingStateFor(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -26,17 +28,17 @@ func (r *Responder) PendingHistoryFor(ctx context.Context, sessionID string) (*m
 	return model.NewResponseInputItems(responseHistoryItems(&state.History)...), nil
 }
 
-func (r *Responder) PendingStateFor(ctx context.Context, sessionID string) (agentloop.State, bool, error) {
+func (r checkpointReader) PendingStateFor(ctx context.Context, sessionID string) (agentloop.State, bool, error) {
 	return r.PendingStateForRunID(ctx, r.CheckpointID(sessionID))
 }
 
-func (r *Responder) PendingStateForRunID(ctx context.Context, runID string) (agentloop.State, bool, error) {
-	return pendingStateForRunID(ctx, r.store, runID)
+func (r checkpointReader) PendingStateForRunID(ctx context.Context, runID string) (agentloop.State, bool, error) {
+	return pendingStateForRunID(ctx, r.Checkpoints, runID)
 }
 
 // PendingToolApprovals returns all durable tool-approval waits recorded on
 // the session's active checkpoint.
-func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) ([]PendingApproval, error) {
+func (r checkpointReader) PendingToolApprovals(ctx context.Context, sessionID string) ([]storedApproval, error) {
 	cp, err := r.CheckpointForSession(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, nil
@@ -58,7 +60,7 @@ func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) 
 	if agentID == "" {
 		agentID = state.AgentID
 	}
-	return []PendingApproval{{
+	return []storedApproval{{
 		PermissionMode:              state.PermissionOverride,
 		ID:                          cp.WaitID(),
 		AgentID:                     agentID,
@@ -77,7 +79,7 @@ func (r *Responder) PendingToolApprovals(ctx context.Context, sessionID string) 
 
 // PendingExternalWaits returns all durable external wait suspensions recorded on
 // the session's active checkpoint.
-func (r *Responder) PendingExternalWaits(ctx context.Context, sessionID string) ([]PendingExternalWait, error) {
+func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID string) ([]storedExternalWait, error) {
 	cp, err := r.CheckpointForSession(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, nil
@@ -101,7 +103,7 @@ func (r *Responder) PendingExternalWaits(ctx context.Context, sessionID string) 
 	if id == "" {
 		id = cp.WaitID()
 	}
-	return []PendingExternalWait{{
+	return []storedExternalWait{{
 		ID:           id,
 		RunID:        state.RunID,
 		InvocationID: cp.WaitOwner,
@@ -111,12 +113,12 @@ func (r *Responder) PendingExternalWaits(ctx context.Context, sessionID string) 
 	}}, nil
 }
 
-func (r *Responder) CheckpointForSession(ctx context.Context, sessionID string) (agentloop.Checkpoint, error) {
-	return r.store.Load(ctx, r.CheckpointID(sessionID))
+func (r checkpointReader) CheckpointForSession(ctx context.Context, sessionID string) (agentloop.Checkpoint, error) {
+	return r.Checkpoints.Load(ctx, r.CheckpointID(sessionID))
 }
 
-func (r *Responder) DeleteCompletedRunForSession(ctx context.Context, sessionID string) error {
-	err := r.store.Delete(context.WithoutCancel(ctx), r.CheckpointID(sessionID))
+func (r checkpointReader) DeleteCompletedRunForSession(ctx context.Context, sessionID string) error {
+	err := r.Checkpoints.Delete(context.WithoutCancel(ctx), r.CheckpointID(sessionID))
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}
@@ -134,15 +136,15 @@ func pendingStateForRunID(ctx context.Context, store agentloop.Checkpoints, runI
 	return cp.State, true, nil
 }
 
-func (r *Responder) runID() string {
+func (r *turnContext) runID() string {
 	return r.CheckpointID(r.sessionID)
 }
 
-func (r *Responder) RunID() string {
+func (r *turnContext) RunID() string {
 	return r.runID()
 }
 
-func (r *Responder) CheckpointID(sessionID string) string {
+func (r checkpointReader) CheckpointID(sessionID string) string {
 	if sessionID == "" || sessionID == activeRunID {
 		return activeRunID
 	}

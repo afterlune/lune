@@ -1,4 +1,4 @@
-package agentruntime
+package runtime
 
 import (
 	"context"
@@ -226,7 +226,7 @@ func (r *UsageTrackingRequester) SetContextAgentUsageObserver(observer func(cont
 	r.mu.Unlock()
 }
 
-func (r *Responder) SetUsageObserver(observer func(model.ResponseUsage)) {
+func (r *turnContext) SetUsageObserver(observer func(model.ResponseUsage)) {
 	if r.requester != nil {
 		r.requester.SetUsageObserver(observer)
 	}

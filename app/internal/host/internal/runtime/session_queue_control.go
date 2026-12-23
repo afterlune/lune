@@ -195,7 +195,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 			}
 		}
 	}
-	pendingApprovals, err := c.runtime.PendingToolApprovals(ctx, sessionID)
+	pendingApprovals, err := c.checkpoints.PendingToolApprovals(ctx, sessionID)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return false, err
 	}
@@ -250,7 +250,7 @@ func (c *Core) cleanupDiscardedRun(ctx context.Context, sessionID, executionID s
 	if err := c.cleanupChildren(ctx, sessionID); err != nil {
 		return err
 	}
-	parentID := c.runtime.CheckpointID(sessionID)
+	parentID := c.checkpoints.CheckpointID(sessionID)
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
 		return err
 	}

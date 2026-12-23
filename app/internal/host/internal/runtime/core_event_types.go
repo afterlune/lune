@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -172,8 +171,6 @@ type ToolRecoveryRequest struct {
 	Arguments    json.RawMessage `json:"arguments"`
 	RetryAllowed bool            `json:"retryAllowed,omitempty"`
 }
-
-type ToolRecoveryRequiredError = agentruntime.ToolRecoveryRequiredError
 
 type ApprovalRequest struct {
 	// TurnPermission is the pinned mode, available to in-process consumers only.

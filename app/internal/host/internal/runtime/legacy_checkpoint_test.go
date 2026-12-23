@@ -17,14 +17,14 @@ func TestOpenSessionRuntimeKeepsFutureCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID := client.runtime.CheckpointID(saved.ID)
+	runID := client.checkpoints.CheckpointID(saved.ID)
 	if err := client.checkpoints.Create(ctx, agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: "future-execution", TaskSettingsVersion: agentloop.CurrentTaskSettingsVersion + 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.OpenSessionRuntime(ctx, saved.ID); err != nil {
 		t.Fatalf("OpenSessionRuntime: %v", err)
 	}
-	checkpoint, err := client.runtime.CheckpointForSession(ctx, saved.ID)
+	checkpoint, err := client.checkpoints.CheckpointForSession(ctx, saved.ID)
 	if err != nil || checkpoint.State.ExecutionID != "future-execution" {
 		t.Fatalf("future checkpoint = %#v, error=%v; want preserved", checkpoint, err)
 	}
@@ -37,7 +37,7 @@ func TestLegacyPlanCheckpointCannotResumeButCanBeDiscarded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID := client.runtime.CheckpointID(saved.ID)
+	runID := client.checkpoints.CheckpointID(saved.ID)
 	legacyVersion := agentloop.CurrentTaskSettingsVersion - 1
 	if err := client.checkpoints.Create(ctx, agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: "legacy-plan-execution", TaskSettingsVersion: legacyVersion}}}); err != nil {
 		t.Fatal(err)

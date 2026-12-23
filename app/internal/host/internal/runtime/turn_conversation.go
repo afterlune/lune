@@ -1,4 +1,4 @@
-package agentruntime
+package runtime
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 // compaction: recent turns are kept verbatim, old tool outputs are pruned first,
 // and only then is a structured summary requested. It returns the measured
 // before/after estimates so hosts can report the result.
-func (r *Responder) Compact(ctx context.Context) (agentloop.CompactionResult, error) {
+func (r *turnContext) Compact(ctx context.Context) (agentloop.CompactionResult, error) {
 	if ctx == nil {
 		return agentloop.CompactionResult{}, errors.New("context is nil")
 	}
@@ -83,7 +83,7 @@ func (r *Responder) Compact(ctx context.Context) (agentloop.CompactionResult, er
 	return r.compactLocally(ctx, request)
 }
 
-func (r *Responder) compactLocally(ctx context.Context, request model.ModelRequest) (agentloop.CompactionResult, error) {
+func (r *turnContext) compactLocally(ctx context.Context, request model.ModelRequest) (agentloop.CompactionResult, error) {
 	options := agentloop.CompactionOptions{
 		ContextWindow:       r.taskOptions.ContextWindow,
 		ReserveOutputTokens: r.taskOptions.ReserveOutputTokens,
@@ -194,22 +194,6 @@ func userTurnCount(input *model.ResponseInput) int {
 		}
 	}
 	return count
-}
-
-func responseHistoryItems(history *model.ResponseInput) []model.InputItem {
-	if history == nil {
-		return nil
-	}
-	if history.Items != nil {
-		return append([]model.InputItem(nil), history.Items...)
-	}
-	if history.Text != nil {
-		return []model.InputItem{model.InputMessage{
-			Role:    model.RoleUser,
-			Content: model.NewMessageText(*history.Text),
-		}}
-	}
-	return nil
 }
 
 func assistantResponseText(response *model.Response) string {

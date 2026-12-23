@@ -7,19 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
 type TaskStatus string
-
-// BudgetReason identifies the execution limit that paused a task.
-type BudgetReason = agentruntime.BudgetReason
-
-const (
-	BudgetMaxSteps  = agentruntime.BudgetMaxSteps
-	BudgetMaxTokens = agentruntime.BudgetMaxTokens
-)
 
 const (
 	TaskIdle      TaskStatus = "idle"

@@ -1,4 +1,4 @@
-package agentruntime
+package runtime
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func (r *Responder) Respond(ctx context.Context, input *model.ResponseInput) (*model.Response, error) {
+func (r *turnContext) Respond(ctx context.Context, input *model.ResponseInput) (*model.Response, error) {
 	if pending, err := r.HasPending(); err != nil {
 		return nil, fmt.Errorf("inspect pending task: %w", err)
 	} else if pending {
@@ -19,21 +19,21 @@ func (r *Responder) Respond(ctx context.Context, input *model.ResponseInput) (*m
 	runID := r.runID()
 	transcript := r.SessionHistory()
 	modelContext := r.ModelContextHistory()
-	result, err := r.agent.StartWithTranscript(ctx, runID, modelContext, transcript, input, r.taskOptions, r.store, r.options())
+	result, err := r.agent.StartWithTranscript(ctx, runID, modelContext, transcript, input, r.taskOptions, r.Checkpoints, r.options())
 	return r.finish(ctx, result, err)
 }
 
-func (r *Responder) Resume(ctx context.Context, input *storage.ResumeInput) (*model.Response, error) {
-	result, err := r.agent.Recover(ctx, r.runID(), input, r.store, r.options())
+func (r *turnContext) Resume(ctx context.Context, input *storage.ResumeInput) (*model.Response, error) {
+	result, err := r.agent.Recover(ctx, r.runID(), input, r.Checkpoints, r.options())
 	return r.finish(ctx, result, err)
 }
 
-func (r *Responder) HasPending() (bool, error) {
+func (r *turnContext) HasPending() (bool, error) {
 	return r.HasPendingFor(r.sessionID, context.Background())
 }
 
-func (r *Responder) HasPendingFor(sessionID string, ctx context.Context) (bool, error) {
-	cp, err := r.store.Load(ctx, r.CheckpointID(sessionID))
+func (r checkpointReader) HasPendingFor(sessionID string, ctx context.Context) (bool, error) {
+	cp, err := r.Checkpoints.Load(ctx, r.CheckpointID(sessionID))
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
 	}
@@ -43,11 +43,11 @@ func (r *Responder) HasPendingFor(sessionID string, ctx context.Context) (bool, 
 	return !cp.Completed, nil
 }
 
-func (r *Responder) options() agentloop.Options {
+func (r *turnContext) options() agentloop.Options {
 	return agentloop.Options{PermissionOverride: r.taskOptions.PermissionOverride, MaxSteps: r.taskOptions.Execution.MaxSteps, Limiter: r.limiter}
 }
 
-func (r *Responder) finish(ctx context.Context, result agentloop.Result, runErr error) (*model.Response, error) {
+func (r *turnContext) finish(ctx context.Context, result agentloop.Result, runErr error) (*model.Response, error) {
 	if result.Final != nil {
 		state := *result.Final
 		r.lastState = &state
@@ -124,11 +124,11 @@ func (r *Responder) finish(ctx context.Context, result agentloop.Result, runErr 
 	return nil, runErr
 }
 
-func (r *Responder) waitingForTokenBudget(ctx context.Context) (bool, error) {
-	if r == nil || r.store.Store == nil {
+func (r *turnContext) waitingForTokenBudget(ctx context.Context) (bool, error) {
+	if r == nil || r.Checkpoints.Store == nil {
 		return false, nil
 	}
-	cp, err := r.store.Load(ctx, r.runID())
+	cp, err := r.Checkpoints.Load(ctx, r.runID())
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
 	}
@@ -138,8 +138,8 @@ func (r *Responder) waitingForTokenBudget(ctx context.Context) (bool, error) {
 	return cp.Wait == agentloop.TokenBudgetContinuation, nil
 }
 
-func (r *Responder) deleteCompletedRun(ctx context.Context) error {
-	err := r.store.Delete(context.WithoutCancel(ctx), r.runID())
+func (r *turnContext) deleteCompletedRun(ctx context.Context) error {
+	err := r.Checkpoints.Delete(context.WithoutCancel(ctx), r.runID())
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil
 	}

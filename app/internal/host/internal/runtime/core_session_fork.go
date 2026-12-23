@@ -88,7 +88,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, err
 	}
-	sourceRunID := c.runtime.CheckpointID(sessionID)
+	sourceRunID := c.checkpoints.CheckpointID(sessionID)
 	sourceCheckpoint, err := c.checkpoints.Load(ctx, sourceRunID)
 	if err != nil {
 		return Session{}, fmt.Errorf("load paused task checkpoint: %w", err)
@@ -144,7 +144,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, errors.Join(err, cleanupErr)
 	}
 	defer forkLease.Close()
-	newRunID := c.runtime.CheckpointID(forkedSession.ID)
+	newRunID := c.checkpoints.CheckpointID(forkedSession.ID)
 	rollback := func(cause error) (Session, error) {
 		cause = errors.Join(cause, c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(ctx), newExecutionID))
 		if deleteErr := c.checkpoints.Delete(context.WithoutCancel(ctx), newRunID); deleteErr != nil && !errors.Is(deleteErr, storage.ErrNotFound) {

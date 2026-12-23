@@ -328,7 +328,7 @@ func (c *Core) requireIdleHistoryLocked(ctx context.Context, sessionID string) e
 	if len(queued) > 0 {
 		return errors.New("cannot change history for a session while turns are queued")
 	}
-	if c.runtime == nil {
+	if c.checkpoints.Store == nil {
 		return nil
 	}
 	pending, err := c.hasPending(ctx, sessionID)
@@ -396,7 +396,7 @@ func (c *Core) removeSessionData(ctx context.Context, sessionID string) error {
 	if err := c.cleanupChildren(ctx, sessionID); err != nil {
 		return err
 	}
-	parentID := c.runtime.CheckpointID(sessionID)
+	parentID := c.checkpoints.CheckpointID(sessionID)
 	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return fmt.Errorf("delete task checkpoint for session %q: %w", sessionID, err)
 	}

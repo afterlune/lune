@@ -1,4 +1,4 @@
-package agentruntime
+package runtime
 
 import (
 	"context"
@@ -19,12 +19,12 @@ func (dummyRequester) CreateResponse(context.Context, model.ModelRequest) (*mode
 	return &model.ModelResponse{Status: "completed"}, nil
 }
 
-func TestResponderLifecycleAndCheckpoints(t *testing.T) {
+func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
 	store := agentloop.Checkpoints{Store: memory.NewSessionStore()}
 	limiter := lune.NewLimiter(2, 0)
-	r := NewResponder(store, limiter, nil)
-	r.SetTaskOptions(agentloop.TaskOptions{ExecutionID: "exec-1"})
-	r.DeferCompletedCleanup(true)
+	r := &turnContext{checkpointReader: checkpointReader{store}, limiter: limiter}
+	r.taskOptions = agentloop.TaskOptions{ExecutionID: "exec-1"}
+	r.deferCompletedCleanup = true
 
 	reg, err := tool.NewRegistry()
 	if err != nil {
@@ -34,7 +34,10 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetRunModel(agent, NewUsageTrackingRequester(dummyRequester{}, "lead", "p", "deepseek", "m"), "m", "low")
+	r.agent = agent
+	r.requester = NewUsageTrackingRequester(dummyRequester{}, "lead", "p", "deepseek", "m")
+	r.modelName = "m"
+	r.reasoningEffort = "low"
 
 	var savedID string
 	r.SetHistorySaver(func(id string, _, _ *model.ResponseInput, key string, _ json.RawMessage) error {
@@ -42,7 +45,7 @@ func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 		return nil
 	})
 	hist := model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("hi")})
-	r.SetSession("s1", hist)
+
 	r.SetSessionState("s1", hist, hist, "ctx-k1")
 	if r.ContextKey() != "ctx-k1" {
 		t.Fatalf("ContextKey = %q", r.ContextKey())

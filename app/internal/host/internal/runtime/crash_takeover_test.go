@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -573,14 +573,14 @@ func testApprovalFork(t *testing.T, consumed bool) {
 	if err := rt.ResolveApprovalDecision(ctx, approval.ID, publictool.ApprovalAllowOnce); err != nil {
 		t.Fatal(err)
 	}
-	var second agentruntime.PendingApproval
+	var second storedApproval
 	for {
 		select {
 		case <-ctx.Done():
 			t.Fatal("second approval did not become pending")
 		case <-time.After(10 * time.Millisecond):
 		}
-		approvals, err := first.runtime.PendingToolApprovals(ctx, saved.ID)
+		approvals, err := first.checkpoints.PendingToolApprovals(ctx, saved.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -613,7 +613,7 @@ func testApprovalFork(t *testing.T, consumed bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		forkApprovals, err := first.runtime.PendingToolApprovals(ctx, fork.ID)
+		forkApprovals, err := first.checkpoints.PendingToolApprovals(ctx, fork.ID)
 		if err != nil || len(forkApprovals) != 1 || forkApprovals[0].ID == second.ID {
 			t.Fatalf("fork must ask separately: %v %v", forkApprovals, err)
 		}

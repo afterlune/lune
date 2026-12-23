@@ -201,7 +201,7 @@ func TestExternalWaitSuspendReceiptIsIdempotentAcrossCrashReplay(t *testing.T) {
 	}
 	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{
 		SessionID:    saved.ID,
-		RunID:        client.runtime.CheckpointID(saved.ID),
+		RunID:        client.checkpoints.CheckpointID(saved.ID),
 		ExecutionID:  "exec-1",
 		InvocationID: "inv-suspend-1",
 		AgentID:      "lead",
@@ -274,7 +274,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	// Verify a failed invocation write surfaces as ErrToolInvocationPersistence before the tool can run.
 	faultStore.failSaveOutput.Store(true)
 	rec := storage.ToolInvocation{
-		RunID:        client.runtime.CheckpointID(saved.ID),
+		RunID:        client.checkpoints.CheckpointID(saved.ID),
 		InvocationID: "inv-save-fail",
 		SessionID:    saved.ID,
 		ExecutionID:  "exec-save-fail",

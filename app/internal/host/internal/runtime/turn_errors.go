@@ -1,4 +1,4 @@
-package agentruntime
+package runtime
 
 import (
 	"errors"
@@ -29,5 +29,5 @@ func (e *TaskPausedError) Unwrap() error { return ErrTaskPaused }
 type ToolRecoveryRequiredError struct{ InvocationID string }
 
 func (e *ToolRecoveryRequiredError) Error() string {
-	return fmt.Sprintf("tool invocation %q has an unknown outcome; resolve it as retry or skip before resuming", e.InvocationID)
+	return fmt.Sprintf("tool invocation %q has an unknown outcome; resolve it by retrying, skipping or supplying a result before resuming", e.InvocationID)
 }

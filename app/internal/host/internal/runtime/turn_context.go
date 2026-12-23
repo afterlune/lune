@@ -1,4 +1,4 @@
-package agentruntime
+package runtime
 
 import (
 	"encoding/json"
@@ -13,10 +13,11 @@ import (
 
 const activeRunID = "lune-cli-active"
 
-type Responder struct {
-	logger                *slog.Logger
-	agent                 *agentloop.Agent
-	store                 agentloop.Checkpoints
+type turnContext struct {
+	logger *slog.Logger
+	agent  *agentloop.Agent
+
+	checkpointReader
 	limiter               *lune.Limiter
 	lastState             *agentloop.State
 	requester             *UsageTrackingRequester
@@ -32,30 +33,13 @@ type Responder struct {
 	deferCompletedCleanup bool
 }
 
-func (r *Responder) SetTaskOptions(options agentloop.TaskOptions) { r.taskOptions = options }
-
-func (r *Responder) SetRunModel(agent *agentloop.Agent, requester *UsageTrackingRequester, modelName, reasoningEffort string) {
-	r.agent = agent
-	r.requester = requester
-	r.modelName = modelName
-	r.reasoningEffort = reasoningEffort
-}
-
-func (r *Responder) SetHistorySaver(saver func(string, *model.ResponseInput, *model.ResponseInput, string, json.RawMessage) error) {
+func (r *turnContext) SetHistorySaver(saver func(string, *model.ResponseInput, *model.ResponseInput, string, json.RawMessage) error) {
 	r.historyMu.Lock()
 	r.historySaver = saver
 	r.historyMu.Unlock()
 }
 
-func (r *Responder) DeferCompletedCleanup(deferCleanup bool) {
-	r.deferCompletedCleanup = deferCleanup
-}
-
-func (r *Responder) SetSession(id string, history *model.ResponseInput) {
-	r.SetSessionState(id, history, history, "")
-}
-
-func (r *Responder) SetSessionState(id string, transcript, modelContext *model.ResponseInput, contextKey string) {
+func (r *turnContext) SetSessionState(id string, transcript, modelContext *model.ResponseInput, contextKey string) {
 	r.historyMu.Lock()
 	defer r.historyMu.Unlock()
 	r.sessionID = id
@@ -76,7 +60,7 @@ func (r *Responder) SetSessionState(id string, transcript, modelContext *model.R
 	r.contextKey = contextKey
 }
 
-func (r *Responder) SessionHistory() *model.ResponseInput {
+func (r *turnContext) SessionHistory() *model.ResponseInput {
 	r.historyMu.RLock()
 	defer r.historyMu.RUnlock()
 	if r.transcript == nil {
@@ -85,7 +69,7 @@ func (r *Responder) SessionHistory() *model.ResponseInput {
 	return model.NewResponseInputItems(responseHistoryItems(r.transcript)...)
 }
 
-func (r *Responder) ModelContextHistory() *model.ResponseInput {
+func (r *turnContext) ModelContextHistory() *model.ResponseInput {
 	r.historyMu.RLock()
 	defer r.historyMu.RUnlock()
 	if r.history == nil {
@@ -94,13 +78,13 @@ func (r *Responder) ModelContextHistory() *model.ResponseInput {
 	return model.NewResponseInputItems(responseHistoryItems(r.history)...)
 }
 
-func (r *Responder) ContextKey() string {
+func (r *turnContext) ContextKey() string {
 	r.historyMu.RLock()
 	defer r.historyMu.RUnlock()
 	return r.contextKey
 }
 
-func (r *Responder) persistSessionHistory() error {
+func (r *turnContext) persistSessionHistory() error {
 	r.historyMu.RLock()
 	id, saver, contextKey := r.sessionID, r.historySaver, r.contextKey
 	r.historyMu.RUnlock()
@@ -110,8 +94,8 @@ func (r *Responder) persistSessionHistory() error {
 	return saver(id, r.SessionHistory(), r.ModelContextHistory(), contextKey, r.ConversationState())
 }
 
-// PendingApproval describes a durable tool approval wait captured in a checkpoint.
-type PendingApproval struct {
+// storedApproval describes a durable tool approval wait captured in a checkpoint.
+type storedApproval struct {
 	PermissionMode              string
 	ID                          string
 	AgentID                     string
@@ -127,9 +111,9 @@ type PendingApproval struct {
 	RequireExplicitConfirmation bool
 }
 
-// PendingExternalWait describes a durable external tool suspension wait
+// storedExternalWait describes a durable external tool suspension wait
 // captured in a checkpoint.
-type PendingExternalWait struct {
+type storedExternalWait struct {
 	ID           string
 	RunID        string
 	InvocationID string
@@ -138,14 +122,7 @@ type PendingExternalWait struct {
 	Wait         agentloop.PendingExternalWait
 }
 
-func NewResponder(store agentloop.Checkpoints, limiter *lune.Limiter, logger *slog.Logger) *Responder {
-	if logger == nil {
-		logger = slog.Default()
-	}
-	return &Responder{store: store, limiter: limiter, logger: logger}
-}
-
-func (r *Responder) LastState() (agentloop.State, bool) {
+func (r *turnContext) LastState() (agentloop.State, bool) {
 	if r == nil || r.lastState == nil {
 		return agentloop.State{}, false
 	}
@@ -153,7 +130,7 @@ func (r *Responder) LastState() (agentloop.State, bool) {
 }
 
 // ConversationState returns host metadata, separate from user-authored history.
-func (r *Responder) ConversationState() json.RawMessage {
+func (r *turnContext) ConversationState() json.RawMessage {
 	state := r.taskOptions.Conversation
 	if r.lastState != nil {
 		state = r.lastState.ConversationState()

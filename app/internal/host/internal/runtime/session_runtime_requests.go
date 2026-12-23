@@ -24,7 +24,7 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		}
 	}
 	c.mu.RUnlock()
-	durableApprovals, err := c.runtime.PendingToolApprovals(ctx, r.sessionID)
+	durableApprovals, err := c.checkpoints.PendingToolApprovals(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		copy := recoveries[i]
 		requests = append(requests, PendingRequest{Kind: PendingToolRecovery, ToolRecovery: &copy})
 	}
-	externalWaits, err := c.runtime.PendingExternalWaits(ctx, r.sessionID)
+	externalWaits, err := c.checkpoints.PendingExternalWaits(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
 	}

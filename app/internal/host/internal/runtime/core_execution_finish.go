@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 )
 
@@ -33,12 +32,12 @@ func failedRun(err error) runOutcome {
 	return runOutcome{Status: status, Err: err}
 }
 
-func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string, response *model.Response, runErr error, taskRuntime *agentruntime.Responder) runOutcome {
+func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string, response *model.Response, runErr error, taskRuntime *turnContext) runOutcome {
 	explicitlyInterrupted := c.beginTaskFinish(executionID)
 
 	err := runErr
 	paused := errors.Is(err, ErrTaskPaused)
-	cancelled := errors.Is(err, agentruntime.ErrExecutionCancelled)
+	cancelled := errors.Is(err, ErrExecutionCancelled)
 	var approvals []ApprovalRequest
 	var externalWaits []ExternalWaitInfo
 	if paused && !explicitlyInterrupted {

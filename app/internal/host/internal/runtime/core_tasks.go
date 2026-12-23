@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -75,7 +75,7 @@ func (c *Core) sessionIsRunningLocked(sessionID string) bool {
 	return c.active.Status == TaskRunning && c.active.SessionID == sessionID
 }
 
-func approvalRequestFromPending(pending agentruntime.PendingApproval) ApprovalRequest {
+func approvalRequestFromPending(pending storedApproval) ApprovalRequest {
 	var grant *publictool.PathGrant
 	if pending.PathGrant != nil {
 		copyGrant := *pending.PathGrant
@@ -145,11 +145,11 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	}
 	c.mu.Unlock()
 
-	durableApprovals, err := c.runtime.PendingToolApprovals(ctx, sessionID)
+	durableApprovals, err := c.checkpoints.PendingToolApprovals(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("inspect pending tool approvals: %w", err)
 	}
-	var target agentruntime.PendingApproval
+	var target storedApproval
 	var found bool
 	for _, candidate := range durableApprovals {
 		if candidate.ID == id {

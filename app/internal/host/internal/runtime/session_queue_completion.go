@@ -81,7 +81,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	if err := c.cleanupChildren(ctx, queued.SessionID); err != nil {
 		c.logger.Warn("delete child sessions", "error", err)
 	}
-	if err := c.runtime.DeleteCompletedRunForSession(ctx, queued.SessionID); err != nil {
+	if err := c.checkpoints.DeleteCompletedRunForSession(ctx, queued.SessionID); err != nil {
 		c.logger.Warn("delete completed execution checkpoint", "error", err)
 	}
 	if err := c.sessions.DeleteToolInvocationsForSession(ctx, queued.SessionID); err != nil {

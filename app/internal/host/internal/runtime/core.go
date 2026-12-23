@@ -18,7 +18,7 @@ import (
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
@@ -136,9 +136,8 @@ type Core struct {
 	workspaceLess             bool
 	stateDir                  string
 	registry                  *tool.Registry
-	runtime                   *agentruntime.Responder
 	configState               atomic.Pointer[runtimeSnapshot]
-	checkpoints               agentloop.Checkpoints
+	checkpoints               checkpointReader
 	sessions                  storage.SessionStore
 	ownSessions               bool
 	leaseGuard                storage.LeaseGuard
@@ -278,7 +277,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		sessions, _ = extensions.sessions.Get()
 		ownSessions = true
 	}
-	checkpoints := agentloop.Checkpoints{Store: sessions}
+	checkpoints := checkpointReader{agentloop.Checkpoints{Store: sessions}}
 	workspaceCoordinator := config.WorkspaceCoordinator
 	if workspaceCoordinator == nil {
 		workspaceCoordinator, _ = sessions.(storage.WorkspaceCoordinator)
@@ -371,7 +370,6 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		maxParallelAgents:    config.MaxParallelAgents,
 		hostExecution:        config.Execution,
 	})
-	c.runtime = agentruntime.NewResponder(checkpoints, c.callbackLimiter, c.logger)
 	registry.SetWorkspaceIdentity(workspaceIdentity)
 	registry.SetToolEventObserver(c.onToolEvent)
 	registry.SetToolCallController(c.executeToolCall)

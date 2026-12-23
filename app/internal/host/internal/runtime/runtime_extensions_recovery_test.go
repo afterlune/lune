@@ -66,7 +66,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID := client.runtime.CheckpointID(saved.ID)
+	runID := client.checkpoints.CheckpointID(saved.ID)
 	executionID := "execution-test"
 	invocationID := "tool-unknown-outcome"
 	call := model.OutputFunctionCall{CallID: "call-unknown", Name: "read_file", Arguments: `{}`}
@@ -171,7 +171,7 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID := client.runtime.CheckpointID(saved.ID)
+	runID := client.checkpoints.CheckpointID(saved.ID)
 	invocationID := "legacy-unsafe-retry"
 	call := model.OutputFunctionCall{CallID: "call-write", Name: "mcp__server__write", Arguments: `{}`}
 	if _, _, err := client.sessions.StartToolInvocation(ctx, storage.ToolInvocation{

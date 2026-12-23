@@ -80,7 +80,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForkPausedTask: %v", err)
 	}
-	forkRunID := client.runtime.CheckpointID(fork.ID)
+	forkRunID := client.checkpoints.CheckpointID(fork.ID)
 	forkCheckpoint, err := client.checkpoints.Load(ctx, forkRunID)
 	if err != nil {
 		t.Fatal(err)

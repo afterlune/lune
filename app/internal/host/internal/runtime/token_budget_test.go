@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
@@ -295,9 +295,9 @@ func TestConcurrentAgentsShareExecutionTokenReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &concurrentBudgetRequester{entered: make(chan struct{}, 2), release: make(chan struct{})}
-	requester := agentruntime.NewUsageTrackingRequester(inner, "worker", "profile", "provider", "model")
+	requester := NewUsageTrackingRequester(inner, "worker", "profile", "provider", "model")
 	requester.SetMaxOutputTokens(50)
-	ctx := agentruntime.WithTokenBudget(context.Background(), &executionTokenBudget{store: store, executionID: "execution"})
+	ctx := WithTokenBudget(context.Background(), &executionTokenBudget{store: store, executionID: "execution"})
 	results := make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -369,7 +369,7 @@ func TestTaskBudgetReasonPersistsAndRecoveryCanRaiseLimit(t *testing.T) {
 	if !ok || state.Status != TaskPaused || state.ExecutionID == "" {
 		t.Fatalf("paused state = %#v, found=%t", state, ok)
 	}
-	checkpoint, err := client.checkpoints.Load(context.Background(), client.runtime.CheckpointID(saved.ID))
+	checkpoint, err := client.checkpoints.Load(context.Background(), client.checkpoints.CheckpointID(saved.ID))
 	if err != nil || checkpoint.Steps != 2 {
 		t.Fatalf("checkpoint steps = %d, error=%v; want task override to replace host default", checkpoint.Steps, err)
 	}

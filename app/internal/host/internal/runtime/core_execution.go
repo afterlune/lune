@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
@@ -119,7 +119,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	)
 	defer turnSpan.End()
 	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{
-		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.runtime.CheckpointID(sessionID),
+		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.checkpoints.CheckpointID(sessionID),
 		ExecutionID: taskOptions.ExecutionID, AgentID: "lead",
 	})
 	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
@@ -151,19 +151,19 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	} else if err := c.sessions.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
 		return failedRun(err)
 	}
-	ctx = agentruntime.WithTokenBudget(ctx, &executionTokenBudget{store: c.sessions, executionID: budgetID})
+	ctx = WithTokenBudget(ctx, &executionTokenBudget{store: c.sessions, executionID: budgetID})
 	if !resume {
 		if err := c.resetTaskUsage(ctx, sessionID); err != nil {
 			return failedRun(err)
 		}
 	}
 	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
-	taskRuntime.SetTaskOptions(taskOptions)
+	taskRuntime.taskOptions = taskOptions
 	taskRuntime.SetHistorySaver(func(id string, transcript, modelContext *model.ResponseInput, key string, agentContext json.RawMessage) error {
 		return c.setSessionConversation(context.WithoutCancel(ctx), id, transcript, modelContext, key, agentContext)
 	})
 	defer taskRuntime.SetHistorySaver(nil)
-	taskRuntime.DeferCompletedCleanup(queueID != "")
+	taskRuntime.deferCompletedCleanup = queueID != ""
 	var response *model.Response
 	if resume {
 		runCtx, runSpan := observe.Start(ctx, c.tracer, observe.SpanAgentResume,

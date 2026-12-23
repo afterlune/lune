@@ -10,7 +10,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -20,7 +20,7 @@ func (c *Core) hasPending(ctx context.Context, sessionID string) (bool, error) {
 	if c == nil || ctx == nil || sessionID == "" {
 		return false, errors.New("core, context, and session id are required")
 	}
-	return c.runtime.HasPendingFor(sessionID, ctx)
+	return c.checkpoints.HasPendingFor(sessionID, ctx)
 }
 
 // CompactionResult describes one manual compaction pass for hosts.
@@ -123,7 +123,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	}()
 	taskState, _ := c.StateForSession(sessionID)
 	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{
-		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.runtime.CheckpointID(sessionID), AgentID: "lead",
+		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.checkpoints.CheckpointID(sessionID), AgentID: "lead",
 	})
 	taskRuntime, _, err := c.configureRuntimeWithSnapshot(snap, settings.ModelProfile, settings.ReasoningEffort, taskState)
 	if err != nil {
@@ -139,7 +139,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 			return agentloop.CompactionResult{}, err
 		}
 	}
-	taskRuntime.SetTaskOptions(compactOptions)
+	taskRuntime.taskOptions = compactOptions
 	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
 	startMode := "local"
 	if compactOptions.ServerCompaction {
@@ -192,7 +192,7 @@ func (c *Core) resetTaskUsage(ctx context.Context, sessionID string) error {
 	return c.sessions.ResetTaskUsage(ctx, sessionID, c.workspace)
 }
 
-func (c *Core) saveHistoryUsage(ctx context.Context, sessionID string, runtime *agentruntime.Responder) error {
+func (c *Core) saveHistoryUsage(ctx context.Context, sessionID string, runtime *turnContext) error {
 	return c.setSessionConversation(ctx, sessionID, runtime.SessionHistory(), runtime.ModelContextHistory(), runtime.ContextKey(), runtime.ConversationState())
 }
 

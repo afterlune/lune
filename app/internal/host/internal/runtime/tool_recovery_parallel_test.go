@@ -313,7 +313,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runID := client.runtime.CheckpointID(saved.ID)
+	runID := client.checkpoints.CheckpointID(saved.ID)
 	executionID := "exec-retry-policy"
 
 	// 1. Non-read-only tool without IdempotentTool: retry is rejected both in

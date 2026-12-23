@@ -8,7 +8,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -16,8 +15,6 @@ import (
 )
 
 var errToolNotStarted = errors.New("tool admission failed")
-
-var ErrToolInvocationPersistence = agentruntime.ErrToolInvocationPersistence
 
 // ErrToolRecoveryRetryNotAllowed is returned when a host tries to retry an
 // unknown-outcome tool invocation that is neither read-only nor declared idempotent.

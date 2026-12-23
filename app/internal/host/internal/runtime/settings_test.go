@@ -449,7 +449,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	if active := client.State(); active.Model != taskModel {
 		t.Fatalf("active task model = %q, want %q", active.Model, taskModel)
 	}
-	pausedState, ok, err := client.runtime.PendingStateFor(context.Background(), saved.ID)
+	pausedState, ok, err := client.checkpoints.PendingStateFor(context.Background(), saved.ID)
 	if err != nil || !ok {
 		t.Fatalf("PendingStateFor after question: found=%v error=%v", ok, err)
 	}

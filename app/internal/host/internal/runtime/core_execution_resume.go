@@ -7,7 +7,7 @@ import (
 )
 
 func (c *Core) pendingReply(ctx context.Context, sessionID string) (*storage.ResumeInput, error) {
-	cp, err := c.runtime.CheckpointForSession(ctx, sessionID)
+	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
 	if err != nil || cp.Wait == "" {
 		return nil, err
 	}

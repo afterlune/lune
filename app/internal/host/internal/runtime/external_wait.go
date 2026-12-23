@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -39,7 +39,7 @@ type ExternalWaitResult struct {
 	Err         string                  `json:"error,omitempty"`
 }
 
-func externalWaitInfoFromPending(item agentruntime.PendingExternalWait) ExternalWaitInfo {
+func externalWaitInfoFromPending(item storedExternalWait) ExternalWaitInfo {
 	var resumeAtCopy *time.Time
 	if item.Wait.ResumeAt != nil {
 		ts := item.Wait.ResumeAt.UTC()
@@ -97,7 +97,7 @@ func (c *Core) PendingExternalWaits(ctx context.Context, sessionID string) ([]Ex
 	if c == nil || ctx == nil || sessionID == "" {
 		return nil, errors.New("core, context, and session id are required")
 	}
-	waits, err := c.runtime.PendingExternalWaits(ctx, sessionID)
+	waits, err := c.checkpoints.PendingExternalWaits(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -144,11 +144,11 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 	if len(permissionLimitOpt) > 0 {
 		permissionLimit = permissionLimitOpt[0]
 	}
-	waits, err := c.runtime.PendingExternalWaits(ctx, sessionID)
+	waits, err := c.checkpoints.PendingExternalWaits(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("inspect pending external waits: %w", err)
 	}
-	var target agentruntime.PendingExternalWait
+	var target storedExternalWait
 	var found bool
 	for _, candidate := range waits {
 		if candidate.ID == waitID || candidate.Wait.WaitID == waitID || candidate.CallID == waitID {
@@ -208,7 +208,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			nextWaits, inspectErr := c.runtime.PendingExternalWaits(ctx, sessionID)
+			nextWaits, inspectErr := c.checkpoints.PendingExternalWaits(ctx, sessionID)
 			if inspectErr != nil {
 				return inspectErr
 			}

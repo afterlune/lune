@@ -183,11 +183,11 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 // hasAnsweredApproval matches durable answers to the current waiting invocation.
 // Inputs for completed or superseded waits cannot wake a session.
 func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
-	answers, err := c.sessions.ResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID))
+	answers, err := c.sessions.ResumeInputs(ctx, sessionID, c.checkpoints.CheckpointID(sessionID))
 	if err != nil || len(answers) == 0 {
 		return false, err
 	}
-	approvals, err := c.runtime.PendingToolApprovals(ctx, sessionID)
+	approvals, err := c.checkpoints.PendingToolApprovals(ctx, sessionID)
 	if err != nil {
 		return false, err
 	}
@@ -198,7 +198,7 @@ func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool,
 			}
 		}
 	}
-	externalWaits, err := c.runtime.PendingExternalWaits(ctx, sessionID)
+	externalWaits, err := c.checkpoints.PendingExternalWaits(ctx, sessionID)
 	if err != nil {
 		return false, err
 	}
@@ -252,7 +252,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		if completed {
 			continue
 		}
-		if _, checkpointErr := c.runtime.CheckpointForSession(ctx, sessionID); errors.Is(checkpointErr, storage.ErrNotFound) {
+		if _, checkpointErr := c.checkpoints.CheckpointForSession(ctx, sessionID); errors.Is(checkpointErr, storage.ErrNotFound) {
 			if err := c.failQueuedTurn(ctx, item, errors.New("active task checkpoint is missing; refusing to replay a turn that may have completed tool side effects")); err != nil {
 				return err
 			}
@@ -264,7 +264,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
 		var waitEvents []Event
 		if found && pending.ExecutionID == item.ExecutionID {
-			durableApprovals, approvalErr := c.runtime.PendingToolApprovals(ctx, sessionID)
+			durableApprovals, approvalErr := c.checkpoints.PendingToolApprovals(ctx, sessionID)
 			if approvalErr != nil {
 				return approvalErr
 			}
@@ -272,7 +272,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			for _, approval := range durableApprovals {
 				approvals = append(approvals, approvalRequestFromPending(approval))
 			}
-			durableWaits, waitErr := c.runtime.PendingExternalWaits(ctx, sessionID)
+			durableWaits, waitErr := c.checkpoints.PendingExternalWaits(ctx, sessionID)
 			if waitErr != nil {
 				return waitErr
 			}
@@ -310,8 +310,8 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 	}
 	// A committed result may survive a crash that happened before checkpoint
 	// deletion. It cannot be resumed and should not block the next turn.
-	if completedCheckpoint, err := c.runtime.CheckpointForSession(ctx, sessionID); err == nil && completedCheckpoint.Completed {
-		if err := c.runtime.DeleteCompletedRunForSession(ctx, sessionID); err != nil {
+	if completedCheckpoint, err := c.checkpoints.CheckpointForSession(ctx, sessionID); err == nil && completedCheckpoint.Completed {
+		if err := c.checkpoints.DeleteCompletedRunForSession(ctx, sessionID); err != nil {
 			return err
 		}
 	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
@@ -321,7 +321,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 }
 
 func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued storage.QueuedTurn) (bool, json.RawMessage, error) {
-	cp, err := c.runtime.CheckpointForSession(ctx, queued.SessionID)
+	cp, err := c.checkpoints.CheckpointForSession(ctx, queued.SessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil, nil
 	}

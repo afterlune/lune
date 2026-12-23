@@ -208,7 +208,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 			unlock()
 			return TurnSubmission{}, nil, ErrSessionBusy
 		}
-		pending, pendingErr := c.runtime.HasPendingFor(sessionID, ctx)
+		pending, pendingErr := c.checkpoints.HasPendingFor(sessionID, ctx)
 		if pendingErr != nil {
 			unlock()
 			return TurnSubmission{}, nil, pendingErr

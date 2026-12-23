@@ -31,7 +31,7 @@ func (r *SessionRuntime) PendingModelRecovery(ctx context.Context) (PendingModel
 }
 
 func (c *Core) pendingModelRecovery(ctx context.Context, sessionID string) (PendingModelRecovery, bool, error) {
-	cp, err := c.runtime.CheckpointForSession(ctx, sessionID)
+	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return PendingModelRecovery{}, false, nil
 	}
@@ -54,7 +54,7 @@ func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {
 }
 
 func (c *Core) modelFailureArtifact(ctx context.Context, sessionID string) (json.RawMessage, error) {
-	state, found, err := c.runtime.PendingStateFor(ctx, sessionID)
+	state, found, err := c.checkpoints.PendingStateFor(ctx, sessionID)
 	if err != nil || !found || state.ModelFailure == nil {
 		return nil, err
 	}

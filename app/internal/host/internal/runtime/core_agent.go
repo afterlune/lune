@@ -6,13 +6,13 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState TaskState) (*agentloop.Agent, *agentruntime.UsageTrackingRequester, model.ModelProfile, error) {
+func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState TaskState) (*agentloop.Agent, *UsageTrackingRequester, model.ModelProfile, error) {
 	if snap == nil {
 		snap = c.currentConfig()
 	}
@@ -31,7 +31,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 	if err != nil {
 		return nil, nil, model.ModelProfile{}, err
 	}
-	requester := agentruntime.NewUsageTrackingRequester(client, "lead", profileID, profile.Provider, profile.Model)
+	requester := NewUsageTrackingRequester(client, "lead", profileID, profile.Provider, profile.Model)
 	requester.SetMaxOutputTokens(profile.MaxOutputTokens)
 	usageObserver := func(ctx context.Context, usage publicmodel.ResponseUsage, agentID, profile, provider, modelName string, estimatedInputTokens int64) {
 		state := taskState
@@ -123,16 +123,15 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 	return agent, requester, profile, nil
 }
 
-func (c *Core) configureRuntime(profileID, reasoningEffort string, taskState TaskState) (*agentruntime.Responder, model.ModelProfile, error) {
+func (c *Core) configureRuntime(profileID, reasoningEffort string, taskState TaskState) (*turnContext, model.ModelProfile, error) {
 	return c.configureRuntimeWithSnapshot(c.currentConfig(), profileID, reasoningEffort, taskState)
 }
 
-func (c *Core) configureRuntimeWithSnapshot(snap *runtimeSnapshot, profileID, reasoningEffort string, taskState TaskState) (*agentruntime.Responder, model.ModelProfile, error) {
+func (c *Core) configureRuntimeWithSnapshot(snap *runtimeSnapshot, profileID, reasoningEffort string, taskState TaskState) (*turnContext, model.ModelProfile, error) {
 	agent, requester, profile, err := c.buildAgent(snap, profileID, taskState)
 	if err != nil {
 		return nil, model.ModelProfile{}, err
 	}
-	runtime := agentruntime.NewResponder(c.checkpoints, c.callbackLimiter, c.logger)
-	runtime.SetRunModel(agent, requester, profile.Model, reasoningEffort)
+	runtime := &turnContext{checkpointReader: c.checkpoints, limiter: c.callbackLimiter, logger: c.logger, agent: agent, requester: requester, modelName: profile.Model, reasoningEffort: reasoningEffort}
 	return runtime, profile, nil
 }

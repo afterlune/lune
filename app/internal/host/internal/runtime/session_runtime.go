@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
+
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -19,14 +19,12 @@ import (
 var (
 	ErrSessionBusy               = errors.New("session already has active or queued work")
 	ErrSessionNotFound           = storage.ErrNotFound
-	ErrTaskPaused                = agentruntime.ErrTaskPaused
 	ErrTurnNotFound              = errors.New("execution id does not exist in this session")
 	ErrQueuedTurnStarted         = errors.New("queued turn has already started")
 	ErrWorkspaceIdentityMismatch = errors.New("workspace directory was replaced; rebind the session to clear previous approvals, path grants, and cached context before continuing")
 )
 
 // TaskPausedError identifies a resumable task pause and its optional budget cause.
-type TaskPausedError = agentruntime.TaskPausedError
 
 func budgetReasonFromError(err error) BudgetReason {
 	var paused *TaskPausedError
@@ -272,7 +270,7 @@ func (c *Core) pendingState(ctx context.Context, sessionID string) (agentloop.St
 // A terminal receipt wins over a stale checkpoint. Only the queue owner
 // performs cleanup, never a caller merely inspecting a session.
 func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup bool) (agentloop.State, bool, error) {
-	state, found, err := c.runtime.PendingStateFor(ctx, sessionID)
+	state, found, err := c.checkpoints.PendingStateFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return agentloop.State{}, false, nil
 	}
