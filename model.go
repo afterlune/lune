@@ -142,6 +142,9 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		cfg.Mode = Workspace
 	}
 	if cfg.Permissions == nil {
+		if cfg.Mode != ReadOnly && cfg.Mode != Workspace && cfg.Mode != FullAccess {
+			return h, fmt.Errorf("invalid permission mode %q", cfg.Mode)
+		}
 		cfg.Permissions = DefaultPermissions
 	}
 	h.check = func(s Conversation) error {
@@ -266,9 +269,15 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		save := func(ctx context.Context, id string, r Receipt) error {
 			mu.Lock()
 			defer mu.Unlock()
+			previous, exists := cp.State.Receipts[id]
 			cp.State.Receipts[id] = r
 			if err := store.Save(ctx, cp); err != nil {
-				delete(cp.State.Receipts, id)
+				// A sibling may commit this checkpoint after a failed completion.
+				if exists {
+					cp.State.Receipts[id] = previous
+				} else {
+					delete(cp.State.Receipts, id)
+				}
 				return err
 			}
 			return nil

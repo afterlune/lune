@@ -2,6 +2,7 @@ package lune_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -11,12 +12,39 @@ import (
 	"github.com/afterlune/lune"
 )
 
+type failedCompletion struct {
+	lune.Memory
+	failed chan struct{}
+}
+
+func (m *failedCompletion) SaveCheckpoint(ctx context.Context, record lune.Record, reply *lune.ResumeInput) error {
+	var cp lune.Checkpoint[lune.Conversation]
+	if err := json.Unmarshal(record.Payload, &cp); err != nil {
+		return err
+	}
+	if r := cp.State.Receipts["a"]; r.Completed && !r.Manual {
+		close(m.failed)
+		return errors.New("completion write failed")
+	}
+	return m.Memory.SaveCheckpoint(ctx, record, reply)
+}
+
 func TestParallelRecoveryAfterPartialFailure(t *testing.T) {
+	t.Run("tool", func(t *testing.T) { checkParallelRecovery(t, false) })
+	t.Run("store", func(t *testing.T) { checkParallelRecovery(t, true) })
+}
+
+func checkParallelRecovery(t *testing.T, failStore bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	var calls atomic.Int32
 	both := make(chan struct{})
-	cfg := lune.Config{Limits: lune.Limits{MaxParallel: 2}, Store: &lune.Memory{}, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+	fault := &failedCompletion{failed: make(chan struct{})}
+	var store lune.Store = &lune.Memory{}
+	if failStore {
+		store = fault
+	}
+	cfg := lune.Config{Limits: lune.Limits{MaxParallel: 2}, Store: store, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
 		if len(r.Context) == 1 {
 			return lune.Turn{Calls: []lune.Call{{ID: "a", Name: "write", Input: "a"}, {ID: "b", Name: "write", Input: "b"}}}, nil
 		}
@@ -30,7 +58,15 @@ func TestParallelRecoveryAfterPartialFailure(t *testing.T) {
 			return "", ctx.Err()
 		case <-both:
 		}
-		if in == "a" {
+		if failStore {
+			if in == "b" {
+				select {
+				case <-fault.failed:
+				case <-ctx.Done():
+					return "", ctx.Err()
+				}
+			}
+		} else if in == "a" {
 			return "", errors.New("lost receipt")
 		}
 		return "ok", nil

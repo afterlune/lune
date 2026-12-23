@@ -205,6 +205,10 @@ func (s *Session[S]) launch(ctx context.Context, text string, resume bool, reply
 		}
 	} else if cp.Completed {
 		return nil, errors.New("task already completed")
+	} else if l.check != nil {
+		if err := l.check(cp.State); err != nil {
+			return nil, err
+		}
 	}
 	_, id := cp.State.Identity()
 	ctx, cancel := context.WithCancel(ctx)
@@ -272,9 +276,11 @@ func (e *Execution[S]) enqueue(ctx context.Context, text string, follow bool) er
 
 func (e *Execution[S]) save(ctx context.Context, cp *Checkpoint[S], reply *ResumeInput) error {
 	s := e.session
-	s.mu.Lock()
-	err := e.commitLocked(ctx, cp, reply)
-	s.mu.Unlock()
+	err := func() error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return e.commitLocked(ctx, cp, reply)
+	}()
 	if err == nil {
 		s.emit(Event{SessionID: s.id, ExecutionID: e.id, Kind: "committed", Step: cp.Steps})
 	}
