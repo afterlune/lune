@@ -82,9 +82,9 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	if state.Protocol == "" {
 		state.Protocol = a.options.Protocol
 		state.ServerCompaction = a.options.ServerCompaction
-		state.SupportsInputAudio = a.options.SupportsInputAudio
-	} else if state.Protocol != a.options.Protocol || state.ServerCompaction != a.options.ServerCompaction || state.SupportsInputAudio != a.options.SupportsInputAudio {
-		return a.failTask(state, errors.New("provider protocol or compaction capability changed; the paused task remains pinned to its original configuration"))
+		state.Media = a.options.Media
+	} else if state.Protocol != a.options.Protocol || state.ServerCompaction != a.options.ServerCompaction || state.Media != a.options.Media {
+		return a.failTask(state, errors.New("provider protocol, media or compaction capability changed; the paused task remains pinned to its original configuration"))
 	}
 	if state.Transcript.Items == nil && state.Transcript.Text == nil {
 		state.Transcript = *model.NewResponseInputItems(state.History.Items...)

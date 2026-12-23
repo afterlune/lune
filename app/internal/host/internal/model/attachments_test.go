@@ -2,6 +2,8 @@ package model
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -94,5 +96,46 @@ func TestValidateInputAttachments(t *testing.T) {
 				t.Fatalf("ValidateInputAttachments error = %v, want substring %q", err, test.wantErr)
 			}
 		})
+	}
+}
+
+func TestMixedMediaLimitsAndReplay(t *testing.T) {
+	input := NewResponseInputItems(InputFunctionCallOutput{CallID: "one", Output: NewToolOutputParts(InputAudio{Data: "YQ==", Format: "mp3"}, InputVideo{Data: "Yg==", Format: "mp4"}, InputImage{ImageURL: "data:image/png;base64,Yw=="})})
+	limits := AttachmentLimits{MaxFiles: 3, MaxTotalBytes: 3, MaxFileBytes: 1}
+	if err := ValidateInputAttachments(input, limits); err != nil {
+		t.Fatal(err)
+	}
+	limits.MaxTotalBytes--
+	if err := ValidateInputAttachments(input, limits); err == nil {
+		t.Fatal("combined limit ignored")
+	}
+	raw, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replay ResponseInput
+	if err := json.Unmarshal(raw, &replay); err != nil {
+		t.Fatal(err)
+	}
+	clone, err := CloneResponseInput(replay)
+	if err != nil || !reflect.DeepEqual(*input, clone) {
+		t.Fatalf("clone: %#v %v", clone, err)
+	}
+	req := ModelRequest{Input: &clone}
+	c := Client{profile: ModelProfile{Model: "test", SupportsInputImages: true, SupportsInputAudio: true, SupportsInputVideo: true}, extendedAudio: true}
+	if err := c.prepareMedia(&req); err != nil {
+		t.Fatal(err)
+	}
+	if EstimateInputTokens(req) < 512 {
+		t.Fatal("media omitted from estimate")
+	}
+	c.profile.SupportsInputVideo = false
+	if err := c.prepareMedia(&req); err == nil {
+		t.Fatal("video replayed without capability")
+	}
+	c.profile.SupportsInputVideo = true
+	req.Model = "override"
+	if err := c.prepareMedia(&req); err == nil {
+		t.Fatal("override inherited capabilities")
 	}
 }

@@ -174,7 +174,7 @@ func parseWebCatalog(document map[string]any) (webCatalog, error) {
 		if err != nil {
 			return webCatalog{}, err
 		}
-		if err := checkAllowedFields(item, []string{"provider", "model", "displayName", "contextWindow", "maxOutputTokens", "supportsInputImages", "supportsInputAudio"}, "a model profile"); err != nil {
+		if err := checkAllowedFields(item, []string{"provider", "model", "displayName", "contextWindow", "maxOutputTokens", "supportsInputImages", "supportsInputAudio", "supportsInputVideo"}, "a model profile"); err != nil {
 			return webCatalog{}, err
 		}
 		profiles[name] = item

@@ -72,6 +72,8 @@ func profileOptionsMap(models *model.ProviderCatalog) map[string]ModelOption {
 			DisplayName:         profile.DisplayName,
 			ContextWindow:       profile.ContextWindow,
 			SupportsInputImages: profile.SupportsInputImages,
+			SupportsInputAudio:  profile.SupportsInputAudio,
+			SupportsInputVideo:  profile.SupportsInputVideo,
 			SupportsFastMode:    models.SupportsFastMode(profile),
 		}
 	}
@@ -166,6 +168,8 @@ func (c *Core) ListModelProfiles() []ModelOption {
 			DisplayName:         profile.DisplayName,
 			ContextWindow:       profile.ContextWindow,
 			SupportsInputImages: profile.SupportsInputImages,
+			SupportsInputAudio:  profile.SupportsInputAudio,
+			SupportsInputVideo:  profile.SupportsInputVideo,
 			SupportsFastMode:    snap.models.SupportsFastMode(profile),
 		})
 	}

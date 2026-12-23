@@ -3,7 +3,6 @@ package model
 import "context"
 
 type agentIDContextKey struct{}
-type inputAudioSupportKey struct{}
 
 // WithAgentID attaches the active agent identifier to a model or tool context.
 func WithAgentID(ctx context.Context, agentID string) context.Context {
@@ -22,30 +21,39 @@ func AgentIDFromContext(ctx context.Context) string {
 	return value
 }
 
-// WithInputAudioSupport marks tool execution with the active model profile's
-// audio capability. Tools use this to preserve audio only for capable models.
-func WithInputAudioSupport(ctx context.Context, supported bool) context.Context {
-	return context.WithValue(ctx, inputAudioSupportKey{}, supported)
+// MediaSupport describes the active model and protocol together.
+type MediaSupport struct {
+	Images        bool
+	Audio         bool
+	Video         bool
+	ExtendedAudio bool
 }
 
-// InputAudioSupported reports whether the active model profile accepts audio input.
-func InputAudioSupported(ctx context.Context) bool {
-	if ctx == nil {
-		return false
+// MediaSupport combines the user's opt-ins with the bound provider's audio formats.
+func (p ModelProfile) MediaSupport(extendedAudio bool) MediaSupport {
+	return MediaSupport{
+		Images:        p.SupportsInputImages,
+		Audio:         p.SupportsInputAudio,
+		Video:         p.SupportsInputVideo,
+		ExtendedAudio: p.SupportsInputAudio && extendedAudio,
 	}
-	supported, _ := ctx.Value(inputAudioSupportKey{}).(bool)
-	return supported
 }
 
-type inputImageSupportKey struct{}
-
-// WithInputImageSupport carries the active profile's image capability into tool execution.
-func WithInputImageSupport(ctx context.Context, supported bool) context.Context {
-	return context.WithValue(ctx, inputImageSupportKey{}, supported)
+// AcceptsAudio reports whether the active model accepts this encoding.
+func (s MediaSupport) AcceptsAudio(format string) bool {
+	return s.Audio && (format == "mp3" || format == "wav" || s.ExtendedAudio && AudioMIME(format) != "")
 }
 
-// InputImagesSupported reports whether the caller explicitly enabled image results.
-func InputImagesSupported(ctx context.Context) bool {
-	supported, _ := ctx.Value(inputImageSupportKey{}).(bool)
-	return supported
+type mediaKey struct{}
+
+func WithMediaSupport(ctx context.Context, s MediaSupport) context.Context {
+	return context.WithValue(ctx, mediaKey{}, s)
+}
+
+func MediaFromContext(ctx context.Context) MediaSupport {
+	if ctx == nil {
+		return MediaSupport{}
+	}
+	s, _ := ctx.Value(mediaKey{}).(MediaSupport)
+	return s
 }

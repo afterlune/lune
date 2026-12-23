@@ -7,16 +7,19 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
 type Client struct {
-	mu        sync.Mutex
-	provider  Provider
-	profileID string
-	profile   ModelProfile
-	tools     ToolExecutor
-	logger    *slog.Logger
-	history   []InputItem
+	mu            sync.Mutex
+	provider      Provider
+	profileID     string
+	profile       ModelProfile
+	extendedAudio bool
+	tools         ToolExecutor
+	logger        *slog.Logger
+	history       []InputItem
 }
 
 // PromptCacheCapabilities reports the cache behavior for this client's
@@ -65,8 +68,8 @@ func (c *Client) CreateResponse(ctx context.Context, request ModelRequest) (*Mod
 	if c.provider == nil {
 		return nil, errors.New("model provider is required")
 	}
-	if request.Model == "" {
-		request.Model = c.profile.Model
+	if err := c.prepareMedia(&request); err != nil {
+		return nil, err
 	}
 	return c.provider.CreateResponse(ctx, request, c.profile)
 }
@@ -87,8 +90,8 @@ func (c *Client) CompactResponse(ctx context.Context, request ModelRequest) (*Mo
 	if !ok {
 		return nil, ErrCompactionUnsupported
 	}
-	if request.Model == "" {
-		request.Model = c.profile.Model
+	if err := c.prepareMedia(&request); err != nil {
+		return nil, err
 	}
 	return provider.CompactResponse(ctx, request, c.profile)
 }
@@ -105,8 +108,37 @@ func (c *Client) StreamResponse(ctx context.Context, request ModelRequest, emit 
 	if c.provider == nil {
 		return nil, errors.New("model provider is required")
 	}
+	if err := c.prepareMedia(&request); err != nil {
+		return nil, err
+	}
+	return c.provider.StreamResponse(ctx, request, c.profile, emit)
+}
+
+// Revalidate replayed media before sending history to a different model.
+func (c *Client) prepareMedia(request *ModelRequest) error {
 	if request.Model == "" {
 		request.Model = c.profile.Model
 	}
-	return c.provider.StreamResponse(ctx, request, c.profile, emit)
+	if request.Input == nil {
+		return nil
+	}
+	media := c.profile.MediaSupport(c.extendedAudio)
+	if request.Model != c.profile.Model {
+		media = MediaSupport{}
+	}
+	for _, item := range request.Input.Items {
+		for _, part := range inputParts(item) {
+			switch v := part.(type) {
+			case InputAudio:
+				if !media.AcceptsAudio(v.Format) {
+					return fmt.Errorf("current model cannot accept %q audio in this conversation", v.Format)
+				}
+			case InputVideo:
+				if !media.Video || publicmodel.VideoMIME(v.Format) == "" {
+					return fmt.Errorf("current model cannot accept %q video in this conversation", v.Format)
+				}
+			}
+		}
+	}
+	return nil
 }

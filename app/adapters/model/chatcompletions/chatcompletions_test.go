@@ -64,7 +64,7 @@ func TestChatCompletionsRequestEncodingToolsImagesAndStructuredOutput(t *testing
 			model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Running tools")},
 			model.InputFunctionCall{CallID: "call-1", Name: "read_file", Arguments: `{"path":"a.txt"}`},
 			model.InputFunctionCall{CallID: "call-2", Name: "read_file", Arguments: `{"path":"b.png"}`},
-			model.InputFunctionCallOutput{CallID: "call-1", Output: model.NewToolOutputText("alpha")},
+			model.InputFunctionCallOutput{CallID: "call-1", Output: model.NewToolOutputParts(model.InputText{Text: "alpha"}, model.InputAudio{Format: "wav", Data: "YQ=="})},
 			model.InputFunctionCallOutput{CallID: "call-2", Output: model.NewToolOutputParts(
 				model.InputText{Text: "Loaded png"},
 				model.InputImage{ImageURL: "data:image/png;base64,AAAA", Detail: "low"},
@@ -97,7 +97,7 @@ func TestChatCompletionsRequestEncodingToolsImagesAndStructuredOutput(t *testing
 	// 3: assistant ("Running tools" + merged 2 tool_calls)
 	// 4: tool (call-1)
 	// 5: tool (call-2)
-	// 6: user (trailing image from call-2, flushed after all consecutive tool messages)
+	// 6: user (audio and image, flushed after all consecutive tool messages)
 	if len(wireReq.Messages) != 7 {
 		t.Fatalf("messages count = %d, want 7: %#v", len(wireReq.Messages), wireReq.Messages)
 	}
@@ -109,6 +109,10 @@ func TestChatCompletionsRequestEncodingToolsImagesAndStructuredOutput(t *testing
 	}
 	if wireReq.Messages[4].Role != "tool" || wireReq.Messages[5].Role != "tool" || wireReq.Messages[6].Role != "user" {
 		t.Fatalf("tool/image ordering wrong: %#v", wireReq.Messages[4:])
+	}
+	media := wireReq.Messages[6].Content.([]map[string]any)
+	if len(media) != 3 || !strings.Contains(media[0]["text"].(string), "call-1") || media[1]["type"] != "input_audio" || media[2]["type"] != "image_url" {
+		t.Fatalf("tool media: %#v", media)
 	}
 	if wireReq.ResponseFormat["type"] != "json_schema" || !wireReq.Stream || wireReq.StreamOptions["include_usage"] != true {
 		t.Fatalf("response_format/stream invalid: %#v", wireReq)

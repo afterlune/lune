@@ -523,6 +523,22 @@ func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) 
 }
 
 func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutput) State {
+	// Charge media in call order, including earlier results of this parallel round.
+	if len(output.Output.Parts) > 0 {
+		items := state.History.Items
+		start := len(items)
+		for start > 0 && len(items)-start < state.PendingIndex {
+			if _, ok := items[start-1].(model.InputFunctionCallOutput); !ok {
+				break
+			}
+			start--
+		}
+		batch := model.NewResponseInputItems(items[start:]...)
+		batch.Items = append(batch.Items, output)
+		if err := model.ValidateInputAttachments(batch, a.options.AttachmentLimits); err != nil {
+			output.Output = model.NewToolOutputText("Error: " + err.Error() + "; request fewer or smaller media files")
+		}
+	}
 	a.observeRead(&state, output)
 	transcriptOnly := output.TranscriptOnly
 	output.TranscriptOnly = nil

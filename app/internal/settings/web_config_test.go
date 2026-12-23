@@ -519,3 +519,27 @@ func jsonStringContains(haystack, needle string) bool {
 		return false
 	}()
 }
+
+func TestWebMediaSettingsRoundTrip(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	err = store.SaveWebConfig("", map[string]any{"models": map[string]any{
+		"providers":      map[string]any{"native": map[string]any{"protocol": "gemini-native", "baseURL": "https://example.test/v1beta"}},
+		"profiles":       map[string]any{"main": map[string]any{"provider": "native", "model": "m", "supportsInputAudio": true, "supportsInputVideo": true}},
+		"defaultProfile": "main",
+	}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, ok, err := store.EffectiveWebConfig(t.TempDir())
+	if err != nil || !ok {
+		t.Fatalf("read settings: %v", err)
+	}
+	profile := cfg.Models.Profiles["main"]
+	if !profile.SupportsInputAudio || !profile.SupportsInputVideo || cfg.Models.Providers["native"].Protocol != "gemini-native" {
+		t.Fatal("media profile lost")
+	}
+}

@@ -513,7 +513,7 @@ func TestMCPAudioPreservesOnlySupportedFormats(t *testing.T) {
 	parts := make([]model.ContentPart, 0)
 	transcript := make([]model.ContentPart, 0)
 	budget := &binaryBudget{limits: limits}
-	ctx := model.WithInputAudioSupport(context.Background(), true)
+	ctx := model.WithMediaSupport(context.Background(), model.MediaSupport{Audio: true})
 	if err := remote.addBinary(base64.StdEncoding.EncodeToString([]byte{1, 2, 3}), "audio/mpeg", false, ctx, budget, &parts, &transcript); err != nil {
 		t.Fatal(err)
 	}

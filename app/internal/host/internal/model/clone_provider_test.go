@@ -52,9 +52,9 @@ func TestCloneAndContextHelpers(t *testing.T) {
 	if tr := RequestTraceFromContext(ctx); tr.ID != "req-1" {
 		t.Fatalf("RequestTraceFromContext = %#v", tr)
 	}
-	ctx = WithInputAudioSupport(ctx, true)
-	if !InputAudioSupported(ctx) {
-		t.Fatal("InputAudioSupported should be true")
+	ctx = WithMediaSupport(ctx, MediaSupport{Audio: true})
+	if !publicmodel.MediaFromContext(ctx).Audio {
+		t.Fatal("missing audio support")
 	}
 	subagentPurpose := UsagePurpose("subagent")
 	ctx = WithUsagePurpose(ctx, subagentPurpose)

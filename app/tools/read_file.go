@@ -18,15 +18,15 @@ import (
 
 const readFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file path"},"start_line":{"type":["integer","null"],"minimum":1,"description":"One-based first line to read; defaults to 1"},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Maximum lines to return; defaults to 200"}},"required":["path","start_line","limit"],"additionalProperties":false}`
 
-// ReadFileTool reads paginated text or one bounded image.
+// ReadFileTool reads paginated text or one bounded media file.
 type ReadFileTool struct {
 	Workspace     string
 	workspace     *workspaceIdentity
-	imageMaxBytes *atomic.Int64
+	mediaMaxBytes *atomic.Int64
 }
 
 func (ReadFileTool) Definition() model.FunctionTool {
-	return functionDefinition("read_file", "Read a workspace or absolute file. Text supports a line range and returns line numbers and the next start_line when more content remains. For PNG, JPEG or WebP images, leave start_line and limit null.", readFileSchema)
+	return functionDefinition("read_file", "Read a workspace or absolute file. Text supports a line range and returns line numbers and the next start_line when more content remains. For images (PNG, JPEG, WebP), audio (MP3, WAV; Gemini also FLAC, OGG, AAC, AIFF) or video (MP4, WebM, MOV), leave start_line and limit null. Media requires model support. Use command for conversion or excerpts.", readFileSchema)
 }
 
 type readFileArgs struct {
@@ -98,18 +98,21 @@ func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil && err != io.EOF {
 		return Result{Err: fmt.Errorf("inspect file: %w", err)}
 	}
-	if mime := imageMIME(header); mime != "" {
-		if args.StartLine != nil || args.Limit != nil {
-			return Result{Err: errors.New("start_line and limit apply only to text files")}
+	mime := mediaMIME(header)
+	if len(header) >= 4 && bytes.HasPrefix(header, []byte("ID3")) && header[3] >= 2 && header[3] <= 4 {
+		// ID3 tags can exceed the sniff window. ReadAt leaves the buffered stream intact.
+		mime = taggedAudioMIME(file, header)
+		if mime == "" {
+			return Result{Err: fmt.Errorf("invalid or unsupported tagged audio (%d bytes); use command to inspect it", info.Size())}
 		}
-		if !model.InputImagesSupported(ctx) {
-			return Result{Err: errors.New("the current model is not configured for image input")}
-		}
-		return t.readImage(ctx, reader, args.Path, info.Size(), mime)
 	}
-	typ := http.DetectContentType(header)
+	if mime != "" {
+		return t.readMedia(ctx, reader, args.Path, info.Size(), mime, args)
+	}
+	// net/http identifies any ID3 prefix as MP3, even in plain text.
+	typ := http.DetectContentType(bytes.TrimPrefix(header, []byte("ID3")))
 	if !strings.HasPrefix(typ, "text/") && !strings.HasPrefix(typ, "application/xml") || bytes.IndexByte(header, 0) >= 0 {
-		return Result{Err: errors.New("unsupported binary file; read_file accepts text, PNG, JPEG and WebP")}
+		return Result{Err: fmt.Errorf("unsupported binary file (%s, %d bytes); use command to inspect or convert it", typ, info.Size())}
 	}
 	if found, err := skipFileLines(ctx, reader, startLine-1); err != nil {
 		return Result{Err: fmt.Errorf("read %q: %w", args.Path, err)}

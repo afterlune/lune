@@ -374,7 +374,7 @@ ipcMain.handle('settings:reset-workspace', (event, workspace: unknown) => {
 })
 
 async function requestProviderModels(protocol: string, baseURL: string, apiKey: string) {
-  if (protocol !== 'responses' && protocol !== 'chat-completions' && protocol !== 'anthropic-messages') throw new Error('Choose a supported provider protocol.')
+  if (protocol !== 'responses' && protocol !== 'chat-completions' && protocol !== 'anthropic-messages' && protocol !== 'gemini-native') throw new Error('Choose a supported provider protocol.')
   if (baseURL.length > 2048) throw new Error('Provider URL is too long.')
   let parsedBase: URL
   try { parsedBase = new URL(baseURL) } catch { throw new Error('Enter a valid provider URL.') }
@@ -390,6 +390,8 @@ async function requestProviderModels(protocol: string, baseURL: string, apiKey: 
       if (protocol === 'anthropic-messages') {
         headers['anthropic-version'] = '2023-06-01'
         if (apiKey) headers['x-api-key'] = apiKey
+      } else if (protocol === 'gemini-native') {
+        if (apiKey) headers['x-goog-api-key'] = apiKey
       } else if (apiKey) headers.Authorization = `Bearer ${apiKey}`
       const res = await fetch(urls[i], { headers, signal: AbortSignal.timeout(12_000), redirect: 'error' })
       if (res.status === 404 && i + 1 < urls.length) { lastError = 'Provider returned HTTP 404.'; continue }
@@ -408,6 +410,7 @@ async function requestProviderModels(protocol: string, baseURL: string, apiKey: 
           input_modalities?: string[]; inputModalities?: string[]
         }>
         models?: Array<{
+          inputTokenLimit?: number; outputTokenLimit?: number; supportedGenerationMethods?: string[]
           id?: string; displayName?: string; display_name?: string; name?: string
           context_window?: number; contextWindow?: number
           max_output_tokens?: number; maxOutputTokens?: number; max_tokens?: number
@@ -418,11 +421,14 @@ async function requestProviderModels(protocol: string, baseURL: string, apiKey: 
       const map = new Map<string, ProviderModelInfo>()
       const collect = (items: typeof parsed.models, fallbackNameAsID: boolean) => {
         for (const item of items ?? []) {
-          const id = (item.id || (fallbackNameAsID ? item.name : ''))?.trim()
+          const gemini = protocol === 'gemini-native'
+          if (gemini && item.supportedGenerationMethods?.length && !item.supportedGenerationMethods.includes('generateContent')) continue
+          const rawId = (item.id || (fallbackNameAsID ? item.name : ''))?.trim()
+          const id = gemini ? rawId?.replace(/^models\//, '') : rawId
           if (!id || map.has(id)) continue
           const displayName = item.displayName?.trim() || item.display_name?.trim() || item.name?.trim() || undefined
-          const contextWindow = item.contextWindow || item.context_window || undefined
-          const maxOutputTokens = item.maxOutputTokens || item.max_output_tokens || item.max_tokens || undefined
+          const contextWindow = item.inputTokenLimit || item.contextWindow || item.context_window || undefined
+          const maxOutputTokens = item.outputTokenLimit || item.maxOutputTokens || item.max_output_tokens || item.max_tokens || undefined
           const modalities = (item.inputModalities ?? item.input_modalities ?? []).map((m) => String(m).toLowerCase().trim())
           const supportsInputImages = modalities.some((m) => m === 'image' || m === 'images' || m === 'vision')
           const supportsInputAudio = modalities.includes('audio')
@@ -433,6 +439,7 @@ async function requestProviderModels(protocol: string, baseURL: string, apiKey: 
             ...(maxOutputTokens ? { maxOutputTokens } : {}),
             ...(supportsInputImages ? { supportsInputImages: true } : {}),
             ...(supportsInputAudio ? { supportsInputAudio: true } : {}),
+            ...(gemini && modalities.includes('video') ? { supportsInputVideo: true } : {}),
           })
         }
       }
@@ -464,7 +471,7 @@ ipcMain.handle('settings:test-provider', async (event, scope: unknown, rawInput:
   const normalizedScope = typeof scope === 'string' && scope ? configScope(scope) : ''
   let saved: { protocol: string; baseURL: string; apiKey: string; apiKeyEnv?: string } | undefined
   try { if (input.provider.trim()) saved = await settings.providerCredentials(normalizedScope, input.provider.trim()) } catch { /* a new provider can be tested before saving */ }
-  const protocol = input.protocol === 'anthropic-messages'
+  const protocol = input.protocol === 'anthropic-messages' || input.protocol === 'gemini-native'
     ? input.protocol
     : input.protocol === 'chat-completions'
       ? input.protocol

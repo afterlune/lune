@@ -421,6 +421,11 @@ func TestExploreSingleLineSummaryAndTruncationAwareFailurePreview(t *testing.T) 
 	if got := formatExploreOutputSummary("glob", "a.go\nb.go\nc.go\n[end of results]"); got != "3 files" {
 		t.Fatalf("glob summary = %q, want 3 files", got)
 	}
+	for sample, want := range map[string]string{"Loaded mp3 audio (2048 bytes) from a.": "mp3, 2 KB", "Loaded mp4 video (2048 bytes) from v.": "mp4, 2 KB"} {
+		if got := formatExploreOutputSummary("read_file", sample); got != want {
+			t.Fatalf("media summary %q, want %q", got, want)
+		}
+	}
 	if got := formatExploreOutputSummary("read_file", "Loaded png image (2048 bytes) from shot.png."); got != "png, 2 KB" {
 		t.Fatalf("read_file summary = %q, want png, 2 KB", got)
 	}

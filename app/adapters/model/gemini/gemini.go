@@ -39,7 +39,7 @@ func Adapter(client *http.Client) model.ProtocolAdapter {
 	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return model.ProtocolAdapter{
 		Protocol: Protocol, DefaultBaseURL: DefaultBaseURL,
-		Capabilities: model.ProtocolCapabilities{InputAudio: true, CredentialScopedContext: true},
+		Capabilities: model.ProtocolCapabilities{InputAudio: true, InputVideo: true, ExtendedAudio: true, CredentialScopedContext: true},
 		NewProvider: func(name string, config model.ProviderConfig) (model.Provider, error) {
 			base := config.BaseURL
 			if base == "" {

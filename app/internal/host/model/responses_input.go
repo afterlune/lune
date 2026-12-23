@@ -350,6 +350,20 @@ func (v InputAudio) MarshalJSON() ([]byte, error) {
 	return marshalTagged("input_audio", plain(v))
 }
 
+// InputVideo carries base64 video in a content part for providers whose
+// configured model profile explicitly supports input video.
+type InputVideo struct {
+	Data   string `json:"data"`
+	Format string `json:"format"`
+}
+
+func (InputVideo) isContentPart() {}
+
+func (v InputVideo) MarshalJSON() ([]byte, error) {
+	type plain InputVideo
+	return marshalTagged("input_video", plain(v))
+}
+
 type ReasoningText struct {
 	Text string `json:"text"`
 }
@@ -397,6 +411,15 @@ func decodeContentPart(data []byte) (ContentPart, error) {
 		return part, json.Unmarshal(data, &part)
 	case "input_audio":
 		var part InputAudio
+		if err := json.Unmarshal(data, &part); err != nil {
+			return nil, err
+		}
+		if part.Data == "" || part.Format == "" {
+			return UnknownContentPart{Raw: cloneJSON(data)}, nil
+		}
+		return part, nil
+	case "input_video":
+		var part InputVideo
 		if err := json.Unmarshal(data, &part); err != nil {
 			return nil, err
 		}

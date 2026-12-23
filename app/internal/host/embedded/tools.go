@@ -17,7 +17,7 @@ import (
 
 // Bind routes portable calls through the same authorization and output
 // handling as the application. Interactive requests fail closed.
-func Bind(registrations []tool.Registration, policy tool.PermissionPolicy, supportsImages bool) ([]lune.Tool, error) {
+func Bind(registrations []tool.Registration, policy tool.PermissionPolicy, media model.MediaSupport) ([]lune.Tool, error) {
 	regs, err := registry.HostToolRegistrations(registrations)
 	if err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func Bind(registrations []tool.Registration, policy tool.PermissionPolicy, suppo
 				return nil, errors.New("unsupported tool permission mode")
 			}
 			ctx = tool.WithNoInteractiveDecisions(ctx, true)
-			ctx = model.WithInputImageSupport(ctx, supportsImages)
+			ctx = model.WithMediaSupport(ctx, media)
 
 			output, err := r.ExecuteCallRecoverable(ctx, model.OutputFunctionCall{CallID: call.ID, Name: call.Name, Arguments: input})
 			if err != nil {
@@ -71,23 +71,33 @@ func content(out model.ToolOutput) (lune.Content, error) {
 	}
 	var parts lune.Content
 	for _, part := range out.Parts {
+		var mime, data string
 		switch p := part.(type) {
 		case model.InputText:
 			parts = append(parts, lune.Text(p.Text))
+			continue
 		case model.InputImage:
 			url, ok := strings.CutPrefix(p.ImageURL, "data:")
-			mime, data, encoded := strings.Cut(url, ";base64,")
+			var encoded bool
+			mime, data, encoded = strings.Cut(url, ";base64,")
 			if !ok || !encoded || !strings.HasPrefix(mime, "image/") {
 				return nil, lune.ErrUnsupportedMedia
 			}
-			raw, err := base64.StdEncoding.DecodeString(data)
-			if err != nil {
-				return nil, err
-			}
-			parts = append(parts, lune.Binary(mime, raw))
+		case model.InputAudio:
+			mime, data = model.AudioMIME(p.Format), p.Data
+		case model.InputVideo:
+			mime, data = model.VideoMIME(p.Format), p.Data
 		default:
 			return nil, lune.ErrUnsupportedMedia
 		}
+		if mime == "" {
+			return nil, lune.ErrUnsupportedMedia
+		}
+		raw, err := base64.StdEncoding.DecodeString(data)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, lune.Binary(mime, raw))
 	}
 	return parts, nil
 }

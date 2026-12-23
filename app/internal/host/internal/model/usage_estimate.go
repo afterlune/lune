@@ -7,7 +7,7 @@ import (
 )
 
 // EstimateInputTokens makes a provider-neutral estimate from the request sent to
-// the provider, including conservative fixed-range estimates for image and audio
+// the provider, including conservative fixed-range estimates for image, audio and video
 // content parts. Server-reported usage remains authoritative.
 func EstimateInputTokens(request ModelRequest) int64 {
 	estimate := tokenEstimator{}
@@ -110,15 +110,22 @@ func (estimate *tokenEstimator) addContentPart(part ContentPart) {
 			estimate.tokens += 1024
 		}
 	case InputAudio:
-		estimate.flushASCII()
-		tokens := int64(len(part.Data)) / 256
-		if tokens < 256 {
-			tokens = 256
-		} else if tokens > 16384 {
-			tokens = 16384
-		}
-		estimate.tokens += tokens
+		estimate.addEncodedMedia(len(part.Data))
+	case InputVideo:
+		estimate.addEncodedMedia(len(part.Data))
 	}
+}
+
+// Encoded length is a bounded fallback when duration is unavailable.
+func (estimate *tokenEstimator) addEncodedMedia(size int) {
+	estimate.flushASCII()
+	tokens := int64(size) / 256
+	if tokens < 256 {
+		tokens = 256
+	} else if tokens > 16384 {
+		tokens = 16384
+	}
+	estimate.tokens += tokens
 }
 
 func (estimate *tokenEstimator) addToolOutput(output ToolOutput) {

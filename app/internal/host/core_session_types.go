@@ -78,6 +78,8 @@ type ModelOption struct {
 	DisplayName         string `json:"displayName,omitempty"`
 	ContextWindow       int64  `json:"contextWindow,omitempty"`
 	SupportsInputImages bool   `json:"supportsInputImages,omitempty"`
+	SupportsInputAudio  bool   `json:"supportsInputAudio,omitempty"`
+	SupportsInputVideo  bool   `json:"supportsInputVideo,omitempty"`
 	SupportsFastMode    bool   `json:"supportsFastMode,omitempty"`
 }
 

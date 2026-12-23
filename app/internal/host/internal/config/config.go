@@ -187,8 +187,8 @@ func (l AttachmentLimits) Resolved() model.AttachmentLimits {
 	}
 }
 
-// ImageMaxBytes returns the maximum byte limit for a single attachment image.
-func (l AttachmentLimits) ImageMaxBytes() int64 {
+// MediaMaxBytes returns the maximum byte limit for a single media attachment.
+func (l AttachmentLimits) MediaMaxBytes() int64 {
 	resolved := l.Resolved()
 	return min(resolved.MaxFileBytes, resolved.MaxTotalBytes)
 }

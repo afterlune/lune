@@ -314,12 +314,21 @@ func contentParts(text *string, parts []model.ContentPart) ([]json.RawMessage, e
 			}
 			result = append(result, part("inlineData", inlineData{mime, data}))
 		case model.InputAudio:
-			mime := map[string]string{"wav": "audio/wav", "mp3": "audio/mpeg", "flac": "audio/flac", "ogg": "audio/ogg", "aac": "audio/aac", "aiff": "audio/aiff"}[strings.ToLower(v.Format)]
+			mime := model.AudioMIME(v.Format)
 			if mime == "" {
 				return nil, fmt.Errorf("unsupported Gemini audio format %q", v.Format)
 			}
 			if !validBase64(v.Data) {
 				return nil, errors.New("invalid Gemini audio data")
+			}
+			result = append(result, part("inlineData", inlineData{mime, v.Data}))
+		case model.InputVideo:
+			mime := model.VideoMIME(v.Format)
+			if mime == "" {
+				return nil, fmt.Errorf("unsupported Gemini video format %q", v.Format)
+			}
+			if !validBase64(v.Data) {
+				return nil, errors.New("invalid Gemini video data")
 			}
 			result = append(result, part("inlineData", inlineData{mime, v.Data}))
 		default:

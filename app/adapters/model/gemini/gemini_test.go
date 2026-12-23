@@ -55,6 +55,9 @@ func TestGeminiStreamsNativePartsAndMatchesParallelToolResults(t *testing.T) {
 					t.Errorf("native first call changed: %s", original)
 				}
 				first, second := string(body.Contents[2].Parts[0]), string(body.Contents[2].Parts[1])
+				if !strings.Contains(second, `"mimeType":"video/mp4"`) || !strings.Contains(second, `"mimeType":"audio/flac"`) || !strings.Contains(second, `"data":"Yw=="`) {
+					t.Errorf("missing media in functionResponse %s", second)
+				}
 				if strings.Contains(first, `"id":`) || !strings.Contains(first, `"output":"first"`) ||
 					!strings.Contains(second, `"id":"remote-id"`) || !strings.Contains(second, `"output":"second"`) {
 					t.Errorf("tool result correlation changed: %s %s", first, second)
@@ -117,7 +120,7 @@ func TestGeminiStreamsNativePartsAndMatchesParallelToolResults(t *testing.T) {
 		model.InputFunctionCall{CallID: first.CallID, Name: first.Name, Arguments: first.Arguments},
 		model.InputFunctionCall{CallID: second.CallID, Name: second.Name, Arguments: second.Arguments},
 		model.InputFunctionCallOutput{CallID: first.CallID, Output: model.NewToolOutputText("first")},
-		model.InputFunctionCallOutput{CallID: second.CallID, Output: model.NewToolOutputText("second")},
+		model.InputFunctionCallOutput{CallID: second.CallID, Output: model.NewToolOutputParts(model.InputText{Text: "second"}, model.InputAudio{Format: "flac", Data: "Yg=="}, model.InputVideo{Format: "mp4", Data: "Yw=="})},
 	)
 	result, err := p.CreateResponse(ctx, request, profile)
 	if err != nil || result.Status != "completed" || result.ProviderContext == nil {

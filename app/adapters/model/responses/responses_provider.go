@@ -131,6 +131,7 @@ func normalizeHistoryInput(source *model.ResponseInput, includeAdditionalTools b
 	if source == nil || len(source.Items) == 0 {
 		return source
 	}
+	source = audioInput(source)
 	items := make([]model.InputItem, 0, len(source.Items))
 	copied := false
 	for _, item := range source.Items {

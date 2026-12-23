@@ -83,7 +83,13 @@ func (cat *terminalCatalog) apply(c *model.Config) {
 				if p.Protocol == "anthropic-messages" && limit == 0 {
 					limit = 4096
 				}
-				c.Profiles[id] = model.ModelProfile{Provider: name, Model: m.ID, SupportsInputImages: m.SupportsInputImages, SupportsInputAudio: p.Protocol != "anthropic-messages" && m.SupportsInputAudio, MaxOutputTokens: limit}
+				c.Profiles[id] = model.ModelProfile{
+					Provider: name, Model: m.ID,
+					SupportsInputImages: m.SupportsInputImages,
+					SupportsInputAudio:  p.Protocol != "anthropic-messages" && m.SupportsInputAudio,
+					SupportsInputVideo:  p.Protocol == "gemini-native" && m.SupportsInputVideo,
+					MaxOutputTokens:     limit,
+				}
 				ids = []string{id}
 			}
 			for _, id := range ids {

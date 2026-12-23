@@ -37,6 +37,7 @@ type ModelProfile struct {
 	MaxOutputTokens     int64  `json:"maxOutputTokens,omitempty"`
 	SupportsInputImages bool   `json:"supportsInputImages,omitempty"`
 	SupportsInputAudio  bool   `json:"supportsInputAudio,omitempty"`
+	SupportsInputVideo  bool   `json:"supportsInputVideo,omitempty"`
 	// CatalogOrder is the one-based supplier position, zero for manual entries.
 	CatalogOrder int `json:"-"`
 	// Unavailable preserves a removed default's identity without offering it for selection.
@@ -121,6 +122,9 @@ func (c Config) ValidateProtocol(providerName string, caps ProtocolCapabilities)
 	for name, profile := range c.Profiles {
 		if profile.Provider != providerName {
 			continue
+		}
+		if profile.SupportsInputVideo && !caps.InputVideo {
+			return fmt.Errorf("model profile %q enables supportsInputVideo but protocol %q does not support video input", name, provider.Protocol)
 		}
 		if profile.SupportsInputAudio && !caps.InputAudio {
 			return fmt.Errorf("model profile %q enables supportsInputAudio but protocol %q does not support audio input", name, provider.Protocol)

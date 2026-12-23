@@ -58,12 +58,20 @@ func TestConfigValidationLeavesCapabilitiesToRegisteredAdapters(t *testing.T) {
 	config := Config{
 		Providers: map[string]ProviderConfig{"provider": {ServerCompaction: true}},
 		Profiles: map[string]ModelProfile{"main": {
-			Provider: "provider", Model: "model", SupportsInputAudio: true,
+			Provider: "provider", Model: "model", SupportsInputAudio: true, SupportsInputVideo: true,
 		}},
 		DefaultProfile: "main",
 	}
 	if err := config.Validate(); err != nil {
 		t.Fatalf("protocol-independent validation rejected a structurally valid catalog: %v", err)
+	}
+	caps := ProtocolCapabilities{ServerCompaction: true, InputAudio: true}
+	if err := config.ValidateProtocol("provider", caps); err == nil {
+		t.Fatal("accepted video on an audio-only protocol")
+	}
+	caps.InputVideo = true
+	if err := config.ValidateProtocol("provider", caps); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -142,7 +150,7 @@ func TestAllInputAndOutputItemsRoundTrip(t *testing.T) {
 		InputMessage{Role: RoleDeveloper, Content: NewMessageContentParts(
 			InputText{Text: "sys"},
 			InputImage{ImageURL: "https://example.com/i.png", Detail: "high"},
-			InputAudio{Data: "AQID", Format: "wav"},
+			InputAudio{Data: "AQID", Format: "wav"}, InputVideo{Data: "AQID", Format: "mp4"},
 			UnknownContentPart{Raw: json.RawMessage(`{"type":"custom_part"}`)},
 		)},
 		InputCustomToolCall{CallID: "ct-1", Name: "custom_tool", Input: "raw"},

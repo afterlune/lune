@@ -407,3 +407,23 @@ func TestFunctionCompletionRequiresOutputItemDone(t *testing.T) {
 		t.Fatal("arguments alone cannot dispatch a call")
 	}
 }
+
+func TestAudioReplayPreservesToolOrderAndHistory(t *testing.T) {
+	input := model.NewResponseInputItems(
+		model.InputFunctionCallOutput{CallID: "a", Output: model.NewToolOutputParts(model.InputText{Text: "first"}, model.InputAudio{Format: "mp3", Data: "YQ=="})},
+		model.InputFunctionCallOutput{CallID: "b", Output: model.NewToolOutputParts(model.InputAudio{Format: "wav", Data: "Yg=="})},
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("next")})
+	before, _ := json.Marshal(input)
+	items := normalizeHistoryInput(input, false).Items
+	if len(items) != 4 || items[0].(model.InputFunctionCallOutput).CallID != "a" || items[1].(model.InputFunctionCallOutput).CallID != "b" || items[2].(model.InputMessage).Role != model.RoleUser {
+		t.Fatalf("order: %#v", items)
+	}
+	raw, err := json.Marshal(items[2])
+	if err != nil || !strings.Contains(string(raw), `"audio_url":"data:audio/mpeg;base64,YQ=="`) || !strings.Contains(string(raw), `"audio_url":"data:audio/wav;base64,Yg=="`) {
+		t.Fatalf("wire %s: %v", raw, err)
+	}
+	after, _ := json.Marshal(input)
+	if string(before) != string(after) {
+		t.Fatal("history changed")
+	}
+}

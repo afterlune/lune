@@ -115,7 +115,9 @@ func (c *ProviderCatalog) NewClient(profileID string, tools ToolExecutor, logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Client{provider: provider, profileID: profileID, profile: profile, tools: tools, logger: logger}, nil
+	return &Client{extendedAudio: c.config.Providers[profile.Provider].ExtendedAudio,
+		provider: provider, profileID: profileID, profile: profile, tools: tools, logger: logger,
+	}, nil
 }
 
 // NewClientWithProvider constructs a Client bound to profileID's limits and
@@ -138,11 +140,12 @@ func (c *ProviderCatalog) NewClientWithProvider(profileID string, provider publi
 		logger = slog.Default()
 	}
 	return &Client{
-		provider:  hostProvider{inner: provider},
-		profileID: profileID,
-		profile:   profile,
-		tools:     tools,
-		logger:    logger,
+		provider:      hostProvider{inner: provider},
+		extendedAudio: c.config.Providers[profile.Provider].ExtendedAudio,
+		profileID:     profileID,
+		profile:       profile,
+		tools:         tools,
+		logger:        logger,
 	}, nil
 }
 

@@ -56,6 +56,8 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]pub
 			if err := config.publicConfig().ValidateProtocol(name, caps); err != nil {
 				return nil, err
 			}
+			settings.ExtendedAudio = caps.ExtendedAudio
+			config.Providers[name] = settings
 			catalog.providers[name] = hostProvider{inner: supplied}
 			continue
 		}
@@ -76,10 +78,11 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]pub
 		if err := config.publicConfig().ValidateProtocol(name, adapter.Capabilities); err != nil {
 			return nil, err
 		}
+		settings.ExtendedAudio = adapter.Capabilities.ExtendedAudio
 		if adapter.Capabilities.CredentialScopedContext {
 			settings.ContextScope = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(settings.APIKey))))
-			config.Providers[name] = settings
 		}
+		config.Providers[name] = settings
 		provider, err := adapter.NewProvider(name, config.publicConfig().Providers[name])
 		if err != nil {
 			return nil, fmt.Errorf("initialize provider %q: %w", name, err)

@@ -6,6 +6,7 @@ import (
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/internal/host/embedded"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // Default opens the application toolset for lune.Config.Defaults. The caller
@@ -21,7 +22,7 @@ func Default(opts ToolsetOptions) (*Toolset, []lune.Tool, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	defaults, err := embedded.Bind(set.Registrations(), set.PermissionPolicy(nil), opts.SupportsInputImages)
+	defaults, err := embedded.Bind(set.Registrations(), set.PermissionPolicy(nil), model.MediaSupport{Images: opts.SupportsInputImages, Audio: opts.SupportsInputAudio, Video: opts.SupportsInputVideo})
 	if err != nil {
 		_ = set.Close(context.Background())
 		return nil, nil, err

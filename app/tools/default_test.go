@@ -62,24 +62,31 @@ func TestDefaultSessionTools(t *testing.T) {
 	}
 }
 
-func TestEmbeddedImageBudget(t *testing.T) {
+func TestEmbeddedMediaBudget(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "picture"), []byte("\x89PNG\r\n\x1a\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	const png = "\x89PNG\r\n\x1a\n"
+	const mp3 = "\xff\xfb\x90\x64" + "0000000000000000"
+	const mp4 = "\x00\x00\x00\x10ftypisom0000moovmdat"
 	for _, tc := range []struct {
-		vision bool
-		limit  int
-		want   string
-	}{{false, 1024, "image input"}, {true, 1024, "image/png"}, {true, 45, "exceeds the tool output budget"}} {
-		set, defaults, err := tools.Default(tools.ToolsetOptions{Workspace: dir, StateDir: t.TempDir(), SupportsInputImages: tc.vision})
+		data    string
+		limit   int
+		want    string
+		enabled bool
+	}{
+		{png, 1024, "image input", false}, {png, 1024, "image/png", true}, {png, 45, "exceeds the tool output budget", true},
+		{mp3, 1024, "audio input", false}, {mp3, 1024, "audio/mpeg", true}, {mp4, 1024, "video/mp4", true}, {mp4, 54, "exceeds the tool output budget", true},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "sample"), []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		set, defaults, err := tools.Default(tools.ToolsetOptions{Workspace: dir, StateDir: t.TempDir(), SupportsInputImages: tc.enabled, SupportsInputAudio: tc.enabled, SupportsInputVideo: tc.enabled})
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer set.Close(context.Background())
 		s, err := lune.NewSession(lune.Config{Defaults: defaults, Authorize: access.ReadOnly.Authorize, Limits: lune.Limits{MaxOutputBytes: tc.limit}, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
 			if len(r.Context) == 1 {
-				return lune.Turn{Calls: []lune.Call{{ID: "img", Name: "read_file", Input: `{"path":"picture"}`}}}, nil
+				return lune.Turn{Calls: []lune.Call{{ID: "media", Name: "read_file", Input: `{"path":"sample"}`}}}, nil
 			}
 			return lune.Turn{Text: r.Context[1].Output.Display()}, nil
 		})})

@@ -223,7 +223,7 @@ func (remote *remoteTool) addBinary(data, mimeType string, userOnly bool, ctx co
 		return nil
 	}
 	if strings.HasPrefix(strings.ToLower(mimeType), "audio/") {
-		if model.InputAudioSupported(ctx) {
+		if model.MediaFromContext(ctx).Audio {
 			format := audioFormat(mimeType)
 			if format != "" {
 				*parts = append(*parts, model.InputAudio{Data: base64.StdEncoding.EncodeToString(decoded), Format: format})

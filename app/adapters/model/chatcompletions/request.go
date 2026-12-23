@@ -64,24 +64,24 @@ func toChatRequest(request model.ModelRequest, profile model.ModelProfile, strea
 	if strings.TrimSpace(request.Instructions) != "" {
 		payload.Messages = append(payload.Messages, chatMessage{Role: "system", Content: request.Instructions})
 	}
-	var pendingToolImages []map[string]any
-	flushToolImages := func() {
-		if len(pendingToolImages) == 0 {
+	var pendingToolMedia []map[string]any
+	flushToolMedia := func() {
+		if len(pendingToolMedia) == 0 {
 			return
 		}
-		payload.Messages = append(payload.Messages, chatMessage{Role: "user", Content: pendingToolImages})
-		pendingToolImages = nil
+		payload.Messages = append(payload.Messages, chatMessage{Role: "user", Content: pendingToolMedia})
+		pendingToolMedia = nil
 	}
 	if request.Input != nil {
 		if request.Input.Text != nil {
 			payload.Messages = append(payload.Messages, chatMessage{Role: "user", Content: *request.Input.Text})
 		} else {
 			for _, item := range request.Input.Items {
-				if err := appendChatInput(&payload.Messages, &pendingToolImages, flushToolImages, item); err != nil {
+				if err := appendChatInput(&payload.Messages, &pendingToolMedia, flushToolMedia, item); err != nil {
 					return chatRequest{}, err
 				}
 			}
-			flushToolImages()
+			flushToolMedia()
 		}
 	}
 	if len(payload.Messages) == 0 {
@@ -125,12 +125,12 @@ func toChatRequest(request model.ModelRequest, profile model.ModelProfile, strea
 	return payload, nil
 }
 
-func appendChatInput(messages *[]chatMessage, pendingToolImages *[]map[string]any, flushToolImages func(), item model.InputItem) error {
+func appendChatInput(messages *[]chatMessage, pendingToolMedia *[]map[string]any, flushToolMedia func(), item model.InputItem) error {
 	switch value := item.(type) {
 	case model.ProviderContext, *model.ProviderContext, model.InputReasoning, *model.InputReasoning, model.InputAdditionalTools, *model.InputAdditionalTools:
 		return nil
 	case model.InputMessage:
-		flushToolImages()
+		flushToolMedia()
 		role := wire.InlineRole(value)
 		mappedRole := ""
 		switch role {
@@ -152,9 +152,9 @@ func appendChatInput(messages *[]chatMessage, pendingToolImages *[]map[string]an
 		if value == nil {
 			return nil
 		}
-		return appendChatInput(messages, pendingToolImages, flushToolImages, *value)
+		return appendChatInput(messages, pendingToolMedia, flushToolMedia, *value)
 	case model.InputFunctionCall:
-		flushToolImages()
+		flushToolMedia()
 		args := value.Arguments
 		if strings.TrimSpace(args) == "" {
 			args = "{}"
@@ -170,17 +170,22 @@ func appendChatInput(messages *[]chatMessage, pendingToolImages *[]map[string]an
 		}
 		*messages = append(*messages, chatMessage{Role: "assistant", ToolCalls: []chatToolCall{call}})
 	case model.InputFunctionCallOutput:
-		text, images, err := chatToolOutputContent(value.Output)
+		text, media, err := chatToolOutputContent(value.Output)
 		if err != nil {
 			return err
 		}
 		*messages = append(*messages, chatMessage{Role: "tool", ToolCallID: value.CallID, Content: text})
-		*pendingToolImages = append(*pendingToolImages, images...)
+		for _, part := range media {
+			if part["type"] == "input_audio" {
+				*pendingToolMedia = append(*pendingToolMedia, map[string]any{"type": "text", "text": fmt.Sprintf("Audio from tool call %q:", value.CallID)})
+			}
+			*pendingToolMedia = append(*pendingToolMedia, part)
+		}
 	case model.UnknownInputItem:
 		decoded, err := wire.DecodeInputItem(value.Raw)
 		if err == nil {
 			if _, stillUnknown := decoded.(model.UnknownInputItem); !stillUnknown {
-				return appendChatInput(messages, pendingToolImages, flushToolImages, decoded)
+				return appendChatInput(messages, pendingToolMedia, flushToolMedia, decoded)
 			}
 		}
 		var header struct {
@@ -235,6 +240,9 @@ func chatContentPart(part model.ContentPart) (map[string]any, error) {
 		}
 		return map[string]any{"type": "image_url", "image_url": imageURL}, nil
 	case model.InputAudio:
+		if value.Format != "wav" && value.Format != "mp3" {
+			return nil, fmt.Errorf("unsupported Chat Completions audio format %q", value.Format)
+		}
 		return map[string]any{
 			"type":        "input_audio",
 			"input_audio": map[string]any{"data": value.Data, "format": value.Format},
@@ -249,7 +257,7 @@ func chatToolOutputContent(output model.ToolOutput) (string, []map[string]any, e
 		return *output.Text, nil, nil
 	}
 	var text strings.Builder
-	var images []map[string]any
+	var media []map[string]any
 	for _, part := range output.Parts {
 		switch value := part.(type) {
 		case model.InputText:
@@ -267,23 +275,17 @@ func chatToolOutputContent(output model.ToolOutput) (string, []map[string]any, e
 				text.WriteByte('\n')
 			}
 			text.WriteString(value.Text)
-		case model.InputImage:
+		case model.InputImage, model.InputAudio:
 			mapped, err := chatContentPart(value)
 			if err != nil {
 				return "", nil, err
 			}
-			images = append(images, mapped)
-		case model.InputAudio:
-			mapped, err := chatContentPart(value)
-			if err != nil {
-				return "", nil, err
-			}
-			images = append(images, mapped)
+			media = append(media, mapped)
 		default:
 			return "", nil, fmt.Errorf("Chat Completions does not support tool output part %T", part)
 		}
 	}
-	return text.String(), images, nil
+	return text.String(), media, nil
 }
 
 func chatToolChoice(choice model.ToolChoice) (any, error) {

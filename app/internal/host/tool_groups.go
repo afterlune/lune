@@ -57,12 +57,13 @@ func (r *SessionRuntime) HostToolContext(ctx context.Context) (context.Context, 
 	}
 	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{SessionID: r.sessionID, AgentID: "host"})
 	ctx = model.WithAgentID(ctx, "host")
-	var profile model.ModelProfile
-	var configured bool
+	var media model.MediaSupport
 	if snap := r.core.currentConfig(); snap != nil && snap.models != nil {
-		profile, configured = snap.models.Profile(session.Settings.ModelProfile)
+		if profile, ok := snap.models.Profile(session.Settings.ModelProfile); ok {
+			provider, _ := snap.models.ProviderConfig(profile.Provider)
+			media = profile.MediaSupport(provider.ExtendedAudio)
+		}
 	}
-	ctx = model.WithInputImageSupport(ctx, configured && profile.SupportsInputImages)
-	ctx = model.WithInputAudioSupport(ctx, configured && profile.SupportsInputAudio)
+	ctx = model.WithMediaSupport(ctx, media)
 	return ctx, nil
 }

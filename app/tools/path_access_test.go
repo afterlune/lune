@@ -91,10 +91,10 @@ func TestReadFileReturnsBoundedMultimodalOutput(t *testing.T) {
 	if err := os.WriteFile(imagePath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := model.WithInputImageSupport(t.Context(), true)
+	ctx := model.WithMediaSupport(t.Context(), model.MediaSupport{Images: true})
 	var limit atomic.Int64
 	limit.Store(int64(len(data)))
-	tool := ReadFileTool{Workspace: workspace, imageMaxBytes: &limit}
+	tool := ReadFileTool{Workspace: workspace, mediaMaxBytes: &limit}
 	result := tool.Run(ctx, json.RawMessage(`{"path":"pixel.webp"}`))
 	if result.Err != nil {
 		t.Fatalf("read_file: %v", result.Err)
@@ -139,13 +139,14 @@ func TestReadFileDetectsContentBeforePagination(t *testing.T) {
 		{"binary", "abc\x00def", "", "unsupported binary", true},
 		{"png", "\x89PNG\r\n\x1a\n", `,"start_line":null,"limit":null`, "Loaded png", true},
 		{"jpeg", "\xff\xd8\xff", "", "Loaded jpeg", true},
+		{"id3 text", "ID3 tags are optional", "", "1 | ID3 tags", false},
 		{"text", "hello\n", "", "1 | hello", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "mislabeled.jpg"), []byte(tc.data), 0600); err != nil {
 				t.Fatal(err)
 			}
-			result := tool.Run(model.WithInputImageSupport(t.Context(), tc.vision), json.RawMessage(`{"path":"mislabeled.jpg"`+tc.args+`}`))
+			result := tool.Run(model.WithMediaSupport(t.Context(), model.MediaSupport{Images: tc.vision}), json.RawMessage(`{"path":"mislabeled.jpg"`+tc.args+`}`))
 			text := result.Output
 			if result.Err != nil {
 				text = result.Err.Error()

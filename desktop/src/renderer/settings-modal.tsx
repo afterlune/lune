@@ -89,6 +89,7 @@ interface ProfileEntry {
   maxOutputTokens?: number
   supportsInputImages?: boolean
   supportsInputAudio?: boolean
+  supportsInputVideo?: boolean
 }
 
 interface DraftModelRow {
@@ -100,13 +101,14 @@ interface DraftModelRow {
   maxOutputTokens: string
   supportsInputImages: boolean
   supportsInputAudio: boolean
+  supportsInputVideo: boolean
   expanded?: boolean
 }
 
 interface ProviderPreset {
   id: string
   name: string
-  protocol: 'responses' | 'chat-completions' | 'anthropic-messages'
+  protocol: ProviderTestInput['protocol']
   baseURL: string
   hint: string
   keyPlaceholder: string
@@ -155,6 +157,7 @@ function normalizeDoc(doc: ConfigDocument): {
       ...(typeof m.maxOutputTokens === 'number' ? { maxOutputTokens: m.maxOutputTokens } : {}),
       ...(typeof m.supportsInputImages === 'boolean' ? { supportsInputImages: m.supportsInputImages } : {}),
       ...(typeof m.supportsInputAudio === 'boolean' ? { supportsInputAudio: m.supportsInputAudio } : {}),
+      ...(typeof m.supportsInputVideo === 'boolean' ? { supportsInputVideo: m.supportsInputVideo } : {}),
     }
   }
   return {
@@ -196,6 +199,7 @@ function makeUniqueId(base: string, taken: Set<string>): string {
 }
 
 function protocolBadge(protocol: string): string {
+  if (protocol === 'gemini-native') return 'Gemini'
   if (protocol === 'anthropic-messages') return 'Anthropic'
   if (protocol === 'chat-completions') return 'Chat Completions'
   return 'Responses'
@@ -269,7 +273,7 @@ export function SettingsModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState('')
 
   const [provId, setProvId] = useState('')
-  const [provProtocol, setProvProtocol] = useState<'responses' | 'chat-completions' | 'anthropic-messages'>('responses')
+  const [provProtocol, setProvProtocol] = useState<ProviderTestInput['protocol']>('responses')
   const [provBaseURL, setProvBaseURL] = useState('')
   const [provAPIKey, setProvAPIKey] = useState('')
   const [showAPIKey, setShowAPIKey] = useState(false)
@@ -463,13 +467,13 @@ export function SettingsModal({
     setEditingProviderId(name)
     setProvId(name)
     setProvProtocol(
-      entry.protocol === 'anthropic-messages'
-        ? 'anthropic-messages'
+      entry.protocol === 'anthropic-messages' || entry.protocol === 'gemini-native'
+        ? entry.protocol
         : entry.protocol === 'chat-completions'
           ? 'chat-completions'
           : 'responses',
     )
-    setProvBaseURL(entry.baseURL || '')
+    setProvBaseURL(entry.baseURL || (entry.protocol === 'gemini-native' ? 'https://generativelanguage.googleapis.com/v1beta' : ''))
     setProvAPIKey('')
     setShowAPIKey(false)
     setProvClearKey(false)
@@ -486,6 +490,7 @@ export function SettingsModal({
         maxOutputTokens: formatCapacity(prof.maxOutputTokens),
         supportsInputImages: Boolean(prof.supportsInputImages),
         supportsInputAudio: Boolean(prof.supportsInputAudio),
+        supportsInputVideo: Boolean(prof.supportsInputVideo),
       }))
     setDraftModels(rows)
     setDraftDefaultProfile(rows.some((r) => r.profileId === catalog.defaultProfile) ? catalog.defaultProfile : '')
@@ -632,6 +637,7 @@ export function SettingsModal({
         maxOutputTokens: formatCapacity(meta?.maxOutputTokens) || (provProtocol === 'anthropic-messages' ? '8192' : ''),
         supportsInputImages: Boolean(meta?.supportsInputImages),
         supportsInputAudio: Boolean(meta?.supportsInputAudio),
+        supportsInputVideo: Boolean(meta?.supportsInputVideo),
       })
     }
     setDraftModels(nextRows)
@@ -656,6 +662,7 @@ export function SettingsModal({
       maxOutputTokens: provProtocol === 'anthropic-messages' ? '8192' : '',
       supportsInputImages: false,
       supportsInputAudio: false,
+      supportsInputVideo: false,
       expanded: true,
     }
     setDraftModels((prev) => [...prev, nextRow])
@@ -715,7 +722,8 @@ export function SettingsModal({
         ...(ctxWin > 0 ? { contextWindow: ctxWin } : {}),
         ...(maxOut > 0 ? { maxOutputTokens: maxOut } : {}),
         ...(row.supportsInputImages ? { supportsInputImages: true } : {}),
-        ...(row.supportsInputAudio ? { supportsInputAudio: true } : {}),
+        ...(provProtocol !== 'anthropic-messages' && row.supportsInputAudio ? { supportsInputAudio: true } : {}),
+        ...(provProtocol === 'gemini-native' && row.supportsInputVideo ? { supportsInputVideo: true } : {}),
       }
     }
 
@@ -1157,10 +1165,11 @@ export function SettingsModal({
         {(isEdit || addKind === 'custom') && (
           <div className={formGridCls}>
             <label className={formFieldCls}>{t('Protocol')}
-              <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as 'responses' | 'chat-completions' | 'anthropic-messages')}>
+              <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as ProviderTestInput['protocol'])}>
                 <option value="responses">OpenAI Responses</option>
                 <option value="chat-completions">OpenAI Chat Completions</option>
                 <option value="anthropic-messages">Anthropic Messages</option>
+                <option value="gemini-native">Gemini GenerateContent</option>
               </select>
             </label>
             <label className={formFieldCls}>{t('Base URL')}
@@ -1390,9 +1399,15 @@ export function SettingsModal({
                             />
                             <ToggleSwitch
                               label={t('Audio')}
-                              checked={row.supportsInputAudio}
-                              disabled={busy}
+                              checked={provProtocol !== 'anthropic-messages' && row.supportsInputAudio}
+                              disabled={busy || provProtocol === 'anthropic-messages'}
                               onChange={(checked) => setDraftModels((prev) => prev.map((item, idx) => idx === index ? { ...item, supportsInputAudio: checked } : item))}
+                            />
+                            <ToggleSwitch
+                              label={t('Video')}
+                              checked={provProtocol === 'gemini-native' && row.supportsInputVideo}
+                              disabled={busy || provProtocol !== 'gemini-native'}
+                              onChange={(checked) => setDraftModels((prev) => prev.map((item, idx) => idx === index ? { ...item, supportsInputVideo: checked } : item))}
                             />
                           </div>
                         </div>
@@ -1411,10 +1426,11 @@ export function SettingsModal({
             {!isEdit && addKind === 'preset' && (
               <div className={formGridCls}>
                 <label className={formFieldCls}>{t('Protocol')}
-                  <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as 'responses' | 'chat-completions' | 'anthropic-messages')}>
+                  <select className={fieldSelect} value={provProtocol} disabled={busy} onChange={(e) => setProvProtocol(e.target.value as ProviderTestInput['protocol'])}>
                     <option value="responses">OpenAI Responses</option>
                     <option value="chat-completions">OpenAI Chat Completions</option>
                     <option value="anthropic-messages">Anthropic Messages</option>
+                    <option value="gemini-native">Gemini GenerateContent</option>
                   </select>
                 </label>
                 <label className={formFieldCls}>{t('Base URL')}

@@ -17,6 +17,7 @@ type ProviderConfig struct {
 	BaseURL             string `json:"baseURL"` // API root, or the full endpoint path for this protocol.
 	APIKey              string `json:"apiKey"`
 	ServerCompaction    bool   `json:"serverCompaction,omitempty"`
+	ExtendedAudio       bool   `json:"-"`
 	LocalCompactionOnly bool   `json:"-"` // Endpoint capability, independent of the pinned configuration.
 	ContextScope        string `json:"-"`
 }

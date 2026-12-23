@@ -17,7 +17,7 @@ func TestTerminalCatalogPages(t *testing.T) {
 						t.Error("missing Gemini header")
 					}
 					if r.URL.Query().Get("pageToken") == "" {
-						fmt.Fprint(w, `{"models":[{"name":"models/z","supportedGenerationMethods":["generateContent"],"inputTokenLimit":7000},{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"a+b"}`)
+						fmt.Fprint(w, `{"models":[{"name":"models/z","supportedGenerationMethods":["generateContent"],"inputTokenLimit":7000,"inputModalities":["audio","video"]},{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"a+b"}`)
 					} else if r.URL.Query().Get("pageToken") == "a+b" {
 						fmt.Fprint(w, `{"models":[{"name":"models/z"},{"name":"models/a","inputTokenLimit":128000}]}`)
 					}
@@ -37,6 +37,9 @@ func TestTerminalCatalogPages(t *testing.T) {
 			list, err := store.RefreshTerminalModels(t.Context(), "test", model.ProviderConfig{Protocol: protocol, APIKey: "secret", BaseURL: server.URL})
 			if err != nil || len(list) != 2 || list[0].ID != "z" || list[0].ContextWindow != 7000 || list[1].ID != "a" || list[1].ContextWindow != 128000 {
 				t.Fatalf("models=%v err=%v", list, err)
+			}
+			if protocol == "gemini-native" && (!list[0].SupportsInputAudio || !list[0].SupportsInputVideo || list[1].SupportsInputVideo) {
+				t.Fatalf("media flags: %+v", list)
 			}
 		})
 	}

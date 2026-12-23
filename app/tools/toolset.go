@@ -44,9 +44,14 @@ type ToolsetOptions struct {
 	SandboxHelperPath     string
 	CommandToolchainPaths []string
 	AllowLocalCommands    bool
-	ImageMaxBytes         int64
+	// MediaMaxBytes limits each image, audio or video read, in original bytes.
+	MediaMaxBytes int64
 	// SupportsInputImages enables image results for embedded sessions using Default.
-	SupportsInputImages   bool
+	SupportsInputImages bool
+	// SupportsInputAudio enables MP3 and WAV in embedded sessions.
+	SupportsInputAudio bool
+	// SupportsInputVideo enables MP4, WebM and MOV in embedded sessions.
+	SupportsInputVideo    bool
 	CommandOutputMaxLines int
 }
 
@@ -61,7 +66,7 @@ type Toolset struct {
 	registrations []publictool.Registration
 	tools         map[string]Tool
 
-	imageMaxBytes         atomic.Int64
+	mediaMaxBytes         atomic.Int64
 	commandOutputMaxLines atomic.Int64
 	toolchainPaths        []string
 	commandTool           *CommandTool
@@ -187,12 +192,12 @@ func (t *Toolset) Registrations() []publictool.Registration {
 	return out
 }
 
-// SetImageMaxBytes updates the maximum file size accepted by read_file.
-func (t *Toolset) SetImageMaxBytes(limit int64) {
+// SetMediaMaxBytes updates the maximum file size accepted by read_file.
+func (t *Toolset) SetMediaMaxBytes(limit int64) {
 	if t == nil {
 		return
 	}
-	t.imageMaxBytes.Store(limit)
+	t.mediaMaxBytes.Store(limit)
 }
 
 // SetCommandOutputMaxLines updates the optional maximum line count for command output.
@@ -304,8 +309,8 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		tools:          make(map[string]Tool),
 		toolchainPaths: normalizedToolchains,
 	}
-	if opts.ImageMaxBytes > 0 {
-		ts.imageMaxBytes.Store(opts.ImageMaxBytes)
+	if opts.MediaMaxBytes > 0 {
+		ts.mediaMaxBytes.Store(opts.MediaMaxBytes)
 	}
 	if opts.CommandOutputMaxLines > 0 {
 		ts.commandOutputMaxLines.Store(int64(opts.CommandOutputMaxLines))
@@ -351,7 +356,7 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		ts.registrations = []publictool.Registration{
 			{Tool: GlobTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: GrepTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
-			{Tool: ReadFileTool{Workspace: workspacePath, workspace: workspaceID, imageMaxBytes: &ts.imageMaxBytes}, Metadata: workspaceRead},
+			{Tool: ReadFileTool{Workspace: workspacePath, workspace: workspaceID, mediaMaxBytes: &ts.mediaMaxBytes}, Metadata: workspaceRead},
 			{Tool: WriteFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
 			{Tool: EditFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
 			{Tool: cmdTool, Metadata: commandMeta},

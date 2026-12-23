@@ -686,3 +686,17 @@ func TestExtensionTurnSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
 		t.Fatal("extension turn switch mutated top-level tool catalog")
 	}
 }
+
+func TestParallelMediaChargesOneRoundBudget(t *testing.T) {
+	agent, err := NewWithOptions(&scriptedRequester{}, streamRegistry(t), AgentOptions{AttachmentLimits: model.AttachmentLimits{MaxTotalBytes: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := State{PendingCalls: []model.OutputFunctionCall{{CallID: "a", Name: "read_file"}, {CallID: "b", Name: "read_file"}}}
+	state = agent.appendToolOutput(state, model.InputFunctionCallOutput{CallID: "a", Output: model.NewToolOutputParts(model.InputAudio{Data: "YQ==", Format: "mp3"})})
+	state = agent.appendToolOutput(state, model.InputFunctionCallOutput{CallID: "b", Output: model.NewToolOutputParts(model.InputVideo{Data: "Yg==", Format: "mp4"})})
+	got := state.History.Items[1].(model.InputFunctionCallOutput).Output
+	if got.Text == nil || !strings.Contains(*got.Text, "maxTotalBytes") || len(got.Parts) > 0 {
+		t.Fatalf("over budget: %+v", got)
+	}
+}

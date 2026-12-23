@@ -125,19 +125,16 @@ func formatExploreOutputSummary(toolName, output string) string {
 
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
 	case "read_file":
-		// Matches "Loaded <fmt> image (<bytes> bytes) from <path>."
-		const prefix = "Loaded "
-		if strings.HasPrefix(trimmed, prefix) {
-			rest := strings.TrimPrefix(trimmed, prefix)
-			if imgIdx := strings.Index(rest, " image ("); imgIdx > 0 {
-				imgFmt := rest[:imgIdx]
-				afterParen := rest[imgIdx+len(" image ("):]
+		if rest, ok := strings.CutPrefix(trimmed, "Loaded "); ok {
+			format, kind, ok := strings.Cut(rest, " ")
+			if ok && (strings.HasPrefix(kind, "image (") || strings.HasPrefix(kind, "audio (") || strings.HasPrefix(kind, "video (")) {
+				_, afterParen, _ := strings.Cut(kind, "(")
 				if byteIdx := strings.Index(afterParen, " bytes)"); byteIdx > 0 {
 					if n, err := strconv.Atoi(afterParen[:byteIdx]); err == nil {
 						if n >= 1024 {
-							return fmt.Sprintf("%s, %d KB", imgFmt, n/1024)
+							return fmt.Sprintf("%s, %d KB", format, n/1024)
 						}
-						return fmt.Sprintf("%s, %d B", imgFmt, n)
+						return fmt.Sprintf("%s, %d B", format, n)
 					}
 				}
 			}

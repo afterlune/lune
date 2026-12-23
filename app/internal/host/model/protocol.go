@@ -2,8 +2,11 @@ package model
 
 // ProtocolCapabilities describe the features a provider can enable in its profiles.
 type ProtocolCapabilities struct {
-	ServerCompaction        bool
-	InputAudio              bool
+	ServerCompaction bool
+	InputAudio       bool
+	InputVideo       bool
+	// ExtendedAudio allows FLAC, AAC, Ogg and AIFF in addition to MP3 and WAV.
+	ExtendedAudio           bool
 	RequiresMaxOutputTokens bool
 	// CredentialScopedContext binds native conversation state to the credential
 	// as well as the configured endpoint, provider and model.

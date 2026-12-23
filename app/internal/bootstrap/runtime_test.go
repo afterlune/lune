@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -733,6 +734,72 @@ func TestBuiltInToolDiscovery(t *testing.T) {
 		slices.Sort(want)
 		if !slices.Equal(got, want) {
 			t.Errorf("request %d tools %v, want %v", i, got, want)
+		}
+	}
+}
+
+type mediaTestProvider struct{ *planRuntimeProvider }
+
+func (mediaTestProvider) ProtocolCapabilities() model.ProtocolCapabilities {
+	return model.ProtocolCapabilities{InputAudio: true, InputVideo: true}
+}
+
+func TestReadFileMediaReachesProviderAndReplays(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	const audio = "\xff\xfb\x90\x64" + "00000000000000000000"
+	const video = "\x00\x00\x00\x10ftypisom0000moovmdat"
+	for path, data := range map[string]string{"a": audio, "v": video} {
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project, _ := testProjectWithProvider()
+	project.Models.Profiles["main"] = model.ModelProfile{Provider: "stub", Model: "stub", SupportsInputAudio: true, SupportsInputVideo: true}
+	p := mediaTestProvider{&planRuntimeProvider{responses: []*model.ModelResponse{
+		{Status: "completed", Output: []model.ResponseOutputItem{
+			model.OutputFunctionCall{CallID: "a", Name: "read_file", Arguments: `{"path":"a"}`},
+			model.OutputFunctionCall{CallID: "v", Name: "read_file", Arguments: `{"path":"v"}`},
+		}}, completedText("done"), completedText("again"),
+	}}}
+	rt, err := New(Config{Config: core.Config{Workspace: dir, StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: map[string]model.Provider{"stub": p}}, Memory: mcp.MemoryConfig{Disabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	sess, err := rt.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range []string{"read", "recall"} {
+		input, err := core.NewTaskInput(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := rt.RunTask(ctx, core.TaskRequest{SessionID: sess.ID, Input: input}); err != nil || res.Status != core.TaskCompleted {
+			t.Fatalf("status %s: %v", res.Status, err)
+		}
+	}
+	requests := p.snapshotRequests()
+	if len(requests) != 3 {
+		t.Fatalf("got %d requests", len(requests))
+	}
+	for index, req := range requests[1:] {
+		var got []string
+		for _, item := range req.Input.Items {
+			if output, ok := item.(model.InputFunctionCallOutput); ok {
+				for _, part := range output.Output.Parts {
+					switch v := part.(type) {
+					case model.InputAudio:
+						got = append(got, v.Format+":"+v.Data)
+					case model.InputVideo:
+						got = append(got, v.Format+":"+v.Data)
+					}
+				}
+			}
+		}
+		if !slices.Equal(got, []string{"mp3:" + base64.StdEncoding.EncodeToString([]byte(audio)), "mp4:" + base64.StdEncoding.EncodeToString([]byte(video))}) {
+			t.Fatalf("wrong media in request %d", index+2)
 		}
 	}
 }

@@ -68,7 +68,7 @@ export type DesktopConnectionOptions =
 
 export type ProviderTestInput = {
   provider: string
-  protocol: 'responses' | 'chat-completions' | 'anthropic-messages'
+  protocol: 'responses' | 'chat-completions' | 'anthropic-messages' | 'gemini-native'
   baseURL: string
   apiKey?: string
   apiKeyEnv?: string
@@ -81,6 +81,7 @@ export type ProviderModelInfo = {
   maxOutputTokens?: number
   supportsInputImages?: boolean
   supportsInputAudio?: boolean
+  supportsInputVideo?: boolean
 }
 
 export type ProviderTestResult = {

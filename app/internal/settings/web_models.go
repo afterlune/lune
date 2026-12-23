@@ -27,6 +27,7 @@ type ProviderModelInfo struct {
 	MaxOutputTokens     int64  `json:"maxOutputTokens,omitempty"`
 	SupportsInputImages bool   `json:"supportsInputImages,omitempty"`
 	SupportsInputAudio  bool   `json:"supportsInputAudio,omitempty"`
+	SupportsInputVideo  bool   `json:"supportsInputVideo,omitempty"`
 }
 
 type rawProviderModel struct {
@@ -97,7 +98,7 @@ func (s *Store) TestWebProvider(ctx context.Context, scope string, input Provide
 	if len(apiKey) > 16*1024 {
 		return nil, errors.New("provider credential is too long")
 	}
-	if protocol != "responses" && protocol != "chat-completions" && protocol != "anthropic-messages" {
+	if protocol != "responses" && protocol != "chat-completions" && protocol != "anthropic-messages" && protocol != "gemini-native" {
 		return nil, errors.New("unsupported provider protocol")
 	}
 	parsed, err := url.Parse(baseURL)
@@ -381,13 +382,15 @@ func fetchOrderedModels(ctx context.Context, client *http.Client, protocol, base
 				if len(modalities) == 0 {
 					modalities = item.InputModalitiesCamel
 				}
-				var supportsImg, supportsAudio bool
+				var supportsImg, supportsAudio, supportsVideo bool
 				for _, m := range modalities {
 					switch strings.ToLower(strings.TrimSpace(m)) {
 					case "image", "images", "vision":
 						supportsImg = true
 					case "audio":
 						supportsAudio = true
+					case "video":
+						supportsVideo = true
 					}
 				}
 				if ctxWin < 0 || maxOut < 0 {
@@ -404,6 +407,7 @@ func fetchOrderedModels(ctx context.Context, client *http.Client, protocol, base
 					MaxOutputTokens:     maxOut,
 					SupportsInputImages: supportsImg,
 					SupportsInputAudio:  supportsAudio,
+					SupportsInputVideo:  supportsVideo,
 				})
 			}
 			for _, item := range parsed.Data {

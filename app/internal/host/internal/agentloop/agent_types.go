@@ -79,8 +79,8 @@ type AgentOptions struct {
 	Protocol                   string
 	ServerCompaction           bool
 	LocalCompactionOnly        func(provider string) bool
-	SupportsInputImages        bool
-	SupportsInputAudio         bool
+	Media                      model.MediaSupport
+	AttachmentLimits           model.AttachmentLimits
 	Model                      string
 	Execution                  ExecutionOptions
 	DurableApproval            bool
@@ -155,7 +155,7 @@ type State struct {
 	Provider                 string                                `json:"provider,omitempty"`
 	Protocol                 string                                `json:"protocol,omitempty"`
 	ServerCompaction         bool                                  `json:"server_compaction,omitempty"`
-	SupportsInputAudio       bool                                  `json:"supports_input_audio"`
+	Media                    model.MediaSupport                    `json:"media,omitzero"`
 	ServerCompactionFallback bool                                  `json:"server_compaction_fallback,omitempty"`
 	ModelProfile             string                                `json:"model_profile,omitempty"`
 	Model                    string                                `json:"model,omitempty"`

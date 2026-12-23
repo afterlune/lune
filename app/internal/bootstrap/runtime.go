@@ -332,10 +332,10 @@ func New(cfg Config) (*Runtime, error) {
 		coreCfg.CommandExecutor = executor
 	}
 
-	var imageMaxBytes int64
+	var mediaMaxBytes int64
 	var commandOutputMaxLines int
 	if cfg.ProjectConfig != nil {
-		imageMaxBytes = cfg.ProjectConfig.Attachments.ImageMaxBytes()
+		mediaMaxBytes = cfg.ProjectConfig.Attachments.MediaMaxBytes()
 		toolCfg, err := ToolConfigFromProject(*cfg.ProjectConfig)
 		if err != nil {
 			return nil, err
@@ -351,7 +351,7 @@ func New(cfg Config) (*Runtime, error) {
 		SandboxHelperPath:     cfg.SandboxHelperPath,
 		CommandToolchainPaths: cfg.CommandToolchainPaths,
 		AllowLocalCommands:    cfg.AllowLocalCommand,
-		ImageMaxBytes:         imageMaxBytes,
+		MediaMaxBytes:         mediaMaxBytes,
 		CommandOutputMaxLines: commandOutputMaxLines,
 	})
 	if err != nil {
@@ -807,7 +807,7 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	}
 	res := ReloadResult{Reloaded: coreRes.Reloaded}
 	if r.Toolset != nil {
-		r.Toolset.SetImageMaxBytes(project.Attachments.ImageMaxBytes())
+		r.Toolset.SetMediaMaxBytes(project.Attachments.MediaMaxBytes())
 		r.Toolset.SetCommandOutputMaxLines(toolCfg.CommandOutputMaxLines)
 	}
 	if r.SubagentConfig() != next {

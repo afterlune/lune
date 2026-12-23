@@ -17,75 +17,101 @@ type AttachmentLimits struct {
 	Explicit bool
 }
 
-// ValidateInputAttachments validates image attachments against file and byte limits.
+// ValidateInputAttachments applies one count and decoded-byte budget to mixed media.
 func ValidateInputAttachments(input *ResponseInput, limits AttachmentLimits) error {
-	if input != nil {
-		for _, item := range input.Items {
-			if _, ok := item.(ProviderContext); ok {
-				return errors.New("task input cannot contain provider continuation state")
-			}
-		}
+	if input == nil {
+		return nil
 	}
-	images := TaskInputImages(input)
-	maxFiles := limits.MaxFiles
-	if maxFiles <= 0 {
-		maxFiles = 5
+	if limits.MaxFiles <= 0 {
+		limits.MaxFiles = 5
 	}
-	if len(images) > maxFiles {
-		return fmt.Errorf("input has %d image attachment(s); attachments.maxFiles allows %d", len(images), maxFiles)
+	if limits.MaxFileBytes <= 0 {
+		limits.MaxFileBytes = 10 << 20
 	}
-	totalBytes := int64(0)
-	for index, image := range images {
-		attachmentNumber := index + 1
-		if image.ImageURL != "" && image.FileID != "" {
-			return fmt.Errorf("attachment %d must use either image_url or file_id, not both", attachmentNumber)
+	if limits.MaxTotalBytes <= 0 {
+		limits.MaxTotalBytes = 20 << 20
+	}
+	count := 0
+	var total int64
+	for _, item := range input.Items {
+		switch item.(type) {
+		case ProviderContext, *ProviderContext:
+			return errors.New("task input cannot contain provider continuation state")
 		}
-		if image.ImageURL == "" && image.FileID == "" {
-			return fmt.Errorf("attachment %d has no image_url or file_id", attachmentNumber)
-		}
-
-		var size int64
-		if HasFoldedPrefix(image.ImageURL, "data:") {
-			maxFileBytes := limits.MaxFileBytes
-			if maxFileBytes <= 0 {
-				maxFileBytes = 10 << 20
+		for _, part := range inputParts(item) {
+			var size int64
+			var err error
+			limit := min(limits.MaxFileBytes, limits.MaxTotalBytes-total)
+			switch p := part.(type) {
+			case InputImage:
+				switch {
+				case p.ImageURL != "" && p.FileID != "":
+					return fmt.Errorf("attachment %d must use either image_url or file_id, not both", count+1)
+				case p.ImageURL == "" && p.FileID == "":
+					return fmt.Errorf("attachment %d has no image_url or file_id", count+1)
+				case HasFoldedPrefix(p.ImageURL, "data:"):
+					size, err = DataURLImageSize(p.ImageURL, limit, true)
+				case limits.Explicit:
+					return fmt.Errorf("attachment %d uses a remote URL or file_id whose size cannot be verified; supply a data:image/...;base64 payload or remove the byte limit", count+1)
+				}
+			case InputAudio:
+				size, err = mediaSize(p.Data, limit)
+			case InputVideo:
+				size, err = mediaSize(p.Data, limit)
+			default:
+				continue
 			}
-			maxTotalBytes := limits.MaxTotalBytes
-			if maxTotalBytes <= 0 {
-				maxTotalBytes = 20 << 20
+			count++
+			if count > limits.MaxFiles {
+				return fmt.Errorf("attachments.maxFiles allows %d files", limits.MaxFiles)
 			}
-			remaining := maxTotalBytes - totalBytes
-			if remaining <= 0 {
-				return fmt.Errorf("image attachments exceed attachments.maxTotalBytes (%d bytes allowed)", maxTotalBytes)
-			}
-			byteLimit := maxFileBytes
-			if remaining < byteLimit {
-				byteLimit = remaining
-			}
-			parsedSize, err := DataURLImageSize(image.ImageURL, byteLimit, true)
 			if err != nil {
-				return fmt.Errorf("attachment %d: %w", attachmentNumber, err)
+				return fmt.Errorf("attachment %d: %w", count, err)
 			}
-			size = parsedSize
-		} else if limits.Explicit {
-			return fmt.Errorf("attachment %d uses a remote URL or file_id whose size cannot be verified; supply a data:image/...;base64 payload or remove the byte limit", attachmentNumber)
+			if size > limits.MaxFileBytes {
+				return fmt.Errorf("attachment %d exceeds attachments.maxFileBytes (%d bytes allowed)", count, limits.MaxFileBytes)
+			}
+			if size > limits.MaxTotalBytes-total {
+				return fmt.Errorf("attachments exceed attachments.maxTotalBytes (%d bytes allowed)", limits.MaxTotalBytes)
+			}
+			total += size
 		}
+	}
+	return nil
+}
 
-		maxFileBytes := limits.MaxFileBytes
-		if maxFileBytes <= 0 {
-			maxFileBytes = 10 << 20
+func mediaSize(data string, limit int64) (int64, error) {
+	if data == "" {
+		return 0, errors.New("empty media data")
+	}
+	reader := base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(data))
+	size, err := io.Copy(io.Discard, io.LimitReader(reader, min(limit, int64(len(data)))+1))
+	if err != nil || size == 0 {
+		return 0, errors.New("invalid base64 media data")
+	}
+	return size, nil
+}
+
+func inputParts(item InputItem) []ContentPart {
+	switch v := item.(type) {
+	case InputMessage:
+		return v.Content.Parts
+	case InputFunctionCallOutput:
+		return v.Output.Parts
+	case InputCustomToolCallOutput:
+		return v.Output.Parts
+	case *InputMessage:
+		if v != nil {
+			return v.Content.Parts
 		}
-		maxTotalBytes := limits.MaxTotalBytes
-		if maxTotalBytes <= 0 {
-			maxTotalBytes = 20 << 20
+	case *InputFunctionCallOutput:
+		if v != nil {
+			return v.Output.Parts
 		}
-		if HasFoldedPrefix(image.ImageURL, "data:") && size > maxFileBytes {
-			return fmt.Errorf("attachment %d is %d bytes; attachments.maxFileBytes allows %d", attachmentNumber, size, maxFileBytes)
+	case *InputCustomToolCallOutput:
+		if v != nil {
+			return v.Output.Parts
 		}
-		if HasFoldedPrefix(image.ImageURL, "data:") && (size > maxTotalBytes || totalBytes > maxTotalBytes-size) {
-			return fmt.Errorf("image attachments exceed attachments.maxTotalBytes (%d bytes allowed)", maxTotalBytes)
-		}
-		totalBytes += size
 	}
 	return nil
 }
@@ -96,21 +122,11 @@ func TaskInputImages(input *ResponseInput) []InputImage {
 		return nil
 	}
 	var images []InputImage
-	appendParts := func(parts []ContentPart) {
-		for _, part := range parts {
+	for _, item := range input.Items {
+		for _, part := range inputParts(item) {
 			if image, ok := part.(InputImage); ok {
 				images = append(images, image)
 			}
-		}
-	}
-	for _, item := range input.Items {
-		switch item := item.(type) {
-		case InputMessage:
-			appendParts(item.Content.Parts)
-		case InputFunctionCallOutput:
-			appendParts(item.Output.Parts)
-		case InputCustomToolCallOutput:
-			appendParts(item.Output.Parts)
 		}
 	}
 	return images

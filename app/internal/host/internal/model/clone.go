@@ -271,6 +271,13 @@ func cloneContentPart(part ContentPart) (ContentPart, error) {
 			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(part), nil
+	case InputVideo:
+		return part, nil
+	case *InputVideo:
+		if part == nil {
+			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
+		}
+		return clonePointer(part), nil
 	case ReasoningText:
 		return part, nil
 	case *ReasoningText:

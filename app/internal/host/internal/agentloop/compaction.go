@@ -766,7 +766,7 @@ func hasToolOutputContent(output model.ToolOutput) bool {
 			if value.Text != "" {
 				return true
 			}
-		case model.InputImage, model.InputAudio:
+		case model.InputImage, model.InputAudio, model.InputVideo:
 			return true
 		}
 	}

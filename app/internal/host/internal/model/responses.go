@@ -31,6 +31,7 @@ type InputText = publicmodel.InputText
 type OutputText = publicmodel.OutputText
 type InputImage = publicmodel.InputImage
 type InputAudio = publicmodel.InputAudio
+type InputVideo = publicmodel.InputVideo
 type ReasoningText = publicmodel.ReasoningText
 type UnknownContentPart = publicmodel.UnknownContentPart
 type OutputContentPart = publicmodel.OutputContentPart
