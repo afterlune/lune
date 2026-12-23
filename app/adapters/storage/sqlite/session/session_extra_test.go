@@ -22,10 +22,10 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Verify schema v18 drops obsolete tables.
+	// Verify the current schema excludes obsolete tables.
 	var version int
-	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != 18 {
-		t.Fatalf("user_version = %d, err = %v; want 18", version, err)
+	if err := store.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != currentSchemaVersion {
+		t.Fatalf("user_version = %d, err = %v; want %d", version, err, currentSchemaVersion)
 	}
 	for _, table := range []string{"session_goals", "goal_usage", "user_question_drafts", "commands"} {
 		var count int

@@ -125,7 +125,7 @@ func TestListIndexReturnsAllMetadataWithoutTranscriptLimit(t *testing.T) {
 }
 
 func TestOpenRejectsUnsupportedSchemaVersion(t *testing.T) {
-	for _, version := range []int{15, 99} {
+	for _, version := range []int{15, 18, 99} {
 		path := filepath.Join(t.TempDir(), fmt.Sprintf("sessions-v%d.db", version))
 		db, err := sql.Open("sqlite", path)
 		if err != nil {
