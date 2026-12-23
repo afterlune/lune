@@ -223,7 +223,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 				return nil
 			}
 		}
-		if _, _, err := c.recoverSessionWithPermissionLimit(ctx, sessionID, false, permissionLimit); err != nil {
+		if _, _, err := c.recoverSession(ctx, sessionID, recoveryOptions{limit: permissionLimit}); err != nil {
 			if errors.Is(err, ErrSessionBusy) {
 				return nil
 			}

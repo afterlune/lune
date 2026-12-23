@@ -335,7 +335,7 @@ func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskRes
 		Input: request.Input, Model: request.Model, MaxToolRounds: request.MaxToolRounds,
 		Execution: request.Execution, Extensions: cloneRawJSONMap(request.Extensions),
 		PermissionLimit: request.PermissionLimit, NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: request.ResponseText,
-	}, StartIfIdle, true)
+	}, submitOptions{mode: StartIfIdle, wait: true})
 	if err != nil {
 		return TaskResult{}, err
 	}

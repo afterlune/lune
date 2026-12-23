@@ -47,7 +47,7 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 		for range events {
 		}
 	}()
-	submission, waiter, err := c.recoverSession(ctx, sessionID, true, options...)
+	submission, waiter, err := c.recoverSession(ctx, sessionID, recoveryOptions{wait: true, execution: options})
 	if err != nil {
 		return TaskResult{}, err
 	}

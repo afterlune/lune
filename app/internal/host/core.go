@@ -511,6 +511,6 @@ func (c *Core) CreateSessionWithSettings(ctx context.Context, history json.RawMe
 
 // SubmitTurn submits a turn to sessionID using the optional queue admission lock.
 func (c *Core) SubmitTurn(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode) (TurnSubmission, error) {
-	sub, _, err := c.submitTurn(ctx, sessionID, request, mode, false)
+	sub, _, err := c.submitTurn(ctx, sessionID, request, submitOptions{mode: mode})
 	return sub, err
 }

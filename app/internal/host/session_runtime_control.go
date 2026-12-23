@@ -70,7 +70,7 @@ func (r *SessionRuntime) Recover(ctx context.Context, options ...ExecutionOption
 	if r == nil || r.core == nil {
 		return TurnSubmission{}, errors.New("session runtime is nil")
 	}
-	submission, _, err := r.core.recoverSession(ctx, r.sessionID, false, options...)
+	submission, _, err := r.core.recoverSession(ctx, r.sessionID, recoveryOptions{execution: options})
 	return submission, err
 }
 
@@ -85,7 +85,7 @@ func (r *SessionRuntime) RecoverWithPermissionLimit(ctx context.Context, limit P
 	if err := r.core.validatePermissionOverride(string(limit)); err != nil || limit == "" {
 		return TurnSubmission{}, errors.New("a valid permission limit is required")
 	}
-	submission, _, err := r.core.recoverSessionWithPermissionLimit(ctx, r.sessionID, false, limit, options...)
+	submission, _, err := r.core.recoverSession(ctx, r.sessionID, recoveryOptions{limit: limit, execution: options})
 	return submission, err
 }
 

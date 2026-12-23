@@ -10,15 +10,16 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool) (TurnSubmission, <-chan turnResult, error) {
-	return c.submitTurnWithID(ctx, sessionID, request, mode, wait, "", nil)
+type submitOptions struct {
+	mode                  SubmissionMode
+	wait                  bool
+	analysis              *AnalysisMetadata
+	replacementHistory    json.RawMessage
+	expectedHistoryDigest string
+	replacedUserTurns     int
 }
 
-func (c *Core) submitTurnWithID(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte) (TurnSubmission, <-chan turnResult, error) {
-	return c.submitTurnWithIDAndAnalysis(ctx, sessionID, request, mode, wait, submissionID, digest, nil)
-}
-
-func (c *Core) submitTurnWithIDAndAnalysis(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte, analysis *AnalysisMetadata) (TurnSubmission, <-chan turnResult, error) {
+func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan turnResult, error) {
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
@@ -26,26 +27,16 @@ func (c *Core) submitTurnWithIDAndAnalysis(ctx context.Context, sessionID string
 		return TurnSubmission{}, nil, err
 	}
 	defer c.queueMutationMu.Unlock()
-	return c.submitTurnAdmittedWithIDAndAnalysis(ctx, sessionID, request, mode, wait, submissionID, digest, analysis)
+	return c.submitTurnLocked(ctx, sessionID, request, opts)
 }
 
-func (c *Core) submitTurnAdmittedWithIDAndAnalysis(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte, analysis *AnalysisMetadata) (TurnSubmission, <-chan turnResult, error) {
-	return c.submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx, sessionID, request, mode, wait, submissionID, digest, nil, "", 0, analysis)
-}
-
-func (c *Core) submitTurnAdmittedWithIDAndHistory(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte, replacementHistory json.RawMessage, expectedHistoryDigest string, replacedUserTurns int) (TurnSubmission, <-chan turnResult, error) {
-	return c.submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx, sessionID, request, mode, wait, submissionID, digest, replacementHistory, expectedHistoryDigest, replacedUserTurns, nil)
-}
-
-func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context, sessionID string, request TurnRequest, mode SubmissionMode, wait bool, submissionID string, digest []byte, replacementHistory json.RawMessage, expectedHistoryDigest string, replacedUserTurns int, analysis *AnalysisMetadata) (TurnSubmission, <-chan turnResult, error) {
-
+// submitTurnLocked requires queueMutationMu, including during history edits.
+func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan turnResult, error) {
+	mode := opts.mode
 	if c == nil || ctx == nil || sessionID == "" {
 		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
 	}
-	if submissionID == "" && request.SubmissionID != "" {
-		submissionID = request.SubmissionID
-		digest = request.SubmissionDigest
-	}
+	submissionID, digest := request.SubmissionID, request.SubmissionDigest
 	if submissionID != "" {
 		saved, found, err := c.sessions.TurnSubmission(ctx, sessionID, submissionID, digest)
 		if err != nil {
@@ -62,7 +53,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	if mode != StartIfIdle && mode != QueueInput && mode != SteerInput {
 		return TurnSubmission{}, nil, fmt.Errorf("unsupported submission mode %q", mode)
 	}
-	if len(replacementHistory) > 0 && (mode != StartIfIdle || expectedHistoryDigest == "" || replacedUserTurns <= 0) {
+	if len(opts.replacementHistory) > 0 && (mode != StartIfIdle || opts.expectedHistoryDigest == "" || opts.replacedUserTurns <= 0) {
 		return TurnSubmission{}, nil, errors.New("history replacement requires an idle start and a current history preview")
 	}
 	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
@@ -144,11 +135,11 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		executionID = link.ExecutionID
 	}
 	var analysisJSON json.RawMessage
-	if analysis != nil {
-		if (analysis.Kind != "review" && analysis.Kind != "diagnosis") || analysis.SourceSessionID == "" || len(analysis.EvidenceDigest) != 64 {
+	if opts.analysis != nil {
+		if (opts.analysis.Kind != "review" && opts.analysis.Kind != "diagnosis") || opts.analysis.SourceSessionID == "" || len(opts.analysis.EvidenceDigest) != 64 {
 			return TurnSubmission{}, nil, errors.New("analysis kind, source session, and evidence digest are required")
 		}
-		persistedAnalysis := *analysis
+		persistedAnalysis := *opts.analysis
 		persistedAnalysis.ExecutionID = executionID
 		analysisJSON, err = json.Marshal(persistedAnalysis)
 		if err != nil {
@@ -170,7 +161,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		status = SubmissionAccepted
 	}
 	var waiter chan turnResult
-	if wait {
+	if opts.wait {
 		waiter = make(chan turnResult, 1)
 	}
 	c.mu.Lock()
@@ -239,9 +230,9 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	var queued storage.QueuedTurn
 	var duplicateResult []byte
 	var duplicate bool
-	if len(replacementHistory) > 0 {
-		queued, _, duplicateResult, duplicate, err = c.sessions.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, expectedHistoryDigest, replacementHistory, func(saved storage.QueuedTurn) ([]byte, error) {
-			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position, ReplacedUserTurns: replacedUserTurns})
+	if len(opts.replacementHistory) > 0 {
+		queued, _, duplicateResult, duplicate, err = c.sessions.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, opts.expectedHistoryDigest, opts.replacementHistory, func(saved storage.QueuedTurn) ([]byte, error) {
+			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position, ReplacedUserTurns: opts.replacedUserTurns})
 		})
 	} else if submissionID == "" {
 		queued, _, err = c.sessions.EnqueueTurn(ctx, queuedTurn, event)
@@ -273,5 +264,5 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 	unlock()
 	c.eventHub(sessionID).notifyDurable()
 	c.scheduleQueueDrain(sessionID)
-	return TurnSubmission{Status: status, QueueID: queued.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: queued.Position, ReplacedUserTurns: replacedUserTurns}, waiter, nil
+	return TurnSubmission{Status: status, QueueID: queued.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: queued.Position, ReplacedUserTurns: opts.replacedUserTurns}, waiter, nil
 }

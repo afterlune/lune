@@ -11,31 +11,31 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func (c *Core) recoverSession(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
-	return c.recoverSessionWithPermissionLimit(ctx, sessionID, wait, "", executionOverride...)
+type recoveryOptions struct {
+	wait      bool
+	limit     PermissionMode
+	execution []ExecutionOptions
 }
 
-func (c *Core) recoverSessionWithPermissionLimit(ctx context.Context, sessionID string, wait bool, permissionLimit PermissionMode, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan turnResult, error) {
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
-	}
-	if permissionLimit != "" {
-		if err := c.validatePermissionOverride(string(permissionLimit)); err != nil {
-			return TurnSubmission{}, nil, err
-		}
 	}
 	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	defer c.queueMutationMu.Unlock()
-	return c.recoverSessionAdmittedWithPermissionLimit(ctx, sessionID, wait, permissionLimit, executionOverride...)
+	return c.recoverSessionLocked(ctx, sessionID, opts)
 }
 
-func (c *Core) recoverSessionAdmitted(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
-	return c.recoverSessionAdmittedWithPermissionLimit(ctx, sessionID, wait, "", executionOverride...)
-}
-
-func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, sessionID string, wait bool, permissionLimit PermissionMode, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+// recoverSessionLocked requires queueMutationMu.
+func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan turnResult, error) {
+	permissionLimit, executionOverride := opts.limit, opts.execution
+	if permissionLimit != "" {
+		if err := c.validatePermissionOverride(string(permissionLimit)); err != nil {
+			return TurnSubmission{}, nil, err
+		}
+	}
 	if c == nil || ctx == nil || sessionID == "" {
 		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
 	}
@@ -171,7 +171,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 		item.Status, item.Request = storage.QueuedTurnQueued, encoded
 	}
 	var waiter chan turnResult
-	if wait {
+	if opts.wait {
 		waiter = make(chan turnResult, 1)
 		c.executionLocked(pending.ExecutionID).waiter = waiter
 	}
@@ -228,7 +228,7 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 	if len(queued) == 0 || queued[0].Status != storage.QueuedTurnPaused {
 		return nil
 	}
-	_, _, err = c.recoverSessionAdmitted(ctx, sessionID, false)
+	_, _, err = c.recoverSessionLocked(ctx, sessionID, recoveryOptions{})
 	return err
 }
 

@@ -309,7 +309,7 @@ func (r *SessionRuntime) SubmitTurn(ctx context.Context, request TurnRequest, mo
 	if r == nil || r.core == nil {
 		return TurnSubmission{}, errors.New("session runtime is nil")
 	}
-	submission, _, err := r.core.submitTurn(ctx, r.sessionID, request, mode, false)
+	submission, _, err := r.core.submitTurn(ctx, r.sessionID, request, submitOptions{mode: mode})
 	return submission, err
 }
 
@@ -319,7 +319,8 @@ func (r *SessionRuntime) SubmitTurnWithID(ctx context.Context, request TurnReque
 	if r == nil || r.core == nil || ctx == nil || submissionID == "" || len(digest) == 0 {
 		return TurnSubmission{}, errors.New("session runtime, context, submission id, and digest are required")
 	}
-	submission, _, err := r.core.submitTurnWithID(ctx, r.sessionID, request, mode, false, submissionID, digest)
+	request.SubmissionID, request.SubmissionDigest = submissionID, digest
+	submission, _, err := r.core.submitTurn(ctx, r.sessionID, request, submitOptions{mode: mode})
 	return submission, err
 }
 
@@ -329,7 +330,8 @@ func (r *SessionRuntime) SubmitAnalysisTurnWithID(ctx context.Context, request T
 	if r == nil || r.core == nil || ctx == nil || submissionID == "" || len(digest) == 0 {
 		return TurnSubmission{}, errors.New("session runtime, context, submission id, and digest are required")
 	}
-	submission, _, err := r.core.submitTurnWithIDAndAnalysis(ctx, r.sessionID, request, mode, false, submissionID, digest, &analysis)
+	request.SubmissionID, request.SubmissionDigest = submissionID, digest
+	submission, _, err := r.core.submitTurn(ctx, r.sessionID, request, submitOptions{mode: mode, analysis: &analysis})
 	return submission, err
 }
 
@@ -370,7 +372,8 @@ func (r *SessionRuntime) ReplaceHistoryAndSubmitTurnWithID(ctx context.Context, 
 	if removed == 0 {
 		return TurnSubmission{}, errors.New("there are no user turns to replace")
 	}
-	submission, _, err := c.submitTurnAdmittedWithIDAndHistory(ctx, r.sessionID, request, StartIfIdle, false, submissionID, digest, replacementHistory, historyDigest, removed)
+	request.SubmissionID, request.SubmissionDigest = submissionID, digest
+	submission, _, err := c.submitTurnLocked(ctx, r.sessionID, request, submitOptions{mode: StartIfIdle, replacementHistory: replacementHistory, expectedHistoryDigest: historyDigest, replacedUserTurns: removed})
 	return submission, err
 }
 

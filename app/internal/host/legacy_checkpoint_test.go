@@ -42,7 +42,7 @@ func TestLegacyPlanCheckpointCannotResumeButCanBeDiscarded(t *testing.T) {
 	if err := client.checkpoints.Create(ctx, agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: "legacy-plan-execution", TaskSettingsVersion: legacyVersion}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := client.recoverSession(ctx, saved.ID, false); err == nil || !strings.Contains(err.Error(), "cannot resume task checkpoint with task settings version") {
+	if _, _, err := client.recoverSession(ctx, saved.ID, recoveryOptions{}); err == nil || !strings.Contains(err.Error(), "cannot resume task checkpoint with task settings version") {
 		t.Fatalf("legacy checkpoint recovery error = %v", err)
 	}
 	runtime, err := client.OpenSessionRuntime(ctx, saved.ID)
@@ -52,7 +52,7 @@ func TestLegacyPlanCheckpointCannotResumeButCanBeDiscarded(t *testing.T) {
 	if discarded, err := runtime.DiscardPaused(ctx); err != nil || !discarded {
 		t.Fatalf("DiscardPaused = %t, error=%v", discarded, err)
 	}
-	if _, _, err := client.recoverSession(ctx, saved.ID, false); err == nil {
+	if _, _, err := client.recoverSession(ctx, saved.ID, recoveryOptions{}); err == nil {
 		t.Fatal("discarded legacy Plan checkpoint remained resumable")
 	}
 }
