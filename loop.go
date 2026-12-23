@@ -144,8 +144,6 @@ type Loop[S State] struct {
 	Limiter                   *Limiter
 }
 
-func (h Loop[S]) configure() (Loop[S], error) { return h, nil }
-
 func (h Loop[S]) validate() error {
 	if h.Checkpoints.Store == nil || h.Model == nil || h.Tools == nil {
 		return errors.New("store, model and tool handlers are required")

@@ -35,7 +35,7 @@ type Options struct {
 }
 
 func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Session[State], error) {
-	return lune.NewSession(lune.Loop[State]{ID: id,
+	return (lune.Loop[State]{ID: id,
 		Checkpoints: store, Limiter: opts.Limiter, MaxSteps: opts.MaxSteps,
 		ModelTimeout: a.options.Execution.ModelTimeout, ToolTimeout: a.options.Execution.ToolTimeout,
 		Delegating: a.delegating, ApplyReply: a.applyReply,
@@ -52,7 +52,7 @@ func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Sessi
 		Tools: func(ctx context.Context, cp *Checkpoint, _ Checkpoints) (StepResult, error) {
 			return a.executeTool(ctx, cp.State)
 		},
-	})
+	}).NewSession()
 }
 
 func (a *Agent) Recover(ctx context.Context, id string, reply *storage.ResumeInput, store Checkpoints, options Options) (Result, error) {

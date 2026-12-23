@@ -10,6 +10,7 @@ import (
 
 // Default opens the application toolset for lune.Config.Defaults. The caller
 // closes the returned Toolset after all sessions using it have stopped.
+// Set Config.Authorize to an explicit profile such as access.Workspace.Authorize.
 // Commands use the companion sandbox helper. Calls requiring an interactive
 // decision are denied. Use Config.Tools and Config.Disabled for overrides.
 func Default(opts ToolsetOptions) (*Toolset, []lune.Tool, error) {

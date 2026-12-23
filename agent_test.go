@@ -18,8 +18,15 @@ func model(_ context.Context, r lune.Request) (lune.Turn, error) {
 	return lune.Turn{Calls: []lune.Call{{ID: "1", Name: "upper", Input: last.User.Display()}}}, nil
 }
 
+func allowUpper(ctx context.Context, d lune.Definition, _ lune.Call) (context.Context, error) {
+	if d.Name != "upper" || d.Access != lune.Read {
+		return nil, errors.New("denied")
+	}
+	return ctx, ctx.Err()
+}
+
 func ExampleNewSession() {
-	h, err := lune.NewSession(lune.Config{Model: lune.ModelFunc(model), Tools: []lune.Tool{{
+	h, err := lune.NewSession(lune.Config{Authorize: allowUpper, Model: lune.ModelFunc(model), Tools: []lune.Tool{{
 		Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(_ context.Context, in string) (string, error) { return strings.ToUpper(in), nil }),
 	}}})
 	if err != nil {
@@ -37,7 +44,7 @@ func TestResume(t *testing.T) {
 	for _, fail := range []bool{true, false} {
 		ctx := context.Background()
 		calls := 0
-		cfg := lune.Config{Store: &lune.Memory{}, Limits: lune.Limits{MaxSteps: 1, MaxOutputBytes: 4}, Model: lune.ModelFunc(model), Tools: []lune.Tool{{
+		cfg := lune.Config{Authorize: allowUpper, Store: &lune.Memory{}, Limits: lune.Limits{MaxSteps: 1, MaxOutputBytes: 4}, Model: lune.ModelFunc(model), Tools: []lune.Tool{{
 			Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(_ context.Context, in string) (string, error) {
 				calls++
 				if fail {
@@ -127,7 +134,7 @@ func TestWaitAndConsumeOnce(t *testing.T) {
 		},
 	}
 	s := lune.Conversation{SessionID: "s", ExecutionID: "e"}
-	h, err := lune.NewSession(settings)
+	h, err := settings.NewSession()
 	if err != nil {
 		t.Fatal(err)
 	}

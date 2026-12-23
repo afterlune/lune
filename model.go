@@ -54,14 +54,14 @@ type Config struct {
 	Tools        []Tool
 	Instructions string
 	Store        Store
-	// Authorize can further restrict the explicitly registered tools.
-	Authorize   func(context.Context, Call) error
-	Delta       func(string)
-	Limits      Limits
-	Permissions Permissions
-	Mode        Mode
-	Defaults    []Tool
-	Disabled    []string
+	// Authorize is required when tools are enabled. It must return a context
+	// derived from ctx with any host grants for this call. An error denies the
+	// batch before new tools start. The host owns durable approval decisions.
+	Authorize func(ctx context.Context, tool Definition, call Call) (context.Context, error)
+	Delta     func(string)
+	Limits    Limits
+	Defaults  []Tool
+	Disabled  []string
 }
 
 // Conversation is the portable state for the built-in model and tool adapters.
@@ -139,14 +139,8 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 	if err != nil {
 		return h, err
 	}
-	if cfg.Mode == "" {
-		cfg.Mode = Workspace
-	}
-	if cfg.Permissions == nil {
-		if cfg.Mode != ReadOnly && cfg.Mode != Workspace && cfg.Mode != FullAccess {
-			return h, fmt.Errorf("invalid permission mode %q", cfg.Mode)
-		}
-		cfg.Permissions = DefaultPermissions
+	if len(tools) > 0 && cfg.Authorize == nil {
+		return h, errors.New("registered tools require authorization")
 	}
 	h.check = func(s Conversation) error {
 		if s.TurnStart < 0 || s.TurnStart > len(s.History) {
@@ -256,7 +250,11 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 				n++
 			}
 		}
-		var todo []Call
+		type authorized struct {
+			call Call
+			ctx  context.Context
+		}
+		var todo []authorized
 		for _, c := range pending[:n] {
 			if receipt, ok := cp.State.Receipts[c.ID]; ok {
 				if !receipt.Completed {
@@ -268,15 +266,17 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			if !ok {
 				return zero, errors.New("unregistered tool")
 			}
-			if err := cfg.Permissions(ctx, cfg.Mode, t.Definition, c); err != nil {
+			authorizedCtx, err := cfg.Authorize(ctx, t.Definition, c)
+			if err != nil {
 				return zero, err
 			}
-			if cfg.Authorize != nil {
-				if err := cfg.Authorize(ctx, c); err != nil {
-					return zero, err
-				}
+			if authorizedCtx == nil {
+				return zero, errors.New("authorization returned no context")
 			}
-			todo = append(todo, c)
+			if err := authorizedCtx.Err(); err != nil {
+				return zero, err
+			}
+			todo = append(todo, authorized{c, authorizedCtx})
 		}
 		var mu sync.Mutex
 		save := func(ctx context.Context, id string, r Receipt) error {
@@ -296,11 +296,11 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			return nil
 		}
 		outputs := Dispatch(ctx, len(todo), n, func(int) bool { return true }, func(i int) (struct{}, error) {
-			c := todo[i]
+			c := todo[i].call
 			if err := save(ctx, c.ID, Receipt{}); err != nil {
 				return struct{}{}, err
 			}
-			callCtx := context.WithValue(ctx, invocationKey{}, invocation{c, cfg.Mode})
+			callCtx := context.WithValue(todo[i].ctx, invocationKey{}, c)
 			output, err := tools[c.Name].Run(callCtx, c.Input)
 			if err != nil {
 				return struct{}{}, err
@@ -387,14 +387,9 @@ func clipContent(parts Content, remaining int) Content {
 }
 
 type invocationKey struct{}
-type invocation struct {
-	call Call
-	mode Mode
-}
 
-// Invocation reports the current tool call and its configured permission mode.
-// Outside a tool handler both results have their zero values.
-func Invocation(ctx context.Context) (Call, Mode) {
-	v, _ := ctx.Value(invocationKey{}).(invocation)
-	return v.call, v.mode
+// Invocation reports the current call, or the zero value outside a tool.
+func Invocation(ctx context.Context) Call {
+	c, _ := ctx.Value(invocationKey{}).(Call)
+	return c
 }

@@ -109,14 +109,18 @@ func (s *Session[S]) Close() error {
 	return nil
 }
 
-// NewSession accepts Config for ordinary conversations, or a typed Loop
-// for a host with provider-specific continuation state. Both share admission,
-// checkpoint commits, cancellation, tool scheduling and completion.
-func NewSession[S State](cfg interface{ configure() (Loop[S], error) }) (*Session[S], error) {
+// NewSession creates a conversation using the supplied model, tools and store.
+func NewSession(cfg Config) (*Session[Conversation], error) {
 	l, err := cfg.configure()
 	if err != nil {
 		return nil, err
 	}
+	return l.NewSession()
+}
+
+// NewSession binds a host-defined protocol to the same execution driver as
+// NewSession. Hosts with prepared state use StartState and Continue.
+func (l Loop[S]) NewSession() (*Session[S], error) {
 	id := l.ID
 	if id == "" {
 		id = newID()
@@ -366,7 +370,7 @@ func (s *Session[S]) Fork(ctx context.Context) (*Session[S], error) {
 	}
 	l := s.loop
 	l.ID = id
-	return NewSession(l)
+	return l.NewSession()
 }
 
 // Resolve records a verified outcome without invoking the tool again.

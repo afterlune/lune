@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune"
+	"github.com/afterlune/lune/app/access"
 	"github.com/afterlune/lune/app/tools"
 )
 
@@ -36,7 +37,7 @@ func TestDefaultSessionTools(t *testing.T) {
 		}
 		return lune.Turn{Text: req.Context[2].Output.Display()}, nil
 	})
-	cfg := lune.Config{Model: model, Defaults: defaults, Mode: lune.ReadOnly}
+	cfg := lune.Config{Model: model, Defaults: defaults, Authorize: access.ReadOnly.Authorize}
 	denied, err := lune.NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func TestDefaultSessionTools(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(workspace, "sample")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected file: %v", err)
 	}
-	cfg.Mode = lune.Workspace
+	cfg.Authorize = access.Workspace.Authorize
 	s, err := lune.NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)

@@ -11,6 +11,7 @@ import (
 	"github.com/afterlune/lune"
 	registry "github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/permissions"
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -43,17 +44,16 @@ func Bind(registrations []tool.Registration, policy tool.PermissionPolicy) ([]lu
 			return nil, fmt.Errorf("unsupported tool access for %s", d.Name)
 		}
 		defaults = append(defaults, lune.Tool{Definition: def, Run: func(ctx context.Context, input string) (lune.Content, error) {
-			call, mode := lune.Invocation(ctx)
+			call := lune.Invocation(ctx)
+			mode := tool.PermissionModeFromContext(ctx)
 			if call.ID == "" || call.Name != def.Name || call.Input != input {
 				return nil, errors.New("missing or mismatched tool invocation")
 			}
-			switch mode {
-			case lune.ReadOnly, lune.Workspace, lune.FullAccess:
-			default:
+			if _, ok := (permissions.Default{}).Resolve(mode); !ok {
 				return nil, errors.New("unsupported tool permission mode")
 			}
 			ctx = tool.WithNoInteractiveDecisions(ctx, true)
-			ctx = tool.WithPermissionMode(ctx, string(mode))
+
 			output, err := r.ExecuteCallRecoverable(ctx, model.OutputFunctionCall{CallID: call.ID, Name: call.Name, Arguments: input})
 			if err != nil {
 				return nil, err

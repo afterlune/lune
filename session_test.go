@@ -44,7 +44,7 @@ func checkParallelRecovery(t *testing.T, failStore bool) {
 	if failStore {
 		store = fault
 	}
-	cfg := lune.Config{Limits: lune.Limits{MaxParallel: 2}, Store: store, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+	cfg := lune.Config{Authorize: allowTestTool, Limits: lune.Limits{MaxParallel: 2}, Store: store, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
 		if len(r.Context) == 1 {
 			return lune.Turn{Calls: []lune.Call{{ID: "a", Name: "write", Input: "a"}, {ID: "b", Name: "write", Input: "b"}}}, nil
 		}
@@ -176,7 +176,7 @@ func TestMultiTurnAndControl(t *testing.T) {
 func TestDefaultReplacement(t *testing.T) {
 	ctx := t.Context()
 	def := lune.Definition{Name: "upper", Access: lune.Write}
-	cfg := lune.Config{Model: lune.ModelFunc(model), Defaults: []lune.Tool{{Definition: def, Run: lune.TextTool(func(context.Context, string) (string, error) { return "default", nil })}}}
+	cfg := lune.Config{Authorize: allowTestTool, Model: lune.ModelFunc(model), Defaults: []lune.Tool{{Definition: def, Run: lune.TextTool(func(context.Context, string) (string, error) { return "default", nil })}}}
 	s, err := lune.NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestDefaultReplacement(t *testing.T) {
 	if _, err = s.Run(ctx, "second"); err == nil || err.Error() != "failed override" {
 		t.Fatal(err)
 	}
-	cfg.Mode = lune.ReadOnly
+	cfg.Authorize = allowUpper
 	s, err = lune.NewSession(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -246,9 +246,13 @@ func TestResumeSteeringAndMedia(t *testing.T) {
 	}
 }
 
+func allowTestTool(ctx context.Context, _ lune.Definition, _ lune.Call) (context.Context, error) {
+	return ctx, ctx.Err()
+}
+
 func TestRejectRepeatedCallAcrossSteps(t *testing.T) {
 	var calls int
-	s, err := lune.NewSession(lune.Config{Model: lune.ModelFunc(func(context.Context, lune.Request) (lune.Turn, error) {
+	s, err := lune.NewSession(lune.Config{Authorize: allowTestTool, Model: lune.ModelFunc(func(context.Context, lune.Request) (lune.Turn, error) {
 		return lune.Turn{Calls: []lune.Call{{ID: "same", Name: "effect"}}}, nil
 	}), Tools: []lune.Tool{{Definition: lune.Definition{Name: "effect", Access: lune.Write}, Run: lune.TextTool(func(context.Context, string) (string, error) { calls++; return "ok", nil })}}})
 	if err != nil {
@@ -256,5 +260,26 @@ func TestRejectRepeatedCallAcrossSteps(t *testing.T) {
 	}
 	if _, err := s.Run(t.Context(), "once"); err == nil || calls != 1 {
 		t.Fatalf("calls=%d error=%v", calls, err)
+	}
+}
+
+func TestAuthorizationRequiredBeforeDispatch(t *testing.T) {
+	cfg := lune.Config{Model: lune.ModelFunc(model), Tools: []lune.Tool{{Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(context.Context, string) (string, error) {
+		panic("denied tool ran")
+	})}}}
+	if _, err := lune.NewSession(cfg); err == nil {
+		t.Fatal("accepted tool without policy")
+	}
+	cfg.Authorize = func(context.Context, lune.Definition, lune.Call) (context.Context, error) { return nil, nil }
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Run(t.Context(), "deny"); err == nil {
+		t.Fatal("accepted missing authorization context")
+	}
+	cp, err := s.Snapshot(t.Context())
+	if err != nil || len(cp.State.Receipts) != 0 {
+		t.Fatalf("denial recorded an attempted tool: %v", err)
 	}
 }
