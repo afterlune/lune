@@ -283,3 +283,102 @@ func TestAuthorizationRequiredBeforeDispatch(t *testing.T) {
 		t.Fatalf("denial recorded an attempted tool: %v", err)
 	}
 }
+
+// failNextWrite rejects exactly one commit without changing the persisted row.
+type failNextWrite struct {
+	lune.Memory
+	fail atomic.Bool
+}
+
+var errWriteRejected = errors.New("checkpoint rejected")
+
+func (s *failNextWrite) SaveCheckpoint(ctx context.Context, rec lune.Record, reply *lune.ResumeInput) error {
+	if s.fail.Swap(false) {
+		return errWriteRejected
+	}
+	return s.Memory.SaveCheckpoint(ctx, rec, reply)
+}
+
+func TestRejectedToolIntentDoesNotRun(t *testing.T) {
+	store := &failNextWrite{}
+	var calls int
+	cfg := lune.Config{Store: store, Model: lune.ModelFunc(model), Authorize: allowUpper, Limits: lune.Limits{MaxSteps: 1}, Tools: []lune.Tool{{
+		Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(context.Context, string) (string, error) { calls++; return "done", nil }),
+	}}}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	if r, err := s.Run(ctx, "go"); err != nil || r.Status != lune.StatusBudget {
+		t.Fatalf("initial request: %s %v", r.Status, err)
+	}
+	store.fail.Store(true)
+	if _, err := continueSession(ctx, s, nil); !errors.Is(err, errWriteRejected) || calls != 0 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+	cp, err := s.Snapshot(ctx)
+	if err != nil || len(cp.State.Receipts) != 0 || len(cp.State.Pending) != 1 {
+		t.Fatalf("pending intent: %+v %v", cp.State, err)
+	}
+	if _, err := continueSession(ctx, s, nil); err != nil || calls != 1 {
+		t.Fatalf("retry calls=%d err=%v", calls, err)
+	}
+	if r, err := continueSession(ctx, s, nil); err != nil || calls != 1 || r.Answer != "done" {
+		t.Fatalf("answer=%q calls=%d err=%v", r.Answer, calls, err)
+	}
+}
+
+func TestSteeringCommitFailures(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	store := &failNextWrite{}
+	entered, release := make(chan struct{}), make(chan struct{})
+	cfg := lune.Config{Store: store, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+		if len(r.Context) == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return lune.Turn{}, ctx.Err()
+			}
+		}
+		return lune.Turn{Text: r.Context[len(r.Context)-1].User.Display()}, nil
+	})}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.Start(ctx, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	store.fail.Store(true)
+	if err := e.Steer(ctx, "rejected"); !errors.Is(err, errWriteRejected) {
+		t.Fatal(err)
+	}
+	if err := e.Steer(ctx, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	store.fail.Store(true)
+	close(release)
+	if _, err := e.Wait(ctx); !errors.Is(err, errWriteRejected) {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := lune.OpenSession(ctx, s.ID(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := continueSession(ctx, reopened, nil)
+	if err != nil || r.Answer != "accepted" || r.Final == nil || len(r.Final.History) != 3 || r.Final.History[1].User.Display() != "accepted" {
+		t.Fatalf("history: %+v %v", r.Final, err)
+	}
+}

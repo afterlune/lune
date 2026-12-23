@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/tool"
 )
 
 type suspendAtFinal struct{}
@@ -48,7 +48,7 @@ func TestCancelledSteeringAtFinalBoundary(t *testing.T) {
 				if len(next.State.PendingSteeringInputs) != 1 || next.State.PendingSteeringInputs[0].ExecutionID != "new" || !next.State.SteeringFinalizing {
 					t.Fatal("replacement missing from next checkpoint")
 				}
-			} else if next.Wait != ExternalWaitContinuation || next.State.PendingExternalWait.WaitID != "command" {
+			} else if next.Wait != ExternalWaitContinuation || next.State.PendingExternalWait == nil || next.State.PendingExternalWait.WaitID != "command" {
 				t.Fatal("skipped finalization hook")
 			}
 		})
