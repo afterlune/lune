@@ -23,20 +23,29 @@ type StepResult[S State] struct {
 	Completed bool
 }
 
-// Checkpoint contains one committed model/tool boundary. HasCalls determines
-// the next operation; a wait always takes precedence over executing it.
+type QueuedInput struct {
+	Text     string
+	FollowUp bool
+}
+
+// Checkpoint contains one committed model/tool boundary.
 type Checkpoint[S State] struct {
+	Inputs []QueuedInput
 	StepResult[S]
 	Revision  uint64
 	Steps     int
 	WaitOwner string
+	previous  string
 }
 
 func (cp Checkpoint[S]) WaitID() string { return fmt.Sprintf("%s:%d", cp.WaitOwner, cp.Steps) }
 
-type Session[S State] struct{ Store Store }
+type Checkpoints[S State] struct {
+	Store Store
+	save  func(context.Context, *Checkpoint[S], *ResumeInput) error
+}
 
-func (s Session[S]) Load(ctx context.Context, id string) (Checkpoint[S], error) {
+func (s Checkpoints[S]) Load(ctx context.Context, id string) (Checkpoint[S], error) {
 	raw, err := s.Store.LoadCheckpoint(ctx, id)
 	if err != nil {
 		return Checkpoint[S]{}, err
@@ -52,7 +61,7 @@ func (s Session[S]) Load(ctx context.Context, id string) (Checkpoint[S], error) 
 	return cp, nil
 }
 
-func (s Session[S]) Delete(ctx context.Context, id string) error {
+func (s Checkpoints[S]) Delete(ctx context.Context, id string) error {
 	current, err := s.Store.LoadCheckpoint(ctx, id)
 	if err != nil {
 		return err
@@ -60,16 +69,21 @@ func (s Session[S]) Delete(ctx context.Context, id string) error {
 	return s.Store.DeleteCheckpoint(ctx, id, current.ExecutionID, current.Revision)
 }
 
-func (s Session[S]) Create(ctx context.Context, cp Checkpoint[S]) error {
+func (s Checkpoints[S]) Create(ctx context.Context, cp Checkpoint[S]) error {
 	cp.Revision = 0
 	return s.commit(ctx, &cp, nil)
 }
 
 // Save advances the checkpoint by one revision using a conditional write.
 // A failed write leaves the revision unchanged. Only the driver consumes replies.
-func (s Session[S]) Save(ctx context.Context, cp *Checkpoint[S]) error { return s.commit(ctx, cp, nil) }
+func (s Checkpoints[S]) Save(ctx context.Context, cp *Checkpoint[S]) error {
+	return s.commit(ctx, cp, nil)
+}
 
-func (s Session[S]) commit(ctx context.Context, cp *Checkpoint[S], consume *ResumeInput) error {
+func (s Checkpoints[S]) commit(ctx context.Context, cp *Checkpoint[S], consume *ResumeInput) error {
+	if s.save != nil {
+		return s.save(ctx, cp, consume)
+	}
 	run, execution := cp.State.Identity()
 	if run == "" || execution == "" {
 		return errors.New("missing execution identity")
@@ -80,8 +94,9 @@ func (s Session[S]) commit(ctx context.Context, cp *Checkpoint[S], consume *Resu
 	if err != nil {
 		return err
 	}
-	err = s.Store.SaveCheckpoint(ctx, Record{RunID: run, ExecutionID: execution, Revision: next.Revision, Payload: payload}, consume)
+	err = s.Store.SaveCheckpoint(ctx, Record{PreviousExecutionID: cp.previous, RunID: run, ExecutionID: execution, Revision: next.Revision, Payload: payload}, consume)
 	if err == nil {
+		cp.previous = ""
 		cp.Revision = next.Revision
 	}
 	return err
@@ -97,19 +112,30 @@ const (
 
 type Result[S State] struct {
 	Status       string
+	Answer       string
 	BudgetReason string
 	Final        *S
 }
 
 const BudgetWait = "token_budget"
 
-// Harness is the shared execution driver. A step returns the next snapshot,
+// Loop is the shared execution driver. A step returns the next snapshot,
 // which is committed before dispatching another model or tool call.
-type Harness[S State] struct {
-	Session Session[S]
-	Model   func(context.Context, Checkpoint[S]) (StepResult[S], error)
+type Loop[S State] struct {
+	ID    string
+	check func(S) error
+	// Begin returns a fresh state for a new turn. A completed predecessor, if
+	// present, is replaced atomically using its revision.
+	Begin   func(context.Context, string, string, *S) (S, error)
+	Answer  func(S) string
+	Input   func(*S, string, bool) error
+	Resolve func(*S, string, Content) error
+	Fork    func(S, string) (S, error)
+
+	Checkpoints Checkpoints[S]
+	Model       func(context.Context, Checkpoint[S]) (StepResult[S], error)
 	// Tools receives the session to persist an invocation before performing effects.
-	Tools                     func(context.Context, *Checkpoint[S], Session[S]) (StepResult[S], error)
+	Tools                     func(context.Context, *Checkpoint[S], Checkpoints[S]) (StepResult[S], error)
 	ApplyReply                func(*Checkpoint[S], []byte) error
 	Restore                   func(*S)
 	Delegating                func(S) bool
@@ -118,8 +144,10 @@ type Harness[S State] struct {
 	Limiter                   *Limiter
 }
 
-func (h Harness[S]) validate() error {
-	if h.Session.Store == nil || h.Model == nil || h.Tools == nil {
+func (h Loop[S]) configure() (Loop[S], error) { return h, nil }
+
+func (h Loop[S]) validate() error {
+	if h.Checkpoints.Store == nil || h.Model == nil || h.Tools == nil {
 		return errors.New("store, model and tool handlers are required")
 	}
 	if h.MaxSteps < 0 || h.ModelTimeout < 0 || h.ToolTimeout < 0 {
@@ -128,29 +156,10 @@ func (h Harness[S]) validate() error {
 	return nil
 }
 
-// Start creates a new checkpoint. A session with an existing checkpoint must
-// be resumed or explicitly cleared by its owner before another execution starts.
-func (h Harness[S]) Start(ctx context.Context, state S) (Result[S], error) {
-	if err := h.validate(); err != nil {
-		return Result[S]{}, err
-	}
-	cp := Checkpoint[S]{StepResult: StepResult[S]{State: state}}
-	if err := h.Session.commit(ctx, &cp, nil); err != nil {
-		return Result[S]{}, err
-	}
-	return h.run(ctx, cp)
-}
-
 // Resume advances a persisted execution. A reply must match the current
 // wait exactly. Passing nil leaves unanswered interactive waits in place.
-func (h Harness[S]) Resume(ctx context.Context, id string, reply *ResumeInput) (Result[S], error) {
-	if err := h.validate(); err != nil {
-		return Result[S]{}, err
-	}
-	cp, err := h.Session.Load(ctx, id)
-	if err != nil {
-		return Result[S]{}, err
-	}
+func (h Loop[S]) resume(ctx context.Context, cp Checkpoint[S], reply *ResumeInput) (Result[S], error) {
+	id, _ := cp.State.Identity()
 	if cp.Completed {
 		return Result[S]{}, errors.New("task already completed")
 	}
@@ -176,7 +185,7 @@ func (h Harness[S]) Resume(ctx context.Context, id string, reply *ResumeInput) (
 			}
 		}
 		cp.Wait = ""
-		if err := h.Session.commit(ctx, &cp, reply); err != nil {
+		if err := h.Checkpoints.commit(ctx, &cp, reply); err != nil {
 			return Result[S]{}, err
 		}
 	} else if reply != nil {
@@ -185,7 +194,7 @@ func (h Harness[S]) Resume(ctx context.Context, id string, reply *ResumeInput) (
 	return h.run(ctx, cp)
 }
 
-func (h Harness[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error) {
+func (h Loop[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error) {
 	run, execution := cp.State.Identity()
 	for n := 0; ; n++ {
 		if err := ctx.Err(); err != nil {
@@ -209,14 +218,18 @@ func (h Harness[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error
 		if cp.Wait != "" {
 			cp.WaitOwner = execution
 		}
-		if err := h.Session.commit(ctx, &cp, nil); err != nil {
+		if err := h.Checkpoints.commit(ctx, &cp, nil); err != nil {
 			if ctx.Err() != nil {
 				return Result[S]{Status: StatusCancelled}, ctx.Err()
 			}
 			return Result[S]{Status: StatusFailed}, err
 		}
 		if cp.Completed {
-			return Result[S]{Status: StatusCompleted, Final: &cp.State}, nil
+			r := Result[S]{Status: StatusCompleted, Final: &cp.State}
+			if h.Answer != nil {
+				r.Answer = h.Answer(cp.State)
+			}
+			return r, nil
 		}
 		if cp.Wait != "" {
 			return Result[S]{Status: StatusWaiting}, nil
@@ -224,7 +237,7 @@ func (h Harness[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error
 	}
 }
 
-func (h Harness[S]) step(ctx context.Context, cp *Checkpoint[S]) (out StepResult[S], err error) {
+func (h Loop[S]) step(ctx context.Context, cp *Checkpoint[S]) (out StepResult[S], err error) {
 	defer CatchPanic("agent step", &err)
 	// Waiting on another turn must never occupy its last available slot.
 	if h.Limiter != nil && (h.Delegating == nil || !h.Delegating(cp.State)) {
@@ -244,7 +257,7 @@ func (h Harness[S]) step(ctx context.Context, cp *Checkpoint[S]) (out StepResult
 		defer cancel()
 	}
 	if tools {
-		return h.Tools(ctx, cp, h.Session)
+		return h.Tools(ctx, cp, h.Checkpoints)
 	}
 	return h.Model(ctx, *cp)
 }

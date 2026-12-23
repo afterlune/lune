@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	agent "github.com/afterlune/lune"
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -341,7 +341,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 		return StepResult{}, false, nil
 	}
 
-	slots := agent.Dispatch(ctx, len(candidates), limit, func(i int) bool {
+	slots := lune.Dispatch(ctx, len(candidates), limit, func(i int) bool {
 		if i < 2 {
 			return true
 		}

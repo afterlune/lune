@@ -7,22 +7,22 @@ import (
 	"strconv"
 	"time"
 
-	agent "github.com/afterlune/lune"
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
-type StepResult = agent.StepResult[State]
-type Checkpoint = agent.Checkpoint[State]
-type Checkpoints = agent.Session[State]
-type Result = agent.Result[State]
+type StepResult = lune.StepResult[State]
+type Checkpoint = lune.Checkpoint[State]
+type Checkpoints = lune.Checkpoints[State]
+type Result = lune.Result[State]
 
 const (
-	StatusCompleted = agent.StatusCompleted
-	StatusWaiting   = agent.StatusWaiting
-	StatusCancelled = agent.StatusCancelled
-	StatusBudget    = agent.StatusBudget
-	StatusFailed    = agent.StatusFailed
+	StatusCompleted = lune.StatusCompleted
+	StatusWaiting   = lune.StatusWaiting
+	StatusCancelled = lune.StatusCancelled
+	StatusBudget    = lune.StatusBudget
+	StatusFailed    = lune.StatusFailed
 )
 
 func (s State) Identity() (string, string) { return s.RunID, s.ExecutionID }
@@ -31,12 +31,12 @@ func (s State) HasCalls() bool             { return len(s.PendingCalls) > 0 }
 type Options struct {
 	PermissionOverride string
 	MaxSteps           int
-	Limiter            *agent.Limiter
+	Limiter            *lune.Limiter
 }
 
-func (a *Agent) harness(store Checkpoints, opts Options) agent.Harness[State] {
-	return agent.Harness[State]{
-		Session: store, Limiter: opts.Limiter, MaxSteps: opts.MaxSteps,
+func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Session[State], error) {
+	return lune.NewSession(lune.Loop[State]{ID: id,
+		Checkpoints: store, Limiter: opts.Limiter, MaxSteps: opts.MaxSteps,
 		ModelTimeout: a.options.Execution.ModelTimeout, ToolTimeout: a.options.Execution.ToolTimeout,
 		Delegating: a.delegating, ApplyReply: a.applyReply,
 		Restore: func(s *State) {
@@ -52,13 +52,21 @@ func (a *Agent) harness(store Checkpoints, opts Options) agent.Harness[State] {
 		Tools: func(ctx context.Context, cp *Checkpoint, _ Checkpoints) (StepResult, error) {
 			return a.executeTool(ctx, cp.State)
 		},
-	}
+	})
 }
 
 func (a *Agent) Recover(ctx context.Context, id string, reply *storage.ResumeInput, store Checkpoints, options Options) (Result, error) {
 	ctx, finish := WithCompactionScope(ctx)
 	defer finish()
-	return a.harness(store, options).Resume(ctx, id, reply)
+	s, err := a.session(id, store, options)
+	if err != nil {
+		return Result{}, err
+	}
+	exec, err := s.Continue(ctx, reply)
+	if err != nil {
+		return Result{}, err
+	}
+	return exec.Wait(context.Background())
 }
 
 func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	agent "github.com/afterlune/lune"
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
@@ -155,7 +155,7 @@ type Core struct {
 	extensions                *extensionSet
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
-	callbackLimiter *agent.Limiter
+	callbackLimiter *lune.Limiter
 	sessionLocks    map[string]*sessionLockEntry
 
 	mu                 sync.RWMutex
@@ -344,7 +344,7 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		contextContributors:       slices.Clone(config.ContextContributors),
 		shutdownHooks:             shutdownHooks,
 		extensions:                extensions,
-		callbackLimiter:           agent.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
+		callbackLimiter:           lune.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
 		active:                    TaskState{Status: TaskIdle},
 		activeTasks:               make(map[string]TaskState),
 		approvals:                 make(map[string]pendingApproval),

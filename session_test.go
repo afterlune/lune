@@ -1,0 +1,168 @@
+package lune_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/afterlune/lune"
+)
+
+func TestParallelRecoveryAfterPartialFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var calls atomic.Int32
+	both := make(chan struct{})
+	cfg := lune.Config{Limits: lune.Limits{MaxParallel: 2}, Store: &lune.Memory{}, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+		if len(r.Context) == 1 {
+			return lune.Turn{Calls: []lune.Call{{ID: "a", Name: "write", Input: "a"}, {ID: "b", Name: "write", Input: "b"}}}, nil
+		}
+		return lune.Turn{Text: r.Context[1].Output.Display() + "|" + r.Context[2].Output.Display()}, nil
+	}), Tools: []lune.Tool{{Definition: lune.Definition{Name: "write", Parallel: true, Access: lune.Write}, Run: lune.TextTool(func(ctx context.Context, in string) (string, error) {
+		if calls.Add(1) == 2 {
+			close(both)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-both:
+		}
+		if in == "a" {
+			return "", errors.New("lost receipt")
+		}
+		return "ok", nil
+	})}}}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Run(ctx, "hello"); err == nil {
+		t.Fatal("missing error")
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = lune.OpenSession(ctx, s.ID(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, err := s.Snapshot(ctx)
+	if err != nil || !cp.State.Receipts["b"].Completed {
+		t.Fatal(cp, err)
+	}
+	if _, err = continueSession(ctx, s, nil); !errors.Is(err, lune.ErrUnknownOutcome) {
+		t.Fatal(err)
+	}
+	if err = s.Resolve(ctx, "b", lune.TextContent("duplicate")); err == nil {
+		t.Fatal("accepted completed sibling")
+	}
+	if err = s.Resolve(ctx, "a", lune.TextContent("verified")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := continueSession(ctx, s, nil)
+	if err != nil || !strings.Contains(r.Answer, "verified|ok") || calls.Load() != 2 {
+		t.Fatal(r, err, calls.Load())
+	}
+}
+
+func TestMultiTurnAndControl(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	ready, release := make(chan struct{}), make(chan struct{})
+	cfg := lune.Config{Store: &lune.Memory{}, Model: lune.ModelFunc(func(ctx context.Context, r lune.Request) (lune.Turn, error) {
+		if len(r.Context) == 1 {
+			close(ready)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return lune.Turn{}, ctx.Err()
+			}
+		}
+		text := r.Context[len(r.Context)-1].User.Display()
+		r.Delta(text)
+		return lune.Turn{Text: text}, nil
+	})}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deltas []string
+	unsub := s.Subscribe(func(e lune.Event) {
+		if e.Kind == "delta" {
+			deltas = append(deltas, e.Delta)
+		}
+	})
+	e, err := s.Start(ctx, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err = s.Start(ctx, "busy"); !errors.Is(err, lune.ErrBusy) {
+		t.Fatal(err)
+	}
+	if err = e.FollowUp(ctx, "later"); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Steer(ctx, "now"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	r, err := e.Wait(ctx)
+	if err != nil || r.Answer != "later" || strings.Join(deltas, ",") != "first,now,later" {
+		t.Fatal(r, err, deltas)
+	}
+	unsub()
+	fork, err := s.Fork(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = s.Run(ctx, "second")
+	if err != nil || r.Answer != "second" || len(r.Final.History) != 8 {
+		t.Fatal(r, err)
+	}
+	r, err = fork.Run(ctx, "fork")
+	if err != nil || r.Answer != "fork" || len(r.Final.History) != 8 {
+		t.Fatal(r, err)
+	}
+	cfg.Instructions = "new"
+	if _, err := lune.OpenSession(ctx, s.ID(), cfg); err == nil {
+		t.Fatal("instruction change accepted")
+	}
+}
+
+func TestDefaultReplacement(t *testing.T) {
+	ctx := t.Context()
+	def := lune.Definition{Name: "upper", Access: lune.Write}
+	cfg := lune.Config{Model: lune.ModelFunc(model), Defaults: []lune.Tool{{Definition: def, Run: lune.TextTool(func(context.Context, string) (string, error) { return "default", nil })}}}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Run(ctx, "first")
+	if err != nil || r.Answer != "default" {
+		t.Fatal(r, err)
+	}
+	cfg.Tools = []lune.Tool{{Definition: def, Run: lune.TextTool(func(context.Context, string) (string, error) { return "", errors.New("failed override") })}}
+	s, err = lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Run(ctx, "second"); err == nil || err.Error() != "failed override" {
+		t.Fatal(err)
+	}
+	cfg.Mode = lune.ReadOnly
+	s, err = lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Run(ctx, "third"); err == nil || !strings.Contains(err.Error(), "denied") {
+		t.Fatal(err)
+	}
+}

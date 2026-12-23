@@ -129,7 +129,15 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	ctx, finish := WithCompactionScope(ctx)
 	defer finish()
 	a.options.Logger.InfoContext(ctx, "agent execution", "execution_id", state.ExecutionID, "steps", 0)
-	return a.harness(store, options).Start(ctx, state)
+	s, err := a.session(runID, store, options)
+	if err != nil {
+		return Result{}, err
+	}
+	exec, err := s.StartState(ctx, state)
+	if err != nil {
+		return Result{}, err
+	}
+	return exec.Wait(context.Background())
 }
 
 func effectiveExecution(defaults, options ExecutionOptions) ExecutionOptions {

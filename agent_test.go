@@ -18,14 +18,14 @@ func model(_ context.Context, r lune.Request) (lune.Turn, error) {
 	return lune.Turn{Calls: []lune.Call{{ID: "1", Name: "upper", Input: last.User.Display()}}}, nil
 }
 
-func ExampleNewHarness() {
-	h, err := lune.NewHarness(lune.Config{Model: lune.ModelFunc(model), Tools: []lune.Tool{{
+func ExampleNewSession() {
+	h, err := lune.NewSession(lune.Config{Model: lune.ModelFunc(model), Tools: []lune.Tool{{
 		Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(_ context.Context, in string) (string, error) { return strings.ToUpper(in), nil }),
 	}}})
 	if err != nil {
 		panic(err)
 	}
-	result, err := h.Start(context.Background(), lune.Conversation{SessionID: "s", ExecutionID: "e", History: []lune.Entry{{User: lune.TextContent("hello")}}})
+	result, err := h.Run(context.Background(), "hello")
 	if err != nil {
 		panic(err)
 	}
@@ -37,7 +37,7 @@ func TestResume(t *testing.T) {
 	for _, fail := range []bool{true, false} {
 		ctx := context.Background()
 		calls := 0
-		cfg := lune.Config{Store: &lune.Memory{}, MaxSteps: 1, MaxOutputBytes: 4, Model: lune.ModelFunc(model), Tools: []lune.Tool{{
+		cfg := lune.Config{Store: &lune.Memory{}, Limits: lune.Limits{MaxSteps: 1, MaxOutputBytes: 4}, Model: lune.ModelFunc(model), Tools: []lune.Tool{{
 			Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(_ context.Context, in string) (string, error) {
 				calls++
 				if fail {
@@ -46,26 +46,26 @@ func TestResume(t *testing.T) {
 				return "中文", nil
 			}),
 		}}}
-		h, err := lune.NewHarness(cfg)
+		h, err := lune.NewSession(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := h.Start(ctx, lune.Conversation{SessionID: "s", ExecutionID: "e", History: []lune.Entry{{User: lune.TextContent("hello")}}})
+		r, err := h.Run(ctx, "hello")
 		if err != nil || r.Status != lune.StatusBudget || calls != 0 {
 			t.Fatal(r, err, calls)
 		}
-		h, err = lune.NewHarness(cfg)
+		h, err = lune.OpenSession(ctx, h.ID(), cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = h.Resume(ctx, "s", &lune.ResumeInput{}); err == nil {
+		if _, err = continueSession(ctx, h, &lune.ResumeInput{}); err == nil {
 			t.Fatal("unexpected reply accepted")
 		}
-		_, err = h.Resume(ctx, "s", nil)
+		_, err = continueSession(ctx, h, nil)
 		if fail != (err != nil) {
 			t.Fatal(err)
 		}
-		r, err = h.Resume(ctx, "s", nil)
+		r, err = continueSession(ctx, h, nil)
 		if calls != 1 {
 			t.Fatal(calls)
 		}
@@ -108,7 +108,7 @@ func TestContent(t *testing.T) {
 
 func TestWaitAndConsumeOnce(t *testing.T) {
 	ctx := context.Background()
-	h := lune.Harness[lune.Conversation]{Session: lune.Session[lune.Conversation]{Store: &lune.Memory{}},
+	settings := lune.Loop[lune.Conversation]{ID: "s", Checkpoints: lune.Checkpoints[lune.Conversation]{Store: &lune.Memory{}},
 		Model: func(_ context.Context, cp lune.Checkpoint[lune.Conversation]) (lune.StepResult[lune.Conversation], error) {
 			r := lune.StepResult[lune.Conversation]{State: cp.State}
 			if cp.State.Answer == "" {
@@ -118,7 +118,7 @@ func TestWaitAndConsumeOnce(t *testing.T) {
 			}
 			return r, nil
 		},
-		Tools: func(context.Context, *lune.Checkpoint[lune.Conversation], lune.Session[lune.Conversation]) (lune.StepResult[lune.Conversation], error) {
+		Tools: func(context.Context, *lune.Checkpoint[lune.Conversation], lune.Checkpoints[lune.Conversation]) (lune.StepResult[lune.Conversation], error) {
 			panic("unexpected tool call")
 		},
 		ApplyReply: func(cp *lune.Checkpoint[lune.Conversation], b []byte) error {
@@ -127,27 +127,35 @@ func TestWaitAndConsumeOnce(t *testing.T) {
 		},
 	}
 	s := lune.Conversation{SessionID: "s", ExecutionID: "e"}
-	r, err := h.Start(ctx, s)
+	h, err := lune.NewSession(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := h.StartState(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.Wait(ctx)
 	if err != nil || r.Status != lune.StatusWaiting {
 		t.Fatal(r, err)
 	}
-	stale, err := h.Session.Load(ctx, "s")
+	stale, err := h.Snapshot(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	reply := &lune.ResumeInput{RunID: "s", InvocationID: "other", CallID: stale.WaitID(), Payload: []byte("yes")}
-	if _, err := h.Resume(ctx, "s", reply); err == nil {
+	if _, err := continueSession(ctx, h, reply); err == nil {
 		t.Fatal("foreign execution accepted")
 	}
 	reply.InvocationID = stale.WaitOwner
-	r, err = h.Resume(ctx, "s", reply)
+	r, err = continueSession(ctx, h, reply)
 	if err != nil || r.Status != lune.StatusCompleted || r.Final.Answer != "yes" {
 		t.Fatal(r, err)
 	}
-	if _, err := h.Resume(ctx, "s", reply); err == nil {
+	if _, err := continueSession(ctx, h, reply); err == nil {
 		t.Fatal("duplicate answer accepted")
 	}
-	if err := h.Session.Save(ctx, &stale); !errors.Is(err, lune.ErrCheckpointConflict) {
+	if err := settings.Checkpoints.Save(ctx, &stale); !errors.Is(err, lune.ErrCheckpointConflict) {
 		t.Fatal(err)
 	}
 }
@@ -162,4 +170,12 @@ func TestCancelledDispatchJoins(t *testing.T) {
 	if len(out) != 1 || !errors.Is(out[0].Err, context.Canceled) {
 		t.Fatal(out)
 	}
+}
+
+func continueSession(ctx context.Context, s *lune.Session[lune.Conversation], reply *lune.ResumeInput) (lune.Result[lune.Conversation], error) {
+	e, err := s.Continue(ctx, reply)
+	if err != nil {
+		return lune.Result[lune.Conversation]{}, err
+	}
+	return e.Wait(ctx)
 }

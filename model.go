@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -39,6 +41,7 @@ type Definition struct {
 	Name, Description string
 	Parallel          bool
 	Schema            string
+	Access            Access
 }
 
 type Tool struct {
@@ -52,18 +55,24 @@ type Config struct {
 	Instructions string
 	Store        Store
 	// Authorize can further restrict the explicitly registered tools.
-	Authorize                             func(context.Context, Call) error
-	Delta                                 func(string)
-	MaxSteps, MaxParallel, MaxOutputBytes int
+	Authorize   func(context.Context, Call) error
+	Delta       func(string)
+	Limits      Limits
+	Permissions Permissions
+	Mode        Mode
+	Defaults    []Tool
+	Disabled    []string
 }
 
 // Conversation is the portable state for the built-in model and tool adapters.
-// A started batch with missing receipts is never automatically repeated.
+// Every call has a separate intent and result, including parallel siblings.
 type Conversation struct {
 	SessionID, ExecutionID string
 	History                []Entry
 	Pending                []Call
-	Started                bool
+	Receipts               map[string]Receipt
+	Definitions            []Definition
+	Instructions           string
 	Usage                  Usage
 	Answer                 string
 }
@@ -73,42 +82,124 @@ func (s Conversation) HasCalls() bool             { return len(s.Pending) > 0 }
 
 var ErrUnknownOutcome = errors.New("tool batch outcome unknown")
 
-// NewHarness builds a self-contained lune. Register only trusted tools. Tools
-// marked Parallel must be safe to run concurrently with other such tools.
-func NewHarness(cfg Config) (Harness[Conversation], error) {
-	var h Harness[Conversation]
+type Limits struct{ MaxSteps, MaxParallel, MaxOutputBytes int }
+
+type Receipt struct {
+	Output    Content
+	Completed bool
+	Manual    bool
+}
+
+// OpenSession reloads a conversation. A pending turn must be resumed before
+// submitting a new prompt. An owner must exclude concurrent use across hosts.
+func OpenSession(ctx context.Context, id string, cfg Config) (*Session[Conversation], error) {
+	if cfg.Store == nil {
+		return nil, errors.New("opening a session requires a store")
+	}
+	s, err := NewSession(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, errors.New("missing session id")
+	}
+	s.id = id
+	cp, err := s.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err = s.loop.check(cp.State); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (cfg Config) configure() (Loop[Conversation], error) {
+	var h Loop[Conversation]
 	if cfg.Model == nil {
 		return h, errors.New("model is required")
 	}
 	if cfg.Store == nil {
 		cfg.Store = &Memory{}
 	}
-	if cfg.MaxSteps == 0 {
-		cfg.MaxSteps = 64
+	if cfg.Limits.MaxSteps == 0 {
+		cfg.Limits.MaxSteps = 64
 	}
-	if cfg.MaxParallel == 0 {
-		cfg.MaxParallel = 1
+	if cfg.Limits.MaxParallel == 0 {
+		cfg.Limits.MaxParallel = 1
 	}
-	if cfg.MaxOutputBytes == 0 {
-		cfg.MaxOutputBytes = 64 << 10
+	if cfg.Limits.MaxOutputBytes == 0 {
+		cfg.Limits.MaxOutputBytes = 64 << 10
 	}
-	if cfg.MaxSteps < 1 || cfg.MaxParallel < 1 || cfg.MaxOutputBytes < 1 {
+	if cfg.Limits.MaxSteps < 1 || cfg.Limits.MaxParallel < 1 || cfg.Limits.MaxOutputBytes < 1 {
 		return h, errors.New("invalid execution limit")
 	}
-	tools := map[string]Tool{}
-	var defs []Definition
-	for _, t := range cfg.Tools {
-		if strings.TrimSpace(t.Name) == "" || tools[t.Name].Run != nil || t.Run == nil || t.Schema != "" && !json.Valid([]byte(t.Schema)) {
-			return h, errors.New("invalid or duplicate tool")
-		}
-		defs = append(defs, t.Definition)
-		tools[t.Name] = t
+	tools, defs, err := register(cfg)
+	if err != nil {
+		return h, err
 	}
-	h.MaxSteps = cfg.MaxSteps
-	h.Session.Store = cfg.Store
+	if cfg.Mode == "" {
+		cfg.Mode = Workspace
+	}
+	if cfg.Permissions == nil {
+		cfg.Permissions = DefaultPermissions
+	}
+	h.check = func(s Conversation) error {
+		if s.Instructions != cfg.Instructions || !slices.Equal(s.Definitions, defs) {
+			return errors.New("session instructions or tool definitions changed")
+		}
+		return nil
+	}
+	h.Begin = func(ctx context.Context, id, text string, prev *Conversation) (Conversation, error) {
+		s := Conversation{SessionID: id, ExecutionID: newID(), Definitions: slices.Clone(defs), Instructions: cfg.Instructions}
+		if prev != nil {
+			if err := h.check(*prev); err != nil {
+				return s, err
+			}
+			s.History = prev.History
+		}
+		if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
+			return s, errors.New("invalid user input")
+		}
+		s.History = append(s.History, Entry{User: TextContent(text)})
+		return s, nil
+	}
+	h.Fork = func(s Conversation, id string) (Conversation, error) {
+		s.SessionID = id
+		s.ExecutionID = newID()
+		return s, nil
+	}
+	h.Answer = func(s Conversation) string { return s.Answer }
+	h.Input = func(s *Conversation, text string, _ bool) error {
+		s.History = append(s.History, Entry{User: TextContent(text)})
+		s.Answer = ""
+		return nil
+	}
+	h.Resolve = func(s *Conversation, id string, out Content) error {
+		r, ok := s.Receipts[id]
+		if !ok || r.Completed {
+			return errors.New("tool is not awaiting resolution")
+		}
+		if err := out.Validate(); err != nil {
+			return err
+		}
+		if strings.TrimSpace(out.Display()) == "" {
+			return errors.New("missing result")
+		}
+		out = append(Content{Text("Host-supplied result: ")}, out...)
+		s.Receipts[id] = Receipt{Completed: true, Manual: true, Output: clipContent(out, cfg.Limits.MaxOutputBytes)}
+		return nil
+	}
+	h.MaxSteps = cfg.Limits.MaxSteps
+	h.Checkpoints.Store = cfg.Store
 	h.Model = func(ctx context.Context, cp Checkpoint[Conversation]) (StepResult[Conversation], error) {
 		s := cp.State
-		req := Request{Instructions: cfg.Instructions, Tools: slices.Clone(defs), Delta: cfg.Delta}
+		req := Request{Instructions: cfg.Instructions, Tools: slices.Clone(defs), Delta: func(text string) {
+			emitDelta(ctx, text)
+			if cfg.Delta != nil {
+				cfg.Delta(text)
+			}
+		}}
 		for _, entry := range s.History {
 			if err := entry.Output.Validate(); err != nil {
 				return StepResult[Conversation]{}, err
@@ -127,9 +218,7 @@ func NewHarness(cfg Config) (Harness[Conversation], error) {
 		s.Usage.Cached += turn.Usage.Cached
 		s.Pending = slices.Clone(turn.Calls)
 		seen := map[string]bool{}
-		for _, e := range s.History {
-			seen[e.Call.ID] = true
-		}
+		s.Receipts = make(map[string]Receipt)
 		for _, call := range s.Pending {
 			if call.ID == "" || seen[call.ID] || tools[call.Name].Run == nil {
 				return StepResult[Conversation]{}, errors.New("invalid tool call")
@@ -142,58 +231,113 @@ func NewHarness(cfg Config) (Harness[Conversation], error) {
 		}
 		return StepResult[Conversation]{State: s, Completed: !s.HasCalls()}, nil
 	}
-	h.Tools = func(ctx context.Context, cp *Checkpoint[Conversation], session Session[Conversation]) (StepResult[Conversation], error) {
+	h.Tools = func(ctx context.Context, cp *Checkpoint[Conversation], store Checkpoints[Conversation]) (StepResult[Conversation], error) {
 		var zero StepResult[Conversation]
-		if cp.State.Started {
-			return zero, ErrUnknownOutcome
-		}
 		pending := cp.State.Pending
 		n := 1
 		if tools[pending[0].Name].Parallel {
-			for n < len(pending) && n < cfg.MaxParallel && tools[pending[n].Name].Parallel {
+			for n < len(pending) && n < cfg.Limits.MaxParallel && tools[pending[n].Name].Parallel {
 				n++
 			}
 		}
+		var todo []Call
 		for _, c := range pending[:n] {
-			if tools[c.Name].Run == nil {
+			if receipt, ok := cp.State.Receipts[c.ID]; ok {
+				if !receipt.Completed {
+					return zero, fmt.Errorf("%w: %s", ErrUnknownOutcome, c.ID)
+				}
+				continue
+			}
+			t, ok := tools[c.Name]
+			if !ok {
 				return zero, errors.New("unregistered tool")
+			}
+			if err := cfg.Permissions(ctx, cfg.Mode, t.Definition, c); err != nil {
+				return zero, err
 			}
 			if cfg.Authorize != nil {
 				if err := cfg.Authorize(ctx, c); err != nil {
 					return zero, err
 				}
 			}
+			todo = append(todo, c)
 		}
-		cp.State.Started = true
-		if err := session.Save(ctx, cp); err != nil {
-			return zero, err
+		var mu sync.Mutex
+		save := func(ctx context.Context, id string, r Receipt) error {
+			mu.Lock()
+			defer mu.Unlock()
+			cp.State.Receipts[id] = r
+			if err := store.Save(ctx, cp); err != nil {
+				delete(cp.State.Receipts, id)
+				return err
+			}
+			return nil
 		}
-		outputs := Dispatch(ctx, n, n, func(int) bool { return true }, func(i int) (Content, error) {
-			c := pending[i]
+		outputs := Dispatch(ctx, len(todo), n, func(int) bool { return true }, func(i int) (struct{}, error) {
+			c := todo[i]
+			if err := save(ctx, c.ID, Receipt{}); err != nil {
+				return struct{}{}, err
+			}
 			output, err := tools[c.Name].Run(ctx, c.Input)
 			if err != nil {
-				return nil, err
+				return struct{}{}, err
 			}
 			if err := output.Validate(); err != nil {
-				return nil, err
+				return struct{}{}, err
 			}
-			return clipContent(output, cfg.MaxOutputBytes), nil
+			return struct{}{}, save(context.WithoutCancel(ctx), c.ID, Receipt{Completed: true, Output: clipContent(output, cfg.Limits.MaxOutputBytes)})
 		})
-		if len(outputs) != n {
-			return zero, ctx.Err()
-		}
-		s := cp.State
-		for i, o := range outputs {
+		for _, o := range outputs {
 			if o.Err != nil {
 				return zero, o.Err
 			}
-			s.History = append(s.History, Entry{Call: pending[i], Output: o.Output})
 		}
-		s.Started = false
+		if len(outputs) != len(todo) {
+			return zero, ctx.Err()
+		}
+		s := cp.State
+		for _, c := range pending[:n] {
+			r := s.Receipts[c.ID]
+			if !r.Completed {
+				return zero, ErrUnknownOutcome
+			}
+			s.History = append(s.History, Entry{Call: c, Output: r.Output})
+			delete(s.Receipts, c.ID)
+		}
 		s.Pending = pending[n:]
 		return StepResult[Conversation]{State: s}, nil
 	}
 	return h, nil
+}
+
+// register preserves declaration order. An explicit implementation replaces
+// its default before execution. Errors never trigger a second implementation.
+func register(cfg Config) (map[string]Tool, []Definition, error) {
+	tools := map[string]Tool{}
+	var names []string
+	for _, group := range [][]Tool{cfg.Defaults, cfg.Tools} {
+		seen := map[string]bool{}
+		for _, t := range group {
+			if strings.TrimSpace(t.Name) == "" || seen[t.Name] || t.Run == nil || t.Schema != "" && !json.Valid([]byte(t.Schema)) {
+				return nil, nil, errors.New("invalid or duplicate tool")
+			}
+			seen[t.Name] = true
+			if slices.Contains(cfg.Disabled, t.Name) {
+				continue
+			}
+			if old, ok := tools[t.Name]; !ok {
+				names = append(names, t.Name)
+			} else if old.Access != t.Access {
+				return nil, nil, errors.New("override must preserve access requirements")
+			}
+			tools[t.Name] = t
+		}
+	}
+	var defs []Definition
+	for _, name := range names {
+		defs = append(defs, tools[name].Definition)
+	}
+	return tools, defs, nil
 }
 
 func clipContent(parts Content, remaining int) Content {

@@ -12,9 +12,10 @@ var ErrCheckpointConflict = errors.New("execution checkpoint changed")
 // Record holds the private agent state at a committed execution boundary.
 // Revision starts at one. ExecutionID fences a previous turn in the same session.
 type Record struct {
-	RunID, ExecutionID string
-	Revision           uint64
-	Payload            json.RawMessage
+	RunID, ExecutionID  string
+	PreviousExecutionID string
+	Revision            uint64
+	Payload             json.RawMessage
 }
 
 // Store commits a step only at the next revision. When consuming a
@@ -63,7 +64,7 @@ func (m *Memory) SaveCheckpoint(ctx context.Context, next Record, reply *ResumeI
 		return err
 	}
 	old, ok := m.rows[next.RunID]
-	if next.RunID == "" || next.ExecutionID == "" || next.Revision != old.Revision+1 || (ok && old.ExecutionID != next.ExecutionID) || !json.Valid(next.Payload) {
+	if next.RunID == "" || next.ExecutionID == "" || next.Revision != old.Revision+1 || (ok && old.ExecutionID != next.ExecutionID && old.ExecutionID != next.PreviousExecutionID) || !json.Valid(next.Payload) {
 		return ErrCheckpointConflict
 	}
 	if reply != nil && (!ok || reply.RunID != next.RunID) {
