@@ -85,6 +85,7 @@ type SessionApproval = publictool.SessionApproval
 
 // Session contains durable conversation state, not TUI transcript caches.
 type Session struct {
+	Delegation        *delegation     `json:"delegation,omitempty"`
 	ID                string          `json:"id"`
 	Workspace         string          `json:"workspace"`
 	WorkspaceIdentity string          `json:"workspace_identity,omitempty"`

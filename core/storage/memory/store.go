@@ -1201,7 +1201,7 @@ func (s *SessionStore) ReserveExecutionTokens(_ context.Context, executionID str
 		}
 	}
 	rem := b.limit - used
-	if rem < inputEstimate {
+	if rem <= inputEstimate {
 		return storage.TokenReservation{}, false, nil
 	}
 	avail := rem - inputEstimate
@@ -1209,7 +1209,7 @@ func (s *SessionStore) ReserveExecutionTokens(_ context.Context, executionID str
 	limited := false
 	if out <= 0 || out > avail {
 		out = avail
-		limited = requestedOutput > avail
+		limited = true
 	}
 	b.nextID++
 	id := b.nextID

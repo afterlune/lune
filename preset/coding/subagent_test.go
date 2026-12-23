@@ -66,7 +66,7 @@ func (p *treeProvider) CreateResponse(ctx context.Context, req model.ModelReques
 	if len(calls) == 0 {
 		calls = append(calls, model.OutputMessage{Role: model.RoleAssistant, Content: []model.OutputContentPart{model.OutputText{Text: "worker-done"}}})
 	}
-	return &model.ModelResponse{Status: "completed", Output: calls}, nil
+	return &model.ModelResponse{Status: "completed", Usage: model.ResponseUsage{InputTokens: 2, OutputTokens: 1, TotalTokens: 3}, Output: calls}, nil
 }
 
 func (p *treeProvider) StreamResponse(ctx context.Context, req model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
@@ -104,6 +104,15 @@ func TestSubagentTree(t *testing.T) {
 			trace := strings.Join(provider.requests, "\n")
 			if err != nil || res.Status != core.TaskCompleted {
 				t.Fatalf("result %+v err %v trace %s", res, err, trace)
+			}
+			saved, err := rt.GetSession(ctx, sess.ID)
+			if err != nil || len(saved.UsageRequests) != len(provider.requests) || len(saved.AgentUsage) != 3 {
+				t.Fatalf("usage %d/%d agents %v err %v", len(saved.UsageRequests), len(provider.requests), saved.AgentUsage, err)
+			}
+			for _, record := range saved.UsageRequests {
+				if record.ExecutionID != res.ExecutionID {
+					t.Fatalf("foreign usage %+v", record)
+				}
 			}
 			want := []string{"worker-done"}
 			if n == 1 {

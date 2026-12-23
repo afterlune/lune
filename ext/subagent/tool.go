@@ -10,7 +10,7 @@ import (
 
 	"github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
-	"github.com/afterlune/lune/core/storage"
+
 	"github.com/afterlune/lune/core/tool"
 )
 
@@ -79,39 +79,6 @@ func (t delegate) Run(ctx context.Context, raw json.RawMessage) tool.Result {
 	return tool.Result{Output: output, Err: err}
 }
 
-// The queue can restart a turn without its caller's context. Store depth on the
-// child and charge each invocation once across all rounds of the parent turn.
-func (t delegate) reserve(ctx context.Context, id tool.CallIdentity) (int, error) {
-	docs := t.c.DocumentStore()
-	if docs == nil || id.SessionID == "" || id.ExecutionID == "" || id.InvocationID == "" {
-		return 0, errors.New("subagent requires a durable parent invocation")
-	}
-	depth := 0
-	doc, ok, err := docs.GetDocument(ctx, id.SessionID, ToolName, "depth")
-	if err != nil {
-		return 0, err
-	}
-	if ok && (json.Unmarshal(doc.Data, &depth) != nil || depth < 1) {
-		return 0, errors.New("invalid subagent depth")
-	}
-	if depth >= t.cfg.EffectiveDepth() {
-		return 0, fmt.Errorf("subagent depth limit %d reached", depth)
-	}
-	_, changed, err := docs.MutateDocument(ctx, id.SessionID, ToolName, "children:"+id.ExecutionID, id.InvocationID, func(current *storage.Document) (*storage.Document, error) {
-		if current != nil && current.Version >= int64(t.cfg.EffectiveChildren()) {
-			return nil, errors.New("subagent child limit reached")
-		}
-		return &storage.Document{Data: json.RawMessage("true")}, nil
-	}, nil)
-	if err != nil {
-		return 0, err
-	}
-	if !changed {
-		return 0, errors.New("subagent invocation already reserved")
-	}
-	return depth + 1, nil
-}
-
 func (t delegate) run(ctx context.Context, a assignment) (output string, err error) {
 	id := tool.CallIdentityFromContext(ctx)
 	limit := core.PermissionReadOnly
@@ -167,23 +134,7 @@ func (t delegate) run(ctx context.Context, a assignment) (output string, err err
 	if err != nil {
 		return "", err
 	}
-	depth, err := t.reserve(ctx, id)
-	if err != nil {
-		return "", err
-	}
-	child, err := t.c.CreateSessionWithSettings(ctx, history, settings)
-	if err != nil {
-		return "", err
-	}
-	defer func() { err = errors.Join(err, t.c.DeleteSession(context.WithoutCancel(ctx), child.ID)) }()
-	_, _, err = t.c.DocumentStore().MutateDocument(ctx, child.ID, ToolName, "depth", "", func(*storage.Document) (*storage.Document, error) {
-		data, err := json.Marshal(depth)
-		return &storage.Document{Data: data}, err
-	}, nil)
-	if err != nil {
-		return "", err
-	}
-	res, err := t.c.RunTask(ctx, core.TaskRequest{SessionID: child.ID, Input: input, PermissionLimit: limit, NoInteractiveDecisions: true})
+	res, err := t.c.RunChildTask(ctx, history, settings, input, t.cfg.EffectiveChildren(), t.cfg.EffectiveDepth())
 	if err != nil {
 		return "", err
 	}

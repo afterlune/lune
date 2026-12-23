@@ -491,6 +491,16 @@ func (c *Core) RunTask(ctx context.Context, request TaskRequest) (TaskResult, er
 	return fromInternalTaskResult(res), wrapError(err)
 }
 
+// RunChildTask runs one non-interactive task for a delegating tool invocation.
+// Descendants share the root execution's token budget and usage ledger.
+func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settings SessionSettings, input TaskInput, maxChildren, maxDepth int) (TaskResult, error) {
+	if c == nil || c.impl == nil {
+		return TaskResult{}, errors.New("core is nil")
+	}
+	res, err := c.impl.RunChildTask(ctx, history, toInternalSessionSettings(settings), coreruntime.TaskInput{Raw: input.Raw}, maxChildren, maxDepth)
+	return fromInternalTaskResult(res), err
+}
+
 func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...ExecutionOptions) (TaskResult, error) {
 	if c == nil || c.impl == nil {
 		return TaskResult{}, errors.New("core is nil")

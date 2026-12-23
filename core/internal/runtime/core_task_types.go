@@ -74,6 +74,7 @@ type TaskRequest struct {
 
 type TaskState struct {
 	leaseEpoch int64
+	delegation *delegation
 	Status     TaskStatus `json:"status"`
 	SessionID  string     `json:"sessionId"`
 	TaskID     string     `json:"taskId,omitempty"`

@@ -111,6 +111,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	defer c.endTask(sessionID, taskID, cancelTask)
 	ctx = taskCtx
 	taskState, _ := c.StateForSession(sessionID)
+	taskState.delegation = saved.Delegation
 	ctx, turnSpan := observe.Start(ctx, c.tracer, observe.SpanTurn,
 		observe.String("session_id", sessionID),
 		observe.String("execution_id", taskOptions.ExecutionID),
@@ -144,10 +145,16 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	if err != nil {
 		return failedRun(err)
 	}
-	if err := c.sessions.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
+	budgetID := taskOptions.ExecutionID
+	if link := saved.Delegation; link != nil {
+		if root, ok := c.StateForSession(link.RootSessionID); !ok || root.ExecutionID != link.RootExecutionID || root.Status != TaskRunning {
+			return failedRun(errors.New("subagent root execution is not running"))
+		}
+		budgetID = link.RootExecutionID
+	} else if err := c.sessions.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
 		return failedRun(err)
 	}
-	ctx = agentruntime.WithTokenBudget(ctx, &executionTokenBudget{store: c.sessions, executionID: taskOptions.ExecutionID})
+	ctx = agentruntime.WithTokenBudget(ctx, &executionTokenBudget{store: c.sessions, executionID: budgetID})
 	if !resume {
 		if err := c.resetTaskUsage(ctx, sessionID); err != nil {
 			return failedRun(err)

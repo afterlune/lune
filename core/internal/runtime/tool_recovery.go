@@ -72,6 +72,9 @@ func withToolAttemptIdentity(ctx context.Context, identity publictool.CallIdenti
 
 func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 	identity := publictool.CallIdentityFromContext(ctx)
+	if meta, _ := c.registry.ToolMetadata(call.Name); meta.Delegates {
+		ctx = context.WithValue(ctx, delegateKey{}, identity)
+	}
 	if identity.SessionID == "" || identity.RunID == "" || identity.InvocationID == "" {
 		return execute(ctx)
 	}

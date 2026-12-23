@@ -41,7 +41,19 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			state = current
 		}
 		state.leaseEpoch, _ = storage.LeaseEpochFromContext(ctx)
-		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
+		purpose := model.UsagePurposeFromContext(ctx)
+		if link := taskState.delegation; link != nil {
+			root, ok := c.StateForSession(link.RootSessionID)
+			if !ok || root.ExecutionID != link.RootExecutionID {
+				c.logger.Error("missing root execution for child usage")
+				return
+			}
+			state, agentID = root, link.AgentID
+			if purpose == model.UsagePurposeMain {
+				purpose = "subagent"
+			}
+		}
+		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, purpose, model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
 	agent, err := agentloop.NewWithOptions(requester, c.registry, agentloop.AgentOptions{
