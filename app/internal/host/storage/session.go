@@ -1,5 +1,5 @@
 // Package storage defines public pluggable persistence, event-distribution,
-// and lease contracts implemented by standalone defaults or cluster backends.
+// and local process locking contracts.
 package storage
 
 import (
@@ -16,8 +16,6 @@ var (
 	ErrSubmissionConflict = errors.New("submission id was reused with different content")
 	// ErrSessionInUse indicates that another Core instance currently owns a session.
 	ErrSessionInUse = errors.New("session is already in use by another Core instance")
-	// ErrLeaseLost indicates that a distributed session lease or fencing epoch is stale.
-	ErrLeaseLost = errors.New("session lease lost or superseded")
 )
 
 const (

@@ -2,11 +2,11 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
-	"fmt"
+
 	"sync"
-	"sync/atomic"
+
 	"testing"
 	"time"
 
@@ -15,224 +15,6 @@ import (
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
-
-type fencedSessionStore struct {
-	*storageMemory.SessionStore
-	mu             sync.Mutex
-	minEpoch       map[string]int64
-	observedEpochs []int64
-}
-
-func newFencedSessionStore(t *testing.T) *fencedSessionStore {
-	t.Helper()
-	store := storageMemory.NewSessionStore()
-	var err error
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return &fencedSessionStore{
-		SessionStore: store,
-		minEpoch:     make(map[string]int64),
-	}
-}
-
-func (s *fencedSessionStore) SetMinEpoch(sessionID string, epoch int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if epoch > s.minEpoch[sessionID] {
-		s.minEpoch[sessionID] = epoch
-	}
-}
-
-func (s *fencedSessionStore) checkWrite(ctx context.Context, sessionID string) error {
-	epoch, ok := storage.LeaseEpochFromContext(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ok {
-		s.observedEpochs = append(s.observedEpochs, epoch)
-	}
-	if min := s.minEpoch[sessionID]; min > 0 && (!ok || epoch < min) {
-		return storage.ErrLeaseLost
-	}
-	return nil
-}
-
-func (s *fencedSessionStore) Close() error { return nil }
-
-func (s *fencedSessionStore) AppendRuntimeEvent(ctx context.Context, sessionID string, payload json.RawMessage) (int64, error) {
-	if err := s.checkWrite(ctx, sessionID); err != nil {
-		return 0, err
-	}
-	return s.SessionStore.AppendRuntimeEvent(ctx, sessionID, payload)
-}
-
-func (s *fencedSessionStore) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event json.RawMessage, agentContext json.RawMessage) (int64, error) {
-	if err := s.checkWrite(ctx, sessionID); err != nil {
-		return 0, err
-	}
-	return s.SessionStore.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, contextKey, event, agentContext)
-}
-
-func (s *fencedSessionStore) PauseQueuedTurnWithReason(ctx context.Context, sessionID, queueID, executionID, status, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
-	if err := s.checkWrite(ctx, sessionID); err != nil {
-		return 0, err
-	}
-	return s.SessionStore.PauseQueuedTurnWithReason(ctx, sessionID, queueID, executionID, status, budgetReason, event, modelFailure)
-}
-
-func (s *fencedSessionStore) SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error) {
-	if err := s.checkWrite(ctx, sessionID); err != nil {
-		return 0, err
-	}
-	return s.SessionStore.SetQueuedTurnStatusWithEvent(ctx, sessionID, queueID, status, event)
-}
-
-type sharedCheckpointStore struct {
-	storage.SessionStore
-	mu             sync.Mutex
-	minEpoch       map[string]int64
-	observedEpochs []int64
-}
-
-func newSharedCheckpointStore(t *testing.T) *sharedCheckpointStore {
-	t.Helper()
-	return &sharedCheckpointStore{
-		minEpoch: make(map[string]int64),
-	}
-}
-
-func (s *sharedCheckpointStore) SetMinEpoch(runID string, epoch int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if epoch > s.minEpoch[runID] {
-		s.minEpoch[runID] = epoch
-	}
-}
-
-func (s *sharedCheckpointStore) checkWrite(ctx context.Context, runID string) error {
-	epoch, ok := storage.LeaseEpochFromContext(ctx)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ok {
-		s.observedEpochs = append(s.observedEpochs, epoch)
-	}
-	if min := s.minEpoch[runID]; min > 0 && (!ok || epoch < min) {
-		return storage.ErrLeaseLost
-	}
-	return nil
-}
-
-func (s *sharedCheckpointStore) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, in *storage.ResumeInput) error {
-	if err := s.checkWrite(ctx, cp.RunID); err != nil {
-		return err
-	}
-	return s.SessionStore.SaveCheckpoint(ctx, cp, in)
-}
-func (s *sharedCheckpointStore) DeleteCheckpoint(ctx context.Context, id, execution string, rev uint64) error {
-	if err := s.checkWrite(ctx, id); err != nil {
-		return err
-	}
-	return s.SessionStore.DeleteCheckpoint(ctx, id, execution, rev)
-}
-
-type inMemoryLease struct {
-	guard     *inMemoryLeaseGuard
-	sessionID string
-	epoch     int64
-	lost      chan struct{}
-	lostOnce  sync.Once
-	released  atomic.Bool
-}
-
-func (l *inMemoryLease) SessionID() string     { return l.sessionID }
-func (l *inMemoryLease) Epoch() int64          { return l.epoch }
-func (l *inMemoryLease) Lost() <-chan struct{} { return l.lost }
-func (l *inMemoryLease) Release(context.Context) error {
-	if l.released.Swap(true) {
-		return nil
-	}
-	l.guard.release(l)
-	return nil
-}
-func (l *inMemoryLease) markLost() {
-	l.lostOnce.Do(func() { close(l.lost) })
-}
-
-type inMemoryLeaseGuard struct {
-	mu     sync.Mutex
-	active map[string]*inMemoryLease
-	epoch  map[string]int64
-}
-
-func newInMemoryLeaseGuard() *inMemoryLeaseGuard {
-	return &inMemoryLeaseGuard{
-		active: make(map[string]*inMemoryLease),
-		epoch:  make(map[string]int64),
-	}
-}
-
-func (g *inMemoryLeaseGuard) AcquireSession(_ context.Context, sessionID string) (storage.Lease, error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if cur := g.active[sessionID]; cur != nil {
-		return nil, fmt.Errorf("%w: %s", storage.ErrSessionInUse, sessionID)
-	}
-	g.epoch[sessionID]++
-	lease := &inMemoryLease{
-		guard:     g,
-		sessionID: sessionID,
-		epoch:     g.epoch[sessionID],
-		lost:      make(chan struct{}),
-	}
-	g.active[sessionID] = lease
-	return lease, nil
-}
-
-func (g *inMemoryLeaseGuard) release(l *inMemoryLease) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.active[l.sessionID] == l {
-		delete(g.active, l.sessionID)
-	}
-}
-
-func (g *inMemoryLeaseGuard) Revoke(sessionID string) {
-	g.mu.Lock()
-	lease := g.active[sessionID]
-	if lease != nil {
-		delete(g.active, sessionID)
-		g.epoch[sessionID]++
-	}
-	g.mu.Unlock()
-	if lease != nil {
-		lease.markLost()
-	}
-}
-
-func (g *inMemoryLeaseGuard) WaitReleased(t *testing.T, sessionID string, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		g.mu.Lock()
-		active := g.active[sessionID]
-		g.mu.Unlock()
-		if active == nil {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for lease release on session %s", sessionID)
-}
-
-func (g *inMemoryLeaseGuard) ActiveEpoch(sessionID string) int64 {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if cur := g.active[sessionID]; cur != nil {
-		return cur.epoch
-	}
-	return 0
-}
 
 type crossInstanceStreamingProvider struct {
 	mu    sync.Mutex
@@ -268,83 +50,13 @@ func (p *crossInstanceStreamingProvider) StreamResponse(_ context.Context, _ pub
 	return resp, nil
 }
 
-type blockingCancelProvider struct {
-	started  chan struct{}
-	canceled chan struct{}
-	once     sync.Once
-}
-
-func (*blockingCancelProvider) Name() string { return "host" }
-
-func (p *blockingCancelProvider) CreateResponse(ctx context.Context, _ publicmodel.ModelRequest, _ publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
-	p.once.Do(func() { close(p.started) })
-	<-ctx.Done()
-	select {
-	case <-p.canceled:
-	default:
-		close(p.canceled)
-	}
-	return nil, ctx.Err()
-}
-
-func (p *blockingCancelProvider) StreamResponse(ctx context.Context, req publicmodel.ModelRequest, profile publicmodel.ModelProfile, _ func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
-	return p.CreateResponse(ctx, req, profile)
-}
-
-type blockingOnceThenTextProvider struct {
-	started  chan struct{}
-	canceled chan struct{}
-	once     sync.Once
-	mu       sync.Mutex
-	calls    int
-	gate     chan struct{}
-}
-
-func (*blockingOnceThenTextProvider) Name() string { return "host" }
-
-func (p *blockingOnceThenTextProvider) CreateResponse(ctx context.Context, req publicmodel.ModelRequest, profile publicmodel.ModelProfile) (*publicmodel.ModelResponse, error) {
-	return p.StreamResponse(ctx, req, profile, nil)
-}
-
-func (p *blockingOnceThenTextProvider) StreamResponse(ctx context.Context, _ publicmodel.ModelRequest, _ publicmodel.ModelProfile, emit func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
-	p.mu.Lock()
-	p.calls++
-	call := p.calls
-	p.mu.Unlock()
-
-	if call == 1 && p.started != nil {
-		p.once.Do(func() { close(p.started) })
-		<-ctx.Done()
-		if p.canceled != nil {
-			select {
-			case <-p.canceled:
-			default:
-				close(p.canceled)
-			}
-		}
-		return nil, ctx.Err()
-	}
-	if p.gate != nil {
-		select {
-		case <-p.gate:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	resp := hostTextResponse("recovered-ok")
-	if emit != nil {
-		_ = emit(publicmodel.ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: resp})
-	}
-	return resp, nil
-}
-
-func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel.Provider, ss storage.SessionStore, gs *sharedCheckpointStore, lg storage.LeaseGuard, tools ...publictool.Registration) *Core {
+func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel.Provider, ss storage.SessionStore, lg storage.LeaseGuard, tools ...publictool.Registration) *Core {
 	t.Helper()
-	gs.SessionStore = ss
+
 	cfg := testProtocolConfig(Config{
 		Workspace:    sharedWorkspace,
 		StateDir:     t.TempDir(),
-		SessionStore: gs,
+		SessionStore: ss,
 		LeaseGuard:   lg,
 		ModelConfig: &publicmodel.Config{
 			Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses"}},
@@ -368,15 +80,13 @@ func newPluggableCore(t *testing.T, sharedWorkspace string, provider publicmodel
 
 func TestPluggableStorageCrossInstanceApprovalTakeover(t *testing.T) {
 	workspace := t.TempDir()
-	ss := newFencedSessionStore(t)
-	gs := newSharedCheckpointStore(t)
-	leases := newInMemoryLeaseGuard()
-
+	ss := storageMemory.NewSessionStore()
+	leases := storageMemory.NewLeaseGuard()
 	echoTool := &countedHostTool{name: "host_echo", permissionClass: publictool.PermissionNetwork}
 	provider := &crossInstanceStreamingProvider{}
 
-	coreA := newPluggableCore(t, workspace, provider, ss, gs, leases, echoTool.registration())
-	coreB := newPluggableCore(t, workspace, provider, ss, gs, leases, echoTool.registration())
+	coreA := newPluggableCore(t, workspace, provider, ss, leases, echoTool.registration())
+	coreB := newPluggableCore(t, workspace, provider, ss, leases, echoTool.registration())
 
 	saved, err := coreA.CreateSession(context.Background(), nil)
 	if err != nil {
@@ -403,9 +113,20 @@ func TestPluggableStorageCrossInstanceApprovalTakeover(t *testing.T) {
 	if err := rtA.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	leases.WaitReleased(t, saved.ID, 3*time.Second)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		lock, err := leases.AcquireSession(t.Context(), saved.ID)
+		if err == nil {
+			_ = lock.Release(t.Context())
+			break
+		}
+		if !errors.Is(err, storage.ErrSessionInUse) || time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
 
-	// Core B takes over with the higher epoch and resolves the approval.
+	// Core B takes over after the local lock is released and resolves the approval.
 	rtB, err := coreB.OpenSessionRuntime(context.Background(), saved.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -424,198 +145,4 @@ func TestPluggableStorageCrossInstanceApprovalTakeover(t *testing.T) {
 		t.Fatalf("Core B WaitTurn = %#v calls=%d err=%v", res, echoTool.calls.Load(), err)
 	}
 
-}
-
-func TestLeaseGuardFencingAndLossCancellation(t *testing.T) {
-	t.Run("lease_loss_cancels_inflight_and_propagates_epoch", func(t *testing.T) {
-		workspace := t.TempDir()
-		ss := newFencedSessionStore(t)
-		gs := newSharedCheckpointStore(t)
-		leases := newInMemoryLeaseGuard()
-		provider := &blockingCancelProvider{
-			started:  make(chan struct{}),
-			canceled: make(chan struct{}),
-		}
-		core := newPluggableCore(t, workspace, provider, ss, gs, leases)
-		saved, err := core.CreateSession(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rt, err := core.OpenSessionRuntime(context.Background(), saved.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rt.Close(context.Background())
-
-		if _, err := rt.SubmitTurn(context.Background(), TurnRequest{
-			Input: mustSettingsTaskInput(t, "run until lease revoked"),
-		}, StartIfIdle); err != nil {
-			t.Fatal(err)
-		}
-
-		select {
-		case <-provider.started:
-		case <-time.After(3 * time.Second):
-			t.Fatal("provider did not start")
-		}
-		leases.Revoke(saved.ID)
-
-		select {
-		case <-provider.canceled:
-		case <-time.After(3 * time.Second):
-			t.Fatal("revoking lease did not cancel active execution")
-		}
-
-		// Lease loss is the outcome being tested. Join the worker before
-		// cleanup so shutdown is not racing its expected cancellation.
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		if err := waitContext(ctx, &core.queueDrainWG); err != nil {
-			t.Fatal(err)
-		}
-
-		gs.mu.Lock()
-		checkpointEpochs := append([]int64(nil), gs.observedEpochs...)
-		gs.mu.Unlock()
-		ss.mu.Lock()
-		sessionEpochs := append([]int64(nil), ss.observedEpochs...)
-		ss.mu.Unlock()
-		if len(checkpointEpochs) == 0 || checkpointEpochs[0] != 1 {
-			t.Fatalf("expected CheckpointStore lease epoch 1, got %v", checkpointEpochs)
-		}
-		if len(sessionEpochs) == 0 || sessionEpochs[0] != 1 {
-			t.Fatalf("expected SessionStore lease epoch 1, got %v", sessionEpochs)
-		}
-	})
-
-	t.Run("fencing_rejects_stale_epoch_writes", func(t *testing.T) {
-		ss := newFencedSessionStore(t)
-		gs := newSharedCheckpointStore(t)
-
-		ss.SetMinEpoch("s1", 2)
-		gs.SetMinEpoch("run-1", 2)
-		staleCtx := storage.WithLeaseEpoch(context.Background(), 1)
-
-		if _, err := ss.AppendRuntimeEvent(staleCtx, "s1", json.RawMessage(`{"kind":"test"}`)); !errors.Is(err, storage.ErrLeaseLost) {
-			t.Fatalf("SessionStore stale epoch err = %v, want ErrLeaseLost", err)
-		}
-		if err := gs.SaveCheckpoint(staleCtx, storage.Checkpoint{RunID: "run-1", Revision: 1}, nil); !errors.Is(err, storage.ErrLeaseLost) {
-			t.Fatalf("CheckpointStore stale epoch err = %v, want ErrLeaseLost", err)
-		}
-	})
-
-	t.Run("original_worker_recovers_after_lease_loss_and_takeover", func(t *testing.T) {
-		workspace := t.TempDir()
-		ss := newFencedSessionStore(t)
-		gs := newSharedCheckpointStore(t)
-		leases := newInMemoryLeaseGuard()
-
-		providerA := &blockingOnceThenTextProvider{
-			started:  make(chan struct{}),
-			canceled: make(chan struct{}),
-		}
-		gateB := make(chan struct{})
-		startedB := make(chan struct{})
-		providerB := &blockingOnceThenTextProvider{
-			gate: gateB,
-		}
-		// Reuse startedB only as signal via second gated provider? Wrap providerB? No, keep providerB simple and use gate.
-		_ = startedB
-
-		coreA := newPluggableCore(t, workspace, providerA, ss, gs, leases)
-		coreB := newPluggableCore(t, workspace, providerB, ss, gs, leases)
-
-		saved, err := coreA.CreateSession(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rtA, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		sub1, err := rtA.SubmitTurn(context.Background(), TurnRequest{
-			Input: mustSettingsTaskInput(t, "block then lose lease"),
-		}, StartIfIdle)
-		if err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case <-providerA.started:
-		case <-time.After(3 * time.Second):
-			t.Fatal("providerA did not start")
-		}
-
-		leases.Revoke(saved.ID)
-		select {
-		case <-providerA.canceled:
-		case <-time.After(3 * time.Second):
-			t.Fatal("revoking lease did not cancel Core A")
-		}
-		if res1, err := rtA.WaitTurn(context.Background(), sub1.ExecutionID); err != nil || res1.Status != TaskPaused {
-			t.Fatalf("coreA WaitTurn(sub1) = (%#v, %v), want paused", res1, err)
-		}
-
-		// Core B takes over and resumes sub1, keeping it active while Core A closes rtA.
-		rtB, err := coreB.OpenSessionRuntime(context.Background(), saved.ID)
-		if err != nil {
-			t.Fatalf("coreB.OpenSessionRuntime = %v", err)
-		}
-		epochB := leases.ActiveEpoch(saved.ID)
-		if epochB <= 1 {
-			t.Fatalf("coreB lease epoch = %d, want > 1", epochB)
-		}
-		subB, err := rtB.Recover(context.Background())
-		if err != nil {
-			t.Fatalf("coreB.Recover = %v", err)
-		}
-
-		// Closing rtA while Core B has an active/queued turn in store must still evict Core A's lost lease.
-		if err := rtA.Close(context.Background()); err != nil {
-			t.Fatalf("rtA.Close after lease loss: %v", err)
-		}
-
-		close(gateB)
-		resB, err := rtB.WaitTurn(context.Background(), subB.ExecutionID)
-		if err != nil || resB.Status != TaskCompleted {
-			t.Fatalf("coreB WaitTurn = (%#v, %v), want completed", resB, err)
-		}
-		if err := rtB.Close(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		leases.WaitReleased(t, saved.ID, 3*time.Second)
-
-		// Now Core A opens the same session again without restarting Core A.
-		rtA2, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
-		if err != nil {
-			t.Fatalf("coreA reopen after takeover: %v", err)
-		}
-		epochA2 := leases.ActiveEpoch(saved.ID)
-		if epochA2 <= epochB {
-			t.Fatalf("coreA reopened lease epoch = %d, want > %d", epochA2, epochB)
-		}
-
-		// Also verify refreshing a lost lease in place while an existing SessionRuntime handle remains open.
-		leases.Revoke(saved.ID)
-		rtA3, err := coreA.OpenSessionRuntime(context.Background(), saved.ID)
-		if err != nil {
-			t.Fatalf("coreA in-place refresh after lease loss: %v", err)
-		}
-		defer rtA3.Close(context.Background())
-		_ = rtA2.Close(context.Background())
-		if refreshedEpoch := leases.ActiveEpoch(saved.ID); refreshedEpoch <= epochA2 {
-			t.Fatalf("coreA refreshed lease epoch = %d, want > %d", refreshedEpoch, epochA2)
-		}
-
-		subA2, err := rtA3.SubmitTurn(context.Background(), TurnRequest{
-			Input: mustSettingsTaskInput(t, "new turn on original Core A"),
-		}, StartIfIdle)
-		if err != nil {
-			t.Fatalf("submit after recovery: %v", err)
-		}
-		resA2, err := rtA3.WaitTurn(context.Background(), subA2.ExecutionID)
-		if err != nil || resA2.Status != TaskCompleted {
-			t.Fatalf("WaitTurn after Core A recovery = (%#v, %v), want completed (sub1=%s)", resA2, err, sub1.ExecutionID)
-		}
-	})
 }

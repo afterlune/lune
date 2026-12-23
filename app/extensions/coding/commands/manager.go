@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -156,8 +155,7 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(publictool.Comm
 		case <-j.done:
 		}
 		j.mu.Lock()
-		epoch, _ := storage.LeaseEpochFromContext(j.ctx)
-		err := m.store.SaveCommand(storage.WithLeaseEpoch(ctx, epoch), j.record)
+		err := m.store.SaveCommand(ctx, j.record)
 		info := j.record.Info
 		j.mu.Unlock()
 		if err != nil {

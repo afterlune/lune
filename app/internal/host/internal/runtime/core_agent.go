@@ -9,7 +9,6 @@ import (
 	"github.com/afterlune/lune/app/internal/host/internal/agentruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -40,7 +39,6 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		if current, ok := c.StateForSession(identity.SessionID); ok {
 			state = current
 		}
-		state.leaseEpoch, _ = storage.LeaseEpochFromContext(ctx)
 		purpose := model.UsagePurposeFromContext(ctx)
 		if link := taskState.delegation; link != nil {
 			root, ok := c.StateForSession(link.RootSessionID)
@@ -77,7 +75,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		SupportsInputAudio: profile.SupportsInputAudio, Execution: agentExecutionOptions(taskState.Execution),
 		DurableApproval: true,
 		ModelObserver: func(state agentloop.State, stage string, failure publicmodel.Failure) {
-			c.onModelRecoveryEvent(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), taskState.SessionID, state, stage, failure)
+			c.onModelRecoveryEvent(context.Background(), taskState.SessionID, state, stage, failure)
 		},
 		ProjectInstructionsForTask: c.projectInstructionsForTask,
 		CustomInstructionProvider:  c.instructionProvider != nil,
@@ -112,7 +110,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			if event.Stage == "failed" {
 				details.FailureReason = publicmodel.CompactionFailureReason(event.Error)
 			}
-			c.emitWithContext(storage.WithLeaseEpoch(context.Background(), taskState.leaseEpoch), Event{Kind: EventContextCompaction, TaskID: currentTask.TaskID, ExecutionID: currentTask.ExecutionID, SessionID: currentTask.SessionID,
+			c.emitWithContext(context.Background(), Event{Kind: EventContextCompaction, TaskID: currentTask.TaskID, ExecutionID: currentTask.ExecutionID, SessionID: currentTask.SessionID,
 				Provider: profile.Provider, ModelProfile: profileID, Model: currentTask.Model, Err: errorString(event.Error), Compaction: details})
 		},
 		Compactor:      c.compactor,

@@ -41,9 +41,7 @@ type memoryLease struct {
 	once      sync.Once
 }
 
-func (l *memoryLease) SessionID() string     { return l.sessionID }
-func (l *memoryLease) Epoch() int64          { return l.epoch }
-func (l *memoryLease) Lost() <-chan struct{} { return nil }
+func (l *memoryLease) SessionID() string { return l.sessionID }
 func (l *memoryLease) Release(context.Context) error {
 	l.once.Do(func() {
 		l.guard.mu.Lock()

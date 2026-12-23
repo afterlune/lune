@@ -182,7 +182,6 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		CallID:       target.CallID,
 		Payload:      payload,
 	}
-	leaseCtx := c.withSessionLeaseContext(ctx, sessionID)
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
@@ -194,7 +193,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
 	}
 	admittedRunDone := c.runDoneLocked(target.ExecutionID)
-	inserted, err := c.sessions.PutResumeInput(leaseCtx, sessionID, input)
+	inserted, err := c.sessions.PutResumeInput(ctx, sessionID, input)
 	c.mu.Unlock()
 	if err != nil {
 		return err
@@ -224,7 +223,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 				return nil
 			}
 		}
-		if _, _, err := c.recoverSessionWithPermissionLimit(c.withSessionLeaseContext(ctx, sessionID), sessionID, false, permissionLimit); err != nil {
+		if _, _, err := c.recoverSessionWithPermissionLimit(ctx, sessionID, false, permissionLimit); err != nil {
 			if errors.Is(err, ErrSessionBusy) {
 				return nil
 			}

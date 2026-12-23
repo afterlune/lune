@@ -152,7 +152,7 @@ func (c *Core) publishLiveAll(event Event) {
 }
 
 func (c *Core) emit(event Event) {
-	c.emitWithContext(c.withSessionLeaseContext(context.Background(), event.SessionID), event)
+	c.emitWithContext(context.Background(), event)
 }
 
 func (c *Core) emitWithContext(ctx context.Context, event Event) {

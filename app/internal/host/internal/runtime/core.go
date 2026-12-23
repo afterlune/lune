@@ -67,7 +67,7 @@ type Config struct {
 	// callers requiring durability must inject a persistent store such as
 	// adapters/storage/sqlite.
 	SessionStore storage.SessionStore
-	// LeaseGuard overrides local file locks for distributed session ownership.
+	// LeaseGuard overrides local file locks for cross-process session ownership.
 	LeaseGuard storage.LeaseGuard
 	// PermissionPolicy overrides built-in tool authorization decisions while
 	// preserving durable approval continuations and session grants.

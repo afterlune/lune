@@ -156,7 +156,6 @@ func (c *Core) beginTaskFinish(executionID string) bool {
 }
 
 func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error) {
-	ctx = c.withSessionLeaseContext(ctx, sessionID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.closing {

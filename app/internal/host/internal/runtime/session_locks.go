@@ -11,33 +11,15 @@ import (
 var errCoreClosed = errors.New("core is closed")
 
 type sessionLeaseHandle interface {
-	Epoch() int64
-	Lost() <-chan struct{}
 	Close() error
 }
 
 type localLease struct{}
 
-func (localLease) Epoch() int64          { return 0 }
-func (localLease) Lost() <-chan struct{} { return nil }
-func (localLease) Close() error          { return nil }
+func (localLease) Close() error { return nil }
 
 type guardedSessionLease struct {
 	lease storage.Lease
-}
-
-func (l guardedSessionLease) Epoch() int64 {
-	if l.lease == nil {
-		return 0
-	}
-	return l.lease.Epoch()
-}
-
-func (l guardedSessionLease) Lost() <-chan struct{} {
-	if l.lease == nil {
-		return nil
-	}
-	return l.lease.Lost()
 }
 
 func (l guardedSessionLease) Close() error {
@@ -45,36 +27,6 @@ func (l guardedSessionLease) Close() error {
 		return nil
 	}
 	return l.lease.Release(context.Background())
-}
-
-func sessionLeaseLost(lock sessionLeaseHandle) bool {
-	if lock == nil {
-		return false
-	}
-	lost := lock.Lost()
-	if lost == nil {
-		return false
-	}
-	select {
-	case <-lost:
-		return true
-	default:
-		return false
-	}
-}
-
-func (c *Core) refreshLostSessionLockLocked(sessionID string, entry *sessionLockEntry) (sessionLeaseHandle, error) {
-	newLock, err := c.acquireSessionLock(sessionID)
-	if err != nil {
-		if entry.runtimeRefs == 0 && entry.operationRefs == 0 && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID] {
-			delete(c.sessionLocks, sessionID)
-			return entry.lock, fmt.Errorf("acquire session lock: %w", err)
-		}
-		return nil, fmt.Errorf("acquire session lock: %w", err)
-	}
-	stale := entry.lock
-	entry.lock = newLock
-	return stale, nil
 }
 
 func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) {
@@ -89,59 +41,6 @@ func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) 
 		return guardedSessionLease{lease: lease}, nil
 	}
 	return localLease{}, nil
-}
-
-func (c *Core) sessionLease(sessionID string) sessionLeaseHandle {
-	if c == nil || sessionID == "" {
-		return nil
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if entry := c.sessionLocks[sessionID]; entry != nil {
-		return entry.lock
-	}
-	return nil
-}
-
-func (c *Core) withSessionLeaseContext(ctx context.Context, sessionID string) context.Context {
-	if ctx == nil {
-		return nil
-	}
-	if _, bound := storage.LeaseEpochFromContext(ctx); bound {
-		return ctx
-	}
-	lease := c.sessionLease(sessionID)
-	if lease == nil {
-		return ctx
-	}
-	if epoch := lease.Epoch(); epoch > 0 {
-		return storage.WithLeaseEpoch(ctx, epoch)
-	}
-	return ctx
-}
-
-// bindExecutionLease pins the epoch and cancellation to this execution, even
-// if another execution later acquires a lease for the same session.
-func bindExecutionLease(ctx context.Context, lease sessionLeaseHandle) (context.Context, context.CancelFunc) {
-	if lease == nil {
-		return context.WithCancel(ctx)
-	}
-	ctx, cancel := context.WithCancel(storage.WithLeaseEpoch(ctx, lease.Epoch()))
-	if lost := lease.Lost(); lost != nil {
-		select {
-		case <-lost:
-			cancel()
-		default:
-			go func() {
-				select {
-				case <-lost:
-					cancel()
-				case <-ctx.Done():
-				}
-			}()
-		}
-	}
-	return ctx, cancel
 }
 
 type sessionLockEntry struct {
@@ -161,25 +60,10 @@ func (c *Core) beginSessionOpen(sessionID string) error {
 		return errors.New("core is closed")
 	}
 	if entry := c.sessionLocks[sessionID]; entry != nil {
-		var staleLock sessionLeaseHandle
-		if sessionLeaseLost(entry.lock) {
-			var err error
-			staleLock, err = c.refreshLostSessionLockLocked(sessionID, entry)
-			if err != nil {
-				c.mu.Unlock()
-				if staleLock != nil {
-					_ = staleLock.Close()
-				}
-				return err
-			}
-		}
 		entry.runtimeRefs++
 		entry.releasePending = false
 		c.sessionOps.Add(1)
 		c.mu.Unlock()
-		if staleLock != nil {
-			_ = staleLock.Close()
-		}
 		return nil
 	}
 	lock, err := c.acquireSessionLock(sessionID)
@@ -228,12 +112,6 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 		c.mu.Unlock()
 		return lock.Close()
 	}
-	if entry.operationRefs == 0 && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID] && sessionLeaseLost(entry.lock) {
-		delete(c.sessionLocks, sessionID)
-		lock := entry.lock
-		c.mu.Unlock()
-		return lock.Close()
-	}
 	if entry.operationRefs > 0 || c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] {
 		entry.runtimeRefs--
 		entry.releasePending = true
@@ -251,12 +129,6 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 	if hasExecutableQueuedTurn(queued) {
 		c.mu.Lock()
 		if current := c.sessionLocks[sessionID]; current == entry {
-			if sessionLeaseLost(current.lock) && current.runtimeRefs <= 1 && current.operationRefs == 0 && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID] {
-				delete(c.sessionLocks, sessionID)
-				lock := current.lock
-				c.mu.Unlock()
-				return lock.Close()
-			}
 			if current.runtimeRefs > 1 {
 				current.runtimeRefs--
 			} else if current.runtimeRefs == 1 {
@@ -325,7 +197,6 @@ func (c *Core) withSessionLock(sessionID string, operation func() error) error {
 		return errCoreClosed
 	}
 	entry := c.sessionLocks[sessionID]
-	var staleLock sessionLeaseHandle
 	if entry == nil {
 		lock, err := c.acquireSessionLock(sessionID)
 		if err != nil {
@@ -334,25 +205,11 @@ func (c *Core) withSessionLock(sessionID string, operation func() error) error {
 		}
 		entry = &sessionLockEntry{lock: lock}
 		c.sessionLocks[sessionID] = entry
-	} else if sessionLeaseLost(entry.lock) {
-		var err error
-		staleLock, err = c.refreshLostSessionLockLocked(sessionID, entry)
-		if err != nil {
-			c.mu.Unlock()
-			if staleLock != nil {
-				_ = staleLock.Close()
-			}
-			return err
-		}
 	}
 	entry.operationRefs++
 	entry.releasePending = false
 	c.sessionOps.Add(1)
 	c.mu.Unlock()
-	if staleLock != nil {
-		_ = staleLock.Close()
-	}
-
 	operationErr := operation()
 	releaseErr := c.releaseSessionOperation(sessionID, entry)
 	c.sessionOps.Done()
@@ -387,12 +244,6 @@ func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEnt
 		c.mu.Unlock()
 		return nil
 	}
-	if sessionLeaseLost(entry.lock) {
-		delete(c.sessionLocks, sessionID)
-		lock := entry.lock
-		c.mu.Unlock()
-		return lock.Close()
-	}
 	if !entry.releasePending {
 		c.mu.Unlock()
 		return nil
@@ -403,20 +254,11 @@ func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEnt
 		return err
 	}
 	if hasExecutableQueuedTurn(queued) {
-		c.mu.Lock()
-		entry = c.sessionLocks[sessionID]
-		if entry == expected && entry != nil && entry.runtimeRefs == 0 && entry.operationRefs == 0 && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID] && sessionLeaseLost(entry.lock) {
-			delete(c.sessionLocks, sessionID)
-			lock := entry.lock
-			c.mu.Unlock()
-			return lock.Close()
-		}
-		c.mu.Unlock()
 		return nil
 	}
 	c.mu.Lock()
 	entry = c.sessionLocks[sessionID]
-	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] || (!entry.releasePending && !sessionLeaseLost(entry.lock)) {
+	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] || !entry.releasePending {
 		c.mu.Unlock()
 		return nil
 	}

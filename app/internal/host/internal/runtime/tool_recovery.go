@@ -208,7 +208,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 		for _, req := range requests {
 			if req.InvocationID == invocationID && req.owner != sessionID {
 				return c.withSessionLock(req.owner, func() error {
-					return c.resolveToolRecovery(storage.WithoutLeaseEpoch(ctx), req.owner, invocationID, choice)
+					return c.resolveToolRecovery(ctx, req.owner, invocationID, choice)
 				})
 			}
 		}
@@ -251,7 +251,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 		}
 		resolution = storage.ToolInvocationRetry
 	}
-	return c.sessions.ResolveToolInvocation(c.withSessionLeaseContext(ctx, sessionID), sessionID, record.RunID, invocationID, resolution, output)
+	return c.sessions.ResolveToolInvocation(ctx, sessionID, record.RunID, invocationID, resolution, output)
 }
 
 func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]ToolRecoveryRequest, error) {
@@ -278,7 +278,7 @@ func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, 
 		if link, err := c.runningChild(ctx, record); err != nil {
 			return nil, err
 		} else if link != nil {
-			childRequests, err := c.executionRecoveries(storage.WithoutLeaseEpoch(ctx), link.SessionID, link.ExecutionID, link.AgentID)
+			childRequests, err := c.executionRecoveries(ctx, link.SessionID, link.ExecutionID, link.AgentID)
 			if err != nil {
 				return nil, err
 			}

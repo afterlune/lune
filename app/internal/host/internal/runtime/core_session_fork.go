@@ -49,8 +49,6 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 		return Session{}, errors.Join(err, cleanupErr)
 	}
 	defer lease.Close()
-	_, cancelFork := bindExecutionLease(ctx, lease)
-	defer cancelFork()
 	return forked, nil
 }
 
@@ -146,17 +144,15 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, errors.Join(err, cleanupErr)
 	}
 	defer forkLease.Close()
-	forkCtx, cancelFork := bindExecutionLease(ctx, forkLease)
-	defer cancelFork()
 	newRunID := c.runtime.CheckpointID(forkedSession.ID)
 	rollback := func(cause error) (Session, error) {
-		cause = errors.Join(cause, c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(forkCtx), newExecutionID))
-		if deleteErr := c.checkpoints.Delete(context.WithoutCancel(forkCtx), newRunID); deleteErr != nil && !errors.Is(deleteErr, storage.ErrNotFound) {
+		cause = errors.Join(cause, c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(ctx), newExecutionID))
+		if deleteErr := c.checkpoints.Delete(context.WithoutCancel(ctx), newRunID); deleteErr != nil && !errors.Is(deleteErr, storage.ErrNotFound) {
 			cause = errors.Join(cause, deleteErr)
 		}
-		cause = errors.Join(cause, c.sessions.DeleteToolInvocationsForSession(context.WithoutCancel(forkCtx), forkedSession.ID))
-		cause = errors.Join(cause, c.sessions.DeleteResumeInputs(context.WithoutCancel(forkCtx), forkedSession.ID, newRunID))
-		if _, deleteErr := c.sessions.Delete(context.WithoutCancel(forkCtx), forkedSession.ID, c.workspace); deleteErr != nil {
+		cause = errors.Join(cause, c.sessions.DeleteToolInvocationsForSession(context.WithoutCancel(ctx), forkedSession.ID))
+		cause = errors.Join(cause, c.sessions.DeleteResumeInputs(context.WithoutCancel(ctx), forkedSession.ID, newRunID))
+		if _, deleteErr := c.sessions.Delete(context.WithoutCancel(ctx), forkedSession.ID, c.workspace); deleteErr != nil {
 			cause = errors.Join(cause, deleteErr)
 		}
 		return Session{}, cause
@@ -175,10 +171,10 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		forkedCheckpoint.State.ApprovalDecision = ""
 		forkedCheckpoint.State.ApprovalDecisionReady = false
 	}
-	if err := c.checkpoints.Create(forkCtx, forkedCheckpoint); err != nil {
+	if err := c.checkpoints.Create(ctx, forkedCheckpoint); err != nil {
 		return rollback(fmt.Errorf("save forked task checkpoint: %w", err))
 	}
-	if err := c.sessions.SetExecutionTokenBudget(forkCtx, forkedSession.ID, newExecutionID, pending.Execution.TokenBudget); err != nil {
+	if err := c.sessions.SetExecutionTokenBudget(ctx, forkedSession.ID, newExecutionID, pending.Execution.TokenBudget); err != nil {
 		return rollback(fmt.Errorf("initialize forked task token budget: %w", err))
 	}
 	var budgetReason string

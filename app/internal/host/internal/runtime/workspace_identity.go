@@ -128,7 +128,6 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 	}
 	var rebound Session
 	err := c.withSessionLock(sessionID, func() error {
-		leasedCtx := c.withSessionLeaseContext(ctx, sessionID)
 		if !c.runtimeConfigMu.TryLock() {
 			return fmt.Errorf("%w: cannot rebind while another task is running", storage.ErrWorkspaceBusy)
 		}
@@ -137,14 +136,14 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		var coordinatorUse storage.WorkspaceUse
 		if c.workspaceCoordinator != nil && c.workspace != "" {
 			var err error
-			coordinatorUse, err = c.workspaceCoordinator.TryAcquireWorkspaceRebind(leasedCtx, c.workspace)
+			coordinatorUse, err = c.workspaceCoordinator.TryAcquireWorkspaceRebind(ctx, c.workspace)
 			if errors.Is(err, storage.ErrWorkspaceBusy) {
 				return fmt.Errorf("%w: another process is using the workspace", storage.ErrWorkspaceBusy)
 			}
 			if err != nil {
 				return fmt.Errorf("acquire workspace rebind lease: %w", err)
 			}
-			defer func() { _ = coordinatorUse.Release(context.WithoutCancel(leasedCtx)) }()
+			defer func() { _ = coordinatorUse.Release(context.WithoutCancel(ctx)) }()
 		}
 
 		c.mu.RLock()
@@ -157,20 +156,20 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		if running {
 			return fmt.Errorf("%w: wait for all workspace tasks to finish", storage.ErrWorkspaceBusy)
 		}
-		queued, err := c.sessions.QueuedTurns(leasedCtx, sessionID)
+		queued, err := c.sessions.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return err
 		}
 		if len(queued) > 0 {
 			return errors.New("cannot rebind a session while queued or paused work exists")
 		}
-		if _, hasPending, err := c.pendingState(leasedCtx, sessionID); err != nil {
+		if _, hasPending, err := c.pendingState(ctx, sessionID); err != nil {
 			return fmt.Errorf("inspect paused task state: %w", err)
 		} else if hasPending {
 			return errors.New("cannot rebind a session with paused task state")
 		}
 
-		snapshot, err := c.sessions.Get(leasedCtx, sessionID, c.workspace)
+		snapshot, err := c.sessions.Get(ctx, sessionID, c.workspace)
 		if err != nil {
 			return err
 		}
@@ -182,7 +181,7 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 			return fmt.Errorf("session %q has unsupported data version %d (expected %d)", sessionID, saved.DataVersion, CurrentSessionDataVersion)
 		}
 
-		prepared, newID, err := c.resolveRebindIdentity(leasedCtx)
+		prepared, newID, err := c.resolveRebindIdentity(ctx)
 		if err != nil {
 			return err
 		}
@@ -208,7 +207,7 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		if err != nil {
 			return err
 		}
-		replaced, err := c.sessions.ReplaceDataIfUnchanged(leasedCtx, sessionID, c.workspace, snapshot.Data, replacement)
+		replaced, err := c.sessions.ReplaceDataIfUnchanged(ctx, sessionID, c.workspace, snapshot.Data, replacement)
 		if err != nil {
 			return err
 		}

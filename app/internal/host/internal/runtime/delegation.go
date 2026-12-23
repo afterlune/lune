@@ -87,7 +87,7 @@ func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settin
 	if err != nil {
 		return result, err
 	}
-	ctx = context.WithValue(storage.WithoutLeaseEpoch(ctx), childKey{}, link)
+	ctx = context.WithValue(ctx, childKey{}, link)
 	result, err = c.joinChild(ctx, link, history, settings, input, limit)
 	c.mu.Lock()
 	if state := c.activeTasks[link.SessionID]; state.ExecutionID == link.ExecutionID && state.Status != TaskRunning {
@@ -248,7 +248,7 @@ func (c *Core) cleanupChildren(ctx context.Context, parent string) error {
 		} else if err != nil {
 			return err
 		}
-		if err := c.removeSessionData(storage.WithoutLeaseEpoch(ctx), link.SessionID); err != nil {
+		if err := c.removeSessionData(ctx, link.SessionID); err != nil {
 			return err
 		}
 		if hub := c.removeEventHub(link.SessionID, nil); hub != nil {

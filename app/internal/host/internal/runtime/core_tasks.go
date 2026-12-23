@@ -202,7 +202,6 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 		CallID:       target.CallID,
 		Payload:      payload,
 	}
-	ctx = c.withSessionLeaseContext(ctx, sessionID)
 	c.mu.Lock()
 	state, known := c.activeTasks[sessionID]
 	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
@@ -260,10 +259,8 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		c.mu.Unlock()
 		return "", err
 	}
-	epoch, _ := storage.LeaseEpochFromContext(ctx)
 	state := TaskState{
-		leaseEpoch: epoch,
-		Status:     TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
+		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
 		ReserveOutputTokens: taskOptions.ReserveOutputTokens, AutoCompact: taskOptions.AutoCompact,
 		AutoCompactThreshold: taskOptions.AutoCompactThreshold, Goal: taskOptions.Goal, MaxToolRounds: taskOptions.MaxToolRounds,
 		ModelOverride: taskOptions.Model,
@@ -318,7 +315,7 @@ func (c *Core) finishTaskState(sessionID string, status TaskStatus, err error) {
 	c.activeTasks[sessionID] = state
 	c.active = state
 	c.mu.Unlock()
-	ctx := storage.WithLeaseEpoch(context.Background(), state.leaseEpoch)
+	ctx := context.Background()
 	event := Event{Kind: EventTaskFinished, TaskID: state.TaskID, ExecutionID: state.ExecutionID, QueueID: state.QueueID, SessionID: sessionID, Status: status,
 		BudgetReason:  budgetReasonFromError(err),
 		ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model}
@@ -376,7 +373,6 @@ func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsag
 	if !ok {
 		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID}
 	}
-	state.leaseEpoch, _ = storage.LeaseEpochFromContext(ctx)
 	c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelID, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
 }
 
@@ -390,7 +386,7 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 		CacheWriteTokens: usage.InputTokensDetails.CacheWriteTokens,
 	},
 		OutputTokens: usage.OutputTokens, OutputTokensDetails: TokenOutputDetails{ReasoningTokens: usage.OutputTokensDetails.ReasoningTokens}, TotalTokens: totalTokens}
-	ctx := storage.WithLeaseEpoch(context.Background(), state.leaseEpoch)
+	ctx := context.Background()
 	contextWindow := state.ContextWindow
 	if agentID != "" && agentID != "lead" {
 		if snap := c.currentConfig(); snap != nil && snap.models != nil {

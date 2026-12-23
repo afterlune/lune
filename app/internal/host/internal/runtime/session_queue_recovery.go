@@ -28,7 +28,7 @@ func (c *Core) recoverSessionWithPermissionLimit(ctx context.Context, sessionID 
 		return TurnSubmission{}, nil, err
 	}
 	defer c.queueMutationMu.Unlock()
-	return c.recoverSessionAdmittedWithPermissionLimit(c.withSessionLeaseContext(ctx, sessionID), sessionID, wait, permissionLimit, executionOverride...)
+	return c.recoverSessionAdmittedWithPermissionLimit(ctx, sessionID, wait, permissionLimit, executionOverride...)
 }
 
 func (c *Core) recoverSessionAdmitted(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {

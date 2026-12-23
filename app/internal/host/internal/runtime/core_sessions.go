@@ -171,7 +171,7 @@ func (c *Core) DeleteSession(ctx context.Context, sessionID string) error {
 		return errors.New("core, context, and session id are required")
 	}
 	return c.withSessionLock(sessionID, func() error {
-		return c.deleteSessionOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID)
+		return c.deleteSessionOwned(ctx, sessionID)
 	})
 }
 
@@ -234,7 +234,7 @@ func (c *Core) RewindSessionIfCurrent(ctx context.Context, sessionID string, use
 	var removed int
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
-		removed, err = c.rewindSessionOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID, userTurns, digest)
+		removed, err = c.rewindSessionOwned(ctx, sessionID, userTurns, digest)
 		return err
 	})
 	return removed, err
@@ -355,7 +355,6 @@ func (c *Core) SetSessionHistory(ctx context.Context, id string, history json.Ra
 		return err
 	}
 	return c.withSessionLock(id, func() error {
-		ctx := c.withSessionLeaseContext(ctx, id)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if err := c.requireIdleHistoryLocked(ctx, id); err != nil {

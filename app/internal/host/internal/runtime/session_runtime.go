@@ -224,7 +224,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 	reconcile := mode != openReadOnly && !requiresRebind && !c.sessionIsRunningLocked(sessionID) && !c.queueDraining[sessionID]
 	c.mu.Unlock()
 	if reconcile {
-		if err := c.reconcileQueuedTurns(c.withSessionLeaseContext(ctx, sessionID), sessionID); err != nil {
+		if err := c.reconcileQueuedTurns(ctx, sessionID); err != nil {
 			return nil, err
 		}
 	}

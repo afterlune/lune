@@ -183,9 +183,7 @@ type fileLease struct {
 	once      sync.Once
 }
 
-func (l *fileLease) SessionID() string     { return l.sessionID }
-func (l *fileLease) Epoch() int64          { return 0 }
-func (l *fileLease) Lost() <-chan struct{} { return nil }
+func (l *fileLease) SessionID() string { return l.sessionID }
 func (l *fileLease) Release(context.Context) error {
 	var err error
 	l.once.Do(func() {

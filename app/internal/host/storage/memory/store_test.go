@@ -307,7 +307,7 @@ func TestLeaseGuardExclusivityAndRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	l3, err := g.AcquireSession(ctx, "s1")
-	if err != nil || l3.Epoch() <= l1.Epoch() {
+	if err != nil || l3 == nil || l3 == l1 {
 		t.Fatalf("re-acquire after release = (%v, %v)", l3, err)
 	}
 	_ = l3.Release(ctx)

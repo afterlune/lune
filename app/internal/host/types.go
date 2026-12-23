@@ -158,7 +158,6 @@ var (
 	ErrSessionInUse                = coreruntime.ErrSessionInUse
 	ErrToolInvocationPersistence   = coreruntime.ErrToolInvocationPersistence
 	ErrToolRecoveryRetryNotAllowed = coreruntime.ErrToolRecoveryRetryNotAllowed
-	ErrLeaseLost                   = storage.ErrLeaseLost
 	ErrCheckpointUpgradeRequired   = storage.ErrCheckpointUpgradeRequired
 	ErrWorkspaceIdentityMismatch   = coreruntime.ErrWorkspaceIdentityMismatch
 	ErrWorkspaceBusy               = storage.ErrWorkspaceBusy

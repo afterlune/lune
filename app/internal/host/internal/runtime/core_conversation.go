@@ -34,7 +34,7 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentloop.Compact
 	var compacted agentloop.CompactionResult
 	err := c.withSessionLock(sessionID, func() error {
 		var err error
-		compacted, err = c.compactOwned(c.withSessionLeaseContext(ctx, sessionID), sessionID, ext.ExecutionRoleFromContext(ctx))
+		compacted, err = c.compactOwned(ctx, sessionID, ext.ExecutionRoleFromContext(ctx))
 		return err
 	})
 	if c.logger != nil {

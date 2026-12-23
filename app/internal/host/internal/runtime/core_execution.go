@@ -89,7 +89,6 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	if closed {
 		return failedRun(errors.New("core is closed"))
 	}
-	ctx = c.withSessionLeaseContext(ctx, sessionID)
 	setup, err := c.prepareTaskRun(ctx, taskRunConfig{
 		sessionID: sessionID, maxRounds: maxRounds, modelOverride: modelOverride,
 		executionOptions: executionOptions, executionOverride: executionOverride,

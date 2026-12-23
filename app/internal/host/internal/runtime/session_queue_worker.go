@@ -15,10 +15,6 @@ func (c *Core) scheduleQueueDrain(sessionID string) {
 		c.mu.Unlock()
 		return
 	}
-	if entry := c.sessionLocks[sessionID]; entry != nil && sessionLeaseLost(entry.lock) {
-		c.mu.Unlock()
-		return
-	}
 	c.eventHub(sessionID).setDrainError(nil)
 	c.queueDraining[sessionID] = true
 	c.queueDrainWG.Add(1)
@@ -80,23 +76,9 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 			}
 		}
 	}()
-	c.mu.RLock()
-	leaseLost := false
-	if entry := c.sessionLocks[sessionID]; entry != nil {
-		leaseLost = sessionLeaseLost(entry.lock)
-	}
-	c.mu.RUnlock()
-	if leaseLost {
-		return storage.ErrLeaseLost
-	}
 	err := c.withSessionLock(sessionID, func() error {
 		owned = true
-		ctx, cancel := bindExecutionLease(context.Background(), c.sessionLease(sessionID))
-		defer cancel()
-		if err := ctx.Err(); err != nil {
-			return storage.ErrLeaseLost
-		}
-		return c.drainOwnedQueue(ctx, sessionID)
+		return c.drainOwnedQueue(context.Background(), sessionID)
 	})
 	// A scheduled drain can reach the session lock after shutdown closes admission.
 	if !owned && (errors.Is(err, ErrSessionInUse) || errors.Is(err, errCoreClosed)) {
