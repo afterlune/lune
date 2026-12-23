@@ -1,0 +1,688 @@
+package agentloop
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/tool"
+)
+
+func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	command := &namedRecordingTool{name: "command"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(command, model.ToolCategory{Name: "command", Description: "Commands"}, model.ToolPermissionCommand, false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"a","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`),
+		mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"b","name":"select_tool_category","arguments":"{\"category\":\"command\"}"}]}`),
+		subagentTextResponse("done"), subagentTextResponse("next"),
+	}}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{Provider: "test", Model: "test", CurrentPermissionMode: func() string { return "full-access" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+	result, err := agent.Start(context.Background(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first"}, store, Options{})
+	if err != nil || result.Final == nil {
+		t.Fatalf("first: %v", err)
+	}
+	first := *result.Final
+	if err := store.Delete(context.Background(), "session"); err != nil {
+		t.Fatal(err)
+	}
+	result, err = agent.StartWithTranscript(context.Background(), "session", &first.History, &first.Transcript, model.NewResponseInputText("second"), TaskOptions{ExecutionID: "second", Conversation: first.ConversationState()}, store, Options{})
+	if err != nil || result.Final == nil {
+		t.Fatalf("second: %v", err)
+	}
+	if len(requester.requests) != 4 {
+		t.Fatalf("requests=%d", len(requester.requests))
+	}
+	if !reflect.DeepEqual(toolNames(requester.requests[2].Tools), toolNames(requester.requests[3].Tools)) {
+		t.Fatal("next task lost discovered tools")
+	}
+	if !contains(toolNames(requester.requests[2].Tools), "read_file") || !contains(toolNames(requester.requests[2].Tools), "command") {
+		t.Fatal("category replacement remains")
+	}
+	if requester.requests[0].Instructions != requester.requests[3].Instructions {
+		t.Fatal("instructions changed across tasks")
+	}
+	if countHostMessages(result.Final.History) != 0 {
+		t.Fatal("ordinary session received unsolicited host context")
+	}
+	if countHostMessages(result.Final.Transcript) != 0 {
+		t.Fatal("host context leaked into transcript")
+	}
+	if len(result.Final.LastRequest.Changes) != 0 {
+		t.Fatalf("unexpected local changes: %v", result.Final.LastRequest.Changes)
+	}
+}
+
+func TestAutomaticDiscoveryPreservesPermissionsAndArguments(t *testing.T) {
+	for _, tc := range []struct {
+		mode             tool.PermissionMode
+		calls, approvals int
+	}{
+		{tool.PermissionModeReadOnly, 0, 0},
+		{tool.PermissionModeWorkspace, 1, 0},
+		{tool.PermissionModeFullAccess, 1, 0},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			writer := &argumentRecordingTool{namedRecordingTool: namedRecordingTool{name: "write_file"}}
+			registry, _ := tool.NewRegistry(toolRegistration(writer, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceWrite, false))
+			defer registry.Close()
+			registry.SetPermissionMode(tc.mode)
+			approvals := 0
+			registry.SetPermissionApprovalDecisionHandler(func(context.Context, tool.PermissionRequest) tool.ApprovalDecision {
+				approvals++
+				return tool.ApprovalAllowSession
+			})
+			arguments := `{"content":"original generated content"}`
+			encoded, _ := json.Marshal(arguments)
+			requester := &scriptedRequester{responses: []*model.Response{
+				mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"original-call","name":"write_file","arguments":`+string(encoded)+`}]}`), subagentTextResponse("done"),
+			}}
+			agent, err := NewWithOptions(requester, registry, AgentOptions{ToolVisibleForMode: registry.ToolVisibleForMode, ToolReadOnly: func(string) bool { return false }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store := newTestStore()
+			result, err := agent.Start(context.Background(), "run", nil, model.NewResponseInputText("write"), TaskOptions{}, store, Options{})
+			if err != nil || result.Status != StatusCompleted {
+				t.Fatalf("run: %v %s", err, result.Status)
+			}
+			if writer.calls != tc.calls || approvals != tc.approvals {
+				t.Fatalf("calls=%d approvals=%d", writer.calls, approvals)
+			}
+			if tc.calls > 0 && writer.arguments != arguments {
+				t.Fatalf("arguments changed: %#v", writer.arguments)
+			}
+		})
+	}
+}
+
+func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
+	registry, _ := tool.NewRegistry()
+	defer registry.Close()
+	agent, _ := NewWithOptions(&scriptedRequester{}, registry, AgentOptions{})
+	state, _ := initialState(nil, nil, model.NewResponseInputText("request"))
+	state.ContextAtTaskStart = true
+	var err error
+	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countHostMessages(state.History) != 0 {
+		t.Fatal("ordinary task injected context")
+	}
+	prepare := func() {
+		t.Helper()
+		state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	state.Goal = "Ship"
+	state.ProjectInstructions = []ProjectInstruction{{Path: "AGENTS.md", Content: "new rule"}}
+	state.PersonalInstructions = "user preference"
+	prepare()
+	prefix := append([]model.InputItem(nil), state.History.Items...)
+	prepare()
+	if !reflect.DeepEqual(prefix, state.History.Items[:len(prefix)]) || countHostMessages(state.History) != 2 {
+		t.Fatal("prefix changed or reminder repeated instructions")
+	}
+	for _, text := range []string{"new rule", "user preference"} {
+		if strings.Count(string(mustMarshal(t, state.History)), text) != 1 {
+			t.Fatalf("missing or repeated %q", text)
+		}
+	}
+	tail := state.History.Items[len(state.History.Items)-1:]
+	restored := missingHostMessages(state.History.Items[:len(state.History.Items)-1], tail)
+	if len(restored) != 1 || !strings.Contains(string(mustMarshal(t, restored)), "Ship") {
+		t.Fatalf("missing guidance: %v", restored)
+	}
+	state.History = *model.NewResponseInputItems(append(restored, tail...)...)
+	prepare()
+	if countHostMessages(state.History) != 2 {
+		t.Fatal("compaction repeated snapshots")
+	}
+}
+
+func TestAppendOnlyToolDiscoveryKeepsTopLevelPrefixStable(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	web := &namedRecordingTool{name: "web_search"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(web, model.ToolCategory{Name: "web", Description: "Web"}, model.ToolPermissionNetwork, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"select","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`),
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"read","name":"read_file","arguments":"{}"}]}`),
+			subagentTextResponse("done"),
+		},
+	}
+	requester.responses[0].PromptCacheTurnState = "turn-1"
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+	result, err := agent.Start(context.Background(), "cache-tools", nil, model.NewResponseInputText("read a file"), TaskOptions{ExecutionID: "cache-tools"}, store, Options{})
+	if err != nil || result.Status != StatusCompleted {
+		t.Fatalf("run: status=%s error=%v", result.Status, err)
+	}
+	if len(requester.requests) != 3 {
+		t.Fatalf("requests=%d", len(requester.requests))
+	}
+	firstTools := toolNames(requester.requests[0].Tools)
+	for index, request := range requester.requests {
+		if got := toolNames(request.Tools); !reflect.DeepEqual(got, firstTools) {
+			t.Fatalf("request %d changed top-level tools: %v != %v", index+1, got, firstTools)
+		}
+		if request.ToolChoice == nil || request.ToolChoice.Mode == nil || *request.ToolChoice.Mode != "auto" {
+			t.Fatalf("request %d did not preserve automatic tool choice", index+1)
+		}
+	}
+	if len(requester.requests[1].Input.Items) < 2 {
+		t.Fatal("second request did not append tool discovery context")
+	}
+	if requester.requests[1].PromptCache == nil || requester.requests[1].PromptCache.TurnState != "turn-1" {
+		t.Fatalf("second request turn state = %#v", requester.requests[1].PromptCache)
+	}
+	additional, ok := requester.requests[1].Input.Items[len(requester.requests[1].Input.Items)-1].(model.InputAdditionalTools)
+	if !ok || len(additional.Tools) != 1 || additional.Tools[0].(model.FunctionTool).Name != "read_file" {
+		t.Fatalf("additional tools = %#v", requester.requests[1].Input.Items)
+	}
+	additionalCount := 0
+	for _, item := range requester.requests[2].Input.Items {
+		if _, ok := item.(model.InputAdditionalTools); ok {
+			additionalCount++
+		}
+	}
+	if additionalCount != 1 {
+		t.Fatalf("additional tool item count = %d, want 1", additionalCount)
+	}
+}
+
+func TestCategorySelectionMatchesDeclaredAliasesWithoutFallingBackToWholeCategory(t *testing.T) {
+	search := &namedRecordingTool{name: "mcp__engram__mem_search_f4b70632"}
+	memContext := &namedRecordingTool{name: "mcp__engram__mem_context_ddc4f4c7"}
+	category := model.ToolCategory{Name: "mcp:engram", Description: "Engram"}
+	metadata := model.ToolMetadata{Category: category, PermissionClass: model.ToolPermissionWorkspaceRead, ReadOnly: true}
+	registry, err := tool.NewRegistry(
+		tool.ToolRegistration{Tool: search, Metadata: metadata, Aliases: []string{"mem_search", "mcp__engram__mem_search"}},
+		tool.ToolRegistration{Tool: memContext, Metadata: metadata, Aliases: []string{"mem_context", "mcp__engram__mem_context"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"mcp:engram\",\"tools\":[\"mem_search\"]}"}]}`),
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s2","name":"select_tool_category","arguments":"{\"category\":\"mcp:engram\",\"tools\":[\"not_a_tool\"]}"}]}`),
+			subagentTextResponse("done"),
+		},
+	}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+	result, err := agent.Start(context.Background(), "alias-tools", nil, model.NewResponseInputText("search memory"), TaskOptions{ExecutionID: "alias-tools"}, store, Options{})
+	if err != nil || result.Status != StatusCompleted {
+		t.Fatalf("run: status=%s error=%v", result.Status, err)
+	}
+	additions := func(request model.ModelRequest) [][]string {
+		var names [][]string
+		for _, item := range request.Input.Items {
+			addition, ok := item.(model.InputAdditionalTools)
+			if !ok {
+				continue
+			}
+			names = append(names, toolNames(addition.Tools))
+		}
+		return names
+	}
+	if got := additions(requester.requests[1]); !reflect.DeepEqual(got, [][]string{{"mcp__engram__mem_search_f4b70632"}}) {
+		t.Fatalf("alias selection declared %v, want only the search tool", got)
+	}
+	if got := additions(requester.requests[2]); len(got) != 1 {
+		t.Fatalf("unknown tool names fell back to the whole category: %v", got)
+	}
+}
+
+func TestCategorySelectionRevealsOnlyRequestedTools(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	list := &namedRecordingTool{name: "list_dir"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(list, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\",\"tools\":[\"read_file\"]}"}]}`),
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s2","name":"select_tool_category","arguments":"{\"category\":\"files\",\"tools\":[\"list_dir\"]}"}]}`),
+			subagentTextResponse("done"),
+		},
+	}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+	result, err := agent.Start(context.Background(), "partial-tools", nil, model.NewResponseInputText("list a dir"), TaskOptions{ExecutionID: "partial-tools"}, store, Options{})
+	if err != nil || result.Status != StatusCompleted {
+		t.Fatalf("run: status=%s error=%v", result.Status, err)
+	}
+	if len(requester.requests) != 3 {
+		t.Fatalf("requests=%d", len(requester.requests))
+	}
+	additions := func(request model.ModelRequest) [][]string {
+		var names [][]string
+		for _, item := range request.Input.Items {
+			addition, ok := item.(model.InputAdditionalTools)
+			if !ok {
+				continue
+			}
+			names = append(names, toolNames(addition.Tools))
+		}
+		return names
+	}
+	if got := additions(requester.requests[1]); !reflect.DeepEqual(got, [][]string{{"read_file"}}) {
+		t.Fatalf("first selection declared %v, want only read_file", got)
+	}
+	if got := additions(requester.requests[2]); !reflect.DeepEqual(got, [][]string{{"read_file"}, {"list_dir"}}) {
+		t.Fatalf("second selection declared %v, want one addition per requested tool", got)
+	}
+	for index, request := range requester.requests {
+		if request.ToolChoice == nil || request.ToolChoice.Mode == nil || *request.ToolChoice.Mode != "auto" {
+			t.Fatalf("request %d did not keep automatic tool choice", index+1)
+		}
+	}
+}
+
+func TestAppendOnlyToolChoiceRestrictsPreviouslyAddedTools(t *testing.T) {
+	addition := model.InputAdditionalTools{Role: model.RoleDeveloper, Tools: []model.ResponseTool{
+		model.FunctionTool{Name: "old_write", Parameters: json.RawMessage(`{"type":"object"}`)},
+	}}
+	raw, err := json.Marshal(addition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []model.InputItem{addition, &addition, model.UnknownInputItem{Raw: raw}} {
+		input := model.NewResponseInputItems(item)
+		choice := appendOnlyToolChoice(input, []string{"read_file"})
+		if choice.Allowed == nil || len(choice.Allowed.Tools) != 1 || choice.Allowed.Tools[0].Name != "read_file" {
+			t.Fatalf("old tool was not restricted: %+v", choice)
+		}
+		if choice := appendOnlyToolChoice(input, nil); choice.Mode == nil || *choice.Mode != "none" {
+			t.Fatalf("old tool remains enabled with no visible tools: %+v", choice)
+		}
+	}
+}
+
+func TestCompactionRestoresAppendOnlyToolAdditions(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	agent, err := NewWithOptions(&scriptedRequester{}, registry, AgentOptions{
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := State{
+		RunID: "compact-tools", AgentID: "lead", SelectedCategories: []string{"files"},
+		AppendOnlyTools: true, PermissionOverride: string(tool.PermissionModeFullAccess),
+		History: model.ResponseInput{Items: []model.InputItem{
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("read")},
+		}},
+	}
+	request := model.ModelRequest{Input: &state.History}
+	compacted, updated, changed, err := agent.applyCompactionResult(context.Background(), state, request, "local", "threshold", CompactionResult{
+		Compacted: true, Items: state.History.Items,
+	})
+	if err != nil || !changed {
+		t.Fatalf("compaction changed=%v error=%v", changed, err)
+	}
+	if len(updated.Input.Items) != 2 {
+		t.Fatalf("compacted request items = %#v", updated.Input.Items)
+	}
+	additional, ok := compacted.History.Items[1].(model.InputAdditionalTools)
+	if !ok || len(additional.Tools) != 1 {
+		t.Fatalf("restored additions = %#v", compacted.History.Items)
+	}
+}
+
+func countHostMessages(input model.ResponseInput) int {
+	count := 0
+	for _, item := range input.Items {
+		if msg, ok := item.(model.InputMessage); ok && IsHostContextMessage(msg) {
+			count++
+		}
+	}
+	return count
+}
+
+type argumentRecordingTool struct {
+	namedRecordingTool
+	arguments string
+}
+
+func (t *argumentRecordingTool) Run(ctx context.Context, arguments json.RawMessage) tool.Result {
+	t.arguments = string(arguments)
+	return t.namedRecordingTool.Run(ctx, arguments)
+}
+
+func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	list := &namedRecordingTool{name: "list_dir"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(list, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	// No cache capabilities: this is the plain top-level tool list path used by
+	// providers such as DeepSeek.
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\",\"tools\":[\"read_file\"]}"}]}`),
+		subagentTextResponse("done"),
+	}}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "deepseek", Protocol: "responses", Model: "deepseek-flash",
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+	result, err := agent.Start(context.Background(), "subset-top-level", nil, model.NewResponseInputText("read a file"), TaskOptions{ExecutionID: "subset-top-level"}, store, Options{})
+	if err != nil || result.Status != StatusCompleted {
+		t.Fatalf("run: status=%s error=%v", result.Status, err)
+	}
+	if len(requester.requests) < 2 {
+		t.Fatalf("requests=%d", len(requester.requests))
+	}
+	names := toolNames(requester.requests[1].Tools)
+	for _, name := range names {
+		if name == "list_dir" {
+			t.Fatalf("unrequested tool was declared: %v", names)
+		}
+	}
+	found := false
+	for _, name := range names {
+		if name == "read_file" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("requested tool missing from top-level tools: %v", names)
+	}
+}
+
+func TestToolSubsetSurvivesNextTask(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	list := &namedRecordingTool{name: "list_dir"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(list, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	registry.SetPermissionMode(tool.PermissionModeFullAccess)
+	requester := &scriptedRequester{responses: []*model.Response{
+		mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\",\"tools\":[\"read_file\"]}"}]}`),
+		subagentTextResponse("done"),
+		subagentTextResponse("next"),
+	}}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "deepseek", Protocol: "responses", Model: "deepseek-flash",
+		CurrentPermissionMode: func() string { return string(tool.PermissionModeFullAccess) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+	result, err := agent.Start(context.Background(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first"}, store, Options{})
+	if err != nil || result.Final == nil {
+		t.Fatalf("first: %v", err)
+	}
+	first := *result.Final
+	if len(first.SelectedTools["files"]) == 0 {
+		t.Fatalf("subset was not recorded in the conversation state: %+v", first.ConversationState())
+	}
+	if err := store.Delete(context.Background(), "session"); err != nil {
+		t.Fatal(err)
+	}
+	result, err = agent.StartWithTranscript(context.Background(), "session", &first.History, &first.Transcript, model.NewResponseInputText("second"), TaskOptions{ExecutionID: "second", Conversation: first.ConversationState()}, store, Options{})
+	if err != nil || result.Final == nil {
+		t.Fatalf("second: %v", err)
+	}
+	if len(requester.requests) < 3 {
+		t.Fatalf("requests=%d", len(requester.requests))
+	}
+	names := toolNames(requester.requests[2].Tools)
+	for _, name := range names {
+		if name == "list_dir" {
+			t.Fatalf("second task expanded the whole category: %v", names)
+		}
+	}
+	found := false
+	for _, name := range names {
+		if name == "read_file" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("second task lost the selected tool: %v", names)
+	}
+}
+
+func TestPermissionAndPlanSwitchKeepsHistoricalPrefixAndRestrictsToolChoice(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	write := &namedRecordingTool{name: "write_file"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(write, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceWrite, false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`),
+			subagentTextResponse("task 1 done"),
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"stale_write","name":"write_file","arguments":"{}"}]}`),
+			subagentTextResponse("task 2 done"),
+			subagentTextResponse("task 3 done"),
+		},
+	}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+
+	// Task 1: full-access discovers files (read_file + write_file).
+	res1, err := agent.Start(context.Background(), "s1", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, Options{})
+	if err != nil || res1.Final == nil {
+		t.Fatalf("task 1: %v", err)
+	}
+	first := *res1.Final
+	_ = store.Delete(context.Background(), "s1")
+
+	// Task 2: tighten permission mode to read-only. Historical InputAdditionalTools prefix stays intact,
+	// ToolChoice restricts callable tools to read_file only, and calling write_file is rejected.
+	if err := registry.SetPermissionMode(tool.PermissionModeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := agent.StartWithTranscript(context.Background(), "s1", &first.History, &first.Transcript, model.NewResponseInputText("plan"), TaskOptions{
+		ExecutionID: "e2", Conversation: first.ConversationState(),
+	}, store, Options{})
+	if err != nil || res2.Final == nil {
+		t.Fatalf("task 2: %v", err)
+	}
+	if write.calls != 0 {
+		t.Fatalf("historically declared write_file ran %d times under read-only permission", write.calls)
+	}
+	req2 := requester.requests[2]
+	if req2.ToolChoice == nil || req2.ToolChoice.Allowed == nil {
+		t.Fatalf("expected Allowed tool_choice when historical additions contain forbidden tool, got %+v", req2.ToolChoice)
+	}
+	var allowedNames []string
+	for _, entry := range req2.ToolChoice.Allowed.Tools {
+		allowedNames = append(allowedNames, entry.Name)
+	}
+	if !contains(allowedNames, "read_file") || contains(allowedNames, "write_file") {
+		t.Fatalf("read-only ToolChoice.Allowed = %v, want read_file only", allowedNames)
+	}
+	// Historical InputAdditionalTools item from Task 1 must still be present in Task 2 request.
+	addCount2 := 0
+	for _, item := range req2.Input.Items {
+		if _, ok := item.(model.InputAdditionalTools); ok {
+			addCount2++
+		}
+	}
+	if addCount2 != 1 {
+		t.Fatalf("task 2 additional_tools count = %d, want 1 (preserved prefix)", addCount2)
+	}
+
+	// Task 3: restore full-access; write_file must not be re-declared in InputAdditionalTools.
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	second := *res2.Final
+	_ = store.Delete(context.Background(), "s1")
+	res3, err := agent.StartWithTranscript(context.Background(), "s1", &second.History, &second.Transcript, model.NewResponseInputText("implement"), TaskOptions{
+		ExecutionID: "e3", Conversation: second.ConversationState(),
+	}, store, Options{})
+	if err != nil || res3.Final == nil {
+		t.Fatalf("task 3: %v", err)
+	}
+	req3 := requester.requests[4]
+	addCount3 := 0
+	for _, item := range req3.Input.Items {
+		if _, ok := item.(model.InputAdditionalTools); ok {
+			addCount3++
+		}
+	}
+	if addCount3 != 1 {
+		t.Fatalf("task 3 re-declared historical tools: additional_tools count = %d, want 1", addCount3)
+	}
+}
+
+func TestExtensionTurnSwitchPreservesToolCatalogAndCachePrefix(t *testing.T) {
+	read := &namedRecordingTool{name: "read_file"}
+	write := &namedRecordingTool{name: "write_file"}
+	registry, err := tool.NewRegistry(
+		toolRegistration(read, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(write, model.ToolCategory{Name: "files", Description: "Files"}, model.ToolPermissionWorkspaceWrite, false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	if err := registry.SetPermissionMode(tool.PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	requester := &scriptedRequester{
+		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
+		responses: []*model.Response{
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`),
+			subagentTextResponse("normal done"),
+			subagentTextResponse("plan done"),
+			subagentTextResponse("implement done"),
+		},
+	}
+	agent, err := NewWithOptions(requester, registry, AgentOptions{
+		Provider: "openai", Protocol: "responses", Model: "gpt-test",
+		CurrentPermissionMode: func() string { return string(registry.PermissionMode()) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := newTestStore()
+
+	res1, err := agent.Start(context.Background(), "plan-cache", nil, model.NewResponseInputText("discover"), TaskOptions{ExecutionID: "e1"}, store, Options{})
+	if err != nil || res1.Final == nil {
+		t.Fatalf("task 1: %v", err)
+	}
+	_ = store.Delete(context.Background(), "plan-cache")
+	res2, err := agent.StartWithTranscript(context.Background(), "plan-cache", &res1.Final.History, &res1.Final.Transcript, model.NewResponseInputText("plan"), TaskOptions{
+		ExecutionID: "e2", Extensions: map[string]json.RawMessage{"test.workflow": json.RawMessage(`{"active":true}`)}, Conversation: res1.Final.ConversationState(),
+	}, store, Options{})
+	if err != nil || res2.Final == nil {
+		t.Fatalf("task 2: %v", err)
+	}
+	_ = store.Delete(context.Background(), "plan-cache")
+	res3, err := agent.StartWithTranscript(context.Background(), "plan-cache", &res2.Final.History, &res2.Final.Transcript, model.NewResponseInputText("implement"), TaskOptions{
+		ExecutionID: "e3", Conversation: res2.Final.ConversationState(),
+	}, store, Options{})
+	if err != nil || res3.Final == nil {
+		t.Fatalf("task 3: %v", err)
+	}
+	if (requester.requests[2].ToolChoice != nil && requester.requests[2].ToolChoice.Allowed != nil) ||
+		(requester.requests[3].ToolChoice != nil && requester.requests[3].ToolChoice.Allowed != nil) ||
+		!reflect.DeepEqual(requester.requests[1].ToolChoice, requester.requests[2].ToolChoice) ||
+		!reflect.DeepEqual(requester.requests[2].ToolChoice, requester.requests[3].ToolChoice) {
+		t.Fatalf("Extension turn switch unexpectedly narrowed ToolChoice: initial=%+v switch=%+v final=%+v", requester.requests[1].ToolChoice, requester.requests[2].ToolChoice, requester.requests[3].ToolChoice)
+	}
+	if !reflect.DeepEqual(requester.requests[1].Tools, requester.requests[2].Tools) || !reflect.DeepEqual(requester.requests[2].Tools, requester.requests[3].Tools) {
+		t.Fatal("extension turn switch mutated top-level tool catalog")
+	}
+}

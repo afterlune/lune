@@ -2,14 +2,5 @@ go 1.27.5
 
 use (
 	.
-	./core
-	./adapters/model
-	./adapters/storage/sqlite
-	./ext/coding
-	./ext/mcp
-	./ext/rpc
-	./ext/sandbox
-	./ext/subagent
-	./ext/workflow
-	./preset/coding
+	./app
 )

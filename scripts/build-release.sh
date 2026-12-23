@@ -51,8 +51,8 @@ for target in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64; d
   archive="lune-$version-$target"
   staging="$stage_root/$archive"
   mkdir -p -- "$staging"
-  go build -trimpath -tags lune_web -ldflags='-s -w' -o "$staging/lune$suffix" ./cmd
-  go build -trimpath -ldflags='-s -w' -o "$staging/lune-sandbox$suffix" github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox
+  go build -trimpath -tags lune_web -ldflags='-s -w' -o "$staging/lune$suffix" ./app/cmd
+  go build -trimpath -ldflags='-s -w' -o "$staging/lune-sandbox$suffix" github.com/afterlune/lune/app/extensions/sandbox/cmd/lune-sandbox
   (
     cd -- "$engram_module_directory"
     GOWORK=off GOOS="$GOOS" GOARCH="$GOARCH" CGO_ENABLED=0 \

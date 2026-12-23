@@ -46,10 +46,10 @@ try {
 	$engramBuildVersion = $engramVersion
 	if ($engramBuildVersion.StartsWith('v')) { $engramBuildVersion = $engramBuildVersion.Substring(1) }
 	$engramLdflags = "$ldflags -X main.version=$engramBuildVersion"
-	& go build -trimpath -ldflags $ldflags -o $helperPath github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox
+	& go build -trimpath -ldflags $ldflags -o $helperPath github.com/afterlune/lune/app/extensions/sandbox/cmd/lune-sandbox
 	if ($LASTEXITCODE -ne 0) { throw 'Could not build lune-sandbox.' }
 
-	& go build -trimpath @webTags -ldflags $ldflags -o $appPath ./cmd
+	& go build -trimpath @webTags -ldflags $ldflags -o $appPath ./app/cmd
 	if ($LASTEXITCODE -ne 0) { throw 'Could not build lune.' }
 
 	$env:GOWORK = 'off'
@@ -87,10 +87,10 @@ try {
 		$targetDirectory = Join-Path $linuxOutputDirectory "linux-$linuxArchitecture"
 		New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null
 
-		& go build -trimpath -ldflags $ldflags -o (Join-Path $targetDirectory 'lune-sandbox') github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox
+		& go build -trimpath -ldflags $ldflags -o (Join-Path $targetDirectory 'lune-sandbox') github.com/afterlune/lune/app/extensions/sandbox/cmd/lune-sandbox
 		if ($LASTEXITCODE -ne 0) { throw "Could not build Linux lune-sandbox ($linuxArchitecture)." }
 
-		& go build -trimpath @webTags -ldflags $ldflags -o (Join-Path $targetDirectory 'lune') ./cmd
+		& go build -trimpath @webTags -ldflags $ldflags -o (Join-Path $targetDirectory 'lune') ./app/cmd
 		if ($LASTEXITCODE -ne 0) { throw "Could not build Linux lune ($linuxArchitecture)." }
 	}
 

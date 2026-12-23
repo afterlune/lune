@@ -19,8 +19,8 @@ if (!['win32', 'linux'].includes(target)) {
 mkdirSync(outputDirectory, { recursive: true })
 
 for (const [cwd, packagePath, filename] of [
-  [resolve(repositoryRoot, 'ext/rpc'), './cmd/lune-core', `lune-core${suffix}`],
-  [resolve(repositoryRoot, 'ext/sandbox'), './cmd/lune-sandbox', `lune-sandbox${suffix}`],
+  [resolve(repositoryRoot, 'app/extensions/rpc'), './cmd/lune-core', `lune-core${suffix}`],
+  [resolve(repositoryRoot, 'app/extensions/sandbox'), './cmd/lune-sandbox', `lune-sandbox${suffix}`],
 ]) {
   const outputPath = resolve(outputDirectory, filename)
   const result = spawnSync(process.env.GO || 'go', ['build', '-trimpath', '-o', outputPath, packagePath], {
@@ -34,13 +34,13 @@ for (const [cwd, packagePath, filename] of [
 
 {
   const ptyOutputPath = resolve(outputDirectory, `lune-pty${suffix}`)
-  const result = spawnSync(process.env.GO || 'go', ['build', '-trimpath', '-o', ptyOutputPath, './cmd/lune-pty'], {
+  const result = spawnSync(process.env.GO || 'go', ['build', '-trimpath', '-o', ptyOutputPath, './app/cmd/lune-pty'], {
     cwd: repositoryRoot,
     stdio: 'inherit',
     env: { ...process.env, GOOS: goos, GOARCH: 'amd64', CGO_ENABLED: '0', GOWORK: workspaceFile },
   })
   if (result.error) throw result.error
-  if (result.status !== 0) throw new Error('Could not build ./cmd/lune-pty.')
+  if (result.status !== 0) throw new Error('Could not build ./app/cmd/lune-pty.')
 }
 
 console.log(`Built lune-core, lune-sandbox, and lune-pty for ${target} x64 in ${outputDirectory} from this checkout`)

@@ -10,12 +10,12 @@ FROM golang:1.27.5-bookworm AS build
 
 WORKDIR /src
 COPY . .
-COPY --from=web-build /src/internal/app/webdist ./internal/app/webdist
+COPY --from=web-build /src/app/internal/app/webdist ./app/internal/app/webdist
 RUN set -eu; \
-    CGO_ENABLED=0 go build -trimpath -o /out/lune-sandbox github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox; \
-    CGO_ENABLED=0 go build -trimpath -o /out/lune ./cmd; \
-    CGO_ENABLED=0 go build -tags lune_web -trimpath -o /out/lune-web ./cmd; \
-    CGO_ENABLED=0 go build -trimpath -o /out/lune-a2a-proxy ./cmd/a2a-proxy; \
+    CGO_ENABLED=0 go build -trimpath -o /out/lune-sandbox github.com/afterlune/lune/app/extensions/sandbox/cmd/lune-sandbox; \
+    CGO_ENABLED=0 go build -trimpath -o /out/lune ./app/cmd; \
+    CGO_ENABLED=0 go build -tags lune_web -trimpath -o /out/lune-web ./app/cmd; \
+    CGO_ENABLED=0 go build -trimpath -o /out/lune-a2a-proxy ./app/cmd/a2a-proxy; \
     engram_version=$(tr -d '[:space:]' < scripts/engram.version); \
     engram_build_version=${engram_version#v}; \
     engram_dir=$(GOWORK=off go list -m -f '{{.Dir}}' "github.com/Gentleman-Programming/engram/v3@${engram_version}"); \

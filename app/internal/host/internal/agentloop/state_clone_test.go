@@ -1,0 +1,200 @@
+package agentloop
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/afterlune/lune/app/internal/host/internal/model"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+)
+
+func TestCloneStateDeepCopiesMutableData(t *testing.T) {
+	failure := publicmodel.Failure{Category: publicmodel.ErrorAuthentication}
+	strict := true
+	resumeAt := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	state := State{
+		ModelFailure: &failure,
+		ResponseText: &model.ResponseText{
+			Format: model.ResponseTextFormat{
+				Type:   model.TextFormatJSONSchema,
+				Name:   "payload",
+				Schema: json.RawMessage(`{"type":"object"}`),
+				Strict: &strict,
+			},
+		},
+		AllowedTools: []string{"read_file"},
+		PendingExternalWait: &PendingExternalWait{
+			WaitID:   "w1",
+			CallID:   "c1",
+			Tool:     "wait_tool",
+			ResumeAt: &resumeAt,
+			Metadata: json.RawMessage(`{"step":1}`),
+		},
+		ExternalWaitResult: &ExternalWaitResponse{
+			WaitID: "w1",
+			ModelOutput: func() *model.ToolOutput {
+				out := model.NewToolOutputParts(model.InputText{Text: "done"})
+				return &out
+			}(),
+		},
+		History: *model.NewResponseInputItems(
+			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageContentParts(
+				model.UnknownContentPart{Raw: json.RawMessage(`{"type":"future_input","payload":{"value":1}}`)},
+				model.OutputText{Text: "visible", Annotations: []json.RawMessage{json.RawMessage(`{"kind":"source"}`)}},
+			)},
+			model.InputFunctionCallOutput{
+				CallID:         "call-1",
+				Output:         model.NewToolOutputParts(model.InputImage{FileID: "image-1"}),
+				TranscriptOnly: []model.ContentPart{model.InputText{Text: "transcript only"}},
+			},
+			model.UnknownInputItem{Raw: json.RawMessage(`{"type":"future_item","payload":2}`)},
+		),
+		FinalResponse: &model.ModelResponse{Output: []model.ResponseOutputItem{
+			model.OutputMessage{Content: []model.OutputContentPart{
+				model.OutputText{Text: "answer", Annotations: []json.RawMessage{json.RawMessage(`{"kind":"citation"}`)}},
+				model.UnknownOutputContentPart{Raw: json.RawMessage(`{"type":"future_part"}`)},
+			}},
+			model.UnknownOutputItem{Raw: json.RawMessage(`{"type":"future_output"}`)},
+		}},
+		TaskInput: json.RawMessage(`{"task":"work"}`),
+	}
+	state.History.Items[1].(model.InputFunctionCallOutput).TranscriptOnly[0] = model.InputText{Text: "transcript only"}
+
+	clone, err := cloneState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonClone, err := cloneJSON(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloneJSON, err := json.Marshal(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonCloneJSON, err := json.Marshal(jsonClone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(cloneJSON, jsonCloneJSON) {
+		t.Fatalf("clone JSON differs from checkpoint clone:\n%s\n%s", cloneJSON, jsonCloneJSON)
+	}
+	clone.History.Items[0].(model.InputMessage).Content.Parts[0].(model.UnknownContentPart).Raw[30] = 'x'
+	clone.History.Items[0].(model.InputMessage).Content.Parts[1].(model.OutputText).Annotations[0][9] = 'x'
+	clone.History.Items[1].(model.InputFunctionCallOutput).TranscriptOnly[0] = model.InputText{Text: "changed"}
+	clone.History.Items[2].(model.UnknownInputItem).Raw[20] = 'x'
+	clone.FinalResponse.Output[0].(model.OutputMessage).Content[0].(model.OutputText).Annotations[0][9] = 'x'
+	clone.FinalResponse.Output[0].(model.OutputMessage).Content[1].(model.UnknownOutputContentPart).Raw[15] = 'x'
+	clone.FinalResponse.Output[1].(model.UnknownOutputItem).Raw[15] = 'x'
+	clone.TaskInput[9] = 'x'
+	clone.ModelFailure.Category = "changed"
+	clone.ResponseText.Format.Schema[2] = 'X'
+	*clone.ResponseText.Format.Strict = false
+	clone.AllowedTools[0] = "changed"
+	*clone.PendingExternalWait.ResumeAt = clone.PendingExternalWait.ResumeAt.Add(time.Hour)
+	clone.PendingExternalWait.Metadata[2] = 'X'
+	clone.ExternalWaitResult.ModelOutput.Parts[0] = model.InputText{Text: "changed"}
+
+	if state.History.Items[0].(model.InputMessage).Content.Parts[0].(model.UnknownContentPart).Raw[30] == 'x' || state.History.Items[0].(model.InputMessage).Content.Parts[1].(model.OutputText).Annotations[0][9] == 'x' {
+		t.Error("input message content was shared with the clone")
+	}
+	if state.History.Items[1].(model.InputFunctionCallOutput).TranscriptOnly[0].(model.InputText).Text != "transcript only" {
+		t.Error("transcript-only content was shared with the clone")
+	}
+	if state.History.Items[2].(model.UnknownInputItem).Raw[20] == 'x' {
+		t.Error("unknown input item was shared with the clone")
+	}
+	if state.FinalResponse.Output[0].(model.OutputMessage).Content[0].(model.OutputText).Annotations[0][9] == 'x' || state.FinalResponse.Output[0].(model.OutputMessage).Content[1].(model.UnknownOutputContentPart).Raw[15] == 'x' || state.FinalResponse.Output[1].(model.UnknownOutputItem).Raw[15] == 'x' {
+		t.Error("response output was shared with the clone")
+	}
+	if string(state.TaskInput) != `{"task":"work"}` || state.ModelFailure.Category == "changed" {
+		t.Error("state metadata was shared with the clone")
+	}
+	if string(state.ResponseText.Format.Schema) != `{"type":"object"}` || !*state.ResponseText.Format.Strict {
+		t.Error("response text was shared with the clone")
+	}
+	if state.AllowedTools[0] != "read_file" {
+		t.Error("allowed tools was shared with the clone")
+	}
+	if !state.PendingExternalWait.ResumeAt.Equal(resumeAt) || string(state.PendingExternalWait.Metadata) != `{"step":1}` {
+		t.Error("pending external wait was shared with the clone")
+	}
+	if state.ExternalWaitResult.ModelOutput.Parts[0].(model.InputText).Text != "done" {
+		t.Error("external wait result was shared with the clone")
+	}
+}
+
+func TestCloneStateRejectsInvalidSerializedFields(t *testing.T) {
+	if _, err := cloneState(State{TaskInput: json.RawMessage("not-json")}); err == nil {
+		t.Fatal("cloneState accepted invalid task input JSON")
+	}
+	if _, err := cloneState(State{History: model.ResponseInput{Text: new(string), Items: []model.InputItem{}}}); err == nil {
+		t.Fatal("cloneState accepted invalid history shape")
+	}
+	if _, err := cloneState(State{PendingExternalWait: &PendingExternalWait{Metadata: json.RawMessage("not-json")}}); err == nil {
+		t.Fatal("cloneState accepted invalid pending external wait metadata JSON")
+	}
+}
+
+func TestCloneStateCopiesPointerModelItems(t *testing.T) {
+	inputMessage := &model.InputMessage{
+		Role:    model.RoleUser,
+		Content: model.NewMessageContentParts(&model.InputText{Text: "input"}),
+	}
+	inputCall := &model.InputFunctionCall{CallID: "call-1", Name: "read_file", Arguments: `{}`}
+	toolOutput := &model.InputFunctionCallOutput{
+		CallID:         "call-1",
+		Output:         model.NewToolOutputText("tool output"),
+		TranscriptOnly: []model.ContentPart{&model.InputText{Text: "transcript"}},
+	}
+	responseCall := &model.OutputFunctionCall{CallID: "call-2", Name: "write_file", Arguments: `{}`}
+	state := State{
+		History:       *model.NewResponseInputItems(inputMessage, inputCall, toolOutput),
+		FinalResponse: &model.ModelResponse{Output: []model.ResponseOutputItem{responseCall}},
+	}
+	clone, err := cloneState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone.History.Items[0].(*model.InputMessage).Content.Parts[0].(*model.InputText).Text = "changed input"
+	clone.History.Items[1].(*model.InputFunctionCall).Name = "changed tool"
+	clone.History.Items[2].(*model.InputFunctionCallOutput).TranscriptOnly[0].(*model.InputText).Text = "changed transcript"
+	clone.FinalResponse.Output[0].(*model.OutputFunctionCall).Name = "changed response"
+	if inputMessage.Content.Parts[0].(*model.InputText).Text != "input" || inputCall.Name != "read_file" || toolOutput.TranscriptOnly[0].(*model.InputText).Text != "transcript" || responseCall.Name != "write_file" {
+		t.Fatal("pointer model items were shared with the clone")
+	}
+}
+
+func TestCloneStatePreservesNilUnionItemsAsUnknownItems(t *testing.T) {
+	state := State{
+		History:       *model.NewResponseInputItems(nil),
+		FinalResponse: &model.ModelResponse{Output: []model.ResponseOutputItem{nil}},
+	}
+	clone, err := cloneState(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := clone.History.Items[0].(model.UnknownInputItem); !ok {
+		t.Fatalf("nil input item cloned as %T, want UnknownInputItem", clone.History.Items[0])
+	}
+	if _, ok := clone.FinalResponse.Output[0].(model.UnknownOutputItem); !ok {
+		t.Fatalf("nil response item cloned as %T, want UnknownOutputItem", clone.FinalResponse.Output[0])
+	}
+	jsonClone, err := cloneJSON(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(jsonClone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clonedEncoded, err := json.Marshal(clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(encoded, clonedEncoded) {
+		t.Fatalf("nil item clone JSON differs from JSON clone:\n%s\n%s", clonedEncoded, encoded)
+	}
+}

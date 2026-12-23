@@ -25,10 +25,10 @@ podman run --rm \
 	--env LUNE_PODMAN_WORKSPACE_TEST=1 \
 	"$image" \
 	/bin/sh -ec '
-		cd /src/adapters/storage/sqlite
+		cd /src/app/adapters/storage/sqlite
 		/opt/go-toolchain/bin/go test -mod=readonly -count=1 -run "^TestWorkspaceCoordinator" .
-		cd /src/ext/coding/workspace
+		cd /src/app/extensions/coding/workspace
 		/opt/go-toolchain/bin/go test -mod=readonly -count=1 .
-		cd /src/ext/coding/tools
+		cd /src/app/extensions/coding/tools
 		/opt/go-toolchain/bin/go test -mod=readonly -count=1 -run "^TestWorkspaceRootRebind" .
 	'

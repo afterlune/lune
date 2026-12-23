@@ -1,0 +1,112 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"reflect"
+
+	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
+	"github.com/afterlune/lune/app/internal/host/internal/model"
+)
+
+// ConfigReloadResult reports whether ReloadProjectConfig applied immediately.
+type ConfigReloadResult struct {
+	Reloaded bool `json:"reloaded"`
+}
+
+// ReloadProjectConfig validates and atomically swaps model, runtime,
+// attachment, extension config, and instruction settings without closing
+// sessions or RPC connections. Running and paused turns retain their
+// checkpointed snapshot.
+func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectconfig.ProjectConfig, personalInstructions string) (ConfigReloadResult, error) {
+	if c == nil || ctx == nil {
+		return ConfigReloadResult{}, errors.New("core and context are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return ConfigReloadResult{}, err
+	}
+	c.mu.RLock()
+	closed := c.closed || c.closing
+	c.mu.RUnlock()
+	if closed {
+		return ConfigReloadResult{}, errors.New("core is closed")
+	}
+
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+
+	c.mu.RLock()
+	closed = c.closed || c.closing
+	c.mu.RUnlock()
+	if closed {
+		return ConfigReloadResult{}, errors.New("core is closed")
+	}
+
+	prev := c.currentConfig()
+	if prev == nil {
+		return ConfigReloadResult{}, errors.New("core configuration snapshot is unavailable")
+	}
+
+	resolvedProject, err := projectconfig.LoadRegistered(prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, prev.extensionValidators)
+	if err != nil {
+		return ConfigReloadResult{}, err
+	}
+	nextModelConfig := resolvedProject.ModelConfig()
+	models, err := model.NewProviderCatalogWithHostProviders(nextModelConfig, prev.modelProviders, prev.protocolAdapters)
+	if err != nil {
+		return ConfigReloadResult{}, err
+	}
+
+	executionDefaults := prev.hostExecution
+	nextTaskDefaults := taskSettings{
+		ContextWindow:        resolvedProject.Runtime.ContextWindow,
+		ReserveOutputTokens:  resolvedProject.Runtime.ReserveOutputTokens,
+		AutoCompact:          resolvedProject.Runtime.AutoCompact,
+		AutoCompactThreshold: resolvedProject.Runtime.AutoCompactThreshold,
+	}
+	nextExtensions := projectconfig.CloneExtensions(resolvedProject.Extensions)
+	configChanged := !reflect.DeepEqual(prev.resolvedModelConfig, nextModelConfig) ||
+		prev.taskDefaults != nextTaskDefaults ||
+		prev.executionDefaults != executionDefaults ||
+		prev.runtimeConfig != resolvedProject.Runtime ||
+		prev.personalInstructions != personalInstructions ||
+		prev.attachmentLimits != resolvedProject.Attachments ||
+		!reflect.DeepEqual(prev.extensionConfigs, nextExtensions)
+
+	next := &runtimeSnapshot{
+		models:               models,
+		attachmentLimits:     resolvedProject.Attachments,
+		runtimeConfig:        resolvedProject.Runtime,
+		extensionConfigs:     nextExtensions,
+		extensionValidators:  prev.extensionValidators,
+		taskDefaults:         nextTaskDefaults,
+		executionDefaults:    executionDefaults,
+		personalInstructions: personalInstructions,
+		modelConfig:          prev.modelConfig,
+		resolvedModelConfig:  nextModelConfig,
+		modelProviders:       prev.modelProviders,
+		protocolAdapters:     prev.protocolAdapters,
+		maxParallelAgents:    prev.maxParallelAgents,
+		hostExecution:        prev.hostExecution,
+	}
+
+	if configChanged {
+		c.callbackLimiter.SetLimit(models.ParallelLimit())
+		c.configState.Store(next)
+		c.publishLiveAll(Event{Kind: EventConfigReloaded})
+	}
+	return ConfigReloadResult{Reloaded: true}, nil
+}
+
+func (c *Core) setAttachmentLimitsForTest(limits projectconfig.AttachmentLimits) {
+	c.configMu.Lock()
+	defer c.configMu.Unlock()
+	prev := c.currentConfig()
+	if prev == nil {
+		c.configState.Store(&runtimeSnapshot{attachmentLimits: limits})
+		return
+	}
+	cloned := *prev
+	cloned.attachmentLimits = limits
+	c.configState.Store(&cloned)
+}

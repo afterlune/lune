@@ -23,13 +23,13 @@ jobs:
             go.work.sum
             '**/go.sum'
       - if: runner.os == 'Linux' || runner.os == 'macOS'
-        run: go vet ./...
+        run: go vet ./... ./app/...
       - if: runner.os == 'Windows'
-        run: go vet -unsafeptr=false ./...
-      - run: go test -trimpath -count=1 ./...
+        run: go vet -unsafeptr=false ./... ./app/...
+      - run: go test -trimpath -count=1 ./... ./app/...
       - name: Race detector
         if: runner.os != 'Windows'
-        run: go test -race -trimpath -count=1 ./...
+        run: go test -race -trimpath -count=1 ./... ./app/...
       - name: Verify installed Lune
         # Before publishing a Windows amd64 installer, run this smoke check on a Windows 11 x64 host
         # (python scripts/smoke-lune.py <lune.exe>) and confirm sandboxed offline Go compilation passes there.
@@ -38,8 +38,8 @@ jobs:
           EXE_SUFFIX: ${{ runner.os == 'Windows' && '.exe' || '' }}
         run: |
           smoke_dir=$(mktemp -d)
-          go build -trimpath -o "$smoke_dir/lune$EXE_SUFFIX" ./cmd
-          go build -trimpath -o "$smoke_dir/lune-sandbox$EXE_SUFFIX" github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox
+          go build -trimpath -o "$smoke_dir/lune$EXE_SUFFIX" ./app/cmd
+          go build -trimpath -o "$smoke_dir/lune-sandbox$EXE_SUFFIX" github.com/afterlune/lune/app/extensions/sandbox/cmd/lune-sandbox
           py=python
           if command -v python3 >/dev/null 2>&1; then
             py=python3

@@ -64,16 +64,16 @@ if [[ "${LUNE_EMBED_WEB:-}" == 1 ]]; then
 fi
 
 printf 'Building local Linux lune, lune-sandbox, and Engram %s...\n' "${engram_version}"
-"${go_binary}" build -trimpath -ldflags="-s -w" -o "${output_directory}/lune-sandbox" github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox
-"${go_binary}" build -trimpath "${web_tags[@]}" -ldflags="-s -w" -o "${output_directory}/lune" ./cmd
+"${go_binary}" build -trimpath -ldflags="-s -w" -o "${output_directory}/lune-sandbox" github.com/afterlune/lune/app/extensions/sandbox/cmd/lune-sandbox
+"${go_binary}" build -trimpath "${web_tags[@]}" -ldflags="-s -w" -o "${output_directory}/lune" ./app/cmd
 build_engram "${output_directory}" '' ''
 
 for architecture in amd64 arm64; do
 	target_directory="${output_directory}/linux-${architecture}"
 	mkdir -p "${target_directory}"
 	printf 'Building Linux %s lune, lune-sandbox, and Engram %s...\n' "${architecture}" "${engram_version}"
-	GOOS=linux GOARCH="${architecture}" CGO_ENABLED=0 "${go_binary}" build -trimpath -ldflags="-s -w" -o "${target_directory}/lune-sandbox" github.com/afterlune/lune/ext/sandbox/cmd/lune-sandbox
-	GOOS=linux GOARCH="${architecture}" CGO_ENABLED=0 "${go_binary}" build -trimpath "${web_tags[@]}" -ldflags="-s -w" -o "${target_directory}/lune" ./cmd
+	GOOS=linux GOARCH="${architecture}" CGO_ENABLED=0 "${go_binary}" build -trimpath -ldflags="-s -w" -o "${target_directory}/lune-sandbox" github.com/afterlune/lune/app/extensions/sandbox/cmd/lune-sandbox
+	GOOS=linux GOARCH="${architecture}" CGO_ENABLED=0 "${go_binary}" build -trimpath "${web_tags[@]}" -ldflags="-s -w" -o "${target_directory}/lune" ./app/cmd
 	build_engram "${target_directory}" linux "${architecture}"
 done
 

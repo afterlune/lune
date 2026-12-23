@@ -16,7 +16,7 @@ Open the project in the Web workspace to browse conversations and read the file 
 
 Lune is a coding agent that can read and edit files and run commands in your project. When a tool needs approval, you can close Lune and come back to the same request later.
 
-The same runtime runs as a terminal app (TUI and line CLI), a browser workspace, a desktop app, an A2A service, and an embeddable Go runtime in `core`.
+The same runtime runs as a terminal app (TUI and line CLI), a browser workspace, a desktop app, an A2A service, and an embeddable Go runtime in the root Go package.
 
 ## Install
 
@@ -36,9 +36,9 @@ Open a new terminal after installation; on Linux and macOS the script installs i
 
 ## Configure
 
-Connect a ChatGPT plan or OpenRouter account on first launch, or set a provider and API key in `~/.lune/config.json` (`%USERPROFILE%\.lune\config.json` on Windows). Project settings and model profiles live in the workspace `config.json`; [core/config.example.json](core/config.example.json) is the complete reference. Sessions and workspace state live under `~/.lune/workspaces/` (grouped by workspace).
+Connect a ChatGPT plan or OpenRouter account on first launch, or set a provider and API key in `~/.lune/config.json` (`%USERPROFILE%\.lune\config.json` on Windows). Project settings and model profiles live in the workspace `config.json`; [config.example.json](config.example.json) is the complete reference. Sessions and workspace state live under `~/.lune/workspaces/` (grouped by workspace).
 
-Builds use the Go version in `go.mod` (1.27.5). `core` is a minimal microkernel using only the Go standard library; model adapters (`adapters/model`), storage backends (`adapters/storage/sqlite`), coding/sandbox/MCP/workflow/subagent extensions (`ext/*`), and the coding preset (`preset/coding`) live in layered workspace modules.
+The Go workspace includes the library and the application.
 
 ## Resume a session
 
@@ -50,23 +50,9 @@ Use `lune resume --all` to start in the all-directory view. In the line CLI, use
 
 Built-in readers can access files readable by the current OS user, including SSH keys and OAuth tokens. Read-only mode prevents writes but cannot keep secrets out of model requests. This applies to interactive, unattended, remote and embedded use. Run untrusted workloads under a dedicated OS account or container with only the required files.
 
-## Use Core from Go
+## Go library
 
-Lune Core brings the same agent runtime to your Go program. Add `github.com/afterlune/lune/core` to your module and keep your model settings in the project's [config.json](core/config.example.json).
-
-```go
-agent, err := core.New(core.Config{Workspace: "."})
-if err != nil {
-	log.Fatal(err)
-}
-defer agent.Close(ctx)
-
-session, err := agent.CreateSession(ctx, nil)
-input, err := core.NewTaskInput("Read README.md and tell me where to start.")
-result, err := agent.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input})
-```
-
-See [core/README.md](core/README.md) for the module guide and approval-recovery demo, [core/docs/runtime-protocol-v1.md](core/docs/runtime-protocol-v1.md) for non-Go clients, and [core/examples](core/examples) for runnable hosts.
+The root package `github.com/afterlune/lune` provides the execution loop and checkpoint contracts using only the Go standard library. The application and its model, database and operating-system integrations live in the separate `app` module. Remote clients use the [runtime protocol](app/internal/host/docs/runtime-protocol-v1.md).
 
 ## Contributing
 

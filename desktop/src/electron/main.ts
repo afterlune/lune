@@ -120,7 +120,7 @@ function ptyExecutable(): string {
     resolve(currentDirectory, '../../../bin', `lune-pty${suffix}`),
   ].filter((value): value is string => Boolean(value))
   const binary = candidates.find(existsSync)
-  if (!binary) throw new Error('lune-pty was not found. Build it with `npm run build:core` or `go build -o bin/lune-pty ./cmd/lune-pty`.')
+  if (!binary) throw new Error('lune-pty was not found. Build it with `npm run build:core` or `go build -o bin/lune-pty ./app/cmd/lune-pty`.')
   return binary
 }
 

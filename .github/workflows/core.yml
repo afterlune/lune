@@ -17,35 +17,26 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        working-directory: core
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
-          go-version-file: core/go.mod
-          cache-dependency-path: core/go.mod
-      - name: Run copied agent offline
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+      - name: Run copied library offline
         if: runner.os == 'Linux'
         run: |
           dir=$(mktemp -d)
-          cp -R agent "$dir/agent"
-          sed -i 's|github.com/afterlune/lune/core/agent|example.org/custom/agent|g' "$dir"/agent/*_test.go
+          cp *.go "$dir/"
+          sed -i 's|github.com/afterlune/lune|example.org/custom|g' "$dir"/*_test.go
           cd "$dir"
-          export GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOMODCACHE="$dir/modules"
+          export GOPROXY=off GOTOOLCHAIN=local GOMODCACHE="$dir/modules"
           go mod init example.org/custom
           go test -count=1 ./...
       - run: go vet ./...
+      - run: go test -trimpath ./... -count=1
       - name: Verify approval recovery across restarts
-        shell: bash
-        run: go run -trimpath ./examples/approval-restart
-      - run: go test -trimpath ./... -count=1 -p 1
-      - name: Race detector
-        if: runner.os != 'Windows'
-        run: go test -race -trimpath ./... -count=1 -p 1
-      - name: Race-check runtime and tool lifecycle
-        if: runner.os == 'Linux'
-        run: go test -race -trimpath -p 1 ./internal/runtime ./internal/tool ./internal/agentloop ./storage/memory
+        working-directory: app
+        run: go run -trimpath ./internal/host/examples/approval-restart
       - name: Scan Go vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

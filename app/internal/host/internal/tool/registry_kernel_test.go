@@ -1,0 +1,496 @@
+package tool
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/internal/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
+)
+
+type kernelStubTool struct {
+	name        string
+	desc        string
+	schema      string
+	run         func(context.Context, json.RawMessage) Result
+	prepareAuth func(context.Context, json.RawMessage, string, bool) (publictool.AuthorizationPrep, error)
+	normalize   func(json.RawMessage, string) json.RawMessage
+	streamRead  bool
+	owns        func(context.Context, json.RawMessage) bool
+}
+
+func (k kernelStubTool) Definition() model.FunctionTool {
+	parameters := k.schema
+	if parameters == "" {
+		parameters = `{"type":"object","properties":{},"additionalProperties":true}`
+	}
+	return model.FunctionTool{
+		Name:        k.name,
+		Description: k.desc,
+		Parameters:  json.RawMessage(parameters),
+	}
+}
+
+func (k kernelStubTool) Run(ctx context.Context, args json.RawMessage) Result {
+	if k.run != nil {
+		return k.run(ctx, args)
+	}
+	return Result{Output: k.desc}
+}
+
+func (k kernelStubTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, mode string, restricted bool) (publictool.AuthorizationPrep, error) {
+	if k.prepareAuth != nil {
+		return k.prepareAuth(ctx, args, mode, restricted)
+	}
+	return publictool.AuthorizationPrep{}, nil
+}
+
+func (k kernelStubTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
+	return ctx, nil
+}
+
+func (k kernelStubTool) NormalizeApprovalArguments(args json.RawMessage, fingerprint string) json.RawMessage {
+	if k.normalize != nil {
+		return k.normalize(args, fingerprint)
+	}
+	return args
+}
+
+func (k kernelStubTool) ValidStreamRead(json.RawMessage) bool { return k.streamRead }
+
+func (k kernelStubTool) OwnsCall(ctx context.Context, args json.RawMessage) bool {
+	return k.owns != nil && k.owns(ctx, args)
+}
+
+func TestKernelRegistryOverrideAndAtomicRestore(t *testing.T) {
+	defaultTool := kernelStubTool{name: "echo", desc: "default echo"}
+	reg, err := NewRegistry(ToolRegistration{
+		Tool: defaultTool,
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "demo", Description: "Demo tools."},
+			PermissionClass: model.ToolPermissionWorkspaceRead,
+			ReadOnly:        true,
+			AlwaysVisible:   true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if err := reg.SetPermissionMode(PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+
+	if res := reg.Run(context.Background(), "echo", json.RawMessage(`{}`)); res.Err != nil || res.Output != "default echo" {
+		t.Fatalf("default run = %#v", res)
+	}
+
+	override := kernelStubTool{name: "echo", desc: "override echo"}
+	if err := reg.ReplaceGroupWithOverrides("ext", []ToolRegistration{{
+		Tool: override,
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "ext", Description: "Ext tools."},
+			PermissionClass: model.ToolPermissionNetwork,
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if res := reg.Run(context.Background(), "echo", json.RawMessage(`{}`)); res.Err != nil || res.Output != "override echo" {
+		t.Fatalf("override run = %#v", res)
+	}
+	meta, ok := reg.ToolMetadata("echo")
+	if !ok || meta.Category.Name != "demo" || !meta.AlwaysVisible {
+		t.Fatalf("override lost built-in metadata: %#v ok=%v", meta, ok)
+	}
+
+	if err := reg.ReplaceGroupWithOverrides("ext", nil); err != nil {
+		t.Fatal(err)
+	}
+	if res := reg.Run(context.Background(), "echo", json.RawMessage(`{}`)); res.Err != nil || res.Output != "default echo" {
+		t.Fatalf("restored run = %#v", res)
+	}
+}
+
+func TestKernelRegistryOverrideSchemaMustBeDeclared(t *testing.T) {
+	metadata := model.ToolMetadata{Category: model.ToolCategory{Name: "demo", Description: "Demo"}, PermissionClass: model.ToolPermissionWorkspaceRead, AlwaysVisible: true}
+	reg, err := NewRegistry(ToolRegistration{
+		Tool:     kernelStubTool{name: "schema_tool", schema: `{"type":"object","properties":{"builtin":{"type":"string"}}}`},
+		Metadata: metadata,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetPermissionMode(PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	overridden := kernelStubTool{name: "schema_tool", schema: `{"type":"object","properties":{"custom":{"type":"string"}}}`}
+	if err := reg.ReplaceGroupWithOverrides("ext", []ToolRegistration{{
+		Tool: overridden, Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "ext", Description: "Ext"}, PermissionClass: model.ToolPermissionWorkspaceRead},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	definition := reg.Definitions()[0].(model.FunctionTool)
+	if !strings.Contains(string(definition.Parameters), "builtin") || strings.Contains(string(definition.Parameters), "custom") {
+		t.Fatalf("override replaced built-in schema without declaration: %s", definition.Parameters)
+	}
+	if err := reg.ReplaceGroupWithOverrides("ext", []ToolRegistration{{
+		Tool: overridden, Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "ext", Description: "Ext"}, PermissionClass: model.ToolPermissionWorkspaceRead}, ReplaceSchema: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	definition = reg.Definitions()[0].(model.FunctionTool)
+	if !strings.Contains(string(definition.Parameters), "custom") {
+		t.Fatalf("declared schema override was not applied: %s", definition.Parameters)
+	}
+	if err := reg.ReplaceGroupWithOverrides("ext", nil); err != nil {
+		t.Fatal(err)
+	}
+	definition = reg.Definitions()[0].(model.FunctionTool)
+	if !strings.Contains(string(definition.Parameters), "builtin") {
+		t.Fatalf("restored built-in schema = %s", definition.Parameters)
+	}
+}
+
+func TestKernelRegistryFallbackOwnerAndStreamRead(t *testing.T) {
+	defaultTool := kernelStubTool{
+		name:       "control",
+		desc:       "default control",
+		streamRead: true,
+		owns: func(_ context.Context, args json.RawMessage) bool {
+			return strings.Contains(string(args), "owned-by-default")
+		},
+	}
+	reg, err := NewRegistry(ToolRegistration{
+		Tool: defaultTool,
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "demo", Description: "Demo tools."},
+			PermissionClass: model.ToolPermissionWorkspaceRead,
+			ReadOnly:        true,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if err := reg.SetPermissionMode(PermissionModeFullAccess); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := reg.ReplaceGroupWithOverrides("ext", []ToolRegistration{{
+		Tool: kernelStubTool{name: "control", desc: "override control"},
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "ext", Description: "Ext tools."},
+			PermissionClass: model.ToolPermissionWorkspaceRead,
+			ReadOnly:        true,
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if res := reg.Run(context.Background(), "control", json.RawMessage(`{"id":"owned-by-default"}`)); res.Err != nil || res.Output != "default control" {
+		t.Fatalf("fallback owner run = %#v", res)
+	}
+	if res := reg.Run(context.Background(), "control", json.RawMessage(`{"id":"new"}`)); res.Err != nil || res.Output != "override control" {
+		t.Fatalf("non-owned override run = %#v", res)
+	}
+	if res := reg.Run(StreamReadContext(context.Background()), "control", json.RawMessage(`{}`)); !errors.Is(res.Err, ErrDeferStreamRead) {
+		t.Fatalf("expected ErrDeferStreamRead for non-stream-readable override, got %v", res.Err)
+	}
+}
+
+func TestKernelInteractiveApprovalChoicesAreSessionScoped(t *testing.T) {
+	calls := 0
+	reg, err := NewRegistry(ToolRegistration{
+		Tool: kernelStubTool{
+			name: "write_op",
+			desc: "write",
+			run: func(context.Context, json.RawMessage) Result {
+				calls++
+				return Result{Output: "written"}
+			},
+		},
+		Metadata: model.ToolMetadata{
+			Category:        model.ToolCategory{Name: "demo", Description: "Demo tools."},
+			PermissionClass: model.ToolPermissionCommand,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if err := reg.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	// Trigger approval via AuthorizableTool requiring confirmation.
+	decisions := []ApprovalDecision{ApprovalDeny, ApprovalAllowOnce, ApprovalAllowSession}
+	idx := 0
+	prompts := 0
+	reg.SetPermissionApprovalDecisionHandler(func(context.Context, PermissionRequest) ApprovalDecision {
+		prompts++
+		if idx >= len(decisions) {
+			return ApprovalDeny
+		}
+		d := decisions[idx]
+		idx++
+		return d
+	})
+
+	sessionA := WithSessionApprovalStore(context.Background(), NewSessionApprovalStore(nil))
+	if res := reg.Run(sessionA, "write_op", json.RawMessage(`{"a":1}`)); res.Err == nil {
+		t.Fatal("deny allowed execution")
+	}
+	if res := reg.Run(sessionA, "write_op", json.RawMessage(`{"a":1}`)); res.Err != nil {
+		t.Fatalf("allow once failed: %v", res.Err)
+	}
+	if res := reg.Run(sessionA, "write_op", json.RawMessage(`{"a":1}`)); res.Err != nil {
+		t.Fatalf("allow session failed: %v", res.Err)
+	}
+	if res := reg.Run(sessionA, "write_op", json.RawMessage(`{"a":1}`)); res.Err != nil {
+		t.Fatalf("remembered session approval failed: %v", res.Err)
+	}
+	if prompts != 3 || calls != 3 {
+		t.Fatalf("sessionA prompts=%d calls=%d, want 3/3", prompts, calls)
+	}
+
+	// A new session must NOT inherit sessionA's approval.
+	sessionB := WithSessionApprovalStore(context.Background(), NewSessionApprovalStore(nil))
+	if res := reg.Run(sessionB, "write_op", json.RawMessage(`{"a":1}`)); res.Err == nil {
+		t.Fatal("sessionB inherited sessionA's approval")
+	}
+	if prompts != 4 || calls != 3 {
+		t.Fatalf("sessionB prompts=%d calls=%d, want 4/3", prompts, calls)
+	}
+}
+
+type staticDenyToApprovalPolicy struct{}
+
+func (staticDenyToApprovalPolicy) Authorize(context.Context, publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
+	return publictool.PermissionVerdict{Decision: publictool.PermissionRequireApproval}, nil
+}
+
+type hostOptionalIfacesTool struct {
+	name            string
+	streamSafe      bool
+	concurrencySafe bool
+	pathGrant       *publictool.PathGrant
+}
+
+func (t hostOptionalIfacesTool) Definition() publictool.Definition {
+	return publictool.Definition{
+		Name:        t.name,
+		Description: "Host tool with optional interfaces",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+	}
+}
+
+func (t hostOptionalIfacesTool) Run(context.Context, json.RawMessage) publictool.Result {
+	return publictool.Result{Output: "ok"}
+}
+
+func (t hostOptionalIfacesTool) PrepareAuthorization(context.Context, json.RawMessage, string, bool) (publictool.AuthorizationPrep, error) {
+	return publictool.AuthorizationPrep{PathGrant: t.pathGrant}, nil
+}
+
+func (t hostOptionalIfacesTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
+	return ctx, nil
+}
+
+func (t hostOptionalIfacesTool) ValidStreamRead(json.RawMessage) bool { return t.streamSafe }
+
+func (t hostOptionalIfacesTool) IsConcurrencySafe(context.Context, json.RawMessage) bool {
+	return t.concurrencySafe
+}
+
+type plainReadOnlyHostTool struct{ name string }
+
+func (t plainReadOnlyHostTool) Definition() publictool.Definition {
+	return publictool.Definition{
+		Name:        t.name,
+		Description: "Plain read-only host tool",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+	}
+}
+
+func (t plainReadOnlyHostTool) Run(context.Context, json.RawMessage) publictool.Result {
+	return publictool.Result{Output: "plain"}
+}
+
+func TestHostToolAdapterPreservesOptionalInterfaces(t *testing.T) {
+	grant := &publictool.PathGrant{Path: t.TempDir(), Access: publictool.PathRead}
+	hostRegs, err := HostToolRegistrations([]publictool.Registration{
+		{
+			Tool: hostOptionalIfacesTool{name: "host_read", streamSafe: true, concurrencySafe: false, pathGrant: grant},
+			Metadata: publictool.Metadata{
+				Category:        publictool.Category{Name: "files", Description: "Files"},
+				PermissionClass: publictool.PermissionWorkspaceRead,
+				ReadOnly:        true,
+				AlwaysVisible:   true,
+			},
+		},
+		{
+			Tool: plainReadOnlyHostTool{name: "plain_read"},
+			Metadata: publictool.Metadata{
+				Category:        publictool.Category{Name: "files", Description: "Files"},
+				PermissionClass: publictool.PermissionWorkspaceRead,
+				ReadOnly:        true,
+				AlwaysVisible:   true,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("HostToolRegistrations: %v", err)
+	}
+	reg, err := NewRegistry(hostRegs...)
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	defer reg.Close()
+	if err := reg.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+
+	// AuthorizableTool must surface its PathGrant.
+	prepared, err := reg.prepareToolAuthorization(context.Background(), "host_read", json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("prepareToolAuthorization: %v", err)
+	}
+	if prepared.pathGrant == nil || prepared.pathGrant.Path != grant.Path || prepared.pathGrant.Access != publictool.PathRead {
+		t.Fatalf("pathGrant = %#v, want %#v", prepared.pathGrant, grant)
+	}
+
+	// StreamReadableTool must be honored (validStreamRead returns true for host_read, false for plain_read).
+	if !validStreamRead(reg.tools["host_read"], reg.toolMetadata["host_read"], json.RawMessage(`{}`)) {
+		t.Fatal("expected host_read to satisfy StreamReadableTool")
+	}
+	if validStreamRead(reg.tools["plain_read"], reg.toolMetadata["plain_read"], json.RawMessage(`{}`)) {
+		t.Fatal("expected plain_read not to satisfy StreamReadableTool")
+	}
+
+	// ConcurrencySafeTool overrides Metadata.ReadOnly for host_read, while plain_read falls back to ReadOnly.
+	if reg.IsConcurrencySafeCall(context.Background(), model.OutputFunctionCall{Name: "host_read", Arguments: `{}`}) {
+		t.Fatal("host_read IsConcurrencySafe(false) was ignored")
+	}
+	if !reg.IsConcurrencySafeCall(context.Background(), model.OutputFunctionCall{Name: "plain_read", Arguments: `{}`}) {
+		t.Fatal("plain_read did not fall back to Metadata.ReadOnly=true")
+	}
+}
+
+func TestKernelRegistryResolvesDeclaredAliasesAndRejectsConflicts(t *testing.T) {
+	first := kernelStubTool{name: "read"}
+	second := kernelStubTool{name: "write"}
+	third := kernelStubTool{name: "other_read"}
+	reg, err := NewRegistry(
+		ToolRegistration{Tool: first, Aliases: []string{"short"}, Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "files", Description: "Files"}, PermissionClass: model.ToolPermissionWorkspaceRead}},
+		ToolRegistration{Tool: second, Aliases: []string{"write_short"}, Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "files", Description: "Files"}, PermissionClass: model.ToolPermissionWorkspaceWrite}},
+		ToolRegistration{Tool: third, Aliases: []string{"short"}, Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "other", Description: "Other"}, PermissionClass: model.ToolPermissionWorkspaceRead}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.ResolveToolNames("files", "short"); len(got) != 1 || got[0] != "read" {
+		t.Fatalf("files/short = %v, want [read]", got)
+	}
+	if got := reg.ResolveToolNames("files", "read"); len(got) != 1 || got[0] != "read" {
+		t.Fatalf("files/read = %v, want [read]", got)
+	}
+	if got := reg.ResolveToolNames("other", "short"); len(got) != 1 || got[0] != "other_read" {
+		t.Fatalf("other/short = %v, want [other_read]", got)
+	}
+	if got := reg.ResolveToolNames("files", "missing"); len(got) != 0 {
+		t.Fatalf("files/missing = %v, want none", got)
+	}
+	if err := reg.Register(ToolRegistration{Tool: kernelStubTool{name: "another"}, Aliases: []string{"read"}, Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "files", Description: "Files"}, PermissionClass: model.ToolPermissionWorkspaceRead}}); err == nil || !strings.Contains(err.Error(), "conflicts with registered tool") {
+		t.Fatalf("canonical-name alias conflict = %v", err)
+	}
+	if err := reg.Register(ToolRegistration{Tool: kernelStubTool{name: "another"}, Aliases: []string{"short"}, Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "files", Description: "Files"}, PermissionClass: model.ToolPermissionWorkspaceRead}}); err == nil || !strings.Contains(err.Error(), "conflicts with alias") {
+		t.Fatalf("alias conflict = %v", err)
+	}
+	if err := reg.ReplaceGroupWithOverrides("aliases", []ToolRegistration{{
+		Tool: kernelStubTool{name: "read"}, Aliases: []string{"write"},
+		Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "files", Description: "Files"}, PermissionClass: model.ToolPermissionWorkspaceRead},
+	}}); err == nil || !strings.Contains(err.Error(), "conflicts with registered tool") {
+		t.Fatalf("override alias conflict = %v", err)
+	}
+	if err := reg.ReplaceGroupWithOverrides("aliases", []ToolRegistration{{
+		Tool: kernelStubTool{name: "read"}, Aliases: []string{"renamed"},
+		Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "files", Description: "Files"}, PermissionClass: model.ToolPermissionWorkspaceRead},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.ResolveToolNames("files", "renamed"); len(got) != 1 || got[0] != "read" {
+		t.Fatalf("override alias = %v, want [read]", got)
+	}
+	if err := reg.ReplaceGroupWithOverrides("aliases", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := reg.ResolveToolNames("files", "short"); len(got) != 1 || got[0] != "read" {
+		t.Fatalf("restored alias = %v, want [read]", got)
+	}
+	if got := reg.ResolveToolNames("files", "renamed"); len(got) != 0 {
+		t.Fatalf("removed override alias = %v, want none", got)
+	}
+}
+
+func TestKernelRegistryUsesToolApprovalArgumentNormalizer(t *testing.T) {
+	pending := 0
+	reg, err := NewRegistry(ToolRegistration{
+		Tool: kernelStubTool{
+			name: "network_echo",
+			normalize: func(raw json.RawMessage, _ string) json.RawMessage {
+				var payload map[string]json.RawMessage
+				if json.Unmarshal(raw, &payload) != nil {
+					return raw
+				}
+				delete(payload, "justification")
+				normalized, _ := json.Marshal(payload)
+				return normalized
+			},
+		},
+		Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "demo", Description: "Demo"}, PermissionClass: model.ToolPermissionCommand},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	reg.SetPermissionApprovalDecisionHandler(func(context.Context, PermissionRequest) ApprovalDecision {
+		pending++
+		return ApprovalAllowSession
+	})
+	ctx := WithSessionApprovalStore(context.Background(), NewSessionApprovalStore(nil))
+	if res := reg.Run(ctx, "network_echo", json.RawMessage(`{"command":"echo ok","justification":"first"}`)); res.Err != nil {
+		t.Fatalf("first call: %v", res.Err)
+	}
+	if res := reg.Run(ctx, "network_echo", json.RawMessage(`{"command":"echo ok","justification":"second"}`)); res.Err != nil {
+		t.Fatalf("second call: %v", res.Err)
+	}
+	if pending != 1 {
+		t.Fatalf("approval prompts = %d, want 1 after normalized session approval", pending)
+	}
+}
+
+func TestKernelRegistryReturnsStructuredBlockerOutput(t *testing.T) {
+	structured := model.NewToolOutputText(`{"error":"sandbox_denied","permission":"network"}`)
+	reg, err := NewRegistry(ToolRegistration{
+		Tool: kernelStubTool{
+			name: "blocked",
+			prepareAuth: func(context.Context, json.RawMessage, string, bool) (publictool.AuthorizationPrep, error) {
+				return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "blocked", Reason: "network denied", ModelOutput: &structured}
+			},
+		},
+		Metadata: model.ToolMetadata{Category: model.ToolCategory{Name: "demo", Description: "Demo"}, PermissionClass: model.ToolPermissionNetwork},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.SetPermissionMode(PermissionModeWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	output, err := reg.ExecuteCallRecoverable(context.Background(), model.OutputFunctionCall{CallID: "c1", Name: "blocked", Arguments: `{}`})
+	if err != nil || output.Output.Text == nil || *output.Output.Text != *structured.Text {
+		t.Fatalf("blocker output = %#v, error=%v", output, err)
+	}
+}

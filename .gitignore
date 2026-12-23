@@ -20,4 +20,4 @@
 /go.pinned.sum
 /diag
 
-/internal/app/webdist/
+/app/internal/app/webdist/

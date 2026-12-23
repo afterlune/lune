@@ -1,0 +1,397 @@
+package runtime
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/storage"
+)
+
+func (c *Core) recoverSession(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+	return c.recoverSessionWithPermissionLimit(ctx, sessionID, wait, "", executionOverride...)
+}
+
+func (c *Core) recoverSessionWithPermissionLimit(ctx context.Context, sessionID string, wait bool, permissionLimit PermissionMode, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+	if c == nil || ctx == nil {
+		return TurnSubmission{}, nil, errors.New("core and context are required")
+	}
+	if permissionLimit != "" {
+		if err := c.validatePermissionOverride(string(permissionLimit)); err != nil {
+			return TurnSubmission{}, nil, err
+		}
+	}
+	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	defer c.queueMutationMu.Unlock()
+	return c.recoverSessionAdmittedWithPermissionLimit(c.withSessionLeaseContext(ctx, sessionID), sessionID, wait, permissionLimit, executionOverride...)
+}
+
+func (c *Core) recoverSessionAdmitted(ctx context.Context, sessionID string, wait bool, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+	return c.recoverSessionAdmittedWithPermissionLimit(ctx, sessionID, wait, "", executionOverride...)
+}
+
+func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, sessionID string, wait bool, permissionLimit PermissionMode, executionOverride ...ExecutionOptions) (TurnSubmission, <-chan turnResult, error) {
+	if c == nil || ctx == nil || sessionID == "" {
+		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
+	}
+	if len(executionOverride) > 1 {
+		return TurnSubmission{}, nil, errors.New("at most one execution options override may be supplied")
+	}
+	if len(executionOverride) == 1 {
+		if err := validateExecutionOptions(executionOverride[0]); err != nil {
+			return TurnSubmission{}, nil, err
+		}
+	}
+	saved, err := c.GetSession(ctx, sessionID)
+	if err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	if link := saved.Delegation; link != nil {
+		if ctx.Value(childKey{}) != *link {
+			return TurnSubmission{}, nil, errManagedChild
+		}
+		permissionLimit = PermissionMode(saved.Settings.PermissionMode)
+	}
+	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	c.mu.Lock()
+	if c.closed || c.closing {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, errors.New("core is closed")
+	}
+	if _, err := c.sessions.Get(ctx, sessionID, c.workspace); err != nil {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, err
+	}
+	if c.sessionIsRunningLocked(sessionID) {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, ErrSessionBusy
+	}
+	pending, found, err := c.pendingState(ctx, sessionID)
+	if err != nil {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, err
+	}
+	if !found {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, errors.New("no paused task exists in this session")
+	}
+	if pending.ExecutionID == "" {
+		if pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, checkpointSettingsVersionError(pending.TaskSettingsVersion)
+		}
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, errors.New("paused task checkpoint is missing its execution identity; discard it and start a new task")
+	}
+	if pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, checkpointSettingsVersionError(pending.TaskSettingsVersion)
+	}
+	if pending.ModelFailure != nil && time.Now().Before(pending.ModelFailure.RetryNotBefore) {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, ErrModelRetryNotReady
+	}
+	if pending.ModelFailure != nil {
+		if err := c.admitModelRecovery(ctx, sessionID); err != nil {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, err
+		}
+	}
+	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	if err != nil {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, err
+	}
+	var item *storage.QueuedTurn
+	for i := range queued {
+		if queued[i].ExecutionID == pending.ExecutionID {
+			item = &queued[i]
+			break
+		}
+	}
+	if item == nil {
+		queueID, idErr := newID()
+		if idErr != nil {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, idErr
+		}
+		resumeRequest := storedTurnRequest{Input: json.RawMessage("null"), Resume: true, PermissionLimit: string(permissionLimit)}
+		if len(executionOverride) == 1 {
+			resumeRequest.Execution, resumeRequest.ExecutionOverride = executionOverride[0], true
+		}
+		request, _ := json.Marshal(resumeRequest)
+		created, _, enqueueErr := c.sessions.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: request, Status: storage.QueuedTurnQueued},
+			mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: pending.ExecutionID, QueueID: queueID, Status: TaskQueued}))
+		if enqueueErr != nil {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, enqueueErr
+		}
+		item = &created
+		c.notifyEventHub(sessionID)
+	} else {
+		request, err := decodeStoredTurnRequest(item.Request)
+		if err != nil {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, fmt.Errorf("decode paused turn request: %w", err)
+		}
+		request.Resume = true
+		if permissionLimit != "" {
+			if request.PermissionLimit != "" {
+				var limitErr error
+				permissionLimit, limitErr = c.capPermissionMode(permissionLimit, PermissionMode(request.PermissionLimit))
+				if err := limitErr; err != nil {
+					c.mu.Unlock()
+					return TurnSubmission{}, nil, err
+				}
+			}
+			request.PermissionLimit = string(permissionLimit)
+		}
+		if len(executionOverride) == 1 {
+			request.Execution = executionOverride[0]
+			request.ExecutionOverride = true
+		}
+		encoded, err := json.Marshal(request)
+		if err != nil {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, err
+		}
+		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
+		if _, err := c.sessions.SetQueuedTurnWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnQueued, encoded, mustMarshalEvent(event)); err != nil {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, err
+		}
+		c.notifyEventHub(sessionID)
+		item.Status, item.Request = storage.QueuedTurnQueued, encoded
+	}
+	var waiter chan turnResult
+	if wait {
+		waiter = make(chan turnResult, 1)
+		c.executionLocked(pending.ExecutionID).waiter = waiter
+	}
+	c.mu.Unlock()
+	c.scheduleQueueDrain(sessionID)
+	return TurnSubmission{Status: SubmissionAccepted, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Position: item.Position}, waiter, nil
+}
+
+// hasAnsweredApproval matches durable answers to the current waiting invocation.
+// Inputs for completed or superseded waits cannot wake a session.
+func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
+	answers, err := c.sessions.ResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID))
+	if err != nil || len(answers) == 0 {
+		return false, err
+	}
+	approvals, err := c.runtime.PendingToolApprovals(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, approval := range approvals {
+		for _, answer := range answers {
+			if answer.InvocationID == approval.InvocationID && answer.CallID == approval.CallID {
+				return true, nil
+			}
+		}
+	}
+	externalWaits, err := c.runtime.PendingExternalWaits(ctx, sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, wait := range externalWaits {
+		for _, answer := range answers {
+			if answer.InvocationID == wait.InvocationID && answer.CallID == wait.CallID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) error {
+	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
+		return err
+	}
+	defer c.queueMutationMu.Unlock()
+	ready, err := c.hasAnsweredApproval(ctx, sessionID)
+	if err != nil || !ready {
+		return err
+	}
+	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if len(queued) == 0 || queued[0].Status != storage.QueuedTurnPaused {
+		return nil
+	}
+	_, _, err = c.recoverSessionAdmitted(ctx, sessionID, false)
+	return err
+}
+
+func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error {
+	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	pending, found, err := c.readPendingState(ctx, sessionID, true)
+	if err != nil {
+		return err
+	}
+	for _, item := range queued {
+		if item.Status != storage.QueuedTurnActive {
+			continue
+		}
+		completed, _, finalizeErr := c.completeQueuedTurnFromCheckpoint(ctx, item)
+		if finalizeErr != nil {
+			return finalizeErr
+		}
+		if completed {
+			continue
+		}
+		if _, checkpointErr := c.runtime.CheckpointForSession(ctx, sessionID); errors.Is(checkpointErr, storage.ErrNotFound) {
+			if err := c.failQueuedTurn(ctx, item, errors.New("active task checkpoint is missing; refusing to replay a turn that may have completed tool side effects")); err != nil {
+				return err
+			}
+			continue
+		} else if checkpointErr != nil {
+			return checkpointErr
+		}
+		status := storage.QueuedTurnQueued
+		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
+		var waitEvents []Event
+		if found && pending.ExecutionID == item.ExecutionID {
+			durableApprovals, approvalErr := c.runtime.PendingToolApprovals(ctx, sessionID)
+			if approvalErr != nil {
+				return approvalErr
+			}
+			var approvals []ApprovalRequest
+			for _, approval := range durableApprovals {
+				approvals = append(approvals, approvalRequestFromPending(approval))
+			}
+			durableWaits, waitErr := c.runtime.PendingExternalWaits(ctx, sessionID)
+			if waitErr != nil {
+				return waitErr
+			}
+			var externalWaits []ExternalWaitInfo
+			for _, wait := range durableWaits {
+				externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
+			}
+			status = storage.QueuedTurnPaused
+			waitEvents = buildWaitEvents(sessionID, "", item.ExecutionID, approvals, externalWaits)
+			if len(waitEvents) == 0 {
+				event.Kind, event.Status = EventTaskFinished, TaskPaused
+			}
+		}
+		var updateErr error
+		if len(waitEvents) > 0 {
+			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
+		} else if status == storage.QueuedTurnPaused {
+			_, updateErr = c.sessions.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, string(TaskPaused), mustMarshalEvent(event))
+		} else {
+			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, status, mustMarshalEvent(event))
+		}
+		if updateErr != nil {
+			return updateErr
+		}
+		c.notifyEventHub(sessionID)
+		if len(waitEvents) > 1 {
+			for _, extra := range waitEvents[1:] {
+				c.emitWithContext(ctx, extra)
+			}
+		}
+	}
+	// A crash can leave the child index after the terminal parent commit.
+	if err := c.cleanupTerminalChildren(ctx, sessionID); err != nil {
+		return err
+	}
+	// A committed result may survive a crash that happened before checkpoint
+	// deletion. It cannot be resumed and should not block the next turn.
+	if completedCheckpoint, err := c.runtime.CheckpointForSession(ctx, sessionID); err == nil && completedCheckpoint.Completed {
+		if err := c.runtime.DeleteCompletedRunForSession(ctx, sessionID); err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued storage.QueuedTurn) (bool, json.RawMessage, error) {
+	cp, err := c.runtime.CheckpointForSession(ctx, queued.SessionID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	if !cp.Completed {
+		return false, nil, nil
+	}
+	state := &cp.State
+	if state != nil && state.ExecutionID != "" && state.ExecutionID != queued.ExecutionID {
+		return false, nil, nil
+	}
+	status := TaskFailed
+	var response, history, modelContext, agentContext json.RawMessage
+	contextKey := ""
+	if state != nil {
+		agentContext, _ = json.Marshal(state.ConversationState())
+		transcript := state.Transcript
+		if transcript.Items == nil && transcript.Text == nil {
+			transcript = state.History
+		}
+		history, err = json.Marshal(&transcript)
+		if err != nil {
+			return true, nil, fmt.Errorf("encode completed transcript: %w", err)
+		}
+		modelContext, err = json.Marshal(&state.History)
+		if err != nil {
+			return true, nil, fmt.Errorf("encode completed model context: %w", err)
+		}
+		if state.FinalResponse != nil && state.TaskError == "" {
+			response, err = json.Marshal(state.FinalResponse)
+			if err != nil {
+				return true, nil, fmt.Errorf("encode completed turn response: %w", err)
+			}
+			status = TaskCompleted
+		}
+	}
+	saved, err := c.getSession(ctx, queued.SessionID)
+	if err != nil {
+		return true, nil, err
+	}
+	contextKey = saved.ModelContextKey
+	if state != nil && state.Provider != "" {
+		if snap := c.currentConfig(); snap != nil && snap.models != nil {
+			if providerConfig, ok := snap.models.ProviderConfig(state.Provider); ok {
+				effectiveModel := state.Model
+				if state.ModelOverride != "" {
+					effectiveModel = state.ModelOverride
+				}
+				contextKey = modelContextKey(state.Provider, effectiveModel, providerConfig)
+			}
+		}
+	}
+	if state != nil && state.TaskError != "" {
+		response = nil
+	}
+	if status != TaskCompleted {
+		response = nil
+	}
+	taskError := ""
+	var modelFailure *ModelFailure
+	if state != nil {
+		taskError = state.TaskError
+		if status == TaskFailed && taskError != "" {
+			modelFailure = state.ModelFailure
+		}
+	}
+	if err := c.commitQueuedTurn(ctx, queued, status, response, history, modelContext, contextKey, agentContext, taskError, modelFailure); err != nil {
+		return true, nil, err
+	}
+	return true, response, nil
+}

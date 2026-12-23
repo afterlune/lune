@@ -1,0 +1,42 @@
+package memory
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
+)
+
+func TestForkPausedTaskCreatesPausedTurnWithSourceFailure(t *testing.T) {
+	ctx := context.Background()
+	s := NewSessionStore()
+	defer s.Close()
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
+		SessionID: "s1", QueueID: "q1", ExecutionID: "e1", Request: json.RawMessage(`{"input":1}`), Status: storage.QueuedTurnActive,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PauseQueuedTurnWithReason(ctx, "s1", "q1", "e1", "paused", "budget-max-tokens",
+		json.RawMessage(`{"kind":"paused"}`), json.RawMessage(`{"message":"model failed"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForkPausedTask(ctx, "s1", "r1", "e1", "s2", "r2", "e2", "q2", "",
+		json.RawMessage(`{"resume":true}`), json.RawMessage(`{"kind":"forked"}`)); err != nil {
+		t.Fatal(err)
+	}
+	turns, err := s.QueuedTurns(ctx, "s2")
+	if err != nil || len(turns) != 1 {
+		t.Fatalf("forked turns = %+v, error %v", turns, err)
+	}
+	if turns[0].QueueID != "q2" || turns[0].ExecutionID != "e2" || turns[0].Status != storage.QueuedTurnPaused {
+		t.Fatalf("forked turn = %+v, want paused q2/e2", turns[0])
+	}
+	result, found, err := s.TurnResult(ctx, "s2", "e2")
+	if err != nil || !found {
+		t.Fatalf("forked turn result found=%v error=%v", found, err)
+	}
+	if result.Status != "paused" || result.BudgetReason != "budget-max-tokens" || string(result.ModelFailure) != `{"message":"model failed"}` {
+		t.Fatalf("forked turn result = %+v", result)
+	}
+}
