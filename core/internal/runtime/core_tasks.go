@@ -16,7 +16,7 @@ import (
 	publictool "github.com/afterlune/lune/core/tool"
 )
 
-// State returns the state last changed by any storage. Use StateForSession or
+// State returns the state last changed by any session. Use StateForSession or
 // ActiveTasks when a Core is running multiple sessions concurrently.
 func (c *Core) State() TaskState {
 	if c == nil {
@@ -27,7 +27,7 @@ func (c *Core) State() TaskState {
 	return c.active
 }
 
-// StateForSession returns the most recent task state for one storage.
+// StateForSession returns the most recent task state for one session.
 func (c *Core) StateForSession(sessionID string) (TaskState, bool) {
 	if c == nil || sessionID == "" {
 		return TaskState{}, false

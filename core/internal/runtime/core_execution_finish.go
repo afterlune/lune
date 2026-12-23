@@ -33,7 +33,7 @@ func failedRun(err error) runOutcome {
 	return runOutcome{Status: status, Err: err}
 }
 
-func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID, executionScopeID string, response *model.Response, runErr error, taskRuntime *agentruntime.Responder) runOutcome {
+func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string, response *model.Response, runErr error, taskRuntime *agentruntime.Responder) runOutcome {
 	explicitlyInterrupted := c.beginTaskFinish(executionID)
 
 	err := runErr

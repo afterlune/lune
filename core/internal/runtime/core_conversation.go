@@ -257,7 +257,7 @@ func workingContext(saved Session, key string, transcript *model.ResponseInput) 
 }
 
 // EstimateSessionContext estimates the history that will follow a profile switch.
-// The model node adds the next message, tools and instructions before dispatch.
+// The model step adds the next message, tools and instructions before dispatch.
 func (c *Core) EstimateSessionContext(saved Session, profileID string) (int64, error) {
 	snap := c.currentConfig()
 	if snap == nil {

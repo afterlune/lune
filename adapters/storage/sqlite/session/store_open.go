@@ -219,8 +219,17 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 			return nil, fmt.Errorf("set session database version: %w", err)
 		}
 	}
+	store := &Store{db: db}
+	if err := tx.QueryRow("PRAGMA schema_version").Scan(&store.schemaVersion); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("read SQLite schema version: %w", err)
+	}
+	if err := tx.QueryRow(hasLegacyCheckpoints).Scan(&store.legacyCheckpoints); err != nil {
+		_ = tx.Rollback()
+		return nil, fmt.Errorf("inspect checkpoint schema: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit session database initialization: %w", err)
 	}
-	return &Store{db: db}, nil
+	return store, nil
 }

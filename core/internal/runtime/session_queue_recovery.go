@@ -181,7 +181,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 }
 
 // hasAnsweredApproval matches durable answers to the current waiting invocation.
-// Inputs for completed or superseded waits cannot wake a storage.
+// Inputs for completed or superseded waits cannot wake a session.
 func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
 	answers, err := c.sessions.ResumeInputs(ctx, sessionID, c.runtime.CheckpointID(sessionID))
 	if err != nil || len(answers) == 0 {

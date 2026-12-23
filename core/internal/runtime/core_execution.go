@@ -198,7 +198,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 		}
 		runSpan.End()
 	}
-	outcome := c.finishTaskRun(ctx, sessionID, executionID, taskOptions.ExecutionID, response, err, taskRuntime)
+	outcome := c.finishTaskRun(ctx, sessionID, executionID, response, err, taskRuntime)
 	turnSpan.SetAttributes(observe.String("status", string(outcome.Status)))
 	if outcome.Status == TaskFailed {
 		turnSpan.SetStatus(observe.StatusError, "task_failed")

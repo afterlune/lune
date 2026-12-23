@@ -117,7 +117,7 @@ func (r *SessionRuntime) PendingExternalWaits(ctx context.Context) ([]ExternalWa
 }
 
 // CompleteExternalWait records the completion payload for a suspended external wait
-// and schedules resumption of the owning storage.
+// and schedules resumption of the owning session.
 func (c *Core) CompleteExternalWait(ctx context.Context, sessionID, waitID string, result ExternalWaitResult) error {
 	return c.completeExternalWait(ctx, sessionID, waitID, "", result, false)
 }

@@ -270,7 +270,7 @@ func (c *Core) pendingState(ctx context.Context, sessionID string) (agentloop.St
 }
 
 // A terminal receipt wins over a stale checkpoint. Only the queue owner
-// performs cleanup, never a caller merely inspecting a storage.
+// performs cleanup, never a caller merely inspecting a session.
 func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup bool) (agentloop.State, bool, error) {
 	state, found, err := c.runtime.PendingStateFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
@@ -299,7 +299,7 @@ func (r *SessionRuntime) SessionID() string {
 	return r.sessionID
 }
 
-// Model returns the configured model for this storage.
+// Model returns the configured model for this session.
 func (r *SessionRuntime) Model(ctx context.Context) string {
 	if r == nil || r.core == nil {
 		return ""

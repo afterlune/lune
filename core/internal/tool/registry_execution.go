@@ -154,7 +154,7 @@ func StreamReadContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, streamReadKey{}, true)
 }
 
-var ErrDeferStreamRead = errors.New("defer read to tool node")
+var ErrDeferStreamRead = errors.New("defer read to tool step")
 
 func validStreamRead(t Tool, m model.ToolMetadata, args json.RawMessage) bool {
 	if m.PermissionClass != model.ToolPermissionWorkspaceRead || !m.ReadOnly {

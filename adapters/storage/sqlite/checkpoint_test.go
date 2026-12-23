@@ -103,3 +103,39 @@ func TestLegacyCheckpointPreserved(t *testing.T) {
 		t.Fatalf("old data changed: %d %v", n, err)
 	}
 }
+
+func TestSharedStoreDetectsLateLegacyCheckpoint(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	reader, err := Open(ctx, dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	writer, err := Open(ctx, dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	store := reader.Session()
+	if _, err := store.LoadCheckpoint(ctx, "pending"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := writer.DB().ExecContext(ctx, "CREATE TABLE checkpoints(run_id TEXT PRIMARY KEY); INSERT INTO checkpoints VALUES('pending')"); err != nil {
+		t.Fatal(err)
+	}
+	cp := storage.Checkpoint{RunID: "pending", ExecutionID: "turn", Revision: 1, Payload: []byte("{}")}
+	if err := store.SaveCheckpoint(ctx, cp, nil); !errors.Is(err, storage.ErrCheckpointUpgradeRequired) {
+		t.Fatalf("new execution shadowed an older checkpoint: %v", err)
+	}
+	if _, err := store.LoadCheckpoint(ctx, "pending"); !errors.Is(err, storage.ErrCheckpointUpgradeRequired) {
+		t.Fatal(err)
+	}
+	cp.RunID = "other"
+	if err := store.SaveCheckpoint(ctx, cp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LoadCheckpoint(ctx, cp.RunID); err != nil {
+		t.Fatal(err)
+	}
+}

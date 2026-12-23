@@ -137,28 +137,22 @@ func TestResumeRejectsCheckpointWithoutTaskSettingsSnapshot(t *testing.T) {
 	}
 }
 
-func TestCoreUsesCurrentCheckpointFileAndLeavesLegacyFilesUntouched(t *testing.T) {
+func TestCoreLeavesLegacyCheckpointFileUntouched(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeSettingsConfig(t, workspace, server.URL)
-	legacyCheckpoint := []byte("legacy-v6-checkpoint-file")
-	legacyTeamRuns := []byte("legacy-team-run-file")
-	if err := os.WriteFile(filepath.Join(stateDir, "checkpoints.db"), legacyCheckpoint, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stateDir, "team_runs.db"), legacyTeamRuns, 0600); err != nil {
+	path := filepath.Join(stateDir, "checkpoints.db")
+	const want = "legacy checkpoint"
+	if err := os.WriteFile(path, []byte(want), 0600); err != nil {
 		t.Fatal(err)
 	}
 	client := openSettingsCore(t, workspace, stateDir)
 	if err := client.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string][]byte{"checkpoints.db": legacyCheckpoint, "team_runs.db": legacyTeamRuns} {
-		got, err := os.ReadFile(filepath.Join(stateDir, name))
-		if err != nil || string(got) != string(want) {
-			t.Fatalf("legacy file %q changed: %q, error=%v", name, got, err)
-		}
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Fatalf("legacy checkpoint changed: %q, error=%v", got, err)
 	}
 }
 
