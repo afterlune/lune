@@ -2,19 +2,19 @@ package ext
 
 import (
 	"strings"
-	"sync"
+
 	"testing"
 )
 
 func TestProvideRejectsDuplicateAndEmptyOwner(t *testing.T) {
 	slot := NewSlot[string]("demo")
-	if _, err := slot.Provide("", "a"); err == nil {
+	if err := slot.Provide("", "a"); err == nil {
 		t.Fatal("empty owner must fail")
 	}
-	if _, err := slot.Provide("core", "a"); err != nil {
+	if err := slot.Provide("core", "a"); err != nil {
 		t.Fatalf("first provide: %v", err)
 	}
-	if _, err := slot.Provide("core", "b"); err == nil {
+	if err := slot.Provide("core", "b"); err == nil {
 		t.Fatal("duplicate owner must fail")
 	}
 	if got, _ := slot.Get(); got != "a" {
@@ -22,77 +22,18 @@ func TestProvideRejectsDuplicateAndEmptyOwner(t *testing.T) {
 	}
 }
 
-func TestDisposeRestoresPreviousProvider(t *testing.T) {
-	slot := NewSlot[string]("demo")
-	disposeDefault, err := slot.Provide("default", "builtin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dispose, err := slot.Provide("host", "custom")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := slot.Get(); got != "custom" {
-		t.Fatalf("got %q, want custom", got)
-	}
-	dispose()
-	if got, _ := slot.Get(); got != "builtin" {
-		t.Fatalf("after dispose got %q, want builtin", got)
-	}
-	if owner := slot.Owner(); owner != "default" {
-		t.Fatalf("owner after dispose = %q, want default", owner)
-	}
-	disposeDefault()
-	if _, ok := slot.Get(); ok {
-		t.Fatal("disposing the restored provider should empty the slot")
-	}
-}
-
-func TestDisposeDoesNotClobberLaterProvider(t *testing.T) {
-	slot := NewSlot[string]("demo")
-	disposeFirst, err := slot.Provide("first", "a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	disposeSecond, err := slot.Provide("second", "b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	disposeFirst()
-	if got, _ := slot.Get(); got != "b" {
-		t.Fatalf("stale dispose replaced the newer provider: %q", got)
-	}
-	disposeSecond()
-	if _, ok := slot.Get(); ok {
-		t.Fatal("a provider disposed while shadowed must not be restored")
-	}
-}
-
-func TestDisposeIsIdempotent(t *testing.T) {
-	slot := NewSlot[string]("demo")
-	dispose, err := slot.Provide("core", "a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dispose()
-	dispose()
-	if _, ok := slot.Get(); ok {
-		t.Fatal("slot should be empty after dispose")
-	}
-}
-
 func TestRequiresReportsMissingCapability(t *testing.T) {
 	slot := NewSlot[string]("exec.command")
-	if err := slot.Requires("exec-allowlist"); err == nil {
+	if err := slot.Entry().Requires("exec-allowlist"); err == nil {
 		t.Fatal("empty slot must fail Requires")
 	}
-	if _, err := slot.Provide("helper", "bin", "exec-allowlist"); err != nil {
+	if err := slot.Provide("helper", "bin", "exec-allowlist"); err != nil {
 		t.Fatal(err)
 	}
-	if err := slot.Requires("exec-allowlist"); err != nil {
+	if err := slot.Entry().Requires("exec-allowlist"); err != nil {
 		t.Fatalf("declared capability rejected: %v", err)
 	}
-	err := slot.Requires("exec-allowlist", "network-deny")
+	err := slot.Entry().Requires("exec-allowlist", "network-deny")
 	if err == nil {
 		t.Fatal("missing capability must fail")
 	}
@@ -106,7 +47,7 @@ func TestEntryReportsOwnerAndType(t *testing.T) {
 	if entry := slot.Entry(); entry.Type != "" || entry.Owner != "" {
 		t.Fatalf("empty slot entry = %+v", entry)
 	}
-	if _, err := slot.Provide("core", "a"); err != nil {
+	if err := slot.Provide("core", "a"); err != nil {
 		t.Fatal(err)
 	}
 	entry := slot.Entry()
@@ -115,21 +56,18 @@ func TestEntryReportsOwnerAndType(t *testing.T) {
 	}
 }
 
-func TestConcurrentProvideAndGet(t *testing.T) {
-	slot := NewSlot[int]("counter")
-	var wg sync.WaitGroup
-	for i := 0; i < 32; i++ {
-		wg.Add(1)
-		go func(value int) {
-			defer wg.Done()
-			dispose, err := slot.Provide("owner", value)
-			if err != nil {
-				return
-			}
-			_, _ = slot.Get()
-			_ = slot.Requires()
-			dispose()
-		}(i)
+func TestSlotBindingIsStable(t *testing.T) {
+	slot := NewSlot[int]("test")
+	caps := []string{"read"}
+	if err := slot.Provide("default", 1, caps...); err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
+	caps[0] = "write"
+	slot.Entry().Capabilities[0] = "write"
+	if err := slot.Provide("override", 2); err == nil {
+		t.Fatal("accepted second binding")
+	}
+	if err := slot.Entry().Requires("read"); err != nil {
+		t.Fatal(err)
+	}
 }

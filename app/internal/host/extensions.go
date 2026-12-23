@@ -113,13 +113,6 @@ func provideConfigured[T any](slot *ext.Slot[T], value T) error {
 	return provide(slot, "config", value, capabilitiesOf(value)...)
 }
 
-func provideConfiguredWithCapabilities[T any](slot *ext.Slot[T], value T, capabilities []Capability) error {
-	if isNil(value) {
-		return nil
-	}
-	return provide(slot, "config", value, capabilities...)
-}
-
 // Some Core features have a built-in path selected by passing nil to their
 // consumer. Register that selection so diagnostics and requirements describe
 // the actual fallback rather than an unregistered phantom provider.
@@ -131,8 +124,7 @@ func provideDefaultFallback[T any](slot *ext.Slot[T], value T) error {
 }
 
 func provide[T any](slot *ext.Slot[T], owner string, value T, caps ...Capability) error {
-	_, err := slot.Provide(owner, value, normalizeCapabilities(caps)...)
-	return err
+	return slot.Provide(owner, value, normalizeCapabilities(caps)...)
 }
 
 func isNil[T any](value T) bool {
@@ -156,44 +148,25 @@ func (s *extensionSet) provideDefaultExecutor(executor publictool.CommandExecuto
 }
 
 func (s *extensionSet) checkRequirements(required map[string][]Capability) error {
+	slots := make(map[string]ExtensionDiagnostic)
+	for _, entry := range s.entries() {
+		slots[entry.Slot] = entry
+	}
 	keys := make([]string, 0, len(required))
 	for name := range required {
 		keys = append(keys, name)
 	}
 	slices.Sort(keys)
 	for _, name := range keys {
-		if err := s.requires(name, required[name]); err != nil {
+		entry, ok := slots[name]
+		if !ok {
+			return fmt.Errorf("unknown extension slot %q", name)
+		}
+		if err := entry.Requires(required[name]...); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func (s *extensionSet) requires(name string, caps []Capability) error {
-	switch name {
-	case "storage.session":
-		return s.sessions.Requires(caps...)
-	case "storage.lease":
-		return s.lease.Requires(caps...)
-	case "exec.command":
-		return s.executor.Requires(caps...)
-	case "policy.profiles":
-		return s.profiles.Requires(caps...)
-	case "policy.permission":
-		return s.permission.Requires(caps...)
-	case "context.compactor":
-		return s.compactor.Requires(caps...)
-	case "context.instructions":
-		return s.instructions.Requires(caps...)
-	case "context.builder":
-		return s.context.Requires(caps...)
-	case "policy.retry":
-		return s.retry.Requires(caps...)
-	case "observe.tracer":
-		return s.tracer.Requires(caps...)
-	default:
-		return fmt.Errorf("unknown extension slot %q", name)
-	}
 }
 
 func (s *extensionSet) entries() []ExtensionDiagnostic {
