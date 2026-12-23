@@ -122,7 +122,7 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 	if err := store.Create(ctx, forkSnap); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ForkPausedTask(ctx, saved.ID, "r1", "ex-1", forkSnap.ID, "r2", "ex-2", "q2", json.RawMessage(`{"text":"hello"}`), json.RawMessage(`{"type":"forked"}`)); err != nil {
+	if err := store.ForkPausedTask(ctx, saved.ID, "r1", "ex-1", forkSnap.ID, "r2", "ex-2", "q2", "", json.RawMessage(`{"text":"hello"}`), json.RawMessage(`{"type":"forked"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := store.DiscardQueuedTurn(ctx, saved.ID, "q1", "ex-1", "discarded", json.RawMessage(`{"type":"discarded"}`)); err != nil {

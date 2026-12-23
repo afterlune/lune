@@ -329,7 +329,7 @@ func TestStartToolInvocationDefaultsToRunningAndForkCopiesReceipts(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ForkPausedTask(ctx, "s1", "r1", "e1", "s2", "r2", "e2", "q2", json.RawMessage(`{}`), json.RawMessage(`{}`)); err != nil {
+	if err := s.ForkPausedTask(ctx, "s1", "r1", "e1", "s2", "r2", "e2", "q2", "", json.RawMessage(`{}`), json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	forkedInv, err := s.GetToolInvocation(ctx, "r2", "inv1")
@@ -337,7 +337,7 @@ func TestStartToolInvocationDefaultsToRunningAndForkCopiesReceipts(t *testing.T)
 		t.Fatalf("forked invocation = (%#v, %v)", forkedInv, err)
 	}
 	forkedInputs, err := s.ResumeInputs(ctx, "s2", "r2")
-	if err != nil || len(forkedInputs) != 1 || string(forkedInputs[0].Payload) != `"ok"` {
+	if err != nil || len(forkedInputs) != 0 {
 		t.Fatalf("forked resume inputs = (%#v, %v)", forkedInputs, err)
 	}
 }

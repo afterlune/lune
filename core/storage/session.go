@@ -159,7 +159,7 @@ type SessionStore interface {
 	ModifyApprovals(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 	ModifyPathGrants(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 
-	ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID string, request, event json.RawMessage) error
+	ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error
 
 	PutResumeInput(ctx context.Context, sessionID string, input ResumeInput) (bool, error)
 	// AdmitToolApproval records a decision for an execution that can still resume.

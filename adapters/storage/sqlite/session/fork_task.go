@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// ForkPausedTask copies the durable side-effect and continuation receipts for
+// ForkPausedTask copies tool receipts and only the selected external reply for
 // a cloned checkpoint and creates its paused queue entry in one transaction.
-func (s *Store) ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID string, request, event json.RawMessage) error {
+func (s *Store) ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error {
 	if s == nil || s.db == nil || ctx == nil || sourceSessionID == "" || sourceRunID == "" || sourceExecutionID == "" ||
 		forkSessionID == "" || forkRunID == "" || forkExecutionID == "" || forkQueueID == "" || !json.Valid(request) || !json.Valid(event) {
 		return errors.New("session store, source and fork identities, and valid request/event JSON are required")
@@ -32,8 +32,8 @@ func (s *Store) ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID
 	if _, err := tx.ExecContext(ctx, `INSERT INTO resume_inputs(
 		session_id, run_id, invocation_id, call_id, payload, digest, consumed, created_at
 	) SELECT ?, ?, invocation_id, call_id, payload, digest, consumed, created_at
-		FROM resume_inputs WHERE session_id = ? AND run_id = ?`,
-		forkSessionID, forkRunID, sourceSessionID, sourceRunID); err != nil {
+		FROM resume_inputs WHERE session_id = ? AND run_id = ? AND call_id = ? AND consumed = 0`,
+		forkSessionID, forkRunID, sourceSessionID, sourceRunID, externalWaitID); err != nil {
 		return fmt.Errorf("copy forked task continuation receipts: %w", err)
 	}
 

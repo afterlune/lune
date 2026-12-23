@@ -157,6 +157,18 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	}
 	forkedCheckpoint := sourceCheckpoint
 	forkedCheckpoint.State = agentloop.RekeyForkState(pending, newRunID, newExecutionID)
+	// An approval may already have moved from the inbox into the checkpoint.
+	// Neither form authorizes a different session.
+	var externalWaitID string
+	if sourceCheckpoint.Wait == agentloop.ExternalWaitContinuation {
+		externalWaitID = sourceCheckpoint.WaitID()
+	}
+	if sourceCheckpoint.Wait == agentloop.ToolApprovalContinuation || pending.ApprovalDecisionReady {
+		forkedCheckpoint.Wait = agentloop.ToolApprovalContinuation
+		forkedCheckpoint.WaitOwner = newExecutionID
+		forkedCheckpoint.State.ApprovalDecision = ""
+		forkedCheckpoint.State.ApprovalDecisionReady = false
+	}
 	if err := c.checkpoints.Create(forkCtx, forkedCheckpoint); err != nil {
 		return rollback(fmt.Errorf("save forked task checkpoint: %w", err))
 	}
@@ -174,7 +186,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	event := Event{Kind: EventTaskFinished, SessionID: forkedSession.ID, QueueID: newQueueID, ExecutionID: newExecutionID,
 		Status: TaskPaused, BudgetReason: BudgetReason(budgetReason)}
 	if err := c.sessions.ForkPausedTask(ctx, sessionID, sourceRunID, pending.ExecutionID, forkedSession.ID, newRunID,
-		newExecutionID, newQueueID, requestJSON, mustMarshalEvent(event)); err != nil {
+		newExecutionID, newQueueID, externalWaitID, requestJSON, mustMarshalEvent(event)); err != nil {
 		return rollback(fmt.Errorf("copy paused task receipts: %w", err))
 	}
 	return forkedSession, nil

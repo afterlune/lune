@@ -424,7 +424,7 @@ func (s *SessionStore) ModifyPathGrants(_ context.Context, id, workspace string,
 	return s.mutateFields(id, workspace, pathGrantFieldGroup, mutate)
 }
 
-func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID string, request, event json.RawMessage) error {
+func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -445,7 +445,7 @@ func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, source
 	}
 	var copiedResume []*resumeEntry
 	for k, e := range s.resume {
-		if k.sessionID == sourceSessionID && k.runID == sourceRunID {
+		if externalWaitID != "" && k.sessionID == sourceSessionID && k.runID == sourceRunID && k.callID == externalWaitID && !e.consumed {
 			cp := *e
 			cp.input.RunID = forkRunID
 			cp.input.Payload = cloneBytes(e.input.Payload)

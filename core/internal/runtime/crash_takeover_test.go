@@ -537,6 +537,10 @@ func TestResumedModelAttemptUsesDistinctRequestID(t *testing.T) {
 }
 
 func TestApprovalCommittedBeforeWakeResumesOnOpen(t *testing.T) {
+	testApprovalFork(t, false)
+}
+func TestForkAfterApprovalConsumption(t *testing.T) { testApprovalFork(t, true) }
+func testApprovalFork(t *testing.T, consumed bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	echo := &countedHostTool{name: "host_echo", permissionClass: publictool.PermissionNetwork}
@@ -602,6 +606,45 @@ func TestApprovalCommittedBeforeWakeResumesOnOpen(t *testing.T) {
 	}, nil)
 	if err != nil || !inserted {
 		t.Fatalf("record decision: inserted=%v error=%v", inserted, err)
+	}
+	checkFork := func() {
+		t.Helper()
+		fork, err := first.ForkPausedTask(ctx, saved.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forkApprovals, err := first.runtime.PendingToolApprovals(ctx, fork.ID)
+		if err != nil || len(forkApprovals) != 1 || forkApprovals[0].ID == second.ID {
+			t.Fatalf("fork must ask separately: %v %v", forkApprovals, err)
+		}
+		if ok, err := first.hasAnsweredApproval(ctx, fork.ID); err != nil || ok {
+			t.Fatalf("fork inherited approval: %t %v", ok, err)
+		}
+	}
+	checkFork()
+	if consumed {
+		// Reproduce a second crash window after consuming the reply, before execution.
+		cp, err := first.checkpoints.Load(ctx, second.RunID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cp.Wait = ""
+		cp.State.ApprovalDecisionReady = true
+		cp.State.ApprovalDecision = publictool.ApprovalAllowOnce
+		cp.Revision++
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replies, err := first.sessions.ResumeInputs(ctx, saved.ID, second.RunID)
+		if err != nil || len(replies) != 1 {
+			t.Fatalf("pending decision %v %v", replies, err)
+		}
+		if err := first.sessions.SaveCheckpoint(ctx, storage.Checkpoint{RunID: second.RunID, ExecutionID: sub.ExecutionID, Revision: cp.Revision, Payload: raw}, &replies[0]); err != nil {
+			t.Fatal(err)
+		}
+		checkFork()
+		return
 	}
 	if err := rt.Close(ctx); err != nil {
 		t.Fatal(err)
