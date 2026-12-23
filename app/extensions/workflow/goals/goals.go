@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -195,43 +196,23 @@ func (s *Store) Mutate(ctx context.Context, sessionID, receiptKey string, fn fun
 	return out, err
 }
 
-// Tools returns the byte-stable get_goal and update_goal registrations.
-func (s *Store) Tools(activeRef func(executionID string) (id string, revision int64)) []publictool.Registration {
-	cat := publictool.Category{Name: "goal", Description: "Inspect and complete the current persistent user goal."}
-	return []publictool.Registration{
-		{
-			Tool: goalTool{store: s, update: false},
-			Metadata: publictool.Metadata{
-				Category:        cat,
-				PermissionClass: publictool.PermissionSessionControl,
-				ReadOnly:        true,
-			},
-		},
-		{
-			Tool: goalTool{store: s, update: true, activeRef: activeRef},
-			Metadata: publictool.Metadata{
-				Category:        cat,
-				PermissionClass: publictool.PermissionSessionControl,
-				ReadOnly:        false,
-			},
+// Registration exposes the lead agent's goal update operation.
+func (s *Store) Registration(activeRef func(executionID string) (id string, revision int64)) publictool.Registration {
+	return publictool.Registration{
+		Tool: goalTool{store: s, activeRef: activeRef},
+		Metadata: publictool.Metadata{
+			Category:        publictool.Category{Name: "goal", Description: "Mark the active user goal complete or blocked."},
+			PermissionClass: publictool.PermissionSessionControl,
 		},
 	}
 }
 
 type goalTool struct {
 	store     *Store
-	update    bool
 	activeRef func(executionID string) (id string, revision int64)
 }
 
 func (t goalTool) Definition() publictool.Definition {
-	if !t.update {
-		return publictool.Definition{
-			Name:        "get_goal",
-			Description: "Read the current session goal, status, uncached token usage, optional token budget and stop reason.",
-			Parameters:  json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		}
-	}
 	return publictool.Definition{
 		Name:        "update_goal",
 		Description: "Mark the active user goal complete only after verifying the entire objective, or blocked when no meaningful progress is possible without user input or an external change. Give a concrete reason. Never narrow the objective to claim completion. Only the lead agent may update a goal. Creation, pausing, resuming and budget changes belong to the user.",
@@ -242,46 +223,38 @@ func (t goalTool) Definition() publictool.Definition {
 func (t goalTool) Run(ctx context.Context, arguments json.RawMessage) publictool.Result {
 	identity := publictool.CallIdentityFromContext(ctx)
 	if identity.SessionID == "" {
-		return publictool.Result{Err: errors.New("goal tools require a session identity")}
+		return publictool.Result{Err: errors.New("update_goal requires a session identity")}
 	}
-	var (
-		goal *Goal
-		err  error
-	)
-	if !t.update {
-		goal, err = t.store.Get(ctx, identity.SessionID)
-	} else {
-		if identity.AgentID != "lead" {
-			return publictool.Result{Err: errors.New("only the lead agent may update the goal")}
-		}
-		var input struct {
-			Status Status `json:"status"`
-			Reason string `json:"reason"`
-		}
-		if err := json.Unmarshal(arguments, &input); err != nil {
-			return publictool.Result{Err: err}
-		}
-		if (input.Status != StatusComplete && input.Status != StatusBlocked) || strings.TrimSpace(input.Reason) == "" {
-			return publictool.Result{Err: errors.New("status complete or blocked and a concrete reason are required")}
-		}
-		var refID string
-		var refRev int64
-		if t.activeRef != nil {
-			refID, refRev = t.activeRef(identity.ExecutionID)
-		}
-		goal, err = t.store.Mutate(ctx, identity.SessionID, "", func(cur *Goal) (*Goal, error) {
-			if cur == nil || cur.Status != StatusActive {
-				return nil, ErrStaleGoal
-			}
-			if refID != "" && (cur.ID != refID || cur.Revision != refRev) {
-				return nil, ErrStaleGoal
-			}
-			cur.Status = input.Status
-			cur.StopReason = input.Reason
-			cur.UpdatedAt = time.Now().UTC()
-			return cur, nil
-		})
+	if identity.AgentID != "lead" {
+		return publictool.Result{Err: errors.New("only the lead agent may update the goal")}
 	}
+	var input struct {
+		Status Status `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(arguments, &input); err != nil {
+		return publictool.Result{Err: err}
+	}
+	if (input.Status != StatusComplete && input.Status != StatusBlocked) || strings.TrimSpace(input.Reason) == "" {
+		return publictool.Result{Err: errors.New("status complete or blocked and a concrete reason are required")}
+	}
+	var refID string
+	var refRev int64
+	if t.activeRef != nil {
+		refID, refRev = t.activeRef(identity.ExecutionID)
+	}
+	goal, err := t.store.Mutate(ctx, identity.SessionID, "", func(cur *Goal) (*Goal, error) {
+		if cur == nil || cur.Status != StatusActive {
+			return nil, ErrStaleGoal
+		}
+		if refID != "" && (cur.ID != refID || cur.Revision != refRev) {
+			return nil, ErrStaleGoal
+		}
+		cur.Status = input.Status
+		cur.StopReason = input.Reason
+		cur.UpdatedAt = time.Now().UTC()
+		return cur, nil
+	})
 	if err != nil {
 		return publictool.Result{Err: err}
 	}
@@ -291,7 +264,7 @@ func (t goalTool) Run(ctx context.Context, arguments json.RawMessage) publictool
 	return publictool.Result{Output: string(data), Err: err}
 }
 
-// Contributor supplies the active session goal context via ext.ContextContributor.
+// Contributor supplies the current session goal state via ext.ContextContributor.
 type Contributor struct {
 	Store *Store
 }
@@ -303,10 +276,28 @@ func (c Contributor) ContributeContext(ctx context.Context, req ext.ContextReque
 		return ext.ContextContribution{}, nil
 	}
 	g, err := c.Store.Get(ctx, req.SessionID)
-	if err != nil || g == nil || g.Status != StatusActive {
+	if err != nil || g == nil {
 		return ext.ContextContribution{}, err
 	}
-	return ext.ContextContribution{
-		RuntimeSection: "Active goal: " + g.Objective,
-	}, nil
+	var section strings.Builder
+	if g.Status == StatusActive {
+		fmt.Fprintf(&section, "Active goal: %s", g.Objective)
+	} else {
+		fmt.Fprintf(&section, "Goal status: %s (inactive, do not continue)\nObjective: %q", g.Status, g.Objective)
+	}
+	if g.TokenBudget != nil {
+		fmt.Fprintf(&section, "\nToken budget: %d", *g.TokenBudget)
+	}
+	if g.TokensUsed == 0 && g.CachedTokens == 0 && !g.Estimated {
+		section.WriteString("\nToken usage: unavailable")
+	} else {
+		fmt.Fprintf(&section, "\nToken usage: %d uncached, %d cached", g.TokensUsed, g.CachedTokens)
+		if g.Estimated {
+			section.WriteString(" (estimated)")
+		}
+	}
+	if g.StopReason != "" {
+		fmt.Fprintf(&section, "\nStop reason: %q", g.StopReason)
+	}
+	return ext.ContextContribution{RuntimeSection: section.String()}, nil
 }

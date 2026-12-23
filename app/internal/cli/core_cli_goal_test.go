@@ -12,6 +12,7 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 type goalCLIProvider struct{ calls atomic.Int32 }
@@ -35,7 +36,7 @@ func (p *goalCLIProvider) StreamResponse(ctx context.Context, request publicmode
 func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 	p := &goalCLIProvider{}
 	goalMgr := goals.NewManager(nil)
-	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: goalMgr.Store().Tools(goalMgr.ActiveRef), TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
+	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: []publictool.Registration{goalMgr.Store().Registration(goalMgr.ActiveRef)}, TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
 		Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}},
 		DefaultProfile: "main",
@@ -74,7 +75,7 @@ func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 func TestCLIGoalPauseAndResume(t *testing.T) {
 	p := &goalCLIProvider{}
 	goalMgr := goals.NewManager(nil)
-	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: goalMgr.Store().Tools(goalMgr.ActiveRef), TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
+	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: []publictool.Registration{goalMgr.Store().Registration(goalMgr.ActiveRef)}, TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
 		Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}},
 		DefaultProfile: "main",

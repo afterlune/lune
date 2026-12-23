@@ -394,10 +394,8 @@ func New(cfg Config) (*Runtime, error) {
 	if !overrideNames[askuser.ToolName] {
 		mergedTools = append(mergedTools, askuser.Registration())
 	}
-	for _, reg := range goalMgr.Store().Tools(goalMgr.ActiveRef) {
-		if reg.Tool != nil && !overrideNames[reg.Tool.Definition().Name] {
-			mergedTools = append(mergedTools, reg)
-		}
+	if reg := goalMgr.Store().Registration(goalMgr.ActiveRef); !overrideNames[reg.Tool.Definition().Name] {
+		mergedTools = append(mergedTools, reg)
 	}
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools

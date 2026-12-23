@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -672,3 +673,66 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 }
 
 var _ = tool.Registration{}
+
+func TestBuiltInToolDiscovery(t *testing.T) {
+	ctx := context.Background()
+	project, _ := testProjectWithProvider()
+	raw, err := subagent.EncodeConfig(subagent.Config{MaxChildrenPerAgent: 2, MaxDepth: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Extensions = map[string]json.RawMessage{subagent.ConfigKey: raw}
+	selectCategory := func(name string) *model.ModelResponse {
+		return &model.ModelResponse{Status: "completed", Output: []model.ResponseOutputItem{model.OutputFunctionCall{CallID: name, Name: "select_tool_category", Arguments: `{"category":"` + name + `"}`}}}
+	}
+	provider := &planRuntimeProvider{responses: []*model.ModelResponse{selectCategory("command"), selectCategory("goal"), completedText("done")}}
+	rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: map[string]model.Provider{"stub": provider}}, Memory: mcp.MemoryConfig{Disabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	if err := rt.SetPermissionMode(core.PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := rt.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := core.NewTaskInput("discover tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := rt.RunTask(ctx, core.TaskRequest{SessionID: sess.ID, Input: input}); err != nil || res.Status != core.TaskCompleted {
+		t.Fatalf("RunTask = %+v err=%v", res, err)
+	}
+	requests := provider.snapshotRequests()
+	if len(requests) != 3 {
+		t.Fatalf("got %d requests", len(requests))
+	}
+	// command_status is registered but hidden until the session has readable command output.
+	if !slices.ContainsFunc(rt.Toolset.Registrations(), func(reg tool.Registration) bool {
+		return reg.Tool.Definition().Name == "command_status"
+	}) {
+		t.Fatal("missing command_status registration")
+	}
+	want := []string{"ask_user", "command", "edit_file", "glob", "grep", "read_file", "select_tool_category", "subagent", "web_fetch", "web_search", "write_file"}
+	for i, req := range requests {
+		if i == 1 {
+			want = append(want, "command_stop")
+		}
+		if i == 2 {
+			want = append(want, "update_goal")
+		}
+		var got []string
+		for _, def := range req.Tools {
+			if fn, ok := def.(model.FunctionTool); ok {
+				got = append(got, fn.Name)
+			}
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("request %d tools %v, want %v", i, got, want)
+		}
+	}
+}
