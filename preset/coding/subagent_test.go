@@ -11,6 +11,7 @@ import (
 
 	"github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
+	"github.com/afterlune/lune/core/tool"
 	"github.com/afterlune/lune/ext/subagent"
 )
 
@@ -159,3 +160,71 @@ func TestSubagentForkAndTurnPermissionLimit(t *testing.T) {
 		t.Fatalf("unexpected delegation trace %v", provider.requests)
 	}
 }
+
+func TestDelegationConsent(t *testing.T) {
+	for _, mode := range []string{"task", "fork"} {
+		for _, decision := range []tool.ApprovalDecision{tool.ApprovalAllowOnce, tool.ApprovalDeny} {
+			t.Run(mode+string(decision), func(t *testing.T) {
+				ctx := t.Context()
+				project, _ := testProjectWithProvider()
+				project.Models.Providers["remote"] = model.ProviderConfig{Protocol: "responses"}
+				project.Models.Profiles["other"] = model.ModelProfile{Provider: "remote", Model: "remote"}
+				parent := &planRuntimeProvider{responses: []*model.ModelResponse{{Status: "completed", Output: []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "call", Name: "subagent", Arguments: fmt.Sprintf(`{"task":"inspect","model":"other","mode":%q}`, mode)}}}, completedText("done")}}
+				child := &planRuntimeProvider{responses: []*model.ModelResponse{completedText("child")}}
+				rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: map[string]model.Provider{"stub": parent, "remote": remoteProvider{child}}}, SubagentOptions: &subagent.Config{}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer rt.Close(context.Background())
+				if err = rt.SetPermissionMode(core.PermissionFullAccess); err != nil {
+					t.Fatal(err)
+				}
+				sess, err := rt.CreateSession(ctx, json.RawMessage(`[{"role":"user","type":"message","content":"committed-history"}]`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				input, _ := core.NewTaskInput("delegate")
+				runtime, err := rt.OpenSessionRuntime(ctx, sess.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer runtime.Close(context.Background())
+				ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				defer cancel()
+				sub, err := runtime.SubmitTurn(ctx, core.TurnRequest{Input: input}, core.StartIfIdle)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pending, err := runtime.PendingRequests(ctx)
+				for len(pending) == 0 && err == nil && ctx.Err() == nil {
+					time.Sleep(time.Millisecond)
+					pending, err = runtime.PendingRequests(ctx)
+				}
+				if len(child.requests) != 0 {
+					t.Fatal("child invoked before confirmation")
+				}
+				if err != nil || len(pending) != 1 || pending[0].Approval == nil {
+					t.Fatal(pending, err)
+				}
+				a := pending[0].Approval
+				if !a.RequireExplicitConfirmation || !strings.Contains(a.Reason, "remote") || strings.Contains(a.Reason, "history") != (mode == "fork") {
+					t.Fatal(a.Reason)
+				}
+				if err = runtime.ResolveApprovalDecision(ctx, a.ID, tool.ApprovalAllowSession); err == nil {
+					t.Fatal("session authorization accepted")
+				}
+				if err = runtime.ResolveApprovalDecision(ctx, a.ID, decision); err != nil {
+					t.Fatal(err)
+				}
+				res, err := runtime.WaitTurn(ctx, sub.ExecutionID)
+				if err != nil || res.Status != core.TaskCompleted || (len(child.requests) == 1) != (decision == tool.ApprovalAllowOnce) {
+					t.Fatal(res.Status, err, len(child.requests))
+				}
+			})
+		}
+	}
+}
+
+type remoteProvider struct{ *planRuntimeProvider }
+
+func (remoteProvider) Name() string { return "remote" }

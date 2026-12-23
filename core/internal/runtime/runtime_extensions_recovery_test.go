@@ -121,10 +121,10 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 			t.Fatalf("recovery event = %#v", event)
 		}
 	}
-	if err := runtime.ResolveToolRecovery(context.Background(), invocationID, ToolRecoverySkip); err != nil {
+	if err := runtime.ResolveToolRecovery(context.Background(), invocationID, ToolRecoveryResolution{Decision: ToolRecoverySkip}); err != nil {
 		t.Fatalf("ResolveToolRecovery: %v", err)
 	}
-	if err := runtime.ResolveToolRecovery(context.Background(), childInvocationID, ToolRecoverySkip); err != nil {
+	if err := runtime.ResolveToolRecovery(context.Background(), childInvocationID, ToolRecoveryResolution{Decision: ToolRecoverySkip}); err != nil {
 		t.Fatalf("ResolveToolRecovery child: %v", err)
 	}
 	identity := publictool.CallIdentity{SessionID: saved.ID, TaskID: "resume-task", RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invocationID}
@@ -205,7 +205,7 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	if err != nil || record.Status != storage.ToolInvocationUnknown {
 		t.Fatalf("legacy retry record = %#v, err=%v; want unknown for host recovery", record, err)
 	}
-	if err := client.resolveToolRecovery(ctx, saved.ID, invocationID, ToolRecoverySkip); err != nil {
+	if err := client.resolveToolRecovery(ctx, saved.ID, invocationID, ToolRecoveryResolution{Decision: ToolRecoverySkip}); err != nil {
 		t.Fatalf("skip reopened legacy retry: %v", err)
 	}
 }

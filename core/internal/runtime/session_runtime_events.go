@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/afterlune/lune/core/storage"
 )
 
 // RecentRuntimeEvents returns the newest durable runtime events without
@@ -20,7 +22,11 @@ func (r *SessionRuntime) RecentRuntimeEvents(ctx context.Context, limit int) ([]
 	if after < 0 {
 		after = 0
 	}
-	stored, err := r.core.sessions.RuntimeEventsAfter(ctx, r.sessionID, after, limit)
+	return readEvents(ctx, r.core.sessions, r.sessionID, after, limit)
+}
+
+func readEvents(ctx context.Context, store storage.EventStore, id string, after int64, limit int) ([]Event, error) {
+	stored, err := store.RuntimeEventsAfter(ctx, id, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +80,7 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 				return
 			}
 			changed := hub.changeChannel()
-			events, err := r.core.sessions.RuntimeEventsAfter(ctx, r.sessionID, cursor, 200)
+			events, err := readEvents(ctx, r.core.sessions, r.sessionID, cursor, 200)
 			if err != nil {
 				select {
 				case output <- Event{Kind: EventRuntimeStreamFailed, SessionID: r.sessionID, Err: err.Error()}:
@@ -82,19 +88,10 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 				}
 				return
 			}
-			for _, stored := range events {
-				var event Event
-				if err := json.Unmarshal(stored.Payload, &event); err != nil {
-					select {
-					case output <- Event{Kind: EventRuntimeStreamFailed, SessionID: r.sessionID, Err: err.Error()}:
-					case <-ctx.Done():
-					}
-					return
-				}
-				event.Cursor, event.OccurredAt = stored.Cursor, stored.CreatedAt
+			for _, event := range events {
 				select {
 				case output <- event:
-					cursor = stored.Cursor
+					cursor = event.Cursor
 				case <-ctx.Done():
 					return
 				}

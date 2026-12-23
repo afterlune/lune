@@ -1,4 +1,5 @@
 {
+  "Cross-service delegation": "跨服务委派",
   "Irreversible operation": "不可逆操作",
   "External directory access": "外部目录访问",
   "Allow network access?": "允许联网？",
@@ -606,7 +607,9 @@
   "xhigh": "极高",
   "Yesterday": "昨天",
   "YOU": "你",
-  "You can retry this tool or skip it.": "可重试或跳过此工具。",
+  "The tool outcome is unknown. Record a result to continue without running it again.": "工具执行结果未知。补录结果后可继续，无需再次执行。",
+  "Enter the known tool result": "输入已知的工具结果",
+  "Record result": "补录结果",
   "Your answer": "你的回答",
   "Your response will continue this run.": "回答后将继续执行。",
   "Toggle Plan mode or send a prompt in Plan mode": "切换 Plan 只读模式，或以 Plan 模式直接发送内容",

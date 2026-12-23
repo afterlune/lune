@@ -193,7 +193,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		c.mu.Unlock()
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
 	}
-	admittedRunDone := c.executionRuns[target.ExecutionID]
+	admittedRunDone := c.runDoneLocked(target.ExecutionID)
 	inserted, err := c.sessions.PutResumeInput(leaseCtx, sessionID, input)
 	c.mu.Unlock()
 	if err != nil {

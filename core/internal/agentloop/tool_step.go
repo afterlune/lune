@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/afterlune/lune/core/agent"
 	"github.com/afterlune/lune/core/internal/model"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -311,12 +312,6 @@ func (a *Agent) isCallConcurrencySafe(toolCtx context.Context, call model.Output
 	return ok && meta.ReadOnly
 }
 
-type batchCompletion struct {
-	idx    int
-	output model.InputFunctionCallOutput
-	err    error
-}
-
 func parallelToolLimit(state State) int {
 	if n := state.Execution.MaxConcurrency; n > 0 && n < defaultParallelToolConcurrency {
 		return n
@@ -346,79 +341,35 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 		return StepResult{}, false, nil
 	}
 
-	slots := make([]*batchCompletion, len(candidates))
-	doneCh := make(chan batchCompletion, limit)
-	nextToStart := 0
-	started := 0
-	inFlight := 0
-	committed := 0
-	stopReplenish := ctx.Err() != nil
-
-	commitReady := func() {
-		for committed < started && slots[committed] != nil && slots[committed].err == nil {
-			state = a.appendToolOutput(state, slots[committed].output)
-			committed++
+	slots := agent.Dispatch(ctx, len(candidates), limit, func(i int) bool {
+		if i < 2 {
+			return true
 		}
-	}
-	fillPool := func() {
-		for !stopReplenish && nextToStart < len(candidates) && inFlight < limit {
-			if ctx.Err() != nil {
-				stopReplenish = true
-				break
-			}
-			// Reclassify subsequent calls lazily before entering the pool; hitting
-			// an exclusive tool or an already-completed sibling creates a strict barrier.
-			if nextToStart >= 2 {
-				if _, cached := state.PendingBatchOutputs[batchStart+nextToStart]; cached {
-					stopReplenish = true
-					break
-				}
-				if !a.canBatchParallelCall(ctx, batchState, mode, candidates[nextToStart], toolInvocationID(batchState, batchStart+nextToStart, candidates[nextToStart])) {
-					stopReplenish = true
-					break
-				}
-			}
-			idx := nextToStart
-			call := candidates[idx]
-			nextToStart++
-			started++
-			inFlight++
-			go func(idx int, call model.OutputFunctionCall) {
-				// Use a deterministic turn+index-scoped invocation ID so replay and recovery reuse the recorded invocation instead of running the tool again.
-				invocationID := toolInvocationID(batchState, batchStart+idx, call)
-				output, err := a.executeBusinessTool(ctx, batchState, call, invocationID)
-				doneCh <- batchCompletion{idx: idx, output: output, err: err}
-			}(idx, call)
+		if _, cached := batchState.PendingBatchOutputs[batchStart+i]; cached {
+			return false
 		}
+		return a.canBatchParallelCall(ctx, batchState, mode, candidates[i], toolInvocationID(batchState, batchStart+i, candidates[i]))
+	}, func(i int) (model.InputFunctionCallOutput, error) {
+		call := candidates[i]
+		return a.executeBusinessTool(ctx, batchState, call, toolInvocationID(batchState, batchStart+i, call))
+	})
+	if err := ctx.Err(); err != nil {
+		return StepResult{}, true, err
 	}
-
-	fillPool()
-	for inFlight > 0 {
-		comp := <-doneCh
-		inFlight--
-		c := comp
-		slots[comp.idx] = &c
-		if comp.err != nil || ctx.Err() != nil {
-			stopReplenish = true
+	for committed, slot := range slots {
+		if slot.Err == nil {
+			state = a.appendToolOutput(state, slot.Output)
+			continue
 		}
-		commitReady()
-		fillPool()
-	}
-	commitReady()
-
-	if ctx.Err() != nil {
-		return StepResult{}, true, ctx.Err()
-	}
-	if committed < started && slots[committed] != nil && slots[committed].err != nil {
-		err := slots[committed].err
+		err := slot.Err
 		failedCall := candidates[committed]
 		cacheCompletedLaterSiblings := func() {
-			for j := committed + 1; j < started; j++ {
-				if slots[j] != nil && slots[j].err == nil {
+			for j := committed + 1; j < len(slots); j++ {
+				if slots[j].Err == nil {
 					if state.PendingBatchOutputs == nil {
 						state.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
 					}
-					state.PendingBatchOutputs[batchStart+j] = slots[j].output
+					state.PendingBatchOutputs[batchStart+j] = slots[j].Output
 				}
 			}
 		}

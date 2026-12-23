@@ -135,9 +135,17 @@ const (
 // ToolRecoveryDecision chooses how to resolve an unknown-outcome tool invocation.
 type ToolRecoveryDecision string
 
+// ToolRecoveryResolution records one decision. Output is required only for
+// resolve and is treated as host-provided text, never as a new invocation.
+type ToolRecoveryResolution struct {
+	Decision ToolRecoveryDecision `json:"decision"`
+	Output   string               `json:"output,omitempty"`
+}
+
 const (
-	ToolRecoveryRetry ToolRecoveryDecision = "retry"
-	ToolRecoverySkip  ToolRecoveryDecision = "skip"
+	ToolRecoveryRetry   ToolRecoveryDecision = "retry"
+	ToolRecoverySkip    ToolRecoveryDecision = "skip"
+	ToolRecoveryResolve ToolRecoveryDecision = "resolve"
 )
 
 var (

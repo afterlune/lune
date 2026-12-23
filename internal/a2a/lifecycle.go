@@ -237,7 +237,7 @@ func (s *Server) refreshTask(t *managedTask) bool {
 	}
 	// A tool resolution may have committed before Recover failed. Keep the host
 	// interaction available so retry repeats Recover, never the side-effect decision.
-	if t.toolDecision != "" {
+	if t.toolDecision.Decision != "" {
 		return false
 	}
 	state, err := t.runtime.State(s.ctx)
@@ -343,7 +343,11 @@ func (s *Server) parkTask(t *managedTask, p core.PendingRequest) error {
 	t.statusText = fmt.Sprintf("Input required: %s", statusKind)
 	t.statusData = map[string]any{"kind": statusKind, "request_id": id, "payload": payload}
 	if p.Kind == core.PendingApproval {
-		t.statusData["decisions"] = []string{"allow_once", "allow_session", "deny"}
+		if p.Approval.RequireExplicitConfirmation {
+			t.statusData["decisions"] = []string{"allow_once", "deny"}
+		} else {
+			t.statusData["decisions"] = []string{"allow_once", "allow_session", "deny"}
+		}
 	}
 	t.notifyLocked()
 	return nil
@@ -381,6 +385,9 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 		case "allow_once", "y", "yes", "true", "1", "approve", "approved", "allow", "allowed", "允许", "同意", "确认", "通过":
 			d = publictool.ApprovalAllowOnce
 		case "allow_session":
+			if p.Approval.RequireExplicitConfirmation {
+				return errors.New("explicit confirmation requires allow once or deny")
+			}
 			d = publictool.ApprovalAllowSession
 		case "deny", "n", "no", "false", "拒绝":
 			d = publictool.ApprovalDeny
@@ -428,16 +435,20 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 			d = core.ToolRecoveryRetry
 		case "skip":
 			d = core.ToolRecoverySkip
+		case "resolve":
+			d = core.ToolRecoveryResolve
 		default:
-			return errors.New("decision must be retry, skip, or cancel")
+			return errors.New("decision must be retry, skip, resolve, or cancel")
 		}
-		if t.toolDecision != "" && t.toolDecision != decision {
+		output, _ := data["output"].(string)
+		choice := core.ToolRecoveryResolution{Decision: d, Output: output}
+		if t.toolDecision.Decision != "" && t.toolDecision != choice {
 			return errors.New("tool recovery decision already committed; retry the same decision")
 		}
-		if t.toolDecision == "" {
-			err = t.runtime.ResolveToolRecovery(ctx, p.ToolRecovery.InvocationID, d)
+		if t.toolDecision.Decision == "" {
+			err = t.runtime.ResolveToolRecovery(ctx, p.ToolRecovery.InvocationID, choice)
 			if err == nil {
-				t.toolDecision = decision
+				t.toolDecision = choice
 			}
 		}
 		if err == nil {
@@ -451,7 +462,7 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 	}
 	t.mu.Lock()
 	t.pending = nil
-	t.toolDecision = ""
+	t.toolDecision = core.ToolRecoveryResolution{}
 	t.state = "TASK_STATE_WORKING"
 	t.statusData = nil
 	t.statusText = ""
@@ -479,7 +490,7 @@ func (s *Server) cancelTaskLocked(ctx context.Context, t *managedTask) error {
 	}
 	if accepted {
 		t.cancelRequested = true
-		t.toolDecision = ""
+		t.toolDecision = core.ToolRecoveryResolution{}
 		t.mu.Lock()
 		t.state = "TASK_STATE_WORKING"
 		t.pending = nil

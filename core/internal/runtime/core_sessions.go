@@ -209,8 +209,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		return err
 	}
 	for _, queued := range queuedTurns {
-		if waiter := c.turnWaiters[queued.ExecutionID]; waiter != nil {
-			delete(c.turnWaiters, queued.ExecutionID)
+		if waiter := c.takeWaiterLocked(queued.ExecutionID); waiter != nil {
 			waiter <- turnResult{err: errors.New("session was deleted before the turn started")}
 		}
 	}

@@ -126,11 +126,10 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 			return Result{Status: StatusFailed}, fmt.Errorf("encode task input: %w", err)
 		}
 	}
-	cp := Checkpoint{StepResult: StepResult{State: state}}
-	if err := store.save(ctx, &cp, nil); err != nil {
-		return Result{}, err
-	}
-	return a.run(ctx, cp, store, options)
+	ctx, finish := WithCompactionScope(ctx)
+	defer finish()
+	a.options.Logger.InfoContext(ctx, "agent execution", "execution_id", state.ExecutionID, "steps", 0)
+	return a.harness(store, options).Start(ctx, state)
 }
 
 func effectiveExecution(defaults, options ExecutionOptions) ExecutionOptions {

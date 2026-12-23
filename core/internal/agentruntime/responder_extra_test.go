@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/afterlune/lune/core/agent"
 	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	"github.com/afterlune/lune/core/internal/tool"
@@ -20,7 +21,7 @@ func (dummyRequester) CreateResponse(context.Context, model.ModelRequest) (*mode
 
 func TestResponderLifecycleAndCheckpoints(t *testing.T) {
 	store := agentloop.Checkpoints{Store: memory.NewSessionStore()}
-	limiter := agentloop.NewLimiter(2, 0)
+	limiter := agent.NewLimiter(2, 0)
 	r := NewResponder(store, limiter, nil)
 	r.SetTaskOptions(agentloop.TaskOptions{ExecutionID: "exec-1"})
 	r.DeferCompletedCleanup(true)

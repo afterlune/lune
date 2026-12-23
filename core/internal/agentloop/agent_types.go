@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/afterlune/lune/core/agent"
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/model"
 	publicmodel "github.com/afterlune/lune/core/model"
@@ -16,7 +17,7 @@ import (
 
 const ToolApprovalContinuation = "tool_approval"
 const ModelRecoveryContinuation = "model_recovery"
-const TokenBudgetContinuation = "token_budget"
+const TokenBudgetContinuation = agent.BudgetWait
 const ExternalWaitContinuation = "external_wait"
 
 // CurrentTaskSettingsVersion identifies the task-settings snapshot stored in checkpoints.

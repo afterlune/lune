@@ -191,7 +191,10 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		}
 		runDone := make(chan struct{})
 		c.mu.Lock()
-		c.executionRuns[queued.ExecutionID] = runDone
+		x := c.executionLocked(queued.ExecutionID)
+		x.done = runDone
+		waiter := x.waiter
+		x.waiter = nil
 		c.mu.Unlock()
 		outcome := c.run(ctx, sessionID, request.MaxToolRounds, request.Model, request.Execution, request.ExecutionOverride, request.PermissionOverride, request.PermissionLimit, request.Extensions, request.NoInteractiveDecisions, request.ResponseText, request.Resume, input, queued.QueueID, queued.ExecutionID)
 		interrupted := c.beginTaskFinish(queued.ExecutionID)
@@ -213,27 +216,31 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			persistErr = c.commitRunOutcome(persistCtx, queued, outcome)
 			cancel()
 		}
-		c.endTaskFinish(queued.ExecutionID)
 		c.mu.Lock()
-		delete(c.executionRuns, queued.ExecutionID)
+		if x.waiter == nil {
+			delete(c.executions, queued.ExecutionID)
+		} else {
+			// Recovery may already have queued another attempt under this ID.
+			c.executions[queued.ExecutionID] = &turnExecution{waiter: x.waiter}
+		}
 		close(runDone)
 		c.mu.Unlock()
 		c.notifyEventHub(sessionID)
 		if persistErr != nil {
 			c.rememberQueuedTaskStatus(sessionID, queued.ExecutionID, queued.QueueID, TaskFailed)
 			c.logger.Warn("commit execution outcome", "execution_id", queued.ExecutionID, "error", persistErr)
-			c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: persistErr})
+			sendTurnResult(waiter, turnResult{err: persistErr})
 			return persistErr
 		}
 		if closing {
-			c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.New("core is closing")})
+			sendTurnResult(waiter, turnResult{err: errors.New("core is closing")})
 			return
 		}
 		resultErr := outcome.Err
 		if interrupted {
 			resultErr = context.Canceled
 		}
-		c.resolveTurnWaiter(queued.ExecutionID, turnResult{response: outcome.Response, err: resultErr})
+		sendTurnResult(waiter, turnResult{response: outcome.Response, err: resultErr})
 		if outcome.Status == TaskPaused {
 
 			return
@@ -286,9 +293,25 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 
 func (c *Core) resolveTurnWaiter(executionID string, result turnResult) {
 	c.mu.Lock()
-	waiter := c.turnWaiters[executionID]
-	delete(c.turnWaiters, executionID)
+	waiter := c.takeWaiterLocked(executionID)
 	c.mu.Unlock()
+	sendTurnResult(waiter, result)
+}
+
+func (c *Core) takeWaiterLocked(id string) chan turnResult {
+	x := c.executions[id]
+	if x == nil {
+		return nil
+	}
+	w := x.waiter
+	x.waiter = nil
+	if x.done == nil && x.cancel == nil {
+		delete(c.executions, id)
+	}
+	return w
+}
+
+func sendTurnResult(waiter chan turnResult, result turnResult) {
 	if waiter != nil {
 		waiter <- result
 	}

@@ -285,7 +285,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	if _, _, err := client.sessions.StartToolInvocation(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
-	_, saveErr := client.runAndSaveToolCall(context.Background(), rec, func(context.Context) (model.InputFunctionCallOutput, error) {
+	_, saveErr := runAndSaveToolCall(context.Background(), client.sessions, rec, func(context.Context) (model.InputFunctionCallOutput, error) {
 		return model.InputFunctionCallOutput{}, &publictool.SuspendError{WaitID: "w-save-fail"}
 	})
 	if !errors.Is(saveErr, ErrToolInvocationPersistence) {

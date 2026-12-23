@@ -3,6 +3,7 @@ package agentloop
 import (
 	"context"
 
+	"github.com/afterlune/lune/core/agent"
 	"github.com/afterlune/lune/core/internal/model"
 	runtimepermission "github.com/afterlune/lune/core/internal/tool"
 	"github.com/afterlune/lune/core/observe"
@@ -51,7 +52,7 @@ func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callI
 }
 
 func (a *Agent) executeBusinessTool(ctx context.Context, state State, call model.OutputFunctionCall, callID string) (out model.InputFunctionCallOutput, err error) {
-	defer catchPanic("tool execution", &err)
+	defer agent.CatchPanic("tool execution", &err)
 	toolContext := a.buildBusinessToolContext(ctx, state, callID)
 	toolContext, span := observe.Start(toolContext, a.options.Tracer, observe.SpanToolExecute,
 		observe.String("execution_id", state.ExecutionID),

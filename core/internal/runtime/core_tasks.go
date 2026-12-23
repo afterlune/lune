@@ -111,6 +111,10 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	c.mu.Lock()
 	pending, ok := c.approvals[id]
 	if ok && pending.sessionID == sessionID {
+		if pending.request.RequireExplicitConfirmation && decision == publictool.ApprovalAllowSession {
+			c.mu.Unlock()
+			return errors.New("explicit confirmation requires allow once or deny")
+		}
 		delete(c.approvals, id)
 		c.mu.Unlock()
 		if decision == publictool.ApprovalAllowSession && pending.request.PathGrant != nil {
@@ -122,7 +126,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 				pending.pathGrants.Add(*pending.request.PathGrant)
 			}
 		}
-		if decision == publictool.ApprovalAllowSession && !pending.request.RequireExplicitConfirmation && pending.request.PathGrant == nil && pending.request.Tool != "" {
+		if decision == publictool.ApprovalAllowSession && pending.request.PathGrant == nil && pending.request.Tool != "" {
 			item := publictool.SessionApproval{
 				Tool:        pending.request.Tool,
 				Arguments:   tool.NormalizeArguments(pending.request.Arguments),
@@ -158,7 +162,10 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 		return fmt.Errorf("approval request %q is no longer pending in this session", id)
 	}
 	var mutate func(json.RawMessage) (json.RawMessage, error)
-	if decision == publictool.ApprovalAllowSession && !target.RequireExplicitConfirmation {
+	if decision == publictool.ApprovalAllowSession && target.RequireExplicitConfirmation {
+		return errors.New("explicit confirmation requires allow once or deny")
+	}
+	if decision == publictool.ApprovalAllowSession {
 		// The store invokes this only for the winning decision. A rejected or
 		// repeated decision must not change the session's grants.
 		mutate = func(previous json.RawMessage) (json.RawMessage, error) {
@@ -224,8 +231,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		c.mu.Unlock()
 		return "", errors.New("a task is already running in this session")
 	}
-	if c.interruptRequests[taskOptions.ExecutionID] {
-		delete(c.interruptRequests, taskOptions.ExecutionID)
+	if x := c.executions[taskOptions.ExecutionID]; x != nil && x.interrupted {
 		c.mu.Unlock()
 		return "", errors.Join(context.Canceled, errExecutionInterrupted)
 	}
@@ -273,9 +279,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 	}
 	c.steeringExecutions[sessionID] = taskOptions.ExecutionID
 	if cancel != nil {
-		c.taskCancels[sessionID] = cancel
-	} else {
-		delete(c.taskCancels, sessionID)
+		c.executionLocked(taskOptions.ExecutionID).cancel = cancel
 	}
 	c.active = state
 	c.mu.Unlock()
@@ -288,13 +292,13 @@ func (c *Core) endTask(sessionID, taskID string, cancel context.CancelFunc) {
 	c.mu.Lock()
 	state, ok := c.activeTasks[sessionID]
 	if ok && state.TaskID == taskID {
-		// A repeated interrupt can race the paused queue commit. It belongs to
-		// this attempt, not a future recovery under the same ExecutionID.
-		delete(c.interruptRequests, state.ExecutionID)
+		if x := c.executions[state.ExecutionID]; x != nil {
+			x.cancel = nil
+		}
 		if c.steeringExecutions[sessionID] == state.ExecutionID {
 			delete(c.steeringExecutions, sessionID)
 		}
-		delete(c.taskCancels, sessionID)
+
 		if state.Status == TaskRunning && state.QueueID == "" {
 			state.Status = TaskIdle
 			c.activeTasks[sessionID] = state
@@ -401,7 +405,7 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 	var speed GenerationMetrics
 	if state.SessionID != "" {
 		var err error
-		speed, err = c.saveUsage(ctx, state.SessionID, UsageRecord{
+		speed, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, UsageRecord{
 			RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, ExecutionID: state.ExecutionID,
 			AgentID: agentID, ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose,
 			ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens), Timing: measured,

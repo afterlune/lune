@@ -640,3 +640,9 @@ func (c *Core) CompleteExternalWaitWithPermissionLimit(ctx context.Context, sess
 	}
 	return wrapError(c.impl.CompleteExternalWaitWithPermissionLimit(ctx, sessionID, waitID, toInternalExternalWaitResult(result), coreruntime.PermissionMode(permissionLimit)))
 }
+
+// ModelServiceIdentity returns the provider label and an opaque identity bound
+// to its registered name, protocol and endpoint. Credentials are excluded.
+func (c *Core) ModelServiceIdentity(profile string) (string, string, error) {
+	return c.impl.ModelServiceIdentity(profile)
+}

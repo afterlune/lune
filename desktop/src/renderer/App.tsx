@@ -3001,7 +3001,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const command = request.tool === 'command' && typeof args?.command === 'string' ? args.command : ''
     const grant = request.pathGrant
     const network = command && args?.sandbox_permissions === 'network'
-    const title = request.requireExplicitConfirmation ? t('Irreversible operation')
+    const title = request.requireExplicitConfirmation && request.tool === 'subagent' ? t('Cross-service delegation')
+      : request.requireExplicitConfirmation ? t('Irreversible operation')
       : grant ? t('External directory access') : network ? t('Allow network access?') : t('Permission needed')
     const scope = grant ? (grant.access === 'read_write' ? t('Read and write including subdirectories') : t('Read including subdirectories')) : ''
     return { title, command, scope, reason: command && typeof args?.justification === 'string' ? args.justification : '' }
@@ -4963,11 +4964,19 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                       )}
                       {item.interaction && <InteractionForm request={item.interaction} disabled={working} onSubmit={(value) => resolveInteraction(item.interaction!, value)} />}
                       {item.toolRecovery && <>
-                        <p className="pending-reason m-0 text-[13px] text-ink-secondary"><strong>{item.toolRecovery.tool}</strong> · {t('You can retry this tool or skip it.')}</p>
+                        <p className="pending-reason m-0 text-[13px] text-ink-secondary"><strong>{item.toolRecovery.tool}</strong> · {t('The tool outcome is unknown. Record a result to continue without running it again.')}</p>
                         <pre className="json-preview m-0 max-h-[240px] overflow-auto rounded-[9px] border border-line-subtle bg-code p-3 font-mono text-[12px] leading-[1.55] text-ink-secondary">{JSON.stringify(item.toolRecovery.arguments, null, 2)}</pre>
+                        <form className="flex flex-col gap-2" onSubmit={(event) => {
+                          event.preventDefault()
+                          const output = String(new FormData(event.currentTarget).get('output') ?? '')
+                          if (output.trim()) void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'resolve', output })
+                        }}>
+                          <textarea name="output" required disabled={working} className="rounded-lg border border-line-subtle bg-code p-2" placeholder={t('Enter the known tool result')} />
+                          <button className={btnSecondary} type="submit" disabled={working}>{t('Record result')}</button>
+                        </form>
                         <div className="pending-actions flex flex-wrap items-center justify-end gap-2">
                           <button className={btnSecondary} disabled={working} onClick={() => void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'skip' })}>{t('Skip')}</button>
-                          <button className={btnPrimaryCompact} disabled={working} onClick={() => void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'retry' })}>{t('Retry tool')}</button>
+                          {item.toolRecovery.retryAllowed && <button className={btnPrimaryCompact} disabled={working} onClick={() => void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'retry' })}>{t('Retry tool')}</button>}
                         </div>
                       </>}
                       {item.blocker && <p className="pending-reason m-0 text-[13px] text-ink-secondary">{item.blocker.reason}</p>}

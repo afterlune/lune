@@ -24,6 +24,16 @@ These principles decide whether a change belongs here; they win when they confli
 7. **清晰直白高于性能工程**
    不为了微基准性能牺牲可读性，不引入无锁技巧或反直觉抽象；保持单一事实来源，顺应语言原生惯用法。
 
+Evaluate complexity across the kernel, hosts, extensions and callers together. Apply the same
+criteria to proposals and existing designs, and require verifiable benefits for added complexity.
+When trade-offs conflict, preserve safety, correctness and accepted work first.
+从内核、宿主、扩展和调用方整体衡量复杂度。对新建议和既有设计采用同一标准，新增复杂度必须有可验证的收益。
+取舍冲突时优先保证安全、正确性和已接收任务的完整性。
+
+Keep the execution mechanism in a single Go package that works when copied into an unrelated
+module with only the standard library. Hosts own provider, authorization and persistence policies.
+执行机制保留在可独立复制到其他模块、只依赖标准库的 Go 单包内。模型服务、授权和持久化策略由宿主负责。
+
 ## Non-goals / 非目标
 
 The skill mechanism is out of scope: no `/skill` command, no skill loader, no `skills/*.md` (or similar)

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/afterlune/lune/core/agent"
 	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/model"
 	publictool "github.com/afterlune/lune/core/tool"
@@ -16,7 +17,7 @@ type Responder struct {
 	logger                *slog.Logger
 	agent                 *agentloop.Agent
 	store                 agentloop.Checkpoints
-	limiter               *agentloop.Limiter
+	limiter               *agent.Limiter
 	lastState             *agentloop.State
 	requester             *UsageTrackingRequester
 	historyMu             sync.RWMutex
@@ -137,7 +138,7 @@ type PendingExternalWait struct {
 	Wait         agentloop.PendingExternalWait
 }
 
-func NewResponder(store agentloop.Checkpoints, limiter *agentloop.Limiter, logger *slog.Logger) *Responder {
+func NewResponder(store agentloop.Checkpoints, limiter *agent.Limiter, logger *slog.Logger) *Responder {
 	if logger == nil {
 		logger = slog.Default()
 	}

@@ -31,6 +31,7 @@ const (
 	ToolInvocationUnknown   = "unknown"
 	ToolInvocationRetry     = "retry"
 	ToolInvocationCompleted = "completed"
+	ToolInvocationResolved  = "resolved"
 	ToolInvocationSkipped   = "skipped"
 )
 
@@ -60,15 +61,6 @@ type QueuedTurn struct {
 	Status      string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
-}
-
-// ResumeInput is one durable payload addressed to an exact execution wait.
-type ResumeInput struct {
-	SessionID    string // Set by ResumeInputs for atomic consumption.
-	RunID        string
-	InvocationID string
-	CallID       string
-	Payload      []byte
 }
 
 type RuntimeEvent struct {
@@ -141,6 +133,11 @@ type SessionStore interface {
 	CheckpointStore
 	DocumentStore
 	Close() error
+	UsageStore
+	InvocationStore
+	EventStore
+	TokenBudgetStore
+
 	Create(ctx context.Context, snapshot Snapshot) error
 	ReplaceDataIfUnchanged(ctx context.Context, id, workspace string, expected, replacement json.RawMessage) (bool, error)
 	UpdateTitle(ctx context.Context, id, workspace, title string) error
@@ -156,13 +153,13 @@ type SessionStore interface {
 	ListIDsPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error)
 
 	UpdateSettings(ctx context.Context, id, workspace string, settings json.RawMessage) error
-	ModifyUsage(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
+
 	ResetTaskUsage(ctx context.Context, id, workspace string) error
+
 	ModifyApprovals(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 	ModifyPathGrants(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 
 	ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error
-
 	PutResumeInput(ctx context.Context, sessionID string, input ResumeInput) (bool, error)
 	// AdmitToolApproval records a decision for an execution that can still resume.
 	// On first insertion, mutate may update the session's approvals and path grants
@@ -173,6 +170,7 @@ type SessionStore interface {
 	DeleteResumeInputs(ctx context.Context, sessionID, runID string) error
 	HasResumeInput(ctx context.Context, sessionID, runID, invocationID, callID string) (bool, error)
 
+	TurnResult(ctx context.Context, sessionID, executionID string) (TurnResult, bool, error)
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
 	EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
@@ -196,12 +194,9 @@ type SessionStore interface {
 	ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, queueID, executionID string, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error)
 
 	AppendRuntimeEvent(ctx context.Context, sessionID string, payload json.RawMessage) (int64, error)
-	RuntimeEventsAfter(ctx context.Context, sessionID string, cursor int64, limit int) ([]RuntimeEvent, error)
 	LatestRuntimeEventCursor(ctx context.Context, sessionID string) (int64, error)
 
 	SetExecutionTokenBudget(ctx context.Context, sessionID, executionID string, limit int64) error
-	ReserveExecutionTokens(ctx context.Context, executionID string, inputEstimate, requestedOutput int64) (TokenReservation, bool, error)
-	SettleExecutionTokens(ctx context.Context, executionID string, reservationID, actualTokens int64) error
 	DeleteExecutionTokenBudget(ctx context.Context, executionID string) error
 
 	StartToolInvocation(ctx context.Context, invocation ToolInvocation) (ToolInvocation, bool, error)
@@ -210,9 +205,23 @@ type SessionStore interface {
 	PendingToolInvocations(ctx context.Context, sessionID, executionID string) ([]ToolInvocation, error)
 	MarkToolInvocationUnknown(ctx context.Context, runID, invocationID string) error
 	ClaimToolInvocationRetry(ctx context.Context, runID, invocationID string) error
-	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error
 	ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error
 	DeleteToolInvocationsForSession(ctx context.Context, sessionID string) error
+}
 
-	TurnResult(ctx context.Context, sessionID, executionID string) (TurnResult, bool, error)
+type UsageStore interface {
+	ModifyUsage(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
+}
+
+type EventStore interface {
+	RuntimeEventsAfter(ctx context.Context, sessionID string, cursor int64, limit int) ([]RuntimeEvent, error)
+}
+
+type TokenBudgetStore interface {
+	ReserveExecutionTokens(ctx context.Context, executionID string, inputEstimate, requestedOutput int64) (TokenReservation, bool, error)
+	SettleExecutionTokens(ctx context.Context, executionID string, reservationID, actualTokens int64) error
+}
+
+type InvocationStore interface {
+	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error
 }

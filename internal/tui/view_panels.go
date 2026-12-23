@@ -475,6 +475,7 @@ func renderToolRecoveryPanel(recovery *ActiveToolRecovery, width int) string {
 
 	lines = append(lines, "")
 
+	lines = append(lines, styleTextMuted().Render("/resolve <result> · Record a known result without running the tool again"))
 	if recovery.RetryAllowed {
 		options := []askuser.QuestionOption{{Label: "Retry tool"}, {Label: "Skip and continue"}}
 		lines = append(lines, renderQuestionOptionRows(options, recovery.Selected, width-4)...)
@@ -558,6 +559,9 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 	if req.RequireExplicitConfirmation {
 		color = th.FailureRed
 		titleText = "Irreversible operation"
+		if req.Tool == "subagent" {
+			titleText = "Cross-service delegation"
+		}
 		if permission == "network" {
 			titleText += " with network access"
 		}
@@ -614,7 +618,7 @@ func renderApprovalPanel(approval *ActiveApproval, width int) string {
 	options := []string{onceLabel, sessionLabel, "3. Deny"}
 	hintText := "\n1/y allow once · 2/s allow for session · 3/n/esc deny"
 	if approval.Request.RequireExplicitConfirmation {
-		options = []string{"1. Allow this command once", "2. Deny"}
+		options = []string{"1. Allow once", "2. Deny"}
 		hintText = "\n1/y allow once · 2/3/n/esc deny (session memory disabled)"
 	}
 	for i, opt := range options {

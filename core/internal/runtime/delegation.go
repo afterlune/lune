@@ -141,7 +141,7 @@ func (c *Core) joinChild(ctx context.Context, link delegation, history json.RawM
 	if err != nil {
 		return TaskResult{}, err
 	}
-	if child.Settings.PermissionMode != string(limit) {
+	if child.Settings.PermissionMode != string(limit) || child.Settings.ModelProfile != settings.ModelProfile {
 		return TaskResult{}, errManagedChild
 	}
 	queued, err := c.sessions.QueuedTurns(ctx, child.ID)

@@ -454,7 +454,7 @@ func TestCancelTaskPropagatesToHostTool(t *testing.T) {
 	taskCtx = publictool.WithCallIdentity(taskCtx, publictool.CallIdentity{SessionID: saved.ID, TaskID: "tool-task", ExecutionID: executionID})
 	client.mu.Lock()
 	client.activeTasks[saved.ID] = TaskState{Status: TaskRunning, SessionID: saved.ID, TaskID: "tool-task", ExecutionID: executionID}
-	client.taskCancels[saved.ID] = cancel
+	client.executionLocked(executionID).cancel = cancel
 	client.mu.Unlock()
 	defer func() {
 		cancel()
@@ -462,7 +462,7 @@ func TestCancelTaskPropagatesToHostTool(t *testing.T) {
 		state := client.activeTasks[saved.ID]
 		state.Status = TaskIdle
 		client.activeTasks[saved.ID] = state
-		delete(client.taskCancels, saved.ID)
+		delete(client.executions, executionID)
 		client.mu.Unlock()
 	}()
 	done := make(chan internaltool.Result, 1)
@@ -502,14 +502,14 @@ func TestCancelTaskCancelsPendingApproval(t *testing.T) {
 	taskCtx = publictool.WithCallIdentity(taskCtx, identity)
 	client.mu.Lock()
 	client.activeTasks[saved.ID] = TaskState{Status: TaskRunning, SessionID: saved.ID, TaskID: identity.TaskID, ExecutionID: executionID}
-	client.taskCancels[saved.ID] = cancel
+	client.executionLocked(executionID).cancel = cancel
 	client.mu.Unlock()
 	defer func() {
 		client.mu.Lock()
 		state := client.activeTasks[saved.ID]
 		state.Status = TaskIdle
 		client.activeTasks[saved.ID] = state
-		delete(client.taskCancels, saved.ID)
+		delete(client.executions, executionID)
 		client.mu.Unlock()
 	}()
 	approvalDone := make(chan bool, 1)

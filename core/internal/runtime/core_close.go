@@ -27,8 +27,10 @@ func (c *Core) BeginShutdown() error {
 	}
 	c.closing = true
 	c.preserveOnClose = true
-	for _, cancel := range c.taskCancels {
-		cancel()
+	for _, x := range c.executions {
+		if x.cancel != nil {
+			x.cancel()
+		}
 	}
 	return nil
 }
@@ -195,9 +197,14 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		closingAfterQueueDrain = true
 		c.mu.Lock()
 	}
-	waiters := c.turnWaiters
+	var waiters []chan turnResult
+	for id := range c.executions {
+		if w := c.takeWaiterLocked(id); w != nil {
+			waiters = append(waiters, w)
+		}
+	}
 	approvals := c.approvals
-	c.turnWaiters = make(map[string]chan turnResult)
+
 	c.approvals = make(map[string]pendingApproval)
 	// Terminal command observers append events through Core and may need c.mu.
 	// Keep new work out via c.closing, but release the lock while joining them.

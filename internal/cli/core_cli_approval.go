@@ -145,6 +145,9 @@ func formatCLIToolApproval(request core.ApprovalRequest, workspace string) strin
 	if request.Tool == "command" && !request.RequireExplicitConfirmation {
 		return strings.TrimSpace(details+warning+reviewReason) + "\n1/Y Allow once · 2/S Allow same action this session · 3/N Deny · Esc Interrupt"
 	}
+	if request.RequireExplicitConfirmation && request.Tool == "subagent" {
+		return fmt.Sprintf("Confirm cross-service delegation?%s\n%s\nPress 1/Y to allow once, 3/N to deny, or Esc to interrupt the task.", reviewReason, cleanCLIInlineText(string(request.Arguments)))
+	}
 	if request.RequireExplicitConfirmation {
 		return fmt.Sprintf("Confirm irreversible destructive operation: %s?%s%s%s\nPress 1/Y to allow once, 3/N to deny, or Esc to interrupt the task.",
 			cliApprovalSummary(request, workspace), reviewReason, details, warning)

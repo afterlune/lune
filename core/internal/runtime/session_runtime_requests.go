@@ -99,9 +99,9 @@ func (r *SessionRuntime) ResolveApprovalDecision(ctx context.Context, id string,
 	return r.core.resolveApprovalDecision(ctx, r.sessionID, id, decision)
 }
 
-func (r *SessionRuntime) ResolveToolRecovery(ctx context.Context, invocationID string, decision ToolRecoveryDecision) error {
+func (r *SessionRuntime) ResolveToolRecovery(ctx context.Context, invocationID string, choice ToolRecoveryResolution) error {
 	if r == nil || r.core == nil {
 		return errors.New("session runtime is nil")
 	}
-	return r.core.resolveToolRecovery(ctx, r.sessionID, invocationID, decision)
+	return r.core.resolveToolRecovery(ctx, r.sessionID, invocationID, choice)
 }

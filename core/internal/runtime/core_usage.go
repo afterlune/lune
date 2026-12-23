@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 
 	"github.com/afterlune/lune/core/internal/model"
+	"github.com/afterlune/lune/core/storage"
 )
 
 type Usage struct {
@@ -100,11 +101,11 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 		ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(usage.InputTokens, estimatedInputTokens),
 		AgentID: agentID, Purpose: purpose, ModelProfile: profile, Provider: provider, Model: modelID,
 	}
-	_, err := c.saveUsage(ctx, id, record)
+	_, err := saveUsage(ctx, c.sessions, c.workspace, id, record)
 	return err
 }
 
-func (c *Core) saveUsage(ctx context.Context, id string, record UsageRecord) (GenerationMetrics, error) {
+func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id string, record UsageRecord) (GenerationMetrics, error) {
 	var speed GenerationMetrics
 	agentID, usage := record.AgentID, record.Usage
 	key := record.Provider + "\x00" + record.Model
@@ -114,7 +115,7 @@ func (c *Core) saveUsage(ctx context.Context, id string, record UsageRecord) (Ge
 	}
 	available := usage != (Usage{})
 	record.Available = available
-	err := c.sessions.ModifyUsage(ctx, id, c.workspace, func(previous json.RawMessage) (json.RawMessage, error) {
+	err := store.ModifyUsage(ctx, id, workspace, func(previous json.RawMessage) (json.RawMessage, error) {
 		var saved struct {
 			UsageRequests []UsageRecord          `json:"usage_requests"`
 			AgentUsage    map[string]UsageTotals `json:"agent_usage"`

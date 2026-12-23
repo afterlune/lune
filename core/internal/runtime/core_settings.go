@@ -3,6 +3,7 @@ package runtime
 import (
 	"bytes"
 	"context"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -584,4 +585,20 @@ func modelBudget(defaults taskSettings, settings SessionSettings, capacity int64
 	window := (ContextDefaults{ContextWindow: defaults.ContextWindow}).WindowFor(capacity, settings.ContextWindow)
 	settings.ContextWindow = &window
 	return resolveTaskSettingsFromDefaults(defaults, settings)
+}
+
+func (c *Core) ModelServiceIdentity(profile string) (string, string, error) {
+	snap := c.currentConfig()
+	if snap == nil || snap.models == nil {
+		return "", "", errors.New("model catalog unavailable")
+	}
+	p, ok := snap.models.Profile(profile)
+	if !ok || p.Provider == "" {
+		return "", "", errors.New("unknown model profile")
+	}
+	cfg, ok := snap.models.ProviderConfig(p.Provider)
+	if !ok {
+		return "", "", errors.New("unknown model provider")
+	}
+	return p.Provider, modelContextKey(p.Provider, "", cfg), nil
 }

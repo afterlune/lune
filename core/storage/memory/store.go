@@ -1330,11 +1330,11 @@ func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invoca
 }
 
 func (s *SessionStore) ResolveToolInvocation(_ context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error {
-	if resolution != storage.ToolInvocationRetry && resolution != storage.ToolInvocationSkipped {
+	if resolution != storage.ToolInvocationRetry && resolution != storage.ToolInvocationSkipped && resolution != storage.ToolInvocationResolved {
 		return fmt.Errorf("unsupported tool invocation resolution %q", resolution)
 	}
-	if resolution == storage.ToolInvocationSkipped && !json.Valid(output) {
-		return errors.New("skipped tool invocation output must be valid JSON")
+	if resolution != storage.ToolInvocationRetry && !json.Valid(output) {
+		return errors.New("resolved tool invocation output must be valid JSON")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

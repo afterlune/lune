@@ -319,12 +319,21 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if m.activeCardKind() == cardToolRecovery && keyStr == "enter" {
+		if output, ok := strings.CutPrefix(m.input.composer.Value(), "/resolve "); ok {
+			if strings.TrimSpace(output) == "" {
+				return m, nil
+			}
+			m.input.composer.Reset()
+			return m.resolveActiveToolRecovery(output)
+		}
+	}
 	if m.activeCardKind() == cardToolRecovery && m.input.composer.Value() == "" {
 		if !m.activeToolRecovery.RetryAllowed {
 			m.activeToolRecovery.Selected = 0
 			switch keyStr {
 			case "1", "s", "enter":
-				return m.resolveActiveToolRecovery()
+				return m.resolveActiveToolRecovery("")
 			}
 			// Let unmatched keys fall through to the composer (e.g. slash commands).
 		} else {
@@ -343,12 +352,12 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			case "1", "r":
 				m.activeToolRecovery.Selected = 0
-				return m.resolveActiveToolRecovery()
+				return m.resolveActiveToolRecovery("")
 			case "2", "s":
 				m.activeToolRecovery.Selected = 1
-				return m.resolveActiveToolRecovery()
+				return m.resolveActiveToolRecovery("")
 			case "enter":
-				return m.resolveActiveToolRecovery()
+				return m.resolveActiveToolRecovery("")
 			}
 		}
 	}

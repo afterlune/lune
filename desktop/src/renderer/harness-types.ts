@@ -201,7 +201,7 @@ export interface Pending {
     draftPayload?: unknown
   }
   interaction?: { id: string; serverName: string; request: unknown }
-  toolRecovery?: { invocationId: string; tool: string; arguments: unknown }
+  toolRecovery?: { retryAllowed?: boolean; invocationId: string; tool: string; arguments: unknown }
   modelRecovery?: { failure?: ModelFailure }
   blocker?: { id: string; tool: string; reason: string }
 }

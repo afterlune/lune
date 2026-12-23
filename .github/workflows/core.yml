@@ -26,6 +26,16 @@ jobs:
         with:
           go-version-file: core/go.mod
           cache-dependency-path: core/go.mod
+      - name: Run copied agent offline
+        if: runner.os == 'Linux'
+        run: |
+          dir=$(mktemp -d)
+          cp -R agent "$dir/agent"
+          sed -i 's|github.com/afterlune/lune/core/agent|example.org/custom/agent|g' "$dir"/agent/*_test.go
+          cd "$dir"
+          export GOWORK=off GOPROXY=off GOTOOLCHAIN=local GOMODCACHE="$dir/modules"
+          go mod init example.org/custom
+          go test -count=1 ./...
       - run: go vet ./...
       - name: Verify approval recovery across restarts
         shell: bash

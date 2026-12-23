@@ -1,4 +1,5 @@
 {
+  "Cross-service delegation": "Cross-service delegation",
   "Irreversible operation": "Irreversible operation",
   "External directory access": "External directory access",
   "Allow network access?": "Allow network access?",
@@ -606,7 +607,9 @@
   "xhigh": "xhigh",
   "Yesterday": "Yesterday",
   "YOU": "YOU",
-  "You can retry this tool or skip it.": "You can retry this tool or skip it.",
+  "The tool outcome is unknown. Record a result to continue without running it again.": "The tool outcome is unknown. Record a result to continue without running it again.",
+  "Enter the known tool result": "Enter the known tool result",
+  "Record result": "Record result",
   "Your answer": "Your answer",
   "Your response will continue this run.": "Your response will continue this run.",
   "Toggle Plan mode or send a prompt in Plan mode": "Toggle Plan mode or send a prompt in Plan mode",

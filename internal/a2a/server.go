@@ -25,7 +25,7 @@ type SessionRuntime interface {
 	State(context.Context) (core.RuntimeState, error)
 	Recover(context.Context, ...core.ExecutionOptions) (core.TurnSubmission, error)
 	DiscardPaused(context.Context) (bool, error)
-	ResolveToolRecovery(context.Context, string, core.ToolRecoveryDecision) error
+	ResolveToolRecovery(context.Context, string, core.ToolRecoveryResolution) error
 	CompleteExternalWait(context.Context, string, core.ExternalWaitResult) error
 	Interrupt(context.Context, string) (bool, error)
 }
@@ -75,7 +75,7 @@ type managedTask struct {
 	outputText      string
 	changed         chan struct{}
 	finishedAt      time.Time
-	toolDecision    string
+	toolDecision    core.ToolRecoveryResolution
 	cancelRequested bool
 	detached        bool
 }

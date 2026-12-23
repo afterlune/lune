@@ -24,7 +24,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		return nil, nil
 	}
 	if !hasMemoryParent {
-		if _, finishing := c.finishingExecutions[parentExecutionID]; finishing {
+		if x := c.executions[parentExecutionID]; x != nil && x.finishing {
 			return nil, nil
 		}
 		activeTurn, found, turnErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)

@@ -220,3 +220,9 @@ func (r *readStream) readPrefix(ctx context.Context, jobs <-chan model.OutputFun
 	}
 	return results
 }
+
+type batchCompletion struct {
+	idx    int
+	output model.InputFunctionCallOutput
+	err    error
+}

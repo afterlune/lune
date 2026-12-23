@@ -616,7 +616,7 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 		}
 		if found {
 			r.core.mu.RLock()
-			runDone := r.core.executionRuns[executionID]
+			runDone := r.core.runDoneLocked(executionID)
 			r.core.mu.RUnlock()
 			if runDone != nil {
 				select {

@@ -87,7 +87,7 @@ application bootstrap.
 | `approval.resolve` | `sessionId`, `id`, `decision` | resolution acknowledgement |
 | `question.resolve` | `sessionId`, `answer` | resolution acknowledgement |
 | `interaction.resolve` | `sessionId`, `id`, `response` | resolution acknowledgement |
-| `toolRecovery.resolve` | `sessionId`, `invocationId`, `decision` | resolution acknowledgement |
+| `toolRecovery.resolve` | `sessionId`, `invocationId`, `decision` (skip, retry when allowed, or resolve with nonempty text `output`) | resolution acknowledgement |
 
 Session results contain metadata and settings. Read conversation content with
 `session.history`. Session setting fields use camel case, including

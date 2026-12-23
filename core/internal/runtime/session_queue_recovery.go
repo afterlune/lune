@@ -173,7 +173,7 @@ func (c *Core) recoverSessionAdmittedWithPermissionLimit(ctx context.Context, se
 	var waiter chan turnResult
 	if wait {
 		waiter = make(chan turnResult, 1)
-		c.turnWaiters[pending.ExecutionID] = waiter
+		c.executionLocked(pending.ExecutionID).waiter = waiter
 	}
 	c.mu.Unlock()
 	c.scheduleQueueDrain(sessionID)

@@ -233,7 +233,7 @@ func (m *tuiModel) noteAutoApprovalFailure(approvalID string) {
 	m.addSystemEntry("Full-access auto-approval failed; resolve the tool approval below.")
 }
 
-func (m *tuiModel) resolveActiveToolRecovery() (tea.Model, tea.Cmd) {
+func (m *tuiModel) resolveActiveToolRecovery(output string) (tea.Model, tea.Cmd) {
 	tr := m.activeToolRecovery
 	if tr == nil {
 		return m, nil
@@ -252,7 +252,10 @@ func (m *tuiModel) resolveActiveToolRecovery() (tea.Model, tea.Cmd) {
 
 	decisionStr := "Skipping"
 	decision := core.ToolRecoverySkip
-	if retry {
+	if output != "" {
+		decisionStr = "Recording supplied result for"
+		decision = core.ToolRecoveryResolve
+	} else if retry {
 		decisionStr = "Retrying"
 		decision = core.ToolRecoveryRetry
 	}
@@ -266,7 +269,7 @@ func (m *tuiModel) resolveActiveToolRecovery() (tea.Model, tea.Cmd) {
 		ctx = context.Background()
 	}
 	return m, func() tea.Msg {
-		if err := runtime.ResolveToolRecovery(ctx, invocationID, decision); err != nil {
+		if err := runtime.ResolveToolRecovery(ctx, invocationID, core.ToolRecoveryResolution{Decision: decision, Output: output}); err != nil {
 			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, err: err}
 		}
 		sub, err := runtime.Recover(ctx)

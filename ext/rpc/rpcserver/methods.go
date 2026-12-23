@@ -444,15 +444,15 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return map[string]bool{"resolved": true}, nil
 	case "toolRecovery.resolve":
 		var params struct {
-			SessionID    string                    `json:"sessionId"`
-			InvocationID string                    `json:"invocationId"`
-			Decision     core.ToolRecoveryDecision `json:"decision"`
+			SessionID    string `json:"sessionId"`
+			InvocationID string `json:"invocationId"`
+			core.ToolRecoveryResolution
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"resolved": true}, runtime.ResolveToolRecovery(c.ctx, params.InvocationID, params.Decision)
+			return map[string]bool{"resolved": true}, runtime.ResolveToolRecovery(c.ctx, params.InvocationID, params.ToolRecoveryResolution)
 		})
 	case "externalWait.complete":
 		var params struct {

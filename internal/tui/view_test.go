@@ -2170,3 +2170,10 @@ func TestRunningToolKeepsStableSingleLineHeightUntilExpanded(t *testing.T) {
 		t.Fatalf("explicitly expanded running tool must still show full output:\n%s", ansi.Strip(blockExpanded))
 	}
 }
+
+func TestDelegationApprovalPanel(t *testing.T) {
+	panel := renderApprovalPanel(&ActiveApproval{Request: core.ApprovalRequest{Tool: "subagent", RequireExplicitConfirmation: true, Reason: "Share committed history with remote?"}}, 80)
+	if !strings.Contains(panel, "Cross-service delegation") || !strings.Contains(panel, "Share committed history") || strings.Contains(panel, "Irreversible operation") || strings.Contains(panel, "Allow same action") {
+		t.Fatal(panel)
+	}
+}

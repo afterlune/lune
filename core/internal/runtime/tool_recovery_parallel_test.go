@@ -197,7 +197,7 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 	})
 
 	events := subscribeTestEvents(t, reopened, saved.ID)
-	if err := reopenedRT.ResolveToolRecovery(context.Background(), recoveries[0].InvocationID, ToolRecoveryRetry); err != nil {
+	if err := reopenedRT.ResolveToolRecovery(context.Background(), recoveries[0].InvocationID, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); err != nil {
 		t.Fatalf("ResolveToolRecovery: %v", err)
 	}
 
@@ -332,7 +332,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if client.canRetryToolInvocation(ctx, callNonIdemp.Name, json.RawMessage(callNonIdemp.Arguments)) {
 		t.Fatal("non-idempotent write tool must not allow recovery retry")
 	}
-	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, ToolRecoveryRetry); !errors.Is(err, ErrToolRecoveryRetryNotAllowed) {
+	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); !errors.Is(err, ErrToolRecoveryRetryNotAllowed) {
 		t.Fatalf("resolveToolRecovery(non-idemp, retry) err = %v, want ErrToolRecoveryRetryNotAllowed", err)
 	}
 	// Force retry status in store to verify executeToolCall re-checks the policy.
@@ -348,12 +348,30 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 		t.Fatalf("executeToolCall forced retry err=%v executed=%v, want ErrToolRecoveryRetryNotAllowed without execution", err, executed)
 	}
 
-	// A rejected legacy retry returns to recovery so skip remains available.
+	// A rejected legacy retry returns to recovery so the host can supply a result.
 	if record, err := client.sessions.GetToolInvocation(ctx, runID, invNonIdemp); err != nil || record.Status != storage.ToolInvocationUnknown {
 		t.Fatalf("rejected retry record = %#v, err=%v; want unknown", record, err)
 	}
-	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, ToolRecoverySkip); err != nil {
-		t.Fatalf("resolveToolRecovery(non-idemp, skip) err = %v", err)
+	for _, bad := range []ToolRecoveryResolution{
+		{Decision: ToolRecoveryResolve, Output: " "}, {Decision: ToolRecoveryResolve, Output: "\xff"}, {Decision: ToolRecoverySkip, Output: "unexpected"},
+	} {
+		if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, bad); err == nil {
+			t.Fatal("invalid recovery accepted")
+		}
+	}
+	choice := ToolRecoveryResolution{Decision: ToolRecoveryResolve, Output: strings.Repeat("验证", publictool.OutputMaxBytes)}
+	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, choice); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, choice); err == nil {
+		t.Fatal("second resolution accepted")
+	}
+	got, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, func(context.Context) (model.InputFunctionCallOutput, error) {
+		t.Fatal("resolved call executed again")
+		return model.InputFunctionCallOutput{}, nil
+	})
+	if err != nil || got.Output.Text == nil || !strings.HasPrefix(*got.Output.Text, "Host-supplied") || !strings.Contains(*got.Output.Text, "验证") || len(*got.Output.Text) > publictool.OutputMaxBytes {
+		t.Fatalf("missing or unbounded manual output: %v", err)
 	}
 
 	// 2. IdempotentTool: rejected when args declare idempotent=false.
@@ -376,7 +394,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if err := client.sessions.MarkToolInvocationUnknown(ctx, runID, invIdemp); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.resolveToolRecovery(ctx, saved.ID, invIdemp, ToolRecoveryRetry); err != nil {
+	if err := client.resolveToolRecovery(ctx, saved.ID, invIdemp, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); err != nil {
 		t.Fatalf("resolveToolRecovery(idemp, retry) err = %v", err)
 	}
 	if _, err := client.executeToolCall(execCtx, callIdemp, func(c context.Context) (model.InputFunctionCallOutput, error) {

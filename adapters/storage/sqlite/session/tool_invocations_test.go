@@ -39,26 +39,33 @@ func TestToolInvocationUnknownOutcomeRequiresExplicitResolution(t *testing.T) {
 	}
 }
 
-func TestToolInvocationCanBeSkippedWithoutExecution(t *testing.T) {
-	store, _ := openTestStore(t)
-	ctx := context.Background()
-	initial := ToolInvocation{
-		RunID: "run-2", InvocationID: "tool-2", SessionID: "session-2", ExecutionID: "execution-2", AgentID: "lead",
-		CallID: "call-2", Name: "mcp__server__write", Arguments: json.RawMessage(`{}`),
-	}
-	if _, _, err := store.StartToolInvocation(ctx, initial); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.MarkToolInvocationUnknown(ctx, initial.RunID, initial.InvocationID); err != nil {
-		t.Fatal(err)
-	}
-	output := json.RawMessage(`{"call_id":"call-2","output":"skipped"}`)
-	if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationSkipped, output); err != nil {
-		t.Fatalf("ResolveToolInvocation skip: %v", err)
-	}
-	stored, created, err := store.StartToolInvocation(ctx, initial)
-	if err != nil || created || stored.Status != ToolInvocationSkipped || string(stored.Output) != string(output) {
-		t.Fatalf("skipped invocation = %#v, created=%v, err=%v", stored, created, err)
+func TestToolInvocationCanBeResolvedWithoutExecution(t *testing.T) {
+	for _, status := range []string{ToolInvocationSkipped, ToolInvocationResolved} {
+		t.Run(status, func(t *testing.T) {
+			store, _ := openTestStore(t)
+			ctx := context.Background()
+			initial := ToolInvocation{
+				RunID: "run-2", InvocationID: "tool-2", SessionID: "session-2", ExecutionID: "execution-2", AgentID: "lead",
+				CallID: "call-2", Name: "mcp__server__write", Arguments: json.RawMessage(`{}`),
+			}
+			if _, _, err := store.StartToolInvocation(ctx, initial); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.MarkToolInvocationUnknown(ctx, initial.RunID, initial.InvocationID); err != nil {
+				t.Fatal(err)
+			}
+			output := json.RawMessage(`{"call_id":"call-2","output":"supplied"}`)
+			if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, status, output); err != nil {
+				t.Fatalf("ResolveToolInvocation result: %v", err)
+			}
+			if err := store.ResolveToolInvocation(ctx, initial.SessionID, initial.RunID, initial.InvocationID, ToolInvocationRetry, nil); err == nil {
+				t.Fatal("resolved result overwritten")
+			}
+			stored, created, err := store.StartToolInvocation(ctx, initial)
+			if err != nil || created || stored.Status != status || string(stored.Output) != string(output) {
+				t.Fatalf("supplied invocation = %#v, created=%v, err=%v", stored, created, err)
+			}
+		})
 	}
 }
 

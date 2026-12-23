@@ -22,7 +22,7 @@ func TestGenerationMetricsRecoverAndIsolateAttempts(t *testing.T) {
 		Usage: Usage{OutputTokens: 1200}, Timing: RequestTiming{RequestDurationMs: 6000, TTFTMs: &ttft, GenerationDurationMs: 4000, GenerationTokens: 1200}}
 	save := func(r UsageRecord) GenerationMetrics {
 		t.Helper()
-		s, err := c.saveUsage(ctx, saved.ID, r)
+		s, err := saveUsage(ctx, c.sessions, c.workspace, saved.ID, r)
 		if err != nil {
 			t.Fatal(err)
 		}

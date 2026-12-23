@@ -203,11 +203,11 @@ func (r *SessionRuntime) ResolveApprovalDecision(ctx context.Context, id string,
 }
 
 // ResolveToolRecovery resolves an unknown-outcome tool invocation.
-func (r *SessionRuntime) ResolveToolRecovery(ctx context.Context, invocationID string, decision ToolRecoveryDecision) error {
+func (r *SessionRuntime) ResolveToolRecovery(ctx context.Context, invocationID string, choice ToolRecoveryResolution) error {
 	if r == nil || r.impl == nil {
 		return errors.New("session runtime is nil")
 	}
-	return wrapError(r.impl.ResolveToolRecovery(ctx, invocationID, coreruntime.ToolRecoveryDecision(decision)))
+	return wrapError(r.impl.ResolveToolRecovery(ctx, invocationID, coreruntime.ToolRecoveryResolution{Decision: coreruntime.ToolRecoveryDecision(choice.Decision), Output: choice.Output}))
 }
 
 // PendingExternalWaits returns durable external wait suspensions for this session.

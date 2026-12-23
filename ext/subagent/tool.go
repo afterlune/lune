@@ -3,6 +3,7 @@ package subagent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 
 	"github.com/afterlune/lune/core"
 	"github.com/afterlune/lune/core/model"
-
 	"github.com/afterlune/lune/core/tool"
 )
 
@@ -92,39 +92,16 @@ func (t delegate) run(ctx context.Context, a assignment) (output string, err err
 	if mode != string(limit) {
 		return "", errors.New("parent permission does not allow requested subagent access")
 	}
-	parent, err := t.c.GetSession(ctx, id.SessionID)
+	parent, settings, err := t.destination(ctx, a, mode)
 	if err != nil {
 		return "", err
 	}
-	// Only model preferences and context limits may cross the session boundary.
-	settings := core.SessionSettings{ModelProfile: id.ModelProfile, PermissionMode: mode,
-		ContextWindow: parent.Settings.ContextWindow, ReserveOutputTokens: parent.Settings.ReserveOutputTokens,
-		AutoCompact: parent.Settings.AutoCompact, AutoCompactThreshold: parent.Settings.AutoCompactThreshold}
-	profiles := make(map[string]core.ModelOption)
-	for _, profile := range t.c.ListModelProfiles() {
-		profiles[profile.Profile] = profile
-	}
-	role, enabled, err := ResolveSubagentRole(parent.Settings, t.c.ProjectContextDefaults(), profiles)
+	prep, err := t.authorize(ctx, a, settings.ModelProfile)
 	if err != nil {
 		return "", err
 	}
-	if enabled {
-		settings.ModelProfile = role.Profile
-		settings.ReasoningEffort = role.Effort
-		if role.ContextWindow > 0 {
-			settings.ContextWindow = &role.ContextWindow
-		}
-		settings.ReserveOutputTokens = &role.ReserveOutputTokens
-		settings.AutoCompact = &role.AutoCompact
-		if role.AutoCompactThreshold > 0 {
-			settings.AutoCompactThreshold = &role.AutoCompactThreshold
-		}
-	}
-	if a.Model != "" {
-		settings.ModelProfile = a.Model
-	}
-	if _, ok := profiles[settings.ModelProfile]; !ok {
-		return "", fmt.Errorf("unknown subagent profile %q", settings.ModelProfile)
+	if ctx.Value(delegationApproval{}) != prep.ExtraFingerprint {
+		return "", errors.New("missing or stale delegation authorization")
 	}
 	var history json.RawMessage
 	if a.Mode == "fork" {
@@ -170,4 +147,86 @@ func extractAssistantText(raw json.RawMessage) (string, error) {
 		return "", errors.New("subagent returned no assistant text")
 	}
 	return strings.Join(parts, "\n"), nil
+}
+
+type delegationApproval struct{}
+
+func (t delegate) destination(ctx context.Context, a assignment, mode string) (core.Session, core.SessionSettings, error) {
+	id := tool.CallIdentityFromContext(ctx)
+	parent, err := t.c.GetSession(ctx, id.SessionID)
+	if err != nil {
+		return core.Session{}, core.SessionSettings{}, err
+	}
+	// Only model preferences and context limits may cross the session boundary.
+	settings := core.SessionSettings{ModelProfile: id.ModelProfile, PermissionMode: mode,
+		ContextWindow: parent.Settings.ContextWindow, ReserveOutputTokens: parent.Settings.ReserveOutputTokens,
+		AutoCompact: parent.Settings.AutoCompact, AutoCompactThreshold: parent.Settings.AutoCompactThreshold}
+	profiles := make(map[string]core.ModelOption)
+	for _, profile := range t.c.ListModelProfiles() {
+		profiles[profile.Profile] = profile
+	}
+	role, enabled, err := ResolveSubagentRole(parent.Settings, t.c.ProjectContextDefaults(), profiles)
+	if err != nil {
+		return core.Session{}, core.SessionSettings{}, err
+	}
+	if enabled {
+		settings.ModelProfile = role.Profile
+		settings.ReasoningEffort = role.Effort
+		if role.ContextWindow > 0 {
+			settings.ContextWindow = &role.ContextWindow
+		}
+		settings.ReserveOutputTokens = &role.ReserveOutputTokens
+		settings.AutoCompact = &role.AutoCompact
+		if role.AutoCompactThreshold > 0 {
+			settings.AutoCompactThreshold = &role.AutoCompactThreshold
+		}
+	}
+	if a.Model != "" {
+		settings.ModelProfile = a.Model
+	}
+	if _, ok := profiles[settings.ModelProfile]; !ok {
+		return core.Session{}, core.SessionSettings{}, fmt.Errorf("unknown subagent profile %q", settings.ModelProfile)
+	}
+
+	return parent, settings, nil
+}
+
+func (t delegate) authorize(ctx context.Context, a assignment, target string) (tool.AuthorizationPrep, error) {
+	var prep tool.AuthorizationPrep
+	source := tool.CallIdentityFromContext(ctx).ModelProfile
+	from, src, err := t.c.ModelServiceIdentity(source)
+	if err != nil {
+		return prep, err
+	}
+	to, dst, err := t.c.ModelServiceIdentity(target)
+	if err != nil {
+		return prep, err
+	}
+	data, _ := json.Marshal([]string{source, src, target, dst, a.Mode, a.Access})
+	prep.ExtraFingerprint = fmt.Sprintf(":delegation:%x", sha256.Sum256(data))
+	if src != dst {
+		payload := "the delegated task"
+		if a.Mode == "fork" {
+			payload = "the delegated task and committed conversation history"
+		}
+		prep.RequireExplicitConfirmation = true
+		prep.Reason = fmt.Sprintf("Share %s from provider %q with provider %q (profile %q, %s access)?", payload, from, to, target, a.Access)
+	}
+	return prep, nil
+}
+
+func (t delegate) PrepareAuthorization(ctx context.Context, raw json.RawMessage, mode string, _ bool) (tool.AuthorizationPrep, error) {
+	a, err := parse(raw)
+	if err != nil {
+		return tool.AuthorizationPrep{}, err
+	}
+	_, settings, err := t.destination(ctx, a, mode)
+	if err != nil {
+		return tool.AuthorizationPrep{}, err
+	}
+	return t.authorize(ctx, a, settings.ModelProfile)
+}
+
+func (delegate) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, prep tool.AuthorizationPrep) (context.Context, error) {
+	return context.WithValue(ctx, delegationApproval{}, prep.ExtraFingerprint), nil
 }

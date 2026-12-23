@@ -71,7 +71,7 @@ func (c *Core) run(ctx context.Context, sessionID string, maxRounds int, modelOv
 	if err := c.validatePermissionOverride(permissionOverride); err != nil {
 		return failedRun(err)
 	}
-	if executionID != "" && c.takeInterruptRequest(executionID) {
+	if executionID != "" && c.interruptRequested(executionID) {
 		return failedRun(errors.Join(context.Canceled, errExecutionInterrupted))
 	}
 	c.runtimeConfigMu.RLock()

@@ -205,12 +205,20 @@ func testSubagentReceipts(t *testing.T, scenario string) {
 		if rec.Tool != "review_tool" || rec.RetryAllowed || !strings.HasPrefix(rec.AgentID, "lead/") {
 			t.Fatalf("recovery %+v", rec)
 		}
-		if err := parent.ResolveToolRecovery(ctx, rec.InvocationID, core.ToolRecoveryRetry); err == nil {
+		if err := parent.ResolveToolRecovery(ctx, rec.InvocationID, core.ToolRecoveryResolution{Decision: core.ToolRecoveryRetry}); err == nil {
 			t.Fatal("retry allowed for write")
 		}
-		if err := parent.ResolveToolRecovery(ctx, rec.InvocationID, core.ToolRecoverySkip); err != nil {
+		if err := parent.ResolveToolRecovery(ctx, rec.InvocationID, core.ToolRecoveryResolution{Decision: core.ToolRecoveryResolve, Output: "  "}); err == nil {
+			t.Fatal("empty result accepted")
+		}
+		choice := core.ToolRecoveryResolution{Decision: core.ToolRecoveryResolve, Output: "verified child write"}
+		if err := parent.ResolveToolRecovery(ctx, rec.InvocationID, choice); err != nil {
 			t.Fatal(err)
 		}
+		if err := parent.ResolveToolRecovery(ctx, rec.InvocationID, choice); err == nil {
+			t.Fatal("duplicate result accepted")
+		}
+
 	}
 	result, err = rt.ResumeTask(ctx, sess.ID)
 	if err != nil || result.Status != core.TaskCompleted || w.calls.Load() != 1 || !strings.Contains(string(result.Response), "parent done") {

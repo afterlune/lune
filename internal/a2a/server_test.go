@@ -90,7 +90,7 @@ func (f *fakeRuntime) Recover(context.Context, ...core.ExecutionOptions) (core.T
 	return core.TurnSubmission{ExecutionID: "exec-1"}, nil
 }
 func (f *fakeRuntime) DiscardPaused(context.Context) (bool, error) { return false, nil }
-func (f *fakeRuntime) ResolveToolRecovery(context.Context, string, core.ToolRecoveryDecision) error {
+func (f *fakeRuntime) ResolveToolRecovery(context.Context, string, core.ToolRecoveryResolution) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.toolResolves++

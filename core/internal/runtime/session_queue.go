@@ -189,7 +189,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		if steeringParentID == "" {
 			if activeQueued, queueErr := c.sessions.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
-					if _, finishing := c.finishingExecutions[item.ExecutionID]; item.Status == storage.QueuedTurnActive && !finishing {
+					if x := c.executions[item.ExecutionID]; item.Status == storage.QueuedTurnActive && (x == nil || !x.finishing) {
 						steeringParentID = item.ExecutionID
 						break
 					}
@@ -268,7 +268,7 @@ func (c *Core) submitTurnAdmittedWithIDAndHistoryAndAnalysis(ctx context.Context
 		return submission, nil, nil
 	}
 	if waiter != nil {
-		c.turnWaiters[executionID] = waiter
+		c.executionLocked(executionID).waiter = waiter
 	}
 	unlock()
 	c.eventHub(sessionID).notifyDurable()

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/afterlune/lune/core/agent"
 	"github.com/afterlune/lune/core/ext"
 	"github.com/afterlune/lune/core/internal/agentloop"
 	"github.com/afterlune/lune/core/internal/agentruntime"
@@ -154,7 +155,7 @@ type Core struct {
 	extensions                *extensionSet
 	// configMu serializes ReloadConfig and initial snapshot transitions.
 	configMu        sync.Mutex
-	callbackLimiter *agentloop.Limiter
+	callbackLimiter *agent.Limiter
 	sessionLocks    map[string]*sessionLockEntry
 
 	mu                 sync.RWMutex
@@ -162,26 +163,21 @@ type Core struct {
 	runtimeConfigMu    sync.RWMutex
 	active             TaskState
 	activeTasks        map[string]TaskState
-	taskCancels        map[string]context.CancelFunc
 	approvals          map[string]pendingApproval
 	eventHubs          map[string]*sessionEventHub
 	queueDraining      map[string]bool
 	steeringExecutions map[string]string
 	queueMutationMu    sync.Mutex
-	turnWaiters        map[string]chan turnResult
-	executionRuns      map[string]chan struct{}
-	interruptRequests  map[string]bool
-	// finishingExecutions records whether cancellation was accepted before finishing.
-	finishingExecutions map[string]bool
-	queueDrainWG        sync.WaitGroup
-	sessionOps          sync.WaitGroup
-	closed              bool
-	closing             bool
-	preserveOnClose     bool
-	shutdownDrainErr    error
-	closeAttempt        chan struct{}
-	closeDone           chan struct{}
-	closeErr            error
+	executions         map[string]*turnExecution
+	queueDrainWG       sync.WaitGroup
+	sessionOps         sync.WaitGroup
+	closed             bool
+	closing            bool
+	preserveOnClose    bool
+	shutdownDrainErr   error
+	closeAttempt       chan struct{}
+	closeDone          chan struct{}
+	closeErr           error
 }
 
 // RegistryFactory creates a workspace registry with the supplied tools.
@@ -348,17 +344,13 @@ func NewWithRegistry(config Config, registryFactory RegistryFactory) (_ *Core, e
 		contextContributors:       slices.Clone(config.ContextContributors),
 		shutdownHooks:             shutdownHooks,
 		extensions:                extensions,
-		callbackLimiter:           agentloop.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
+		callbackLimiter:           agent.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
 		active:                    TaskState{Status: TaskIdle},
 		activeTasks:               make(map[string]TaskState),
-		taskCancels:               make(map[string]context.CancelFunc),
 		approvals:                 make(map[string]pendingApproval),
 		eventHubs:                 make(map[string]*sessionEventHub),
 		queueDraining:             make(map[string]bool),
 		steeringExecutions:        make(map[string]string),
-		turnWaiters:               make(map[string]chan turnResult),
-		executionRuns:             make(map[string]chan struct{}),
-		interruptRequests:         make(map[string]bool),
 		sessionLocks:              make(map[string]*sessionLockEntry),
 	}
 	c.storeWorkspaceIdentity(workspaceIdentity)

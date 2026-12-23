@@ -17,6 +17,7 @@ const (
 	ToolInvocationUnknown   = storage.ToolInvocationUnknown
 	ToolInvocationRetry     = storage.ToolInvocationRetry
 	ToolInvocationCompleted = storage.ToolInvocationCompleted
+	ToolInvocationResolved  = storage.ToolInvocationResolved
 	ToolInvocationSkipped   = storage.ToolInvocationSkipped
 )
 
@@ -193,11 +194,11 @@ func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationI
 }
 
 func (s *Store) ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error {
-	if resolution != ToolInvocationRetry && resolution != ToolInvocationSkipped {
+	if resolution != ToolInvocationRetry && resolution != ToolInvocationSkipped && resolution != ToolInvocationResolved {
 		return fmt.Errorf("unsupported tool invocation resolution %q", resolution)
 	}
-	if resolution == ToolInvocationSkipped && !json.Valid(output) {
-		return errors.New("skipped tool invocation output must be valid JSON")
+	if resolution != ToolInvocationRetry && !json.Valid(output) {
+		return errors.New("resolved tool invocation output must be valid JSON")
 	}
 	var savedOutput any
 	if len(output) > 0 {
