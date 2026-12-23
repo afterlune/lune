@@ -8,15 +8,15 @@ import (
 	"io"
 )
 
-// ConfigKey identifies the coding toolset configuration section in ProjectConfig.Extensions.
-const ConfigKey = "coding"
+// ConfigKey identifies the built-in toolset configuration section in ProjectConfig.Extensions.
+const ConfigKey = "tools"
 
-// Config holds configuration owned by the coding toolset extension.
+// Config holds configuration owned by the built-in toolset extension.
 type Config struct {
 	CommandOutputMaxLines int `json:"commandOutputMaxLines,omitempty"`
 }
 
-// DecodeConfig strictly decodes and validates the coding extension JSON section.
+// DecodeConfig strictly decodes and validates the tools extension JSON section.
 func DecodeConfig(raw json.RawMessage) (Config, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || string(trimmed) == "null" {
@@ -26,18 +26,18 @@ func DecodeConfig(raw json.RawMessage) (Config, error) {
 	decoder.DisallowUnknownFields()
 	var cfg Config
 	if err := decoder.Decode(&cfg); err != nil {
-		return Config{}, fmt.Errorf("decode coding config: %w", err)
+		return Config{}, fmt.Errorf("decode tools config: %w", err)
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return Config{}, fmt.Errorf("decode coding config: expected one JSON object")
+		return Config{}, fmt.Errorf("decode tools config: expected one JSON object")
 	}
 	if cfg.CommandOutputMaxLines < 0 {
-		return Config{}, errors.New("extensions.coding.commandOutputMaxLines must not be negative")
+		return Config{}, errors.New("extensions.tools.commandOutputMaxLines must not be negative")
 	}
 	return cfg, nil
 }
 
-// EncodeConfig serializes coding toolset config for ProjectConfig.Extensions.
+// EncodeConfig serializes built-in toolset config for ProjectConfig.Extensions.
 func EncodeConfig(cfg Config) (json.RawMessage, error) {
 	if cfg == (Config{}) {
 		return nil, nil

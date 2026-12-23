@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // canonicalWorkspace resolves a workspace path to an absolute, symlink-free
@@ -22,7 +22,7 @@ func canonicalWorkspace(workspace string) (string, error) {
 			return "", fmt.Errorf("get current directory: %w", err)
 		}
 	}
-	resolved, err := codingworkspace.CanonicalPath(workspace)
+	resolved, err := workspacefs.CanonicalPath(workspace)
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace: %w", err)
 	}

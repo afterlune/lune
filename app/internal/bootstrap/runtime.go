@@ -12,31 +12,31 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/afterlune/lune/app/extensions/commands"
+	"github.com/afterlune/lune/app/extensions/instructions"
+	"github.com/afterlune/lune/app/extensions/mcp"
+	"github.com/afterlune/lune/app/extensions/prompt"
+	"github.com/afterlune/lune/app/extensions/subagent"
+	"github.com/afterlune/lune/app/extensions/workflow/askuser"
+	"github.com/afterlune/lune/app/extensions/workflow/goals"
+	"github.com/afterlune/lune/app/extensions/workflow/plan"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	"github.com/afterlune/lune/app/extensions/commands"
-	"github.com/afterlune/lune/app/extensions/instructions"
-	"github.com/afterlune/lune/app/extensions/prompt"
 	"github.com/afterlune/lune/app/tools"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
-	"github.com/afterlune/lune/app/extensions/mcp"
-	"github.com/afterlune/lune/app/extensions/subagent"
-	"github.com/afterlune/lune/app/extensions/workflow/askuser"
-	"github.com/afterlune/lune/app/extensions/workflow/goals"
-	"github.com/afterlune/lune/app/extensions/workflow/plan"
 )
 
-// Config configures a coding Runtime.
+// Config configures the application runtime.
 type Config struct {
 	core.Config
 	// SandboxHelperPath optionally selects the command sandbox companion binary.
 	SandboxHelperPath string
 	// AllowLocalCommand explicitly permits unisolated local command execution.
 	AllowLocalCommand bool
-	// BuiltInTools selects which built-in coding/web tools Toolset registers.
+	// BuiltInTools selects which built-in workspace and web tools Toolset registers.
 	BuiltInTools tools.BuiltInToolSet
 	// Commands configures background and foreground command execution limits.
 	Commands tool.CommandOptions
@@ -96,7 +96,7 @@ func (p *preparedWorkspaceRebind) Abort() {
 	}
 }
 
-// Runtime embeds *core.Core and owns the externalized coding tools, command
+// Runtime embeds *core.Core and owns the externalized built-in tools, command
 // manager, and MCP manager lifecycles.
 type Runtime struct {
 	*core.Core
@@ -115,9 +115,9 @@ type Runtime struct {
 	mcpServers           map[string]mcp.ServerConfig
 }
 
-type codingTurnResolver struct{}
+type turnResolver struct{}
 
-func (codingTurnResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
+func (turnResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
 	if err := plan.ValidateSessionExtensions(settings.Extensions); err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func (codingTurnResolver) ValidateSessionSettings(settings core.SessionSettings,
 	return (subagent.OrchestratorResolver{}).ValidateSessionSettings(subagentSettings, defaults, profiles)
 }
 
-func (codingTurnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
+func (turnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
 	for key := range intent.Extensions {
 		if key != plan.ExtensionKey {
 			return core.ResolvedTurnSettings{}, fmt.Errorf("unknown turn extension %q", key)
@@ -145,7 +145,7 @@ func (codingTurnResolver) ResolveTurnSettings(settings core.SessionSettings, int
 	return (subagent.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
 }
 
-// MCPToolOverridePolicy returns the coding toolset's allowed MCP override targets
+// MCPToolOverridePolicy returns the built-in toolset's allowed MCP override targets
 // and atomic override groups.
 func MCPToolOverridePolicy() *mcp.OverridePolicy {
 	return &mcp.OverridePolicy{
@@ -170,7 +170,7 @@ func MCPToolOverridePolicy() *mcp.OverridePolicy {
 }
 
 // ExtensionConfigValidators returns validators for all extension sections owned
-// by the coding preset (mcp, coding, subagent).
+// by the application (mcp, tools, subagent).
 func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
 	return map[string]func(json.RawMessage) error{
 		mcp.ConfigKey: func(raw json.RawMessage) error {
@@ -192,7 +192,7 @@ func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
 	}
 }
 
-// ValidateProjectExtensions validates all coding-preset extension sections on project.
+// ValidateProjectExtensions validates all application extension sections on project.
 func ValidateProjectExtensions(project core.ProjectConfig) error {
 	validators := ExtensionConfigValidators()
 	for name, raw := range project.Extensions {
@@ -218,8 +218,8 @@ func MCPServersFromProject(project core.ProjectConfig) (map[string]mcp.ServerCon
 	return mcp.DecodeServers(project.Extensions[mcp.ConfigKey], MCPToolOverridePolicy())
 }
 
-// CodingConfigFromProject decodes coding toolset configuration from project.Extensions["coding"].
-func CodingConfigFromProject(project core.ProjectConfig) (tools.Config, error) {
+// ToolConfigFromProject decodes built-in toolset configuration from project.Extensions["tools"].
+func ToolConfigFromProject(project core.ProjectConfig) (tools.Config, error) {
 	if project.Extensions == nil {
 		return tools.Config{}, nil
 	}
@@ -282,7 +282,7 @@ func (o commandScopeObserver) OnTurnEvent(_ context.Context, event ext.TurnLifec
 	}
 }
 
-// New constructs a Core runtime wired with coding tools, command management,
+// New constructs a Core runtime wired with built-in tools, command management,
 // and the MCP manager.
 //
 // Any shutdown hook supplied in cfg.ShutdownHooks stays ahead of the command,
@@ -311,7 +311,7 @@ func New(cfg Config) (*Runtime, error) {
 			}
 			workspace = wd
 		}
-		canonical, err := codingworkspace.CanonicalPath(workspace)
+		canonical, err := workspacefs.CanonicalPath(workspace)
 		if err != nil {
 			return nil, fmt.Errorf("resolve workspace: %w", err)
 		}
@@ -319,11 +319,11 @@ func New(cfg Config) (*Runtime, error) {
 		coreCfg.Workspace = canonical
 		if coreCfg.WorkspaceIdentity == "" && coreCfg.WorkspaceIdentityResolver == nil {
 			identityWorkspace := canonical
-			if _, err := codingworkspace.FilesystemIdentity(identityWorkspace); err != nil {
+			if _, err := workspacefs.FilesystemIdentity(identityWorkspace); err != nil {
 				return nil, fmt.Errorf("identify workspace: %w", err)
 			}
 			coreCfg.WorkspaceIdentityResolver = func() (string, error) {
-				return codingworkspace.FilesystemIdentity(identityWorkspace)
+				return workspacefs.FilesystemIdentity(identityWorkspace)
 			}
 		}
 	}
@@ -338,11 +338,11 @@ func New(cfg Config) (*Runtime, error) {
 	var commandOutputMaxLines int
 	if cfg.ProjectConfig != nil {
 		imageMaxBytes = cfg.ProjectConfig.Attachments.ImageMaxBytes()
-		codingCfg, err := CodingConfigFromProject(*cfg.ProjectConfig)
+		toolCfg, err := ToolConfigFromProject(*cfg.ProjectConfig)
 		if err != nil {
 			return nil, err
 		}
-		commandOutputMaxLines = codingCfg.CommandOutputMaxLines
+		commandOutputMaxLines = toolCfg.CommandOutputMaxLines
 	}
 
 	toolset, err := tools.NewToolset(tools.ToolsetOptions{
@@ -379,7 +379,7 @@ func New(cfg Config) (*Runtime, error) {
 		coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), commandScopeObserver{manager: cmdMgr})
 	}
 
-	// Merge coding tools ahead of caller-supplied overrides (deduplicating by name).
+	// Merge built-in tools ahead of caller-supplied overrides (deduplicating by name).
 	overrideNames := make(map[string]bool, len(coreCfg.Tools))
 	for _, reg := range coreCfg.Tools {
 		if reg.Tool != nil {
@@ -413,7 +413,7 @@ func New(cfg Config) (*Runtime, error) {
 	var mgr *mcp.Manager
 	interactions := mcp.NewInteractionBroker(nil)
 	if coreCfg.SessionSettingsResolver == nil {
-		coreCfg.SessionSettingsResolver = codingTurnResolver{}
+		coreCfg.SessionSettingsResolver = turnResolver{}
 	}
 	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
 	coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), goalMgr)
@@ -423,7 +423,7 @@ func New(cfg Config) (*Runtime, error) {
 	hooks := slices.Clone(cfg.ShutdownHooks)
 	hooks = append(hooks, ext.ShutdownHook{Name: toolset.Name(), Close: toolset.Close})
 	if cmdMgr != nil {
-		hooks = append(hooks, ext.ShutdownHook{Name: "lune.coding.commands", Close: cmdMgr.Close})
+		hooks = append(hooks, ext.ShutdownHook{Name: "lune.commands", Close: cmdMgr.Close})
 	}
 	hooks = append(hooks, ext.ShutdownHook{
 		Name: mcp.ExtensionName,
@@ -480,9 +480,9 @@ func New(cfg Config) (*Runtime, error) {
 	goalMgr.SetHost(c)
 
 	if cfg.ProjectConfig == nil {
-		if rawCoding, ok := c.ExtensionConfig(tools.ConfigKey); ok {
-			if codingCfg, decErr := tools.DecodeConfig(rawCoding); decErr == nil {
-				toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
+		if rawTools, ok := c.ExtensionConfig(tools.ConfigKey); ok {
+			if toolCfg, decErr := tools.DecodeConfig(rawTools); decErr == nil {
+				toolset.SetCommandOutputMaxLines(toolCfg.CommandOutputMaxLines)
 			}
 		}
 		if cfg.MCPServers == nil {
@@ -729,7 +729,7 @@ func (r *Runtime) CommandToolchainPaths() []string {
 // SetCommandToolchainPaths validates and updates command sandbox toolchain paths.
 func (r *Runtime) SetCommandToolchainPaths(paths []string) error {
 	if r == nil || r.Toolset == nil {
-		return errors.New("coding toolset is unavailable")
+		return errors.New("built-in toolset is unavailable")
 	}
 	return r.Toolset.SetCommandToolchainPaths(paths)
 }
@@ -788,12 +788,12 @@ func (r *Runtime) OpenMCPURL(serverName, target string) error {
 	return r.MCP.OpenElicitationURL(serverName, target)
 }
 
-// ReloadProjectConfig reloads Core configuration and applies coding-tool and MCP updates.
+// ReloadProjectConfig reloads Core configuration and applies tool and MCP updates.
 func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectConfig, personalInstructions string) (ReloadResult, error) {
 	if r == nil || r.Core == nil {
 		return ReloadResult{}, errors.New("runtime is unavailable")
 	}
-	codingCfg, err := CodingConfigFromProject(project)
+	toolCfg, err := ToolConfigFromProject(project)
 	if err != nil {
 		return ReloadResult{}, err
 	}
@@ -812,7 +812,7 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	res := ReloadResult{Reloaded: coreRes.Reloaded}
 	if r.Toolset != nil {
 		r.Toolset.SetImageMaxBytes(project.Attachments.ImageMaxBytes())
-		r.Toolset.SetCommandOutputMaxLines(codingCfg.CommandOutputMaxLines)
+		r.Toolset.SetCommandOutputMaxLines(toolCfg.CommandOutputMaxLines)
 	}
 	if r.SubagentConfig() != next {
 		lockEntered := false

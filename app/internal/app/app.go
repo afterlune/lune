@@ -18,7 +18,7 @@ import (
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/internal/cli"
@@ -180,7 +180,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		if _, err := os.Stat(workspace); err != nil {
 			return err
 		}
-		stateDir, err := codingworkspace.StateDir(workspace)
+		stateDir, err := workspacefs.StateDir(workspace)
 		if err != nil {
 			return err
 		}
@@ -432,7 +432,7 @@ func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand b
 	if config.SessionStore == nil {
 		stateDir := config.StateDir
 		if stateDir == "" && config.Workspace != "" {
-			stateDir, err = codingworkspace.StateDir(config.Workspace)
+			stateDir, err = workspacefs.StateDir(config.Workspace)
 			if err != nil {
 				return nil, fmt.Errorf("resolve workspace state directory: %w", err)
 			}
@@ -517,7 +517,7 @@ func projectMCPServers(projectConfig core.ProjectConfig) map[string]mcp.ServerCo
 }
 
 func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConfig, includeNarration bool) (core.Config, error) {
-	stateDir, err := codingworkspace.StateDir(workspace)
+	stateDir, err := workspacefs.StateDir(workspace)
 	if err != nil {
 		return core.Config{}, err
 	}
@@ -594,7 +594,7 @@ func findSandboxHelper() string {
 }
 
 func tuiAgentLogPath(workspace string) (string, error) {
-	stateDir, err := codingworkspace.StateDir(workspace)
+	stateDir, err := workspacefs.StateDir(workspace)
 	if err != nil {
 		return "", err
 	}

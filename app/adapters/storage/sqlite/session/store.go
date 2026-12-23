@@ -21,9 +21,7 @@ type IndexEntry = storage.IndexEntry
 var _ storage.SessionStore = (*Store)(nil)
 
 type Store struct {
-	db                *sql.DB
-	schemaVersion     int
-	legacyCheckpoints bool
+	db *sql.DB
 }
 
 func (s *Store) Close() error {

@@ -24,7 +24,7 @@ import (
 	"syscall"
 	"time"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/settings"
 )
 
@@ -237,7 +237,7 @@ func runWeb(args []string, stdout, stderr io.Writer) (runErr error) {
 		if err != nil {
 			return err
 		}
-		canonicalArg, canonErr := codingworkspace.CanonicalPath(abs)
+		canonicalArg, canonErr := workspacefs.CanonicalPath(abs)
 		if canonErr != nil {
 			canonicalArg = filepath.Clean(abs)
 		}

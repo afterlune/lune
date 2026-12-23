@@ -10,9 +10,9 @@ import (
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 )
 
-const Version = "4"
-const DatabaseFile = "lune.db"
-const markerFile = "execution-format"
+const Version = "5"
+const DatabaseFile = "lune-v" + Version + ".db"
+const markerFile = "execution-format-v" + Version
 const lockFile = ".state.lock"
 
 var ErrUnsupportedFormat = errors.New("unsupported execution storage format")

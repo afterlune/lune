@@ -62,7 +62,7 @@
     "lune.workflow.plan": {
       "preferredPermissionMode": "workspace"
     },
-    "coding": {
+    "tools": {
       "commandOutputMaxLines": 0
     },
     "subagent": {

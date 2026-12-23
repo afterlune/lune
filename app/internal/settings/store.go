@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	_ "modernc.org/sqlite"
 )
 
@@ -35,7 +35,7 @@ func UserSettingsPath() (string, error) {
 }
 
 func UserSettingsDirectory() (string, error) {
-	return codingworkspace.UserDataDir()
+	return workspacefs.UserDataDir()
 }
 
 func OpenUser() (*Store, error) {

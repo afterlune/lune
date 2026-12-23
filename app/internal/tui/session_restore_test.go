@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/stateformat"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -196,7 +197,7 @@ func TestLongSessionRestoreStartsAtSnapshotCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(client.StateDir(), "lune.db"))
+	db, err := sql.Open("sqlite", filepath.Join(client.StateDir(), stateformat.DatabaseFile))
 	if err != nil {
 		t.Fatal(err)
 	}

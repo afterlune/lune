@@ -1,4 +1,4 @@
-// Package sqlite provides a single-file SQLite persistence backend (lune.db)
+// Package sqlite provides a single-file SQLite persistence backend
 // exposing storage.SessionStore, and storage.LeaseGuard
 // over one shared *sql.DB connection.
 package sqlite
@@ -30,7 +30,7 @@ type Options struct {
 	Exclusive bool
 }
 
-// Store owns one shared SQLite file (lune.db) and the state directory lock.
+// Store owns one shared SQLite file and the state directory lock.
 // Pass Store.Session(), and Store (as storage.LeaseGuard) into
 // core.Config.
 type Store struct {
@@ -47,7 +47,7 @@ var _ storage.LeaseGuard = (*Store)(nil)
 var _ storage.WorkspaceCoordinator = (*Store)(nil)
 
 // Open acquires the state directory lifecycle lock, opens or initializes
-// lune.db with one shared *sql.DB (WAL, MaxOpenConns(1), immediate txlock,
+// the workspace database with one shared *sql.DB (WAL, MaxOpenConns(1), immediate txlock,
 // FULL synchronous, foreign keys ON), and prepares both session/document and
 func Open(ctx context.Context, stateDir string, opts Options) (*Store, error) {
 	if ctx == nil {
@@ -141,7 +141,7 @@ func (s *Store) ShutdownHook() ext.ShutdownHook {
 	}
 }
 
-// Session returns a storage.SessionStore backed by the shared lune.db.
+// Session returns a storage.SessionStore backed by the shared workspace database.
 // Closing the returned handle is a no-op; call Store.Close() to release resources.
 func (s *Store) Session() storage.SessionStore {
 	return nonClosingSession{Store: s.sessionStore, coordinator: s}
@@ -150,7 +150,7 @@ func (s *Store) Session() storage.SessionStore {
 // DB exposes the underlying shared SQLite handle for diagnostics/tests.
 func (s *Store) DB() *sql.DB { return s.db }
 
-// StateDir returns the absolute state directory owning lune.db.
+// StateDir returns the absolute state directory owning the workspace database.
 func (s *Store) StateDir() string { return s.stateDir }
 
 // Close closes the the shared *sql.DB, and releases the state
@@ -203,7 +203,7 @@ func (s *Store) AcquireSession(_ context.Context, sessionID string) (storage.Lea
 	return &fileLease{sessionID: sessionID, lock: lock}, nil
 }
 
-// ReadSessionIndex lists unarchived sessions from a local lune.db without
+// ReadSessionIndex lists unarchived sessions from a local workspace database without
 // initializing or migrating the database.
 func ReadSessionIndex(ctx context.Context, path, workspace string) ([]storage.IndexEntry, error) {
 	return session.ReadIndex(ctx, path, workspace)
@@ -212,7 +212,7 @@ func ReadSessionIndex(ctx context.Context, path, workspace string) ([]storage.In
 // WorkspaceSessionIndexEntry holds session metadata along with its owning workspace.
 type WorkspaceSessionIndexEntry = session.WorkspaceIndexEntry
 
-// ReadAllSessionIndex lists unarchived sessions stored in a local lune.db
+// ReadAllSessionIndex lists unarchived sessions stored in a local workspace database
 // across all workspaces without initializing the database.
 func ReadAllSessionIndex(ctx context.Context, path string) ([]WorkspaceSessionIndexEntry, error) {
 	return session.ReadAllIndex(ctx, path)

@@ -13,7 +13,7 @@ import (
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/terminaltext"
 )
 
@@ -44,11 +44,11 @@ func List(ctx context.Context, current string, all bool) ([]core.Session, int, e
 		return nil, 0, err
 	}
 	if !all {
-		canonical, err := codingworkspace.CanonicalPath(current)
+		canonical, err := workspacefs.CanonicalPath(current)
 		if err != nil {
 			return nil, 0, err
 		}
-		stateDir, err := codingworkspace.StateDir(canonical)
+		stateDir, err := workspacefs.StateDir(canonical)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -71,7 +71,7 @@ func List(ctx context.Context, current string, all bool) ([]core.Session, int, e
 		return items, 0, nil
 	}
 
-	root, err := codingworkspace.WorkspacesRootDir()
+	root, err := workspacefs.WorkspacesRootDir()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -155,7 +155,7 @@ func sortSessions(items []core.Session) {
 }
 
 func sessionRequiresRebind(workspace, boundIdentity string) bool {
-	id, err := codingworkspace.FilesystemIdentity(workspace)
+	id, err := workspacefs.FilesystemIdentity(workspace)
 	if err != nil || id == "" {
 		return true
 	}

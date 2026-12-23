@@ -30,7 +30,7 @@ import (
 	"github.com/afterlune/lune/app/adapters/model/responses"
 	core "github.com/afterlune/lune/app/internal/host"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/rpc/rpcserver"
 	"github.com/coder/websocket"
@@ -426,7 +426,7 @@ func TestStandaloneStdioChildLocksAndReopensState(t *testing.T) {
 	}
 	afterKill.stop(t)
 
-	stateDir, err := codingworkspace.StateDir(workspace)
+	stateDir, err := workspacefs.StateDir(workspace)
 	if err != nil {
 		t.Fatal(err)
 	}

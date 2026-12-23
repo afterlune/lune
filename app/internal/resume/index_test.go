@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/stateformat"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 func TestIndexAcrossKnownWorkspaces(t *testing.T) {
@@ -23,21 +24,21 @@ func TestIndexAcrossKnownWorkspaces(t *testing.T) {
 		if err := os.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
-		canonical, err := codingworkspace.CanonicalPath(path)
+		canonical, err := workspacefs.CanonicalPath(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {
 			first = canonical
 		}
-		stateDir, err := codingworkspace.StateDir(canonical)
+		stateDir, err := workspacefs.StateDir(canonical)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := os.MkdirAll(stateDir, 0700); err != nil {
 			t.Fatal(err)
 		}
-		db, err := sql.Open("sqlite", filepath.Join(stateDir, "lune.db"))
+		db, err := sql.Open("sqlite", filepath.Join(stateDir, stateformat.DatabaseFile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,14 +53,14 @@ func TestIndexAcrossKnownWorkspaces(t *testing.T) {
 
 	// Corrupt DB under ~/.lune/workspaces must be counted as skipped.
 	bad := t.TempDir()
-	badStateDir, err := codingworkspace.StateDir(bad)
+	badStateDir, err := workspacefs.StateDir(bad)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(badStateDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(badStateDir, "lune.db"), []byte("invalid"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(badStateDir, stateformat.DatabaseFile), []byte("invalid"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(first, ".lune")); !os.IsNotExist(err) {
@@ -104,18 +105,18 @@ func TestResumeFindsSessionsAcrossSymlinkAndRealWorkspace(t *testing.T) {
 	if err := os.Symlink(realDir, linkDir); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	canonical, err := codingworkspace.CanonicalPath(realDir)
+	canonical, err := workspacefs.CanonicalPath(realDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stateDir, err := codingworkspace.StateDir(linkDir)
+	stateDir, err := workspacefs.StateDir(linkDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(stateDir, "lune.db"))
+	db, err := sql.Open("sqlite", filepath.Join(stateDir, stateformat.DatabaseFile))
 	if err != nil {
 		t.Fatal(err)
 	}

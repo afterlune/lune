@@ -7,7 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // interruptRunningTask ends an ongoing execution and records a terminal fence so
@@ -95,7 +95,7 @@ func (m *tuiModel) workspaceStateDir() string {
 	if m.workspace == "" {
 		return ""
 	}
-	dir, err := codingworkspace.StateDir(m.workspace)
+	dir, err := workspacefs.StateDir(m.workspace)
 	if err != nil {
 		return ""
 	}

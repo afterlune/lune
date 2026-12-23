@@ -1,4 +1,4 @@
-// Package tools provides the externalized coding, command, and web toolset
+// Package tools provides the workspace, command, and web toolset
 // for Lune.
 package tools
 
@@ -11,12 +11,12 @@ import (
 	"sync"
 	"sync/atomic"
 
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 )
 
-// BuiltInToolSet selects which coding tools Toolset registers.
+// BuiltInToolSet selects which built-in tools Toolset registers.
 type BuiltInToolSet string
 
 const (
@@ -24,7 +24,7 @@ const (
 	BuiltInToolsAll BuiltInToolSet = ""
 	// BuiltInToolsWeb registers only web_search and web_fetch without a workspace root.
 	BuiltInToolsWeb BuiltInToolSet = "web"
-	// BuiltInToolsNone registers no built-in coding tools.
+	// BuiltInToolsNone registers no built-in tools.
 	BuiltInToolsNone BuiltInToolSet = "none"
 )
 
@@ -34,7 +34,7 @@ func DefaultCommandExecutor() publictool.CommandExecutor {
 	return DirectCommandExecutor{}
 }
 
-// ToolsetOptions configures a coding Toolset.
+// ToolsetOptions configures a Toolset.
 type ToolsetOptions struct {
 	Workspace             string
 	StateDir              string
@@ -48,7 +48,7 @@ type ToolsetOptions struct {
 	CommandOutputMaxLines int
 }
 
-// Toolset owns the coding/command/web tool instances, the pinned workspace root,
+// Toolset owns the tool instances, the pinned workspace root,
 // and dynamic limits (image max bytes, command output max lines, toolchain paths).
 type Toolset struct {
 	mu            sync.RWMutex
@@ -70,7 +70,7 @@ type Toolset struct {
 // changing the active root. Commit performs only an atomic in-memory swap.
 func (t *Toolset) PrepareWorkspaceRebind(ctx context.Context) (storage.WorkspaceRebind, error) {
 	if t == nil {
-		return nil, errors.New("coding toolset is unavailable")
+		return nil, errors.New("built-in toolset is unavailable")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -84,7 +84,7 @@ func (t *Toolset) PrepareWorkspaceRebind(ctx context.Context) (storage.Workspace
 	stateDir := t.stateDir
 	t.mu.RUnlock()
 	if identity == nil {
-		id, err := codingworkspace.FilesystemIdentity(workspace)
+		id, err := workspacefs.FilesystemIdentity(workspace)
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +94,7 @@ func (t *Toolset) PrepareWorkspaceRebind(ctx context.Context) (storage.Workspace
 	if err != nil {
 		return nil, err
 	}
-	id, err := codingworkspace.FilesystemIdentity(workspace)
+	id, err := workspacefs.FilesystemIdentity(workspace)
 	if err != nil {
 		_ = root.Close()
 		return nil, err
@@ -158,8 +158,8 @@ func (p *preparedToolsetWorkspace) Abort() {
 	}
 }
 
-// Name identifies the coding toolset.
-func (t *Toolset) Name() string { return "lune.coding.tools" }
+// Name identifies the built-in toolset.
+func (t *Toolset) Name() string { return "lune.tools" }
 
 // Close releases the pinned workspace root handle.
 func (t *Toolset) Close(context.Context) error {
@@ -287,7 +287,7 @@ func (t *Toolset) SetCommandManager(manager CommandManagerRef) {
 	}
 }
 
-// NewToolset constructs a coding Toolset according to opts.
+// NewToolset constructs a Toolset according to opts.
 func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 	switch opts.BuiltIns {
 	case BuiltInToolsAll, BuiltInToolsWeb, BuiltInToolsNone:

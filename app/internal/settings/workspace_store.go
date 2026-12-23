@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // WorkspaceSessionRecord represents a persisted session indexed under a workspace.
@@ -46,7 +46,7 @@ func canonicalWorkspacePath(path string, requireDir bool) (string, error) {
 	if trimmed == "" {
 		return "", errors.New("workspace path is required")
 	}
-	resolved, err := codingworkspace.CanonicalPath(trimmed)
+	resolved, err := workspacefs.CanonicalPath(trimmed)
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace path: %w", err)
 	}

@@ -10,7 +10,7 @@ import (
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	sqlite "github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 )
 
@@ -21,7 +21,7 @@ func newTestCoreClient(t *testing.T) *core.Core {
 	if err := os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	stateDir, err := codingworkspace.StateDir(tmpDir)
+	stateDir, err := workspacefs.StateDir(tmpDir)
 	if err != nil {
 		t.Fatal(err)
 	}

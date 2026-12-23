@@ -15,7 +15,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/host/tool"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/mcp"
 	"github.com/afterlune/lune/app/extensions/subagent"
 )
@@ -589,7 +589,7 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	newID, err := codingworkspace.FilesystemIdentity(ws)
+	newID, err := workspacefs.FilesystemIdentity(ws)
 	if err != nil || newID == "" || newID == sess.WorkspaceIdentity {
 		t.Fatalf("expected new workspace identity: old=%q new=%q err=%v", sess.WorkspaceIdentity, newID, err)
 	}

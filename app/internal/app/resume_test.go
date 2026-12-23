@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/stateformat"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/resume"
 	"github.com/afterlune/lune/app/internal/settings"
 )
@@ -39,7 +40,7 @@ func TestResumeCommand(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".lune")); !os.IsNotExist(err) {
 		t.Fatal("created a workspace .lune while browsing", err)
 	}
-	stateDir, err := codingworkspace.StateDir(dir)
+	stateDir, err := workspacefs.StateDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,11 +145,11 @@ func TestResumeFailedHandoffRestoresCurrentSession(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	original, target := create(src), create(dst)
 	// The index can be read, but the runtime must refuse this newer schema.
-	dstStateDir, err := codingworkspace.StateDir(dst)
+	dstStateDir, err := workspacefs.StateDir(dst)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dstStateDir, "lune.db"))
+	db, err := sql.Open("sqlite", filepath.Join(dstStateDir, stateformat.DatabaseFile))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestSymlinkWorkspaceSharesSessionsWithRealPath(t *testing.T) {
 	if err := os.Symlink(realDir, linkDir); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	canonicalReal, err := codingworkspace.CanonicalPath(realDir)
+	canonicalReal, err := workspacefs.CanonicalPath(realDir)
 	if err != nil {
 		t.Fatal(err)
 	}

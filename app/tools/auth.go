@@ -12,7 +12,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // Compile-time checks that coding tools implement Core's generic auth interfaces.
@@ -96,7 +96,7 @@ func (t CommandTool) ExecutionFingerprint() string {
 		"shell=" + shell,
 		"sandbox=" + fmt.Sprint(!IsSandboxDisabled(t.AllowLocalCommand)),
 	}
-	if wsID, err := codingworkspace.FilesystemIdentity(workspace); err == nil && wsID != "" {
+	if wsID, err := workspacefs.FilesystemIdentity(workspace); err == nil && wsID != "" {
 		parts = append(parts, "workspaceID="+wsID)
 	}
 	if len(toolchains) > 0 {

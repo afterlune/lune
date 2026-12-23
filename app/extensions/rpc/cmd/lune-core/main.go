@@ -21,7 +21,7 @@ import (
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/rpc/rpcserver"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/internal/bootstrap"
@@ -141,7 +141,7 @@ func run(args []string) error {
 	}
 	effectiveStateDir := *stateDir
 	if *workspace != "" {
-		effectiveStateDir, err = codingworkspace.StateDir(*workspace)
+		effectiveStateDir, err = workspacefs.StateDir(*workspace)
 		if err != nil {
 			return err
 		}

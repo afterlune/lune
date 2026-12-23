@@ -2,6 +2,8 @@ package sqlite
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -74,68 +76,27 @@ func TestCheckpointAndReplyCommitTogether(t *testing.T) {
 	}
 }
 
-func TestLegacyCheckpointPreserved(t *testing.T) {
-	ctx := t.Context()
+func TestStorageFormatIsolation(t *testing.T) {
 	dir := t.TempDir()
-	db, err := Open(ctx, dir, Options{Exclusive: true})
-	if err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"lune.db", "execution-format"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("original"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := db.DB().ExecContext(ctx, "CREATE TABLE checkpoints(run_id TEXT PRIMARY KEY); INSERT INTO checkpoints VALUES('pending')"); err != nil {
+	db, err := Open(t.Context(), dir, Options{Exclusive: true})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := Open(ctx, dir, Options{Exclusive: true})
-	if err != nil {
+	if _, err := os.Stat(filepath.Join(dir, DatabaseFile)); err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
-	if _, err := reopened.Session().LoadCheckpoint(ctx, "pending"); !errors.Is(err, storage.ErrCheckpointUpgradeRequired) {
-		t.Fatal(err)
-	}
-	if _, err := reopened.Session().LoadCheckpoint(ctx, "new"); !errors.Is(err, storage.ErrNotFound) {
-		t.Fatal(err)
-	}
-	var n int
-	if err := reopened.DB().QueryRowContext(ctx, "SELECT count(*) FROM checkpoints").Scan(&n); err != nil || n != 1 {
-		t.Fatalf("old data changed: %d %v", n, err)
-	}
-}
-
-func TestSharedStoreDetectsLateLegacyCheckpoint(t *testing.T) {
-	ctx := t.Context()
-	dir := t.TempDir()
-	reader, err := Open(ctx, dir, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	writer, err := Open(ctx, dir, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	store := reader.Session()
-	if _, err := store.LoadCheckpoint(ctx, "pending"); !errors.Is(err, storage.ErrNotFound) {
-		t.Fatal(err)
-	}
-	if _, err := writer.DB().ExecContext(ctx, "CREATE TABLE checkpoints(run_id TEXT PRIMARY KEY); INSERT INTO checkpoints VALUES('pending')"); err != nil {
-		t.Fatal(err)
-	}
-	cp := storage.Checkpoint{RunID: "pending", ExecutionID: "turn", Revision: 1, Payload: []byte("{}")}
-	if err := store.SaveCheckpoint(ctx, cp, nil); !errors.Is(err, storage.ErrCheckpointUpgradeRequired) {
-		t.Fatalf("new execution shadowed an older checkpoint: %v", err)
-	}
-	if _, err := store.LoadCheckpoint(ctx, "pending"); !errors.Is(err, storage.ErrCheckpointUpgradeRequired) {
-		t.Fatal(err)
-	}
-	cp.RunID = "other"
-	if err := store.SaveCheckpoint(ctx, cp, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.LoadCheckpoint(ctx, cp.RunID); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"lune.db", "execution-format"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || string(data) != "original" {
+			t.Fatalf("%s changed: %v", name, err)
+		}
 	}
 }

@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 18
+const currentSchemaVersion = 19
 
 // ReadIndex never initializes the database.
 func ReadIndex(ctx context.Context, path, workspace string) ([]IndexEntry, error) {
@@ -220,14 +220,6 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		}
 	}
 	store := &Store{db: db}
-	if err := tx.QueryRow("PRAGMA schema_version").Scan(&store.schemaVersion); err != nil {
-		_ = tx.Rollback()
-		return nil, fmt.Errorf("read SQLite schema version: %w", err)
-	}
-	if err := tx.QueryRow(hasLegacyCheckpoints).Scan(&store.legacyCheckpoints); err != nil {
-		_ = tx.Rollback()
-		return nil, fmt.Errorf("inspect checkpoint schema: %w", err)
-	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit session database initialization: %w", err)
 	}

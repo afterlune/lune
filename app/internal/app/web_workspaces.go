@@ -22,7 +22,7 @@ import (
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	core "github.com/afterlune/lune/app/internal/host"
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/extensions/rpc/runtimehost"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/extensions/subagent"
@@ -170,7 +170,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	if !filepath.IsAbs(path) {
 		return webWorkspace{}, nil, errors.New("workspace must be an absolute directory path")
 	}
-	canonical, err := codingworkspace.CanonicalPath(path)
+	canonical, err := workspacefs.CanonicalPath(path)
 	if err != nil {
 		return webWorkspace{}, nil, err
 	}
@@ -231,7 +231,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		return webWorkspace{}, nil, errWebConfigRequired
 	}
 
-	stateDir, err := codingworkspace.StateDir(canonical)
+	stateDir, err := workspacefs.StateDir(canonical)
 	if err != nil {
 		return webWorkspace{}, nil, err
 	}

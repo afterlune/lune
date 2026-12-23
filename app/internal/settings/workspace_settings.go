@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	codingworkspace "github.com/afterlune/lune/app/extensions/workspace"
+	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 )
 
 // LoadWorkspaceCommandToolchainPaths returns the explicitly authorized host
@@ -66,7 +66,7 @@ func workspaceConfigKey(workspace string) (string, error) {
 	if strings.TrimSpace(workspace) == "" {
 		return "", errors.New("workspace path is required")
 	}
-	absolute, err := codingworkspace.CanonicalPath(workspace)
+	absolute, err := workspacefs.CanonicalPath(workspace)
 	if err != nil {
 		return "", fmt.Errorf("resolve workspace path: %w", err)
 	}
@@ -84,7 +84,7 @@ func workspaceAuthorizationKey(workspace string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fsID, err := codingworkspace.FilesystemIdentity(canonical)
+	fsID, err := workspacefs.FilesystemIdentity(canonical)
 	if err != nil {
 		return "", fmt.Errorf("identify workspace for authorization: %w", err)
 	}

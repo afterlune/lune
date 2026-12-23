@@ -15,7 +15,7 @@ const TaskScope = "Follow the latest user direction. Keep earlier constraints un
 type Contributor struct{}
 
 // Name identifies this context contributor.
-func (Contributor) Name() string { return "lune.coding.prompt" }
+func (Contributor) Name() string { return "lune.prompt" }
 
 // ContributeContext returns the byte-stable coding system prompt section.
 func (Contributor) ContributeContext(_ context.Context, _ ext.ContextRequest) (ext.ContextContribution, error) {

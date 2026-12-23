@@ -49,7 +49,6 @@ const CommandCancelled = publictool.CommandCancelled
 const CommandTimedOut = publictool.CommandTimedOut
 const CommandInterrupted = publictool.CommandInterrupted
 
-var ErrCheckpointUpgradeRequired = storage.ErrCheckpointUpgradeRequired
 var ErrWorkspaceBusy = storage.ErrWorkspaceBusy
 
 type CommandInfo = publictool.CommandInfo
