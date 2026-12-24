@@ -233,3 +233,13 @@ Skip durable events through the first page's cursor. For main reply text, apply 
 A draft is local to the running process. A truncated draft is a preview. Timeline entries with the
 same stream identity supersede it. Use `inputId` for submitted messages and `callEntryId` for tool results.
 The revision covers the timeline, independently of the live draft and the digest used for history edits.
+
+For incremental refresh, include the active `subscriptionId` on every `session.view` page.
+On the first request of a refresh, pass the last fully installed `revision` as `baseRevision`.
+Keep the first `replaceFrom` entries and replace everything after them with the returned pages,
+including when the suffix is empty. All offsets are absolute. Always apply the new first-page
+metadata, even when no entries changed. Continuations use `revision` and `offset` alone
+alongside the session and subscription IDs. Discard partial results and restart without a base
+if the revision changes during paging. A missing or stale baseline returns a full view starting
+at zero. The subscription must belong to this connection and session. Without a subscription,
+use full pages, for example for an independent export.

@@ -45,13 +45,20 @@ type TimelineEntry struct {
 
 // View takes no ownership of work and never schedules recovery.
 func (r *SessionRuntime) View(ctx context.Context) (SessionView, error) {
+	return r.ViewSince(ctx, "")
+}
+
+// ViewSince returns current session state, omitting Entries if the caller's
+// complete timeline is still current. Compare Revision even for an empty view.
+// A changed timeline is returned in full.
+func (r *SessionRuntime) ViewSince(ctx context.Context, revision string) (SessionView, error) {
 	if r == nil || r.core == nil || ctx == nil {
 		return SessionView{}, errors.New("session runtime and context are required")
 	}
-	return r.core.readSession(ctx, r.sessionID, true)
+	return r.core.readSession(ctx, r.sessionID, true, revision)
 }
 
-func (c *Core) readSession(ctx context.Context, id string, timeline bool) (SessionView, error) {
+func (c *Core) readSession(ctx context.Context, id string, timeline bool, knownRevision string) (SessionView, error) {
 	var v SessionView
 	run := c.checkpoints.CheckpointID(id)
 	data, err := c.sessions.ReadView(ctx, id, c.workspace, run)
@@ -93,20 +100,32 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool) (Sessi
 		}
 		origins = cp.State.Origins
 	}
-	v.Entries, v.Revision, err = projectTimeline(id, raw, origins)
+	v.Revision, err = timelineRevision(id, raw, origins)
 	if err != nil {
 		return v, err
 	}
 	if hub := c.existingEventHub(id); hub != nil && task.Status == TaskRunning {
 		v.Draft = hub.answer(task)
-		if v.Draft != nil {
-			for i := len(v.Entries) - 1; i >= 0; i-- {
-				if v.Entries[i].StreamID == v.Draft.ID {
-					v.Draft = nil
-					break
-				}
+	}
+	// A committed answer takes precedence over a live draft. Even on a
+	// matching revision, check for overlap when the hub still has an answer.
+	if v.Revision == knownRevision && v.Draft == nil {
+		return v, nil
+	}
+	entries, err := projectTimeline(id, raw, origins)
+	if err != nil {
+		return v, err
+	}
+	if v.Draft != nil {
+		for i := len(entries) - 1; i >= 0; i-- {
+			if entries[i].StreamID == v.Draft.ID {
+				v.Draft = nil
+				break
 			}
 		}
+	}
+	if v.Revision != knownRevision {
+		v.Entries = entries
 	}
 	return v, nil
 }
@@ -120,29 +139,31 @@ func streamIdentity(execution, request string, attempt int) string {
 
 // Timeline projects committed history without opening a runtime.
 func (s Session) Timeline() ([]TimelineEntry, error) {
-	entries, _, err := projectTimeline(s.ID, s.History, s.Origins)
-	return entries, err
+	return projectTimeline(s.ID, s.History, s.Origins)
 }
 
-func projectTimeline(session string, raw json.RawMessage, origins []storage.Origin) ([]TimelineEntry, string, error) {
+func timelineRevision(session string, raw json.RawMessage, origins []storage.Origin) (string, error) {
+	hash := sha256.New()
+	hash.Write([]byte(session))
+	hash.Write(raw)
+	if err := json.NewEncoder(hash).Encode(origins); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func projectTimeline(session string, raw json.RawMessage, origins []storage.Origin) ([]TimelineEntry, error) {
 	var items []json.RawMessage
 	if len(raw) > 0 && string(raw) != "null" {
 		if err := json.Unmarshal(raw, &items); err != nil {
 			var text string
 			if err := json.Unmarshal(raw, &text); err != nil {
-				return nil, "", fmt.Errorf("decode timeline: %w", err)
+				return nil, fmt.Errorf("decode timeline: %w", err)
 			}
 			item, _ := json.Marshal(map[string]string{"role": "user", "type": "message", "content": text})
 			items = []json.RawMessage{item}
 		}
 	}
-	hash := sha256.New()
-	hash.Write([]byte(session))
-	hash.Write(raw)
-	if err := json.NewEncoder(hash).Encode(origins); err != nil {
-		return nil, "", err
-	}
-	revision := hex.EncodeToString(hash.Sum(nil))
 	entries := make([]TimelineEntry, 0, len(items))
 	type callKey struct{ execution, id string }
 	calls := make(map[callKey]int)
@@ -153,7 +174,7 @@ func projectTimeline(session string, raw json.RawMessage, origins []storage.Orig
 			CallID     string `json:"call_id"`
 		}
 		if err := json.Unmarshal(item, &info); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		for len(origins) > 0 && origins[0].Start+origins[0].Count <= i {
 			origins = origins[1:]
@@ -205,5 +226,5 @@ func projectTimeline(session string, raw json.RawMessage, origins []storage.Orig
 		}
 		entries = append(entries, entry)
 	}
-	return entries, revision, nil
+	return entries, nil
 }

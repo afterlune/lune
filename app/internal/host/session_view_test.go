@@ -71,6 +71,10 @@ func TestSessionViewStableAcrossCommitForkAndRewind(t *testing.T) {
 		if live.Draft == nil || live.Draft.Text != "same answer" || live.Draft.Sequence != 2 || live.Draft.ExecutionID != sub.ExecutionID || live.State.Task.Status != TaskRunning {
 			t.Fatalf("bad live view: %+v %+v", live.Draft, live.State)
 		}
+		same, err := rt.ViewSince(ctx, live.Revision)
+		if err != nil || same.Revision != live.Revision || same.Entries != nil || same.Draft == nil || same.Draft.ID != live.Draft.ID {
+			t.Fatalf("unchanged view lost the live draft: %v", err)
+		}
 		id := live.Draft.ID
 		if len(live.Entries) != i*2+1 || live.Entries[i*2].InputID != sub.ExecutionID {
 			t.Fatalf("missing input origin: %+v", live.Entries)
@@ -79,7 +83,7 @@ func TestSessionViewStableAcrossCommitForkAndRewind(t *testing.T) {
 		if result, err := rt.WaitTurn(ctx, sub.ExecutionID); err != nil || result.Status != TaskCompleted {
 			t.Fatalf("turn: %v %v", result.Status, err)
 		}
-		final, err := rt.View(ctx)
+		final, err := rt.ViewSince(ctx, live.Revision)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -88,6 +92,10 @@ func TestSessionViewStableAcrossCommitForkAndRewind(t *testing.T) {
 		}
 		if final.Draft != nil || final.State.Task.Status != TaskIdle || final.Cursor <= live.Cursor || len(final.Entries) != 2*i+2 {
 			t.Fatalf("incomplete view: %+v", final.State)
+		}
+		same, err = rt.ViewSince(ctx, final.Revision)
+		if err != nil || same.Revision != final.Revision || same.Entries != nil || same.LastResult == nil || same.LastResult.ExecutionID != sub.ExecutionID {
+			t.Fatalf("unchanged view lost the terminal receipt: %v", err)
 		}
 		last := final.Entries[2*i+1]
 		if last.ID != id || last.ExecutionID != sub.ExecutionID || last.StreamID != id {
@@ -127,7 +135,7 @@ func TestTimelineToolIDsScopedToExecution(t *testing.T) {
 		items = append(items, map[string]string{"type": "message", "role": "assistant", "content": "checking"}, map[string]string{"type": "function_call", "call_id": "id", "name": "tool"}, map[string]string{"type": "function_call_output", "call_id": "id", "output": "ok"})
 	}
 	raw, _ := json.Marshal(items)
-	entries, _, err := projectTimeline("s", raw, origins)
+	entries, err := projectTimeline("s", raw, origins)
 	if err != nil {
 		t.Fatal(err)
 	}

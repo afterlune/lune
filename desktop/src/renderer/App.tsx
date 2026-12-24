@@ -36,7 +36,7 @@ import {
 import { CommandPalette, type PaletteActionItem, type PaletteWorkspaceItem } from './command-palette'
 import { matchSlashCommands, parseSlashCommand, slashCommands } from './slash-commands'
 import {
-  buildTimeline, objectValue as object, timelineMessages,
+  buildTimeline, objectValue as object, projectTimeline, timelineMessages, type TimelineProjection,
   type Activity, type CommandInfo, type HarnessTab, type HistoryAttachment, type HistoryMessage, type LiveAgentRun,
   type LiveToolStep, type ModelFailure, type ModelOption, type OptimisticMessage, type Pending,
   type ReviewContext, type RuntimeEvent, type RuntimeState, type SessionSummary, type TaskDiagnosisContext, type TimelineEntry,
@@ -457,7 +457,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const streamingExecution = useRef<string | undefined>(undefined)
   const finishingExecution = useRef<string | undefined>(undefined)
   const reasoningStartTsRef = useRef(0)
-  const committedStreams = useRef(new Set<string>())
+  const projection = useRef<TimelineProjection | undefined>(undefined)
   const streamStore = useMemo(() => new StreamStore((active) => setHasActiveStream(active)), [])
   useEffect(() => () => streamStore.dispose(), [streamStore])
   useEffect(() => {
@@ -1004,6 +1004,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setActiveSessionId('')
     setLiveContextOverride({ compacting: false })
     appliedUsageKeysRef.current = new Set()
+    projection.current = undefined
     setTimeline([])
     setHistory([])
     setAttachments([])
@@ -1064,12 +1065,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const applySessionView = useCallback((sessionId: string, view: ViewPage, nextCommands: CommandInfo[]) => {
     displayedSession.current = sessionId
     const { session: summary, pending: nextPending } = view
-    const entries = buildTimeline(view.entries)
-    const messages = timelineMessages(entries)
+    const next = projectTimeline(view.entries, view.replaceFrom, projection.current)
+    const changed = next !== projection.current
+    projection.current = next
+    const { entries, messages } = next
     const normalized = normalizeRuntimeState({ ...view.state, goal: view.goal })
     const running = normalized.task.status === 'running'
-    const capturedMap = readCapturedReasoning(sessionId)
-    let capturedMapChanged = false
     const finished = finishingExecution.current ?? (!running ? streamingExecution.current : undefined)
     if (running && streamingExecution.current && streamingExecution.current !== normalized.task.executionId) {
       streamStore.clear()
@@ -1077,7 +1078,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setLiveTools([])
       reasoningStartTsRef.current = 0
     }
-    committedStreams.current = new Set(view.entries.flatMap(e => e.streamId ? [e.streamId] : []))
+    const capturedMap = changed || finished ? readCapturedReasoning(sessionId) : {}
+    let capturedMapChanged = false
     if (finished || !running) {
       const reply = finished && entries.slice().reverse().find(e =>
         e.kind === 'message' && e.executionId === finished && e.role === 'assistant' && !e.narration)
@@ -1094,13 +1096,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setLiveAgents([])
       setLiveTools([])
     } else {
-      streamStore.dropCommitted(committedStreams.current)
-      const completed = new Set(view.entries.flatMap(e => e.callEntryId && e.invocationId ? [e.invocationId] : []))
-      setLiveTools(steps => steps.filter(step => !completed.has(step.id)))
+      streamStore.dropCommitted(next.streams)
+      setLiveTools(steps => steps.filter(step => !next.completedTools.has(step.id)))
     }
     streamingExecution.current = running ? normalized.task.executionId : undefined
-    if (view.draft && view.draft.executionId === streamingExecution.current) streamStore.restore(view.draft)
-    if (entries.length > 0) {
+    if (view.draft && view.draft.executionId === streamingExecution.current && !next.streams.has(view.draft.id)) {
+      streamStore.restore(view.draft)
+    }
+    if (changed && Object.keys(capturedMap).length) {
       const validIds = new Set(entries.map((e) => e.id))
       for (const k of Object.keys(capturedMap)) {
         if (!validIds.has(k)) {
@@ -1112,19 +1115,17 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (capturedMapChanged) {
       writeCapturedReasoning(sessionId, capturedMap)
     }
-    const mergedEntries = mergeCapturedReasoning(entries, capturedMap)
-    setTimeline(mergedEntries)
+    if (changed || capturedMapChanged) setTimeline(mergeCapturedReasoning(entries, capturedMap))
     activeSessionRef.current = summary
     setActiveSession(summary)
     appliedUsageKeysRef.current = mergeAppliedUsageKeys(appliedUsageKeysRef.current, summary)
-    setHistory(messages)
-    const admitted = new Set(view.entries.flatMap(e => e.inputId ? [e.inputId] : []))
-    if (view.lastResult) admitted.add(view.lastResult.executionId)
-    setOptimistic(items => items.filter(item => item.sessionId !== sessionId || !item.executionId || !admitted.has(item.executionId)))
+    if (changed) setHistory(messages)
+    setOptimistic(items => items.filter(item => item.sessionId !== sessionId || !item.executionId ||
+      (!next.inputs.has(item.executionId) && item.executionId !== view.lastResult?.executionId)))
     setRuntime(normalized)
     setCommands(nextCommands ?? [])
     const lastId = view.lastResult?.status === 'completed' ? view.lastResult.executionId : undefined
-    setLatestExecutionId(normalized.task.executionId ?? (lastId && view.entries.some(e => e.executionId === lastId) ? lastId : ''))
+    setLatestExecutionId(normalized.task.executionId ?? (lastId && next.executions.has(lastId) ? lastId : ''))
     setPending(nextPending ?? [])
     const recoveredFailure = (nextPending ?? []).find((item) => item.kind === 'model_recovery')?.modelRecovery?.failure
     if (recoveredFailure) setModelFailure(recoveredFailure)
@@ -1278,6 +1279,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (!preserveTranscript) {
       setLiveContextOverride({ compacting: false })
       appliedUsageKeysRef.current = cachedSession ? mergeAppliedUsageKeys(new Set(), cachedSession) : new Set()
+      projection.current = undefined
       setTimeline([])
       setHistory([])
       streamingExecution.current = undefined
@@ -1301,7 +1303,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setActivity([])
       setSlashNotice('')
     }
-    committedStreams.current.clear()
     const refreshAll = () => subscription.refresh()
     const onEvent = (event: RuntimeEvent) => {
       if (activeSessionIdRef.current !== sessionId || clientRef.current !== targetClient) return
@@ -1501,7 +1502,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         }
       } else if (event.kind === 'model_stream' && event.stream?.type === 'text_delta' && (event.stream.purpose === 'main' || !event.stream.purpose)) {
         const { streamId, sequence, delta } = event.stream
-        if (event.executionId !== streamingExecution.current || !streamId || !sequence || committedStreams.current.has(streamId)) return
+        if (event.executionId !== streamingExecution.current || !streamId || !sequence || projection.current?.streams.has(streamId)) return
         if (!streamStore.frame(streamId, sequence, delta ?? '')) void refreshAll()
       } else if (event.kind === 'model_stream' && event.stream?.type === 'reasoning_delta' && (event.stream.purpose === 'main' || !event.stream.purpose)) {
         if (!reasoningStartTsRef.current) reasoningStartTsRef.current = Date.now()
@@ -1759,6 +1760,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       if (workspaceIdRef.current) onSyncSessionsRef.current?.(workspaceIdRef.current)
       if (desktop) void reloadSavedConnections().catch(() => undefined)
       setHistory([])
+      projection.current = undefined
       setTimeline([])
       setOptimistic([])
       setActivity([])
@@ -2187,6 +2189,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const startWorkspaceReview = async (path = '') => {
+    if (streamBlocked) return
     if (!client || !activeSessionId || !has('review.workspace')) return
     const sourceSessionId = activeSessionId
     const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
@@ -2238,6 +2241,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const startTaskDiagnosis = async () => {
+    if (streamBlocked) return
     if (!client || !activeSessionId || !has('task.diagnose')) return
     const sourceSessionId = activeSessionId
     const sourceExecutionId = latestExecutionId || runtime.task.executionId || ''
@@ -2489,6 +2493,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   })
 
   const cancelAllPending = () => void sessionAction(async () => {
+    if (streamBlocked) return
     if (!client || !activeSessionId) return
     try {
       const result = await client.request<{ cancelledExecutionIds: string[] }>('turn.cancelPending', { sessionId: activeSessionId })
@@ -2662,6 +2667,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const executeSlashCommand = async (rawInput: string) => {
+    if (streamBlocked) return
     const parsed = parseSlashCommand(rawInput)
     if (!parsed || !client) return
     const { command, args } = parsed
@@ -3935,6 +3941,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const applySlashMatch = (cmd: (typeof slashMatches)[number]) => {
+    if (streamBlocked) return
     if (!cmd.argHint) {
       void executeSlashCommand(cmd.name)
       return
@@ -4036,7 +4043,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           )}
         </div>
       )}
-      {slashMatches.length > 0 && activeSession && !working && (
+      {slashMatches.length > 0 && activeSession && !working && !streamBlocked && (
         <div ref={slashPopoverRef} className={cn('slash-popover absolute right-0 bottom-[calc(100%+6px)] left-0 z-30 flex max-h-[260px] flex-col gap-0.5 overflow-y-auto p-1.5', popoverSurface)} role="listbox" aria-label={t('Slash commands')}>
           {slashMatches.map((cmd, index) => (
             <button
@@ -4118,7 +4125,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             <Command size={12} aria-hidden="true" />
             <span>{t('Message queue')} ({queuedItems.length})</span>
             {has('turn.cancelPending') && (
-              <button type="button" className={cn(btnPlain, 'ml-auto min-h-[24px] px-2 text-[11.5px]')} disabled={working} onClick={cancelAllPending}>{t('Cancel all')}</button>
+              <button type="button" className={cn(btnPlain, 'ml-auto min-h-[24px] px-2 text-[11.5px]')} disabled={working || streamBlocked} onClick={cancelAllPending}>{t('Cancel all')}</button>
             )}
           </div>
           <ol className="composer-queue-list m-0 flex max-h-[120px] list-none flex-col gap-1 overflow-y-auto p-0">
@@ -4242,7 +4249,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           }}
           onKeyDown={(event) => {
             if (isComposingKey(event.nativeEvent)) return
-            if (slashMatches.length > 0) {
+            if (slashMatches.length > 0 && !streamBlocked) {
               if (event.key === 'ArrowDown') {
                 event.preventDefault()
                 slashScrollByKeyRef.current = true
@@ -4751,7 +4758,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               <button
                 type="button"
                 className={rowActionBtnCls}
-                disabled={working}
+                disabled={working || streamBlocked}
                 aria-label={t(runtime.goal.status === 'active' ? 'Pause goal' : 'Resume goal')}
                 title={t(runtime.goal.status === 'active' ? 'Pause goal' : 'Resume goal')}
                 onClick={() => void sessionAction(async () => {
@@ -4966,6 +4973,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       </main>
       {client && (
         <HarnessPanel
+          streamBlocked={streamBlocked}
           client={client}
           workspace={workspaceInfo}
           visible={harnessOpen}

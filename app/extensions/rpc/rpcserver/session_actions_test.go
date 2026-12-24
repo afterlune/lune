@@ -74,6 +74,7 @@ func TestDesktopSessionActions(t *testing.T) {
 	if reply := first.call(t, "session.view", map[string]any{"sessionId": paged.ID, "offset": 1, "revision": "stale"}); reply.Error == nil {
 		t.Fatal("accepted stale revision")
 	}
+	checkSubscriptionView(t, first, second, paged.ID, id)
 	if reply := first.call(t, "session.delete", map[string]any{"sessionId": paged.ID}); reply.Error != nil {
 		t.Fatal(reply.Error)
 	}
@@ -762,4 +763,67 @@ func TestSubscribeSignalsUnexpectedCloseExactlyOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+func checkSubscriptionView(t *testing.T, client, other *testRPCClient, id, otherID string) {
+	t.Helper()
+	const sub = "timeline"
+	call := func(method string, params map[string]any, out any) {
+		t.Helper()
+		params["sessionId"] = id
+		decodeResult(t, client.call(t, method, params), out)
+	}
+	var result map[string]any
+	call("runtime.subscribe", map[string]any{"subscriptionId": sub, "fromNow": true}, &result)
+	read := func(base string) viewPage {
+		t.Helper()
+		var page viewPage
+		call("session.view", map[string]any{"subscriptionId": sub, "baseRevision": base}, &page)
+		return page
+	}
+	first := read("")
+	if first.Done || first.NextOffset != 100 || first.ReplaceFrom != 0 {
+		t.Fatal("expected a full first page")
+	}
+	if incomplete := read(first.Revision); incomplete.Done || len(incomplete.Entries) != 100 {
+		t.Fatal("accepted an incomplete baseline")
+	}
+	var last viewPage
+	call("session.view", map[string]any{"subscriptionId": sub, "offset": first.NextOffset, "revision": first.Revision}, &last)
+	if !last.Done || last.NextOffset != 101 {
+		t.Fatal("incomplete second page")
+	}
+	call("session.setTitle", map[string]any{"title": "new title"}, &result)
+	current := read(first.Revision)
+	if !current.Done || current.ReplaceFrom != 101 || current.NextOffset != 101 || len(current.Entries) != 0 ||
+		current.Session == nil || current.Session.Title != "new title" || current.State == nil {
+		t.Fatal("metadata-only change must return fresh state without history")
+	}
+	for _, bad := range []struct {
+		client  *testRPCClient
+		session string
+	}{{client, otherID}, {other, id}} {
+		if bad.client.call(t, "session.view", map[string]any{"sessionId": bad.session, "subscriptionId": sub, "baseRevision": first.Revision}).Error == nil {
+			t.Fatal("accepted another session or connection's subscription")
+		}
+	}
+	var preview struct{ Digest string }
+	call("session.rewindPreview", map[string]any{"turns": 2}, &preview)
+	call("session.rewind", map[string]any{"turns": 2, "digest": preview.Digest}, &result)
+	truncated := read(first.Revision)
+	if !truncated.Done || truncated.ReplaceFrom != 99 || truncated.NextOffset != 99 || len(truncated.Entries) != 0 || truncated.Revision == first.Revision {
+		t.Fatalf("rewind response start=%d end=%d count=%d", truncated.ReplaceFrom, truncated.NextOffset, len(truncated.Entries))
+	}
+	if stale := read(first.Revision); stale.ReplaceFrom != 0 || len(stale.Entries) != 99 {
+		t.Fatal("stale baseline did not fall back to a full view")
+	}
+	decodeResult(t, client.call(t, "runtime.unsubscribe", map[string]any{"subscriptionId": sub}), &result)
+	if client.call(t, "session.view", map[string]any{"sessionId": id, "subscriptionId": sub}).Error == nil {
+		t.Fatal("accepted a retired subscription")
+	}
+	call("runtime.subscribe", map[string]any{"subscriptionId": sub, "fromNow": true}, &result)
+	if fresh := read(truncated.Revision); fresh.ReplaceFrom != 0 || len(fresh.Entries) != 99 {
+		t.Fatal("reused subscription ID retained the previous baseline")
+	}
+	decodeResult(t, client.call(t, "runtime.unsubscribe", map[string]any{"subscriptionId": sub}), &result)
 }

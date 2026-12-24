@@ -619,3 +619,47 @@ export function timelineMessages(entries: TimelineEntry[]): HistoryMessage[] {
     .filter((entry): entry is Extract<TimelineEntry, { kind: 'message' }> => entry.kind === 'message')
     .map(({ id, role, text, attachments }) => ({ id, role, text, attachments }))
 }
+
+export interface TimelineProjection {
+  raw: ViewEntry[]
+  entries: TimelineEntry[]
+  messages: HistoryMessage[]
+  streams: Set<string>
+  completedTools: Set<string>
+  inputs: Set<string>
+  executions: Set<string>
+}
+
+// A result can update a previously rendered call. Rebuild from a visible
+// user boundary so hidden messages cannot split a grouped tool round.
+export function projectTimeline(raw: ViewEntry[], replaceFrom: number, previous?: TimelineProjection): TimelineProjection {
+  if (previous?.raw === raw) return previous
+  let entries: TimelineEntry[] = []
+  let messages: HistoryMessage[] = []
+  let start = 0
+  if (previous && replaceFrom > 0) {
+    for (let i = replaceFrom - 1; i >= 0; i--) {
+      const item = objectValue(raw[i].item)
+      if (item.type !== 'message' || item.role !== 'user') continue
+      const id = raw[i].id
+      const index = previous.entries.findIndex(e => e.id === id)
+      if (index < 0) continue
+      start = i + 1
+      entries = previous.entries.slice(0, index + 1)
+      messages = previous.messages.slice(0, previous.messages.findIndex(m => m.id === id) + 1)
+      break
+    }
+  }
+  const tail = buildTimeline(start ? raw.slice(start) : raw)
+  const streams = new Set<string>()
+  const completedTools = new Set<string>()
+  const inputs = new Set<string>()
+  const executions = new Set<string>()
+  for (const e of raw) {
+    if (e.streamId) streams.add(e.streamId)
+    if (e.callEntryId && e.invocationId) completedTools.add(e.invocationId)
+    if (e.inputId) inputs.add(e.inputId)
+    if (e.executionId) executions.add(e.executionId)
+  }
+  return { raw, entries: entries.concat(tail), messages: messages.concat(timelineMessages(tail)), streams, completedTools, inputs, executions }
+}

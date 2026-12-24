@@ -11,25 +11,46 @@ export interface ViewPage {
   goal?: RuntimeState['goal']
   lastResult?: { executionId: string; status: string }
   entries: ViewEntry[]
+  replaceFrom: number
   nextOffset: number
   done: boolean
 }
 
-export async function loadSessionView(client: RuntimeClient, sessionId: string): Promise<ViewPage> {
+interface SubscriptionView {
+  id: string
+  base?: ViewPage
+  current?(): boolean
+}
+
+// Keep the installed view intact until the entire replacement suffix belongs
+// to one revision. The first page owns all state outside the timeline.
+export async function loadSessionView(client: RuntimeClient, sessionId: string, sub?: SubscriptionView): Promise<ViewPage> {
+  const params = { sessionId, subscriptionId: sub?.id }
   for (let attempt = 0; ; attempt++) {
+    const base = attempt === 0 ? sub?.base : undefined
     try {
-      const first = await client.request<ViewPage>('session.view', { sessionId })
+      const first = await client.request<ViewPage>('session.view', { ...params, baseRevision: base?.revision })
+      const start = first.replaceFrom
+      if (first.session?.id !== sessionId || !first.revision || !Number.isSafeInteger(start) || start < 0 ||
+          start > (base?.entries.length ?? 0) || first.nextOffset !== start + first.entries.length ||
+          (!first.done && !first.entries.length)) throw new Error('Invalid session view.')
+      if (first.done && base && start === base.entries.length && !first.entries.length) {
+        return { ...first, entries: base.entries }
+      }
+      const entries = start && base ? base.entries.slice(0, start) : []
+      entries.push(...first.entries)
       let page = first
-      const entries = [...first.entries]
       while (!page.done) {
+        if (sub?.current && !sub.current()) throw new Error('Session subscription closed.')
         const offset = page.nextOffset
-        page = await client.request<ViewPage>('session.view', { sessionId, offset, revision: first.revision })
-        if (page.revision !== first.revision || page.nextOffset <= offset) throw new Error('Invalid session view page.')
+        page = await client.request<ViewPage>('session.view', { ...params, offset, revision: first.revision })
+        if (page.revision !== first.revision) throw new Error('session view changed while loading')
+        if (!page.entries.length || page.nextOffset !== offset + page.entries.length) throw new Error('Invalid session view page.')
         entries.push(...page.entries)
       }
-      return { ...first, entries }
+      return { ...first, entries, nextOffset: page.nextOffset, done: true }
     } catch (error) {
-      if (attempt >= 2 || !String(error).includes('session view changed while loading')) throw error
+      if (attempt >= 2 || (sub?.current && !sub.current()) || !String(error).includes('session view changed while loading')) throw error
     }
   }
 }
@@ -44,6 +65,7 @@ interface Handlers {
 }
 
 const retryDelays = [250, 500, 1000]
+const replayTimeout = 30_000
 
 // Each attach owns a fresh id. Late replies and notifications cannot affect
 // another attempt, even if the underlying connection and session are unchanged.
@@ -62,6 +84,7 @@ export class SessionSubscription {
   private overflow = false
   private pending = false
   private flight?: Promise<void>
+  private base?: ViewPage
 
   constructor(client: RuntimeClient, sessionId: string, handlers: Handlers) {
     this.client = client
@@ -86,11 +109,18 @@ export class SessionSubscription {
     try {
       await this.client.request('runtime.subscribe', { sessionId: this.sessionId, subscriptionId, fromNow: true })
     } catch {
+      // The server may have installed the subscription before an RPC timeout.
+      this.unsubscribe(subscriptionId)
       if (this.id === subscriptionId) this.fail()
       return
     }
     if (this.id !== subscriptionId) return this.unsubscribe(subscriptionId)
     this.connected = true
+    if (!this.replayed) {
+      this.timer = setTimeout(() => {
+        if (this.id === subscriptionId && !this.replayed) this.fail()
+      }, replayTimeout)
+    }
     await this.refresh()
   }
 
@@ -106,6 +136,7 @@ export class SessionSubscription {
     this.connected = false
     this.backlog = undefined
     this.flight = undefined
+    this.base = undefined
     this.pending = false
   }
 
@@ -134,6 +165,7 @@ export class SessionSubscription {
     if (!id || id !== this.id) return
     if (event.kind === 'runtime_stream_failed') return this.fail()
     if (event.kind === 'runtime_replay_complete') {
+      clearTimeout(this.timer)
       this.replayed = true
       this.checkReady()
       return
@@ -178,7 +210,7 @@ export class SessionSubscription {
           this.backlogBytes = 0
         }
         const [view, commands] = await Promise.all([
-          loadSessionView(this.client, this.sessionId),
+          loadSessionView(this.client, this.sessionId, { id, base: this.base, current: () => id === this.id }),
           this.handlers.commands() ? this.client.request<CommandInfo[]>('command.list', { sessionId: this.sessionId }).catch(() => []) : [],
         ])
         if (id !== this.id) return
@@ -189,6 +221,7 @@ export class SessionSubscription {
           this.pending = true
           continue
         }
+        this.base = view
         this.handlers.view(view, commands)
         this.cursor = view.cursor
         const backlog = this.backlog

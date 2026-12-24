@@ -71,6 +71,7 @@ function resolveUriTemplate(uriTemplate: string, values: Record<string, string>)
 }
 
 export function HarnessPanel({
+  streamBlocked,
   client,
   workspace,
   visible,
@@ -108,6 +109,7 @@ export function HarnessPanel({
   onApplyDiagnosis,
 }: {
   client: RuntimeClient
+  streamBlocked: boolean
   workspace: WorkspaceInfo | null
   visible: boolean
   fullScreen: boolean
@@ -350,6 +352,7 @@ export function HarnessPanel({
         )}
         {visible && effectiveTab === 'review' && (has('review.workspace') || has('task.diagnose')) && activeSession && (
           <WorkspaceReviewPanel
+            streamBlocked={streamBlocked}
             activeSession={activeSession}
             reviewContext={reviewContext}
             canReview={has('review.workspace')}
@@ -375,6 +378,7 @@ export function HarnessPanel({
         )}
         {visible && effectiveTab === 'goal' && activeSession && (
           <GoalInspector
+            streamBlocked={streamBlocked}
             client={client}
             sessionId={activeSession.id}
             goal={runtime.goal ?? null}
@@ -425,6 +429,7 @@ export function HarnessPanel({
 }
 
 function WorkspaceReviewPanel({
+  streamBlocked,
   activeSession,
   reviewContext,
   canReview,
@@ -440,6 +445,7 @@ function WorkspaceReviewPanel({
   onCheckDiagnosisFreshness,
   onApplyDiagnosis,
 }: {
+  streamBlocked: boolean
   activeSession: SessionSummary
   reviewContext?: ReviewContext
   canReview: boolean
@@ -570,7 +576,7 @@ function WorkspaceReviewPanel({
             </button>
           </div>
           <div>
-            <button type="button" className={btnSecondary} disabled={applying || !reviewComplete || stale === true} onClick={() => void applyFindings()}>
+            <button type="button" className={btnSecondary} disabled={streamBlocked || applying || !reviewComplete || stale === true} onClick={() => void applyFindings()}>
               {applying ? t('Sending findings…') : t('Ask source session to address findings')}
             </button>
             {!reviewComplete && <p className="mb-0 mt-1.5 text-[11.5px] text-ink-muted">{t('Wait for the review to finish before sending its findings.')}</p>}
@@ -587,7 +593,7 @@ function WorkspaceReviewPanel({
           </div>
           <div className="text-[12px] text-ink-muted">{t('Current task state')}: {t(taskStatus)}</div>
           <div>
-            <button type="button" className={btnSecondary} disabled={diagnosing} onClick={() => void startDiagnosis()}>
+            <button type="button" className={btnSecondary} disabled={streamBlocked || diagnosing} onClick={() => void startDiagnosis()}>
               {diagnosing ? t('Starting diagnosis…') : t('Analyze task state')}
             </button>
           </div>
@@ -610,7 +616,7 @@ function WorkspaceReviewPanel({
             </button>
           </div>
           <div>
-            <button type="button" className={btnSecondary} disabled={applyingDiagnosis || !diagnosisComplete || diagnosisStale === true} onClick={() => void applyDiagnosis()}>
+            <button type="button" className={btnSecondary} disabled={streamBlocked || applyingDiagnosis || !diagnosisComplete || diagnosisStale === true} onClick={() => void applyDiagnosis()}>
               {applyingDiagnosis ? t('Sending next steps…') : t('Send next steps to source session')}
             </button>
           </div>
@@ -618,7 +624,7 @@ function WorkspaceReviewPanel({
       )}
       {error && <div className={bannerError} role="alert">{error}</div>}
       {canReview && <div>
-        <button type="button" className={btnPrimaryCompact} disabled={starting || !activeSession.id} onClick={() => void start()}>
+        <button type="button" className={btnPrimaryCompact} disabled={streamBlocked || starting || !activeSession.id} onClick={() => void start()}>
           <FileSearch size={15} aria-hidden="true" />
           {starting ? t('Starting review…') : t('Review changes')}
         </button>
@@ -628,6 +634,7 @@ function WorkspaceReviewPanel({
 }
 
 function GoalInspector({
+  streamBlocked,
   client,
   sessionId,
   goal,
@@ -637,6 +644,7 @@ function GoalInspector({
   client: RuntimeClient
   sessionId: string
   goal: Goal | null
+  streamBlocked: boolean
   sessionBusy: boolean
   onUpdated: () => Promise<void>
 }) {
@@ -644,11 +652,13 @@ function GoalInspector({
   const [objective, setObjective] = useState('')
   const [budget, setBudget] = useState('')
   const [editing, setEditing] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [working, setWorking] = useState(false)
+  const busy = streamBlocked || working
   const [error, setError] = useState('')
 
   const run = async (work?: () => Promise<void>) => {
-    setBusy(true)
+    if (streamBlocked) return
+    setWorking(true)
     setError('')
     try {
       await work?.()
@@ -656,7 +666,7 @@ function GoalInspector({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      setWorking(false)
     }
   }
 

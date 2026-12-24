@@ -447,7 +447,8 @@ test('draft snapshot, duplicate delivery and sequence gaps converge by stream id
   assert.equal(s.getSnapshot().text, '')
 })
 
-import { SessionSubscription } from '../src/renderer/session-subscription.ts'
+import { buildTimeline, projectTimeline, timelineMessages } from '../src/renderer/harness-types.ts'
+import { loadSessionView, SessionSubscription } from '../src/renderer/session-subscription.ts'
 
 function fakeSession(load) {
   const ids = [], statuses = [], events = [], views = [], removed = []
@@ -466,7 +467,7 @@ function fakeSession(load) {
   return { sub, ids, statuses, views, events, removed }
 }
 const settle = () => new Promise(resolve => setImmediate(resolve))
-const fixtureView = { session: { id: 'one' }, state: { task: { status: 'idle' } }, revision: 'v', entries: [], cursor: 5, done: true, nextOffset: 0 }
+const fixtureView = { session: { id: 'one' }, state: { task: { status: 'idle' } }, revision: 'v', entries: [], cursor: 5, done: true, nextOffset: 0, replaceFrom: 0 }
 
 test('subscription drops stale frames, coalesces refreshes and recovers once per failure', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -561,4 +562,102 @@ test('a refresh cannot overwrite a newer event, and closing cancels a scheduled 
   sub.close()
   t.mock.timers.tick(10000)
   assert.equal(ids.length, 1)
+})
+
+const msg = (id, role = 'user') => ({ id, item: { type: 'message', role, content: id } })
+
+test('delta refresh keeps unchanged history, pages the new suffix, and can delete a tail', async () => {
+  const requests = []
+  const responses = [
+    { entries: [msg('a')], nextOffset: 1 },
+    { replaceFrom: 1, nextOffset: 1, cursor: 6, pending: [{ kind: 'approval' }] },
+    { replaceFrom: 1, entries: [msg('b')], revision: 'v2', nextOffset: 2, done: false },
+    { entries: [msg('c')], revision: 'v2', nextOffset: 3 },
+    { replaceFrom: 1, nextOffset: 1, revision: 'v3' },
+    { entries: [msg('reset')], nextOffset: 1 },
+  ]
+  const { sub, ids, views } = fakeSession(params => {
+    requests.push(params)
+    return { ...fixtureView, cursor: 6, ...responses.shift() }
+  })
+  sub.start()
+  await settle()
+  sub.receive(ids[0], { kind: 'runtime_replay_complete' })
+  for (let i = 0; i < 3; i++) await sub.refresh()
+  assert.equal(views[0].entries, views[1].entries)
+  assert.equal(views[1].pending[0].kind, 'approval')
+  assert.deepEqual(views[2].entries.map(e => e.id), ['a', 'b', 'c'])
+  assert.equal(views[2].entries[0], views[0].entries[0])
+  assert.deepEqual(views[3].entries.map(e => e.id), ['a'])
+  assert.equal(requests[1].baseRevision, 'v')
+  assert.equal(requests[3].baseRevision, undefined)
+  assert.equal(requests[3].revision, 'v2')
+  assert.equal(requests[3].offset, 2)
+  assert.equal(requests[4].baseRevision, 'v2')
+  assert.ok(requests.every(p => p.subscriptionId === ids[0]))
+  sub.start()
+  await settle()
+  assert.equal(requests[5].baseRevision, undefined)
+  assert.equal(views.at(-1).entries[0].id, 'reset')
+  sub.close()
+})
+
+test('a changing revision discards partial pages, invalid offsets never publish', async () => {
+  const requests = []
+  const client = { request: async (_, params) => {
+    requests.push(params)
+    if (requests.length === 1) return { ...fixtureView, revision: 'v2', entries: [msg('x')], nextOffset: 2, replaceFrom: 1, done: false }
+    if (requests.length === 2) throw new Error('session view changed while loading')
+    return { ...fixtureView, revision: 'v3', entries: [msg('new')], nextOffset: 1 }
+  } }
+  const base = { ...fixtureView, entries: [msg('a')] }
+  const current = await loadSessionView(client, 'one', { id: 's', base })
+  assert.equal(requests[0].baseRevision, 'v')
+  assert.equal(requests[2].baseRevision, undefined)
+  assert.deepEqual(current.entries.map(e => e.id), ['new'])
+  assert.deepEqual(base.entries.map(e => e.id), ['a'])
+  for (const invalid of [{ replaceFrom: 2 }, { nextOffset: 2 }, { done: false }]) {
+    await assert.rejects(loadSessionView({ request: async () => ({ ...fixtureView, ...invalid }) }, 'one'), /Invalid session view/)
+  }
+})
+
+test('incremental rendering preserves earlier turns and recomputes linked calls like a fresh build', () => {
+  const call = { id: 'call', item: { type: 'function_call', call_id: 'call', name: 'read' } }
+  const result = { id: 'output', callEntryId: 'call', item: { type: 'function_call_output', call_id: 'call', output: 'ok' } }
+  const raw = [msg('a'), msg('b', 'assistant'), msg('c'), call]
+  const initial = projectTimeline(raw, 0)
+  assert.equal(projectTimeline(raw, raw.length, initial), initial)
+  const appended = projectTimeline([...raw, result], raw.length, initial)
+  assert.deepEqual(appended.entries, buildTimeline([...raw, result]))
+  assert.deepEqual(appended.messages, timelineMessages(appended.entries))
+  assert.equal(appended.entries[0], initial.entries[0])
+  assert.equal(appended.messages[0], initial.messages[0])
+  assert.equal(appended.messages.at(-1), initial.messages.at(-1))
+  assert.equal(initial.entries.at(-1).calls[0].output, undefined)
+  assert.equal(appended.entries.at(-1).calls[0].output, 'ok')
+  const hidden = msg('[Lune runtime context]\ninternal')
+  const rewritten = [...raw.slice(0, 3), call, hidden, { ...call, id: 'second' }]
+  const next = projectTimeline(rewritten, 4, appended)
+  assert.deepEqual(next.entries, buildTimeline(rewritten))
+  assert.deepEqual(projectTimeline([], 0, next).entries, [])
+  assert.deepEqual(projectTimeline(raw.slice(0, 2), 2, next).entries, initial.entries.slice(0, 2))
+})
+
+
+test('a missing replay marker cannot leave a session syncing forever', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { sub, ids, statuses, removed } = fakeSession(() => fixtureView)
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  assert.equal(sub.ready, false)
+  t.mock.timers.tick(30000)
+  assert.deepEqual(removed, [ids[0]])
+  t.mock.timers.tick(250)
+  await settle()
+  sub.receive(ids[1], { kind: 'runtime_replay_complete' })
+  t.mock.timers.tick(30000)
+  assert.equal(sub.ready, true)
+  assert.equal(statuses.at(-1), 'ready')
+  assert.equal(removed.length, 1)
 })

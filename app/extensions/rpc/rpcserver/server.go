@@ -455,6 +455,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 type subscription struct {
+	base    timelineBase // immutable once published under connection.mu
 	cancel  context.CancelFunc
 	runtime *core.SessionRuntime
 	ready   chan struct{}
