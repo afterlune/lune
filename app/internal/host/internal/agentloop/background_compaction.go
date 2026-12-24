@@ -5,8 +5,8 @@ import (
 	"errors"
 	"reflect"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // Only the lead loop path owns the slot. The worker publishes once via done.

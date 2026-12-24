@@ -8,8 +8,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // Keep even empty restrictions. The request catalog resolves names against

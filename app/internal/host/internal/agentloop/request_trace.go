@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func requestFingerprint(value any) string {

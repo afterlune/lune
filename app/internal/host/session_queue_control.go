@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 var errExecutionInterrupted = errors.New("execution interrupted")

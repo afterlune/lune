@@ -34,11 +34,22 @@ func AcceptCallIDs(seen map[string]bool, ids []string) (map[string]bool, error) 
 type Call struct{ ID, Name, Input string }
 type Usage struct{ Input, Output, Cached int }
 type Turn struct {
-	Text  string
-	Calls []Call
-	Usage Usage
+	// Continuation is opaque model history. Only a bound model may return it.
+	Continuation []byte
+	Text         string
+	Calls        []Call
+	Usage        Usage
+}
+
+// Reply belongs to the first entry of a tool batch or to a final
+// response with model-specific continuation data.
+type Reply struct {
+	Text         string
+	CallCount    int
+	Continuation []byte
 }
 type Entry struct {
+	Reply  *Reply `json:",omitempty"`
 	User   Content
 	Call   Call
 	Output Content
@@ -53,6 +64,14 @@ type Request struct {
 type Model interface {
 	Next(context.Context, Request) (Turn, error)
 }
+
+// BoundModel identifies models whose protocol history cannot be transferred.
+// ModelBinding must be stable across restarts and contain no credentials.
+type BoundModel interface {
+	Model
+	ModelBinding() string
+}
+
 type ModelFunc func(context.Context, Request) (Turn, error)
 
 func (f ModelFunc) Next(c context.Context, r Request) (Turn, error) { return f(c, r) }
@@ -89,6 +108,8 @@ type Config struct {
 // Conversation is the portable state for the built-in model and tool adapters.
 // Every call has a separate intent and result, including parallel siblings.
 type Conversation struct {
+	ModelBinding           string
+	PendingReply           *Reply
 	SessionID, ExecutionID string
 	History                []Entry
 	TurnStart              int
@@ -165,7 +186,17 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 	if len(tools) > 0 && cfg.Authorize == nil {
 		return h, errors.New("registered tools require authorization")
 	}
+	var binding string
+	if m, ok := cfg.Model.(BoundModel); ok {
+		binding = m.ModelBinding()
+		if binding == "" {
+			return h, errors.New("empty model binding")
+		}
+	}
 	h.check = func(s Conversation) error {
+		if s.ModelBinding != binding {
+			return errors.New("session is bound to a different model service")
+		}
 		if s.TurnStart < 0 || s.TurnStart > len(s.History) {
 			return errors.New("invalid turn boundary")
 		}
@@ -175,7 +206,7 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		return nil
 	}
 	h.Begin = func(ctx context.Context, id string, input Content, prev *Conversation) (Conversation, error) {
-		s := Conversation{SessionID: id, ExecutionID: newID(), Definitions: slices.Clone(defs), Instructions: cfg.Instructions}
+		s := Conversation{ModelBinding: binding, SessionID: id, ExecutionID: newID(), Definitions: slices.Clone(defs), Instructions: cfg.Instructions}
 		if prev != nil {
 			if err := h.check(*prev); err != nil {
 				return s, err
@@ -244,6 +275,10 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		s.Usage.Input += turn.Usage.Input
 		s.Usage.Output += turn.Usage.Output
 		s.Usage.Cached += turn.Usage.Cached
+		if len(turn.Continuation) > 0 && binding == "" {
+			return StepResult[Conversation]{}, errors.New("model continuation requires a binding")
+		}
+		reply := &Reply{CallCount: len(turn.Calls), Continuation: slices.Clone(turn.Continuation)}
 		s.Pending = slices.Clone(turn.Calls)
 		if len(s.Pending) > 0 {
 			seen := map[string]bool{}
@@ -263,10 +298,14 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 				return StepResult[Conversation]{}, err
 			}
 			s.Receipts = make(map[string]Receipt)
-		}
-		if len(s.Pending) == 0 {
+			reply.Text = turn.Text
+			s.PendingReply = reply
+		} else {
+			if len(reply.Continuation) == 0 {
+				reply = nil
+			}
 			s.Answer = turn.Text
-			s.History = append(s.History, Entry{Final: turn.Text})
+			s.History = append(s.History, Entry{Final: turn.Text, Reply: reply})
 		}
 		return StepResult[Conversation]{State: s, Completed: !s.HasCalls()}, nil
 	}
@@ -369,7 +408,8 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			if !r.Completed {
 				return zero, ErrUnknownOutcome
 			}
-			s.History = append(s.History, Entry{Call: c, Output: r.Output})
+			s.History = append(s.History, Entry{Call: c, Output: r.Output, Reply: s.PendingReply})
+			s.PendingReply = nil
 			delete(s.Receipts, c.ID)
 		}
 		s.Pending = pending[n:]

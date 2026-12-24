@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
 	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // Registry stores tools by their function name.

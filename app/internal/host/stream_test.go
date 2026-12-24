@@ -12,8 +12,8 @@ import (
 	"time"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func TestCoreEmitsLeadTextDeltasWithTaskIdentity(t *testing.T) {

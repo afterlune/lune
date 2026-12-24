@@ -11,9 +11,9 @@ import (
 	"time"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func compactionTestConfig(serverURL string) projectconfig.ProjectConfig {

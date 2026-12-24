@@ -6,7 +6,7 @@ import (
 	"reflect"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // ConfigReloadResult reports whether ReloadProjectConfig applied immediately.

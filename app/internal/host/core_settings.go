@@ -12,9 +12,9 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 type PermissionMode string
@@ -588,5 +588,5 @@ func (c *Core) ModelServiceIdentity(profile string) (string, string, error) {
 	if !ok {
 		return "", "", errors.New("unknown model provider")
 	}
-	return p.Provider, modelContextKey(p.Provider, "", cfg), nil
+	return p.Provider, modelruntime.ContextKey(p.Provider, "", cfg), nil
 }

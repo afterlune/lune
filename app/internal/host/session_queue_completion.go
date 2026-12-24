@@ -6,9 +6,9 @@ import (
 	"errors"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {

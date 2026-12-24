@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/observe"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (StepResult, error) {

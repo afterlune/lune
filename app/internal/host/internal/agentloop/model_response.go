@@ -7,9 +7,9 @@ import (
 
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func (a *Agent) handleModelResponse(ctx context.Context, state State, request model.ModelRequest, response *model.ModelResponse, visibleNames []string, compactionThreshold int64, serverCompactionRequested bool) (StepResult, error) {
@@ -36,7 +36,7 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if response.ProviderContext != nil && response.ProviderContext.Protocol != state.Protocol {
 		return a.failTask(state, errors.New("provider returned continuation state for a different protocol"))
 	}
-	calls := responseFunctionCalls(response.Output)
+	calls := modelruntime.FunctionCalls(response.Output)
 	// Validate the entire batch before publishing the response or allowing effects.
 	// An invocation receipt also includes round and position, so it cannot catch
 	// a provider repeating the same call at a different position.

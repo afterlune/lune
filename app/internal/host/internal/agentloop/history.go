@@ -83,13 +83,3 @@ func ensureTranscript(state *State) {
 	}
 	state.Transcript = *model.NewResponseInputItems(state.History.Items...)
 }
-
-func responseFunctionCalls(items []model.ResponseOutputItem) []model.OutputFunctionCall {
-	calls := make([]model.OutputFunctionCall, 0)
-	for _, item := range items {
-		if call, ok := item.(model.OutputFunctionCall); ok {
-			calls = append(calls, call)
-		}
-	}
-	return calls
-}

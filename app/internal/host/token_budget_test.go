@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 type executionBudgetProvider struct {

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/afterlune/lune"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // The registry must explicitly attest to the implementation and path scope.
@@ -123,7 +123,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 		err = conflict
 	}
 	if err == nil && response != nil && response.Status != "failed" {
-		final := responseFunctionCalls(response.Output)
+		final := modelruntime.FunctionCalls(response.Output)
 		for i, c := range calls {
 			if i >= len(final) || !sameCall(c, final[i]) {
 				err = fmt.Errorf("streamed tool call %q differs from final response", c.CallID)

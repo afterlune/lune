@@ -1,6 +1,6 @@
 package core
 
-import "github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+import "github.com/afterlune/lune/app/internal/modelruntime"
 
 // RequestTiming describes one provider attempt. A missing TTFT means the
 // provider did not stream a nonempty content delta.

@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 type taskRunConfig struct {
@@ -58,7 +58,7 @@ func (snap *runtimeSnapshot) validateResume(state agentloop.State) error {
 	if state.ModelOverride != "" {
 		effective = state.ModelOverride
 	}
-	if !ok || state.ModelContextKey != modelContextKey(profile.Provider, effective, cfg) ||
+	if !ok || state.ModelContextKey != modelruntime.ContextKey(profile.Provider, effective, cfg) ||
 		state.Media != profile.MediaSupport(cfg.ExtendedAudio) {
 		return errors.New("paused task model service or capabilities changed; restore the original configuration before resuming")
 	}
@@ -210,7 +210,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	if taskOptions.Model != "" {
 		effectiveModel = taskOptions.Model
 	}
-	taskOptions.ModelContextKey = modelContextKey(profile.Provider, effectiveModel, providerConfig)
+	taskOptions.ModelContextKey = modelruntime.ContextKey(profile.Provider, effectiveModel, providerConfig)
 	modelContext, err := workingContext(saved, taskOptions.ModelContextKey, transcript)
 	if err != nil {
 		return taskRunSetup{}, err

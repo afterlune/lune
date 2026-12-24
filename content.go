@@ -109,6 +109,11 @@ func TextTool(fn func(context.Context, string) (string, error)) func(context.Con
 }
 
 func (e Entry) clone() Entry {
+	if e.Reply != nil {
+		copy := *e.Reply
+		copy.Continuation = slices.Clone(copy.Continuation)
+		e.Reply = &copy
+	}
 	e.User = e.User.Clone()
 	e.Output = e.Output.Clone()
 	return e

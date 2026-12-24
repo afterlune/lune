@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissionMode string) {

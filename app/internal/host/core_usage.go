@@ -3,13 +3,11 @@ package core
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 type Usage struct {
@@ -73,22 +71,6 @@ type UsageTotals struct {
 	Cached         int64             `json:"cached"`
 	CacheCreation  int64             `json:"cache_creation,omitempty"`
 	CacheWrite     int64             `json:"cache_write,omitempty"`
-}
-
-func modelContextKey(providerName, effectiveModel string, providerConfig modelruntime.ProviderConfig) string {
-	identity, _ := json.Marshal(struct {
-		Provider         string `json:"provider"`
-		Protocol         string `json:"protocol"`
-		BaseURL          string `json:"base_url"`
-		Model            string `json:"model"`
-		ServerCompaction bool   `json:"server_compaction"`
-		ContextScope     string `json:"context_scope,omitempty"`
-	}{
-		Provider: providerName, Protocol: providerConfig.Protocol, BaseURL: providerConfig.BaseURL,
-		Model: effectiveModel, ServerCompaction: providerConfig.ServerCompaction, ContextScope: providerConfig.ContextScope,
-	})
-	digest := sha256.Sum256(identity)
-	return hex.EncodeToString(digest[:])
 }
 
 // ExecutionUsage reads the current execution's totals before terminal cleanup.

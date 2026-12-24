@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // PermissionMode controls how registered tools are authorized.

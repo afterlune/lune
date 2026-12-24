@@ -10,9 +10,9 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func (c *Core) hasPending(ctx context.Context, sessionID string) (bool, error) {
@@ -89,7 +89,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	if !ok {
 		return agentloop.CompactionResult{}, fmt.Errorf("provider %q is not configured", profile.Provider)
 	}
-	contextKey := modelContextKey(profile.Provider, profile.Model, providerConfig)
+	contextKey := modelruntime.ContextKey(profile.Provider, profile.Model, providerConfig)
 	modelContext, err := workingContext(saved, contextKey, transcript)
 	if err != nil {
 		return agentloop.CompactionResult{}, err
@@ -278,7 +278,7 @@ func (c *Core) EstimateSessionContext(saved Session, profileID string) (int64, e
 			return 0, err
 		}
 	}
-	input, err := workingContext(saved, modelContextKey(profile.Provider, profile.Model, provider), &history)
+	input, err := workingContext(saved, modelruntime.ContextKey(profile.Provider, profile.Model, provider), &history)
 	if err != nil {
 		return 0, err
 	}

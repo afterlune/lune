@@ -28,6 +28,7 @@ GOPROXY=off GOMODCACHE="$dir/modules" go test -count=1 ./...
 mkdir appcheck
 sed "s/^package tools_test$/package main_test/" "$repo/app/tools/default_test.go" >appcheck/default_test.go
 cp "$repo/scripts/testdata/consumer.go" appcheck/
+sed 's/^package modeladapters_test$/package main_test/' "$repo/app/adapters/model/portable_test.go" >appcheck/portable_test.go
 go mod edit -require=github.com/afterlune/lune/app@v0.0.0 -replace="github.com/afterlune/lune/app=$repo/app"
 go test -mod=mod -count=1 ./appcheck
 go build -mod=readonly -o check ./appcheck

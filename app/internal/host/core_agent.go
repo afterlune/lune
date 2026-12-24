@@ -7,9 +7,9 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 func (c *Core) newTurnContext(snap *runtimeSnapshot, profileID string, taskState TaskState) (*turnContext, error) {

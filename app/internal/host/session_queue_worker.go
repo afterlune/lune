@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // A cleanup failure stops this drain but never changes a durable receipt.

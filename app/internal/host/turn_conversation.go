@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // Compact reduces the model context with the same engine as automatic
@@ -111,7 +111,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 		if response.Status != "" && response.Status != "completed" {
 			return "", errors.New("model response status is " + response.Status)
 		}
-		summary := assistantResponseText(response)
+		summary := strings.TrimSpace(modelruntime.ResponseText(response.Output))
 		if summary == "" {
 			return "", errors.New("model returned an empty summary")
 		}
@@ -196,20 +196,4 @@ func userTurnCount(input *model.ResponseInput) int {
 		}
 	}
 	return count
-}
-
-func assistantResponseText(response *model.Response) string {
-	var output string
-	for _, item := range response.Output {
-		message, ok := item.(model.OutputMessage)
-		if !ok {
-			continue
-		}
-		for _, part := range message.Content {
-			if text, ok := part.(model.OutputText); ok {
-				output += text.Text
-			}
-		}
-	}
-	return strings.TrimSpace(output)
 }

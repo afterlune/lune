@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // Agent binds model and tool handlers for a single host turn.

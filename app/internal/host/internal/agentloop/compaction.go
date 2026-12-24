@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 const defaultAutoCompactThreshold = 0.8
@@ -568,7 +568,7 @@ func (a *Agent) sendSummaryRequest(ctx context.Context, state State, summaryRequ
 	if response.Status != "" && response.Status != "completed" {
 		return "", fmt.Errorf("summarize conversation: model response status is %q", response.Status)
 	}
-	summary := responseText(response.Output)
+	summary := strings.TrimSpace(modelruntime.ResponseText(response.Output))
 	if summary == "" {
 		return "", errors.New("summarize conversation: model returned an empty summary")
 	}
@@ -590,22 +590,6 @@ func summaryInputLimit(contextWindow, reserve int64) int64 {
 		return 0
 	}
 	return max(1, contextWindow-reserve-summaryOutputLimit(contextWindow, reserve))
-}
-
-func responseText(output []model.ResponseOutputItem) string {
-	var text strings.Builder
-	for _, item := range output {
-		message, ok := item.(model.OutputMessage)
-		if !ok {
-			continue
-		}
-		for _, part := range message.Content {
-			if value, ok := part.(model.OutputText); ok {
-				text.WriteString(value.Text)
-			}
-		}
-	}
-	return strings.TrimSpace(text.String())
 }
 
 func decodeCompactionSummary(raw string, toolOutputIDs []string) (compactionSummary, error) {
