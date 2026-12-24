@@ -52,36 +52,6 @@ func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissio
 	}
 }
 
-// restoreSelectedTools keeps the previous task's tool subset so the declaration
-// list does not grow back to the whole category between tasks, which would
-// invalidate the provider's cached prefix.
-func (a *Agent) restoreSelectedTools(state *State, selected map[string][]string) {
-	if state == nil || len(selected) == 0 || a.categorized == nil {
-		return
-	}
-	for category, names := range selected {
-		available := toolNames(a.categorized.DefinitionsForCategory(category))
-		kept := make([]string, 0, len(names))
-		for _, name := range names {
-			for _, match := range a.resolveToolNames(category, name) {
-				if contains(available, match) {
-					kept = append(kept, match)
-					break
-				}
-			}
-		}
-		if len(kept) == 0 {
-			// Every remembered tool disappeared from the registry, so fall back
-			// to the whole category instead of revealing nothing.
-			continue
-		}
-		if state.SelectedTools == nil {
-			state.SelectedTools = make(map[string][]string)
-		}
-		state.SelectedTools[category] = kept
-	}
-}
-
 // recordToolSelection stores the requested subset and reports what the next
 // request will reveal. An empty list keeps the whole category available; a
 // non-empty list that matches nothing keeps the category restricted instead of

@@ -6,10 +6,21 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 
 	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
+
+// Keep even empty restrictions. The request catalog resolves names against
+// current tools and permissions, so missing tools never expand a category.
+func cloneSelectedTools(selected map[string][]string) map[string][]string {
+	cloned := maps.Clone(selected)
+	for category, names := range cloned {
+		cloned[category] = slices.Clone(names)
+	}
+	return cloned
+}
 
 func cloneState(state State) (State, error) {
 	if math.IsNaN(state.AutoCompactThreshold) || math.IsInf(state.AutoCompactThreshold, 0) {
@@ -31,12 +42,7 @@ func cloneState(state State) (State, error) {
 	}
 	clone.LastRequest.Changes = append([]string(nil), state.LastRequest.Changes...)
 	clone.SelectedCategories = append([]string(nil), state.SelectedCategories...)
-	if state.SelectedTools != nil {
-		clone.SelectedTools = make(map[string][]string, len(state.SelectedTools))
-		for category, names := range state.SelectedTools {
-			clone.SelectedTools[category] = append([]string(nil), names...)
-		}
-	}
+	clone.SelectedTools = cloneSelectedTools(state.SelectedTools)
 	clone.SeenCallIDs = maps.Clone(state.SeenCallIDs)
 	clone.PendingCalls = append([]model.OutputFunctionCall(nil), state.PendingCalls...)
 	if state.PendingBatchOutputs != nil {

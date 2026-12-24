@@ -24,18 +24,12 @@ type ConversationState struct {
 }
 
 func (s State) ConversationState() ConversationState {
-	out := ConversationState{
-		Categories:  append([]string(nil), s.SelectedCategories...),
-		HostContext: s.HostContext,
-		LastRequest: s.LastRequest,
+	return ConversationState{
+		Categories:    slices.Clone(s.SelectedCategories),
+		SelectedTools: cloneSelectedTools(s.SelectedTools),
+		HostContext:   s.HostContext,
+		LastRequest:   s.LastRequest,
 	}
-	if len(s.SelectedTools) > 0 {
-		out.SelectedTools = make(map[string][]string, len(s.SelectedTools))
-		for category, names := range s.SelectedTools {
-			out.SelectedTools[category] = append([]string(nil), names...)
-		}
-	}
-	return out
 }
 
 func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string, visible []string) (State, string, error) {

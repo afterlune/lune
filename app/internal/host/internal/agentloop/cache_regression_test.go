@@ -513,6 +513,43 @@ func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
 	}
 }
 
+func TestRestoredMissingToolSubsetDoesNotExpandCategory(t *testing.T) {
+	registry, err := tool.NewRegistry(toolRegistration(&namedRecordingTool{name: "inspect"},
+		modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	for _, appendOnly := range []bool{false, true} {
+		for _, names := range [][]string{nil, {"removed"}} {
+			requester := &scriptedRequester{responses: []*model.Response{subagentTextResponse("done")},
+				cacheCapabilities: model.PromptCacheCapabilities{AppendOnlyTools: appendOnly}}
+			a, err := NewWithOptions(requester, registry, AgentOptions{Provider: "test", Model: "model"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous := State{SelectedCategories: []string{"files"}, SelectedTools: map[string][]string{"files": names}}
+			result, err := a.startTestTurn(t.Context(), "session", nil, model.NewResponseInputText("next"),
+				TaskOptions{ExecutionID: "second", Conversation: previous.ConversationState()}, newTestStore(), Options{})
+			if err != nil || result.Final == nil {
+				t.Fatalf("restored task: %v", err)
+			}
+			request := requester.requests[0]
+			if contains(toolNames(request.Tools), "inspect") {
+				t.Fatal("restored subset expanded to the entire category")
+			}
+			for _, item := range request.Input.Items {
+				if _, ok := item.(model.InputAdditionalTools); ok {
+					t.Fatal("unexpected added tools")
+				}
+			}
+			if _, ok := result.Final.ConversationState().SelectedTools["files"]; !ok {
+				t.Fatal("lost category restriction")
+			}
+		}
+	}
+}
+
 func TestToolSubsetSurvivesNextTask(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	list := &namedRecordingTool{name: "inspect"}
