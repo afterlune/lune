@@ -50,9 +50,11 @@ type sessionLockEntry struct {
 	runtimeRefs    int
 	operationRefs  int
 	releasePending bool
+	// Inspection alone cannot retain a lease on work it never claimed.
+	inspectionOnly bool
 }
 
-func (c *Core) beginSessionOpen(sessionID string) error {
+func (c *Core) beginSessionOpen(sessionID string, mode openMode) error {
 	if c == nil || sessionID == "" {
 		return errors.New("core and session id are required")
 	}
@@ -63,6 +65,9 @@ func (c *Core) beginSessionOpen(sessionID string) error {
 	}
 	if entry := c.sessionLocks[sessionID]; entry != nil {
 		entry.runtimeRefs++
+		if mode != openReadOnly {
+			entry.inspectionOnly = false
+		}
 		entry.releasePending = false
 		c.sessionOps.Add(1)
 		c.mu.Unlock()
@@ -73,7 +78,7 @@ func (c *Core) beginSessionOpen(sessionID string) error {
 		c.mu.Unlock()
 		return fmt.Errorf("acquire session lock: %w", err)
 	}
-	c.sessionLocks[sessionID] = &sessionLockEntry{lock: lock, runtimeRefs: 1}
+	c.sessionLocks[sessionID] = &sessionLockEntry{lock: lock, runtimeRefs: 1, inspectionOnly: mode == openReadOnly}
 	c.sessionOps.Add(1)
 	c.mu.Unlock()
 	return nil
@@ -98,7 +103,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 		c.mu.Unlock()
 		return nil
 	}
-	if c.closing {
+	if c.closing || entry.inspectionOnly {
 		entry.runtimeRefs--
 		if entry.runtimeRefs > 0 || entry.operationRefs > 0 {
 			c.mu.Unlock()

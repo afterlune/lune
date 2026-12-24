@@ -173,12 +173,12 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 		removed, err := c.server.core.RewindSessionIfCurrent(c.ctx, params.SessionID, params.Turns, params.Digest)
 		return map[string]int{"removed": removed}, applicationError(err)
 	case "turn.cancelQueued":
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+		return c.withDormantRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 			err := runtime.CancelQueuedTurn(c.ctx, params.ExecutionID)
 			return map[string]bool{"cancelled": err == nil}, err
 		})
 	case "turn.cancelPending":
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+		return c.withDormantRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 			cancelled, err := runtime.CancelPendingTurns(c.ctx)
 			if cancelled == nil {
 				cancelled = []string{}
@@ -234,7 +234,7 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 		if planParams.Mode != plan.ImplementSameContext && planParams.Mode != plan.ImplementNewContext {
 			return nil, &rpcError{Code: -32602, Message: "mode must be same_context or new_context"}
 		}
-		permissionMode, modeErr := c.server.sessionPermissionMode(c.ctx, planParams.SessionID, "")
+		permissionMode, modeErr := c.server.sessionPermissionMode(c.ctx, planParams.SessionID)
 		if modeErr != nil {
 			return nil, modeErr
 		}
@@ -260,12 +260,12 @@ func (c *connection) manageGoal(method string, raw json.RawMessage) (any, *rpcEr
 	var permission core.PermissionMode
 	if method == "goal.create" || method == "goal.resume" {
 		var modeErr *rpcError
-		permission, modeErr = c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+		permission, modeErr = c.server.sessionPermissionMode(c.ctx, params.SessionID)
 		if modeErr != nil {
 			return nil, modeErr
 		}
 	}
-	return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
+	return c.withDormantRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
 		if c.server.goals == nil {
 			return nil, errors.New("goal controller is unavailable")
 		}
@@ -351,7 +351,7 @@ func (c *connection) saveQuestionDraft(raw json.RawMessage) (any, *rpcError) {
 	if params.Draft == nil && (len(params.Payload) == 0 || !json.Valid(params.Payload)) {
 		return nil, &rpcError{Code: -32602, Message: "draft or valid JSON payload is required"}
 	}
-	return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
+	return c.withDormantRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
 		if c.server.askUser == nil {
 			return nil, errors.New("ask_user controller is unavailable")
 		}
@@ -380,7 +380,7 @@ func (c *connection) manageCommand(method string, raw json.RawMessage) (any, *rp
 	if params.Cursor < 0 || params.WaitMs < 0 || params.WaitMs > 5000 {
 		return nil, &rpcError{Code: -32602, Message: "cursor must be non-negative and waitMs must be between 0 and 5000"}
 	}
-	return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
+	return c.withDormantRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
 		if c.server.commands == nil {
 			if method == "command.list" {
 				return []core.CommandInfo{}, nil
@@ -475,7 +475,7 @@ func (c *connection) manageMCP(method string, raw json.RawMessage) (any, *rpcErr
 	if method == "mcp.readResource" && strings.TrimSpace(params.URI) == "" {
 		return nil, &rpcError{Code: -32602, Message: "uri is required"}
 	}
-	return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+	return c.withDormantRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 		switch method {
 		case "mcp.listPrompts":
 			prompts, err := c.server.mcp.ListMCPPrompts(c.ctx, runtime, params.ServerName)

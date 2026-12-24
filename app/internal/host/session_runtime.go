@@ -192,7 +192,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 	if c == nil || ctx == nil || sessionID == "" {
 		return nil, errors.New("core, context, and session id are required")
 	}
-	if err := c.beginSessionOpen(sessionID); err != nil {
+	if err := c.beginSessionOpen(sessionID, mode); err != nil {
 		return nil, err
 	}
 	defer c.sessionOps.Done()

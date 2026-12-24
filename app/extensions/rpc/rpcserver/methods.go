@@ -107,7 +107,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+		mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID)
 		if modeErr != nil {
 			return nil, modeErr
 		}
@@ -323,7 +323,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+		return c.withDormantRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 			return runtime.State(c.ctx)
 		})
 	case "runtime.pending":
@@ -333,7 +333,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+		return c.withDormantRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 			pending, err := runtime.PendingRequests(c.ctx)
 			if err != nil {
 				return nil, err
@@ -374,7 +374,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+		return c.withDormantRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
 			interrupted, err := runtime.Interrupt(c.ctx, params.ExecutionID)
 			return map[string]bool{"interrupted": interrupted}, err
 		})
@@ -554,7 +554,7 @@ func (c *connection) submitTurn(raw json.RawMessage) (any, *rpcError) {
 		Input: core.TaskInput{Raw: input}, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode), RequireImageProfile: len(params.Attachments) > 0,
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
-	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID)
 	if modeErr != nil {
 		return nil, modeErr
 	}
@@ -611,7 +611,7 @@ func (c *connection) replaceHistoryAndSubmitTurn(raw json.RawMessage) (any, *rpc
 		Input: core.TaskInput{Raw: input}, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode), RequireImageProfile: len(params.Attachments) > 0,
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
-	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID)
 	if modeErr != nil {
 		return nil, modeErr
 	}
@@ -725,12 +725,9 @@ func (s *Server) checkedPermissionMode(raw string, maxMode core.PermissionMode) 
 	return core.PermissionMode(name), nil
 }
 
-func (s *Server) sessionPermissionMode(ctx context.Context, sessionID, requested string) (core.PermissionMode, *rpcError) {
+func (s *Server) sessionPermissionMode(ctx context.Context, sessionID string) (core.PermissionMode, *rpcError) {
 	if strings.TrimSpace(sessionID) == "" {
 		return "", &rpcError{Code: -32602, Message: "sessionId is required"}
-	}
-	if strings.TrimSpace(requested) != "" {
-		return s.checkedPermissionMode(requested, s.maxPermissionMode)
 	}
 	saved, err := s.core.GetSession(ctx, sessionID)
 	if err != nil {
@@ -744,13 +741,7 @@ func (s *Server) sessionPermissionMode(ctx context.Context, sessionID, requested
 	if err != nil {
 		return "", applicationError(err)
 	}
-	mode = core.PermissionMode(capped)
-	if saved.Settings.PermissionMode != string(mode) {
-		if err := s.core.SetSessionPermissionMode(ctx, sessionID, mode); err != nil {
-			return "", applicationError(err)
-		}
-	}
-	return mode, nil
+	return core.PermissionMode(capped), nil
 }
 
 func (s *Server) allowedPermissionModes(maxMode core.PermissionMode) []string {

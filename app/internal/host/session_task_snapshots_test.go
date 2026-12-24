@@ -51,6 +51,12 @@ func TestSessionTaskSnapshotsDoNotStartQueuedWork(t *testing.T) {
 	if err := runtime.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
+	client.mu.RLock()
+	held := client.ownsSessionLocked(saved.ID)
+	client.mu.RUnlock()
+	if held {
+		t.Error("inspection pinned a dormant queue lease")
+	}
 	provider.mu.Lock()
 	requests := provider.requests
 	provider.mu.Unlock()

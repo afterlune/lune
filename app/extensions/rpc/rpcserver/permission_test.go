@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
 	"slices"
@@ -9,6 +10,8 @@ import (
 
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/coder/websocket"
 )
 
@@ -152,5 +155,67 @@ func TestPermissionRPCAndMaxMode(t *testing.T) {
 		if reply.Error != nil {
 			t.Fatalf("pipelined RPC %d failed: %+v", i, reply.Error)
 		}
+	}
+}
+
+func TestRPCInspectionLeavesDormantSessionUntouched(t *testing.T) {
+	ctx := t.Context()
+	store := memory.NewSessionStore()
+	defer store.Close()
+	provider := &rpcQuestionProvider{}
+	client, err := core.New(core.Config{Workspace: t.TempDir(), SessionStore: store, ModelConfig: &model.Config{
+		Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
+		Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
+		DefaultProfile: "fixture",
+	}, ModelProviders: map[string]model.Provider{"fixture": provider}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Shutdown(context.Background())
+	saved, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetSessionPermissionMode(ctx, saved.ID, core.PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	queued := storage.QueuedTurn{SessionID: saved.ID, QueueID: "q", ExecutionID: "e", Request: json.RawMessage(`{"input":"deferred"}`)}
+	if _, _, err := store.EnqueueTurn(ctx, queued, json.RawMessage("{}")); err != nil {
+		t.Fatal(err)
+	}
+	key := rand.Text()
+	service, err := NewWithOptions(client, key, ServerOptions{MaxPermissionMode: core.PermissionReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	rpc := dialTestRPC(t, server.URL, key, server.Certificate())
+	defer rpc.close()
+	for _, method := range []string{"runtime.state", "runtime.pending", "goal.get", "command.list", "session.permission.get", "session.get", "session.history"} {
+		reply := rpc.call(t, method, map[string]any{"sessionId": saved.ID})
+		if reply.Error != nil {
+			t.Fatal(method, reply.Error)
+		}
+		if method == "session.permission.get" {
+			var mode struct{ Mode string }
+			decodeResult(t, reply, &mode)
+			if mode.Mode != "read-only" {
+				t.Fatalf("uncapped permission: %s", mode.Mode)
+			}
+		}
+		rows, err := store.QueuedTurns(ctx, saved.ID)
+		if err != nil || len(rows) != 1 || rows[0].Status != storage.QueuedTurnQueued {
+			t.Fatalf("%s ran pending work: %v %v", method, rows, err)
+		}
+	}
+	after, err := client.GetSession(ctx, saved.ID)
+	if err != nil || after.Settings.PermissionMode != string(core.PermissionFullAccess) {
+		t.Fatal("inspection rewrote saved permissions", err)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if provider.calls != 0 {
+		t.Fatalf("inspection invoked model %d times", provider.calls)
 	}
 }

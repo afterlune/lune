@@ -702,10 +702,20 @@ func decodeParams(raw json.RawMessage, target any) *rpcError {
 }
 
 func (c *connection) withRuntime(ctx context.Context, sessionID string, action func(*core.SessionRuntime) (any, error)) (any, *rpcError) {
+	return withSession(ctx, sessionID, c.server.core.OpenSessionRuntime, action)
+}
+
+// Opening a handle for inspection or control must not start queued work
+// before the requested action. Submissions schedule their own drain.
+func (c *connection) withDormantRuntime(ctx context.Context, sessionID string, action func(*core.SessionRuntime) (any, error)) (any, *rpcError) {
+	return withSession(ctx, sessionID, c.server.core.OpenSessionRuntimeReadOnly, action)
+}
+
+func withSession(ctx context.Context, sessionID string, open func(context.Context, string) (*core.SessionRuntime, error), action func(*core.SessionRuntime) (any, error)) (any, *rpcError) {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, &rpcError{Code: -32602, Message: "sessionId is required"}
 	}
-	runtime, err := c.server.core.OpenSessionRuntime(ctx, sessionID)
+	runtime, err := open(ctx, sessionID)
 	if err != nil {
 		return nil, applicationError(err)
 	}
