@@ -70,6 +70,7 @@ type tuiModel struct {
 	unseenCompletion       string
 	roundsCollapsedByUser  bool
 	scrolledUp             bool
+	answer                 answerScroll
 	activeQuestion         *ActiveQuestion
 	questionDraftSaveMu    sync.Mutex
 	activeApproval         *ActiveApproval
@@ -322,6 +323,7 @@ func (m *tuiModel) resetSessionState() {
 	m.agentMetrics = map[string]*agentRuntimeMetrics{}
 	m.ensureAgentMetrics("lead")
 	m.scrolledUp = false
+	m.answer = answerScroll{}
 	m.input.autocompleteOpen = false
 	m.modals.close()
 	m.view.invalidateBlocks()

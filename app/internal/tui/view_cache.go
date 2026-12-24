@@ -22,6 +22,9 @@ type viewCache struct {
 	transcriptDirty         bool
 	liveDirty               bool
 	liveContent             string
+	liveAnswerLine          int
+	liveLines               int
+	liveHeight              int
 	workingLine             string
 	transcriptLines         []string
 	historyLines            []string
@@ -37,9 +40,8 @@ type viewCache struct {
 	// a live transcript. The complete document stays in transcriptLines and is
 	// pushed back before any interaction that measures absolute rows.
 	windowedTail bool
-	// liveTailOnly reports that liveContent was rendered from the retained tail
-	// rather than the whole message, so restoring must re-render it in full.
-	liveTailOnly bool
+	// A retained tail or a held first screen needs a full render before input.
+	livePartial bool
 	// liveForceFull makes the next live render use the complete text.
 	liveForceFull bool
 	// needsSoftWrap accumulates whether any rendered block exceeds the content

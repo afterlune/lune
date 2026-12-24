@@ -171,9 +171,7 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m.cancelActivePlanReview()
 		}
 		if m.scrolledUp {
-			m.scrolledUp = false
-			m.viewport.GotoBottom()
-			m.view.invalidateLive()
+			m.followBottom()
 			m.updateLayout()
 			return m, nil
 		}
@@ -486,24 +484,20 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// 3. Viewport Scrolling
-	m.restoreTranscriptWindow()
 	switch keyStr {
-	case "pgup":
-		m.viewport.HalfPageUp()
-		m.scrolledUp = !m.viewport.AtBottom()
-		m.view.invalidateLive()
-		m.updateLayout()
-		return m, nil
-	case "pgdown":
-		m.viewport.HalfPageDown()
-		m.scrolledUp = !m.viewport.AtBottom()
-		m.view.invalidateLive()
+	case "pgup", "pgdown":
+		m.restoreTranscriptWindow()
+		if keyStr == "pgup" {
+			m.viewport.HalfPageUp()
+		} else {
+			m.viewport.HalfPageDown()
+		}
+		m.afterScroll()
 		m.updateLayout()
 		return m, nil
 	case "alt+end":
-		m.viewport.GotoBottom()
-		m.scrolledUp = false
-		m.view.invalidateLive()
+		m.restoreTranscriptWindow()
+		m.followBottom()
 		m.updateLayout()
 		return m, nil
 	}

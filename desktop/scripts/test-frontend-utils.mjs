@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { AnswerScroll } from '../src/renderer/answer-scroll.ts'
+import { StreamStore } from '../src/renderer/stream-store.ts'
 import { readLimitedResponseBody } from '../src/shared/response-body.ts'
 import { providerOriginsDiffer } from '../src/shared/provider-origin.ts'
 
@@ -347,4 +349,74 @@ test('restoreHistoryAttachments preserves image bytes and UTF-8 text content', (
   assert.equal(restored[1].mediaType, 'text/plain')
   assert.equal(Buffer.from(restored[1].data, 'base64').toString('utf8'), '你好, Lune')
   assert.throws(() => restoreHistoryAttachments([{ name: 'archive.zip' }]), /saved attachment data is unavailable/)
+})
+
+test('answer follows until its first visible row, even on a large jump or resize', () => {
+  const reading = new AnswerScroll()
+  assert.equal(reading.target(112, 330, 0), 112)
+  assert.equal(reading.target(330, 330, 112), 330)
+  assert.equal(reading.held, false)
+  assert.equal(reading.target(9000, 330, 330), 330)
+  assert.equal(reading.held, true)
+  reading.scrolled(330, 345, 330) // programmatic scroll near the bottom
+  assert.equal(reading.target(9100, 330, 330), 330)
+  reading.commit('1-assistant')
+  assert.equal(reading.target(8500, 220, 330), 220)
+  reading.nextSegment()
+  assert.equal(reading.anchor, '1-assistant')
+  assert.equal(reading.target(13000, 220, 220), 220)
+  reading.reset()
+  assert.equal(reading.target(13000, undefined, 0), 13000)
+})
+
+test('manual reading survives a layout change and only reaching the bottom opts out', () => {
+  const reading = new AnswerScroll()
+  reading.target(1000, 300, 200)
+  reading.manual = true
+  reading.scrolled(650, 1000, 300)
+  reading.commit('2-assistant')
+  assert.equal(reading.target(1300, 100, 650), 450)
+  reading.scrolled(1290, 1300, 100)
+  assert.equal(reading.manual, true)
+  reading.scrolled(1300, 1300, 100)
+  assert.equal(reading.manual, false)
+  assert.equal(reading.anchor, '')
+  assert.equal(reading.target(1500, undefined, 1300), 1500)
+  reading.nextSegment()
+  assert.equal(reading.anchor, 'live')
+})
+
+test('new task arriving before history refresh keeps the completed answer visible', () => {
+  const reading = new AnswerScroll()
+  reading.target(1200, 25, 0)
+  assert.equal(reading.retain('Previous answer\n', '1-user'), true)
+  reading.nextSegment()
+  assert.equal(reading.target(3200, undefined, 25), 25)
+  reading.reconcile([
+    { kind: 'message', role: 'assistant', id: '0-assistant', text: 'Previous answer' },
+    { kind: 'message', role: 'user', id: '1-user', text: 'Current question' },
+    { kind: 'message', role: 'assistant', id: '2-assistant', text: 'Previous answer' },
+    { kind: 'message', role: 'user', id: '3-user', text: 'Next task' },
+    { kind: 'message', role: 'assistant', id: '4-assistant', text: 'Previous answer' },
+  ])
+  assert.equal(reading.anchor, '2-assistant')
+  reading.commit('4-assistant')
+  assert.equal(reading.anchor, '2-assistant')
+})
+
+test('a lead tool ends narration and releases the hold for the next answer', () => {
+  const stream = new StreamStore()
+  const reading = new AnswerScroll()
+  stream.appendText('Inspecting the files.')
+  reading.target(1400, 105, 0)
+  reading.nextSegment()
+  stream.endTextSegment()
+  stream.endTextSegment()
+  assert.equal(reading.target(1500, undefined, 105), 1500)
+  stream.appendText('Final answer')
+  assert.equal(stream.getSnapshot().narration, 'Inspecting the files.')
+  assert.equal(stream.getSnapshot().text, 'Final answer')
+  assert.equal(reading.target(3400, 1700, 1500), 1700)
+  stream.clear()
+  assert.equal(stream.getSnapshot().narration, '')
 })

@@ -53,7 +53,7 @@ func (m *tuiModel) syncAttention() {
 // execution notifies at most once.
 func (m *tuiModel) noteTurnFinished(executionID string, status core.TaskStatus, duration time.Duration) {
 	if status != core.TaskPaused {
-		if m.scrolledUp {
+		if m.awayFromBottom() {
 			m.unseenCompletion = completionLabel(status, duration)
 		} else {
 			m.unseenCompletion = ""

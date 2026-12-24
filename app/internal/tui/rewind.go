@@ -115,6 +115,7 @@ func (m *tuiModel) executeRewind(h rewind.History, index int) (tea.Model, tea.Cm
 	turn := h.Turns[index]
 	m.run.resetStream()
 	m.scrolledUp = false
+	m.answer = answerScroll{}
 	m.usage.resetCompaction()
 	m.usage.clearLastRequest()
 	m.input.composer.SetValue(terminaltext.Sanitize(turn.Text))

@@ -98,7 +98,7 @@ func advanceStreamCursor(text string, shown, width int, age time.Duration) int {
 }
 
 func (m *tuiModel) canRevealStream() bool {
-	return m.run.running && !m.run.restoringSession && !m.run.planFound && !m.scrolledUp &&
+	return m.run.running && !m.run.restoringSession && !m.run.planFound && !m.awayFromBottom() &&
 		!m.input.workingSelecting && !m.input.selecting && !m.input.composerSelecting && !m.hasSelection() &&
 		m.activeCardKind() == cardNone && m.modals.active() == modalNone
 }

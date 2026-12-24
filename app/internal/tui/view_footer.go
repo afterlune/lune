@@ -13,7 +13,10 @@ import (
 // scrollPillText describes what the background task is doing so the user keeps
 // the state visible while reading history above the live tail.
 func scrollPillText(m *tuiModel) string {
-	const back = "↓ Back to bottom · esc"
+	back := "↓ Back to bottom · esc"
+	if m != nil && !m.scrolledUp && m.answer.held {
+		back = "↓ Back to bottom · alt+end"
+	}
 	if m == nil {
 		return back
 	}

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { AnswerScroll } from './answer-scroll'
 import { createDesktopSettingsAPI, createRemoteOnlySettingsAPI } from './settings-api'
 import { formatCapacity, SettingsModal, type SettingsTab } from './settings-modal'
 import type { SavedConnection, WorkspaceRecord, WorkspaceSessionRecord } from '../shared/desktop-settings'
@@ -567,19 +568,17 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const fileInput = useRef<HTMLInputElement>(null)
   const messagesScrollRef = useRef<HTMLDivElement | null>(null)
   const conversationColumnRef = useRef<HTMLDivElement | null>(null)
-  const stickToBottomRef = useRef(true)
+  const reading = useMemo(() => new AnswerScroll(), [])
   const initialScrollSnapRef = useRef(true)
   const virtualScrollTopRef = useRef<number | null>(null)
   const scrollRafRef = useRef<number | null>(null)
   const scrollLastTsRef = useRef(0)
-  const smoothButtonUntilRef = useRef(0)
   const touchStartYRef = useRef<number | null>(null)
   const [activeTurnId, setActiveTurnId] = useState('')
   const activeTurnIdRef = useRef('')
   const activeTurnRafRef = useRef<number | null>(null)
   const jumpFlashTimerRef = useRef<number | null>(null)
   const mentionCacheRef = useRef<{ key: string; items: MentionItem[]; loaded: boolean }>({ key: '', items: [], loaded: false })
-  const bottomRef = useRef<HTMLDivElement | null>(null)
   const drawerRef = useRef<HTMLDialogElement>(null)
   const drawerButtonRef = useRef<HTMLButtonElement>(null)
   const fileButtonRef = useRef<HTMLButtonElement>(null)
@@ -1109,18 +1108,23 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const entries = buildTimeline(rawHistory)
     lastRawEntryIdRef.current = entries.at(-1)?.id ?? ''
     const messages = timelineMessages(entries)
+    reading.reconcile(entries)
     const normalized = normalizeRuntimeState(nextRuntime)
     const taskDone = ['completed', 'failed', 'cancelled', 'discarded', 'idle'].includes(normalized.task.status)
 
     const capturedMap = readCapturedReasoning(sessionId)
     let capturedMapChanged = false
     if (pendingClearLiveRef.current || (taskDone && !streamingExecution.current)) {
+      const baselineIdx = turnBaselineEntryIdRef.current
+        ? entries.findIndex((e) => e.id === turnBaselineEntryIdRef.current)
+        : -1
+      const newEntries = baselineIdx >= 0 ? entries.slice(baselineIdx + 1) : entries
+      if (pendingClearLiveRef.current) {
+        const last = newEntries.at(-1)
+        reading.commit(last?.kind === 'message' && last.role === 'assistant' ? last.id : '')
+      }
       const capturedReasoning = streamStore.getTargetReasoning().trim()
       if (capturedReasoning) {
-        const baselineIdx = turnBaselineEntryIdRef.current
-          ? entries.findIndex((e) => e.id === turnBaselineEntryIdRef.current)
-          : -1
-        const newEntries = baselineIdx >= 0 ? entries.slice(baselineIdx + 1) : entries
         const anchor =
           [...newEntries].reverse().find((e) => e.kind === 'message' && e.role === 'assistant') ??
           [...newEntries].reverse().find((e) => e.kind === 'tool_round')
@@ -1187,7 +1191,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       return next
     })
     return messages
-  }, [streamStore])
+  }, [reading, streamStore])
 
   const refreshModelList = useCallback((targetClient: RuntimeClient | null) => {
     if (!targetClient) return
@@ -1379,6 +1383,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       if (cancelled) return
       if (event.cursor && event.cursor > readCursor(cursorKeyRef.current)) writeCursor(cursorKeyRef.current, event.cursor)
       if (event.kind === 'task_started') {
+        const previous = streamStore.getSnapshot().text
+        if (pendingClearLiveRef.current && reading.retain(previous, turnBaselineEntryIdRef.current)) {
+          // Bridge the gap until the in-flight refresh supplies the real entry.
+          setTimeline(items => [...items, { kind: 'message', id: 'pending', role: 'assistant', text: previous }])
+        }
+        reading.nextSegment()
         streamingExecution.current = event.executionId
         pendingClearLiveRef.current = false
         reasoningStartTsRef.current = 0
@@ -1540,6 +1550,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         void refreshAll()
       } else if (event.kind === 'task_queued' || event.kind === 'goal_updated' || event.kind === 'goal_cleared' || event.kind === 'command_started' || event.kind === 'command_finished') {
         void refreshLiveState()
+      } else if (event.kind === 'task_input_injected') {
+        reading.nextSegment()
+        streamStore.endTextSegment()
       } else if (event.kind === 'model_stream' && event.agentId && event.agentId !== 'lead' && (event.stream?.type === 'text_delta' || event.stream?.type === 'reasoning_delta')) {
         const deltaText = event.stream?.delta ?? ''
         if (deltaText) {
@@ -1570,6 +1583,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         const name = event.tool?.name ?? 'tool'
         const stepId = event.tool?.invocationId || event.tool?.id || `${event.taskId}-${name}`
         if (event.kind === 'tool_started') {
+          const agent = event.tool?.agentId || event.agentId
+          if (!agent || agent === 'lead') {
+            reading.nextSegment()
+            streamStore.endTextSegment()
+          }
           streamStore.appendReasoningBreak()
           setLiveTools((steps) => [...steps.filter((s) => s.id !== stepId), { id: stepId, name, status: 'running' as const }].slice(-8))
           if (event.tool?.agentId && event.tool.agentId !== 'lead') {
@@ -1629,7 +1647,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         void targetClient.request('runtime.unsubscribe', { subscriptionId }).catch(() => undefined)
       }
     }
-  }, [client, activeSessionId, connection, refreshRuntime, refreshSessionData])
+  }, [client, activeSessionId, connection, refreshRuntime, refreshSessionData, reading])
 
   const stopScrollRaf = useCallback(() => {
     if (scrollRafRef.current !== null) {
@@ -1643,47 +1661,25 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   useEffect(() => stopScrollRaf, [stopScrollRaf])
 
   const scheduleScrollCatchup = useCallback((instant = false) => {
-    if (!stickToBottomRef.current) return
-    const el = messagesScrollRef.current
-    if (!el) return
-    if (performance.now() < smoothButtonUntilRef.current) return
-
-    const reducedMotion = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
-    if (instant || reducedMotion) {
-      stopScrollRaf()
-      const maxTop = Math.max(0, el.scrollHeight - el.clientHeight)
-      el.scrollTop = maxTop
-      return
-    }
-
+    if (reading.manual && !instant) return
+    if (instant) stopScrollRaf()
     if (scrollRafRef.current !== null) return
 
     const step = (ts: number) => {
       scrollRafRef.current = null
       const scroller = messagesScrollRef.current
-      if (!scroller || !stickToBottomRef.current || performance.now() < smoothButtonUntilRef.current) {
-        scrollLastTsRef.current = 0
-        virtualScrollTopRef.current = null
-        return
-      }
+      if (!scroller || (reading.manual && !instant)) return
 
-      // Unified Read phase
-      const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+      const bottom = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
       const domTop = scroller.scrollTop
+      const target = reading.target(bottom, reading.firstRow(scroller), domTop)
+      setShowScrollBottom(bottom > target + 1)
       const cur = virtualScrollTopRef.current !== null && Math.abs(virtualScrollTopRef.current - domTop) <= 2
         ? virtualScrollTopRef.current
         : domTop
-      const gap = maxTop - cur
-
-      if (gap <= 0.5) {
-        if (gap > 0) scroller.scrollTop = maxTop
-        scrollLastTsRef.current = 0
-        virtualScrollTopRef.current = null
-        return
-      }
-
-      if (gap > 640) {
-        scroller.scrollTop = maxTop
+      const gap = target - cur
+      if (instant || gap <= 0.5 || gap > 640 || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        if (Math.abs(target - domTop) > 0.5) scroller.scrollTop = target
         scrollLastTsRef.current = 0
         virtualScrollTopRef.current = null
         return
@@ -1692,16 +1688,15 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       const dt = scrollLastTsRef.current ? Math.min(0.05, Math.max(0.001, (ts - scrollLastTsRef.current) / 1000)) : 1 / 120
       scrollLastTsRef.current = ts
       const alpha = 1 - Math.exp(-18 * dt)
-      const next = Math.min(maxTop, cur + Math.max(0.5, gap * alpha))
-
-      // Unified Write phase
+      const next = Math.min(target, cur + Math.max(0.5, gap * alpha))
       virtualScrollTopRef.current = next
       scroller.scrollTop = next
       scrollRafRef.current = window.requestAnimationFrame(step)
     }
 
-    scrollRafRef.current = window.requestAnimationFrame(step)
-  }, [stopScrollRaf])
+    if (instant) step(performance.now())
+    else scrollRafRef.current = window.requestAnimationFrame(step)
+  }, [reading, stopScrollRaf])
 
   const syncActiveTurn = useCallback(() => {
     if (activeTurnRafRef.current !== null) return
@@ -1738,8 +1733,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const jumpToTurn = useCallback((turnId: string) => {
     const scroller = messagesScrollRef.current
     if (!scroller) return
-    stickToBottomRef.current = false
-    smoothButtonUntilRef.current = 0
+    reading.manual = true
     stopScrollRaf()
     const target = scroller.querySelector<HTMLElement>(`article.message.user[data-turn-id="${CSS.escape(turnId)}"]`)
     if (!target) return
@@ -1757,7 +1751,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (scroller.scrollHeight > scroller.clientHeight + 60) {
       setShowScrollBottom(true)
     }
-  }, [stopScrollRaf])
+  }, [reading, stopScrollRaf])
 
   useEffect(() => () => {
     if (activeTurnRafRef.current !== null) window.cancelAnimationFrame(activeTurnRafRef.current)
@@ -1767,49 +1761,31 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const handleMessagesScroll = useCallback(() => {
     const el = messagesScrollRef.current
     if (!el) return
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (distance <= 48) {
-      stickToBottomRef.current = true
-      smoothButtonUntilRef.current = 0
-      setShowScrollBottom(false)
-    } else if (!stickToBottomRef.current) {
-      setShowScrollBottom(el.scrollHeight > el.clientHeight + 60)
+    if (reading.manual) {
+      reading.scrolled(el.scrollTop, el.scrollHeight - el.clientHeight, reading.firstRow(el))
+      setShowScrollBottom(reading.manual)
     }
     syncActiveTurn()
-  }, [syncActiveTurn])
+  }, [reading, syncActiveTurn])
 
-  const scrollToBottom = useCallback((smooth = true) => {
-    stickToBottomRef.current = true
+  const scrollToBottom = useCallback(() => {
+    reading.toBottom()
     setShowScrollBottom(false)
-    const el = messagesScrollRef.current
-    if (el) {
-      stopScrollRaf()
-      if (smooth) {
-        smoothButtonUntilRef.current = performance.now() + 450
-        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-      } else {
-        smoothButtonUntilRef.current = 0
-        el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight)
-      }
-    } else {
-      bottomRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'end' })
-    }
-  }, [stopScrollRaf])
+    scheduleScrollCatchup()
+  }, [reading, scheduleScrollCatchup])
 
-  useEffect(() => {
-    stickToBottomRef.current = true
+  useLayoutEffect(() => {
+    reading.reset()
     initialScrollSnapRef.current = true
-    smoothButtonUntilRef.current = 0
     stopScrollRaf()
     setShowScrollBottom(false)
     activeTurnIdRef.current = ''
     setActiveTurnId('')
-  }, [activeSessionId, stopScrollRaf])
+  }, [activeSessionId, reading, stopScrollRaf])
 
-  useEffect(() => {
-    if (!stickToBottomRef.current) return
-    scheduleScrollCatchup(false)
-  }, [timeline.length, optimistic.length, liveTools.length, liveAgents.length, pending.length, scheduleScrollCatchup])
+  useLayoutEffect(() => {
+    scheduleScrollCatchup(reading.held)
+  }, [timeline, optimistic.length, liveTools.length, liveAgents.length, pending.length, reading, scheduleScrollCatchup])
 
   const connectFromForm = async () => {
     setBusy(true)
@@ -1923,8 +1899,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const submissionId = canRetry ? existing.id : crypto.randomUUID()
     const submissionMode = canRetry ? existing.mode : requestedMode
     submissionRetry.current = { key, id: submissionId, mode: submissionMode }
-    stickToBottomRef.current = true
-    smoothButtonUntilRef.current = 0
+    reading.toBottom()
     setShowScrollBottom(false)
     setWorking(true)
     setActionError('')
@@ -1997,8 +1972,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setActionError(errorMessage(error))
       return
     }
-    stickToBottomRef.current = true
-    smoothButtonUntilRef.current = 0
+    reading.toBottom()
     setShowScrollBottom(false)
     setWorking(true)
     setActionError('')
@@ -3238,8 +3212,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (!scroller || !column) return
 
     const detachSticky = () => {
-      stickToBottomRef.current = false
-      smoothButtonUntilRef.current = 0
+      reading.manual = true
       stopScrollRaf()
       if (scroller.scrollHeight > scroller.clientHeight + 60) {
         setShowScrollBottom(true)
@@ -3247,14 +3220,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     }
 
     const onWheel = (e: WheelEvent) => {
-      if (e.deltaY < 0) detachSticky()
+      if (e.deltaY < 0 || (e.deltaY > 0 && reading.held)) detachSticky()
     }
     const onTouchStart = (e: TouchEvent) => {
       touchStartYRef.current = e.touches[0]?.clientY ?? null
     }
     const onTouchMove = (e: TouchEvent) => {
       const y = e.touches[0]?.clientY
-      if (touchStartYRef.current !== null && y !== undefined && y > touchStartYRef.current + 4) {
+      if (touchStartYRef.current !== null && y !== undefined && (y > touchStartYRef.current + 4 || (reading.held && y < touchStartYRef.current - 4))) {
         detachSticky()
       }
     }
@@ -3264,6 +3237,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
     }
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (['ArrowUp', 'PageUp', 'Home'].includes(e.key) ||
+          (reading.held && ['ArrowDown', 'PageDown', 'End', ' '].includes(e.key))) detachSticky()
+    }
+    scroller.addEventListener('keydown', onKeyDown)
     scroller.addEventListener('wheel', onWheel, { passive: true })
     scroller.addEventListener('touchstart', onTouchStart, { passive: true })
     scroller.addEventListener('touchmove', onTouchMove, { passive: true })
@@ -3272,12 +3250,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     let observer: ResizeObserver | null = null
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(() => {
-        if (stickToBottomRef.current) {
+        if (!reading.manual || reading.held) {
           const snap = initialScrollSnapRef.current
           if (snap) initialScrollSnapRef.current = false
-          scheduleScrollCatchup(snap)
+          scheduleScrollCatchup(snap || reading.held)
         } else {
-          setShowScrollBottom(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 60)
+          setShowScrollBottom(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 1)
         }
       })
       observer.observe(column)
@@ -3285,13 +3263,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     }
 
     return () => {
+      scroller.removeEventListener('keydown', onKeyDown)
       scroller.removeEventListener('wheel', onWheel)
       scroller.removeEventListener('touchstart', onTouchStart)
       scroller.removeEventListener('touchmove', onTouchMove)
       scroller.removeEventListener('pointerdown', onPointerDown)
       observer?.disconnect()
     }
-  }, [isChatMounted, scheduleScrollCatchup, stopScrollRaf])
+  }, [isChatMounted, reading, scheduleScrollCatchup, stopScrollRaf])
   const openWorkspaceAsFileTree = async (openFilesAfter = true) => {
     if (managed?.openDirectoryPicker) {
       managed.openDirectoryPicker(openFilesAfter)
@@ -4071,7 +4050,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           className="scroll-bottom-btn absolute -top-[48px] left-1/2 z-25 grid h-[32px] w-[32px] -translate-x-1/2 cursor-pointer place-items-center rounded-full border-0 bg-[var(--bg-glass-strong)] backdrop-blur-md text-ink shadow-elev-md transition-[background,transform] duration-120 hover:-translate-y-px hover:bg-hover active:translate-y-0"
           aria-label={t('Scroll to bottom')}
           title={t('Scroll to bottom')}
-          onClick={() => scrollToBottom(true)}
+          onClick={scrollToBottom}
         >
           <ArrowDown size={16} aria-hidden="true" />
         </button>
@@ -4997,7 +4976,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                       </div>
                     </div>
                   )}
-                  <div ref={bottomRef} />
                 </div>
               </div>
               {userTurns.length >= 2 && (

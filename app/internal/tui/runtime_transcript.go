@@ -50,6 +50,7 @@ func (m *tuiModel) flushReasoningEntry() {
 }
 
 func (m *tuiModel) flushStreamTextEntry() {
+	m.endAnswerSegment()
 	m.resetStreamReveal()
 	if m.run.currentStreamText == "" {
 		return
@@ -72,6 +73,7 @@ func (m *tuiModel) flushStreamTextEntry() {
 }
 
 func (m *tuiModel) finalizeSteeredSegment() {
+	m.endAnswerSegment()
 	m.flushReasoningEntry()
 	m.resetStreamReveal()
 	text := strings.TrimSpace(m.run.currentStreamText)
@@ -202,6 +204,19 @@ func (m *tuiModel) finalizeTurnOutput(proposedPlan string, fallbackResponse json
 		}
 	}
 
+	if !m.run.restoringSession && (active && m.answer.entryID == "" || m.answer.entryID == finalOutputID) {
+		if !m.answer.followTail {
+			switch {
+			case m.assistantEntryIndexByID(executionID, finalOutputID) >= 0:
+				m.answer.entryID = finalOutputID
+			case proposedPlan != "":
+				m.answer.entryID = planID
+			default:
+				m.answer.held = false
+			}
+		}
+		m.answer.followTail = false
+	}
 	showReview := len(showPlanReview) == 0 || showPlanReview[0]
 	// A plan from restored history is read-only: only a live execution may open
 	// the implementation choices, otherwise resuming a session pops the dialog
@@ -320,6 +335,14 @@ func (m *tuiModel) assistantEntryIndexByID(executionID, id string) int {
 
 func (m *tuiModel) insertExecutionEntry(entry TranscriptEntry) {
 	at := len(m.entries)
+	// Only confirmed follow-ups belong after this answer. A placeholder
+	// awaiting acknowledgement may be the input for this very execution.
+	for at > 0 && m.entries[at-1].Kind == KindQueued {
+		if id := m.entries[at-1].ToolCallID; id == "" || id == entry.ExecutionID {
+			break
+		}
+		at--
+	}
 	if entry.ExecutionID != "" && m.run.runningExecution != "" && entry.ExecutionID != m.run.runningExecution {
 		last := -1
 		for i, existing := range m.entries {

@@ -123,7 +123,7 @@ func TestLiveOutputUsesMainTranscriptViewportAndRetainsLongText(t *testing.T) {
 	for line := 0; line < 100; line++ {
 		m.run.appendStreamDelta("stream line\n")
 	}
-	m.view.invalidateLive()
+	m.followBottom()
 	m.updateLayout()
 	// While the view follows the bottom only the retained tail is rendered; the
 	// complete message returns as soon as the view has to measure absolute rows.
@@ -154,7 +154,7 @@ func TestScrollingRestoresWindowedTranscript(t *testing.T) {
 	for line := 0; line < 100; line++ {
 		m.run.appendStreamDelta("stream line\n")
 	}
-	m.view.invalidateLive()
+	m.followBottom()
 	m.updateLayout()
 	if !m.view.windowedTail {
 		t.Fatal("expected a tail window before restoring")

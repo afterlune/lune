@@ -61,7 +61,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			}
 			current.syncTerminalTitle()
 			current.syncAttention()
-			if !current.scrolledUp {
+			if !current.awayFromBottom() {
 				current.unseenCompletion = ""
 			}
 		}
@@ -569,8 +569,7 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 	case tea.MouseWheelMsg:
 		var vpCmd tea.Cmd
 		m.viewport, vpCmd = m.viewport.Update(msg)
-		m.scrolledUp = !m.viewport.AtBottom()
-		m.view.invalidateLive()
+		m.afterScroll()
 		if m.input.selecting {
 			totalLines := m.viewport.TotalLineCount()
 			m.input.selectEndDocRow = clamp(m.viewport.YOffset()+m.input.selectEndY, 0, max(0, totalLines-1))
@@ -622,9 +621,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				m.input.workingSelectEndX = msg.X
 				return m, nil
 			}
-			if m.scrolledUp {
-				m.viewport.GotoBottom()
-				m.scrolledUp = false
+			if m.awayFromBottom() {
+				m.restoreTranscriptWindow()
+				m.followBottom()
 				m.clearTranscriptSelection()
 				return m, nil
 			}
@@ -648,10 +647,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			m.input.selectEndY = msg.Y
 			if msg.Y >= vpEnd {
 				m.viewport.ScrollDown(2)
-				m.scrolledUp = !m.viewport.AtBottom()
+				m.afterScroll()
 			} else if msg.Y < 0 {
 				m.viewport.ScrollUp(2)
-				m.scrolledUp = !m.viewport.AtBottom()
+				m.afterScroll()
 			}
 			m.view.invalidateLive()
 			if m.layoutReady {

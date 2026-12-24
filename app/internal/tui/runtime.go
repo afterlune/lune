@@ -374,9 +374,9 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 			AttachedFiles: attachedLabels,
 			Timestamp:     time.Now(),
 		})
+		m.followBottom()
 		m.refreshViewportContent()
 		m.updateLayout()
-		m.viewport.GotoBottom()
 
 		submitCmd := func() tea.Msg {
 			mode := core.QueueInput
@@ -407,7 +407,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	m.run.resetReasoning()
 	m.view.invalidateLive()
 	m.run.reasoningStartTime = time.Time{}
-	m.scrolledUp = false
+	m.followBottom()
 	m.activeQuestion = nil
 	m.activeApproval = nil
 	m.activePlanReview = nil
@@ -424,7 +424,6 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 	main.ModelProfile = m.activeProfile()
 	m.updateLayout()
 	m.refreshViewportContent()
-	m.viewport.GotoBottom()
 
 	return m, tea.Batch(
 		runtimeEventsCmd,

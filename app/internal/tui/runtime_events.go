@@ -211,6 +211,21 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		queued := queuedIndex >= 0
 		goalTurn := m.run.goal != nil && m.run.goal.Status == goals.StatusActive && m.runtime != nil
+		if (queued || goalTurn) && execID != m.run.runningExecution {
+			// TaskStarted can overtake the previous WaitTurn result. Pin a
+			// provisional entry under the ID the receipt will update in place.
+			if m.answer.held && m.liveAnswer() && m.run.runningExecution != "" {
+				id := assistantOutputIDForSegment(m.run.runningExecution, m.run.streamSegment)
+				m.upsertAssistantSegment(m.run.runningExecution, id, m.run.currentStreamText, 0)
+				m.answer.entryID = id
+			}
+			m.endAnswerSegment()
+			m.resetStreamReveal()
+			m.run.resetStream()
+			m.run.resetReasoning()
+			m.run.streamSegment = 0
+			m.view.invalidateLive()
+		}
 		if queued {
 			m.run.queuedTurns = append(m.run.queuedTurns[:queuedIndex], m.run.queuedTurns[queuedIndex+1:]...)
 			m.roundsCollapsedByUser = false
@@ -223,10 +238,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 					break
 				}
 			}
-			m.run.resetStream()
-			m.run.resetReasoning()
-			m.run.streamSegment = 0
-			m.view.invalidateLive()
 		}
 		if !queued && !goalTurn && ((!m.run.running && m.run.runningExecution != execID) || (m.run.runningExecution != "" && m.run.runningExecution != execID)) {
 			return m, nil
@@ -780,6 +791,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.pausedCheckpoint = nil
 		m.activeRecovery = nil
 		m.activeToolRecovery = nil
+		m.endAnswerSegment()
 		m.run.resetStream()
 		m.run.resetReasoning()
 		m.view.invalidateLive()

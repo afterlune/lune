@@ -262,6 +262,7 @@ const TimelineHistory = memo(function TimelineHistory({
             )}
             key={entry.id}
             data-turn-id={entry.role === 'user' ? entry.id : undefined}
+            data-answer-id={entry.role === 'assistant' ? entry.id : undefined}
           >
             <div
               className={cn(
@@ -547,7 +548,7 @@ const LiveStreamSection = memo(function LiveStreamSection({ streamStore }: { str
       )}
 
       {snap.text && (
-        <article className="message assistant streaming-message relative mb-6 flex w-full min-w-0 flex-col items-stretch">
+        <article data-answer-id="live" className="message assistant streaming-message relative mb-6 flex w-full min-w-0 flex-col items-stretch">
           <div className="message-content w-full min-w-0">
             <div className="markdown-body">
               <StreamingMarkdown text={snap.text} />
@@ -684,6 +685,7 @@ export function TimelineView({
         </div>
       )}
 
+      <LiveNarration streamStore={streamStore} />
       {liveTools.length > 0 && (
         <div className="live-tools mb-4 flex flex-col gap-[5px] rounded-[10px] border border-line-subtle bg-subtle px-3.5 py-2.5" aria-live="polite">
           {liveTools.map((step) => (
@@ -715,4 +717,9 @@ export function TimelineView({
       <LiveStreamSection streamStore={streamStore} />
     </>
   )
+}
+
+function LiveNarration({ streamStore }: { streamStore: StreamStore }) {
+  const text = useSyncExternalStore(streamStore.subscribe, () => streamStore.getSnapshot().narration)
+  return text ? <div className="markdown-body mb-6"><MarkdownContent text={text} /></div> : null
 }

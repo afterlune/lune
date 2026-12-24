@@ -49,8 +49,12 @@ func (m *tuiModel) interruptRunningTask() (tea.Model, tea.Cmd) {
 		m.view.invalidateBlocks()
 	}
 	if m.run.currentStreamText != "" {
+		id := m.nextEntryID("asst")
+		if m.liveAnswer() {
+			m.answer.entryID = id
+		}
 		m.entries = append(m.entries, TranscriptEntry{
-			ID:        m.nextEntryID("asst"),
+			ID:        id,
 			Kind:      KindAssistant,
 			Text:      m.run.currentStreamText,
 			Timestamp: time.Now(),

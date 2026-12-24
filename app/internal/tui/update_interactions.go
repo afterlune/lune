@@ -36,8 +36,8 @@ func (m *tuiModel) resolveActiveQuestion() (tea.Model, tea.Cmd) {
 
 	// Retain the answered batch until Core acknowledges the exact wait identity.
 	cmd := m.submitQuestionBatch(q)
+	m.followBottom()
 	m.refreshViewportContent()
-	m.viewport.GotoBottom()
 	m.updateLayout()
 	return m, cmd
 }
@@ -139,9 +139,8 @@ func (m *tuiModel) resolveActiveApproval() (tea.Model, tea.Cmd) {
 	m.run.running = true
 	m.run.thinking = false
 	m.run.taskStartedAt = time.Now()
-	m.scrolledUp = false
+	m.followBottom()
 	m.refreshViewportContent()
-	m.viewport.GotoBottom()
 	m.updateLayout()
 
 	m.addSystemEntry(fmt.Sprintf("%s tool execution for `%s`.", decisionText, toolName))
@@ -245,9 +244,8 @@ func (m *tuiModel) resolveActiveToolRecovery(output string) (tea.Model, tea.Cmd)
 	m.run.running = true
 	m.run.thinking = false
 	m.run.taskStartedAt = time.Now()
-	m.scrolledUp = false
+	m.followBottom()
 	m.refreshViewportContent()
-	m.viewport.GotoBottom()
 	m.updateLayout()
 
 	decisionStr := "Skipping"

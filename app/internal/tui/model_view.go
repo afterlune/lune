@@ -60,8 +60,9 @@ func (m *tuiModel) updateLayout() {
 	}
 	if heightChanged {
 		m.viewport.SetHeight(vpHeight)
-		if !m.scrolledUp {
-			m.viewport.GotoBottom()
+		if m.view.windowedTail || m.view.livePartial {
+			m.view.invalidateLive()
+			m.view.transcriptDirty = true
 		}
 	}
 
@@ -70,7 +71,10 @@ func (m *tuiModel) updateLayout() {
 	if needRefresh {
 		m.refreshViewportContent()
 	}
-	if !m.run.running && (m.view.windowedTail || m.view.liveTailOnly) {
+	if heightChanged && !m.view.windowedTail && !m.view.toolRevealWindowed {
+		m.positionTranscript()
+	}
+	if !m.run.running && (m.view.windowedTail || m.view.livePartial) {
 		m.restoreTranscriptWindow()
 	}
 }
@@ -529,27 +533,27 @@ func (m *tuiModel) publishTranscript() {
 	lines := m.view.transcriptLines
 	height := m.viewport.Height()
 	live := m.run.running || m.view.liveContent != ""
-	if live && !m.view.liveForceFull && !m.scrolledUp && !m.input.selecting && !m.hasSelection() && !m.viewport.SoftWrap && height > 0 && len(lines) > height*2 {
-		m.view.windowedTail = true
-		m.viewport.SetContentLines(lines[len(lines)-height:])
-		m.viewport.SetYOffset(0)
-		return
+	if live && !m.view.liveForceFull && !m.awayFromBottom() && !m.input.selecting && !m.hasSelection() && !m.viewport.SoftWrap && height > 0 && len(lines) > height*2 {
+		if line := m.answerLine(); line < 0 || line >= len(lines)-height {
+			m.view.windowedTail = true
+			m.viewport.SetContentLines(lines[len(lines)-height:])
+			m.viewport.SetYOffset(0)
+			return
+		}
 	}
 	m.view.windowedTail = false
 	m.viewport.SetContentLines(lines)
-	if !m.scrolledUp {
-		m.viewport.GotoBottom()
-	}
+	m.positionTranscript()
 }
 
 // restoreTranscriptWindow replaces a tail window with the complete document. Any
 // handler that maps a screen row to a document row must call it first.
 func (m *tuiModel) restoreTranscriptWindow() {
-	if !m.view.windowedTail && !m.view.liveTailOnly {
+	if !m.view.windowedTail && !m.view.livePartial {
 		return
 	}
 	m.view.windowedTail = false
-	if m.view.liveTailOnly {
+	if m.view.livePartial {
 		// Re-render the live block from the whole message, then re-publish it with
 		// the complete document.
 		m.view.liveForceFull = true
@@ -560,9 +564,7 @@ func (m *tuiModel) restoreTranscriptWindow() {
 	} else {
 		m.viewport.SetContentLines(m.view.transcriptLines)
 	}
-	if !m.scrolledUp {
-		m.viewport.GotoBottom()
-	}
+	m.positionTranscript()
 }
 
 // A trailing round's live presentation depends on task and stream state even
@@ -580,7 +582,7 @@ func (m *tuiModel) trailingRoundViewChanged() bool {
 // retained tail instead of the whole message. Any state that shows more than the
 // bottom of the transcript falls back to the complete text.
 func (m *tuiModel) livePreviewUsesTail() bool {
-	if m.view.liveForceFull || m.run.planFound || !m.run.running {
+	if m.view.liveForceFull || m.run.planFound || !m.run.running || m.liveAnswer() {
 		return false
 	}
 	if m.scrolledUp || m.input.selecting || m.input.composerSelecting || m.hasSelection() {
@@ -601,6 +603,16 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	if m.input.selecting || m.input.composerSelecting || m.input.workingSelecting {
 		return
 	}
+	// While the first screen stays put, subsequent deltas only extend the
+	// canonical buffer. Restore the complete text before measuring or scrolling.
+	if m.answer.held && m.liveAnswer() && m.run.running &&
+		!m.view.liveForceFull && width == m.view.cachedWidth && !m.view.transcriptDirty &&
+		!m.view.cachedDirty && m.view.liveHeight == m.viewport.Height() {
+		m.view.livePartial = true
+		m.view.liveDirty = false
+		m.view.workingLine = m.renderWorkingLine(width)
+		return
+	}
 	m.run.ensureLiveTails()
 	// While the view follows a live turn, the visible block is re-rendered from the
 	// retained tail: markdown rendering costs about 7.5 MB/s, so re-rendering the
@@ -608,10 +620,11 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	// The complete text is restored as soon as the view stops following or a plan
 	// block appears (its layout depends on the whole message).
 	tailPreview := m.livePreviewUsesTail()
-	m.view.liveTailOnly = tailPreview
+	m.view.livePartial = tailPreview
 	reasoningText := m.visibleStreamText(true, tailPreview)
 	assistantText := m.visibleStreamText(false, tailPreview)
 	var blocks []string
+	m.view.liveAnswerLine = -1
 	if reasoningText != "" && !m.run.reasoningLiveCollapsed {
 		blocks = append(blocks, renderStreamingEntry(TranscriptEntry{
 			Kind: KindReasoning, Text: reasoningText,
@@ -620,6 +633,7 @@ func (m *tuiModel) refreshLiveContent(width int) {
 		}, width))
 	}
 	if assistantText != "" {
+		first := len(blocks)
 		appendAssistant := func(text string) {
 			if strings.TrimSpace(text) != "" {
 				blocks = append(blocks, renderStreamingEntry(TranscriptEntry{Kind: KindAssistant, Text: text}, width))
@@ -635,6 +649,12 @@ func (m *tuiModel) refreshLiveContent(width int) {
 			appendAssistant(stream.After)
 		} else {
 			appendAssistant(assistantText)
+		}
+		if len(blocks) > first {
+			m.view.liveAnswerLine = 0
+			if first > 0 {
+				m.view.liveAnswerLine = strings.Count(blocks[0], "\n") + 2
+			}
 		}
 	}
 	if m.run.running {
@@ -659,6 +679,8 @@ func (m *tuiModel) refreshLiveContent(width int) {
 	}
 	content := strings.Join(blocks, "\n\n")
 	m.view.liveContent = content
+	m.view.liveLines = strings.Count(content, "\n") + 1
+	m.view.liveHeight = m.viewport.Height()
 	m.view.liveDirty = false
 }
 
@@ -983,7 +1005,7 @@ func (m *tuiModel) composerPrefixSections(contentWidth int) []string {
 		styled := lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Render(m.input.copyFeedback)
 		leftPad := max(0, contentWidth-lipgloss.Width(styled))
 		gapLine = strings.Repeat(" ", leftPad) + styled
-	} else if m.scrolledUp {
+	} else if m.awayFromBottom() {
 		gapLine = renderScrollPill(m, contentWidth)
 	} else if m.hasPausedTask() && !m.run.running {
 		gapLine = renderPausedBanner(contentWidth)

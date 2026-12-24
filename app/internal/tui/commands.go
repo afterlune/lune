@@ -175,6 +175,7 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		m.view.windowedTail = false
 		m.viewport.SetContent("")
 		m.scrolledUp = false
+		m.answer = answerScroll{}
 		m.clearTranscriptSelection()
 		m.view.invalidateBlocks()
 		m.updateLayout()

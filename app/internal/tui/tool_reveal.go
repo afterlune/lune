@@ -225,7 +225,7 @@ type toolRevealFrameMsg struct {
 }
 
 func (m *tuiModel) canRevealTools() bool {
-	return m.run.running && !m.run.restoringSession && !m.scrolledUp && !m.input.selecting && !m.input.composerSelecting && !m.hasSelection() && m.activeCardKind() == cardNone && m.modals.active() == modalNone
+	return m.run.running && !m.run.restoringSession && !m.awayFromBottom() && !m.input.selecting && !m.input.composerSelecting && !m.hasSelection() && m.activeCardKind() == cardNone && m.modals.active() == modalNone
 }
 
 func (m *tuiModel) nextToolRevealFrame() tea.Cmd {
@@ -271,6 +271,7 @@ func (m *tuiModel) publishToolReveal(windowed bool) {
 		rr.EndLine += r.offset
 		m.view.entryLineRanges = append(m.view.entryLineRanges, rr)
 	}
+	windowed = windowed && !m.awayFromBottom() && m.answerLine() < 0
 	m.view.toolRevealWindowed = windowed
 	m.view.toolRevealWindowStart = 0
 	m.view.windowedTail = false
@@ -280,9 +281,7 @@ func (m *tuiModel) publishToolReveal(windowed bool) {
 		visible = lines[m.view.toolRevealWindowStart:]
 	}
 	m.viewport.SetContentLines(visible)
-	if !m.scrolledUp {
-		m.viewport.GotoBottom()
-	}
+	m.positionTranscript()
 }
 
 func (m *tuiModel) finishToolReveal() {

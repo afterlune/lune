@@ -2,6 +2,7 @@ import type { TimelineEntry } from './harness-types'
 
 export interface StreamSnapshot {
   text: string
+  narration: string
   reasoning: string
   isCatchingUp: boolean
 }
@@ -17,6 +18,7 @@ const MAX_STORED_REASONING_CHARS = 200_000
 
 const EMPTY_SNAPSHOT: StreamSnapshot = {
   text: '',
+  narration: '',
   reasoning: '',
   isCatchingUp: false,
 }
@@ -151,6 +153,7 @@ function prefersReducedMotion(): boolean {
 }
 
 export class StreamStore {
+  private narration = ''
   private targetText = ''
   private targetReasoning = ''
   private displayedText = ''
@@ -183,6 +186,14 @@ export class StreamStore {
     if (this.targetReasoning.trim() && !this.targetReasoning.endsWith('\n\n')) {
       this.appendReasoning('\n\n')
     }
+  }
+
+  endTextSegment(): void {
+    if (!this.targetText) return
+    this.narration = [this.narration, this.targetText].filter(Boolean).join('\n\n')
+    this.targetText = ''
+    this.displayedText = ''
+    this.emit()
   }
 
   appendText(delta: string): void {
@@ -226,6 +237,7 @@ export class StreamStore {
       this.targetReasoning.length > 0 ||
       this.displayedText.length > 0 ||
       this.displayedReasoning.length > 0
+    this.narration = ''
     this.targetText = ''
     this.targetReasoning = ''
     this.displayedText = ''
@@ -297,11 +309,12 @@ export class StreamStore {
   }
 
   private emit(): void {
-    if (!this.displayedText && !this.displayedReasoning && this.rafId === null) {
+    if (!this.narration && !this.displayedText && !this.displayedReasoning && this.rafId === null) {
       this.snapshot = EMPTY_SNAPSHOT
     } else {
       this.snapshot = {
         text: this.displayedText,
+        narration: this.narration,
         reasoning: this.displayedReasoning,
         isCatchingUp: this.rafId !== null,
       }
