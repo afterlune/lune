@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -104,4 +105,30 @@ func (declaredExecutor) Execute(context.Context, publictool.CommandRequest) (pub
 
 func (declaredExecutor) Capabilities() []ext.Capability {
 	return []ext.Capability{"exec-allowlist", "network-deny", "fs-confine"}
+}
+
+func TestExtensionOwnersRejectAmbiguousBindings(t *testing.T) {
+	var nilExecutor *declaredExecutor
+	hook := ext.ShutdownHook{Name: "storage", Close: func(context.Context) error { return nil }}
+	for _, cfg := range []Config{{CommandExecutor: nilExecutor}, {ShutdownHooks: []ext.ShutdownHook{hook, hook}}, {ShutdownHooks: []ext.ShutdownHook{{Name: "broken"}}}} {
+		if _, err := newExtensionSet(cfg); err == nil {
+			t.Error("ambiguous binding accepted")
+		}
+	}
+}
+
+func TestShutdownHooksReleaseAllInReverseOnce(t *testing.T) {
+	var order string
+	a, b := errors.New("first"), errors.New("second")
+	s, err := newExtensionSet(Config{ShutdownHooks: []ext.ShutdownHook{
+		{Name: "a", Close: func(context.Context) error { order += "a"; return a }},
+		{Name: "b", Close: func(context.Context) error { order += "b"; return b }},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.shutdown(t.Context())
+	if !errors.Is(err, a) || !errors.Is(err, b) || s.shutdown(t.Context()) != nil || order != "ba" {
+		t.Fatalf("order=%s err=%v", order, err)
+	}
 }

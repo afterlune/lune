@@ -51,9 +51,6 @@ type Config struct {
 	BrowserOpener mcp.BrowserOpener
 	// CredentialStorage customizes where OAuth credentials are stored.
 	CredentialStorage mcp.CredentialStorage
-	// ShutdownHooks are caller-supplied cleanup callbacks run in LIFO order
-	// after preset-managed resources (MCP, commands, toolset) close.
-	// Note: caller hooks live in Config.ShutdownHooks.
 	// SubagentOptions enables delegation and supplies defaults for extensions.subagent.
 	SubagentOptions *subagent.Config
 }
@@ -63,6 +60,7 @@ type Config struct {
 type ReloadResult struct {
 	Reloaded        bool     `json:"reloaded"`
 	MCPPending      bool     `json:"mcpPending,omitempty"`
+	ToolsPending    bool     `json:"toolsPending,omitempty"`
 	SubagentPending bool     `json:"subagentPending,omitempty"`
 	MCPWarnings     []string `json:"mcpWarnings,omitempty"`
 }
@@ -108,6 +106,7 @@ type Runtime struct {
 	subagentConfig     subagent.Config
 	subagentOverridden bool
 
+	reloadMu             sync.Mutex
 	memoryDisabled       bool
 	subagentExplicitOpts *subagent.Config
 	mu                   sync.Mutex
@@ -221,14 +220,6 @@ func resolveExtensions(project core.ProjectConfig, defaults *subagent.Config, ov
 	return result, nil
 }
 
-func registerSubagent(c *core.Core, cfg subagent.Config) error {
-	var registrations []tool.Registration
-	if cfg.MaxChildrenPerAgent > 0 {
-		registrations = []tool.Registration{subagent.Registration(c, cfg)}
-	}
-	return c.ReplaceToolGroup("lune.subagent", registrations)
-}
-
 func commandScope(tools *tools.Toolset, manager *commands.Manager) ext.AttemptHook {
 	return func(ctx context.Context, id string) (func(context.Context) error, error) {
 		if err := manager.OpenScope(id, ctx); err != nil {
@@ -247,8 +238,13 @@ func commandScope(tools *tools.Toolset, manager *commands.Manager) ext.AttemptHo
 // Any shutdown hook supplied in cfg.ShutdownHooks stays ahead of the command,
 // toolset, and MCP hooks so Core's LIFO close shuts down MCP, commands, and
 // toolset before storage and locks.
-func New(cfg Config) (*Runtime, error) {
+func New(cfg Config) (_ *Runtime, err error) {
 	coreCfg := cfg.Config
+	// Validate dependencies before wrapping the permission policy or
+	// passing a command executor to managed services.
+	if coreCfg.PermissionPolicy != nil && ext.IsNil(coreCfg.PermissionPolicy) || coreCfg.CommandExecutor != nil && ext.IsNil(coreCfg.CommandExecutor) || coreCfg.SessionStore != nil && ext.IsNil(coreCfg.SessionStore) {
+		return nil, errors.New("invalid nil policy, command executor or session store")
+	}
 	validators := ExtensionConfigValidators()
 	for name, fn := range coreCfg.ExtensionConfigValidators {
 		if _, exists := validators[name]; exists {
@@ -262,9 +258,14 @@ func New(cfg Config) (*Runtime, error) {
 	coreCfg.ExtensionConfigValidators = validators
 	overrideNames := make(map[string]bool, len(coreCfg.Tools))
 	for _, reg := range coreCfg.Tools {
-		if reg.Tool != nil {
-			overrideNames[reg.Tool.Definition().Name] = true
+		if ext.IsNil(reg.Tool) {
+			return nil, errors.New("configured tool is nil")
 		}
+		name := reg.Tool.Definition().Name
+		if overrideNames[name] {
+			return nil, fmt.Errorf("duplicate configured tool %q", name)
+		}
+		overrideNames[name] = true
 	}
 	explicitSubagentOpts := cfg.SubagentOptions
 	if explicitSubagentOpts != nil {
@@ -333,6 +334,20 @@ func New(cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Until Core takes ownership, only close resources created here. The
+	// caller still owns any injected resources on a construction failure.
+	managed := []ext.ShutdownHook{{Name: toolset.Name(), Close: toolset.Close}}
+	var c *core.Core
+	defer func() {
+		if err == nil {
+			return
+		}
+		if c != nil {
+			err = errors.Join(err, c.Close(context.Background()))
+			return
+		}
+		err = errors.Join(err, ext.CloseHooks(context.Background(), managed))
+	}()
 	coreCfg.PermissionPolicy = toolset.PermissionPolicy(coreCfg.PermissionPolicy)
 
 	var cmdMgr *commands.Manager
@@ -345,9 +360,9 @@ func New(cfg Config) (*Runtime, error) {
 		}
 		cmdMgr, err = commands.New(context.Background(), cmdStore, executor, cfg.Commands, nil)
 		if err != nil {
-			_ = toolset.Close(context.Background())
 			return nil, err
 		}
+		managed = append(managed, ext.ShutdownHook{Name: "lune.commands", Close: cmdMgr.Close})
 		toolset.SetCommandManager(cmdMgr)
 		coreCfg.BeforeFinalizeHooks = append(slices.Clone(coreCfg.BeforeFinalizeHooks), commands.NewFinalizeHook(cmdMgr))
 		coreCfg.AttemptHooks = append(slices.Clone(coreCfg.AttemptHooks), commandScope(toolset, cmdMgr))
@@ -376,20 +391,12 @@ func New(cfg Config) (*Runtime, error) {
 		Tools:            toolset,
 		Permissions:      coreCfg.PermissionProvider,
 		AdvisoryReadOnly: toolset.SupportsAdvisoryReadOnly(),
-	}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
-	coreCfg.TurnScopes = append(slices.Clone(coreCfg.TurnScopes), goalMgr.TurnScope())
-	coreCfg.CompletionHooks = append(slices.Clone(coreCfg.CompletionHooks), func(ctx context.Context, in core.CompletionInput) (*core.CompletionChange, error) {
-		return goalMgr.CompleteTurn(ctx, in, !plan.IsActive(in.Extensions))
-	})
+	}, plan.Contributor{})
+	goalMgr.Install(&coreCfg, plan.IsActive)
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
 	}
-	hooks := slices.Clone(cfg.ShutdownHooks)
-	hooks = append(hooks, ext.ShutdownHook{Name: toolset.Name(), Close: toolset.Close})
-	if cmdMgr != nil {
-		hooks = append(hooks, ext.ShutdownHook{Name: "lune.commands", Close: cmdMgr.Close})
-	}
-	hooks = append(hooks, ext.ShutdownHook{
+	managed = append(managed, ext.ShutdownHook{
 		Name: mcp.ExtensionName,
 		Close: func(ctx context.Context) error {
 			interactions.Close()
@@ -399,7 +406,7 @@ func New(cfg Config) (*Runtime, error) {
 			return mgr.Close(ctx)
 		},
 	})
-	coreCfg.ShutdownHooks = hooks
+	coreCfg.ShutdownHooks = append(slices.Clone(cfg.ShutdownHooks), managed...)
 	if cfg.BuiltInTools == tools.BuiltInToolsAll {
 		prevPrepare := coreCfg.PrepareWorkspaceRebind
 		coreCfg.PrepareWorkspaceRebind = func(ctx context.Context) (core.WorkspaceRebind, error) {
@@ -429,23 +436,17 @@ func New(cfg Config) (*Runtime, error) {
 		}
 	}
 
-	c, err := core.New(coreCfg)
+	c, err = core.New(coreCfg)
 	if err != nil {
-		if cmdMgr != nil {
-			_ = cmdMgr.Close(context.Background())
-		}
-		_ = toolset.Close(context.Background())
 		return nil, err
 	}
 	if err := c.SetPermissionMode(core.PermissionMode(c.PermissionProvider().DefaultMode())); err != nil {
-		_ = c.Close(context.Background())
 		return nil, err
 	}
 	goalMgr.SetHost(c)
 
 	if settings.subagent.MaxChildrenPerAgent > 0 {
-		if err := registerSubagent(c, settings.subagent); err != nil {
-			_ = c.Close(context.Background())
+		if err := subagent.Install(c, settings.subagent); err != nil {
 			return nil, err
 		}
 	}
@@ -486,7 +487,6 @@ func New(cfg Config) (*Runtime, error) {
 		RequestInteraction: interactions.Request,
 	})
 	if err != nil {
-		_ = c.Close(context.Background())
 		return nil, err
 	}
 	if cfg.RestoreEnabledMCP {
@@ -733,68 +733,61 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	if r == nil || r.Core == nil {
 		return ReloadResult{}, errors.New("runtime is unavailable")
 	}
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
 	settings, err := resolveExtensions(project, r.subagentExplicitOpts, r.subagentOverridden, nil, r.memoryDisabled)
 	if err != nil {
 		return ReloadResult{}, err
 	}
-	next := settings.subagent
-	coreRes, err := r.Core.ReloadProjectConfig(ctx, project, personalInstructions)
+	r.mu.Lock()
+	prior := r.subagentConfig
+	mcpChanged := r.MCP != nil && !mcpServerMapsEqual(r.mcpServers, settings.servers)
+	r.mu.Unlock()
+	agentChanged := prior != settings.subagent
+	limits := project.Attachments.Resolved()
+	toolsChanged := r.CommandOutputMaxLines() != settings.tools.CommandOutputMaxLines || r.ProjectAttachmentLimits() != (core.AttachmentLimits{MaxFiles: limits.MaxFiles, MaxFileBytes: limits.MaxFileBytes, MaxTotalBytes: limits.MaxTotalBytes})
+	var res ReloadResult
+	var install func(core.AttachmentLimits) error
+	if agentChanged || mcpChanged || toolsChanged {
+		install = func(next core.AttachmentLimits) error {
+			if agentChanged {
+				if err := subagent.Install(r.Core, settings.subagent); err != nil {
+					return err
+				}
+			}
+			if mcpChanged {
+				warnings, err := r.MCP.UpdateServers(settings.servers, mcpLimitsFromAttachments(next))
+				if err != nil {
+					if agentChanged {
+						err = errors.Join(err, subagent.Install(r.Core, prior))
+					}
+					return err
+				}
+				for _, warning := range warnings {
+					res.MCPWarnings = append(res.MCPWarnings, warning.Error())
+				}
+			} else if r.MCP != nil && toolsChanged {
+				r.MCP.SetLimits(mcpLimitsFromAttachments(next))
+			}
+			if toolsChanged && r.Toolset != nil {
+				r.Toolset.SetMediaMaxBytes(min(next.MaxFileBytes, next.MaxTotalBytes))
+				r.Toolset.SetCommandOutputMaxLines(settings.tools.CommandOutputMaxLines)
+			}
+			r.mu.Lock()
+			r.subagentConfig = settings.subagent
+			r.mcpServers = mcp.CloneServers(settings.servers)
+			r.mu.Unlock()
+			return nil
+		}
+	}
+	applied, err := r.Core.ReloadWithExtensions(ctx, project, personalInstructions, install)
+	if errors.Is(err, core.ErrSessionBusy) {
+		return ReloadResult{SubagentPending: agentChanged, MCPPending: mcpChanged, ToolsPending: toolsChanged}, nil
+	}
 	if err != nil {
 		return ReloadResult{}, err
 	}
-	res := ReloadResult{Reloaded: coreRes.Reloaded}
-	if r.Toolset != nil {
-		r.Toolset.SetMediaMaxBytes(project.Attachments.MediaMaxBytes())
-		r.Toolset.SetCommandOutputMaxLines(settings.tools.CommandOutputMaxLines)
-	}
-	if r.SubagentConfig() != next {
-		lockEntered := false
-		lockErr := r.Core.WithIdleRuntimeConfigLock("update subagent configuration", func() error {
-			lockEntered = true
-			if err := registerSubagent(r.Core, next); err != nil {
-				return err
-			}
-			r.mu.Lock()
-			r.subagentConfig = next
-			r.mu.Unlock()
-			return nil
-		})
-		if lockErr != nil {
-			if lockEntered {
-				return ReloadResult{}, lockErr
-			}
-			res.SubagentPending = true
-		}
-	}
-	if r.MCP == nil {
-		return res, nil
-	}
-	nextMCP := settings.servers
-	limits := mcpLimitsFromAttachments(r.Core.ProjectAttachmentLimits())
-
-	r.mu.Lock()
-	mcpChanged := !mcpServerMapsEqual(r.mcpServers, nextMCP)
-	r.mu.Unlock()
-
-	appliedMCP := false
-	if mcpChanged {
-		lockErr := r.Core.WithIdleRuntimeConfigLock("update MCP servers", func() error {
-			for _, mcpErr := range r.MCP.UpdateServers(nextMCP, limits) {
-				if mcpErr != nil {
-					res.MCPWarnings = append(res.MCPWarnings, mcpErr.Error())
-				}
-			}
-			r.mu.Lock()
-			r.mcpServers = mcp.CloneServers(nextMCP)
-			r.mu.Unlock()
-			appliedMCP = true
-			return nil
-		})
-		res.MCPPending = lockErr != nil || !appliedMCP
-	}
-	if !appliedMCP {
-		r.MCP.SetLimits(limits)
-	}
+	res.Reloaded = applied.Reloaded
 	return res, nil
 }
 

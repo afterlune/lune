@@ -50,9 +50,8 @@ type webWorkspaceEntry struct {
 	host        *runtimehost.Server
 	closing     bool
 	reloadError string
-	// mcpPending means non-MCP project settings are current, while MCP server
-	// updates are waiting for active/queued/paused work to finish.
-	mcpPending bool
+	// A pending candidate leaves the entire live configuration unchanged.
+	configPending bool
 	// stale means the active Core does not yet reflect the saved configuration.
 	// reloadError is set when applying it failed. Guarded by webWorkspaces.mu.
 	stale bool
@@ -603,12 +602,12 @@ func (s *webWorkspaces) reloadAffectedLocked(scope string) ([]webWorkspace, bool
 	reloadedTargets := 0
 	hotReloadedTargets := 0
 	for _, entry := range targets {
-		hotReloaded, mcpPending, entryWarnings, err := s.reloadConfigEntryLocked(entry)
+		hotReloaded, configPending, entryWarnings, err := s.reloadConfigEntryLocked(entry)
 		if len(entryWarnings) > 0 {
 			mcpWarnings = append(mcpWarnings, entryWarnings...)
 		}
 		switch {
-		case errors.Is(err, errWebWorkspaceBusy) || mcpPending:
+		case errors.Is(err, errWebWorkspaceBusy) || configPending:
 			pending = true
 			if hotReloaded {
 				hotReloadedTargets++
@@ -657,7 +656,7 @@ func (s *webWorkspaces) reloadAffectedLocked(scope string) ([]webWorkspace, bool
 // workspace Core supports it, skipping unchanged workspaces and preserving
 // active WebSockets and terminals. It falls back to full Core rebuild when
 // configuration removes required fields or Core is not yet running.
-func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotReloaded bool, mcpPending bool, mcpWarnings []string, err error) {
+func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotReloaded bool, configPending bool, mcpWarnings []string, err error) {
 	if entry == nil {
 		return false, false, nil, errors.New("workspace not found")
 	}
@@ -668,17 +667,17 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 	s.mu.Lock()
 	prevProject := entry.project
 	prevStale := entry.stale
-	prevMCPPending := entry.mcpPending
+	prevConfigPending := entry.configPending
 	s.mu.Unlock()
-	if !prevStale && !prevMCPPending && reflect.DeepEqual(prevProject, nextProject) {
+	if !prevStale && !prevConfigPending && reflect.DeepEqual(prevProject, nextProject) {
 		s.mu.Lock()
 		entry.reloadError = ""
 		s.mu.Unlock()
 		return true, false, nil, nil
 	}
-	if prevMCPPending && reflect.DeepEqual(prevProject, nextProject) {
+	if prevConfigPending {
 		if busy, busyErr := workspaceHasPendingWork(entry.core); busyErr == nil && busy {
-			return true, true, nil, nil
+			return false, true, nil, nil
 		}
 	}
 
@@ -697,19 +696,21 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 	if reloadErr != nil {
 		s.mu.Lock()
 		entry.stale = true
-		entry.mcpPending = false
+		entry.configPending = false
 		entry.reloadError = reloadErr.Error()
 		s.mu.Unlock()
 		return false, false, nil, reloadErr
 	}
-	pendingUpdate := res.MCPPending || res.SubagentPending
+	pendingUpdate := res.MCPPending || res.SubagentPending || res.ToolsPending
 	s.mu.Lock()
-	entry.project = nextProject
-	entry.mcpPending = pendingUpdate
+	if res.Reloaded {
+		entry.project = nextProject
+	}
+	entry.configPending = pendingUpdate
 	entry.stale = pendingUpdate
 	entry.reloadError = strings.Join(res.MCPWarnings, "; ")
 	s.mu.Unlock()
-	return true, pendingUpdate, res.MCPWarnings, nil
+	return res.Reloaded, pendingUpdate, res.MCPWarnings, nil
 }
 
 type webWorkspaceReloadError struct {
@@ -747,7 +748,7 @@ func (s *webWorkspaces) reloadWorkspaceEntryLocked(entry *webWorkspaceEntry) err
 	markStale := func(reloadErr error) {
 		s.mu.Lock()
 		entry.stale = true
-		entry.mcpPending = false
+		entry.configPending = false
 		entry.reloadError = ""
 		if reloadErr != nil {
 			entry.reloadError = reloadErr.Error()

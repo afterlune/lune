@@ -3,6 +3,7 @@ package ext
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -29,7 +30,10 @@ type Slot[T any] struct {
 func NewSlot[T any](name string) *Slot[T] { return &Slot[T]{entry: Entry{Slot: name}} }
 
 func (s *Slot[T]) Provide(owner string, value T, caps ...Capability) error {
-	if strings.TrimSpace(owner) == "" {
+	if owner != "default" && IsNil(value) {
+		return fmt.Errorf("slot %s: missing implementation", s.entry.Slot)
+	}
+	if strings.TrimSpace(owner) == "" || strings.TrimSpace(owner) != owner {
 		return fmt.Errorf("slot %s: missing owner", s.entry.Slot)
 	}
 	if s.entry.Owner != "" {
@@ -65,4 +69,18 @@ func (e Entry) Requires(required ...Capability) error {
 		}
 	}
 	return nil
+}
+
+// IsNil also detects a typed nil hidden in an interface.
+func IsNil(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return reflected.IsNil()
+	default:
+		return false
+	}
 }

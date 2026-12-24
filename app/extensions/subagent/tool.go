@@ -230,3 +230,12 @@ func (t delegate) PrepareAuthorization(ctx context.Context, raw json.RawMessage,
 func (delegate) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, prep tool.AuthorizationPrep) (context.Context, error) {
 	return context.WithValue(ctx, delegationApproval{}, prep.ExtraFingerprint), nil
 }
+
+// Install atomically replaces the delegation tool or withdraws it when disabled.
+func Install(c *core.Core, cfg Config) error {
+	var registrations []tool.Registration
+	if cfg.MaxChildrenPerAgent > 0 {
+		registrations = []tool.Registration{Registration(c, cfg)}
+	}
+	return c.ReplaceToolGroup("lune.subagent", registrations)
+}

@@ -241,18 +241,19 @@ func (manager *Manager) SetLimits(limits Limits) {
 }
 
 // UpdateServers incrementally applies updated MCP server definitions and attachment
-// limits, leaving unchanged connected servers online.
-func (manager *Manager) UpdateServers(servers map[string]ServerConfig, limits Limits) []error {
+// limits, leaving unchanged connected servers online. A rejected candidate leaves
+// the previous set intact. Reconnect failures are warnings after publication.
+func (manager *Manager) UpdateServers(servers map[string]ServerConfig, limits Limits) ([]error, error) {
 	if manager == nil {
-		return nil
+		return nil, errors.New("MCP manager unavailable")
 	}
 	limits = normalizeLimits(limits)
 	if err := ValidateServers(servers); err != nil {
-		return []error{err}
+		return nil, err
 	}
 	for _, server := range servers {
 		if len(server.ToolOverrides) > 0 && manager.replaceToolOverrides == nil {
-			return []error{errors.New("MCP manager requires a built-in tool override registry")}
+			return nil, errors.New("MCP manager requires a built-in tool override registry")
 		}
 	}
 	nextServers := CloneServers(servers)
@@ -260,7 +261,7 @@ func (manager *Manager) UpdateServers(servers map[string]ServerConfig, limits Li
 	manager.mu.Lock()
 	if manager.closed {
 		manager.mu.Unlock()
-		return []error{errors.New("MCP manager is closed")}
+		return nil, errors.New("MCP manager is closed")
 	}
 	manager.limits = limits
 
@@ -317,7 +318,7 @@ func (manager *Manager) UpdateServers(servers map[string]ServerConfig, limits Li
 			failures = append(failures, fmt.Errorf("reconnect MCP server %q: %w", name, err))
 		}
 	}
-	return failures
+	return failures, nil
 }
 
 func (manager *Manager) persistEnabled(name string, enabled bool) error {

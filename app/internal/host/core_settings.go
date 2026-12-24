@@ -288,18 +288,12 @@ func (c *Core) ProjectAttachmentLimits() AttachmentLimits {
 	if snap := c.currentConfig(); snap != nil {
 		limits = snap.attachmentLimits
 	}
-	if limits.MaxFiles <= 0 {
-		limits.MaxFiles = DefaultAttachmentMaxFiles
-	}
-	if limits.MaxFileBytes <= 0 {
-		limits.MaxFileBytes = DefaultAttachmentMaxFileBytes
-	}
-	if limits.MaxTotalBytes <= 0 {
-		limits.MaxTotalBytes = DefaultAttachmentMaxTotalBytes
-	}
-	return AttachmentLimits{
-		MaxFiles: limits.MaxFiles, MaxFileBytes: limits.MaxFileBytes, MaxTotalBytes: limits.MaxTotalBytes,
-	}
+	return resolvedLimits(limits)
+}
+
+func resolvedLimits(limits projectconfig.AttachmentLimits) AttachmentLimits {
+	resolved := limits.Resolved()
+	return AttachmentLimits{MaxFiles: resolved.MaxFiles, MaxFileBytes: resolved.MaxFileBytes, MaxTotalBytes: resolved.MaxTotalBytes}
 }
 
 func validEffort(effort string) bool {

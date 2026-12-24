@@ -19,6 +19,13 @@ type ConfigReloadResult struct {
 // sessions or RPC connections. Running and paused turns retain their
 // checkpointed snapshot.
 func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectconfig.ProjectConfig, personalInstructions string) (ConfigReloadResult, error) {
+	return c.ReloadWithExtensions(ctx, projectConfig, personalInstructions, nil)
+}
+
+// ReloadWithExtensions validates the entire candidate before changing live
+// services. An install callback runs only when no turn can use the registry.
+// On error the installer must leave its previous registrations intact.
+func (c *Core) ReloadWithExtensions(ctx context.Context, projectConfig projectconfig.ProjectConfig, personalInstructions string, install func(AttachmentLimits) error) (ConfigReloadResult, error) {
 	if c == nil || ctx == nil {
 		return ConfigReloadResult{}, errors.New("core and context are required")
 	}
@@ -50,6 +57,27 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 	next, configChanged, err := prev.resolve(projectConfig, personalInstructions)
 	if err != nil {
 		return ConfigReloadResult{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return ConfigReloadResult{}, err
+	}
+	if install != nil {
+		if !c.settings.lifecycle.TryLock() {
+			return ConfigReloadResult{}, ErrSessionBusy
+		}
+		defer c.settings.lifecycle.Unlock()
+		c.mu.RLock()
+		busy, closed := c.tasks.anyRunning(), c.closed || c.closing
+		c.mu.RUnlock()
+		if closed {
+			return ConfigReloadResult{}, errors.New("core is closed")
+		}
+		if busy {
+			return ConfigReloadResult{}, ErrSessionBusy
+		}
+		if err := install(resolvedLimits(next.attachmentLimits)); err != nil {
+			return ConfigReloadResult{}, err
+		}
 	}
 	if configChanged {
 		c.callbackLimiter.SetLimit(next.models.ParallelLimit())

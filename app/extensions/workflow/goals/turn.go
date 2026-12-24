@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host"
@@ -224,4 +225,14 @@ func (m *Manager) CompleteTurn(ctx context.Context, in core.CompletionInput, all
 	}
 	change.Document = conditionalChange(in.SessionID, g, &next)
 	return change, nil
+}
+
+// Install binds goal context, ownership and transactional continuation to
+// the same manager. The composition root supplies other modes' restrictions.
+func (m *Manager) Install(cfg *core.Config, blocked func(map[string]json.RawMessage) bool) {
+	cfg.ContextContributors = append(slices.Clone(cfg.ContextContributors), Contributor{Store: m.Store()})
+	cfg.TurnScopes = append(slices.Clone(cfg.TurnScopes), m.TurnScope())
+	cfg.CompletionHooks = append(slices.Clone(cfg.CompletionHooks), func(ctx context.Context, in core.CompletionInput) (*core.CompletionChange, error) {
+		return m.CompleteTurn(ctx, in, blocked == nil || !blocked(in.Extensions))
+	})
 }

@@ -2,7 +2,6 @@ package core
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -88,6 +87,9 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		tracer:       ext.NewSlot[observe.Tracer]("observe.tracer"),
 	}
 
+	if err := ext.ValidateShutdownHooks(set.shutdownHooks); err != nil {
+		return nil, err
+	}
 	owners := make(map[string]bool)
 	for _, scope := range set.turnScopes {
 		if scope.Key == "" || scope.Key != strings.TrimSpace(scope.Key) || scope.Check == nil || scope.CheckFork == nil || owners[scope.Key] {
@@ -96,10 +98,10 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		owners[scope.Key] = true
 	}
 
-	if config.SessionSettingsResolver != nil && isNil(config.SessionSettingsResolver) {
+	if config.SessionSettingsResolver != nil && ext.IsNil(config.SessionSettingsResolver) {
 		return nil, fmt.Errorf("nil session settings resolver")
 	}
-	if config.PermissionProvider != nil && isNil(config.PermissionProvider) {
+	if config.PermissionProvider != nil && ext.IsNil(config.PermissionProvider) {
 		return nil, fmt.Errorf("nil permission provider")
 	}
 	if config.PermissionProvider == nil {
@@ -120,7 +122,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		func() error { return provideDefaultFallback(set.context, config.RuntimeContextBuilder) },
 		func() error { return provideDefaultFallback(set.retry, config.ModelRetryPolicy) },
 		func() error {
-			if isNil(config.Tracer) {
+			if config.Tracer == nil {
 				return provide(set.tracer, "default", observe.Tracer(observe.NoopTracer{}))
 			}
 			return provideConfigured(set.tracer, config.Tracer)
@@ -135,8 +137,11 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 }
 
 func provideConfigured[T any](slot *ext.Slot[T], value T) error {
-	if isNil(value) {
+	if any(value) == nil {
 		return nil
+	}
+	if ext.IsNil(value) {
+		return fmt.Errorf("nil implementation for %s", slot.Entry().Slot)
 	}
 	return provide(slot, "config", value, capabilitiesOf(value)...)
 }
@@ -145,27 +150,14 @@ func provideConfigured[T any](slot *ext.Slot[T], value T) error {
 // consumer. Register that selection so diagnostics and requirements describe
 // the actual fallback rather than an unregistered phantom provider.
 func provideDefaultFallback[T any](slot *ext.Slot[T], value T) error {
-	if !isNil(value) {
-		return provide(slot, "config", value, capabilitiesOf(value)...)
+	if any(value) != nil {
+		return provideConfigured(slot, value)
 	}
 	return provide(slot, "default", value)
 }
 
 func provide[T any](slot *ext.Slot[T], owner string, value T, caps ...Capability) error {
 	return slot.Provide(owner, value, normalizeCapabilities(caps)...)
-}
-
-func isNil[T any](value T) bool {
-	if any(value) == nil {
-		return true
-	}
-	reflected := reflect.ValueOf(value)
-	switch reflected.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
-		return reflected.IsNil()
-	default:
-		return false
-	}
 }
 
 func (s *extensionSet) provideDefaultExecutor(executor publictool.CommandExecutor) error {

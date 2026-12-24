@@ -391,11 +391,18 @@ func TestReloadProjectConfigDefersSubagentUpdateWhileTaskRunning(t *testing.T) {
 	}
 	next := project
 	next.Extensions = map[string]json.RawMessage{subagent.ConfigKey: rawUpdated}
+	originalRuntime := rt.ProjectRuntimeConfig()
+	next.Runtime.ContextWindow = originalRuntime.ContextWindow + 8192
 	res, err := rt.ReloadProjectConfig(ctx, next, "")
 	if err != nil {
 		close(provider.release)
 		<-taskDone
 		t.Fatalf("ReloadProjectConfig while running: %v", err)
+	}
+	if err == nil && (res.Reloaded || rt.ProjectRuntimeConfig() != originalRuntime) {
+		close(provider.release)
+		<-taskDone
+		t.Fatal("published part of a pending configuration")
 	}
 	if !res.SubagentPending {
 		close(provider.release)
@@ -839,5 +846,36 @@ func TestDuplicateCallIDCannotRepeatWrite(t *testing.T) {
 				t.Fatalf("writes=%d want=%d error=%v", w.calls.Load(), tc.want, err)
 			}
 		})
+	}
+}
+
+func TestFailedServiceUpdateKeepsPriorConfig(t *testing.T) {
+	project, providers := testProjectWithProvider()
+	rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: providers}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	defer rt.Close(context.Background())
+	prior, priorAgent := rt.ProjectRuntimeConfig(), rt.SubagentConfig()
+	if err := rt.MCP.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	servers, err := mcp.EncodeServers(map[string]mcp.ServerConfig{"example": {Transport: mcp.TransportStreamableHTTP, URL: "http://127.0.0.1:1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := project
+	next.Runtime.ContextWindow = prior.ContextWindow + 8192
+	agent, err := subagent.EncodeConfig(subagent.Config{MaxChildrenPerAgent: 2, MaxDepth: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Extensions = map[string]json.RawMessage{mcp.ConfigKey: servers, subagent.ConfigKey: agent}
+	if res, err := rt.ReloadProjectConfig(ctx, next, ""); err == nil || res.Reloaded {
+		t.Fatal("accepted unavailable MCP manager")
+	}
+	if rt.ProjectRuntimeConfig() != prior || rt.SubagentConfig() != priorAgent {
+		t.Fatal("partial reload")
 	}
 }

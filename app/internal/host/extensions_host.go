@@ -42,18 +42,9 @@ func (s *extensionSet) shutdown(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	var firstErr error
-	for i := len(s.shutdownHooks) - 1; i >= 0; i-- {
-		hook := s.shutdownHooks[i]
-		if hook.Close == nil {
-			continue
-		}
-		if err := hook.Close(ctx); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
+	hooks := s.shutdownHooks
 	s.shutdownHooks = nil
-	return firstErr
+	return ext.CloseHooks(ctx, hooks)
 }
 
 func (s *extensionSet) notify(ctx context.Context, event ext.TurnLifecycleEvent) {
