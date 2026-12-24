@@ -44,14 +44,14 @@ func (t publicToolAdapter) Run(ctx context.Context, arguments json.RawMessage) R
 	result := t.inner.Run(ctx, arguments)
 	out := Result{Output: result.Output, Err: result.Err, Details: result.Details}
 	if result.ModelOutput != nil {
-		converted, err := modelruntime.CloneToolOutput(*result.ModelOutput)
+		converted, err := modelruntime.ImportToolOutput(*result.ModelOutput)
 		if err != nil {
 			return Result{Err: fmt.Errorf("clone tool output: %w", err)}
 		}
 		out.ModelOutput = &converted
 	}
 	if len(result.TranscriptOnly) > 0 {
-		cloned, err := modelruntime.CloneToolOutput(publicmodel.ToolOutput{Parts: result.TranscriptOnly})
+		cloned, err := modelruntime.ImportToolOutput(publicmodel.ToolOutput{Parts: result.TranscriptOnly})
 		if err != nil {
 			return Result{Err: fmt.Errorf("clone tool transcript: %w", err)}
 		}

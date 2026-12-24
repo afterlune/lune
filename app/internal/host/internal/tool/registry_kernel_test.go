@@ -544,12 +544,32 @@ func TestHostOutputCopiesWithoutSharingPayload(t *testing.T) {
 	video.Data = "mutated"
 	raw[0] = '!'
 	annotation[0] = '!'
-	if got.ModelOutput.Parts[0].(*model.InputAudio).Data != "audio" || got.TranscriptOnly[0].(*model.InputVideo).Data != "video" ||
+	if got.ModelOutput.Parts[0].(model.InputAudio).Data != "audio" || got.TranscriptOnly[0].(model.InputVideo).Data != "video" ||
 		!json.Valid(got.ModelOutput.Parts[1].(model.UnknownContentPart).Raw) || !json.Valid(got.TranscriptOnly[1].(model.UnknownContentPart).Raw) ||
 		!json.Valid(got.ModelOutput.Parts[2].(model.OutputText).Annotations[0]) {
 		t.Fatal("extension can mutate a captured tool result")
 	}
 	if bad := (publicToolAdapter{inner: fixture}).Run(t.Context(), nil); bad.Err == nil {
 		t.Fatal("accepted malformed raw JSON")
+	}
+}
+
+func TestHostAdapterNormalizesMediaBeforeAttachmentBudget(t *testing.T) {
+	for _, part := range []model.ContentPart{
+		&model.InputAudio{Data: "AQID", Format: "wav"},
+		&model.InputVideo{Data: "AQID", Format: "mp4"},
+		&model.InputImage{ImageURL: "data:image/png;base64,AQID"},
+		model.UnknownContentPart{Raw: json.RawMessage(`{"type":"input_audio","data":"AQID","format":"wav"}`)},
+	} {
+		output := model.NewToolOutputParts(part)
+		adapter := publicToolAdapter{inner: outputFixture{result: publictool.Result{ModelOutput: &output}}}
+		got := adapter.Run(t.Context(), nil)
+		if got.Err != nil {
+			t.Fatal(got.Err)
+		}
+		input := model.NewResponseInputItems(model.InputFunctionCallOutput{CallID: "one", Output: *got.ModelOutput})
+		if err := modelruntime.ValidateInputAttachments(input, modelruntime.AttachmentLimits{MaxFileBytes: 2}); err == nil {
+			t.Errorf("%T escaped the two-byte attachment limit", part)
+		}
 	}
 }

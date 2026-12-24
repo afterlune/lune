@@ -184,6 +184,40 @@ func cloneMessageContent(content model.MessageContent) (model.MessageContent, er
 	return clone, nil
 }
 
+// ImportToolOutput copies untrusted extension data and normalizes content
+// to the value types consumed by attachment limits, estimates and adapters.
+// In-memory checkpoint copies separately preserve their original Go types.
+func ImportToolOutput(output model.ToolOutput) (model.ToolOutput, error) {
+	clone, err := CloneToolOutput(output)
+	if err != nil {
+		return model.ToolOutput{}, err
+	}
+	for i, part := range clone.Parts {
+		switch p := part.(type) {
+		case *model.InputText:
+			clone.Parts[i] = *p
+		case *model.InputImage:
+			clone.Parts[i] = *p
+		case *model.InputAudio:
+			clone.Parts[i] = *p
+		case *model.InputVideo:
+			clone.Parts[i] = *p
+		case *model.ReasoningText:
+			clone.Parts[i] = *p
+		case *model.OutputText:
+			clone.Parts[i] = *p
+		case model.UnknownContentPart:
+			clone.Parts[i], err = decodeMessageContentPart(p.Raw)
+		case *model.UnknownContentPart:
+			clone.Parts[i], err = decodeMessageContentPart(p.Raw)
+		}
+		if err != nil {
+			return model.ToolOutput{}, fmt.Errorf("decode tool output part %d: %w", i, err)
+		}
+	}
+	return clone, nil
+}
+
 // CloneToolOutput deep-clones a model ToolOutput value.
 func CloneToolOutput(output model.ToolOutput) (model.ToolOutput, error) {
 	return cloneToolOutput(output)
