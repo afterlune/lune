@@ -191,6 +191,9 @@ func (t *Toolset) Registrations() []publictool.Registration {
 	}
 	out := make([]publictool.Registration, len(t.registrations))
 	copy(out, t.registrations)
+	for i := range out {
+		out[i].Owner = t.Name()
+	}
 	return out
 }
 

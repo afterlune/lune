@@ -88,6 +88,9 @@ type ConcurrencySafeTool interface {
 }
 
 type Registration struct {
+	// Owner identifies the implementation for context contributors only.
+	// This label never grants permissions or changes the declared schema.
+	Owner    string
 	Tool     Tool
 	Metadata Metadata
 	// Aliases are exact alternative names resolved inside Metadata.Category.

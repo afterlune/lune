@@ -42,6 +42,7 @@ type Registry struct {
 }
 
 type overrideDefaultTool struct {
+	owner      string
 	tool       Tool
 	definition model.FunctionTool
 	aliases    []string
@@ -78,7 +79,7 @@ type ToolCallExecution func(context.Context) (model.InputFunctionCallOutput, err
 type ToolCallController func(context.Context, model.OutputFunctionCall, ToolCallExecution) (model.InputFunctionCallOutput, error)
 
 var _ modelruntime.ToolExecutor = (*Registry)(nil)
-var _ modelruntime.CategorizedToolExecutor = (*Registry)(nil)
+var _ modelruntime.CategorizedToolCatalog = (*Registry)(nil)
 
 // ToolRegistration associates a tool with its discovery and safety metadata.
 type ToolRegistration struct {
@@ -146,7 +147,7 @@ func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Regis
 			return nil, err
 		}
 		name := registration.Tool.Definition().Name
-		registry.overrideDefaults[name] = overrideDefaultTool{tool: registration.Tool, definition: registry.definitions[name], aliases: slices.Clone(registration.Aliases)}
+		registry.overrideDefaults[name] = overrideDefaultTool{owner: registration.Metadata.Owner, tool: registration.Tool, definition: registry.definitions[name], aliases: slices.Clone(registration.Aliases)}
 	}
 	return registry, nil
 }
@@ -404,6 +405,30 @@ func (r *Registry) ReplaceGroupWithOverrides(source string, registrations []Tool
 	return r.replaceGroup(source, registrations, groupOverrideHost)
 }
 
+// RequestCatalog captures a consistent set of definitions, aliases, owners
+// and availability checks. Execution always authorizes against the live registry.
+func (r *Registry) RequestCatalog() modelruntime.CategorizedToolCatalog {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	view := r.cloneCatalogLocked()
+	view.permissions = r.permissions
+	view.overrideDefaults = maps.Clone(r.overrideDefaults)
+	return view
+}
+
+func (r *Registry) cloneCatalogLocked() *Registry {
+	staged := &Registry{
+		tools: maps.Clone(r.tools), toolMetadata: maps.Clone(r.toolMetadata), aliases: maps.Clone(r.aliases),
+		definitions: maps.Clone(r.definitions), definitionOrder: slices.Clone(r.definitionOrder),
+		categories: maps.Clone(r.categories), categoryOrder: slices.Clone(r.categoryOrder),
+		categoryTools: make(map[string][]string, len(r.categoryTools)), uncategorized: r.uncategorized,
+	}
+	for name, entries := range r.categoryTools {
+		staged.categoryTools[name] = slices.Clone(entries)
+	}
+	return staged
+}
+
 func (r *Registry) replaceGroup(source string, registrations []ToolRegistration, mode groupOverrideMode) error {
 	if source == "" || source != strings.TrimSpace(source) {
 		return errors.New("tool source must be nonempty and unpadded")
@@ -428,18 +453,13 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 	if len(previous) == 0 && len(registrations) == 0 {
 		return nil
 	}
-	staged := Registry{
-		tools: maps.Clone(r.tools), toolMetadata: maps.Clone(r.toolMetadata), aliases: maps.Clone(r.aliases),
-		definitions: maps.Clone(r.definitions), definitionOrder: slices.Clone(r.definitionOrder),
-		categories: maps.Clone(r.categories), categoryOrder: slices.Clone(r.categoryOrder),
-		categoryTools: make(map[string][]string, len(r.categoryTools)), uncategorized: r.uncategorized,
-	}
-	for name, entries := range r.categoryTools {
-		staged.categoryTools[name] = slices.Clone(entries)
-	}
+	staged := r.cloneCatalogLocked()
 	for _, name := range previous {
 		if original, ok := r.overrideDefaults[name]; ok {
 			staged.tools[name] = original.tool
+			meta := staged.toolMetadata[name]
+			meta.Owner = original.owner
+			staged.toolMetadata[name] = meta
 			staged.definitions[name] = original.definition
 			if len(original.aliases) > 0 {
 				staged.aliases[name] = slices.Clone(original.aliases)
@@ -465,6 +485,9 @@ func (r *Registry) replaceGroup(source string, registrations []ToolRegistration,
 					}
 				}
 				staged.tools[name] = registration.Tool
+				meta := staged.toolMetadata[name]
+				meta.Owner = source
+				staged.toolMetadata[name] = meta
 				if !registration.ReplaceSchema {
 					definitions[i].Parameters = original.definition.Parameters
 					definitions[i].Strict = original.definition.Strict

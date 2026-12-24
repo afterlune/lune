@@ -29,7 +29,7 @@ func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissio
 		}
 	}
 	for _, category := range state.SelectedCategories {
-		definitions := modelruntime.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category))
+		definitions := modelruntime.DeferredDefinitions(a.catalog, a.categorized.DefinitionsForCategory(category))
 		definitions = a.visibleDefinitions(ctx, *state, definitions, permissionMode)
 		if subset, restricted := state.SelectedTools[category]; restricted {
 			definitions = a.filterDefinitions(category, definitions, subset)
@@ -91,7 +91,7 @@ func (a *Agent) recordToolSelection(ctx context.Context, state *State, permissio
 		delete(state.SelectedTools, category)
 		return "Category selected. Its tools will be available in the next request."
 	}
-	definitions := a.visibleDefinitions(ctx, *state, modelruntime.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category)), permissionMode)
+	definitions := a.visibleDefinitions(ctx, *state, modelruntime.DeferredDefinitions(a.catalog, a.categorized.DefinitionsForCategory(category)), permissionMode)
 	names := toolNames(definitions)
 	known := make([]string, 0, len(requested))
 	unknown := make([]string, 0)
@@ -154,10 +154,10 @@ type toolNameResolver interface {
 // resolveToolNames accepts exact registered names and aliases declared by the
 // tool owner for the requested category.
 func (a *Agent) resolveToolNames(category, requested string) []string {
-	if resolver, ok := a.tools.(toolNameResolver); ok {
+	if resolver, ok := a.catalog.(toolNameResolver); ok {
 		return resolver.ResolveToolNames(category, requested)
 	}
-	if meta, ok := a.tools.ToolMetadata(requested); ok && meta.Category.Name == category {
+	if meta, ok := a.catalog.ToolMetadata(requested); ok && meta.Category.Name == category {
 		return []string{requested}
 	}
 	return nil

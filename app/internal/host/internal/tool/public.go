@@ -105,6 +105,7 @@ func hostToolRegistrations(registrations []publictool.Registration, override boo
 		converted = append(converted, ToolRegistration{
 			Tool: publicToolAdapter{inner: registration.Tool, definition: cloneFunctionTool(definition)},
 			Metadata: modelruntime.ToolMetadata{
+				Owner:    registration.Owner,
 				Category: category, PermissionClass: modelruntime.ToolPermissionClass(registration.Metadata.PermissionClass),
 				ReadOnly: registration.Metadata.ReadOnly, Delegates: registration.Metadata.Delegates, AlwaysVisible: registration.Metadata.AlwaysVisible,
 				SuppressRepeatReadHint: registration.Metadata.SuppressRepeatReadHint,

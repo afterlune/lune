@@ -99,7 +99,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	config := core.Config{
 		Workspace: workspace, ProjectConfig: &project,
 		SessionStore:        sessionStore,
-		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{Tools: toolset, BuiltinCommand: true}, workflowplan.Contributor{}},
+		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{Tools: toolset}, workflowplan.Contributor{}},
 		ProtocolAdapters:    []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		Tools: append(toolset.Registrations(), tool.Registration{Tool: cacheFixtureTool{calls: &calls}, Metadata: tool.Metadata{
 			Category: tool.Category{Name: "cache_fixture", Description: "Fixture tools"}, PermissionClass: tool.PermissionWorkspaceWrite,

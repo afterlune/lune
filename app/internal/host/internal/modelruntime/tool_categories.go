@@ -12,11 +12,15 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
-// ToolExecutor is the tool registry contract used by the execution loop.
-type ToolExecutor interface {
+// ToolCatalog is the read side of a registry used to prepare a request.
+type ToolCatalog interface {
 	Definitions() []model.ResponseTool
-	ExecuteCall(context.Context, model.OutputFunctionCall) model.InputFunctionCallOutput
 	ToolMetadata(string) (ToolMetadata, bool)
+}
+
+type ToolExecutor interface {
+	ToolCatalog
+	ExecuteCall(context.Context, model.OutputFunctionCall) model.InputFunctionCallOutput
 }
 
 // ToolCategory describes a group of tools that can be revealed on demand.
@@ -41,6 +45,7 @@ const (
 // not authorization. An empty permission class is treated as unclassified and
 // must fail closed where the active mode requires it.
 type ToolMetadata struct {
+	Owner           string
 	Category        ToolCategory
 	PermissionClass ToolPermissionClass
 	ReadOnly        bool // Side-effect hint; permission decisions use PermissionClass.
@@ -53,7 +58,7 @@ type ToolMetadata struct {
 
 // ToolAlwaysVisible reports whether a registered function is exposed before
 // category discovery. Permission checks remain the executor's responsibility.
-func ToolAlwaysVisible(executor ToolExecutor, definition model.ResponseTool) bool {
+func ToolAlwaysVisible(executor ToolCatalog, definition model.ResponseTool) bool {
 	function, ok := definition.(model.FunctionTool)
 	if !ok || executor == nil {
 		return false
@@ -64,7 +69,7 @@ func ToolAlwaysVisible(executor ToolExecutor, definition model.ResponseTool) boo
 
 // AlwaysVisibleDefinitions returns registered tools that bypass category
 // discovery while preserving their registered order.
-func AlwaysVisibleDefinitions(executor ToolExecutor) []model.ResponseTool {
+func AlwaysVisibleDefinitions(executor ToolCatalog) []model.ResponseTool {
 	if executor == nil {
 		return nil
 	}
@@ -79,7 +84,7 @@ func AlwaysVisibleDefinitions(executor ToolExecutor) []model.ResponseTool {
 }
 
 // DeferredDefinitions filters out tools exposed before category discovery.
-func DeferredDefinitions(executor ToolExecutor, definitions []model.ResponseTool) []model.ResponseTool {
+func DeferredDefinitions(executor ToolCatalog, definitions []model.ResponseTool) []model.ResponseTool {
 	deferred := make([]model.ResponseTool, 0, len(definitions))
 	for _, definition := range definitions {
 		if !ToolAlwaysVisible(executor, definition) {
@@ -99,10 +104,10 @@ func (c ToolPermissionClass) Valid() bool {
 	}
 }
 
-// CategorizedToolExecutor optionally exposes tools one category at a time.
+// CategorizedToolCatalog optionally exposes tools one category at a time.
 // Executors that only implement ToolExecutor retain the original behavior.
-type CategorizedToolExecutor interface {
-	ToolExecutor
+type CategorizedToolCatalog interface {
+	ToolCatalog
 	Categories() []ToolCategory
 	DefinitionsForCategory(string) []model.ResponseTool
 }

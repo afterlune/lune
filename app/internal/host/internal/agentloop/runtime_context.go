@@ -2,6 +2,7 @@ package agentloop
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -48,6 +49,12 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 	text := joinContext(task, guidance)
 	if len(a.options.ContextContributors) > 0 {
 		identity := publictool.CallIdentityFromContext(ctx)
+		owners := make(map[string]string)
+		for _, name := range visible {
+			if meta, ok := a.catalog.ToolMetadata(name); ok && meta.Owner != "" {
+				owners[name] = meta.Owner
+			}
+		}
 		for _, contributor := range a.options.ContextContributors {
 			if contributor == nil {
 				continue
@@ -57,7 +64,8 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 				ExecutionID:    state.ExecutionID,
 				AgentID:        state.AgentID,
 				PermissionMode: mode,
-				VisibleTools:   append([]string(nil), visible...),
+				VisibleTools:   slices.Clone(visible),
+				ToolOwners:     maps.Clone(owners),
 				State:          cloneExtensionState(state.Extensions),
 			})
 			if err != nil {

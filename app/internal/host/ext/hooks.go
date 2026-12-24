@@ -87,7 +87,9 @@ type ContextRequest struct {
 	AgentID        string
 	PermissionMode string
 	VisibleTools   []string
-	State          map[string]json.RawMessage
+	// ToolOwners contains implementation labels for visible tools, never authorization.
+	ToolOwners map[string]string
+	State      map[string]json.RawMessage
 }
 
 // ContextContribution supplies optional prompt fragments from one extension.

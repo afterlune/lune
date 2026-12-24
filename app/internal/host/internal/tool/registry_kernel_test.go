@@ -66,6 +66,32 @@ func (k kernelStubTool) OwnsCall(ctx context.Context, args json.RawMessage) bool
 	return k.owns != nil && k.owns(ctx, args)
 }
 
+func TestRequestCatalogKeepsDefinitionsAndOwnersTogether(t *testing.T) {
+	reg, err := NewRegistry(ToolRegistration{Tool: kernelStubTool{name: "echo", desc: "local"}, Metadata: modelruntime.ToolMetadata{Owner: "local", PermissionClass: modelruntime.ToolPermissionWorkspaceRead}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	original := reg.RequestCatalog()
+	if err := reg.ReplaceGroupWithOverrides("server", []ToolRegistration{{Tool: kernelStubTool{name: "echo", desc: "server"}}}); err != nil {
+		t.Fatal(err)
+	}
+	remote := reg.RequestCatalog()
+	if err := reg.ReplaceGroupWithOverrides("server", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		view  modelruntime.ToolCatalog
+		owner string
+	}{{original, "local"}, {remote, "server"}, {reg.RequestCatalog(), "local"}} {
+		meta, ok := tc.view.ToolMetadata("echo")
+		def := tc.view.Definitions()[0].(model.FunctionTool)
+		if !ok || meta.Owner != tc.owner || def.Description != tc.owner || meta.PermissionClass != modelruntime.ToolPermissionWorkspaceRead {
+			t.Fatalf("want %q: owner=%q definition=%q", tc.owner, meta.Owner, def.Description)
+		}
+	}
+}
+
 func TestKernelRegistryOverrideAndAtomicRestore(t *testing.T) {
 	defaultTool := kernelStubTool{name: "echo", desc: "default echo"}
 	reg, err := NewRegistry(ToolRegistration{

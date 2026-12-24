@@ -19,7 +19,8 @@ import (
 type Agent struct {
 	requester   Requester
 	tools       modelruntime.ToolExecutor
-	categorized modelruntime.CategorizedToolExecutor
+	catalog     modelruntime.ToolCatalog
+	categorized modelruntime.CategorizedToolCatalog
 	options     AgentOptions
 }
 
@@ -46,8 +47,8 @@ func NewWithOptions(requester Requester, tools modelruntime.ToolExecutor, option
 		options.Profile = options.Model
 	}
 
-	agent := &Agent{requester: requester, tools: tools, options: options}
-	if categorized, ok := tools.(modelruntime.CategorizedToolExecutor); ok {
+	agent := &Agent{requester: requester, tools: tools, catalog: tools, options: options}
+	if categorized, ok := tools.(modelruntime.CategorizedToolCatalog); ok {
 		agent.categorized = categorized
 	}
 

@@ -48,10 +48,11 @@ func TestRuntimePermissionFacts(t *testing.T) {
 		{"read-only", true, false, "Inspect only", "Commands require approval"},
 		{"full-access", false, true, "Current-user access including networking", "approval"},
 	} {
-		c := Contributor{BuiltinCommand: true, AdvisoryReadOnly: tc.advisory}
+		c := Contributor{Tools: &tools.Toolset{}, AdvisoryReadOnly: tc.advisory}
 		req := ext.ContextRequest{PermissionMode: tc.mode}
 		if tc.command {
 			req.VisibleTools = []string{"command"}
+			req.ToolOwners = map[string]string{"command": c.Tools.Name()}
 		}
 		got, err := c.ContributeContext(t.Context(), req)
 		if err != nil || got.SystemPromptSection != TaskScope || !strings.Contains(got.RuntimeSection, tc.want) || strings.Contains(got.RuntimeSection, tc.absent) {
@@ -59,11 +60,11 @@ func TestRuntimePermissionFacts(t *testing.T) {
 		}
 	}
 	req := ext.ContextRequest{PermissionMode: "workspace", VisibleTools: []string{"command"}}
-	custom := Contributor{Permissions: customPermissions{}, BuiltinCommand: true}
+	custom := Contributor{Permissions: customPermissions{}}
 	if got := custom.permissionContext(req, true); got != "Execution permissions: workspace\nHost-specific restrictions" {
 		t.Fatalf("custom profile got %q", got)
 	}
-	if got, _ := (Contributor{}).ContributeContext(t.Context(), req); strings.Contains(got.RuntimeSection, "sandbox_permissions") {
+	if got, _ := (Contributor{Tools: &tools.Toolset{}}).ContributeContext(t.Context(), req); strings.Contains(got.RuntimeSection, "sandbox_permissions") {
 		t.Fatal("injected built-in policy for replacement command")
 	}
 }

@@ -91,9 +91,14 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	if state.Transcript.Items == nil && state.Transcript.Text == nil {
 		state.Transcript = *model.NewResponseInputItems(state.History.Items...)
 	}
-	permissionMode := state.PermissionOverride
-	if permissionMode == "" && a.options.CurrentPermissionMode != nil {
-		permissionMode = a.options.CurrentPermissionMode()
+	permissionMode := a.permissionMode(state)
+	// Only freeze the read side. Calls and speculative reads still use live tools.
+	view := *a
+	if source, ok := a.tools.(interface {
+		RequestCatalog() modelruntime.CategorizedToolCatalog
+	}); ok {
+		view.categorized = source.RequestCatalog()
+		view.catalog = view.categorized
 	}
 	activeModel := state.ModelOverride
 	if activeModel == "" {
@@ -107,7 +112,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		promptCacheCapabilities = capability.PromptCacheCapabilities(activeModel)
 	}
 	state.AppendOnlyTools = promptCacheCapabilities.AppendOnlyTools
-	topLevelTools, visibleNames, err := a.requestTools(ctx, state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
+	topLevelTools, visibleNames, err := view.requestTools(ctx, state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
 	if err != nil {
 		return a.failTask(state, err)
 	}
@@ -123,12 +128,12 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		request.Reasoning = &model.ReasoningConfig{Effort: state.ReasoningEffort}
 	}
 	var systemPrompt string
-	state, systemPrompt, err = a.prepareHostContext(ctx, state, permissionMode, visibleNames)
+	state, systemPrompt, err = view.prepareHostContext(ctx, state, permissionMode, visibleNames)
 	if err != nil {
 		return a.failTask(state, fmt.Errorf("build runtime context: %w", err))
 	}
 	if promptCacheCapabilities.AppendOnlyTools {
-		a.ensureToolAdditions(ctx, &state, permissionMode)
+		view.ensureToolAdditions(ctx, &state, permissionMode)
 	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
 	request.Instructions = systemPrompt
@@ -147,7 +152,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	}
 	if state.AutoCompact && state.ContextWindow <= 0 && hasCustomTrigger {
 		var compacted bool
-		state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", false)
+		state, request, compacted, err = view.prepareCompaction(requestCtx, state, request, "threshold", false)
 		_ = compacted
 		if err != nil {
 			if ctx.Err() != nil {
@@ -186,7 +191,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		} else {
 			var compacted bool
 			localPreflight := state.ServerCompaction && !state.ServerCompactionFallback
-			state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", localPreflight)
+			state, request, compacted, err = view.prepareCompaction(requestCtx, state, request, "threshold", localPreflight)
 			_ = compacted
 			if err != nil {
 				if ctx.Err() != nil {
@@ -284,7 +289,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		})
 		request.ContextManagement = nil
 		var compacted bool
-		state, request, compacted, err = a.prepareCompaction(requestCtx, state, request, "threshold", false)
+		state, request, compacted, err = view.prepareCompaction(requestCtx, state, request, "threshold", false)
 		_ = compacted
 		if err != nil {
 			if ctx.Err() != nil {
@@ -306,7 +311,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 		var compacted bool
 		var compactErr error
-		state, request, compacted, compactErr = a.prepareCompaction(requestCtx, state, request, "overflow", true)
+		state, request, compacted, compactErr = view.prepareCompaction(requestCtx, state, request, "overflow", true)
 		if compactErr != nil {
 			if ctx.Err() != nil {
 				return StepResult{}, ctx.Err()

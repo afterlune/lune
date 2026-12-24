@@ -37,7 +37,7 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 		permissionMode = a.permissionMode(state)
 	}
 	toolCtx := a.toolContextForState(ctx, state)
-	if checker, ok := a.tools.(toolAvailabilityChecker); ok {
+	if checker, ok := a.catalog.(toolAvailabilityChecker); ok {
 		status := checker.ToolAvailability(toolCtx, name, permissionMode)
 		if status != runtimepermission.ToolAvailable {
 			return status
@@ -54,7 +54,7 @@ func (a *Agent) toolAvailability(ctx context.Context, state State, permissionMod
 		}
 		return runtimepermission.ToolAvailable
 	}
-	_, exists := a.tools.ToolMetadata(name)
+	_, exists := a.catalog.ToolMetadata(name)
 	if !exists {
 		return runtimepermission.ToolNotFound
 	}
@@ -88,16 +88,12 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 	if permissionMode == "" {
 		permissionMode = a.permissionMode(state)
 	}
-	addRuntimeTools := func(definitions []model.ResponseTool) []model.ResponseTool {
-		return definitions
-	}
 	if len(a.currentCategories()) == 0 {
-		definitions := a.visibleDefinitions(ctx, state, a.tools.Definitions(), permissionMode)
-		definitions = addRuntimeTools(definitions)
+		definitions := a.visibleDefinitions(ctx, state, a.catalog.Definitions(), permissionMode)
 		return definitions, definitions, toolNames(definitions), nil
 	}
 	categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, permissionMode)
-	always := a.visibleDefinitions(ctx, state, modelruntime.AlwaysVisibleDefinitions(a.tools), permissionMode)
+	always := a.visibleDefinitions(ctx, state, modelruntime.AlwaysVisibleDefinitions(a.catalog), permissionMode)
 	if len(categories) > 0 {
 		selector, err := modelruntime.CategorySelectorDefinition(categories)
 		if err != nil {
@@ -107,7 +103,7 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 	}
 	var topLevel []model.ResponseTool
 	if appendOnly {
-		topLevel = addRuntimeTools(append([]model.ResponseTool(nil), always...))
+		topLevel = always
 	}
 	definitions := append([]model.ResponseTool(nil), always...)
 	selectedCategories := state.SelectedCategories
@@ -126,7 +122,6 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 		}
 		definitions = append(definitions, defs...)
 	}
-	definitions = addRuntimeTools(definitions)
 	return definitions, topLevel, toolNames(definitions), nil
 }
 
@@ -147,7 +142,7 @@ func (a *Agent) visibleCategoriesWithDefs(ctx context.Context, state State, perm
 	var categories []modelruntime.ToolCategory
 	categoryDefs := make(map[string][]model.ResponseTool, len(allCategories))
 	for _, category := range allCategories {
-		deferred := modelruntime.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category.Name))
+		deferred := modelruntime.DeferredDefinitions(a.catalog, a.categorized.DefinitionsForCategory(category.Name))
 		defs := a.visibleDefinitions(ctx, state, deferred, permissionMode)
 		if len(defs) == 0 {
 			continue
@@ -173,8 +168,8 @@ func (a *Agent) categoryForTool(name string) string {
 	if a.categorized == nil {
 		return ""
 	}
-	if a.tools != nil {
-		if meta, ok := a.tools.ToolMetadata(name); ok && meta.Category.Name != "" {
+	if a.catalog != nil {
+		if meta, ok := a.catalog.ToolMetadata(name); ok && meta.Category.Name != "" {
 			return meta.Category.Name
 		}
 	}

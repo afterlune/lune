@@ -243,6 +243,9 @@ func (c *Core) waitClosed(ctx context.Context, done <-chan struct{}) error {
 // Storage remains open until every active tool or extension operation has
 // released its ownership.
 func (c *Core) finishClose() {
+	// Shutdown hooks can unregister tools and publish final events. Admission
+	// is already closed. Join them without holding Core.mu and before storage.
+	closeExt := c.runShutdownHooks(context.Background())
 	c.mu.Lock()
 	var closeSessions, closeRegistry error
 	if c.ownSessions && c.sessions != nil {
@@ -252,7 +255,6 @@ func (c *Core) finishClose() {
 		closeRegistry = c.registry.Close()
 	}
 	closeLocks := c.closeSessionLocksLocked()
-	closeExt := c.runShutdownHooks(context.Background())
 	c.closeErr = errors.Join(c.shutdownDrainErr, closeSessions, closeRegistry, closeLocks, closeExt)
 	c.closed = true
 	c.closing = false

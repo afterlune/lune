@@ -4,7 +4,6 @@ package prompt
 import (
 	"context"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,14 +20,13 @@ const TaskScope = "Follow the latest user direction. Keep earlier constraints un
 type Contributor struct {
 	Tools            *tools.Toolset
 	Permissions      permissions.Provider
-	BuiltinCommand   bool
 	AdvisoryReadOnly bool
 }
 
 func (Contributor) Name() string { return "lune.prompt" }
 
 func (c Contributor) ContributeContext(_ context.Context, req ext.ContextRequest) (ext.ContextContribution, error) {
-	command := c.BuiltinCommand && slices.Contains(req.VisibleTools, "command")
+	command := c.Tools != nil && req.ToolOwners["command"] == c.Tools.Name()
 	section := c.permissionContext(req, command)
 	if c.Tools != nil {
 		env := c.Tools.Environment(req.ExecutionID, req.PermissionMode, command)

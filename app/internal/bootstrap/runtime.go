@@ -414,7 +414,6 @@ func New(cfg Config) (*Runtime, error) {
 	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{
 		Tools:            toolset,
 		Permissions:      coreCfg.PermissionProvider,
-		BuiltinCommand:   cfg.BuiltInTools == tools.BuiltInToolsAll && !overrideNames["command"],
 		AdvisoryReadOnly: toolset.SupportsAdvisoryReadOnly(),
 	}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
 	coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), goalMgr)
@@ -474,7 +473,7 @@ func New(cfg Config) (*Runtime, error) {
 		_ = toolset.Close(context.Background())
 		return nil, err
 	}
-	if err := c.SetPermissionMode(core.PermissionWorkspace); err != nil {
+	if err := c.SetPermissionMode(core.PermissionMode(c.PermissionProvider().DefaultMode())); err != nil {
 		_ = c.Close(context.Background())
 		return nil, err
 	}
