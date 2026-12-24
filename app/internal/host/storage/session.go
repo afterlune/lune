@@ -284,6 +284,31 @@ type ResumeStore interface {
 	DeleteResumeInputs(ctx context.Context, sessionID, runID string) error
 }
 
+// TurnPause commits the waiting state and every associated notification
+// together. An interactive wait keeps WaitTurn open until the next outcome.
+type TurnPause struct {
+	SessionID, QueueID, ExecutionID string
+	Interactive                     bool
+	BudgetReason                    string
+	ModelFailure                    json.RawMessage
+	Events                          []json.RawMessage
+}
+
+func (p TurnPause) Validate() error {
+	if p.SessionID == "" || p.QueueID == "" || p.ExecutionID == "" || len(p.Events) == 0 || len(p.ModelFailure) > 0 && !json.Valid(p.ModelFailure) {
+		return errors.New("invalid turn pause")
+	}
+	if p.Interactive && (len(p.ModelFailure) != 0 || p.BudgetReason != "") {
+		return errors.New("interactive wait cannot publish a pause receipt")
+	}
+	for _, e := range p.Events {
+		if !json.Valid(e) {
+			return errors.New("invalid pause event")
+		}
+	}
+	return nil
+}
+
 // TurnStore owns queue transitions and their atomic events and results.
 type TurnStore interface {
 	RecoverySnapshot(ctx context.Context, sessionID string) (RecoverySnapshot, error)
@@ -300,12 +325,11 @@ type TurnStore interface {
 	QueuedTurnByExecutionID(ctx context.Context, sessionID, executionID string) (QueuedTurn, bool, error)
 	SetQueuedTurnStatus(ctx context.Context, sessionID, queueID, status string) error
 	SetQueuedTurnWithEvent(ctx context.Context, sessionID, queueID, status string, request, event json.RawMessage) (int64, error)
-	PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, budgetReason string, event, modelFailure json.RawMessage) (int64, error)
+	PauseQueuedTurn(ctx context.Context, pause TurnPause) error
 	// InjectQueuedTurn atomically records the accepted input on its active parent,
 	// removes the unchanged child and commits its receipt and event.
 	InjectQueuedTurn(ctx context.Context, parent, child QueuedTurn, updatedParent, event json.RawMessage) error
 	CompleteQueuedTurn(ctx context.Context, turn TurnCompletion) (int64, error)
-	SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error)
 	CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) json.RawMessage) ([]QueuedTurn, error)
 	CancelQueuedTurn(ctx context.Context, sessionID, executionID, status string, event func(QueuedTurn) json.RawMessage) (QueuedTurn, bool, error)
 	ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, queueID, executionID string, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error)

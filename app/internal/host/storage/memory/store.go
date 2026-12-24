@@ -957,26 +957,31 @@ func (s *SessionStore) SetQueuedTurnWithEvent(_ context.Context, sessionID, queu
 	return 0, nil
 }
 
-func (s *SessionStore) PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
-	if sessionID == "" || queueID == "" || executionID == "" || !json.Valid(event) || len(modelFailure) > 0 && !json.Valid(modelFailure) {
-		return 0, errors.New("invalid pause")
+func (s *SessionStore) PauseQueuedTurn(ctx context.Context, p storage.TurnPause) error {
+	if err := p.Validate(); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return err
 	}
-	list := s.queue[sessionID]
-	for i, item := range list {
-		if item.QueueID != queueID || item.ExecutionID != executionID {
+	list := s.queue[p.SessionID]
+	for i, q := range list {
+		if q.QueueID != p.QueueID || q.ExecutionID != p.ExecutionID {
 			continue
 		}
 		now := time.Now()
 		s.transitionLocked(&list[i], storage.QueuedTurnPaused, now)
-		s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: storage.QueuedTurnPaused, ModelFailure: cloneRaw(modelFailure), BudgetReason: budgetReason, UpdatedAt: now})
-		return s.appendEventLocked(sessionID, event, now), nil
+		if !p.Interactive {
+			s.saveTurnResultLocked(storage.TurnResult{SessionID: p.SessionID, ExecutionID: p.ExecutionID, Status: storage.QueuedTurnPaused, ModelFailure: cloneRaw(p.ModelFailure), BudgetReason: p.BudgetReason, UpdatedAt: now})
+		}
+		for _, event := range p.Events {
+			s.appendEventLocked(p.SessionID, event, now)
+		}
+		return nil
 	}
-	return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
+	return storage.ErrCheckpointConflict
 }
 
 func (s *SessionStore) InjectQueuedTurn(_ context.Context, parent, child storage.QueuedTurn, updatedParent, event json.RawMessage) error {
@@ -1125,21 +1130,6 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 		s.enqueueLocked(next.Turn, next.Event)
 	}
 	return cursor, nil
-}
-
-func (s *SessionStore) SetQueuedTurnStatusWithEvent(_ context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	for i := range s.queue[sessionID] {
-		if s.queue[sessionID][i].QueueID == queueID {
-			s.transitionLocked(&s.queue[sessionID][i], status, now)
-		}
-	}
-	if len(event) > 0 {
-		return s.appendEventLocked(sessionID, event, now), nil
-	}
-	return 0, nil
 }
 
 func (s *SessionStore) CancelQueuedTurns(_ context.Context, sessionID, status string, event func(storage.QueuedTurn) json.RawMessage) ([]storage.QueuedTurn, error) {

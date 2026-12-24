@@ -40,13 +40,13 @@ func TestTerminalResourceContract(t *testing.T) {
 				ctx := t.Context()
 				s := completionStore(t, backend)
 				turn := seedCompletion(t, s)
-				if _, err := s.PauseQueuedTurn(ctx, "s", "q", "other", "", turn.Event, nil); err == nil {
+				if err := s.PauseQueuedTurn(ctx, storage.TurnPause{SessionID: "s", QueueID: "q", ExecutionID: "other", BudgetReason: "", Events: []json.RawMessage{turn.Event}, ModelFailure: nil}); err == nil {
 					t.Fatal("paused mismatched execution")
 				}
 				if _, ok, err := s.TurnResult(ctx, "s", "other"); err != nil || ok {
 					t.Fatal("incorrect pause receipt", err)
 				}
-				if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, json.RawMessage(`{"kind":"paused"}`)); err != nil {
+				if err := s.PauseQueuedTurn(ctx, storage.TurnPause{SessionID: "s", QueueID: "q", ExecutionID: "e", BudgetReason: "", Events: []json.RawMessage{turn.Event}, ModelFailure: json.RawMessage(`{"kind":"paused"}`)}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := s.GetToolInvocationForSession(ctx, "s", "e"); err != nil {
@@ -161,7 +161,7 @@ func seedPausedFork(t *testing.T, s storage.SessionStore) storage.PausedFork {
 	t.Helper()
 	ctx := t.Context()
 	turn := seedCompletion(t, s)
-	if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, json.RawMessage(`{"kind":"paused"}`)); err != nil {
+	if err := s.PauseQueuedTurn(ctx, storage.TurnPause{SessionID: "s", QueueID: "q", ExecutionID: "e", BudgetReason: "", Events: []json.RawMessage{turn.Event}, ModelFailure: json.RawMessage(`{"kind":"paused"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveCheckpoint(ctx, storage.Checkpoint{RunID: "run", ExecutionID: "e", Revision: 1, Payload: []byte("{}")}, nil); err != nil {
@@ -486,7 +486,7 @@ func TestExecutionProjectionContract(t *testing.T) {
 				}
 			}
 			claim()
-			if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, nil); err != nil {
+			if err := s.PauseQueuedTurn(ctx, storage.TurnPause{SessionID: "s", QueueID: "q", ExecutionID: "e", BudgetReason: "", Events: []json.RawMessage{turn.Event}, ModelFailure: nil}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.SetQueuedTurnWithEvent(ctx, "s", "q", "queued", turn.Event, turn.Event); err != nil {

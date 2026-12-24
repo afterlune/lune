@@ -432,45 +432,39 @@ func (s *Store) SetQueuedTurnWithEvent(ctx context.Context, sessionID, queueID, 
 
 // PauseQueuedTurn stores the resumable state and the observable paused result
 // together. Recovering the turn clears this result before it is queued again.
-func (s *Store) PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
-	if s == nil || s.db == nil || sessionID == "" || queueID == "" || executionID == "" || !json.Valid(event) {
-		return 0, errors.New("session store, turn identity, and valid event JSON are required")
+func (s *Store) PauseQueuedTurn(ctx context.Context, p storage.TurnPause) error {
+	if err := p.Validate(); err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("begin paused turn update: %w", err)
+		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE queued_turn_inputs SET status = ?, updated_at = ?
-		WHERE session_id = ? AND queue_id = ? AND execution_id = ?`, QueuedTurnPaused, time.Now().UnixNano(), sessionID, queueID, executionID)
+	now := time.Now()
+	result, err := tx.ExecContext(ctx, `UPDATE queued_turn_inputs SET status=?,updated_at=?
+ WHERE session_id=? AND queue_id=? AND execution_id=?`, QueuedTurnPaused, now.UnixNano(), p.SessionID, p.QueueID, p.ExecutionID)
 	if err != nil {
-		return 0, fmt.Errorf("pause queued turn: %w", err)
+		return fmt.Errorf("pause queued turn: %w", err)
 	}
-	updated, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("check paused turn update: %w", err)
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return storage.ErrCheckpointConflict
 	}
-	if updated == 0 {
-		return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
+	if !p.Interactive {
+		if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: p.SessionID, ExecutionID: p.ExecutionID, Status: QueuedTurnPaused, ModelFailure: p.ModelFailure, BudgetReason: p.BudgetReason, UpdatedAt: now}); err != nil {
+			return err
+		}
 	}
-	if len(modelFailure) > 0 && !json.Valid(modelFailure) {
-		return 0, errors.New("invalid model failure JSON")
+	for _, event := range p.Events {
+		if _, err := appendRuntimeEventTx(ctx, tx, p.SessionID, event, now); err != nil {
+			return err
+		}
 	}
-	if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: QueuedTurnPaused, ModelFailure: modelFailure, BudgetReason: budgetReason, UpdatedAt: time.Now()}); err != nil {
-		return 0, err
-	}
-	cursor, err := appendRuntimeEventTx(ctx, tx, sessionID, event, time.Now())
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit paused turn update: %w", err)
-	}
-	return cursor, nil
+	return tx.Commit()
 }
 
-// CompleteQueuedTurn atomically saves conversation state, the durable result,
-// the terminal event, and queue removal.
 func (s *Store) InjectQueuedTurn(ctx context.Context, parent, child storage.QueuedTurn, updatedParent, event json.RawMessage) error {
 	if parent.SessionID == "" || parent.SessionID != child.SessionID || !json.Valid(updatedParent) || !json.Valid(event) {
 		return errors.New("invalid steering input")
@@ -598,40 +592,6 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit turn completion: %w", err)
-	}
-	return cursor, nil
-}
-
-func (s *Store) SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error) {
-	if s == nil || s.db == nil || sessionID == "" || queueID == "" || !json.Valid(event) {
-		return 0, errors.New("session store, session id, queue id, and valid event JSON are required")
-	}
-	if status != QueuedTurnQueued && status != QueuedTurnActive && status != QueuedTurnPaused {
-		return 0, fmt.Errorf("unsupported queued turn status %q", status)
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin queued turn status event: %w", err)
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE queued_turn_inputs SET status = ?, updated_at = ? WHERE session_id = ? AND queue_id = ?`,
-		status, time.Now().UnixNano(), sessionID, queueID)
-	if err != nil {
-		return 0, fmt.Errorf("update queued turn status: %w", err)
-	}
-	updated, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("check queued turn status update: %w", err)
-	}
-	if updated == 0 {
-		return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
-	}
-	cursor, err := appendRuntimeEventTx(ctx, tx, sessionID, event, time.Now())
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit queued turn status event: %w", err)
 	}
 	return cursor, nil
 }

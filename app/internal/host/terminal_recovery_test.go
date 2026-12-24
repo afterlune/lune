@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -38,7 +39,7 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 			if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s", QueueID: "q", ExecutionID: "e", Request: event}, event); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", event, nil); err != nil {
+			if err := s.PauseQueuedTurn(ctx, storage.TurnPause{SessionID: "s", QueueID: "q", ExecutionID: "e", BudgetReason: "", Events: []json.RawMessage{event}, ModelFailure: nil}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: "s", QueueID: "q", ExecutionID: "e", Status: string(status), Event: event}); err != nil {
@@ -224,5 +225,48 @@ func TestRecoveryWaiterSurvivesAttemptRelease(t *testing.T) {
 	tasks.releaseAttempt("e")
 	if tasks.runDone("e") != nil || len(tasks.takeAllWaiters()) != 0 {
 		t.Fatal("attempt still registered")
+	}
+}
+
+func TestWaitNotificationFailureCannotCommitAPartialPause(t *testing.T) {
+	ctx := t.Context()
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
+	db, err := sqlite.Open(ctx, cfg.StateDir, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg.SessionStore = db.Session()
+	cfg.LeaseGuard = db
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := storage.QueuedTurn{SessionID: s.ID, QueueID: "q", ExecutionID: "e", Request: json.RawMessage("{}")}
+	if _, _, err := cfg.SessionStore.EnqueueTurn(ctx, q, json.RawMessage("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cfg.SessionStore.ClaimNextQueuedTurn(ctx, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB().Exec(`CREATE TRIGGER reject_wait BEFORE INSERT ON runtime_events
+ WHEN instr(CAST(new.payload AS TEXT),'fixture-wait')>0 BEGIN SELECT RAISE(ABORT,'failed wait'); END`); err != nil {
+		t.Fatal(err)
+	}
+	outcome := runOutcome{Status: TaskPaused, ExternalWaits: []ExternalWaitInfo{{ID: "fixture-wait", WaitID: "fixture-wait", PauseTurn: true}}}
+	if err := c.commitRunOutcome(ctx, q, outcome); err == nil {
+		t.Fatal("accepted partial notification failure")
+	}
+	snap, err := cfg.SessionStore.RecoverySnapshot(ctx, s.ID)
+	if err != nil || len(snap.Records) != 2 || len(snap.Queue) != 1 || snap.Queue[0].Status != storage.QueuedTurnActive {
+		t.Fatal("partial pause", err)
+	}
+	if _, ok, err := cfg.SessionStore.TurnResult(ctx, s.ID, "e"); err != nil || ok {
+		t.Fatal("partial receipt", err)
 	}
 }

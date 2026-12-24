@@ -239,8 +239,8 @@ type pauseCommitFault struct {
 	fail error
 }
 
-func (s pauseCommitFault) PauseQueuedTurn(context.Context, string, string, string, string, json.RawMessage, json.RawMessage) (int64, error) {
-	return 0, s.fail
+func (s pauseCommitFault) PauseQueuedTurn(context.Context, storage.TurnPause) error {
+	return s.fail
 }
 
 func TestPauseGoalReconcilesUncommittedWait(t *testing.T) {

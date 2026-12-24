@@ -38,7 +38,7 @@ func TestActiveTurnWithoutCheckpointIsNotReplayedAfterUpgrade(t *testing.T) {
 	}, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Status: TaskQueued})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.queue.store.SetQueuedTurnStatusWithEvent(ctx, saved.ID, queueID, storage.QueuedTurnActive,
+	if _, err := client.queue.store.SetQueuedTurnWithEvent(ctx, saved.ID, queueID, storage.QueuedTurnActive, request,
 		mustMarshalEvent(Event{Kind: EventTaskStarted, SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Status: TaskRunning})); err != nil {
 		t.Fatal(err)
 	}

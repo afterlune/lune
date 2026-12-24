@@ -90,7 +90,12 @@ def main():
                 raise RuntimeError(f"expected exactly 1 workspace lune-v6.db, found {dbpaths}")
             with closing(sqlite3.connect(dbpaths[0])) as db:
                 session, = db.execute("SELECT id FROM sessions").fetchone()
+            # A previous format in the same directory must never be opened or upgraded.
+            previous = dbpaths[0].with_name("lune-v5.db")
+            previous.write_bytes(b"previous-format-fixture")
             run("--session", session, "Reopen the earlier Lune task")
+            if previous.read_bytes() != b"previous-format-fixture":
+                raise RuntimeError("an older execution database was modified")
             if not any("First task with Lune" in json.dumps(item) for item in Model.requests[1:]):
                 raise RuntimeError("the second process did not recover the first task")
         finally:

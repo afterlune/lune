@@ -117,7 +117,7 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 	if byExec, found, err := store.QueuedTurnByExecutionID(ctx, saved.ID, "ex-1"); err != nil || !found || byExec.QueueID != "q1" {
 		t.Fatalf("QueuedTurnByExecutionID = %#v, %v, %v", byExec, found, err)
 	}
-	if _, err := store.PauseQueuedTurn(ctx, saved.ID, "q1", "ex-1", "max_steps", json.RawMessage(`{"type":"paused"}`), nil); err != nil {
+	if err := store.PauseQueuedTurn(ctx, storage.TurnPause{SessionID: saved.ID, QueueID: "q1", ExecutionID: "ex-1", BudgetReason: "max_steps", Events: []json.RawMessage{json.RawMessage(`{"type":"paused"}`)}, ModelFailure: nil}); err != nil {
 		t.Fatal(err)
 	}
 	forkSnap := Snapshot{ID: "s-fork", Workspace: saved.Workspace, Data: json.RawMessage(`{}`), UpdatedAt: now}

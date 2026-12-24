@@ -30,38 +30,41 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	}
 	state, _ := c.StateForSession(queued.SessionID)
 	waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.ExternalWaits)
-	pauseTurn := len(outcome.Approvals) == 0 && len(outcome.ExternalWaits) > 0
-	if pauseTurn {
-		pauseTurn = false
+	pause := storage.TurnPause{SessionID: queued.SessionID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Interactive: len(waitEvents) > 0}
+	if len(outcome.Approvals) == 0 {
 		for _, w := range outcome.ExternalWaits {
 			if w.PauseTurn {
-				pauseTurn = true
+				pause.Interactive = false
 				break
 			}
 		}
 	}
-	if len(waitEvents) > 0 && !pauseTurn {
-		if _, err := c.queue.store.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
+	if !pause.Interactive {
+		pending, _, err := c.pendingState(ctx, queued.SessionID)
+		if err != nil {
 			return err
 		}
-		c.publishQueuedStatus(queued, TaskPaused)
-		for _, extra := range waitEvents[1:] {
-			c.emitWithContext(ctx, extra)
+		if pending.ExecutionID != "" && pending.ExecutionID != queued.ExecutionID {
+			return storage.ErrCheckpointConflict
 		}
-		return nil
+		pause.ModelFailure, err = encodeModelFailure(pending.ModelFailure)
+		if err != nil {
+			return err
+		}
+		pause.BudgetReason = string(outcome.BudgetReason)
+		pause.Events = append(pause.Events, mustMarshalEvent(Event{
+			Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: state.TaskID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID,
+			Status: TaskPaused, BudgetReason: outcome.BudgetReason, Err: errorString(outcome.Err), ContextWindow: state.ContextWindow,
+			ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model,
+		}))
 	}
-	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: state.TaskID, ExecutionID: queued.ExecutionID, QueueID: queued.QueueID, Status: TaskPaused, BudgetReason: outcome.BudgetReason, Err: errorString(outcome.Err), ContextWindow: state.ContextWindow, ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model}
-	pending, _, err := c.pendingState(ctx, queued.SessionID)
-	if err != nil {
-		return err
+	for _, event := range waitEvents {
+		pause.Events = append(pause.Events, mustMarshalEvent(event))
 	}
-	if err := c.queue.persistPausedTurn(ctx, queued, event, pending); err != nil {
+	if err := c.queue.store.PauseQueuedTurn(ctx, pause); err != nil {
 		return err
 	}
 	c.publishQueuedStatus(queued, TaskPaused)
-	for _, extra := range waitEvents {
-		c.emitWithContext(ctx, extra)
-	}
 	return nil
 }
 
@@ -70,18 +73,6 @@ func encodeModelFailure(failure *ModelFailure) (json.RawMessage, error) {
 		return nil, nil
 	}
 	return json.Marshal(failure)
-}
-
-func (q *sessionQueue) persistPausedTurn(ctx context.Context, queued storage.QueuedTurn, event Event, state agentloop.State) error {
-	if state.ExecutionID != "" && state.ExecutionID != queued.ExecutionID {
-		return storage.ErrCheckpointConflict
-	}
-	failure, err := encodeModelFailure(state.ModelFailure)
-	if err != nil {
-		return err
-	}
-	_, err = q.store.PauseQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(event.BudgetReason), mustMarshalEvent(event), failure)
-	return err
 }
 
 func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {

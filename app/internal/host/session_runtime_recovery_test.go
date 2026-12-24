@@ -409,8 +409,8 @@ func TestSessionRuntimeFinalizesCompletedCheckpointAfterRestartWithoutRerunning(
 
 type rejectPauseStore struct{ storage.SessionStore }
 
-func (rejectPauseStore) PauseQueuedTurn(context.Context, string, string, string, string, json.RawMessage, json.RawMessage) (int64, error) {
-	return 0, errors.New("injected pause receipt failure")
+func (rejectPauseStore) PauseQueuedTurn(context.Context, storage.TurnPause) error {
+	return errors.New("injected pause receipt failure")
 }
 
 func TestReconcileModelFailureAfterPauseWriteFails(t *testing.T) {
