@@ -450,7 +450,7 @@ test('draft snapshot, duplicate delivery and sequence gaps converge by stream id
 import { buildTimeline, projectTimeline, timelineMessages } from '../src/renderer/harness-types.ts'
 import { loadSessionView, SessionSubscription } from '../src/renderer/session-subscription.ts'
 
-function fakeSession(load) {
+function fakeSession(load, onEvent) {
   const ids = [], statuses = [], events = [], views = [], removed = []
   const client = { request: async (method, params) => {
     if (method === 'runtime.subscribe') ids.push(params.subscriptionId)
@@ -462,7 +462,10 @@ function fakeSession(load) {
     commands: () => false,
     status: status => statuses.push(status),
     view: view => views.push(view),
-    event: event => events.push(event),
+    event: event => {
+      events.push(event)
+      onEvent?.(event, sub)
+    },
   })
   return { sub, ids, statuses, views, events, removed }
 }
@@ -525,6 +528,110 @@ test('a failed stream cannot retry indefinitely or publish a late snapshot', asy
   release(fixtureView)
   await settle()
   assert.equal(views.length, 0)
+})
+
+test('two overtaken snapshots buffer further events until the missing approval is visible', async t => {
+  const reads = []
+  const { sub, ids, statuses, views, events } = fakeSession(
+    () => new Promise(resolve => reads.push(resolve)),
+    (event, current) => { if (event.kind === 'approval_required') void current.refresh() },
+  )
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  const emit = (kind, cursor) => sub.receive(ids[0], { kind, cursor })
+  emit('runtime_replay_complete')
+  reads[0](fixtureView)
+  await settle()
+  emit('approval_required', 6)
+  const pending = [{ kind: 'approval', approval: { id: 'request' } }]
+  for (const cursor of [6, 7]) {
+    emit('usage', cursor + 1)
+    reads.at(-1)({ ...fixtureView, cursor, pending })
+    await settle()
+  }
+  assert.equal(sub.ready, false)
+  assert.equal(statuses.at(-1), 'syncing')
+  assert.equal(reads.length, 4)
+  emit('usage', 9)
+  emit('usage', 10)
+  emit('usage', 10)
+  emit('model_stream', 0)
+  assert.equal(events.length, 3)
+  reads.at(-1)({ ...fixtureView, cursor: 9, pending })
+  await settle()
+  assert.deepEqual(views.map(v => v.cursor), [5, 9])
+  assert.deepEqual(views.at(-1).pending, pending)
+  assert.deepEqual(events.map(e => e.cursor), [6, 7, 8, 10, 0])
+  assert.equal(sub.ready, true)
+  assert.equal(ids.length, 1)
+})
+
+test('a buffered approval cancellation must refresh pending state before controls unlock', async t => {
+  const reads = []
+  const { sub, ids, statuses, views } = fakeSession(
+    () => new Promise(resolve => reads.push(resolve)),
+    (event, current) => { if (event.kind === 'approval_cancelled') void current.refresh() },
+  )
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  sub.receive(ids[0], { kind: 'runtime_replay_complete' })
+  sub.receive(ids[0], { kind: 'approval_cancelled', cursor: 6 })
+  reads[0]({ ...fixtureView, pending: [{ kind: 'approval' }] })
+  await settle()
+  assert.equal(sub.ready, false)
+  assert.equal(statuses.at(-1), 'syncing')
+  reads[1]({ ...fixtureView, cursor: 6, pending: [] })
+  await settle()
+  assert.deepEqual(views.at(-1).pending, [])
+  assert.equal(sub.ready, true)
+})
+
+test('a regressing snapshot during catch-up uses bounded retries without discarding the cursor', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let loads = 0
+  const { sub, ids, statuses, views } = fakeSession(() => {
+    loads++
+    return fixtureView
+  })
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  sub.receive(ids[0], { kind: 'runtime_replay_complete' })
+  sub.receive(ids[0], { kind: 'approval_required', cursor: 6 })
+  await sub.refresh()
+  for (const delay of [250, 500, 1000]) {
+    t.mock.timers.tick(delay)
+    sub.receive(ids.at(-1), { kind: 'runtime_replay_complete' })
+    await settle()
+  }
+  assert.equal(ids.length, 4)
+  assert.equal(loads, 7)
+  assert.equal(statuses.at(-1), 'lost')
+  assert.equal(views.length, 1)
+})
+
+test('repeated backlog overflows retire the subscription without publishing a partial view', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let loads = 0
+  let release
+  const { sub, ids, views, removed } = fakeSession(() => {
+    loads++
+    return new Promise(resolve => { release = resolve })
+  })
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  for (let i = 0; i < 3; i++) {
+    for (let cursor = 1; cursor <= 2050; cursor++) sub.receive(ids[0], { kind: 'usage', cursor })
+    release(fixtureView)
+    await settle()
+  }
+  assert.equal(loads, 3)
+  assert.deepEqual(removed, [ids[0]])
+  assert.deepEqual(views, [])
+  assert.equal(sub.ready, false)
 })
 
 test('startup backlog overflow takes another snapshot before publishing', async t => {

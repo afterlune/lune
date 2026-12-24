@@ -410,6 +410,7 @@
   "Reasoning tokens": "推理 Token",
   "Recent folders": "最近打开",
   "Reconnect": "重新连接",
+  "Syncing session…": "正在同步会话…",
   "Reconnecting": "重新连接中",
   "Reconnecting to Core. Your current work continues there.": "正在重连 Core，任务将继续在 Core 中运行。",
   "Reference in prompt": "引用到输入框",

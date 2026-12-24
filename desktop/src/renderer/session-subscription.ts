@@ -98,14 +98,17 @@ export class SessionSubscription {
     void this.attach()
   }
 
-  private async attach() {
-    const subscriptionId = this.id = crypto.randomUUID()
-    this.handlers.status('syncing')
-    this.replayed = false
-    this.cursor = 0
+  private bufferEvents() {
     this.backlog = []
     this.backlogBytes = 0
     this.overflow = false
+    this.handlers.status('syncing')
+  }
+
+  private async attach() {
+    const subscriptionId = this.id = crypto.randomUUID()
+    this.replayed = false
+    this.bufferEvents()
     try {
       await this.client.request('runtime.subscribe', { sessionId: this.sessionId, subscriptionId, fromNow: true })
     } catch {
@@ -214,13 +217,19 @@ export class SessionSubscription {
           this.handlers.commands() ? this.client.request<CommandInfo[]>('command.list', { sessionId: this.sessionId }).catch(() => []) : [],
         ])
         if (id !== this.id) return
-        if (this.overflow || view.cursor < this.cursor) {
-          // Live traffic may outrun pagination. Yield until the next refresh
-          // instead of polling indefinitely while the producer is ahead.
-          if (!this.overflow && ++stale > 1 && !this.pending) return
+        if (this.overflow) {
           this.pending = true
           continue
         }
+        if (view.cursor < this.cursor) {
+          // Buffer after two overtaken reads so the next snapshot has a fixed
+          // cursor to catch up to. A regression against that boundary is a failure.
+          if (this.backlog) return this.fail()
+          if (++stale === 2) this.bufferEvents()
+          this.pending = true
+          continue
+        }
+        stale = 0
         this.base = view
         this.handlers.view(view, commands)
         this.cursor = view.cursor
@@ -228,7 +237,10 @@ export class SessionSubscription {
         if (backlog) {
           this.backlog = undefined
           for (const event of backlog) this.receive(id, event)
-          this.checkReady()
+          // A buffered change to pending requests needs a fresh view before
+          // the user can act on the decisions shown in this one.
+          if (this.pending) this.bufferEvents()
+          else this.checkReady()
         }
       } while (this.pending && this.id === id)
     } catch {

@@ -4025,7 +4025,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           {streamStatus === 'lost' ? <>
             {t('The connection was interrupted. Reconnect to continue.')}
             <button type="button" className={btnSecondary} onClick={() => subscriptionRef.current?.start()}>{t('Reconnect')}</button>
-          </> : t('Reconnecting')}
+          </> : t('Syncing session…')}
         </div>
       )}
       {connectionStatus !== 'connected' && (
