@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -44,20 +45,31 @@ func (s *Store) RuntimeEventsAfter(ctx context.Context, sessionID string, cursor
 	if s == nil || s.db == nil || sessionID == "" {
 		return nil, errors.New("session store and session id are required")
 	}
-	if limit <= 0 || limit > 1000 {
+	if limit <= 0 || limit > storage.MaxRuntimeEvents {
 		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id, session_id, payload, created_at FROM runtime_events
 		WHERE session_id = ? AND id > ? ORDER BY id LIMIT ?`, sessionID, cursor, limit)
+	return scanRuntimeEvents(rows, err, limit)
+}
+
+func (s *Store) RecentRuntimeEvents(ctx context.Context, sessionID string, limit int) ([]RuntimeEvent, error) {
+	if s == nil || s.db == nil || sessionID == "" || limit <= 0 || limit > storage.MaxRuntimeEvents {
+		return nil, errors.New("session store, session id and valid runtime event limit are required")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id, session_id, payload, created_at FROM runtime_events
+		WHERE session_id = ? ORDER BY id DESC LIMIT ?`, sessionID, limit)
+	events, err := scanRuntimeEvents(rows, err, limit)
+	slices.Reverse(events)
+	return events, err
+}
+
+func scanRuntimeEvents(rows *sql.Rows, err error, limit int) ([]RuntimeEvent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read runtime events: %w", err)
 	}
 	defer rows.Close()
-	capacity := limit
-	if capacity > 128 {
-		capacity = 128
-	}
-	events := make([]RuntimeEvent, 0, capacity)
+	events := make([]RuntimeEvent, 0, min(limit, 128))
 	for rows.Next() {
 		var event RuntimeEvent
 		var payload []byte

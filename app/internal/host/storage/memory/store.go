@@ -1245,6 +1245,25 @@ func (s *SessionStore) RuntimeEventsAfter(_ context.Context, sessionID string, c
 	return out, nil
 }
 
+func (s *SessionStore) RecentRuntimeEvents(ctx context.Context, sessionID string, limit int) ([]storage.RuntimeEvent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if sessionID == "" || limit <= 0 || limit > storage.MaxRuntimeEvents {
+		return nil, errors.New("session id and valid runtime event limit are required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	events := s.events[sessionID]
+	tail := events[max(0, len(events)-limit):]
+	out := make([]storage.RuntimeEvent, len(tail))
+	for i, ev := range tail {
+		ev.Payload = cloneRaw(ev.Payload)
+		out[i] = ev
+	}
+	return out, nil
+}
+
 func (s *SessionStore) LatestRuntimeEventCursor(_ context.Context, sessionID string) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

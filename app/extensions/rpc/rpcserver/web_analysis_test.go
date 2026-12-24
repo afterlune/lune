@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
 )
 
 func TestWorkspaceReviewAndDiagnosisRPCs(t *testing.T) {
@@ -434,4 +436,70 @@ func TestTurnReplaceHistoryIsAtomicAndIdempotent(t *testing.T) {
 	if string(after) != string(history) {
 		t.Fatalf("stale replacement changed history: before=%s after=%s", history, after)
 	}
+}
+
+func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
+	ctx := t.Context()
+	store := memory.NewSessionStore()
+	defer store.Close()
+	cfg := workspaceFixtureConfig(&scriptedRPCProvider{})
+	cfg.Workspace, cfg.SessionStore = t.TempDir(), store
+	rt, err := core.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	saved, err := rt.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := rand.Text()
+	service, err := New(rt, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connection{ctx: ctx, server: service}
+	appendEvent := func(id, raw string) int64 {
+		t.Helper()
+		cursor, err := store.AppendRuntimeEvent(ctx, id, json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cursor
+	}
+	first := appendEvent(saved.ID, `{"kind":"task_finished","executionId":"target"}`)
+	for range 200 {
+		appendEvent("other", `{"kind":"task_started"}`)
+	}
+	appendEvent(saved.ID, `{"kind":"task_started","executionId":"newer"}`)
+	t.Run("interleaved", func(t *testing.T) {
+		ev, _, err := c.collectTaskDiagnosis(saved.ID, "target", saved.History)
+		if err != nil || len(ev.RecentEvents) != 1 || ev.RecentEvents[0].Cursor != first || ev.Omitted != "" {
+			t.Fatalf("wanted the target event, got %d events: %v", len(ev.RecentEvents), err)
+		}
+	})
+	for range 199 {
+		appendEvent(saved.ID, `{"kind":"usage","executionId":"newer"}`)
+	}
+	t.Run("outside window", func(t *testing.T) {
+		ev, encoded, err := c.collectTaskDiagnosis(saved.ID, "target", saved.History)
+		if err != nil || len(ev.RecentEvents) != 0 || !strings.Contains(ev.Omitted, "200") || !strings.Contains(string(encoded), `"omitted"`) {
+			t.Fatalf("missing evidence window disclosure: %v", err)
+		}
+		ev, _, err = c.collectTaskDiagnosis(saved.ID, "", saved.History)
+		if err != nil || ev.Omitted != "" || len(ev.RecentEvents) != 1 {
+			t.Fatalf("wrong unfiltered evidence: %v", err)
+		}
+	})
+	t.Run("from now skips old payloads", func(t *testing.T) {
+		// Valid JSON that cannot be decoded as an event.
+		latest := appendEvent(saved.ID, "[]")
+		server := httptest.NewTLSServer(service)
+		defer server.Close()
+		client := dialTestRPC(t, server.URL, auth, server.Certificate())
+		defer client.close()
+		var result map[string]any
+		decodeResult(t, client.call(t, "runtime.subscribe", map[string]any{"sessionId": saved.ID, "subscriptionId": "new", "fromNow": true}), &result)
+		readReplayComplete(t, client, "target", latest)
+	})
 }

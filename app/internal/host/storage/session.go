@@ -346,10 +346,15 @@ type TurnStore interface {
 	ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, queueID, executionID string, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error)
 }
 
+const MaxRuntimeEvents = 2000
+
 type EventStore interface {
 	EventReader
 	AppendRuntimeEvent(ctx context.Context, sessionID string, payload json.RawMessage) (int64, error)
 	LatestRuntimeEventCursor(ctx context.Context, sessionID string) (int64, error)
+	// RecentRuntimeEvents returns the last limit records of this session in
+	// ascending cursor order. Events in other sessions can leave gaps in this sequence.
+	RecentRuntimeEvents(ctx context.Context, sessionID string, limit int) ([]RuntimeEvent, error)
 }
 
 type TokenBudgetStore interface {

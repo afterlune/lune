@@ -2,12 +2,16 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
 )
 
 func TestSessionRuntimeEventLogStoresSafeProjectionAndReplays(t *testing.T) {
@@ -127,4 +131,65 @@ func TestRuntimeEventsSurviveRewindButForksStartWithoutRuntimeState(t *testing.T
 		t.Fatalf("fork event cursor = %d, error=%v", cursor, err)
 	}
 	_, _ = runtime.WaitTurn(context.Background(), sub.ExecutionID)
+}
+
+func TestRecentRuntimeEventsBySession(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			var store storage.SessionStore
+			if backend == "sqlite" {
+				db, err := sql.Open("sqlite", ":memory:")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				db.SetMaxOpenConns(1)
+				store, err = session.OpenWithDB(db)
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				store = memory.NewSessionStore()
+			}
+			defer store.Close()
+			rt := &SessionRuntime{core: &Core{events: store}, sessionID: "a"}
+			if empty, err := rt.RecentRuntimeEvents(ctx, 200); err != nil || len(empty) != 0 {
+				t.Fatal("empty history", err)
+			}
+			for _, limit := range []int{-1, 0, 2001} {
+				if _, err := rt.RecentRuntimeEvents(ctx, limit); err == nil {
+					t.Fatalf("accepted limit %d", limit)
+				}
+			}
+			var cursors []int64
+			for range 2001 {
+				cursor, err := store.AppendRuntimeEvent(ctx, "a", json.RawMessage(`{"sessionId":"a","kind":"tool_finished"}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				cursors = append(cursors, cursor)
+				if _, err := store.AppendRuntimeEvent(ctx, "b", json.RawMessage(`{"sessionId":"b","kind":"usage"}`)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			recent, err := store.RecentRuntimeEvents(ctx, "a", 1)
+			if err != nil || len(recent) != 1 || len(recent[0].Payload) == 0 {
+				t.Fatal("missing latest event", err)
+			}
+			recent[0].Payload[0] = '!' // Returned data must not alias the store.
+			for _, limit := range []int{1, 200, 1001, 2000} {
+				events, err := rt.RecentRuntimeEvents(ctx, limit)
+				if err != nil || len(events) != limit {
+					t.Errorf("requested %d recent events, got %d: %v", limit, len(events), err)
+					continue
+				}
+				for i, event := range events {
+					if event.Cursor != cursors[len(cursors)-limit+i] || event.SessionID != "a" || event.Kind != EventToolFinished || event.OccurredAt.IsZero() {
+						t.Fatalf("wrong event at %d of %d: session=%s cursor=%d", i, limit, event.SessionID, event.Cursor)
+					}
+				}
+			}
+		})
+	}
 }

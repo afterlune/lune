@@ -655,13 +655,10 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 		return nil, applicationError(err)
 	}
 	if params.FromNow {
-		recent, err := runtime.RecentRuntimeEvents(c.ctx, 1)
+		cursor, err = runtime.LatestRuntimeEventCursor(c.ctx)
 		if err != nil {
 			_ = runtime.Close(context.Background())
 			return nil, applicationError(err)
-		}
-		if len(recent) > 0 {
-			cursor = recent[0].Cursor
 		}
 	}
 	ctx, cancel := context.WithCancel(c.ctx)

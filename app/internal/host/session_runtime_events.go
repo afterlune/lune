@@ -4,29 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-// RecentRuntimeEvents returns the newest durable runtime events without
-// subscribing to the live stream or scheduling queued work.
-func (r *SessionRuntime) RecentRuntimeEvents(ctx context.Context, limit int) ([]Event, error) {
-	if r == nil || r.core == nil || ctx == nil || limit <= 0 || limit > 2000 {
-		return nil, errors.New("session runtime, context, and a limit from 1 to 2000 are required")
+// LatestRuntimeEventCursor returns the durable boundary for a live-only
+// subscription without loading or decoding any earlier event.
+func (r *SessionRuntime) LatestRuntimeEventCursor(ctx context.Context) (int64, error) {
+	if r == nil || r.core == nil || ctx == nil {
+		return 0, errors.New("session runtime and context are required")
 	}
-	latest, err := r.core.events.LatestRuntimeEventCursor(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
-	after := latest - int64(limit)
-	if after < 0 {
-		after = 0
-	}
-	return readEvents(ctx, r.core.events, r.sessionID, after, limit)
+	return r.core.events.LatestRuntimeEventCursor(ctx, r.sessionID)
 }
 
-func readEvents(ctx context.Context, store storage.EventReader, id string, after int64, limit int) ([]Event, error) {
-	stored, err := store.RuntimeEventsAfter(ctx, id, after, limit)
+// RecentRuntimeEvents returns up to limit durable events for this session,
+// oldest first, without subscribing to the live stream or scheduling queued work.
+func (r *SessionRuntime) RecentRuntimeEvents(ctx context.Context, limit int) ([]Event, error) {
+	if r == nil || r.core == nil || ctx == nil || limit <= 0 || limit > storage.MaxRuntimeEvents {
+		return nil, fmt.Errorf("session runtime, context, and a limit from 1 to %d are required", storage.MaxRuntimeEvents)
+	}
+	return decodeEvents(r.core.events.RecentRuntimeEvents(ctx, r.sessionID, limit))
+}
+
+func decodeEvents(stored []storage.RuntimeEvent, err error) ([]Event, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +81,7 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 				return
 			}
 			changed := hub.changeChannel()
-			events, err := readEvents(ctx, r.core.events, r.sessionID, cursor, 200)
+			events, err := decodeEvents(r.core.events.RuntimeEventsAfter(ctx, r.sessionID, cursor, 200))
 			if err != nil {
 				select {
 				case output <- Event{Kind: EventRuntimeStreamFailed, SessionID: r.sessionID, Err: err.Error()}:

@@ -186,7 +186,8 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string, history
 	if err != nil {
 		return diagnosisEvidence{}, nil, err
 	}
-	events, err := runtime.RecentRuntimeEvents(c.ctx, 200)
+	const eventWindow = 200
+	events, err := runtime.RecentRuntimeEvents(c.ctx, eventWindow)
 	if err != nil {
 		return diagnosisEvidence{}, nil, err
 	}
@@ -269,6 +270,9 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string, history
 	evidence := diagnosisEvidence{
 		SourceSessionID: sessionID, SourceExecutionID: executionID, Runtime: state, Pending: pending,
 		RecentEvents: filteredEvents, CommandLogs: logs, Conversation: conversation,
+	}
+	if executionID != "" && len(filteredEvents) == 0 {
+		evidence.Omitted = fmt.Sprintf("No diagnostic events for the selected execution were found in the most recent %d session events.", eventWindow)
 	}
 	encoded, err := json.Marshal(evidence)
 	return evidence, encoded, err
