@@ -88,7 +88,7 @@ func TestStreamReadDurableBeforeModelCompletion(t *testing.T) {
 			}
 			if e.Kind == EventToolStarted {
 				id = e.Tool.InvocationID
-				rec, err := client.sessions.GetToolInvocationForSession(ctx, saved.ID, id)
+				rec, err := client.invocations.GetToolInvocationForSession(ctx, saved.ID, id)
 				if err != nil || rec.CallID != "first" {
 					t.Fatalf("missing durable invocation %q: %v", id, err)
 				}
@@ -102,7 +102,7 @@ func TestStreamReadDurableBeforeModelCompletion(t *testing.T) {
 			// EventToolFinished precedes the result write. Hold the model open until
 			// that write completes, since successful turn cleanup deletes receipts.
 			for {
-				rec, err := client.sessions.GetToolInvocationForSession(ctx, saved.ID, id)
+				rec, err := client.invocations.GetToolInvocationForSession(ctx, saved.ID, id)
 				if err != nil {
 					t.Fatal(err)
 				}

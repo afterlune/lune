@@ -33,12 +33,12 @@ func TestActiveTurnWithoutCheckpointIsNotReplayedAfterUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := client.sessions.EnqueueTurn(ctx, storage.QueuedTurn{
+	if _, _, err := client.turns.EnqueueTurn(ctx, storage.QueuedTurn{
 		SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Request: request,
 	}, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Status: TaskQueued})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.sessions.SetQueuedTurnStatusWithEvent(ctx, saved.ID, queueID, storage.QueuedTurnActive,
+	if _, err := client.turns.SetQueuedTurnStatusWithEvent(ctx, saved.ID, queueID, storage.QueuedTurnActive,
 		mustMarshalEvent(Event{Kind: EventTaskStarted, SessionID: saved.ID, QueueID: queueID, ExecutionID: executionID, Status: TaskRunning})); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	executionID := "execution-test"
 	invocationID := "tool-unknown-outcome"
 	call := publicmodel.OutputFunctionCall{CallID: "call-unknown", Name: "read_file", Arguments: `{}`}
-	if _, _, err := client.sessions.StartToolInvocation(context.Background(), storage.ToolInvocation{
+	if _, _, err := client.invocations.StartToolInvocation(context.Background(), storage.ToolInvocation{
 		RunID: runID, InvocationID: invocationID, SessionID: saved.ID, ExecutionID: executionID, AgentID: "lead",
 		CallID: call.CallID, Name: call.Name, Arguments: json.RawMessage(call.Arguments),
 	}); err != nil {
@@ -77,7 +77,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}
 	childInvocationID := "tool-child-unknown-outcome"
 	childRunID := runID + ":subagent-run:worker"
-	if _, _, err := client.sessions.StartToolInvocation(context.Background(), storage.ToolInvocation{
+	if _, _, err := client.invocations.StartToolInvocation(context.Background(), storage.ToolInvocation{
 		RunID: childRunID, InvocationID: childInvocationID, SessionID: saved.ID, ExecutionID: executionID, AgentID: "worker",
 		CallID: "child-call", Name: "mcp__server__write", Arguments: json.RawMessage(`{}`),
 	}); err != nil {
@@ -177,16 +177,16 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	runID := client.checkpoints.CheckpointID(saved.ID)
 	invocationID := "legacy-unsafe-retry"
 	call := publicmodel.OutputFunctionCall{CallID: "call-write", Name: "mcp__server__write", Arguments: `{}`}
-	if _, _, err := client.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
+	if _, _, err := client.invocations.StartToolInvocation(ctx, storage.ToolInvocation{
 		RunID: runID, InvocationID: invocationID, SessionID: saved.ID, ExecutionID: "execution-test", AgentID: "lead",
 		CallID: call.CallID, Name: call.Name, Arguments: json.RawMessage(call.Arguments),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.sessions.MarkToolInvocationUnknown(ctx, runID, invocationID); err != nil {
+	if err := client.invocations.MarkToolInvocationUnknown(ctx, runID, invocationID); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.sessions.ResolveToolInvocation(ctx, saved.ID, runID, invocationID, storage.ToolInvocationRetry, nil); err != nil {
+	if err := client.invocations.ResolveToolInvocation(ctx, saved.ID, runID, invocationID, storage.ToolInvocationRetry, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -204,7 +204,7 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	if executed {
 		t.Fatal("non-idempotent tool executed from a legacy retry record")
 	}
-	record, err := client.sessions.GetToolInvocationForSession(ctx, saved.ID, invocationID)
+	record, err := client.invocations.GetToolInvocationForSession(ctx, saved.ID, invocationID)
 	if err != nil || record.Status != storage.ToolInvocationUnknown {
 		t.Fatalf("legacy retry record = %#v, err=%v; want unknown for host recovery", record, err)
 	}

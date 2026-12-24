@@ -347,7 +347,7 @@ func subscribeTestEvents(t *testing.T, client *Core, sessionID string) <-chan Ev
 	if err != nil {
 		t.Fatalf("OpenSessionRuntime: %v", err)
 	}
-	cursor, err := client.sessions.LatestRuntimeEventCursor(context.Background(), sessionID)
+	cursor, err := client.events.LatestRuntimeEventCursor(context.Background(), sessionID)
 	if err != nil {
 		t.Fatalf("LatestRuntimeEventCursor: %v", err)
 	}

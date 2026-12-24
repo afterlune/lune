@@ -104,7 +104,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			return TurnSubmission{}, nil, err
 		}
 	}
-	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queued, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
@@ -127,7 +127,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			resumeRequest.Execution, resumeRequest.ExecutionOverride = executionOverride[0], true
 		}
 		request, _ := json.Marshal(resumeRequest)
-		created, _, enqueueErr := c.sessions.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: request, Status: storage.QueuedTurnQueued},
+		created, _, enqueueErr := c.turns.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: request, Status: storage.QueuedTurnQueued},
 			mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: pending.ExecutionID, QueueID: queueID, Status: TaskQueued}))
 		if enqueueErr != nil {
 			c.mu.Unlock()
@@ -163,7 +163,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			return TurnSubmission{}, nil, err
 		}
 		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
-		if _, err := c.sessions.SetQueuedTurnWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnQueued, encoded, mustMarshalEvent(event)); err != nil {
+		if _, err := c.turns.SetQueuedTurnWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnQueued, encoded, mustMarshalEvent(event)); err != nil {
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, err
 		}
@@ -183,7 +183,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 // hasAnsweredApproval matches durable answers to the current waiting invocation.
 // Inputs for completed or superseded waits cannot wake a session.
 func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
-	answers, err := c.sessions.ResumeInputs(ctx, sessionID, c.checkpoints.CheckpointID(sessionID))
+	answers, err := c.replies.ResumeInputs(ctx, sessionID, c.checkpoints.CheckpointID(sessionID))
 	if err != nil || len(answers) == 0 {
 		return false, err
 	}
@@ -221,7 +221,7 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 	if err != nil || !ready {
 		return err
 	}
-	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queued, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -233,7 +233,7 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 }
 
 func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error {
-	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queued, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -288,10 +288,10 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		waitEvents := buildWaitEvents(sessionID, "", item.ExecutionID, approvals, externalWaits)
 		var updateErr error
 		if len(waitEvents) > 0 {
-			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
+			_, updateErr = c.turns.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
 		} else {
 			event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskPaused}
-			_, updateErr = c.sessions.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, string(TaskPaused), mustMarshalEvent(event))
+			_, updateErr = c.turns.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, "", mustMarshalEvent(event), nil)
 		}
 		if updateErr != nil {
 			return updateErr

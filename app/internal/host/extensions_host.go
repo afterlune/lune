@@ -28,7 +28,7 @@ func (c *Core) EmitExtensionEvent(ctx context.Context, sessionID, extension, eve
 		c.publishLiveAll(event)
 		return nil
 	}
-	_, err := c.sessions.AppendRuntimeEvent(ctx, sessionID, mustMarshalEvent(event))
+	_, err := c.events.AppendRuntimeEvent(ctx, sessionID, mustMarshalEvent(event))
 	if err != nil {
 		return err
 	}

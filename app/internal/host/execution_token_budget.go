@@ -7,7 +7,7 @@ import (
 )
 
 type executionTokenBudget struct {
-	store       storage.TokenBudgetStore
+	store       storage.TokenLedger
 	executionID string
 }
 

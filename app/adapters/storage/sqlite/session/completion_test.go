@@ -38,15 +38,15 @@ func TestTerminalResourceContract(t *testing.T) {
 		for _, status := range []string{"completed", "failed", "cancelled", "discarded"} {
 			t.Run(backend+"/"+status, func(t *testing.T) {
 				ctx := t.Context()
-				var s storage.SessionStore
-				if backend == "sqlite" {
-					s, _ = openTestStore(t)
-				} else {
-					s = memory.NewSessionStore()
-					defer s.Close()
-				}
+				s := completionStore(t, backend)
 				turn := seedCompletion(t, s)
-				if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "paused", turn.Event); err != nil {
+				if _, err := s.PauseQueuedTurn(ctx, "s", "q", "other", "", turn.Event, nil); err == nil {
+					t.Fatal("paused mismatched execution")
+				}
+				if _, ok, err := s.TurnResult(ctx, "s", "other"); err != nil || ok {
+					t.Fatal("incorrect pause receipt", err)
+				}
+				if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, nil); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := s.GetToolInvocationForSession(ctx, "s", "e"); err != nil {
@@ -103,6 +103,39 @@ func TestCompletionRollback(t *testing.T) {
 			if snap, err := s.Get(ctx, "s", "ws"); err != nil || string(snap.Data) != "{}" {
 				t.Fatalf("changed history: %v %v", snap, err)
 			}
+		})
+	}
+}
+
+func completionStore(t *testing.T, backend string) storage.SessionStore {
+	t.Helper()
+	if backend == "sqlite" {
+		s, _ := openTestStore(t)
+		return s
+	}
+	s := memory.NewSessionStore()
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func TestDeleteSessionReleasesExecutionResources(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			seedCompletion(t, s)
+			input := storage.ResumeInput{RunID: "run", InvocationID: "e", CallID: "c", Payload: json.RawMessage("{}")}
+			if ok, err := s.PutResumeInput(ctx, "s", input); err != nil || !ok {
+				t.Fatalf("save reply: %v", err)
+			}
+			if ok, err := s.Delete(ctx, "s", "ws"); err != nil || !ok {
+				t.Fatalf("delete session: %v", err)
+			}
+			if inputs, err := s.ResumeInputs(ctx, "s", "run"); err != nil || len(inputs) != 0 {
+				t.Fatalf("remaining replies: %d, %v", len(inputs), err)
+			}
+			// Reusing both execution IDs must allow fresh invocations and reservations.
+			seedCompletion(t, s)
 		})
 	}
 }

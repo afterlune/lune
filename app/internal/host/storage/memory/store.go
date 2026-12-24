@@ -867,29 +867,27 @@ func (s *SessionStore) SetQueuedTurnWithEvent(_ context.Context, sessionID, queu
 	return 0, nil
 }
 
-func (s *SessionStore) PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (int64, error) {
-	return s.PauseQueuedTurnWithReason(ctx, sessionID, queueID, executionID, status, "", event, nil)
-}
-
-func (s *SessionStore) PauseQueuedTurnWithReason(_ context.Context, sessionID, queueID, executionID, status, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
+func (s *SessionStore) PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
+	if sessionID == "" || queueID == "" || executionID == "" || !json.Valid(event) || len(modelFailure) > 0 && !json.Valid(modelFailure) {
+		return 0, errors.New("invalid pause")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
-	list := s.queue[sessionID]
-	for i := range list {
-		if list[i].QueueID == queueID {
-			list[i].Status = storage.QueuedTurnPaused
-			list[i].UpdatedAt = now
-		}
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
-	s.saveTurnResultLocked(storage.TurnResult{
-		SessionID: sessionID, ExecutionID: executionID, Status: status,
-		ModelFailure: cloneRaw(modelFailure), BudgetReason: budgetReason, UpdatedAt: now,
-	})
-	if len(event) > 0 {
+	list := s.queue[sessionID]
+	for i, item := range list {
+		if item.QueueID != queueID || item.ExecutionID != executionID {
+			continue
+		}
+		now := time.Now()
+		list[i].Status = storage.QueuedTurnPaused
+		list[i].UpdatedAt = now
+		s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: storage.QueuedTurnPaused, ModelFailure: cloneRaw(modelFailure), BudgetReason: budgetReason, UpdatedAt: now})
 		return s.appendEventLocked(sessionID, event, now), nil
 	}
-	return 0, nil
+	return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
 }
 
 func (s *SessionStore) InjectQueuedTurn(_ context.Context, parent, child storage.QueuedTurn, updatedParent, event json.RawMessage) error {
@@ -1039,32 +1037,6 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 		return s.appendEventLocked(sessionID, event, now), nil
 	}
 	return 0, nil
-}
-
-func (s *SessionStore) DiscardQueuedTurn(_ context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (bool, int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	list := s.queue[sessionID]
-	matchIdx := -1
-	for i, q := range list {
-		if q.QueueID == queueID && q.ExecutionID == executionID && q.Status == storage.QueuedTurnPaused {
-			matchIdx = i
-			break
-		}
-	}
-	if matchIdx < 0 {
-		return false, 0, nil
-	}
-	now := time.Now()
-	s.queue[sessionID] = append(list[:matchIdx], list[matchIdx+1:]...)
-	s.saveTurnResultLocked(storage.TurnResult{
-		SessionID: sessionID, ExecutionID: executionID, Status: status, UpdatedAt: now,
-	})
-	var c int64
-	if len(event) > 0 {
-		c = s.appendEventLocked(sessionID, event, now)
-	}
-	return true, c, nil
 }
 
 func (s *SessionStore) SetQueuedTurnStatusWithEvent(_ context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error) {
@@ -1244,13 +1216,6 @@ func (s *SessionStore) SettleExecutionTokens(_ context.Context, executionID stri
 	return nil
 }
 
-func (s *SessionStore) DeleteExecutionTokenBudget(_ context.Context, executionID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.budgets, executionID)
-	return nil
-}
-
 func (s *SessionStore) StartToolInvocation(_ context.Context, invocation storage.ToolInvocation) (storage.ToolInvocation, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1366,17 +1331,6 @@ func (s *SessionStore) ResolveToolInvocation(_ context.Context, sessionID, runID
 	}
 	inv.UpdatedAt = time.Now()
 	s.invocations[k] = inv
-	return nil
-}
-
-func (s *SessionStore) DeleteToolInvocationsForSession(_ context.Context, sessionID string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for k, inv := range s.invocations {
-		if inv.SessionID == sessionID {
-			delete(s.invocations, k)
-		}
-	}
 	return nil
 }
 

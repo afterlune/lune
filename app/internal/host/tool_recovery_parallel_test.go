@@ -319,13 +319,13 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	// resolveToolRecovery and if forced into ToolInvocationRetry in the store.
 	invNonIdemp := "inv-non-idemp"
 	callNonIdemp := publicmodel.OutputFunctionCall{CallID: "call-non-idemp", Name: "side_effect", Arguments: `{}`}
-	if _, _, err := client.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
+	if _, _, err := client.invocations.StartToolInvocation(ctx, storage.ToolInvocation{
 		RunID: runID, InvocationID: invNonIdemp, SessionID: saved.ID, ExecutionID: executionID, AgentID: "lead",
 		CallID: callNonIdemp.CallID, Name: callNonIdemp.Name, Arguments: json.RawMessage(callNonIdemp.Arguments),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.sessions.MarkToolInvocationUnknown(ctx, runID, invNonIdemp); err != nil {
+	if err := client.invocations.MarkToolInvocationUnknown(ctx, runID, invNonIdemp); err != nil {
 		t.Fatal(err)
 	}
 	if client.canRetryToolInvocation(ctx, callNonIdemp.Name, json.RawMessage(callNonIdemp.Arguments)) {
@@ -335,7 +335,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 		t.Fatalf("resolveToolRecovery(non-idemp, retry) err = %v, want ErrToolRecoveryRetryNotAllowed", err)
 	}
 	// Force retry status in store to verify executeToolCall re-checks the policy.
-	if err := client.sessions.ResolveToolInvocation(ctx, saved.ID, runID, invNonIdemp, storage.ToolInvocationRetry, nil); err != nil {
+	if err := client.invocations.ResolveToolInvocation(ctx, saved.ID, runID, invNonIdemp, storage.ToolInvocationRetry, nil); err != nil {
 		t.Fatal(err)
 	}
 	idNonIdemp := publictool.CallIdentity{SessionID: saved.ID, RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invNonIdemp}
@@ -348,7 +348,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	}
 
 	// A rejected legacy retry returns to recovery so the host can supply a result.
-	if record, err := client.sessions.GetToolInvocationForSession(ctx, saved.ID, invNonIdemp); err != nil || record.Status != storage.ToolInvocationUnknown {
+	if record, err := client.invocations.GetToolInvocationForSession(ctx, saved.ID, invNonIdemp); err != nil || record.Status != storage.ToolInvocationUnknown {
 		t.Fatalf("rejected retry record = %#v, err=%v; want unknown", record, err)
 	}
 	for _, bad := range []ToolRecoveryResolution{
@@ -390,7 +390,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected simulated crash error")
 	}
-	if err := client.sessions.MarkToolInvocationUnknown(ctx, runID, invIdemp); err != nil {
+	if err := client.invocations.MarkToolInvocationUnknown(ctx, runID, invIdemp); err != nil {
 		t.Fatal(err)
 	}
 	if err := client.resolveToolRecovery(ctx, saved.ID, invIdemp, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); err != nil {

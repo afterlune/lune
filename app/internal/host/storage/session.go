@@ -167,21 +167,21 @@ type DocumentStore interface {
 // Latest and list queries exclude managed child snapshots (a non-null
 // delegation field). Get still resolves them by ID for the queue owner.
 type SessionStore interface {
-	CheckpointStore
 	SessionData
+	CheckpointStore
+	TurnStore
+	ResumeStore
+	InvocationStore
+	TokenBudgetStore
+	EventStore
+	DocumentStore
 }
 
-// SessionData excludes checkpoint operations. Execution revisions and reply
-// consumption go through the checkpoint driver on the same underlying store.
+// SessionData owns session content, metadata and usage. Delete releases all
+// session-owned rows including tool receipts, replies and token reservations.
 type SessionData interface {
-	TaskSnapshotReader
-	DocumentStore
 	Close() error
 	UsageStore
-	InvocationStore
-	EventStore
-	TokenBudgetStore
-
 	Create(ctx context.Context, snapshot Snapshot) error
 	ReplaceDataIfUnchanged(ctx context.Context, id, workspace string, expected, replacement json.RawMessage) (bool, error)
 	UpdateTitle(ctx context.Context, id, workspace, title string) error
@@ -201,8 +201,10 @@ type SessionData interface {
 
 	ModifyApprovals(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 	ModifyPathGrants(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
+}
 
-	ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error
+// ResumeStore admits replies. Only the checkpoint driver may consume one.
+type ResumeStore interface {
 	PutResumeInput(ctx context.Context, sessionID string, input ResumeInput) (bool, error)
 	// AdmitToolApproval records a decision for an execution that can still resume.
 	// On first insertion, mutate may update the session's approvals and path grants
@@ -210,8 +212,13 @@ type SessionData interface {
 	AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error)
 	ResumeInputs(ctx context.Context, sessionID, runID string) ([]ResumeInput, error)
 	DeleteResumeInputs(ctx context.Context, sessionID, runID string) error
+}
 
+// TurnStore owns queue transitions and their atomic events and results.
+type TurnStore interface {
+	TaskSnapshotReader
 	TurnResultReader
+	ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
 	EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
@@ -221,8 +228,7 @@ type SessionData interface {
 	QueuedTurnByExecutionID(ctx context.Context, sessionID, executionID string) (QueuedTurn, bool, error)
 	SetQueuedTurnStatus(ctx context.Context, sessionID, queueID, status string) error
 	SetQueuedTurnWithEvent(ctx context.Context, sessionID, queueID, status string, request, event json.RawMessage) (int64, error)
-	PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (int64, error)
-	PauseQueuedTurnWithReason(ctx context.Context, sessionID, queueID, executionID, status, budgetReason string, event, modelFailure json.RawMessage) (int64, error)
+	PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, budgetReason string, event, modelFailure json.RawMessage) (int64, error)
 	// InjectQueuedTurn atomically records the accepted input on its active parent,
 	// removes the unchanged child and commits its receipt and event.
 	InjectQueuedTurn(ctx context.Context, parent, child QueuedTurn, updatedParent, event json.RawMessage) error
@@ -231,36 +237,43 @@ type SessionData interface {
 	CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) json.RawMessage) ([]QueuedTurn, error)
 	CancelQueuedTurn(ctx context.Context, sessionID, executionID, status string, event func(QueuedTurn) json.RawMessage) (QueuedTurn, bool, error)
 	ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, queueID, executionID string, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error)
+}
 
+type EventStore interface {
+	EventReader
 	AppendRuntimeEvent(ctx context.Context, sessionID string, payload json.RawMessage) (int64, error)
 	LatestRuntimeEventCursor(ctx context.Context, sessionID string) (int64, error)
+}
 
+type TokenBudgetStore interface {
+	TokenLedger
 	SetExecutionTokenBudget(ctx context.Context, sessionID, executionID string, limit int64) error
-	DeleteExecutionTokenBudget(ctx context.Context, executionID string) error
+}
 
+type InvocationStore interface {
+	InvocationOutputStore
 	StartToolInvocation(ctx context.Context, invocation ToolInvocation) (ToolInvocation, bool, error)
 	GetToolInvocationForSession(ctx context.Context, sessionID, invocationID string) (ToolInvocation, error)
 	PendingToolInvocations(ctx context.Context, sessionID, executionID string) ([]ToolInvocation, error)
 	MarkToolInvocationUnknown(ctx context.Context, runID, invocationID string) error
 	ClaimToolInvocationRetry(ctx context.Context, runID, invocationID string) error
 	ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error
-	DeleteToolInvocationsForSession(ctx context.Context, sessionID string) error
 }
 
 type UsageStore interface {
 	ModifyUsage(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
 }
 
-type EventStore interface {
+type EventReader interface {
 	RuntimeEventsAfter(ctx context.Context, sessionID string, cursor int64, limit int) ([]RuntimeEvent, error)
 }
 
-type TokenBudgetStore interface {
+type TokenLedger interface {
 	ReserveExecutionTokens(ctx context.Context, executionID string, inputEstimate, requestedOutput int64) (TokenReservation, bool, error)
 	SettleExecutionTokens(ctx context.Context, executionID string, reservationID, actualTokens int64) error
 }
 
-type InvocationStore interface {
+type InvocationOutputStore interface {
 	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error
 }
 

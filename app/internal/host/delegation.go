@@ -61,7 +61,7 @@ func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settin
 	}
 	// Reserve identity and quota together before creating the session. A replay
 	// always joins this execution, even across a crash between the two writes.
-	_, _, err = c.sessions.MutateDocument(ctx, id.SessionID, childrenNamespace, "active", "", func(doc *storage.Document) (*storage.Document, error) {
+	_, _, err = c.documents.MutateDocument(ctx, id.SessionID, childrenNamespace, "active", "", func(doc *storage.Document) (*storage.Document, error) {
 		links, err := decodeLinks(id.SessionID, doc)
 		if err != nil {
 			return nil, err
@@ -117,7 +117,7 @@ func decodeLinks(parent string, doc *storage.Document) (map[string]delegation, e
 }
 
 func (c *Core) childLinks(ctx context.Context, parent string) (map[string]delegation, error) {
-	doc, _, err := c.sessions.GetDocument(ctx, parent, childrenNamespace, "active")
+	doc, _, err := c.documents.GetDocument(ctx, parent, childrenNamespace, "active")
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +143,7 @@ func (c *Core) joinChild(ctx context.Context, link delegation, history json.RawM
 	if child.Settings.PermissionMode != string(limit) || child.Settings.ModelProfile != settings.ModelProfile {
 		return TaskResult{}, errManagedChild
 	}
-	queued, err := c.sessions.QueuedTurns(ctx, child.ID)
+	queued, err := c.turns.QueuedTurns(ctx, child.ID)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -166,7 +166,7 @@ func (c *Core) joinChild(ctx context.Context, link delegation, history json.RawM
 		}
 		return res, err
 	}
-	stored, found, err := c.sessions.TurnResult(ctx, child.ID, link.ExecutionID)
+	stored, found, err := c.turns.TurnResult(ctx, child.ID, link.ExecutionID)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -185,7 +185,7 @@ func (c *Core) checkForkChildren(ctx context.Context, saved Session) error {
 		return err
 	}
 	for _, link := range links {
-		rec, err := c.sessions.GetToolInvocationForSession(ctx, saved.ID, link.InvocationID)
+		rec, err := c.invocations.GetToolInvocationForSession(ctx, saved.ID, link.InvocationID)
 		if err != nil || rec.Status != storage.ToolInvocationCompleted {
 			return errors.New("cannot fork with an unresolved child task")
 		}
@@ -233,7 +233,7 @@ func (c *Core) cleanupTerminalChildren(ctx context.Context, parent string) error
 	if execution == "" {
 		return nil
 	}
-	receipt, ok, err := c.sessions.TurnResult(ctx, parent, execution)
+	receipt, ok, err := c.turns.TurnResult(ctx, parent, execution)
 	if err != nil || !ok || !storage.IsTerminal(receipt.Status) {
 		return err
 	}
@@ -263,7 +263,7 @@ func (c *Core) removeChildLinks(ctx context.Context, parent string, links map[st
 			hub.close()
 		}
 	}
-	_, _, err := c.sessions.MutateDocument(ctx, parent, childrenNamespace, "active", "", func(doc *storage.Document) (*storage.Document, error) {
+	_, _, err := c.documents.MutateDocument(ctx, parent, childrenNamespace, "active", "", func(doc *storage.Document) (*storage.Document, error) {
 		current, err := decodeLinks(parent, doc)
 		if err != nil {
 			return nil, err

@@ -600,7 +600,7 @@ func testApprovalFork(t *testing.T, consumed bool) {
 		t.Fatal(err)
 	}
 	// Simulate stopping after the decision transaction, before the wakeup.
-	inserted, err := first.sessions.AdmitToolApproval(ctx, saved.ID, cfg.Workspace, sub.ExecutionID, storage.ResumeInput{
+	inserted, err := first.replies.AdmitToolApproval(ctx, saved.ID, cfg.Workspace, sub.ExecutionID, storage.ResumeInput{
 		RunID: second.RunID, InvocationID: second.InvocationID, CallID: second.CallID, Payload: payload,
 	}, nil)
 	if err != nil || !inserted {
@@ -634,7 +634,7 @@ func testApprovalFork(t *testing.T, consumed bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		replies, err := first.sessions.ResumeInputs(ctx, saved.ID, second.RunID)
+		replies, err := first.replies.ResumeInputs(ctx, saved.ID, second.RunID)
 		if err != nil || len(replies) != 1 {
 			t.Fatalf("pending decision %v %v", replies, err)
 		}

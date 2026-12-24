@@ -49,7 +49,7 @@ func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {
 	if err != nil || !found {
 		return err
 	}
-	_, err = c.sessions.PutResumeInput(ctx, sessionID, storage.ResumeInput{RunID: pending.RunID, InvocationID: pending.InvocationID, CallID: pending.CallID, Payload: json.RawMessage(`""`)})
+	_, err = c.replies.PutResumeInput(ctx, sessionID, storage.ResumeInput{RunID: pending.RunID, InvocationID: pending.InvocationID, CallID: pending.CallID, Payload: json.RawMessage(`""`)})
 	return err
 }
 

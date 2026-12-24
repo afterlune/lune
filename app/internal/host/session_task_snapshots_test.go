@@ -26,7 +26,7 @@ func TestSessionTaskSnapshotsDoNotStartQueuedWork(t *testing.T) {
 		Request: request, Status: storage.QueuedTurnQueued,
 	}
 	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskQueued})
-	if _, _, err := client.sessions.EnqueueTurn(ctx, queued, event); err != nil {
+	if _, _, err := client.turns.EnqueueTurn(ctx, queued, event); err != nil {
 		t.Fatal(err)
 	}
 

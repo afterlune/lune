@@ -11,7 +11,7 @@ func (c *Core) pendingReply(ctx context.Context, sessionID string) (*storage.Res
 	if err != nil || cp.Wait == "" {
 		return nil, err
 	}
-	inputs, err := c.sessions.ResumeInputs(ctx, sessionID, cp.State.RunID)
+	inputs, err := c.replies.ResumeInputs(ctx, sessionID, cp.State.RunID)
 	if err != nil {
 		return nil, err
 	}

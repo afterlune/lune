@@ -27,7 +27,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		if x := c.tasks.executions[parentExecutionID]; x != nil && x.finishing {
 			return nil, nil
 		}
-		activeTurn, found, turnErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
+		activeTurn, found, turnErr := c.turns.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
 		if turnErr != nil {
 			return nil, fmt.Errorf("inspect parent queued turn: %w", turnErr)
 		}
@@ -35,7 +35,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 			return nil, nil
 		}
 	}
-	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queued, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list steering inputs: %w", err)
 	}
@@ -69,7 +69,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	}
 	c.queue.mutation.Lock()
 	defer c.queue.mutation.Unlock()
-	parent, found, err := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
+	parent, found, err := c.turns.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	}
 	accepted := make([]agentloop.SteeringInput, 0, len(inputs))
 	for _, input := range inputs {
-		queued, found, err := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, input.ExecutionID)
+		queued, found, err := c.turns.QueuedTurnByExecutionID(ctx, sessionID, input.ExecutionID)
 		if err != nil {
 			return accepted, err
 		}
@@ -121,7 +121,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 			Kind: EventTaskInputInjected, SessionID: sessionID, QueueID: input.QueueID,
 			ExecutionID: parentExecutionID, InputExecutionID: input.ExecutionID, Status: TaskCompleted,
 		}
-		if err := c.sessions.InjectQueuedTurn(ctx, parent, queued, updated, mustMarshalEvent(event)); err != nil {
+		if err := c.turns.InjectQueuedTurn(ctx, parent, queued, updated, mustMarshalEvent(event)); err != nil {
 			return accepted, fmt.Errorf("acknowledge steering input %s: %w", input.ExecutionID, err)
 		}
 		parent.Request = updated

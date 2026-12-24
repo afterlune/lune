@@ -139,6 +139,12 @@ func (s *Store) Delete(ctx context.Context, id, workspace string) (bool, error) 
 	if deleted == 0 {
 		return false, nil
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=?", id); err != nil {
+		return false, fmt.Errorf("delete session invocations: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM resume_inputs WHERE session_id=?", id); err != nil {
+		return false, fmt.Errorf("delete session replies: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_token_reservations WHERE execution_id IN
 		(SELECT execution_id FROM execution_token_budgets WHERE session_id = ?)`, id); err != nil {
 		return false, fmt.Errorf("delete token reservations for session %q: %w", id, err)

@@ -126,7 +126,7 @@ func TestExecutionTokenBudgetPersistsAcrossPauseAndRecovery(t *testing.T) {
 			t.Fatalf("model request output cap = %v, want configured profile cap", request.MaxOutputTokens)
 		}
 	}
-	if _, ok, err := client.sessions.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
+	if _, ok, err := client.budgets.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
 		t.Fatalf("terminal execution retained budget limit: ok=%v err=%v", ok, err)
 	}
 }
@@ -225,7 +225,7 @@ func TestDiscardPausedTaskClearsTokenBudget(t *testing.T) {
 	if discarded, err := runtime.DiscardPaused(ctx); err != nil || !discarded {
 		t.Fatalf("DiscardPaused = %v, error=%v", discarded, err)
 	}
-	if _, ok, err := client.sessions.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
+	if _, ok, err := client.budgets.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
 		t.Fatalf("discarded task retained budget limit: ok=%v err=%v", ok, err)
 	}
 }

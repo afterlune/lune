@@ -14,7 +14,7 @@ import (
 func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
 	if outcome.Status == TaskCancelled {
 		// The worker claimed the parent before any additional inputs arrived.
-		current, found, err := c.sessions.QueuedTurnByExecutionID(ctx, queued.SessionID, queued.ExecutionID)
+		current, found, err := c.turns.QueuedTurnByExecutionID(ctx, queued.SessionID, queued.ExecutionID)
 		if err != nil {
 			return err
 		}
@@ -41,7 +41,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		}
 	}
 	if len(waitEvents) > 0 && !pauseTurn {
-		if _, err := c.sessions.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
+		if _, err := c.turns.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
 			return err
 		}
 		c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
@@ -56,7 +56,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	if err != nil {
 		return err
 	}
-	if _, err := c.sessions.PauseQueuedTurnWithReason(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(TaskPaused), string(outcome.BudgetReason), mustMarshalEvent(event), failure); err != nil {
+	if _, err := c.turns.PauseQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(outcome.BudgetReason), mustMarshalEvent(event), failure); err != nil {
 		return err
 	}
 	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
@@ -75,7 +75,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 		taskID = taskState.TaskID
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: taskID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: status, Err: errorString(outcome.Err), ModelFailure: outcome.ModelFailure}
-	if _, err := c.sessions.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+	if _, err := c.turns.CompleteQueuedTurn(ctx, storage.TurnCompletion{
 		SessionID:    queued.SessionID,
 		QueueID:      queued.QueueID,
 		ExecutionID:  queued.ExecutionID,

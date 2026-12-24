@@ -60,7 +60,7 @@ func TestSessionRuntimeEventLogStoresSafeProjectionAndReplays(t *testing.T) {
 	if live.Cursor != 0 || live.Stream == nil || live.Stream.Delta != "live-only secret" {
 		t.Fatalf("live event = %#v", live)
 	}
-	stored, err := client.sessions.RuntimeEventsAfter(context.Background(), saved.ID, 0, 10)
+	stored, err := client.events.RuntimeEventsAfter(context.Background(), saved.ID, 0, 10)
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored events = %#v, error=%v", stored, err)
 	}
@@ -106,7 +106,7 @@ func TestRuntimeEventsSurviveRewindButForksStartWithoutRuntimeState(t *testing.T
 	if removed, err := client.RewindSession(context.Background(), saved.ID, 1); err != nil || removed != 1 {
 		t.Fatalf("RewindSession = %d, error=%v", removed, err)
 	}
-	oldEvents, err := client.sessions.RuntimeEventsAfter(context.Background(), saved.ID, 0, 10)
+	oldEvents, err := client.events.RuntimeEventsAfter(context.Background(), saved.ID, 0, 10)
 	if err != nil || len(oldEvents) != 1 {
 		t.Fatalf("events after rewind = %#v, error=%v", oldEvents, err)
 	}
@@ -118,11 +118,11 @@ func TestRuntimeEventsSurviveRewindButForksStartWithoutRuntimeState(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued, err := client.sessions.QueuedTurns(context.Background(), fork.ID)
+	queued, err := client.turns.QueuedTurns(context.Background(), fork.ID)
 	if err != nil || len(queued) != 0 {
 		t.Fatalf("fork queue = %#v, error=%v", queued, err)
 	}
-	cursor, err := client.sessions.LatestRuntimeEventCursor(context.Background(), fork.ID)
+	cursor, err := client.events.LatestRuntimeEventCursor(context.Background(), fork.ID)
 	if err != nil || cursor != 0 {
 		t.Fatalf("fork event cursor = %d, error=%v", cursor, err)
 	}

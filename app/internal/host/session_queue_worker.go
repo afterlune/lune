@@ -60,7 +60,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		if state, ok := c.StateForSession(sessionID); ok && state.Status == TaskRunning {
 			return
 		}
-		queued, err := c.sessions.QueuedTurns(context.Background(), sessionID)
+		queued, err := c.turns.QueuedTurns(context.Background(), sessionID)
 		if err != nil {
 			return
 		}
@@ -133,7 +133,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			if err := c.enqueueAnsweredApproval(ctx, sessionID); err != nil {
 				return err
 			}
-			queued, listErr := c.sessions.QueuedTurns(ctx, sessionID)
+			queued, listErr := c.turns.QueuedTurns(ctx, sessionID)
 			if listErr != nil {
 				return listErr
 			}
@@ -152,7 +152,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			c.queue.mutation.Unlock()
 			return nil
 		}
-		queued, claimed, err := c.sessions.ClaimNextQueuedTurn(ctx, sessionID)
+		queued, claimed, err := c.turns.ClaimNextQueuedTurn(ctx, sessionID)
 		c.mu.RUnlock()
 		c.queue.mutation.Unlock()
 		if err != nil {
@@ -167,7 +167,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		c.mu.RUnlock()
 		if closing {
 			c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.New("core is closing")})
-			return c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
+			return c.turns.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		}
 		request, decodeErr := decodeStoredTurnRequest(queued.Request)
 		if decodeErr != nil {
@@ -204,7 +204,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		if preserve && !interrupted && (len(outcome.History) == 0 || outcome.Status == TaskPaused) {
 			persistErr = c.preserveStoppedTurn(ctx, queued, outcome)
 		} else if closing && !preserve && len(outcome.History) == 0 {
-			persistErr = c.sessions.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
+			persistErr = c.turns.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		} else {
 			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			persistErr = c.commitRunOutcome(persistCtx, queued, outcome)
@@ -252,7 +252,7 @@ func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTur
 	cp, err := c.checkpoints.CheckpointForSession(ctx, queued.SessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		// Shutdown can preempt the initial checkpoint before any callback.
-		return c.sessions.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
+		return c.turns.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
 	}
 	if err != nil {
 		return err
@@ -272,7 +272,7 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 		err = errors.New("queued task failed without an error")
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskFailed, Err: errorString(err)}
-	if _, persistErr := c.sessions.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+	if _, persistErr := c.turns.CompleteQueuedTurn(ctx, storage.TurnCompletion{
 		SessionID:   queued.SessionID,
 		QueueID:     queued.QueueID,
 		ExecutionID: queued.ExecutionID,

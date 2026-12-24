@@ -116,7 +116,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	}
 	defer func() {
 		c.endTask(sessionID, taskID, nil)
-		if queued, err := c.sessions.QueuedTurns(context.Background(), sessionID); err == nil && len(queued) > 0 {
+		if queued, err := c.turns.QueuedTurns(context.Background(), sessionID); err == nil && len(queued) > 0 {
 			c.scheduleQueueDrain(sessionID)
 		}
 	}()

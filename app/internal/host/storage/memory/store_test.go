@@ -488,24 +488,13 @@ func TestCompleteQueuedTurnRejectsMismatchedOrMissingTurn(t *testing.T) {
 	}
 	assertNoSideEffects("discard active via CompleteQueuedTurn", "e1")
 
-	// DiscardQueuedTurn must reject active turn and mismatched executionID without side effects.
-	if deleted, _, err := s.DiscardQueuedTurn(ctx, "s1", "q1", "e1", "discarded", json.RawMessage(`{"kind":"bad"}`)); err != nil || deleted {
-		t.Fatalf("DiscardQueuedTurn active = (%t, %v), want (false, nil)", deleted, err)
-	}
-	assertNoSideEffects("DiscardQueuedTurn active", "e1")
-	if deleted, _, err := s.DiscardQueuedTurn(ctx, "s1", "q1", "wrong-exec", "discarded", json.RawMessage(`{"kind":"bad"}`)); err != nil || deleted {
-		t.Fatalf("DiscardQueuedTurn mismatched = (%t, %v), want (false, nil)", deleted, err)
-	}
-	assertNoSideEffects("DiscardQueuedTurn mismatched", "wrong-exec")
-
-	// Transition to paused, then DiscardQueuedTurn with mismatched executionID still fails.
 	if err := s.SetQueuedTurnStatus(ctx, "s1", "q1", storage.QueuedTurnPaused); err != nil {
 		t.Fatal(err)
 	}
-	if deleted, _, err := s.DiscardQueuedTurn(ctx, "s1", "q1", "wrong-exec", "discarded", json.RawMessage(`{"kind":"bad"}`)); err != nil || deleted {
-		t.Fatalf("DiscardQueuedTurn paused mismatched = (%t, %v), want (false, nil)", deleted, err)
+	if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: "s1", QueueID: "q1", ExecutionID: "wrong-exec", Status: "discarded", Event: json.RawMessage("{}")}); err == nil {
+		t.Fatal("discard accepted wrong execution")
 	}
-	assertNoSideEffects("DiscardQueuedTurn paused mismatched", "wrong-exec")
+	assertNoSideEffects("discard paused mismatched", "wrong-exec")
 
 	// status="discarded" on a paused turn succeeds.
 	if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{

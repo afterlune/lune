@@ -14,7 +14,7 @@ func (r *SessionRuntime) RecentRuntimeEvents(ctx context.Context, limit int) ([]
 	if r == nil || r.core == nil || ctx == nil || limit <= 0 || limit > 2000 {
 		return nil, errors.New("session runtime, context, and a limit from 1 to 2000 are required")
 	}
-	latest, err := r.core.sessions.LatestRuntimeEventCursor(ctx, r.sessionID)
+	latest, err := r.core.events.LatestRuntimeEventCursor(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -22,10 +22,10 @@ func (r *SessionRuntime) RecentRuntimeEvents(ctx context.Context, limit int) ([]
 	if after < 0 {
 		after = 0
 	}
-	return readEvents(ctx, r.core.sessions, r.sessionID, after, limit)
+	return readEvents(ctx, r.core.events, r.sessionID, after, limit)
 }
 
-func readEvents(ctx context.Context, store storage.EventStore, id string, after int64, limit int) ([]Event, error) {
+func readEvents(ctx context.Context, store storage.EventReader, id string, after int64, limit int) ([]Event, error) {
 	stored, err := store.RuntimeEventsAfter(ctx, id, after, limit)
 	if err != nil {
 		return nil, err
@@ -80,7 +80,7 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 				return
 			}
 			changed := hub.changeChannel()
-			events, err := readEvents(ctx, r.core.sessions, r.sessionID, cursor, 200)
+			events, err := readEvents(ctx, r.core.events, r.sessionID, cursor, 200)
 			if err != nil {
 				select {
 				case output <- Event{Kind: EventRuntimeStreamFailed, SessionID: r.sessionID, Err: err.Error()}:

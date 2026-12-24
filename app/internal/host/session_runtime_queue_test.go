@@ -132,7 +132,7 @@ func TestSessionRuntimeSteerInputInjectsAfterToolRoundWithoutStartingTurn(t *tes
 		}
 		t.Fatalf("model requests did not resume with the steered input: requests=%d latest_user_input=%q", len(provider.seenRequests), latest)
 	}
-	records, err := client.sessions.RuntimeEventsAfter(context.Background(), saved.ID, 0, 100)
+	records, err := client.events.RuntimeEventsAfter(context.Background(), saved.ID, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestSessionRuntimeQueueInputIsFIFOAndSubmissionContextOnlyControlsAdmission
 	provider.release <- struct{}{}
 	waitQueueLength(t, runtime, 0)
 
-	stored, err := client.sessions.RuntimeEventsAfter(context.Background(), saved.ID, 0, 100)
+	stored, err := client.events.RuntimeEventsAfter(context.Background(), saved.ID, 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -362,7 +362,7 @@ func TestSessionRuntimeReplacesQueuedTurnAndCancelsLaterTurns(t *testing.T) {
 	if len(cancelled) != 1 || cancelled[0] != third.ExecutionID {
 		t.Fatalf("cancelled execution IDs = %v, want only later turn %q", cancelled, third.ExecutionID)
 	}
-	stored, found, err := client.sessions.QueuedTurnByExecutionID(context.Background(), saved.ID, second.ExecutionID)
+	stored, found, err := client.turns.QueuedTurnByExecutionID(context.Background(), saved.ID, second.ExecutionID)
 	if err != nil || !found {
 		t.Fatalf("load replaced queued turn: found=%v error=%v", found, err)
 	}
@@ -625,7 +625,7 @@ func TestOpenSessionRuntimeStartsPersistedUnpausedQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := client.sessions.EnqueueTurn(context.Background(), storage.QueuedTurn{
+	if _, _, err := client.turns.EnqueueTurn(context.Background(), storage.QueuedTurn{
 		SessionID: saved.ID, QueueID: "persisted-queue", ExecutionID: "persisted-execution", Request: request,
 	}, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: saved.ID, QueueID: "persisted-queue", ExecutionID: "persisted-execution", Status: TaskQueued})); err != nil {
 		t.Fatal(err)

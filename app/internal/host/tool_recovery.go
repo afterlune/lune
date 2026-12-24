@@ -81,7 +81,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	if !json.Valid(arguments) {
 		arguments = json.RawMessage("null")
 	}
-	record, created, err := c.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
+	record, created, err := c.invocations.StartToolInvocation(ctx, storage.ToolInvocation{
 		RunID: identity.RunID, InvocationID: identity.InvocationID, SessionID: identity.SessionID,
 		ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, CallID: call.CallID, Name: call.Name, Arguments: arguments,
 	})
@@ -93,7 +93,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		if err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
-		return runAndSaveToolCall(attemptCtx, c.sessions, record, execute)
+		return runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
 	}
 	switch record.Status {
 	case storage.ToolInvocationCompleted, storage.ToolInvocationSkipped, storage.ToolInvocationResolved:
@@ -114,21 +114,21 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 			// Older releases allowed every unknown call to be marked for retry.
 			// Reopen those records so the host can make the safe choice instead of
 			// leaving a permanently non-executable retry outside recovery.
-			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+			if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 				return model.InputFunctionCallOutput{}, err
 			}
 			record.Status = storage.ToolInvocationUnknown
 			c.emitToolRecoveryRequired(ctx, identity, record)
 			return model.InputFunctionCallOutput{}, fmt.Errorf("%w: tool %q is neither read-only nor declared idempotent", ErrToolRecoveryRetryNotAllowed, call.Name)
 		}
-		if err := c.sessions.ClaimToolInvocationRetry(ctx, record.RunID, record.InvocationID); err != nil {
+		if err := c.invocations.ClaimToolInvocationRetry(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
 		attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
 		if err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
-		return runAndSaveToolCall(attemptCtx, c.sessions, record, execute)
+		return runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
 	case storage.ToolInvocationRunning:
 		if link, err := c.runningChild(ctx, record); err != nil {
 			return model.InputFunctionCallOutput{}, err
@@ -137,9 +137,9 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 			if err != nil {
 				return model.InputFunctionCallOutput{}, err
 			}
-			return runAndSaveToolCall(attemptCtx, c.sessions, record, execute)
+			return runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
 		}
-		if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+		if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
 		record.Status = storage.ToolInvocationUnknown
@@ -153,7 +153,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	}
 }
 
-func runAndSaveToolCall(ctx context.Context, store storage.InvocationStore, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+func runAndSaveToolCall(ctx context.Context, store storage.InvocationOutputStore, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
 	output, execErr := execute(ctx)
 	if execErr != nil {
 		var suspendErr *publictool.SuspendError
@@ -196,7 +196,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 	if c == nil || ctx == nil || sessionID == "" || invocationID == "" {
 		return errors.New("core, context, session id, and invocation id are required")
 	}
-	record, err := c.sessions.GetToolInvocationForSession(ctx, sessionID, invocationID)
+	record, err := c.invocations.GetToolInvocationForSession(ctx, sessionID, invocationID)
 	if errors.Is(err, storage.ErrNotFound) {
 		requests, lookupErr := c.pendingToolRecoveries(ctx, sessionID)
 		if lookupErr != nil {
@@ -248,7 +248,7 @@ func (c *Core) resolveToolRecovery(ctx context.Context, sessionID, invocationID 
 		}
 		resolution = storage.ToolInvocationRetry
 	}
-	return c.sessions.ResolveToolInvocation(ctx, sessionID, record.RunID, invocationID, resolution, output)
+	return c.invocations.ResolveToolInvocation(ctx, sessionID, record.RunID, invocationID, resolution, output)
 }
 
 func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]ToolRecoveryRequest, error) {
@@ -266,7 +266,7 @@ func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]T
 // delegate with a durable link can be joined, but its writes still need an
 // explicit decision if their receipts are missing.
 func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, agentID string) ([]ToolRecoveryRequest, error) {
-	invocations, err := c.sessions.PendingToolInvocations(ctx, sessionID, executionID)
+	invocations, err := c.invocations.PendingToolInvocations(ctx, sessionID, executionID)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +283,7 @@ func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, 
 			continue
 		}
 		if record.Status == storage.ToolInvocationRunning {
-			if err := c.sessions.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
+			if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 				return nil, err
 			}
 		}

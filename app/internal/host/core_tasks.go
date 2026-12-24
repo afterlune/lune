@@ -227,7 +227,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 		c.mu.Unlock()
 		return fmt.Errorf("approval request %q is no longer pending in this session", id)
 	}
-	_, err = c.sessions.AdmitToolApproval(ctx, sessionID, c.workspace, target.ExecutionID, input, mutate)
+	_, err = c.replies.AdmitToolApproval(ctx, sessionID, c.workspace, target.ExecutionID, input, mutate)
 	c.mu.Unlock()
 	if err != nil {
 		return err
@@ -254,7 +254,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		return "", errors.Join(context.Canceled, errExecutionInterrupted)
 	}
 	if queueID == "" {
-		queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+		queued, err := c.turns.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			c.mu.Unlock()
 			return "", err
@@ -347,7 +347,7 @@ func (c *Core) finishTaskState(sessionID string, status TaskStatus, err error) {
 			if failureErr != nil {
 				return 0, failureErr
 			}
-			return c.sessions.PauseQueuedTurnWithReason(ctx, sessionID, state.QueueID, state.ExecutionID, string(TaskPaused), string(event.BudgetReason), payload, modelFailure)
+			return c.turns.PauseQueuedTurn(ctx, sessionID, state.QueueID, state.ExecutionID, string(event.BudgetReason), payload, modelFailure)
 		})
 		if persistErr != nil {
 			c.logger.Warn("persist paused queued task", "error", persistErr)

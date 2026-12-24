@@ -176,7 +176,7 @@ func (c *Core) emitWithContext(ctx context.Context, event Event) {
 		c.logger.Warn("encode runtime event", "error", err)
 		return
 	}
-	if _, err := c.sessions.AppendRuntimeEvent(context.WithoutCancel(ctx), event.SessionID, encoded); err != nil {
+	if _, err := c.events.AppendRuntimeEvent(context.WithoutCancel(ctx), event.SessionID, encoded); err != nil {
 		c.logger.Warn("persist runtime event", "error", err, "kind", event.Kind)
 		return
 	}

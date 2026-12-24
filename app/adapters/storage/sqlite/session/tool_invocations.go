@@ -219,13 +219,3 @@ func (s *Store) ResolveToolInvocation(ctx context.Context, sessionID, runID, inv
 	}
 	return nil
 }
-
-func (s *Store) DeleteToolInvocationsForSession(ctx context.Context, sessionID string) error {
-	if s == nil || s.db == nil || sessionID == "" {
-		return nil
-	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM tool_invocations WHERE session_id = ?`, sessionID); err != nil {
-		return fmt.Errorf("delete tool invocations for session %q: %w", sessionID, err)
-	}
-	return nil
-}

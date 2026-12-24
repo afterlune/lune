@@ -191,7 +191,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
 	}
 	admittedRunDone := c.tasks.runDone(target.ExecutionID)
-	inserted, err := c.sessions.PutResumeInput(ctx, sessionID, input)
+	inserted, err := c.replies.PutResumeInput(ctx, sessionID, input)
 	c.mu.Unlock()
 	if err != nil {
 		return err

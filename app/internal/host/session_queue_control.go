@@ -39,7 +39,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		}
 		return false, nil
 	}
-	queued, found, err := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, executionID)
+	queued, found, err := c.turns.QueuedTurnByExecutionID(ctx, sessionID, executionID)
 	if err != nil || !found {
 		c.mu.Unlock()
 		return false, err
@@ -54,7 +54,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 	c.tasks.execution(executionID).interrupted = true
 	c.mu.Unlock()
 	event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: queued.QueueID, ExecutionID: executionID, Status: TaskCancelled, Err: "interrupted before the turn started"}
-	_, deleted, err := c.sessions.CancelQueuedTurn(ctx, sessionID, executionID, string(TaskCancelled), func(storage.QueuedTurn) json.RawMessage {
+	_, deleted, err := c.turns.CancelQueuedTurn(ctx, sessionID, executionID, string(TaskCancelled), func(storage.QueuedTurn) json.RawMessage {
 		return mustMarshalEvent(event)
 	})
 	if err == nil && deleted {
@@ -76,7 +76,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		}
 		return false, nil
 	}
-	current, exists, lookupErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, executionID)
+	current, exists, lookupErr := c.turns.QueuedTurnByExecutionID(ctx, sessionID, executionID)
 	if lookupErr == nil && exists && current.Status == storage.QueuedTurnActive {
 		return c.interruptClaimedLocked(ctx, sessionID, executionID)
 	}
@@ -164,7 +164,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 	if c.tasks.running(sessionID) {
 		return false, errors.New("cannot discard a task while another task is running")
 	}
-	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queued, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return false, err
 	}
@@ -218,7 +218,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		turn.RunID, turn.Revision = cp.State.RunID, cp.Revision
 	}
 	turn.Event = mustMarshalEvent(Event{Kind: EventTaskDiscarded, SessionID: sessionID, QueueID: turn.QueueID, ExecutionID: discardedExecutionID, Status: TaskDiscarded})
-	if _, err := c.sessions.CompleteQueuedTurn(ctx, turn); err != nil {
+	if _, err := c.turns.CompleteQueuedTurn(ctx, turn); err != nil {
 		return false, err
 	}
 	c.notifyEventHub(sessionID)
@@ -289,7 +289,7 @@ func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskRes
 		return TaskResult{}, err
 	}
 	defer runtime.Close(context.Background())
-	cursor, err := c.sessions.LatestRuntimeEventCursor(ctx, request.SessionID)
+	cursor, err := c.events.LatestRuntimeEventCursor(ctx, request.SessionID)
 	if err != nil {
 		return TaskResult{}, err
 	}

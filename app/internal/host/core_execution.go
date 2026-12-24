@@ -30,7 +30,7 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 		return TaskResult{}, err
 	}
 	defer runtime.Close(context.Background())
-	cursor, err := c.sessions.LatestRuntimeEventCursor(ctx, sessionID)
+	cursor, err := c.events.LatestRuntimeEventCursor(ctx, sessionID)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -146,10 +146,10 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			return failedRun(errors.New("subagent root execution is not running"))
 		}
 		budgetID = link.RootExecutionID
-	} else if err := c.sessions.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
+	} else if err := c.budgets.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
 		return failedRun(err)
 	}
-	ctx = WithTokenBudget(ctx, &executionTokenBudget{store: c.sessions, executionID: budgetID})
+	ctx = WithTokenBudget(ctx, &executionTokenBudget{store: c.budgets, executionID: budgetID})
 	if !resume {
 		if err := c.resetTaskUsage(ctx, sessionID); err != nil {
 			return failedRun(err)
@@ -179,7 +179,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			observe.String("session_id", sessionID),
 			observe.String("execution_id", taskOptions.ExecutionID),
 		)
-		err = c.sessions.DeleteResumeInputs(runCtx, sessionID, taskRuntime.RunID())
+		err = c.replies.DeleteResumeInputs(runCtx, sessionID, taskRuntime.RunID())
 		if err == nil {
 			response, err = taskRuntime.Respond(runCtx, input)
 		}

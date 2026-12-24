@@ -160,6 +160,12 @@ type Core struct {
 
 	checkpoints         checkpointReader
 	sessions            storage.SessionData
+	documents           storage.DocumentStore
+	events              storage.EventStore
+	budgets             storage.TokenBudgetStore
+	invocations         storage.InvocationStore
+	replies             storage.ResumeStore
+	turns               storage.TurnStore
 	ownSessions         bool
 	leaseGuard          storage.LeaseGuard
 	compactor           ContextCompactor
@@ -343,6 +349,12 @@ func New(config Config) (_ *Core, err error) {
 		registry:                  registry,
 		checkpoints:               checkpoints,
 		sessions:                  sessions,
+		documents:                 sessions,
+		events:                    sessions,
+		budgets:                   sessions,
+		invocations:               sessions,
+		replies:                   sessions,
+		turns:                     sessions,
 		ownSessions:               ownSessions,
 		leaseGuard:                leaseGuard,
 		compactor:                 compactor,
@@ -470,7 +482,7 @@ func (c *Core) DocumentStore() storage.DocumentStore {
 	if c == nil {
 		return nil
 	}
-	return c.sessions
+	return c.documents
 }
 
 // NotifySessionEvents wakes live event subscribers after an extension commits
@@ -487,7 +499,7 @@ func (c *Core) TurnResult(ctx context.Context, sessionID, executionID string) (s
 	if c == nil || ctx == nil || sessionID == "" || executionID == "" {
 		return storage.TurnResult{}, false, errors.New("core, context, session id, and execution id are required")
 	}
-	return c.sessions.TurnResult(ctx, sessionID, executionID)
+	return c.turns.TurnResult(ctx, sessionID, executionID)
 }
 
 // RuntimeEventsAfter reads durable runtime events after cursor for sessionID.
@@ -495,7 +507,7 @@ func (c *Core) RuntimeEventsAfter(ctx context.Context, sessionID string, cursor 
 	if c == nil || ctx == nil || sessionID == "" {
 		return nil, errors.New("core, context, and session id are required")
 	}
-	return c.sessions.RuntimeEventsAfter(ctx, sessionID, cursor, limit)
+	return c.events.RuntimeEventsAfter(ctx, sessionID, cursor, limit)
 }
 
 // QueuedTurns lists queued turns for sessionID.
@@ -503,7 +515,7 @@ func (c *Core) QueuedTurns(ctx context.Context, sessionID string) ([]storage.Que
 	if c == nil || ctx == nil || sessionID == "" {
 		return nil, errors.New("core, context, and session id are required")
 	}
-	return c.sessions.QueuedTurns(ctx, sessionID)
+	return c.turns.QueuedTurns(ctx, sessionID)
 }
 
 // IsSessionRunning reports whether sessionID currently has an active running execution.

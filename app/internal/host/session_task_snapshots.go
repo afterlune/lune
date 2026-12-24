@@ -22,7 +22,7 @@ func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnaps
 	if c == nil || ctx == nil {
 		return nil, errors.New("core and context are required")
 	}
-	return listTaskSnapshots(ctx, c.sessions, c.workspace, c.StateForSession, c.hasPending)
+	return listTaskSnapshots(ctx, c.turns, c.workspace, c.StateForSession, c.hasPending)
 }
 
 func listTaskSnapshots(ctx context.Context, store storage.TaskSnapshotReader, workspace string, current func(string) (TaskState, bool), pendingTask func(context.Context, string) (bool, error)) ([]SessionTaskSnapshot, error) {

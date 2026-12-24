@@ -412,13 +412,9 @@ func (s *Store) SetQueuedTurnWithEvent(ctx context.Context, sessionID, queueID, 
 
 // PauseQueuedTurn stores the resumable state and the observable paused result
 // together. Recovering the turn clears this result before it is queued again.
-func (s *Store) PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (int64, error) {
-	return s.PauseQueuedTurnWithReason(ctx, sessionID, queueID, executionID, status, "", event, nil)
-}
-
-func (s *Store) PauseQueuedTurnWithReason(ctx context.Context, sessionID, queueID, executionID, status, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
-	if s == nil || s.db == nil || sessionID == "" || queueID == "" || executionID == "" || status == "" || !json.Valid(event) {
-		return 0, errors.New("session store, turn identity, status, and valid event JSON are required")
+func (s *Store) PauseQueuedTurn(ctx context.Context, sessionID, queueID, executionID, budgetReason string, event, modelFailure json.RawMessage) (int64, error) {
+	if s == nil || s.db == nil || sessionID == "" || queueID == "" || executionID == "" || !json.Valid(event) {
+		return 0, errors.New("session store, turn identity, and valid event JSON are required")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -437,7 +433,7 @@ func (s *Store) PauseQueuedTurnWithReason(ctx context.Context, sessionID, queueI
 	if updated == 0 {
 		return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
 	}
-	if err := upsertTurnResultTx(ctx, tx, sessionID, executionID, status, nil, time.Now(), budgetReason); err != nil {
+	if err := upsertTurnResultTx(ctx, tx, sessionID, executionID, QueuedTurnPaused, nil, time.Now(), budgetReason); err != nil {
 		return 0, err
 	}
 	if len(modelFailure) > 0 {
@@ -589,39 +585,6 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 		return 0, fmt.Errorf("commit turn completion: %w", err)
 	}
 	return cursor, nil
-}
-
-func (s *Store) DiscardQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, event json.RawMessage) (bool, int64, error) {
-	if s == nil || s.db == nil || sessionID == "" || queueID == "" || executionID == "" || status == "" || !json.Valid(event) {
-		return false, 0, errors.New("session store, turn identity, status, and valid event JSON are required")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, 0, fmt.Errorf("begin queued turn discard: %w", err)
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ? AND queue_id = ? AND execution_id = ? AND status = ?`, sessionID, queueID, executionID, QueuedTurnPaused)
-	if err != nil {
-		return false, 0, fmt.Errorf("discard paused turn: %w", err)
-	}
-	deleted, err := result.RowsAffected()
-	if err != nil {
-		return false, 0, fmt.Errorf("check paused turn discard: %w", err)
-	}
-	if deleted == 0 {
-		return false, 0, nil
-	}
-	if err := upsertTurnResultTx(ctx, tx, sessionID, executionID, status, nil, time.Now()); err != nil {
-		return false, 0, err
-	}
-	cursor, err := appendRuntimeEventTx(ctx, tx, sessionID, event, time.Now())
-	if err != nil {
-		return false, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, 0, fmt.Errorf("commit paused turn discard: %w", err)
-	}
-	return true, cursor, nil
 }
 
 func (s *Store) SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error) {

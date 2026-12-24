@@ -186,7 +186,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		return errors.New("cannot delete a session while its task is running")
 	}
 	if c.queue.draining[sessionID] {
-		queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+		queued, err := c.turns.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return err
 		}
@@ -202,7 +202,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 	} else if saved.Delegation != nil {
 		return errManagedChild
 	}
-	queuedTurns, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queuedTurns, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -323,7 +323,7 @@ func (c *Core) requireIdleHistoryLocked(ctx context.Context, sessionID string) e
 	if c.tasks.running(sessionID) {
 		return errors.New("cannot change history for a session while its task is running")
 	}
-	queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queued, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -401,12 +401,6 @@ func (c *Core) removeSessionData(ctx context.Context, sessionID string) error {
 	parentID := c.checkpoints.CheckpointID(sessionID)
 	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return fmt.Errorf("delete task checkpoint for session %q: %w", sessionID, err)
-	}
-	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
-		return err
-	}
-	if err := c.sessions.DeleteResumeInputs(ctx, sessionID, parentID); err != nil {
-		return err
 	}
 	deleted, err := c.sessions.Delete(ctx, sessionID, c.workspace)
 	if err != nil {

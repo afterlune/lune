@@ -15,7 +15,7 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 	if !ok {
 		state = TaskState{SessionID: r.sessionID, Status: TaskIdle}
 	}
-	queued, err := r.core.sessions.QueuedTurns(ctx, r.sessionID)
+	queued, err := r.core.turns.QueuedTurns(ctx, r.sessionID)
 	if err != nil {
 		return RuntimeState{}, err
 	}

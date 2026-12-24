@@ -100,7 +100,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if pending.ExecutionID == "" || pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
 		return Session{}, errors.New("session does not contain a forkable paused task")
 	}
-	queuedTurns, err := c.sessions.QueuedTurns(ctx, sessionID)
+	queuedTurns, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -146,12 +146,6 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	defer forkLease.Close()
 	newRunID := c.checkpoints.CheckpointID(forkedSession.ID)
 	rollback := func(cause error) (Session, error) {
-		cause = errors.Join(cause, c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(ctx), newExecutionID))
-		if deleteErr := c.checkpoints.Delete(context.WithoutCancel(ctx), newRunID); deleteErr != nil && !errors.Is(deleteErr, storage.ErrNotFound) {
-			cause = errors.Join(cause, deleteErr)
-		}
-		cause = errors.Join(cause, c.sessions.DeleteToolInvocationsForSession(context.WithoutCancel(ctx), forkedSession.ID))
-		cause = errors.Join(cause, c.sessions.DeleteResumeInputs(context.WithoutCancel(ctx), forkedSession.ID, newRunID))
 		if _, deleteErr := c.sessions.Delete(context.WithoutCancel(ctx), forkedSession.ID, c.workspace); deleteErr != nil {
 			cause = errors.Join(cause, deleteErr)
 		}
@@ -173,11 +167,11 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err := c.checkpoints.Create(ctx, forkedCheckpoint); err != nil {
 		return rollback(fmt.Errorf("save forked task checkpoint: %w", err))
 	}
-	if err := c.sessions.SetExecutionTokenBudget(ctx, forkedSession.ID, newExecutionID, pending.Execution.TokenBudget); err != nil {
+	if err := c.budgets.SetExecutionTokenBudget(ctx, forkedSession.ID, newExecutionID, pending.Execution.TokenBudget); err != nil {
 		return rollback(fmt.Errorf("initialize forked task token budget: %w", err))
 	}
 	var budgetReason string
-	result, found, resultErr := c.sessions.TurnResult(ctx, sessionID, pending.ExecutionID)
+	result, found, resultErr := c.turns.TurnResult(ctx, sessionID, pending.ExecutionID)
 	if resultErr != nil {
 		return rollback(fmt.Errorf("read paused turn result: %w", resultErr))
 	}
@@ -186,7 +180,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: forkedSession.ID, QueueID: newQueueID, ExecutionID: newExecutionID,
 		Status: TaskPaused, BudgetReason: BudgetReason(budgetReason)}
-	if err := c.sessions.ForkPausedTask(ctx, sessionID, sourceRunID, pending.ExecutionID, forkedSession.ID, newRunID,
+	if err := c.turns.ForkPausedTask(ctx, sessionID, sourceRunID, pending.ExecutionID, forkedSession.ID, newRunID,
 		newExecutionID, newQueueID, externalWaitID, requestJSON, mustMarshalEvent(event)); err != nil {
 		return rollback(fmt.Errorf("copy paused task receipts: %w", err))
 	}

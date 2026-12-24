@@ -38,7 +38,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	}
 	submissionID, digest := request.SubmissionID, request.SubmissionDigest
 	if submissionID != "" {
-		saved, found, err := c.sessions.TurnSubmission(ctx, sessionID, submissionID, digest)
+		saved, found, err := c.turns.TurnSubmission(ctx, sessionID, submissionID, digest)
 		if err != nil {
 			return TurnSubmission{}, nil, err
 		}
@@ -178,7 +178,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if mode == SteerInput {
 		steeringParentID = c.tasks.steering[sessionID]
 		if steeringParentID == "" {
-			if activeQueued, queueErr := c.sessions.QueuedTurns(ctx, sessionID); queueErr == nil {
+			if activeQueued, queueErr := c.turns.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
 					if x := c.tasks.executions[item.ExecutionID]; item.Status == storage.QueuedTurnActive && (x == nil || !x.finishing) {
 						steeringParentID = item.ExecutionID
@@ -208,7 +208,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 			unlock()
 			return TurnSubmission{}, nil, ErrTaskPaused
 		}
-		queued, queueErr := c.sessions.QueuedTurns(ctx, sessionID)
+		queued, queueErr := c.turns.QueuedTurns(ctx, sessionID)
 		if queueErr != nil {
 			unlock()
 			return TurnSubmission{}, nil, queueErr
@@ -231,17 +231,17 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	var duplicateResult []byte
 	var duplicate bool
 	if len(opts.replacementHistory) > 0 {
-		queued, _, duplicateResult, duplicate, err = c.sessions.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, opts.expectedHistoryDigest, opts.replacementHistory, func(saved storage.QueuedTurn) ([]byte, error) {
+		queued, _, duplicateResult, duplicate, err = c.turns.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, opts.expectedHistoryDigest, opts.replacementHistory, func(saved storage.QueuedTurn) ([]byte, error) {
 			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position, ReplacedUserTurns: opts.replacedUserTurns})
 		})
 	} else if submissionID == "" {
-		queued, _, err = c.sessions.EnqueueTurn(ctx, queuedTurn, event)
+		queued, _, err = c.turns.EnqueueTurn(ctx, queuedTurn, event)
 	} else if len(analysisJSON) > 0 {
-		queued, _, duplicateResult, duplicate, err = c.sessions.EnqueueTurnIdempotentWithAnalysis(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
+		queued, _, duplicateResult, duplicate, err = c.turns.EnqueueTurnIdempotentWithAnalysis(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
 			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position})
 		}, analysisJSON)
 	} else {
-		queued, _, duplicateResult, duplicate, err = c.sessions.EnqueueTurnIdempotent(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
+		queued, _, duplicateResult, duplicate, err = c.turns.EnqueueTurnIdempotent(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
 			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position})
 		})
 	}

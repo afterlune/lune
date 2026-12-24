@@ -229,7 +229,8 @@ func TestExternalWaitSuspendReceiptIsIdempotentAcrossCrashReplay(t *testing.T) {
 }
 
 type suspendFaultStore struct {
-	storage.SessionData
+	storage.InvocationStore
+	storage.ResumeStore
 	failSaveOutput  atomic.Bool
 	failResumeInput atomic.Bool
 }
@@ -238,14 +239,14 @@ func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID,
 	if s.failSaveOutput.Swap(false) {
 		return errors.New("injected save tool output failure")
 	}
-	return s.SessionData.SaveToolInvocationOutput(ctx, runID, invocationID, status, output)
+	return s.InvocationStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output)
 }
 
 func (s *suspendFaultStore) PutResumeInput(ctx context.Context, sessionID string, input storage.ResumeInput) (bool, error) {
 	if s.failResumeInput.Swap(false) {
 		return false, errors.New("injected resume input persistence failure")
 	}
-	return s.SessionData.PutResumeInput(ctx, sessionID, input)
+	return s.ResumeStore.PutResumeInput(ctx, sessionID, input)
 }
 
 func TestExternalWaitFaultInjection(t *testing.T) {
@@ -263,8 +264,8 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
-	faultStore := &suspendFaultStore{SessionData: client.sessions}
-	client.sessions = faultStore
+	faultStore := &suspendFaultStore{InvocationStore: client.invocations, ResumeStore: client.replies}
+	client.invocations, client.replies = faultStore, faultStore
 
 	saved, err := client.CreateSession(context.Background(), nil)
 	if err != nil {
@@ -281,10 +282,10 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 		Name:         "await_ci",
 		Arguments:    json.RawMessage(`{}`),
 	}
-	if _, _, err := client.sessions.StartToolInvocation(context.Background(), rec); err != nil {
+	if _, _, err := client.invocations.StartToolInvocation(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
-	_, saveErr := runAndSaveToolCall(context.Background(), client.sessions, rec, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+	_, saveErr := runAndSaveToolCall(context.Background(), client.invocations, rec, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		return publicmodel.InputFunctionCallOutput{}, &publictool.SuspendError{WaitID: "w-save-fail"}
 	})
 	if !errors.Is(saveErr, ErrToolInvocationPersistence) {

@@ -116,25 +116,3 @@ func (s *Store) SettleExecutionTokens(ctx context.Context, executionID string, r
 	}
 	return errors.New("token reservation was already settled with a different usage value")
 }
-
-// DeleteExecutionTokenBudget removes the budget and its request ledger rows.
-func (s *Store) DeleteExecutionTokenBudget(ctx context.Context, executionID string) error {
-	if s == nil || s.db == nil {
-		return errors.New("session store is not open")
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_token_reservations WHERE execution_id = ?`, executionID); err != nil {
-		return fmt.Errorf("delete execution token reservations: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_token_budgets WHERE execution_id = ?`, executionID); err != nil {
-		return fmt.Errorf("delete execution token budget: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit execution token budget cleanup: %w", err)
-	}
-	return nil
-}

@@ -20,8 +20,8 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: json.RawMessage("{}")}); err != nil {
 				t.Fatal(err)
 			}
-			faults := &faultySessionStore{SessionData: s, CheckpointStore: s}
-			c := &Core{sessions: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: faults}, results: s}}
+			faults := &faultySessionStore{CheckpointStore: s}
+			c := &Core{sessions: s, turns: s, documents: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: faults}, results: s}}
 			id := c.checkpoints.CheckpointID("s")
 			var cp agentloop.Checkpoint
 			cp.State.RunID = id
@@ -35,7 +35,7 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 			if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s", QueueID: "q", ExecutionID: "e", Request: event}, event); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "paused", event); err != nil {
+			if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", event, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: "s", QueueID: "q", ExecutionID: "e", Status: string(status), Event: event}); err != nil {
@@ -101,7 +101,7 @@ func TestTerminalCleanupUsesObservedRevision(t *testing.T) {
 	ctx := t.Context()
 	s := memory.NewSessionStore()
 	defer s.Close()
-	c := &Core{sessions: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: advanceOnDelete{s}}, results: s}}
+	c := &Core{sessions: s, turns: s, documents: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: advanceOnDelete{s}}, results: s}}
 	id := c.checkpoints.CheckpointID("s")
 	if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: json.RawMessage("{}")}); err != nil {
 		t.Fatal(err)

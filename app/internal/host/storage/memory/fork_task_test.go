@@ -17,7 +17,7 @@ func TestForkPausedTaskCreatesPausedTurnWithSourceFailure(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.PauseQueuedTurnWithReason(ctx, "s1", "q1", "e1", "paused", "budget-max-tokens",
+	if _, err := s.PauseQueuedTurn(ctx, "s1", "q1", "e1", "budget-max-tokens",
 		json.RawMessage(`{"kind":"paused"}`), json.RawMessage(`{"message":"model failed"}`)); err != nil {
 		t.Fatal(err)
 	}

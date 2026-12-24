@@ -15,7 +15,9 @@ import (
 // faultySessionStore wraps a real store and fails selected durable writes so a
 // test can prove that a storage outage never becomes duplicated or lost work.
 type faultySessionStore struct {
-	storage.SessionData
+	storage.TurnStore
+	storage.InvocationStore
+	storage.ResumeStore
 	storage.CheckpointStore
 	discardFailures, cleanupFailures atomic.Int32
 	approvalFailures                 atomic.Int32
@@ -26,7 +28,7 @@ func (s *faultySessionStore) CompleteQueuedTurn(ctx context.Context, turn storag
 	if turn.Status == string(TaskDiscarded) && consumeInjectedFailure(&s.discardFailures) {
 		return 0, errors.New("injected discard failure")
 	}
-	return s.SessionData.CompleteQueuedTurn(ctx, turn)
+	return s.TurnStore.CompleteQueuedTurn(ctx, turn)
 }
 
 func (s *faultySessionStore) DeleteCheckpoint(ctx context.Context, id, execution string, revision uint64) error {
@@ -52,14 +54,14 @@ func (s *faultySessionStore) AdmitToolApproval(ctx context.Context, sessionID, w
 	if consumeInjectedFailure(&s.approvalFailures) {
 		return false, errors.New("injected approval persistence failure")
 	}
-	return s.SessionData.AdmitToolApproval(ctx, sessionID, workspace, executionID, input, mutate)
+	return s.ResumeStore.AdmitToolApproval(ctx, sessionID, workspace, executionID, input, mutate)
 }
 
 func (s *faultySessionStore) StartToolInvocation(ctx context.Context, invocation storage.ToolInvocation) (storage.ToolInvocation, bool, error) {
 	if consumeInjectedFailure(&s.toolStartFailures) {
 		return storage.ToolInvocation{}, false, errors.New("injected tool invocation persistence failure")
 	}
-	return s.SessionData.StartToolInvocation(ctx, invocation)
+	return s.InvocationStore.StartToolInvocation(ctx, invocation)
 }
 
 func newFaultyRuntime(t *testing.T, provider publicmodel.Provider, tools ...publictool.Registration) (*Core, *faultySessionStore, Config) {
@@ -74,9 +76,9 @@ func newFaultyRuntime(t *testing.T, provider publicmodel.Provider, tools ...publ
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	// Wrap the durable store the Core already opened so every later write goes
 	// through the fault injector; the Core keeps ownership of the underlying DB.
-	faulty := &faultySessionStore{SessionData: client.sessions, CheckpointStore: client.checkpoints.Store}
+	faulty := &faultySessionStore{TurnStore: client.turns, ResumeStore: client.replies, InvocationStore: client.invocations, CheckpointStore: client.checkpoints.Store}
 	client.checkpoints.Store = faulty
-	client.sessions = faulty
+	client.turns, client.replies, client.invocations = faulty, faulty, faulty
 	return client, faulty, cfg
 }
 

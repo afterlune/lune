@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func TestGoalsDraftsAndTurnResults(t *testing.T) {
@@ -73,10 +75,6 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 	if latest, err := store.LatestRuntimeEventCursor(ctx, saved.ID); err != nil || latest <= 0 {
 		t.Fatalf("LatestRuntimeEventCursor = %d, %v", latest, err)
 	}
-	if err := store.DeleteExecutionTokenBudget(ctx, "exec-1"); err != nil {
-		t.Fatal(err)
-	}
-
 	// FileLocks
 	lockDir := t.TempDir()
 	sl, err := AcquireSessionLock(lockDir, saved.ID)
@@ -115,7 +113,7 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 	if byExec, found, err := store.QueuedTurnByExecutionID(ctx, saved.ID, "ex-1"); err != nil || !found || byExec.QueueID != "q1" {
 		t.Fatalf("QueuedTurnByExecutionID = %#v, %v, %v", byExec, found, err)
 	}
-	if _, err := store.PauseQueuedTurnWithReason(ctx, saved.ID, "q1", "ex-1", "paused", "max_steps", json.RawMessage(`{"type":"paused"}`), nil); err != nil {
+	if _, err := store.PauseQueuedTurn(ctx, saved.ID, "q1", "ex-1", "max_steps", json.RawMessage(`{"type":"paused"}`), nil); err != nil {
 		t.Fatal(err)
 	}
 	forkSnap := Snapshot{ID: "s-fork", Workspace: saved.Workspace, Data: json.RawMessage(`{}`), UpdatedAt: now}
@@ -125,7 +123,7 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 	if err := store.ForkPausedTask(ctx, saved.ID, "r1", "ex-1", forkSnap.ID, "r2", "ex-2", "q2", "", json.RawMessage(`{"text":"hello"}`), json.RawMessage(`{"type":"forked"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.DiscardQueuedTurn(ctx, saved.ID, "q1", "ex-1", "discarded", json.RawMessage(`{"type":"discarded"}`)); err != nil {
+	if _, err := store.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: saved.ID, QueueID: "q1", ExecutionID: "ex-1", Status: "discarded", Event: json.RawMessage(`{"type":"discarded"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err = store.EnqueueTurn(ctx, QueuedTurn{

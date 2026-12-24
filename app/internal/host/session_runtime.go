@@ -328,7 +328,7 @@ func (r *SessionRuntime) ReplaceHistoryAndSubmitTurnWithID(ctx context.Context, 
 	}
 	defer c.queue.mutation.Unlock()
 
-	if savedResult, found, err := c.sessions.TurnSubmission(ctx, r.sessionID, submissionID, digest); err != nil {
+	if savedResult, found, err := c.turns.TurnSubmission(ctx, r.sessionID, submissionID, digest); err != nil {
 		return TurnSubmission{}, err
 	} else if found {
 		var submission TurnSubmission
@@ -380,7 +380,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 	if state.Task.Status == TaskPaused {
 		return nil, ErrTaskPaused
 	}
-	queued, err := c.sessions.QueuedTurns(ctx, r.sessionID)
+	queued, err := c.turns.QueuedTurns(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +403,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 		return nil, errors.New("running task has no execution id")
 	}
 
-	cancelled, err := c.sessions.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
+	cancelled, err := c.turns.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
 		return mustMarshalEvent(Event{
 			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
 			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled because the conversation was edited",
@@ -462,7 +462,7 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 		}
 	}()
 
-	item, found, err := c.sessions.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
+	item, found, err := c.turns.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
 	if err != nil {
 		return err
 	}
@@ -473,7 +473,7 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 		return ErrQueuedTurnStarted
 	}
 
-	_, cancelled, err := c.sessions.CancelQueuedTurn(ctx, r.sessionID, executionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
+	_, cancelled, err := c.turns.CancelQueuedTurn(ctx, r.sessionID, executionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
 		return mustMarshalEvent(Event{
 			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
 			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled by user",
@@ -519,7 +519,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		c.queue.mutation.Unlock()
 		return TurnSubmission{}, nil, ErrTaskPaused
 	}
-	queued, found, err := c.sessions.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
+	queued, found, err := c.turns.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
 	if err != nil {
 		c.queue.mutation.Unlock()
 		return TurnSubmission{}, nil, err
@@ -547,7 +547,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		Kind: EventTaskQueued, SessionID: r.sessionID, QueueID: queued.QueueID,
 		ExecutionID: executionID, Status: TaskQueued,
 	})
-	updated, cancelled, replaced, err := c.sessions.ReplaceQueuedTurnAndCancelAfter(
+	updated, cancelled, replaced, err := c.turns.ReplaceQueuedTurnAndCancelAfter(
 		ctx, r.sessionID, queued.QueueID, executionID, encoded, updatedEvent, string(TaskCancelled),
 		func(item storage.QueuedTurn) json.RawMessage {
 			return mustMarshalEvent(Event{
@@ -591,7 +591,7 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 	r.core.scheduleQueueDrain(r.sessionID)
 	for {
 		changed := hub.changeChannel()
-		stored, found, err := r.core.sessions.TurnResult(ctx, r.sessionID, executionID)
+		stored, found, err := r.core.turns.TurnResult(ctx, r.sessionID, executionID)
 		if err != nil {
 			return TurnResult{}, err
 		}
@@ -621,14 +621,14 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 				BudgetReason: BudgetReason(stored.BudgetReason),
 			}, nil
 		}
-		_, queued, err := r.core.sessions.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
+		_, queued, err := r.core.turns.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
 		if err != nil {
 			return TurnResult{}, err
 		}
 		if !queued {
 			// Completion removes the queue row and creates the result in one
 			// transaction, which may commit between the two reads above.
-			if _, completed, err := r.core.sessions.TurnResult(ctx, r.sessionID, executionID); err != nil {
+			if _, completed, err := r.core.turns.TurnResult(ctx, r.sessionID, executionID); err != nil {
 				return TurnResult{}, err
 			} else if completed {
 				continue
@@ -655,7 +655,7 @@ func (r *SessionRuntime) GetTurnResult(ctx context.Context, executionID string) 
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {
 		return TurnResult{}, false, errors.New("session runtime, context, and execution id are required")
 	}
-	stored, found, err := r.core.sessions.TurnResult(ctx, r.sessionID, executionID)
+	stored, found, err := r.core.turns.TurnResult(ctx, r.sessionID, executionID)
 	if err != nil || !found {
 		return TurnResult{}, found, err
 	}

@@ -58,7 +58,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		t.Fatalf("source question = %#v", sourceQuestion)
 	}
 	answer, _ := json.Marshal(map[string]any{"wait_id": sourceQuestion.ID, "output": "yes"})
-	inserted, err := client.sessions.PutResumeInput(ctx, source.ID, storage.ResumeInput{
+	inserted, err := client.replies.PutResumeInput(ctx, source.ID, storage.ResumeInput{
 		RunID: sourceQuestion.RunID, InvocationID: sourceQuestion.InvocationID, CallID: sourceQuestion.CallID, Payload: answer,
 	})
 	if err != nil || !inserted {
@@ -69,10 +69,10 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		ExecutionID: sourceQuestion.ExecutionID, AgentID: "lead", CallID: "completed-call", Name: "host_echo",
 		Arguments: json.RawMessage(`{}`),
 	}
-	if _, _, err := client.sessions.StartToolInvocation(ctx, invocation); err != nil {
+	if _, _, err := client.invocations.StartToolInvocation(ctx, invocation); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.sessions.SaveToolInvocationOutput(ctx, invocation.RunID, invocation.InvocationID, storage.ToolInvocationCompleted, json.RawMessage(`{"output":"saved"}`)); err != nil {
+	if err := client.invocations.SaveToolInvocationOutput(ctx, invocation.RunID, invocation.InvocationID, storage.ToolInvocationCompleted, json.RawMessage(`{"output":"saved"}`)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -92,11 +92,11 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if forkExecutionID == "" || forkExecutionID == sourceQuestion.ExecutionID {
 		t.Fatalf("fork execution id = %q, source = %q", forkExecutionID, sourceQuestion.ExecutionID)
 	}
-	clonedTool, err := client.sessions.GetToolInvocationForSession(ctx, fork.ID, invocation.InvocationID)
+	clonedTool, err := client.invocations.GetToolInvocationForSession(ctx, fork.ID, invocation.InvocationID)
 	if err != nil || clonedTool.SessionID != fork.ID || clonedTool.ExecutionID != forkExecutionID || clonedTool.Status != storage.ToolInvocationCompleted {
 		t.Fatalf("forked tool receipt = %#v, error=%v", clonedTool, err)
 	}
-	forkInputs, err := client.sessions.ResumeInputs(ctx, fork.ID, forkRunID)
+	forkInputs, err := client.replies.ResumeInputs(ctx, fork.ID, forkRunID)
 	if err != nil || len(forkInputs) != 1 || string(forkInputs[0].Payload) != string(answer) {
 		t.Fatalf("forked continuation receipts = %#v, error=%v", forkInputs, err)
 	}

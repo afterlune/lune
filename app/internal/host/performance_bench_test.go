@@ -18,8 +18,8 @@ func BenchmarkCoreEmitDurableEvent(b *testing.B) {
 	}
 	defer store.Close()
 	core := &Core{
-		sessions: store,
-		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessions: store, events: store,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	event := Event{
 		Kind: EventToolFinished, SessionID: "benchmark-session", TaskID: "benchmark-task",
@@ -41,8 +41,8 @@ func BenchmarkCoreReadPersistedRuntimeEvents(b *testing.B) {
 	}
 	defer store.Close()
 	core := &Core{
-		sessions: store,
-		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		sessions: store, events: store,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	for range 200 {
 		core.emit(Event{Kind: EventTaskStarted, SessionID: "benchmark-session", TaskID: "task"})

@@ -135,7 +135,7 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("completed/incomplete tools executed %d times", calls)
 	}
-	events, err := client.sessions.RuntimeEventsAfter(ctx, saved.ID, 0, 1000)
+	events, err := client.events.RuntimeEventsAfter(ctx, saved.ID, 0, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
