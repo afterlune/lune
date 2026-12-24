@@ -88,7 +88,7 @@ func TruncateOutput(content string, limit OutputLimit, keepTail bool) (string, O
 		if keepTail {
 			line = segments[len(segments)-1]
 		}
-		kept = []string{clipOutputLine(line, limit.MaxBytes)}
+		kept = []string{clipOutputLine(line, limit.MaxBytes, keepTail)}
 		truncation.TruncatedBy = "bytes"
 	}
 
@@ -125,7 +125,7 @@ func clipUTF8(s string, maxBytes int) string {
 	return trimmed
 }
 
-func clipOutputLine(line string, maxBytes int) string {
+func clipOutputLine(line string, maxBytes int, keepTail bool) string {
 	if maxBytes <= 0 {
 		return ""
 	}
@@ -134,9 +134,17 @@ func clipOutputLine(line string, maxBytes int) string {
 	}
 	marker := "\n[line truncated at " + FormatOutputSize(maxBytes) + "]\n"
 	if maxBytes <= len(marker) {
-		return clipUTF8(line, maxBytes)
+		marker = ""
 	}
-	return clipUTF8(line, maxBytes-len(marker)) + marker
+	room := maxBytes - len(marker)
+	if keepTail {
+		start := len(line) - room
+		for start < len(line) && !utf8.RuneStart(line[start]) {
+			start++
+		}
+		return marker + line[start:]
+	}
+	return clipUTF8(line, room) + marker
 }
 
 // Notice formats the truncation header and optional full-output spill path.
@@ -198,23 +206,29 @@ func budgetOutputWithin(ctx context.Context, content string, limit OutputLimit, 
 		OutputLines: len(segments),
 		OutputBytes: len(content),
 	}.Notice(keepTail, spillPath)
-	// JSON strings may expand during encoding. Bound the final representation
-	// while keeping a single spill and whole-line trimming for both formats.
-	bodyBudget := limit.MaxBytes - size(sep) - size(worstNotice)
-	for range 6 {
-		if bodyBudget <= 0 {
-			break
+	// Try the full byte window first. If JSON escaping expands the text,
+	// narrow the window by binary search. A ratio estimate can miss the
+	// entire body when the escapes are clustered at one end.
+	hi := min(len(content), limit.MaxBytes-size(sep)-size(worstNotice))
+	var best string
+	for lo, n := 1, hi; lo <= hi; n = lo + (hi-lo)/2 {
+		text, truncation := TruncateOutput(content, OutputLimit{MaxLines: limit.MaxLines, MaxBytes: n}, keepTail)
+		combined := text + sep + truncation.Notice(keepTail, spillPath)
+		if size(combined) <= limit.MaxBytes {
+			best = combined
+			lo = n + 1
+		} else {
+			hi = n - 1
 		}
-		text, truncation := TruncateOutput(content, OutputLimit{MaxLines: limit.MaxLines, MaxBytes: bodyBudget}, keepTail)
-		notice := truncation.Notice(keepTail, spillPath)
-		combined := text + sep + notice
-		encoded := size(combined)
-		if encoded <= limit.MaxBytes {
-			return combined, true
-		}
-		bodyBudget = min(bodyBudget-1, int(int64(bodyBudget)*int64(limit.MaxBytes)/int64(encoded)))
 	}
-	notice := clipUTF8(worstNotice, limit.MaxBytes)
+	if best != "" {
+		return best, true
+	}
+	notice := "Warning: truncated output"
+	if spillPath != "" {
+		notice += ". Full output: " + spillPath
+	}
+	notice = clipUTF8(notice, limit.MaxBytes)
 	for size(notice) > limit.MaxBytes {
 		notice = clipUTF8(notice, len(notice)/2)
 	}

@@ -69,3 +69,22 @@ func TestCommandModelOutputBudget(t *testing.T) {
 		t.Fatal("lost command controls")
 	}
 }
+
+func TestEscapedCommandLinePreservesRequestedEnd(t *testing.T) {
+	t.Setenv("LUNE_TOOL_OUTPUT_DIR", t.TempDir())
+	line := "开头" + strings.Repeat("a", 20000) + strings.Repeat("<", 8000) + "结尾"
+	for _, tail := range []bool{false, true} {
+		reply, cut, _ := tool.BudgetManagedCommandOutput(t.Context(), tool.CommandOutput{Output: line}, tool.OutputLimit{}, tail)
+		var page tool.CommandOutput
+		if !cut || len(reply) > tool.OutputMaxBytes || json.Unmarshal(reply, &page) != nil {
+			t.Fatal("invalid command output")
+		}
+		want := "开头"
+		if tail {
+			want = "结尾"
+		}
+		if !strings.Contains(page.Output, want) || !strings.Contains(page.Output, "Full output:") || strings.Contains(page.Output, "�") {
+			t.Errorf("missing %s or spill link, retained %d bytes", want, len(page.Output))
+		}
+	}
+}
