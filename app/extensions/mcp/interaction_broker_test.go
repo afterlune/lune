@@ -31,10 +31,15 @@ func TestInteractionBrokerRequestResolveRoundTrip(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var events []emittedEvent
+	emitted := make(chan struct{}, 1)
 	broker := NewInteractionBroker(func(_ context.Context, sessionID, eventType string, payload json.RawMessage) {
 		mu.Lock()
 		events = append(events, emittedEvent{sessionID: sessionID, eventType: eventType, payload: append(json.RawMessage(nil), payload...)})
 		mu.Unlock()
+		select {
+		case emitted <- struct{}{}:
+		default:
+		}
 	})
 	broker.SetSessionAvailable("s1", true)
 
@@ -51,27 +56,34 @@ func TestInteractionBrokerRequestResolveRoundTrip(t *testing.T) {
 		}{resp: resp, err: err}
 	}()
 
-	var req InteractionRequest
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		pending := broker.Pending("s1")
-		if len(pending) == 1 {
-			req = pending[0]
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-emitted:
+	case <-time.After(time.Second):
+		t.Fatal("missing interaction event")
 	}
+	pending := broker.Pending("s1")
+	if len(pending) != 1 {
+		t.Fatalf("pending request count = %d", len(pending))
+	}
+	req := pending[0]
 	if req.ID == "" || req.AgentID != "lead" || req.ServerName != "docs" {
 		t.Fatalf("pending request = %#v", req)
 	}
 	if !strings.Contains(string(req.Request), `"secret":"abc"`) {
 		t.Fatalf("pending request lost payload: %s", req.Request)
 	}
-	mu.Lock()
-	if len(events) != 1 || events[0].eventType != EventInteractionRequired || strings.Contains(string(events[0].payload), "abc") {
-		t.Fatalf("emitted events = %#v", events)
+	safe := req
+	safe.Request = json.RawMessage("null")
+	expected, err := json.Marshal(safe)
+	if err != nil {
+		t.Fatal(err)
 	}
+	mu.Lock()
+	valid := len(events) == 1 && events[0].sessionID == "s1" && events[0].eventType == EventInteractionRequired && string(events[0].payload) == string(expected)
 	mu.Unlock()
+	if !valid {
+		t.Fatal("expected one redacted interaction_required event for s1")
+	}
 
 	if err := broker.Resolve("other", req.ID, json.RawMessage(`{"action":"accept"}`)); err == nil {
 		t.Fatal("resolved interaction from wrong session")
