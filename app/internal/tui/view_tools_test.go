@@ -558,3 +558,38 @@ func TestMidTurnNarrationAndReasoningContainedInSingleRound(t *testing.T) {
 		t.Fatal("final assistant conclusion must stay outside the round")
 	}
 }
+
+func TestManagedCommandHistoryWithoutEchoedCommand(t *testing.T) {
+	var history []map[string]any
+	exit := 1
+	for i, name := range []string{"command", "command_status", "command_stop"} {
+		args := `{"command_id":"job"}`
+		info := publictool.CommandInfo{ID: "job", Command: "echo sample", Background: true, Status: publictool.CommandRunning}
+		if i == 0 {
+			args = `{"command":"echo sample","background":true}`
+		}
+		if i == 2 {
+			info.Status = publictool.CommandFailed
+			info.ExitCode = &exit
+		}
+		page, _, _ := publictool.BudgetManagedCommandOutput(t.Context(), publictool.CommandOutput{Command: info, Output: "sample"}, publictool.OutputLimit{}, false)
+		history = append(history, map[string]any{"type": "function_call", "call_id": name, "name": name, "arguments": args},
+			map[string]any{"type": "function_call_output", "call_id": name, "output": string(page)})
+	}
+	raw, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := transcriptFromHistory(raw)
+	if len(entries) != 3 {
+		t.Fatalf("entries=%d", len(entries))
+	}
+	for _, entry := range entries {
+		if entry.ToolCommand != "echo sample" || entry.ToolOutput != "sample" || !entry.ToolBackground {
+			t.Fatalf("lost command details: %+v", entry)
+		}
+	}
+	if !entries[2].ToolFailed || entries[2].ToolExitCode == nil || *entries[2].ToolExitCode != exit {
+		t.Fatal("lost exit status")
+	}
+}

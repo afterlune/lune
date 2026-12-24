@@ -61,6 +61,19 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 	if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
 		return StepResult{}, errors.New("pending tool-call index is out of range")
 	}
+	if state.ApprovalDecision == publictool.ApprovalDeny {
+		call := state.PendingCalls[state.PendingIndex]
+		state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID,
+			Output: model.NewToolOutputText(fmt.Sprintf("Error: permission denied for tool %q", call.Name))})
+		// A speculative read or a joined parallel sibling may already have
+		// produced a result. Only skip calls that have not started.
+		for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
+			if _, done := state.PendingBatchOutputs[i]; !done {
+				state.skipCall(i, "Skipped because another call in this batch was denied.")
+			}
+		}
+		return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
+	}
 	if state.ApprovalDecision == "" {
 		state = a.consumeCachedOutputs(ctx, state)
 	}
@@ -97,14 +110,6 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 		}
 	}
 	call := state.PendingCalls[state.PendingIndex]
-	if state.ApprovalDecision == publictool.ApprovalDeny {
-		output := model.InputFunctionCallOutput{
-			CallID: call.CallID,
-			Output: model.NewToolOutputText(fmt.Sprintf("Error: permission denied for tool %q", call.Name)),
-		}
-		state = a.appendToolOutput(state, output)
-		return a.observeBatch(ctx, state)
-	}
 	mode := a.permissionMode(state)
 	if transition, handled, err := a.executeParallelBatch(ctx, state, mode); handled || err != nil {
 		return transition, err

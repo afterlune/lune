@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -319,7 +320,7 @@ func TestHardByteBudgetNeverExceeded(t *testing.T) {
 		}
 	}
 
-	// 4. BudgetManagedCommandOutput keeps len(Output)+len(Error) <= maxBytes.
+	// 4. The full encoded page must fit, including the error and envelope.
 	for _, maxBytes := range []int{defaultOutputLimit.maxBytes, 1024, 256, 40} {
 		out, truncated, _ := budgetManagedCommandOutput(ctx, publictool.CommandOutput{
 			Output: multiLine,
@@ -328,8 +329,8 @@ func TestHardByteBudgetNeverExceeded(t *testing.T) {
 		if !truncated {
 			t.Fatalf("BudgetManagedCommandOutput maxBytes=%d: expected truncation", maxBytes)
 		}
-		if total := len(out.Output) + len(out.Error); total > maxBytes {
-			t.Fatalf("BudgetManagedCommandOutput maxBytes=%d: len(Output)=%d + len(Error)=%d = %d > %d", maxBytes, len(out.Output), len(out.Error), total, maxBytes)
+		if total := len(out); total > maxBytes || !json.Valid(out) {
+			t.Fatalf("BudgetManagedCommandOutput maxBytes=%d: encoded=%d invalid or too long", maxBytes, total)
 		}
 	}
 }

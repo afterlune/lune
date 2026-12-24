@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -45,7 +46,7 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 			return publictool.CommandOutput{}, errors.New("command cursor exceeds output")
 		}
 		changed := j.changed
-		wait := j.record.Info.Status.Active() && j.record.End <= options.Cursor && options.Wait > 0
+		wait := j.record.Info.Status.Active() && options.Wait > 0 && pageEnd(j.record, options.Cursor) == options.Cursor
 		j.mu.Unlock()
 		if wait {
 			timer := time.NewTimer(options.Wait)
@@ -74,6 +75,26 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 	return output(record, options.Cursor)
 }
 
+// pageEnd returns a byte offset. Hold back an incomplete rune until the next
+// page or write. At EOF invalid input must still advance the cursor.
+func pageEnd(record Record, cursor int64) int64 {
+	end := min(cursor+ReadLimit, record.End)
+	if end == record.End && !record.Info.Status.Active() {
+		return end
+	}
+	base := record.End - int64(len(record.Output))
+	start := max(base, cursor)
+	for i := end - 1; i >= start && end-i < utf8.UTFMax; i-- {
+		if utf8.RuneStart(record.Output[i-base]) {
+			if !utf8.FullRune(record.Output[i-base : end-base]) {
+				return i
+			}
+			break
+		}
+	}
+	return end
+}
+
 func output(record Record, cursor int64) (publictool.CommandOutput, error) {
 	if cursor > record.End {
 		return publictool.CommandOutput{}, errors.New("command cursor exceeds output")
@@ -83,10 +104,7 @@ func output(record Record, cursor int64) (publictool.CommandOutput, error) {
 	if truncated {
 		cursor = base
 	}
-	end := cursor + ReadLimit
-	if end > record.End {
-		end = record.End
-	}
+	end := pageEnd(record, cursor)
 	// A failed process may have failed for any reason. Report the actual
 	// boundary without inferring denial from untrusted stderr or replaying it.
 	offlineFailure := record.Info.Status == publictool.CommandFailed && record.Request.Sandbox.PermissionMode != "" && !record.Request.Sandbox.Network

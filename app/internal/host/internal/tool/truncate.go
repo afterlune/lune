@@ -2,6 +2,7 @@ package tool
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -34,7 +35,7 @@ func budgetTextWithError(ctx context.Context, body string, err error, limit outp
 	return publictool.BudgetTextWithError(ctx, body, err, publictool.OutputLimit{MaxLines: limit.maxLines, MaxBytes: limit.maxBytes})
 }
 
-func budgetManagedCommandOutput(ctx context.Context, output publictool.CommandOutput, limit outputLimit, keepTail bool) (publictool.CommandOutput, bool, int) {
+func budgetManagedCommandOutput(ctx context.Context, output publictool.CommandOutput, limit outputLimit, keepTail bool) (json.RawMessage, bool, int) {
 	return publictool.BudgetManagedCommandOutput(ctx, output, publictool.OutputLimit{MaxLines: limit.maxLines, MaxBytes: limit.maxBytes}, keepTail)
 }
 

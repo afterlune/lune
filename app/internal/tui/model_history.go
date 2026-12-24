@@ -22,6 +22,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 		return nil
 	}
 	var entries []TranscriptEntry
+	commands := make(map[string]string)
 	for i, item := range items {
 		var value struct {
 			Status    string          `json:"status"`
@@ -125,7 +126,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 					entry.ToolSkipped = true
 					entry.ToolOutput = outText
 				} else {
-					applyHistoricalToolOutput(entry, outText)
+					applyHistoricalToolOutput(entry, outText, commands)
 				}
 				break
 			}
@@ -155,7 +156,7 @@ func markHistoricalNarrations(entries []TranscriptEntry) {
 	}
 }
 
-func applyHistoricalToolOutput(entry *TranscriptEntry, outText string) {
+func applyHistoricalToolOutput(entry *TranscriptEntry, outText string, commands map[string]string) {
 	if entry == nil {
 		return
 	}
@@ -173,6 +174,21 @@ func applyHistoricalToolOutput(entry *TranscriptEntry, outText string) {
 				cmdOut.Command.Status == publictool.CommandTimedOut ||
 				(cmdOut.Command.ExitCode != nil && *cmdOut.Command.ExitCode != 0) {
 				entry.ToolFailed = true
+			}
+			// Command text belongs to the call. Resolve later status/stop
+			// results from the same transcript, without querying live jobs.
+			if isCommandToolName(entry.ToolName) {
+				cmdOut.Command.Command = commandRawFromArgs(entry.ToolArgs)
+				if id := cmdOut.Command.ID; id != "" {
+					commands[id] = cmdOut.Command.Command
+				}
+			} else {
+				var args struct {
+					ID string `json:"command_id"`
+				}
+				if json.Unmarshal([]byte(entry.ToolArgs), &args) == nil {
+					cmdOut.Command.Command = commands[args.ID]
+				}
 			}
 			if c := strings.TrimSpace(cmdOut.Command.Command); c != "" {
 				if entry.ToolCommand == "" || entry.ToolCommand == entry.ToolName || isCommandControlToolName(entry.ToolName) {

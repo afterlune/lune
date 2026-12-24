@@ -108,7 +108,7 @@ func budgetOutput(ctx context.Context, content string, limit outputLimit, keepTa
 	return publictool.BudgetOutput(ctx, content, publictool.OutputLimit{MaxLines: limit.maxLines, MaxBytes: limit.maxBytes}, keepTail)
 }
 
-func budgetManagedCommandOutput(ctx context.Context, output publictool.CommandOutput, limit outputLimit, keepTail bool) (publictool.CommandOutput, bool, int) {
+func budgetManagedCommandOutput(ctx context.Context, output publictool.CommandOutput, limit outputLimit, keepTail bool) (json.RawMessage, bool, int) {
 	return publictool.BudgetManagedCommandOutput(ctx, output, publictool.OutputLimit{MaxLines: limit.maxLines, MaxBytes: limit.maxBytes}, keepTail)
 }
 

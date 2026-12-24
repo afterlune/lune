@@ -483,3 +483,26 @@ func TestPreflightErrorDoesNotHideNewInstructionsOrReplaceCompletedReads(t *test
 		}
 	}
 }
+
+func TestApprovalDenialSkipsRemainingCallsAndKeepsJoinedResults(t *testing.T) {
+	a, err := NewWithOptions(&scriptedRequester{}, streamRegistry(t), AgentOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := streamReadCall("denied")
+	cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
+		ToolBatch:     ToolBatch{PendingCalls: []model.OutputFunctionCall{first, streamReadCall("finished"), streamReadCall("later")}, PendingBatchOutputs: map[int]model.InputFunctionCallOutput{1: {CallID: "finished", Output: model.NewToolOutputText("saved")}}},
+		ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: first.CallID, Tool: first.Name, Arguments: json.RawMessage(first.Arguments)}},
+	}}}
+	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalDeny})); err != nil {
+		t.Fatal(err)
+	}
+	result, err := a.executeTool(t.Context(), cp.State)
+	if err != nil || result.State.HasCalls() {
+		t.Fatal(err)
+	}
+	items := result.State.Transcript.Items
+	if len(items) != 3 || *items[1].(model.InputFunctionCallOutput).Output.Text != "saved" || items[2].(model.InputFunctionCallOutput).Status != model.ToolCallSkipped {
+		t.Fatal("lost joined output or failed to skip unstarted peer")
+	}
+}

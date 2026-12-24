@@ -298,7 +298,10 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			}
 			authorizedCtx, err := cfg.Authorize(ctx, t.Definition, c)
 			if errors.Is(err, ErrPermissionDenied) {
+				// The model response defines the batch. MaxParallel only
+				// limits in-flight work, including after a restart.
 				deniedID = c.ID
+				n = len(pending)
 				todo = nil
 				break
 			}

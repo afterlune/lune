@@ -51,6 +51,24 @@ type CommandOutput struct {
 	Error           string      `json:"error,omitempty"`
 }
 
+// The call already carries the command text. Only include an identifier
+// when the model can use it to control the process or read another page.
+type commandPage struct {
+	Command struct {
+		ID         string        `json:"id,omitempty"`
+		Status     CommandStatus `json:"status"`
+		Background bool          `json:"background,omitempty"`
+		ExitCode   *int          `json:"exit_code,omitempty"`
+	} `json:"command"`
+	Output          string `json:"output"`
+	Error           string `json:"error,omitempty"`
+	NetworkDisabled bool   `json:"network_disabled,omitempty"`
+	Truncated       bool   `json:"truncated,omitempty"`
+	Cursor          int64  `json:"cursor,omitempty"`
+	NextCursor      int64  `json:"next_cursor,omitempty"`
+	EndCursor       int64  `json:"end_cursor,omitempty"`
+}
+
 type CommandReadOptions struct {
 	Cursor int64
 	// Wait waits for new output or completion, up to five seconds. Zero polls.

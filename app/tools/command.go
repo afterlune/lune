@@ -160,10 +160,8 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		}
 		snapshot := output
 		modelOutput, truncated, origBytes := budgetManagedCommandOutput(ctx, output, t.outputLimit(), true)
-		data, err := json.Marshal(modelOutput)
 		return Result{
-			Output:  string(data),
-			Err:     err,
+			Output:  string(modelOutput),
 			Details: &publictool.ExecutionDetails{Command: &snapshot, Truncated: truncated, OriginalBytes: origBytes},
 		}
 	}
