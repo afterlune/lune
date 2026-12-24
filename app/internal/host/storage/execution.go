@@ -1,10 +1,20 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 )
+
+// RecoverySnapshot reads both journals and their projections at the same
+// commit. A nil usage entry resets task totals.
+type RecoverySnapshot struct {
+	Queue      []QueuedTurn
+	Records    []ExecutionRecord
+	Usage      []json.RawMessage
+	Projection json.RawMessage
+}
 
 // ExecutionRecord is a committed change to the durable lifecycle. Active
 // denotes a claim, not proof that the worker still owns the session.

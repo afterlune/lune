@@ -170,7 +170,7 @@ func TestUsageNotificationFailureRollsBack(t *testing.T) {
 	if err != nil || string(snap.Data) != "{}" {
 		t.Fatal(err, snap)
 	}
-	if records, err := s.UsageHistory(ctx, "s"); err != nil || len(records) > 0 {
+	if records, err := s.RecoverySnapshot(ctx, "s"); err != nil || len(records.Usage) > 0 {
 		t.Fatal(err, records)
 	}
 	if _, err := s.db.Exec("DROP TRIGGER fail_notice"); err != nil {

@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"time"
@@ -68,8 +69,8 @@ func (s *Store) ResetTaskUsage(ctx context.Context, id, workspace string) error 
 	return tx.Commit()
 }
 
-func (s *Store) UsageHistory(ctx context.Context, id string) ([]json.RawMessage, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT payload FROM usage_log WHERE session_id=? ORDER BY seq`, id)
+func usageHistory(ctx context.Context, tx *sql.Tx, id string) ([]json.RawMessage, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM usage_log WHERE session_id=? ORDER BY seq`, id)
 	if err != nil {
 		return nil, err
 	}

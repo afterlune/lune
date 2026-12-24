@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
@@ -193,7 +192,8 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	return nil
 }
 
-func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, settings SessionSettings, profile model.ModelProfile, modelName string, taskOptions agentloop.TaskOptions, expectedUpdatedAt time.Time, cancel context.CancelFunc) (TaskState, error) {
+func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetup, cancel context.CancelFunc) (TaskState, error) {
+	sessionID, taskOptions, settings, profile, modelName := setup.saved.ID, setup.taskOptions, setup.settings, setup.profile, setup.effectiveModel
 	if ctx == nil {
 		return TaskState{}, errors.New("context is nil")
 	}
@@ -226,7 +226,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		c.mu.Unlock()
 		return TaskState{}, err
 	}
-	if !snapshot.UpdatedAt.Equal(expectedUpdatedAt) {
+	if !snapshot.UpdatedAt.Equal(setup.saved.UpdatedAt) {
 		c.mu.Unlock()
 		return TaskState{}, errors.New("session changed while preparing the task; retry with the latest session state")
 	}

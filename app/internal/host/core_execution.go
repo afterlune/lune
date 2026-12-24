@@ -88,7 +88,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		if err != nil {
 			return reject(fmt.Errorf("acquire workspace use lease: %w", err))
 		}
-		defer func() { _ = use.Release(context.WithoutCancel(ctx)) }()
+		defer func() { outcome.cleanupErr = errors.Join(outcome.cleanupErr, use.Release(context.WithoutCancel(ctx))) }()
 	}
 	c.mu.RLock()
 	closed := c.closed || c.closing
@@ -96,18 +96,11 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	if closed {
 		return reject(errors.New("core is closed"))
 	}
-	setup, err := c.prepareTaskRun(ctx, taskRunConfig{
-		sessionID: sessionID, maxRounds: request.MaxToolRounds, modelOverride: request.Model,
-		executionOptions:   request.Execution,
-		permissionOverride: request.PermissionOverride, extensions: request.Extensions,
-		permissionLimit:        request.PermissionLimit,
-		noInteractiveDecisions: request.NoInteractiveDecisions, responseText: request.ResponseText, resume: resume, executionID: executionID,
-	})
+	setup, err := c.prepareTaskRun(ctx, sessionID, executionID, request)
 	if err != nil {
 		return reject(err)
 	}
-	saved, settings, profile := setup.saved, setup.settings, setup.profile
-	effectiveModel, taskOptions := setup.effectiveModel, setup.taskOptions
+	saved, taskOptions := setup.saved, setup.taskOptions
 	if err := c.extensions.checkTurn(ctx, sessionID, taskOptions.Extensions); err != nil {
 		// A rejected resume must retain the checkpoint and outstanding tool receipts.
 		status := TaskCancelled
@@ -119,9 +112,8 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			permissionMode: taskOptions.PermissionOverride, noInteractive: taskOptions.NoInteractiveDecisions,
 		}
 	}
-	transcript, modelContext, contextKey := setup.transcript, setup.modelContext, taskOptions.ModelContextKey
 	taskCtx, cancelTask := context.WithCancel(ctx)
-	taskState, err := c.beginTask(taskCtx, sessionID, queued.QueueID, settings, profile, effectiveModel, taskOptions, saved.UpdatedAt, cancelTask)
+	taskState, err := c.beginTask(taskCtx, queued.QueueID, &setup, cancelTask)
 	if err != nil {
 		cancelTask()
 		return reject(err)
@@ -179,7 +171,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			return runOutcome{Status: TaskPaused, Err: recoveryErr}
 		}
 	}
-	taskRuntime, err := c.newTurnContext(setup.config, settings.ModelProfile, taskState)
+	taskRuntime, err := c.newTurnContext(&setup, taskState)
 	if err != nil {
 		return reject(err)
 	}
@@ -198,41 +190,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			return reject(err)
 		}
 	}
-	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
-	taskRuntime.taskOptions = taskOptions
-	var response *model.Response
-	if resume {
-		runCtx, runSpan := observe.Start(ctx, tracer, observe.SpanAgentResume,
-			observe.String("session_id", sessionID),
-			observe.String("execution_id", taskOptions.ExecutionID),
-		)
-		var reply *storage.ResumeInput
-		reply, err = c.pendingReply(runCtx, sessionID)
-		if err == nil {
-			response, err = taskRuntime.Resume(runCtx, reply)
-		}
-		if err != nil {
-			runSpan.SetStatus(observe.StatusError, "recover_error")
-		} else {
-			runSpan.SetStatus(observe.StatusOK, "")
-		}
-		runSpan.End()
-	} else {
-		runCtx, runSpan := observe.Start(ctx, tracer, observe.SpanAgentRun,
-			observe.String("session_id", sessionID),
-			observe.String("execution_id", taskOptions.ExecutionID),
-		)
-		err = c.replies.DeleteResumeInputs(runCtx, sessionID, taskRuntime.RunID())
-		if err == nil {
-			response, err = taskRuntime.Respond(runCtx, input)
-		}
-		if err != nil {
-			runSpan.SetStatus(observe.StatusError, "step_error")
-		} else {
-			runSpan.SetStatus(observe.StatusOK, "")
-		}
-		runSpan.End()
-	}
+	response, err := c.driveAttempt(ctx, taskRuntime, taskState, input, resume, tracer)
 	outcome = taskRuntime.outcome(ctx, response, err)
 	turnSpan.SetAttributes(observe.String("status", string(outcome.Status)))
 	if outcome.Status == TaskFailed {
@@ -241,4 +199,31 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		turnSpan.SetStatus(observe.StatusOK, "")
 	}
 	return outcome
+}
+
+func (c *Core) driveAttempt(ctx context.Context, runtime *turnContext, state TaskState, input *model.ResponseInput, resume bool, tracer observe.Tracer) (response *model.Response, err error) {
+	kind, reason := observe.SpanAgentRun, "step_error"
+	if resume {
+		kind, reason = observe.SpanAgentResume, "recover_error"
+	}
+	ctx, span := observe.Start(ctx, tracer, kind, observe.String("session_id", state.SessionID), observe.String("execution_id", state.ExecutionID))
+	defer func() {
+		if err != nil {
+			span.SetStatus(observe.StatusError, reason)
+		} else {
+			span.SetStatus(observe.StatusOK, "")
+		}
+		span.End()
+	}()
+	if resume {
+		reply, err := c.pendingReply(ctx, state.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		return runtime.Resume(ctx, reply)
+	}
+	if err := c.replies.DeleteResumeInputs(ctx, state.SessionID, runtime.RunID()); err != nil {
+		return nil, err
+	}
+	return runtime.Respond(ctx, input)
 }

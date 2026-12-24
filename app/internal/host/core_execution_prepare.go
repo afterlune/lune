@@ -12,25 +12,14 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
-type taskRunConfig struct {
-	sessionID              string
-	maxRounds              int
-	modelOverride          string
-	executionOptions       ExecutionOptions
-	permissionOverride     string
-	permissionLimit        string
-	extensions             map[string]json.RawMessage
-	noInteractiveDecisions bool
-	responseText           *publicmodel.ResponseText
-	resume                 bool
-	executionID            string
-}
-
+// taskRunSetup binds the settings, provider and history once, before
+// claiming in-process ownership. It is local to one execution attempt.
 type taskRunSetup struct {
 	config         *runtimeSnapshot
 	saved          Session
 	settings       SessionSettings
 	profile        publicmodel.ModelProfile
+	provider       modelruntime.ProviderConfig
 	effectiveModel string
 	taskOptions    agentloop.TaskOptions
 	transcript     *publicmodel.ResponseInput
@@ -65,13 +54,13 @@ func (snap *runtimeSnapshot) validateResume(state agentloop.State) error {
 	return nil
 }
 
-func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskRunSetup, error) {
+func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string, request storedTurnRequest) (taskRunSetup, error) {
 	snap := c.currentConfig()
 	if snap == nil || snap.models == nil {
 		return taskRunSetup{}, errors.New("core configuration snapshot is unavailable")
 	}
-	request.modelOverride = strings.TrimSpace(request.modelOverride)
-	saved, err := c.getSession(ctx, request.sessionID)
+	request.Model = strings.TrimSpace(request.Model)
+	saved, err := c.getSession(ctx, sessionID)
 	if err != nil {
 		return taskRunSetup{}, err
 	}
@@ -82,9 +71,9 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	var pendingState agentloop.State
 	enforceBudget := false
 	var turnExtensions map[string]json.RawMessage
-	if request.resume {
+	if request.Resume {
 		var ok bool
-		pendingState, ok, err = c.pendingState(ctx, request.sessionID)
+		pendingState, ok, err = c.pendingState(ctx, sessionID)
 		if err != nil {
 			return taskRunSetup{}, fmt.Errorf("inspect paused task settings: %w", err)
 		}
@@ -100,7 +89,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		settings.Extensions = nil
 	} else {
 		resolved, resolveErr := c.resolveTurnSettings(settings, TurnSettingsIntent{
-			ModelOverride: request.modelOverride, Extensions: request.extensions,
+			ModelOverride: request.Model, Extensions: request.Extensions,
 		}, snap)
 		err = resolveErr
 		if err != nil {
@@ -110,15 +99,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		enforceBudget = resolved.EnforceContextBudget
 		turnExtensions = resolved.Extensions
 	}
-	profile, ok := snap.models.Profile(settings.ModelProfile)
-	if !ok {
-		return taskRunSetup{}, fmt.Errorf("session model profile %q is not configured", settings.ModelProfile)
-	}
-	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
-	if !ok {
-		return taskRunSetup{}, fmt.Errorf("provider %q is not configured", profile.Provider)
-	}
-	if request.resume {
+	if request.Resume {
 		settings, err = c.normalizeSessionModelSettingsWithCatalog(snap.models, settings)
 	} else {
 		settings, err = c.normalizeSessionSettingsWithSnapshot(snap, settings)
@@ -126,77 +107,93 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	if err != nil {
 		return taskRunSetup{}, err
 	}
-	profile, _ = snap.models.Profile(settings.ModelProfile)
+	profile, _ := snap.models.Profile(settings.ModelProfile)
 	var taskOptions agentloop.TaskOptions
-	if request.resume {
+	if request.Resume {
 		taskOptions = taskOptionsFromState(pendingState)
 		if taskOptions.PermissionOverride == "" {
 			switch {
-			case request.permissionOverride != "":
-				taskOptions.PermissionOverride = request.permissionOverride
+			case request.PermissionOverride != "":
+				taskOptions.PermissionOverride = request.PermissionOverride
 			case settings.PermissionMode != "":
 				taskOptions.PermissionOverride = settings.PermissionMode
 			default:
 				taskOptions.PermissionOverride = string(c.PermissionMode())
 			}
 		}
-		if request.permissionLimit != "" {
-			capped, err := c.capPermissionMode(PermissionMode(taskOptions.PermissionOverride), PermissionMode(request.permissionLimit))
+		if request.PermissionLimit != "" {
+			capped, err := c.capPermissionMode(PermissionMode(taskOptions.PermissionOverride), PermissionMode(request.PermissionLimit))
 			if err != nil {
 				return taskRunSetup{}, err
 			}
 			taskOptions.PermissionOverride = string(capped)
 		}
-		request.maxRounds = taskOptions.MaxToolRounds
 	} else {
-		effective, resolveErr := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
-		if resolveErr != nil {
-			return taskRunSetup{}, resolveErr
+		taskOptions, err = snap.newTaskOptions(settings, profile, executionID)
+		if err != nil {
+			return taskRunSetup{}, err
 		}
-		taskOptions = agentloop.TaskOptions{
-			MaxToolRounds: request.maxRounds, ReasoningEffort: settings.ReasoningEffort,
-			FastMode: settings.FastMode,
-			Model:    request.modelOverride, PersonalInstructions: snap.personalInstructions,
-			Goal: effective.Goal, ContextWindow: effective.ContextWindow,
-			ReserveOutputTokens: effective.ReserveOutputTokens, AutoCompact: effective.AutoCompact,
-			AutoCompactThreshold:   effective.AutoCompactThreshold,
-			LastInputTokens:        latestLeadInputTokens(saved.UsageRequests, profile.Provider, settings.ModelProfile),
-			PermissionOverride:     request.permissionOverride,
-			Extensions:             turnExtensions,
-			NoInteractiveDecisions: request.noInteractiveDecisions,
-			ResponseText:           clonePublicResponseText(request.responseText),
-		}
+		taskOptions.Model = request.Model
+		taskOptions.MaxToolRounds = request.MaxToolRounds
+		taskOptions.LastInputTokens = latestLeadInputTokens(saved.UsageRequests, profile.Provider, settings.ModelProfile)
+		taskOptions.PermissionOverride = request.PermissionOverride
+		taskOptions.Extensions = turnExtensions
+		taskOptions.NoInteractiveDecisions = request.NoInteractiveDecisions
+		taskOptions.ResponseText = clonePublicResponseText(request.ResponseText)
 	}
-	taskOptions.Execution = agentloop.ExecutionOptions(request.executionOptions)
-	if !request.resume && len(saved.AgentContext) > 0 {
-		if err := json.Unmarshal(saved.AgentContext, &taskOptions.Conversation); err != nil {
-			return taskRunSetup{}, fmt.Errorf("decode agent context: %w", err)
-		}
-	}
-	if request.resume {
-		if taskOptions.ExecutionID == "" {
-			return taskRunSetup{}, errors.New("paused task checkpoint is missing its execution identity; discard it and start a new task")
-		}
-		if request.executionID != "" && request.executionID != taskOptions.ExecutionID {
+	taskOptions.Execution = agentloop.ExecutionOptions(request.Execution)
+	if request.Resume {
+		if executionID != "" && executionID != taskOptions.ExecutionID {
 			return taskRunSetup{}, errors.New("queued recovery execution id does not match the paused checkpoint")
 		}
 	} else {
-		if request.executionID != "" {
-			taskOptions.ExecutionID = request.executionID
-		} else {
-			taskOptions.ExecutionID, err = newID()
-			if err != nil {
-				return taskRunSetup{}, fmt.Errorf("create task execution ID: %w", err)
-			}
-		}
-	}
-	if !request.resume {
-		instructions, instructionErr := c.initialProjectInstructionsForTask(ctx, request.sessionID, taskOptions.ExecutionID)
+		instructions, instructionErr := c.initialProjectInstructionsForTask(ctx, sessionID, taskOptions.ExecutionID)
 		if instructionErr != nil {
 			return taskRunSetup{}, fmt.Errorf("load workspace AGENTS.md: %w", instructionErr)
 		}
 		taskOptions.ProjectInstructionsReady = true
 		taskOptions.ProjectInstructions = instructions
+	}
+	setup, err := snap.bindTask(saved, settings, profile, taskOptions, request.Resume)
+	if err != nil {
+		return taskRunSetup{}, err
+	}
+	if enforceBudget && setup.modelContext != nil {
+		if err := checkContextBudget(setup.taskOptions, setup.modelContext); err != nil {
+			return taskRunSetup{}, err
+		}
+	}
+	return setup, nil
+}
+
+func (snap *runtimeSnapshot) newTaskOptions(settings SessionSettings, profile publicmodel.ModelProfile, executionID string) (agentloop.TaskOptions, error) {
+	budget, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
+	if err != nil {
+		return agentloop.TaskOptions{}, err
+	}
+	if executionID == "" {
+		executionID, err = newID()
+		if err != nil {
+			return agentloop.TaskOptions{}, err
+		}
+	}
+	return agentloop.TaskOptions{
+		ExecutionID: executionID, ReasoningEffort: settings.ReasoningEffort, FastMode: settings.FastMode,
+		PersonalInstructions: snap.personalInstructions, Goal: budget.Goal,
+		ContextWindow: budget.ContextWindow, ReserveOutputTokens: budget.ReserveOutputTokens,
+		AutoCompact: budget.AutoCompact, AutoCompactThreshold: budget.AutoCompactThreshold,
+	}, nil
+}
+
+func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, profile publicmodel.ModelProfile, taskOptions agentloop.TaskOptions, resume bool) (taskRunSetup, error) {
+	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
+	if !ok {
+		return taskRunSetup{}, fmt.Errorf("provider %q is not configured", profile.Provider)
+	}
+	if !resume && len(saved.AgentContext) > 0 {
+		if err := json.Unmarshal(saved.AgentContext, &taskOptions.Conversation); err != nil {
+			return taskRunSetup{}, fmt.Errorf("decode agent context: %w", err)
+		}
 	}
 	var transcript *publicmodel.ResponseInput
 	if len(saved.History) > 0 && string(saved.History) != "null" {
@@ -210,17 +207,14 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	if taskOptions.Model != "" {
 		effectiveModel = taskOptions.Model
 	}
+	taskOptions.Protocol = providerConfig.Protocol
+	taskOptions.ServerCompaction = providerConfig.ServerCompaction
 	taskOptions.ModelContextKey = modelruntime.ContextKey(profile.Provider, effectiveModel, providerConfig)
 	modelContext, err := workingContext(saved, taskOptions.ModelContextKey, transcript)
 	if err != nil {
 		return taskRunSetup{}, err
 	}
-	if !request.resume && enforceBudget && modelContext != nil {
-		if err := checkContextBudget(taskOptions, modelContext); err != nil {
-			return taskRunSetup{}, err
-		}
-	}
-	return taskRunSetup{config: snap, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext}, nil
+	return taskRunSetup{config: snap, provider: providerConfig, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext}, nil
 }
 
 // checkContextBudget refuses to start a task whose inherited history already

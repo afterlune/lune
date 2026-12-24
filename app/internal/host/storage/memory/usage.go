@@ -72,15 +72,3 @@ func (s *SessionStore) ResetTaskUsage(ctx context.Context, id, workspace string)
 	log.entries = append(log.entries, nil)
 	return nil
 }
-
-func (s *SessionStore) UsageHistory(ctx context.Context, id string) ([]json.RawMessage, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []json.RawMessage
-	if log := s.usage[id]; log != nil {
-		for _, item := range log.entries {
-			out = append(out, cloneRaw(item))
-		}
-	}
-	return out, ctx.Err()
-}

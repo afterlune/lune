@@ -310,6 +310,9 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 	if len(saved.UsageRequests) != 1 {
 		t.Fatalf("compaction usage records: %d", len(saved.UsageRequests))
 	}
+	if saved.UsageRequests[0].ExecutionID == "" || saved.UsageRequests[0].TaskID == "" || saved.TaskUsage.ExecutionID != saved.UsageRequests[0].ExecutionID {
+		t.Fatal("manual compaction has no stable execution identity")
+	}
 	if saved.UsageRequests[0].Purpose != UsagePurposeCompaction {
 		t.Errorf("server compaction usage count=%d purpose=%q input=%d", len(saved.UsageRequests), saved.UsageRequests[0].Purpose, saved.UsageRequests[0].Usage.InputTokens)
 	}

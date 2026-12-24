@@ -635,11 +635,23 @@ func (s *SessionStore) HasResumeInput(_ context.Context, sessionID, runID, invoc
 	return ok, nil
 }
 
-func (s *SessionStore) ExecutionRecords(ctx context.Context, id string) ([]storage.ExecutionRecord, error) {
+func (s *SessionStore) RecoverySnapshot(ctx context.Context, id string) (storage.RecoverySnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]storage.ExecutionRecord(nil), s.records[id]...), ctx.Err()
+	out := storage.RecoverySnapshot{Queue: s.queueLocked(id), Records: append([]storage.ExecutionRecord(nil), s.records[id]...)}
+	if log := s.usage[id]; log != nil {
+		for _, item := range log.entries {
+			out.Usage = append(out.Usage, cloneRaw(item))
+		}
+	}
+	sn, ok := s.sessions[id]
+	if !ok {
+		return out, storage.ErrNotFound
+	}
+	out.Projection = cloneRaw(sn.Data)
+	return out, ctx.Err()
 }
+
 func (s *SessionStore) recordLocked(id, exec, status string, at time.Time) {
 	s.records[id] = append(s.records[id], storage.ExecutionRecord{Sequence: int64(len(s.records[id])) + 1, ExecutionID: exec, Status: status, At: at})
 }
@@ -882,13 +894,16 @@ func (s *SessionStore) ClaimNextQueuedTurn(_ context.Context, sessionID string) 
 func (s *SessionStore) QueuedTurns(_ context.Context, sessionID string) ([]storage.QueuedTurn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.queueLocked(sessionID), nil
+}
+func (s *SessionStore) queueLocked(sessionID string) []storage.QueuedTurn {
 	list := s.queue[sessionID]
 	out := make([]storage.QueuedTurn, len(list))
 	for i, q := range list {
 		q.Request = cloneRaw(q.Request)
 		out[i] = q
 	}
-	return out, nil
+	return out
 }
 
 func (s *SessionStore) QueuedTurnByExecutionID(_ context.Context, sessionID, executionID string) (storage.QueuedTurn, bool, error) {

@@ -216,7 +216,6 @@ type SessionStore interface {
 // SessionData owns session content, metadata and usage. Delete releases all
 // session-owned rows including tool receipts, replies and token reservations.
 type SessionData interface {
-	UsageHistory
 	Close() error
 	UsageStore
 	Create(ctx context.Context, snapshot Snapshot) error
@@ -287,7 +286,7 @@ type ResumeStore interface {
 
 // TurnStore owns queue transitions and their atomic events and results.
 type TurnStore interface {
-	ExecutionRecords(ctx context.Context, sessionID string) ([]ExecutionRecord, error)
+	RecoverySnapshot(ctx context.Context, sessionID string) (RecoverySnapshot, error)
 	TaskSnapshotReader
 	TurnResultReader
 	ForkPausedTask(ctx context.Context, fork PausedFork) error
@@ -355,11 +354,6 @@ type UsageWrite struct {
 }
 type UsageStore interface {
 	CommitUsage(ctx context.Context, id, workspace string, write UsageWrite) error
-}
-
-// UsageHistory returns ordered request records. A nil record resets task totals.
-type UsageHistory interface {
-	UsageHistory(ctx context.Context, id string) ([]json.RawMessage, error)
 }
 
 type EventReader interface {

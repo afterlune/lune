@@ -149,7 +149,7 @@ func TestModelWindowUsesProfileBeforeProjectAndHonorsLowerSessionLimit(t *testin
 					t.Fatalf("SetSessionSettings: %v", err)
 				}
 			}
-			setup, err := client.prepareTaskRun(context.Background(), taskRunConfig{sessionID: saved.ID, maxRounds: 10})
+			setup, err := client.prepareTaskRun(context.Background(), saved.ID, "", storedTurnRequest{MaxToolRounds: 10})
 			if err != nil {
 				t.Fatalf("prepareTaskRun: %v", err)
 			}

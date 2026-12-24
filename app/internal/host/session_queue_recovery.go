@@ -83,7 +83,8 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, errors.New("no paused task exists in this session")
 	}
-	if err := c.currentConfig().validateResume(pending); err != nil {
+	snap := c.currentConfig()
+	if err := snap.validateResume(pending); err != nil {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
@@ -131,7 +132,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	}
 	request.prepareResume(pending.Execution)
 	if len(executionOverride) == 1 {
-		request.Execution = mergeExecutionOptions(c.ExecutionDefaults(), executionOverride[0])
+		request.Execution = mergeExecutionOptions(snap.executionDefaults, executionOverride[0])
 	}
 	if permissionLimit != "" {
 		if request.PermissionLimit != "" {
@@ -224,10 +225,6 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 }
 
 func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, committed func(storage.QueuedTurn, runOutcome)) error {
-	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
-	if err != nil {
-		return err
-	}
 	if err := c.cleanupTerminalRun(ctx, sessionID, ""); err != nil {
 		return err
 	}
@@ -236,8 +233,19 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		return err
 	}
 	found := err == nil
-	if found && len(queued) > 0 {
-		if err := c.verifyExecutionProjection(ctx, sessionID, queued); err != nil {
+	var queued []storage.QueuedTurn
+	if found {
+		snapshot, err := c.queue.store.RecoverySnapshot(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		if err := verifyExecutionProjection(snapshot); err != nil {
+			return err
+		}
+		queued = snapshot.Queue
+	} else {
+		queued, err = c.queue.store.QueuedTurns(ctx, sessionID)
+		if err != nil {
 			return err
 		}
 	}
@@ -301,15 +309,11 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 	return nil
 }
 
-// Called while reconciling a checkpoint under the session lease and queue
-// mutation lock. Verification is read-only. A disagreement cannot be repaired
-// by reissuing model requests or tool calls.
-func (c *Core) verifyExecutionProjection(ctx context.Context, id string, queue []storage.QueuedTurn) error {
-	records, err := c.queue.store.ExecutionRecords(ctx, id)
-	if err != nil {
-		return err
-	}
-	states, err := storage.ProjectExecutions(records)
+// The session transition gate protects takeover, but admission can still
+// commit. Compare only values read from the same store snapshot.
+func verifyExecutionProjection(snapshot storage.RecoverySnapshot) error {
+	queue := snapshot.Queue
+	states, err := storage.ProjectExecutions(snapshot.Records)
 	if err != nil {
 		return err
 	}
@@ -324,20 +328,12 @@ func (c *Core) verifyExecutionProjection(ctx context.Context, id string, queue [
 			return fmt.Errorf("missing queue entry for execution %q", exec)
 		}
 	}
-	log, err := c.sessions.UsageHistory(ctx, id)
-	if err != nil {
-		return err
-	}
-	view, err := replayUsage(log)
-	if err != nil {
-		return err
-	}
-	saved, err := c.sessions.Get(ctx, id, c.workspace)
+	view, err := replayUsage(snapshot.Usage)
 	if err != nil {
 		return err
 	}
 	var current usageView
-	if err = json.Unmarshal(saved.Data, &current); err != nil {
+	if err = json.Unmarshal(snapshot.Projection, &current); err != nil {
 		return err
 	}
 	if !reflect.DeepEqual(view, current) {

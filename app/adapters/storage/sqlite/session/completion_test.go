@@ -501,7 +501,8 @@ func TestExecutionProjectionContract(t *testing.T) {
 			if _, err := s.CompleteQueuedTurn(ctx, turn); err != nil {
 				t.Fatal(err)
 			}
-			records, err := s.ExecutionRecords(ctx, "s")
+			snapshot, err := s.RecoverySnapshot(ctx, "s")
+			records := snapshot.Records
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -523,7 +524,7 @@ func TestExecutionProjectionContract(t *testing.T) {
 			if _, err := s.Delete(ctx, "s", "ws"); err != nil {
 				t.Fatal(err)
 			}
-			if records, err := s.ExecutionRecords(ctx, "s"); err != nil || len(records) != 0 {
+			if snap, err := s.RecoverySnapshot(ctx, "s"); !errors.Is(err, storage.ErrNotFound) || len(snap.Records) != 0 {
 				t.Fatal(records, err)
 			}
 		})

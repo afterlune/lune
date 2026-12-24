@@ -44,7 +44,8 @@ func TestUsageRetryBeyondReadWindow(t *testing.T) {
 			if err != nil || len(events) != 202 {
 				t.Fatal("duplicate or missing usage events", len(events), err)
 			}
-			records, err := s.UsageHistory(ctx, "s")
+			snap1, err := s.RecoverySnapshot(ctx, "s")
+			records := snap1.Usage
 			if err != nil || len(records) != 202 {
 				t.Fatal("wrong history", len(records), err)
 			}
@@ -55,7 +56,8 @@ func TestUsageRetryBeyondReadWindow(t *testing.T) {
 			if err := s.ResetTaskUsage(ctx, "s", "w"); err != nil {
 				t.Fatal(err)
 			}
-			records, err = s.UsageHistory(ctx, "s")
+			snap1, err = s.RecoverySnapshot(ctx, "s")
+			records = snap1.Usage
 			if err != nil {
 				t.Fatal(err)
 			}

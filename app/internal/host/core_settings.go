@@ -140,15 +140,11 @@ func (c *Core) ListModelProfiles() []ModelOption {
 	profiles := snap.models.Profiles()
 	options := make([]ModelOption, 0, len(profiles))
 	for id, profile := range profiles {
-		m := profile.Model
-		if m == "" {
-			m = profile.Model
-		}
 		options = append(options, ModelOption{
 			Profile:             id,
 			CatalogOrder:        profile.CatalogOrder,
 			Provider:            profile.Provider,
-			Model:               m,
+			Model:               profile.Model,
 			DisplayName:         profile.DisplayName,
 			ContextWindow:       profile.ContextWindow,
 			SupportsInputImages: profile.SupportsInputImages,

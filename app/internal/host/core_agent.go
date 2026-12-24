@@ -3,8 +3,6 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
@@ -12,21 +10,8 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
-func (c *Core) newTurnContext(snap *runtimeSnapshot, profileID string, taskState TaskState) (*turnContext, error) {
-	if snap == nil {
-		snap = c.currentConfig()
-	}
-	if snap == nil || snap.models == nil {
-		return nil, errors.New("core configuration snapshot is unavailable")
-	}
-	profile, ok := snap.models.Profile(profileID)
-	if !ok {
-		return nil, fmt.Errorf("unknown model profile %q", profileID)
-	}
-	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
-	if !ok {
-		return nil, fmt.Errorf("unknown provider %q for model profile %q", profile.Provider, profileID)
-	}
+func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnContext, error) {
+	snap, profileID, profile, providerConfig := setup.config, setup.settings.ModelProfile, setup.profile, setup.provider
 	client, err := snap.models.NewClient(profileID)
 	if err != nil {
 		return nil, err
@@ -124,8 +109,10 @@ func (c *Core) newTurnContext(snap *runtimeSnapshot, profileID string, taskState
 	if err != nil {
 		return nil, err
 	}
-	return &turnContext{
+	runtime := &turnContext{taskOptions: setup.taskOptions,
 		checkpointReader: c.checkpoints, limiter: c.callbackLimiter, logger: c.logger,
-		agent: agent, requester: requester, modelName: profile.Model,
-	}, nil
+		agent: agent, requester: requester, modelName: setup.effectiveModel,
+	}
+	runtime.SetSessionState(setup.saved.ID, setup.transcript, setup.modelContext, setup.taskOptions.ModelContextKey)
+	return runtime, nil
 }

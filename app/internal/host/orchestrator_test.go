@@ -143,7 +143,7 @@ func TestSessionSettingsResolverOverridesTurnAndIgnoresOnResume(t *testing.T) {
 	if err := reopened.SetSessionSettings(ctx, saved.ID, reloaded.Settings); err != nil {
 		t.Fatal(err)
 	}
-	setup, err := reopened.prepareTaskRun(ctx, taskRunConfig{sessionID: saved.ID, executionID: sub.ExecutionID, resume: true})
+	setup, err := reopened.prepareTaskRun(ctx, saved.ID, sub.ExecutionID, storedTurnRequest{Resume: true})
 	if err != nil {
 		t.Fatal(err)
 	}

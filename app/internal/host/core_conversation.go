@@ -59,14 +59,6 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	if err != nil {
 		return agentloop.CompactionResult{}, err
 	}
-	var transcript *publicmodel.ResponseInput
-	if len(saved.History) > 0 {
-		var decoded publicmodel.ResponseInput
-		if err := json.Unmarshal(saved.History, &decoded); err != nil {
-			return agentloop.CompactionResult{}, err
-		}
-		transcript = &decoded
-	}
 	snap := c.currentConfig()
 	if snap == nil || snap.models == nil {
 		return agentloop.CompactionResult{}, errors.New("core configuration snapshot is unavailable")
@@ -81,30 +73,31 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	}
 	settings = resolved.SessionSettings
 	profile, _ := snap.models.Profile(settings.ModelProfile)
-	effective, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
+	pending, err := c.hasPending(ctx, sessionID)
 	if err != nil {
 		return agentloop.CompactionResult{}, err
 	}
-	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
-	if !ok {
-		return agentloop.CompactionResult{}, fmt.Errorf("provider %q is not configured", profile.Provider)
+	if pending {
+		return agentloop.CompactionResult{}, errors.New("cannot compact a session while a task is paused")
 	}
-	contextKey := modelruntime.ContextKey(profile.Provider, profile.Model, providerConfig)
-	modelContext, err := workingContext(saved, contextKey, transcript)
+	opts, err := snap.newTaskOptions(settings, profile, "")
 	if err != nil {
 		return agentloop.CompactionResult{}, err
 	}
-	compactOptions := agentloop.TaskOptions{
-		Execution:       agentloop.ExecutionOptions(snap.executionDefaults),
-		ReasoningEffort: settings.ReasoningEffort, Goal: effective.Goal,
-		ContextWindow: effective.ContextWindow, ReserveOutputTokens: effective.ReserveOutputTokens,
-		AutoCompact: effective.AutoCompact, AutoCompactThreshold: effective.AutoCompactThreshold,
-		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction && !providerConfig.LocalCompactionOnly,
+	opts.Execution = agentloop.ExecutionOptions(snap.executionDefaults)
+	setup, err := snap.bindTask(saved, settings, profile, opts, false)
+	if err != nil {
+		return agentloop.CompactionResult{}, err
 	}
-	if compactOptions.ContextWindow > 0 && modelruntime.EstimateInputTokens(publicmodel.ModelRequest{Input: modelContext}) >= compactOptions.ContextWindow-compactOptions.ReserveOutputTokens {
+	executionID := opts.ExecutionID
+	compactOptions := &setup.taskOptions
+	if setup.provider.LocalCompactionOnly {
 		compactOptions.ServerCompaction = false
 	}
-	taskState, err := c.beginManualCompaction(ctx, sessionID, settings, profile, compactOptions, saved)
+	if compactOptions.ContextWindow > 0 && modelruntime.EstimateInputTokens(publicmodel.ModelRequest{Input: setup.modelContext}) >= compactOptions.ContextWindow-compactOptions.ReserveOutputTokens {
+		compactOptions.ServerCompaction = false
+	}
+	taskState, err := c.beginTask(ctx, "", &setup, nil)
 	if err != nil {
 		return agentloop.CompactionResult{}, err
 	}
@@ -115,9 +108,9 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		}
 	}()
 	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{
-		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.checkpoints.CheckpointID(sessionID), AgentID: "lead",
+		SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: executionID, RunID: c.checkpoints.CheckpointID(sessionID), AgentID: "lead",
 	})
-	taskRuntime, err := c.newTurnContext(snap, settings.ModelProfile, taskState)
+	taskRuntime, err := c.newTurnContext(&setup, taskState)
 	if err != nil {
 		c.finishManualCompaction(taskState, TaskFailed, err)
 		return agentloop.CompactionResult{}, err
@@ -126,18 +119,11 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		c.finishManualCompaction(taskState, TaskFailed, err)
 		return agentloop.CompactionResult{}, err
 	}
-	if len(saved.AgentContext) > 0 {
-		if err := json.Unmarshal(saved.AgentContext, &compactOptions.Conversation); err != nil {
-			return agentloop.CompactionResult{}, err
-		}
-	}
-	taskRuntime.taskOptions = compactOptions
-	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)
 	startMode := "local"
 	if compactOptions.ServerCompaction {
 		startMode = "server"
 	}
-	c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "started", Mode: startMode, Reason: "manual"}})
+	c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, ExecutionID: executionID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "started", Mode: startMode, Reason: "manual"}})
 	compacted, err := taskRuntime.Compact(ctx)
 	if err == nil && compacted.Compacted {
 		if ctx.Err() != nil {
@@ -159,20 +145,20 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		if failedMode == "" {
 			failedMode = startMode
 		}
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", FailureReason: publicmodel.CompactionFailureReason(err), Mode: failedMode, Reason: "manual", Err: err.Error()}})
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, ExecutionID: executionID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", FailureReason: publicmodel.CompactionFailureReason(err), Mode: failedMode, Reason: "manual", Err: err.Error()}})
 		return compacted, err
 	}
 	if compacted.Fallback {
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, ExecutionID: executionID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
 			Stage: "fallback", Mode: startMode, Reason: "manual", BeforeTokens: compacted.Before,
 			AfterTokens: compacted.After, Threshold: compacted.Threshold, Turns: compacted.Turns,
 			Err: compacted.FallbackReason,
 		}})
 	}
 	if !compacted.Compacted {
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "skipped", Mode: startMode, Reason: "manual"}})
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, ExecutionID: executionID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "skipped", Mode: startMode, Reason: "manual"}})
 	} else {
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, ExecutionID: executionID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
 			Stage: "completed", Mode: compacted.Backend, Reason: "manual", Strategy: compacted.Mode,
 			BeforeTokens: compacted.Before, AfterTokens: compacted.After, Threshold: compacted.Threshold, Turns: compacted.Turns,
 		}})
@@ -195,17 +181,6 @@ func (c *Core) finishManualCompaction(state TaskState, status TaskStatus, err er
 	c.mu.Unlock()
 	c.emit(Event{Kind: EventTaskFinished, TaskID: state.TaskID, ExecutionID: state.ExecutionID, SessionID: state.SessionID, Status: status,
 		BudgetReason: budgetReasonFromError(err), ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model})
-}
-
-func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile publicmodel.ModelProfile, options agentloop.TaskOptions, saved Session) (TaskState, error) {
-	pending, err := c.hasPending(ctx, sessionID)
-	if err != nil {
-		return TaskState{}, err
-	}
-	if pending {
-		return TaskState{}, errors.New("cannot compact a session while a task is paused")
-	}
-	return c.beginTask(ctx, sessionID, "", settings, profile, profile.Model, options, saved.UpdatedAt, nil)
 }
 
 // workingContext projects a persisted local handoff onto portable messages.

@@ -315,7 +315,12 @@ func (s *Store) QueuedTurns(ctx context.Context, sessionID string) ([]QueuedTurn
 	if s == nil || s.db == nil || sessionID == "" {
 		return nil, errors.New("session store and session id are required")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT session_id, queue_id, position, execution_id, request, status, created_at, updated_at
+	return readQueue(ctx, s.db, sessionID)
+}
+func readQueue(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, sessionID string) ([]QueuedTurn, error) {
+	rows, err := db.QueryContext(ctx, `SELECT session_id, queue_id, position, execution_id, request, status, created_at, updated_at
 		FROM queued_turn_inputs WHERE session_id = ? ORDER BY position`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list queued turns: %w", err)
