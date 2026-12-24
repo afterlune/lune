@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -263,9 +264,12 @@ func (c *Core) runClaimedTurn(ctx context.Context, queued storage.QueuedTurn) ru
 	if err != nil {
 		return failedRun(err)
 	}
-	input, err := modelruntime.NewResponseInput(request.Input)
-	if err != nil {
-		return failedRun(err)
+	var input *model.ResponseInput
+	if !request.Resume {
+		input, err = modelruntime.NewResponseInput(request.Input)
+		if err != nil {
+			return failedRun(err)
+		}
 	}
 	outcome := c.run(ctx, queued, request, input)
 	if outcome.extensions == nil {
@@ -287,7 +291,7 @@ func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTur
 		return false, storage.ErrCheckpointConflict
 	}
 	if cp.Completed {
-		*outcome, err = c.recoveredOutcome(ctx, queued, cp.State)
+		*outcome, err = completedOutcome(cp.State)
 		if err != nil {
 			return false, err
 		}

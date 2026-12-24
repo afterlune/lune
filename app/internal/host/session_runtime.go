@@ -435,6 +435,15 @@ func (r *SessionRuntime) cancelPending(ctx context.Context) ([]storage.QueuedTur
 	if state.Task.Status == TaskPaused {
 		return nil, "", ErrTaskPaused
 	}
+	if state.Task.Status == TaskQueued {
+		pending, err := c.hasPending(ctx, r.sessionID)
+		if err != nil {
+			return nil, "", err
+		}
+		if pending {
+			return nil, "", ErrTaskPaused
+		}
+	}
 	activeExecutionID := ""
 	if state.Task.Status == TaskRunning {
 		activeExecutionID = state.Task.ExecutionID
@@ -478,6 +487,22 @@ func (r *SessionRuntime) cancelPending(ctx context.Context) ([]storage.QueuedTur
 	return cancelled, activeExecutionID, nil
 }
 
+// A queued resume already owns a checkpoint. Its original input cannot
+// be replaced or removed through the controls for unstarted turns.
+func editableTurn(item storage.QueuedTurn) (storedTurnRequest, error) {
+	if item.Status != storage.QueuedTurnQueued {
+		return storedTurnRequest{}, ErrQueuedTurnStarted
+	}
+	request, err := decodeStoredTurnRequest(item.Request)
+	if err != nil {
+		return storedTurnRequest{}, fmt.Errorf("decode queued turn request: %w", err)
+	}
+	if request.Resume {
+		return storedTurnRequest{}, ErrQueuedTurnStarted
+	}
+	return request, nil
+}
+
 // CancelQueuedTurn removes one turn that has not started without interrupting
 // the active turn or changing the order of the remaining queue.
 func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID string) error {
@@ -500,8 +525,8 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 	if !found {
 		return ErrTurnNotFound
 	}
-	if item.Status != storage.QueuedTurnQueued {
-		return ErrQueuedTurnStarted
+	if _, err := editableTurn(item); err != nil {
+		return err
 	}
 
 	_, cancelled, err := c.queue.store.CancelQueuedTurn(ctx, r.sessionID, executionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
@@ -559,14 +584,10 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		c.queue.mutation.Unlock()
 		return TurnSubmission{}, nil, ErrTurnNotFound
 	}
-	if queued.Status != storage.QueuedTurnQueued {
-		c.queue.mutation.Unlock()
-		return TurnSubmission{}, nil, ErrQueuedTurnStarted
-	}
-	stored, err := decodeStoredTurnRequest(queued.Request)
+	stored, err := editableTurn(queued)
 	if err != nil {
 		c.queue.mutation.Unlock()
-		return TurnSubmission{}, nil, fmt.Errorf("decode queued turn request: %w", err)
+		return TurnSubmission{}, nil, err
 	}
 	stored.Input = append(json.RawMessage(nil), input.Raw...)
 	encoded, err := json.Marshal(stored)

@@ -55,30 +55,38 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 
 func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request storedTurnRequest, input *model.ResponseInput) (outcome runOutcome) {
 	sessionID, executionID, resume := queued.SessionID, queued.ExecutionID, request.Resume
+	// A failure before resuming the loop is not a terminal outcome. Keep the
+	// checkpoint, outstanding approvals and tool receipts intact.
+	reject := func(err error) runOutcome {
+		if resume {
+			return runOutcome{Status: TaskPaused, rejected: true, Err: err}
+		}
+		return failedRun(err)
+	}
 	if c == nil || ctx == nil {
-		return failedRun(errors.New("core and context are required"))
+		return reject(errors.New("core and context are required"))
 	}
 	if sessionID == "" {
-		return failedRun(errors.New("session id is required"))
+		return reject(errors.New("session id is required"))
 	}
 	if request.MaxToolRounds < 0 {
-		return failedRun(errors.New("maximum tool rounds must not be negative"))
+		return reject(errors.New("maximum tool rounds must not be negative"))
 	}
 	if err := validateExecutionOptions(request.Execution); err != nil {
-		return failedRun(err)
+		return reject(err)
 	}
 	if err := c.validatePermissionOverride(request.PermissionOverride); err != nil {
-		return failedRun(err)
+		return reject(err)
 	}
 	if !resume && executionID != "" && c.interruptRequested(executionID) {
-		return failedRun(errors.Join(context.Canceled, errExecutionInterrupted))
+		return reject(errors.Join(context.Canceled, errExecutionInterrupted))
 	}
 	c.settings.lifecycle.RLock()
 	defer c.settings.lifecycle.RUnlock()
 	if c.workspaceCoordinator != nil && c.workspace != "" {
 		use, err := c.workspaceCoordinator.AcquireWorkspaceUse(ctx, c.workspace)
 		if err != nil {
-			return failedRun(fmt.Errorf("acquire workspace use lease: %w", err))
+			return reject(fmt.Errorf("acquire workspace use lease: %w", err))
 		}
 		defer func() { _ = use.Release(context.WithoutCancel(ctx)) }()
 	}
@@ -86,7 +94,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	closed := c.closed || c.closing
 	c.mu.RUnlock()
 	if closed {
-		return failedRun(errors.New("core is closed"))
+		return reject(errors.New("core is closed"))
 	}
 	setup, err := c.prepareTaskRun(ctx, taskRunConfig{
 		sessionID: sessionID, maxRounds: request.MaxToolRounds, modelOverride: request.Model,
@@ -96,7 +104,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		noInteractiveDecisions: request.NoInteractiveDecisions, responseText: request.ResponseText, resume: resume, executionID: executionID,
 	})
 	if err != nil {
-		return failedRun(err)
+		return reject(err)
 	}
 	saved, settings, profile := setup.saved, setup.settings, setup.profile
 	effectiveModel, taskOptions := setup.effectiveModel, setup.taskOptions
@@ -111,12 +119,12 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			permissionMode: taskOptions.PermissionOverride, noInteractive: taskOptions.NoInteractiveDecisions,
 		}
 	}
-	transcript, modelContext, contextKey := setup.transcript, setup.modelContext, setup.contextKey
+	transcript, modelContext, contextKey := setup.transcript, setup.modelContext, taskOptions.ModelContextKey
 	taskCtx, cancelTask := context.WithCancel(ctx)
 	taskState, err := c.beginTask(taskCtx, sessionID, queued.QueueID, settings, profile, effectiveModel, taskOptions, saved.UpdatedAt, cancelTask)
 	if err != nil {
 		cancelTask()
-		return failedRun(err)
+		return reject(err)
 	}
 	defer c.endTask(sessionID, taskState.TaskID, cancelTask)
 	ctx = taskCtx
@@ -147,11 +155,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		}
 		release, err := open(ctx, executionID)
 		if err != nil {
-			openErr := fmt.Errorf("open execution scope: %w", err)
-			if resume {
-				return runOutcome{Status: TaskPaused, Err: openErr}
-			}
-			return failedRun(openErr)
+			return reject(fmt.Errorf("open execution scope: %w", err))
 		}
 		if release != nil {
 			defer func() {
@@ -177,21 +181,21 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	}
 	taskRuntime, err := c.newTurnContext(setup.config, settings.ModelProfile, taskState)
 	if err != nil {
-		return failedRun(err)
+		return reject(err)
 	}
 	budgetID := taskOptions.ExecutionID
 	if link := saved.Delegation; link != nil {
 		if root, ok := c.StateForSession(link.RootSessionID); !ok || root.ExecutionID != link.RootExecutionID || root.Status != TaskRunning {
-			return failedRun(errors.New("subagent root execution is not running"))
+			return reject(errors.New("subagent root execution is not running"))
 		}
 		budgetID = link.RootExecutionID
 	} else if err := c.budgets.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
-		return failedRun(err)
+		return reject(err)
 	}
 	ctx = WithTokenBudget(ctx, &executionTokenBudget{store: c.budgets, executionID: budgetID})
 	if !resume {
 		if err := c.resetTaskUsage(ctx, sessionID); err != nil {
-			return failedRun(err)
+			return reject(err)
 		}
 	}
 	taskRuntime.SetSessionState(sessionID, transcript, modelContext, contextKey)

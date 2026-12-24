@@ -66,13 +66,13 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		if !found || state.ExecutionID != executionID {
 			return false, storage.ErrCheckpointConflict
 		}
-		if err := c.extensions.checkTurn(ctx, sessionID, state.Extensions); err != nil {
-			if persistErr := c.commitRunOutcome(ctx, queued, runOutcome{Status: TaskPaused, Err: err}); persistErr != nil {
-				return false, persistErr
-			}
-			c.resolveTurnWaiter(executionID, err)
-			return true, nil
+		// Cancel the request to resume, not the checkpoint it refers to.
+		reason := c.extensions.checkTurn(ctx, sessionID, state.Extensions)
+		if err := c.commitRunOutcome(ctx, queued, runOutcome{Status: TaskPaused, Err: reason}); err != nil {
+			return false, err
 		}
+		c.resolveTurnWaiter(executionID, errors.Join(ErrTaskPaused, reason))
+		return true, nil
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: queued.QueueID, ExecutionID: executionID, Status: TaskCancelled, Err: "interrupted before the turn started"}
 	_, deleted, err := c.queue.store.CancelQueuedTurn(ctx, sessionID, executionID, string(TaskCancelled), func(storage.QueuedTurn) json.RawMessage {

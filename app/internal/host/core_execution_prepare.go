@@ -35,7 +35,34 @@ type taskRunSetup struct {
 	taskOptions    agentloop.TaskOptions
 	transcript     *publicmodel.ResponseInput
 	modelContext   *publicmodel.ResponseInput
-	contextKey     string
+}
+
+// Check both when admitting a resume and when claiming it. A reload can
+// replace the catalog between those two boundaries.
+func (snap *runtimeSnapshot) validateResume(state agentloop.State) error {
+	if state.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
+		return checkpointSettingsVersionError(state.TaskSettingsVersion)
+	}
+	if state.ExecutionID == "" {
+		return errors.New("paused task checkpoint is missing its execution identity")
+	}
+	if snap == nil || snap.models == nil {
+		return errors.New("core configuration snapshot is unavailable")
+	}
+	profile, ok := snap.models.Profile(state.ModelProfile)
+	if !ok || profile.Provider != state.Provider || profile.Model != state.Model {
+		return fmt.Errorf("paused task model profile %q changed in config; restore the original profile before resuming", state.ModelProfile)
+	}
+	cfg, ok := snap.models.ProviderConfig(profile.Provider)
+	effective := profile.Model
+	if state.ModelOverride != "" {
+		effective = state.ModelOverride
+	}
+	if !ok || state.ModelContextKey != modelContextKey(profile.Provider, effective, cfg) ||
+		state.Media != profile.MediaSupport(cfg.ExtendedAudio) {
+		return errors.New("paused task model service or capabilities changed; restore the original configuration before resuming")
+	}
+	return nil
 }
 
 func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskRunSetup, error) {
@@ -64,12 +91,10 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		if !ok {
 			return taskRunSetup{}, errors.New("no paused task exists in this session")
 		}
-		if pendingState.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
-			return taskRunSetup{}, checkpointSettingsVersionError(pendingState.TaskSettingsVersion)
+		if err := snap.validateResume(pendingState); err != nil {
+			return taskRunSetup{}, err
 		}
-		if pendingState.ModelProfile != "" {
-			settings.ModelProfile = pendingState.ModelProfile
-		}
+		settings.ModelProfile = pendingState.ModelProfile
 		settings.ReasoningEffort = pendingState.ReasoningEffort
 		// Only the frozen task settings matter when resuming.
 		settings.Extensions = nil
@@ -92,13 +117,6 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
 	if !ok {
 		return taskRunSetup{}, fmt.Errorf("provider %q is not configured", profile.Provider)
-	}
-	if request.resume && ((pendingState.Provider != "" && pendingState.Provider != profile.Provider) ||
-		(pendingState.Model != "" && pendingState.Model != profile.Model)) {
-		return taskRunSetup{}, fmt.Errorf("paused task model profile %q changed in config; it remains pinned to provider %q and model %q", settings.ModelProfile, pendingState.Provider, pendingState.Model)
-	}
-	if request.resume && pendingState.Protocol != "" && (pendingState.Protocol != providerConfig.Protocol || pendingState.ServerCompaction != providerConfig.ServerCompaction) {
-		return taskRunSetup{}, fmt.Errorf("paused task provider protocol or compaction capability changed; it remains pinned to %q with serverCompaction=%t", pendingState.Protocol, pendingState.ServerCompaction)
 	}
 	if request.resume {
 		settings, err = c.normalizeSessionModelSettingsWithCatalog(snap.models, settings)
@@ -192,8 +210,8 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 	if taskOptions.Model != "" {
 		effectiveModel = taskOptions.Model
 	}
-	contextKey := modelContextKey(profile.Provider, effectiveModel, providerConfig)
-	modelContext, err := workingContext(saved, contextKey, transcript)
+	taskOptions.ModelContextKey = modelContextKey(profile.Provider, effectiveModel, providerConfig)
+	modelContext, err := workingContext(saved, taskOptions.ModelContextKey, transcript)
 	if err != nil {
 		return taskRunSetup{}, err
 	}
@@ -202,7 +220,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			return taskRunSetup{}, err
 		}
 	}
-	return taskRunSetup{config: snap, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext, contextKey: contextKey}, nil
+	return taskRunSetup{config: snap, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext}, nil
 }
 
 // checkContextBudget refuses to start a task whose inherited history already

@@ -21,7 +21,7 @@ const TokenBudgetContinuation = lune.BudgetWait
 const ExternalWaitContinuation = "external_wait"
 
 // CurrentTaskSettingsVersion identifies the task-settings snapshot stored in checkpoints.
-const CurrentTaskSettingsVersion = 14
+const CurrentTaskSettingsVersion = 15
 
 // Requester sends one Responses API request without managing history or tools.
 type Requester interface {
@@ -158,6 +158,7 @@ type State struct {
 	ServerCompaction         bool                `json:"server_compaction,omitempty"`
 	Media                    model.MediaSupport  `json:"media,omitzero"`
 	ServerCompactionFallback bool                `json:"server_compaction_fallback,omitempty"`
+	ModelContextKey          string              `json:"model_context_key"`
 	ModelProfile             string              `json:"model_profile,omitempty"`
 	Model                    string              `json:"model,omitempty"`
 	ModelOverride            string              `json:"model_override,omitempty"`
@@ -231,9 +232,10 @@ type ContextState struct {
 
 // TaskOptions configures one user task. A zero tool-round limit is unlimited.
 type TaskOptions struct {
-	Conversation  ConversationState
-	ExecutionID   string
-	MaxToolRounds int
+	ModelContextKey string
+	Conversation    ConversationState
+	ExecutionID     string
+	MaxToolRounds   int
 	// Model optionally overrides the configured profile's model identifier for this task.
 	Model                    string
 	ReasoningEffort          string

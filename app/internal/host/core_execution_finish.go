@@ -92,7 +92,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 		err = errors.Join(err, errors.New("agent task completed without a response"))
 	}
 	if final, ok := taskRuntime.LastState(); ok && (status == TaskCompleted || (status == TaskFailed && final.TaskError != "")) {
-		outcome, encodeErr := completedOutcome(final, taskRuntime.ContextKey())
+		outcome, encodeErr := completedOutcome(final)
 		if encodeErr != nil {
 			return failedRun(encodeErr)
 		}
@@ -124,7 +124,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 
 // completedOutcome encodes the same checkpoint for a live completion,
 // recovery after an interrupted commit, and shutdown.
-func completedOutcome(state agentloop.State, contextKey string) (runOutcome, error) {
+func completedOutcome(state agentloop.State) (runOutcome, error) {
 	status := TaskFailed
 	var response json.RawMessage
 
@@ -151,7 +151,7 @@ func completedOutcome(state agentloop.State, contextKey string) (runOutcome, err
 		}
 		status = TaskCompleted
 	}
-	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: contextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
+	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: state.ModelContextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
 	if state.TaskError != "" {
 		outcome.Err = errors.New(state.TaskError)
 	}

@@ -97,8 +97,8 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, errors.New("cannot fork a completed task")
 	}
 	pending := sourceCheckpoint.State
-	if pending.ExecutionID == "" || pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
-		return Session{}, errors.New("session does not contain a forkable paused task")
+	if err := c.currentConfig().validateResume(pending); err != nil {
+		return Session{}, err
 	}
 	queuedTurns, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {

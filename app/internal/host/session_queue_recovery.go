@@ -82,17 +82,9 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, errors.New("no paused task exists in this session")
 	}
-	if pending.ExecutionID == "" {
-		if pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
-			c.mu.Unlock()
-			return TurnSubmission{}, nil, checkpointSettingsVersionError(pending.TaskSettingsVersion)
-		}
+	if err := c.currentConfig().validateResume(pending); err != nil {
 		c.mu.Unlock()
-		return TurnSubmission{}, nil, errors.New("paused task checkpoint is missing its execution identity; discard it and start a new task")
-	}
-	if pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
-		c.mu.Unlock()
-		return TurnSubmission{}, nil, checkpointSettingsVersionError(pending.TaskSettingsVersion)
+		return TurnSubmission{}, nil, err
 	}
 	if err := c.extensions.checkTurn(ctx, sessionID, pending.Extensions); err != nil {
 		c.mu.Unlock()
@@ -246,7 +238,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 	if found && cp.Completed {
 		for _, item := range queued {
 			if item.ExecutionID == cp.State.ExecutionID {
-				outcome, err := c.recoveredOutcome(ctx, item, cp.State)
+				outcome, err := completedOutcome(cp.State)
 				if err != nil {
 					return err
 				}
@@ -301,24 +293,4 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		committed(item, outcome)
 	}
 	return nil
-}
-
-func (c *Core) recoveredOutcome(ctx context.Context, queued storage.QueuedTurn, state agentloop.State) (runOutcome, error) {
-	saved, err := c.getSession(ctx, queued.SessionID)
-	if err != nil {
-		return runOutcome{}, err
-	}
-	contextKey := saved.ModelContextKey
-	if state.Provider != "" {
-		if snap := c.currentConfig(); snap != nil && snap.models != nil {
-			if providerConfig, ok := snap.models.ProviderConfig(state.Provider); ok {
-				effectiveModel := state.Model
-				if state.ModelOverride != "" {
-					effectiveModel = state.ModelOverride
-				}
-				contextKey = modelContextKey(state.Provider, effectiveModel, providerConfig)
-			}
-		}
-	}
-	return completedOutcome(state, contextKey)
 }
