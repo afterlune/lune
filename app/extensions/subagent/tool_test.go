@@ -8,7 +8,7 @@ import (
 func TestSubagentContract(t *testing.T) {
 	d := delegate{}
 	def := d.Definition()
-	if def.Name != "subagent" || def.Description != "Delegate one self-contained task and return its answer. Issue independent read tasks together for parallel execution. By default the child is read-only with fresh context. Fork copies committed conversation history. Write access requires parent workspace permission. Children cannot ask for approval." {
+	if def.Name != "subagent" || def.Description != "Delegate one self-contained task and return its answer. By default the child is read-only with fresh context. Fork copies committed conversation history. Write access requires parent workspace permission. Children cannot ask for approval." {
 		t.Fatalf("unexpected definition %+v", def)
 	}
 	var schema struct {

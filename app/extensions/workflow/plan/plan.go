@@ -172,9 +172,9 @@ func ImplementPlan(ctx context.Context, host Host, sessionID, sourceExecutionID 
 		executionPermission = core.PermissionMode(capped)
 	}
 	targetSessionID := sessionID
-	inputText := "Implement the plan under the active permission mode. Use the normal approval flow whenever an action requires permission."
+	inputText := "Implement the plan."
 	if mode == ImplementNewContext {
-		inputText = "Implement the following plan under the active permission mode. Treat it as the complete task context; do not assume access to the previous conversation. Use the normal approval flow whenever an action requires permission.\n\n" + plan.Text
+		inputText = "Implement the following plan. This is a new session without the previous conversation.\n\n" + plan.Text
 	}
 	input, err := core.NewTaskInput(inputText)
 	if err != nil {

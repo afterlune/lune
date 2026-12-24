@@ -24,7 +24,7 @@ type EditFileTool struct {
 }
 
 func (EditFileTool) Definition() model.FunctionTool {
-	return functionDefinition("edit_file", "Replace one unique exact text match in a file; large files are streamed in chunks.", editFileSchema)
+	return functionDefinition("edit_file", "Replace one unique exact text match in a file.", editFileSchema)
 }
 
 func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {

@@ -90,7 +90,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	defer cancel()
 	var calls atomic.Int32
 	workspace := t.TempDir()
-	toolset, err := codingtools.NewToolset(codingtools.ToolsetOptions{Workspace: workspace, BuiltIns: codingtools.BuiltInToolsAll})
+	toolset, err := codingtools.NewToolset(codingtools.ToolsetOptions{Workspace: workspace, BuiltIns: codingtools.BuiltInToolsAll, CommandExecutor: codingtools.DirectCommandExecutor{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	config := core.Config{
 		Workspace: workspace, ProjectConfig: &project,
 		SessionStore:        sessionStore,
-		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{}, workflowplan.Contributor{}},
+		ContextContributors: []ext.ContextContributor{codingprompt.Contributor{Tools: toolset, BuiltinCommand: true}, workflowplan.Contributor{}},
 		ProtocolAdapters:    []model.ProtocolAdapter{manager.Adapter()}, Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 		Tools: append(toolset.Registrations(), tool.Registration{Tool: cacheFixtureTool{calls: &calls}, Metadata: tool.Metadata{
 			Category: tool.Category{Name: "cache_fixture", Description: "Fixture tools"}, PermissionClass: tool.PermissionWorkspaceWrite,
@@ -162,12 +162,15 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	if first.Key == "" || first.Thread == "" || first.Session != first.Key {
 		t.Fatal("missing cache affinity")
 	}
-	if first.Instructions != "" || len(first.Input) != 2 ||
+	if first.Instructions != "" || len(first.Input) != 3 ||
 		!bytes.Contains(first.Input[0], []byte(`"role":"developer"`)) ||
 		!bytes.Contains(first.Input[0], []byte("Follow the latest user direction")) ||
-		!bytes.Contains(first.Input[1], []byte(`"role":"user"`)) ||
-		!bytes.Contains(first.Input[1], []byte("private fixture prompt")) {
-		t.Fatal("expected stable scope followed by the original user input")
+		!bytes.Contains(first.Input[1], []byte(`"role":"developer"`)) ||
+		!bytes.Contains(first.Input[1], []byte("Permission mode: workspace")) ||
+		!bytes.Contains(first.Input[1], []byte("Shell: ")) ||
+		!bytes.Contains(first.Input[2], []byte(`"role":"user"`)) ||
+		!bytes.Contains(first.Input[2], []byte("private fixture prompt")) {
+		t.Fatal("expected stable scope and permission context followed by the original user input")
 	}
 	countMode := func(req request, mode string) int {
 		count := 0
@@ -178,25 +181,39 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		}
 		return count
 	}
+	if countMode(followup, "Host platform:") != 1 {
+		t.Fatal("environment repeated across tool rounds or follow-up")
+	}
 	if planCount, readCount, restoredCount := countMode(plan, "Mode: Plan"), countMode(readOnly, "Mode: Plan"), countMode(restored, "Mode: Plan"); planCount != 1 || readCount != 1 || restoredCount != 1 {
 		t.Fatalf("Plan prompt copies: active=%d read-only=%d restored=%d, want 1/1/1 in append-only history", planCount, readCount, restoredCount)
 	}
 	if countMode(readOnly, "Mode: Normal") != 0 || countMode(restored, "Mode: Normal") != 0 {
 		t.Fatal("Core synthesized a Plan exit prompt instead of letting the extension clear its context")
 	}
-	cleared := false
-	for _, item := range readOnly.Input {
-		cleared = cleared || bytes.Contains(item, []byte("Cleared."))
+	checkContext := func(req request, permission string, active bool) {
+		t.Helper()
+		for i := len(req.Input) - 1; i >= 0; i-- {
+			item := req.Input[i]
+			if !bytes.Contains(item, []byte(`"role":"developer"`)) || !bytes.Contains(item, []byte("[Runtime context]")) {
+				continue
+			}
+			if !bytes.Contains(item, []byte("Permission mode: "+permission)) || bytes.Contains(item, []byte("Mode: Plan")) != active {
+				t.Fatalf("unexpected latest runtime context: %s", item)
+			}
+			return
+		}
+		t.Fatal("missing runtime context")
 	}
-	if !cleared {
-		t.Fatalf("exiting Plan did not clear the extension runtime context: %s", readOnly.Input)
-	}
+	checkContext(plan, "workspace", true)
+	checkContext(readOnly, "read-only", false)
+	checkContext(readOnlyRejected, "read-only", false)
+	checkContext(restored, "workspace", false)
 	if restored.Key != first.Key || restored.Thread != first.Thread || restored.Instructions != "" ||
 		len(restored.Input) < len(first.Input) || !reflect.DeepEqual(restored.Input[:len(first.Input)], first.Input) {
 		t.Fatal("reopening the session changed the fixed prefix or affinity")
 	}
 	for _, item := range restored.Input[len(first.Input):] {
-		if bytes.Equal(item, first.Input[0]) || bytes.Equal(item, first.Input[1]) {
+		if bytes.Equal(item, first.Input[0]) || bytes.Equal(item, first.Input[2]) {
 			t.Fatal("reopening duplicated the first user input")
 		}
 	}

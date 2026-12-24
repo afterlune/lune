@@ -48,7 +48,7 @@ func (p codingPermissionPolicy) Authorize(ctx context.Context, eval publictool.P
 			return publictool.PermissionVerdict{Decision: publictool.PermissionDeny, Reason: "network is unavailable in read-only mode"}, nil
 		}
 		if !p.readOnlySandboxAvailable() {
-			if !p.advisoryAvailable() {
+			if !p.toolset.SupportsAdvisoryReadOnly() {
 				return publictool.PermissionVerdict{Decision: publictool.PermissionDeny, Reason: "no offline workspace sandbox available"}, nil
 			}
 			if !eval.SessionApproved {
@@ -74,7 +74,7 @@ func (p codingPermissionPolicy) ToolVisible(ctx context.Context, name string, me
 		return defaultVisible
 	}
 	if mode == string(PermissionModeReadOnly) {
-		return p.readOnlySandboxAvailable() || (!publictool.NoInteractiveDecisions(ctx) && p.advisoryAvailable())
+		return p.readOnlySandboxAvailable() || (!publictool.NoInteractiveDecisions(ctx) && p.toolset.SupportsAdvisoryReadOnly())
 	}
 	return defaultVisible
 }
@@ -83,13 +83,15 @@ func (p codingPermissionPolicy) readOnlySandboxAvailable() bool {
 	return p.toolset != nil && p.toolset.SupportsReadOnlySandbox()
 }
 
-func (p codingPermissionPolicy) advisoryAvailable() bool {
-	if p.toolset == nil {
+// SupportsAdvisoryReadOnly reports whether inspection commands require
+// review because the sandbox cannot enforce a read-only workspace.
+func (t *Toolset) SupportsAdvisoryReadOnly() bool {
+	if t == nil {
 		return false
 	}
-	p.toolset.mu.RLock()
-	defer p.toolset.mu.RUnlock()
-	return p.toolset.commandTool != nil && p.toolset.commandTool.supportsAdvisoryReadOnly()
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.commandTool != nil && t.commandTool.supportsAdvisoryReadOnly()
 }
 
 func commandRequestsNetwork(arguments json.RawMessage) bool {

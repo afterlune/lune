@@ -223,7 +223,7 @@ type goalTool struct {
 func (t goalTool) Definition() publictool.Definition {
 	return publictool.Definition{
 		Name:        "update_goal",
-		Description: "Mark the active user goal complete only after verifying the entire objective, or blocked when no meaningful progress is possible without user input or an external change. Give a concrete reason. Never narrow the objective to claim completion. Only the lead agent may update a goal. Creation, pausing, resuming and budget changes belong to the user.",
+		Description: "Only the lead agent can mark the active goal complete after verifying the entire objective, or blocked when progress requires user input or an external change. A concrete reason is required.",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"status":{"type":"string","enum":["complete","blocked"]},"reason":{"type":"string"}},"required":["status","reason"],"additionalProperties":false}`),
 	}
 }

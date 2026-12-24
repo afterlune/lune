@@ -2,13 +2,18 @@ package prompt
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
+	"github.com/afterlune/lune/app/internal/host/permissions"
+	"github.com/afterlune/lune/app/tools"
 )
 
 func TestTaskScopeByteStable(t *testing.T) {
-	const want = "Follow the latest user direction. Keep earlier constraints unless superseded. Answer questions directly. Investigate side issues only when they block the requested outcome. Once verified, report remaining findings and stop. Your plans and suggestions do not authorize more work. Built-in commands run offline by default in workspace and auto. Run ordinary commands directly. For necessary internet access request sandbox_permissions=network with a short justification. If unsure try offline first. Check partial effects before retrying. Read-only permissions require offline commands. Full access already permits networking."
+	const want = "Follow the latest user direction. Keep earlier constraints unless superseded. Your plans and suggestions do not authorize further actions. Only the latest host-provided [Runtime context] applies."
 	if TaskScope != want {
 		t.Fatalf("TaskScope drifted:\n got: %q\nwant: %q", TaskScope, want)
 	}
@@ -21,5 +26,57 @@ func TestTaskScopeByteStable(t *testing.T) {
 	}
 	if contrib.RuntimeSection != "" || contrib.GuidanceSection != "" {
 		t.Fatalf("unexpected non-system sections: %#v", contrib)
+	}
+}
+
+type customPermissions struct{ permissions.Default }
+
+func (customPermissions) Resolve(name string) (permissions.Mode, bool) {
+	return permissions.Mode{Name: name, Description: "Host-specific restrictions", WriteWorkspace: true}, true
+}
+
+func TestRuntimePermissionFacts(t *testing.T) {
+	for _, tc := range []struct {
+		mode              string
+		advisory, command bool
+		want, absent      string
+	}{
+		{"workspace", false, true, "sandbox_permissions=network", "read-only"},
+		{"workspace", false, false, "External edits require approval", "sandbox_permissions"},
+		{"read-only", false, true, "Do not modify files", "cannot enforce"},
+		{"read-only", true, true, "inspection-only after approval", "sandbox_permissions"},
+		{"read-only", true, false, "Inspect only", "Commands require approval"},
+		{"full-access", false, true, "Current-user access including networking", "approval"},
+	} {
+		c := Contributor{BuiltinCommand: true, AdvisoryReadOnly: tc.advisory}
+		req := ext.ContextRequest{PermissionMode: tc.mode}
+		if tc.command {
+			req.VisibleTools = []string{"command"}
+		}
+		got, err := c.ContributeContext(t.Context(), req)
+		if err != nil || got.SystemPromptSection != TaskScope || !strings.Contains(got.RuntimeSection, tc.want) || strings.Contains(got.RuntimeSection, tc.absent) {
+			t.Fatalf("%+v: %+v, %v", tc, got, err)
+		}
+	}
+	req := ext.ContextRequest{PermissionMode: "workspace", VisibleTools: []string{"command"}}
+	custom := Contributor{Permissions: customPermissions{}, BuiltinCommand: true}
+	if got := custom.permissionContext(req, true); got != "Permission mode: workspace\nHost-specific restrictions" {
+		t.Fatalf("custom profile got %q", got)
+	}
+	if got, _ := (Contributor{}).ContributeContext(t.Context(), req); strings.Contains(got.RuntimeSection, "sandbox_permissions") {
+		t.Fatal("injected built-in policy for replacement command")
+	}
+}
+
+func TestEnvironmentContext(t *testing.T) {
+	now := time.Date(2026, 12, 24, 23, 59, 0, 0, time.FixedZone("CST", 8*3600))
+	env := tools.Environment{Workspace: "/work\nspace", Shell: "/bin/sh", Found: "find, git, grep", Missing: "rg"}
+	want := "Date: 2026-12-24 (UTC+08:00)\nWorkspace: \"/work\\nspace\"\nHost platform: " + runtime.GOOS + "/" + runtime.GOARCH +
+		"\nShell: \"/bin/sh\"\nPATH matches (execution untested): find, git, grep\nNo PATH match: rg"
+	if got := environmentContext(env, now); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := environmentContext(tools.Environment{}, now.Add(time.Minute)); got != "Date: 2026-12-25 (UTC+08:00)" {
+		t.Fatal(got)
 	}
 }

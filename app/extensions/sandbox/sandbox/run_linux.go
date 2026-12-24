@@ -111,7 +111,7 @@ func runChild(request publictool.CommandRequest, netNSIsolated, mountNSActive bo
 	if err := installSeccomp(request.Sandbox.Network); err != nil {
 		return fmt.Errorf("install seccomp policy: %w", err)
 	}
-	if err := unix.Exec("/bin/sh", []string{"/bin/sh", "-c", request.Command}, sandboxEnvironment(paths.TempDir, paths.CacheDir, paths.HomeDir, request.Sandbox.CommandToolchainPaths)); err != nil {
+	if err := unix.Exec(CommandShell(), []string{CommandShell(), "-c", request.Command}, sandboxEnvironment(paths.TempDir, paths.CacheDir, paths.HomeDir, request.Sandbox.CommandToolchainPaths)); err != nil {
 		return fmt.Errorf("execute sandbox command: %w", err)
 	}
 	return nil

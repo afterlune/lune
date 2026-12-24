@@ -231,7 +231,7 @@ func runAppContainerProcess(ctx context.Context, sid *windows.SID, args []string
 	environment, err := windowsEnvironmentBlock(map[string]string{
 		"TEMP": tempDir, "TMP": tempDir, "HOME": tempDir,
 		"PSModulePath": filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "Modules"),
-		"PATH":         appendSearchPaths(os.Getenv("PATH"), commandToolchainSearchPaths(toolchainRoots), ";"),
+		"PATH":         CommandSearchPath(toolchainRoots),
 		"GOCACHE":      filepath.Join(tempDir, "go-cache"), "GOTMPDIR": filepath.Join(tempDir, "go-tmp"),
 		"GOMODCACHE": filepath.Join(tempDir, "go-mod-cache"), "GOPATH": filepath.Join(tempDir, "go-path"),
 		"GOENV": "off", "GOTOOLCHAIN": "local", "XDG_CACHE_HOME": filepath.Join(tempDir, "cache"),

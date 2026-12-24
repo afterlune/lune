@@ -263,6 +263,7 @@ func registerSubagent(c *core.Core, cfg subagent.Config) error {
 }
 
 type commandScopeObserver struct {
+	tools   *tools.Toolset
 	manager *commands.Manager
 }
 
@@ -274,6 +275,7 @@ func (o commandScopeObserver) OnTurnEvent(_ context.Context, event ext.TurnLifec
 	case ext.TurnStarted:
 		_ = o.manager.OpenScope(event.ExecutionID, context.Background())
 	case ext.TurnFinished, ext.TurnPaused:
+		o.tools.ForgetEnvironment(event.ExecutionID)
 		_ = o.manager.StopScope(context.Background(), event.ExecutionID, "")
 	}
 }
@@ -372,7 +374,7 @@ func New(cfg Config) (*Runtime, error) {
 		}
 		toolset.SetCommandManager(cmdMgr)
 		coreCfg.BeforeFinalizeHooks = append(slices.Clone(coreCfg.BeforeFinalizeHooks), commands.NewFinalizeHook(cmdMgr))
-		coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), commandScopeObserver{manager: cmdMgr})
+		coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), commandScopeObserver{manager: cmdMgr, tools: toolset})
 	}
 
 	// Merge built-in tools ahead of caller-supplied overrides (deduplicating by name).
@@ -409,7 +411,12 @@ func New(cfg Config) (*Runtime, error) {
 	if coreCfg.SessionSettingsResolver == nil {
 		coreCfg.SessionSettingsResolver = turnResolver{}
 	}
-	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
+	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{
+		Tools:            toolset,
+		Permissions:      coreCfg.PermissionProvider,
+		BuiltinCommand:   cfg.BuiltInTools == tools.BuiltInToolsAll && !overrideNames["command"],
+		AdvisoryReadOnly: toolset.SupportsAdvisoryReadOnly(),
+	}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
 	coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), goalMgr)
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)

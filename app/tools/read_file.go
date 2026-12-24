@@ -26,7 +26,7 @@ type ReadFileTool struct {
 }
 
 func (ReadFileTool) Definition() model.FunctionTool {
-	return functionDefinition("read_file", "Read a workspace or absolute file or directory. Directories list sorted direct children only, paged with start_line and limit. Text supports a line range and returns line numbers and the next start_line when more content remains. For images (PNG, JPEG, WebP), audio (MP3, WAV; Gemini also FLAC, OGG, AAC, AIFF) or video (MP4, WebM, MOV), leave start_line and limit null. Media requires model support. Use command for conversion or excerpts.", readFileSchema)
+	return functionDefinition("read_file", "Read a workspace or absolute file or directory. Directories list sorted direct children only, paged with start_line and limit. Text supports a line range and returns line numbers and the next start_line when more content remains. For images (PNG, JPEG, WebP), audio (MP3, WAV; Gemini also FLAC, OGG, AAC, AIFF) or video (MP4, WebM, MOV), leave start_line and limit null. Media requires model support.", readFileSchema)
 }
 
 type readFileArgs struct {

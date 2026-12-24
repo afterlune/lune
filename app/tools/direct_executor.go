@@ -16,6 +16,19 @@ import (
 // DirectCommandExecutor executes commands directly via the host shell without kernel sandboxing.
 type DirectCommandExecutor struct{}
 
+func directShell() (string, string) {
+	if runtime.GOOS == "windows" {
+		return "cmd.exe", "/c"
+	}
+	return "/bin/sh", "-c"
+}
+
+// LocalCommandEnvironment reports the direct shell and its inherited search path.
+func (DirectCommandExecutor) LocalCommandEnvironment(_ []string) (shell, path string) {
+	shell, _ = directShell()
+	return shell, os.Getenv("PATH")
+}
+
 func (DirectCommandExecutor) Execute(ctx context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
 	if ctx == nil {
 		return publictool.CommandResult{}, errors.New("command context is required")
@@ -27,13 +40,8 @@ func (DirectCommandExecutor) Execute(ctx context.Context, request publictool.Com
 		return publictool.CommandResult{}, errors.New("read-only shell requires an active OS sandbox; cannot fall back to direct execution")
 	}
 
-	var command *exec.Cmd
-	if runtime.GOOS == "windows" {
-		command = exec.CommandContext(ctx, "cmd.exe", "/c", request.Command)
-	} else {
-		command = exec.CommandContext(ctx, "/bin/sh", "-c", request.Command)
-	}
-
+	shell, flag := directShell()
+	command := exec.CommandContext(ctx, shell, flag, request.Command)
 	command.Dir = request.Workspace
 	configureCommandProcess(command)
 

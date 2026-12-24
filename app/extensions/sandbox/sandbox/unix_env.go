@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 
@@ -77,11 +76,7 @@ func sandboxEnvironment(tempDir, cacheDir, homeDir string, toolchainRoots []stri
 	if cacheDir == "" {
 		cacheDir = tempDir
 	}
-	basePath := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	if runtime.GOOS == "darwin" {
-		basePath = "/opt/homebrew/bin:/opt/homebrew/sbin:" + basePath
-	}
-	path := appendSearchPaths(basePath, commandToolchainSearchPaths(toolchainRoots), ":")
+	path := CommandSearchPath(toolchainRoots)
 	return []string{
 		"PATH=" + path, "HOME=" + homeDir, "TMPDIR=" + tempDir, "TEMP=" + tempDir,
 		"GOCACHE=" + filepath.Join(cacheDir, "go-build"), "GOTMPDIR=" + filepath.Join(tempDir, "go-tmp"), "GOMODCACHE=" + filepath.Join(cacheDir, "go-mod"),

@@ -29,7 +29,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 		return err
 	}
 
-	command := exec.CommandContext(ctx, seatbeltExecutable, "-p", profile, "/bin/sh", "-c", request.Command)
+	command := exec.CommandContext(ctx, seatbeltExecutable, "-p", profile, CommandShell(), "-c", request.Command)
 	command.Dir = paths.Workspace
 	command.Env = sandboxEnvironment(paths.TempDir, paths.CacheDir, paths.HomeDir, request.Sandbox.CommandToolchainPaths)
 	command.Stdout, command.Stderr = output, output

@@ -115,6 +115,12 @@ func TestSubagentTree(t *testing.T) {
 					t.Fatalf("foreign usage %+v", record)
 				}
 			}
+			// This fixture uses direct commands, which cannot enforce a read-only child.
+			parent, child := provider.requests[0], provider.requests[1]
+			if !strings.Contains(parent, "Shell: ") || !strings.Contains(child, "Permission mode: read-only") ||
+				!strings.Contains(child, "Host platform: ") || strings.Contains(child, "Shell: ") || strings.Contains(child, "PATH match") {
+				t.Fatal("environment did not follow subagent command visibility")
+			}
 			want := []string{"worker-done"}
 			if n == 1 {
 				want = append(want, "depth limit", "child limit", "parent permission")

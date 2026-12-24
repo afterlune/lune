@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	commandSchema    = `{"type":"object","properties":{"command":{"type":"string","description":"Non-interactive shell command to run in the workspace"},"sandbox_permissions":{"type":"string","enum":["default","network"],"description":"Default is offline in workspace/auto. Request network only when necessary, never with read-only permissions."},"justification":{"type":"string","description":"Briefly explain why network access is needed."},"background":{"type":"boolean","description":"Keep a requested long-running service alive across task turns. Keep the service in the foreground; do not use shell detachment such as & or nohup. The session owns and can stop it."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait; defaults to 1000 ms. Query command_status if still running."},"timeout_ms":{"type":"integer","minimum":1,"description":"Optional timeout; bounded by the host command limit. Background commands have no default timeout."}},"required":["command"],"additionalProperties":false}`
+	commandSchema    = `{"type":"object","properties":{"command":{"type":"string","description":"Non-interactive shell command to run in the workspace"},"sandbox_permissions":{"type":"string","enum":["default","network"],"description":"Select default permissions or request network access."},"justification":{"type":"string","description":"Reason for requesting network access."},"background":{"type":"boolean","description":"Keep a requested long-running service alive across task turns. Keep the service in the foreground; do not use shell detachment such as & or nohup. The session owns and can stop it."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait; defaults to 1000 ms. Query command_status if still running."},"timeout_ms":{"type":"integer","minimum":1,"description":"Optional timeout; bounded by the host command limit. Background commands have no default timeout."}},"required":["command"],"additionalProperties":false}`
 	maxCommandOutput = 1 << 20
 )
 
@@ -37,8 +37,7 @@ type CommandTool struct {
 	AllowLocalCommand     bool
 	OutputMaxLines        int
 	outputMaxLinesRef     *atomic.Int64
-	toolchainPathsRef     *[]string
-	toolchainMu           *sync.RWMutex
+	toolchainPaths        func() []string
 }
 
 func (t CommandTool) outputLimit() outputLimit {
@@ -62,7 +61,7 @@ type commandArguments struct {
 }
 
 func (CommandTool) Definition() model.FunctionTool {
-	return functionDefinition("command", "Run a non-interactive workspace command. For content or file searches prefer rg or rg --files, otherwise use available system tools. In read-only mode run inspection commands only. Never modify files, start background processes or use the network in this mode, even after approval. On a sandbox denial, check partial effects before changing the command or requesting network. Never automatically replay failed commands. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
+	return functionDefinition("command", "Run a non-interactive workspace command. Failed commands may have partial effects. Check before retrying. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
 }
 
 // IsConcurrencySafe allows non-background, non-destructive read-only commands to
@@ -146,7 +145,7 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 			workspace,
 			t.StateDir,
 			t.ProtectedPaths,
-			t.CommandToolchainPaths,
+			t.currentToolchainPaths(),
 			t.supportsReadOnlySandbox(),
 		)
 		if err != nil {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -35,20 +34,10 @@ var (
 )
 
 func (t CommandTool) currentToolchainPaths() []string {
-	if t.toolchainMu != nil && t.toolchainPathsRef != nil {
-		t.toolchainMu.RLock()
-		defer t.toolchainMu.RUnlock()
-		return slices.Clone(*t.toolchainPathsRef)
+	if t.toolchainPaths != nil {
+		return t.toolchainPaths()
 	}
 	return slices.Clone(t.CommandToolchainPaths)
-}
-
-func (t CommandTool) SetCommandToolchainPaths(paths []string) {
-	if t.toolchainMu != nil && t.toolchainPathsRef != nil {
-		t.toolchainMu.Lock()
-		*t.toolchainPathsRef = slices.Clone(paths)
-		t.toolchainMu.Unlock()
-	}
 }
 
 func (t CommandTool) SetOutputMaxLines(limit int) {
@@ -79,9 +68,9 @@ func (t CommandTool) ExecutionFingerprint() string {
 		}
 	}
 	toolchains := t.currentToolchainPaths()
-	shell := "/bin/sh"
-	if runtime.GOOS == "windows" {
-		shell = "cmd.exe"
+	shell, _ := directShell()
+	if local, ok := t.Executor.(localCommandEnvironment); ok {
+		shell, _ = local.LocalCommandEnvironment(nil)
 	}
 	parts := []string{
 		"workspace=" + workspace,

@@ -97,3 +97,10 @@ func TestGoalRuntimeSectionTracksStore(t *testing.T) {
 	set(nil)
 	check("")
 }
+
+func TestGoalUpdateContract(t *testing.T) {
+	got := (goalTool{}).Definition().Description
+	if got != "Only the lead agent can mark the active goal complete after verifying the entire objective, or blocked when progress requires user input or an external change. A concrete reason is required." {
+		t.Fatalf("unexpected goal guidance: %q", got)
+	}
+}

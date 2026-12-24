@@ -16,13 +16,8 @@ func TestAskUserToolContractAndSuspension(t *testing.T) {
 	if def.Name != "ask_user" {
 		t.Fatalf("Name = %q, want ask_user", def.Name)
 	}
-	for _, phrase := range []string{
-		"clarification", "decisions", "plain text", "Plan mode",
-		"vague, ambiguous", "new decision, tradeoff, risk, or requirement", "inspection",
-	} {
-		if !strings.Contains(def.Description, phrase) {
-			t.Fatalf("ask_user description missing %q", phrase)
-		}
+	if def.Description != "Ask the user for clarification or decisions. The turn pauses until the user responds." {
+		t.Fatalf("unexpected tool description: %q", def.Description)
 	}
 	ctx := publictool.WithInvocationID(context.Background(), "inv-42")
 	res := (Tool{}).Run(ctx, json.RawMessage(`{"questions":[{"id":"q1","question":"Which env?","options":[{"label":"dev","description":"Local","recommended":true},{"label":"prod","description":"Live"}]}]}`))
@@ -95,7 +90,7 @@ func TestQuestionBatchRequiresUniqueIDsAndNonemptyContent(t *testing.T) {
 	}
 }
 
-func TestAskUserOptionDescriptionSchemaRequestsBriefText(t *testing.T) {
+func TestAskUserQuestionAndOptionContract(t *testing.T) {
 	var schema map[string]any
 	if err := json.Unmarshal(ToolDefinition().Parameters, &schema); err != nil {
 		t.Fatalf("decode ask_user schema: %v", err)
@@ -107,24 +102,19 @@ func TestAskUserOptionDescriptionSchemaRequestsBriefText(t *testing.T) {
 	options := questionProperties["options"].(map[string]any)
 	optionItem := options["items"].(map[string]any)
 	optionProperties := optionItem["properties"].(map[string]any)
-	questionsDescription := questions["description"].(string)
-	if !strings.Contains(strings.ToLower(questionsDescription), "prefer 1") || !strings.Contains(strings.ToLower(questionsDescription), "exceed 3") {
-		t.Fatalf("ask_user questions schema should bound question count, got %q", questionsDescription)
+	if questions["minItems"] != float64(1) || questions["maxItems"] != nil || options["minItems"] != nil || options["maxItems"] != nil {
+		t.Fatal("unexpected question or option bounds")
 	}
-	optionsDescription := options["description"].(string)
-	for _, term := range []string{"2-3", "mutually exclusive", "recommended option first", "free-form"} {
-		if !strings.Contains(strings.ToLower(optionsDescription), term) {
-			t.Fatalf("ask_user options description %q is missing %q", optionsDescription, term)
+	if !strings.Contains(options["description"].(string), "free-form") {
+		t.Fatal("missing free-form behavior")
+	}
+	for _, phrase := range []string{"Prefer 1", "2-3", "1-5 words", "recommended option first", "Plan mode"} {
+		if strings.Contains(string(ToolDefinition().Parameters), phrase) {
+			t.Errorf("unexpected guidance: %s", phrase)
 		}
 	}
-	if !strings.Contains(strings.ToLower(optionProperties["description"].(map[string]any)["description"].(string)), "brief phrase") {
-		t.Fatal("ask_user option description schema should request concise text")
-	}
-	if !strings.Contains(strings.ToLower(optionProperties["label"].(map[string]any)["description"].(string)), "1-5 words") {
-		t.Fatal("ask_user option label schema should bound label length")
-	}
 	recommended, ok := optionProperties["recommended"].(map[string]any)
-	if !ok || recommended["type"] != "boolean" {
+	if !ok || recommended["type"] != "boolean" || !strings.Contains(recommended["description"].(string), "At most one") {
 		t.Fatalf("ask_user option schema should include a boolean recommendation flag: %#v", optionProperties["recommended"])
 	}
 }

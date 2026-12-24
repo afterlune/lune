@@ -35,7 +35,7 @@ func Registration(c *core.Core, cfg Config) tool.Registration {
 }
 
 func (delegate) Definition() tool.Definition {
-	return tool.Definition{Name: ToolName, Description: "Delegate one self-contained task and return its answer. Issue independent read tasks together for parallel execution. By default the child is read-only with fresh context. Fork copies committed conversation history. Write access requires parent workspace permission. Children cannot ask for approval.",
+	return tool.Definition{Name: ToolName, Description: "Delegate one self-contained task and return its answer. By default the child is read-only with fresh context. Fork copies committed conversation history. Write access requires parent workspace permission. Children cannot ask for approval.",
 		Parameters: json.RawMessage(`{"type":"object","properties":{"task":{"type":"string","minLength":1},"model":{"type":"string","description":"Optional model profile"},"mode":{"type":"string","enum":["task","fork"]},"access":{"type":"string","enum":["read","write"]}},"required":["task"],"additionalProperties":false}`)}
 }
 

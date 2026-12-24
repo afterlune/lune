@@ -41,7 +41,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 	if err != nil {
 		return fmt.Errorf("resolve sandbox temporary directory: %w", err)
 	}
-	command := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	command := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", CommandShell())
 	if _, err := os.Stat(command); err != nil {
 		return fmt.Errorf("PowerShell is unavailable: %w", err)
 	}

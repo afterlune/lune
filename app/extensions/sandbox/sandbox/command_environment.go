@@ -59,3 +59,26 @@ func appendSearchPaths(path string, additions []string, separator string) string
 	}
 	return strings.Join(parts, separator)
 }
+
+// CommandShell identifies the interpreter used by the platform helper.
+func CommandShell() string {
+	switch runtime.GOOS {
+	case "linux", "darwin":
+		return "/bin/sh"
+	case "windows":
+		return "powershell.exe"
+	}
+	return ""
+}
+
+// CommandSearchPath is the PATH installed by the sandbox helper.
+func CommandSearchPath(toolchainRoots []string) string {
+	base := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	switch runtime.GOOS {
+	case "darwin":
+		base = "/opt/homebrew/bin:/opt/homebrew/sbin:" + base
+	case "windows":
+		base = os.Getenv("PATH")
+	}
+	return appendSearchPaths(base, commandToolchainSearchPaths(toolchainRoots), string(os.PathListSeparator))
+}

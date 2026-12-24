@@ -126,26 +126,24 @@ func WaitKeyFromAnswer(a Answer) WaitKey {
 func ToolDefinition() publictool.Definition {
 	parameters, _ := json.Marshal(map[string]any{
 		"type": "object", "properties": map[string]any{
-			"questions": map[string]any{"type": "array", "minItems": 1, "description": "Prefer 1 and do not exceed 3 questions.", "items": map[string]any{
+			"questions": map[string]any{"type": "array", "minItems": 1, "items": map[string]any{
 				"type": "object", "properties": map[string]any{
 					"id":       map[string]any{"type": "string", "description": "Unique stable ID within this batch."},
-					"question": map[string]any{"type": "string", "description": "One concise question for the user."},
-					"options": map[string]any{"type": "array", "description": "Provide 2-3 mutually exclusive choices. Put the recommended option first and set recommended: true on it. Do not include an \"Other\" option; the client adds a free-form answer automatically.", "items": map[string]any{"type": "object", "properties": map[string]any{
-						"label":       map[string]any{"type": "string", "description": "User-facing label (1-5 words)."},
-						"description": map[string]any{"type": "string", "description": "A brief phrase that distinguishes this option and explains its impact or tradeoff."},
-						"recommended": map[string]any{"type": "boolean", "description": "Optional: whether this is the recommended default choice; the UI preselects it."},
+					"question": map[string]any{"type": "string", "description": "Question shown to the user."},
+					"options": map[string]any{"type": "array", "description": "The client adds a free-form answer automatically. An empty array requests only free-form input.", "items": map[string]any{"type": "object", "properties": map[string]any{
+						"label":       map[string]any{"type": "string", "description": "User-facing label."},
+						"description": map[string]any{"type": "string", "description": "Explanation shown with this option."},
+						"recommended": map[string]any{"type": "boolean", "description": "The UI preselects the recommended option. At most one option per question can be recommended."},
 					}, "required": []string{"label", "description"}, "additionalProperties": false}},
 				}, "required": []string{"id", "question", "options"}, "additionalProperties": false}},
 		}, "required": []string{"questions"}, "additionalProperties": false,
 	})
 	strict := true
 	return publictool.Definition{
-		Name: ToolName,
-		Description: "Ask the user for clarification or decisions when needed to proceed. Use this instead of asking questions in plain text. " +
-			"In Plan mode, call it before presenting a plan when the request is vague, ambiguous, or conflicts with what you found or earlier user direction; " +
-			"when exploration or planning surfaces a new decision, tradeoff, risk, or requirement the user must own; or when a high-impact choice cannot be resolved by inspection.",
-		Parameters: parameters,
-		Strict:     &strict,
+		Name:        ToolName,
+		Description: "Ask the user for clarification or decisions. The turn pauses until the user responds.",
+		Parameters:  parameters,
+		Strict:      &strict,
 	}
 }
 

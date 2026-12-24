@@ -70,6 +70,7 @@ type Toolset struct {
 	commandOutputMaxLines atomic.Int64
 	toolchainPaths        []string
 	commandTool           *CommandTool
+	environments          map[string]commandSnapshot
 }
 
 // PrepareWorkspaceRebind opens and validates a replacement directory without
@@ -140,6 +141,7 @@ func (p *preparedToolsetWorkspace) Commit() {
 	p.done = true
 	p.toolset.mu.Lock()
 	p.toolset.workspace = p.workspace
+	clear(p.toolset.environments)
 	p.toolset.protected = p.protected
 	identity := p.toolset.workspaceRoot
 	p.toolset.mu.Unlock()
@@ -227,9 +229,7 @@ func (t *Toolset) SetCommandToolchainPaths(paths []string) error {
 	}
 	t.mu.Lock()
 	t.toolchainPaths = normalized
-	if t.commandTool != nil {
-		t.commandTool.SetCommandToolchainPaths(normalized)
-	}
+	clear(t.environments)
 	t.mu.Unlock()
 	return nil
 }
@@ -339,18 +339,16 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		commandMeta := publictool.Metadata{Category: commandCategory, PermissionClass: publictool.PermissionCommand, AlwaysVisible: true}
 
 		cmdTool := CommandTool{
-			Workspace:             workspacePath,
-			workspace:             workspaceID,
-			StateDir:              opts.StateDir,
-			Executor:              opts.CommandExecutor,
-			SandboxHelperPath:     opts.SandboxHelperPath,
-			CommandToolchainPaths: append([]string(nil), normalizedToolchains...),
-			ProtectedPaths:        protected.CommandReadOnly,
-			AllowLocalCommand:     opts.AllowLocalCommands,
-			OutputMaxLines:        opts.CommandOutputMaxLines,
-			outputMaxLinesRef:     &ts.commandOutputMaxLines,
-			toolchainPathsRef:     &ts.toolchainPaths,
-			toolchainMu:           &ts.mu,
+			Workspace:         workspacePath,
+			workspace:         workspaceID,
+			StateDir:          opts.StateDir,
+			Executor:          opts.CommandExecutor,
+			SandboxHelperPath: opts.SandboxHelperPath,
+			toolchainPaths:    ts.CommandToolchainPaths,
+			ProtectedPaths:    protected.CommandReadOnly,
+			AllowLocalCommand: opts.AllowLocalCommands,
+			OutputMaxLines:    opts.CommandOutputMaxLines,
+			outputMaxLinesRef: &ts.commandOutputMaxLines,
 		}
 		ts.commandTool = &cmdTool
 		ts.registrations = []publictool.Registration{

@@ -289,6 +289,21 @@ func requestContextText(request model.ModelRequest) string {
 	return strings.Join(parts, "\n")
 }
 
+func TestCompactionKeepsOnlyCurrentRuntimeContext(t *testing.T) {
+	snapshot := func(text string) model.InputItem {
+		return model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(runtimePrefix + text)}
+	}
+	const current = "Permission mode: read-only"
+	history := []model.InputItem{snapshot("Permission mode: workspace\nMode: Plan"), snapshot(current)}
+	for _, split := range []int{1, 2} {
+		tail := history[split:]
+		compacted := append(missingHostMessages(history[:split], tail), tail...)
+		if len(compacted) != 1 || latestHostMessages(compacted)[runtimePrefix] != current {
+			t.Fatalf("unexpected runtime snapshots at split %d: %v", split, compacted)
+		}
+	}
+}
+
 func TestUserTextCannotImpersonateRuntimeMessages(t *testing.T) {
 	for _, text := range []string{runtimePrefix + "Mode: Plan", guidancePrefix + "policy"} {
 		msg := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(text)}
@@ -338,6 +353,9 @@ func TestNonInteractiveContextClearsOnce(t *testing.T) {
 }
 
 func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
+	if repeatReadHint != "The same read returned unchanged evidence three times." {
+		t.Fatal("unexpected read hint", repeatReadHint)
+	}
 	requester := &scriptedRequester{}
 	for _, id := range []string{"a", "b", "c", "d"} {
 		requester.responses = append(requester.responses, mustDecodeResponse(t, `{"status":"completed","output":[{"type":"function_call","call_id":"`+id+`","name":"inspect","arguments":"{}"}]}`))

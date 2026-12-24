@@ -122,8 +122,59 @@ func TestCodingPlanTurnInjectsInstructionsAndClearsAfterExit(t *testing.T) {
 		t.Fatalf("active Plan instructions count = %d, want 1", got)
 	}
 	cleared := modelRequestText(requests[1])
-	if strings.Count(cleared, workflowplan.ModeInstructions) != 1 || !strings.Contains(cleared, "[Runtime context]\nCleared.") {
+	latest := strings.LastIndex(cleared, "[Runtime context]\nPermission mode: workspace")
+	if strings.Count(cleared, workflowplan.ModeInstructions) != 1 || latest < 0 || strings.Contains(cleared[latest:], "Mode: Plan") {
 		t.Fatalf("Plan context was duplicated or not cleared: %q", cleared)
+	}
+}
+
+func TestImplementPlanUserInput(t *testing.T) {
+	for _, tc := range []struct {
+		mode workflowplan.ImplementationMode
+		want string
+	}{
+		{workflowplan.ImplementSameContext, "Implement the plan."},
+		{workflowplan.ImplementNewContext, "Implement the following plan. This is a new session without the previous conversation.\n\nInspect the repository."},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) {
+			provider := &planRuntimeProvider{responses: []*model.ModelResponse{
+				completedText("<proposed_plan>Inspect the repository.</proposed_plan>"), completedText("done"),
+			}}
+			runtime := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), provider, nil)
+			defer runtime.Close(context.Background())
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			id := mustCreatePlanSession(t, runtime)
+			input, err := core.NewTaskInput("original planning request")
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := runtime.RunTask(ctx, core.TaskRequest{SessionID: id, Input: input, Extensions: workflowplan.TurnExtensions(true)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			impl, err := runtime.ImplementPlan(ctx, id, source.ExecutionID, workflowplan.ImplementationOptions{Mode: tc.mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := runtime.OpenSessionRuntime(ctx, impl.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close(context.Background())
+			result, err := session.WaitTurn(ctx, impl.Submission.ExecutionID)
+			if err != nil || result.Status != core.TaskCompleted {
+				t.Fatalf("implementation status=%s error=%v", result.Status, err)
+			}
+			requests := provider.snapshotRequests()
+			if len(requests) != 2 {
+				t.Fatalf("got %d requests", len(requests))
+			}
+			got := modelRequestText(requests[1])
+			if !strings.HasSuffix(got, "\n"+tc.want) || strings.Contains(got, "original planning request") != (tc.mode == workflowplan.ImplementSameContext) {
+				t.Fatalf("unexpected implementation context: %q", got)
+			}
+		})
 	}
 }
 
@@ -279,7 +330,9 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 		t.Fatalf("resumed Plan task = %#v, error=%v", result, err)
 	}
 	requests := provider.snapshotRequests()
-	if len(requests) != 2 || strings.Count(modelRequestText(requests[1]), workflowplan.ModeInstructions) != 1 {
+	if len(requests) != 2 || strings.Count(modelRequestText(requests[1]), workflowplan.ModeInstructions) != 1 ||
+		strings.Count(modelRequestText(requests[1]), "Permission mode: workspace") != 1 ||
+		strings.Count(modelRequestText(requests[1]), "Shell: ") != 1 {
 		t.Fatalf("paused Plan extension state was not restored: requests=%d", len(requests))
 	}
 }

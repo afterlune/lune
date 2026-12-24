@@ -19,10 +19,10 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 		"web_fetch":  WebFetchTool{}.Definition(),
 	}
 	want := map[string][]string{
-		"read_file":  {"sorted direct children", "line range", "line numbers", "next start_line", "more content", "workspace or absolute", "png", "jpeg", "webp", "audio", "mp3", "wav", "video", "mp4", "webm", "mov", "command"},
+		"read_file":  {"sorted direct children", "line range", "line numbers", "next start_line", "more content", "workspace or absolute", "png", "jpeg", "webp", "audio", "mp3", "wav", "video", "mp4", "webm", "mov"},
 		"write_file": {"create or replace", "complete contents"},
-		"edit_file":  {"unique exact text match", "large files", "chunks"},
-		"command":    {"rg --files", "inspection commands only", "never modify files", "even after approval", "workspace command", "64 KB", "background=true", "session", "command_status", "command_stop"},
+		"edit_file":  {"unique exact text match"},
+		"command":    {"partial effects", "workspace command", "64 KB", "background=true", "session", "command_status", "command_stop"},
 		"status":     {"this agent's command", "byte cursor", "wait up to 5 seconds", "start receipt"},
 		"stop":       {"command owned by this agent", "does not mean it succeeded"},
 		"web_search": {"titles", "URLs", "snippets", "do not use for local"},
@@ -33,6 +33,17 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 		for _, term := range terms {
 			if !strings.Contains(description, strings.ToLower(term)) {
 				t.Errorf("%s description %q is missing %q", name, description, term)
+			}
+		}
+	}
+}
+
+func TestToolContractsExcludeExecutionPreferences(t *testing.T) {
+	for _, def := range []model.FunctionTool{CommandTool{}.Definition(), ReadFileTool{}.Definition(), EditFileTool{}.Definition()} {
+		text := strings.ToLower(def.Description + " " + string(def.Parameters))
+		for _, phrase := range []string{"rg --files", "workspace/auto", "read-only mode", "read-only permissions", "use command for", "streamed in chunks"} {
+			if strings.Contains(text, phrase) {
+				t.Errorf("%s includes %q", def.Name, phrase)
 			}
 		}
 	}

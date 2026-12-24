@@ -25,6 +25,11 @@ type SandboxedCommandExecutor struct {
 	HelperPath string
 }
 
+// LocalCommandEnvironment describes the helper's shell and executable search path.
+func (SandboxedCommandExecutor) LocalCommandEnvironment(roots []string) (shell, path string) {
+	return sandbox.CommandShell(), sandbox.CommandSearchPath(roots)
+}
+
 func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
 	if ctx == nil {
 		return publictool.CommandResult{}, errors.New("sandbox command context is required")

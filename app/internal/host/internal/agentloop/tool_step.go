@@ -483,7 +483,7 @@ type readStreak struct {
 	Count  int    `json:"count"`
 }
 
-const repeatReadHint = "The same read returned unchanged evidence three times. Use what you have to answer the current request, or change approach if still blocked."
+const repeatReadHint = "The same read returned unchanged evidence three times."
 
 func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) {
 	call := state.PendingCalls[state.PendingIndex]
