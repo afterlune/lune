@@ -174,7 +174,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		closing := c.closed || c.closing
 		c.mu.RUnlock()
 		if closing {
-			c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.New("core is closing")})
+			c.resolveTurnWaiter(queued.ExecutionID, errors.New("core is closing"))
 			return c.turns.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		}
 		request, decodeErr := decodeStoredTurnRequest(queued.Request)
@@ -218,25 +218,27 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			cancel()
 		}
 		c.mu.Lock()
+		if persistErr != nil {
+			// The durable row still belongs to recovery. Publish before waking joiners.
+			c.tasks.recordQueued(queued, TaskQueued)
+		}
 		c.tasks.releaseAttempt(queued.ExecutionID)
 		c.mu.Unlock()
 		c.notifyEventHub(sessionID)
-		if persistErr != nil {
-			// No terminal receipt was committed. Recovery still owns this turn.
-			c.rememberQueuedTaskStatus(sessionID, queued.ExecutionID, queued.QueueID, TaskQueued)
-			c.logger.Warn("commit execution outcome", "execution_id", queued.ExecutionID, "error", persistErr)
-			sendTurnResult(waiter, turnResult{err: persistErr})
-			return persistErr
-		}
-		if closing {
-			sendTurnResult(waiter, turnResult{err: errors.New("core is closing")})
-			return
-		}
 		resultErr := outcome.Err
-		if interrupted {
+		switch {
+		case persistErr != nil:
+			resultErr = persistErr
+			c.logger.Warn("commit execution outcome", "execution_id", queued.ExecutionID, "error", persistErr)
+		case closing:
+			resultErr = errors.New("core is closing")
+		case interrupted:
 			resultErr = context.Canceled
 		}
-		sendTurnResult(waiter, turnResult{response: outcome.Response, err: resultErr})
+		notifyTurnWaiter(waiter, resultErr)
+		if persistErr != nil || closing {
+			return persistErr
+		}
 		if cleanupErr != nil {
 			return fmt.Errorf("clean up committed turn: %w", cleanupErr)
 		}
@@ -278,23 +280,22 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 		Event:       mustMarshalEvent(event),
 	}); persistErr != nil {
 		c.logger.Warn("finish rejected queued turn", "error", persistErr)
-		c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.Join(err, persistErr)})
+		c.resolveTurnWaiter(queued.ExecutionID, errors.Join(err, persistErr))
 		return persistErr
 	}
-	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskFailed)
-	c.notifyEventHub(queued.SessionID)
-	c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: err})
+	c.publishQueuedStatus(queued, TaskFailed)
+	c.resolveTurnWaiter(queued.ExecutionID, err)
 	return c.cleanupTerminalRun(ctx, queued.SessionID, queued.ExecutionID)
 }
 
-func (c *Core) resolveTurnWaiter(executionID string, result turnResult) {
+func (c *Core) resolveTurnWaiter(executionID string, result error) {
 	c.mu.Lock()
 	waiter := c.tasks.takeWaiter(executionID)
 	c.mu.Unlock()
-	sendTurnResult(waiter, result)
+	notifyTurnWaiter(waiter, result)
 }
 
-func sendTurnResult(waiter chan turnResult, result turnResult) {
+func notifyTurnWaiter(waiter chan error, result error) {
 	if waiter != nil {
 		waiter <- result
 	}

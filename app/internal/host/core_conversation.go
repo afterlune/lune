@@ -126,11 +126,11 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	})
 	taskRuntime, _, err := c.configureRuntimeWithSnapshot(snap, settings.ModelProfile, settings.ReasoningEffort, taskState)
 	if err != nil {
-		c.finishTaskState(sessionID, TaskFailed, err)
+		c.finishManualCompaction(taskState, TaskFailed, err)
 		return agentloop.CompactionResult{}, err
 	}
 	if err := c.resetTaskUsage(ctx, sessionID); err != nil {
-		c.finishTaskState(sessionID, TaskFailed, err)
+		c.finishManualCompaction(taskState, TaskFailed, err)
 		return agentloop.CompactionResult{}, err
 	}
 	if len(saved.AgentContext) > 0 {
@@ -160,7 +160,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 			status = TaskPaused
 		}
 	}
-	c.finishTaskState(sessionID, status, err)
+	c.finishManualCompaction(taskState, status, err)
 	if err != nil {
 		failedMode := compacted.Backend
 		if failedMode == "" {
@@ -193,6 +193,15 @@ func (c *Core) resetTaskUsage(ctx context.Context, sessionID string) error {
 
 func (c *Core) saveHistoryUsage(ctx context.Context, sessionID string, runtime *turnContext) error {
 	return c.setSessionConversation(ctx, sessionID, runtime.SessionHistory(), runtime.ModelContextHistory(), runtime.ContextKey(), runtime.ConversationState())
+}
+
+func (c *Core) finishManualCompaction(state TaskState, status TaskStatus, err error) {
+	state.Status = status
+	c.mu.Lock()
+	c.tasks.record(state)
+	c.mu.Unlock()
+	c.emit(Event{Kind: EventTaskFinished, TaskID: state.TaskID, ExecutionID: state.ExecutionID, SessionID: state.SessionID, Status: status,
+		BudgetReason: budgetReasonFromError(err), ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model})
 }
 
 func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile publicmodel.ModelProfile, options agentloop.TaskOptions, saved Session) (string, error) {

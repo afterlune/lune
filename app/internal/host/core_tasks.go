@@ -256,39 +256,6 @@ func (c *Core) endTask(sessionID, taskID string, cancel context.CancelFunc) {
 	}
 }
 
-func (c *Core) finishTaskState(sessionID string, status TaskStatus, err error) {
-	c.mu.Lock()
-	state, _ := c.tasks.state(sessionID)
-	state.SessionID = sessionID
-	state.Status = status
-	c.tasks.record(state)
-
-	c.mu.Unlock()
-	ctx := context.Background()
-	event := Event{Kind: EventTaskFinished, TaskID: state.TaskID, ExecutionID: state.ExecutionID, QueueID: state.QueueID, SessionID: sessionID, Status: status,
-		BudgetReason:  budgetReasonFromError(err),
-		ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model}
-	if state.QueueID != "" {
-		if status != TaskPaused {
-			// The queue worker commits terminal state, result, conversation, and
-			// event together after the loop has produced a durable checkpoint.
-			return
-		}
-		persistErr := c.persistQueuedEvent(ctx, event, func(payload json.RawMessage) (int64, error) {
-			modelFailure, failureErr := c.modelFailureArtifact(ctx, sessionID)
-			if failureErr != nil {
-				return 0, failureErr
-			}
-			return c.turns.PauseQueuedTurn(ctx, sessionID, state.QueueID, state.ExecutionID, string(event.BudgetReason), payload, modelFailure)
-		})
-		if persistErr != nil {
-			c.logger.Warn("persist paused queued task", "error", persistErr)
-		}
-		return
-	}
-	c.emitWithContext(ctx, event)
-}
-
 func (c *Core) onToolEvent(event tool.ToolEvent) {
 	kind := EventToolFinished
 	if event.Started {

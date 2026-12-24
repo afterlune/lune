@@ -201,7 +201,7 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 	// Keep new work out via c.closing, but release the lock while joining them.
 	c.mu.Unlock()
 	for _, waiter := range waiters {
-		waiter <- turnResult{err: errors.New("core is closing")}
+		notifyTurnWaiter(waiter, errors.New("core is closing"))
 	}
 	for _, pending := range approvals {
 		select {

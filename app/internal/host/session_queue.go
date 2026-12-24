@@ -19,7 +19,7 @@ type submitOptions struct {
 	replacedUserTurns     int
 }
 
-func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan turnResult, error) {
+func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan error, error) {
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
@@ -31,7 +31,7 @@ func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnReq
 }
 
 // submitTurnLocked requires queueMutationMu, including during history edits.
-func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan turnResult, error) {
+func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan error, error) {
 	mode := opts.mode
 	if c == nil || ctx == nil || sessionID == "" {
 		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
@@ -160,9 +160,9 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if mode == StartIfIdle {
 		status = SubmissionAccepted
 	}
-	var waiter chan turnResult
+	var waiter chan error
 	if opts.wait {
-		waiter = make(chan turnResult, 1)
+		waiter = make(chan error, 1)
 	}
 	c.mu.Lock()
 	unlock := c.mu.Unlock

@@ -153,11 +153,6 @@ func decodeStoredTurnRequest(raw json.RawMessage) (storedTurnRequest, error) {
 	return request, nil
 }
 
-type turnResult struct {
-	response json.RawMessage
-	err      error
-}
-
 func (c *Core) OpenSessionRuntime(ctx context.Context, sessionID string) (_ *SessionRuntime, err error) {
 	return c.openSessionRuntime(ctx, sessionID, openAndDrain)
 }
@@ -423,7 +418,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 	affected := make([]string, 0, len(cancelled)+1)
 	for _, item := range cancelled {
 		affected = append(affected, item.ExecutionID)
-		c.resolveTurnWaiter(item.ExecutionID, turnResult{err: context.Canceled})
+		c.resolveTurnWaiter(item.ExecutionID, context.Canceled)
 	}
 	if len(cancelled) > 0 {
 		c.eventHub(r.sessionID).notifyDurable()
@@ -487,7 +482,7 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 	}
 	c.queue.mutation.Unlock()
 	locked = false
-	c.resolveTurnWaiter(executionID, turnResult{err: context.Canceled})
+	c.resolveTurnWaiter(executionID, context.Canceled)
 	c.eventHub(r.sessionID).notifyDurable()
 	c.scheduleQueueDrain(r.sessionID)
 	return nil
@@ -567,7 +562,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		return TurnSubmission{}, nil, ErrTurnNotFound
 	}
 	for _, item := range cancelled {
-		c.resolveTurnWaiter(item.ExecutionID, turnResult{err: context.Canceled})
+		c.resolveTurnWaiter(item.ExecutionID, context.Canceled)
 	}
 	c.eventHub(r.sessionID).notifyDurable()
 	c.scheduleQueueDrain(r.sessionID)

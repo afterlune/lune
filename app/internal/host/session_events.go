@@ -207,18 +207,6 @@ func safeEventProjection(event Event) Event {
 	return event
 }
 
-func (c *Core) persistQueuedEvent(ctx context.Context, event Event, operation func(json.RawMessage) (int64, error)) error {
-	encoded, err := json.Marshal(safeEventProjection(event))
-	if err != nil {
-		return err
-	}
-	if _, err := operation(encoded); err != nil {
-		return err
-	}
-	c.notifyEventHub(event.SessionID)
-	return nil
-}
-
 func mustMarshalEvent(event Event) json.RawMessage {
 	encoded, _ := json.Marshal(safeEventProjection(event))
 	return encoded

@@ -44,8 +44,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		if _, err := c.turns.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
 			return err
 		}
-		c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
-		c.notifyEventHub(queued.SessionID)
+		c.publishQueuedStatus(queued, TaskPaused)
 		for _, extra := range waitEvents[1:] {
 			c.emitWithContext(ctx, extra)
 		}
@@ -59,8 +58,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	if _, err := c.turns.PauseQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(outcome.BudgetReason), mustMarshalEvent(event), failure); err != nil {
 		return err
 	}
-	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskPaused)
-	c.notifyEventHub(queued.SessionID)
+	c.publishQueuedStatus(queued, TaskPaused)
 	for _, extra := range waitEvents {
 		c.emitWithContext(ctx, extra)
 	}
@@ -89,21 +87,15 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	}); err != nil {
 		return err
 	}
-	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, status)
-	c.notifyEventHub(queued.SessionID)
+	c.publishQueuedStatus(queued, status)
 	return nil
 }
 
-func (c *Core) rememberQueuedTaskStatus(sessionID, executionID, queueID string, status TaskStatus) {
+func (c *Core) publishQueuedStatus(queued storage.QueuedTurn, status TaskStatus) {
 	c.mu.Lock()
-	state, _ := c.tasks.state(sessionID)
-	if state.ExecutionID != executionID {
-		state = TaskState{SessionID: sessionID, ExecutionID: executionID, QueueID: queueID}
-	}
-	state.Status = status
-	c.tasks.record(state)
-
+	c.tasks.recordQueued(queued, status)
 	c.mu.Unlock()
+	c.notifyEventHub(queued.SessionID)
 }
 
 // Keep the committed prefix and only user-authored inputs from the unfinished

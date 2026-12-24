@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"sort"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 // taskTracker owns process-local task and attempt state. Callers hold Core.mu
@@ -20,7 +22,7 @@ type taskTracker struct {
 type turnExecution struct {
 	cancel                 context.CancelFunc
 	done                   chan struct{}
-	waiter                 chan turnResult
+	waiter                 chan error
 	interrupted, finishing bool
 }
 
@@ -69,6 +71,15 @@ func (t *taskTracker) record(state TaskState) {
 	}
 	t.bySession[state.SessionID] = state
 	t.latest = state.SessionID
+}
+
+func (t *taskTracker) recordQueued(q storage.QueuedTurn, status TaskStatus) {
+	state := t.bySession[q.SessionID]
+	if state.ExecutionID != q.ExecutionID {
+		state = TaskState{SessionID: q.SessionID, ExecutionID: q.ExecutionID}
+	}
+	state.Status, state.QueueID = status, q.QueueID
+	t.record(state)
 }
 
 func (t *taskTracker) releaseChild(link delegation) {
@@ -148,8 +159,8 @@ func (t *taskTracker) cancelAll() {
 	}
 }
 
-func (t *taskTracker) takeAllWaiters() []chan turnResult {
-	var waiters []chan turnResult
+func (t *taskTracker) takeAllWaiters() []chan error {
+	var waiters []chan error
 	for id := range t.executions {
 		if w := t.takeWaiter(id); w != nil {
 			waiters = append(waiters, w)
@@ -158,7 +169,7 @@ func (t *taskTracker) takeAllWaiters() []chan turnResult {
 	return waiters
 }
 
-func (t *taskTracker) takeWaiter(id string) chan turnResult {
+func (t *taskTracker) takeWaiter(id string) chan error {
 	x := t.executions[id]
 	if x == nil {
 		return nil
@@ -171,8 +182,8 @@ func (t *taskTracker) takeWaiter(id string) chan turnResult {
 	return w
 }
 
-func (t *taskTracker) registerWaiter(id string, w chan turnResult) { t.execution(id).waiter = w }
-func (t *taskTracker) beginAttempt(id string) chan turnResult {
+func (t *taskTracker) registerWaiter(id string, w chan error) { t.execution(id).waiter = w }
+func (t *taskTracker) beginAttempt(id string) chan error {
 	x := t.execution(id)
 	x.done = make(chan struct{})
 	w := x.waiter

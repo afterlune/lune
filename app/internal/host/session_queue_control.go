@@ -62,7 +62,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		c.tasks.clearInterrupt(executionID)
 		c.mu.Unlock()
 		c.eventHub(sessionID).notifyDurable()
-		c.resolveTurnWaiter(executionID, turnResult{err: context.Canceled})
+		c.resolveTurnWaiter(executionID, context.Canceled)
 		return true, nil
 	}
 	c.mu.Lock()
@@ -198,17 +198,13 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 	return true, cleanupErr
 }
 
-func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executionID string, waiter <-chan turnResult) (TaskResult, error) {
+func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executionID string, waiter <-chan error) (TaskResult, error) {
 	if waiter == nil {
 		return TaskResult{}, errors.New("turn completion channel is unavailable")
 	}
+	var resultErr, cancelErr error
 	select {
-	case result := <-waiter:
-		stored, err := runtime.WaitTurn(context.Background(), executionID)
-		if err != nil {
-			return TaskResult{}, errors.Join(result.err, err)
-		}
-		return stored, result.err
+	case resultErr = <-waiter:
 	case <-ctx.Done():
 		// Shutdown cancels every active task independently. Turning that signal
 		// into an explicit interrupt would discard the child's checkpoint.
@@ -219,16 +215,17 @@ func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executi
 			return TaskResult{}, ctx.Err()
 		}
 		runtime.Interrupt(context.WithoutCancel(ctx), executionID)
-		result := <-waiter
-		stored, storedErr := runtime.WaitTurn(context.Background(), executionID)
-		if storedErr != nil {
-			return TaskResult{}, errors.Join(result.err, storedErr)
-		}
-		if result.err != nil {
-			return stored, result.err
-		}
-		return stored, ctx.Err()
+		resultErr = <-waiter
+		cancelErr = ctx.Err()
 	}
+	stored, err := runtime.WaitTurn(context.Background(), executionID)
+	if err != nil {
+		return TaskResult{}, errors.Join(resultErr, err)
+	}
+	if resultErr != nil {
+		return stored, resultErr
+	}
+	return stored, cancelErr
 }
 
 func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskResult, error) {

@@ -201,7 +201,7 @@ func TestOpenRecoveryExcludesConcurrentClaim(t *testing.T) {
 
 func TestRecoveryWaiterSurvivesAttemptRelease(t *testing.T) {
 	var tasks taskTracker
-	first, next := make(chan turnResult, 1), make(chan turnResult, 1)
+	first, next := make(chan error, 1), make(chan error, 1)
 	tasks.registerWaiter("e", first)
 	if tasks.beginAttempt("e") != first {
 		t.Fatal("missing initial waiter")

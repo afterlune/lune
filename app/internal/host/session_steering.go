@@ -125,7 +125,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 			return accepted, fmt.Errorf("acknowledge steering input %s: %w", input.ExecutionID, err)
 		}
 		parent.Request = updated
-		c.resolveTurnWaiter(input.ExecutionID, turnResult{})
+		c.resolveTurnWaiter(input.ExecutionID, nil)
 		accepted = append(accepted, input)
 		c.eventHub(sessionID).notifyDurable()
 	}

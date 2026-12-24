@@ -17,7 +17,7 @@ type recoveryOptions struct {
 	execution []ExecutionOptions
 }
 
-func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan turnResult, error) {
+func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan error, error) {
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
@@ -29,7 +29,7 @@ func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recove
 }
 
 // recoverSessionLocked requires queueMutationMu.
-func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan turnResult, error) {
+func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan error, error) {
 	permissionLimit, executionOverride := opts.limit, opts.execution
 	if permissionLimit != "" {
 		if err := c.validatePermissionOverride(string(permissionLimit)); err != nil {
@@ -170,9 +170,9 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		c.notifyEventHub(sessionID)
 		item.Status, item.Request = storage.QueuedTurnQueued, encoded
 	}
-	var waiter chan turnResult
+	var waiter chan error
 	if opts.wait {
-		waiter = make(chan turnResult, 1)
+		waiter = make(chan error, 1)
 		c.tasks.registerWaiter(pending.ExecutionID, waiter)
 	}
 	c.mu.Unlock()
