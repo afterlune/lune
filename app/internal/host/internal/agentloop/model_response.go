@@ -82,14 +82,13 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		}
 		return a.finalizeResponse(ctx, state)
 	}
-	state.PendingCalls = calls
-	state.PendingIndex = 0
+	state.Batch = lune.Batch[model.OutputFunctionCall]{PendingCalls: calls}
 	if state.MaxToolRounds > 0 && state.ToolRounds >= state.MaxToolRounds {
 		for i := range calls {
 			state.skipCall(i, "Skipped because the tool-call round limit was reached.")
 		}
 		state = a.consumeCachedOutputs(ctx, state)
-		state.ToolBatch = ToolBatch{}
+		state.clearBatch()
 		state.FinalResponse = response
 		state.TaskError = fmt.Sprintf("maximum tool-call rounds reached: %d", state.MaxToolRounds)
 		return a.finishAgent(state)

@@ -51,6 +51,49 @@ func decodeStoredToolCall(data json.RawMessage) (model.InputFunctionCallOutput, 
 	return model.InputFunctionCallOutput{CallID: stored.CallID, Output: stored.Output, TranscriptOnly: stored.TranscriptOnly.Parts}, nil, nil
 }
 
+func toolIntent(identity publictool.CallIdentity, call model.OutputFunctionCall) storage.ToolInvocation {
+	arguments := json.RawMessage(call.Arguments)
+	if !json.Valid(arguments) {
+		arguments = json.RawMessage("null")
+	}
+	return storage.ToolInvocation{
+		RunID: identity.RunID, InvocationID: identity.InvocationID, SessionID: identity.SessionID,
+		ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, CallID: call.CallID, Name: call.Name, Arguments: arguments,
+	}
+}
+
+// A denial must preserve a result durably recorded before its batch
+// checkpoint, including a manually supplied result. Never invoke a tool here.
+func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall) (model.InputFunctionCallOutput, bool, error) {
+	var zero model.InputFunctionCallOutput
+	intent := toolIntent(publictool.CallIdentityFromContext(ctx), call)
+	row, err := c.invocations.GetToolInvocationForSession(ctx, intent.SessionID, intent.InvocationID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return zero, false, nil
+	}
+	if err != nil {
+		return zero, false, err
+	}
+	if !row.Matches(intent) {
+		return zero, false, storage.ErrCheckpointConflict
+	}
+	switch row.Status {
+	case storage.ToolInvocationRetry:
+		return zero, false, nil
+	case storage.ToolInvocationCompleted, storage.ToolInvocationResolved, storage.ToolInvocationSkipped:
+		output, wait, err := decodeStoredToolCall(row.Output)
+		if err != nil {
+			return zero, false, err
+		}
+		if wait != nil || output.CallID != call.CallID {
+			return zero, false, storage.ErrCheckpointConflict
+		}
+		return output, true, nil
+	default:
+		return zero, false, &ToolRecoveryRequiredError{InvocationID: intent.InvocationID}
+	}
+}
+
 func (c *Core) canRetryToolInvocation(ctx context.Context, name string, args json.RawMessage) bool {
 	if c == nil || c.registry == nil {
 		return false
@@ -77,14 +120,9 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	if identity.SessionID == "" || identity.RunID == "" || identity.InvocationID == "" {
 		return execute(ctx)
 	}
-	arguments := json.RawMessage(call.Arguments)
-	if !json.Valid(arguments) {
-		arguments = json.RawMessage("null")
-	}
-	record, created, err := c.invocations.StartToolInvocation(ctx, storage.ToolInvocation{
-		RunID: identity.RunID, InvocationID: identity.InvocationID, SessionID: identity.SessionID,
-		ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, CallID: call.CallID, Name: call.Name, Arguments: arguments,
-	})
+	intent := toolIntent(identity, call)
+	arguments := intent.Arguments
+	record, created, err := c.invocations.StartToolInvocation(ctx, intent)
 	if err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w: %w", errToolNotStarted, ErrToolInvocationPersistence, err)
 	}

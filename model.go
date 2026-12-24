@@ -113,16 +113,15 @@ type Conversation struct {
 	SessionID, ExecutionID string
 	History                []Entry
 	TurnStart              int
-	Pending                []Call
-	Receipts               map[string]Receipt
-	Definitions            []Definition
-	Instructions           string
-	Usage                  Usage
-	Answer                 string
+	Batch[Call]
+	Receipts     map[string]Receipt
+	Definitions  []Definition
+	Instructions string
+	Usage        Usage
+	Answer       string
 }
 
 func (s Conversation) Identity() (string, string) { return s.SessionID, s.ExecutionID }
-func (s Conversation) HasCalls() bool             { return len(s.Pending) > 0 }
 
 var ErrUnknownOutcome = errors.New("tool batch outcome unknown")
 
@@ -194,6 +193,9 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		}
 	}
 	h.check = func(s Conversation) error {
+		if err := s.Batch.Validate(); err != nil {
+			return err
+		}
 		if s.ModelBinding != binding {
 			return errors.New("session is bound to a different model service")
 		}
@@ -279,16 +281,16 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			return StepResult[Conversation]{}, errors.New("model continuation requires a binding")
 		}
 		reply := &Reply{CallCount: len(turn.Calls), Continuation: slices.Clone(turn.Continuation)}
-		s.Pending = slices.Clone(turn.Calls)
-		if len(s.Pending) > 0 {
+		s.Batch = Batch[Call]{PendingCalls: slices.Clone(turn.Calls)}
+		if len(s.PendingCalls) > 0 {
 			seen := map[string]bool{}
 			for _, entry := range s.History[s.TurnStart:] {
 				if entry.Call.ID != "" {
 					seen[entry.Call.ID] = true
 				}
 			}
-			ids := make([]string, len(s.Pending))
-			for i, call := range s.Pending {
+			ids := make([]string, len(s.PendingCalls))
+			for i, call := range s.PendingCalls {
 				if tools[call.Name].Run == nil {
 					return StepResult[Conversation]{}, errors.New("invalid tool call")
 				}
@@ -310,112 +312,140 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		return StepResult[Conversation]{State: s, Completed: !s.HasCalls()}, nil
 	}
 	h.Tools = func(ctx context.Context, cp *Checkpoint[Conversation], store Checkpoints[Conversation]) (StepResult[Conversation], error) {
-		var zero StepResult[Conversation]
-		pending := cp.State.Pending
-		n := 1
-		if tools[pending[0].Name].Parallel {
-			for n < len(pending) && n < cfg.Limits.MaxParallel && tools[pending[n].Name].Parallel {
-				n++
-			}
-		}
-		type authorized struct {
-			call Call
-			ctx  context.Context
-		}
-		var todo []authorized
-		var deniedID string
-		for _, c := range pending[:n] {
-			if receipt, ok := cp.State.Receipts[c.ID]; ok {
-				if !receipt.Completed {
-					return zero, fmt.Errorf("%w: %s", ErrUnknownOutcome, c.ID)
-				}
-				continue
-			}
-			t, ok := tools[c.Name]
-			if !ok {
-				return zero, errors.New("unregistered tool")
-			}
-			authorizedCtx, err := cfg.Authorize(ctx, t.Definition, c)
-			if errors.Is(err, ErrPermissionDenied) {
-				// The model response defines the batch. MaxParallel only
-				// limits in-flight work, including after a restart.
-				deniedID = c.ID
-				n = len(pending)
-				todo = nil
-				break
-			}
-			if err != nil {
-				return zero, err
-			}
-			if authorizedCtx == nil {
-				return zero, errors.New("authorization returned no context")
-			}
-			if err := authorizedCtx.Err(); err != nil {
-				return zero, err
-			}
-			todo = append(todo, authorized{c, authorizedCtx})
-		}
-		var mu sync.Mutex
-		save := func(ctx context.Context, id string, r Receipt) error {
-			mu.Lock()
-			defer mu.Unlock()
-			previous, exists := cp.State.Receipts[id]
-			cp.State.Receipts[id] = r
-			if err := store.Save(ctx, cp); err != nil {
-				// A sibling may commit this checkpoint after a failed completion.
-				if exists {
-					cp.State.Receipts[id] = previous
-				} else {
-					delete(cp.State.Receipts, id)
-				}
-				return err
-			}
-			return nil
-		}
-		outputs := Dispatch(ctx, len(todo), n, func(int) bool { return true }, func(i int) (struct{}, error) {
-			c := todo[i].call
-			if err := save(ctx, c.ID, Receipt{}); err != nil {
-				return struct{}{}, err
-			}
-			callCtx := context.WithValue(todo[i].ctx, invocationKey{}, c)
-			output, err := tools[c.Name].Run(callCtx, c.Input)
-			if err != nil {
-				return struct{}{}, err
-			}
-			if err := output.Validate(); err != nil {
-				return struct{}{}, err
-			}
-			return struct{}{}, save(context.WithoutCancel(ctx), c.ID, Receipt{Completed: true, Output: clipContent(output, cfg.Limits.MaxOutputBytes)})
-		})
-		for _, o := range outputs {
-			if o.Err != nil {
-				return zero, o.Err
-			}
-		}
-		if len(outputs) != len(todo) {
-			return zero, ctx.Err()
-		}
-		s := cp.State
-		for _, c := range pending[:n] {
-			r, started := s.Receipts[c.ID]
-			if !started && deniedID != "" {
-				message := "Skipped because another call in this batch was denied."
-				if c.ID == deniedID {
-					message = "Error: permission denied."
-				}
-				r = Receipt{Completed: true, Output: clipContent(TextContent(message), cfg.Limits.MaxOutputBytes)}
-			}
-			if !r.Completed {
-				return zero, ErrUnknownOutcome
-			}
-			s.History = append(s.History, Entry{Call: c, Output: r.Output, Reply: s.PendingReply})
-			s.PendingReply = nil
-			delete(s.Receipts, c.ID)
-		}
-		s.Pending = pending[n:]
-		return StepResult[Conversation]{State: s}, nil
+		return cfg.runBatch(ctx, cp, store, tools)
 	}
 	return h, nil
+}
+
+// runBatch admits a concurrency window but observes outcomes against the
+// original reply. A crash never changes the positions of surviving calls.
+func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], store Checkpoints[Conversation], tools map[string]Tool) (StepResult[Conversation], error) {
+	var zero StepResult[Conversation]
+	batch := cp.State.Batch
+	if cp.State.Receipts == nil {
+		cp.State.Receipts = make(map[string]Receipt)
+	}
+	if err := batch.Validate(); err != nil {
+		return zero, err
+	}
+	if batch.PendingIndex == len(batch.PendingCalls) {
+		cp.State.Batch = Batch[Call]{}
+		return StepResult[Conversation]{State: cp.State}, nil
+	}
+	end := batch.PendingIndex + 1
+	if tools[batch.PendingCalls[batch.PendingIndex].Name].Parallel {
+		for end < len(batch.PendingCalls) && end-batch.PendingIndex < cfg.Limits.MaxParallel && tools[batch.PendingCalls[end].Name].Parallel {
+			end++
+		}
+	}
+	// Recovery is resolved before any newly authorized sibling may start.
+	for _, call := range batch.PendingCalls[batch.PendingIndex:] {
+		if receipt, ok := cp.State.Receipts[call.ID]; ok && !receipt.Completed {
+			return zero, fmt.Errorf("%w: %s", ErrUnknownOutcome, call.ID)
+		}
+	}
+	recorded := func(_ int, c Call) bool { _, ok := cp.State.Receipts[c.ID]; return ok }
+	type authorized struct {
+		call Call
+		ctx  context.Context
+	}
+	var todo []authorized
+	var deniedID string
+	for i, c := range batch.Unstarted(recorded) {
+		if i >= end {
+			break
+		}
+		t, ok := tools[c.Name]
+		if !ok {
+			return zero, errors.New("unregistered tool")
+		}
+		authorizedCtx, err := cfg.Authorize(ctx, t.Definition, c)
+		if errors.Is(err, ErrPermissionDenied) {
+			// The model response defines the batch. MaxParallel only
+			// limits in-flight work, including after a restart.
+			deniedID = c.ID
+			end = len(batch.PendingCalls)
+			todo = nil
+			break
+		}
+		if err != nil {
+			return zero, err
+		}
+		if authorizedCtx == nil {
+			return zero, errors.New("authorization returned no context")
+		}
+		if err := authorizedCtx.Err(); err != nil {
+			return zero, err
+		}
+		todo = append(todo, authorized{c, authorizedCtx})
+	}
+	var mu sync.Mutex
+	save := func(ctx context.Context, id string, r Receipt) error {
+		mu.Lock()
+		defer mu.Unlock()
+		previous, exists := cp.State.Receipts[id]
+		cp.State.Receipts[id] = r
+		if err := store.Save(ctx, cp); err != nil {
+			// A sibling may commit this checkpoint after a failed completion.
+			if exists {
+				cp.State.Receipts[id] = previous
+			} else {
+				delete(cp.State.Receipts, id)
+			}
+			return err
+		}
+		return nil
+	}
+	outputs := Dispatch(ctx, len(todo), cfg.Limits.MaxParallel, func(int) bool { return true }, func(i int) (struct{}, error) {
+		c := todo[i].call
+		if err := save(ctx, c.ID, Receipt{}); err != nil {
+			return struct{}{}, err
+		}
+		callCtx := context.WithValue(todo[i].ctx, invocationKey{}, c)
+		output, err := tools[c.Name].Run(callCtx, c.Input)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if err := output.Validate(); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, save(context.WithoutCancel(ctx), c.ID, Receipt{Completed: true, Output: clipContent(output, cfg.Limits.MaxOutputBytes)})
+	})
+	for _, o := range outputs {
+		if o.Err != nil {
+			return zero, o.Err
+		}
+	}
+	if len(outputs) != len(todo) {
+		return zero, ctx.Err()
+	}
+	s := cp.State
+	if deniedID != "" {
+		for _, c := range batch.Unstarted(recorded) {
+			message := "Skipped because another call in this batch was denied."
+			if c.ID == deniedID {
+				message = "Error: permission denied."
+			}
+			s.Receipts[c.ID] = Receipt{Completed: true, Output: clipContent(TextContent(message), cfg.Limits.MaxOutputBytes)}
+		}
+	}
+	s.Batch.Drain(func(i int, c Call) bool {
+		r := s.Receipts[c.ID]
+		if !r.Completed {
+			return false
+		}
+		s.History = append(s.History, Entry{Call: c, Output: r.Output, Reply: s.PendingReply})
+		s.PendingReply = nil
+		delete(s.Receipts, c.ID)
+		return true
+	})
+	if s.PendingIndex < end {
+		return zero, ErrUnknownOutcome
+	}
+	if s.PendingIndex == len(s.PendingCalls) {
+		s.Batch = Batch[Call]{}
+	}
+	return StepResult[Conversation]{State: s}, nil
 }
 
 // register preserves declaration order. An explicit implementation replaces

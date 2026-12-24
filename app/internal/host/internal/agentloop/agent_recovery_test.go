@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -303,7 +304,7 @@ func TestSkippedBatchConsumesApproval(t *testing.T) {
 			}
 			call := streamReadCall("first")
 			cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
-				ToolBatch:     ToolBatch{PendingCalls: []model.OutputFunctionCall{call}},
+				Batch:         lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{call}},
 				ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: call.CallID, Tool: call.Name, Arguments: json.RawMessage(call.Arguments)}},
 			}}}
 			if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: decision})); err != nil {
@@ -328,7 +329,7 @@ func TestApprovalIsBoundToPendingCall(t *testing.T) {
 	}
 	call := streamReadCall("new")
 	cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
-		ToolBatch:     ToolBatch{PendingCalls: []model.OutputFunctionCall{call}},
+		Batch:         lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{call}},
 		ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: "old", Tool: call.Name}},
 	}}}
 	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})); err == nil {
@@ -491,7 +492,7 @@ func TestApprovalDenialSkipsRemainingCallsAndKeepsJoinedResults(t *testing.T) {
 	}
 	first := streamReadCall("denied")
 	cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
-		ToolBatch:     ToolBatch{PendingCalls: []model.OutputFunctionCall{first, streamReadCall("finished"), streamReadCall("later")}, PendingBatchOutputs: map[int]model.InputFunctionCallOutput{1: {CallID: "finished", Output: model.NewToolOutputText("saved")}}},
+		Batch: lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{first, streamReadCall("finished"), streamReadCall("later")}}, PendingBatchOutputs: map[int]model.InputFunctionCallOutput{1: {CallID: "finished", Output: model.NewToolOutputText("saved")}},
 		ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: first.CallID, Tool: first.Name, Arguments: json.RawMessage(first.Arguments)}},
 	}}}
 	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalDeny})); err != nil {

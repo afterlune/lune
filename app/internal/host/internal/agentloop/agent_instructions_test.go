@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -394,7 +395,7 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 	}
 	state := State{
 		TaskInput: json.RawMessage(`"initial"`),
-		ToolBatch: ToolBatch{PendingCalls: []model.OutputFunctionCall{{Name: "inspect", Arguments: `{"page":1,"file":"x"}`}}},
+		Batch:     lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{{Name: "inspect", Arguments: `{"page":1,"file":"x"}`}}},
 	}
 	observe := func(text string) {
 		agent.observeRead(&state, model.InputFunctionCallOutput{Output: model.NewToolOutputText(text)})

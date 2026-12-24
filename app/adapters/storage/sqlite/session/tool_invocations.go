@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -49,7 +48,7 @@ func (s *Store) StartToolInvocation(ctx context.Context, invocation ToolInvocati
 		return ToolInvocation{}, false, err
 	}
 	created := createdCount > 0
-	if !created && (stored.SessionID != invocation.SessionID || stored.ExecutionID != invocation.ExecutionID || stored.AgentID != invocation.AgentID || stored.CallID != invocation.CallID || stored.Name != invocation.Name || !bytes.Equal(stored.Arguments, invocation.Arguments)) {
+	if !created && !stored.Matches(invocation) {
 		return ToolInvocation{}, false, errors.New("tool invocation ID conflicts with a previously recorded operation")
 	}
 	return stored, created, nil

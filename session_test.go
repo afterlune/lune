@@ -318,7 +318,7 @@ func TestRejectedToolIntentDoesNotRun(t *testing.T) {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}
 	cp, err := s.Snapshot(ctx)
-	if err != nil || len(cp.State.Receipts) != 0 || len(cp.State.Pending) != 1 {
+	if err != nil || len(cp.State.Receipts) != 0 || len(cp.State.PendingCalls) != 1 {
 		t.Fatalf("pending intent: %+v %v", cp.State, err)
 	}
 	if _, err := continueSession(ctx, s, nil); err != nil || calls != 1 {

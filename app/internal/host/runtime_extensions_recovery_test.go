@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -86,7 +87,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	if err := client.checkpoints.Create(context.Background(), agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{
 		RunID:       runID,
 		ExecutionID: executionID,
-		ToolBatch: agentloop.ToolBatch{PendingIndex: 0,
+		Batch: lune.Batch[publicmodel.OutputFunctionCall]{PendingIndex: 0,
 			PendingCalls: []publicmodel.OutputFunctionCall{call}},
 	}}}); err != nil {
 		t.Fatalf("create pending checkpoint: %v", err)
@@ -230,5 +231,43 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	}
 	if err := client.resolveToolRecovery(ctx, saved.ID, invocationID, ToolRecoveryResolution{Decision: ToolRecoverySkip}); err != nil {
 		t.Fatalf("skip reopened legacy retry: %v", err)
+	}
+}
+
+func TestSettledOutputRequiresExactOperation(t *testing.T) {
+	c := newProgrammaticCore(t, &scriptedHostProvider{})
+	saved, err := c.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := publictool.CallIdentity{SessionID: saved.ID, RunID: c.checkpoints.CheckpointID(saved.ID), AgentID: "lead", ExecutionID: "exec", InvocationID: "inv"}
+	ctx := publictool.WithCallIdentity(t.Context(), who)
+	call := publicmodel.OutputFunctionCall{CallID: "c", Name: "inspect", Arguments: "{}"}
+	if _, ok, err := c.settledOutput(ctx, call); ok || err != nil {
+		t.Fatalf("unstarted: %v %v", ok, err)
+	}
+	if _, created, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); !created || err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := c.settledOutput(ctx, call); ok || err == nil {
+		t.Fatal("unresolved receipt treated as unstarted")
+	}
+	output, err := encodeToolCallOutput(publicmodel.InputFunctionCallOutput{CallID: "c", Output: publicmodel.NewToolOutputText("previous")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.invocations.SaveToolInvocationOutput(ctx, who.RunID, who.InvocationID, storage.ToolInvocationCompleted, output); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := c.settledOutput(ctx, call)
+	if err != nil || !ok || got.Output.Text == nil || *got.Output.Text != "previous" {
+		t.Fatal("lost result", err)
+	}
+	call.Arguments = `{"other":true}`
+	if _, ok, err := c.settledOutput(ctx, call); ok || !errors.Is(err, storage.ErrCheckpointConflict) {
+		t.Fatal("mismatched receipt accepted")
+	}
+	if _, _, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); err == nil {
+		t.Fatal("conflicting arguments reused")
 	}
 }

@@ -1341,6 +1341,9 @@ func (s *SessionStore) StartToolInvocation(_ context.Context, invocation storage
 	defer s.mu.Unlock()
 	k := invocationKey{invocation.RunID, invocation.InvocationID}
 	if existing, ok := s.invocations[k]; ok {
+		if !existing.Matches(invocation) {
+			return storage.ToolInvocation{}, false, errors.New("tool invocation ID conflicts with a previously recorded operation")
+		}
 		return existing, false, nil
 	}
 	if invocation.Status == "" {

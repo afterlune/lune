@@ -26,7 +26,6 @@ const (
 )
 
 func (s State) Identity() (string, string) { return s.RunID, s.ExecutionID }
-func (s State) HasCalls() bool             { return len(s.PendingCalls) > 0 }
 
 type Options struct {
 	PermissionOverride string

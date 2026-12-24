@@ -61,6 +61,7 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 		AttachmentLimits: snap.attachmentLimits.Resolved(),
 		Execution:        agentloop.ExecutionOptions(taskState.Execution),
 		DurableApproval:  true,
+		SettledOutput:    c.settledOutput,
 		ModelObserver: func(state agentloop.State, stage string, failure publicmodel.Failure) {
 			c.onModelRecoveryEvent(context.Background(), taskState, state, stage, failure)
 		},

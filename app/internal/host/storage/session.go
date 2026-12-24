@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,6 +88,14 @@ type ToolInvocation struct {
 	Status       string
 	Output       json.RawMessage
 	UpdatedAt    time.Time
+}
+
+// Matches checks the complete identity before a stored outcome can be reused.
+// A call ID alone may be reused by a different execution.
+func (r ToolInvocation) Matches(expected ToolInvocation) bool {
+	return r.RunID == expected.RunID && r.InvocationID == expected.InvocationID &&
+		r.SessionID == expected.SessionID && r.ExecutionID == expected.ExecutionID && r.AgentID == expected.AgentID &&
+		r.CallID == expected.CallID && r.Name == expected.Name && bytes.Equal(r.Arguments, expected.Arguments)
 }
 
 // FollowUp is an automatic continuation. Stores enqueue it only if removing

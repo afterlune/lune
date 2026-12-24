@@ -67,6 +67,8 @@ type ExternalWaitResponse struct {
 }
 
 type AgentOptions struct {
+	// A crash can separate a committed receipt from its batch checkpoint.
+	SettledOutput              func(context.Context, model.OutputFunctionCall) (model.InputFunctionCallOutput, bool, error)
 	LoadSteeringInputs         func(context.Context, string, bool) ([]SteeringInput, error)
 	AcknowledgeSteeringInputs  func(context.Context, string, []SteeringInput) ([]SteeringInput, error)
 	ID                         string
@@ -190,16 +192,11 @@ type State struct {
 	TaskInput             json.RawMessage `json:"task_input,omitempty"`
 	PendingSteeringInputs []SteeringInput `json:"pending_steering_inputs,omitempty"`
 	SteeringFinalizing    bool            `json:"pending_steering_finalizing,omitempty"`
-	ToolBatch
+	lune.Batch[model.OutputFunctionCall]
+	PendingBatchOutputs map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
 	ApprovalState
 	ExternalWaitState
 	ContextState
-}
-
-type ToolBatch struct {
-	PendingCalls        []model.OutputFunctionCall            `json:"pending_calls,omitempty"`
-	PendingIndex        int                                   `json:"pending_index,omitempty"`
-	PendingBatchOutputs map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
 }
 
 type ApprovalState struct {

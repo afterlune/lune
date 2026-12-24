@@ -35,11 +35,19 @@ func (s State) approvalMatchesCurrentCall() bool {
 
 func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error) {
 	ensureTranscript(&state)
+	if err := state.Batch.Validate(); err != nil {
+		return StepResult{}, err
+	}
+	for i, out := range state.PendingBatchOutputs {
+		if i < state.PendingIndex || i >= len(state.PendingCalls) || out.CallID != state.PendingCalls[i].CallID {
+			return StepResult{}, errors.New("cached tool result does not match its pending call")
+		}
+	}
 	if state.ApprovalDecision != "" && (!validDecision(state.ApprovalDecision) || !state.approvalMatchesCurrentCall()) {
 		return StepResult{}, errors.New("approval does not match the pending tool call")
 	}
 	if state.ExternalWaitResult != nil {
-		if !state.matchesExternalWait(state.ExternalWaitResult.WaitID) || !state.HasCalls() {
+		if !state.matchesExternalWait(state.ExternalWaitResult.WaitID) || state.PendingIndex >= len(state.PendingCalls) {
 			return StepResult{}, errors.New("external wait resume lost its originating tool call")
 		}
 		call := state.PendingCalls[state.PendingIndex]
@@ -54,25 +62,18 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 	}
 	if state.PendingIndex == len(state.PendingCalls) && len(state.PendingCalls) > 0 {
 		state.ToolRounds++
-		state.ToolBatch = ToolBatch{}
+		state.clearBatch()
 		state.VisibleTools = nil
 		return a.continueModel(state), nil
 	}
-	if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
+	if !state.HasCalls() {
 		return StepResult{}, errors.New("pending tool-call index is out of range")
 	}
 	if state.ApprovalDecision == publictool.ApprovalDeny {
 		call := state.PendingCalls[state.PendingIndex]
 		state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID,
 			Output: model.NewToolOutputText(fmt.Sprintf("Error: permission denied for tool %q", call.Name))})
-		// A speculative read or a joined parallel sibling may already have
-		// produced a result. Only skip calls that have not started.
-		for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
-			if _, done := state.PendingBatchOutputs[i]; !done {
-				state.skipCall(i, "Skipped because another call in this batch was denied.")
-			}
-		}
-		return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
+		return a.finishDeniedBatch(ctx, state)
 	}
 	if state.ApprovalDecision == "" {
 		state = a.consumeCachedOutputs(ctx, state)
@@ -82,11 +83,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 	}
 	if a.options.ProjectInstructionsForTool != nil {
 		changed := false
-		for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
-			if _, cached := state.PendingBatchOutputs[i]; cached {
-				continue
-			}
-			call := state.PendingCalls[i]
+		for i, call := range state.Unstarted(state.recorded) {
 			toolCtx := a.buildBusinessToolContext(ctx, state, toolInvocationID(state, i, call))
 			added, err := a.checkToolInstructions(toolCtx, &state, call)
 			if ctx.Err() != nil {
@@ -99,10 +96,8 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 			changed = changed || added
 		}
 		if changed {
-			for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
-				if _, cached := state.PendingBatchOutputs[i]; !cached {
-					state.skipCall(i, "New project instructions were loaded. Remaining calls were skipped. Reconsider the requested actions under the project instructions, then retry any tools that are still needed.")
-				}
+			for i := range state.Unstarted(state.recorded) {
+				state.skipCall(i, "New project instructions were loaded. Remaining calls were skipped. Reconsider the requested actions under the project instructions, then retry any tools that are still needed.")
 			}
 		}
 		if _, cached := state.PendingBatchOutputs[state.PendingIndex]; cached {
@@ -155,7 +150,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 			if status == runtimepermission.ToolDeniedByPermissionMode && state.NoInteractiveDecisions && wasVisible {
 				output = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(fmt.Sprintf("Execution blocked: tool %q is unavailable under the current permissions", call.Name))}
 				state = a.appendToolOutput(state, output)
-				return a.observeBatch(ctx, state)
+				return a.finishDeniedBatch(ctx, state)
 			}
 			if !wasVisible {
 				a.options.Logger.WarnContext(ctx, "tool call is not in the visible tool set",
@@ -169,6 +164,9 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 			output = model.InputFunctionCallOutput{
 				CallID: call.CallID,
 				Output: model.NewToolOutputText(unavailableToolMessageForStatus(call.Name, status, mode, "")),
+			}
+			if status == runtimepermission.ToolDeniedByPermissionMode {
+				return a.finishDeniedBatch(ctx, a.appendToolOutput(state, output))
 			}
 			break
 		}
@@ -217,6 +215,25 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 	}
 	state = a.appendToolOutput(state, output)
 	return a.observeBatch(ctx, state)
+}
+
+func (a *Agent) finishDeniedBatch(ctx context.Context, state State) (StepResult, error) {
+	// Preserve joined results, including siblings outside the current window.
+	for i, sibling := range state.Unstarted(state.recorded) {
+		if lookup := a.options.SettledOutput; lookup != nil {
+			toolCtx := a.buildBusinessToolContext(ctx, state, toolInvocationID(state, i, sibling))
+			out, ok, err := lookup(toolCtx, sibling)
+			if err != nil {
+				return StepResult{}, err
+			}
+			if ok {
+				state.bufferOutput(i, out)
+				continue
+			}
+		}
+		state.skipCall(i, "Skipped because another call in this batch was denied.")
+	}
+	return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
 }
 
 func toolInvocationID(state State, callIndex int, call model.OutputFunctionCall) string {
@@ -325,25 +342,20 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 	if err := ctx.Err(); err != nil {
 		return StepResult{}, true, err
 	}
-	for committed, slot := range slots {
+	// Stage all joined siblings before observing the first failure. Draining
+	// stops at the gap and the checkpoint retains later successes.
+	var failure error
+	for i, slot := range slots {
 		if slot.Err == nil {
-			state = a.appendToolOutput(state, slot.Output)
-			state = a.consumeCachedOutputs(ctx, state)
-			continue
+			state.bufferOutput(indices[i], slot.Output)
+		} else if failure == nil {
+			failure = slot.Err
 		}
-		err := slot.Err
-		failedCall := state.PendingCalls[indices[committed]]
-		for j := committed + 1; j < len(slots); j++ {
-			if slots[j].Err != nil {
-				continue
-			}
-			if state.PendingBatchOutputs == nil {
-				state.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
-			}
-			state.PendingBatchOutputs[indices[j]] = slots[j].Output
-		}
-		transition, nextErr := a.handleToolError(ctx, state, failedCall, err)
-		return transition, true, nextErr
+	}
+	state = a.consumeCachedOutputs(ctx, state)
+	if failure != nil {
+		transition, err := a.handleToolError(ctx, state, state.PendingCalls[state.PendingIndex], failure)
+		return transition, true, err
 	}
 	transition, err := a.observeBatch(ctx, state)
 	return transition, true, err
@@ -373,7 +385,7 @@ func (a *Agent) handleToolError(ctx context.Context, state State, call model.Out
 	var blocker *publictool.ExecutionBlockerError
 	if errors.As(err, &blocker) && state.NoInteractiveDecisions {
 		state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: blocker.ToolOutput()})
-		return a.observeBatch(ctx, state)
+		return a.finishDeniedBatch(ctx, state)
 	}
 	var suspendErr *publictool.SuspendError
 	if errors.As(err, &suspendErr) {
@@ -392,25 +404,48 @@ func (a *Agent) checkToolInstructions(ctx context.Context, state *State, call mo
 	return added, nil
 }
 
-func (s *State) skipCall(i int, reason string) {
+func (s *State) clearBatch() {
+	s.Batch = lune.Batch[model.OutputFunctionCall]{}
+	s.PendingBatchOutputs = nil
+}
+
+func (s *State) recorded(i int, _ model.OutputFunctionCall) bool {
+	_, ok := s.PendingBatchOutputs[i]
+	return ok
+}
+
+func (s *State) bufferOutput(i int, out model.InputFunctionCallOutput) {
 	if s.PendingBatchOutputs == nil {
 		s.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
 	}
-	s.PendingBatchOutputs[i] = model.InputFunctionCallOutput{CallID: s.PendingCalls[i].CallID, Status: model.ToolCallSkipped, Output: model.NewToolOutputText(reason)}
+	s.PendingBatchOutputs[i] = out
+}
+
+func (s *State) skipCall(i int, reason string) {
+	s.bufferOutput(i, model.InputFunctionCallOutput{CallID: s.PendingCalls[i].CallID, Status: model.ToolCallSkipped, Output: model.NewToolOutputText(reason)})
+}
+
+// A serial tool is its own checkpoint boundary. Subsequent preflight
+// results remain pending until the next step, including after a restart.
+func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutput) State {
+	state = a.recordToolOutput(state, output)
+	state.PendingIndex++
+	return state
 }
 
 func (a *Agent) consumeCachedOutputs(ctx context.Context, state State) State {
-	for state.PendingIndex < len(state.PendingCalls) {
-		output, ok := state.PendingBatchOutputs[state.PendingIndex]
+	state.Batch.Drain(func(i int, call model.OutputFunctionCall) bool {
+		output, ok := state.PendingBatchOutputs[i]
 		if !ok {
-			break
+			return false
 		}
-		delete(state.PendingBatchOutputs, state.PendingIndex)
+		delete(state.PendingBatchOutputs, i)
 		if output.Status == model.ToolCallSkipped && a.options.OnToolSkipped != nil && output.Output.Text != nil {
-			a.options.OnToolSkipped(ctx, state, state.PendingCalls[state.PendingIndex], *output.Output.Text)
+			a.options.OnToolSkipped(ctx, state, call, *output.Output.Text)
 		}
-		state = a.appendToolOutput(state, output)
-	}
+		state = a.recordToolOutput(state, output)
+		return true
+	})
 	return state
 }
 
@@ -508,7 +543,7 @@ func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) 
 	}
 }
 
-func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutput) State {
+func (a *Agent) recordToolOutput(state State, output model.InputFunctionCallOutput) State {
 	// Every outcome consumes this call's decision, including a skipped call.
 	state.ApprovalState = ApprovalState{}
 	// Charge media in call order, including earlier results of this parallel round.
@@ -544,7 +579,6 @@ func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutp
 		})
 	}
 	state.recordOrigin(start, len(state.Transcript.Items)-start, "", toolInvocationID(state, state.PendingIndex, state.PendingCalls[state.PendingIndex]))
-	state.PendingIndex++
 	return state
 }
 
@@ -557,7 +591,7 @@ func (a *Agent) observeBatch(ctx context.Context, state State) (StepResult, erro
 		state.ReadStreak.Count++
 	}
 	state.ToolRounds++
-	state.ToolBatch = ToolBatch{}
+	state.clearBatch()
 	state.VisibleTools = nil
 	if a.options.LoadSteeringInputs != nil {
 		inputs, err := a.options.LoadSteeringInputs(ctx, state.ExecutionID, false)
