@@ -349,7 +349,7 @@ func TestSessionRuntimeFinalizesCompletedCheckpointAfterRestartWithoutRerunning(
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		client.mu.RLock()
-		running := client.hasRunningTasksLocked()
+		running := client.tasks.anyRunning()
 		client.mu.RUnlock()
 		if !running {
 			break

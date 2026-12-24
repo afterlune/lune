@@ -116,7 +116,12 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			history := backgroundHistory()
 			history.Items = append(history.Items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")})
 			req := model.ModelRequest{Input: history, Model: "test"}
-			state := State{AutoCompact: true, ContextWindow: 20000, LastInputTokens: 15000, History: *history}
+			state := State{
+				ContextState: ContextState{AutoCompact: true,
+					ContextWindow:   20000,
+					LastInputTokens: 15000,
+					History:         *history},
+			}
 			switch scenario {
 			case "low":
 				state.LastInputTokens = 12000

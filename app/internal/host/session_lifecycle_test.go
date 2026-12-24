@@ -227,13 +227,13 @@ func TestDeleteSessionDeletesItsCheckpoint(t *testing.T) {
 	parentID := client.checkpoints.CheckpointID(saved.ID)
 	createBareTestCheckpoint(t, client, parentID)
 	client.mu.Lock()
-	client.active = TaskState{Status: TaskRunning, SessionID: saved.ID}
+	client.tasks.record(TaskState{Status: TaskRunning, SessionID: saved.ID})
 	client.mu.Unlock()
 	if err := client.DeleteSession(context.Background(), saved.ID); err == nil {
 		t.Fatal("DeleteSession deleted a currently running session")
 	}
 	client.mu.Lock()
-	client.active = TaskState{Status: TaskIdle}
+	client.tasks.record(TaskState{Status: TaskIdle, SessionID: saved.ID})
 	client.mu.Unlock()
 
 	if err := client.DeleteSession(context.Background(), saved.ID); err != nil {
@@ -286,5 +286,23 @@ func TestRewindNextRequestUsesOnlyRetainedTurns(t *testing.T) {
 	}
 	if strings.Contains(string(input), "obsolete") || !strings.Contains(string(input), "kept answer") || !strings.Contains(string(input), "edited prompt") {
 		t.Fatalf("rewound input %s", input)
+	}
+}
+
+func TestLatestTaskFollowsRetainedSession(t *testing.T) {
+	var c Core
+	parent := TaskState{SessionID: "parent", ExecutionID: "p", Status: TaskRunning}
+	c.tasks.record(parent)
+	c.tasks.record(TaskState{SessionID: "child", ExecutionID: "c", Status: TaskIdle})
+	c.tasks.releaseChild(delegation{SessionID: "child", ParentSessionID: "parent", ExecutionID: "stale"})
+	if c.State().SessionID != "child" {
+		t.Fatal("stale release changed latest task")
+	}
+	c.tasks.releaseChild(delegation{SessionID: "child", ParentSessionID: "parent", ExecutionID: "c"})
+	if state := c.State(); state.ExecutionID != "p" || state.Status != TaskRunning {
+		t.Fatal(state)
+	}
+	if _, ok := c.StateForSession("child"); ok {
+		t.Fatal("child still tracked")
 	}
 }

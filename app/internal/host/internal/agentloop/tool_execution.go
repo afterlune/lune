@@ -43,7 +43,7 @@ func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callI
 	if a.options.DurableApproval {
 		toolContext = runtimepermission.WithDurableApproval(toolContext, true)
 	}
-	if state.ApprovalDecisionReady && state.approvalMatchesCurrentCall() && callID == toolInvocationID(state, state.PendingIndex, state.PendingCalls[state.PendingIndex]) {
+	if state.ApprovalDecision != "" && state.approvalMatchesCurrentCall() && callID == toolInvocationID(state, state.PendingIndex, state.PendingCalls[state.PendingIndex]) {
 		toolContext = runtimepermission.WithPreapprovedRequest(toolContext, runtimepermission.PreapprovedRequest{
 			Decision:    state.ApprovalDecision,
 			Tool:        state.PendingApproval.Tool,

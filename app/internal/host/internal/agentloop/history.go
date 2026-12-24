@@ -29,8 +29,8 @@ func initialState(history, transcript, input *model.ResponseInput) (State, error
 	previous = append(previous, items...)
 	transcriptItems = append(transcriptItems, items...)
 	return State{
-		History:    *model.NewResponseInputItems(previous...),
-		Transcript: *model.NewResponseInputItems(transcriptItems...),
+		ContextState: ContextState{History: *model.NewResponseInputItems(previous...),
+			Transcript: *model.NewResponseInputItems(transcriptItems...)},
 	}, nil
 }
 

@@ -148,68 +148,84 @@ type State struct {
 	ModelFailure *publicmodel.Failure `json:"model_failure,omitempty"`
 	RunID        string               `json:"run_id,omitempty"`
 	// InvocationScope follows copied receipts when a paused turn is forked.
-	InvocationScope          string                                `json:"invocation_scope"`
-	ExecutionID              string                                `json:"execution_id,omitempty"`
-	AgentID                  string                                `json:"agent_id,omitempty"`
-	AgentName                string                                `json:"agent_name,omitempty"`
-	Provider                 string                                `json:"provider,omitempty"`
-	Protocol                 string                                `json:"protocol,omitempty"`
-	ServerCompaction         bool                                  `json:"server_compaction,omitempty"`
-	Media                    model.MediaSupport                    `json:"media,omitzero"`
-	ServerCompactionFallback bool                                  `json:"server_compaction_fallback,omitempty"`
-	ModelProfile             string                                `json:"model_profile,omitempty"`
-	Model                    string                                `json:"model,omitempty"`
-	ModelOverride            string                                `json:"model_override,omitempty"`
-	ReasoningEffort          string                                `json:"reasoning_effort,omitempty"`
-	FastMode                 bool                                  `json:"fast_mode,omitempty"`
-	TaskSettingsVersion      int                                   `json:"task_settings_version,omitempty"`
-	Execution                ExecutionOptions                      `json:"execution,omitempty"`
-	PermissionOverride       string                                `json:"permission_override,omitempty"`
-	NoInteractiveDecisions   bool                                  `json:"no_interactive_decisions,omitempty"`
-	AllowedTools             []string                              `json:"allowed_tools,omitempty"`
-	ResponseText             *model.ResponseText                   `json:"response_text,omitempty"`
-	Goal                     string                                `json:"goal,omitempty"`
-	PersonalInstructions     string                                `json:"personal_instructions,omitempty"`
-	ProjectInstructionsReady bool                                  `json:"project_instructions_ready,omitempty"`
-	ProjectInstructions      []ProjectInstruction                  `json:"project_instructions,omitempty"`
-	ContextWindow            int64                                 `json:"context_window,omitempty"`
-	ReserveOutputTokens      int64                                 `json:"reserve_output_tokens,omitempty"`
-	AutoCompact              bool                                  `json:"auto_compact,omitempty"`
-	AutoCompactThreshold     float64                               `json:"auto_compact_threshold,omitempty"`
-	LastInputTokens          int64                                 `json:"last_input_tokens,omitempty"`
-	OverflowCompactions      int                                   `json:"overflow_compactions,omitempty"`
-	History                  model.ResponseInput                   `json:"history"`
-	Transcript               model.ResponseInput                   `json:"transcript,omitempty"`
-	CompactionWarningEmitted bool                                  `json:"compaction_warning_emitted,omitempty"`
-	LastRequest              model.RequestTrace                    `json:"last_request,omitzero"`
-	PromptCacheTurnState     string                                `json:"prompt_cache_turn_state,omitempty"`
-	AppendOnlyTools          bool                                  `json:"append_only_tools,omitempty"`
-	HostContext              string                                `json:"host_context,omitempty"`
-	ContextAtTaskStart       bool                                  `json:"context_at_task_start,omitempty"`
-	ContextInsertIndex       int                                   `json:"context_insert_index,omitempty"`
-	SelectedCategories       []string                              `json:"selected_categories,omitempty"`
-	SelectedTools            map[string][]string                   `json:"selected_tools,omitempty"`
-	PendingApproval          *PendingToolApproval                  `json:"pending_approval,omitempty"`
-	ApprovalDecision         publictool.ApprovalDecision           `json:"approval_decision,omitempty"`
-	ApprovalDecisionReady    bool                                  `json:"approval_decision_ready,omitempty"`
-	SeenCallIDs              map[string]bool                       `json:"seen_call_ids,omitempty"` // Execution-scoped, survives compaction.
-	PendingCalls             []model.OutputFunctionCall            `json:"pending_calls,omitempty"`
-	PendingIndex             int                                   `json:"pending_index,omitempty"`
-	ReadStreak               readStreak                            `json:"read_streak,omitzero"`
-	PendingBatchOutputs      map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
-	VisibleTools             []string                              `json:"visible_tools,omitempty"`
-	ToolRounds               int                                   `json:"tool_rounds,omitempty"`
-	MaxToolRounds            int                                   `json:"max_tool_rounds,omitempty"`
-	TaskError                string                                `json:"task_error,omitempty"`
-	FinalResponse            *model.Response                       `json:"final_response,omitempty"`
+	InvocationScope          string              `json:"invocation_scope"`
+	ExecutionID              string              `json:"execution_id,omitempty"`
+	AgentID                  string              `json:"agent_id,omitempty"`
+	AgentName                string              `json:"agent_name,omitempty"`
+	Provider                 string              `json:"provider,omitempty"`
+	Protocol                 string              `json:"protocol,omitempty"`
+	ServerCompaction         bool                `json:"server_compaction,omitempty"`
+	Media                    model.MediaSupport  `json:"media,omitzero"`
+	ServerCompactionFallback bool                `json:"server_compaction_fallback,omitempty"`
+	ModelProfile             string              `json:"model_profile,omitempty"`
+	Model                    string              `json:"model,omitempty"`
+	ModelOverride            string              `json:"model_override,omitempty"`
+	ReasoningEffort          string              `json:"reasoning_effort,omitempty"`
+	FastMode                 bool                `json:"fast_mode,omitempty"`
+	TaskSettingsVersion      int                 `json:"task_settings_version,omitempty"`
+	Execution                ExecutionOptions    `json:"execution,omitempty"`
+	PermissionOverride       string              `json:"permission_override,omitempty"`
+	NoInteractiveDecisions   bool                `json:"no_interactive_decisions,omitempty"`
+	AllowedTools             []string            `json:"allowed_tools,omitempty"`
+	ResponseText             *model.ResponseText `json:"response_text,omitempty"`
+	Goal                     string              `json:"goal,omitempty"`
+	PersonalInstructions     string              `json:"personal_instructions,omitempty"`
+	AppendOnlyTools          bool                `json:"append_only_tools,omitempty"`
+	SelectedCategories       []string            `json:"selected_categories,omitempty"`
+	SelectedTools            map[string][]string `json:"selected_tools,omitempty"`
+
+	SeenCallIDs   map[string]bool `json:"seen_call_ids,omitempty"` // Execution-scoped, survives compaction.
+	ReadStreak    readStreak      `json:"read_streak,omitzero"`
+	VisibleTools  []string        `json:"visible_tools,omitempty"`
+	ToolRounds    int             `json:"tool_rounds,omitempty"`
+	MaxToolRounds int             `json:"max_tool_rounds,omitempty"`
+	TaskError     string          `json:"task_error,omitempty"`
+	FinalResponse *model.Response `json:"final_response,omitempty"`
 	// Extensions stores opaque per-extension JSON state across execution checkpoints.
-	Extensions            map[string]json.RawMessage `json:"extensions,omitempty"`
-	PendingExternalWait   *PendingExternalWait       `json:"pending_external_wait,omitempty"`
-	ExternalWaitResult    *ExternalWaitResponse      `json:"external_wait_result,omitempty"`
-	ExternalWaitReady     bool                       `json:"external_wait_ready,omitempty"`
-	TaskInput             json.RawMessage            `json:"task_input,omitempty"`
-	PendingSteeringInputs []SteeringInput            `json:"pending_steering_inputs,omitempty"`
-	SteeringFinalizing    bool                       `json:"pending_steering_finalizing,omitempty"`
+	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
+
+	TaskInput             json.RawMessage `json:"task_input,omitempty"`
+	PendingSteeringInputs []SteeringInput `json:"pending_steering_inputs,omitempty"`
+	SteeringFinalizing    bool            `json:"pending_steering_finalizing,omitempty"`
+	ToolBatch
+	ApprovalState
+	ExternalWaitState
+	ContextState
+}
+
+type ToolBatch struct {
+	PendingCalls        []model.OutputFunctionCall            `json:"pending_calls,omitempty"`
+	PendingIndex        int                                   `json:"pending_index,omitempty"`
+	PendingBatchOutputs map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
+}
+
+type ApprovalState struct {
+	PendingApproval  *PendingToolApproval        `json:"pending_approval,omitempty"`
+	ApprovalDecision publictool.ApprovalDecision `json:"approval_decision,omitempty"`
+}
+
+type ExternalWaitState struct {
+	PendingExternalWait *PendingExternalWait  `json:"pending_external_wait,omitempty"`
+	ExternalWaitResult  *ExternalWaitResponse `json:"external_wait_result,omitempty"`
+}
+
+type ContextState struct {
+	ProjectInstructionsReady bool                 `json:"project_instructions_ready,omitempty"`
+	ProjectInstructions      []ProjectInstruction `json:"project_instructions,omitempty"`
+	ContextWindow            int64                `json:"context_window,omitempty"`
+	ReserveOutputTokens      int64                `json:"reserve_output_tokens,omitempty"`
+	AutoCompact              bool                 `json:"auto_compact,omitempty"`
+	AutoCompactThreshold     float64              `json:"auto_compact_threshold,omitempty"`
+	LastInputTokens          int64                `json:"last_input_tokens,omitempty"`
+	OverflowCompactions      int                  `json:"overflow_compactions,omitempty"`
+	History                  model.ResponseInput  `json:"history"`
+	Transcript               model.ResponseInput  `json:"transcript,omitempty"`
+	CompactionWarningEmitted bool                 `json:"compaction_warning_emitted,omitempty"`
+	LastRequest              model.RequestTrace   `json:"last_request,omitzero"`
+	PromptCacheTurnState     string               `json:"prompt_cache_turn_state,omitempty"`
+	HostContext              string               `json:"host_context,omitempty"`
+	ContextAtTaskStart       bool                 `json:"context_at_task_start,omitempty"`
+	ContextInsertIndex       int                  `json:"context_insert_index,omitempty"`
 }
 
 // TaskOptions configures one user task. A zero tool-round limit is unlimited.

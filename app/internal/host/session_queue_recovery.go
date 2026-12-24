@@ -21,10 +21,10 @@ func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recove
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
-	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
+	if err := lockContext(ctx, &c.queue.mutation); err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	defer c.queueMutationMu.Unlock()
+	defer c.queue.mutation.Unlock()
 	return c.recoverSessionLocked(ctx, sessionID, opts)
 }
 
@@ -69,7 +69,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
-	if c.sessionIsRunningLocked(sessionID) {
+	if c.tasks.running(sessionID) {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, ErrSessionBusy
 	}
@@ -173,7 +173,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	var waiter chan turnResult
 	if opts.wait {
 		waiter = make(chan turnResult, 1)
-		c.executionLocked(pending.ExecutionID).waiter = waiter
+		c.tasks.execution(pending.ExecutionID).waiter = waiter
 	}
 	c.mu.Unlock()
 	c.scheduleQueueDrain(sessionID)
@@ -213,10 +213,10 @@ func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool,
 }
 
 func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) error {
-	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
+	if err := lockContext(ctx, &c.queue.mutation); err != nil {
 		return err
 	}
-	defer c.queueMutationMu.Unlock()
+	defer c.queue.mutation.Unlock()
 	ready, err := c.hasAnsweredApproval(ctx, sessionID)
 	if err != nil || !ready {
 		return err

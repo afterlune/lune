@@ -23,10 +23,10 @@ func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnReq
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
-	if err := lockContext(ctx, &c.queueMutationMu); err != nil {
+	if err := lockContext(ctx, &c.queue.mutation); err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	defer c.queueMutationMu.Unlock()
+	defer c.queue.mutation.Unlock()
 	return c.submitTurnLocked(ctx, sessionID, request, opts)
 }
 
@@ -176,11 +176,11 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	}
 	steeringParentID := ""
 	if mode == SteerInput {
-		steeringParentID = c.steeringExecutions[sessionID]
+		steeringParentID = c.tasks.steering[sessionID]
 		if steeringParentID == "" {
 			if activeQueued, queueErr := c.sessions.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
-					if x := c.executions[item.ExecutionID]; item.Status == storage.QueuedTurnActive && (x == nil || !x.finishing) {
+					if x := c.tasks.executions[item.ExecutionID]; item.Status == storage.QueuedTurnActive && (x == nil || !x.finishing) {
 						steeringParentID = item.ExecutionID
 						break
 					}
@@ -195,7 +195,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		return TurnSubmission{}, nil, fmt.Errorf("encode queued turn: %w", err)
 	}
 	if mode == StartIfIdle {
-		if c.sessionIsRunningLocked(sessionID) {
+		if c.tasks.running(sessionID) {
 			unlock()
 			return TurnSubmission{}, nil, ErrSessionBusy
 		}
@@ -259,7 +259,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		return submission, nil, nil
 	}
 	if waiter != nil {
-		c.executionLocked(executionID).waiter = waiter
+		c.tasks.execution(executionID).waiter = waiter
 	}
 	unlock()
 	c.eventHub(sessionID).notifyDurable()

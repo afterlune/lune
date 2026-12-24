@@ -290,8 +290,8 @@ func TestSkippedBatchConsumesApproval(t *testing.T) {
 			}
 			call := streamReadCall("first")
 			cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
-				PendingCalls:    []model.OutputFunctionCall{call},
-				PendingApproval: &PendingToolApproval{CallID: call.CallID, Tool: call.Name, Arguments: json.RawMessage(call.Arguments)},
+				ToolBatch:     ToolBatch{PendingCalls: []model.OutputFunctionCall{call}},
+				ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: call.CallID, Tool: call.Name, Arguments: json.RawMessage(call.Arguments)}},
 			}}}
 			if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: decision})); err != nil {
 				t.Fatal(err)
@@ -301,7 +301,7 @@ func TestSkippedBatchConsumesApproval(t *testing.T) {
 				t.Fatal(err)
 			}
 			state := step.State
-			if state.ApprovalDecisionReady || state.ApprovalDecision != "" || state.PendingApproval != nil || state.HasCalls() {
+			if state.ApprovalDecision != "" || state.PendingApproval != nil || state.HasCalls() {
 				t.Fatalf("retained %q after skipping batch (load error=%v)", decision, fail)
 			}
 		}
@@ -315,13 +315,14 @@ func TestApprovalIsBoundToPendingCall(t *testing.T) {
 	}
 	call := streamReadCall("new")
 	cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
-		PendingCalls: []model.OutputFunctionCall{call}, PendingApproval: &PendingToolApproval{CallID: "old", Tool: call.Name},
+		ToolBatch:     ToolBatch{PendingCalls: []model.OutputFunctionCall{call}},
+		ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: "old", Tool: call.Name}},
 	}}}
 	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})); err == nil {
 		t.Fatal("accepted reply for another call")
 	}
 	s := cp.State
-	s.ApprovalDecisionReady = true
+
 	s.ApprovalDecision = publictool.ApprovalAllowOnce
 	if _, err := a.executeTool(t.Context(), s); err == nil {
 		t.Fatal("executed with mismatched approval")

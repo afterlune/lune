@@ -118,7 +118,7 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 
 	// Simulate an active task: kernel updates apply concurrently.
 	client.mu.Lock()
-	client.activeTasks[saved.ID] = TaskState{SessionID: saved.ID, TaskID: "busy-task", Status: TaskRunning}
+	client.tasks.bySession[saved.ID] = TaskState{SessionID: saved.ID, TaskID: "busy-task", Status: TaskRunning}
 	client.mu.Unlock()
 
 	var wg sync.WaitGroup
@@ -153,6 +153,6 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	}
 
 	client.mu.Lock()
-	delete(client.activeTasks, saved.ID)
+	delete(client.tasks.bySession, saved.ID)
 	client.mu.Unlock()
 }

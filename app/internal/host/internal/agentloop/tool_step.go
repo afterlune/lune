@@ -32,19 +32,13 @@ func (s State) approvalMatchesCurrentCall() bool {
 	return call.CallID != "" && s.PendingApproval.CallID == call.CallID && s.PendingApproval.Tool == call.Name
 }
 
-func (s *State) clearApproval() {
-	s.PendingApproval = nil
-	s.ApprovalDecision = ""
-	s.ApprovalDecisionReady = false
-}
-
 func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error) {
 	ensureTranscript(&state)
-	if state.ApprovalDecisionReady && !state.approvalMatchesCurrentCall() {
+	if state.ApprovalDecision != "" && (!validDecision(state.ApprovalDecision) || !state.approvalMatchesCurrentCall()) {
 		return StepResult{}, errors.New("approval does not match the pending tool call")
 	}
-	if state.ExternalWaitReady {
-		if state.ExternalWaitResult == nil || !state.matchesExternalWait(state.ExternalWaitResult.WaitID) || !state.HasCalls() {
+	if state.ExternalWaitResult != nil {
+		if !state.matchesExternalWait(state.ExternalWaitResult.WaitID) || !state.HasCalls() {
 			return StepResult{}, errors.New("external wait resume lost its originating tool call")
 		}
 		call := state.PendingCalls[state.PendingIndex]
@@ -52,17 +46,14 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 			CallID: call.CallID,
 			Output: a.formatExternalWaitOutput(ctx, state.ExternalWaitResult),
 		}
-		state.PendingExternalWait = nil
-		state.ExternalWaitResult = nil
-		state.ExternalWaitReady = false
+		state.ExternalWaitState = ExternalWaitState{}
+
 		state = a.appendToolOutput(state, output)
 		return a.observeBatch(ctx, state)
 	}
 	if state.PendingIndex == len(state.PendingCalls) && len(state.PendingCalls) > 0 {
 		state.ToolRounds++
-		state.PendingCalls = nil
-		state.PendingIndex = 0
-		state.PendingBatchOutputs = nil
+		state.ToolBatch = ToolBatch{}
 		state.VisibleTools = nil
 		return a.continueModel(state), nil
 	}
@@ -73,7 +64,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 	// it before checking remaining calls, whose paths can introduce new rules.
 	for state.PendingIndex < len(state.PendingCalls) {
 		cached, ok := state.PendingBatchOutputs[state.PendingIndex]
-		if !ok || state.ApprovalDecisionReady {
+		if !ok || state.ApprovalDecision != "" {
 			break
 		}
 		delete(state.PendingBatchOutputs, state.PendingIndex)
@@ -105,7 +96,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 		}
 	}
 	call := state.PendingCalls[state.PendingIndex]
-	if state.ApprovalDecisionReady && state.ApprovalDecision == publictool.ApprovalDeny {
+	if state.ApprovalDecision == publictool.ApprovalDeny {
 		output := model.InputFunctionCallOutput{
 			CallID: call.CallID,
 			Output: model.NewToolOutputText(fmt.Sprintf("Error: permission denied for tool %q", call.Name)),
@@ -233,7 +224,7 @@ func toolInvocationID(state State, callIndex int, call model.OutputFunctionCall)
 
 func (a *Agent) delegating(s State) bool {
 	// A streamed read prefix is committed before the next uncached call.
-	for s.PendingIndex >= 0 && s.PendingIndex < len(s.PendingCalls) && !s.ApprovalDecisionReady {
+	for s.PendingIndex >= 0 && s.PendingIndex < len(s.PendingCalls) && s.ApprovalDecision == "" {
 		if _, cached := s.PendingBatchOutputs[s.PendingIndex]; !cached {
 			break
 		}
@@ -293,7 +284,7 @@ func parallelToolLimit(state State) int {
 }
 
 func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode string) (StepResult, bool, error) {
-	if state.ApprovalDecisionReady || len(state.PendingCalls)-state.PendingIndex < 2 {
+	if state.ApprovalDecision != "" || len(state.PendingCalls)-state.PendingIndex < 2 {
 		return StepResult{}, false, nil
 	}
 	limit := parallelToolLimit(state)
@@ -371,7 +362,6 @@ func (a *Agent) handleToolError(ctx context.Context, state State, call model.Out
 			RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
 		}
 		state.ApprovalDecision = ""
-		state.ApprovalDecisionReady = false
 		return StepResult{State: state, Wait: ToolApprovalContinuation}, nil
 	}
 	var blocker *publictool.ExecutionBlockerError
@@ -410,7 +400,7 @@ func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCal
 	if len(suspendErr.Metadata) > 0 {
 		metadataCopy = append(json.RawMessage(nil), suspendErr.Metadata...)
 	}
-	state.clearApproval()
+	state.ApprovalState = ApprovalState{}
 	state.PendingExternalWait = &PendingExternalWait{
 		WaitID:    waitID,
 		CallID:    call.CallID,
@@ -423,7 +413,6 @@ func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCal
 		PauseTurn: suspendErr.PauseTurn,
 	}
 	state.ExternalWaitResult = nil
-	state.ExternalWaitReady = false
 	return StepResult{State: state, Wait: ExternalWaitContinuation}
 }
 
@@ -493,7 +482,7 @@ func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) 
 
 func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutput) State {
 	// Every outcome consumes this call's decision, including a skipped call.
-	state.clearApproval()
+	state.ApprovalState = ApprovalState{}
 	// Charge media in call order, including earlier results of this parallel round.
 	if len(output.Output.Parts) > 0 {
 		items := state.History.Items
@@ -533,9 +522,7 @@ func (a *Agent) observeBatch(ctx context.Context, state State) (StepResult, erro
 		state.ReadStreak.Count++
 	}
 	state.ToolRounds++
-	state.PendingCalls = nil
-	state.PendingIndex = 0
-	state.PendingBatchOutputs = nil
+	state.ToolBatch = ToolBatch{}
 	state.VisibleTools = nil
 	if a.options.LoadSteeringInputs != nil {
 		inputs, err := a.options.LoadSteeringInputs(ctx, state.ExecutionID, false)

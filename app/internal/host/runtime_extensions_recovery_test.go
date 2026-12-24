@@ -84,8 +84,12 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}); err != nil {
 		t.Fatalf("StartToolInvocation for child: %v", err)
 	}
-	if err := client.checkpoints.Create(context.Background(), agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{RunID: runID, ExecutionID: executionID, PendingIndex: 0,
-		PendingCalls: []model.OutputFunctionCall{call}}}}); err != nil {
+	if err := client.checkpoints.Create(context.Background(), agentloop.Checkpoint{StepResult: agentloop.StepResult{State: agentloop.State{
+		RunID:       runID,
+		ExecutionID: executionID,
+		ToolBatch: agentloop.ToolBatch{PendingIndex: 0,
+			PendingCalls: []model.OutputFunctionCall{call}},
+	}}}); err != nil {
 		t.Fatalf("create pending checkpoint: %v", err)
 	}
 	runtime, err := client.OpenSessionRuntime(context.Background(), saved.ID)

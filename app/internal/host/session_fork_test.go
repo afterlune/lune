@@ -38,7 +38,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		client.mu.RLock()
-		draining := client.queueDraining[source.ID]
+		draining := client.queue.draining[source.ID]
 		client.mu.RUnlock()
 		if !draining {
 			break

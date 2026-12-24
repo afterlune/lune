@@ -29,7 +29,7 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 	if c.closed || c.closing {
 		return Session{}, errors.New("core is closed")
 	}
-	if c.sessionIsRunningLocked(sessionID) {
+	if c.tasks.running(sessionID) {
 		return Session{}, errors.New("cannot fork a session while its task is running")
 	}
 	saved, err := c.getSession(ctx, sessionID)
@@ -70,14 +70,14 @@ func (c *Core) ForkPausedTask(ctx context.Context, sessionID string) (Session, e
 }
 
 func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Session, error) {
-	c.runtimeConfigMu.RLock()
-	defer c.runtimeConfigMu.RUnlock()
+	c.settings.lifecycle.RLock()
+	defer c.settings.lifecycle.RUnlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.closing {
 		return Session{}, errors.New("core is closed")
 	}
-	if c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] {
+	if c.tasks.running(sessionID) || c.queue.draining[sessionID] {
 		return Session{}, errors.New("cannot fork a task while its session is running")
 	}
 
@@ -165,11 +165,10 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if sourceCheckpoint.Wait == agentloop.ExternalWaitContinuation {
 		externalWaitID = sourceCheckpoint.WaitID()
 	}
-	if sourceCheckpoint.Wait == agentloop.ToolApprovalContinuation || pending.ApprovalDecisionReady {
+	if sourceCheckpoint.Wait == agentloop.ToolApprovalContinuation || pending.ApprovalDecision != "" {
 		forkedCheckpoint.Wait = agentloop.ToolApprovalContinuation
 		forkedCheckpoint.WaitOwner = newExecutionID
 		forkedCheckpoint.State.ApprovalDecision = ""
-		forkedCheckpoint.State.ApprovalDecisionReady = false
 	}
 	if err := c.checkpoints.Create(ctx, forkedCheckpoint); err != nil {
 		return rollback(fmt.Errorf("save forked task checkpoint: %w", err))

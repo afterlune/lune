@@ -9,21 +9,32 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
+func (q *sessionQueue) start(sessionID string) bool {
+	if q.draining[sessionID] {
+		return false
+	}
+	if q.draining == nil {
+		q.draining = make(map[string]bool)
+	}
+	q.draining[sessionID] = true
+	q.workers.Add(1)
+	return true
+}
+
 func (c *Core) scheduleQueueDrain(sessionID string) {
 	c.mu.Lock()
-	if c.closed || c.closing || c.queueDraining[sessionID] {
+	if c.closed || c.closing || !c.queue.start(sessionID) {
 		c.mu.Unlock()
 		return
 	}
 	c.eventHub(sessionID).setDrainError(nil)
-	c.queueDraining[sessionID] = true
-	c.queueDrainWG.Add(1)
+
 	c.mu.Unlock()
 	go c.drainQueue(sessionID)
 }
 
 func (c *Core) drainQueue(sessionID string) (drainErr error) {
-	defer c.queueDrainWG.Done()
+	defer c.queue.workers.Done()
 	owned := false
 	defer func() {
 		c.mu.Lock()
@@ -33,7 +44,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		if c.preserveOnClose && drainErr != nil {
 			c.shutdownDrainErr = errors.Join(c.shutdownDrainErr, drainErr)
 		}
-		delete(c.queueDraining, sessionID)
+		delete(c.queue.draining, sessionID)
 		closed := c.closed || c.closing
 		c.mu.Unlock()
 		if closed {
@@ -133,16 +144,16 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 				return
 			}
 		}
-		c.queueMutationMu.Lock()
+		c.queue.mutation.Lock()
 		c.mu.RLock()
-		if c.closed || c.closing || c.sessionIsRunningLocked(sessionID) {
+		if c.closed || c.closing || c.tasks.running(sessionID) {
 			c.mu.RUnlock()
-			c.queueMutationMu.Unlock()
+			c.queue.mutation.Unlock()
 			return nil
 		}
 		queued, claimed, err := c.sessions.ClaimNextQueuedTurn(ctx, sessionID)
 		c.mu.RUnlock()
-		c.queueMutationMu.Unlock()
+		c.queue.mutation.Unlock()
 		if err != nil {
 			c.logger.Warn("claim queued turn", "error", err)
 			return err
@@ -173,7 +184,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		}
 		runDone := make(chan struct{})
 		c.mu.Lock()
-		x := c.executionLocked(queued.ExecutionID)
+		x := c.tasks.execution(queued.ExecutionID)
 		x.done = runDone
 		waiter := x.waiter
 		x.waiter = nil
@@ -200,10 +211,10 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		}
 		c.mu.Lock()
 		if x.waiter == nil {
-			delete(c.executions, queued.ExecutionID)
+			delete(c.tasks.executions, queued.ExecutionID)
 		} else {
 			// Recovery may already have queued another attempt under this ID.
-			c.executions[queued.ExecutionID] = &turnExecution{waiter: x.waiter}
+			c.tasks.executions[queued.ExecutionID] = &turnExecution{waiter: x.waiter}
 		}
 		close(runDone)
 		c.mu.Unlock()
@@ -281,14 +292,14 @@ func (c *Core) resolveTurnWaiter(executionID string, result turnResult) {
 }
 
 func (c *Core) takeWaiterLocked(id string) chan turnResult {
-	x := c.executions[id]
+	x := c.tasks.executions[id]
 	if x == nil {
 		return nil
 	}
 	w := x.waiter
 	x.waiter = nil
 	if x.done == nil && x.cancel == nil {
-		delete(c.executions, id)
+		delete(c.tasks.executions, id)
 	}
 	return w
 }

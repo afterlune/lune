@@ -14,13 +14,13 @@ func (c *Core) WithIdleRuntimeConfigLock(action string, fn func() error) error {
 	if action == "" {
 		action = "change runtime configuration"
 	}
-	if !c.runtimeConfigMu.TryLock() {
+	if !c.settings.lifecycle.TryLock() {
 		return fmt.Errorf("cannot %s while a task is running", action)
 	}
-	defer c.runtimeConfigMu.Unlock()
+	defer c.settings.lifecycle.Unlock()
 	c.mu.RLock()
 	closed := c.closed || c.closing
-	running := c.hasRunningTasksLocked()
+	running := c.tasks.anyRunning()
 	c.mu.RUnlock()
 	if closed {
 		return errors.New("core is closed")

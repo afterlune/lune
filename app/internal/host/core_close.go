@@ -27,7 +27,7 @@ func (c *Core) BeginShutdown() error {
 	}
 	c.closing = true
 	c.preserveOnClose = true
-	for _, x := range c.executions {
+	for _, x := range c.tasks.executions {
 		if x.cancel != nil {
 			x.cancel()
 		}
@@ -90,50 +90,50 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		}
 		c.mu.Unlock()
 	}()
-	runtimeConfigLocked := c.runtimeConfigMu.TryLock()
+	runtimeConfigLocked := c.settings.lifecycle.TryLock()
 	closingAfterQueueDrain := false
 	c.mu.Lock()
 	if c.closeDone != nil {
 		done := c.closeDone
 		c.mu.Unlock()
 		if runtimeConfigLocked {
-			c.runtimeConfigMu.Unlock()
+			c.settings.lifecycle.Unlock()
 		}
 		return c.waitClosed(ctx, done)
 	}
 	if c.closed {
 		c.mu.Unlock()
 		if runtimeConfigLocked {
-			c.runtimeConfigMu.Unlock()
+			c.settings.lifecycle.Unlock()
 		}
 		return nil
 	}
 	if c.closing && !(preserve && c.preserveOnClose) {
 		c.mu.Unlock()
 		if runtimeConfigLocked {
-			c.runtimeConfigMu.Unlock()
+			c.settings.lifecycle.Unlock()
 		}
 		return errors.New("core is already closing")
 	}
-	if !preserve && c.hasRunningTasksLocked() {
+	if !preserve && c.tasks.anyRunning() {
 		c.mu.Unlock()
 		if runtimeConfigLocked {
-			c.runtimeConfigMu.Unlock()
+			c.settings.lifecycle.Unlock()
 		}
 		return errors.New("cannot close core while a task is running")
 	}
 	if preserve {
 		c.mu.Unlock()
 		if runtimeConfigLocked {
-			c.runtimeConfigMu.Unlock()
+			c.settings.lifecycle.Unlock()
 		}
-		if err := waitContext(ctx, &c.queueDrainWG); err != nil {
+		if err := waitContext(ctx, &c.queue.workers); err != nil {
 			if !preserve {
 				c.abortClose()
 			}
 			return err
 		}
-		if err := lockContext(ctx, &c.runtimeConfigMu); err != nil {
+		if err := lockContext(ctx, &c.settings.lifecycle); err != nil {
 			if !preserve {
 				c.abortClose()
 			}
@@ -143,19 +143,19 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		closingAfterQueueDrain = true
 		c.mu.Lock()
 	} else if !runtimeConfigLocked {
-		if len(c.queueDraining) == 0 {
+		if len(c.queue.draining) == 0 {
 			c.mu.Unlock()
 			return errors.New("cannot close core while runtime configuration changes are active")
 		}
 		c.closing = true
 		c.mu.Unlock()
-		if err := waitContext(ctx, &c.queueDrainWG); err != nil {
+		if err := waitContext(ctx, &c.queue.workers); err != nil {
 			c.mu.Lock()
 			c.closing = false
 			c.mu.Unlock()
 			return err
 		}
-		if err := lockContext(ctx, &c.runtimeConfigMu); err != nil {
+		if err := lockContext(ctx, &c.settings.lifecycle); err != nil {
 			c.mu.Lock()
 			c.closing = false
 			c.mu.Unlock()
@@ -169,25 +169,25 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 	}
 	defer func() {
 		if runtimeConfigLocked {
-			c.runtimeConfigMu.Unlock()
+			c.settings.lifecycle.Unlock()
 		}
 	}()
-	if !closingAfterQueueDrain && c.hasRunningTasksLocked() {
+	if !closingAfterQueueDrain && c.tasks.anyRunning() {
 		c.closing = false
 		c.mu.Unlock()
 		return errors.New("cannot close core while a task is running")
 	}
-	if !closingAfterQueueDrain && len(c.queueDraining) > 0 {
+	if !closingAfterQueueDrain && len(c.queue.draining) > 0 {
 		c.mu.Unlock()
-		c.runtimeConfigMu.Unlock()
+		c.settings.lifecycle.Unlock()
 		runtimeConfigLocked = false
-		if err := waitContext(ctx, &c.queueDrainWG); err != nil {
+		if err := waitContext(ctx, &c.queue.workers); err != nil {
 			c.mu.Lock()
 			c.closing = false
 			c.mu.Unlock()
 			return err
 		}
-		if err := lockContext(ctx, &c.runtimeConfigMu); err != nil {
+		if err := lockContext(ctx, &c.settings.lifecycle); err != nil {
 			c.mu.Lock()
 			c.closing = false
 			c.mu.Unlock()
@@ -198,7 +198,7 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		c.mu.Lock()
 	}
 	var waiters []chan turnResult
-	for id := range c.executions {
+	for id := range c.tasks.executions {
 		if w := c.takeWaiterLocked(id); w != nil {
 			waiters = append(waiters, w)
 		}

@@ -32,8 +32,8 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		return ConfigReloadResult{}, errors.New("core is closed")
 	}
 
-	c.configMu.Lock()
-	defer c.configMu.Unlock()
+	c.settings.reload.Lock()
+	defer c.settings.reload.Unlock()
 
 	c.mu.RLock()
 	closed = c.closed || c.closing
@@ -47,14 +47,40 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		return ConfigReloadResult{}, errors.New("core configuration snapshot is unavailable")
 	}
 
-	resolvedProject, err := projectconfig.LoadRegistered(prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, prev.extensionValidators)
+	next, configChanged, err := prev.resolve(projectConfig, personalInstructions)
 	if err != nil {
 		return ConfigReloadResult{}, err
+	}
+	if configChanged {
+		c.callbackLimiter.SetLimit(next.models.ParallelLimit())
+		c.settings.snapshot.Store(next)
+		c.publishLiveAll(Event{Kind: EventConfigReloaded})
+	}
+	return ConfigReloadResult{Reloaded: true}, nil
+}
+
+func (c *Core) setAttachmentLimitsForTest(limits projectconfig.AttachmentLimits) {
+	c.settings.reload.Lock()
+	defer c.settings.reload.Unlock()
+	prev := c.currentConfig()
+	if prev == nil {
+		c.settings.snapshot.Store(&runtimeSnapshot{attachmentLimits: limits})
+		return
+	}
+	cloned := *prev
+	cloned.attachmentLimits = limits
+	c.settings.snapshot.Store(&cloned)
+}
+
+func (prev *runtimeSnapshot) resolve(projectConfig projectconfig.ProjectConfig, personalInstructions string) (*runtimeSnapshot, bool, error) {
+	resolvedProject, err := projectconfig.LoadRegistered(prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, prev.extensionValidators)
+	if err != nil {
+		return nil, false, err
 	}
 	nextModelConfig := resolvedProject.ModelConfig()
 	models, err := model.NewProviderCatalogWithHostProviders(nextModelConfig, prev.modelProviders, prev.protocolAdapters)
 	if err != nil {
-		return ConfigReloadResult{}, err
+		return nil, false, err
 	}
 
 	executionDefaults := prev.hostExecution
@@ -90,23 +116,5 @@ func (c *Core) ReloadProjectConfig(ctx context.Context, projectConfig projectcon
 		hostExecution:        prev.hostExecution,
 	}
 
-	if configChanged {
-		c.callbackLimiter.SetLimit(models.ParallelLimit())
-		c.configState.Store(next)
-		c.publishLiveAll(Event{Kind: EventConfigReloaded})
-	}
-	return ConfigReloadResult{Reloaded: true}, nil
-}
-
-func (c *Core) setAttachmentLimitsForTest(limits projectconfig.AttachmentLimits) {
-	c.configMu.Lock()
-	defer c.configMu.Unlock()
-	prev := c.currentConfig()
-	if prev == nil {
-		c.configState.Store(&runtimeSnapshot{attachmentLimits: limits})
-		return
-	}
-	cloned := *prev
-	cloned.attachmentLimits = limits
-	c.configState.Store(&cloned)
+	return next, configChanged, nil
 }

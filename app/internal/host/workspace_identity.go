@@ -128,10 +128,10 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 	}
 	var rebound Session
 	err := c.withSessionLock(sessionID, func() error {
-		if !c.runtimeConfigMu.TryLock() {
+		if !c.settings.lifecycle.TryLock() {
 			return fmt.Errorf("%w: cannot rebind while another task is running", storage.ErrWorkspaceBusy)
 		}
-		defer c.runtimeConfigMu.Unlock()
+		defer c.settings.lifecycle.Unlock()
 
 		var coordinatorUse storage.WorkspaceUse
 		if c.workspaceCoordinator != nil && c.workspace != "" {
@@ -148,7 +148,7 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 
 		c.mu.RLock()
 		closed := c.closed || c.closing
-		running := c.sessionIsRunningLocked(sessionID) || c.hasRunningTasksLocked()
+		running := c.tasks.running(sessionID) || c.tasks.anyRunning()
 		c.mu.RUnlock()
 		if closed {
 			return errors.New("core is closed")

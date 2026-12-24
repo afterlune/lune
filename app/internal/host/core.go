@@ -124,7 +124,30 @@ type runtimeSnapshot struct {
 	hostExecution        ExecutionOptions
 }
 
+// Task and queue transitions share Core.mu with shutdown and session locks.
+type taskTracker struct {
+	bySession  map[string]TaskState
+	latest     string
+	steering   map[string]string
+	executions map[string]*turnExecution
+}
+
+type sessionQueue struct {
+	mutation sync.Mutex
+	draining map[string]bool
+	workers  sync.WaitGroup
+}
+
+type runtimeSettings struct {
+	reload    sync.Mutex
+	lifecycle sync.RWMutex
+	snapshot  atomic.Pointer[runtimeSnapshot]
+}
+
 type Core struct {
+	tasks                     taskTracker
+	queue                     sessionQueue
+	settings                  runtimeSettings
 	logger                    *slog.Logger
 	cacheWire                 cachewire.History
 	workspace                 string
@@ -135,47 +158,40 @@ type Core struct {
 	workspaceLess             bool
 	stateDir                  string
 	registry                  *tool.Registry
-	configState               atomic.Pointer[runtimeSnapshot]
-	checkpoints               checkpointReader
-	sessions                  storage.SessionStore
-	ownSessions               bool
-	leaseGuard                storage.LeaseGuard
-	compactor                 ContextCompactor
-	instructionProvider       InstructionProvider
-	contextBuilder            RuntimeContextBuilder
-	retryPolicy               ModelRetryPolicy
-	settingsResolver          SessionSettingsResolver
-	tracer                    observe.Tracer
-	beforeFinalizeHooks       []ext.BeforeFinalizeHook
-	turnObservers             []ext.TurnObserver
-	contextContributors       []ext.ContextContributor
-	shutdownHooks             []ext.ShutdownHook
-	extensions                *extensionSet
-	// configMu serializes ReloadConfig and initial snapshot transitions.
-	configMu        sync.Mutex
+
+	checkpoints         checkpointReader
+	sessions            storage.SessionStore
+	ownSessions         bool
+	leaseGuard          storage.LeaseGuard
+	compactor           ContextCompactor
+	instructionProvider InstructionProvider
+	contextBuilder      RuntimeContextBuilder
+	retryPolicy         ModelRetryPolicy
+	settingsResolver    SessionSettingsResolver
+	tracer              observe.Tracer
+	beforeFinalizeHooks []ext.BeforeFinalizeHook
+	turnObservers       []ext.TurnObserver
+	contextContributors []ext.ContextContributor
+	shutdownHooks       []ext.ShutdownHook
+	extensions          *extensionSet
+
 	callbackLimiter *lune.Limiter
 	sessionLocks    map[string]*sessionLockEntry
 
-	mu                 sync.RWMutex
-	eventHubMu         sync.Mutex
-	runtimeConfigMu    sync.RWMutex
-	active             TaskState
-	activeTasks        map[string]TaskState
-	approvals          map[string]pendingApproval
-	eventHubs          map[string]*sessionEventHub
-	queueDraining      map[string]bool
-	steeringExecutions map[string]string
-	queueMutationMu    sync.Mutex
-	executions         map[string]*turnExecution
-	queueDrainWG       sync.WaitGroup
-	sessionOps         sync.WaitGroup
-	closed             bool
-	closing            bool
-	preserveOnClose    bool
-	shutdownDrainErr   error
-	closeAttempt       chan struct{}
-	closeDone          chan struct{}
-	closeErr           error
+	mu         sync.RWMutex
+	eventHubMu sync.Mutex
+
+	approvals map[string]pendingApproval
+	eventHubs map[string]*sessionEventHub
+
+	sessionOps       sync.WaitGroup
+	closed           bool
+	closing          bool
+	preserveOnClose  bool
+	shutdownDrainErr error
+	closeAttempt     chan struct{}
+	closeDone        chan struct{}
+	closeErr         error
 }
 
 // New constructs an application host with the supplied tools and startup bindings.
@@ -317,6 +333,7 @@ func New(config Config) (_ *Core, err error) {
 	}
 
 	c := &Core{
+		tasks:                     taskTracker{bySession: make(map[string]TaskState)},
 		logger:                    logger,
 		workspace:                 storageWorkspace,
 		workspaceIdentityResolver: config.WorkspaceIdentityResolver,
@@ -341,17 +358,15 @@ func New(config Config) (_ *Core, err error) {
 		shutdownHooks:             shutdownHooks,
 		extensions:                extensions,
 		callbackLimiter:           lune.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
-		active:                    TaskState{Status: TaskIdle},
-		activeTasks:               make(map[string]TaskState),
-		approvals:                 make(map[string]pendingApproval),
-		eventHubs:                 make(map[string]*sessionEventHub),
-		queueDraining:             make(map[string]bool),
-		steeringExecutions:        make(map[string]string),
-		sessionLocks:              make(map[string]*sessionLockEntry),
+
+		approvals: make(map[string]pendingApproval),
+		eventHubs: make(map[string]*sessionEventHub),
+
+		sessionLocks: make(map[string]*sessionLockEntry),
 	}
 	c.storeWorkspaceIdentity(workspaceIdentity)
 	attachmentLimits := projectConfig.Attachments
-	c.configState.Store(&runtimeSnapshot{
+	c.settings.snapshot.Store(&runtimeSnapshot{
 		models:               models,
 		attachmentLimits:     attachmentLimits,
 		runtimeConfig:        projectConfig.Runtime,
@@ -394,7 +409,7 @@ func (c *Core) currentConfig() *runtimeSnapshot {
 	if c == nil {
 		return nil
 	}
-	return c.configState.Load()
+	return c.settings.snapshot.Load()
 }
 
 // MaxParallelAgents returns the configured parallel agent limit.
@@ -499,7 +514,7 @@ func (c *Core) IsSessionRunning(sessionID string) bool {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.sessionIsRunningLocked(sessionID)
+	return c.tasks.running(sessionID)
 }
 
 // CreateSessionWithSettings creates a new session initialized with settings.

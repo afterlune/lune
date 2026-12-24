@@ -95,13 +95,13 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 
 func (c *Core) rememberQueuedTaskStatus(sessionID, executionID, queueID string, status TaskStatus) {
 	c.mu.Lock()
-	state := c.activeTasks[sessionID]
+	state := c.tasks.bySession[sessionID]
 	if state.ExecutionID != executionID {
 		state = TaskState{SessionID: sessionID, ExecutionID: executionID, QueueID: queueID}
 	}
 	state.Status = status
-	c.activeTasks[sessionID] = state
-	c.active = state
+	c.tasks.record(state)
+
 	c.mu.Unlock()
 }
 

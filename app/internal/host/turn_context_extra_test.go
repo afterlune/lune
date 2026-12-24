@@ -61,11 +61,11 @@ func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
 			RunID:       runID,
 			ExecutionID: "exec-1",
 			AgentID:     "lead",
-			History:     *hist,
-			Transcript:  *hist,
-			PendingExternalWait: &agentloop.PendingExternalWait{
+			ContextState: agentloop.ContextState{History: *hist,
+				Transcript: *hist},
+			ExternalWaitState: agentloop.ExternalWaitState{PendingExternalWait: &agentloop.PendingExternalWait{
 				WaitID: "c1", CallID: "c1", AgentID: "lead", Tool: "wait_tool", Kind: "custom",
-			},
+			}},
 		},
 	}}
 	if err := store.Create(ctx, cp); err != nil {

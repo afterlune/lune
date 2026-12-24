@@ -187,12 +187,12 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		c.mu.Unlock()
 		return errors.New("core is closed")
 	}
-	state, known := c.activeTasks[sessionID]
+	state, known := c.tasks.bySession[sessionID]
 	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
 		c.mu.Unlock()
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
 	}
-	admittedRunDone := c.runDoneLocked(target.ExecutionID)
+	admittedRunDone := c.tasks.runDone(target.ExecutionID)
 	inserted, err := c.sessions.PutResumeInput(ctx, sessionID, input)
 	c.mu.Unlock()
 	if err != nil {

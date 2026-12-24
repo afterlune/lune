@@ -15,16 +15,16 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 	if c == nil || ctx == nil || sessionID == "" || parentExecutionID == "" {
 		return nil, errors.New("core, context, session id, and parent execution id are required")
 	}
-	c.queueMutationMu.Lock()
-	defer c.queueMutationMu.Unlock()
+	c.queue.mutation.Lock()
+	defer c.queue.mutation.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	activeParent, hasMemoryParent := c.steeringExecutions[sessionID]
+	activeParent, hasMemoryParent := c.tasks.steering[sessionID]
 	if hasMemoryParent && activeParent != parentExecutionID {
 		return nil, nil
 	}
 	if !hasMemoryParent {
-		if x := c.executions[parentExecutionID]; x != nil && x.finishing {
+		if x := c.tasks.executions[parentExecutionID]; x != nil && x.finishing {
 			return nil, nil
 		}
 		activeTurn, found, turnErr := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
@@ -58,7 +58,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		inputs = append(inputs, agentloop.SteeringInput{QueueID: item.QueueID, ExecutionID: item.ExecutionID, Input: *input})
 	}
 	if finalizing && len(inputs) == 0 {
-		delete(c.steeringExecutions, sessionID)
+		delete(c.tasks.steering, sessionID)
 	}
 	return inputs, nil
 }
@@ -67,8 +67,8 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	if c == nil || ctx == nil || sessionID == "" || parentExecutionID == "" {
 		return nil, errors.New("core, context, session id, and parent execution id are required")
 	}
-	c.queueMutationMu.Lock()
-	defer c.queueMutationMu.Unlock()
+	c.queue.mutation.Lock()
+	defer c.queue.mutation.Unlock()
 	parent, found, err := c.sessions.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
 	if err != nil {
 		return nil, err

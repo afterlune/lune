@@ -118,7 +118,7 @@ func TestRunTaskRejectsAttachmentsBeforeStartingWhenOverLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &Core{active: TaskState{Status: TaskIdle}}
+	client := &Core{}
 	client.setAttachmentLimitsForTest(projectconfig.AttachmentLimits{MaxFiles: 1})
 	_, err = client.RunTask(context.Background(), TaskRequest{SessionID: "not-started", Input: TaskInput{Raw: input}})
 	if err == nil || !strings.Contains(err.Error(), "attachments.maxFiles") {

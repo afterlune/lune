@@ -373,11 +373,14 @@ func TestCompactionRestoresAppendOnlyToolAdditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := State{
-		RunID: "compact-tools", AgentID: "lead", SelectedCategories: []string{"files"},
-		AppendOnlyTools: true, PermissionOverride: string(tool.PermissionModeFullAccess),
-		History: model.ResponseInput{Items: []model.InputItem{
+		RunID:              "compact-tools",
+		AgentID:            "lead",
+		SelectedCategories: []string{"files"},
+		AppendOnlyTools:    true,
+		PermissionOverride: string(tool.PermissionModeFullAccess),
+		ContextState: ContextState{History: model.ResponseInput{Items: []model.InputItem{
 			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("read")},
-		}},
+		}}},
 	}
 	request := model.ModelRequest{Input: &state.History}
 	compacted, updated, changed, err := agent.applyCompactionResult(context.Background(), state, request, "local", "threshold", CompactionResult{
@@ -692,7 +695,9 @@ func TestParallelMediaChargesOneRoundBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := State{PendingCalls: []model.OutputFunctionCall{{CallID: "a", Name: "read_file"}, {CallID: "b", Name: "read_file"}}}
+	state := State{
+		ToolBatch: ToolBatch{PendingCalls: []model.OutputFunctionCall{{CallID: "a", Name: "read_file"}, {CallID: "b", Name: "read_file"}}},
+	}
 	state = agent.appendToolOutput(state, model.InputFunctionCallOutput{CallID: "a", Output: model.NewToolOutputParts(model.InputAudio{Data: "YQ==", Format: "mp3"})})
 	state = agent.appendToolOutput(state, model.InputFunctionCallOutput{CallID: "b", Output: model.NewToolOutputParts(model.InputVideo{Data: "Yg==", Format: "mp4"})})
 	got := state.History.Items[1].(model.InputFunctionCallOutput).Output

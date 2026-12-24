@@ -73,8 +73,8 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	if executionID != "" && c.interruptRequested(executionID) {
 		return failedRun(errors.Join(context.Canceled, errExecutionInterrupted))
 	}
-	c.runtimeConfigMu.RLock()
-	defer c.runtimeConfigMu.RUnlock()
+	c.settings.lifecycle.RLock()
+	defer c.settings.lifecycle.RUnlock()
 	if c.workspaceCoordinator != nil && c.workspace != "" {
 		use, err := c.workspaceCoordinator.AcquireWorkspaceUse(ctx, c.workspace)
 		if err != nil {

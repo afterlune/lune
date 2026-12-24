@@ -48,8 +48,8 @@ func (c *Core) Compact(ctx context.Context, sessionID string) (agentloop.Compact
 
 func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string) (agentloop.CompactionResult, error) {
 
-	c.runtimeConfigMu.RLock()
-	defer c.runtimeConfigMu.RUnlock()
+	c.settings.lifecycle.RLock()
+	defer c.settings.lifecycle.RUnlock()
 	c.mu.RLock()
 	closed := c.closed || c.closing
 	c.mu.RUnlock()

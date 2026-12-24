@@ -590,7 +590,7 @@ func testApprovalFork(t *testing.T, consumed bool) {
 			}
 		}
 		first.mu.RLock()
-		draining := first.queueDraining[saved.ID]
+		draining := first.queue.draining[saved.ID]
 		first.mu.RUnlock()
 		if second.ID != "" && !draining {
 			break
@@ -629,7 +629,6 @@ func testApprovalFork(t *testing.T, consumed bool) {
 			t.Fatal(err)
 		}
 		cp.Wait = ""
-		cp.State.ApprovalDecisionReady = true
 		cp.State.ApprovalDecision = publictool.ApprovalAllowOnce
 		cp.Revision++
 		raw, err := json.Marshal(cp)

@@ -25,21 +25,21 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 			},
 		},
 		AllowedTools: []string{"read_file"},
-		PendingExternalWait: &PendingExternalWait{
+		ExternalWaitState: ExternalWaitState{PendingExternalWait: &PendingExternalWait{
 			WaitID:   "w1",
 			CallID:   "c1",
 			Tool:     "wait_tool",
 			ResumeAt: &resumeAt,
 			Metadata: json.RawMessage(`{"step":1}`),
 		},
-		ExternalWaitResult: &ExternalWaitResponse{
-			WaitID: "w1",
-			ModelOutput: func() *model.ToolOutput {
-				out := model.NewToolOutputParts(model.InputText{Text: "done"})
-				return &out
-			}(),
-		},
-		History: *model.NewResponseInputItems(
+			ExternalWaitResult: &ExternalWaitResponse{
+				WaitID: "w1",
+				ModelOutput: func() *model.ToolOutput {
+					out := model.NewToolOutputParts(model.InputText{Text: "done"})
+					return &out
+				}(),
+			}},
+		ContextState: ContextState{History: *model.NewResponseInputItems(
 			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageContentParts(
 				model.UnknownContentPart{Raw: json.RawMessage(`{"type":"future_input","payload":{"value":1}}`)},
 				model.OutputText{Text: "visible", Annotations: []json.RawMessage{json.RawMessage(`{"kind":"source"}`)}},
@@ -50,7 +50,7 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 				TranscriptOnly: []model.ContentPart{model.InputText{Text: "transcript only"}},
 			},
 			model.UnknownInputItem{Raw: json.RawMessage(`{"type":"future_item","payload":2}`)},
-		),
+		)},
 		FinalResponse: &model.ModelResponse{Output: []model.ResponseOutputItem{
 			model.OutputMessage{Content: []model.OutputContentPart{
 				model.OutputText{Text: "answer", Annotations: []json.RawMessage{json.RawMessage(`{"kind":"citation"}`)}},
@@ -130,10 +130,14 @@ func TestCloneStateRejectsInvalidSerializedFields(t *testing.T) {
 	if _, err := cloneState(State{TaskInput: json.RawMessage("not-json")}); err == nil {
 		t.Fatal("cloneState accepted invalid task input JSON")
 	}
-	if _, err := cloneState(State{History: model.ResponseInput{Text: new(string), Items: []model.InputItem{}}}); err == nil {
+	if _, err := cloneState(State{
+		ContextState: ContextState{History: model.ResponseInput{Text: new(string), Items: []model.InputItem{}}},
+	}); err == nil {
 		t.Fatal("cloneState accepted invalid history shape")
 	}
-	if _, err := cloneState(State{PendingExternalWait: &PendingExternalWait{Metadata: json.RawMessage("not-json")}}); err == nil {
+	if _, err := cloneState(State{
+		ExternalWaitState: ExternalWaitState{PendingExternalWait: &PendingExternalWait{Metadata: json.RawMessage("not-json")}},
+	}); err == nil {
 		t.Fatal("cloneState accepted invalid pending external wait metadata JSON")
 	}
 }
@@ -151,7 +155,7 @@ func TestCloneStateCopiesPointerModelItems(t *testing.T) {
 	}
 	responseCall := &model.OutputFunctionCall{CallID: "call-2", Name: "write_file", Arguments: `{}`}
 	state := State{
-		History:       *model.NewResponseInputItems(inputMessage, inputCall, toolOutput),
+		ContextState:  ContextState{History: *model.NewResponseInputItems(inputMessage, inputCall, toolOutput)},
 		FinalResponse: &model.ModelResponse{Output: []model.ResponseOutputItem{responseCall}},
 	}
 	clone, err := cloneState(state)
@@ -169,7 +173,7 @@ func TestCloneStateCopiesPointerModelItems(t *testing.T) {
 
 func TestCloneStatePreservesNilUnionItemsAsUnknownItems(t *testing.T) {
 	state := State{
-		History:       *model.NewResponseInputItems(nil),
+		ContextState:  ContextState{History: *model.NewResponseInputItems(nil)},
 		FinalResponse: &model.ModelResponse{Output: []model.ResponseOutputItem{nil}},
 	}
 	clone, err := cloneState(state)

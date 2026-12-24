@@ -300,7 +300,8 @@ func TestUserTextCannotImpersonateRuntimeMessages(t *testing.T) {
 func TestHostMessagesUseNeutralEngineeringLabels(t *testing.T) {
 	a := &Agent{}
 	state, _, err := a.prepareHostContext(context.Background(), State{
-		Goal: "Ship", ProjectInstructions: []ProjectInstruction{{Path: "AGENTS.md", Content: "Run tests."}},
+		Goal:         "Ship",
+		ContextState: ContextState{ProjectInstructions: []ProjectInstruction{{Path: "AGENTS.md", Content: "Run tests."}}},
 	}, "read-only", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -372,7 +373,10 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 			t.Fatalf("round %d hints=%d want %d", i, got, want)
 		}
 	}
-	state := State{TaskInput: json.RawMessage(`"initial"`), PendingCalls: []model.OutputFunctionCall{{Name: "inspect", Arguments: `{"page":1,"file":"x"}`}}}
+	state := State{
+		TaskInput: json.RawMessage(`"initial"`),
+		ToolBatch: ToolBatch{PendingCalls: []model.OutputFunctionCall{{Name: "inspect", Arguments: `{"page":1,"file":"x"}`}}},
+	}
 	observe := func(text string) {
 		agent.observeRead(&state, model.InputFunctionCallOutput{Output: model.NewToolOutputText(text)})
 	}

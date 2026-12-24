@@ -84,6 +84,10 @@ func (s State) matchesExternalWait(id string) bool {
 	return c.CallID != "" && w.CallID == c.CallID && w.Tool == c.Name
 }
 
+func validDecision(d tool.ApprovalDecision) bool {
+	return d == tool.ApprovalAllowOnce || d == tool.ApprovalAllowSession || d == tool.ApprovalDeny
+}
+
 func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 	s := &cp.State
 	switch cp.Wait {
@@ -92,11 +96,10 @@ func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 		if err := json.Unmarshal(data, &answer); err != nil {
 			return err
 		}
-		if !s.approvalMatchesCurrentCall() || (answer.Decision != tool.ApprovalAllowOnce && answer.Decision != tool.ApprovalAllowSession && answer.Decision != tool.ApprovalDeny) {
+		if !s.approvalMatchesCurrentCall() || !validDecision(answer.Decision) {
 			return errors.New("invalid approval reply")
 		}
 		s.ApprovalDecision = answer.Decision
-		s.ApprovalDecisionReady = true
 	case ModelRecoveryContinuation:
 		if s.ModelFailure == nil || time.Now().Before(s.ModelFailure.RetryNotBefore) {
 			return errors.New("model retry is not ready")
@@ -121,7 +124,6 @@ func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 			s.PendingExternalWait = nil
 		} else {
 			s.ExternalWaitResult = &answer
-			s.ExternalWaitReady = true
 		}
 	default:
 		return errors.New("unknown execution wait")

@@ -181,10 +181,10 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 	if c.closed || c.closing {
 		return errors.New("core is closed")
 	}
-	if c.sessionIsRunningLocked(sessionID) {
+	if c.tasks.running(sessionID) {
 		return errors.New("cannot delete a session while its task is running")
 	}
-	if c.queueDraining[sessionID] {
+	if c.queue.draining[sessionID] {
 		queued, err := c.sessions.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return err
@@ -319,7 +319,7 @@ func (c *Core) requireIdleHistoryLocked(ctx context.Context, sessionID string) e
 	if c.closed || c.closing {
 		return errors.New("core is closed")
 	}
-	if c.sessionIsRunningLocked(sessionID) {
+	if c.tasks.running(sessionID) {
 		return errors.New("cannot change history for a session while its task is running")
 	}
 	queued, err := c.sessions.QueuedTurns(ctx, sessionID)

@@ -102,7 +102,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 			c.mu.Unlock()
 			return nil
 		}
-		if c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] {
+		if c.tasks.running(sessionID) || c.queue.draining[sessionID] {
 			entry.releasePending = true
 			c.mu.Unlock()
 			return nil
@@ -112,7 +112,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 		c.mu.Unlock()
 		return lock.Close()
 	}
-	if entry.operationRefs > 0 || c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] {
+	if entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.draining[sessionID] {
 		entry.runtimeRefs--
 		entry.releasePending = true
 		c.mu.Unlock()
@@ -163,7 +163,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 		c.mu.Unlock()
 		return nil
 	}
-	if c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] {
+	if c.tasks.running(sessionID) || c.queue.draining[sessionID] {
 		entry.runtimeRefs--
 		entry.releasePending = true
 		c.mu.Unlock()
@@ -240,7 +240,7 @@ func (c *Core) releaseSessionOperation(sessionID string, expected *sessionLockEn
 func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEntry) error {
 	c.mu.Lock()
 	entry := c.sessionLocks[sessionID]
-	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] {
+	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.draining[sessionID] {
 		c.mu.Unlock()
 		return nil
 	}
@@ -258,7 +258,7 @@ func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEnt
 	}
 	c.mu.Lock()
 	entry = c.sessionLocks[sessionID]
-	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.sessionIsRunningLocked(sessionID) || c.queueDraining[sessionID] || !entry.releasePending {
+	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.draining[sessionID] || !entry.releasePending {
 		c.mu.Unlock()
 		return nil
 	}
