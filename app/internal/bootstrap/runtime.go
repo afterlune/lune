@@ -131,6 +131,12 @@ func (turnResolver) ValidateSessionSettings(settings core.SessionSettings, defau
 
 func (turnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
 	for key := range intent.Extensions {
+		if key == goals.ExtensionName {
+			if err := goals.ValidateTurn(intent.Extensions[key]); err != nil {
+				return core.ResolvedTurnSettings{}, err
+			}
+			continue
+		}
 		if key != plan.ExtensionKey {
 			return core.ResolvedTurnSettings{}, fmt.Errorf("unknown turn extension %q", key)
 		}
@@ -388,7 +394,7 @@ func New(cfg Config) (*Runtime, error) {
 	if !overrideNames[askuser.ToolName] {
 		mergedTools = append(mergedTools, askuser.Registration())
 	}
-	if reg := goalMgr.Store().Registration(goalMgr.ActiveRef); !overrideNames[reg.Tool.Definition().Name] {
+	if reg := goalMgr.Store().Registration(); !overrideNames[reg.Tool.Definition().Name] {
 		mergedTools = append(mergedTools, reg)
 	}
 	mergedTools = append(mergedTools, coreCfg.Tools...)
@@ -410,7 +416,9 @@ func New(cfg Config) (*Runtime, error) {
 		Permissions:      coreCfg.PermissionProvider,
 		AdvisoryReadOnly: toolset.SupportsAdvisoryReadOnly(),
 	}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
-	coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), goalMgr)
+	coreCfg.CompletionHooks = append(slices.Clone(coreCfg.CompletionHooks), func(ctx context.Context, in core.CompletionInput) (*core.CompletionChange, error) {
+		return goalMgr.CompleteTurn(ctx, in, !plan.IsActive(in.Extensions))
+	})
 	if coreCfg.InstructionProvider == nil && cfg.BuiltInTools == tools.BuiltInToolsAll {
 		coreCfg.InstructionProvider = instructions.NewProvider(toolset)
 	}

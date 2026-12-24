@@ -1,0 +1,160 @@
+package goals
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/storage"
+)
+
+// The queue carries an ownership marker only for a goal-created turn. The
+// execution checkpoint additionally binds ordinary work to its active goal.
+type turnReference struct {
+	SessionID string `json:"session_id"`
+	ID        string `json:"id"`
+	Revision  int64  `json:"revision"`
+	Owned     bool   `json:"owned,omitempty"`
+}
+
+func referenceState(sessionID string, g *Goal, owned bool) map[string]json.RawMessage {
+	raw, _ := json.Marshal(turnReference{SessionID: sessionID, ID: g.ID, Revision: g.Revision, Owned: owned})
+	return map[string]json.RawMessage{ExtensionName: raw}
+}
+
+func decodeReference(raw json.RawMessage) (turnReference, error) {
+	if len(raw) == 0 {
+		return turnReference{}, nil
+	}
+	var ref turnReference
+	if err := json.Unmarshal(raw, &ref); err != nil || ref.ID == "" || ref.Revision <= 0 || ref.SessionID == "" {
+		return turnReference{}, errors.New("invalid goal turn reference")
+	}
+	return ref, nil
+}
+
+// ValidateTurn rejects malformed or user-created participation records.
+func ValidateTurn(raw json.RawMessage) error {
+	ref, err := decodeReference(raw)
+	if err != nil {
+		return err
+	}
+	if !ref.Owned {
+		return errors.New("goal submission requires an owner")
+	}
+	return nil
+}
+
+func goalRequest(sessionID string, g *Goal) (core.TurnRequest, error) {
+	input, err := core.NewTaskInput("Continue working toward the active goal. Call update_goal when complete or blocked.\n\nGoal: " + g.Objective)
+	if err != nil {
+		return core.TurnRequest{}, err
+	}
+	return core.TurnRequest{Input: input, Extensions: referenceState(sessionID, g, true),
+		PermissionLimit: core.PermissionMode(g.PermissionLimit), NoInteractiveDecisions: g.NoInteractiveDecisions}, nil
+}
+
+func (m *Manager) stopOwned(ctx context.Context, sessionID string, g *Goal) error {
+	if g == nil {
+		return nil
+	}
+	if m.host == nil {
+		return errors.New("goal host is unavailable")
+	}
+	turns, err := m.host.QueuedTurns(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	for _, q := range turns {
+		if q.Status == storage.QueuedTurnPaused {
+			continue
+		}
+		raw, err := core.QueuedTurnExtension(q, ExtensionName)
+		if err != nil {
+			return err
+		}
+		ref, err := decodeReference(raw)
+		if err != nil {
+			return err
+		}
+		if !ref.Owned || ref.SessionID != sessionID || ref.ID != g.ID || ref.Revision > g.Revision {
+			continue
+		}
+		// Acquire ownership without triggering recovery of the stopped task.
+		rt, err := m.host.OpenSessionRuntimeReadOnly(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		interrupted, err := rt.Interrupt(ctx, q.ExecutionID)
+		if err == nil && interrupted {
+			_, err = rt.WaitTurn(ctx, q.ExecutionID)
+		}
+		if err = errors.Join(err, rt.Close(context.WithoutCancel(ctx))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func conditionalChange(session string, previous, next *Goal) storage.DocumentMutation {
+	replace := replaceGoal(previous, next)
+	return goalMutation(session, func(current *Goal) (*Goal, error) {
+		updated, err := replace(current)
+		if errors.Is(err, ErrStaleGoal) {
+			return nil, storage.ErrDocumentConflict
+		}
+		return updated, err
+	})
+}
+
+// CompleteTurn prepares a change only. The host commits it together with
+// the source receipt, including when recovering a completed checkpoint.
+func (m *Manager) CompleteTurn(ctx context.Context, in core.CompletionInput, allowContinuation bool) (*core.CompletionChange, error) {
+	ref, err := decodeReference(in.Extensions[ExtensionName])
+	if err != nil {
+		return nil, err
+	}
+	if ref.ID == "" || ref.SessionID != in.SessionID {
+		return nil, nil
+	}
+	g, err := m.store.Get(ctx, in.SessionID)
+	if err != nil || g == nil || g.ID != ref.ID || g.Status != StatusActive {
+		return nil, err
+	}
+	next := *g
+	next.Revision++
+	next.UpdatedAt = time.Now().UTC()
+	change := &core.CompletionChange{}
+	switch {
+	case in.Status != core.TaskCompleted:
+		if !ref.Owned {
+			return nil, nil
+		}
+		next.Status = StatusPaused
+		next.StopReason = "goal turn ended without completion"
+	case !allowContinuation:
+		next.Status = StatusPaused
+		next.StopReason = "automatic continuation is paused for this task mode"
+	default:
+		next.EmptyTurns++
+		if next.EmptyTurns >= maxGoalEmptyTurns {
+			next.Status = StatusBlocked
+			next.StopReason = "goal paused after consecutive completed turns without calling update_goal"
+		} else {
+			req, err := goalRequest(in.SessionID, &next)
+			if err != nil {
+				return nil, err
+			}
+			change.FollowUp = &req
+			blocked := next
+			blocked.Status = StatusBlocked
+			blocked.StopReason = "could not queue the next goal turn"
+			rejected := conditionalChange(in.SessionID, g, &blocked)
+			change.Rejected = &rejected
+		}
+	}
+	change.Document = conditionalChange(in.SessionID, g, &next)
+	return change, nil
+}

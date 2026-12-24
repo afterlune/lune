@@ -83,8 +83,6 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("new queued turn status must be %q", QueuedTurnQueued)
 	}
 	now := time.Now()
-	queued.CreatedAt = now
-	queued.UpdatedAt = now
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("begin queued turn transaction: %w", err)
@@ -126,18 +124,7 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 			return QueuedTurn{}, 0, nil, false, fmt.Errorf("session %q does not exist", queued.SessionID)
 		}
 	}
-	if queued.Position < 0 {
-		if err := tx.QueryRowContext(ctx, `SELECT coalesce(MIN(position), 0) - 1 FROM queued_turn_inputs WHERE session_id = ?`, queued.SessionID).Scan(&queued.Position); err != nil {
-			return QueuedTurn{}, 0, nil, false, fmt.Errorf("allocate queue position: %w", err)
-		}
-	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(MAX(position), 0) + 1 FROM queued_turn_inputs WHERE session_id = ?`, queued.SessionID).Scan(&queued.Position); err != nil {
-		return QueuedTurn{}, 0, nil, false, fmt.Errorf("allocate queue position: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO queued_turn_inputs(session_id, queue_id, position, execution_id, request, status, created_at, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, queued.SessionID, queued.QueueID, queued.Position, queued.ExecutionID, []byte(queued.Request), queued.Status, now.UnixNano(), now.UnixNano()); err != nil {
-		return QueuedTurn{}, 0, nil, false, fmt.Errorf("enqueue turn: %w", err)
-	}
-	cursor, err := appendRuntimeEventTx(ctx, tx, queued.SessionID, event, now)
+	cursor, err := enqueueTurnTx(ctx, tx, &queued, event, now)
 	if err != nil {
 		return QueuedTurn{}, 0, nil, false, err
 	}
@@ -158,6 +145,26 @@ func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.R
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("commit queued turn: %w", err)
 	}
 	return queued, cursor, savedResult, false, nil
+}
+
+func enqueueTurnTx(ctx context.Context, tx *sql.Tx, queued *QueuedTurn, event json.RawMessage, now time.Time) (int64, error) {
+	queued.CreatedAt, queued.UpdatedAt = now, now
+	if queued.Position < 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(MIN(position), 0) - 1 FROM queued_turn_inputs WHERE session_id = ?`, queued.SessionID).Scan(&queued.Position); err != nil {
+			return 0, fmt.Errorf("allocate queue position: %w", err)
+		}
+	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(MAX(position), 0) + 1 FROM queued_turn_inputs WHERE session_id = ?`, queued.SessionID).Scan(&queued.Position); err != nil {
+		return 0, fmt.Errorf("allocate queue position: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO queued_turn_inputs(session_id, queue_id, position, execution_id, request, status, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, queued.SessionID, queued.QueueID, queued.Position, queued.ExecutionID, []byte(queued.Request), queued.Status, now.UnixNano(), now.UnixNano()); err != nil {
+		return 0, fmt.Errorf("enqueue turn: %w", err)
+	}
+	cursor, err := appendRuntimeEventTx(ctx, tx, queued.SessionID, event, now)
+	if err != nil {
+		return 0, err
+	}
+	return cursor, nil
 }
 
 // ReplaceHistoryAndEnqueueTurn atomically replaces a session transcript and
@@ -563,9 +570,26 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 			return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
 		}
 	}
+	if d := turn.Document; d != nil {
+		if _, _, err := mutateDocumentTx(ctx, tx, sessionID, d.Namespace, d.Key, "", d.Mutate, d.Event); err != nil {
+			return 0, err
+		}
+	}
 	cursor, err := appendRuntimeEventTx(ctx, tx, sessionID, event, time.Now())
 	if err != nil {
 		return 0, err
+	}
+	if next := turn.FollowUp; next != nil {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM queued_turn_inputs WHERE session_id=?)", sessionID).Scan(&pending); err != nil {
+			return 0, err
+		}
+		if !pending {
+			q := next.Turn
+			if _, err := enqueueTurnTx(ctx, tx, &q, next.Event, time.Now()); err != nil {
+				return 0, err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit turn completion: %w", err)

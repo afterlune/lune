@@ -23,11 +23,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		c.mu.Unlock()
 		return accepted, nil
 	}
-	if state, ok := c.tasks.state(sessionID); ok && state.ExecutionID == executionID {
-		if state.Status != TaskRunning {
-			c.mu.Unlock()
-			return false, nil
-		}
+	if state, ok := c.tasks.state(sessionID); ok && state.ExecutionID == executionID && state.Status == TaskRunning {
 		cancel := c.tasks.cancellation(executionID)
 		if cancel != nil {
 			c.tasks.requestInterrupt(executionID)

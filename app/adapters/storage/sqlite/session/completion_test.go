@@ -342,3 +342,109 @@ func TestEnqueueFailureRollsBackDocumentAndEvent(t *testing.T) {
 		t.Fatal("document event survived rollback", err)
 	}
 }
+
+func withFollowUp(turn storage.TurnCompletion) storage.TurnCompletion {
+	turn.Event = json.RawMessage("\"finished\"")
+	turn.Document = &storage.DocumentMutation{
+		Namespace: "test", Key: "goal",
+		Mutate: func(d *storage.Document) (*storage.Document, error) {
+			if d != nil {
+				return nil, storage.ErrDocumentConflict
+			}
+			return &storage.Document{Data: json.RawMessage("1")}, nil
+		},
+		Event: func(*storage.Document) json.RawMessage { return json.RawMessage("\"updated\"") },
+	}
+	turn.FollowUp = &storage.FollowUp{Turn: storage.QueuedTurn{SessionID: "s", QueueID: "next", ExecutionID: "next", Status: storage.QueuedTurnQueued, Request: json.RawMessage("{}")}, Event: json.RawMessage("\"queued\"")}
+	return turn
+}
+
+func TestConditionalCompletion(t *testing.T) {
+	for _, backend := range []string{"sqlite", "memory"} {
+		for _, pending := range []bool{false, true} {
+			t.Run(backend+"/pending="+map[bool]string{false: "no", true: "yes"}[pending], func(t *testing.T) {
+				ctx := t.Context()
+				s := completionStore(t, backend)
+				turn := withFollowUp(seedCompletion(t, s))
+				want := "next"
+				if pending {
+					want = "user"
+					if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s", QueueID: "user", ExecutionID: "user", Request: json.RawMessage("{}")}, json.RawMessage("{}")); err != nil {
+						t.Fatal(err)
+					}
+				}
+				conflict := *turn.Document
+				conflict.Mutate = func(*storage.Document) (*storage.Document, error) { return nil, storage.ErrDocumentConflict }
+				failed := turn
+				failed.Document = &conflict
+				if _, err := s.CompleteQueuedTurn(ctx, failed); !errors.Is(err, storage.ErrDocumentConflict) {
+					t.Fatal("missed conflict", err)
+				}
+				if _, ok, err := s.TurnResult(ctx, "s", "e"); err != nil || ok {
+					t.Fatal("uncommitted receipt visible", err)
+				}
+				if _, err := s.GetToolInvocationForSession(ctx, "s", "e"); err != nil {
+					t.Fatal("lost receipt", err)
+				}
+				after, err := s.LatestRuntimeEventCursor(ctx, "s")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = s.CompleteQueuedTurn(ctx, turn); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = s.CompleteQueuedTurn(ctx, turn); err == nil {
+					t.Fatal("duplicate completion accepted")
+				}
+				doc, ok, err := s.GetDocument(ctx, "s", "test", "goal")
+				if err != nil || !ok || doc.Version != 1 {
+					t.Fatal(doc, err)
+				}
+				queue, err := s.QueuedTurns(ctx, "s")
+				if err != nil || len(queue) != 1 || queue[0].ExecutionID != want {
+					t.Fatal(queue, err)
+				}
+				events, err := s.RuntimeEventsAfter(ctx, "s", after, 10)
+				n := 3
+				if pending {
+					n = 2
+				}
+				if err != nil || len(events) != n {
+					t.Fatal(events, err)
+				}
+				for i, want := range []string{"\"updated\"", "\"finished\"", "\"queued\""}[:n] {
+					if string(events[i].Payload) != want {
+						t.Fatalf("event %d: %s", i, events[i].Payload)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestCompletionQueueWriteFailureRollsBackDocumentAndReceipt(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := t.Context()
+	turn := withFollowUp(seedCompletion(t, s))
+	if _, err := s.db.Exec("CREATE TRIGGER reject_followup BEFORE INSERT ON queued_turn_inputs BEGIN SELECT RAISE(ABORT,'injected'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteQueuedTurn(ctx, turn); err == nil {
+		t.Fatal("ignored queue failure")
+	}
+	if _, ok, err := s.GetDocument(ctx, "s", "test", "goal"); err != nil || ok {
+		t.Fatal("document survived rollback", err)
+	}
+	if _, ok, err := s.TurnResult(ctx, "s", "e"); err != nil || ok {
+		t.Fatal("receipt survived rollback", err)
+	}
+	if queue, err := s.QueuedTurns(ctx, "s"); err != nil || len(queue) != 1 || queue[0].ExecutionID != "e" {
+		t.Fatal(queue, err)
+	}
+	if events, err := s.RuntimeEventsAfter(ctx, "s", 0, 10); err != nil || len(events) != 1 {
+		t.Fatal("events survived rollback", err)
+	}
+	if _, err := s.GetToolInvocationForSession(ctx, "s", "e"); err != nil {
+		t.Fatal(err)
+	}
+}

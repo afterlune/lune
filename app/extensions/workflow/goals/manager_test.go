@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host"
-	"github.com/afterlune/lune/app/internal/host/ext"
+	"github.com/afterlune/lune/app/internal/host/permissions"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 )
@@ -40,11 +40,13 @@ func (f *fakeGoalHost) SubmitTurn(ctx context.Context, id string, r core.TurnReq
 	}
 	return core.TurnSubmission{}, err
 }
-func (f *fakeGoalHost) OpenSessionRuntime(context.Context, string) (*core.SessionRuntime, error) {
+func (f *fakeGoalHost) PermissionMode() core.PermissionMode      { return core.PermissionWorkspace }
+func (f *fakeGoalHost) PermissionProvider() permissions.Provider { return permissions.Default{} }
+func (f *fakeGoalHost) OpenSessionRuntimeReadOnly(context.Context, string) (*core.SessionRuntime, error) {
 	return nil, nil
 }
 
-func TestManagerLifecycleAndTurnObserver(t *testing.T) {
+func TestManagerLifecycle(t *testing.T) {
 	host := &fakeGoalHost{docs: storageMemory.NewSessionStore()}
 	mgr := NewManager(host)
 	ctx := context.Background()
@@ -56,12 +58,6 @@ func TestManagerLifecycleAndTurnObserver(t *testing.T) {
 	}
 	if g.Status != StatusActive || g.Revision != 1 || g.TokenBudget == nil || *g.TokenBudget != 5000 {
 		t.Fatalf("unexpected goal: %+v", g)
-	}
-
-	mgr.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnStarted, SessionID: "s1", ExecutionID: "exec-1"})
-	id, rev := mgr.ActiveRef("exec-1")
-	if id != g.ID || rev != g.Revision {
-		t.Fatalf("ActiveRef = (%q, %d), want (%q, %d)", id, rev, g.ID, g.Revision)
 	}
 
 	paused, err := mgr.Pause(ctx, "s1")
@@ -79,11 +75,6 @@ func TestManagerLifecycleAndTurnObserver(t *testing.T) {
 		t.Fatalf("DecodeEvent = (%+v, %q, %v)", decoded, evType, ok)
 	}
 
-	mgr.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnFinished, SessionID: "s1", ExecutionID: "exec-1"})
-	if id, _ := mgr.ActiveRef("exec-1"); id != "" {
-		t.Fatalf("expected active ref cleared after TurnFinished, got %q", id)
-	}
-
 	if err := mgr.Clear(ctx, "s1"); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +86,7 @@ func TestManagerLifecycleAndTurnObserver(t *testing.T) {
 	}
 }
 
-func TestBlockedGoalVisibleWhenTurnObserverReturns(t *testing.T) {
+func TestBlockedGoalPreparedAtCompletion(t *testing.T) {
 	ctx := t.Context()
 	mgr := NewManager(&fakeGoalHost{docs: storageMemory.NewSessionStore()})
 	if _, err := mgr.Create(ctx, "s", CreateOptions{Objective: "verify"}); err != nil {
@@ -108,12 +99,36 @@ func TestBlockedGoalVisibleWhenTurnObserverReturns(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	mgr.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnStarted, SessionID: "s", ExecutionID: "e"})
-	mgr.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnFinished, SessionID: "s", ExecutionID: "e", Status: string(core.TaskCompleted)})
+	change := prepareCompletion(t, mgr, "s", true)
+	if change.FollowUp != nil {
+		t.Fatal("queued a blocked goal")
+	}
+	if err := commitGoal(t, mgr, "s", change.Document); err != nil {
+		t.Fatal(err)
+	}
 	goal, err := mgr.Store().Get(ctx, "s")
 	if err != nil || goal == nil || goal.Status != StatusBlocked {
-		t.Fatalf("goal after final empty turn: %+v, %v", goal, err)
+		t.Fatal(goal, err)
 	}
+}
+
+func prepareCompletion(t *testing.T, m *Manager, id string, owned bool) *core.CompletionChange {
+	t.Helper()
+	g, err := m.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change, err := m.CompleteTurn(t.Context(), core.CompletionInput{SessionID: id, ExecutionID: "e", Status: core.TaskCompleted, PermissionMode: core.PermissionWorkspace, Extensions: referenceState(id, g, owned)}, true)
+	if err != nil || change == nil {
+		t.Fatal(change, err)
+	}
+	return change
+}
+
+func commitGoal(t *testing.T, m *Manager, id string, d storage.DocumentMutation) error {
+	t.Helper()
+	_, _, err := m.Store().docStore().MutateDocument(t.Context(), id, d.Namespace, d.Key, "", d.Mutate, d.Event)
+	return err
 }
 
 func TestGoalAdmissionFailures(t *testing.T) {
@@ -146,9 +161,13 @@ func TestGoalAdmissionFailures(t *testing.T) {
 	if _, err := m.Resume(ctx, "s"); err != nil {
 		t.Fatal(err)
 	}
-	host.beforeSubmit = reject
-	m.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnStarted, SessionID: "s", ExecutionID: "e"})
-	m.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnFinished, SessionID: "s", ExecutionID: "e", Status: string(core.TaskCompleted)})
+	change := prepareCompletion(t, m, "s", true)
+	if change.FollowUp == nil || change.Rejected == nil {
+		t.Fatal("missing continuation")
+	}
+	if err := commitGoal(t, m, "s", *change.Rejected); err != nil {
+		t.Fatal(err)
+	}
 	if g, err := m.Get(ctx, "s"); err != nil || g.Status != StatusBlocked || g.StopReason == "" {
 		t.Fatal("rejected follow-up left goal active", g, err)
 	}
@@ -163,17 +182,12 @@ func TestContinuationCannotOverwriteConcurrentGoalChange(t *testing.T) {
 			if _, err := controller.Create(ctx, "s", CreateOptions{Objective: "test"}); err != nil {
 				t.Fatal(err)
 			}
-			observer.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnStarted, SessionID: "s", ExecutionID: "e"})
-			// Interleave a second manager just before the continuation transaction.
-			changed := false
-			host.beforeSubmit = func(mode core.SubmissionMode) error {
-				if mode != core.QueueInput {
-					return nil
+			change := prepareCompletion(t, observer, "s", true)
+			if action == "clear" {
+				if err := controller.Clear(ctx, "s"); err != nil {
+					t.Fatal(err)
 				}
-				changed = true
-				if action == "clear" {
-					return controller.Clear(ctx, "s")
-				}
+			} else {
 				if _, err := controller.Pause(ctx, "s"); err != nil {
 					t.Fatal(err)
 				}
@@ -182,12 +196,13 @@ func TestContinuationCannotOverwriteConcurrentGoalChange(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				return nil
 			}
-			observer.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnFinished, SessionID: "s", ExecutionID: "e", Status: string(core.TaskCompleted)})
+			if err := commitGoal(t, observer, "s", change.Document); !errors.Is(err, storage.ErrDocumentConflict) {
+				t.Fatal("stale continuation accepted", err)
+			}
 			current, err := controller.Get(ctx, "s")
-			if !changed || err != nil {
-				t.Fatal("did not reach admission", err)
+			if err != nil {
+				t.Fatal(err)
 			}
 			if action == "clear" {
 				if current != nil {

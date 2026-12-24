@@ -99,7 +99,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 		taskID = taskState.TaskID
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: taskID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: status, Err: errorString(outcome.Err), ModelFailure: outcome.ModelFailure}
-	if _, err := c.turns.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+	turn := storage.TurnCompletion{
 		SessionID:    queued.SessionID,
 		QueueID:      queued.QueueID,
 		ExecutionID:  queued.ExecutionID,
@@ -111,7 +111,8 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 		ContextKey:   outcome.ContextKey,
 		Event:        mustMarshalEvent(event),
 		AgentContext: outcome.AgentContext,
-	}); err != nil {
+	}
+	if err := c.completeTurn(ctx, turn, outcome); err != nil {
 		return err
 	}
 	c.publishQueuedStatus(queued, status)

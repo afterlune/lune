@@ -257,6 +257,14 @@ func (c *connection) manageGoal(method string, raw json.RawMessage) (any, *rpcEr
 	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
 	}
+	var permission core.PermissionMode
+	if method == "goal.create" || method == "goal.resume" {
+		var modeErr *rpcError
+		permission, modeErr = c.server.sessionPermissionMode(c.ctx, params.SessionID, "")
+		if modeErr != nil {
+			return nil, modeErr
+		}
+	}
 	return c.withRuntime(c.ctx, params.SessionID, func(_ *core.SessionRuntime) (any, error) {
 		if c.server.goals == nil {
 			return nil, errors.New("goal controller is unavailable")
@@ -271,6 +279,7 @@ func (c *connection) manageGoal(method string, raw json.RawMessage) (any, *rpcEr
 				noInteractive = *params.NoInteractiveDecisions
 			}
 			return c.server.goals.CreateGoal(c.ctx, params.SessionID, goals.CreateOptions{
+				PermissionMode:         permission,
 				Objective:              params.Objective,
 				TokenBudget:            params.TokenBudget,
 				NoInteractiveDecisions: noInteractive,
@@ -278,10 +287,11 @@ func (c *connection) manageGoal(method string, raw json.RawMessage) (any, *rpcEr
 		case "goal.pause":
 			return c.server.goals.PauseGoal(c.ctx, params.SessionID)
 		case "goal.resume":
+			opts := goals.ResumeOptions{PermissionMode: permission}
 			if params.NoInteractiveDecisions != nil {
-				return c.server.goals.ResumeGoal(c.ctx, params.SessionID, goals.ResumeOptions{NoInteractiveDecisions: *params.NoInteractiveDecisions})
+				opts.NoInteractiveDecisions = *params.NoInteractiveDecisions
 			}
-			return c.server.goals.ResumeGoal(c.ctx, params.SessionID)
+			return c.server.goals.ResumeGoal(c.ctx, params.SessionID, opts)
 		case "goal.edit":
 			return c.server.goals.EditGoal(c.ctx, params.SessionID, params.Objective)
 		case "goal.setBudget":

@@ -1,5 +1,5 @@
 // Package goals implements persistent session goals on top of Core's generic
-// DocumentStore, Extension events, ContextContributor, and TurnObserver APIs.
+// DocumentStore, Extension events, ContextContributor, and transactional completion hooks.
 package goals
 
 import (
@@ -42,19 +42,21 @@ const (
 
 // Goal is a persistent session objective.
 type Goal struct {
-	ID              string    `json:"id"`
-	Revision        int64     `json:"revision"`
-	Objective       string    `json:"objective"`
-	Status          Status    `json:"status"`
-	TokenBudget     *int64    `json:"token_budget,omitempty"`
-	TokensUsed      int64     `json:"tokens_used"`
-	CachedTokens    int64     `json:"cached_tokens"`
-	Estimated       bool      `json:"estimated,omitempty"`
-	RunMilliseconds int64     `json:"run_milliseconds"`
-	StopReason      string    `json:"stop_reason,omitempty"`
-	EmptyTurns      int       `json:"empty_turns,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	ID                     string    `json:"id"`
+	PermissionLimit        string    `json:"permission_limit,omitempty"`
+	NoInteractiveDecisions bool      `json:"no_interactive_decisions,omitempty"`
+	Revision               int64     `json:"revision"`
+	Objective              string    `json:"objective"`
+	Status                 Status    `json:"status"`
+	TokenBudget            *int64    `json:"token_budget,omitempty"`
+	TokensUsed             int64     `json:"tokens_used"`
+	CachedTokens           int64     `json:"cached_tokens"`
+	Estimated              bool      `json:"estimated,omitempty"`
+	RunMilliseconds        int64     `json:"run_milliseconds"`
+	StopReason             string    `json:"stop_reason,omitempty"`
+	EmptyTurns             int       `json:"empty_turns,omitempty"`
+	CreatedAt              time.Time `json:"created_at"`
+	UpdatedAt              time.Time `json:"updated_at"`
 }
 
 // EventPayload is the JSON payload emitted for goal updated/cleared events.
@@ -205,9 +207,9 @@ func goalMutation(sessionID string, fn func(*Goal) (*Goal, error)) storage.Docum
 }
 
 // Registration exposes the lead agent's goal update operation.
-func (s *Store) Registration(activeRef func(executionID string) (id string, revision int64)) publictool.Registration {
+func (s *Store) Registration() publictool.Registration {
 	return publictool.Registration{
-		Tool: goalTool{store: s, activeRef: activeRef},
+		Tool: goalTool{store: s},
 		Metadata: publictool.Metadata{
 			Category:        publictool.Category{Name: "goal", Description: "Mark the active user goal complete or blocked."},
 			PermissionClass: publictool.PermissionSessionControl,
@@ -216,8 +218,7 @@ func (s *Store) Registration(activeRef func(executionID string) (id string, revi
 }
 
 type goalTool struct {
-	store     *Store
-	activeRef func(executionID string) (id string, revision int64)
+	store *Store
 }
 
 func (t goalTool) Definition() publictool.Definition {
@@ -246,19 +247,19 @@ func (t goalTool) Run(ctx context.Context, arguments json.RawMessage) publictool
 	if (input.Status != StatusComplete && input.Status != StatusBlocked) || strings.TrimSpace(input.Reason) == "" {
 		return publictool.Result{Err: errors.New("status complete or blocked and a concrete reason are required")}
 	}
-	var refID string
-	var refRev int64
-	if t.activeRef != nil {
-		refID, refRev = t.activeRef(identity.ExecutionID)
+	ref, err := decodeReference(ext.TurnState(ctx, ExtensionName))
+	if err != nil || ref.ID == "" || ref.SessionID != identity.SessionID {
+		return publictool.Result{Err: ErrStaleGoal}
 	}
 	goal, err := t.store.Mutate(ctx, identity.SessionID, "", func(cur *Goal) (*Goal, error) {
 		if cur == nil || cur.Status != StatusActive {
 			return nil, ErrStaleGoal
 		}
-		if refID != "" && (cur.ID != refID || cur.Revision != refRev) {
+		if cur.ID != ref.ID || cur.Revision != ref.Revision {
 			return nil, ErrStaleGoal
 		}
 		cur.Status = input.Status
+		cur.Revision++
 		cur.StopReason = input.Reason
 		cur.UpdatedAt = time.Now().UTC()
 		return cur, nil
@@ -283,9 +284,23 @@ func (c Contributor) ContributeContext(ctx context.Context, req ext.ContextReque
 	if c.Store == nil || req.SessionID == "" {
 		return ext.ContextContribution{}, nil
 	}
-	g, err := c.Store.Get(ctx, req.SessionID)
-	if err != nil || g == nil {
+	ref, err := decodeReference(req.State[ExtensionName])
+	if err != nil {
 		return ext.ContextContribution{}, err
+	}
+	g, err := c.Store.Get(ctx, req.SessionID)
+	if err != nil {
+		return ext.ContextContribution{}, err
+	}
+	if ref.Owned && (g == nil || g.ID != ref.ID || ref.SessionID != req.SessionID || g.Status == StatusPaused) {
+		return ext.ContextContribution{}, ErrStaleGoal
+	}
+	if g == nil {
+		return ext.ContextContribution{}, nil
+	}
+	var updates map[string]json.RawMessage
+	if g.Status == StatusActive && (ref.ID == "" || ref.ID == g.ID && ref.Revision != g.Revision) {
+		updates = referenceState(req.SessionID, g, ref.Owned)
 	}
 	var section strings.Builder
 	if g.Status == StatusActive {
@@ -307,5 +322,5 @@ func (c Contributor) ContributeContext(ctx context.Context, req ext.ContextReque
 	if g.StopReason != "" {
 		fmt.Fprintf(&section, "\nStop reason: %q", g.StopReason)
 	}
-	return ext.ContextContribution{RuntimeSection: section.String()}, nil
+	return ext.ContextContribution{RuntimeSection: section.String(), StateUpdates: updates}, nil
 }

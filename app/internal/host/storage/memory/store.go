@@ -1054,6 +1054,13 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 		}
 		hasUpdate = true
 	}
+	// Stage all fallible conversation work first. mutateDocumentLocked
+	// validates the event before publishing anything under this same lock.
+	if d := turn.Document; d != nil {
+		if _, _, err := s.mutateDocumentLocked(sessionID, d.Namespace, d.Key, "", d.Mutate, d.Event); err != nil {
+			return 0, err
+		}
+	}
 	if queueID != "" {
 		s.queue[sessionID] = append(list[:matchIdx], list[matchIdx+1:]...)
 	}
@@ -1065,10 +1072,11 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 	s.saveTurnResultLocked(storage.TurnResult{
 		SessionID: sessionID, ExecutionID: executionID, Status: status, Response: cloneRaw(response), ModelFailure: cloneRaw(turn.ModelFailure), UpdatedAt: now,
 	})
-	if len(event) > 0 {
-		return s.appendEventLocked(sessionID, event, now), nil
+	cursor := s.appendEventLocked(sessionID, event, now)
+	if next := turn.FollowUp; next != nil && len(s.queue[sessionID]) == 0 {
+		s.enqueueLocked(next.Turn, next.Event)
 	}
-	return 0, nil
+	return cursor, nil
 }
 
 func (s *SessionStore) SetQueuedTurnStatusWithEvent(_ context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error) {

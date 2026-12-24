@@ -12,6 +12,7 @@ import (
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.
 type runOutcome struct {
+	extensions     map[string]json.RawMessage
 	permissionMode string
 	noInteractive  bool
 	cleanupErr     error
@@ -100,6 +101,9 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string,
 		return outcome
 	}
 	outcome := runOutcome{Status: status, Err: err, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
+	if final, ok := taskRuntime.LastState(); ok {
+		outcome.extensions = final.Extensions
+	}
 	transcript := taskRuntime.SessionHistory()
 	if transcript == nil {
 		transcript = model.NewResponseInputItems()
@@ -150,6 +154,7 @@ func completedOutcome(state agentloop.State, contextKey string) (runOutcome, err
 	if state.TaskError != "" {
 		outcome.Err = errors.New(state.TaskError)
 	}
+	outcome.extensions = state.Extensions
 	outcome.permissionMode = state.PermissionOverride
 	outcome.noInteractive = state.NoInteractiveDecisions
 	return outcome, nil

@@ -89,6 +89,17 @@ type ToolInvocation struct {
 	UpdatedAt    time.Time
 }
 
+// FollowUp is an automatic continuation. Stores enqueue it only if removing
+// the completed turn leaves no other accepted work in the session.
+type FollowUp struct {
+	Turn  QueuedTurn
+	Event json.RawMessage
+}
+
+// ErrDocumentConflict tells the host to recompute a conditional completion
+// against the current document. No part of the completion was committed.
+var ErrDocumentConflict = errors.New("completion document changed")
+
 // TurnCompletion commits the result, conversation, queue removal and event
 // together with release of this execution's receipts and budget.
 type TurnCompletion struct {
@@ -101,6 +112,8 @@ type TurnCompletion struct {
 	ContextKey                      string
 	Event, AgentContext             json.RawMessage
 	ModelFailure                    json.RawMessage
+	Document                        *DocumentMutation
+	FollowUp                        *FollowUp
 }
 
 func IsTerminal(status string) bool {
@@ -121,6 +134,17 @@ func (turn TurnCompletion) Validate() error {
 	}
 	if turn.SessionID == "" || turn.ExecutionID == "" || !IsTerminal(turn.Status) || !json.Valid(turn.Event) {
 		return errors.New("turn identity, terminal status and valid event JSON are required")
+	}
+	if d := turn.Document; d != nil && (d.Namespace == "" || d.Key == "" || d.Mutate == nil) {
+		return errors.New("invalid completion document")
+	}
+	if next := turn.FollowUp; next != nil {
+		q := next.Turn
+		if turn.Status != "completed" || turn.Document == nil || q.SessionID != turn.SessionID || q.QueueID == "" || q.QueueID == turn.QueueID ||
+			q.ExecutionID == "" || q.ExecutionID == turn.ExecutionID || q.Status != QueuedTurnQueued || q.Position != 0 ||
+			!json.Valid(q.Request) || !json.Valid(next.Event) {
+			return errors.New("invalid automatic continuation")
+		}
 	}
 	if len(turn.ModelFailure) > 0 && (turn.Status != "failed" || !json.Valid(turn.ModelFailure)) {
 		return errors.New("model failure requires a failed turn and valid JSON")

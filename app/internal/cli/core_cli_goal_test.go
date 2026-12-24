@@ -36,7 +36,9 @@ func (p *goalCLIProvider) StreamResponse(ctx context.Context, request publicmode
 func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 	p := &goalCLIProvider{}
 	goalMgr := goals.NewManager(nil)
-	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: []publictool.Registration{goalMgr.Store().Registration(goalMgr.ActiveRef)}, TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
+	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: []publictool.Registration{goalMgr.Store().Registration()}, ContextContributors: []ext.ContextContributor{goals.Contributor{Store: goalMgr.Store()}}, CompletionHooks: []core.CompletionHook{func(ctx context.Context, in core.CompletionInput) (*core.CompletionChange, error) {
+		return goalMgr.CompleteTurn(ctx, in, true)
+	}}, ModelConfig: &publicmodel.Config{
 		Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}},
 		DefaultProfile: "main",
@@ -75,7 +77,9 @@ func TestCLIGoalCreatesDraftAndPrintsAllRounds(t *testing.T) {
 func TestCLIGoalPauseAndResume(t *testing.T) {
 	p := &goalCLIProvider{}
 	goalMgr := goals.NewManager(nil)
-	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: []publictool.Registration{goalMgr.Store().Registration(goalMgr.ActiveRef)}, TurnObservers: []ext.TurnObserver{goalMgr}, ModelConfig: &publicmodel.Config{
+	client, err := core.New(core.Config{Workspace: t.TempDir(), Tools: []publictool.Registration{goalMgr.Store().Registration()}, ContextContributors: []ext.ContextContributor{goals.Contributor{Store: goalMgr.Store()}}, CompletionHooks: []core.CompletionHook{func(ctx context.Context, in core.CompletionInput) (*core.CompletionChange, error) {
+		return goalMgr.CompleteTurn(ctx, in, true)
+	}}, ModelConfig: &publicmodel.Config{
 		Providers:      map[string]publicmodel.ProviderConfig{"host": {Protocol: publicmodel.ProtocolResponses}},
 		Profiles:       map[string]publicmodel.ModelProfile{"main": {Provider: "host", Model: "test"}},
 		DefaultProfile: "main",

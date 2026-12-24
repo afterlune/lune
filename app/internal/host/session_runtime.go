@@ -155,6 +155,13 @@ func (r *storedTurnRequest) prepareResume(saved agentloop.ExecutionOptions) {
 	}
 }
 
+// QueuedTurnExtension reads a submission marker without exposing the host's
+// internal request format. Runtime checkpoint updates do not change its origin.
+func QueuedTurnExtension(turn storage.QueuedTurn, key string) (json.RawMessage, error) {
+	req, err := decodeStoredTurnRequest(turn.Request)
+	return req.Extensions[key], err
+}
+
 func decodeStoredTurnRequest(raw json.RawMessage) (storedTurnRequest, error) {
 	var request storedTurnRequest
 	if err := json.Unmarshal(raw, &request); err != nil {

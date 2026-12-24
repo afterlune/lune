@@ -43,7 +43,7 @@ func TestGoalStoreMutateReceiptAndTools(t *testing.T) {
 		t.Fatal("duplicate receiptKey re-ran goal mutation")
 	}
 
-	reg := store.Registration(func(string) (string, int64) { return "g1", 1 })
+	reg := store.Registration()
 	if reg.Tool.Definition().Name != "update_goal" || reg.Metadata.ReadOnly || reg.Metadata.PermissionClass != publictool.PermissionSessionControl {
 		t.Fatalf("unexpected registration: %#v", reg)
 	}
@@ -52,8 +52,9 @@ func TestGoalStoreMutateReceiptAndTools(t *testing.T) {
 		t.Fatal("worker was allowed to call update_goal")
 	}
 	leadCtx := publictool.WithCallIdentity(ctx, publictool.CallIdentity{SessionID: "s1", ExecutionID: "e1", AgentID: "lead"})
-	stale := store.Registration(func(string) (string, int64) { return "g1", 2 })
-	if res := stale.Tool.Run(leadCtx, json.RawMessage(`{"status":"blocked","reason":"changed"}`)); !errors.Is(res.Err, ErrStaleGoal) {
+	stale := ext.WithTurnState(leadCtx, referenceState("s1", &Goal{ID: "g1", Revision: 2}, false))
+	leadCtx = ext.WithTurnState(leadCtx, referenceState("s1", g, true))
+	if res := reg.Tool.Run(stale, json.RawMessage(`{"status":"blocked","reason":"changed"}`)); !errors.Is(res.Err, ErrStaleGoal) {
 		t.Fatalf("stale update: %v", res.Err)
 	}
 	res := reg.Tool.Run(leadCtx, json.RawMessage(`{"status":"complete","reason":"verified"}`))

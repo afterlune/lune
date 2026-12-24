@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/afterlune/lune"
+	"github.com/afterlune/lune/app/internal/host/ext"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/observe"
@@ -20,6 +21,7 @@ func (a *Agent) profiles() profiles.Provider {
 
 func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callID string) context.Context {
 	toolContext := runtimepermission.WithPermissionMode(ctx, state.PermissionOverride)
+	toolContext = ext.WithTurnState(toolContext, state.Extensions)
 	toolContext = publictool.WithNoInteractiveDecisions(toolContext, state.NoInteractiveDecisions)
 	toolContext = model.WithAgentID(toolContext, state.AgentID)
 	media := a.options.Media

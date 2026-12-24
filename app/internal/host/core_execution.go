@@ -124,6 +124,9 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	ctx = runtimepermission.WithPermissionMode(ctx, taskOptions.PermissionOverride)
 	ctx = publictool.WithNoInteractiveDecisions(ctx, taskOptions.NoInteractiveDecisions)
 	defer func() {
+		if outcome.extensions == nil {
+			outcome.extensions = taskOptions.Extensions
+		}
 		outcome.permissionMode = taskOptions.PermissionOverride
 		outcome.noInteractive = taskOptions.NoInteractiveDecisions
 	}()

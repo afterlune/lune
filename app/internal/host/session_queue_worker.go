@@ -195,6 +195,9 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		waiter := c.tasks.beginAttempt(queued.ExecutionID)
 		c.mu.Unlock()
 		outcome := c.run(ctx, queued, request, input)
+		if outcome.extensions == nil {
+			outcome.extensions = request.Extensions
+		}
 		interrupted := c.beginTaskFinish(queued.ExecutionID)
 		if interrupted {
 			outcome.Status = TaskCancelled

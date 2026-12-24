@@ -30,7 +30,87 @@ func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnReq
 	return c.submitTurnLocked(ctx, sessionID, request, opts)
 }
 
-// submitTurnLocked requires queueMutationMu, including during history edits.
+// prepareTurnRequest validates and freezes the same limits, permissions and
+// extension settings for user submissions and automatic continuations.
+func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request TurnRequest) (storedTurnRequest, Session, error) {
+	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
+		return storedTurnRequest{}, Session{}, errors.New("task input must be valid JSON")
+	}
+	input, err := modelruntime.NewResponseInput(request.Input.Raw)
+	if err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	snap := c.currentConfig()
+	if snap == nil || snap.models == nil {
+		return storedTurnRequest{}, Session{}, errors.New("core configuration snapshot is unavailable")
+	}
+	if err := modelruntime.ValidateInputAttachments(input, snap.attachmentLimits.Resolved()); err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	if request.MaxToolRounds < 0 {
+		return storedTurnRequest{}, Session{}, errors.New("maximum tool rounds must not be negative")
+	}
+	if err := validateExecutionOptions(request.Execution); err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	if err := validateResponseText(request.ResponseText); err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	permissionOverride := string(request.PermissionMode)
+	if err := c.validatePermissionOverride(permissionOverride); err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	if request.PermissionLimit != "" {
+		if err := c.validatePermissionOverride(string(request.PermissionLimit)); err != nil {
+			return storedTurnRequest{}, Session{}, err
+		}
+	}
+	saved, err := c.getSession(ctx, sessionID)
+	if err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	if request.PermissionMode == "" {
+		if saved.Settings.PermissionMode != "" {
+			request.PermissionMode = PermissionMode(saved.Settings.PermissionMode)
+		} else {
+			request.PermissionMode = c.PermissionMode()
+		}
+	}
+	permissionOverride = string(request.PermissionMode)
+	if err := c.validatePermissionOverride(permissionOverride); err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	if request.PermissionLimit != "" {
+		request.PermissionMode, err = c.capPermissionMode(request.PermissionMode, request.PermissionLimit)
+		if err != nil {
+			return storedTurnRequest{}, Session{}, err
+		}
+		permissionOverride = string(request.PermissionMode)
+	}
+	resolvedTurn, err := c.resolveTurnSettings(saved.Settings, TurnSettingsIntent{ModelOverride: request.Model, Extensions: request.Extensions}, snap)
+	if err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	if request.RequireImageProfile && len(modelruntime.TaskInputImages(input)) != 0 {
+		profileID := resolvedTurn.SessionSettings.ModelProfile
+		profile, ok := snap.models.Profile(profileID)
+		if !ok || !profile.SupportsInputImages || (request.Model != "" && request.Model != profile.Model) {
+			return storedTurnRequest{}, Session{}, fmt.Errorf("model profile %q is not configured for this image input", profileID)
+		}
+	}
+	stored := storedTurnRequest{
+		Input: append(json.RawMessage(nil), request.Input.Raw...),
+		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: mergeExecutionOptions(snap.executionDefaults, request.Execution),
+		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
+		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText),
+	}
+	return stored, saved, nil
+}
+
+// submitTurnLocked requires queue.mutation, including during history edits.
 func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan error, error) {
 	mode := opts.mode
 	if c == nil || ctx == nil || sessionID == "" {
@@ -59,74 +139,11 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if len(opts.replacementHistory) > 0 && (mode != StartIfIdle || opts.expectedHistoryDigest == "" || opts.replacedUserTurns <= 0) {
 		return TurnSubmission{}, nil, errors.New("history replacement requires an idle start and a current history preview")
 	}
-	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
-		return TurnSubmission{}, nil, errors.New("task input must be valid JSON")
-	}
-	input, err := modelruntime.NewResponseInput(request.Input.Raw)
+	stored, saved, err := c.prepareTurnRequest(ctx, sessionID, request)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	snap := c.currentConfig()
-	if snap == nil || snap.models == nil {
-		return TurnSubmission{}, nil, errors.New("core configuration snapshot is unavailable")
-	}
-	if err := modelruntime.ValidateInputAttachments(input, snap.attachmentLimits.Resolved()); err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if request.MaxToolRounds < 0 {
-		return TurnSubmission{}, nil, errors.New("maximum tool rounds must not be negative")
-	}
-	if err := validateExecutionOptions(request.Execution); err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if err := validateResponseText(request.ResponseText); err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	permissionOverride := string(request.PermissionMode)
-	if err := c.validatePermissionOverride(permissionOverride); err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if request.PermissionLimit != "" {
-		if err := c.validatePermissionOverride(string(request.PermissionLimit)); err != nil {
-			return TurnSubmission{}, nil, err
-		}
-	}
-	saved, err := c.getSession(ctx, sessionID)
-	if err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if request.PermissionMode == "" {
-		if saved.Settings.PermissionMode != "" {
-			request.PermissionMode = PermissionMode(saved.Settings.PermissionMode)
-		} else {
-			request.PermissionMode = c.PermissionMode()
-		}
-	}
-	permissionOverride = string(request.PermissionMode)
-	if err := c.validatePermissionOverride(permissionOverride); err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if request.PermissionLimit != "" {
-		request.PermissionMode, err = c.capPermissionMode(request.PermissionMode, request.PermissionLimit)
-		if err != nil {
-			return TurnSubmission{}, nil, err
-		}
-		permissionOverride = string(request.PermissionMode)
-	}
-	resolvedTurn, err := c.resolveTurnSettings(saved.Settings, TurnSettingsIntent{ModelOverride: request.Model, Extensions: request.Extensions}, snap)
-	if err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if request.RequireImageProfile && len(modelruntime.TaskInputImages(input)) != 0 {
-		profileID := resolvedTurn.SessionSettings.ModelProfile
-		profile, ok := snap.models.Profile(profileID)
-		if !ok || !profile.SupportsInputImages || (request.Model != "" && request.Model != profile.Model) {
-			return TurnSubmission{}, nil, fmt.Errorf("model profile %q is not configured for this image input", profileID)
-		}
-	}
+	stored.SteerInput = mode == SteerInput
 	executionID, err := newID()
 	if err != nil {
 		return TurnSubmission{}, nil, err
@@ -152,12 +169,6 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	queueID, err := newID()
 	if err != nil {
 		return TurnSubmission{}, nil, err
-	}
-	stored := storedTurnRequest{
-		Input: append(json.RawMessage(nil), request.Input.Raw...),
-		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: mergeExecutionOptions(snap.executionDefaults, request.Execution),
-		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
-		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText), SteerInput: mode == SteerInput,
 	}
 	status := SubmissionQueued
 	if mode == StartIfIdle {

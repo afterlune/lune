@@ -95,6 +95,8 @@ type Config struct {
 	ShutdownHooks []ext.ShutdownHook
 	// BeforeFinalizeHooks run when the model returns a final answer with no tool calls.
 	BeforeFinalizeHooks []ext.BeforeFinalizeHook
+	// CompletionHooks prepare transactional document updates for committed turns.
+	CompletionHooks []CompletionHook
 	// AttemptHooks own resources whose lifetime is one run or resume.
 	AttemptHooks []ext.AttemptHook
 	// TurnObservers are notified of a pause or finish only after commit.
@@ -169,6 +171,7 @@ type Core struct {
 	settingsResolver    SessionSettingsResolver
 	tracer              observe.Tracer
 	beforeFinalizeHooks []ext.BeforeFinalizeHook
+	completionHooks     []CompletionHook
 	attemptHooks        []ext.AttemptHook
 	turnObservers       []ext.TurnObserver
 	contextContributors []ext.ContextContributor
@@ -359,6 +362,7 @@ func New(config Config) (_ *Core, err error) {
 		settingsResolver:          config.SessionSettingsResolver,
 		tracer:                    tracer,
 		beforeFinalizeHooks:       slices.Clone(config.BeforeFinalizeHooks),
+		completionHooks:           slices.Clone(config.CompletionHooks),
 		attemptHooks:              slices.Clone(config.AttemptHooks),
 		turnObservers:             slices.Clone(config.TurnObservers),
 		contextContributors:       slices.Clone(config.ContextContributors),
