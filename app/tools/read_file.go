@@ -16,9 +16,9 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const readFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file path"},"start_line":{"type":["integer","null"],"minimum":1,"description":"One-based first line to read; defaults to 1"},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Maximum lines to return; defaults to 200"}},"required":["path","start_line","limit"],"additionalProperties":false}`
+const readFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file or directory path"},"start_line":{"type":["integer","null"],"minimum":1,"description":"One-based first line or directory entry to read; defaults to 1"},"limit":{"type":["integer","null"],"minimum":1,"maximum":500,"description":"Maximum lines or entries to return; defaults to 200"}},"required":["path","start_line","limit"],"additionalProperties":false}`
 
-// ReadFileTool reads paginated text or one bounded media file.
+// ReadFileTool reads paginated text, directory entries or one bounded media file.
 type ReadFileTool struct {
 	Workspace     string
 	workspace     *workspaceIdentity
@@ -26,7 +26,7 @@ type ReadFileTool struct {
 }
 
 func (ReadFileTool) Definition() model.FunctionTool {
-	return functionDefinition("read_file", "Read a workspace or absolute file. Text supports a line range and returns line numbers and the next start_line when more content remains. For images (PNG, JPEG, WebP), audio (MP3, WAV; Gemini also FLAC, OGG, AAC, AIFF) or video (MP4, WebM, MOV), leave start_line and limit null. Media requires model support. Use command for conversion or excerpts.", readFileSchema)
+	return functionDefinition("read_file", "Read a workspace or absolute file or directory. Directories list sorted direct children only, paged with start_line and limit. Text supports a line range and returns line numbers and the next start_line when more content remains. For images (PNG, JPEG, WebP), audio (MP3, WAV; Gemini also FLAC, OGG, AAC, AIFF) or video (MP4, WebM, MOV), leave start_line and limit null. Media requires model support. Use command for conversion or excerpts.", readFileSchema)
 }
 
 type readFileArgs struct {
@@ -39,6 +39,9 @@ func parseReadFileArgs(raw json.RawMessage) (readFileArgs, int, int, error) {
 	var args readFileArgs
 	if err := decodeArguments(raw, &args); err != nil {
 		return args, 0, 0, fmt.Errorf("invalid read_file arguments: %w", explainReadFileArgumentError(err))
+	}
+	if strings.TrimSpace(args.Path) == "" {
+		return args, 0, 0, errors.New("path must not be empty")
 	}
 	startLine := 1
 	if args.StartLine != nil {
@@ -70,7 +73,7 @@ func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: err}
 	}
 	defer closeWorkspace()
-	resolved, err := resolveToolPath(workspaceRoot.Name(), args.Path, pathFile, true)
+	resolved, err := resolveToolPath(workspaceRoot.Name(), args.Path, pathEntry, true)
 	if err != nil {
 		return Result{Err: err}
 	}
@@ -87,6 +90,9 @@ func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	info, err := file.Stat()
 	if err != nil {
 		return Result{Err: fmt.Errorf("stat %q: %w", args.Path, err)}
+	}
+	if info.IsDir() {
+		return listChildren(ctx, file, startLine, lineLimit)
 	}
 	if !info.Mode().IsRegular() {
 		return Result{Err: fmt.Errorf("path %q does not refer to a regular file", args.Path)}
@@ -274,5 +280,5 @@ func readBoundedLine(ctx context.Context, reader *bufio.Reader, maximum int) ([]
 }
 
 func (ReadFileTool) InstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
-	return fileInstructionDirectoriesForPath(ctx, r, args, true)
+	return fileInstructionDirectoriesForPath(ctx, r, args, pathEntry, true)
 }

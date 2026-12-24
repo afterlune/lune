@@ -36,13 +36,9 @@ func TestWorkspaceRootHandleRejectsSymlinkEscapeAddedAfterOpen(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outside, "created.txt")); !os.IsNotExist(err) {
 		t.Fatalf("outside file was created: err=%v", err)
 	}
-	glob := (GlobTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"pattern":"late-link/**"}`))
-	if glob.Err != nil || strings.Contains(glob.Output, "secret.txt") {
-		t.Fatalf("glob followed an outside symlink: %#v", glob)
-	}
-	grep := (GrepTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"pattern":"secret"}`))
-	if grep.Err != nil || strings.Contains(grep.Output, "secret") {
-		t.Fatalf("grep followed an outside symlink: %#v", grep)
+	listed := (ReadFileTool{Workspace: workspace}).Run(t.Context(), json.RawMessage(`{"path":"."}`))
+	if listed.Err != nil || strings.Contains(listed.Output, "secret.txt") {
+		t.Fatalf("directory followed an outside symlink: %#v", listed)
 	}
 }
 
@@ -102,8 +98,7 @@ func TestWorkspaceFileToolsRejectOutsideSymlinkTargets(t *testing.T) {
 		"read":  (ReadFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/secret.txt"}`)),
 		"edit":  (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/secret.txt","old_text":"secret","new_text":"changed"}`)),
 		"write": (WriteFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/created.txt","content":"changed"}`)),
-		"list":  (GlobTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link"}`)),
-		"grep":  (GrepTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/secret.txt","pattern":"secret"}`)),
+		"list":  (ReadFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link"}`)),
 	} {
 		if result.Err == nil || !strings.Contains(result.Err.Error(), "outside the workspace") {
 			t.Errorf("%s result = %#v; want an outside-workspace error", name, result)
@@ -150,7 +145,7 @@ func TestWorkspaceFileToolsKeepFollowingSymlinksInsideWorkspace(t *testing.T) {
 	if contents, err := os.ReadFile(filepath.Join(workspace, "source.txt")); err != nil || string(contents) != "third" {
 		t.Fatalf("symlink target contents = %q, error=%v", contents, err)
 	}
-	listed := (GlobTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"folder-alias"}`))
+	listed := (ReadFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"folder-alias"}`))
 	if listed.Err != nil || !strings.Contains(listed.Output, "entry.txt") {
 		t.Fatalf("list through an in-workspace directory symlink = %#v", listed)
 	}

@@ -8,11 +8,14 @@ import (
 // AuthorizationPrep carries optional tool-supplied authorization details
 // back to the registry without coupling the kernel to concrete tool structs.
 type AuthorizationPrep struct {
-	PathGrant                   *PathGrant
-	OrdinaryHostRead            bool
-	Background                  bool
-	ReadOnlyShell               bool
-	ExtraFingerprint            string
+	PathGrant        *PathGrant
+	OrdinaryHostRead bool
+	Background       bool
+	ReadOnlyShell    bool
+	ExtraFingerprint string
+	// RequireApproval requires a matching user decision even if the host
+	// policy allows the operation. A session decision may be reused.
+	RequireApproval             bool
 	RequireExplicitConfirmation bool
 	Reason                      string
 }

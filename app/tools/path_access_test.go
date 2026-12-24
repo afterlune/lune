@@ -37,6 +37,17 @@ func TestExternalFileToolsRequireScopedSessionGrants(t *testing.T) {
 		t.Fatalf("approved external read = %#v", result)
 	}
 
+	dirArgs, _ := json.Marshal(map[string]string{"path": external})
+	dirGrant, err := reader.PathAccessRequest(t.Context(), dirArgs)
+	if err != nil || dirGrant == nil || *dirGrant != *grant {
+		t.Fatalf("directory grant=%v err=%v", dirGrant, err)
+	}
+	if result := reader.Run(t.Context(), dirArgs); result.Err == nil {
+		t.Fatal("external directory exposed without grant")
+	}
+	if result := reader.Run(readCtx, dirArgs); result.Err != nil || !strings.Contains(result.Output, "notes.txt") {
+		t.Fatalf("granted directory read=%#v", result)
+	}
 	writeArgs := json.RawMessage(`{"path":` + quoteJSON(filepath.Join(external, "new.txt")) + `,"content":"new"}`)
 	writer := WriteFileTool{Workspace: workspace}
 	writeGrant, err := writer.PathAccessRequest(context.Background(), writeArgs)
@@ -78,7 +89,7 @@ func TestRelativeTraversalAndWorkspaceSymlinkEscapeAreRejected(t *testing.T) {
 	if err := os.Symlink(external, link); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-	grant, err = (GlobTool{Workspace: workspace}).PathAccessRequest(context.Background(), json.RawMessage(`{"path":"outside-link"}`))
+	grant, err = (ReadFileTool{Workspace: workspace}).PathAccessRequest(context.Background(), json.RawMessage(`{"path":"outside-link"}`))
 	if err == nil || grant != nil {
 		t.Fatalf("workspace symlink escape grant = %#v, error %v", grant, err)
 	}

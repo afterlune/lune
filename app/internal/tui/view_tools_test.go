@@ -83,13 +83,6 @@ func TestToolVerbTensesAvoidDuplication(t *testing.T) {
 			forbid:      []string{"Running Read"},
 			explorePath: true,
 		},
-		{
-			name:        "running grep",
-			entry:       TranscriptEntry{Kind: KindTool, ToolName: "grep", ToolArgs: `{"pattern":"foo"}`, ToolRunning: true},
-			want:        `Searching "foo"`,
-			forbid:      []string{"Running Searched"},
-			explorePath: true,
-		},
 	}
 
 	for _, tc := range cases {
@@ -238,7 +231,7 @@ func TestOverallRoundContainmentAndSmartCollapsedSummary(t *testing.T) {
 		{Kind: KindUser, Text: "fix the bug"},
 		{Kind: KindReasoning, Text: "checking files", ReasoningDuration: 2 * time.Second},
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "package a\nfunc a() {}"},
-		{Kind: KindTool, ToolName: "grep", ToolCommand: `Search "bug"`, ToolOutput: "a.go:2:bug\nb.go:4:bug"},
+		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read b.go", ToolOutput: "a.go:2:bug\nb.go:4:bug"},
 		{Kind: KindTool, ToolName: "edit_file", ToolChanges: []publictool.FileChange{{Path: "internal/pkg/a.go", Added: 2, Removed: 1}}},
 		{Kind: KindTool, ToolName: "command", ToolCommand: "go test ./...", ToolOutput: "ok\tpkg"},
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read missing.go", ToolFailed: true, ToolExitCode: &exitOne, ToolOutput: "open missing.go: no such file"},
@@ -252,7 +245,7 @@ func TestOverallRoundContainmentAndSmartCollapsedSummary(t *testing.T) {
 	}
 
 	view := ansi.Strip(m.viewport.View())
-	if !strings.Contains(view, "› Explored 2 files, 1 search, edited 1 file, ran 1 command · a.go (+2 -1) (1 failed)") {
+	if !strings.Contains(view, "› Explored 3 files, edited 1 file, ran 1 command · a.go (+2 -1) (1 failed)") {
 		t.Fatalf("expected multi-step collapsed summary with edited file highlights:\n%s", view)
 	}
 	if strings.Contains(view, "│ › Read a.go") || strings.Contains(view, "│ › Ran go test") {
@@ -415,11 +408,11 @@ func TestExploreSingleLineSummaryAndTruncationAwareFailurePreview(t *testing.T) 
 	if got := formatExploreOutputSummary("read_file", "a\nb\n[next_start_line=3; more=true; line_truncated=false]"); got != "2+ lines" {
 		t.Fatalf("read_file summary = %q, want 2+ lines", got)
 	}
-	if got := formatExploreOutputSummary("directory", "Directory is empty.\n[end of results]"); got != "empty" {
-		t.Fatalf("glob empty summary = %q, want empty", got)
+	if got := formatExploreOutputSummary("directory", "Directory is empty.\n[next_start_line=1; more=false; scan_limited=false; directory=true]"); got != "empty" {
+		t.Fatalf("directory empty summary = %q, want empty", got)
 	}
-	if got := formatExploreOutputSummary("glob", "a.go\nb.go\nc.go\n[end of results]"); got != "3 files" {
-		t.Fatalf("glob summary = %q, want 3 files", got)
+	if got := formatExploreOutputSummary("directory", "a.go\nb.go\nc.go\n[next_start_line=4; more=false; scan_limited=false; directory=true]"); got != "3 entries" {
+		t.Fatalf("directory summary = %q, want 3 entries", got)
 	}
 	for sample, want := range map[string]string{"Loaded mp3 audio (2048 bytes) from a.": "mp3, 2 KB", "Loaded mp4 video (2048 bytes) from v.": "mp4, 2 KB"} {
 		if got := formatExploreOutputSummary("read_file", sample); got != want {

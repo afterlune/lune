@@ -1,42 +1,17 @@
 package tools
 
 import (
-	"errors"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
 const (
-	defaultPageSize = 100
-	maxPageSize     = 500
-	pageFooterRoom  = 128
+	maxDirectoryEntries = 10_000
+	maxToolRunes        = 20_000
+	maxReadLineBytes    = 1 << 20
+	maxPageSize         = 500
+	pageFooterRoom      = 128
 )
-
-type pageRequest struct {
-	offset int
-	limit  int
-}
-
-func parsePageRequest(offset, limit *int) (pageRequest, error) {
-	request := pageRequest{limit: defaultPageSize}
-	if offset != nil {
-		if *offset < 0 {
-			return pageRequest{}, errors.New("offset must be zero or greater")
-		}
-		if *offset > maxWalkEntries {
-			return pageRequest{}, errors.New("offset exceeds the workspace scan limit")
-		}
-		request.offset = *offset
-	}
-	if limit != nil {
-		if *limit < 1 || *limit > maxPageSize {
-			return pageRequest{}, errors.New("limit must be between 1 and 500")
-		}
-		request.limit = *limit
-	}
-	return request, nil
-}
 
 type pageText struct {
 	builder strings.Builder
@@ -89,15 +64,4 @@ func clipRunes(value string, maximum int) string {
 		count++
 	}
 	return value
-}
-
-func pageFooter(nextOffset int, more, scanLimited bool) string {
-	switch {
-	case scanLimited:
-		return "[scan limit reached; results may be incomplete; next_offset=" + strconv.Itoa(nextOffset) + "]"
-	case more:
-		return "[more results; next_offset=" + strconv.Itoa(nextOffset) + "]"
-	default:
-		return "[end of results]"
-	}
 }

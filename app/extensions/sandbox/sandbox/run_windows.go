@@ -17,6 +17,18 @@ import (
 )
 
 func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Writer) (runErr error) {
+	access := publictool.PathReadWrite
+	if request.Sandbox.ReadOnlyWorkspace {
+		return errors.New("AppContainer cannot enforce a read-only workspace")
+	}
+	if request.Sandbox.AdvisoryReadOnly {
+		if request.Sandbox.PermissionMode != "workspace" || request.Sandbox.Network || request.Background || len(request.Sandbox.Grants) != 0 {
+			return errors.New("invalid advisory read-only command policy")
+		}
+		// Existing ACLs may already grant rights. Never add workspace write
+		// rights for an advisory command, including on protected subtrees.
+		access = publictool.PathRead
+	}
 	workspace, err := filepath.EvalSymlinks(request.Workspace)
 	if err != nil {
 		return fmt.Errorf("resolve sandbox workspace: %w", err)
@@ -101,7 +113,7 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, _ io.Wr
 		revert = append(revert, restore)
 		return nil
 	}
-	if err := grant(workspace, publictool.PathReadWrite, true); err != nil {
+	if err := grant(workspace, access, true); err != nil {
 		return err
 	}
 	if err := grant(tempDir, publictool.PathReadWrite, true); err != nil {

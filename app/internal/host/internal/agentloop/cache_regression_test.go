@@ -280,7 +280,7 @@ func TestCategorySelectionMatchesDeclaredAliasesWithoutFallingBackToWholeCategor
 
 func TestCategorySelectionRevealsOnlyRequestedTools(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
-	list := &namedRecordingTool{name: "glob"}
+	list := &namedRecordingTool{name: "inspect"}
 	registry, err := tool.NewRegistry(
 		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
 		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
@@ -294,7 +294,7 @@ func TestCategorySelectionRevealsOnlyRequestedTools(t *testing.T) {
 		cacheCapabilities: model.PromptCacheCapabilities{Key: true, SessionAffinity: true, AppendOnlyTools: true},
 		responses: []*model.Response{
 			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s1","name":"select_tool_category","arguments":"{\"category\":\"files\",\"tools\":[\"read_file\"]}"}]}`),
-			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s2","name":"select_tool_category","arguments":"{\"category\":\"files\",\"tools\":[\"glob\"]}"}]}`),
+			mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"s2","name":"select_tool_category","arguments":"{\"category\":\"files\",\"tools\":[\"inspect\"]}"}]}`),
 			subagentTextResponse("done"),
 		},
 	}
@@ -327,7 +327,7 @@ func TestCategorySelectionRevealsOnlyRequestedTools(t *testing.T) {
 	if got := additions(requester.requests[1]); !reflect.DeepEqual(got, [][]string{{"read_file"}}) {
 		t.Fatalf("first selection declared %v, want only read_file", got)
 	}
-	if got := additions(requester.requests[2]); !reflect.DeepEqual(got, [][]string{{"read_file"}, {"glob"}}) {
+	if got := additions(requester.requests[2]); !reflect.DeepEqual(got, [][]string{{"read_file"}, {"inspect"}}) {
 		t.Fatalf("second selection declared %v, want one addition per requested tool", got)
 	}
 	for index, request := range requester.requests {
@@ -421,7 +421,7 @@ func (t *argumentRecordingTool) Run(ctx context.Context, arguments json.RawMessa
 
 func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
-	list := &namedRecordingTool{name: "glob"}
+	list := &namedRecordingTool{name: "inspect"}
 	registry, err := tool.NewRegistry(
 		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
 		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
@@ -454,7 +454,7 @@ func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
 	}
 	names := toolNames(requester.requests[1].Tools)
 	for _, name := range names {
-		if name == "glob" {
+		if name == "inspect" {
 			t.Fatalf("unrequested tool was declared: %v", names)
 		}
 	}
@@ -471,7 +471,7 @@ func TestCategorySubsetAppliesWithoutAppendOnlyTools(t *testing.T) {
 
 func TestToolSubsetSurvivesNextTask(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
-	list := &namedRecordingTool{name: "glob"}
+	list := &namedRecordingTool{name: "inspect"}
 	registry, err := tool.NewRegistry(
 		toolRegistration(read, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
 		toolRegistration(list, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true),
@@ -514,7 +514,7 @@ func TestToolSubsetSurvivesNextTask(t *testing.T) {
 	}
 	names := toolNames(requester.requests[2].Tools)
 	for _, name := range names {
-		if name == "glob" {
+		if name == "inspect" {
 			t.Fatalf("second task expanded the whole category: %v", names)
 		}
 	}

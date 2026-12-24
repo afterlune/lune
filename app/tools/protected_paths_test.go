@@ -3,14 +3,11 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 
 	"strings"
 	"testing"
-	"testing/fstest"
 
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -182,26 +179,5 @@ func TestDynamicProtectedPathsAfterSessionStart(t *testing.T) {
 	joined := strings.Join(lastProtected, "\n")
 	if !strings.Contains(joined, filepath.Join(ws, ".githooks")) || !strings.Contains(joined, filepath.Join(ws, ".git", "hooks")) {
 		t.Fatalf("dynamic command ProtectedPaths missed .githooks or .git/hooks: %v", lastProtected)
-	}
-}
-
-func TestSkippedSensitiveEntriesDoNotConsumeScanBudgets(t *testing.T) {
-	// 1. walkWorkspaceFromFiltered must not consume maxWalkEntries budget on skipped entries.
-	fsys := fstest.MapFS{}
-	for i := 0; i < 12; i++ {
-		fsys[fmt.Sprintf("cred-%02d.txt", i)] = &fstest.MapFile{Data: []byte("secret")}
-	}
-	fsys["keep.txt"] = &fstest.MapFile{Data: []byte("ok")}
-	visitedCount := 0
-	if err := walkWorkspaceFromFiltered(context.Background(), fsys, ".", func(name string, _ fs.DirEntry) bool {
-		return strings.HasPrefix(name, "cred-")
-	}, func(_ string, _ fs.DirEntry) error {
-		visitedCount++
-		return nil
-	}); err != nil {
-		t.Fatalf("walkWorkspaceFromFiltered: %v", err)
-	}
-	if visitedCount != 2 { // "." and "keep.txt"
-		t.Fatalf("visitedCount = %d, want 2 (skipped entries consumed walk budget)", visitedCount)
 	}
 }

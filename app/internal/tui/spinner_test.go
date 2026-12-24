@@ -51,7 +51,7 @@ func TestSpinnerLifecycle(t *testing.T) {
 	if first == "Working" || ansi.StringWidth(m.workingLabel(5)) > 5 {
 		t.Fatal(first)
 	}
-	m.run.spinnerTools = map[string]string{"1": "grep"}
+	m.run.spinnerTools = map[string]string{"1": "read_file"}
 	m.run.taskActivity = "Running command"
 	if m.workingLabel(40) != first {
 		t.Fatal("tool activity overrode atmospheric spinner")

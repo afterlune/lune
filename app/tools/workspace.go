@@ -222,7 +222,7 @@ func resolveWorkspacePathAtRoot(root, requestedPath string, mustExist bool) (str
 		return "", fmt.Errorf("path %q escapes the workspace root %q; relative paths cannot access outside files. Please derive and provide the full absolute path (e.g. %q) to request a session directory grant", requestedPath, root, candidate)
 	}
 	if candidate == root {
-		return "", errors.New("path refers to a directory; use glob without a pattern to inspect it")
+		return "", errors.New("path refers to a directory; use read_file to inspect it")
 	}
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err == nil {
@@ -234,7 +234,7 @@ func resolveWorkspacePathAtRoot(root, requestedPath string, mustExist bool) (str
 			return "", fmt.Errorf("stat path %q: %w", requestedPath, statErr)
 		}
 		if info.IsDir() {
-			return "", errors.New("path refers to a directory; use glob without a pattern to inspect it")
+			return "", errors.New("path refers to a directory; use read_file to inspect it")
 		}
 		if !info.Mode().IsRegular() {
 			return "", errors.New("path does not refer to a regular file")

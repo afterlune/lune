@@ -49,6 +49,7 @@ type PermissionRequest struct {
 	Fingerprint                 string
 	RequireExplicitConfirmation bool
 	ordinaryHostRead            bool
+	requireApproval             bool
 }
 
 // ApprovalDecision aliases publictool.ApprovalDecision
@@ -255,7 +256,7 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	}
 	pathNeedsApproval := request.PathGrant != nil && mode != PermissionModeFullAccess && !(request.PathGrant.Access == publictool.PathRead && (mode == PermissionModeReadOnly || request.ordinaryHostRead)) &&
 		!SessionPathGrantStoreFromContext(ctx).Allows(*request.PathGrant)
-	operationNeedsApproval := disposition == permissionNeedsApproval && !sessionApproved
+	operationNeedsApproval := (request.requireApproval || disposition == permissionNeedsApproval) && !sessionApproved
 
 	defaultDecision := publictool.PermissionAllow
 	if disposition == permissionDenied {
@@ -386,6 +387,16 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 			return requestApproval(ctx, eval.approveDecision, confirmRequest)
 		}
 		return ctx.Err()
+	}
+
+	// The host may deny a tool-required review but cannot waive it.
+	if request.requireApproval && !eval.sessionApproved && hasCustomVerdict {
+		if customVerdict.Decision == publictool.PermissionAllow {
+			customVerdict.Decision = publictool.PermissionRequireApproval
+		}
+		if customVerdict.Reason != "" && customVerdict.Reason != request.Reason {
+			customVerdict.Reason = request.Reason + " " + customVerdict.Reason
+		}
 	}
 
 	// Stage 5: Normal authorization.

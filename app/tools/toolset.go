@@ -354,8 +354,6 @@ func NewToolset(opts ToolsetOptions) (*Toolset, error) {
 		}
 		ts.commandTool = &cmdTool
 		ts.registrations = []publictool.Registration{
-			{Tool: GlobTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
-			{Tool: GrepTool{Workspace: workspacePath, workspace: workspaceID}, Metadata: workspaceRead},
 			{Tool: ReadFileTool{Workspace: workspacePath, workspace: workspaceID, mediaMaxBytes: &ts.mediaMaxBytes}, Metadata: workspaceRead},
 			{Tool: WriteFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},
 			{Tool: EditFileTool{Workspace: workspacePath, workspace: workspaceID, StateDir: opts.StateDir, ProtectedPaths: protected.FileWrite}, Metadata: workspaceWrite},

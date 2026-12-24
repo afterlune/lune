@@ -716,7 +716,7 @@ func TestBuiltInToolDiscovery(t *testing.T) {
 	}) {
 		t.Fatal("missing command_status registration")
 	}
-	want := []string{"ask_user", "command", "edit_file", "glob", "grep", "read_file", "select_tool_category", "subagent", "web_fetch", "web_search", "write_file"}
+	want := []string{"ask_user", "command", "edit_file", "read_file", "select_tool_category", "subagent", "web_fetch", "web_search", "write_file"}
 	for i, req := range requests {
 		if i == 1 {
 			want = append(want, "command_stop")

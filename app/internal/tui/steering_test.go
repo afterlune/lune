@@ -179,7 +179,7 @@ func TestAllRoundsFromActiveExecutionStayExpanded(t *testing.T) {
 	m.entries = []TranscriptEntry{
 		{Kind: KindTool, ExecutionID: "same-execution", ToolName: "read_file"},
 		{Kind: KindAssistant, ExecutionID: "same-execution", Text: "between rounds"},
-		{Kind: KindTool, ExecutionID: "same-execution", ToolName: "grep"},
+		{Kind: KindTool, ExecutionID: "same-execution", ToolName: "read_file"},
 	}
 	if !m.roundExpanded(0, false) || !m.roundExpanded(2, false) {
 		t.Fatal("earlier tool rounds in the active execution should stay expanded")

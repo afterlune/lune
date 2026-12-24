@@ -318,12 +318,7 @@ func sanitizeAndTruncateLine(line string, maxWidth int) string {
 // the quiet read style, everything else with the execution style. Permission and
 // Plan-mode decisions live in Core and read tool metadata, never this list.
 func isExploreTool(toolName string) bool {
-	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "read_file", "grep", "glob", "find_files", "search_files":
-		return true
-	default:
-		return false
-	}
+	return strings.EqualFold(strings.TrimSpace(toolName), "read_file")
 }
 
 // fileChangeCounts returns the added and removed line counts for a file change.

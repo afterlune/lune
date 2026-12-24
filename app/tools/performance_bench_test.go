@@ -53,8 +53,6 @@ func BenchmarkBuiltinFileTools(b *testing.B) {
 	b.Cleanup(func() { _ = identity.closeRoot() })
 	ctx := context.Background()
 	readTool := ReadFileTool{Workspace: workspace, workspace: identity}
-	globTool := GlobTool{Workspace: workspace, workspace: identity}
-	grepTool := GrepTool{Workspace: workspace, workspace: identity}
 	writeTool := WriteFileTool{Workspace: workspace, workspace: identity}
 	editTool := EditFileTool{Workspace: workspace, workspace: identity}
 
@@ -71,15 +69,7 @@ func BenchmarkBuiltinFileTools(b *testing.B) {
 	bench("read_file", func() Result {
 		return readTool.Run(ctx, json.RawMessage(`{"path":"000.go","start_line":1,"limit":100}`))
 	})
-	bench("glob_children", func() Result {
-		return globTool.Run(ctx, json.RawMessage(`{"path":".","offset":0,"limit":100}`))
-	})
-	bench("glob", func() Result {
-		return globTool.Run(ctx, json.RawMessage(`{"pattern":"**/*.go","offset":0,"limit":100}`))
-	})
-	bench("grep", func() Result {
-		return grepTool.Run(ctx, json.RawMessage(`{"pattern":"needle","path":".","offset":0,"limit":100}`))
-	})
+	bench("directory", func() Result { return readTool.Run(ctx, json.RawMessage(`{"path":".","limit":100}`)) })
 	bench("write_file", func() Result {
 		return writeTool.Run(ctx, json.RawMessage(`{"path":"written.txt","content":"benchmark content"}`))
 	})

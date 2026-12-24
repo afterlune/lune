@@ -19,14 +19,14 @@ func TestDefaultSessionTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer set.Close(context.Background())
-	if len(defaults) != 8 {
-		t.Fatalf("got %d default tools, want 8", len(defaults))
+	if len(defaults) != 6 {
+		t.Fatalf("got %d default tools, want 6", len(defaults))
 	}
 	names := map[string]bool{}
 	for _, d := range defaults {
 		names[d.Name] = true
 	}
-	for _, name := range []string{"read_file", "write_file", "edit_file", "command", "web_search", "web_fetch", "glob", "grep"} {
+	for _, name := range []string{"read_file", "write_file", "edit_file", "command", "web_search", "web_fetch"} {
 		if !names[name] {
 			t.Errorf("missing %q", name)
 		}

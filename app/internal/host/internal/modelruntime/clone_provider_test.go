@@ -35,7 +35,7 @@ func TestCloneAndContextHelpers(t *testing.T) {
 		Error:  &model.ResponseError{Code: "none", Message: "ok"},
 		Output: []model.ResponseOutputItem{
 			model.OutputMessage{ID: "m1", Role: "assistant", Content: []model.OutputContentPart{model.OutputText{Text: "hi"}}},
-			model.OutputFunctionCall{ID: "fc1", CallID: "c1", Name: "glob", Arguments: `{}`},
+			model.OutputFunctionCall{ID: "fc1", CallID: "c1", Name: "inspect", Arguments: `{}`},
 			model.OutputCompaction{ID: "cmp1", EncryptedContent: "enc"},
 			model.UnknownOutputItem{Raw: json.RawMessage(`{"type":"x"}`)},
 		},

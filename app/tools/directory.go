@@ -10,25 +10,26 @@ import (
 	"sort"
 )
 
-func listChildren(ctx context.Context, root *os.Root, relative string, page pageRequest) Result {
-	directoryFile, err := root.Open(relative)
-	if err != nil {
-		return Result{Err: fmt.Errorf("list directory: %w", err)}
+func entryKind(entry fs.DirEntry) string {
+	if entry.Type()&os.ModeSymlink != 0 {
+		return "symlink"
 	}
-	defer directoryFile.Close()
-	openedInfo, err := directoryFile.Stat()
-	if err != nil {
-		return Result{Err: fmt.Errorf("stat directory: %w", err)}
+	if entry.IsDir() {
+		return "directory"
 	}
-	if !openedInfo.IsDir() {
-		return Result{Err: errors.New("path is not a directory")}
+	if entry.Type() == 0 || entry.Type().IsRegular() {
+		return "file"
 	}
+	return "other"
+}
+
+func listChildren(ctx context.Context, directoryFile *os.File, startLine, limit int) Result {
 	var entries []fs.DirEntry
 	scanLimited := false
 	const dirReadBatchSize = 512
 	for {
 		if err := ctx.Err(); err != nil {
-			return Result{Err: fmt.Errorf("glob stopped: %w", err)}
+			return Result{Err: fmt.Errorf("directory read stopped: %w", err)}
 		}
 		batch, readErr := directoryFile.ReadDir(dirReadBatchSize)
 		for _, entry := range batch {
@@ -47,16 +48,16 @@ func listChildren(ctx context.Context, root *os.Root, relative string, page page
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	if err := ctx.Err(); err != nil {
-		return Result{Err: fmt.Errorf("glob stopped: %w", err)}
+		return Result{Err: fmt.Errorf("directory read stopped: %w", err)}
 	}
 
 	var output pageText
-	start := min(page.offset, len(entries))
-	end := min(start+page.limit, len(entries))
+	start := min(startLine-1, len(entries))
+	end := min(start+limit, len(entries))
 	nextOffset := start
 	for index := start; index < end; index++ {
 		if err := ctx.Err(); err != nil {
-			return Result{Err: fmt.Errorf("glob stopped: %w", err)}
+			return Result{Err: fmt.Errorf("directory read stopped: %w", err)}
 		}
 		record := fmt.Sprintf("%s\t%s\n", entryKind(entries[index]), entries[index].Name())
 		if !output.Add(record) {
@@ -71,7 +72,8 @@ func listChildren(ctx context.Context, root *os.Root, relative string, page page
 	}
 	more := nextOffset < len(entries)
 	if output.Empty() && len(entries) == 0 {
-		return Result{Output: "Directory is empty.\n[end of results]"}
+		output.Add("Directory is empty.\n")
 	}
-	return Result{Output: output.String(pageFooter(nextOffset, more, scanLimited))}
+	footer := fmt.Sprintf("[next_start_line=%d; more=%t; scan_limited=%t; directory=true]", nextOffset+1, more, scanLimited)
+	return Result{Output: output.String(footer)}
 }

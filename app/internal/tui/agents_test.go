@@ -476,14 +476,13 @@ func TestFooterKeepsSubagentCountVisibleWhenCrowded(t *testing.T) {
 
 func TestSummarizeToolRoundRecognizesAskUserAndSubagents(t *testing.T) {
 	entries := []TranscriptEntry{
-		{Kind: KindTool, ToolName: "glob", ToolCommand: "List ."},
+		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read .", ToolOutput: "[next_start_line=1; more=false; scan_limited=false; directory=true]"},
 		{Kind: KindTool, ToolName: "read_file"},
-		{Kind: KindTool, ToolName: "grep"},
 		{Kind: KindTool, ToolName: "ask_user"},
 		{Kind: KindTool, ToolName: "subagent"},
 	}
 	summary := summarizeToolRound(entries)
-	if !strings.Contains(summary, "Explored 1 directory, 1 file, 1 search") {
+	if !strings.Contains(summary, "Explored 1 directory, 1 file") {
 		t.Fatalf("expected file exploration in summary, got: %q", summary)
 	}
 	if !strings.Contains(summary, "asked 1 question") {

@@ -94,5 +94,5 @@ func (t WriteFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 }
 
 func (WriteFileTool) InstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
-	return fileInstructionDirectoriesForPath(ctx, r, args, false)
+	return fileInstructionDirectoriesForPath(ctx, r, args, pathFile, false)
 }

@@ -63,8 +63,8 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 	}
 
 	startupTool := &nativeOverrideTool{
-		name:            "glob",
-		permissionClass: publictool.PermissionWorkspaceRead,
+		name:            "web_fetch",
+		permissionClass: publictool.PermissionNetwork,
 		readOnly:        true,
 		alwaysVisible:   true,
 	}
@@ -181,10 +181,10 @@ func TestNativeGoRuntimeToolOverride(t *testing.T) {
 		t.Fatal("expected collision when second group tries to override read_file")
 	}
 
-	// Startup-replaced tool ("glob") cannot be overridden dynamically.
-	globOverride := &nativeOverrideTool{name: "glob", permissionClass: publictool.PermissionWorkspaceRead, readOnly: true, alwaysVisible: true}
-	if err := core.ReplaceToolGroupWithOverrides("other-group", []publictool.Registration{globOverride.registration()}); err == nil {
-		t.Fatal("expected error overriding startup-replaced tool glob")
+	// Startup-replaced tool ("web_fetch") cannot be overridden dynamically.
+	fetchOverride := &nativeOverrideTool{name: "web_fetch", permissionClass: publictool.PermissionNetwork, readOnly: true, alwaysVisible: true}
+	if err := core.ReplaceToolGroupWithOverrides("other-group", []publictool.Registration{fetchOverride.registration()}); err == nil {
+		t.Fatal("expected error overriding startup-replaced tool web_fetch")
 	}
 
 	// Group atomicity belongs to the tool owner. Core accepts each exact-name

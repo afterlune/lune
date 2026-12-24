@@ -17,7 +17,6 @@ type pathKind uint8
 
 const (
 	pathFile pathKind = iota
-	pathDirectory
 	pathEntry
 )
 
@@ -33,11 +32,7 @@ type resolvedToolPath struct {
 // directory that must be granted when it lies outside the workspace.
 func resolveToolPath(workspace, requested string, kind pathKind, mustExist bool) (resolvedToolPath, error) {
 	if strings.TrimSpace(requested) == "" {
-		if kind == pathDirectory || kind == pathEntry {
-			requested = "."
-		} else {
-			return resolvedToolPath{}, errors.New("path must not be empty")
-		}
+		return resolvedToolPath{}, errors.New("path must not be empty")
 	}
 	root, err := canonicalWorkspace(workspace)
 	if err != nil {
@@ -72,11 +67,6 @@ func resolveToolPath(workspace, requested string, kind pathKind, mustExist bool)
 					info, err = nil, nil
 				}
 			}
-		case pathDirectory:
-			resolved, info, err = resolveWorkspaceEntryAtRoot(root, rel)
-			if err == nil && !info.IsDir() {
-				err = errors.New("path is not a directory")
-			}
 		case pathEntry:
 			resolved, info, err = resolveWorkspaceEntryAtRoot(root, rel)
 		default:
@@ -94,22 +84,7 @@ func resolveToolPath(workspace, requested string, kind pathKind, mustExist bool)
 		return resolvedToolPath{absolute: resolved, scope: root, relative: filepath.FromSlash(rel), internal: true, info: info}, nil
 	}
 
-	if kind == pathDirectory {
-		resolved, err := filepath.EvalSymlinks(abs)
-		if err != nil {
-			return resolvedToolPath{}, fmt.Errorf("resolve directory %q: %w", requested, err)
-		}
-		info, err := os.Stat(resolved)
-		if err != nil {
-			return resolvedToolPath{}, fmt.Errorf("stat directory %q: %w", requested, err)
-		}
-		if !info.IsDir() {
-			return resolvedToolPath{}, errors.New("path is not a directory")
-		}
-		return resolvedToolPath{absolute: resolved, scope: resolved, relative: ".", info: info}, nil
-	}
-
-	if kind == pathEntry && mustExist {
+	if mustExist {
 		resolved, err := filepath.EvalSymlinks(abs)
 		if err != nil {
 			return resolvedToolPath{}, fmt.Errorf("resolve path %q: %w", requested, err)
@@ -118,25 +93,10 @@ func resolveToolPath(workspace, requested string, kind pathKind, mustExist bool)
 		if err != nil {
 			return resolvedToolPath{}, fmt.Errorf("stat path %q: %w", requested, err)
 		}
-		if info.IsDir() {
+		if kind == pathEntry && info.IsDir() {
 			return resolvedToolPath{absolute: resolved, scope: resolved, relative: ".", info: info}, nil
 		}
 		if !info.Mode().IsRegular() {
-			return resolvedToolPath{}, errors.New("path does not refer to a regular file")
-		}
-		return resolvedToolPath{absolute: resolved, scope: filepath.Dir(resolved), relative: filepath.Base(resolved), info: info}, nil
-	}
-
-	if mustExist {
-		resolved, err := filepath.EvalSymlinks(abs)
-		if err != nil {
-			return resolvedToolPath{}, fmt.Errorf("resolve file %q: %w", requested, err)
-		}
-		info, err := os.Stat(resolved)
-		if err != nil {
-			return resolvedToolPath{}, fmt.Errorf("stat file %q: %w", requested, err)
-		}
-		if info.IsDir() || !info.Mode().IsRegular() {
 			return resolvedToolPath{}, errors.New("path does not refer to a regular file")
 		}
 		return resolvedToolPath{absolute: resolved, scope: filepath.Dir(resolved), relative: filepath.Base(resolved), info: info}, nil
@@ -156,12 +116,18 @@ func resolveToolPath(workspace, requested string, kind pathKind, mustExist bool)
 	return resolvedToolPath{absolute: filepath.Join(parent, filepath.Base(abs)), scope: parent, relative: filepath.Base(abs)}, nil
 }
 
-func pathGrantFor(ctx context.Context, workspace, requested string, kind pathKind, mustExist bool, access publictool.PathAccess) (*publictool.PathGrant, error) {
-	resolved, err := resolveToolPath(workspace, requested, kind, mustExist)
+func pathGrantFor(ctx context.Context, workspace string, raw json.RawMessage, kind pathKind, mustExist bool, access publictool.PathAccess) (*publictool.PathGrant, error) {
+	var args struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, err
+	}
+	resolved, err := resolveToolPath(workspace, args.Path, kind, mustExist)
 	if err != nil {
 		return nil, err
 	}
-	if resolved.internal || isToolOutputSpillPath(ctx, resolved, kind, access) {
+	if resolved.internal || isToolOutputSpillPath(ctx, resolved, access) {
 		return nil, nil
 	}
 	return &publictool.PathGrant{Path: resolved.scope, Access: access}, nil
@@ -175,7 +141,7 @@ func openResolvedToolPath(ctx context.Context, workspace *os.Root, resolved reso
 		}
 		return workspace, func() {}, relative, nil
 	}
-	if !callHasPathGrant(ctx, resolved.scope, access) && !isToolOutputSpillPath(ctx, resolved, pathFile, access) {
+	if !callHasPathGrant(ctx, resolved.scope, access) && !isToolOutputSpillPath(ctx, resolved, access) {
 		return nil, nil, "", fmt.Errorf("access to %q requires a session directory grant", resolved.scope)
 	}
 	root, err := os.OpenRoot(resolved.scope)
@@ -199,8 +165,8 @@ func callHasPathGrant(ctx context.Context, scope string, access publictool.PathA
 	return PathGrantAllows([]publictool.PathGrant{grant}, publictool.PathGrant{Path: scope, Access: access})
 }
 
-func isToolOutputSpillPath(ctx context.Context, resolved resolvedToolPath, kind pathKind, access publictool.PathAccess) bool {
-	if access != publictool.PathRead || (kind != pathFile && kind != pathEntry) {
+func isToolOutputSpillPath(ctx context.Context, resolved resolvedToolPath, access publictool.PathAccess) bool {
+	if access != publictool.PathRead {
 		return false
 	}
 	if resolved.info == nil || !resolved.info.Mode().IsRegular() {
@@ -222,52 +188,14 @@ func isToolOutputSpillPath(ctx context.Context, resolved resolvedToolPath, kind 
 	return filepath.Dir(resolved.absolute) == absDir
 }
 
-func pathGrantRequestForFile(ctx context.Context, workspace string, raw json.RawMessage, access publictool.PathAccess, mustExist bool) (*publictool.PathGrant, error) {
-	var args struct {
-		Path string `json:"path"`
-	}
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, err
-	}
-	return pathGrantFor(ctx, workspace, args.Path, pathFile, mustExist, access)
-}
-
-func pathGrantRequestForDirectory(ctx context.Context, workspace string, raw json.RawMessage, key string) (*publictool.PathGrant, error) {
-	var args map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, err
-	}
-	var requested string
-	if encoded, ok := args[key]; ok {
-		if err := json.Unmarshal(encoded, &requested); err != nil {
-			return nil, fmt.Errorf("%s must be a string", key)
-		}
-	}
-	return pathGrantFor(ctx, workspace, requested, pathDirectory, true, publictool.PathRead)
-}
-
 func (t ReadFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathRead, true)
+	return pathGrantFor(ctx, t.Workspace, raw, pathEntry, true, publictool.PathRead)
 }
 
 func (t WriteFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathReadWrite, false)
+	return pathGrantFor(ctx, t.Workspace, raw, pathFile, false, publictool.PathReadWrite)
 }
 
 func (t EditFileTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForFile(ctx, t.Workspace, raw, publictool.PathReadWrite, true)
-}
-
-func (t GlobTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	return pathGrantRequestForDirectory(ctx, t.Workspace, raw, "path")
-}
-
-func (t GrepTool) PathAccessRequest(ctx context.Context, raw json.RawMessage) (*publictool.PathGrant, error) {
-	var args struct {
-		Path string `json:"path"`
-	}
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return nil, err
-	}
-	return pathGrantFor(ctx, t.Workspace, args.Path, pathEntry, true, publictool.PathRead)
+	return pathGrantFor(ctx, t.Workspace, raw, pathFile, true, publictool.PathReadWrite)
 }

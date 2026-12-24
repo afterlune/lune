@@ -115,6 +115,7 @@ func (r *Registry) prepareToolAuthorization(ctx context.Context, name string, ar
 		PathGrant:                   prep.PathGrant,
 		Fingerprint:                 fingerprint,
 		RequireExplicitConfirmation: prep.RequireExplicitConfirmation,
+		requireApproval:             prep.RequireApproval,
 		Reason:                      prep.Reason,
 		ordinaryHostRead:            prep.OrdinaryHostRead,
 	}

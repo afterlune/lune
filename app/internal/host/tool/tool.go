@@ -257,6 +257,10 @@ type SandboxPolicy struct {
 	// CacheDir is a host-selected, workspace-scoped persistent cache directory.
 	// The Linux sandbox grants write access only to this directory.
 	CacheDir string `json:"cache_dir,omitempty"`
+	// AdvisoryReadOnly is an explicitly approved offline workspace command.
+	// Enforce protected paths and grant only read access where possible.
+	// The executor cannot guarantee a read-only workspace.
+	AdvisoryReadOnly bool `json:"advisory_read_only,omitempty"`
 	// ReadOnlyWorkspace mounts the workspace read-only for callers that request
 	// a read-only sandbox so kernel policy refuses workspace writes.
 	ReadOnlyWorkspace bool `json:"read_only_workspace,omitempty"`

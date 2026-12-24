@@ -86,7 +86,7 @@ func formatToolOutputHint(hidden, total int, expanded, truncated bool) string {
 
 func toolDisplayKind(entry TranscriptEntry) string {
 	name := strings.ToLower(strings.TrimSpace(entry.ToolName))
-	if name == "glob" && strings.HasPrefix(entry.ToolCommand, "List ") {
+	if name == "read_file" && strings.HasSuffix(strings.TrimSpace(entry.ToolOutput), "; directory=true]") {
 		return "directory"
 	}
 	return name
@@ -101,10 +101,8 @@ func formatExploreOutputSummary(toolName, output string) string {
 	more := false
 	if len(lines) > 0 {
 		last := strings.TrimSpace(lines[len(lines)-1])
-		if last == "[end of results]" ||
-			strings.HasPrefix(last, "[next_start_line=") ||
-			strings.HasPrefix(last, "[next_offset=") {
-			more = strings.Contains(last, "more=true")
+		if strings.HasPrefix(last, "[next_start_line=") {
+			more = strings.Contains(last, "more=true") || strings.Contains(last, "scan_limited=true")
 			lines = lines[:len(lines)-1]
 		}
 	}
@@ -148,30 +146,6 @@ func formatExploreOutputSummary(toolName, output string) string {
 			return "empty"
 		}
 		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "entry", "entries"))
-	case "grep", "search_files":
-		if len(lines) == 0 || (len(lines) == 1 && strings.TrimSpace(lines[0]) == "No matches.") {
-			return "no matches"
-		}
-		files := make(map[string]struct{}, len(lines))
-		for _, line := range lines {
-			if colon := strings.IndexByte(line, ':'); colon > 0 {
-				rest := line[colon+1:]
-				if second := strings.IndexByte(rest, ':'); second > 0 {
-					if _, err := strconv.Atoi(rest[:second]); err == nil {
-						files[line[:colon]] = struct{}{}
-					}
-				}
-			}
-		}
-		if len(files) > 0 {
-			return fmt.Sprintf("%d%s %s in %d %s", len(lines), plus, plural(len(lines), "match", "matches"), len(files), plural(len(files), "file", "files"))
-		}
-		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "match", "matches"))
-	case "glob", "find_files":
-		if len(lines) == 0 || (len(lines) == 1 && strings.TrimSpace(lines[0]) == "No matches.") {
-			return "no matches"
-		}
-		return fmt.Sprintf("%d%s %s", len(lines), plus, plural(len(lines), "file", "files"))
 
 	}
 	return ""
@@ -220,10 +194,6 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 			return "Reading", false
 		case "directory":
 			return "Listing", false
-		case "grep", "search_files":
-			return "Searching", false
-		case "glob", "find_files":
-			return "Finding", false
 		case "write_file":
 			return "Writing", true
 		case "edit_file", "replace_file_content", "apply_patch":
@@ -250,10 +220,6 @@ func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action
 		return "Read", false
 	case "directory":
 		return "Listed", false
-	case "grep", "search_files":
-		return "Searched", false
-	case "glob", "find_files":
-		return "Found", false
 	case "write_file":
 		return "Added", true
 	case "edit_file", "replace_file_content", "apply_patch":
@@ -292,21 +258,11 @@ func toolTargetText(entry TranscriptEntry) string {
 	if commandStr == "" || commandStr == entry.ToolName || commandStr == entry.ToolName+" "+entry.ToolArgs {
 		commandStr = formatToolSummary(entry.ToolName, entry.ToolArgs, "")
 	}
-	if entry.ToolSkipped && entry.ToolName == "glob" {
-		if commandStr == "glob" {
-			return commandStr
-		}
-		return "glob " + strings.TrimPrefix(strings.TrimPrefix(commandStr, "Find "), "List ")
-	}
 	switch toolDisplayKind(entry) {
 	case "read_file":
 		return strings.TrimPrefix(commandStr, "Read ")
 	case "directory":
-		return strings.TrimPrefix(commandStr, "List ")
-	case "grep", "search_files":
-		return strings.TrimPrefix(commandStr, "Search ")
-	case "glob", "find_files":
-		return strings.TrimPrefix(commandStr, "Find ")
+		return strings.TrimPrefix(commandStr, "Read ")
 	case "write_file":
 		return strings.TrimPrefix(commandStr, "Write ")
 	case "edit_file", "replace_file_content":
@@ -487,7 +443,6 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 	var (
 		dirs            int
 		files           int
-		searches        int
 		edits           int
 		cmds            int
 		otherTools      int
@@ -525,8 +480,6 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 				dirs++
 			case "read_file":
 				files++
-			case "grep", "glob", "find_files", "search_files":
-				searches++
 			case "write_file", "edit_file", "replace_file_content", "apply_patch":
 				edits++
 			case "command", "run_command", "bash", "exec_command", "shell":
@@ -549,16 +502,13 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 	}
 
 	var parts []string
-	if dirs > 0 || files > 0 || searches > 0 {
+	if dirs > 0 || files > 0 {
 		var exp []string
 		if dirs > 0 {
 			exp = append(exp, plural(dirs, "directory", "directories"))
 		}
 		if files > 0 {
 			exp = append(exp, plural(files, "file", "files"))
-		}
-		if searches > 0 {
-			exp = append(exp, plural(searches, "search", "searches"))
 		}
 		parts = append(parts, "Explored "+strings.Join(exp, ", "))
 	}

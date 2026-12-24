@@ -679,7 +679,7 @@ func TestApprovalPanelExplainsExternalDirectoryGrant(t *testing.T) {
 func TestTranscriptFromHistory(t *testing.T) {
 	history := []byte(`[
 		{"type":"message","role":"user","content":"Hello from past"},
-		{"type":"function_call","name":"glob","arguments":"{\"path\":\".\"}"},
+		{"type":"function_call","name":"read_file","arguments":"{\"path\":\".\"}"},
 		{"type":"message","role":"assistant","content":"Done listing files"}
 	]`)
 	entries := transcriptFromHistory(history)
@@ -689,7 +689,7 @@ func TestTranscriptFromHistory(t *testing.T) {
 	if entries[0].Kind != KindUser || entries[0].Text != "Hello from past" {
 		t.Errorf("unexpected entry 0: %+v", entries[0])
 	}
-	if entries[1].Kind != KindTool || entries[1].ToolName != "glob" {
+	if entries[1].Kind != KindTool || entries[1].ToolName != "read_file" {
 		t.Errorf("unexpected entry 1: %+v", entries[1])
 	}
 	if entries[2].Kind != KindAssistant || entries[2].Text != "Done listing files" {
@@ -1465,9 +1465,9 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		},
 		{
 			Kind:        KindTool,
-			ToolName:    "glob",
-			ToolCommand: "List D:\\Git\\lune",
-			ToolOutput:  "cmd/\ninternal/\ngo.mod",
+			ToolName:    "read_file",
+			ToolCommand: "Read D:\\Git\\lune",
+			ToolOutput:  "cmd/\ninternal/\ngo.mod\n[next_start_line=4; more=false; scan_limited=false; directory=true]",
 		},
 		{
 			Kind:              KindQuestionAnswered,
@@ -1484,8 +1484,8 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		{
 			Kind:        KindTool,
 			ExecutionID: "exec-grok-1",
-			ToolName:    "grep",
-			ToolCommand: "Search \"func\" in internal/tui",
+			ToolName:    "read_file",
+			ToolCommand: "Read matches.txt",
 			ToolRunning: true,
 			ToolOutput:  "internal/tui/view.go:1:a\ninternal/tui/view.go:2:b\ninternal/tui/view.go:3:c\ninternal/tui/view_footer.go:1:d\ninternal/tui/update_keys.go:1:e\ninternal/tui/command_model.go:1:f",
 		},
@@ -1505,7 +1505,7 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 	// The completed pre-question round is independent from the standalone Q&A;
 	// only the currently running post-question round expands live.
 	if !strings.Contains(liveView, "› Explored 1 directory") ||
-		!strings.Contains(liveView, "⠋ Explored 1 file, 1 search, ran 1 command") {
+		!strings.Contains(liveView, "⠋ Explored 2 files, ran 1 command") {
 		t.Fatalf("expected separate pre-question and live round summaries, got:\n%s", liveView)
 	}
 	if !strings.Contains(liveView, "Questions 1/1 answered") ||
@@ -1513,7 +1513,7 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		!strings.Contains(liveView, "整体代码审查 (推荐)") ||
 		strings.Contains(liveView, "│ › Ask 这次分析希望回答什么问题？") ||
 		!strings.Contains(liveView, "│ › Read go.mod · 1 line") ||
-		!strings.Contains(liveView, "│ ⠋ Searching \"func\" in internal/tui · 6 matches in 4 files") ||
+		!strings.Contains(liveView, "│ ⠋ Reading matches.txt · 6 lines") ||
 		!strings.Contains(liveView, "│ › Ran git status --short · 6 lines") {
 		t.Fatalf("expected standalone Q&A and post-question round children, got:\n%s", liveView)
 	}
@@ -1530,7 +1530,7 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 
 	collapsedView := ansi.Strip(m.viewport.View())
 	if !strings.Contains(collapsedView, "› Explored 1 directory") ||
-		!strings.Contains(collapsedView, "› Explored 1 file, 1 search, ran 1 command") {
+		!strings.Contains(collapsedView, "› Explored 2 files, ran 1 command") {
 		t.Fatalf("expected separate collapsed execution summaries, got:\n%s", collapsedView)
 	}
 	if strings.Contains(collapsedView, "│ › Read go.mod") || strings.Contains(collapsedView, "│ › Ran git status --short") {
@@ -1585,9 +1585,9 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		t.Fatalf("expected entries[4].RoundExpanded to be true after clicking round header")
 	}
 	expandedRoundView := ansi.Strip(m.viewport.View())
-	if !strings.Contains(expandedRoundView, "⌄ Explored 1 file, 1 search, ran 1 command") ||
+	if !strings.Contains(expandedRoundView, "⌄ Explored 2 files, ran 1 command") ||
 		!strings.Contains(expandedRoundView, "│ › Read go.mod · 1 line") ||
-		!strings.Contains(expandedRoundView, "│ › Searched \"func\" in internal/tui · 6 matches in 4 files") ||
+		!strings.Contains(expandedRoundView, "│ › Read matches.txt · 6 lines") ||
 		!strings.Contains(expandedRoundView, "│ › Ran git status --short · 6 lines") {
 		t.Fatalf("expected expanded round tree with Level-1 1-line tool drawers, got:\n%s", expandedRoundView)
 	}
@@ -1602,27 +1602,27 @@ func TestGrokToolRoundCollapseAndTwoLevelClickExpand(t *testing.T) {
 		t.Fatalf("expected a bottom Show less row in the expanded round, got:\n%s", expandedRoundView)
 	}
 
-	// 4. Level 2 Click: Click on the child step "│ › Searched ..." (EntryIndex 5) -> expands its matches inline;
+	// 4. Level 2 Click: Click on the child step "│ › Read ..." (EntryIndex 5) -> expands its matches inline;
 	// and click on child command (EntryIndex 6) -> expands full command output.
-	var childSearchLine int = -1
+	var childReadLine int = -1
 	for _, rng := range m.view.entryLineRanges {
 		if !rng.IsRoundHeader && rng.EntryIndex == 5 {
-			childSearchLine = rng.StartLine
+			childReadLine = rng.StartLine
 			break
 		}
 	}
-	if childSearchLine < 0 {
+	if childReadLine < 0 {
 		t.Fatalf("expected child range for EntryIndex 5, got %+v", m.view.entryLineRanges)
 	}
-	clickLine(childSearchLine)
+	clickLine(childReadLine)
 	if !m.entries[5].ToolExpanded {
 		t.Fatalf("expected entries[5].ToolExpanded to be true after clicking child step")
 	}
 	childExpandedView := ansi.Strip(m.viewport.View())
-	if !strings.Contains(childExpandedView, "│ ⌄ Searched \"func\" in internal/tui") ||
+	if !strings.Contains(childExpandedView, "│ ⌄ Read matches.txt") ||
 		!strings.Contains(childExpandedView, "internal/tui/command_model.go:1:f") ||
 		!strings.Contains(childExpandedView, "│     - collapse 6 lines") {
-		t.Fatalf("expected full inline grep output inside expanded round tree, got:\n%s", childExpandedView)
+		t.Fatalf("expected full inline file output inside expanded round tree, got:\n%s", childExpandedView)
 	}
 
 	var childCmdLine int = -1
@@ -1659,7 +1659,7 @@ func TestExpandedToolRoundShowLessRow(t *testing.T) {
 	m.height = 40
 	m.entries = []TranscriptEntry{
 		{Kind: KindUser, Text: "inspect files"},
-		{Kind: KindTool, ToolName: "grep", ToolCommand: "Search \"func\" in .", ToolOutput: "a.go:1:func a()"},
+		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "a.go:1:func a()"},
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read go.mod", ToolOutput: "module github.com/afterlune/lune"},
 	}
 	m.entries[1].RoundExpanded = true
@@ -1710,11 +1710,11 @@ func TestCtrlOTogglesAllToolRounds(t *testing.T) {
 	m.height = 30
 	m.entries = []TranscriptEntry{
 		{Kind: KindUser, Text: "first"},
-		{Kind: KindTool, ToolName: "grep", ToolCommand: "Search \"foo\"", ToolOutput: "a.go:1:foo"},
+		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "a.go:1:foo"},
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read go.mod", ToolOutput: "module github.com/afterlune/lune"},
 		{Kind: KindAssistant, Text: "first done"},
 		{Kind: KindUser, Text: "second"},
-		{Kind: KindTool, ToolName: "glob", ToolCommand: "List .", ToolOutput: "dir\tinternal"},
+		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read .", ToolOutput: "directory\tinternal\n[next_start_line=2; more=false; scan_limited=false; directory=true]"},
 	}
 	m.updateLayout()
 
@@ -1952,7 +1952,7 @@ func TestAssistantNarrationStyleDiffersFromReasoning(t *testing.T) {
 // isExploreTool only drives presentation, so pin the current classification: a new
 // read-only tool must be added here deliberately instead of drifting silently.
 func TestIsExploreToolClassifiesReadOnlyTools(t *testing.T) {
-	for _, name := range []string{"read_file", "grep", "glob", "find_files", "search_files", " READ_FILE "} {
+	for _, name := range []string{"read_file", " READ_FILE "} {
 		if !isExploreTool(name) {
 			t.Errorf("%q must render as an exploration tool", name)
 		}
@@ -2141,7 +2141,7 @@ func TestRunningToolKeepsStableSingleLineHeightUntilExpanded(t *testing.T) {
 	runCmd := TranscriptEntry{Kind: KindTool, ToolName: "run_command", ToolCommand: "go test ./...", ToolRunning: true}
 	roundBefore := []TranscriptEntry{
 		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "package a"},
-		{Kind: KindTool, ToolName: "grep", ToolCommand: "Search foo", ToolOutput: "a.go:1:foo", ToolRunning: true},
+		{Kind: KindTool, ToolName: "read_file", ToolCommand: "Read a.go", ToolOutput: "a.go:1:foo", ToolRunning: true},
 		runCmd,
 	}
 	blockEmpty, _ := renderExpandedToolRound(roundBefore, 0, true, 90)

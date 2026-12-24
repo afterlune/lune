@@ -1600,7 +1600,7 @@ func TestCLIDetailCommand(t *testing.T) {
 		initialTitle: "Tool Detail Session",
 		initialHistory: json.RawMessage(`[
 			{"type":"message","role":"user","content":[{"type":"input_text","text":"list and check"}]},
-			{"type":"function_call","call_id":"c1","name":"glob","arguments":"{\"path\":\".\"}"},
+			{"type":"function_call","call_id":"c1","name":"read_file","arguments":"{\"path\":\".\"}"},
 			{"type":"function_call_output","call_id":"c1","output":"main.go\ngo.mod\nREADME.md"},
 			{"type":"function_call","call_id":"c2","name":"run_command","arguments":"{\"command\":\"git status\"}"},
 			{"type":"function_call_output","call_id":"c2","output":"On branch main\nChanges not staged for commit:\n  modified: app.go"}
@@ -1622,16 +1622,16 @@ func TestCLIDetailCommand(t *testing.T) {
 		t.Fatalf("stdout = %q, want navigation hint", stdout)
 	}
 
-	// /detail 1 inspects the first tool (glob)
+	// /detail 1 inspects the first tool (read_file)
 	stdout, stderr = runCLI(t, clientWithTools, "/detail 1\n/exit\n", nil)
 	if stderr != "" {
 		t.Fatalf("stderr = %q, want empty", stderr)
 	}
-	if !strings.Contains(stdout, "--- Tool 1 of 2: glob") {
+	if !strings.Contains(stdout, "--- Tool 1 of 2: read_file") {
 		t.Fatalf("stdout = %q, want tool 1 header", stdout)
 	}
 	if !strings.Contains(stdout, "main.go") || !strings.Contains(stdout, "README.md") {
-		t.Fatalf("stdout = %q, want glob output", stdout)
+		t.Fatalf("stdout = %q, want read_file output", stdout)
 	}
 
 	// /detail out of range

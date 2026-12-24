@@ -29,10 +29,6 @@ var (
 
 	_ publictool.AuthorizableTool   = ReadFileTool{}
 	_ publictool.StreamReadableTool = ReadFileTool{}
-	_ publictool.AuthorizableTool   = GlobTool{}
-	_ publictool.StreamReadableTool = GlobTool{}
-	_ publictool.AuthorizableTool   = GrepTool{}
-	_ publictool.StreamReadableTool = GrepTool{}
 
 	_ publictool.AuthorizableTool = WriteFileTool{}
 	_ publictool.AuthorizableTool = EditFileTool{}
@@ -117,6 +113,8 @@ func (t CommandTool) NormalizeApprovalArguments(arguments json.RawMessage, finge
 	return normalized
 }
 
+const advisoryWarning = "The sandbox cannot enforce read-only access. This command may modify workspace files. Only allow it after checking that it is an offline inspection command."
+
 func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.RawMessage, mode string, restricted bool) (publictool.AuthorizationPrep, error) {
 	var commandRequest commandArguments
 	if err := decodeArguments(arguments, &commandRequest); err != nil {
@@ -137,10 +135,19 @@ func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.Ra
 		}
 	}
 	if restricted || PermissionMode(mode) == PermissionModeReadOnly {
-		if !t.supportsReadOnlySandbox() {
-			return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "read-only commands require an active OS read-only, network-isolated sandbox"}
+		switch {
+		case t.supportsReadOnlySandbox():
+			prep.ReadOnlyShell = true
+		case t.supportsAdvisoryReadOnly() && !publictool.ReadOnlyShell(ctx):
+			if publictool.NoInteractiveDecisions(ctx) || commandRequest.Background {
+				return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "advisory read-only commands require interactive approval and foreground execution"}
+			}
+			prep.RequireApproval = true
+			prep.ExtraFingerprint = ";read-only=advisory"
+			prep.Reason = advisoryWarning
+		default:
+			return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "read-only commands require an offline OS sandbox"}
 		}
-		prep.ReadOnlyShell = true
 	}
 	switch commandRequest.SandboxPermissions {
 	case "", "default":
@@ -159,8 +166,7 @@ func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.Ra
 		return publictool.AuthorizationPrep{}, errors.New("unknown sandbox_permissions")
 	}
 	if PermissionMode(mode) != PermissionModeFullAccess {
-		reporter, ok := t.Executor.(interface{ Capabilities() []string })
-		if !ok || !slices.Contains(reporter.Capabilities(), "sandbox-policy") {
+		if !t.sandboxCapability("sandbox-policy") {
 			return publictool.AuthorizationPrep{}, errors.New("restricted commands require an OS sandbox")
 		}
 	}
@@ -181,22 +187,30 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 	} else if resolved, err := canonicalWorkspace(workspace); err == nil {
 		workspace = resolved
 	}
-	policy, err := buildEffectiveCommandSandboxPolicy(
-		ctx,
-		workspace,
-		t.StateDir,
-		t.ProtectedPaths,
-		t.currentToolchainPaths(),
-		t.supportsReadOnlySandbox(),
-	)
+	var commandRequest commandArguments
+	if err := decodeArguments(arguments, &commandRequest); err != nil {
+		return ctx, err
+	}
+	if prep.RequireApproval {
+		if !t.supportsAdvisoryReadOnly() || publictool.ReadOnlyShell(ctx) || publictool.NoInteractiveDecisions(ctx) || commandRequest.Background || commandRequest.SandboxPermissions == "network" {
+			return ctx, errors.New("invalid advisory read-only command")
+		}
+		// Only this command gets the reviewed offline policy. Keep the
+		// caller's read-only mode and do not inherit any external grants.
+		return withEffectiveSandboxPolicy(ctx, publictool.SandboxPolicy{
+			PermissionMode: string(PermissionModeWorkspace), Workspace: workspace,
+			AdvisoryReadOnly: true, IsolateHostRuntime: true,
+			ProtectedPaths:        commandProtectedPaths(workspace, t.StateDir, t.ProtectedPaths),
+			CommandToolchainPaths: t.currentToolchainPaths(),
+		}), nil
+	}
+	policy, err := buildEffectiveCommandSandboxPolicy(ctx, workspace, t.StateDir, t.ProtectedPaths, t.currentToolchainPaths(), t.supportsReadOnlySandbox())
 	if err != nil {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return ctx, &publictool.ExecutionBlockerError{Tool: "command", Reason: err.Error()}
 		}
 		return ctx, err
 	}
-	var commandRequest commandArguments
-	_ = json.Unmarshal(arguments, &commandRequest)
 	if commandRequest.SandboxPermissions == "network" && !policy.ReadOnlyWorkspace {
 		policy.Network = true
 	}
@@ -242,7 +256,7 @@ func checkWriteBoundary(workspace, stateDir string, protected []string, argument
 	if err != nil {
 		return nil
 	}
-	targetAbs, err := resolveRequestedFileTarget(workspace, rawPath, pathFile)
+	targetAbs, err := resolveRequestedFileTarget(workspace, rawPath)
 	if err != nil {
 		return nil
 	}
@@ -268,36 +282,6 @@ func (t ReadFileTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessa
 }
 func (ReadFileTool) ValidStreamRead(args json.RawMessage) bool {
 	_, _, _, err := parseReadFileArgs(args)
-	return err == nil
-}
-
-func (t GlobTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {
-	grant, err := t.PathAccessRequest(ctx, args)
-	if err != nil {
-		return publictool.AuthorizationPrep{}, err
-	}
-	return publictool.AuthorizationPrep{PathGrant: grant, OrdinaryHostRead: isOrdinaryHostRead(args, grant)}, nil
-}
-func (t GlobTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
-	return ctx, nil
-}
-func (GlobTool) ValidStreamRead(args json.RawMessage) bool {
-	_, _, _, err := parseGlobArgs(args)
-	return err == nil
-}
-
-func (t GrepTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {
-	grant, err := t.PathAccessRequest(ctx, args)
-	if err != nil {
-		return publictool.AuthorizationPrep{}, err
-	}
-	return publictool.AuthorizationPrep{PathGrant: grant, OrdinaryHostRead: isOrdinaryHostRead(args, grant)}, nil
-}
-func (t GrepTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
-	return ctx, nil
-}
-func (GrepTool) ValidStreamRead(args json.RawMessage) bool {
-	_, _, _, err := parseGrepArgs(args)
 	return err == nil
 }
 

@@ -109,7 +109,7 @@ func ProjectInstructionPath(workspace, requested string, allowDot bool) (string,
 			return "", false, fmt.Errorf("resolve workspace instruction path: %w", err)
 		}
 		if relative == "." && !allowDot {
-			return "", false, errors.New("path refers to a directory; use glob without a pattern to inspect it")
+			return "", false, errors.New("path refers to a directory; use read_file to inspect it")
 		}
 		return filepath.ToSlash(relative), true, nil
 	}
@@ -158,7 +158,7 @@ func CleanProjectInstructionPath(value string, allowDot bool) (string, error) {
 	return cleanWorkspaceRelativePath(value, allowDot)
 }
 
-func fileInstructionDirectoriesForPath(ctx context.Context, r *Toolset, args json.RawMessage, mustExist bool) ([]string, bool, error) {
+func fileInstructionDirectoriesForPath(ctx context.Context, r *Toolset, args json.RawMessage, kind pathKind, mustExist bool) ([]string, bool, error) {
 	var payload struct {
 		Path string `json:"path"`
 	}
@@ -171,12 +171,22 @@ func fileInstructionDirectoriesForPath(ctx context.Context, r *Toolset, args jso
 	}
 	workspace := pinned.Name()
 	release()
-	clean, inWorkspace, err := ProjectInstructionPath(workspace, payload.Path, false)
+	clean, inWorkspace, err := ProjectInstructionPath(workspace, payload.Path, kind == pathEntry)
 	if err != nil {
 		return nil, true, err
 	}
 	if !inWorkspace {
 		return nil, true, nil
+	}
+	if kind == pathEntry {
+		resolved, dir, err := r.WorkspaceResolvedEntryPath(ctx, clean)
+		if err != nil {
+			return nil, true, err
+		}
+		if dir {
+			return []string{resolved}, true, nil
+		}
+		return FileInstructionDirectories(ctx, r, clean, resolved)
 	}
 	clean, err = cleanWorkspaceRelativePath(clean, false)
 	if err != nil {
@@ -187,78 +197,4 @@ func fileInstructionDirectoriesForPath(ctx context.Context, r *Toolset, args jso
 		return nil, true, err
 	}
 	return FileInstructionDirectories(ctx, r, clean, resolved)
-}
-
-func grepInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
-	var payload struct {
-		Path string `json:"path"`
-	}
-	if err := json.Unmarshal(args, &payload); err != nil {
-		return nil, true, fmt.Errorf("decode grep arguments for project instruction lookup: %w", err)
-	}
-	requested := payload.Path
-	if strings.TrimSpace(requested) == "" {
-		requested = "."
-	}
-	pinned, release, err := r.pinnedWorkspaceRoot()
-	if err != nil {
-		return nil, true, err
-	}
-	workspace := pinned.Name()
-	release()
-	clean, inWorkspace, err := ProjectInstructionPath(workspace, requested, true)
-	if err != nil {
-		return nil, true, err
-	}
-	if !inWorkspace {
-		return nil, true, nil
-	}
-	clean, err = cleanWorkspaceRelativePath(clean, true)
-	if err != nil {
-		return nil, true, err
-	}
-	resolved, isDirectory, err := r.WorkspaceResolvedEntryPath(ctx, clean)
-	if err != nil {
-		return nil, true, err
-	}
-	if isDirectory {
-		directories, err := r.WorkspaceInstructionDirectories(ctx, resolved)
-		if err != nil {
-			return nil, true, err
-		}
-		return append(directories, resolved), true, nil
-	}
-	return FileInstructionDirectories(ctx, r, clean, resolved)
-}
-
-func globInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
-	payload, page, pattern, err := parseGlobArgs(args)
-	if err != nil {
-		return nil, true, err
-	}
-	pinned, release, err := r.pinnedWorkspaceRoot()
-	if err != nil {
-		return nil, true, err
-	}
-	workspace := pinned.Name()
-	release()
-	base, inWorkspace, err := ProjectInstructionPath(workspace, payload.Path, true)
-	if err != nil || !inWorkspace {
-		return nil, true, err
-	}
-	if base != "." {
-		resolved, isDirectory, resolveErr := r.WorkspaceResolvedEntryPath(ctx, base)
-		if resolveErr != nil {
-			return nil, true, resolveErr
-		}
-		if !isDirectory {
-			return nil, true, errors.New("glob path is not a directory")
-		}
-		base = resolved
-	}
-	if payload.Pattern == nil {
-		return []string{base}, true, nil
-	}
-	directories, err := r.workspaceGlobDirectories(ctx, base, pattern, page)
-	return directories, true, err
 }

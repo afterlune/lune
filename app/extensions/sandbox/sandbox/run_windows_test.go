@@ -307,3 +307,30 @@ func TestWindowsSandboxFullAccessDoesNotMutateHostEnv(t *testing.T) {
 		t.Fatalf("host HOME was mutated: got %q, want %q", got, origHome)
 	}
 }
+
+func TestAdvisoryShellGrantsReadAccessOnly(t *testing.T) {
+	workspace := t.TempDir()
+	file := filepath.Join(workspace, "protected.txt")
+	if err := os.WriteFile(file, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshotPathDACL(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := publictool.CommandRequest{Workspace: workspace, Command: `if ((Get-Content protected.txt) -ne 'original') { exit 9 }; try { Set-Content protected.txt 'changed' -ErrorAction Stop; exit 10 } catch { exit 0 }`,
+		Sandbox: publictool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace, TempDir: t.TempDir(), AdvisoryReadOnly: true, ProtectedPaths: []string{file}}}
+	if err := RunContext(t.Context(), req, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != "original" {
+		t.Fatal("protected file was modified")
+	}
+	if after, err := snapshotPathDACL(workspace); err != nil || after != before {
+		t.Fatal("workspace ACL was not restored")
+	}
+	req.Sandbox.Network = true
+	if err := RunContext(t.Context(), req, io.Discard); err == nil {
+		t.Fatal("advisory shell allowed network")
+	}
+}

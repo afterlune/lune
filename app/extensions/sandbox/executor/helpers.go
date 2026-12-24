@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -16,6 +17,9 @@ const maxCommandOutput = 1 << 20
 
 // Capabilities reports the policy contract this executor enforces.
 func (SandboxedCommandExecutor) Capabilities() []ext.Capability {
+	if runtime.GOOS == "windows" {
+		return []ext.Capability{"sandbox-policy", "advisory-read-only"}
+	}
 	return []ext.Capability{"sandbox-policy"}
 }
 

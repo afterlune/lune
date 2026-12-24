@@ -14,9 +14,8 @@ func (t *Toolset) SupportsReadOnlySandbox() bool {
 		return false
 	}
 	t.mu.RLock()
-	commandTool := t.commandTool
-	t.mu.RUnlock()
-	return commandTool != nil && commandTool.supportsReadOnlySandbox()
+	defer t.mu.RUnlock()
+	return t.commandTool != nil && t.commandTool.supportsReadOnlySandbox()
 }
 
 // PermissionPolicy composes coding-tool policy with an optional host policy.
@@ -45,8 +44,16 @@ func (p codingPermissionPolicy) Authorize(ctx context.Context, eval publictool.P
 	network := commandRequestsNetwork(eval.Arguments)
 	switch eval.Mode {
 	case string(PermissionModeReadOnly):
-		if !p.readOnlySandboxAvailable() || network {
+		if network {
 			return publictool.PermissionVerdict{Decision: publictool.PermissionDeny, Reason: "network is unavailable in read-only mode"}, nil
+		}
+		if !p.readOnlySandboxAvailable() {
+			if !p.advisoryAvailable() {
+				return publictool.PermissionVerdict{Decision: publictool.PermissionDeny, Reason: "no offline workspace sandbox available"}, nil
+			}
+			if !eval.SessionApproved {
+				return publictool.PermissionVerdict{Decision: publictool.PermissionRequireApproval, Reason: advisoryWarning}, nil
+			}
 		}
 		return publictool.PermissionVerdict{Decision: publictool.PermissionAllow}, nil
 	case string(PermissionModeWorkspace):
@@ -67,13 +74,22 @@ func (p codingPermissionPolicy) ToolVisible(ctx context.Context, name string, me
 		return defaultVisible
 	}
 	if mode == string(PermissionModeReadOnly) {
-		return p.readOnlySandboxAvailable()
+		return p.readOnlySandboxAvailable() || (!publictool.NoInteractiveDecisions(ctx) && p.advisoryAvailable())
 	}
 	return defaultVisible
 }
 
 func (p codingPermissionPolicy) readOnlySandboxAvailable() bool {
 	return p.toolset != nil && p.toolset.SupportsReadOnlySandbox()
+}
+
+func (p codingPermissionPolicy) advisoryAvailable() bool {
+	if p.toolset == nil {
+		return false
+	}
+	p.toolset.mu.RLock()
+	defer p.toolset.mu.RUnlock()
+	return p.toolset.commandTool != nil && p.toolset.commandTool.supportsAdvisoryReadOnly()
 }
 
 func commandRequestsNetwork(arguments json.RawMessage) bool {

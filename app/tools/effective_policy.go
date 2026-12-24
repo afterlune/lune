@@ -32,6 +32,10 @@ func effectiveSandboxPolicyFromContext(ctx context.Context) (publictool.SandboxP
 	return policy, ok
 }
 
+func commandProtectedPaths(workspace, stateDir string, extra []string) []string {
+	return dedupePaths(append(ResolveProtectedPaths(workspace, stateDir).CommandReadOnly, extra...))
+}
+
 // buildEffectiveCommandSandboxPolicy converges the permission mode, read-only
 // execution constraint, inherited grants, toolchain paths, and protected paths into a
 // single non-escalatable execution policy for OS sandboxes.
@@ -43,7 +47,7 @@ func buildEffectiveCommandSandboxPolicy(
 	toolchainPaths []string,
 	supportsReadOnlySandbox bool,
 ) (publictool.SandboxPolicy, error) {
-	protected := dedupePaths(append(ResolveProtectedPaths(workspace, stateDir).CommandReadOnly, extraProtected...))
+	protected := commandProtectedPaths(workspace, stateDir, extraProtected)
 
 	mode := resolvedMode(ctx)
 	if mode == "" {

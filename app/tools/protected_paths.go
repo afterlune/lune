@@ -247,14 +247,10 @@ func IsProtectedWriteTarget(target string, protected []string) (string, bool) {
 	return "", false
 }
 
-func resolveRequestedFileTarget(workspace, rawPath string, kind pathKind) (string, error) {
+func resolveRequestedFileTarget(workspace, rawPath string) (string, error) {
 	trimmed := strings.TrimSpace(rawPath)
 	if trimmed == "" {
-		if kind == pathDirectory || kind == pathEntry {
-			trimmed = "."
-		} else {
-			return "", errors.New("path must not be empty")
-		}
+		return "", errors.New("path must not be empty")
 	}
 	if filepath.IsAbs(trimmed) {
 		return canonicalizeExistingOrMissing(trimmed), nil

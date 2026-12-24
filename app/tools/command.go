@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,7 +62,7 @@ type commandArguments struct {
 }
 
 func (CommandTool) Definition() model.FunctionTool {
-	return functionDefinition("command", "Run a non-interactive workspace command. Run directly with default permissions when unsure. On a sandbox denial, check partial effects before changing the command or requesting network. Never automatically replay failed commands. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
+	return functionDefinition("command", "Run a non-interactive workspace command. For content or file searches prefer rg or rg --files, otherwise use available system tools. In read-only mode run inspection commands only. Never modify files, start background processes or use the network in this mode, even after approval. On a sandbox denial, check partial effects before changing the command or requesting network. Never automatically replay failed commands. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
 }
 
 // IsConcurrencySafe allows non-background, non-destructive read-only commands to
@@ -209,18 +210,17 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 
 func (CommandTool) selfBudgetsOutput() bool { return true }
 
+func (t CommandTool) sandboxCapability(name string) bool {
+	reporter, ok := t.Executor.(interface{ Capabilities() []string })
+	return ok && slices.Contains(reporter.Capabilities(), name)
+}
+
 func (t CommandTool) supportsReadOnlySandbox() bool {
-	if runtime.GOOS == "windows" {
-		return false
-	}
-	if t.Executor != nil {
-		switch t.Executor.(type) {
-		case DirectCommandExecutor, *DirectCommandExecutor:
-			return false
-		}
-		return true
-	}
-	return !IsSandboxDisabled(t.AllowLocalCommand)
+	return runtime.GOOS != "windows" && t.sandboxCapability("sandbox-policy") && !t.sandboxCapability("advisory-read-only")
+}
+
+func (t CommandTool) supportsAdvisoryReadOnly() bool {
+	return t.sandboxCapability("sandbox-policy") && t.sandboxCapability("advisory-read-only")
 }
 
 // limitedBuffer captures command output up to a fixed limit.
