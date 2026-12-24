@@ -62,6 +62,7 @@ func (usage *purposeUsage) add(purpose string, value core.Usage, available bool)
 		totals.Total += value.TotalTokens
 		totals.Cached += value.InputTokensDetails.CachedTokens
 		totals.CacheCreation += value.InputTokensDetails.CacheCreationTokens
+		totals.CacheWrite += value.InputTokensDetails.CacheWriteTokens
 	}
 	(*usage)[key] = totals
 }

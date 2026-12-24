@@ -177,41 +177,18 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		ID: testCase.ID, Status: string(result.Status), DurationMillis: duration.Milliseconds(),
 		FinalText: finalText(result.Response), Usage: saved.TaskUsage, Protocol: protocol, Checks: checks,
 	}
-	recordedRequests := 0
-	measuredRequests := 0
-	totalTokens := int64(0)
 	for _, request := range saved.UsageRequests {
-		if request.Request > 0 {
-			recordedRequests++
-			purpose := requestPurpose(request)
-			caseResult.PurposeUsage.add(purpose, request.Usage, request.Available)
-			if request.Available {
-				measuredRequests++
-				requestTotal := request.Usage.TotalTokens
-				if requestTotal <= 0 {
-					requestTotal = request.Usage.InputTokens + request.Usage.OutputTokens
-				}
-				if protocol == publicmodel.ProtocolAnthropicMessages && purpose == "" {
-					requestTotal += request.Usage.InputTokensDetails.CachedTokens + request.Usage.InputTokensDetails.CacheCreationTokens
-				}
-				totalTokens += requestTotal
-			}
-		}
+		caseResult.PurposeUsage.add(string(request.Purpose), request.Usage, request.Available)
 	}
-	caseResult.Measured = saved.TaskUsage.Requests > 0 && recordedRequests == saved.TaskUsage.Requests && measuredRequests == saved.TaskUsage.Requests
+	caseResult.Measured = saved.TaskUsage.Requests > 0 && saved.TaskUsage.Measured == saved.TaskUsage.Requests && len(saved.UsageRequests) == saved.TaskUsage.Requests
 	caseResult.RequestCount = saved.TaskUsage.Requests
 	caseResult.EstimatedInput = saved.TaskUsage.EstimatedInput
-	caseResult.Usage.Total = totalTokens
 	caseResult.Provider = profileConfig.Provider
 	caseResult.Model = profileConfig.Model
 	if runErr != nil {
 		caseResult.ErrorType = fmt.Sprintf("%T", runErr)
 	}
 	return caseResult, nil
-}
-
-func requestPurpose(request core.UsageRecord) string {
-	return string(request.Purpose)
 }
 
 func safeRelativePath(value string) (string, error) {

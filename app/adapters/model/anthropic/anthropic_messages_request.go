@@ -19,17 +19,18 @@ type anthropicMessage struct {
 }
 
 type anthropicRequest struct {
-	Model       string             `json:"model"`
-	MaxTokens   int64              `json:"max_tokens"`
-	System      any                `json:"system,omitempty"`
-	Messages    []anthropicMessage `json:"messages"`
-	Tools       []map[string]any   `json:"tools,omitempty"`
-	ToolChoice  map[string]any     `json:"tool_choice,omitempty"`
-	Temperature *float64           `json:"temperature,omitempty"`
-	TopP        *float64           `json:"top_p,omitempty"`
-	Output      map[string]any     `json:"output_config,omitempty"`
-	Metadata    map[string]string  `json:"metadata,omitempty"`
-	Stream      bool               `json:"stream,omitempty"`
+	Model        string             `json:"model"`
+	MaxTokens    int64              `json:"max_tokens"`
+	System       any                `json:"system,omitempty"`
+	Messages     []anthropicMessage `json:"messages"`
+	Tools        []map[string]any   `json:"tools,omitempty"`
+	ToolChoice   map[string]any     `json:"tool_choice,omitempty"`
+	Temperature  *float64           `json:"temperature,omitempty"`
+	TopP         *float64           `json:"top_p,omitempty"`
+	Output       map[string]any     `json:"output_config,omitempty"`
+	Metadata     map[string]string  `json:"metadata,omitempty"`
+	CacheControl map[string]string  `json:"cache_control,omitempty"`
+	Stream       bool               `json:"stream,omitempty"`
 }
 
 func toAnthropicRequest(request model.ModelRequest, profile model.ModelProfile, stream bool) (anthropicRequest, error) {
@@ -49,25 +50,45 @@ func toAnthropicRequest(request model.ModelRequest, profile model.ModelProfile, 
 	if strings.TrimSpace(request.Instructions) != "" {
 		system = append(system, map[string]any{"type": "text", "text": request.Instructions})
 	}
-	if request.Input != nil {
-		if request.Input.Text != nil {
-			wire.Messages = append(wire.Messages, anthropicMessage{Role: "user", Content: []map[string]any{{"type": "text", "text": *request.Input.Text}}})
-			if request.PromptCache != nil && request.PromptCache.PrefixItems > 0 {
-				markAnthropicCacheBreakpoint(&wire, &system)
+	if input := request.Input; input != nil {
+		items := input.Items
+		if input.Text != nil {
+			items = []model.InputItem{model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(*input.Text)}}
+		}
+		var partial int
+		if hint := request.PromptCache; hint != nil && hint.PrefixItems > 0 {
+			if hint.PrefixItems == len(items) {
+				wire.CacheControl = map[string]string{"type": "ephemeral"}
+			} else if hint.PrefixItems < len(items) {
+				partial = hint.PrefixItems
 			}
-		} else {
-			for index, item := range request.Input.Items {
-				beforeSystem, beforeMessages, beforeBlocks := len(system), len(wire.Messages), 0
-				if beforeMessages > 0 {
-					beforeBlocks = len(wire.Messages[beforeMessages-1].Content)
-				}
-				if err := appendAnthropicInput(&wire, &system, item); err != nil {
-					return anthropicRequest{}, err
-				}
-				if request.PromptCache != nil && index+1 == request.PromptCache.PrefixItems {
-					markAnthropicCacheBreakpointAfterInput(&wire, &system, beforeSystem, beforeMessages, beforeBlocks)
-				}
+		}
+		var messageBlock map[string]any
+		var sharedSystem int
+		for i, item := range items {
+			before := len(system)
+			if err := appendAnthropicInput(&wire, &system, item); err != nil {
+				return anthropicRequest{}, err
 			}
+			if i+1 != partial {
+				continue
+			}
+			if len(wire.Messages) == 0 {
+				if len(system) > before {
+					system[len(system)-1]["cache_control"] = map[string]string{"type": "ephemeral"}
+				}
+				continue
+			}
+			content := wire.Messages[len(wire.Messages)-1].Content
+			if len(content) > 0 {
+				messageBlock = content[len(content)-1]
+				sharedSystem = len(system)
+			}
+		}
+		// A later system block moves ahead of all messages on the wire and
+		// would become part of the cached prefix. Omit an unsafe breakpoint.
+		if messageBlock != nil && sharedSystem == len(system) && messageBlock["type"] != "thinking" {
+			messageBlock["cache_control"] = map[string]string{"type": "ephemeral"}
 		}
 	}
 	if len(system) > 0 {
@@ -133,41 +154,6 @@ func toAnthropicRequest(request model.ModelRequest, profile model.ModelProfile, 
 		return anthropicRequest{}, errors.New("Anthropic Messages requires system instructions or at least one message")
 	}
 	return wire, nil
-}
-
-func markAnthropicCacheBreakpointAfterInput(wire *anthropicRequest, system *[]map[string]any, beforeSystem, beforeMessages, beforeBlocks int) {
-	if len(*system) > beforeSystem {
-		markAnthropicCacheBlock((*system)[len(*system)-1])
-		return
-	}
-	if len(wire.Messages) > beforeMessages {
-		content := wire.Messages[len(wire.Messages)-1].Content
-		if len(content) > 0 {
-			markAnthropicCacheBlock(content[len(content)-1])
-		}
-		return
-	}
-	if len(wire.Messages) > 0 {
-		content := wire.Messages[len(wire.Messages)-1].Content
-		if len(content) > beforeBlocks {
-			markAnthropicCacheBlock(content[len(content)-1])
-		}
-	}
-}
-
-func markAnthropicCacheBreakpoint(wire *anthropicRequest, system *[]map[string]any) {
-	if len(*system) > 0 {
-		markAnthropicCacheBlock((*system)[len(*system)-1])
-		return
-	}
-	if len(wire.Messages) > 0 && len(wire.Messages[len(wire.Messages)-1].Content) > 0 {
-		content := wire.Messages[len(wire.Messages)-1].Content
-		markAnthropicCacheBlock(content[len(content)-1])
-	}
-}
-
-func markAnthropicCacheBlock(block map[string]any) {
-	block["cache_control"] = map[string]string{"type": "ephemeral"}
 }
 
 func anthropicToolChoice(choice model.ToolChoice) (map[string]any, error) {

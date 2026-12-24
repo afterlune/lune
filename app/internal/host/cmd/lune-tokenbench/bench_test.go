@@ -78,7 +78,10 @@ func TestRunBenchmarkUsesMeasuredCoreUsageWithoutExternalProvider(t *testing.T) 
 		response := &publicmodel.ModelResponse{Status: "completed", Output: []publicmodel.ResponseOutputItem{publicmodel.OutputMessage{
 			Role: publicmodel.RoleAssistant, Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: "4"}},
 		}}}
-		response.Usage = publicmodel.ResponseUsage{InputTokens: 100, OutputTokens: 2, TotalTokens: 102}
+		response.Usage = publicmodel.ResponseUsage{
+			InputTokens: 100, OutputTokens: 2, TotalTokens: 102,
+			InputTokensDetails: publicmodel.TokenInputDetails{CachedTokens: 40, CacheCreationTokens: 10, CacheWriteTokens: 5},
+		}
 		if !request.Stream {
 			w.Header().Set("Content-Type", "application/json")
 			if err := json.NewEncoder(w).Encode(response); err != nil {
@@ -132,6 +135,9 @@ func TestRunBenchmarkUsesMeasuredCoreUsageWithoutExternalProvider(t *testing.T) 
 	}
 	if report.Cases[0].RequestCount != 1 || requests != 1 || !report.Cases[0].Checks[0].Passed {
 		t.Fatalf("request count=%d provider requests=%d checks=%#v", report.Cases[0].RequestCount, requests, report.Cases[0].Checks)
+	}
+	if usage := report.Cases[0].PurposeUsage["main"]; usage.Input != 100 || usage.Total != 102 || usage.Cached != 40 || usage.CacheCreation != 10 || usage.CacheWrite != 5 {
+		t.Fatalf("purpose usage = %+v", report.Cases[0].PurposeUsage)
 	}
 	if !strings.Contains(report.Cases[0].FinalText, "4") {
 		t.Fatalf("final response = %q", report.Cases[0].FinalText)

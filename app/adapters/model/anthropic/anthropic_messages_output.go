@@ -7,6 +7,25 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
+type anthropicUsage struct {
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+}
+
+func (u anthropicUsage) responseUsage() model.ResponseUsage {
+	input := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+	return model.ResponseUsage{
+		InputTokens: input,
+		InputTokensDetails: model.TokenInputDetails{
+			CachedTokens: u.CacheReadInputTokens, CacheCreationTokens: u.CacheCreationInputTokens,
+		},
+		OutputTokens: u.OutputTokens,
+		TotalTokens:  input + u.OutputTokens,
+	}
+}
+
 func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 	var wire struct {
 		ID         string            `json:"id"`
@@ -15,27 +34,14 @@ func decodeAnthropicResponse(data []byte) (*model.ModelResponse, error) {
 		Model      string            `json:"model"`
 		Content    []json.RawMessage `json:"content"`
 		StopReason string            `json:"stop_reason"`
-		Usage      struct {
-			InputTokens              int64 `json:"input_tokens"`
-			OutputTokens             int64 `json:"output_tokens"`
-			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-		} `json:"usage"`
+		Usage      anthropicUsage    `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return nil, modeltransport.ProtocolError("invalid_json", err)
 	}
-	inputTokens := wire.Usage.InputTokens + wire.Usage.CacheReadInputTokens + wire.Usage.CacheCreationInputTokens
 	result := &model.ModelResponse{
 		ID: wire.ID, Object: "response", Model: wire.Model, Status: "completed",
-		Usage: model.ResponseUsage{
-			InputTokens: inputTokens,
-			InputTokensDetails: model.TokenInputDetails{
-				CachedTokens: wire.Usage.CacheReadInputTokens, CacheCreationTokens: wire.Usage.CacheCreationInputTokens,
-			},
-			OutputTokens: wire.Usage.OutputTokens,
-			TotalTokens:  inputTokens + wire.Usage.OutputTokens,
-		},
+		Usage: wire.Usage.responseUsage(),
 	}
 	if wire.StopReason == "max_tokens" {
 		result.Status = "incomplete"

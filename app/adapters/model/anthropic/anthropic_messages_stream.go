@@ -24,6 +24,7 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 	response := &model.ModelResponse{Object: "response", Status: "in_progress", Model: fallbackModel}
 	blocks := make(map[int]*anthropicStreamBlock)
 	var stopReason string
+	var usage anthropicUsage
 	push := func(event model.ModelStreamEvent) error {
 		if emit != nil {
 			return emit(event)
@@ -51,24 +52,19 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 		switch event.Type {
 		case "message_start":
 			var start struct {
-				ID    string `json:"id"`
-				Model string `json:"model"`
-				Usage struct {
-					InputTokens              int64 `json:"input_tokens"`
-					CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-					CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-				} `json:"usage"`
+				ID    string         `json:"id"`
+				Model string         `json:"model"`
+				Usage anthropicUsage `json:"usage"`
 			}
-			_ = json.Unmarshal(event.Message, &start)
+			if err := json.Unmarshal(event.Message, &start); err != nil {
+				return modeltransport.ProtocolError("invalid_json", err)
+			}
 			response.ID = start.ID
 			if start.Model != "" {
 				response.Model = start.Model
 			}
-			inputTokens := start.Usage.InputTokens + start.Usage.CacheReadInputTokens + start.Usage.CacheCreationInputTokens
-			response.Usage.InputTokens = inputTokens
-			response.Usage.InputTokensDetails = model.TokenInputDetails{
-				CachedTokens: start.Usage.CacheReadInputTokens, CacheCreationTokens: start.Usage.CacheCreationInputTokens,
-			}
+			usage = start.Usage
+			response.Usage = usage.responseUsage()
 		case "content_block_start":
 			var block struct {
 				Type  string          `json:"type"`
@@ -143,34 +139,27 @@ func readAnthropicStream(ctx context.Context, body interface{ Read([]byte) (int,
 			}
 		case "message_delta":
 			var delta struct {
-				StopReason string `json:"stop_reason"`
-				Usage      struct {
-					OutputTokens int64 `json:"output_tokens"`
-				} `json:"usage"`
+				StopReason string          `json:"stop_reason"`
+				Usage      json.RawMessage `json:"usage"`
 			}
-			_ = json.Unmarshal(event.Delta, &delta)
-			stopReason = delta.StopReason
-			var usage struct {
-				InputTokens              int64 `json:"input_tokens"`
-				OutputTokens             int64 `json:"output_tokens"`
-				CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-				CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-			}
-			if len(event.Usage) > 0 && json.Unmarshal(event.Usage, &usage) == nil {
-				if usage.OutputTokens > 0 || response.Usage.OutputTokens == 0 {
-					response.Usage.OutputTokens = usage.OutputTokens
+			if len(event.Delta) != 0 {
+				if err := json.Unmarshal(event.Delta, &delta); err != nil {
+					return modeltransport.ProtocolError("invalid_json", err)
 				}
-				if usage.InputTokens > 0 || usage.CacheReadInputTokens > 0 || usage.CacheCreationInputTokens > 0 {
-					response.Usage.InputTokens = usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
-					response.Usage.InputTokensDetails = model.TokenInputDetails{
-						CachedTokens:        usage.CacheReadInputTokens,
-						CacheCreationTokens: usage.CacheCreationInputTokens,
-					}
-				}
-			} else if delta.Usage.OutputTokens > 0 {
-				response.Usage.OutputTokens = delta.Usage.OutputTokens
 			}
-			response.Usage.TotalTokens = response.Usage.InputTokens + response.Usage.OutputTokens
+			if delta.StopReason != "" {
+				stopReason = delta.StopReason
+			}
+			if len(event.Usage) == 0 {
+				event.Usage = delta.Usage
+			}
+			if len(event.Usage) > 0 {
+				// Counters are cumulative. Keep earlier values for omitted fields.
+				if err := json.Unmarshal(event.Usage, &usage); err != nil {
+					return modeltransport.ProtocolError("invalid_json", err)
+				}
+				response.Usage = usage.responseUsage()
+			}
 		case "message_stop":
 			if stopReason == "max_tokens" {
 				response.Status = "incomplete"
