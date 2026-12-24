@@ -70,7 +70,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	if err := c.validatePermissionOverride(request.PermissionOverride); err != nil {
 		return failedRun(err)
 	}
-	if executionID != "" && c.interruptRequested(executionID) {
+	if !resume && executionID != "" && c.interruptRequested(executionID) {
 		return failedRun(errors.Join(context.Canceled, errExecutionInterrupted))
 	}
 	c.settings.lifecycle.RLock()
@@ -100,6 +100,17 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	}
 	saved, settings, profile := setup.saved, setup.settings, setup.profile
 	effectiveModel, taskOptions := setup.effectiveModel, setup.taskOptions
+	if err := c.extensions.checkTurn(ctx, sessionID, taskOptions.Extensions); err != nil {
+		// A rejected resume must retain the checkpoint and outstanding tool receipts.
+		status := TaskCancelled
+		if resume {
+			status = TaskPaused
+		}
+		return runOutcome{
+			Status: status, rejected: true, Err: err, extensions: taskOptions.Extensions,
+			permissionMode: taskOptions.PermissionOverride, noInteractive: taskOptions.NoInteractiveDecisions,
+		}
+	}
 	transcript, modelContext, contextKey := setup.transcript, setup.modelContext, setup.contextKey
 	taskCtx, cancelTask := context.WithCancel(ctx)
 	taskState, err := c.beginTask(taskCtx, sessionID, queued.QueueID, settings, profile, effectiveModel, taskOptions, saved.UpdatedAt, cancelTask)

@@ -161,6 +161,9 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 	if expectedExecutionID != "" && target.ExecutionID != expectedExecutionID {
 		return fmt.Errorf("external wait %q belongs to a stale execution", waitID)
 	}
+	if err := c.extensions.checkTurn(ctx, sessionID, target.extensions); err != nil {
+		return err
+	}
 	convertedOutput, err := convertExternalWaitModelOutput(result.ModelOutput)
 	if err != nil {
 		return err

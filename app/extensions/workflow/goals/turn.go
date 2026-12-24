@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -42,6 +44,38 @@ func decodeReference(raw json.RawMessage) (turnReference, error) {
 		return turnReference{}, errors.New("invalid goal turn reference")
 	}
 	return ref, nil
+}
+
+// TurnScope keeps an ordinary task independent of the goal that metered it.
+// Only work submitted by the goal needs a live owner to start or resume.
+func (m *Manager) TurnScope() ext.TurnScope {
+	return ext.TurnScope{
+		Key: ExtensionName,
+		Check: func(ctx context.Context, sessionID string, raw json.RawMessage) error {
+			ref, err := decodeReference(raw)
+			if err != nil || !ref.Owned {
+				return err
+			}
+			g, err := m.store.Get(ctx, sessionID)
+			if err != nil {
+				return err
+			}
+			if !ref.belongsTo(sessionID, g) || g.Status != StatusActive || g.budgetReached() {
+				return fmt.Errorf("%w: goal is inactive or superseded", ErrStaleGoal)
+			}
+			return nil
+		},
+		CheckFork: func(raw json.RawMessage) error {
+			ref, err := decodeReference(raw)
+			if err != nil {
+				return err
+			}
+			if ref.Owned {
+				return errors.New("cannot fork a goal-owned task. Fork the conversation instead")
+			}
+			return nil
+		},
+	}
 }
 
 // Settings reserves submission markers for goal-owned work.
@@ -156,8 +190,7 @@ func (m *Manager) CompleteTurn(ctx context.Context, in core.CompletionInput, all
 			return nil, nil
 		}
 	case next.budgetReached():
-		next.Status = StatusBudgetLimited
-		next.StopReason = "goal token budget reached"
+		next.stopAtBudget()
 	case in.Status != core.TaskCompleted:
 		if !ref.Owned {
 			if !charged {

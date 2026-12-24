@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/observe"
@@ -23,6 +24,7 @@ type ExtensionDiagnostic = ext.Entry
 // The values read from these slots are the values passed to the live runtime.
 type extensionSet struct {
 	beforeFinalizeHooks []ext.BeforeFinalizeHook
+	turnScopes          []ext.TurnScope
 	attemptHooks        []ext.AttemptHook
 	turnObservers       []ext.TurnObserver
 	contextContributors []ext.ContextContributor
@@ -67,6 +69,7 @@ func normalizeCapabilities(capabilities []Capability) []Capability {
 func newExtensionSet(config Config) (*extensionSet, error) {
 	set := &extensionSet{
 		beforeFinalizeHooks: slices.Clone(config.BeforeFinalizeHooks),
+		turnScopes:          slices.Clone(config.TurnScopes),
 		attemptHooks:        slices.Clone(config.AttemptHooks),
 		turnObservers:       slices.Clone(config.TurnObservers),
 		contextContributors: slices.Clone(config.ContextContributors),
@@ -83,6 +86,14 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		context:      ext.NewSlot[RuntimeContextBuilder]("context.builder"),
 		retry:        ext.NewSlot[ModelRetryPolicy]("policy.retry"),
 		tracer:       ext.NewSlot[observe.Tracer]("observe.tracer"),
+	}
+
+	owners := make(map[string]bool)
+	for _, scope := range set.turnScopes {
+		if scope.Key == "" || scope.Key != strings.TrimSpace(scope.Key) || scope.Check == nil || scope.CheckFork == nil || owners[scope.Key] {
+			return nil, fmt.Errorf("invalid or duplicate turn scope %q", scope.Key)
+		}
+		owners[scope.Key] = true
 	}
 
 	if config.SessionSettingsResolver != nil && isNil(config.SessionSettingsResolver) {

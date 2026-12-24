@@ -12,6 +12,9 @@ import (
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.
 type runOutcome struct {
+	// Scope rejection must not consume a paused checkpoint or retain a
+	// synthetic input, even when an interrupt races admission.
+	rejected       bool
 	extensions     map[string]json.RawMessage
 	permissionMode string
 	noInteractive  bool

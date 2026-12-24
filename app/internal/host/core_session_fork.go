@@ -118,6 +118,16 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, fmt.Errorf("decode paused task request: %w", err)
 	}
+	for _, scope := range c.extensions.turnScopes {
+		for _, state := range []map[string]json.RawMessage{turnRequest.Extensions, pending.Extensions} {
+			if raw, ok := state[scope.Key]; ok {
+				if err := scope.CheckFork(raw); err != nil {
+					return Session{}, err
+				}
+				delete(state, scope.Key)
+			}
+		}
+	}
 	turnRequest.prepareResume(pending.Execution)
 	pending.Execution = agentloop.ExecutionOptions(turnRequest.Execution)
 	requestJSON, err := json.Marshal(turnRequest)

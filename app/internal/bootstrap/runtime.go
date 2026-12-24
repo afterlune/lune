@@ -377,6 +377,7 @@ func New(cfg Config) (*Runtime, error) {
 		Permissions:      coreCfg.PermissionProvider,
 		AdvisoryReadOnly: toolset.SupportsAdvisoryReadOnly(),
 	}, plan.Contributor{}, goals.Contributor{Store: goalMgr.Store()})
+	coreCfg.TurnScopes = append(slices.Clone(coreCfg.TurnScopes), goalMgr.TurnScope())
 	coreCfg.CompletionHooks = append(slices.Clone(coreCfg.CompletionHooks), func(ctx context.Context, in core.CompletionInput) (*core.CompletionChange, error) {
 		return goalMgr.CompleteTurn(ctx, in, !plan.IsActive(in.Extensions))
 	})

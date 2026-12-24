@@ -11,7 +11,10 @@ import (
 )
 
 var errExecutionInterrupted = errors.New("execution interrupted")
+var errUnownedAttempt = errors.New("active turn has no live worker")
 
+// interruptExecution runs under queue.mutation so a queued turn cannot
+// become a live claim between the lookup and the cancellation transaction.
 func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -23,13 +26,12 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		c.mu.Unlock()
 		return accepted, nil
 	}
-	if cancel, running := c.tasks.interruptRunning(sessionID, executionID); running {
+	if cancel, ok := c.tasks.interruptRunning(sessionID, executionID); ok {
 		c.mu.Unlock()
 		if cancel != nil {
 			cancel()
-			return true, nil
 		}
-		return false, nil
+		return true, nil
 	}
 	queued, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, executionID)
 	if err != nil || !found {
@@ -37,58 +39,50 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		return false, err
 	}
 	if queued.Status == storage.QueuedTurnActive {
-		return c.interruptClaimedLocked(ctx, sessionID, executionID)
+		// A claim is registered before the attempt installs its cancel
+		// function. Merely holding the session lease proves no such claim.
+		defer c.mu.Unlock()
+		if c.tasks.runDone(executionID) == nil {
+			return false, errUnownedAttempt
+		}
+		c.tasks.requestInterrupt(executionID)
+		return true, nil
 	}
+	c.mu.Unlock()
 	if queued.Status != storage.QueuedTurnQueued {
-		c.mu.Unlock()
 		return false, nil
 	}
-	c.tasks.requestInterrupt(executionID)
-	c.mu.Unlock()
+	// A queued recovery is still backed by a live checkpoint. If its owner
+	// has stopped it, keep the checkpoint and any unknown tool outcomes.
+	request, err := decodeStoredTurnRequest(queued.Request)
+	if err != nil {
+		return false, err
+	}
+	if request.Resume {
+		state, found, err := c.pendingState(ctx, sessionID)
+		if err != nil {
+			return false, err
+		}
+		if !found || state.ExecutionID != executionID {
+			return false, storage.ErrCheckpointConflict
+		}
+		if err := c.extensions.checkTurn(ctx, sessionID, state.Extensions); err != nil {
+			if persistErr := c.commitRunOutcome(ctx, queued, runOutcome{Status: TaskPaused, Err: err}); persistErr != nil {
+				return false, persistErr
+			}
+			c.resolveTurnWaiter(executionID, err)
+			return true, nil
+		}
+	}
 	event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: queued.QueueID, ExecutionID: executionID, Status: TaskCancelled, Err: "interrupted before the turn started"}
 	_, deleted, err := c.queue.store.CancelQueuedTurn(ctx, sessionID, executionID, string(TaskCancelled), func(storage.QueuedTurn) json.RawMessage {
 		return mustMarshalEvent(event)
 	})
 	if err == nil && deleted {
-		c.mu.Lock()
-		c.tasks.clearInterrupt(executionID)
-		c.mu.Unlock()
 		c.eventHub(sessionID).notifyDurable()
 		c.resolveTurnWaiter(executionID, context.Canceled)
-		return true, nil
 	}
-	c.mu.Lock()
-	if cancel, running := c.tasks.interruptRunning(sessionID, executionID); running {
-		c.mu.Unlock()
-		if cancel != nil {
-			cancel()
-			return true, nil
-		}
-		return false, nil
-	}
-	current, exists, lookupErr := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, executionID)
-	if lookupErr == nil && exists && current.Status == storage.QueuedTurnActive {
-		return c.interruptClaimedLocked(ctx, sessionID, executionID)
-	}
-	c.tasks.clearInterrupt(executionID)
-	c.mu.Unlock()
-	return false, errors.Join(err, lookupErr)
-}
-
-// Called with mu held. A local worker may have claimed the row but not yet
-// installed its cancellation function. Only that worker should retain a flag.
-func (c *Core) interruptClaimedLocked(ctx context.Context, sessionID, executionID string) (bool, error) {
-	local := c.ownsSessionLocked(sessionID)
-	if local {
-		c.tasks.requestInterrupt(executionID)
-	} else {
-		c.tasks.clearInterrupt(executionID)
-	}
-	c.mu.Unlock()
-	if local {
-		return true, nil
-	}
-	return false, errors.New("interrupt requires the Core instance that owns the session")
+	return deleted, err
 }
 
 func (c *Core) interruptRequested(id string) bool {
@@ -221,9 +215,16 @@ func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executi
 		resultErr = <-waiter
 		cancelErr = ctx.Err()
 	}
+	// The worker already joined cleanup errors into the synchronous result.
+	// Inspect the receipt directly so a failed cleanup cannot restart the queue.
+	var cleanup *executionCleanupError
+	if errors.As(resultErr, &cleanup) {
+		stored, _, err := runtime.GetTurnResult(context.Background(), executionID)
+		return stored, errors.Join(resultErr, err)
+	}
 	stored, err := runtime.WaitTurn(context.Background(), executionID)
 	if err != nil {
-		return TaskResult{}, errors.Join(resultErr, err)
+		return stored, errors.Join(resultErr, err)
 	}
 	if resultErr != nil {
 		return stored, resultErr

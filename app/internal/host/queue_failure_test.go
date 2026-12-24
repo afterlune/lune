@@ -180,3 +180,126 @@ func TestAttemptReleasesResourcesOnSetupFailureBeforeReportingResult(t *testing.
 		t.Fatal("missing failure notification")
 	}
 }
+
+func TestAttemptCleanupErrorPreservesCommittedResult(t *testing.T) {
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("done")}})
+	fail := errors.New("failed cleanup")
+	cfg.AttemptHooks = []ext.AttemptHook{func(context.Context, string) (func(context.Context) error, error) {
+		return func(context.Context) error { return fail }, nil
+	}}
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Shutdown(context.Background())
+	sess, err := c.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, _ := NewTaskInput("run")
+	res, err := c.RunTask(t.Context(), TaskRequest{SessionID: sess.ID, Input: in})
+	if !errors.Is(err, fail) || res.Status != TaskCompleted {
+		t.Fatalf("RunTask status=%s error=%v", res.Status, err)
+	}
+	receipt, ok, err := c.TurnResult(t.Context(), sess.ID, res.ExecutionID)
+	if err != nil || !ok || receipt.Status != string(TaskCompleted) {
+		t.Fatal(receipt, err)
+	}
+}
+
+func TestCleanupFailureStopsQueueAndReachesWaitTurn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	failure := errors.New("cannot release resources")
+	var attempts atomic.Int32
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &queueFailureProvider{respond: func(context.Context, int, publicmodel.ModelRequest) (*publicmodel.ModelResponse, error) {
+		attempts.Add(1)
+		return hostTextResponse("done"), nil
+	}})
+	cfg.AttemptHooks = []ext.AttemptHook{func(context.Context, string) (func(context.Context) error, error) {
+		return func(ctx context.Context) error {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return failure
+		}, nil
+	}}
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Shutdown(context.Background())
+	sess, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	a, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "first")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	b, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "second")}, QueueInput)
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.queue.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := rt.WaitTurn(ctx, a.ExecutionID); res.Status != TaskCompleted || !errors.Is(err, failure) {
+		t.Fatal(res, err)
+	}
+	if _, err := rt.WaitTurn(ctx, b.ExecutionID); !errors.Is(err, failure) {
+		t.Fatal(err)
+	}
+	if rows, err := c.QueuedTurns(ctx, sess.ID); err != nil || len(rows) != 1 || rows[0].ExecutionID != b.ExecutionID || attempts.Load() != 1 {
+		t.Fatal(rows, err, attempts.Load())
+	}
+}
+
+func TestShutdownReportsAttemptCleanupFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	failure := errors.New("failed to release shutdown resources")
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &queueFailureProvider{respond: func(ctx context.Context, _ int, _ publicmodel.ModelRequest) (*publicmodel.ModelResponse, error) {
+		close(entered)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}})
+	cfg.AttemptHooks = []ext.AttemptHook{func(context.Context, string) (func(context.Context) error, error) {
+		return func(context.Context) error { return failure }, nil
+	}}
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Shutdown(context.Background())
+	sess, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SubmitTurn(ctx, sess.ID, TurnRequest{Input: mustSettingsTaskInput(t, "run")}, StartIfIdle); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := c.Shutdown(ctx); !errors.Is(err, failure) {
+		t.Fatalf("shutdown error=%v", err)
+	}
+}

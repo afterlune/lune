@@ -377,60 +377,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 		return nil, errors.New("session runtime, core, and context are required")
 	}
 	c := r.core
-	c.queue.mutation.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			c.queue.mutation.Unlock()
-		}
-	}()
-
-	state, err := r.State(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if state.Task.Status == TaskPaused {
-		return nil, ErrTaskPaused
-	}
-	queued, err := c.queue.store.QueuedTurns(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range queued {
-		if item.Status == storage.QueuedTurnPaused {
-			return nil, ErrTaskPaused
-		}
-	}
-	activeExecutionID := ""
-	if state.Task.Status == TaskRunning {
-		activeExecutionID = state.Task.ExecutionID
-	}
-	for _, item := range queued {
-		if item.Status == storage.QueuedTurnActive {
-			activeExecutionID = item.ExecutionID
-			break
-		}
-	}
-	if state.Task.Status == TaskRunning && activeExecutionID == "" {
-		return nil, errors.New("running task has no execution id")
-	}
-
-	cancelled, err := c.queue.store.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
-		return mustMarshalEvent(Event{
-			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
-			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled because the conversation was edited",
-		})
-	})
-	if err != nil {
-		return nil, err
-	}
-	if activeExecutionID != "" {
-		if _, err := c.interruptExecution(ctx, r.sessionID, activeExecutionID); err != nil {
-			return nil, err
-		}
-	}
-	c.queue.mutation.Unlock()
-	locked = false
+	cancelled, activeExecutionID, err := r.cancelPending(ctx)
 
 	affected := make([]string, 0, len(cancelled)+1)
 	for _, item := range cancelled {
@@ -439,6 +386,9 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 	}
 	if len(cancelled) > 0 {
 		c.eventHub(r.sessionID).notifyDurable()
+	}
+	if err != nil {
+		return affected, err
 	}
 	if activeExecutionID != "" {
 		affected = append(affected, activeExecutionID)
@@ -457,6 +407,75 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 		}
 	}
 	return affected, nil
+}
+
+func (r *SessionRuntime) cancelPending(ctx context.Context) ([]storage.QueuedTurn, string, error) {
+	c := r.core
+	c.mu.RLock()
+	entry := c.sessionLocks[r.sessionID]
+	c.mu.RUnlock()
+	if entry == nil {
+		return nil, "", errors.New("session runtime is closed")
+	}
+	// Prevent the worker claiming a continuation while waiting for a
+	// concurrent completion or recovery to publish the new queue.
+	if err := lockContext(ctx, &c.queue.mutation); err != nil {
+		return nil, "", err
+	}
+	defer c.queue.mutation.Unlock()
+	if err := lockContext(ctx, &entry.transition); err != nil {
+		return nil, "", err
+	}
+	defer entry.transition.Unlock()
+
+	state, err := r.State(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	if state.Task.Status == TaskPaused {
+		return nil, "", ErrTaskPaused
+	}
+	activeExecutionID := ""
+	if state.Task.Status == TaskRunning {
+		activeExecutionID = state.Task.ExecutionID
+	}
+	for _, item := range state.Queue {
+		if item.Status == storage.QueuedTurnPaused {
+			return nil, "", ErrTaskPaused
+		}
+		if item.Status == storage.QueuedTurnActive {
+			activeExecutionID = item.ExecutionID
+			c.mu.RLock()
+			live := c.tasks.runDone(activeExecutionID) != nil && !c.tasks.finishing(activeExecutionID)
+			c.mu.RUnlock()
+			if !live {
+				return nil, "", errUnownedAttempt
+			}
+		}
+	}
+	if state.Task.Status == TaskRunning && activeExecutionID == "" {
+		return nil, "", errors.New("running task has no execution id")
+	}
+
+	cancelled, err := c.queue.store.CancelQueuedTurns(ctx, r.sessionID, string(TaskCancelled), func(item storage.QueuedTurn) json.RawMessage {
+		return mustMarshalEvent(Event{
+			Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,
+			ExecutionID: item.ExecutionID, Status: TaskCancelled, Err: "cancelled because the conversation was edited",
+		})
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if activeExecutionID != "" {
+		accepted, err := c.interruptExecution(ctx, r.sessionID, activeExecutionID)
+		if err != nil {
+			return cancelled, "", err
+		}
+		if !accepted {
+			return cancelled, "", ErrSessionBusy
+		}
+	}
+	return cancelled, activeExecutionID, nil
 }
 
 // CancelQueuedTurn removes one turn that has not started without interrupting
@@ -590,8 +609,9 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 	return TurnSubmission{Status: SubmissionQueued, QueueID: updated.QueueID, ExecutionID: updated.ExecutionID, Position: updated.Position}, cancelledIDs, nil
 }
 
-// WaitTurn returns the durable outcome for an accepted execution. Canceling
-// ctx stops this wait only; it does not interrupt the turn.
+// WaitTurn returns the durable outcome for an accepted execution. A local
+// cleanup failure can accompany a committed result. Canceling ctx stops this
+// wait only and does not interrupt the turn.
 func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (TurnResult, error) {
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {
 		return TurnResult{}, errors.New("session runtime, context, and execution id are required")
@@ -600,9 +620,12 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 		return TurnResult{}, err
 	}
 	hub := r.core.eventHub(r.sessionID)
-	r.core.scheduleQueueDrain(r.sessionID)
+	scheduled := false
 	for {
 		changed := hub.changeChannel()
+		// Read the error before the receipt: a failure published during the
+		// lookup wakes the next iteration after the commit is visible.
+		drainErr := hub.drainError()
 		stored, found, err := r.core.queue.store.TurnResult(ctx, r.sessionID, executionID)
 		if err != nil {
 			return TurnResult{}, err
@@ -619,7 +642,12 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 					return TurnResult{}, ctx.Err()
 				}
 			}
-			return decodeTurnResult(stored)
+			result, err := decodeTurnResult(stored)
+			var cleanup *executionCleanupError
+			if errors.As(hub.drainError(), &cleanup) && cleanup.executionID == executionID {
+				return result, errors.Join(err, cleanup)
+			}
+			return result, err
 		}
 		_, queued, err := r.core.queue.store.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
 		if err != nil {
@@ -638,8 +666,18 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 			}
 			return TurnResult{}, ErrTurnNotFound
 		}
-		if err := hub.drainError(); err != nil {
-			return TurnResult{}, err
+		if drainErr != nil {
+			return TurnResult{}, drainErr
+		}
+		if !scheduled {
+			// Only an explicit operation may restart a failed drain.
+			// A concurrent failure also closes changed, waking this waiter.
+			r.core.mu.Lock()
+			if hub.drainError() == nil {
+				r.core.startQueueDrainLocked(r.sessionID)
+			}
+			r.core.mu.Unlock()
+			scheduled = true
 		}
 		select {
 		case <-changed:

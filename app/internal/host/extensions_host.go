@@ -78,3 +78,14 @@ func (c *Core) notifyCommitted(ctx context.Context, queued storage.QueuedTurn, o
 		Kind: kind, SessionID: queued.SessionID, ExecutionID: queued.ExecutionID, Status: string(outcome.Status),
 	})
 }
+
+func (s *extensionSet) checkTurn(ctx context.Context, sessionID string, state map[string]json.RawMessage) error {
+	for _, scope := range s.turnScopes {
+		if raw, ok := state[scope.Key]; ok {
+			if err := scope.Check(ctx, sessionID, raw); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

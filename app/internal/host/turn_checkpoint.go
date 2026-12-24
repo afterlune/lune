@@ -64,6 +64,7 @@ func (r checkpointReader) PendingToolApprovals(ctx context.Context, sessionID st
 		agentID = state.AgentID
 	}
 	return []storedApproval{{
+		extensions:                  state.Extensions,
 		PermissionMode:              state.PermissionOverride,
 		ID:                          cp.WaitID(),
 		AgentID:                     agentID,
@@ -107,6 +108,7 @@ func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID st
 		id = cp.WaitID()
 	}
 	return []storedExternalWait{{
+		extensions:   state.Extensions,
 		Revision:     cp.Revision,
 		ID:           id,
 		RunID:        state.RunID,

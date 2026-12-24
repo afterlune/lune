@@ -28,7 +28,7 @@ func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recove
 	return c.recoverSessionLocked(ctx, sessionID, opts)
 }
 
-// recoverSessionLocked requires queueMutationMu.
+// recoverSessionLocked requires queue.mutation.
 func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan error, error) {
 	permissionLimit, executionOverride := opts.limit, opts.execution
 	if permissionLimit != "" {
@@ -93,6 +93,10 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, checkpointSettingsVersionError(pending.TaskSettingsVersion)
+	}
+	if err := c.extensions.checkTurn(ctx, sessionID, pending.Extensions); err != nil {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, err
 	}
 	if pending.ModelFailure != nil && time.Now().Before(pending.ModelFailure.RetryNotBefore) {
 		c.mu.Unlock()
@@ -284,27 +288,17 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		for _, wait := range durableWaits {
 			externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
 		}
-		waitEvents := buildWaitEvents(sessionID, "", item.ExecutionID, approvals, externalWaits)
-		var updateErr error
-		if len(waitEvents) > 0 {
-			_, updateErr = c.queue.store.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
-		} else {
-			event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskPaused}
-			if cp.Wait == agentloop.TokenBudgetContinuation {
-				event.BudgetReason = BudgetMaxTokens
-			}
-			updateErr = c.queue.persistPausedTurn(ctx, item, event, cp.State)
+		outcome := runOutcome{
+			Status: TaskPaused, Approvals: approvals, ExternalWaits: externalWaits,
+			extensions: cp.State.Extensions, permissionMode: cp.State.PermissionOverride, noInteractive: cp.State.NoInteractiveDecisions,
 		}
-		if updateErr != nil {
-			return updateErr
+		if cp.Wait == agentloop.TokenBudgetContinuation {
+			outcome.BudgetReason = BudgetMaxTokens
 		}
-		c.publishQueuedStatus(item, TaskPaused)
-		committed(item, runOutcome{Status: TaskPaused, permissionMode: cp.State.PermissionOverride, noInteractive: cp.State.NoInteractiveDecisions})
-		if len(waitEvents) > 1 {
-			for _, extra := range waitEvents[1:] {
-				c.emitWithContext(ctx, extra)
-			}
+		if err := c.commitRunOutcome(ctx, item, outcome); err != nil {
+			return err
 		}
+		committed(item, outcome)
 	}
 	return nil
 }

@@ -12,7 +12,7 @@ import (
 )
 
 func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
-	if outcome.Status == TaskCancelled {
+	if outcome.Status == TaskCancelled && !outcome.rejected {
 		// The worker claimed the parent before any additional inputs arrived.
 		current, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, queued.SessionID, queued.ExecutionID)
 		if err != nil {

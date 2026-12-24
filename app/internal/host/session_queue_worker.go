@@ -10,6 +10,17 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
+// A cleanup failure stops this drain but never changes a durable receipt.
+type executionCleanupError struct {
+	executionID string
+	cause       error
+}
+
+func (e *executionCleanupError) Error() string {
+	return fmt.Sprintf("clean up execution %s: %v", e.executionID, e.cause)
+}
+func (e *executionCleanupError) Unwrap() error { return e.cause }
+
 // Drain ownership changes under Core.mu. The worker stays counted until
 // lease release and rescheduling have finished outside the lock.
 func (q *sessionQueue) isDraining(id string) bool      { return q.draining[id] }
@@ -32,13 +43,15 @@ func (q *sessionQueue) start(sessionID string) bool {
 
 func (c *Core) scheduleQueueDrain(sessionID string) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.startQueueDrainLocked(sessionID)
+}
+
+func (c *Core) startQueueDrainLocked(sessionID string) {
 	if c.closed || c.closing || !c.queue.start(sessionID) {
-		c.mu.Unlock()
 		return
 	}
 	c.eventHub(sessionID).setDrainError(nil)
-
-	c.mu.Unlock()
 	go c.drainQueue(sessionID)
 }
 
@@ -154,14 +167,19 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			}
 		}
 		c.queue.mutation.Lock()
-		c.mu.RLock()
+		c.mu.Lock()
 		if c.closed || c.closing || c.tasks.running(sessionID) {
-			c.mu.RUnlock()
+			c.mu.Unlock()
 			c.queue.mutation.Unlock()
 			return nil
 		}
 		queued, claimed, err := c.queue.store.ClaimNextQueuedTurn(ctx, sessionID)
-		c.mu.RUnlock()
+		var waiter chan error
+		if err == nil && claimed {
+			waiter = c.tasks.beginAttempt(queued.ExecutionID)
+		}
+		entry := c.sessionLocks[sessionID]
+		c.mu.Unlock()
 		c.queue.mutation.Unlock()
 		if err != nil {
 			c.logger.Warn("claim queued turn", "error", err)
@@ -170,41 +188,17 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		if !claimed {
 			return
 		}
-		c.mu.RLock()
-		closing := c.closed || c.closing
-		c.mu.RUnlock()
-		if closing {
-			c.resolveTurnWaiter(queued.ExecutionID, errors.New("core is closing"))
-			return c.queue.store.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
-		}
-		request, decodeErr := decodeStoredTurnRequest(queued.Request)
-		if decodeErr != nil {
-			if persistErr := c.failQueuedTurn(ctx, queued, decodeErr); persistErr != nil {
-				return persistErr
-			}
-			continue
-		}
-		input, err := modelruntime.NewResponseInput(request.Input)
-		if err != nil {
-			if persistErr := c.failQueuedTurn(ctx, queued, err); persistErr != nil {
-				return persistErr
-			}
-			continue
-		}
-		c.mu.Lock()
-		waiter := c.tasks.beginAttempt(queued.ExecutionID)
-		c.mu.Unlock()
-		outcome := c.run(ctx, queued, request, input)
-		if outcome.extensions == nil {
-			outcome.extensions = request.Extensions
-		}
+		outcome := c.runClaimedTurn(ctx, queued)
+		// Cancellation either interrupts this attempt before its outcome is
+		// frozen, or observes its durable receipt and any queued continuation.
+		entry.transition.Lock()
 		interrupted := c.beginTaskFinish(queued.ExecutionID)
-		if interrupted {
+		if interrupted && !outcome.rejected {
 			outcome.Status = TaskCancelled
 			outcome.Response = nil
 		}
 		c.mu.RLock()
-		closing = c.closed || c.closing
+		closing := c.closed || c.closing
 		preserve := c.preserveOnClose
 		c.mu.RUnlock()
 		var persistErr error
@@ -223,8 +217,15 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			}
 			cancel()
 		}
+		entry.transition.Unlock()
 		if committed {
 			c.notifyCommitted(ctx, queued, outcome)
+		}
+		if cleanupErr != nil {
+			cleanupErr = &executionCleanupError{queued.ExecutionID, cleanupErr}
+			// WaitTurn may already see the receipt. Publish the operational
+			// failure before releasing the attempt and waking any joiners.
+			c.eventHub(sessionID).setDrainError(cleanupErr)
 		}
 		c.mu.Lock()
 		if persistErr != nil {
@@ -244,17 +245,33 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		case interrupted:
 			resultErr = context.Canceled
 		}
-		notifyTurnWaiter(waiter, resultErr)
-		if persistErr != nil || closing {
-			return persistErr
-		}
 		if cleanupErr != nil {
-			return fmt.Errorf("clean up execution: %w", cleanupErr)
+			resultErr = errors.Join(resultErr, cleanupErr)
+		}
+		notifyTurnWaiter(waiter, resultErr)
+		if persistErr != nil || cleanupErr != nil || closing {
+			return errors.Join(persistErr, cleanupErr)
 		}
 		if outcome.Status == TaskPaused {
 			return
 		}
 	}
+}
+
+func (c *Core) runClaimedTurn(ctx context.Context, queued storage.QueuedTurn) runOutcome {
+	request, err := decodeStoredTurnRequest(queued.Request)
+	if err != nil {
+		return failedRun(err)
+	}
+	input, err := modelruntime.NewResponseInput(request.Input)
+	if err != nil {
+		return failedRun(err)
+	}
+	outcome := c.run(ctx, queued, request, input)
+	if outcome.extensions == nil {
+		outcome.extensions = request.Extensions
+	}
+	return outcome
 }
 
 func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTurn, outcome *runOutcome) (bool, error) {

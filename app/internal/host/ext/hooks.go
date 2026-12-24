@@ -49,6 +49,16 @@ type BeforeFinalizeHook interface {
 	BeforeFinalize(ctx context.Context, input FinalizeInput) (FinalizeDecision, error)
 }
 
+// TurnScope owns session-bound state in one extension namespace. Check runs
+// before starting work or accepting a reply. On fork, CheckFork may reject
+// an owned turn. Otherwise the binding is removed from the copy.
+// Both checks must be read-only and must not call back into the host.
+type TurnScope struct {
+	Key       string
+	Check     func(context.Context, string, json.RawMessage) error
+	CheckFork func(json.RawMessage) error
+}
+
 // AttemptHook acquires resources for one run or resume. Each returned release
 // runs in reverse order before the queue commits, even on setup failure.
 type AttemptHook func(ctx context.Context, executionID string) (release func(context.Context) error, err error)

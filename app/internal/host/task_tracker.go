@@ -43,15 +43,6 @@ func (t *taskTracker) runDone(id string) <-chan struct{} {
 	return nil
 }
 
-func (t *taskTracker) clearInterrupt(id string) {
-	if x := t.executions[id]; x != nil && !x.finishing {
-		x.interrupted = false
-		if x.done == nil && x.waiter == nil && x.cancel == nil {
-			delete(t.executions, id)
-		}
-	}
-}
-
 func (t *taskTracker) anyRunning() bool {
 	for _, state := range t.bySession {
 		if state.Status == TaskRunning {
@@ -234,8 +225,10 @@ func (t *taskTracker) interruptRunning(sessionID, id string) (context.CancelFunc
 		return nil, false
 	}
 	x := t.executions[id]
-	if x == nil || x.cancel == nil || x.finishing {
-		return nil, true
+	// Between run returning and beginFinish, cancellation can still win
+	// even though there is no longer a context to cancel.
+	if x == nil || x.finishing || x.cancel == nil && x.done == nil {
+		return nil, false
 	}
 	x.interrupted = true
 	return x.cancel, true

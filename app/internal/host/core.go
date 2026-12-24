@@ -96,6 +96,8 @@ type Config struct {
 	BeforeFinalizeHooks []ext.BeforeFinalizeHook
 	// CompletionHooks prepare transactional document updates for committed turns.
 	CompletionHooks []CompletionHook
+	// TurnScopes validate session-bound state at execution and fork boundaries.
+	TurnScopes []ext.TurnScope
 	// AttemptHooks own resources whose lifetime is one run or resume.
 	AttemptHooks []ext.AttemptHook
 	// TurnObservers are notified of a pause or finish only after commit.

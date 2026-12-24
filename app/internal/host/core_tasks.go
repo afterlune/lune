@@ -134,6 +134,9 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	if !found {
 		return fmt.Errorf("approval request %q is no longer pending in this session", id)
 	}
+	if err := c.extensions.checkTurn(ctx, sessionID, target.extensions); err != nil {
+		return err
+	}
 	var mutate func(json.RawMessage) (json.RawMessage, error)
 	if decision == publictool.ApprovalAllowSession && target.RequireExplicitConfirmation {
 		return errors.New("explicit confirmation requires allow once or deny")

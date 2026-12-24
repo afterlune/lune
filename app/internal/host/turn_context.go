@@ -77,6 +77,7 @@ func (r *turnContext) ContextKey() string {
 
 // storedApproval describes a durable tool approval wait captured in a checkpoint.
 type storedApproval struct {
+	extensions                  map[string]json.RawMessage
 	PermissionMode              string
 	ID                          string
 	AgentID                     string
@@ -95,6 +96,7 @@ type storedApproval struct {
 // storedExternalWait describes a durable external tool suspension wait
 // captured in a checkpoint.
 type storedExternalWait struct {
+	extensions   map[string]json.RawMessage
 	Revision     uint64
 	ID           string
 	RunID        string

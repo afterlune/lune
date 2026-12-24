@@ -258,6 +258,11 @@ func (g *Goal) budgetReached() bool {
 	return g.TokenBudget != nil && g.TokensUsed >= *g.TokenBudget
 }
 
+func (g *Goal) stopAtBudget() {
+	g.Status = StatusBudgetLimited
+	g.StopReason = "goal token budget reached"
+}
+
 // Resume activates a goal only after the user has made budget available.
 func (m *Manager) Resume(ctx context.Context, sessionID string, opts ...ResumeOptions) (*Goal, error) {
 	if m == nil || m.store == nil || sessionID == "" {
@@ -303,7 +308,9 @@ func (m *Manager) SetBudget(ctx context.Context, sessionID string, budget *int64
 			return nil, errors.New("no goal configured")
 		}
 		cur.TokenBudget = budgetCopy
-		if cur.Status == StatusBudgetLimited && !cur.budgetReached() {
+		if cur.Status == StatusActive && cur.budgetReached() {
+			cur.stopAtBudget()
+		} else if cur.Status == StatusBudgetLimited && !cur.budgetReached() {
 			cur.Status = StatusPaused
 			cur.StopReason = "budget available; resume to continue"
 		}

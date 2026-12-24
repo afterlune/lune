@@ -45,7 +45,9 @@ func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) 
 }
 
 type sessionLockEntry struct {
-	recovery       sync.Mutex
+	// Serializes completion, takeover and cancellation for this session.
+	// When both locks are needed, take queue.mutation before transition.
+	transition     sync.Mutex
 	lock           sessionLeaseHandle
 	runtimeRefs    int
 	operationRefs  int
@@ -300,13 +302,16 @@ func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, openin
 	c.mu.RLock()
 	entry := c.sessionLocks[sessionID]
 	c.mu.RUnlock()
-	if err := lockContext(ctx, &entry.recovery); err != nil {
+	if entry == nil {
+		return errors.New("session runtime is closed")
+	}
+	if err := lockContext(ctx, &entry.transition); err != nil {
 		return err
 	}
-	// An observer may reopen the session. Never call it under the recovery lock.
+	// An observer may reopen the session. Never call it under the transition lock.
 	var committed []func()
 	defer func() {
-		entry.recovery.Unlock()
+		entry.transition.Unlock()
 		for _, notify := range committed {
 			notify()
 		}
