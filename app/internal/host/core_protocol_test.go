@@ -70,3 +70,20 @@ func TestRuntimeRegistersProtocolAndRejectsInvalidReload(t *testing.T) {
 		t.Fatalf("reloaded profiles: %#v", models)
 	}
 }
+
+func TestRejectTypedNilModel(t *testing.T) {
+	var missing *hostProvider
+	project := runtime.DefaultProjectConfig()
+	project.Models = model.Config{DefaultProfile: "main", Profiles: map[string]model.ModelProfile{"main": {Provider: "host", Model: "mock"}}, Providers: map[string]model.ProviderConfig{"host": {Protocol: "mock"}}}
+	cfg := runtime.Config{Workspace: t.TempDir(), ProjectConfig: &project}
+	cfg.ProtocolAdapters = []model.ProtocolAdapter{{Protocol: "mock", NewProvider: func(string, model.ProviderConfig) (model.Provider, error) { return missing, nil }}}
+	for _, override := range []bool{false, true} {
+		if override {
+			cfg.ModelProviders = map[string]model.Provider{"host": missing}
+		}
+		if c, err := runtime.New(cfg); err == nil {
+			c.Close(t.Context())
+			t.Errorf("accepted nil model (override=%v)", override)
+		}
+	}
+}

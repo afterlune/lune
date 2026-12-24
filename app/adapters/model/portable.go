@@ -17,11 +17,17 @@ import (
 // MaxOutputTokens is required for Anthropic Messages. Enable media only when
 // both the endpoint and the selected model support it.
 type Options struct {
-	Protocol, Model, BaseURL                                    string
-	APIKey                                                      string `json:"-"`
-	MaxOutputTokens                                             int64
-	SupportsInputImages, SupportsInputAudio, SupportsInputVideo bool
-	Stream                                                      bool
+	// Protocol is responses, chat-completions, anthropic-messages or gemini-native.
+	Protocol            string
+	Model               string
+	BaseURL             string
+	APIKey              string `json:"-"`
+	MaxOutputTokens     int64
+	SupportsInputImages bool
+	SupportsInputAudio  bool
+	SupportsInputVideo  bool
+	// Stream forwards text deltas to the session while waiting for a complete reply.
+	Stream bool
 }
 
 // New constructs a portable model with explicit credentials. It never reads
@@ -30,8 +36,18 @@ func New(opts Options) (lune.Model, error) {
 	if strings.TrimSpace(opts.APIKey) == "" {
 		return nil, errors.New("an explicit API key is required")
 	}
-	profile := model.ModelProfile{Provider: opts.Protocol, Model: opts.Model, MaxOutputTokens: opts.MaxOutputTokens, SupportsInputImages: opts.SupportsInputImages, SupportsInputAudio: opts.SupportsInputAudio, SupportsInputVideo: opts.SupportsInputVideo}
-	cfg := modelruntime.Config{DefaultModel: "default", Models: map[string]model.ModelProfile{"default": profile}, Providers: map[string]modelruntime.ProviderConfig{opts.Protocol: {Protocol: opts.Protocol, BaseURL: opts.BaseURL, APIKey: opts.APIKey}}}
+	profile := model.ModelProfile{
+		Provider: opts.Protocol, Model: opts.Model, MaxOutputTokens: opts.MaxOutputTokens,
+		SupportsInputImages: opts.SupportsInputImages,
+		SupportsInputAudio:  opts.SupportsInputAudio,
+		SupportsInputVideo:  opts.SupportsInputVideo,
+	}
+	cfg := modelruntime.Config{
+		DefaultModel: "default", Models: map[string]model.ModelProfile{"default": profile},
+		Providers: map[string]modelruntime.ProviderConfig{
+			opts.Protocol: {Protocol: opts.Protocol, BaseURL: opts.BaseURL, APIKey: opts.APIKey},
+		},
+	}
 	catalog, err := modelruntime.NewProviderCatalogWithHostProviders(cfg, nil, Adapters())
 	if err != nil {
 		return nil, err

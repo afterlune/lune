@@ -205,9 +205,14 @@ func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id stri
 			if err != nil {
 				return change, err
 			}
-			change.Event = mustMarshalEvent(Event{RequestID: record.RequestID, RequestAttempt: record.RequestAttempt, RequestChanges: record.RequestChanges, Kind: EventUsage, SessionID: id, TaskID: record.TaskID, ExecutionID: record.ExecutionID, Usage: record.Usage,
-				AgentID: record.AgentID, UsagePurpose: record.Purpose, ModelProfile: record.ModelProfile, Provider: record.Provider, Model: record.Model, ContextWindow: record.ContextWindow, EstimatedInputTokens: record.EstimatedInputTokens,
-				RequestDurationMs: record.Timing.RequestDurationMs, Timing: record.Timing, Speed: speed})
+			change.Event = mustMarshalEvent(Event{
+				Kind: EventUsage, SessionID: id, TaskID: record.TaskID, ExecutionID: record.ExecutionID,
+				RequestID: record.RequestID, RequestAttempt: record.RequestAttempt, RequestChanges: record.RequestChanges,
+				AgentID: record.AgentID, ModelProfile: record.ModelProfile, Provider: record.Provider, Model: record.Model,
+				Usage: record.Usage, UsagePurpose: record.Purpose, ContextWindow: record.ContextWindow,
+				EstimatedInputTokens: record.EstimatedInputTokens, RequestDurationMs: record.Timing.RequestDurationMs,
+				Timing: record.Timing, Speed: speed,
+			})
 			return change, nil
 		}}
 	if err := store.CommitUsage(ctx, id, workspace, write); err != nil {

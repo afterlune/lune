@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/afterlune/lune/app/internal/host/ext"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
@@ -73,7 +74,7 @@ func HostOverrideToolRegistrations(registrations []publictool.Registration) ([]T
 func hostToolRegistrations(registrations []publictool.Registration, override bool) ([]ToolRegistration, error) {
 	converted := make([]ToolRegistration, 0, len(registrations))
 	for _, registration := range registrations {
-		if registration.Tool == nil {
+		if ext.IsNil(registration.Tool) {
 			return nil, fmt.Errorf("%w: tool is nil", publictool.ErrInvalidTool)
 		}
 		definition := registration.Tool.Definition()

@@ -323,7 +323,13 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 	if trace.ID == "" {
 		trace.ID = rand.Text()
 	}
-	record := UsageRecord{TaskID: state.TaskID, RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, ExecutionID: state.ExecutionID, AgentID: agentID, ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose, ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens), Timing: measured}
+	record := UsageRecord{
+		TaskID: state.TaskID, ExecutionID: state.ExecutionID, AgentID: agentID,
+		RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes,
+		ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose,
+		ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens),
+		Timing: measured,
+	}
 	// Retry only the idempotent usage transaction, never the provider request.
 	if _, err := saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record); err != nil {
 		if _, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record); err != nil {

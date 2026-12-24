@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/afterlune/lune/app/internal/host/ext"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -61,7 +62,7 @@ func loadForRuntime(supplied *publicmodel.Config, hostProviders map[string]publi
 		loaded.Models.Providers = make(map[string]publicmodel.ProviderConfig)
 	}
 	for name, provider := range hostProviders {
-		if provider == nil || name == "" || provider.Name() != name {
+		if ext.IsNil(provider) || name == "" || provider.Name() != name {
 			return Config{}, fmt.Errorf("host model provider %q has an invalid name", name)
 		}
 		if _, ok := loaded.Models.Providers[name]; !ok {

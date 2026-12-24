@@ -9,6 +9,7 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -30,7 +31,7 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]mod
 		config.Providers = make(map[string]ProviderConfig)
 	}
 	for name, provider := range overrides {
-		if provider == nil || provider.Name() != name {
+		if ext.IsNil(provider) || provider.Name() != name {
 			return nil, fmt.Errorf("provider override for %q has an invalid name", name)
 		}
 		if _, exists := config.Providers[name]; !exists {
@@ -87,7 +88,7 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]mod
 		if err != nil {
 			return nil, fmt.Errorf("initialize provider %q: %w", name, err)
 		}
-		if provider == nil || provider.Name() != name {
+		if ext.IsNil(provider) || provider.Name() != name {
 			return nil, fmt.Errorf("protocol factory returned an invalid provider for %q", name)
 		}
 		if adapter.Capabilities.ServerCompaction {
