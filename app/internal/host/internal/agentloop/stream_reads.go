@@ -186,10 +186,8 @@ func (r *readStream) readPrefix(ctx context.Context, jobs <-chan model.OutputFun
 		if !a.canBatchParallelCall(ctx, state, a.permissionMode(state), call, id) {
 			break
 		}
-		if load := a.options.ProjectInstructionsForTool; load != nil {
-			additions, err := load(toolCtx, state, call)
-			var changed bool
-			state.ProjectInstructions, changed = mergeProjectInstructions(state.ProjectInstructions, additions)
+		if a.options.ProjectInstructionsForTool != nil {
+			changed, err := a.checkToolInstructions(toolCtx, &state, call)
 			if err != nil || changed {
 				break
 			}

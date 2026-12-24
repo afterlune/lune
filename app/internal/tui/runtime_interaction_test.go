@@ -840,3 +840,36 @@ func TestLateTurnResultPreservesNextTurnStream(t *testing.T) {
 		t.Fatalf("old output misplaced or borrowed duration: %+v", m.entries)
 	}
 }
+
+func TestSkippedToolOrderAndReplay(t *testing.T) {
+	m := newTUIModel(nil, nil, "skip")
+	m.run.running = true
+	m.run.appendStreamDelta("before")
+	skip := core.ToolCall{ID: "g", Name: "glob", Skipped: true, Arguments: json.RawMessage(`{"pattern":"**/*"}`), Details: &publictool.ExecutionDetails{Output: "workspace scan limit reached"}}
+	send := func(kind core.EventKind, call core.ToolCall) {
+		mod, _ := m.handleRuntimeEvent(core.Event{Kind: kind, Tool: call})
+		m = mod.(*tuiModel)
+	}
+	send(core.EventToolDetails, skip)
+	skip.Arguments = nil
+	skip.Details = nil
+	send(core.EventToolSkipped, skip)
+	m.run.appendStreamDelta("retry")
+	cmd := core.ToolCall{ID: "c", Name: "command", Started: true, Arguments: json.RawMessage(`{"command":"ls -la"}`)}
+	send(core.EventToolDetails, cmd)
+	cmd.Arguments = nil
+	send(core.EventToolStarted, cmd)
+	if len(m.entries) != 4 || m.entries[0].Text != "before" || m.entries[2].Text != "retry" || m.entries[3].ToolCallID != "c" {
+		t.Fatalf("wrong entry order: %+v", m.entries)
+	}
+	history := transcriptFromHistory(json.RawMessage(`[{"type":"function_call","name":"glob","call_id":"g","arguments":{"pattern":"**/*"}},{"type":"function_call","name":"command","call_id":"c","arguments":{}},{"type":"function_call_output","call_id":"g","status":"skipped","output":"workspace scan limit reached"},{"type":"function_call_output","call_id":"unknown","status":"skipped","output":"unrelated"}]`))
+	if len(history) != 2 || history[1].ToolSkipped || history[1].ToolOutput != "" {
+		t.Fatalf("history=%+v", history)
+	}
+	for _, e := range []TranscriptEntry{m.entries[1], history[0]} {
+		line := ansi.Strip(renderRoundChildEntry(e, 120))
+		if e.ToolRunning || !e.ToolSkipped || !strings.Contains(line, "Skipped glob **/* · workspace scan limit reached") || isCompactExploreStep(e) || summarizeToolRound([]TranscriptEntry{e}) != "Skipped 1 call" {
+			t.Fatalf("entry=%+v line=%q", e, line)
+		}
+	}
+}

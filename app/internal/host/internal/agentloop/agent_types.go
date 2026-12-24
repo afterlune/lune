@@ -86,6 +86,7 @@ type AgentOptions struct {
 	DurableApproval            bool
 	CustomInstructionProvider  bool
 	ProjectInstructionsForTask func(context.Context, State) ([]ProjectInstruction, error)
+	OnToolSkipped              func(context.Context, State, model.OutputFunctionCall, string)
 	ProjectInstructionsForTool func(context.Context, State, model.OutputFunctionCall) ([]ProjectInstruction, error)
 	// ToolVisible filters registered tools for each model request.
 	ToolVisible           func(string) bool

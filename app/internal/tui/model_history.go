@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/assistanttext"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	tuiMarkdown "github.com/afterlune/lune/app/internal/tui/markdown"
 )
@@ -23,6 +24,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 	var entries []TranscriptEntry
 	for i, item := range items {
 		var value struct {
+			Status    string          `json:"status"`
 			Type      string          `json:"type"`
 			Role      string          `json:"role"`
 			Name      string          `json:"name"`
@@ -111,23 +113,21 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 			})
 		case "function_call_output", "custom_tool_call_output":
 			outText := extractToolOutputString(value.Output)
-			found := false
-			if value.CallID != "" {
-				for j := len(entries) - 1; j >= 0; j-- {
-					if entries[j].Kind == KindTool && entries[j].ToolCallID == value.CallID {
-						applyHistoricalToolOutput(&entries[j], outText)
-						found = true
-						break
-					}
+			for j := len(entries) - 1; j >= 0; j-- {
+				entry := &entries[j]
+				if entry.Kind != KindTool {
+					continue
 				}
-			}
-			if !found && len(entries) > 0 {
-				for j := len(entries) - 1; j >= 0; j-- {
-					if entries[j].Kind == KindTool && entries[j].ToolOutput == "" {
-						applyHistoricalToolOutput(&entries[j], outText)
-						break
-					}
+				if value.CallID != "" && entry.ToolCallID != value.CallID || value.CallID == "" && entry.ToolOutput != "" {
+					continue
 				}
+				if value.Status == publicmodel.ToolCallSkipped {
+					entry.ToolSkipped = true
+					entry.ToolOutput = outText
+				} else {
+					applyHistoricalToolOutput(entry, outText)
+				}
+				break
 			}
 		}
 	}

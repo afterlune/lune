@@ -253,10 +253,45 @@ func TestExplorationToolsDoNotFollowSymlinksOutsideWorkspace(t *testing.T) {
 
 func TestGlobAndGrepMarkScanLimit(t *testing.T) {
 	root := t.TempDir()
-	for i := 0; i < maxWalkEntries+1; i++ {
-		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%05d.txt", i)), []byte("needle\n"), 0o600); err != nil {
+	for _, dir := range []string{"huge", "src/nested"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, file := range []string{"src/a.go", "src/nested/c.go"} {
+		if err := os.WriteFile(filepath.Join(root, file), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < maxWalkEntries+1; i++ {
+		if err := os.WriteFile(filepath.Join(root, "huge", fmt.Sprintf("file-%05d.txt", i)), []byte("needle\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg, err := NewDefaultRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	for _, tc := range []struct{ args, dirs string }{
+		{`{"pattern":"*"}`, "huge,src"},
+		{`{"pattern":"src/*.go"}`, "src"},
+		{`{"pattern":"src/**/*.go"}`, "src,src/nested"},
+		{`{"path":"src","pattern":"**/*.go","offset":1,"limit":1}`, "src/nested"},
+		{`{"pattern":"*","limit":1}`, "huge"},
+	} {
+		raw := json.RawMessage(tc.args)
+		dirs, _, err := reg.InstructionDirectoriesForCall(t.Context(), "glob", raw)
+		if err != nil || strings.Join(dirs, ",") != tc.dirs {
+			t.Fatalf("%s dirs=%v err=%v", tc.args, dirs, err)
+		}
+		result := (GlobTool{Workspace: root}).Run(t.Context(), raw)
+		if result.Err != nil || strings.Contains(result.Output, "scan limit") || strings.Contains(result.Output, "nested/c.go") != strings.Contains(tc.dirs, "nested") {
+			t.Fatalf("%s result=%#v", tc.args, result)
+		}
+	}
+	if _, _, err := reg.InstructionDirectoriesForCall(t.Context(), "glob", json.RawMessage(`{"pattern":"**/*.go"}`)); !errors.Is(err, errWalkLimit) {
+		t.Fatalf("recursive glob check: %v", err)
 	}
 	glob := (GlobTool{Workspace: root}).Run(context.Background(), json.RawMessage(`{"pattern":"**/*.go"}`))
 	if glob.Err != nil || !strings.Contains(glob.Output, "[scan limit reached") {

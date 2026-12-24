@@ -27,6 +27,13 @@ func initialState(history, transcript, input *model.ResponseInput) (State, error
 		return State{}, fmt.Errorf("decode transcript: %w", err)
 	}
 	previous = append(previous, items...)
+	// A transcript can seed model context after a profile switch.
+	for i, item := range previous {
+		if out, ok := item.(model.InputFunctionCallOutput); ok && out.Status == model.ToolCallSkipped {
+			out.Status = ""
+			previous[i] = out
+		}
+	}
 	transcriptItems = append(transcriptItems, items...)
 	return State{
 		ContextState: ContextState{History: *model.NewResponseInputItems(previous...),

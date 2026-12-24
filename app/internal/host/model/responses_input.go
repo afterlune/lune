@@ -122,6 +122,8 @@ func (v InputFunctionCall) MarshalJSON() ([]byte, error) {
 	return marshalTagged("function_call", plain(v))
 }
 
+const ToolCallSkipped = "skipped"
+
 type InputFunctionCallOutput struct {
 	ID     string     `json:"id,omitempty"`
 	Status string     `json:"status,omitempty"`

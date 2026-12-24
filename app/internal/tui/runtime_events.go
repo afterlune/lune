@@ -32,7 +32,7 @@ func (m *tuiModel) handleRuntimeEvent(event core.Event) (tea.Model, tea.Cmd) {
 // interaction cards come from the snapshot and Core state instead.
 func replaySafeDuringRestore(kind core.EventKind) bool {
 	switch kind {
-	case core.EventToolStarted, core.EventToolDetails, core.EventToolFinished,
+	case core.EventToolSkipped, core.EventToolStarted, core.EventToolDetails, core.EventToolFinished,
 		core.EventAgentStarted, core.EventAgentFinished, core.EventRuntimeStreamFailed:
 		return true
 	}
@@ -137,7 +137,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			}
 		}
 		return m, nil
-	case core.EventToolStarted, core.EventToolDetails, core.EventToolFinished:
+	case core.EventToolSkipped, core.EventToolStarted, core.EventToolDetails, core.EventToolFinished:
 		if (event.AgentID == "" || event.AgentID == "lead") && m.run.running && !m.run.restoringSession {
 			m.view.animateTools = true
 		}
@@ -370,9 +370,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			m.view.invalidateLive()
 		}
 		m.recordAgentToolStarted("lead", event.Tool.Name)
-		m.flushReasoningEntry()
-		m.flushStreamTextEntry()
-		m.run.thinking = false
 
 		rawArgs := string(event.Tool.Arguments)
 		cmdText := formatToolSummary(event.Tool.Name, rawArgs, m.workspace)
@@ -441,6 +438,9 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 				}
 			}
 		}
+		m.flushReasoningEntry()
+		m.flushStreamTextEntry()
+		m.run.thinking = false
 		entry := TranscriptEntry{
 			ID:             callID,
 			ExecutionID:    event.ExecutionID,
@@ -462,7 +462,8 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.entries = append(m.entries, entry)
 		m.view.invalidateContent()
 
-	case core.EventToolDetails:
+	case core.EventToolDetails, core.EventToolSkipped:
+		skipped := event.Tool.Skipped || event.Kind == core.EventToolSkipped
 		if strings.EqualFold(event.Tool.Name, "select_tool_category") {
 			return m, nil
 		}
@@ -507,7 +508,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			cmdText = cmdOverride
 		}
 		hasSummary := hasToolSummaryArguments(event.Tool.Name, rawArgs, cmdText)
-		if !hasSummary && cmdOverride == "" && event.Tool.Details == nil && event.CommandExitCode == nil {
+		if !skipped && !hasSummary && cmdOverride == "" && event.Tool.Details == nil && event.CommandExitCode == nil {
 			return m, nil
 		}
 
@@ -541,7 +542,10 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			if event.CommandExitCode != nil {
 				m.entries[i].ToolExitCode = event.CommandExitCode
 			}
-			if event.Tool.Started {
+			if skipped {
+				m.entries[i].ToolSkipped = true
+				m.entries[i].ToolRunning = false
+			} else if event.Tool.Started {
 				m.entries[i].ToolRunning = true
 				if m.entries[i].ToolStartedAt.IsZero() {
 					m.entries[i].ToolStartedAt = time.Now()
@@ -556,8 +560,12 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			found = true
 			break
 		}
-		if !found {
+		if !found && !m.run.restoringSession {
+			m.flushReasoningEntry()
+			m.flushStreamTextEntry()
+			m.run.thinking = false
 			entry := TranscriptEntry{
+				ToolSkipped:    skipped,
 				ID:             targetID,
 				ExecutionID:    event.ExecutionID,
 				Kind:           KindTool,

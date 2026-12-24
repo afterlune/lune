@@ -40,10 +40,6 @@ func entryKind(entry fs.DirEntry) string {
 
 var errWalkLimit = errors.New("workspace scan limit reached")
 
-func walkWorkspace(ctx context.Context, root *os.Root, visit func(string, fs.DirEntry) error) error {
-	return walkWorkspaceFrom(ctx, root.FS(), ".", visit)
-}
-
 func walkWorkspaceFrom(ctx context.Context, filesystem fs.FS, start string, visit func(string, fs.DirEntry) error) error {
 	return walkWorkspaceFromFiltered(ctx, filesystem, start, nil, visit)
 }

@@ -11,8 +11,6 @@ import (
 	"strings"
 )
 
-const maxWorkspaceInstructionGlobMatches = 500
-
 var errWorkspacePathEscapesRoot = errors.New("workspace path escapes the root")
 
 // ReadWorkspaceFile reads a bounded regular file through the registry's
@@ -173,16 +171,7 @@ func (r *Toolset) WorkspaceInstructionDirectories(ctx context.Context, relativeP
 	return directories, nil
 }
 
-// WorkspaceGlobDirectories returns the directories of matching paths for
-// project-instruction lookup, with bounded result and walk limits.
-func (r *Toolset) WorkspaceGlobDirectories(ctx context.Context, rawPattern string) ([]string, error) {
-	if r == nil || ctx == nil {
-		return nil, errors.New("tool registry and context are required")
-	}
-	pattern, err := parseGlobPattern(rawPattern)
-	if err != nil {
-		return nil, err
-	}
+func (r *Toolset) workspaceGlobDirectories(ctx context.Context, base string, pattern []string, page pageRequest) ([]string, error) {
 	root, release, err := r.pinnedWorkspaceRoot()
 	if err != nil {
 		return nil, err
@@ -190,12 +179,7 @@ func (r *Toolset) WorkspaceGlobDirectories(ctx context.Context, rawPattern strin
 	defer release()
 	var directories []string
 	seen := make(map[string]struct{})
-	matches := 0
-	err = walkWorkspace(ctx, root, func(name string, entry fs.DirEntry) error {
-		if name == "." || !globMatches(pattern, filepath.ToSlash(name)) {
-			return nil
-		}
-		matches++
+	result, limited := scanGlobPage(ctx, root.FS(), filepath.ToSlash(base), "", pattern, page, func(name string, entry fs.DirEntry) {
 		directory := name
 		if !entry.IsDir() {
 			directory = filepath.Dir(name)
@@ -205,19 +189,12 @@ func (r *Toolset) WorkspaceGlobDirectories(ctx context.Context, rawPattern strin
 			seen[directory] = struct{}{}
 			directories = append(directories, directory)
 		}
-		if matches >= maxWorkspaceInstructionGlobMatches {
-			return errStopWalk
-		}
-		return nil
 	})
-	if errors.Is(err, errStopWalk) {
-		err = nil
+	if result.Err != nil {
+		return nil, result.Err
 	}
-	if errors.Is(err, errWalkLimit) {
-		return nil, fmt.Errorf("workspace scan limit reached while resolving glob project instructions")
-	}
-	if err != nil {
-		return nil, err
+	if limited {
+		return nil, errWalkLimit
 	}
 	return directories, nil
 }

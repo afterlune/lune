@@ -61,39 +61,39 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 	if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
 		return StepResult{}, errors.New("pending tool-call index is out of range")
 	}
-	// A streamed prefix has already passed per-path instruction checks. Commit
-	// it before checking remaining calls, whose paths can introduce new rules.
-	for state.PendingIndex < len(state.PendingCalls) {
-		cached, ok := state.PendingBatchOutputs[state.PendingIndex]
-		if !ok || state.ApprovalDecision != "" {
-			break
-		}
-		delete(state.PendingBatchOutputs, state.PendingIndex)
-		state = a.appendToolOutput(state, cached)
+	if state.ApprovalDecision == "" {
+		state = a.consumeCachedOutputs(ctx, state)
 	}
 	if state.PendingIndex == len(state.PendingCalls) {
 		return a.observeBatch(ctx, state)
 	}
 	if a.options.ProjectInstructionsForTool != nil {
-		working := state
-		newInstructions := false
-		var loadErr error
-		for _, pending := range state.PendingCalls[state.PendingIndex:] {
-			additions, err := a.options.ProjectInstructionsForTool(ctx, working, pending)
-			if err != nil {
-				loadErr = err
-				break
+		changed := false
+		for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
+			if _, cached := state.PendingBatchOutputs[i]; cached {
+				continue
 			}
-			var added bool
-			working.ProjectInstructions, added = mergeProjectInstructions(working.ProjectInstructions, additions)
-			newInstructions = newInstructions || added
+			call := state.PendingCalls[i]
+			toolCtx := a.buildBusinessToolContext(ctx, state, toolInvocationID(state, i, call))
+			added, err := a.checkToolInstructions(toolCtx, &state, call)
+			if ctx.Err() != nil {
+				return StepResult{}, ctx.Err()
+			}
+			if err != nil {
+				state.skipCall(i, err.Error()+" (tool skipped during project instruction check)")
+				continue
+			}
+			changed = changed || added
 		}
-		state.ProjectInstructions = working.ProjectInstructions
-		if loadErr != nil {
-			return a.replyWithoutToolCalls(ctx, state, "Remaining calls were skipped because project instructions could not be loaded: "+loadErr.Error())
+		if changed {
+			for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
+				if _, cached := state.PendingBatchOutputs[i]; !cached {
+					state.skipCall(i, "New project instructions were loaded. Remaining calls were skipped. Reconsider the requested actions under the project instructions, then retry any tools that are still needed.")
+				}
+			}
 		}
-		if newInstructions {
-			return a.replyWithoutToolCalls(ctx, state, "New project instructions were loaded. Remaining calls were skipped. Reconsider the requested actions under the project instructions, then retry any tools that are still needed.")
+		if _, cached := state.PendingBatchOutputs[state.PendingIndex]; cached {
+			return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
 		}
 	}
 	call := state.PendingCalls[state.PendingIndex]
@@ -292,31 +292,30 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 	if limit < 2 {
 		return StepResult{}, false, nil
 	}
-	batchState := state
-	batchStart := batchState.PendingIndex
-	candidates := batchState.PendingCalls[batchStart:]
-	if _, cached0 := state.PendingBatchOutputs[batchStart]; cached0 {
-		return StepResult{}, false, nil
-	}
-	if _, cached1 := state.PendingBatchOutputs[batchStart+1]; cached1 {
-		return StepResult{}, false, nil
-	}
-	if !a.canBatchParallelCall(ctx, batchState, mode, candidates[0], toolInvocationID(batchState, batchStart, candidates[0])) ||
-		!a.canBatchParallelCall(ctx, batchState, mode, candidates[1], toolInvocationID(batchState, batchStart+1, candidates[1])) {
-		return StepResult{}, false, nil
-	}
-
-	slots := lune.Dispatch(ctx, len(candidates), limit, func(i int) bool {
-		if i < 2 {
-			return true
+	// Keep original indices for invocation IDs and checkpoint recovery. A
+	// preflight skip between independent calls does not serialize them.
+	var indices []int
+	for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
+		if cached, ok := state.PendingBatchOutputs[i]; ok {
+			if cached.Status == model.ToolCallSkipped {
+				continue
+			}
+			break
 		}
-		if _, cached := batchState.PendingBatchOutputs[batchStart+i]; cached {
-			return false
-		}
-		return a.canBatchParallelCall(ctx, batchState, mode, candidates[i], toolInvocationID(batchState, batchStart+i, candidates[i]))
-	}, func(i int) (model.InputFunctionCallOutput, error) {
-		call := candidates[i]
-		return a.executeBusinessTool(ctx, batchState, call, toolInvocationID(batchState, batchStart+i, call))
+		indices = append(indices, i)
+	}
+	eligible := func(i int) bool {
+		index := indices[i]
+		call := state.PendingCalls[index]
+		return a.canBatchParallelCall(ctx, state, mode, call, toolInvocationID(state, index, call))
+	}
+	if len(indices) < 2 || !eligible(0) || !eligible(1) {
+		return StepResult{}, false, nil
+	}
+	slots := lune.Dispatch(ctx, len(indices), limit, func(i int) bool { return i < 2 || eligible(i) }, func(i int) (model.InputFunctionCallOutput, error) {
+		index := indices[i]
+		call := state.PendingCalls[index]
+		return a.executeBusinessTool(ctx, state, call, toolInvocationID(state, index, call))
 	})
 	if err := ctx.Err(); err != nil {
 		return StepResult{}, true, err
@@ -324,10 +323,11 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 	for committed, slot := range slots {
 		if slot.Err == nil {
 			state = a.appendToolOutput(state, slot.Output)
+			state = a.consumeCachedOutputs(ctx, state)
 			continue
 		}
 		err := slot.Err
-		failedCall := candidates[committed]
+		failedCall := state.PendingCalls[indices[committed]]
 		for j := committed + 1; j < len(slots); j++ {
 			if slots[j].Err != nil {
 				continue
@@ -335,7 +335,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 			if state.PendingBatchOutputs == nil {
 				state.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
 			}
-			state.PendingBatchOutputs[batchStart+j] = slots[j].Output
+			state.PendingBatchOutputs[indices[j]] = slots[j].Output
 		}
 		transition, nextErr := a.handleToolError(ctx, state, failedCall, err)
 		return transition, true, nextErr
@@ -377,14 +377,36 @@ func (a *Agent) handleToolError(ctx context.Context, state State, call model.Out
 	return StepResult{}, err
 }
 
-func (a *Agent) replyWithoutToolCalls(ctx context.Context, state State, message string) (StepResult, error) {
-	for index := state.PendingIndex; index < len(state.PendingCalls); index++ {
-		call := state.PendingCalls[index]
-		state = a.appendToolOutput(state, model.InputFunctionCallOutput{
-			CallID: call.CallID, Output: model.NewToolOutputText(message),
-		})
+func (a *Agent) checkToolInstructions(ctx context.Context, state *State, call model.OutputFunctionCall) (bool, error) {
+	additions, err := a.options.ProjectInstructionsForTool(ctx, *state, call)
+	if err != nil {
+		return false, err
 	}
-	return a.observeBatch(ctx, state)
+	var added bool
+	state.ProjectInstructions, added = mergeProjectInstructions(state.ProjectInstructions, additions)
+	return added, nil
+}
+
+func (s *State) skipCall(i int, reason string) {
+	if s.PendingBatchOutputs == nil {
+		s.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
+	}
+	s.PendingBatchOutputs[i] = model.InputFunctionCallOutput{CallID: s.PendingCalls[i].CallID, Status: model.ToolCallSkipped, Output: model.NewToolOutputText(reason)}
+}
+
+func (a *Agent) consumeCachedOutputs(ctx context.Context, state State) State {
+	for state.PendingIndex < len(state.PendingCalls) {
+		output, ok := state.PendingBatchOutputs[state.PendingIndex]
+		if !ok {
+			break
+		}
+		delete(state.PendingBatchOutputs, state.PendingIndex)
+		if output.Status == model.ToolCallSkipped && a.options.OnToolSkipped != nil && output.Output.Text != nil {
+			a.options.OnToolSkipped(ctx, state, state.PendingCalls[state.PendingIndex], *output.Output.Text)
+		}
+		state = a.appendToolOutput(state, output)
+	}
+	return state
 }
 
 func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCall, suspendErr *publictool.SuspendError) StepResult {
@@ -500,11 +522,16 @@ func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutp
 			output.Output = model.NewToolOutputText("Error: " + err.Error() + "; request fewer or smaller media files")
 		}
 	}
-	a.observeRead(&state, output)
+	if output.Status != model.ToolCallSkipped {
+		a.observeRead(&state, output)
+	}
 	transcriptOnly := output.TranscriptOnly
 	output.TranscriptOnly = nil
-	state.History.Items = append(state.History.Items, output)
 	state.Transcript.Items = append(state.Transcript.Items, output)
+	if output.Status == model.ToolCallSkipped {
+		output.Status = ""
+	}
+	state.History.Items = append(state.History.Items, output)
 	if len(transcriptOnly) > 0 {
 		state.Transcript.Items = append(state.Transcript.Items, model.InputMessage{
 			Role: model.RoleAssistant, Content: model.NewMessageContentParts(transcriptOnly...),

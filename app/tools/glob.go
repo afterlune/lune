@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -80,8 +81,19 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if pattern == nil {
 		return listChildren(ctx, root, baseRelative, page)
 	}
+	externalBase := ""
+	if !resolved.internal {
+		externalBase = resolved.absolute
+	}
+	result, _ := scanGlobPage(ctx, root.FS(), filepath.ToSlash(baseRelative), externalBase, pattern, page, nil)
+	return result
+}
+
+// scanGlobPage reports only records included in the requested page to onMatch.
+// The tool can return a partial page, but instruction lookup must fail closed
+// when the walk budget prevented a complete scan.
+func scanGlobPage(ctx context.Context, filesystem fs.FS, baseWalk, externalBase string, pattern []string, page pageRequest, onMatch func(string, fs.DirEntry)) (Result, bool) {
 	matcher := newGlobMatcher(pattern)
-	baseWalk := filepath.ToSlash(baseRelative)
 	if baseWalk == "" {
 		baseWalk = "."
 	}
@@ -92,16 +104,19 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	more := false
 	scanLimited := false
 
-	err = walkWorkspaceFrom(ctx, root.FS(), baseWalk, func(name string, entry fs.DirEntry) error {
+	err := walkWorkspaceFrom(ctx, filesystem, baseWalk, func(name string, entry fs.DirEntry) error {
 		if name == baseWalk {
 			return nil
 		}
-		relativeToBase := strings.TrimPrefix(filepath.ToSlash(name), strings.TrimSuffix(baseWalk, "/")+"/")
-		if baseWalk == "." {
-			relativeToBase = filepath.ToSlash(name)
+		relativeToBase := strings.TrimPrefix(name, baseWalk+"/")
+		matched := matcher.matches(relativeToBase)
+		var after error
+		// Only an unfinished pattern can match a descendant.
+		if entry.IsDir() && !slices.Contains(matcher.current[:len(pattern)], true) {
+			after = fs.SkipDir
 		}
-		if !matcher.matches(relativeToBase) {
-			return nil
+		if !matched {
+			return after
 		}
 		if matches == maxSearchMatches {
 			scanLimited = true
@@ -111,34 +126,32 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		index := matches
 		if index < page.offset {
 			matches++
-			return nil
+			return after
 		}
 		if index >= page.offset+page.limit {
 			nextOffset = index
 			more = true
 			return errStopWalk
 		}
-		outputName := filepath.ToSlash(filepath.Join(filepath.FromSlash(baseWalk), filepath.FromSlash(relativeToBase)))
-		if baseWalk == "." {
-			outputName = relativeToBase
-		}
-		if !resolved.internal {
-			outputName = filepath.Join(resolved.absolute, filepath.FromSlash(relativeToBase))
+		outputName := name
+		if externalBase != "" {
+			outputName = filepath.Join(externalBase, filepath.FromSlash(relativeToBase))
 		}
 		record := fmt.Sprintf("%s\t%s\n", entryKind(entry), outputName)
 		if !output.Add(record) {
-			if output.Empty() && output.AddClipped(record, "\n[match truncated]") {
-				matches++
-				nextOffset = matches
-			} else {
-				nextOffset = index
-			}
 			more = true
-			return errStopWalk
+			if !output.Empty() || !output.AddClipped(record, "\n[match truncated]") {
+				nextOffset = index
+				return errStopWalk
+			}
+			after = errStopWalk
+		}
+		if onMatch != nil {
+			onMatch(name, entry)
 		}
 		matches++
 		nextOffset = matches
-		return nil
+		return after
 	})
 	if errors.Is(err, errStopWalk) {
 		err = nil
@@ -148,15 +161,15 @@ func (t GlobTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		err = nil
 	}
 	if err != nil {
-		return Result{Err: err}
+		return Result{Err: err}, scanLimited
 	}
 	if output.Empty() && matches == 0 && !scanLimited {
-		return Result{Output: "No matches.\n[end of results]"}
+		return Result{Output: "No matches.\n[end of results]"}, scanLimited
 	}
 	if output.Empty() {
-		return Result{Output: pageFooter(nextOffset, more, scanLimited)}
+		return Result{Output: pageFooter(nextOffset, more, scanLimited)}, scanLimited
 	}
-	return Result{Output: output.String(pageFooter(nextOffset, more, scanLimited))}
+	return Result{Output: output.String(pageFooter(nextOffset, more, scanLimited))}, scanLimited
 }
 
 func parseGlobPattern(raw string) ([]string, error) {
@@ -180,11 +193,6 @@ func parseGlobPattern(raw string) ([]string, error) {
 		}
 	}
 	return segments, nil
-}
-
-func globMatches(pattern []string, name string) bool {
-	matcher := newGlobMatcher(pattern)
-	return matcher.matches(name)
 }
 
 type globMatcher struct {

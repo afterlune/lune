@@ -63,6 +63,7 @@ type TranscriptEntry struct {
 	ToolStatus     publictool.CommandStatus
 	ToolExitCode   *int
 	ToolRunning    bool
+	ToolSkipped    bool
 	ToolStartedAt  time.Time
 	ToolFailed     bool
 	ToolDuration   time.Duration

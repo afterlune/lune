@@ -201,6 +201,9 @@ func formatToolOutputLineCount(output string) string {
 }
 
 func toolActionLabel(entry TranscriptEntry, isFail, hasNonZeroExit bool) (action string, isSideEffect bool) {
+	if entry.ToolSkipped {
+		return "Skipped", true
+	}
 	if !entry.ToolRunning && isFail {
 		if hasNonZeroExit {
 			return fmt.Sprintf("Failed (exit %d)", *entry.ToolExitCode), true
@@ -288,6 +291,12 @@ func toolTargetText(entry TranscriptEntry) string {
 	commandStr := strings.TrimSpace(entry.ToolCommand)
 	if commandStr == "" || commandStr == entry.ToolName || commandStr == entry.ToolName+" "+entry.ToolArgs {
 		commandStr = formatToolSummary(entry.ToolName, entry.ToolArgs, "")
+	}
+	if entry.ToolSkipped && entry.ToolName == "glob" {
+		if commandStr == "glob" {
+			return commandStr
+		}
+		return "glob " + strings.TrimPrefix(strings.TrimPrefix(commandStr, "Find "), "List ")
 	}
 	switch toolDisplayKind(entry) {
 	case "read_file":
@@ -432,7 +441,7 @@ func isCoreRoundKind(kind EntryKind) bool {
 // isCompactExploreStep reports whether a step renders as a single compact read-only
 // exploration line (Read / Listed / Searched / Found / Viewed) without preview output.
 func isCompactExploreStep(e TranscriptEntry) bool {
-	if e.Kind != KindTool || e.ToolExpanded || len(e.ToolChanges) > 0 {
+	if e.Kind != KindTool || e.ToolSkipped || e.ToolExpanded || len(e.ToolChanges) > 0 {
 		return false
 	}
 	hasNonZeroExit := e.ToolExitCode != nil && *e.ToolExitCode != 0
@@ -486,6 +495,7 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 		questions       int
 		thoughts        int
 		failedCount     int
+		skipped         int
 		totalThoughtDur time.Duration
 	)
 
@@ -497,6 +507,10 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 		case KindSubagent:
 			subagents++
 		case KindTool:
+			if e.ToolSkipped {
+				skipped++
+				continue
+			}
 			hasNonZeroExit := e.ToolExitCode != nil && *e.ToolExitCode != 0
 			if e.ToolFailed || hasNonZeroExit {
 				failedCount++
@@ -584,6 +598,13 @@ func summarizeToolRound(entries []TranscriptEntry) string {
 		parts = append(parts, verb+plural(questions, "question", "questions"))
 	}
 
+	if skipped > 0 {
+		verb := "skipped "
+		if len(parts) == 0 {
+			verb = "Skipped "
+		}
+		parts = append(parts, verb+plural(skipped, "call", "calls"))
+	}
 	summary := strings.Join(parts, ", ")
 	if summary == "" {
 		if thoughts > 0 {
@@ -638,7 +659,11 @@ func summarizeCollapsedToolRound(entries []TranscriptEntry) string {
 		if e.ToolBackground {
 			line += " [bg]"
 		}
-		if isExploreTool(e.ToolName) && !e.ToolRunning && !isFail {
+		if e.ToolSkipped {
+			if e.ToolOutput != "" {
+				line += " · " + sanitizeAndTruncateLine(e.ToolOutput, 60)
+			}
+		} else if isExploreTool(e.ToolName) && !e.ToolRunning && !isFail {
 			if stat := formatExploreOutputSummary(toolDisplayKind(e), e.ToolOutput); stat != "" {
 				line += " · " + stat
 			}
@@ -900,7 +925,9 @@ func renderRoundChildEntry(entry TranscriptEntry, width int) string {
 		// Collapsed steps (running or finished) inside an expanded round render as clean 1-line Level-1 drawers.
 		if !isFail && !entry.ToolExpanded {
 			summary := ""
-			if isExploreTool(entry.ToolName) {
+			if entry.ToolSkipped {
+				summary = sanitizeAndTruncateLine(entry.ToolOutput, min(60, width/2))
+			} else if isExploreTool(entry.ToolName) {
 				summary = formatExploreOutputSummary(toolDisplayKind(entry), entry.ToolOutput)
 			} else {
 				summary = formatToolOutputLineCount(entry.ToolOutput)

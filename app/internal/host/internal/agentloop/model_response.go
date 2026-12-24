@@ -80,22 +80,18 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		}
 		return a.finalizeResponse(ctx, state)
 	}
+	state.PendingCalls = calls
+	state.PendingIndex = 0
 	if state.MaxToolRounds > 0 && state.ToolRounds >= state.MaxToolRounds {
-		for _, call := range calls {
-			output := model.InputFunctionCallOutput{
-				CallID: call.CallID,
-				Output: model.NewToolOutputText("Skipped because the tool-call round limit was reached."),
-			}
-			state.History.Items = append(state.History.Items, output)
-			state.Transcript.Items = append(state.Transcript.Items, output)
+		for i := range calls {
+			state.skipCall(i, "Skipped because the tool-call round limit was reached.")
 		}
+		state = a.consumeCachedOutputs(ctx, state)
+		state.ToolBatch = ToolBatch{}
 		state.FinalResponse = response
 		state.TaskError = fmt.Sprintf("maximum tool-call rounds reached: %d", state.MaxToolRounds)
 		return a.finishAgent(state)
 	}
-	state.PendingCalls = calls
-	state.PendingIndex = 0
-	// PendingBatchOutputs holds only reads validated against this response.
 	state.VisibleTools = visibleNames
 	a.startBackgroundCompaction(ctx, state, request, compactionThreshold, serverCompactionRequested)
 	return StepResult{State: state}, nil

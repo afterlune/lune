@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -81,6 +82,16 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		ProjectInstructionsForTask: c.projectInstructionsForTask,
 		CustomInstructionProvider:  c.instructionProvider != nil,
 		ProjectInstructionsForTool: c.projectInstructionsForTool,
+		OnToolSkipped: func(ctx context.Context, state agentloop.State, call publicmodel.OutputFunctionCall, reason string) {
+			identity := publictool.CallIdentityFromContext(ctx)
+			c.emitWithContext(ctx, Event{
+				Kind: EventToolSkipped, SessionID: taskState.SessionID, TaskID: identity.TaskID, ExecutionID: state.ExecutionID, AgentID: state.AgentID,
+				Tool: ToolCall{
+					ID: call.CallID, Name: call.Name, Skipped: true, ExecutionID: state.ExecutionID, AgentID: state.AgentID,
+					Arguments: json.RawMessage(call.Arguments), Details: &publictool.ExecutionDetails{Output: reason},
+				},
+			})
+		},
 		ToolReadOnly: func(name string) bool {
 			metadata, ok := c.registry.ToolMetadata(name)
 			return ok && metadata.ReadOnly

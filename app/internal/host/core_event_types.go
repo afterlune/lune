@@ -21,6 +21,7 @@ const (
 	EventRuntimeReplayComplete EventKind = "runtime_replay_complete"
 	EventCommandStarted        EventKind = "command_started"
 	EventCommandFinished       EventKind = "command_finished"
+	EventToolSkipped           EventKind = "tool_skipped"
 	EventToolStarted           EventKind = "tool_started"
 	EventToolFinished          EventKind = "tool_finished"
 	EventToolDetails           EventKind = "tool_details"
@@ -141,6 +142,7 @@ type ToolCall struct {
 	Name         string          `json:"name,omitempty"`
 	Arguments    json.RawMessage `json:"arguments,omitempty"`
 	Duration     time.Duration   `json:"duration,omitempty"`
+	Skipped      bool            `json:"skipped,omitempty"`
 	Started      bool            `json:"started,omitempty"`
 	Recovered    bool            `json:"recovered,omitempty"`
 	Failed       bool            `json:"failed,omitempty"`

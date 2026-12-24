@@ -374,3 +374,112 @@ func TestCallIDFenceSurvivesCheckpoint(t *testing.T) {
 		t.Fatalf("replay: %+v %v", result, err)
 	}
 }
+
+func TestPreflightFailureIsolatedAcrossParallelCallsAndRecovery(t *testing.T) {
+	for _, limit := range []int{1, 2} {
+		first := &namedRecordingTool{name: "read_file"}
+		last := &namedRecordingTool{name: "inspect"}
+		reg, err := tool.NewRegistry(
+			toolRegistration(first, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
+			toolRegistration(last, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = reg.Close() })
+		if err := reg.SetPermissionMode(tool.PermissionModeWorkspace); err != nil {
+			t.Fatal(err)
+		}
+		checks, skips := 0, 0
+		agent, err := NewWithOptions(&scriptedRequester{}, reg, AgentOptions{
+			ToolVisible: reg.ToolVisible,
+			ProjectInstructionsForTool: func(_ context.Context, _ State, call model.OutputFunctionCall) ([]ProjectInstruction, error) {
+				if call.CallID == "bad" {
+					checks++
+					return nil, errors.New("workspace scan limit reached")
+				}
+				return nil, nil
+			},
+			OnToolSkipped: func(_ context.Context, _ State, call model.OutputFunctionCall, reason string) {
+				if call.CallID != "bad" || !strings.Contains(reason, "scan limit") {
+					t.Fatalf("unexpected skip %s %s", call.CallID, reason)
+				}
+				skips++
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state State
+		state.Execution.MaxConcurrency = limit
+		state.VisibleTools = []string{"read_file", "inspect"}
+		state.PendingCalls = []model.OutputFunctionCall{streamReadCall("first"), streamReadCall("bad"), {CallID: "last", Name: "inspect", Arguments: "{}"}}
+		step, err := agent.executeTool(t.Context(), state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if limit == 1 {
+			restored, err := cloneJSON(step.State)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restored.PendingBatchOutputs[1].Status != model.ToolCallSkipped {
+				t.Fatal("lost pending skip")
+			}
+			step, err = agent.executeTool(t.Context(), restored)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		state = step.State
+		if state.HasCalls() || checks != 1 || skips != 1 || first.calls != 1 || last.calls != 1 || len(state.Transcript.Items) != 3 {
+			t.Fatalf("limit=%d remaining=%v checks=%d skips=%d first=%d last=%d transcript=%v", limit, state.HasCalls(), checks, skips, first.calls, last.calls, state.Transcript.Items)
+		}
+		for i, id := range []string{"first", "bad", "last"} {
+			out := state.Transcript.Items[i].(model.InputFunctionCallOutput)
+			if out.CallID != id || (out.Status == model.ToolCallSkipped) != (id == "bad") || state.History.Items[i].(model.InputFunctionCallOutput).Status != "" {
+				t.Fatalf("output %d: %+v", i, out)
+			}
+		}
+	}
+}
+
+func TestPreflightErrorDoesNotHideNewInstructionsOrReplaceCompletedReads(t *testing.T) {
+	agent, err := NewWithOptions(&scriptedRequester{}, streamRegistry(t), AgentOptions{
+		ProjectInstructionsForTool: func(_ context.Context, _ State, call model.OutputFunctionCall) ([]ProjectInstruction, error) {
+			switch call.CallID {
+			case "bad":
+				return nil, errors.New("scan limit")
+			case "done":
+				t.Fatal("rechecked a completed read")
+			case "rules":
+				return []ProjectInstruction{{Path: "sub/AGENTS.md", Content: "rule"}}, nil
+			}
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state State
+	state.VisibleTools = []string{"read_file"}
+	state.PendingCalls = []model.OutputFunctionCall{streamReadCall("ready"), streamReadCall("bad"), streamReadCall("done"), streamReadCall("rules")}
+	state.PendingBatchOutputs = map[int]model.InputFunctionCallOutput{2: {CallID: "done", Output: model.NewToolOutputText("already read")}}
+	step, err := agent.executeTool(t.Context(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := step.State
+	if got.HasCalls() || len(got.ProjectInstructions) != 1 || len(got.Transcript.Items) != 4 {
+		t.Fatal("missing instruction or tool output")
+	}
+	for i, call := range state.PendingCalls {
+		out := got.Transcript.Items[i].(model.InputFunctionCallOutput)
+		if out.CallID != call.CallID || (out.Status == model.ToolCallSkipped) != (i != 2) {
+			t.Fatalf("call %d: %+v", i, out)
+		}
+		if i == 2 && (out.Output.Text == nil || *out.Output.Text != "already read") {
+			t.Fatal("lost completed read")
+		}
+	}
+}

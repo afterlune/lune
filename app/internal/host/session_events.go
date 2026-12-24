@@ -166,7 +166,7 @@ func (c *Core) emitWithContext(ctx context.Context, event Event) {
 		c.publishLiveEvent(event)
 		return
 	}
-	if event.Kind == EventToolStarted || event.Kind == EventToolFinished {
+	if event.Kind == EventToolSkipped || event.Kind == EventToolStarted || event.Kind == EventToolFinished {
 		detail := event
 		detail.Kind = EventToolDetails
 		c.publishLiveEvent(detail)

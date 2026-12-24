@@ -232,7 +232,7 @@ func grepInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMe
 }
 
 func globInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
-	payload, _, _, err := parseGlobArgs(args)
+	payload, page, pattern, err := parseGlobArgs(args)
 	if err != nil {
 		return nil, true, err
 	}
@@ -259,10 +259,6 @@ func globInstructionDirectories(ctx context.Context, r *Toolset, args json.RawMe
 	if payload.Pattern == nil {
 		return []string{base}, true, nil
 	}
-	pattern := *payload.Pattern
-	if base != "." {
-		pattern = filepath.ToSlash(filepath.Join(filepath.FromSlash(base), filepath.FromSlash(pattern)))
-	}
-	directories, err := r.WorkspaceGlobDirectories(ctx, pattern)
+	directories, err := r.workspaceGlobDirectories(ctx, base, pattern, page)
 	return directories, true, err
 }
