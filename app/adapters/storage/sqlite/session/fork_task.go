@@ -3,25 +3,45 @@ package session
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-// ForkPausedTask copies tool receipts and only the selected external reply for
-// a cloned checkpoint and creates its paused queue entry in one transaction.
-func (s *Store) ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error {
-	if s == nil || s.db == nil || ctx == nil || sourceSessionID == "" || sourceRunID == "" || sourceExecutionID == "" ||
-		forkSessionID == "" || forkRunID == "" || forkExecutionID == "" || forkQueueID == "" || !json.Valid(request) || !json.Valid(event) {
-		return errors.New("session store, source and fork identities, and valid request/event JSON are required")
+func (s *Store) ForkPausedTask(ctx context.Context, f storage.PausedFork) error {
+	if err := f.Validate(); err != nil {
+		return err
 	}
+	sourceSessionID, sourceRunID, sourceExecutionID := f.Source.SessionID, f.Source.RunID, f.Source.ExecutionID
+	forkSessionID, forkRunID, forkExecutionID := f.Session.ID, f.Checkpoint.RunID, f.Checkpoint.ExecutionID
+	forkQueueID, externalWaitID, request, event := f.QueueID, f.ExternalWaitID, f.Request, f.Event
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin paused task fork: %w", err)
 	}
 	defer tx.Rollback()
+	if err := checkLiveCheckpoint(ctx, tx, f.Source); err != nil {
+		return err
+	}
+	var paused bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM queued_turn_inputs WHERE session_id=? AND execution_id=? AND status=?)`, sourceSessionID, sourceExecutionID, QueuedTurnPaused).Scan(&paused); err != nil {
+		return err
+	}
+	if !paused {
+		return storage.ErrCheckpointConflict
+	}
+	if err := insertSession(ctx, tx, f.Session); err != nil {
+		return err
+	}
+	if err := insertCheckpoint(ctx, tx, f.Checkpoint); err != nil {
+		return err
+	}
 	now := time.Now().UnixNano()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO execution_token_budgets(execution_id,session_id,token_limit,updated_at) VALUES(?,?,?,?)`, forkExecutionID, forkSessionID, f.TokenBudget, now); err != nil {
+		return fmt.Errorf("initialize fork budget: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO tool_invocations(
 		run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
 	) SELECT ?, invocation_id, ?, ?, agent_id, call_id, name, arguments, status, output, updated_at
@@ -37,13 +57,9 @@ func (s *Store) ForkPausedTask(ctx context.Context, sourceSessionID, sourceRunID
 		return fmt.Errorf("copy forked task continuation receipts: %w", err)
 	}
 
-	var position int64
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(MAX(position), -1) + 1 FROM queued_turn_inputs WHERE session_id = ?`, forkSessionID).Scan(&position); err != nil {
-		return fmt.Errorf("allocate forked paused turn position: %w", err)
-	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO queued_turn_inputs(
 		session_id, queue_id, position, execution_id, request, status, created_at, updated_at
-	) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, forkSessionID, forkQueueID, position, forkExecutionID, []byte(request), QueuedTurnPaused, now, now); err != nil {
+	) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, forkSessionID, forkQueueID, 0, forkExecutionID, []byte(request), QueuedTurnPaused, now, now); err != nil {
 		return fmt.Errorf("create forked paused turn: %w", err)
 	}
 	var budgetReason string

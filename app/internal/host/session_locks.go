@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -44,6 +45,7 @@ func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) 
 }
 
 type sessionLockEntry struct {
+	recovery       sync.Mutex
 	lock           sessionLeaseHandle
 	runtimeRefs    int
 	operationRefs  int

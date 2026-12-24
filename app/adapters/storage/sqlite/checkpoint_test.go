@@ -35,8 +35,9 @@ func TestCheckpointAndReplyCommitTogether(t *testing.T) {
 				}
 			}
 			conflict(store.SaveCheckpoint(ctx, cp, nil))
+			ref := storage.CheckpointRef{SessionID: "s", RunID: "run", ExecutionID: "turn", Revision: 1}
 			answer := storage.ResumeInput{RunID: "run", InvocationID: "turn", CallID: "wait", Payload: []byte("true")}
-			if _, err := store.PutResumeInput(ctx, "s", answer); err != nil {
+			if _, err := store.PutResumeInput(ctx, ref, answer); err != nil {
 				t.Fatal(err)
 			}
 			replies, err := store.ResumeInputs(ctx, "s", "run")
@@ -66,13 +67,25 @@ func TestCheckpointAndReplyCommitTogether(t *testing.T) {
 			if pending, err := store.ResumeInputs(ctx, "s", "run"); err != nil || len(pending) != 0 {
 				t.Fatalf("pending %v, %v", pending, err)
 			}
-			if added, err := store.PutResumeInput(ctx, "s", answer); err != nil || added {
+			ref.Revision = 2
+			if added, err := store.PutResumeInput(ctx, ref, answer); err != nil || added {
 				t.Fatalf("lost receipt %v %v", added, err)
+			}
+			inherited := answer
+			inherited.InvocationID = "original-owner"
+			if added, err := store.PutResumeInput(ctx, ref, inherited); err != nil || !added {
+				t.Fatalf("save inherited reply: %v", err)
 			}
 			conflict(store.DeleteCheckpoint(ctx, "run", "turn", 1))
 			conflict(store.DeleteCheckpoint(ctx, "run", "other", 2))
+			if replies, err := store.ResumeInputs(ctx, "s", "run"); err != nil || len(replies) != 1 {
+				t.Fatalf("stale deletion lost reply: %v", err)
+			}
 			if err := store.DeleteCheckpoint(ctx, "run", "turn", 2); err != nil {
 				t.Fatal(err)
+			}
+			if replies, err := store.ResumeInputs(ctx, "s", "run"); err != nil || len(replies) != 0 {
+				t.Fatalf("remaining replies: %d, %v", len(replies), err)
 			}
 		})
 	}

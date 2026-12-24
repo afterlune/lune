@@ -41,7 +41,7 @@ func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consu
 	}
 	defer tx.Rollback()
 	if cp.Revision == 1 {
-		err = checkChanged(tx.ExecContext(ctx, "INSERT INTO execution_checkpoints(run_id,execution_id,revision,payload) VALUES(?,?,1,?) ON CONFLICT DO NOTHING", cp.RunID, cp.ExecutionID, []byte(cp.Payload)))
+		err = insertCheckpoint(ctx, tx, cp)
 	} else {
 		err = checkChanged(tx.ExecContext(ctx, "UPDATE execution_checkpoints SET execution_id=?,revision=?,payload=? WHERE run_id=? AND execution_id=? AND revision=?", cp.ExecutionID, cp.Revision, []byte(cp.Payload), cp.RunID, cp.ExpectedExecutionID(), cp.Revision-1))
 	}
@@ -69,8 +69,26 @@ func (s *Store) DeleteCheckpoint(ctx context.Context, id, execution string, revi
 	if err = checkChanged(tx.ExecContext(ctx, "DELETE FROM execution_checkpoints WHERE run_id=? AND execution_id=? AND revision=?", id, execution, revision)); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM resume_inputs WHERE run_id=? AND invocation_id=?", id, execution); err != nil {
+	// A fork inherits the original wait owner. The guarded delete above owns the entire run inbox.
+	if _, err = tx.ExecContext(ctx, "DELETE FROM resume_inputs WHERE run_id=?", id); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func checkLiveCheckpoint(ctx context.Context, tx *sql.Tx, ref storage.CheckpointRef) error {
+	var live bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_checkpoints WHERE run_id=? AND execution_id=? AND revision=?)
+ AND NOT EXISTS(SELECT 1 FROM turn_results WHERE session_id=? AND execution_id=? AND status<>'paused')`, ref.RunID, ref.ExecutionID, ref.Revision, ref.SessionID, ref.ExecutionID).Scan(&live)
+	if err != nil {
+		return err
+	}
+	if !live {
+		return storage.ErrCheckpointConflict
+	}
+	return nil
+}
+
+func insertCheckpoint(ctx context.Context, tx *sql.Tx, cp storage.Checkpoint) error {
+	return checkChanged(tx.ExecContext(ctx, "INSERT INTO execution_checkpoints(run_id,execution_id,revision,payload) VALUES(?,?,1,?) ON CONFLICT DO NOTHING", cp.RunID, cp.ExecutionID, []byte(cp.Payload)))
 }

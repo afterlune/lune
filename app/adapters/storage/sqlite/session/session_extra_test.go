@@ -45,14 +45,18 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 	}
 
 	// ResumeInputs
+	ref := storage.CheckpointRef{SessionID: saved.ID, RunID: "r1", ExecutionID: "ex-1", Revision: 1}
+	if err := store.SaveCheckpoint(ctx, storage.Checkpoint{RunID: "r1", ExecutionID: "ex-1", Revision: 1, Payload: []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
 	in := ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"ok"`)}
-	if inserted, err := store.PutResumeInput(ctx, saved.ID, in); err != nil || !inserted {
+	if inserted, err := store.PutResumeInput(ctx, ref, in); err != nil || !inserted {
 		t.Fatalf("PutResumeInput = %v, %v", inserted, err)
 	}
-	if inserted, err := store.PutResumeInput(ctx, saved.ID, in); err != nil || inserted {
+	if inserted, err := store.PutResumeInput(ctx, ref, in); err != nil || inserted {
 		t.Fatalf("idempotent PutResumeInput = %v, %v", inserted, err)
 	}
-	if _, err := store.PutResumeInput(ctx, saved.ID, ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"diff"`)}); err == nil {
+	if _, err := store.PutResumeInput(ctx, ref, ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"diff"`)}); err == nil {
 		t.Fatal("expected conflict error for differing payload")
 	}
 	if has, err := store.HasResumeInput(ctx, saved.ID, "r1", "i1", "c1"); err != nil || !has {
@@ -117,10 +121,7 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	forkSnap := Snapshot{ID: "s-fork", Workspace: saved.Workspace, Data: json.RawMessage(`{}`), UpdatedAt: now}
-	if err := store.Create(ctx, forkSnap); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.ForkPausedTask(ctx, saved.ID, "r1", "ex-1", forkSnap.ID, "r2", "ex-2", "q2", "", json.RawMessage(`{"text":"hello"}`), json.RawMessage(`{"type":"forked"}`)); err != nil {
+	if err := store.ForkPausedTask(ctx, storage.PausedFork{Source: ref, Session: forkSnap, Checkpoint: storage.Checkpoint{RunID: "r2", ExecutionID: "ex-2", Revision: 1, Payload: []byte("{}")}, QueueID: "q2", Request: []byte("{}"), Event: []byte("{}")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: saved.ID, QueueID: "q1", ExecutionID: "ex-1", Status: "discarded", Event: json.RawMessage(`{"type":"discarded"}`)}); err != nil {

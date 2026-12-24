@@ -53,7 +53,7 @@ func (s *SessionStore) DeleteCheckpoint(ctx context.Context, id, execution strin
 		return storage.ErrCheckpointConflict
 	}
 	for k := range s.resume {
-		if k.runID == id && k.invocationID == execution {
+		if k.runID == id {
 			delete(s.resume, k)
 		}
 	}

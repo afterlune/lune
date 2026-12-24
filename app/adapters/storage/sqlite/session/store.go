@@ -35,6 +35,12 @@ func (s *Store) Create(ctx context.Context, snapshot Snapshot) error {
 	if s == nil || s.db == nil {
 		return errors.New("session store is not open")
 	}
+	return insertSession(ctx, s.db, snapshot)
+}
+
+func insertSession(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, snapshot Snapshot) error {
 	if snapshot.ID == "" || snapshot.Workspace == "" {
 		return errors.New("session id and workspace are required")
 	}
@@ -45,7 +51,7 @@ func (s *Store) Create(ctx context.Context, snapshot Snapshot) error {
 	if updatedAt.IsZero() {
 		updatedAt = time.Now()
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions(id,workspace,updated_at,data) VALUES(?,?,?,?)`, snapshot.ID, snapshot.Workspace, updatedAt.UnixNano(), []byte(snapshot.Data))
+	_, err := db.ExecContext(ctx, `INSERT INTO sessions(id,workspace,updated_at,data) VALUES(?,?,?,?)`, snapshot.ID, snapshot.Workspace, updatedAt.UnixNano(), []byte(snapshot.Data))
 	if err != nil {
 		return fmt.Errorf("create session %q: %w", snapshot.ID, err)
 	}

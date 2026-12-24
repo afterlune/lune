@@ -11,6 +11,21 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
+// Run a concurrent transition after the wait has been read but before its reply is admitted.
+type afterWaitRead struct {
+	storage.TurnResultReader
+	after func()
+}
+
+func (s *afterWaitRead) TurnResult(ctx context.Context, sessionID, executionID string) (storage.TurnResult, bool, error) {
+	result, ok, err := s.TurnResultReader.TurnResult(ctx, sessionID, executionID)
+	if after := s.after; after != nil {
+		s.after = nil
+		after()
+	}
+	return result, ok, err
+}
+
 func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
 		askUserToolCallResponse("Continue?", []string{"yes", "no"}),
@@ -57,8 +72,32 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if sourceQuestion.InvocationID == "" || sourceQuestion.CallID == "" {
 		t.Fatalf("source question = %#v", sourceQuestion)
 	}
+	t.Run("discard between wait read and reply", func(t *testing.T) {
+		fork, err := client.ForkPausedTask(ctx, source.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := client.checkpoints.results
+		defer func() { client.checkpoints.results = reader }()
+		client.checkpoints.results = &afterWaitRead{TurnResultReader: reader, after: func() {
+			if ok, err := client.discardPaused(ctx, fork.ID); err != nil || !ok {
+				t.Fatalf("discard fork: %v", err)
+			}
+		}}
+		err = client.CompleteExternalWait(ctx, fork.ID, sourceQuestion.ID, ExternalWaitResult{Output: "late"})
+		if !errors.Is(err, storage.ErrCheckpointConflict) {
+			t.Fatalf("late reply: %v", err)
+		}
+		if inputs, err := client.replies.ResumeInputs(ctx, fork.ID, client.checkpoints.CheckpointID(fork.ID)); err != nil || len(inputs) != 0 {
+			t.Fatalf("remaining replies: %d, %v", len(inputs), err)
+		}
+	})
 	answer, _ := json.Marshal(map[string]any{"wait_id": sourceQuestion.ID, "output": "yes"})
-	inserted, err := client.replies.PutResumeInput(ctx, source.ID, storage.ResumeInput{
+	cp, err := client.checkpoints.Load(ctx, sourceQuestion.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inserted, err := client.replies.PutResumeInput(ctx, storage.CheckpointRef{SessionID: source.ID, RunID: sourceQuestion.RunID, ExecutionID: sourceQuestion.ExecutionID, Revision: cp.Revision}, storage.ResumeInput{
 		RunID: sourceQuestion.RunID, InvocationID: sourceQuestion.InvocationID, CallID: sourceQuestion.CallID, Payload: answer,
 	})
 	if err != nil || !inserted {
@@ -76,6 +115,18 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("discard inherited reply", func(t *testing.T) {
+		fork, err := client.ForkPausedTask(ctx, source.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := client.discardPaused(ctx, fork.ID); err != nil || !ok {
+			t.Fatalf("discard fork: %v", err)
+		}
+		if inputs, err := client.replies.ResumeInputs(ctx, fork.ID, client.checkpoints.CheckpointID(fork.ID)); err != nil || len(inputs) != 0 {
+			t.Fatalf("remaining fork replies: %d, %v", len(inputs), err)
+		}
+	})
 	fork, err := client.ForkPausedTask(ctx, source.ID)
 	if err != nil {
 		t.Fatalf("ForkPausedTask: %v", err)

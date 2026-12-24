@@ -107,6 +107,9 @@ func (s *SessionStore) Create(_ context.Context, snapshot storage.Snapshot) erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.createLocked(snapshot)
+}
+func (s *SessionStore) createLocked(snapshot storage.Snapshot) error {
 	if _, exists := s.sessions[snapshot.ID]; exists {
 		return fmt.Errorf("create session %q: already exists", snapshot.ID)
 	}
@@ -425,9 +428,41 @@ func (s *SessionStore) ModifyPathGrants(_ context.Context, id, workspace string,
 	return s.mutateFields(id, workspace, pathGrantFieldGroup, mutate)
 }
 
-func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, sourceRunID, sourceExecutionID, forkSessionID, forkRunID, forkExecutionID, forkQueueID, externalWaitID string, request, event json.RawMessage) error {
+func (s *SessionStore) liveCheckpointLocked(ref storage.CheckpointRef) bool {
+	cp := s.checkpoints[ref.RunID]
+	result, ok := s.turnResults[commandKey{ref.SessionID, ref.ExecutionID}]
+	return cp.ExecutionID == ref.ExecutionID && cp.Revision == ref.Revision && (!ok || result.Status == "paused")
+}
+
+func (s *SessionStore) ForkPausedTask(ctx context.Context, f storage.PausedFork) error {
+	if err := f.Validate(); err != nil {
+		return err
+	}
+	sourceSessionID, sourceRunID, sourceExecutionID := f.Source.SessionID, f.Source.RunID, f.Source.ExecutionID
+	forkSessionID, forkRunID, forkExecutionID := f.Session.ID, f.Checkpoint.RunID, f.Checkpoint.ExecutionID
+	forkQueueID, externalWaitID, request, event := f.QueueID, f.ExternalWaitID, f.Request, f.Event
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	paused := false
+	for _, q := range s.queue[sourceSessionID] {
+		if q.ExecutionID == sourceExecutionID && q.Status == storage.QueuedTurnPaused {
+			paused = true
+			break
+		}
+	}
+	if !paused || !s.liveCheckpointLocked(f.Source) || s.budgets[forkExecutionID] != nil || s.checkpoints[forkRunID].Revision != 0 {
+		return storage.ErrCheckpointConflict
+	}
+	if err := s.createLocked(f.Session); err != nil {
+		return err
+	}
+	cp := f.Checkpoint
+	cp.Payload = cloneBytes(cp.Payload)
+	s.checkpoints[forkRunID] = cp
+	s.setBudgetLocked(forkSessionID, forkExecutionID, f.TokenBudget)
 	now := time.Now()
 	var copiedInv []storage.ToolInvocation
 	for _, inv := range s.invocations {
@@ -463,7 +498,7 @@ func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, source
 		budgetReason = result.BudgetReason
 	}
 	s.queue[forkSessionID] = append(s.queue[forkSessionID], storage.QueuedTurn{
-		SessionID: forkSessionID, QueueID: forkQueueID, Position: 1, ExecutionID: forkExecutionID,
+		SessionID: forkSessionID, QueueID: forkQueueID, Position: 0, ExecutionID: forkExecutionID,
 		Request: cloneRaw(request), Status: storage.QueuedTurnPaused, CreatedAt: now, UpdatedAt: now,
 	})
 	s.saveTurnResultLocked(storage.TurnResult{
@@ -476,9 +511,19 @@ func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, source
 	return nil
 }
 
-func (s *SessionStore) PutResumeInput(_ context.Context, sessionID string, input storage.ResumeInput) (bool, error) {
+func (s *SessionStore) PutResumeInput(ctx context.Context, expected storage.CheckpointRef, input storage.ResumeInput) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !expected.Valid() || expected.RunID != input.RunID || !s.liveCheckpointLocked(expected) {
+		return false, storage.ErrCheckpointConflict
+	}
+	if input.InvocationID == "" || input.CallID == "" || len(input.Payload) == 0 {
+		return false, errors.New("missing wait identity or payload")
+	}
+	sessionID := expected.SessionID
 	k := resumeKey{sessionID, input.RunID, input.InvocationID, input.CallID}
 	d := sha256.Sum256(input.Payload)
 	if existing, ok := s.resume[k]; ok {
@@ -1166,13 +1211,16 @@ func (s *SessionStore) LatestRuntimeEventCursor(_ context.Context, sessionID str
 func (s *SessionStore) SetExecutionTokenBudget(_ context.Context, sessionID, executionID string, limit int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.setBudgetLocked(sessionID, executionID, limit)
+	return nil
+}
+func (s *SessionStore) setBudgetLocked(sessionID, executionID string, limit int64) {
 	b, ok := s.budgets[executionID]
 	if !ok {
 		b = &budgetEntry{sessionID: sessionID, res: make(map[int64]*storage.TokenReservation), actual: make(map[int64]int64), reserved: make(map[int64]int64)}
 		s.budgets[executionID] = b
 	}
 	b.limit = limit
-	return nil
 }
 
 func (s *SessionStore) ReserveExecutionTokens(_ context.Context, executionID string, inputEstimate, requestedOutput int64) (storage.TokenReservation, bool, error) {

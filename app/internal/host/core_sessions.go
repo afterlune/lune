@@ -39,6 +39,21 @@ func (c *Core) createSession(ctx context.Context, history json.RawMessage, setti
 	return c.createLinkedSession(ctx, history, settings, nil)
 }
 func (c *Core) createLinkedSession(ctx context.Context, history json.RawMessage, settings SessionSettings, link *delegation) (Session, error) {
+	saved, err := c.prepareSession(history, settings, link)
+	if err != nil {
+		return Session{}, err
+	}
+	snapshot, err := sessionSnapshot(saved)
+	if err != nil {
+		return Session{}, err
+	}
+	if err := c.sessions.Create(ctx, snapshot); err != nil {
+		return Session{}, err
+	}
+	return saved, nil
+}
+
+func (c *Core) prepareSession(history json.RawMessage, settings SessionSettings, link *delegation) (Session, error) {
 	if len(history) == 0 {
 		history = json.RawMessage("null")
 	}
@@ -67,9 +82,6 @@ func (c *Core) createLinkedSession(ctx context.Context, history json.RawMessage,
 		Delegation: link, ID: id, Workspace: c.workspace, WorkspaceIdentity: wsID, UpdatedAt: time.Now(), DataVersion: CurrentSessionDataVersion,
 		Settings: settings, AgentUsage: map[string]UsageTotals{}, AgentUsageComplete: true,
 		History: append(json.RawMessage(nil), history...),
-	}
-	if err := c.createSnapshot(ctx, saved); err != nil {
-		return Session{}, err
 	}
 	return saved, nil
 }

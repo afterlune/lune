@@ -45,11 +45,15 @@ func (c *Core) pendingModelRecovery(ctx context.Context, sessionID string) (Pend
 }
 
 func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {
-	pending, found, err := c.pendingModelRecovery(ctx, sessionID)
-	if err != nil || !found {
+	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+	if err != nil {
 		return err
 	}
-	_, err = c.replies.PutResumeInput(ctx, sessionID, storage.ResumeInput{RunID: pending.RunID, InvocationID: pending.InvocationID, CallID: pending.CallID, Payload: json.RawMessage(`""`)})
+	if cp.Wait != agentloop.ModelRecoveryContinuation || cp.State.ModelFailure == nil {
+		return nil
+	}
+	expected := storage.CheckpointRef{SessionID: sessionID, RunID: cp.State.RunID, ExecutionID: cp.State.ExecutionID, Revision: cp.Revision}
+	_, err = c.replies.PutResumeInput(ctx, expected, storage.ResumeInput{RunID: expected.RunID, InvocationID: cp.WaitOwner, CallID: cp.WaitID(), Payload: json.RawMessage(`""`)})
 	return err
 }
 

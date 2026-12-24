@@ -342,12 +342,16 @@ func TestStartToolInvocationDefaultsToRunningAndForkCopiesReceipts(t *testing.T)
 	if err != nil || !inserted || inv.Status != storage.ToolInvocationRunning {
 		t.Fatalf("StartToolInvocation = (%#v, %t, %v)", inv, inserted, err)
 	}
-	if _, err := s.PutResumeInput(ctx, "s1", storage.ResumeInput{
+	fork := testPausedFork(t, s)
+	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s1", QueueID: "q1", ExecutionID: "e1", Status: storage.QueuedTurnPaused, Request: []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PutResumeInput(ctx, fork.Source, storage.ResumeInput{
 		RunID: "r1", InvocationID: "inv1", CallID: "c1", Payload: []byte(`"ok"`),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ForkPausedTask(ctx, "s1", "r1", "e1", "s2", "r2", "e2", "q2", "", json.RawMessage(`{}`), json.RawMessage(`{}`)); err != nil {
+	if err := s.ForkPausedTask(ctx, fork); err != nil {
 		t.Fatal(err)
 	}
 	forkedInv, err := s.GetToolInvocation(ctx, "r2", "inv1")

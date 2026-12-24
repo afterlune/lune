@@ -125,7 +125,10 @@ func TestDeleteSessionReleasesExecutionResources(t *testing.T) {
 			s := completionStore(t, backend)
 			seedCompletion(t, s)
 			input := storage.ResumeInput{RunID: "run", InvocationID: "e", CallID: "c", Payload: json.RawMessage("{}")}
-			if ok, err := s.PutResumeInput(ctx, "s", input); err != nil || !ok {
+			if err := s.SaveCheckpoint(ctx, storage.Checkpoint{RunID: "run", ExecutionID: "e", Revision: 1, Payload: []byte("{}")}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := s.PutResumeInput(ctx, storage.CheckpointRef{SessionID: "s", RunID: "run", ExecutionID: "e", Revision: 1}, input); err != nil || !ok {
 				t.Fatalf("save reply: %v", err)
 			}
 			if ok, err := s.Delete(ctx, "s", "ws"); err != nil || !ok {
@@ -136,6 +139,103 @@ func TestDeleteSessionReleasesExecutionResources(t *testing.T) {
 			}
 			// Reusing both execution IDs must allow fresh invocations and reservations.
 			seedCompletion(t, s)
+		})
+	}
+}
+
+func seedPausedFork(t *testing.T, s storage.SessionStore) storage.PausedFork {
+	t.Helper()
+	ctx := t.Context()
+	turn := seedCompletion(t, s)
+	if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCheckpoint(ctx, storage.Checkpoint{RunID: "run", ExecutionID: "e", Revision: 1, Payload: []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return storage.PausedFork{
+		Source:      storage.CheckpointRef{SessionID: "s", RunID: "run", ExecutionID: "e", Revision: 1},
+		Session:     storage.Snapshot{ID: "fork", Workspace: "ws", Data: []byte("{}")},
+		Checkpoint:  storage.Checkpoint{RunID: "fork-run", ExecutionID: "fork-exec", Revision: 1, Payload: []byte("{}")},
+		TokenBudget: 17, QueueID: "fork-queue", Request: []byte("{}"), Event: turn.Event, ExternalWaitID: "wait",
+	}
+}
+
+func TestPausedForkRollback(t *testing.T) {
+	for _, table := range []string{"execution_token_budgets", "runtime_events"} {
+		t.Run(table, func(t *testing.T) {
+			ctx := t.Context()
+			s, _ := openTestStore(t)
+			f := seedPausedFork(t, s)
+			if ok, err := s.PutResumeInput(ctx, f.Source, storage.ResumeInput{RunID: "run", InvocationID: "e", CallID: "wait", Payload: []byte("true")}); err != nil || !ok {
+				t.Fatalf("source reply: %v", err)
+			}
+			if _, err := s.db.Exec("CREATE TRIGGER reject_fork BEFORE INSERT ON " + table + " BEGIN SELECT RAISE(ABORT,'injected'); END"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ForkPausedTask(ctx, f); err == nil {
+				t.Fatal("expected fork failure")
+			}
+			if _, err := s.Get(ctx, "fork", "ws"); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("fork session after rollback: %v", err)
+			}
+			if _, err := s.LoadCheckpoint(ctx, "fork-run"); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("fork checkpoint after rollback: %v", err)
+			}
+			for _, name := range []string{"execution_token_budgets", "tool_invocations", "resume_inputs", "queued_turn_inputs", "turn_results", "runtime_events"} {
+				var n int
+				if err := s.db.QueryRow("SELECT COUNT(*) FROM " + name + " WHERE session_id='fork'").Scan(&n); err != nil || n != 0 {
+					t.Fatalf("%s after rollback: %d, %v", name, n, err)
+				}
+			}
+			if _, err := s.db.Exec("DROP TRIGGER reject_fork"); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ForkPausedTask(ctx, f); err != nil {
+				t.Fatalf("retry fork: %v", err)
+			}
+			if replies, err := s.ResumeInputs(ctx, "fork", "fork-run"); err != nil || len(replies) != 1 {
+				t.Fatalf("forked replies: %d, %v", len(replies), err)
+			}
+		})
+	}
+}
+
+func TestRejectStaleReplyAndFork(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			f := seedPausedFork(t, s)
+			reply := storage.ResumeInput{RunID: "run", InvocationID: "e", CallID: "wait", Payload: []byte("true")}
+			reject := func() {
+				t.Helper()
+				if ok, err := s.PutResumeInput(ctx, f.Source, reply); ok || !errors.Is(err, storage.ErrCheckpointConflict) {
+					t.Fatalf("stale reply: %v %v", ok, err)
+				}
+				if err := s.ForkPausedTask(ctx, f); !errors.Is(err, storage.ErrCheckpointConflict) {
+					t.Fatalf("stale fork: %v", err)
+				}
+				if inputs, err := s.ResumeInputs(ctx, "s", "run"); err != nil || len(inputs) != 0 {
+					t.Fatalf("remaining replies: %d %v", len(inputs), err)
+				}
+				if _, err := s.Get(ctx, "fork", "ws"); !errors.Is(err, storage.ErrNotFound) {
+					t.Fatalf("fork session: %v", err)
+				}
+			}
+			if err := s.SaveCheckpoint(ctx, storage.Checkpoint{RunID: "run", ExecutionID: "e", Revision: 2, Payload: []byte("{}")}, nil); err != nil {
+				t.Fatal(err)
+			}
+			reject()
+			f.Source.Revision = 2
+			if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: "s", QueueID: "q", ExecutionID: "e", Status: "discarded", Event: f.Event}); err != nil {
+				t.Fatal(err)
+			}
+			reject()
+			if err := s.DeleteCheckpoint(ctx, "run", "e", 2); err != nil {
+				t.Fatal(err)
+			}
+			reject()
 		})
 	}
 }

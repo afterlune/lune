@@ -6,23 +6,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func (c *Core) createSnapshot(ctx context.Context, saved Session) error {
-	if saved.DataVersion != CurrentSessionDataVersion {
-		return fmt.Errorf("session data version %d is unsupported", saved.DataVersion)
-	}
-	if saved.UpdatedAt.IsZero() {
-		saved.UpdatedAt = time.Now()
-	}
+func sessionSnapshot(saved Session) (storage.Snapshot, error) {
 	data, err := json.Marshal(saved)
 	if err != nil {
-		return err
+		return storage.Snapshot{}, err
 	}
-	return c.sessions.Create(ctx, storage.Snapshot{ID: saved.ID, Workspace: c.workspace, UpdatedAt: saved.UpdatedAt, Data: data})
+	return storage.Snapshot{ID: saved.ID, Workspace: saved.Workspace, UpdatedAt: saved.UpdatedAt, Data: data}, nil
 }
 
 func (c *Core) decodeSession(ctx context.Context, snapshot storage.Snapshot) (Session, error) {

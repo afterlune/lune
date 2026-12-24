@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
 )
@@ -118,4 +121,58 @@ func TestTerminalCleanupUsesObservedRevision(t *testing.T) {
 	if cp, err := s.LoadCheckpoint(ctx, id); err != nil || cp.Revision != 2 {
 		t.Fatal(cp.Revision, err)
 	}
+}
+
+type blockedQueueRead struct {
+	storage.TurnStore
+	first           atomic.Bool
+	reading, resume chan struct{}
+}
+
+func (s *blockedQueueRead) QueuedTurns(ctx context.Context, id string) ([]storage.QueuedTurn, error) {
+	if s.first.CompareAndSwap(false, true) {
+		close(s.reading)
+		<-s.resume
+	}
+	return s.TurnStore.QueuedTurns(ctx, id)
+}
+
+func TestOpenRecoveryExcludesConcurrentClaim(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		c := newProgrammaticCore(t, &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("ok")}})
+		session, err := c.CreateSession(ctx, json.RawMessage("null"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &blockedQueueRead{TurnStore: c.turns, reading: make(chan struct{}), resume: make(chan struct{})}
+		c.turns = s
+		q := storage.QueuedTurn{SessionID: session.ID, ExecutionID: "e", QueueID: "q", Request: json.RawMessage(`{"input":"hello"}`)}
+		if _, _, err = s.EnqueueTurn(ctx, q, json.RawMessage("{}")); err != nil {
+			t.Fatal(err)
+		}
+		opened := make(chan error, 1)
+		go func() {
+			rt, err := c.openSessionRuntime(ctx, session.ID, openForResume)
+			if err == nil {
+				err = rt.Close(ctx)
+			}
+			opened <- err
+		}()
+		<-s.reading
+		c.scheduleQueueDrain(session.ID)
+		synctest.Wait()
+		current, ok, err := s.QueuedTurnByExecutionID(ctx, session.ID, q.ExecutionID)
+		close(s.resume)
+		if err != nil || !ok || current.Status != storage.QueuedTurnQueued {
+			t.Fatalf("claim during recovery: %s, %v", current.Status, err)
+		}
+		if err := <-opened; err != nil {
+			t.Fatal(err)
+		}
+		c.queue.workers.Wait()
+		if result, ok, err := s.TurnResult(ctx, session.ID, q.ExecutionID); err != nil || !ok || result.Status != string(TaskCompleted) {
+			t.Fatalf("result: %s, %v", result.Status, err)
+		}
+	})
 }

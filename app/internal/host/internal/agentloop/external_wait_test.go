@@ -97,7 +97,7 @@ func TestAgentLoopExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 		t.Fatal(err)
 	}
 	reply := storage.ResumeInput{SessionID: "s", RunID: cp.State.RunID, InvocationID: cp.State.ExecutionID, CallID: cp.WaitID(), Payload: payload}
-	if _, err := store.Store.(storage.SessionStore).PutResumeInput(context.Background(), "s", reply); err != nil {
+	if _, err := store.Store.(storage.SessionStore).PutResumeInput(context.Background(), storage.CheckpointRef{SessionID: "s", RunID: cp.State.RunID, ExecutionID: cp.State.ExecutionID, Revision: cp.Revision}, reply); err != nil {
 		t.Fatal(err)
 	}
 	resumed, err := agent.Recover(context.Background(), reply.RunID, &reply, store, Options{})

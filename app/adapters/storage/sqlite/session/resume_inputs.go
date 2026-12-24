@@ -17,18 +17,21 @@ type ResumeInput = storage.ResumeInput
 
 // PutResumeInput stores one answer before its continuation runs.
 // Identical retries are idempotent; a different payload for the same wait is rejected.
-func (s *Store) PutResumeInput(ctx context.Context, sessionID string, input ResumeInput) (bool, error) {
-	return s.putResumeInput(ctx, sessionID, "", "", input, nil)
+func (s *Store) PutResumeInput(ctx context.Context, expected storage.CheckpointRef, input ResumeInput) (bool, error) {
+	if !expected.Valid() || expected.RunID != input.RunID {
+		return false, storage.ErrCheckpointConflict
+	}
+	return s.putResumeInput(ctx, expected.SessionID, "", "", input, &expected, nil)
 }
 
 func (s *Store) AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
 	if workspace == "" || executionID == "" {
 		return false, errors.New("workspace and execution id are required for tool approval")
 	}
-	return s.putResumeInput(ctx, sessionID, workspace, executionID, input, mutate)
+	return s.putResumeInput(ctx, sessionID, workspace, executionID, input, nil, mutate)
 }
 
-func (s *Store) putResumeInput(ctx context.Context, sessionID, workspace, executionID string, input ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
+func (s *Store) putResumeInput(ctx context.Context, sessionID, workspace, executionID string, input ResumeInput, expected *storage.CheckpointRef, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
 	if s == nil || s.db == nil || ctx == nil || sessionID == "" || input.RunID == "" || input.InvocationID == "" || input.CallID == "" || len(input.Payload) == 0 {
 		return false, errors.New("session store, context, wait identity, and payload are required")
 	}
@@ -38,6 +41,11 @@ func (s *Store) putResumeInput(ctx context.Context, sessionID, workspace, execut
 		return false, fmt.Errorf("begin resume input: %w", err)
 	}
 	defer tx.Rollback()
+	if expected != nil {
+		if err := checkLiveCheckpoint(ctx, tx, *expected); err != nil {
+			return false, err
+		}
+	}
 	var storedDigest []byte
 	err = tx.QueryRowContext(ctx, `SELECT digest FROM resume_inputs
 		WHERE session_id = ? AND run_id = ? AND invocation_id = ? AND call_id = ?`,

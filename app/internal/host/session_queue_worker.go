@@ -107,7 +107,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
 		return err
 	}
-	if err := c.reconcileQueuedTurns(ctx, sessionID); err != nil {
+	if err := c.reconcileOwnedQueue(ctx, sessionID, false); err != nil {
 		c.logger.Warn("reconcile queued turns before draining", "error", err)
 		return err
 	}

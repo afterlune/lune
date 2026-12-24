@@ -218,10 +218,10 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 		c.removeEventHub(sessionID, hub)
 		return nil, err
 	}
-	reconcile := mode != openReadOnly && !requiresRebind && !c.tasks.running(sessionID) && !c.queue.draining[sessionID]
+	reconcile := mode != openReadOnly && !requiresRebind
 	c.mu.Unlock()
 	if reconcile {
-		if err := c.reconcileQueuedTurns(ctx, sessionID); err != nil {
+		if err := c.reconcileOwnedQueue(ctx, sessionID, true); err != nil {
 			return nil, err
 		}
 	}

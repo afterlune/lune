@@ -21,8 +21,8 @@ func TestForkPausedTaskCreatesPausedTurnWithSourceFailure(t *testing.T) {
 		json.RawMessage(`{"kind":"paused"}`), json.RawMessage(`{"message":"model failed"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ForkPausedTask(ctx, "s1", "r1", "e1", "s2", "r2", "e2", "q2", "",
-		json.RawMessage(`{"resume":true}`), json.RawMessage(`{"kind":"forked"}`)); err != nil {
+	fork := testPausedFork(t, s)
+	if err := s.ForkPausedTask(ctx, fork); err != nil {
 		t.Fatal(err)
 	}
 	turns, err := s.QueuedTurns(ctx, "s2")
@@ -38,5 +38,18 @@ func TestForkPausedTaskCreatesPausedTurnWithSourceFailure(t *testing.T) {
 	}
 	if result.Status != "paused" || result.BudgetReason != "budget-max-tokens" || string(result.ModelFailure) != `{"message":"model failed"}` {
 		t.Fatalf("forked turn result = %+v", result)
+	}
+}
+
+func testPausedFork(t *testing.T, s *SessionStore) storage.PausedFork {
+	t.Helper()
+	if err := s.SaveCheckpoint(t.Context(), storage.Checkpoint{RunID: "r1", ExecutionID: "e1", Revision: 1, Payload: []byte("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return storage.PausedFork{
+		Source:     storage.CheckpointRef{SessionID: "s1", RunID: "r1", ExecutionID: "e1", Revision: 1},
+		Session:    storage.Snapshot{ID: "s2", Workspace: "w", Data: []byte("{}")},
+		Checkpoint: storage.Checkpoint{RunID: "r2", ExecutionID: "e2", Revision: 1, Payload: []byte("{}")},
+		QueueID:    "q2", Request: []byte(`{"resume":true}`), Event: []byte(`{"kind":"forked"}`),
 	}
 }

@@ -134,23 +134,16 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, err
 	}
-	forkedSession, err := c.createSession(ctx, saved.History, saved.Settings)
+	forkedSession, err := c.prepareSession(saved.History, saved.Settings, nil)
 	if err != nil {
 		return Session{}, err
 	}
 	forkLease, err := c.acquireSessionLock(forkedSession.ID)
 	if err != nil {
-		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(ctx), forkedSession.ID, c.workspace)
-		return Session{}, errors.Join(err, cleanupErr)
+		return Session{}, err
 	}
 	defer forkLease.Close()
 	newRunID := c.checkpoints.CheckpointID(forkedSession.ID)
-	rollback := func(cause error) (Session, error) {
-		if _, deleteErr := c.sessions.Delete(context.WithoutCancel(ctx), forkedSession.ID, c.workspace); deleteErr != nil {
-			cause = errors.Join(cause, deleteErr)
-		}
-		return Session{}, cause
-	}
 	forkedCheckpoint := sourceCheckpoint
 	forkedCheckpoint.State = agentloop.RekeyForkState(pending, newRunID, newExecutionID)
 	// An approval may already have moved from the inbox into the checkpoint.
@@ -164,25 +157,31 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		forkedCheckpoint.WaitOwner = newExecutionID
 		forkedCheckpoint.State.ApprovalDecision = ""
 	}
-	if err := c.checkpoints.Create(ctx, forkedCheckpoint); err != nil {
-		return rollback(fmt.Errorf("save forked task checkpoint: %w", err))
+	snapshot, err := sessionSnapshot(forkedSession)
+	if err != nil {
+		return Session{}, err
 	}
-	if err := c.budgets.SetExecutionTokenBudget(ctx, forkedSession.ID, newExecutionID, pending.Execution.TokenBudget); err != nil {
-		return rollback(fmt.Errorf("initialize forked task token budget: %w", err))
+	forkedCheckpoint.Revision = 1
+	payload, err := json.Marshal(forkedCheckpoint)
+	if err != nil {
+		return Session{}, err
 	}
 	var budgetReason string
 	result, found, resultErr := c.turns.TurnResult(ctx, sessionID, pending.ExecutionID)
 	if resultErr != nil {
-		return rollback(fmt.Errorf("read paused turn result: %w", resultErr))
+		return Session{}, fmt.Errorf("read paused turn result: %w", resultErr)
 	}
 	if found {
 		budgetReason = result.BudgetReason
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: forkedSession.ID, QueueID: newQueueID, ExecutionID: newExecutionID,
 		Status: TaskPaused, BudgetReason: BudgetReason(budgetReason)}
-	if err := c.turns.ForkPausedTask(ctx, sessionID, sourceRunID, pending.ExecutionID, forkedSession.ID, newRunID,
-		newExecutionID, newQueueID, externalWaitID, requestJSON, mustMarshalEvent(event)); err != nil {
-		return rollback(fmt.Errorf("copy paused task receipts: %w", err))
+	if err := c.turns.ForkPausedTask(ctx, storage.PausedFork{
+		Source:  storage.CheckpointRef{SessionID: sessionID, RunID: sourceRunID, ExecutionID: pending.ExecutionID, Revision: sourceCheckpoint.Revision},
+		Session: snapshot, Checkpoint: storage.Checkpoint{RunID: newRunID, ExecutionID: newExecutionID, Revision: forkedCheckpoint.Revision, Payload: payload},
+		TokenBudget: pending.Execution.TokenBudget, QueueID: newQueueID, ExternalWaitID: externalWaitID, Request: requestJSON, Event: mustMarshalEvent(event),
+	}); err != nil {
+		return Session{}, fmt.Errorf("fork paused task: %w", err)
 	}
 	return forkedSession, nil
 }

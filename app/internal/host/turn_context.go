@@ -96,6 +96,7 @@ type storedApproval struct {
 // storedExternalWait describes a durable external tool suspension wait
 // captured in a checkpoint.
 type storedExternalWait struct {
+	Revision     uint64
 	ID           string
 	RunID        string
 	InvocationID string

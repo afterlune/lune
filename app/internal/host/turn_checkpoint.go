@@ -107,6 +107,7 @@ func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID st
 		id = cp.WaitID()
 	}
 	return []storedExternalWait{{
+		Revision:     cp.Revision,
 		ID:           id,
 		RunID:        state.RunID,
 		InvocationID: cp.WaitOwner,

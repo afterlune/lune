@@ -242,11 +242,11 @@ func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID,
 	return s.InvocationStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output)
 }
 
-func (s *suspendFaultStore) PutResumeInput(ctx context.Context, sessionID string, input storage.ResumeInput) (bool, error) {
+func (s *suspendFaultStore) PutResumeInput(ctx context.Context, expected storage.CheckpointRef, input storage.ResumeInput) (bool, error) {
 	if s.failResumeInput.Swap(false) {
 		return false, errors.New("injected resume input persistence failure")
 	}
-	return s.ResumeStore.PutResumeInput(ctx, sessionID, input)
+	return s.ResumeStore.PutResumeInput(ctx, expected, input)
 }
 
 func TestExternalWaitFaultInjection(t *testing.T) {
