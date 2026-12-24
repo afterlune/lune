@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { CornerDownLeft, File, Folder, MessageSquare, Search, Settings, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { SessionSummary } from './harness-types'
-import { backdropOverlay, badgeMono, cn } from './ui'
+import { backdropOverlay, badgeMono, cn, isComposingKey } from './ui'
 import { filterMentionItems, type MentionItem } from './workspace-mentions'
 
 export interface PaletteActionItem {
@@ -161,6 +161,7 @@ export function CommandPalette({
         aria-modal="true"
         aria-label={t('Quick switcher')}
         onKeyDown={(event) => {
+          if (isComposingKey(event.nativeEvent)) return
           if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()

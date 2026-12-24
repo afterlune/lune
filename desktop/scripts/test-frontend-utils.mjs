@@ -17,6 +17,14 @@ import {
 } from '../src/renderer/session-defaults.ts'
 import { deriveAgentSnapshots, parseSubagentHistory } from '../src/renderer/agent-state.ts'
 import { restoreHistoryAttachments } from '../src/renderer/attachments.ts'
+import { isComposingKey } from '../src/renderer/ui.ts'
+
+test('shortcuts leave candidate selection to the IME, including the final keydown', () => {
+  assert.equal(isComposingKey({ isComposing: true, keyCode: 13 }), true)
+  assert.equal(isComposingKey({ isComposing: true, keyCode: 40 }), true)
+  assert.equal(isComposingKey({ isComposing: false, keyCode: 229 }), true)
+  assert.equal(isComposingKey({ isComposing: false, keyCode: 13 }), false)
+})
 
 test('providerOriginsDiffer ignores paths and default ports but detects scheme/host/port changes', () => {
   assert.equal(providerOriginsDiffer('HTTPS://API.Example.com:443/v1', 'https://api.example.com/v2'), false)

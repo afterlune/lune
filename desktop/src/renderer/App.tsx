@@ -53,7 +53,7 @@ import { connectRuntime, type RuntimeClient, type RuntimeConnection } from './ru
 import {
   backdropOverlay, bannerError, bannerStatus, btnIcon, btnPlain, btnPlainDanger,
   btnPrimary, btnPrimaryCompact, btnPrimaryDanger, btnSecondary, btnSubtleIcon,
-  cn, fieldInput, fieldTextarea, popoverSurface, statusPill,
+  cn, fieldInput, fieldTextarea, isComposingKey, popoverSurface, statusPill,
 } from './ui'
 import { filterMentionItems, indexWorkspaceFiles, matchMentionQuery, type MentionItem } from './workspace-mentions'
 
@@ -609,6 +609,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isComposingKey(event)) return
       if (event.key === 'Escape') {
         setRowMenuId('')
         setComposerMenu(null)
@@ -3510,6 +3511,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         <main
           className="connect-card relative z-[1] w-[min(100%,430px)] rounded-[28px] border-0 bg-[var(--bg-glass-strong)] backdrop-blur-[40px] backdrop-saturate-150 px-6 pt-8 pb-6 shadow-elev-lg animate-[arrive_.25s_ease_both] sm:px-[34px] sm:pt-9 sm:pb-7"
           onKeyDown={(event) => {
+            if (isComposingKey(event.nativeEvent)) return
             if (event.key === 'Enter' && !connectDisabled && event.target instanceof HTMLInputElement && event.target.type !== 'checkbox') {
               event.preventDefault()
               void connectFromForm()
@@ -4224,6 +4226,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                         autoFocus
                         onChange={(event) => setQueueEditDraft(event.target.value)}
                         onKeyDown={(event) => {
+                          if (isComposingKey(event.nativeEvent)) return
                           if (event.key === 'Escape') {
                             event.preventDefault()
                             setEditingQueueExecId('')
@@ -4321,6 +4324,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             }
           }}
           onKeyDown={(event) => {
+            if (isComposingKey(event.nativeEvent)) return
             if (slashMatches.length > 0) {
               if (event.key === 'ArrowDown') {
                 event.preventDefault()

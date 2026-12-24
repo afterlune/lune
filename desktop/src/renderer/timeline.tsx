@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { MarkdownContent, StreamingMarkdown } from './markdown'
 import { extractProposedPlan, type HistoryAttachment, type LiveAgentRun, type LiveToolStep, type OptimisticMessage, type TimelineEntry } from './harness-types'
 import type { StreamStore } from './stream-store'
-import { btnPlain, btnPrimaryCompact, btnSecondary, cn } from './ui'
+import { btnPlain, btnPrimaryCompact, btnSecondary, cn, isComposingKey } from './ui'
 
 function CopyMessageButton({ text }: { text: string }) {
   const { t } = useTranslation()
@@ -284,6 +284,7 @@ const TimelineHistory = memo(function TimelineHistory({
                     aria-label={t('Edit and resend')}
                     onChange={(event) => setEditDraft(event.target.value)}
                     onKeyDown={(event) => {
+                      if (isComposingKey(event.nativeEvent)) return
                       if (event.key === 'Escape') {
                         event.preventDefault()
                         setEditingId(null)
