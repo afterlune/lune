@@ -22,6 +22,12 @@ type fakeGoalHost struct {
 func (f *fakeGoalHost) GetSession(_ context.Context, id string) (core.Session, error) {
 	return core.Session{ID: id, TaskUsage: f.usage}, nil
 }
+func (f *fakeGoalHost) ExecutionUsage(_ context.Context, _, executionID string) (core.UsageTotals, bool, error) {
+	if f.usage.ExecutionID != executionID {
+		return core.UsageTotals{}, true, nil
+	}
+	return f.usage, true, nil
+}
 func (f *fakeGoalHost) DocumentStore() storage.DocumentStore { return f.docs }
 func (f *fakeGoalHost) NotifySessionEvents(string)           { f.notified++ }
 func (f *fakeGoalHost) IsSessionRunning(string) bool         { return false }

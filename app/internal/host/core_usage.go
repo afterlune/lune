@@ -88,6 +88,24 @@ func modelContextKey(providerName, effectiveModel string, providerConfig modelru
 	return hex.EncodeToString(digest[:])
 }
 
+// ExecutionUsage reads the current execution's totals before terminal cleanup.
+// Complete means every reserved request has a usage record. Some providers
+// omit measurements, so callers with a budget must also check Measured.
+func (c *Core) ExecutionUsage(ctx context.Context, sessionID, executionID string) (usage UsageTotals, complete bool, err error) {
+	saved, err := c.GetSession(ctx, sessionID)
+	if err != nil {
+		return usage, false, err
+	}
+	if executionID != "" && saved.TaskUsage.ExecutionID == executionID {
+		usage = saved.TaskUsage
+	}
+	count, err := c.budgets.ExecutionRequestCount(ctx, executionID)
+	if err != nil {
+		return usage, false, err
+	}
+	return usage, count > 0 && count == usage.Requests, nil
+}
+
 func (c *Core) recordUsage(ctx context.Context, id string, usage Usage) error {
 	return c.recordUsageForAgent(ctx, id, usage, "", "", "", "", 0, 0)
 }

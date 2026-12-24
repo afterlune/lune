@@ -86,6 +86,12 @@ func (s *Store) ReserveExecutionTokens(ctx context.Context, executionID string, 
 	return TokenReservation{ID: reservationID, OutputLimit: outputLimit, OutputWasLimited: outputWasLimited}, true, nil
 }
 
+func (s *Store) ExecutionRequestCount(ctx context.Context, executionID string) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM execution_token_reservations WHERE execution_id=?`, executionID).Scan(&count)
+	return count, err
+}
+
 // SettleExecutionTokens replaces a request's reservation with measured usage.
 // Calling it repeatedly with the same value is safe.
 func (s *Store) SettleExecutionTokens(ctx context.Context, executionID string, reservationID, actualTokens int64) error {

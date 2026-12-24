@@ -32,6 +32,7 @@ type ResumeOptions struct {
 // Host abstracts the generic Core methods used by Manager.
 type Host interface {
 	GetSession(ctx context.Context, id string) (core.Session, error)
+	ExecutionUsage(ctx context.Context, sessionID, executionID string) (core.UsageTotals, bool, error)
 	DocumentStore() storage.DocumentStore
 	NotifySessionEvents(sessionID string)
 	IsSessionRunning(sessionID string) bool
@@ -177,6 +178,7 @@ func (m *Manager) activate(ctx context.Context, sessionID string, previous, goal
 		mode = core.PermissionMode(capped)
 	}
 	goal.ActivationRevision = goal.Revision
+	goal.EmptyTurns = 0
 	goal.PermissionLimit = string(mode)
 	goal.NoInteractiveDecisions = goal.NoInteractiveDecisions || cfg.NoInteractiveDecisions
 	req, err := goalRequest(sessionID, goal)

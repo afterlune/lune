@@ -320,11 +320,16 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 	var speed GenerationMetrics
 	if state.SessionID != "" {
 		var err error
-		speed, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, UsageRecord{
+		record := UsageRecord{
 			RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, ExecutionID: state.ExecutionID,
 			AgentID: agentID, ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose,
 			ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens), Timing: measured,
-		})
+		}
+		speed, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record)
+		// Retry only the idempotent usage write, never the provider request.
+		if err != nil && record.RequestID != "" {
+			speed, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record)
+		}
 		if err != nil {
 			c.logger.Warn("persist token usage", "error", err)
 		}

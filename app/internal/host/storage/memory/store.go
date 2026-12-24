@@ -1258,6 +1258,15 @@ func (s *SessionStore) ReserveExecutionTokens(_ context.Context, executionID str
 	return storage.TokenReservation{ID: id, OutputLimit: out, OutputWasLimited: limited}, true, nil
 }
 
+func (s *SessionStore) ExecutionRequestCount(_ context.Context, executionID string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b := s.budgets[executionID]; b != nil {
+		return len(b.reserved), nil
+	}
+	return 0, nil
+}
+
 func (s *SessionStore) SettleExecutionTokens(_ context.Context, executionID string, reservationID, actualTokens int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

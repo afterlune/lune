@@ -318,6 +318,9 @@ type EventStore interface {
 
 type TokenBudgetStore interface {
 	TokenLedger
+	// ExecutionRequestCount counts reservations, including child requests,
+	// until the terminal receipt releases this execution's ledger.
+	ExecutionRequestCount(ctx context.Context, executionID string) (int, error)
 	SetExecutionTokenBudget(ctx context.Context, sessionID, executionID string, limit int64) error
 }
 

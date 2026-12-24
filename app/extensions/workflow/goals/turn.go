@@ -170,15 +170,13 @@ func (m *Manager) CompleteTurn(ctx context.Context, in core.CompletionInput, all
 	}
 	// Root task totals already include subagents and compaction. The
 	// request history is bounded, so summing it undercounts long turns.
-	saved, err := m.host.GetSession(ctx, in.SessionID)
+	usage, complete, err := m.host.ExecutionUsage(ctx, in.SessionID, in.ExecutionID)
 	if err != nil {
 		return nil, err
 	}
 	next := *g
-	if usage := saved.TaskUsage; usage.ExecutionID != "" && usage.ExecutionID == in.ExecutionID {
-		next.TokensUsed += max(int64(0), usage.Total-usage.Cached)
-		next.CachedTokens += usage.Cached
-	}
+	next.TokensUsed += max(int64(0), usage.Total-usage.Cached)
+	next.CachedTokens += usage.Cached
 	charged := next.TokensUsed != g.TokensUsed || next.CachedTokens != g.CachedTokens
 	next.Revision++
 	next.UpdatedAt = time.Now().UTC()
@@ -200,6 +198,9 @@ func (m *Manager) CompleteTurn(ctx context.Context, in core.CompletionInput, all
 		}
 		next.Status = StatusPaused
 		next.StopReason = "goal turn ended without completion"
+	case !complete || g.TokenBudget != nil && usage.Measured < usage.Requests:
+		next.Status = StatusPaused
+		next.StopReason = "token usage is incomplete; automatic continuation paused"
 	case !allowContinuation:
 		next.Status = StatusPaused
 		next.StopReason = "automatic continuation is paused for this task mode"
