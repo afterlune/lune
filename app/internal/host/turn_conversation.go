@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -86,6 +85,9 @@ func (r *turnContext) Compact(ctx context.Context) (agentloop.CompactionResult, 
 }
 
 func (r *turnContext) compactLocally(ctx context.Context, request model.ModelRequest) (agentloop.CompactionResult, error) {
+	if r.agent != nil {
+		request = r.agent.ManualCompactionRequest(ctx, r.RunID(), r.taskOptions, request)
+	}
 	options := agentloop.CompactionOptions{
 		ContextWindow:       r.taskOptions.ContextWindow,
 		ReserveOutputTokens: r.taskOptions.ReserveOutputTokens,
@@ -94,6 +96,9 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 		Reason:              "manual",
 	}
 	summarize := func(ctx context.Context, summaryRequest model.ModelRequest) (string, error) {
+		if err := agentloop.PrepareSummary(&summaryRequest, options.ContextWindow, options.ReserveOutputTokens); err != nil {
+			return "", err
+		}
 		ctx = modelruntime.WithUsagePurpose(ctx, modelruntime.UsagePurposeCompaction)
 		var response *model.ModelResponse
 		var err error
@@ -105,17 +110,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 		if err != nil {
 			return "", err
 		}
-		if response == nil {
-			return "", errors.New("model returned no response")
-		}
-		if response.Status != "" && response.Status != "completed" {
-			return "", errors.New("model response status is " + response.Status)
-		}
-		summary := strings.TrimSpace(modelruntime.ResponseText(response.Output))
-		if summary == "" {
-			return "", errors.New("model returned an empty summary")
-		}
-		return summary, nil
+		return agentloop.SummaryText(response)
 	}
 
 	var result agentloop.CompactionResult

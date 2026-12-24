@@ -1,8 +1,10 @@
 package agentloop
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -41,4 +43,56 @@ func threadCacheID(state State) string {
 func cacheKey(parts ...string) string {
 	digest := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return "lune-" + hex.EncodeToString(digest[:16])
+}
+
+// ManualCompactionRequest reconstructs a candidate from the current catalog.
+// Only reuse it if it matches the last request and the committed history.
+// No system text, schemas or provider routing tokens need a second durable copy.
+func (a *Agent) ManualCompactionRequest(ctx context.Context, runID string, opts TaskOptions, base model.ModelRequest) model.ModelRequest {
+	last := opts.Conversation.LastRequest
+	if last.ID == "" || last.Binding == "" || last.Binding != opts.ModelContextKey ||
+		last.Provider != a.options.Provider || last.Protocol != a.options.Protocol || last.Model != base.Model ||
+		base.Input == nil || last.Items <= 0 || last.Items > len(base.Input.Items) {
+		return base
+	}
+	if requestFingerprint(model.NewResponseInputItems(base.Input.Items[:last.Items]...)) != last.History {
+		return base
+	}
+	state := State{
+		RunID: runID, ExecutionID: opts.ExecutionID, AgentID: a.options.ID,
+		Provider: a.options.Provider, Protocol: a.options.Protocol, Model: base.Model, Media: a.options.Media,
+		PermissionOverride: opts.PermissionOverride, SelectedCategories: slices.Clone(opts.Conversation.Categories),
+		SelectedTools: cloneSelectedTools(opts.Conversation.SelectedTools), Extensions: cloneExtensionState(opts.Extensions),
+		PersonalInstructions: opts.PersonalInstructions, Goal: opts.Goal,
+	}
+	mode := a.permissionMode(state)
+	if mode != last.Mode {
+		return base
+	}
+	state.History = *model.NewResponseInputItems(base.Input.Items...)
+	state.HostContext = opts.Conversation.HostContext
+	caps := model.PromptCacheCapabilities{}
+	if provider, ok := a.requester.(PromptCacheRequester); ok {
+		caps = provider.PromptCacheCapabilities(base.Model)
+	}
+	state.AppendOnlyTools = caps.AppendOnlyTools
+	view := a.requestView()
+	tools, names, err := view.requestTools(ctx, state, mode, caps.AppendOnlyTools)
+	if err != nil || requestFingerprint(tools) != last.Tools {
+		return base
+	}
+	_, instructions, err := view.prepareHostContext(ctx, state, mode, names)
+	if err != nil || requestFingerprint(instructions) != last.Instructions {
+		return base
+	}
+	candidate := base
+	if opts.ReasoningEffort != "" {
+		candidate.Reasoning = &model.ReasoningConfig{Effort: opts.ReasoningEffort}
+	}
+	if requestFingerprint(candidate.Reasoning) != last.Reasoning {
+		return base
+	}
+	candidate.Tools, candidate.Instructions = tools, instructions
+	candidate.PromptCache = requestPromptCacheHint(state, candidate, caps)
+	return candidate
 }

@@ -92,14 +92,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		state.Transcript = *model.NewResponseInputItems(state.History.Items...)
 	}
 	permissionMode := a.permissionMode(state)
-	// Only freeze the read side. Calls and speculative reads still use live tools.
-	view := *a
-	if source, ok := a.tools.(interface {
-		RequestCatalog() modelruntime.CategorizedToolCatalog
-	}); ok {
-		view.categorized = source.RequestCatalog()
-		view.catalog = view.categorized
-	}
+	view := a.requestView()
 	activeModel := state.ModelOverride
 	if activeModel == "" {
 		activeModel = state.Model
@@ -140,6 +133,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
 	request.Instructions = systemPrompt
+	request.PromptCache = requestPromptCacheHint(state, request, promptCacheCapabilities)
 	compactionThreshold := int64(0)
 	serverCompactionRequested := false
 	_, hasCustomTrigger := a.options.Compactor.(ContextCompactionTrigger)
@@ -351,4 +345,17 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	}
 
 	return a.handleModelResponse(ctx, state, request, response, visibleNames, compactionThreshold, serverCompactionRequested)
+}
+
+func (a *Agent) requestView() Agent {
+	// Only freeze the read side. Calls and speculative reads still use live tools.
+	view := *a
+	if source, ok := a.tools.(interface {
+		RequestCatalog() modelruntime.CategorizedToolCatalog
+	}); ok {
+		view.categorized = source.RequestCatalog()
+		view.catalog = view.categorized
+	}
+
+	return view
 }

@@ -23,6 +23,7 @@ type backgroundCompaction struct {
 	done                                    chan struct{}
 	input                                   model.ResponseInput
 	model, provider, protocol, instructions string
+	tools                                   string
 	threshold, usable                       int64
 	result                                  CompactionResult
 	err                                     error
@@ -77,7 +78,7 @@ func (a *Agent) startBackgroundCompaction(ctx context.Context, state State, req 
 	}
 	job := &backgroundCompaction{
 		cancel: cancel, done: make(chan struct{}), input: input,
-		model: req.Model, provider: state.Provider, protocol: state.Protocol, instructions: req.Instructions,
+		model: req.Model, provider: state.Provider, protocol: state.Protocol, instructions: req.Instructions, tools: requestFingerprint(req.Tools),
 		threshold: threshold, usable: state.ContextWindow - state.ReserveOutputTokens,
 	}
 	scope.pending = job
@@ -111,7 +112,7 @@ func (a *Agent) takeBackgroundCompaction(ctx context.Context, state State, req m
 	job := scope.pending
 	n := len(job.input.Items)
 	if force || req.Input == nil || job.threshold != threshold || job.usable != state.ContextWindow-state.ReserveOutputTokens ||
-		req.Model != job.model || state.Provider != job.provider || state.Protocol != job.protocol || req.Instructions != job.instructions ||
+		req.Model != job.model || state.Provider != job.provider || state.Protocol != job.protocol || req.Instructions != job.instructions || requestFingerprint(req.Tools) != job.tools ||
 		len(req.Input.Items) < n || !reflect.DeepEqual(req.Input.Items[:n], job.input.Items) {
 		scope.stop()
 		return none, false

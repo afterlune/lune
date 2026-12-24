@@ -550,7 +550,47 @@ func buildSummaryRequest(request model.ModelRequest, prefix []model.InputItem, c
 		Reasoning:       request.Reasoning,
 		MaxOutputTokens: &maxTokens,
 	}
+	summaryRequest.Tools = request.Tools
+	summaryRequest.ToolChoice = summaryToolChoice(request.Tools)
+	if hint := request.PromptCache; hint != nil {
+		// Share cache routing but never take over the main WebSocket continuation.
+		cache := model.PromptCacheHint{Key: hint.Key}
+		if hint.PrefixItems > 0 && request.Input != nil && len(prefix) <= len(request.Input.Items) &&
+			requestFingerprint(prefix) == requestFingerprint(request.Input.Items[:len(prefix)]) {
+			cache.PrefixItems = min(len(prefix), hint.PrefixItems)
+		}
+		if cache.Key != "" || cache.PrefixItems > 0 {
+			summaryRequest.PromptCache = &cache
+		}
+	}
 	return summaryRequest
+}
+
+func summaryToolChoice(tools []model.ResponseTool) *model.ToolChoice {
+	if len(tools) == 0 {
+		return nil
+	}
+	none := "none"
+	return &model.ToolChoice{Mode: &none}
+}
+
+// PrepareSummary enforces the same limits on built-in and extension requests.
+func PrepareSummary(req *model.ModelRequest, window, reserve int64) error {
+	req.ToolChoice = summaryToolChoice(req.Tools)
+	if hint := req.PromptCache; hint != nil {
+		req.PromptCache = &model.PromptCacheHint{Key: hint.Key, PrefixItems: hint.PrefixItems}
+	}
+	req.ContextManagement = nil
+	if window > 0 {
+		maxTokens := summaryOutputLimit(window, reserve)
+		if req.MaxOutputTokens == nil || *req.MaxOutputTokens <= 0 || *req.MaxOutputTokens > maxTokens {
+			req.MaxOutputTokens = &maxTokens
+		}
+		if modelruntime.EstimateInputTokens(*req) > window-reserve-*req.MaxOutputTokens {
+			return errors.New("compaction: summary exceeds context budget")
+		}
+	}
+	return nil
 }
 
 func (a *Agent) summarizeHistoryPrefix(ctx context.Context, request model.ModelRequest, prefix []model.InputItem, condense bool, state State) (string, error) {
@@ -558,22 +598,37 @@ func (a *Agent) summarizeHistoryPrefix(ctx context.Context, request model.ModelR
 }
 
 func (a *Agent) sendSummaryRequest(ctx context.Context, state State, summaryRequest model.ModelRequest) (string, error) {
+	if err := PrepareSummary(&summaryRequest, state.ContextWindow, state.ReserveOutputTokens); err != nil {
+		return "", err
+	}
 	response, err := a.sendModel(modelruntime.WithUsagePurpose(ctx, modelruntime.UsagePurposeCompaction), state, a.requester, summaryRequest, nil)
 	if err != nil {
 		return "", fmt.Errorf("summarize conversation: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return SummaryText(response)
+}
+
+// SummaryText accepts completed text only. A model may ignore tool_choice.
+func SummaryText(response *model.ModelResponse) (string, error) {
 	if response == nil {
 		return "", errors.New("summarize conversation: model returned no response")
 	}
 	if response.Status != "" && response.Status != "completed" {
-		return "", fmt.Errorf("summarize conversation: model response status is %q", response.Status)
+		return "", fmt.Errorf("summarize conversation: model response status is %s", response.Status)
+	}
+	for _, item := range response.Output {
+		switch item.(type) {
+		case model.OutputMessage, model.OutputReasoning:
+		default:
+			return "", errors.New("summarize conversation: unexpected tool call or non-text response")
+		}
 	}
 	summary := strings.TrimSpace(modelruntime.ResponseText(response.Output))
 	if summary == "" {
 		return "", errors.New("summarize conversation: model returned an empty summary")
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
 	}
 	return summary, nil
 }
@@ -791,6 +846,12 @@ func summarizeBatches(ctx context.Context, request model.ModelRequest, items []m
 		return buildSummaryRequest(request, part, condense, opts.ContextWindow, opts.ReserveOutputTokens, keys)
 	}
 	full := build(items, ids)
+	// An optional cache prefix must never force an extra model call or
+	// prevent summarizing a complete tool exchange within the input budget.
+	if limit > 0 && len(request.Tools) > 0 && modelruntime.EstimateInputTokens(full) > limit {
+		request.Tools = nil
+		full = build(items, ids)
+	}
 	if limit == 0 || modelruntime.EstimateInputTokens(full) <= limit {
 		return send(ctx, full)
 	}

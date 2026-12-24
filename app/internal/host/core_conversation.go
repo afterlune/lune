@@ -85,6 +85,8 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		return agentloop.CompactionResult{}, err
 	}
 	opts.Execution = agentloop.ExecutionOptions(snap.executionDefaults)
+	opts.PermissionOverride = settings.PermissionMode
+	opts.Extensions = resolved.Extensions
 	setup, err := snap.bindTask(saved, settings, profile, opts, false)
 	if err != nil {
 		return agentloop.CompactionResult{}, err

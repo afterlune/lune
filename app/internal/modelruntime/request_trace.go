@@ -5,6 +5,8 @@ import "context"
 // RequestTrace contains only local request identity and content fingerprints.
 // Changes describe local mutations, not provider cache eviction reasons.
 type RequestTrace struct {
+	Binding      string   `json:"binding,omitempty"`
+	Reasoning    string   `json:"reasoning,omitempty"`
 	ID           string   `json:"id,omitempty"`
 	Attempt      int      `json:"attempt,omitempty"`
 	Changes      []string `json:"changes,omitempty"`

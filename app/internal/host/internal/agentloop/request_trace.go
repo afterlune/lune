@@ -20,7 +20,7 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) mode
 	if request.Input != nil {
 		items = request.Input.Items
 	}
-	trace := modelruntime.RequestTrace{ID: id, Instructions: requestFingerprint(request.Instructions), Tools: requestFingerprint(request.Tools), History: requestFingerprint(request.Input), Items: len(items), Context: requestFingerprint(state.HostContext), Provider: state.Provider, Mode: mode, Model: request.Model, Protocol: state.Protocol}
+	trace := modelruntime.RequestTrace{ID: id, Binding: state.ModelContextKey, Reasoning: requestFingerprint(request.Reasoning), Instructions: requestFingerprint(request.Instructions), Tools: requestFingerprint(request.Tools), History: requestFingerprint(request.Input), Items: len(items), Context: requestFingerprint(state.HostContext), Provider: state.Provider, Mode: mode, Model: request.Model, Protocol: state.Protocol}
 	previous := state.LastRequest
 	if previous.ID == "" {
 		trace.Changes = append(trace.Changes, "first_request")
