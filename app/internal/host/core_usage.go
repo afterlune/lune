@@ -54,7 +54,10 @@ type UsageRecord struct {
 }
 
 type UsageTotals struct {
-	Speeds map[string]GenerationMetrics `json:"speeds,omitempty"`
+	// ExecutionID identifies per-task totals across pause and recovery.
+	// Session and per-agent aggregates have no single execution.
+	ExecutionID string                       `json:"execution_id,omitempty"`
+	Speeds      map[string]GenerationMetrics `json:"speeds,omitempty"`
 	// Speed accumulates settled requests per agent across this session.
 	Speed          GenerationMetrics `json:"speed,omitzero"`
 	Requests       int               `json:"requests"`
@@ -156,6 +159,7 @@ func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id stri
 		agentTotals.EstimatedInput += estimatedInput
 		saved.AgentUsage[agentID] = agentTotals
 		addUsage(&saved.SessionUsage, usage, available)
+		saved.TaskUsage.ExecutionID = record.ExecutionID
 		addUsage(&saved.TaskUsage, usage, available)
 		saved.SessionUsage.EstimatedInput += estimatedInput
 		saved.TaskUsage.EstimatedInput += estimatedInput

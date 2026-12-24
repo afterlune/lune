@@ -113,6 +113,10 @@ func (c *Core) beginTaskFinish(executionID string) bool {
 }
 
 func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error) {
+	if err := lockContext(ctx, &c.queue.mutation); err != nil {
+		return false, err
+	}
+	defer c.queue.mutation.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.closing {
@@ -164,18 +168,27 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		}
 		turn.QueueID = paused.QueueID
 		turn.History, turn.ModelContext, turn.ContextKey, turn.AgentContext = retained.History, retained.ModelContext, retained.ContextKey, retained.AgentContext
-	} else {
-		cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
-		if err != nil {
-			return false, err
-		}
-		if cp.Completed || cp.State.ExecutionID != discardedExecutionID {
-			return false, storage.ErrCheckpointConflict
-		}
+	}
+	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+	if err != nil && (paused == nil || !errors.Is(err, storage.ErrNotFound)) {
+		return false, err
+	}
+	if err == nil && (cp.Completed || cp.State.ExecutionID != discardedExecutionID) {
+		return false, storage.ErrCheckpointConflict
+	}
+	if paused == nil {
 		turn.RunID, turn.Revision = cp.State.RunID, cp.Revision
 	}
 	turn.Event = mustMarshalEvent(Event{Kind: EventTaskDiscarded, SessionID: sessionID, QueueID: turn.QueueID, ExecutionID: discardedExecutionID, Status: TaskDiscarded})
-	if _, err := c.turns.CompleteQueuedTurn(ctx, turn); err != nil {
+	// Keep queue admission and recovery serialized, but never run extension
+	// callbacks with the host mutex held.
+	c.sessionOps.Add(1)
+	defer c.sessionOps.Done()
+	c.mu.Unlock()
+	outcome := runOutcome{Status: TaskDiscarded, extensions: cp.State.Extensions, permissionMode: cp.State.PermissionOverride, noInteractive: cp.State.NoInteractiveDecisions}
+	err = c.completeTurn(ctx, turn, outcome)
+	c.mu.Lock()
+	if err != nil {
 		return false, err
 	}
 	c.notifyEventHub(sessionID)

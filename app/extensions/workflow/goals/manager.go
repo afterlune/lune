@@ -253,7 +253,11 @@ func (m *Manager) Pause(ctx context.Context, sessionID string) (*Goal, error) {
 	return goal, m.stopOwned(ctx, sessionID, goal)
 }
 
-// Resume activates a paused, blocked, or budget-limited goal.
+func (g *Goal) budgetReached() bool {
+	return g.TokenBudget != nil && g.TokensUsed >= *g.TokenBudget
+}
+
+// Resume activates a goal only after the user has made budget available.
 func (m *Manager) Resume(ctx context.Context, sessionID string, opts ...ResumeOptions) (*Goal, error) {
 	if m == nil || m.store == nil || sessionID == "" {
 		return nil, errors.New("goal manager and session id are required")
@@ -268,6 +272,9 @@ func (m *Manager) Resume(ctx context.Context, sessionID string, opts ...ResumeOp
 	}
 	if previous == nil {
 		return nil, errors.New("no goal to resume")
+	}
+	if previous.budgetReached() {
+		return nil, errors.New("goal token budget reached; raise or remove it before resuming")
 	}
 	goal := *previous
 	goal.Status = StatusActive
@@ -295,9 +302,9 @@ func (m *Manager) SetBudget(ctx context.Context, sessionID string, budget *int64
 			return nil, errors.New("no goal configured")
 		}
 		cur.TokenBudget = budgetCopy
-		if cur.Status == StatusBudgetLimited && (budgetCopy == nil || cur.TokensUsed < *budgetCopy) {
-			cur.Status = StatusActive
-			cur.StopReason = ""
+		if cur.Status == StatusBudgetLimited && !cur.budgetReached() {
+			cur.Status = StatusPaused
+			cur.StopReason = "budget available; resume to continue"
 		}
 		cur.Revision++
 		cur.UpdatedAt = time.Now().UTC()

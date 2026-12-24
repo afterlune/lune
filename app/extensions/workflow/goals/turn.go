@@ -120,17 +120,39 @@ func (m *Manager) CompleteTurn(ctx context.Context, in core.CompletionInput, all
 		return nil, nil
 	}
 	g, err := m.store.Get(ctx, in.SessionID)
-	if err != nil || g == nil || g.ID != ref.ID || g.Status != StatusActive {
+	if err != nil || g == nil || g.ID != ref.ID {
+		return nil, err
+	}
+	// Root task totals already include subagents and compaction. The
+	// request history is bounded, so summing it undercounts long turns.
+	saved, err := m.host.GetSession(ctx, in.SessionID)
+	if err != nil {
 		return nil, err
 	}
 	next := *g
+	if usage := saved.TaskUsage; usage.ExecutionID != "" && usage.ExecutionID == in.ExecutionID {
+		next.TokensUsed += max(int64(0), usage.Total-usage.Cached)
+		next.CachedTokens += usage.Cached
+	}
+	charged := next.TokensUsed != g.TokensUsed || next.CachedTokens != g.CachedTokens
 	next.Revision++
 	next.UpdatedAt = time.Now().UTC()
 	change := &core.CompletionChange{}
 	switch {
+	case g.Status != StatusActive:
+		// A tool decision or a user pause takes precedence over scheduling.
+		if !charged {
+			return nil, nil
+		}
+	case next.budgetReached():
+		next.Status = StatusBudgetLimited
+		next.StopReason = "goal token budget reached"
 	case in.Status != core.TaskCompleted:
 		if !ref.Owned {
-			return nil, nil
+			if !charged {
+				return nil, nil
+			}
+			break
 		}
 		next.Status = StatusPaused
 		next.StopReason = "goal turn ended without completion"

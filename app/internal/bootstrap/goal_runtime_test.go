@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
+	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	"github.com/afterlune/lune/app/extensions/workflow/plan"
 	"github.com/afterlune/lune/app/internal/host"
@@ -149,7 +150,7 @@ func TestGoalRecoveryCommitsFollowUpOnlyOnce(t *testing.T) {
 	}
 	defer db.Close()
 	store := rejectedContinuation{db.Session(), make(chan string, 2)}
-	provider := &planRuntimeProvider{responses: []*model.ModelResponse{completedText("first"), completedText("second"), completedText("third")}}
+	provider := &planRuntimeProvider{responses: []*model.ModelResponse{meteredGoalResponse("first"), meteredGoalResponse("second"), meteredGoalResponse("third")}}
 	rt := newPlanCodingRuntime(t, workspace, dir, provider, store)
 	defer rt.Close(context.Background())
 	id := mustCreatePlanSession(t, rt)
@@ -166,10 +167,18 @@ func TestGoalRecoveryCommitsFollowUpOnlyOnce(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	// The failed write returns to the worker before it releases the attempt.
+	for rt.IsSessionRunning(id) {
+		select {
+		case <-time.After(time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
 	if err := rt.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if saved, err := rt.Goals.Store().Get(ctx, id); err != nil || saved == nil || saved.Revision != g.Revision || saved.EmptyTurns != 0 {
+	if saved, err := rt.Goals.Store().Get(ctx, id); err != nil || saved == nil || saved.Revision != g.Revision || saved.EmptyTurns != 0 || saved.TokensUsed != 0 {
 		t.Fatalf("partial goal change: %+v %v", saved, err)
 	}
 	if _, found, err := store.TurnResult(ctx, id, original); err != nil || found {
@@ -198,7 +207,7 @@ func TestGoalRecoveryCommitsFollowUpOnlyOnce(t *testing.T) {
 		}
 		defer session.Close(context.Background())
 		final := awaitGoalIdle(t, next, id)
-		if final == nil || final.ID != g.ID || final.EmptyTurns != 3 || final.Status != goals.StatusBlocked {
+		if final == nil || final.ID != g.ID || final.TokensUsed != 24 || final.CachedTokens != 12 || final.EmptyTurns != 3 || final.Status != goals.StatusBlocked {
 			t.Fatalf("bad goal after recovery: %+v", final)
 		}
 	}
@@ -267,6 +276,180 @@ func TestStoppingGoalDoesNotInterruptActiveUser(t *testing.T) {
 			defer p.mu.Unlock()
 			if len(p.requests) != 2 {
 				t.Fatalf("unexpected follow-up: %d calls", len(p.requests))
+			}
+		})
+	}
+}
+
+func meteredGoalResponse(text string) *model.ModelResponse {
+	r := completedText(text)
+	r.Usage = model.ResponseUsage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12, InputTokensDetails: model.TokenInputDetails{CachedTokens: 4}}
+	return r
+}
+
+func TestGoalBudgetRequiresExplicitResume(t *testing.T) {
+	ctx := t.Context()
+	p := &planRuntimeProvider{responses: []*model.ModelResponse{meteredGoalResponse("first"), meteredGoalResponse("second")}}
+	r := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, nil)
+	defer r.Shutdown(context.Background())
+	id := mustCreatePlanSession(t, r)
+	limit := int64(8)
+	if _, err := r.CreateGoal(ctx, id, goals.CreateOptions{Objective: "test", TokenBudget: &limit, PermissionMode: core.PermissionReadOnly, NoInteractiveDecisions: true}); err != nil {
+		t.Fatal(err)
+	}
+	g := awaitGoalIdle(t, r, id)
+	if g == nil || g.Status != goals.StatusBudgetLimited || g.TokensUsed != 8 || g.CachedTokens != 4 {
+		t.Fatal(g)
+	}
+	if _, err := r.ResumeGoal(ctx, id); err == nil {
+		t.Fatal("resumed an exhausted budget")
+	}
+	limit = 9
+	g, err := r.SetGoalBudget(ctx, id, &limit)
+	if err != nil || g.Status != goals.StatusPaused || len(p.snapshotRequests()) != 1 {
+		t.Fatal(g, err)
+	}
+	other := goals.NewManager(r.Core)
+	if _, err = other.Resume(ctx, id, goals.ResumeOptions{PermissionMode: core.PermissionFullAccess}); err != nil {
+		t.Fatal(err)
+	}
+	g = awaitGoalIdle(t, r, id)
+	if g == nil || g.Status != goals.StatusBudgetLimited || g.TokensUsed != 16 || g.CachedTokens != 8 {
+		t.Fatal(g)
+	}
+	calls := p.snapshotRequests()
+	if len(calls) != 2 {
+		t.Fatal(len(calls))
+	}
+	assertGoalCeiling(t, calls[1])
+}
+
+func TestGoalBudgetIncludesAllDelegatedUsage(t *testing.T) {
+	project, _ := testProjectWithProvider()
+	project.Runtime.MaxParallelAgents = 2
+	provider := &treeProvider{parallel: make(chan struct{})}
+	r, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: map[string]model.Provider{"stub": provider}}, SubagentOptions: &subagent.Config{MaxChildrenPerAgent: 2, MaxDepth: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Shutdown(context.Background())
+	id := mustCreatePlanSession(t, r)
+	limit := int64(1)
+	if _, err := r.CreateGoal(t.Context(), id, goals.CreateOptions{Objective: "root-work", TokenBudget: &limit}); err != nil {
+		t.Fatal(err)
+	}
+	g := awaitGoalIdle(t, r, id)
+	saved, err := r.GetSession(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if g.Status != goals.StatusBudgetLimited || len(saved.AgentUsage) != 3 || g.TokensUsed != int64(len(provider.requests))*3 || saved.TaskUsage.Total != g.TokensUsed {
+		t.Fatalf("goal=%+v task=%+v calls=%d", g, saved.TaskUsage, len(provider.requests))
+	}
+}
+
+func TestGoalBudgetAcrossPause(t *testing.T) {
+	for _, action := range []string{"resume", "discard"} {
+		t.Run(action, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			first := meteredGoalResponse("")
+			first.Output = []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "wait", Name: "plan_pause", Arguments: "{}"}}
+			p := &planRuntimeProvider{responses: []*model.ModelResponse{first, meteredGoalResponse("done")}}
+			r := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, nil, planPauseRegistration())
+			defer r.Shutdown(context.Background())
+			id := mustCreatePlanSession(t, r)
+			limit := int64(12)
+			if _, err := r.CreateGoal(ctx, id, goals.CreateOptions{Objective: "test", TokenBudget: &limit}); err != nil {
+				t.Fatal(err)
+			}
+			session, err := r.OpenSessionRuntime(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close(context.Background())
+			rows, err := r.QueuedTurns(ctx, id)
+			if err != nil || len(rows) != 1 {
+				t.Fatal(rows, err)
+			}
+			result, err := session.WaitTurn(ctx, rows[0].ExecutionID)
+			if err != nil || result.Status != core.TaskPaused {
+				t.Fatal(result, err)
+			}
+			if g, err := r.GetGoal(ctx, id); err != nil || g.TokensUsed != 0 {
+				t.Fatal(g, err)
+			}
+			if action == "discard" {
+				if ok, err := session.DiscardPaused(ctx); err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+				g := awaitGoalIdle(t, r, id)
+				if g.Status != goals.StatusPaused || g.TokensUsed != 8 || g.CachedTokens != 4 {
+					t.Fatal(g)
+				}
+				return
+			}
+			waits, err := r.PendingExternalWaits(ctx, id)
+			if err != nil || len(waits) != 1 {
+				t.Fatal(waits, err)
+			}
+			if err := r.CompleteExternalWait(ctx, id, waits[0].ID, core.ExternalWaitResult{Output: "done"}); err != nil {
+				t.Fatal(err)
+			}
+			// Completing the external wait schedules recovery itself.
+			g := awaitGoalIdle(t, r, id)
+			if turn, ok, err := r.TurnResult(ctx, id, rows[0].ExecutionID); err != nil || !ok || turn.Status != "completed" {
+				t.Fatal(turn, err)
+			}
+			if g.Status != goals.StatusBudgetLimited || g.TokensUsed != 16 || g.CachedTokens != 8 {
+				t.Fatal(g)
+			}
+		})
+	}
+}
+
+func TestOrdinaryTurnCountsTowardsActiveGoal(t *testing.T) {
+	ctx := t.Context()
+	p := &planRuntimeProvider{responses: []*model.ModelResponse{meteredGoalResponse("answer")}}
+	rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, nil)
+	defer rt.Shutdown(context.Background())
+	id := mustCreatePlanSession(t, rt)
+	limit := int64(7)
+	_, err := rt.Goals.Store().Mutate(ctx, id, "", func(*goals.Goal) (*goals.Goal, error) {
+		return &goals.Goal{ID: "g", Revision: 1, Status: goals.StatusActive, Objective: "finish", TokenBudget: &limit}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, _ := core.NewTaskInput("ordinary")
+	result, err := rt.RunTask(ctx, core.TaskRequest{SessionID: id, Input: input})
+	if err != nil || result.Status != core.TaskCompleted {
+		t.Fatal(result, err)
+	}
+	g := awaitGoalIdle(t, rt, id)
+	if g.Status != goals.StatusBudgetLimited || g.TokensUsed != 8 || g.CachedTokens != 4 || len(p.snapshotRequests()) != 1 {
+		t.Fatal(g)
+	}
+}
+
+func TestExplicitGoalDecisionWinsAtBudgetBoundary(t *testing.T) {
+	for _, status := range []goals.Status{goals.StatusComplete, goals.StatusBlocked} {
+		t.Run(string(status), func(t *testing.T) {
+			first := meteredGoalResponse("")
+			first.Output = []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "goal1", Name: "update_goal", Arguments: "{\"status\":\"" + string(status) + "\",\"reason\":\"checked\"}"}}
+			p := &planRuntimeProvider{responses: []*model.ModelResponse{first, meteredGoalResponse("final")}}
+			rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, nil)
+			defer rt.Shutdown(context.Background())
+			id := mustCreatePlanSession(t, rt)
+			budget := int64(8)
+			if _, err := rt.CreateGoal(t.Context(), id, goals.CreateOptions{Objective: "test", TokenBudget: &budget}); err != nil {
+				t.Fatal(err)
+			}
+			g := awaitGoalIdle(t, rt, id)
+			if g.Status != status || g.TokensUsed != 16 || g.CachedTokens != 8 || g.StopReason != "checked" {
+				t.Fatalf("goal decision lost: %+v", g)
 			}
 		})
 	}

@@ -42,6 +42,9 @@ func TestAgentUsageTotalsOutliveRecentRequestLimit(t *testing.T) {
 	if len(restored.UsageRequests) != 200 || restored.SessionUsage.Requests != 205 {
 		t.Fatalf("recent requests=%d session requests=%d, want 200 and 205", len(restored.UsageRequests), restored.SessionUsage.Requests)
 	}
+	if restored.TaskUsage.Requests != 205 || restored.TaskUsage.Total != 205*12 || restored.TaskUsage.Cached != 205*4 {
+		t.Fatalf("task counters lost evicted requests: %+v", restored.TaskUsage)
+	}
 	if !restored.AgentUsageComplete || restored.AgentUsage["lead"].Requests != 103 || restored.AgentUsage["research"].Requests != 102 {
 		t.Fatalf("agent usage totals = %#v complete=%v", restored.AgentUsage, restored.AgentUsageComplete)
 	}
