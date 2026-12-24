@@ -11,11 +11,12 @@ import (
 )
 
 type wireUsage struct {
-	PromptTokens        int64 `json:"prompt_tokens"`
-	CompletionTokens    int64 `json:"completion_tokens"`
-	TotalTokens         int64 `json:"total_tokens"`
-	PromptTokensDetails *struct {
-		CachedTokens int64 `json:"cached_tokens"`
+	PromptTokens         int64 `json:"prompt_tokens"`
+	CompletionTokens     int64 `json:"completion_tokens"`
+	TotalTokens          int64 `json:"total_tokens"`
+	PromptCacheHitTokens int64 `json:"prompt_cache_hit_tokens"`
+	PromptTokensDetails  *struct {
+		CachedTokens *int64 `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
 	CompletionTokensDetails *struct {
 		ReasoningTokens int64 `json:"reasoning_tokens"`
@@ -31,8 +32,14 @@ func (u wireUsage) toModelUsage() model.ResponseUsage {
 	if usage.TotalTokens == 0 && (usage.InputTokens > 0 || usage.OutputTokens > 0) {
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	}
-	if u.PromptTokensDetails != nil {
-		usage.InputTokensDetails.CachedTokens = u.PromptTokensDetails.CachedTokens
+	// DeepSeek can report hits at the top level. When both fields are
+	// present the standard count is authoritative, including explicit zero.
+	cached := u.PromptCacheHitTokens
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens != nil {
+		cached = *u.PromptTokensDetails.CachedTokens
+	}
+	if cached > 0 && cached <= usage.InputTokens {
+		usage.InputTokensDetails.CachedTokens = cached
 	}
 	if u.CompletionTokensDetails != nil {
 		usage.OutputTokensDetails.ReasoningTokens = u.CompletionTokensDetails.ReasoningTokens

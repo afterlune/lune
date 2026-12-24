@@ -212,3 +212,27 @@ func TestMissingCallIDsAreFreshAcrossResponses(t *testing.T) {
 		}
 	}
 }
+
+func TestChatCacheUsageFields(t *testing.T) {
+	for _, tc := range []struct {
+		fields string
+		want   int64
+	}{
+		{`"prompt_cache_hit_tokens":12`, 12},
+		{`"prompt_cache_hit_tokens":12,"prompt_tokens_details":{}`, 12},
+		{`"prompt_cache_hit_tokens":12,"prompt_tokens_details":{"cached_tokens":7}`, 7},
+		{`"prompt_cache_hit_tokens":12,"prompt_tokens_details":{"cached_tokens":0}`, 0},
+		{`"prompt_cache_hit_tokens":99`, 0},
+	} {
+		body := `{"choices":[],"usage":{"prompt_tokens":20,` + tc.fields + `}}`
+		reply, err := decodeChatResponse([]byte(body), "deepseek-flash")
+		if err != nil || reply.Usage.InputTokensDetails.CachedTokens != tc.want {
+			t.Fatalf("JSON %s: %+v %v", tc.fields, reply, err)
+		}
+		stream := "data: " + body + "\n\ndata: [DONE]\n\n"
+		reply, err = readChatStream(t.Context(), strings.NewReader(stream), nil, "deepseek-flash")
+		if err != nil || reply.Usage.InputTokensDetails.CachedTokens != tc.want {
+			t.Fatalf("SSE %s: %+v %v", tc.fields, reply, err)
+		}
+	}
+}
