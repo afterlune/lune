@@ -98,7 +98,7 @@ func TestSessionRuntimeWaitTurnResultSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := reopened.turns.TurnResult(context.Background(), fork.ID, submission.ExecutionID); err != nil || found {
+	if _, found, err := reopened.queue.store.TurnResult(context.Background(), fork.ID, submission.ExecutionID); err != nil || found {
 		t.Fatalf("fork copied turn result found=%t, error=%v", found, err)
 	}
 	provider.mu.Lock()
@@ -247,7 +247,7 @@ func TestSessionRuntimeWaitTurnPersistsFailureStatusWithoutErrorDetails(t *testi
 	if err != nil || result.Status != TaskFailed || result.Response != nil {
 		t.Fatalf("failed WaitTurn result = %#v, error=%v", result, err)
 	}
-	stored, found, err := client.turns.TurnResult(context.Background(), saved.ID, submission.ExecutionID)
+	stored, found, err := client.queue.store.TurnResult(context.Background(), saved.ID, submission.ExecutionID)
 	if err != nil || !found || stored.Status != string(TaskFailed) || stored.Response != nil {
 		t.Fatalf("stored failed result = %#v found=%t error=%v", stored, found, err)
 	}
@@ -295,7 +295,7 @@ func TestSessionRuntimeWaitTurnPersistsSafeResponsesFailure(t *testing.T) {
 	if err != nil || result.Status != TaskFailed || result.ModelFailure == nil {
 		t.Fatalf("WaitTurn = %+v, %v", result, err)
 	}
-	stored, found, err := client.turns.TurnResult(ctx, saved.ID, submission.ExecutionID)
+	stored, found, err := client.queue.store.TurnResult(ctx, saved.ID, submission.ExecutionID)
 	if err != nil || !found || strings.Contains(string(stored.ModelFailure), private) {
 		t.Fatal("missing or unsafe failure receipt", err)
 	}

@@ -156,7 +156,7 @@ func (c *Core) RebindSession(ctx context.Context, sessionID string) (Session, er
 		if running {
 			return fmt.Errorf("%w: wait for all workspace tasks to finish", storage.ErrWorkspaceBusy)
 		}
-		queued, err := c.turns.QueuedTurns(ctx, sessionID)
+		queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return err
 		}

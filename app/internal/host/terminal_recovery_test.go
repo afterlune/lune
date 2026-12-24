@@ -24,7 +24,7 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 				t.Fatal(err)
 			}
 			faults := &faultySessionStore{CheckpointStore: s}
-			c := &Core{sessions: s, turns: s, documents: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: faults}, results: s}}
+			c := &Core{sessions: s, queue: sessionQueue{store: s}, documents: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: faults}, results: s}}
 			id := c.checkpoints.CheckpointID("s")
 			var cp agentloop.Checkpoint
 			cp.State.RunID = id
@@ -124,7 +124,7 @@ func TestTerminalCleanupUsesObservedRevision(t *testing.T) {
 	ctx := t.Context()
 	s := memory.NewSessionStore()
 	defer s.Close()
-	c := &Core{sessions: s, turns: s, documents: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: advanceOnDelete{s}}, results: s}}
+	c := &Core{sessions: s, queue: sessionQueue{store: s}, documents: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: advanceOnDelete{s}}, results: s}}
 	id := c.checkpoints.CheckpointID("s")
 	if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: json.RawMessage("{}")}); err != nil {
 		t.Fatal(err)
@@ -165,8 +165,8 @@ func TestOpenRecoveryExcludesConcurrentClaim(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		s := &blockedQueueRead{TurnStore: c.turns, reading: make(chan struct{}), resume: make(chan struct{})}
-		c.turns = s
+		s := &blockedQueueRead{TurnStore: c.queue.store, reading: make(chan struct{}), resume: make(chan struct{})}
+		c.queue.store = s
 		q := storage.QueuedTurn{SessionID: session.ID, ExecutionID: "e", QueueID: "q", Request: json.RawMessage(`{"input":"hello"}`)}
 		if _, _, err = s.EnqueueTurn(ctx, q, json.RawMessage("{}")); err != nil {
 			t.Fatal(err)

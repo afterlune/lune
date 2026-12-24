@@ -37,15 +37,15 @@ func failedRun(err error) runOutcome {
 	return runOutcome{Status: status, Err: err}
 }
 
-func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string, response *model.Response, runErr error, taskRuntime *turnContext) runOutcome {
-	explicitlyInterrupted := c.beginTaskFinish(executionID)
+func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Response, runErr error) runOutcome {
+	sessionID := taskRuntime.sessionID
 
 	err := runErr
 	paused := errors.Is(err, ErrTaskPaused)
 	cancelled := errors.Is(err, ErrExecutionCancelled)
 	var approvals []ApprovalRequest
 	var externalWaits []ExternalWaitInfo
-	if paused && !explicitlyInterrupted {
+	if paused {
 		durableApprovals, approvalErr := taskRuntime.PendingToolApprovals(ctx, sessionID)
 		if approvalErr != nil {
 			err = errors.Join(err, approvalErr)
@@ -66,9 +66,7 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string,
 		}
 	}
 	status := TaskCompleted
-	if explicitlyInterrupted {
-		status = TaskCancelled
-	} else if paused || cancelled {
+	if paused || cancelled {
 		status = TaskPaused
 	} else if err != nil {
 		status = TaskFailed
@@ -81,8 +79,8 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string,
 		status = TaskPaused
 		err = ctx.Err()
 	}
-	if !explicitlyInterrupted && !errors.Is(err, errToolNotStarted) {
-		if pending, pendingErr := c.hasPending(ctx, sessionID); pendingErr == nil && pending && status != TaskCompleted {
+	if status != TaskCompleted && !errors.Is(err, errToolNotStarted) {
+		if pending, pendingErr := taskRuntime.HasPendingFor(sessionID, ctx); pendingErr == nil && pending {
 			status = TaskPaused
 		}
 	}

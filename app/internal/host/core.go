@@ -127,10 +127,14 @@ type runtimeSnapshot struct {
 	hostExecution        ExecutionOptions
 }
 
+// sessionQueue owns durable turn admission and the in-process drain lease.
+// Core.mu serializes drain ownership with shutdown and task cancellation.
 type sessionQueue struct {
-	mutation sync.Mutex
-	draining map[string]bool
-	workers  sync.WaitGroup
+	store           storage.TurnStore
+	completionHooks []CompletionHook
+	mutation        sync.Mutex
+	draining        map[string]bool
+	workers         sync.WaitGroup
 }
 
 type runtimeSettings struct {
@@ -154,29 +158,17 @@ type Core struct {
 	stateDir                  string
 	registry                  *tool.Registry
 
-	checkpoints         checkpointReader
-	sessions            storage.SessionData
-	documents           storage.DocumentStore
-	events              storage.EventStore
-	budgets             storage.TokenBudgetStore
-	invocations         storage.InvocationStore
-	replies             storage.ResumeStore
-	turns               storage.TurnStore
-	ownSessions         bool
-	leaseGuard          storage.LeaseGuard
-	compactor           ContextCompactor
-	instructionProvider InstructionProvider
-	contextBuilder      RuntimeContextBuilder
-	retryPolicy         ModelRetryPolicy
-	settingsResolver    SessionSettingsResolver
-	tracer              observe.Tracer
-	beforeFinalizeHooks []ext.BeforeFinalizeHook
-	completionHooks     []CompletionHook
-	attemptHooks        []ext.AttemptHook
-	turnObservers       []ext.TurnObserver
-	contextContributors []ext.ContextContributor
-	shutdownHooks       []ext.ShutdownHook
-	extensions          *extensionSet
+	checkpoints      checkpointReader
+	sessions         storage.SessionData
+	documents        storage.DocumentStore
+	events           storage.EventStore
+	budgets          storage.TokenBudgetStore
+	invocations      storage.InvocationStore
+	replies          storage.ResumeStore
+	ownSessions      bool
+	leaseGuard       storage.LeaseGuard
+	settingsResolver SessionSettingsResolver
+	extensions       *extensionSet
 
 	callbackLimiter *lune.Limiter
 	sessionLocks    map[string]*sessionLockEntry
@@ -319,24 +311,7 @@ func New(config Config) (_ *Core, err error) {
 	}
 	registry.SetPermissionProvider(provider, config.PermissionProvider != nil)
 	permissionPolicy, _ := extensions.permission.Get()
-	compactor, _ := extensions.compactor.Get()
-	instructionProvider, _ := extensions.instructions.Get()
-	contextBuilder, _ := extensions.context.Get()
-	retryPolicy, _ := extensions.retry.Get()
-	tracer, _ := extensions.tracer.Get()
-	if tracer == nil {
-		tracer = observe.NoopTracer{}
-	}
-
-	shutdownHooks := make([]ext.ShutdownHook, 0, len(config.ShutdownHooks))
-	for _, hook := range config.ShutdownHooks {
-		if hook.Close != nil {
-			shutdownHooks = append(shutdownHooks, hook)
-		}
-	}
-
 	c := &Core{
-
 		logger:                    logger,
 		workspace:                 storageWorkspace,
 		workspaceIdentityResolver: config.WorkspaceIdentityResolver,
@@ -352,21 +327,10 @@ func New(config Config) (_ *Core, err error) {
 		budgets:                   sessions,
 		invocations:               sessions,
 		replies:                   sessions,
-		turns:                     sessions,
+		queue:                     sessionQueue{store: sessions, completionHooks: slices.Clone(config.CompletionHooks)},
 		ownSessions:               ownSessions,
 		leaseGuard:                leaseGuard,
-		compactor:                 compactor,
-		instructionProvider:       instructionProvider,
-		contextBuilder:            contextBuilder,
-		retryPolicy:               retryPolicy,
 		settingsResolver:          config.SessionSettingsResolver,
-		tracer:                    tracer,
-		beforeFinalizeHooks:       slices.Clone(config.BeforeFinalizeHooks),
-		completionHooks:           slices.Clone(config.CompletionHooks),
-		attemptHooks:              slices.Clone(config.AttemptHooks),
-		turnObservers:             slices.Clone(config.TurnObservers),
-		contextContributors:       slices.Clone(config.ContextContributors),
-		shutdownHooks:             shutdownHooks,
 		extensions:                extensions,
 		callbackLimiter:           lune.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
 
@@ -499,7 +463,7 @@ func (c *Core) TurnResult(ctx context.Context, sessionID, executionID string) (s
 	if c == nil || ctx == nil || sessionID == "" || executionID == "" {
 		return storage.TurnResult{}, false, errors.New("core, context, session id, and execution id are required")
 	}
-	return c.turns.TurnResult(ctx, sessionID, executionID)
+	return c.queue.store.TurnResult(ctx, sessionID, executionID)
 }
 
 // RuntimeEventsAfter reads durable runtime events after cursor for sessionID.
@@ -515,7 +479,7 @@ func (c *Core) QueuedTurns(ctx context.Context, sessionID string) ([]storage.Que
 	if c == nil || ctx == nil || sessionID == "" {
 		return nil, errors.New("core, context, and session id are required")
 	}
-	return c.turns.QueuedTurns(ctx, sessionID)
+	return c.queue.store.QueuedTurns(ctx, sessionID)
 }
 
 // IsSessionRunning reports whether sessionID currently has an active running execution.

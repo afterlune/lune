@@ -41,7 +41,7 @@ func TestTurnPermissionLimitPersistsAlongsideCappedMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = receiveProviderInput(t, provider.entered)
-	row, found, err := client.turns.QueuedTurnByExecutionID(context.Background(), saved.ID, submission.ExecutionID)
+	row, found, err := client.queue.store.QueuedTurnByExecutionID(context.Background(), saved.ID, submission.ExecutionID)
 	if err != nil || !found {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestExplicitTurnPermissionsArePinnedWithoutChangingCore(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, id := range []string{first.ExecutionID, second.ExecutionID} {
-				row, found, err := client.turns.QueuedTurnByExecutionID(context.Background(), saved.ID, id)
+				row, found, err := client.queue.store.QueuedTurnByExecutionID(context.Background(), saved.ID, id)
 				if err != nil || !found {
 					t.Fatalf("queue found=%v err=%v", found, err)
 				}
@@ -129,7 +129,7 @@ func TestExtensionTurnsPreserveExplicitPermissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = receiveProviderInput(t, provider.entered)
-			row, found, err := client.turns.QueuedTurnByExecutionID(context.Background(), saved.ID, submission.ExecutionID)
+			row, found, err := client.queue.store.QueuedTurnByExecutionID(context.Background(), saved.ID, submission.ExecutionID)
 			if err != nil || !found {
 				t.Fatal(err)
 			}

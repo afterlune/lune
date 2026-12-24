@@ -12,33 +12,29 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState TaskState) (*agentloop.Agent, *UsageTrackingRequester, publicmodel.ModelProfile, error) {
+func (c *Core) newTurnContext(snap *runtimeSnapshot, profileID string, taskState TaskState) (*turnContext, error) {
 	if snap == nil {
 		snap = c.currentConfig()
 	}
 	if snap == nil || snap.models == nil {
-		return nil, nil, publicmodel.ModelProfile{}, errors.New("core configuration snapshot is unavailable")
+		return nil, errors.New("core configuration snapshot is unavailable")
 	}
 	profile, ok := snap.models.Profile(profileID)
 	if !ok {
-		return nil, nil, publicmodel.ModelProfile{}, fmt.Errorf("unknown model profile %q", profileID)
+		return nil, fmt.Errorf("unknown model profile %q", profileID)
 	}
 	providerConfig, ok := snap.models.ProviderConfig(profile.Provider)
 	if !ok {
-		return nil, nil, publicmodel.ModelProfile{}, fmt.Errorf("unknown provider %q for model profile %q", profile.Provider, profileID)
+		return nil, fmt.Errorf("unknown provider %q for model profile %q", profile.Provider, profileID)
 	}
 	client, err := snap.models.NewClient(profileID)
 	if err != nil {
-		return nil, nil, publicmodel.ModelProfile{}, err
+		return nil, err
 	}
 	requester := NewUsageTrackingRequester(client, "lead", profileID, profile.Provider, profile.Model)
 	requester.SetMaxOutputTokens(profile.MaxOutputTokens)
 	usageObserver := func(ctx context.Context, usage publicmodel.ResponseUsage, agentID, profile, provider, modelName string, estimatedInputTokens int64) {
 		state := taskState
-		identity := publictool.CallIdentityFromContext(ctx)
-		if current, ok := c.StateForSession(identity.SessionID); ok {
-			state = current
-		}
 		purpose := modelruntime.UsagePurposeFromContext(ctx)
 		if link := taskState.delegation; link != nil {
 			root, ok := c.StateForSession(link.RootSessionID)
@@ -54,12 +50,16 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, purpose, modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
 	}
 	requester.SetContextAgentUsageObserver(usageObserver)
+	compactor, _ := c.extensions.compactor.Get()
+	contextBuilder, _ := c.extensions.context.Get()
+	retryPolicy, _ := c.extensions.retry.Get()
+	tracer, _ := c.extensions.tracer.Get()
 	agent, err := agentloop.NewWithOptions(requester, c.registry, agentloop.AgentOptions{
 		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
 		Logger:              c.logger,
-		Tracer:              c.tracer,
-		BeforeFinalizeHooks: c.beforeFinalizeHooks,
-		ContextContributors: c.contextContributors,
+		Tracer:              tracer,
+		BeforeFinalizeHooks: c.extensions.beforeFinalizeHooks,
+		ContextContributors: c.extensions.contextContributors,
 		CacheWire:           &c.cacheWire,
 		LoadSteeringInputs: func(ctx context.Context, executionID string, finalizing bool) ([]agentloop.SteeringInput, error) {
 			return c.loadSteeringInputs(ctx, taskState.SessionID, executionID, finalizing)
@@ -77,10 +77,10 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		Execution:        agentloop.ExecutionOptions(taskState.Execution),
 		DurableApproval:  true,
 		ModelObserver: func(state agentloop.State, stage string, failure publicmodel.Failure) {
-			c.onModelRecoveryEvent(context.Background(), taskState.SessionID, state, stage, failure)
+			c.onModelRecoveryEvent(context.Background(), taskState, state, stage, failure)
 		},
 		ProjectInstructionsForTask: c.projectInstructionsForTask,
-		CustomInstructionProvider:  c.instructionProvider != nil,
+		CustomInstructionProvider:  c.instructions() != nil,
 		ProjectInstructionsForTool: c.projectInstructionsForTool,
 		OnToolSkipped: func(ctx context.Context, state agentloop.State, call publicmodel.OutputFunctionCall, reason string) {
 			identity := publictool.CallIdentityFromContext(ctx)
@@ -99,21 +99,13 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		ToolConcurrencySafe:   c.registry.IsConcurrencySafeCall,
 		CurrentPermissionMode: func() string { return string(c.PermissionMode()) },
 		StreamObserverFor: func(state agentloop.State, event publicmodel.ModelStreamEvent) {
-			currentTask := taskState
-			if current, ok := c.StateForSession(taskState.SessionID); ok {
-				currentTask = current
-			}
 			activeModel := state.Model
 			if state.ModelOverride != "" {
 				activeModel = state.ModelOverride
 			}
-			c.onModelStreamForTask(currentTask, state.AgentID, state.AgentName, state.ModelProfile, state.Provider, activeModel, event)
+			c.onModelStreamForTask(taskState, state.AgentID, state.AgentName, state.ModelProfile, state.Provider, activeModel, event)
 		},
 		CompactionObserver: func(event agentloop.ContextCompactionEvent) {
-			currentTask := taskState
-			if current, ok := c.StateForSession(taskState.SessionID); ok {
-				currentTask = current
-			}
 			details := &ContextCompactionDetails{
 				Stage: event.Stage, Mode: event.Mode, Reason: event.Reason, Strategy: event.Strategy,
 				BeforeTokens: event.BeforeTokens, AfterTokens: event.AfterTokens, Threshold: event.Threshold,
@@ -122,28 +114,18 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 			if event.Stage == "failed" {
 				details.FailureReason = publicmodel.CompactionFailureReason(event.Error)
 			}
-			c.emitWithContext(context.Background(), Event{Kind: EventContextCompaction, TaskID: currentTask.TaskID, ExecutionID: currentTask.ExecutionID, SessionID: currentTask.SessionID,
-				Provider: profile.Provider, ModelProfile: profileID, Model: currentTask.Model, Err: errorString(event.Error), Compaction: details})
+			c.emitWithContext(context.Background(), Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID, SessionID: taskState.SessionID,
+				Provider: profile.Provider, ModelProfile: profileID, Model: taskState.Model, Err: errorString(event.Error), Compaction: details})
 		},
-		Compactor:      c.compactor,
-		ContextBuilder: c.contextBuilder,
-		RetryPolicy:    c.retryPolicy,
+		Compactor:      compactor,
+		ContextBuilder: contextBuilder,
+		RetryPolicy:    retryPolicy,
 	})
 	if err != nil {
-		return nil, nil, publicmodel.ModelProfile{}, err
+		return nil, err
 	}
-	return agent, requester, profile, nil
-}
-
-func (c *Core) configureRuntime(profileID, reasoningEffort string, taskState TaskState) (*turnContext, publicmodel.ModelProfile, error) {
-	return c.configureRuntimeWithSnapshot(c.currentConfig(), profileID, reasoningEffort, taskState)
-}
-
-func (c *Core) configureRuntimeWithSnapshot(snap *runtimeSnapshot, profileID, reasoningEffort string, taskState TaskState) (*turnContext, publicmodel.ModelProfile, error) {
-	agent, requester, profile, err := c.buildAgent(snap, profileID, taskState)
-	if err != nil {
-		return nil, publicmodel.ModelProfile{}, err
-	}
-	runtime := &turnContext{checkpointReader: c.checkpoints, limiter: c.callbackLimiter, logger: c.logger, agent: agent, requester: requester, modelName: profile.Model, reasoningEffort: reasoningEffort}
-	return runtime, profile, nil
+	return &turnContext{
+		checkpointReader: c.checkpoints, limiter: c.callbackLimiter, logger: c.logger,
+		agent: agent, requester: requester, modelName: profile.Model,
+	}, nil
 }

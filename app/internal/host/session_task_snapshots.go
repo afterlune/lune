@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -22,27 +23,51 @@ func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnaps
 	if c == nil || ctx == nil {
 		return nil, errors.New("core and context are required")
 	}
-	return listTaskSnapshots(ctx, c.turns, c.workspace, c.StateForSession, c.checkpoints.taskCheckpoint)
+	return c.taskProjection().list(ctx, c.workspace)
 }
 
-func listTaskSnapshots(ctx context.Context, store storage.TaskSnapshotReader, workspace string, current func(string) (TaskState, bool), checkpoint func(context.Context, string) (taskCheckpoint, error)) ([]SessionTaskSnapshot, error) {
+// taskProjection is a read-only view. Inspection never opens a session,
+// claims a queue row, recovers a checkpoint or publishes an event.
+type taskProjection struct {
+	store      storage.TaskSnapshotReader
+	current    func(string) (TaskState, bool)
+	checkpoint func(context.Context, string) (taskCheckpoint, error)
+}
+
+func (c *Core) taskProjection() taskProjection {
+	return taskProjection{store: c.queue.store, current: c.StateForSession, checkpoint: c.checkpoints.taskCheckpoint}
+}
+
+func (p taskProjection) read(ctx context.Context, id string) (RuntimeState, error) {
+	queued, err := p.store.QueuedTurns(ctx, id)
+	if err != nil {
+		return RuntimeState{}, err
+	}
+	state, err := projectTask(ctx, id, queued, p.current, p.checkpoint)
+	if err != nil {
+		return RuntimeState{}, err
+	}
+	result := RuntimeState{Task: state}
+	for _, item := range queued {
+		result.Queue = append(result.Queue, QueuedTurnState{QueueID: item.QueueID, Position: item.Position, ExecutionID: item.ExecutionID, Status: item.Status, CreatedAt: item.CreatedAt})
+	}
+	return result, nil
+}
+
+func (p taskProjection) list(ctx context.Context, workspace string) ([]SessionTaskSnapshot, error) {
 	const pageSize = 100
 	var snapshots []SessionTaskSnapshot
 	for offset := 0; ; {
-		sessionIDs, err := store.ListIDsPage(ctx, workspace, offset, pageSize, true)
+		sessionIDs, err := p.store.ListIDsPage(ctx, workspace, offset, pageSize, true)
 		if err != nil {
 			return nil, err
 		}
 		for _, sessionID := range sessionIDs {
-			queued, err := store.QueuedTurns(ctx, sessionID)
+			state, err := p.read(ctx, sessionID)
 			if err != nil {
 				return nil, err
 			}
-			state, err := projectTask(ctx, sessionID, queued, current, checkpoint)
-			if err != nil {
-				return nil, err
-			}
-			snapshots = append(snapshots, SessionTaskSnapshot{SessionID: sessionID, Status: state.Status, ExecutionID: state.ExecutionID, QueueCount: len(queued)})
+			snapshots = append(snapshots, SessionTaskSnapshot{SessionID: sessionID, Status: state.Task.Status, ExecutionID: state.Task.ExecutionID, QueueCount: len(state.Queue)})
 		}
 		offset += len(sessionIDs)
 		if len(sessionIDs) < pageSize {
@@ -69,8 +94,15 @@ func (r checkpointReader) taskCheckpoint(ctx context.Context, sessionID string) 
 
 // Only a running task is authoritative in memory. History belongs to turn receipts.
 func projectTask(ctx context.Context, id string, queue []storage.QueuedTurn, current func(string) (TaskState, bool), checkpoint func(context.Context, string) (taskCheckpoint, error)) (TaskState, error) {
-	if state, ok := current(id); ok && state.Status == TaskRunning {
-		return state, nil
+	if running, ok := current(id); ok && running.Status == TaskRunning {
+		// A commit can remove the active row just before the worker publishes
+		// the in-process result. Only unqueued work (manual compaction) or a
+		// matching claim can still own the session in this snapshot.
+		if running.QueueID == "" || slices.ContainsFunc(queue, func(q storage.QueuedTurn) bool {
+			return q.QueueID == running.QueueID && q.ExecutionID == running.ExecutionID && q.Status == storage.QueuedTurnActive
+		}) {
+			return running, nil
+		}
 	}
 	cp, err := checkpoint(ctx, id)
 	if err != nil {

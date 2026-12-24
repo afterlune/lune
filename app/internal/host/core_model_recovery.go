@@ -57,7 +57,7 @@ func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {
 	return err
 }
 
-func (c *Core) onModelRecoveryEvent(ctx context.Context, sessionID string, state agentloop.State, stage string, failure publicmodel.Failure) {
+func (c *Core) onModelRecoveryEvent(ctx context.Context, task TaskState, state agentloop.State, stage string, failure publicmodel.Failure) {
 	kind := EventModelRetry
 	if stage == "required" {
 		kind = EventModelRecoveryRequired
@@ -65,6 +65,5 @@ func (c *Core) onModelRecoveryEvent(ctx context.Context, sessionID string, state
 	if stage == "resumed" {
 		kind = EventModelRecoveryResumed
 	}
-	task, _ := c.StateForSession(sessionID)
-	c.emitWithContext(ctx, Event{Kind: kind, SessionID: sessionID, TaskID: task.TaskID, ExecutionID: state.ExecutionID, AgentID: state.AgentID, Provider: state.Provider, ModelProfile: state.ModelProfile, Model: state.Model, ModelFailure: &failure})
+	c.emitWithContext(ctx, Event{Kind: kind, SessionID: task.SessionID, TaskID: task.TaskID, ExecutionID: state.ExecutionID, AgentID: state.AgentID, Provider: state.Provider, ModelProfile: state.ModelProfile, Model: state.Model, ModelFailure: &failure})
 }

@@ -102,16 +102,16 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	effectiveModel, taskOptions := setup.effectiveModel, setup.taskOptions
 	transcript, modelContext, contextKey := setup.transcript, setup.modelContext, setup.contextKey
 	taskCtx, cancelTask := context.WithCancel(ctx)
-	taskID, err := c.beginTask(taskCtx, sessionID, queued.QueueID, settings, profile, effectiveModel, taskOptions, saved.UpdatedAt, cancelTask)
+	taskState, err := c.beginTask(taskCtx, sessionID, queued.QueueID, settings, profile, effectiveModel, taskOptions, saved.UpdatedAt, cancelTask)
 	if err != nil {
 		cancelTask()
 		return failedRun(err)
 	}
-	defer c.endTask(sessionID, taskID, cancelTask)
+	defer c.endTask(sessionID, taskState.TaskID, cancelTask)
 	ctx = taskCtx
-	taskState, _ := c.StateForSession(sessionID)
 	taskState.delegation = saved.Delegation
-	ctx, turnSpan := observe.Start(ctx, c.tracer, observe.SpanTurn,
+	tracer, _ := c.extensions.tracer.Get()
+	ctx, turnSpan := observe.Start(ctx, tracer, observe.SpanTurn,
 		observe.String("session_id", sessionID),
 		observe.String("execution_id", taskOptions.ExecutionID),
 		observe.Bool("resumed", resume),
@@ -130,7 +130,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		outcome.permissionMode = taskOptions.PermissionOverride
 		outcome.noInteractive = taskOptions.NoInteractiveDecisions
 	}()
-	for _, open := range c.attemptHooks {
+	for _, open := range c.extensions.attemptHooks {
 		if open == nil {
 			continue
 		}
@@ -150,7 +150,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			}()
 		}
 	}
-	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
+	c.extensions.notify(ctx, ext.TurnLifecycleEvent{
 		Kind:        ext.TurnStarted,
 		SessionID:   sessionID,
 		ExecutionID: taskOptions.ExecutionID,
@@ -164,7 +164,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 			return runOutcome{Status: TaskPaused, Err: recoveryErr}
 		}
 	}
-	taskRuntime, _, err := c.configureRuntimeWithSnapshot(setup.config, settings.ModelProfile, settings.ReasoningEffort, taskState)
+	taskRuntime, err := c.newTurnContext(setup.config, settings.ModelProfile, taskState)
 	if err != nil {
 		return failedRun(err)
 	}
@@ -187,7 +187,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	taskRuntime.taskOptions = taskOptions
 	var response *model.Response
 	if resume {
-		runCtx, runSpan := observe.Start(ctx, c.tracer, observe.SpanAgentResume,
+		runCtx, runSpan := observe.Start(ctx, tracer, observe.SpanAgentResume,
 			observe.String("session_id", sessionID),
 			observe.String("execution_id", taskOptions.ExecutionID),
 		)
@@ -203,7 +203,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		}
 		runSpan.End()
 	} else {
-		runCtx, runSpan := observe.Start(ctx, c.tracer, observe.SpanAgentRun,
+		runCtx, runSpan := observe.Start(ctx, tracer, observe.SpanAgentRun,
 			observe.String("session_id", sessionID),
 			observe.String("execution_id", taskOptions.ExecutionID),
 		)
@@ -218,7 +218,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		}
 		runSpan.End()
 	}
-	outcome = c.finishTaskRun(ctx, sessionID, executionID, response, err, taskRuntime)
+	outcome = taskRuntime.outcome(ctx, response, err)
 	turnSpan.SetAttributes(observe.String("status", string(outcome.Status)))
 	if outcome.Status == TaskFailed {
 		turnSpan.SetStatus(observe.StatusError, "task_failed")

@@ -49,12 +49,12 @@ func waitStoredTurnStatus(t *testing.T, client *Core, sessionID, executionID str
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		result, found, err := client.turns.TurnResult(context.Background(), sessionID, executionID)
+		result, found, err := client.queue.store.TurnResult(context.Background(), sessionID, executionID)
 		if err == nil && found && TaskStatus(result.Status) == want {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	result, found, err := client.turns.TurnResult(context.Background(), sessionID, executionID)
+	result, found, err := client.queue.store.TurnResult(context.Background(), sessionID, executionID)
 	t.Fatalf("stored turn result = %#v found=%t error=%v; want status %q", result, found, err, want)
 }

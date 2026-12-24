@@ -34,7 +34,7 @@ func TestSessionConversationPersistsProviderContextAndClearsItOnHistoryEdit(t *t
 		t.Fatal(err)
 	}
 	defer store.Close()
-	client := &Core{workspace: "workspace", stateDir: stateDir, sessions: store, turns: store, sessionLocks: make(map[string]*sessionLockEntry)}
+	client := &Core{workspace: "workspace", stateDir: stateDir, sessions: store, queue: sessionQueue{store: store}, sessionLocks: make(map[string]*sessionLockEntry)}
 	saved, err := client.createSession(context.Background(), json.RawMessage(`[{"type":"message","role":"user","content":"hello"}]`), SessionSettings{ModelProfile: "main"})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestSessionConversationDoesNotDuplicateUncompactedContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	client := &Core{workspace: "workspace", sessions: store, turns: store}
+	client := &Core{workspace: "workspace", sessions: store, queue: sessionQueue{store: store}}
 	saved, err := client.createSession(context.Background(), json.RawMessage(`null`), SessionSettings{ModelProfile: "main"})
 	if err != nil {
 		t.Fatal(err)

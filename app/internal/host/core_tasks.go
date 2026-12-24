@@ -190,47 +190,47 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	return nil
 }
 
-func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, settings SessionSettings, profile model.ModelProfile, modelName string, taskOptions agentloop.TaskOptions, expectedUpdatedAt time.Time, cancel context.CancelFunc) (string, error) {
+func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, settings SessionSettings, profile model.ModelProfile, modelName string, taskOptions agentloop.TaskOptions, expectedUpdatedAt time.Time, cancel context.CancelFunc) (TaskState, error) {
 	if ctx == nil {
-		return "", errors.New("context is nil")
+		return TaskState{}, errors.New("context is nil")
 	}
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
-		return "", errors.New("core is closed")
+		return TaskState{}, errors.New("core is closed")
 	}
 	if c.tasks.running(sessionID) {
 		c.mu.Unlock()
-		return "", errors.New("a task is already running in this session")
+		return TaskState{}, errors.New("a task is already running in this session")
 	}
 	if c.tasks.interrupted(taskOptions.ExecutionID) {
 		c.mu.Unlock()
-		return "", errors.Join(context.Canceled, errExecutionInterrupted)
+		return TaskState{}, errors.Join(context.Canceled, errExecutionInterrupted)
 	}
 	if queueID == "" {
-		queued, err := c.turns.QueuedTurns(ctx, sessionID)
+		queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			c.mu.Unlock()
-			return "", err
+			return TaskState{}, err
 		}
 		if len(queued) > 0 {
 			c.mu.Unlock()
-			return "", ErrSessionBusy
+			return TaskState{}, ErrSessionBusy
 		}
 	}
 	snapshot, err := c.sessions.Get(ctx, sessionID, c.workspace)
 	if err != nil {
 		c.mu.Unlock()
-		return "", err
+		return TaskState{}, err
 	}
 	if !snapshot.UpdatedAt.Equal(expectedUpdatedAt) {
 		c.mu.Unlock()
-		return "", errors.New("session changed while preparing the task; retry with the latest session state")
+		return TaskState{}, errors.New("session changed while preparing the task; retry with the latest session state")
 	}
 	id, err := newID()
 	if err != nil {
 		c.mu.Unlock()
-		return "", err
+		return TaskState{}, err
 	}
 	state := TaskState{
 		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
@@ -244,7 +244,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 	c.mu.Unlock()
 	c.emitWithContext(ctx, Event{Kind: EventTaskStarted, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, SessionID: sessionID, Status: TaskRunning, ContextWindow: taskOptions.ContextWindow,
 		ModelProfile: settings.ModelProfile, Provider: profile.Provider, Model: modelName})
-	return id, nil
+	return state, nil
 }
 
 func (c *Core) endTask(sessionID, taskID string, cancel context.CancelFunc) {

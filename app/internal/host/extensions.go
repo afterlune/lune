@@ -22,6 +22,12 @@ type ExtensionDiagnostic = ext.Entry
 // extensionSet is the single source for replaceable runtime implementations.
 // The values read from these slots are the values passed to the live runtime.
 type extensionSet struct {
+	beforeFinalizeHooks []ext.BeforeFinalizeHook
+	attemptHooks        []ext.AttemptHook
+	turnObservers       []ext.TurnObserver
+	contextContributors []ext.ContextContributor
+	shutdownHooks       []ext.ShutdownHook
+
 	sessions     *ext.Slot[storage.SessionStore]
 	lease        *ext.Slot[storage.LeaseGuard]
 	executor     *ext.Slot[publictool.CommandExecutor]
@@ -59,7 +65,12 @@ func normalizeCapabilities(capabilities []Capability) []Capability {
 
 func newExtensionSet(config Config) (*extensionSet, error) {
 	set := &extensionSet{
-		sessions: ext.NewSlot[storage.SessionStore]("storage.session"),
+		beforeFinalizeHooks: slices.Clone(config.BeforeFinalizeHooks),
+		attemptHooks:        slices.Clone(config.AttemptHooks),
+		turnObservers:       slices.Clone(config.TurnObservers),
+		contextContributors: slices.Clone(config.ContextContributors),
+		shutdownHooks:       slices.Clone(config.ShutdownHooks),
+		sessions:            ext.NewSlot[storage.SessionStore]("storage.session"),
 
 		lease:        ext.NewSlot[storage.LeaseGuard]("storage.lease"),
 		executor:     ext.NewSlot[publictool.CommandExecutor]("exec.command"),

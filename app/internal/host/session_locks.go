@@ -124,7 +124,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 	c.mu.Unlock()
 	defer c.sessionOps.Done()
 
-	queued, err := c.turns.QueuedTurns(ctx, sessionID)
+	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("check queued session work before releasing lock: %w", err)
 	}
@@ -251,7 +251,7 @@ func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEnt
 		return nil
 	}
 	c.mu.Unlock()
-	queued, err := c.turns.QueuedTurns(context.Background(), sessionID)
+	queued, err := c.queue.store.QueuedTurns(context.Background(), sessionID)
 	if err != nil {
 		return err
 	}

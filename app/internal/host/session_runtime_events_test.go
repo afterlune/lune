@@ -118,7 +118,7 @@ func TestRuntimeEventsSurviveRewindButForksStartWithoutRuntimeState(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	queued, err := client.turns.QueuedTurns(context.Background(), fork.ID)
+	queued, err := client.queue.store.QueuedTurns(context.Background(), fork.ID)
 	if err != nil || len(queued) != 0 {
 		t.Fatalf("fork queue = %#v, error=%v", queued, err)
 	}

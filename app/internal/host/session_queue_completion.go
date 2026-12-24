@@ -14,7 +14,7 @@ import (
 func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
 	if outcome.Status == TaskCancelled {
 		// The worker claimed the parent before any additional inputs arrived.
-		current, found, err := c.turns.QueuedTurnByExecutionID(ctx, queued.SessionID, queued.ExecutionID)
+		current, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, queued.SessionID, queued.ExecutionID)
 		if err != nil {
 			return err
 		}
@@ -41,7 +41,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		}
 	}
 	if len(waitEvents) > 0 && !pauseTurn {
-		if _, err := c.turns.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
+		if _, err := c.queue.store.SetQueuedTurnStatusWithEvent(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0])); err != nil {
 			return err
 		}
 		c.publishQueuedStatus(queued, TaskPaused)
@@ -55,7 +55,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	if err != nil {
 		return err
 	}
-	if err := c.persistPausedTurn(ctx, queued, event, pending); err != nil {
+	if err := c.queue.persistPausedTurn(ctx, queued, event, pending); err != nil {
 		return err
 	}
 	c.publishQueuedStatus(queued, TaskPaused)
@@ -72,7 +72,7 @@ func encodeModelFailure(failure *ModelFailure) (json.RawMessage, error) {
 	return json.Marshal(failure)
 }
 
-func (c *Core) persistPausedTurn(ctx context.Context, queued storage.QueuedTurn, event Event, state agentloop.State) error {
+func (q *sessionQueue) persistPausedTurn(ctx context.Context, queued storage.QueuedTurn, event Event, state agentloop.State) error {
 	if state.ExecutionID != "" && state.ExecutionID != queued.ExecutionID {
 		return storage.ErrCheckpointConflict
 	}
@@ -80,7 +80,7 @@ func (c *Core) persistPausedTurn(ctx context.Context, queued storage.QueuedTurn,
 	if err != nil {
 		return err
 	}
-	_, err = c.turns.PauseQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(event.BudgetReason), mustMarshalEvent(event), failure)
+	_, err = q.store.PauseQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(event.BudgetReason), mustMarshalEvent(event), failure)
 	return err
 }
 
@@ -112,7 +112,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 		Event:        mustMarshalEvent(event),
 		AgentContext: outcome.AgentContext,
 	}
-	if err := c.completeTurn(ctx, turn, outcome); err != nil {
+	if err := c.queue.complete(ctx, turn, outcome, c.prepareFollowUp); err != nil {
 		return err
 	}
 	c.publishQueuedStatus(queued, status)

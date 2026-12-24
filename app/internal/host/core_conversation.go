@@ -110,21 +110,20 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	if compactOptions.ContextWindow > 0 && modelruntime.EstimateInputTokens(publicmodel.ModelRequest{Input: modelContext}) >= compactOptions.ContextWindow-compactOptions.ReserveOutputTokens {
 		compactOptions.ServerCompaction = false
 	}
-	taskID, err := c.beginManualCompaction(ctx, sessionID, settings, profile, compactOptions, saved)
+	taskState, err := c.beginManualCompaction(ctx, sessionID, settings, profile, compactOptions, saved)
 	if err != nil {
 		return agentloop.CompactionResult{}, err
 	}
 	defer func() {
-		c.endTask(sessionID, taskID, nil)
-		if queued, err := c.turns.QueuedTurns(context.Background(), sessionID); err == nil && len(queued) > 0 {
+		c.endTask(sessionID, taskState.TaskID, nil)
+		if queued, err := c.queue.store.QueuedTurns(context.Background(), sessionID); err == nil && len(queued) > 0 {
 			c.scheduleQueueDrain(sessionID)
 		}
 	}()
-	taskState, _ := c.StateForSession(sessionID)
 	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{
 		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.checkpoints.CheckpointID(sessionID), AgentID: "lead",
 	})
-	taskRuntime, _, err := c.configureRuntimeWithSnapshot(snap, settings.ModelProfile, settings.ReasoningEffort, taskState)
+	taskRuntime, err := c.newTurnContext(snap, settings.ModelProfile, taskState)
 	if err != nil {
 		c.finishManualCompaction(taskState, TaskFailed, err)
 		return agentloop.CompactionResult{}, err
@@ -144,7 +143,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	if compactOptions.ServerCompaction {
 		startMode = "server"
 	}
-	c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "started", Mode: startMode, Reason: "manual"}})
+	c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "started", Mode: startMode, Reason: "manual"}})
 	compacted, err := taskRuntime.Compact(ctx)
 	if err == nil && compacted.Compacted {
 		if ctx.Err() != nil {
@@ -166,20 +165,20 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		if failedMode == "" {
 			failedMode = startMode
 		}
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", FailureReason: publicmodel.CompactionFailureReason(err), Mode: failedMode, Reason: "manual", Err: err.Error()}})
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Err: err.Error(), Compaction: &ContextCompactionDetails{Stage: "failed", FailureReason: publicmodel.CompactionFailureReason(err), Mode: failedMode, Reason: "manual", Err: err.Error()}})
 		return compacted, err
 	}
 	if compacted.Fallback {
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
 			Stage: "fallback", Mode: startMode, Reason: "manual", BeforeTokens: compacted.Before,
 			AfterTokens: compacted.After, Threshold: compacted.Threshold, Turns: compacted.Turns,
 			Err: compacted.FallbackReason,
 		}})
 	}
 	if !compacted.Compacted {
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "skipped", Mode: startMode, Reason: "manual"}})
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{Stage: "skipped", Mode: startMode, Reason: "manual"}})
 	} else {
-		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
+		c.emitWithContext(ctx, Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, SessionID: sessionID, Compaction: &ContextCompactionDetails{
 			Stage: "completed", Mode: compacted.Backend, Reason: "manual", Strategy: compacted.Mode,
 			BeforeTokens: compacted.Before, AfterTokens: compacted.After, Threshold: compacted.Threshold, Turns: compacted.Turns,
 		}})
@@ -204,13 +203,13 @@ func (c *Core) finishManualCompaction(state TaskState, status TaskStatus, err er
 		BudgetReason: budgetReasonFromError(err), ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model})
 }
 
-func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile publicmodel.ModelProfile, options agentloop.TaskOptions, saved Session) (string, error) {
+func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile publicmodel.ModelProfile, options agentloop.TaskOptions, saved Session) (TaskState, error) {
 	pending, err := c.hasPending(ctx, sessionID)
 	if err != nil {
-		return "", err
+		return TaskState{}, err
 	}
 	if pending {
-		return "", errors.New("cannot compact a session while a task is paused")
+		return TaskState{}, errors.New("cannot compact a session while a task is paused")
 	}
 	return c.beginTask(ctx, sessionID, "", settings, profile, profile.Model, options, saved.UpdatedAt, nil)
 }

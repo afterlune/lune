@@ -57,15 +57,8 @@ func (r *turnContext) finish(ctx context.Context, result agentloop.Result, runEr
 			return nil, errors.Join(runErr, errors.New("agent completed without a final state"))
 		}
 		state := result.Final
-		history := model.NewResponseInputItems(state.History.Items...)
-		r.historyMu.Lock()
-		r.history = history
-		transcript := state.Transcript
-		if transcript.Items == nil && transcript.Text == nil {
-			transcript = state.History
-		}
-		r.transcript = model.NewResponseInputItems(responseHistoryItems(&transcript)...)
-		r.historyMu.Unlock()
+		// The committed checkpoint is the conversation snapshot. The queue
+		// encodes it once for both live completion and takeover.
 		response := state.FinalResponse
 		if response == nil {
 			if state.TaskError != "" {

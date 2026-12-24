@@ -76,9 +76,9 @@ func newFaultyRuntime(t *testing.T, provider publicmodel.Provider, tools ...publ
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	// Wrap the durable store the Core already opened so every later write goes
 	// through the fault injector; the Core keeps ownership of the underlying DB.
-	faulty := &faultySessionStore{TurnStore: client.turns, ResumeStore: client.replies, InvocationStore: client.invocations, CheckpointStore: client.checkpoints.Store}
+	faulty := &faultySessionStore{TurnStore: client.queue.store, ResumeStore: client.replies, InvocationStore: client.invocations, CheckpointStore: client.checkpoints.Store}
 	client.checkpoints.Store = faulty
-	client.turns, client.replies, client.invocations = faulty, faulty, faulty
+	client.queue.store, client.replies, client.invocations = faulty, faulty, faulty
 	return client, faulty, cfg
 }
 

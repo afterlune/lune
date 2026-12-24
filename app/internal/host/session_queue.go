@@ -121,7 +121,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		return TurnSubmission{}, nil, errors.New("document mutation requires a plain start or queue submission")
 	}
 	if submissionID != "" {
-		saved, found, err := c.turns.TurnSubmission(ctx, sessionID, submissionID, digest)
+		saved, found, err := c.queue.store.TurnSubmission(ctx, sessionID, submissionID, digest)
 		if err != nil {
 			return TurnSubmission{}, nil, err
 		}
@@ -154,25 +154,9 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		}
 		executionID = link.ExecutionID
 	}
-	var analysisJSON json.RawMessage
-	if opts.analysis != nil {
-		if (opts.analysis.Kind != "review" && opts.analysis.Kind != "diagnosis") || opts.analysis.SourceSessionID == "" || len(opts.analysis.EvidenceDigest) != 64 {
-			return TurnSubmission{}, nil, errors.New("analysis kind, source session, and evidence digest are required")
-		}
-		persistedAnalysis := *opts.analysis
-		persistedAnalysis.ExecutionID = executionID
-		analysisJSON, err = json.Marshal(persistedAnalysis)
-		if err != nil {
-			return TurnSubmission{}, nil, fmt.Errorf("encode analysis metadata: %w", err)
-		}
-	}
 	queueID, err := newID()
 	if err != nil {
 		return TurnSubmission{}, nil, err
-	}
-	status := SubmissionQueued
-	if mode == StartIfIdle {
-		status = SubmissionAccepted
 	}
 	var waiter chan error
 	if opts.wait {
@@ -192,7 +176,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if mode == SteerInput {
 		steeringParentID, _ = c.tasks.steeringParent(sessionID)
 		if steeringParentID == "" {
-			if activeQueued, queueErr := c.turns.QueuedTurns(ctx, sessionID); queueErr == nil {
+			if activeQueued, queueErr := c.queue.store.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
 					if item.Status == storage.QueuedTurnActive && !c.tasks.finishing(item.ExecutionID) {
 						steeringParentID = item.ExecutionID
@@ -222,7 +206,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 			unlock()
 			return TurnSubmission{}, nil, ErrTaskPaused
 		}
-		queued, queueErr := c.turns.QueuedTurns(ctx, sessionID)
+		queued, queueErr := c.queue.store.QueuedTurns(ctx, sessionID)
 		if queueErr != nil {
 			unlock()
 			return TurnSubmission{}, nil, queueErr
@@ -240,45 +224,77 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	queuedTurn := storage.QueuedTurn{
 		SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: storedRequest, Status: storage.QueuedTurnQueued,
 	}
-	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: executionID, QueueID: queueID, ParentExecutionID: steeringParentID, Status: TaskQueued})
-	var queued storage.QueuedTurn
-	var duplicateResult []byte
-	var duplicate bool
-	if len(opts.replacementHistory) > 0 {
-		queued, _, duplicateResult, duplicate, err = c.turns.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, opts.expectedHistoryDigest, opts.replacementHistory, func(saved storage.QueuedTurn) ([]byte, error) {
-			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position, ReplacedUserTurns: opts.replacedUserTurns})
-		})
-	} else if request.Document != nil {
-		queued, _, err = c.turns.EnqueueTurnWithDocument(ctx, queuedTurn, event, *request.Document)
-	} else if submissionID == "" {
-		queued, _, err = c.turns.EnqueueTurn(ctx, queuedTurn, event)
-	} else if len(analysisJSON) > 0 {
-		queued, _, duplicateResult, duplicate, err = c.turns.EnqueueTurnIdempotentWithAnalysis(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
-			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position})
-		}, analysisJSON)
-	} else {
-		queued, _, duplicateResult, duplicate, err = c.turns.EnqueueTurnIdempotent(ctx, queuedTurn, event, submissionID, digest, func(saved storage.QueuedTurn) ([]byte, error) {
-			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position})
-		})
-	}
-	if err != nil {
+	submission, duplicate, err := c.queue.admit(ctx, c.workspace, queuedTurn, steeringParentID, request, opts)
+	if err != nil || duplicate {
 		unlock()
-		return TurnSubmission{}, nil, err
+		return submission, nil, err
 	}
-	if duplicate {
-		var submission TurnSubmission
-		if err := json.Unmarshal(duplicateResult, &submission); err != nil {
-			unlock()
-			return TurnSubmission{}, nil, fmt.Errorf("decode saved turn submission: %w", err)
-		}
-		unlock()
-		return submission, nil, nil
-	}
+
 	if waiter != nil {
 		c.tasks.registerWaiter(executionID, waiter)
 	}
 	unlock()
 	c.eventHub(sessionID).notifyDurable()
 	c.scheduleQueueDrain(sessionID)
-	return TurnSubmission{Status: status, QueueID: queued.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: queued.Position, ReplacedUserTurns: opts.replacedUserTurns}, waiter, nil
+	return submission, waiter, nil
+}
+
+// admit persists the same submission shape for all admission paths. Callers
+// register waiters and wake the drain only for newly accepted submissions.
+func (q *sessionQueue) admit(ctx context.Context, workspace string, turn storage.QueuedTurn, parent string, request TurnRequest, opts submitOptions) (TurnSubmission, bool, error) {
+	var err error
+	var analysis json.RawMessage
+	if opts.analysis != nil {
+		if (opts.analysis.Kind != "review" && opts.analysis.Kind != "diagnosis") || opts.analysis.SourceSessionID == "" || len(opts.analysis.EvidenceDigest) != 64 {
+			return TurnSubmission{}, false, errors.New("analysis kind, source session, and evidence digest are required")
+		}
+		persistedAnalysis := *opts.analysis
+		persistedAnalysis.ExecutionID = turn.ExecutionID
+		analysis, err = json.Marshal(persistedAnalysis)
+		if err != nil {
+			return TurnSubmission{}, false, fmt.Errorf("encode analysis metadata: %w", err)
+		}
+	}
+	status := SubmissionQueued
+	if opts.mode == StartIfIdle {
+		status = SubmissionAccepted
+	}
+	event := queuedEvent(turn, parent)
+	submission := TurnSubmission{Status: status, QueueID: turn.QueueID, ExecutionID: turn.ExecutionID, ParentExecutionID: parent, ReplacedUserTurns: opts.replacedUserTurns}
+	encode := func(saved storage.QueuedTurn) ([]byte, error) {
+		submission.Position = saved.Position
+		return json.Marshal(submission)
+	}
+	var saved storage.QueuedTurn
+	var data []byte
+	var duplicate bool
+	id, digest := request.SubmissionID, request.SubmissionDigest
+	switch {
+	case len(opts.replacementHistory) > 0:
+		saved, _, data, duplicate, err = q.store.ReplaceHistoryAndEnqueueTurn(ctx, turn, workspace, event, id, digest, opts.expectedHistoryDigest, opts.replacementHistory, encode)
+	case request.Document != nil:
+		saved, _, err = q.store.EnqueueTurnWithDocument(ctx, turn, event, *request.Document)
+	case id == "":
+		saved, _, err = q.store.EnqueueTurn(ctx, turn, event)
+	case len(analysis) > 0:
+		saved, _, data, duplicate, err = q.store.EnqueueTurnIdempotentWithAnalysis(ctx, turn, event, id, digest, encode, analysis)
+	default:
+		saved, _, data, duplicate, err = q.store.EnqueueTurnIdempotent(ctx, turn, event, id, digest, encode)
+	}
+	if err != nil {
+		return TurnSubmission{}, false, err
+	}
+	if duplicate {
+		var original TurnSubmission
+		if err := json.Unmarshal(data, &original); err != nil {
+			return TurnSubmission{}, true, fmt.Errorf("decode saved turn submission: %w", err)
+		}
+		return original, true, nil
+	}
+	submission.Position = saved.Position
+	return submission, false, nil
+}
+
+func queuedEvent(turn storage.QueuedTurn, parent string) json.RawMessage {
+	return mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: turn.SessionID, ExecutionID: turn.ExecutionID, QueueID: turn.QueueID, ParentExecutionID: parent, Status: TaskQueued})
 }

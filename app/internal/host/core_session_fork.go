@@ -100,7 +100,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if pending.ExecutionID == "" || pending.TaskSettingsVersion != agentloop.CurrentTaskSettingsVersion {
 		return Session{}, errors.New("session does not contain a forkable paused task")
 	}
-	queuedTurns, err := c.turns.QueuedTurns(ctx, sessionID)
+	queuedTurns, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return Session{}, err
 	}
@@ -165,7 +165,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, err
 	}
 	var budgetReason string
-	result, found, resultErr := c.turns.TurnResult(ctx, sessionID, pending.ExecutionID)
+	result, found, resultErr := c.queue.store.TurnResult(ctx, sessionID, pending.ExecutionID)
 	if resultErr != nil {
 		return Session{}, fmt.Errorf("read paused turn result: %w", resultErr)
 	}
@@ -174,7 +174,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: forkedSession.ID, QueueID: newQueueID, ExecutionID: newExecutionID,
 		Status: TaskPaused, BudgetReason: BudgetReason(budgetReason)}
-	if err := c.turns.ForkPausedTask(ctx, storage.PausedFork{
+	if err := c.queue.store.ForkPausedTask(ctx, storage.PausedFork{
 		Source:  storage.CheckpointRef{SessionID: sessionID, RunID: sourceRunID, ExecutionID: pending.ExecutionID, Revision: sourceCheckpoint.Revision},
 		Session: snapshot, Checkpoint: storage.Checkpoint{RunID: newRunID, ExecutionID: newExecutionID, Revision: forkedCheckpoint.Revision, Payload: payload},
 		TokenBudget: pending.Execution.TokenBudget, QueueID: newQueueID, ExternalWaitID: externalWaitID, Request: requestJSON, Event: mustMarshalEvent(event),

@@ -31,13 +31,15 @@ type CompletionChange struct {
 
 type CompletionHook func(context.Context, CompletionInput) (*CompletionChange, error)
 
-func (c *Core) completeTurn(ctx context.Context, turn storage.TurnCompletion, outcome runOutcome) error {
+type prepareContinuation func(context.Context, string, TurnRequest, runOutcome) (*storage.FollowUp, error)
+
+func (q *sessionQueue) complete(ctx context.Context, turn storage.TurnCompletion, outcome runOutcome, prepare prepareContinuation) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		prepared := turn
-		for _, hook := range c.completionHooks {
+		for _, hook := range q.completionHooks {
 			if hook == nil {
 				continue
 			}
@@ -62,7 +64,7 @@ func (c *Core) completeTurn(ctx context.Context, turn storage.TurnCompletion, ou
 			if outcome.Status != TaskCompleted {
 				return errors.New("automatic continuation requires a completed turn")
 			}
-			next, err := c.prepareFollowUp(ctx, turn.SessionID, *change.FollowUp, outcome)
+			next, err := prepare(ctx, turn.SessionID, *change.FollowUp, outcome)
 			if err != nil {
 				if change.Rejected == nil || ctx.Err() != nil {
 					return err
@@ -72,7 +74,7 @@ func (c *Core) completeTurn(ctx context.Context, turn storage.TurnCompletion, ou
 			}
 			prepared.FollowUp = next
 		}
-		_, err := c.turns.CompleteQueuedTurn(ctx, prepared)
+		_, err := q.store.CompleteQueuedTurn(ctx, prepared)
 		if prepared.Document == nil || !errors.Is(err, storage.ErrDocumentConflict) {
 			return err
 		}
@@ -115,8 +117,6 @@ func (c *Core) prepareFollowUp(ctx context.Context, sessionID string, request Tu
 	if err != nil {
 		return nil, err
 	}
-	return &storage.FollowUp{
-		Turn:  storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: data, Status: storage.QueuedTurnQueued},
-		Event: mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Status: TaskQueued}),
-	}, nil
+	turn := storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: data, Status: storage.QueuedTurnQueued}
+	return &storage.FollowUp{Turn: turn, Event: queuedEvent(turn, "")}, nil
 }

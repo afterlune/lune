@@ -143,7 +143,7 @@ func (c *Core) joinChild(ctx context.Context, link delegation, history json.RawM
 	if child.Settings.PermissionMode != string(limit) || child.Settings.ModelProfile != settings.ModelProfile {
 		return TaskResult{}, errManagedChild
 	}
-	queued, err := c.turns.QueuedTurns(ctx, child.ID)
+	queued, err := c.queue.store.QueuedTurns(ctx, child.ID)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -166,7 +166,7 @@ func (c *Core) joinChild(ctx context.Context, link delegation, history json.RawM
 		}
 		return res, err
 	}
-	stored, found, err := c.turns.TurnResult(ctx, child.ID, link.ExecutionID)
+	stored, found, err := c.queue.store.TurnResult(ctx, child.ID, link.ExecutionID)
 	if err != nil {
 		return TaskResult{}, err
 	}
@@ -233,7 +233,7 @@ func (c *Core) cleanupTerminalChildren(ctx context.Context, parent string) error
 	if execution == "" {
 		return nil
 	}
-	receipt, ok, err := c.turns.TurnResult(ctx, parent, execution)
+	receipt, ok, err := c.queue.store.TurnResult(ctx, parent, execution)
 	if err != nil || !ok || !storage.IsTerminal(receipt.Status) {
 		return err
 	}

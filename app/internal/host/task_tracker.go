@@ -225,16 +225,24 @@ func (t *taskTracker) beginFinish(id string) bool {
 }
 
 func (t *taskTracker) requestInterrupt(id string) { t.execution(id).interrupted = true }
-func (t *taskTracker) cancellation(id string) context.CancelFunc {
-	if x := t.executions[id]; x != nil {
-		return x.cancel
+
+// interruptRunning marks only the attempt currently owned by this session.
+// Invoke the cancellation function after releasing the host lock.
+func (t *taskTracker) interruptRunning(sessionID, id string) (context.CancelFunc, bool) {
+	state, ok := t.state(sessionID)
+	if !ok || state.Status != TaskRunning || state.ExecutionID != id {
+		return nil, false
 	}
-	return nil
+	x := t.executions[id]
+	if x == nil || x.cancel == nil || x.finishing {
+		return nil, true
+	}
+	x.interrupted = true
+	return x.cancel, true
 }
 
 func (t *taskTracker) discard(sessionID string) {
 	if state, ok := t.bySession[sessionID]; ok && state.Status == TaskPaused {
-		state.Status, state.QueueID = TaskIdle, ""
-		t.bySession[sessionID] = state
+		t.bySession[sessionID] = TaskState{SessionID: sessionID, Status: TaskIdle}
 	}
 }

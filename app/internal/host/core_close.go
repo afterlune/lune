@@ -245,7 +245,7 @@ func (c *Core) waitClosed(ctx context.Context, done <-chan struct{}) error {
 func (c *Core) finishClose() {
 	// Shutdown hooks can unregister tools and publish final events. Admission
 	// is already closed. Join them without holding Core.mu and before storage.
-	closeExt := c.runShutdownHooks(context.Background())
+	closeExt := c.extensions.shutdown(context.Background())
 	c.mu.Lock()
 	var closeSessions, closeRegistry error
 	if c.ownSessions && c.sessions != nil {

@@ -11,19 +11,7 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 	if r == nil || r.core == nil || ctx == nil {
 		return RuntimeState{}, errors.New("session runtime and context are required")
 	}
-	queued, err := r.core.turns.QueuedTurns(ctx, r.sessionID)
-	if err != nil {
-		return RuntimeState{}, err
-	}
-	state, err := projectTask(ctx, r.sessionID, queued, r.core.StateForSession, r.core.checkpoints.taskCheckpoint)
-	if err != nil {
-		return RuntimeState{}, err
-	}
-	result := RuntimeState{Task: state}
-	for _, item := range queued {
-		result.Queue = append(result.Queue, QueuedTurnState{QueueID: item.QueueID, Position: item.Position, ExecutionID: item.ExecutionID, Status: item.Status, CreatedAt: item.CreatedAt})
-	}
-	return result, nil
+	return r.core.taskProjection().read(ctx, r.sessionID)
 }
 
 // Interrupt accepts a cancellation request; it does not wait for task cleanup.

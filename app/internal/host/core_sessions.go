@@ -198,7 +198,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		return errors.New("cannot delete a session while its task is running")
 	}
 	if c.queue.isDraining(sessionID) {
-		queued, err := c.turns.QueuedTurns(ctx, sessionID)
+		queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return err
 		}
@@ -214,7 +214,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 	} else if saved.Delegation != nil {
 		return errManagedChild
 	}
-	queuedTurns, err := c.turns.QueuedTurns(ctx, sessionID)
+	queuedTurns, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -333,7 +333,7 @@ func (c *Core) requireIdleHistoryLocked(ctx context.Context, sessionID string) e
 	if c.tasks.running(sessionID) {
 		return errors.New("cannot change history for a session while its task is running")
 	}
-	queued, err := c.turns.QueuedTurns(ctx, sessionID)
+	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}

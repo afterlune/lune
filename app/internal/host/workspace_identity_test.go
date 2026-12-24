@@ -302,7 +302,7 @@ func TestWorkspaceRebindLeavesOtherSessionsInspectableAndCleanable(t *testing.T)
 		SessionID: second.ID, QueueID: "queued-queue", ExecutionID: "queued-execution",
 		Request: request, Status: storage.QueuedTurnQueued,
 	}
-	if _, _, err := client.turns.EnqueueTurn(ctx, queued, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: second.ID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskQueued})); err != nil {
+	if _, _, err := client.queue.store.EnqueueTurn(ctx, queued, mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: second.ID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskQueued})); err != nil {
 		t.Fatal(err)
 	}
 

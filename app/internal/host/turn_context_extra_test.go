@@ -36,7 +36,6 @@ func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
 	r.agent = agent
 	r.requester = NewUsageTrackingRequester(dummyRequester{}, "lead", "p", "deepseek", "m")
 	r.modelName = "m"
-	r.reasoningEffort = "low"
 
 	hist := model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("hi")})
 

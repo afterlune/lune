@@ -104,7 +104,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			return TurnSubmission{}, nil, err
 		}
 	}
-	queued, err := c.turns.QueuedTurns(ctx, sessionID)
+	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
@@ -153,13 +153,13 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	}
 	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Status: TaskQueued})
 	if item == nil {
-		created, _, enqueueErr := c.turns.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: encoded, Status: storage.QueuedTurnQueued}, event)
+		created, _, enqueueErr := c.queue.store.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: encoded, Status: storage.QueuedTurnQueued}, event)
 		if enqueueErr != nil {
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, enqueueErr
 		}
 		item = &created
-	} else if _, err := c.turns.SetQueuedTurnWithEvent(ctx, sessionID, queueID, storage.QueuedTurnQueued, encoded, event); err != nil {
+	} else if _, err := c.queue.store.SetQueuedTurnWithEvent(ctx, sessionID, queueID, storage.QueuedTurnQueued, encoded, event); err != nil {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
@@ -215,7 +215,7 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 	if err != nil || !ready {
 		return err
 	}
-	queued, err := c.turns.QueuedTurns(ctx, sessionID)
+	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -227,7 +227,7 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 }
 
 func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, committed func(storage.QueuedTurn, runOutcome)) error {
-	queued, err := c.turns.QueuedTurns(ctx, sessionID)
+	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -287,13 +287,13 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		waitEvents := buildWaitEvents(sessionID, "", item.ExecutionID, approvals, externalWaits)
 		var updateErr error
 		if len(waitEvents) > 0 {
-			_, updateErr = c.turns.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
+			_, updateErr = c.queue.store.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
 		} else {
 			event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskPaused}
 			if cp.Wait == agentloop.TokenBudgetContinuation {
 				event.BudgetReason = BudgetMaxTokens
 			}
-			updateErr = c.persistPausedTurn(ctx, item, event, cp.State)
+			updateErr = c.queue.persistPausedTurn(ctx, item, event, cp.State)
 		}
 		if updateErr != nil {
 			return updateErr

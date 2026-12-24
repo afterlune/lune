@@ -38,10 +38,13 @@ func (c *Core) EmitExtensionEvent(ctx context.Context, sessionID, extension, eve
 	return nil
 }
 
-func (c *Core) runShutdownHooks(ctx context.Context) error {
+func (s *extensionSet) shutdown(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
 	var firstErr error
-	for i := len(c.shutdownHooks) - 1; i >= 0; i-- {
-		hook := c.shutdownHooks[i]
+	for i := len(s.shutdownHooks) - 1; i >= 0; i-- {
+		hook := s.shutdownHooks[i]
 		if hook.Close == nil {
 			continue
 		}
@@ -49,12 +52,15 @@ func (c *Core) runShutdownHooks(ctx context.Context) error {
 			firstErr = err
 		}
 	}
-	c.shutdownHooks = nil
+	s.shutdownHooks = nil
 	return firstErr
 }
 
-func (c *Core) notifyTurnObservers(ctx context.Context, event ext.TurnLifecycleEvent) {
-	for _, observer := range c.turnObservers {
+func (s *extensionSet) notify(ctx context.Context, event ext.TurnLifecycleEvent) {
+	if s == nil {
+		return
+	}
+	for _, observer := range s.turnObservers {
 		if observer != nil {
 			observer.OnTurnEvent(ctx, event)
 		}
@@ -68,7 +74,7 @@ func (c *Core) notifyCommitted(ctx context.Context, queued storage.QueuedTurn, o
 	}
 	ctx = publictool.WithPermissionMode(context.WithoutCancel(ctx), outcome.permissionMode)
 	ctx = publictool.WithNoInteractiveDecisions(ctx, outcome.noInteractive)
-	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
+	c.extensions.notify(ctx, ext.TurnLifecycleEvent{
 		Kind: kind, SessionID: queued.SessionID, ExecutionID: queued.ExecutionID, Status: string(outcome.Status),
 	})
 }
