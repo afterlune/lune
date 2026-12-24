@@ -26,13 +26,20 @@ func (s *afterWaitRead) TurnResult(ctx context.Context, sessionID, executionID s
 	return result, ok, err
 }
 
+type affinityProvider struct{ *scriptedHostProvider }
+
+func (affinityProvider) PromptCacheCapabilities(publicmodel.ModelProfile) publicmodel.PromptCacheCapabilities {
+	return publicmodel.PromptCacheCapabilities{Key: true, SessionAffinity: true}
+}
+
 func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
 		askUserToolCallResponse("Continue?", []string{"yes", "no"}),
 		hostTextResponse("fork completed"),
 		hostTextResponse("source completed"),
 	}}
-	client := newProgrammaticCore(t, provider, pauseToolRegistration())
+	provider.responses[0].PromptCacheTurnState = "source-route"
+	client := newProgrammaticCore(t, affinityProvider{provider}, pauseToolRegistration())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	source, err := client.CreateSession(ctx, json.RawMessage("null"))
@@ -139,6 +146,9 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if forkCheckpoint.State.RunID != forkRunID || forkCheckpoint.Revision != 1 {
 		t.Fatalf("fork checkpoint identity = run %q revision %d", forkCheckpoint.State.RunID, forkCheckpoint.Revision)
 	}
+	if cp.State.PromptCacheTurnState != "source-route" || forkCheckpoint.State.PromptCacheTurnState != "" {
+		t.Fatal("paused routing state must remain exclusive to the source task")
+	}
 	forkExecutionID := forkCheckpoint.State.ExecutionID
 	if forkExecutionID == "" || forkExecutionID == sourceQuestion.ExecutionID {
 		t.Fatalf("fork execution id = %q, source = %q", forkExecutionID, sourceQuestion.ExecutionID)
@@ -198,6 +208,21 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	sourceResult, err := sourceRuntime.WaitTurn(ctx, sourceQuestion.ExecutionID)
 	if err != nil || sourceResult.Status != TaskCompleted {
 		t.Fatalf("source result = %#v, error=%v", sourceResult, err)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if len(provider.seenRequests) != 3 {
+		t.Fatalf("requests = %d", len(provider.seenRequests))
+	}
+	first, branch, resumed := provider.seenRequests[0].PromptCache, provider.seenRequests[1].PromptCache, provider.seenRequests[2].PromptCache
+	if first == nil || branch == nil || resumed == nil {
+		t.Fatal("missing affinity hint")
+	}
+	if branch.Key == first.Key || branch.ThreadID == first.ThreadID || branch.TurnState != "" {
+		t.Fatal("fork replayed the original route")
+	}
+	if resumed.Key != first.Key || resumed.ThreadID != first.ThreadID || resumed.TurnState != "source-route" {
+		t.Fatal("recovery lost the original route")
 	}
 }
 
