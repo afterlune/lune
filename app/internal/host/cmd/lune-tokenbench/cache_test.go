@@ -6,11 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func cacheSample(n int, input, hit int64) cacheSession {
@@ -104,7 +106,7 @@ func TestCacheReportReadOnlyWeightedUsage(t *testing.T) {
 	mixed := cacheSample(2, 100, 0)
 	mixed.Requests[0].Model = ""
 	for id, s := range map[string]cacheSession{"a": first, "b": second, "c": account, "d": mixed, "archived": first, "child": first} {
-		fields := map[string]any{"history": []string{"private-history"}, "usage_requests": s.Requests, "session_usage": s.Totals}
+		fields := map[string]any{"history": []string{"private-history"}, "usage_requests": []core.UsageRecord{}, "session_usage": s.Totals}
 		if id == "archived" {
 			fields["archived"] = true
 		}
@@ -117,6 +119,18 @@ func TestCacheReportReadOnlyWeightedUsage(t *testing.T) {
 		}
 		if err := store.Create(t.Context(), session.Snapshot{ID: id, Workspace: "test", Data: raw}); err != nil {
 			t.Fatal(err)
+		}
+		for _, record := range s.Requests {
+			payload, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = store.CommitUsage(t.Context(), id, "test", storage.UsageWrite{Key: storage.UsageKey{RequestID: strconv.Itoa(record.Request)}, Build: func(previous json.RawMessage, _ bool) (storage.UsageChange, error) {
+				return storage.UsageChange{Record: payload, Projection: previous, Event: json.RawMessage("{}")}, nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	before, err := os.ReadFile(path)

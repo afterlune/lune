@@ -2,8 +2,9 @@ package session
 
 import (
 	"context"
-	"github.com/afterlune/lune/app/internal/host/storage"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func (s *Store) ExecutionRecords(ctx context.Context, id string) ([]storage.ExecutionRecord, error) {

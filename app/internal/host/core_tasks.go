@@ -2,10 +2,10 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
-
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
@@ -317,27 +317,21 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 		}
 	}
 	measured := requestTiming(timing)
-	var speed GenerationMetrics
-	if state.SessionID != "" {
-		var err error
-		record := UsageRecord{
-			RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, ExecutionID: state.ExecutionID,
-			AgentID: agentID, ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose,
-			ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens), Timing: measured,
-		}
-		speed, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record)
-		// Retry only the idempotent usage write, never the provider request.
-		if err != nil && record.RequestID != "" {
-			speed, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record)
-		}
-		if err != nil {
+	if state.SessionID == "" {
+		return
+	}
+	if trace.ID == "" {
+		trace.ID = rand.Text()
+	}
+	record := UsageRecord{TaskID: state.TaskID, RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, ExecutionID: state.ExecutionID, AgentID: agentID, ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose, ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens), Timing: measured}
+	// Retry only the idempotent usage transaction, never the provider request.
+	if _, err := saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record); err != nil {
+		if _, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record); err != nil {
 			c.logger.Warn("persist token usage", "error", err)
+			return
 		}
 	}
-	c.emitWithContext(ctx, Event{RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes, Kind: EventUsage, SessionID: state.SessionID, TaskID: state.TaskID, ExecutionID: state.ExecutionID, Usage: value,
-		AgentID: agentID, UsagePurpose: purpose, ModelProfile: profile, Provider: provider, Model: modelID, ContextWindow: contextWindow,
-		EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens),
-		RequestDurationMs:    measured.RequestDurationMs, Timing: measured, Speed: speed})
+	c.notifyEventHub(state.SessionID)
 }
 
 func (c *Core) requestApprovalDecision(ctx context.Context, request tool.PermissionRequest) publictool.ApprovalDecision {

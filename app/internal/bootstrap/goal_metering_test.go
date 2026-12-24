@@ -2,7 +2,7 @@ package bootstrap
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"strings"
 	"testing"
@@ -29,12 +29,12 @@ func (s *usageFaultStore) ExecutionRequestCount(ctx context.Context, id string) 
 	return s.SessionStore.ExecutionRequestCount(ctx, id)
 }
 
-func (s *usageFaultStore) ModifyUsage(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
+func (s *usageFaultStore) CommitUsage(ctx context.Context, id, workspace string, write storage.UsageWrite) error {
 	s.writes++
 	if s.fault == "persistent" || s.fault == "transient" && s.writes == 1 {
 		return errors.New("usage write failed")
 	}
-	if err := s.SessionStore.ModifyUsage(ctx, id, workspace, mutate); err != nil {
+	if err := s.SessionStore.CommitUsage(ctx, id, workspace, write); err != nil {
 		return err
 	}
 	if s.fault == "lost acknowledgement" && s.writes == 1 {

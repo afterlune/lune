@@ -203,7 +203,6 @@ type DocumentStore interface {
 // Latest and list queries exclude managed child snapshots (a non-null
 // delegation field). Get still resolves them by ID for the queue owner.
 type SessionStore interface {
-	ExecutionRecords(ctx context.Context, sessionID string) ([]ExecutionRecord, error)
 	SessionData
 	CheckpointStore
 	TurnStore
@@ -217,6 +216,7 @@ type SessionStore interface {
 // SessionData owns session content, metadata and usage. Delete releases all
 // session-owned rows including tool receipts, replies and token reservations.
 type SessionData interface {
+	UsageHistory
 	Close() error
 	UsageStore
 	Create(ctx context.Context, snapshot Snapshot) error
@@ -287,6 +287,7 @@ type ResumeStore interface {
 
 // TurnStore owns queue transitions and their atomic events and results.
 type TurnStore interface {
+	ExecutionRecords(ctx context.Context, sessionID string) ([]ExecutionRecord, error)
 	TaskSnapshotReader
 	TurnResultReader
 	ForkPausedTask(ctx context.Context, fork PausedFork) error
@@ -335,8 +336,30 @@ type InvocationStore interface {
 	ResolveToolInvocation(ctx context.Context, sessionID, runID, invocationID, resolution string, output json.RawMessage) error
 }
 
+// UsageKey identifies one model attempt across acknowledgement loss, retries
+// and recovery. The owner session is part of the storage key.
+type UsageKey struct {
+	ExecutionID, AgentID, RequestID string
+	Attempt                         int
+}
+
+type UsageChange struct {
+	Record, Projection, Event json.RawMessage
+}
+
+// Build receives only usage fields. A duplicate can read the existing
+// projection, but must never append a record or publish a second event.
+type UsageWrite struct {
+	Key   UsageKey
+	Build func(previous json.RawMessage, duplicate bool) (UsageChange, error)
+}
 type UsageStore interface {
-	ModifyUsage(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error
+	CommitUsage(ctx context.Context, id, workspace string, write UsageWrite) error
+}
+
+// UsageHistory returns ordered request records. A nil record resets task totals.
+type UsageHistory interface {
+	UsageHistory(ctx context.Context, id string) ([]json.RawMessage, error)
 }
 
 type EventReader interface {

@@ -2,9 +2,11 @@ package core
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -36,6 +38,7 @@ const (
 )
 
 type UsageRecord struct {
+	TaskID               string        `json:"task_id,omitempty"`
 	ExecutionID          string        `json:"execution_id,omitempty"`
 	Timing               RequestTiming `json:"timing,omitzero"`
 	RequestID            string        `json:"request_id,omitempty"`
@@ -129,64 +132,103 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 	return err
 }
 
-func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id string, record UsageRecord) (GenerationMetrics, error) {
+type usageView struct {
+	UsageRequests []UsageRecord          `json:"usage_requests"`
+	AgentUsage    map[string]UsageTotals `json:"agent_usage"`
+	TaskUsage     UsageTotals            `json:"task_usage"`
+	SessionUsage  UsageTotals            `json:"session_usage"`
+}
+
+func (saved *usageView) append(record *UsageRecord) GenerationMetrics {
 	var speed GenerationMetrics
 	agentID, usage := record.AgentID, record.Usage
 	key := record.Provider + "\x00" + record.Model
-	if usage.TotalTokens <= 0 {
-		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-		record.Usage = usage
+	record.Request = saved.SessionUsage.Requests + 1
+	saved.UsageRequests = append(saved.UsageRequests, *record)
+	if len(saved.UsageRequests) > 200 {
+		saved.UsageRequests = saved.UsageRequests[len(saved.UsageRequests)-200:]
 	}
-	available := usage != (Usage{})
-	record.Available = available
-	err := store.ModifyUsage(ctx, id, workspace, func(previous json.RawMessage) (json.RawMessage, error) {
-		var saved struct {
-			UsageRequests []UsageRecord          `json:"usage_requests"`
-			AgentUsage    map[string]UsageTotals `json:"agent_usage"`
-			TaskUsage     UsageTotals            `json:"task_usage"`
-			SessionUsage  UsageTotals            `json:"session_usage"`
+	if saved.AgentUsage == nil {
+		saved.AgentUsage = make(map[string]UsageTotals)
+	}
+	agentTotals := saved.AgentUsage[agentID]
+	if record.ExecutionID != "" && record.Purpose != UsagePurposeCompaction {
+		if agentTotals.Speeds == nil {
+			agentTotals.Speeds = make(map[string]GenerationMetrics)
 		}
-		if err := json.Unmarshal(previous, &saved); err != nil {
-			return nil, err
+		speed = agentTotals.Speeds[key]
+		speed.add(*record)
+		agentTotals.Speeds[key] = speed
+		agentTotals.Speed = speed
+	}
+	addUsage(&agentTotals, usage, record.Available)
+	estimatedInput := record.EstimatedInputTokens
+	agentTotals.EstimatedInput += estimatedInput
+	saved.AgentUsage[agentID] = agentTotals
+	addUsage(&saved.SessionUsage, usage, record.Available)
+	saved.TaskUsage.ExecutionID = record.ExecutionID
+	addUsage(&saved.TaskUsage, usage, record.Available)
+	saved.SessionUsage.EstimatedInput += estimatedInput
+	saved.TaskUsage.EstimatedInput += estimatedInput
+	return speed
+}
+
+func replayUsage(records []json.RawMessage) (usageView, error) {
+	var view usageView
+	for _, raw := range records {
+		if raw == nil {
+			view.TaskUsage = UsageTotals{}
+			continue
 		}
-		if record.RequestID != "" {
-			for _, old := range saved.UsageRequests {
-				if old.RequestID == record.RequestID && old.ExecutionID == record.ExecutionID && old.AgentID == agentID && old.RequestAttempt == record.RequestAttempt {
-					speed = saved.AgentUsage[agentID].Speeds[key]
-					return previous, nil
-				}
+		var r UsageRecord
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return usageView{}, err
+		}
+		if r.Request != view.SessionUsage.Requests+1 || r.RequestID == "" {
+			return usageView{}, fmt.Errorf("invalid usage record at request %d", view.SessionUsage.Requests+1)
+		}
+		view.append(&r)
+	}
+	return view, nil
+}
+
+func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id string, record UsageRecord) (GenerationMetrics, error) {
+	var speed GenerationMetrics
+	if record.RequestID == "" {
+		record.RequestID = rand.Text()
+	}
+	if record.Usage.TotalTokens <= 0 {
+		record.Usage.TotalTokens = record.Usage.InputTokens + record.Usage.OutputTokens
+	}
+	record.Available = record.Usage != (Usage{})
+	write := storage.UsageWrite{
+		Key: storage.UsageKey{ExecutionID: record.ExecutionID, AgentID: record.AgentID, RequestID: record.RequestID, Attempt: record.RequestAttempt},
+		Build: func(previous json.RawMessage, duplicate bool) (storage.UsageChange, error) {
+			var change storage.UsageChange
+			var view usageView
+			if err := json.Unmarshal(previous, &view); err != nil {
+				return change, err
 			}
-		}
-		record.Request = saved.SessionUsage.Requests + 1
-		saved.UsageRequests = append(saved.UsageRequests, record)
-		if len(saved.UsageRequests) > 200 {
-			saved.UsageRequests = append([]UsageRecord(nil), saved.UsageRequests[len(saved.UsageRequests)-200:]...)
-		}
-		if saved.AgentUsage == nil {
-			saved.AgentUsage = make(map[string]UsageTotals)
-		}
-		agentTotals := saved.AgentUsage[agentID]
-		if record.ExecutionID != "" && record.Purpose != UsagePurposeCompaction {
-			if agentTotals.Speeds == nil {
-				agentTotals.Speeds = make(map[string]GenerationMetrics)
+			if duplicate {
+				speed = view.AgentUsage[record.AgentID].Speeds[record.Provider+"\x00"+record.Model]
+				return change, nil
 			}
-			speed = agentTotals.Speeds[key]
-			speed.add(record)
-			agentTotals.Speeds[key] = speed
-			agentTotals.Speed = speed
-		}
-		addUsage(&agentTotals, usage, available)
-		estimatedInput := record.EstimatedInputTokens
-		agentTotals.EstimatedInput += estimatedInput
-		saved.AgentUsage[agentID] = agentTotals
-		addUsage(&saved.SessionUsage, usage, available)
-		saved.TaskUsage.ExecutionID = record.ExecutionID
-		addUsage(&saved.TaskUsage, usage, available)
-		saved.SessionUsage.EstimatedInput += estimatedInput
-		saved.TaskUsage.EstimatedInput += estimatedInput
-		return json.Marshal(saved)
-	})
-	if err != nil {
+			speed = view.append(&record)
+			var err error
+			change.Record, err = json.Marshal(record)
+			if err != nil {
+				return change, err
+			}
+			change.Projection, err = json.Marshal(view)
+			if err != nil {
+				return change, err
+			}
+			change.Event = mustMarshalEvent(Event{RequestID: record.RequestID, RequestAttempt: record.RequestAttempt, RequestChanges: record.RequestChanges, Kind: EventUsage, SessionID: id, TaskID: record.TaskID, ExecutionID: record.ExecutionID, Usage: record.Usage,
+				AgentID: record.AgentID, UsagePurpose: record.Purpose, ModelProfile: record.ModelProfile, Provider: record.Provider, Model: record.Model, ContextWindow: record.ContextWindow, EstimatedInputTokens: record.EstimatedInputTokens,
+				RequestDurationMs: record.Timing.RequestDurationMs, Timing: record.Timing, Speed: speed})
+			return change, nil
+		}}
+	if err := store.CommitUsage(ctx, id, workspace, write); err != nil {
 		return GenerationMetrics{}, err
 	}
 	return speed, nil

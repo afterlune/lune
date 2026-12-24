@@ -38,6 +38,7 @@ type budgetEntry struct {
 // SessionStore is a thread-safe in-memory implementation of storage.SessionStore.
 type SessionStore struct {
 	mu          sync.Mutex
+	usage       map[string]*usageLog
 	checkpoints map[string]storage.Checkpoint
 	sessions    map[string]storage.Snapshot
 	docs        map[docKey]*storage.Document
@@ -58,6 +59,7 @@ var _ storage.SessionStore = (*SessionStore)(nil)
 // NewSessionStore creates a new empty in-memory SessionStore.
 func NewSessionStore() *SessionStore {
 	return &SessionStore{
+		usage:       make(map[string]*usageLog),
 		checkpoints: make(map[string]storage.Checkpoint),
 		sessions:    make(map[string]storage.Snapshot),
 		docs:        make(map[docKey]*storage.Document),
@@ -190,6 +192,7 @@ func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, er
 	delete(s.sessions, id)
 	delete(s.queue, id)
 	delete(s.records, id)
+	delete(s.usage, id)
 	delete(s.events, id)
 	for k := range s.docs {
 		if k.sessionID == id {
@@ -403,14 +406,6 @@ func (s *SessionStore) mutateFields(id, workspace string, fields []string, mutat
 	return s.mutateSessionMapLocked(id, workspace, false, func(m map[string]json.RawMessage) error {
 		return mutateFieldsInMap(m, fields, mutate)
 	})
-}
-
-func (s *SessionStore) ModifyUsage(_ context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
-	return s.mutateFields(id, workspace, usageFieldGroup, mutate)
-}
-
-func (s *SessionStore) ResetTaskUsage(_ context.Context, id, workspace string) error {
-	return s.mutateFields(id, workspace, taskUsageFieldGroup, storage.ResetTaskUsage)
 }
 
 func (s *SessionStore) ModifyApprovals(_ context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {

@@ -447,7 +447,7 @@ func TestUsageMutationPreservesCurrentConversation(t *testing.T) {
 			update["settings"] = map[string]any{"model_profile": "review"}
 			update["session_usage"] = map[string]any{"requests": 2}
 			stale.Data, _ = json.Marshal(update)
-			if err := store.ModifyUsage(t.Context(), stale.ID, stale.Workspace, func(json.RawMessage) (json.RawMessage, error) { return stale.Data, nil }); err != nil {
+			if err := store.modifyFields(t.Context(), stale.ID, stale.Workspace, usageFields, func(json.RawMessage) (json.RawMessage, error) { return stale.Data, nil }); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.UpdateSettings(t.Context(), stale.ID, stale.Workspace, json.RawMessage(`{"model_profile":"review"}`)); err != nil {
@@ -492,7 +492,7 @@ func TestFieldMutationPreservesJSONScalarConversationFields(t *testing.T) {
 				t.Fatal(err)
 			}
 			snapshot.Data = json.RawMessage(`{"history":[],"session_usage":{"requests":2}}`)
-			if err := store.ModifyUsage(t.Context(), snapshot.ID, snapshot.Workspace, func(json.RawMessage) (json.RawMessage, error) { return snapshot.Data, nil }); err != nil {
+			if err := store.modifyFields(t.Context(), snapshot.ID, snapshot.Workspace, usageFields, func(json.RawMessage) (json.RawMessage, error) { return snapshot.Data, nil }); err != nil {
 				t.Fatal(err)
 			}
 			latest, err := store.Get(t.Context(), snapshot.ID, snapshot.Workspace)

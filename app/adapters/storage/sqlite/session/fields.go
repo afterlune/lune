@@ -52,7 +52,12 @@ func ReadUsage(ctx context.Context, path string, visit func(json.RawMessage) err
 		return err
 	}
 	defer db.Close()
-	query := fieldProjection(storage.FieldUsageRequests, storage.FieldSessionUsage) + " WHERE " + visibleSessionSQL
+	// Audit and cache windows need the first requests, even when the
+	// interactive session projection has rolled past its display window.
+	query := `SELECT json_object('usage_requests',
+ (SELECT json_group_array(json(payload) ORDER BY seq) FROM usage_log WHERE session_id=sessions.id AND payload IS NOT NULL),
+ 'session_usage', json_extract(CAST(data AS TEXT),'$.session_usage'))
+ FROM sessions WHERE ` + visibleSessionSQL
 	rows, err := db.QueryContext(ctx, query, false)
 	if err != nil {
 		return err
@@ -77,14 +82,6 @@ func (s *Store) UpdateSettings(ctx context.Context, id, workspace string, settin
 	return s.modifyFields(ctx, id, workspace, settingsFields, func(json.RawMessage) (json.RawMessage, error) {
 		return json.Marshal(map[string]json.RawMessage{storage.FieldSettings: settings})
 	})
-}
-
-func (s *Store) ModifyUsage(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
-	return s.modifyFields(ctx, id, workspace, usageFields, mutate)
-}
-
-func (s *Store) ResetTaskUsage(ctx context.Context, id, workspace string) error {
-	return s.modifyFields(ctx, id, workspace, taskUsageFields, storage.ResetTaskUsage)
 }
 
 func (s *Store) ModifyApprovals(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {

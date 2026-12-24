@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func TestFieldMutationsAcrossStoresPreserveIndependentOwners(t *testing.T) {
@@ -26,7 +28,7 @@ func TestFieldMutationsAcrossStoresPreserveIndependentOwners(t *testing.T) {
 	for _, store := range []*Store{a, b} {
 		wg.Go(func() {
 			for i := 0; i < 20; i++ {
-				if err := store.ModifyUsage(t.Context(), "s", "w", func(raw json.RawMessage) (json.RawMessage, error) {
+				if err := store.modifyFields(t.Context(), "s", "w", usageFields, func(raw json.RawMessage) (json.RawMessage, error) {
 					var usage struct {
 						SessionUsage struct {
 							Requests int `json:"requests"`
@@ -102,7 +104,7 @@ func TestFieldUpdatesPreserveJSONTypesAndRollbackInvalidMutation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ModifyUsage(t.Context(), "s", "w", func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{"session_usage":`), nil }); err == nil {
+	if err := store.modifyFields(t.Context(), "s", "w", usageFields, func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{"session_usage":`), nil }); err == nil {
 		t.Fatal("malformed JSON accepted")
 	}
 	after, err := store.Get(t.Context(), "s", "w")
@@ -121,8 +123,11 @@ func TestReadUsageProjectsOnlyCounters(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	data := json.RawMessage(`{"history":["ignored"],"settings":{},"task_usage":{},"agent_usage":{},"usage_requests":[{"request":1}],"session_usage":{"requests":1}}`)
+	data := json.RawMessage(`{"history":["ignored"],"settings":{},"task_usage":{},"agent_usage":{},"usage_requests":[],"session_usage":{"requests":1}}`)
 	if err := store.Create(t.Context(), Snapshot{ID: "session", Workspace: "test", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO usage_log(session_id,payload) VALUES('session','{"request":1}')`); err != nil {
 		t.Fatal(err)
 	}
 	visited := 0
@@ -139,5 +144,39 @@ func TestReadUsageProjectsOnlyCounters(t *testing.T) {
 	})
 	if err != nil || visited != 1 {
 		t.Fatalf("visited %d, error %v", visited, err)
+	}
+}
+
+func TestUsageNotificationFailureRollsBack(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := t.Context()
+	raw := json.RawMessage("{}")
+	if err := s.Create(ctx, Snapshot{ID: "s", Workspace: "w", Data: raw}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("CREATE TRIGGER fail_notice BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'notice rejected'); END"); err != nil {
+		t.Fatal(err)
+	}
+	w := storage.UsageWrite{Key: storage.UsageKey{RequestID: "r"}, Build: func(previous json.RawMessage, duplicate bool) (storage.UsageChange, error) {
+		if duplicate {
+			t.Fatal("failed transaction consumed key")
+		}
+		return storage.UsageChange{Projection: json.RawMessage(`{"session_usage":{"requests":1}}`), Record: raw, Event: raw}, nil
+	}}
+	if err := s.CommitUsage(ctx, "s", "w", w); err == nil {
+		t.Fatal("failed event committed")
+	}
+	snap, err := s.Get(ctx, "s", "w")
+	if err != nil || string(snap.Data) != "{}" {
+		t.Fatal(err, snap)
+	}
+	if records, err := s.UsageHistory(ctx, "s"); err != nil || len(records) > 0 {
+		t.Fatal(err, records)
+	}
+	if _, err := s.db.Exec("DROP TRIGGER fail_notice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CommitUsage(ctx, "s", "w", w); err != nil {
+		t.Fatal(err)
 	}
 }

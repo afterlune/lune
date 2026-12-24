@@ -156,6 +156,12 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		    INSERT INTO execution_log(session_id,execution_id,status,created_at)
 		    VALUES(new.session_id,new.execution_id,new.status,new.updated_at);
 		END`,
+		`CREATE TABLE IF NOT EXISTS usage_log(
+		    seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+		    execution_id TEXT,agent_id TEXT,request_id TEXT,attempt INTEGER,payload BLOB,
+		    UNIQUE(session_id,execution_id,agent_id,request_id,attempt)
+		)`,
+		`CREATE INDEX IF NOT EXISTS usage_by_session ON usage_log(session_id,seq)`,
 		`CREATE TABLE IF NOT EXISTS runtime_events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,

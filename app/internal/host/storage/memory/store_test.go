@@ -75,7 +75,7 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 	}
 
 	// Whole-group replacement: omitted usage_requests becomes null, title preserved.
-	if err := s.ModifyUsage(ctx, "s2", "ws", func(json.RawMessage) (json.RawMessage, error) {
+	if err := s.mutateFields("s2", "ws", usageFieldGroup, func(json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"task_usage":{"total_tokens":5},"session_usage":{"total_tokens":10},"title":"must-ignore"}`), nil
 	}); err != nil {
 		t.Fatal(err)

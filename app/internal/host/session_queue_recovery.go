@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
@@ -235,6 +236,11 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		return err
 	}
 	found := err == nil
+	if found && len(queued) > 0 {
+		if err := c.verifyExecutionProjection(ctx, sessionID, queued); err != nil {
+			return err
+		}
+	}
 	if found && cp.Completed {
 		for _, item := range queued {
 			if item.ExecutionID == cp.State.ExecutionID {
@@ -291,6 +297,51 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 			return err
 		}
 		committed(item, outcome)
+	}
+	return nil
+}
+
+// Called while reconciling a checkpoint under the session lease and queue
+// mutation lock. Verification is read-only. A disagreement cannot be repaired
+// by reissuing model requests or tool calls.
+func (c *Core) verifyExecutionProjection(ctx context.Context, id string, queue []storage.QueuedTurn) error {
+	records, err := c.queue.store.ExecutionRecords(ctx, id)
+	if err != nil {
+		return err
+	}
+	states, err := storage.ProjectExecutions(records)
+	if err != nil {
+		return err
+	}
+	for _, q := range queue {
+		if states[q.ExecutionID] != q.Status {
+			return fmt.Errorf("execution log disagrees with queue for %q", q.ExecutionID)
+		}
+		delete(states, q.ExecutionID)
+	}
+	for exec, status := range states {
+		if !storage.IsTerminal(status) {
+			return fmt.Errorf("missing queue entry for execution %q", exec)
+		}
+	}
+	log, err := c.sessions.UsageHistory(ctx, id)
+	if err != nil {
+		return err
+	}
+	view, err := replayUsage(log)
+	if err != nil {
+		return err
+	}
+	saved, err := c.sessions.Get(ctx, id, c.workspace)
+	if err != nil {
+		return err
+	}
+	var current usageView
+	if err = json.Unmarshal(saved.Data, &current); err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(view, current) {
+		return errors.New("request log disagrees with usage projection")
 	}
 	return nil
 }
