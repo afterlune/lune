@@ -7,7 +7,11 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/afterlune/lune/app/extensions/mcp"
+	"github.com/afterlune/lune/app/extensions/workflow/goals"
+	"github.com/afterlune/lune/app/internal/bootstrap"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -217,5 +221,61 @@ func TestRPCInspectionLeavesDormantSessionUntouched(t *testing.T) {
 	defer provider.mu.Unlock()
 	if provider.calls != 0 {
 		t.Fatalf("inspection invoked model %d times", provider.calls)
+	}
+}
+
+func TestGoalRPCUsesServerCeilingAcrossManagers(t *testing.T) {
+	provider := &rpcBarrierProvider{tools: make(chan []model.ResponseTool, 2), entered: make(chan struct{}, 2), release: make(chan struct{}), cancelled: make(chan struct{}, 2)}
+	rt, err := bootstrap.New(bootstrap.Config{Config: core.Config{
+		Workspace: t.TempDir(), StateDir: t.TempDir(), ModelConfig: &model.Config{
+			Providers: map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
+			Profiles:  map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}}, DefaultProfile: "fixture",
+		}, ModelProviders: map[string]model.Provider{"fixture": provider},
+	}, Memory: mcp.MemoryConfig{Disabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Shutdown(context.Background())
+	session, err := rt.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.SetSessionPermissionMode(t.Context(), session.ID, core.PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	key := rand.Text()
+	service, err := NewWithOptions(rt.Core, key, ServerOptions{MaxPermissionMode: core.PermissionReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	rpc := dialTestRPC(t, server.URL, key, server.Certificate())
+	defer rpc.close()
+	for _, method := range []string{"goal.create", "goal.resume"} {
+		args := map[string]any{"sessionId": session.ID}
+		if method == "goal.create" {
+			args["objective"] = "review"
+			args["noInteractiveDecisions"] = true
+		}
+		var g goals.Goal
+		decodeResult(t, rpc.call(t, method, args), &g)
+		if g.PermissionLimit != "read-only" || !g.NoInteractiveDecisions {
+			t.Fatalf("%s: lost ceiling or interaction restriction", method)
+		}
+		select {
+		case defs := <-provider.tools:
+			for _, def := range defs {
+				if fn, ok := def.(model.FunctionTool); ok && (fn.Name == "write_file" || fn.Name == "edit_file" || fn.Name == "command") {
+					t.Fatalf("%s exposed %s", method, fn.Name)
+				}
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s did not reach model", method)
+		}
+		decodeResult(t, rpc.call(t, "goal.pause", map[string]any{"sessionId": session.ID}), &g)
+		if g.Status != goals.StatusPaused {
+			t.Fatal(g.Status)
+		}
 	}
 }

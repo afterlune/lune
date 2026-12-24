@@ -98,6 +98,18 @@ func TestEnvironmentMCPHelper(t *testing.T) {
 	if os.Getenv("LUNE_TEST_ENVIRONMENT_MCP") != "1" {
 		return
 	}
+	// Simulate loss of the transport while this process is idle.
+	if marker := os.Getenv("LUNE_TEST_MCP_LINK"); marker != "" {
+		go func() {
+			for {
+				data, err := os.ReadFile(marker)
+				if err == nil && string(data) == "offline" {
+					os.Exit(1)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+	}
 	in := bufio.NewScanner(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
 	for in.Scan() {
@@ -129,13 +141,14 @@ func TestEnvironmentMCPHelper(t *testing.T) {
 }
 
 func TestEnvironmentFollowsActiveCommandOwner(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "link")
 	project, providers := testProjectWithProvider()
 	provider := &planRuntimeProvider{responses: []*model.ModelResponse{completedText("one"), completedText("two"), completedText("three"), completedText("four")}}
 	providers["stub"] = provider
 	rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: providers},
 		Memory: mcp.MemoryConfig{Disabled: true}, MCPServers: map[string]mcp.ServerConfig{"remote": {
 			Transport: mcp.TransportStdio, Command: os.Args[0], Args: []string{"-test.run=^TestEnvironmentMCPHelper$"},
-			Env:           map[string]string{"LUNE_TEST_ENVIRONMENT_MCP": "1"},
+			Env:           map[string]string{"LUNE_TEST_ENVIRONMENT_MCP": "1", "LUNE_TEST_MCP_LINK": marker},
 			ToolOverrides: map[string]string{"command": "start", "command_status": "status", "command_stop": "stop"},
 		}}})
 	if err != nil {
@@ -149,14 +162,31 @@ func TestEnvironmentFollowsActiveCommandOwner(t *testing.T) {
 		}
 	}()
 	session := mustCreatePlanSession(t, rt)
-	for i, local := range []bool{true, false, true, false} {
-		if !local {
-			err = rt.EnableMCPServer("remote")
-		} else if i > 0 {
-			err = rt.DisableMCPServer("remote")
-		}
-		if err != nil {
+	switchLink := func(link, implementation string) {
+		t.Helper()
+		if err := os.WriteFile(marker, []byte(link), 0600); err != nil {
 			t.Fatal(err)
+		}
+		deadline := time.Now().Add(12 * time.Second)
+		for time.Now().Before(deadline) {
+			list := rt.MCPServers()
+			if len(list) == 1 && list[0].OverrideImplementation == implementation && list[0].Retrying == (link == "offline") {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("MCP did not switch to %s", implementation)
+	}
+	for i, local := range []bool{true, false, true, false} {
+		switch i {
+		case 1:
+			if err := rt.EnableMCPServer("remote"); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			switchLink("offline", "builtin")
+		case 3:
+			switchLink("online", "mcp")
 		}
 		in, _ := core.NewTaskInput("inspect")
 		if _, err := rt.RunTask(t.Context(), core.TaskRequest{SessionID: session, Input: in}); err != nil {
