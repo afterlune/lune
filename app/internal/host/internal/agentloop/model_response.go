@@ -14,7 +14,7 @@ import (
 
 func (a *Agent) handleModelResponse(ctx context.Context, state State, request model.ModelRequest, response *model.ModelResponse, visibleNames []string, compactionThreshold int64, serverCompactionRequested bool) (StepResult, error) {
 	var err error
-	if state.PromptCacheTurnState == "" && response.PromptCacheTurnState != "" {
+	if request.PromptCache != nil && request.PromptCache.ThreadID != "" && state.PromptCacheTurnState == "" {
 		state.PromptCacheTurnState = response.PromptCacheTurnState
 	}
 	if measured := response.Usage.InputTokens; measured > state.LastInputTokens {

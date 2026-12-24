@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync/atomic"
 
@@ -21,6 +20,7 @@ type Provider struct {
 	endpoint           string
 	httpClient         *http.Client
 	chatGPT            bool
+	official           bool
 	compactUnavailable atomic.Bool
 }
 
@@ -29,8 +29,9 @@ const Protocol = "responses"
 
 type responsesWireRequest struct {
 	ResponsesRequest
-	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
-	ServiceTier    string `json:"service_tier,omitempty"`
+	sessionAffinity bool
+	PromptCacheKey  string `json:"prompt_cache_key,omitempty"`
+	ServiceTier     string `json:"service_tier,omitempty"`
 }
 
 type responsesCompactWireRequest struct {
@@ -43,15 +44,16 @@ func (p *Provider) wireRequest(request model.ModelRequest) responsesWireRequest 
 	if len(request.ContextManagement) > 0 && !p.ProtocolCapabilities().ServerCompaction {
 		request.ContextManagement = nil
 	}
-	appendOnly := p.supportsAppendOnlyTools(request.Model)
+	caps := p.cacheCapabilities(request.Model)
+	appendOnly := caps.AppendOnlyTools
 	request.Input = normalizeHistoryInput(request.Input, appendOnly)
 	if appendOnly && request.Instructions != "" &&
 		(request.Input == nil || request.Input.Text == nil || request.Input.Items == nil) {
 		request.Input = prependInstructions(request.Input, request.Instructions)
 		request.Instructions = ""
 	}
-	wire := responsesWireRequest{ResponsesRequest: ResponsesRequest(request)}
-	if p.supportsPromptCacheKey() && request.PromptCache != nil {
+	wire := responsesWireRequest{ResponsesRequest: ResponsesRequest(request), sessionAffinity: caps.SessionAffinity}
+	if caps.Key && request.PromptCache != nil {
 		wire.PromptCacheKey = request.PromptCache.Key
 	}
 	if request.FastMode && p.supportsFastModel(request.Model) {
@@ -61,36 +63,36 @@ func (p *Provider) wireRequest(request model.ModelRequest) responsesWireRequest 
 }
 
 func (p *Provider) PromptCacheCapabilities(profile model.ModelProfile) model.PromptCacheCapabilities {
-	cacheKey := p.supportsPromptCacheKey()
+	return p.cacheCapabilities(profile.Model)
+}
+
+func (p *Provider) cacheCapabilities(modelID string) model.PromptCacheCapabilities {
+	if p.chatGPT {
+		return ChatGPTCacheCapabilities(modelID)
+	}
+	if p.official {
+		return openAICacheCapabilities(modelID)
+	}
+	return model.PromptCacheCapabilities{}
+}
+
+// ChatGPTCacheCapabilities is shared by account discovery and the wire adapter.
+func ChatGPTCacheCapabilities(modelID string) model.PromptCacheCapabilities {
+	caps := openAICacheCapabilities(modelID)
+	caps.SessionAffinity = true
+	return caps
+}
+
+func openAICacheCapabilities(modelID string) model.PromptCacheCapabilities {
 	return model.PromptCacheCapabilities{
-		Key:             cacheKey,
-		SessionAffinity: p.chatGPT,
-		AppendOnlyTools: p.supportsAppendOnlyTools(profile.Model),
+		Key:             true,
+		AppendOnlyTools: strings.HasPrefix(modelID, "gpt-6") || strings.HasPrefix(modelID, "gpt-5.6"),
 	}
 }
 
 // ProtocolCapabilities narrows the protocol defaults for this endpoint.
 func (p *Provider) ProtocolCapabilities() model.ProtocolCapabilities {
-	return model.ProtocolCapabilities{ServerCompaction: p.chatGPT || p.isOfficialOpenAI(), InputAudio: true}
-}
-
-func (p *Provider) supportsPromptCacheKey() bool {
-	return p.chatGPT || p.isOfficialOpenAI()
-}
-
-func (p *Provider) isOfficialOpenAI() bool {
-	endpoint, err := url.Parse(p.endpoint)
-	return err == nil && endpoint.Scheme == "https" && endpoint.User == nil &&
-		strings.EqualFold(endpoint.Hostname(), "api.openai.com") &&
-		(endpoint.Port() == "" || endpoint.Port() == "443")
-}
-
-func (p *Provider) supportsAppendOnlyTools(modelID string) bool {
-	return p.supportsPromptCacheKey() && supportsAppendOnlyToolsModel(modelID)
-}
-
-func supportsAppendOnlyToolsModel(modelID string) bool {
-	return strings.HasPrefix(modelID, "gpt-6") || strings.HasPrefix(modelID, "gpt-5.6")
+	return model.ProtocolCapabilities{ServerCompaction: p.chatGPT || p.official, InputAudio: true}
 }
 
 func (p *Provider) SupportsFastMode(profile model.ModelProfile) bool {
@@ -98,7 +100,7 @@ func (p *Provider) SupportsFastMode(profile model.ModelProfile) bool {
 }
 
 func (p *Provider) supportsFastModel(modelID string) bool {
-	if !p.isOfficialOpenAI() {
+	if !p.official {
 		return false
 	}
 	switch modelID {
@@ -135,22 +137,6 @@ func normalizeHistoryInput(source *model.ResponseInput, includeAdditionalTools b
 	items := make([]model.InputItem, 0, len(source.Items))
 	copied := false
 	for _, item := range source.Items {
-		if !includeAdditionalTools {
-			switch item.(type) {
-			case model.InputAdditionalTools, *model.InputAdditionalTools:
-				copied = true
-				continue
-			case model.UnknownInputItem:
-				value := item.(model.UnknownInputItem)
-				var header struct {
-					Type string `json:"type"`
-				}
-				if json.Unmarshal(value.Raw, &header) == nil && header.Type == "additional_tools" {
-					copied = true
-					continue
-				}
-			}
-		}
 		switch item := item.(type) {
 		case model.InputMessage:
 			if item.Role != model.RoleAssistant || len(item.Content.Parts) == 0 {
@@ -165,6 +151,10 @@ func normalizeHistoryInput(source *model.ResponseInput, includeAdditionalTools b
 		case model.InputReasoning, *model.InputReasoning, model.UnknownInputItem, *model.UnknownInputItem:
 			// Previously received output may be replayed as raw JSON.
 		case model.InputAdditionalTools, *model.InputAdditionalTools:
+			if !includeAdditionalTools {
+				copied = true
+				continue
+			}
 			items = append(items, item)
 			continue
 		default:
@@ -184,6 +174,13 @@ func normalizeHistoryInput(source *model.ResponseInput, includeAdditionalTools b
 		var itemType string
 		_ = json.Unmarshal(fields["type"], &itemType)
 		switch itemType {
+		case "additional_tools":
+			if !includeAdditionalTools {
+				copied = true
+				continue
+			}
+			items = append(items, item)
+			continue
 		case "reasoning":
 			// Replayed reasoning requires a summary array even when the reply
 			// contained only encrypted content.
@@ -261,7 +258,7 @@ func normalizeAssistantMessage(message map[string]json.RawMessage) bool {
 }
 
 func New(providerID, apiKey, endpoint string, httpClient *http.Client) *Provider {
-	return &Provider{providerID: providerID, apiKey: apiKey, endpoint: endpoint, httpClient: httpClient}
+	return &Provider{providerID: providerID, apiKey: apiKey, endpoint: endpoint, httpClient: httpClient, official: modeltransport.OfficialEndpoint(endpoint, "api.openai.com")}
 }
 
 // NewChatGPT creates a Responses provider for an authenticated ChatGPT host adapter.
@@ -318,24 +315,37 @@ func (p *Provider) marshalWire(ctx context.Context, headers map[string]string, w
 
 func (p *Provider) Name() string { return p.providerID }
 
-func (p *Provider) CreateResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
+func (p *Provider) prepareRequest(request model.ModelRequest, profile model.ModelProfile, stream bool) responsesWireRequest {
 	request.Model = modeltransport.ModelID(request.Model, profile)
 	if request.MaxOutputTokens == nil && profile.MaxOutputTokens > 0 {
 		limit := profile.MaxOutputTokens
 		request.MaxOutputTokens = &limit
 	}
-	request.Stream = false
-	wire := p.wireRequest(request)
-	headers := responsesHeaders(p.apiKey, "application/json", request.PromptCache, p.chatGPT)
+	request.Stream = stream
+	return p.wireRequest(request)
+}
+
+func (p *Provider) post(ctx context.Context, wire responsesWireRequest) (*http.Response, error) {
+	accept, client := "application/json", p.httpClient
+	if wire.Stream {
+		accept = "text/event-stream"
+		client = modeltransport.StreamClient(ctx, client)
+	}
+	headers := responsesHeaders(p.apiKey, accept, wire.PromptCache, wire.sessionAffinity)
 	body, err := p.marshalWire(ctx, headers, wire)
 	if err != nil {
 		return nil, err
 	}
-	response, err := modeltransport.PostJSON(ctx, p.httpClient, p.endpoint, headers, body)
+	return modeltransport.PostJSON(ctx, client, p.endpoint, headers, body)
+}
+
+func (p *Provider) CreateResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
+	wire := p.prepareRequest(request, profile, false)
+	response, err := p.post(ctx, wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API: %w", p.providerID, err)
 	}
-	body, err = modeltransport.ResponseBody(response)
+	body, err := modeltransport.ResponseBody(response)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +359,9 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 	if decoded.Status == "failed" && decoded.Error != nil {
 		return &decoded, modeltransport.AnnotateRequestError(response, modeltransport.ResponseFailure(decoded.Error))
 	}
-	decoded.PromptCacheTurnState = response.Header.Get("x-codex-turn-state")
+	if wire.sessionAffinity {
+		decoded.PromptCacheTurnState = response.Header.Get("x-codex-turn-state")
+	}
 	return &decoded, nil
 }
 
@@ -396,19 +408,8 @@ func (p *Provider) CompactResponse(ctx context.Context, request model.ModelReque
 }
 
 func (p *Provider) StreamResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
-	request.Model = modeltransport.ModelID(request.Model, profile)
-	if request.MaxOutputTokens == nil && profile.MaxOutputTokens > 0 {
-		limit := profile.MaxOutputTokens
-		request.MaxOutputTokens = &limit
-	}
-	request.Stream = true
-	wire := p.wireRequest(request)
-	headers := responsesHeaders(p.apiKey, "text/event-stream", request.PromptCache, p.chatGPT)
-	body, err := p.marshalWire(ctx, headers, wire)
-	if err != nil {
-		return nil, err
-	}
-	response, err := modeltransport.PostJSON(ctx, modeltransport.StreamClient(ctx, p.httpClient), p.endpoint, headers, body)
+	wire := p.prepareRequest(request, profile, true)
+	response, err := p.post(ctx, wire)
 	if err != nil {
 		return nil, fmt.Errorf("call %s Responses API stream: %w", p.providerID, err)
 	}
@@ -455,7 +456,9 @@ func (p *Provider) StreamResponse(ctx context.Context, request model.ModelReques
 	if final == nil || !terminal {
 		return final, modeltransport.AnnotateRequestError(response, modeltransport.TransportError(io.ErrUnexpectedEOF))
 	}
-	final.PromptCacheTurnState = response.Header.Get("x-codex-turn-state")
+	if wire.sessionAffinity {
+		final.PromptCacheTurnState = response.Header.Get("x-codex-turn-state")
+	}
 	return final, nil
 }
 

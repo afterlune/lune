@@ -111,6 +111,9 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	if capability, ok := requester.(PromptCacheRequester); ok {
 		promptCacheCapabilities = capability.PromptCacheCapabilities(activeModel)
 	}
+	if !promptCacheCapabilities.SessionAffinity {
+		state.PromptCacheTurnState = ""
+	}
 	state.AppendOnlyTools = promptCacheCapabilities.AppendOnlyTools
 	topLevelTools, visibleNames, err := view.requestTools(ctx, state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
 	if err != nil {
@@ -226,7 +229,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		if promptCacheCapabilities.AppendOnlyTools {
 			request.ToolChoice = appendOnlyToolChoice(request.Input, visibleNames)
 		}
-		request.PromptCache = requestPromptCacheHint(state, *request)
+		request.PromptCache = requestPromptCacheHint(state, *request, promptCacheCapabilities)
 		sendIndex++
 		requestID := fmt.Sprintf("%s:%s:%d", state.ExecutionID, stepID, sendIndex)
 		if taskID != "" {

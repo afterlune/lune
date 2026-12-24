@@ -49,6 +49,13 @@ func DecodeInputItem(data json.RawMessage) (model.InputItem, error) {
 	return input.Items[0], nil
 }
 
+// OfficialEndpoint checks the HTTPS origin, independent of provider aliases.
+func OfficialEndpoint(endpoint, host string) bool {
+	u, err := url.Parse(endpoint)
+	return err == nil && u.Scheme == "https" && u.User == nil &&
+		(strings.EqualFold(u.Host, host) || strings.EqualFold(u.Host, host+":443"))
+}
+
 // Endpoint validates a base URL before appending the protocol's endpoint path.
 func Endpoint(baseURL, suffix string) (string, error) {
 	parsed, err := url.Parse(baseURL)

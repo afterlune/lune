@@ -26,12 +26,13 @@ type FastModeProvider interface {
 }
 
 // PromptCacheCapabilities describes provider-specific cache request support.
-// SessionAffinity and AppendOnlyTools are only enabled for OpenAI Responses
-// endpoints that implement the corresponding wire conventions.
+// The zero value uses the base protocol. SharedPrefix requests a cache
+// boundary without disclosing session or agent identifiers.
 type PromptCacheCapabilities struct {
 	Key             bool
 	SessionAffinity bool
 	AppendOnlyTools bool
+	SharedPrefix    bool
 }
 
 // PromptCacheProvider reports cache-related request capabilities for a profile.

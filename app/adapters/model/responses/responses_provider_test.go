@@ -276,6 +276,8 @@ func TestOfficialOpenAICacheUsesEndpointAndActualModel(t *testing.T) {
 		{"profile-alias", "https://API.OPENAI.COM:443/v1/responses", true},
 		{"openai", "https://api.openai.com.example.test/v1/responses", false},
 		{"openai", "http://api.openai.com/v1/responses", false},
+		{"openai", "https://api.openai.com:8443/v1/responses", false},
+		{"openai", "https://user@api.openai.com/v1/responses", false},
 		{"chatgpt:looks-native", "https://example.test/responses", false},
 	} {
 		provider := New(test.name, "", test.endpoint, nil)
@@ -326,6 +328,7 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 		if strings.Contains(string(body.Input), `"additional_tools"`) || strings.Contains(string(body.Input), `"read_file"`) {
 			t.Fatalf("DeepSeek received OpenAI-only tool additions: %s", body.Input)
 		}
+		w.Header().Set("x-codex-turn-state", "unsolicited")
 		_, _ = io.WriteString(w, `{"id":"resp-deepseek","object":"response","status":"completed","model":"deepseek-flash","output":[],"usage":{"input_tokens":256,"input_tokens_details":{"cached_tokens":192},"output_tokens":1,"total_tokens":257}}`)
 	}))
 	defer server.Close()
@@ -342,11 +345,15 @@ func TestResponsesCompatibleProviderKeepsDeepSeekWireShape(t *testing.T) {
 			model.InputAdditionalTools{Role: model.RoleDeveloper, Tools: []model.ResponseTool{
 				model.FunctionTool{Name: "read_file", Parameters: json.RawMessage(`{"type":"object"}`)},
 			}},
+			&model.UnknownInputItem{Raw: json.RawMessage(`{"type":"additional_tools","tools":[]}`)},
 		),
 		PromptCache: &model.PromptCacheHint{Key: "must-not-leak", ThreadID: "must-not-leak"},
 	}, model.ModelProfile{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if response.PromptCacheTurnState != "" {
+		t.Fatal("accepted routing state from a compatible endpoint")
 	}
 	if response.Usage.InputTokensDetails.CachedTokens != 192 {
 		t.Fatalf("DeepSeek usage = %+v", response.Usage)

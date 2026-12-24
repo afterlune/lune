@@ -111,10 +111,7 @@ func (p *accountProvider) PromptCacheCapabilities(profile model.ModelProfile) mo
 	if p.kind != ChatGPT {
 		return model.PromptCacheCapabilities{}
 	}
-	return model.PromptCacheCapabilities{
-		Key: true, SessionAffinity: true,
-		AppendOnlyTools: strings.HasPrefix(profile.Model, "gpt-6") || strings.HasPrefix(profile.Model, "gpt-5.6"),
-	}
+	return responses.ChatGPTCacheCapabilities(profile.Model)
 }
 
 func (p *accountProvider) CreateResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {

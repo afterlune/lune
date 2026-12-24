@@ -135,6 +135,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 
 func RekeyForkState(state State, runID, executionID string) State {
 	state.RunID, state.ExecutionID = runID, executionID
+	state.PromptCacheTurnState = ""
 	return state
 }
 

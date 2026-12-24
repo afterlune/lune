@@ -8,23 +8,26 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
-func requestPromptCacheHint(state State, request model.ModelRequest) *model.PromptCacheHint {
-	if request.Input == nil {
+func requestPromptCacheHint(state State, request model.ModelRequest, caps model.PromptCacheCapabilities) *model.PromptCacheHint {
+	count := request.Input.ItemCount()
+	if count == 0 || (!caps.Key && !caps.SessionAffinity && !caps.SharedPrefix) {
 		return nil
 	}
-	prefixItems := responseInputItemCount(request.Input)
-	if prefixItems == 0 {
-		return nil
+	hint := &model.PromptCacheHint{}
+	if caps.Key || caps.SessionAffinity {
+		if state.RunID == "" || state.AgentID == "" || state.Provider == "" || request.Model == "" {
+			return nil
+		}
+		hint.Key = sessionCacheID(state)
 	}
-	if state.RunID == "" || state.AgentID == "" || state.Provider == "" || request.Model == "" {
-		return nil
+	if caps.SessionAffinity {
+		hint.ThreadID = threadCacheID(state)
+		hint.TurnState = state.PromptCacheTurnState
 	}
-	return &model.PromptCacheHint{
-		Key:         sessionCacheID(state),
-		PrefixItems: prefixItems,
-		ThreadID:    threadCacheID(state),
-		TurnState:   state.PromptCacheTurnState,
+	if caps.SharedPrefix {
+		hint.PrefixItems = count
 	}
+	return hint
 }
 
 func sessionCacheID(state State) string {
@@ -33,19 +36,6 @@ func sessionCacheID(state State) string {
 
 func threadCacheID(state State) string {
 	return cacheKey("thread", state.RunID, state.AgentID)
-}
-
-func responseInputItemCount(input *model.ResponseInput) int {
-	if input == nil {
-		return 0
-	}
-	if len(input.Items) > 0 {
-		return len(input.Items)
-	}
-	if input.Text != nil {
-		return 1
-	}
-	return 0
 }
 
 func cacheKey(parts ...string) string {

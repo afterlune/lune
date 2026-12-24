@@ -21,16 +21,31 @@ type Provider struct {
 	apiKey     string
 	endpoint   string
 	httpClient *http.Client
+	official   bool
 }
 
 func New(providerID, apiKey, endpoint string, httpClient *http.Client) *Provider {
-	return &Provider{providerID: providerID, apiKey: apiKey, endpoint: endpoint, httpClient: httpClient}
+	return &Provider{
+		providerID: providerID, apiKey: apiKey, endpoint: endpoint, httpClient: httpClient,
+		official: modeltransport.OfficialEndpoint(endpoint, "api.anthropic.com"),
+	}
 }
 
 func (p *Provider) Name() string { return p.providerID }
 
+func (p *Provider) PromptCacheCapabilities(model.ModelProfile) model.PromptCacheCapabilities {
+	return model.PromptCacheCapabilities{SharedPrefix: p.official}
+}
+
+func (p *Provider) wireRequest(request model.ModelRequest, profile model.ModelProfile, stream bool) (anthropicRequest, error) {
+	if !p.PromptCacheCapabilities(profile).SharedPrefix {
+		request.PromptCache = nil
+	}
+	return toAnthropicRequest(request, profile, stream)
+}
+
 func (p *Provider) CreateResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
-	wire, err := toAnthropicRequest(request, profile, false)
+	wire, err := p.wireRequest(request, profile, false)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +68,7 @@ func (p *Provider) CreateResponse(ctx context.Context, request model.ModelReques
 }
 
 func (p *Provider) StreamResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
-	wire, err := toAnthropicRequest(request, profile, true)
+	wire, err := p.wireRequest(request, profile, true)
 	if err != nil {
 		return nil, err
 	}

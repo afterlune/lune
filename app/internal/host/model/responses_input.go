@@ -12,6 +12,17 @@ type ResponseInput struct {
 	Items []InputItem
 }
 
+// ItemCount counts a plain text input as one item for cache boundaries.
+func (v *ResponseInput) ItemCount() int {
+	if v == nil {
+		return 0
+	}
+	if v.Text != nil {
+		return 1
+	}
+	return len(v.Items)
+}
+
 func NewResponseInputText(text string) *ResponseInput {
 	return &ResponseInput{Text: &text}
 }

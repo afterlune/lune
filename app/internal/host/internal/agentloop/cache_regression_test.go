@@ -12,6 +12,44 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
+func TestPromptCacheScopeAndCheckpoint(t *testing.T) {
+	state := State{RunID: "session", ExecutionID: "task", AgentID: "lead", Provider: "host", PromptCacheTurnState: "route"}
+	request := model.ModelRequest{Model: "model", Input: model.NewResponseInputText("hello")}
+	affinity := model.PromptCacheCapabilities{Key: true, SessionAffinity: true}
+	original := requestPromptCacheHint(state, request, affinity)
+	if original.Key == "" || original.ThreadID == "" || original.TurnState != "route" || original.PrefixItems != 0 {
+		t.Fatalf("affinity hint = %+v", original)
+	}
+	if got := requestPromptCacheHint(state, request, model.PromptCacheCapabilities{}); got != nil {
+		t.Fatalf("base protocol hint = %+v", got)
+	}
+	if got := requestPromptCacheHint(state, request, model.PromptCacheCapabilities{Key: true}); *got != (model.PromptCacheHint{Key: original.Key}) {
+		t.Fatalf("cache key hint = %+v", got)
+	}
+	if got := requestPromptCacheHint(state, request, model.PromptCacheCapabilities{SharedPrefix: true}); *got != (model.PromptCacheHint{PrefixItems: 1}) {
+		t.Fatalf("shared prefix hint = %+v", got)
+	}
+	data, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed State
+	if err := json.Unmarshal(data, &resumed); err != nil {
+		t.Fatal(err)
+	}
+	if got := requestPromptCacheHint(resumed, request, affinity); *got != *original {
+		t.Fatalf("resume lost routing state: %+v", got)
+	}
+	fork := RekeyForkState(resumed, "fork", "new-task")
+	if got := requestPromptCacheHint(fork, request, affinity); got.Key == original.Key || got.ThreadID == original.ThreadID || got.TurnState != "" {
+		t.Fatalf("fork reused routing state: %+v", got)
+	}
+	resumed.AgentID = "child"
+	if got := requestPromptCacheHint(resumed, request, affinity); got.Key != original.Key || got.ThreadID == original.ThreadID {
+		t.Fatalf("thread scope = %+v", got)
+	}
+}
+
 func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
 	read := &namedRecordingTool{name: "read_file"}
 	command := &namedRecordingTool{name: "command"}
@@ -29,6 +67,8 @@ func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
 		mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"b","name":"select_tool_category","arguments":"{\"category\":\"command\"}"}]}`),
 		subagentTextResponse("done"), subagentTextResponse("next"),
 	}}
+	requester.cacheCapabilities = model.PromptCacheCapabilities{Key: true, SessionAffinity: true}
+	requester.responses[0].PromptCacheTurnState = "first-task"
 	agent, err := NewWithOptions(requester, registry, AgentOptions{Provider: "test", Model: "test", CurrentPermissionMode: func() string { return "full-access" }})
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +88,10 @@ func TestDiscoveredToolsAndRequestPrefixSurviveNextTask(t *testing.T) {
 	}
 	if len(requester.requests) != 4 {
 		t.Fatalf("requests=%d", len(requester.requests))
+	}
+	before, after := requester.requests[2].PromptCache, requester.requests[3].PromptCache
+	if before.TurnState != "first-task" || after.TurnState != "" || before.Key != after.Key || before.ThreadID != after.ThreadID {
+		t.Fatalf("unexpected routing across turns: %+v -> %+v", before, after)
 	}
 	if !reflect.DeepEqual(toolNames(requester.requests[2].Tools), toolNames(requester.requests[3].Tools)) {
 		t.Fatal("next task lost discovered tools")

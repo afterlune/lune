@@ -433,6 +433,12 @@ func TestChatGPTAccountPromptCacheCapabilitiesAndToolInput(t *testing.T) {
 	if !capabilities.Key || !capabilities.SessionAffinity || !capabilities.AppendOnlyTools {
 		t.Fatalf("ChatGPT cache capabilities = %#v", capabilities)
 	}
+	if got := provider.PromptCacheCapabilities(model.ModelProfile{Model: "gpt-5.5"}); got != (model.PromptCacheCapabilities{Key: true, SessionAffinity: true}) {
+		t.Fatalf("older ChatGPT model capabilities = %+v", got)
+	}
+	if got := (&accountProvider{kind: OpenRouter}).PromptCacheCapabilities(model.ModelProfile{Model: "gpt-6"}); got != (model.PromptCacheCapabilities{}) {
+		t.Fatalf("compatible account capabilities = %+v", got)
+	}
 	additional := model.InputAdditionalTools{
 		Role: model.RoleDeveloper,
 		Tools: []model.ResponseTool{model.FunctionTool{

@@ -30,8 +30,9 @@ type ModelRequest struct {
 
 // PromptCacheHint describes a stable input prefix that related requests may
 // reuse. It is advisory; the provider validates the rendered prompt prefix.
-// Key is a provider-specific routing hint; PrefixItems identifies the final
-// shared item for protocols that require an explicit cache breakpoint.
+// Key is a routing hint. PrefixItems is the number of input items to share.
+// A full prefix allows automatic caching. A partial prefix ends exactly at
+// that boundary, and zero requests no prefix cache control.
 type PromptCacheHint struct {
 	Key         string
 	PrefixItems int
