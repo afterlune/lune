@@ -19,7 +19,7 @@ import (
 type SessionRuntime interface {
 	Close(context.Context) error
 	SubmitTurn(context.Context, core.TurnRequest, core.SubmissionMode) (core.TurnSubmission, error)
-	WaitTurn(context.Context, string) (core.TurnResult, error)
+	GetTurnResult(context.Context, string) (core.TurnResult, bool, error)
 	PendingRequests(context.Context) ([]core.PendingRequest, error)
 	ResolveApprovalDecision(context.Context, string, publictool.ApprovalDecision) error
 	State(context.Context) (core.RuntimeState, error)

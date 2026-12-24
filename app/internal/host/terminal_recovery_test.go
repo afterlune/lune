@@ -44,6 +44,26 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 			if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: "s", QueueID: "q", ExecutionID: "e", Status: string(status), Event: event}); err != nil {
 				t.Fatal(err)
 			}
+			c.workspace = "w"
+			c.tasks.record(TaskState{SessionID: "s", ExecutionID: "e", Status: status})
+			rt := &SessionRuntime{core: c, sessionID: "s"}
+			checkIdle := func() {
+				t.Helper()
+				state, err := rt.State(ctx)
+				if err != nil || state.Task.Status != TaskIdle || state.Task.ExecutionID != "" || state.Task.QueueID != "" {
+					t.Fatalf("session after %s: %+v %v", status, state.Task, err)
+				}
+				list, err := c.ListSessionTaskSnapshots(ctx)
+				if err != nil || len(list) != 1 || list[0].Status != TaskIdle || list[0].ExecutionID != "" || list[0].QueueCount != 0 {
+					t.Fatalf("snapshot after %s: %+v %v", status, list, err)
+				}
+				if result, ok, err := rt.GetTurnResult(ctx, "e"); err != nil || !ok || result.Status != status {
+					t.Fatalf("receipt: %s %v", result.Status, err)
+				}
+			}
+			checkIdle()
+			c.tasks = taskTracker{}
+			checkIdle()
 			before, err := s.LatestRuntimeEventCursor(ctx, "s")
 			if err != nil {
 				t.Fatal(err)

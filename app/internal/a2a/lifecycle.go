@@ -235,13 +235,27 @@ func (s *Server) refreshTask(t *managedTask) bool {
 	if done {
 		return true
 	}
+	result, found, err := t.runtime.GetTurnResult(s.ctx, t.executionID)
+	if err != nil || s.ctx.Err() != nil {
+		return false
+	}
+	if found {
+		switch result.Status {
+		case core.TaskCancelled, core.TaskDiscarded:
+			return s.finishTask(t, "TASK_STATE_CANCELED", "Task canceled", nil, "")
+		case core.TaskFailed:
+			return s.finishTask(t, "TASK_STATE_FAILED", "Task failed", nil, "")
+		case core.TaskCompleted:
+			return s.finishTask(t, "TASK_STATE_COMPLETED", "", nil, extractTurnOutputText(result.Response))
+		}
+	}
 	// A tool resolution may have committed before Recover failed. Keep the host
 	// interaction available so retry repeats Recover, never the side-effect decision.
 	if t.toolDecision.Decision != "" {
 		return false
 	}
 	state, err := t.runtime.State(s.ctx)
-	if err != nil {
+	if err != nil || state.Task.ExecutionID != t.executionID {
 		return false
 	}
 	reqs, err := t.runtime.PendingRequests(s.ctx)
@@ -255,29 +269,7 @@ func (s *Server) refreshTask(t *managedTask) bool {
 		}
 		return false
 	}
-	status := state.Task.Status
-	if state.Task.ExecutionID != "" && state.Task.ExecutionID != t.executionID {
-		status = core.TaskCompleted
-	}
-	switch status {
-	case core.TaskCompleted, core.TaskFailed, core.TaskCancelled:
-		result, err := t.runtime.WaitTurn(s.ctx, t.executionID)
-		if s.ctx.Err() != nil {
-			return false
-		}
-		switch {
-		case result.Status == core.TaskCancelled || errors.Is(err, context.Canceled):
-			return s.finishTask(t, "TASK_STATE_CANCELED", "Task canceled", nil, "")
-		case err != nil || result.Status == core.TaskFailed:
-			message := "Task failed"
-			if err != nil {
-				message = err.Error()
-			}
-			return s.finishTask(t, "TASK_STATE_FAILED", message, nil, "")
-		default:
-			return s.finishTask(t, "TASK_STATE_COMPLETED", "", nil, extractTurnOutputText(result.Response))
-		}
-	case core.TaskPaused:
+	if state.Task.Status == core.TaskPaused {
 		return s.finishTask(t, "TASK_STATE_FAILED", "Core session is paused; resume through a host with replanning or budget controls", map[string]any{"kind": "paused", "context_id": t.contextID}, "")
 	}
 	return false

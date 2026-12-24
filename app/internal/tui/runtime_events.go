@@ -242,16 +242,14 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			TaskID: event.TaskID, ExecutionID: execID, Status: core.TaskRunning, Execution: limits,
 		}
 		if m.runtime != nil {
+			if m.hasTerminalReceipt(execID) {
+				return m, m.awaitExecutionResult(execID)
+			}
 			if state, err := m.runtime.State(context.Background()); err == nil && state.Task.ExecutionID == execID {
 				nextTask = state.Task
 				if state.Task.TaskID != event.TaskID || state.Task.Status != core.TaskRunning {
 					m.restoreRuntimeSnapshot(state)
 					m.checkPendingState(context.Background())
-					switch state.Task.Status {
-					case core.TaskCompleted, core.TaskFailed, core.TaskCancelled, core.TaskDiscarded:
-						m.run.runningExecution = execID
-						return m, m.awaitExecutionResult(execID)
-					}
 					return m, m.waitForExecution(m.run.runningExecution)
 				}
 			}

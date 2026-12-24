@@ -59,10 +59,8 @@ func (f *fakeRuntime) SubmitTurn(_ context.Context, request core.TurnRequest, _ 
 func (f *fakeRuntime) State(context.Context) (core.RuntimeState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	select {
-	case r := <-f.releaseCh:
-		f.result = &r
-	default:
+	if f.result != nil && f.result.Status != core.TaskPaused {
+		return core.RuntimeState{Task: core.TaskState{Status: core.TaskIdle}}, nil
 	}
 	status := core.TaskRunning
 	if f.result != nil {
@@ -70,13 +68,18 @@ func (f *fakeRuntime) State(context.Context) (core.RuntimeState, error) {
 	}
 	return core.RuntimeState{Task: core.TaskState{Status: status, ExecutionID: "exec-1"}}, nil
 }
-func (f *fakeRuntime) WaitTurn(ctx context.Context, _ string) (core.TurnResult, error) {
+func (f *fakeRuntime) GetTurnResult(_ context.Context, id string) (core.TurnResult, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.result != nil {
-		return *f.result, nil
+	select {
+	case r := <-f.releaseCh:
+		f.result = &r
+	default:
 	}
-	return core.TurnResult{Status: core.TaskRunning}, nil
+	if f.result != nil && id == "exec-1" {
+		return *f.result, true, nil
+	}
+	return core.TurnResult{}, false, nil
 }
 func (f *fakeRuntime) Recover(context.Context, ...core.ExecutionOptions) (core.TurnSubmission, error) {
 	f.mu.Lock()

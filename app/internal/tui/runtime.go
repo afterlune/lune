@@ -197,6 +197,14 @@ func (m *tuiModel) matchesSubscription(generation uint64) bool {
 	return generation == 0 || generation == m.run.subscriptionGeneration
 }
 
+func (m *tuiModel) hasTerminalReceipt(id string) bool {
+	if m.runtime == nil || id == "" {
+		return false
+	}
+	result, found, err := m.runtime.GetTurnResult(context.Background(), id)
+	return err == nil && found && terminalTurn(result.Status)
+}
+
 func (m *tuiModel) waitForExecution(executionID string) tea.Cmd {
 	if !m.run.running {
 		return nil

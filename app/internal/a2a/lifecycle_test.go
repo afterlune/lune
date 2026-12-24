@@ -261,3 +261,15 @@ func TestToolRecoveryRetriesAdvanceWithoutRepeatingDecision(t *testing.T) {
 		t.Fatalf("resolves=%d closes=%d", resolves, closes)
 	}
 }
+
+func TestObserveUsesExecutionReceipt(t *testing.T) {
+	for status, want := range map[core.TaskStatus]string{core.TaskCompleted: "TASK_STATE_COMPLETED", core.TaskCancelled: "TASK_STATE_CANCELED", core.TaskDiscarded: "TASK_STATE_CANCELED", core.TaskFailed: "TASK_STATE_FAILED"} {
+		t.Run(string(status), func(t *testing.T) {
+			rt := newFakeRuntime()
+			s := testServer(t, rt)
+			task := submitFake(t, s)
+			rt.releaseCh <- core.TurnResult{ExecutionID: "exec-1", Status: status}
+			eventuallyTask(t, s, task, want)
+		})
+	}
+}

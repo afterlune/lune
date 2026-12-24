@@ -71,13 +71,42 @@ func (snapshotPage) QueuedTurns(_ context.Context, id string) ([]storage.QueuedT
 func TestSnapshotOnlyNeedsReadAccess(t *testing.T) {
 	got, err := listTaskSnapshots(t.Context(), snapshotPage{}, "workspace", func(id string) (TaskState, bool) {
 		return TaskState{Status: TaskRunning, ExecutionID: "live"}, id == "running"
-	}, func(_ context.Context, id string) (bool, error) {
+	}, func(_ context.Context, id string) (taskCheckpoint, error) {
 		if id != "waiting" {
 			t.Fatal("queried checkpoint of running task")
 		}
-		return false, nil
+		return taskCheckpoint{}, nil
 	})
 	if err != nil || len(got) != 2 || got[0].ExecutionID != "live" || got[0].Status != TaskRunning || got[1].Status != TaskQueued || got[1].ExecutionID != "queued" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestTaskProjectionUsesCheckpointExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name, queuedID, status string
+		completed              bool
+		want                   TaskStatus
+		wantID                 string
+	}{
+		{"checkpoint only", "", "", false, TaskPaused, "pending"},
+		{"different queued execution", "next", storage.QueuedTurnQueued, false, TaskPaused, "pending"},
+		{"resume queued", "pending", storage.QueuedTurnQueued, false, TaskQueued, "pending"},
+		{"resume claimed", "pending", storage.QueuedTurnActive, false, TaskQueued, "pending"},
+		{"completed awaiting commit", "pending", storage.QueuedTurnPaused, true, TaskQueued, "pending"},
+		{"completed without queue", "", "", true, TaskIdle, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var queue []storage.QueuedTurn
+			if tc.queuedID != "" {
+				queue = []storage.QueuedTurn{{ExecutionID: tc.queuedID, Status: tc.status, QueueID: "q"}}
+			}
+			got, err := projectTask(t.Context(), "s", queue, func(string) (TaskState, bool) { return TaskState{ExecutionID: "old", Status: TaskFailed}, true }, func(context.Context, string) (taskCheckpoint, error) {
+				return taskCheckpoint{"pending", tc.completed}, nil
+			})
+			if err != nil || got.Status != tc.want || got.ExecutionID != tc.wantID || got.QueueID != "" && tc.queuedID != got.ExecutionID {
+				t.Fatalf("task=%+v err=%v", got, err)
+			}
+		})
 	}
 }

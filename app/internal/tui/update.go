@@ -771,12 +771,8 @@ func (m *tuiModel) finishTurn(msg turnFinishedMsg) tea.Cmd {
 	}
 	if msg.result.Status == core.TaskPaused && m.stalePause(executionID, "") {
 		delete(m.run.awaitingTurns, executionID)
-		if m.run.taskSnapshot.ExecutionID == executionID {
-			switch m.run.taskSnapshot.Status {
-			case core.TaskCompleted, core.TaskFailed, core.TaskCancelled, core.TaskDiscarded:
-				m.run.runningExecution = executionID
-				return m.awaitExecutionResult(executionID)
-			}
+		if m.hasTerminalReceipt(executionID) {
+			return m.awaitExecutionResult(executionID)
 		}
 		return m.waitForExecution(executionID)
 	}

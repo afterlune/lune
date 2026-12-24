@@ -374,15 +374,9 @@ func (m *tuiModel) finishQuestionSubmission(msg questionSubmittedMsg) tea.Cmd {
 	}
 	m.restoreRuntimeState(context.Background())
 	m.checkPendingState(context.Background())
-	if m.run.taskSnapshot.ExecutionID == msg.key.ExecutionID {
-		switch m.run.taskSnapshot.Status {
-		case core.TaskCompleted, core.TaskFailed, core.TaskCancelled, core.TaskDiscarded:
-			// A fast resumed model may finish before this acknowledgement is
-			// rendered. Fetch its canonical result even though it is now idle.
-			m.run.runningExecution = msg.key.ExecutionID
-			m.updateLayout()
-			return m.awaitExecutionResult(msg.key.ExecutionID)
-		}
+	if m.hasTerminalReceipt(msg.key.ExecutionID) {
+		m.updateLayout()
+		return m.awaitExecutionResult(msg.key.ExecutionID)
 	}
 	if m.run.taskSnapshot.ExecutionID == msg.key.ExecutionID && m.run.taskSnapshot.Status == core.TaskPaused &&
 		m.activeQuestion == nil && m.activeRecovery == nil && m.activeToolRecovery == nil {
@@ -414,7 +408,7 @@ func (m *tuiModel) stalePause(executionID, taskID string) bool {
 	}
 	if m.runtime != nil {
 		if state, err := m.runtime.State(context.Background()); err == nil &&
-			state.Task.ExecutionID == executionID && state.Task.Status != core.TaskPaused {
+			(state.Task.ExecutionID == executionID && state.Task.Status != core.TaskPaused || m.hasTerminalReceipt(executionID)) {
 			m.restoreRuntimeSnapshot(state)
 			m.checkPendingState(context.Background())
 			return true

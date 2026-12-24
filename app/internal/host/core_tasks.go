@@ -30,7 +30,8 @@ func (c *Core) State() TaskState {
 	return TaskState{Status: TaskIdle}
 }
 
-// StateForSession returns the most recent task state for one session.
+// StateForSession returns the latest in-process observation, including finished work.
+// Use SessionRuntime.State for the current session view.
 func (c *Core) StateForSession(sessionID string) (TaskState, bool) {
 	if c == nil || sessionID == "" {
 		return TaskState{}, false
