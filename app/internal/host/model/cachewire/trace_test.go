@@ -14,8 +14,9 @@ import (
 func TestWireTraceRecognizesRebuiltHistory(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	var history History
+	var shared History
 	observe := func(id, thread, input string) {
+		history := shared.NewTask(id, "attempt")
 		t.Helper()
 		ctx, _ := history.WithAttempt(context.Background(), logger, id, 1, "main", thread)
 		request, err := http.NewRequestWithContext(ctx, "POST", "http://localhost/responses", nil)
@@ -50,7 +51,8 @@ func TestWireTraceRecognizesRebuiltHistory(t *testing.T) {
 func TestTaskSummaryAggregatesOneTask(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	var history History
+	var shared History
+	history := shared.NewTask("execution", "attempt")
 	ctx, attempt := history.WithAttempt(context.Background(), logger, "req-1", 1, "main", "lead")
 	if attempt == nil {
 		t.Fatal("attempt was not created")

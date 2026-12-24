@@ -23,7 +23,7 @@ func runCLI(args []string) error {
 	case "run":
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
 		configPath := flags.String("config", "config.json", "path to the project config.json")
-		casesPath := flags.String("cases", "testdata/tokenbench/cases.json", "path to the synthetic case file")
+		casesPath := flags.String("cases", "", "synthetic JSON case file (defaults to the built-in cases)")
 		profile := flags.String("profile", "", "model profile to evaluate; defaults to config defaultModel")
 		outputPath := flags.String("out", "tokenbench-report.json", "report output path")
 		repeat := flags.Int("repeat", 1, "runs per case")

@@ -307,6 +307,12 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(saved.UsageRequests) != 1 {
+		t.Fatalf("compaction usage records: %d", len(saved.UsageRequests))
+	}
+	if saved.UsageRequests[0].Purpose != UsagePurposeCompaction {
+		t.Errorf("server compaction usage count=%d purpose=%q input=%d", len(saved.UsageRequests), saved.UsageRequests[0].Purpose, saved.UsageRequests[0].Usage.InputTokens)
+	}
 	if !strings.Contains(string(saved.ModelContext), "opaque-server-state") || strings.Contains(string(saved.History), "opaque-server-state") {
 		t.Fatalf("server compaction state was not isolated: context=%s history=%s", saved.ModelContext, saved.History)
 	}

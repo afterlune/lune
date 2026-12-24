@@ -60,7 +60,7 @@ func (c *Core) newTurnContext(snap *runtimeSnapshot, profileID string, taskState
 		Tracer:              tracer,
 		BeforeFinalizeHooks: c.extensions.beforeFinalizeHooks,
 		ContextContributors: c.extensions.contextContributors,
-		CacheWire:           &c.cacheWire,
+		CacheWire:           c.cacheWire.NewTask(taskState.ExecutionID, taskState.TaskID),
 		LoadSteeringInputs: func(ctx context.Context, executionID string, finalizing bool) ([]agentloop.SteeringInput, error) {
 			return c.loadSteeringInputs(ctx, taskState.SessionID, executionID, finalizing)
 		},

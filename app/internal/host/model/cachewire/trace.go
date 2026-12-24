@@ -39,7 +39,19 @@ type History struct {
 	mu      sync.Mutex
 	entries [cacheTraceThreads]cacheWireSnapshot
 	next    int
-	task    taskTotals
+}
+
+// Task tracks one host attempt independently of concurrent tasks and
+// subagents. Resumes share the execution ID and have distinct task IDs.
+type Task struct {
+	history             *History
+	executionID, taskID string
+	mu                  sync.Mutex
+	totals              taskTotals
+}
+
+func (h *History) NewTask(executionID, taskID string) *Task {
+	return &Task{history: h, executionID: executionID, taskID: taskID}
 }
 
 // taskTotals accumulates one task's cache usage so a run can be summarized in a
@@ -50,67 +62,65 @@ type taskTotals struct {
 	cached    int64
 	miss      int64
 	continued int
-	sentBytes int
 	maxSent   int
 	trims     int
 	firstMiss int64
 	firstSeen bool
 }
 
-func (h *History) recordUsage(input, cached int64) {
+func (h *Task) recordUsage(input, cached int64) {
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
-	h.task.requests++
-	h.task.input += input
-	h.task.cached += cached
+	h.totals.requests++
+	h.totals.input += input
+	h.totals.cached += cached
 	if input > cached {
-		h.task.miss += input - cached
+		h.totals.miss += input - cached
 	}
-	if !h.task.firstSeen {
-		h.task.firstSeen = true
+	if !h.totals.firstSeen {
+		h.totals.firstSeen = true
 		if input > cached {
-			h.task.firstMiss = input - cached
+			h.totals.firstMiss = input - cached
 		}
 	}
 	h.mu.Unlock()
 }
 
-func (h *History) recordTransport(continued bool, sent int) {
+func (h *Task) recordTransport(continued bool, sent int) {
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
 	if continued {
-		h.task.continued++
+		h.totals.continued++
 	}
-	if sent > h.task.maxSent {
-		h.task.maxSent = sent
+	if sent > h.totals.maxSent {
+		h.totals.maxSent = sent
 	}
-	h.task.sentBytes += sent
 	h.mu.Unlock()
 }
 
 // RecordToolTruncation counts one tool result that was shortened before it
 // reached the model.
-func (h *History) RecordToolTruncation() {
+func (h *Task) RecordToolTruncation() {
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
-	h.task.trims++
+	h.totals.trims++
 	h.mu.Unlock()
 }
 
 // LogSummary writes one line per task and resets the counters.
-func (h *History) LogSummary(ctx context.Context, logger *slog.Logger) {
+func (h *Task) LogSummary(ctx context.Context, logger *slog.Logger) {
 	if h == nil || logger == nil {
 		return
 	}
 	h.mu.Lock()
-	totals := h.task
-	h.task = taskTotals{}
+	totals := h.totals
+	h.totals = taskTotals{}
 	h.mu.Unlock()
 	if totals.requests == 0 {
 		return
@@ -120,6 +130,7 @@ func (h *History) LogSummary(ctx context.Context, logger *slog.Logger) {
 		ratio = float64(totals.cached) / float64(totals.input)
 	}
 	logger.InfoContext(ctx, "task cache summary",
+		"execution_id", h.executionID, "task_id", h.taskID,
 		"requests", totals.requests,
 		"input_tokens", totals.input,
 		"cached_tokens", totals.cached,
@@ -150,7 +161,7 @@ type cacheWireTraceKey struct{}
 
 type Attempt struct {
 	logger   *slog.Logger
-	history  *History
+	task     *Task
 	id       string
 	number   int
 	purpose  string
@@ -171,11 +182,11 @@ func (a *Attempt) SetIdentity(provider, model string) {
 	a.model = model
 }
 
-func (h *History) WithAttempt(ctx context.Context, logger *slog.Logger, id string, number int, purpose, thread string) (context.Context, *Attempt) {
-	if h == nil || !logger.Enabled(ctx, slog.LevelInfo) {
+func (h *Task) WithAttempt(ctx context.Context, logger *slog.Logger, id string, number int, purpose, thread string) (context.Context, *Attempt) {
+	if h == nil || logger == nil || !logger.Enabled(ctx, slog.LevelInfo) {
 		return ctx, nil
 	}
-	attempt := &Attempt{logger: logger, history: h, id: id, number: number, purpose: purpose, thread: thread}
+	attempt := &Attempt{logger: logger, task: h, id: id, number: number, purpose: purpose, thread: thread}
 	return context.WithValue(ctx, cacheWireTraceKey{}, attempt), attempt
 }
 
@@ -221,7 +232,7 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 	for _, item := range items[:min(len(items), cacheTraceItems)] {
 		snapshot.input = append(snapshot.input, sha256.Sum256(item))
 	}
-	previous, compared := attempt.history.swap(snapshot)
+	previous, compared := attempt.task.history.swap(snapshot)
 	var changes []string
 	common := 0
 	if compared {
@@ -255,13 +266,15 @@ func shortDigest(digest cacheDigest) string {
 }
 
 func (a *Attempt) LogUsage(ctx context.Context, response *model.ModelResponse) {
-	if a == nil || !a.seen || response == nil || response.Usage.InputTokens <= 0 {
+	if a == nil || response == nil || response.Usage.InputTokens <= 0 {
 		return
 	}
 	usage := response.Usage
-	a.history.recordUsage(usage.InputTokens, usage.InputTokensDetails.CachedTokens)
+	if a.purpose != "compaction" {
+		a.task.recordUsage(usage.InputTokens, usage.InputTokensDetails.CachedTokens)
+	}
 	a.logger.InfoContext(ctx, "model cache wire usage",
-		"request_id", a.id, "attempt", a.number,
+		"request_id", a.id, "attempt", a.number, "purpose", a.purpose,
 		"provider", a.provider, "model", a.model,
 		"input_tokens", usage.InputTokens, "cached_tokens", usage.InputTokensDetails.CachedTokens,
 		"cache_write_tokens", usage.InputTokensDetails.CacheWriteTokens,
@@ -299,7 +312,9 @@ func ObserveTransportHeaders(ctx context.Context, transport string, continued bo
 	if attempt == nil {
 		return
 	}
-	attempt.history.recordTransport(continued, bytes)
+	if attempt.purpose != "compaction" {
+		attempt.task.recordTransport(continued, bytes)
+	}
 	attrs := []slog.Attr{
 		slog.String("request_id", attempt.id), slog.Int("attempt", attempt.number),
 		slog.String("transport", transport), slog.Bool("continued", continued), slog.Int("sent_bytes", bytes),

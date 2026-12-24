@@ -120,6 +120,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 			return Result{Status: StatusFailed}, fmt.Errorf("encode task input: %w", err)
 		}
 	}
+	defer a.options.CacheWire.LogSummary(context.WithoutCancel(ctx), a.options.Logger)
 	ctx, finish := WithCompactionScope(ctx)
 	defer finish()
 	a.options.Logger.InfoContext(ctx, "agent execution", "execution_id", state.ExecutionID, "steps", 0)

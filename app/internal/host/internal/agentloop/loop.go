@@ -56,6 +56,7 @@ func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Sessi
 }
 
 func (a *Agent) Recover(ctx context.Context, id string, reply *storage.ResumeInput, store Checkpoints, options Options) (Result, error) {
+	defer a.options.CacheWire.LogSummary(context.WithoutCancel(ctx), a.options.Logger)
 	ctx, finish := WithCompactionScope(ctx)
 	defer finish()
 	s, err := a.session(id, store, options)

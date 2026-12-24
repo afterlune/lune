@@ -71,7 +71,7 @@ type AgentOptions struct {
 	ID                         string
 	Name                       string
 	Logger                     *slog.Logger
-	CacheWire                  *cachewire.History
+	CacheWire                  *cachewire.Task
 	ModelObserver              func(State, string, model.Failure)
 	retry                      *retryTiming
 	Profile                    string

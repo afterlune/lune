@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,10 +11,16 @@ import (
 	"strings"
 	"time"
 
+	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	core "github.com/afterlune/lune/app/internal/host"
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/tools"
 )
+
+//go:embed testdata/cases.json
+var defaultCases []byte
 
 type benchmarkCase struct {
 	ID                  string              `json:"id"`
@@ -40,9 +47,16 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 	if _, ok := modelConfig.Models[profile]; !ok {
 		return fmt.Errorf("model profile %q is not configured", profile)
 	}
-	casesData, err := os.ReadFile(casesPath)
+	adapters, err = modeladapters.WithOverrides(adapters)
 	if err != nil {
-		return fmt.Errorf("read benchmark cases: %w", err)
+		return err
+	}
+	casesData := defaultCases
+	if casesPath != "" {
+		casesData, err = os.ReadFile(casesPath)
+		if err != nil {
+			return fmt.Errorf("read benchmark cases: %w", err)
+		}
 	}
 	var cases []benchmarkCase
 	if err := json.Unmarshal(casesData, &cases); err != nil {
@@ -140,7 +154,22 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 			return caseReport{}, err
 		}
 	}
-	client, err := core.New(core.Config{Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project})
+	// Synthetic cases may read and edit their temporary fixtures. Never
+	// provide a command executor, web tools or the user's session store.
+	set, err := tools.NewToolset(tools.ToolsetOptions{Workspace: workspace, StateDir: stateDir})
+	if err != nil {
+		return caseReport{}, err
+	}
+	defer set.Close(context.Background())
+	var files []tool.Registration
+	for _, reg := range set.Registrations() {
+		switch reg.Metadata.PermissionClass {
+		case tool.PermissionWorkspaceRead, tool.PermissionWorkspaceWrite:
+			files = append(files, reg)
+		}
+	}
+	client, err := core.New(core.Config{Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project,
+		Tools: files, PermissionPolicy: set.PermissionPolicy(nil)})
 	if err != nil {
 		return caseReport{}, err
 	}
@@ -153,7 +182,7 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 	if err != nil {
 		return caseReport{}, err
 	}
-	if err := client.SetSessionSettings(context.Background(), session.ID, core.SessionSettings{ModelProfile: profile}); err != nil {
+	if err := client.SetSessionSettings(context.Background(), session.ID, core.SessionSettings{ModelProfile: profile, PermissionMode: string(core.PermissionWorkspace)}); err != nil {
 		return caseReport{}, err
 	}
 	input, err := core.NewTaskInput(testCase.Input)
@@ -164,7 +193,7 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 	defer cancel()
 	started := time.Now()
 	result, runErr := client.RunTask(ctx, core.TaskRequest{
-		SessionID: session.ID, Input: input,
+		SessionID: session.ID, Input: input, NoInteractiveDecisions: true,
 		Execution: core.ExecutionOptions{MaxSteps: 20},
 	})
 	duration := time.Since(started)

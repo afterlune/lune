@@ -1,7 +1,6 @@
 package agentloop
 
 import (
-	"context"
 	"strconv"
 	"strings"
 )
@@ -16,7 +15,6 @@ func taskInstructions(goal string) string {
 
 func (a *Agent) failTask(state State, err error) (StepResult, error) {
 	state.TaskError = err.Error()
-	a.options.CacheWire.LogSummary(context.Background(), a.options.Logger)
 	return StepResult{State: state, Completed: true}, nil
 }
 
@@ -25,6 +23,5 @@ func (a *Agent) continueModel(state State) StepResult {
 }
 
 func (a *Agent) finishAgent(state State) (StepResult, error) {
-	a.options.CacheWire.LogSummary(context.Background(), a.options.Logger)
 	return StepResult{State: state, Completed: true}, nil
 }

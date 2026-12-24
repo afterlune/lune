@@ -50,6 +50,7 @@ func (r *turnContext) Compact(ctx context.Context) (agentloop.CompactionResult, 
 		}
 	}
 
+	ctx = modelruntime.WithUsagePurpose(ctx, modelruntime.UsagePurposeCompaction)
 	request := model.ModelRequest{Model: r.modelName, Input: history}
 	before := modelruntime.EstimateInputTokens(request)
 	if r.taskOptions.ServerCompaction {
