@@ -176,6 +176,7 @@ func (m *Manager) activate(ctx context.Context, sessionID string, previous, goal
 		}
 		mode = core.PermissionMode(capped)
 	}
+	goal.ActivationRevision = goal.Revision
 	goal.PermissionLimit = string(mode)
 	goal.NoInteractiveDecisions = goal.NoInteractiveDecisions || cfg.NoInteractiveDecisions
 	req, err := goalRequest(sessionID, goal)

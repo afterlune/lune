@@ -21,6 +21,11 @@ type turnReference struct {
 	Owned     bool   `json:"owned,omitempty"`
 }
 
+func (ref turnReference) belongsTo(sessionID string, g *Goal) bool {
+	return g != nil && ref.SessionID == sessionID && ref.ID == g.ID &&
+		ref.Revision >= g.ActivationRevision && ref.Revision <= g.Revision
+}
+
 func referenceState(sessionID string, g *Goal, owned bool) map[string]json.RawMessage {
 	raw, _ := json.Marshal(turnReference{SessionID: sessionID, ID: g.ID, Revision: g.Revision, Owned: owned})
 	return map[string]json.RawMessage{ExtensionName: raw}
@@ -85,7 +90,7 @@ func (m *Manager) stopOwned(ctx context.Context, sessionID string, g *Goal) erro
 		if err != nil {
 			return err
 		}
-		if !ref.Owned || ref.SessionID != sessionID || ref.ID != g.ID || ref.Revision > g.Revision {
+		if !ref.Owned || !ref.belongsTo(sessionID, g) {
 			continue
 		}
 		// Acquire ownership without triggering recovery of the stopped task.
@@ -126,7 +131,7 @@ func (m *Manager) CompleteTurn(ctx context.Context, in core.CompletionInput, all
 		return nil, nil
 	}
 	g, err := m.store.Get(ctx, in.SessionID)
-	if err != nil || g == nil || g.ID != ref.ID {
+	if err != nil || !ref.belongsTo(in.SessionID, g) {
 		return nil, err
 	}
 	// Root task totals already include subagents and compaction. The

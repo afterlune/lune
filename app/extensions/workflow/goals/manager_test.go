@@ -13,13 +13,14 @@ import (
 )
 
 type fakeGoalHost struct {
+	usage        core.UsageTotals
 	docs         storage.DocumentStore
 	notified     int
 	beforeSubmit func(core.SubmissionMode) error
 }
 
 func (f *fakeGoalHost) GetSession(_ context.Context, id string) (core.Session, error) {
-	return core.Session{ID: id}, nil
+	return core.Session{ID: id, TaskUsage: f.usage}, nil
 }
 func (f *fakeGoalHost) DocumentStore() storage.DocumentStore { return f.docs }
 func (f *fakeGoalHost) NotifySessionEvents(string)           { f.notified++ }
@@ -182,6 +183,11 @@ func TestContinuationCannotOverwriteConcurrentGoalChange(t *testing.T) {
 			if _, err := controller.Create(ctx, "s", CreateOptions{Objective: "test"}); err != nil {
 				t.Fatal(err)
 			}
+			original, err := controller.Get(ctx, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := referenceState("s", original, true)
 			change := prepareCompletion(t, observer, "s", true)
 			if action == "clear" {
 				if err := controller.Clear(ctx, "s"); err != nil {
@@ -199,6 +205,10 @@ func TestContinuationCannotOverwriteConcurrentGoalChange(t *testing.T) {
 			}
 			if err := commitGoal(t, observer, "s", change.Document); !errors.Is(err, storage.ErrDocumentConflict) {
 				t.Fatal("stale continuation accepted", err)
+			}
+			retried, err := observer.CompleteTurn(ctx, core.CompletionInput{SessionID: "s", ExecutionID: "e", Status: core.TaskCompleted, Extensions: state}, true)
+			if err != nil || retried != nil {
+				t.Fatalf("retry applied old completion after %s: %+v, %v", action, retried, err)
 			}
 			current, err := controller.Get(ctx, "s")
 			if err != nil {
@@ -218,5 +228,38 @@ func TestContinuationCannotOverwriteConcurrentGoalChange(t *testing.T) {
 				t.Fatal("stale continuation changed goal", current)
 			}
 		})
+	}
+}
+
+func TestConcurrentBudgetEditReevaluatesCurrentActivation(t *testing.T) {
+	ctx := t.Context()
+	host := &fakeGoalHost{docs: storageMemory.NewSessionStore(), usage: core.UsageTotals{ExecutionID: "e", Total: 50, Cached: 10}}
+	m := NewManager(host)
+	g, err := m.Create(ctx, "s", CreateOptions{Objective: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := core.CompletionInput{SessionID: "s", ExecutionID: "e", Status: core.TaskCompleted, Extensions: referenceState("s", g, true)}
+	initial, err := m.CompleteTurn(ctx, input, true)
+	if err != nil || initial.FollowUp == nil {
+		t.Fatal(initial, err)
+	}
+	cap := int64(40)
+	if _, err := m.SetBudget(ctx, "s", &cap); err != nil {
+		t.Fatal(err)
+	}
+	if err := commitGoal(t, m, "s", initial.Document); !errors.Is(err, storage.ErrDocumentConflict) {
+		t.Fatal(err)
+	}
+	current, err := m.CompleteTurn(ctx, input, true)
+	if err != nil || current == nil || current.FollowUp != nil {
+		t.Fatal(current, err)
+	}
+	if err := commitGoal(t, m, "s", current.Document); err != nil {
+		t.Fatal(err)
+	}
+	final, err := m.Get(ctx, "s")
+	if err != nil || final.Status != StatusBudgetLimited || final.TokensUsed != 40 || final.CachedTokens != 10 {
+		t.Fatal(final, err)
 	}
 }

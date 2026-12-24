@@ -42,21 +42,24 @@ const (
 
 // Goal is a persistent session objective.
 type Goal struct {
-	ID                     string    `json:"id"`
-	PermissionLimit        string    `json:"permission_limit,omitempty"`
-	NoInteractiveDecisions bool      `json:"no_interactive_decisions,omitempty"`
-	Revision               int64     `json:"revision"`
-	Objective              string    `json:"objective"`
-	Status                 Status    `json:"status"`
-	TokenBudget            *int64    `json:"token_budget,omitempty"`
-	TokensUsed             int64     `json:"tokens_used"`
-	CachedTokens           int64     `json:"cached_tokens"`
-	Estimated              bool      `json:"estimated,omitempty"`
-	RunMilliseconds        int64     `json:"run_milliseconds"`
-	StopReason             string    `json:"stop_reason,omitempty"`
-	EmptyTurns             int       `json:"empty_turns,omitempty"`
-	CreatedAt              time.Time `json:"created_at"`
-	UpdatedAt              time.Time `json:"updated_at"`
+	ID                     string `json:"id"`
+	PermissionLimit        string `json:"permission_limit,omitempty"`
+	NoInteractiveDecisions bool   `json:"no_interactive_decisions,omitempty"`
+	Revision               int64  `json:"revision"`
+	// ActivationRevision is the first revision of the current run. Editing a
+	// budget advances Revision without giving an earlier run a new mandate.
+	ActivationRevision int64     `json:"activation_revision,omitempty"`
+	Objective          string    `json:"objective"`
+	Status             Status    `json:"status"`
+	TokenBudget        *int64    `json:"token_budget,omitempty"`
+	TokensUsed         int64     `json:"tokens_used"`
+	CachedTokens       int64     `json:"cached_tokens"`
+	Estimated          bool      `json:"estimated,omitempty"`
+	RunMilliseconds    int64     `json:"run_milliseconds"`
+	StopReason         string    `json:"stop_reason,omitempty"`
+	EmptyTurns         int       `json:"empty_turns,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 // EventPayload is the JSON payload emitted for goal updated/cleared events.
@@ -292,14 +295,14 @@ func (c Contributor) ContributeContext(ctx context.Context, req ext.ContextReque
 	if err != nil {
 		return ext.ContextContribution{}, err
 	}
-	if ref.Owned && (g == nil || g.ID != ref.ID || ref.SessionID != req.SessionID || g.Status == StatusPaused) {
+	if ref.Owned && (!ref.belongsTo(req.SessionID, g) || g.Status == StatusPaused) {
 		return ext.ContextContribution{}, ErrStaleGoal
 	}
 	if g == nil {
 		return ext.ContextContribution{}, nil
 	}
 	var updates map[string]json.RawMessage
-	if g.Status == StatusActive && (ref.ID == "" || ref.ID == g.ID && ref.Revision != g.Revision) {
+	if g.Status == StatusActive && (ref.ID == "" || ref.belongsTo(req.SessionID, g) && ref.Revision != g.Revision) {
 		updates = referenceState(req.SessionID, g, ref.Owned)
 	}
 	var section strings.Builder
