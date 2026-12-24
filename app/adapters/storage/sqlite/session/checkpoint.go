@@ -61,5 +61,16 @@ func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consu
 }
 
 func (s *Store) DeleteCheckpoint(ctx context.Context, id, execution string, revision uint64) error {
-	return checkChanged(s.db.ExecContext(ctx, "DELETE FROM execution_checkpoints WHERE run_id=? AND execution_id=? AND revision=?", id, execution, revision))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = checkChanged(tx.ExecContext(ctx, "DELETE FROM execution_checkpoints WHERE run_id=? AND execution_id=? AND revision=?", id, execution, revision)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM resume_inputs WHERE run_id=? AND invocation_id=?", id, execution); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

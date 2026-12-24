@@ -12,7 +12,10 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-type checkpointReader struct{ agentloop.Checkpoints }
+type checkpointReader struct {
+	agentloop.Checkpoints
+	results storage.TurnResultReader
+}
 
 func (r checkpointReader) PendingHistoryFor(ctx context.Context, sessionID string) (*model.ResponseInput, error) {
 	state, ok, err := r.PendingStateFor(ctx, sessionID)
@@ -29,11 +32,11 @@ func (r checkpointReader) PendingHistoryFor(ctx context.Context, sessionID strin
 }
 
 func (r checkpointReader) PendingStateFor(ctx context.Context, sessionID string) (agentloop.State, bool, error) {
-	return r.PendingStateForRunID(ctx, r.CheckpointID(sessionID))
-}
-
-func (r checkpointReader) PendingStateForRunID(ctx context.Context, runID string) (agentloop.State, bool, error) {
-	return pendingStateForRunID(ctx, r.Checkpoints, runID)
+	cp, err := r.CheckpointForSession(ctx, sessionID)
+	if err != nil || cp.Completed {
+		return agentloop.State{}, false, err
+	}
+	return cp.State, true, nil
 }
 
 // PendingToolApprovals returns all durable tool-approval waits recorded on
@@ -114,26 +117,56 @@ func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID st
 }
 
 func (r checkpointReader) CheckpointForSession(ctx context.Context, sessionID string) (agentloop.Checkpoint, error) {
-	return r.Checkpoints.Load(ctx, r.CheckpointID(sessionID))
+	cp, err := r.Load(ctx, r.CheckpointID(sessionID))
+	if err != nil {
+		return cp, err
+	}
+	receipt, found, err := r.results.TurnResult(ctx, sessionID, cp.State.ExecutionID)
+	if err != nil {
+		return agentloop.Checkpoint{}, err
+	}
+	if found && storage.IsTerminal(receipt.Status) {
+		return agentloop.Checkpoint{}, storage.ErrCheckpointNotFound
+	}
+	return cp, nil
 }
 
-func (r checkpointReader) DeleteCompletedRunForSession(ctx context.Context, sessionID string) error {
-	err := r.Checkpoints.Delete(context.WithoutCancel(ctx), r.CheckpointID(sessionID))
+// Only the queue owner reclaims committed work. The observed revision is
+// carried through cleanup so a newer checkpoint can never be deleted.
+func (c *Core) cleanupTerminalRun(ctx context.Context, sessionID, expected string) error {
+	r := c.checkpoints
+	cp, err := r.Store.LoadCheckpoint(ctx, r.CheckpointID(sessionID))
 	if errors.Is(err, storage.ErrNotFound) {
-		return nil
+		return c.cleanupTerminalChildren(ctx, sessionID)
 	}
 	if err != nil {
-		return fmt.Errorf("delete completed task checkpoint: %w", err)
+		return err
+	}
+	if expected != "" && cp.ExecutionID != expected {
+		return storage.ErrCheckpointConflict
+	}
+	result, found, err := r.results.TurnResult(ctx, sessionID, cp.ExecutionID)
+	if err != nil {
+		return err
+	}
+	if !found || !storage.IsTerminal(result.Status) {
+		if expected != "" {
+			return storage.ErrCheckpointConflict
+		}
+		return nil
+	}
+	if err := c.cleanupTerminalChildren(ctx, sessionID); err != nil {
+		return err
+	}
+	if err := r.Store.DeleteCheckpoint(ctx, cp.RunID, cp.ExecutionID, cp.Revision); err != nil {
+		if errors.Is(err, storage.ErrCheckpointConflict) {
+			if _, loadErr := r.Store.LoadCheckpoint(ctx, cp.RunID); errors.Is(loadErr, storage.ErrNotFound) {
+				return nil
+			}
+		}
+		return fmt.Errorf("remove committed checkpoint: %w", err)
 	}
 	return nil
-}
-
-func pendingStateForRunID(ctx context.Context, store agentloop.Checkpoints, runID string) (agentloop.State, bool, error) {
-	cp, err := store.Load(ctx, runID)
-	if err != nil || cp.Completed {
-		return agentloop.State{}, false, err
-	}
-	return cp.State, true, nil
 }
 
 func (r *turnContext) runID() string {

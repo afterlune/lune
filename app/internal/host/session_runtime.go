@@ -263,30 +263,11 @@ func (r *SessionRuntime) Close(ctx context.Context) error {
 }
 
 func (c *Core) pendingState(ctx context.Context, sessionID string) (agentloop.State, bool, error) {
-	return c.readPendingState(ctx, sessionID, false)
-}
-
-// A terminal receipt wins over a stale checkpoint. Only the queue owner
-// performs cleanup, never a caller merely inspecting a session.
-func (c *Core) readPendingState(ctx context.Context, sessionID string, cleanup bool) (agentloop.State, bool, error) {
 	state, found, err := c.checkpoints.PendingStateFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return agentloop.State{}, false, nil
 	}
-	if err != nil || !found || state.ExecutionID == "" {
-		return state, found, err
-	}
-	receipt, ok, err := c.sessions.TurnResult(ctx, sessionID, state.ExecutionID)
-	if err != nil {
-		return agentloop.State{}, false, err
-	}
-	if !ok || (receipt.Status != string(TaskDiscarded) && receipt.Status != string(TaskCancelled)) {
-		return state, true, nil
-	}
-	if cleanup {
-		err = c.cleanupDiscardedRun(ctx, sessionID, state.ExecutionID)
-	}
-	return agentloop.State{}, false, err
+	return state, found, err
 }
 
 func (r *SessionRuntime) SessionID() string {

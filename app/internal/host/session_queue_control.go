@@ -224,7 +224,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 	c.notifyEventHub(sessionID)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
 	defer cancel()
-	cleanupErr := c.cleanupDiscardedRun(cleanupCtx, sessionID, discardedExecutionID)
+	cleanupErr := c.cleanupTerminalRun(cleanupCtx, sessionID, discardedExecutionID)
 	for _, cancelledApproval := range pendingApprovals {
 		c.emitWithContext(ctx, Event{
 			Kind:        EventApprovalCancelled,
@@ -238,22 +238,6 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		c.tasks.bySession[sessionID] = state
 	}
 	return true, cleanupErr
-}
-
-// Delete the checkpoint last. If cleanup fails the terminal result is the
-// durable receipt that tells recovery to retry cleanup instead of resuming.
-func (c *Core) cleanupDiscardedRun(ctx context.Context, sessionID, executionID string) error {
-	if err := c.cleanupChildren(ctx, sessionID); err != nil {
-		return err
-	}
-	parentID := c.checkpoints.CheckpointID(sessionID)
-	if err := c.sessions.DeleteResumeInputs(ctx, sessionID, parentID); err != nil {
-		return err
-	}
-	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return err
-	}
-	return nil
 }
 
 func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executionID string, waiter <-chan turnResult) (TaskResult, error) {

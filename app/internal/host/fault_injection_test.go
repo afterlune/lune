@@ -16,6 +16,7 @@ import (
 // test can prove that a storage outage never becomes duplicated or lost work.
 type faultySessionStore struct {
 	storage.SessionData
+	storage.CheckpointStore
 	discardFailures, cleanupFailures atomic.Int32
 	approvalFailures                 atomic.Int32
 	toolStartFailures                atomic.Int32
@@ -28,11 +29,11 @@ func (s *faultySessionStore) CompleteQueuedTurn(ctx context.Context, turn storag
 	return s.SessionData.CompleteQueuedTurn(ctx, turn)
 }
 
-func (s *faultySessionStore) DeleteResumeInputs(ctx context.Context, id, runID string) error {
+func (s *faultySessionStore) DeleteCheckpoint(ctx context.Context, id, execution string, revision uint64) error {
 	if consumeInjectedFailure(&s.cleanupFailures) {
 		return errors.New("injected cleanup failure")
 	}
-	return s.SessionData.DeleteResumeInputs(ctx, id, runID)
+	return s.CheckpointStore.DeleteCheckpoint(ctx, id, execution, revision)
 }
 
 func consumeInjectedFailure(counter *atomic.Int32) bool {
@@ -73,7 +74,8 @@ func newFaultyRuntime(t *testing.T, provider publicmodel.Provider, tools ...publ
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	// Wrap the durable store the Core already opened so every later write goes
 	// through the fault injector; the Core keeps ownership of the underlying DB.
-	faulty := &faultySessionStore{SessionData: client.sessions}
+	faulty := &faultySessionStore{SessionData: client.sessions, CheckpointStore: client.checkpoints.Store}
+	client.checkpoints.Store = faulty
 	client.sessions = faulty
 	return client, faulty, cfg
 }

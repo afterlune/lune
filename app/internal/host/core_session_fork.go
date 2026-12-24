@@ -89,7 +89,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, err
 	}
 	sourceRunID := c.checkpoints.CheckpointID(sessionID)
-	sourceCheckpoint, err := c.checkpoints.Load(ctx, sourceRunID)
+	sourceCheckpoint, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
 	if err != nil {
 		return Session{}, fmt.Errorf("load paused task checkpoint: %w", err)
 	}

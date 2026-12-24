@@ -19,9 +19,10 @@ func (dummyRequester) CreateResponse(context.Context, model.ModelRequest) (*mode
 }
 
 func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
-	store := agentloop.Checkpoints{Store: memory.NewSessionStore()}
+	sessions := memory.NewSessionStore()
+	store := agentloop.Checkpoints{Store: sessions}
 	limiter := lune.NewLimiter(2, 0)
-	r := &turnContext{checkpointReader: checkpointReader{store}, limiter: limiter}
+	r := &turnContext{checkpointReader: checkpointReader{Checkpoints: store, results: sessions}, limiter: limiter}
 	r.taskOptions = agentloop.TaskOptions{ExecutionID: "exec-1"}
 
 	reg, err := tool.NewRegistry()
@@ -85,12 +86,6 @@ func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
 	}
 	if waiting, err := r.waitingForTokenBudget(ctx); err != nil || waiting {
 		t.Fatalf("waitingForTokenBudget = %v, %v", waiting, err)
-	}
-	if err := r.DeleteCompletedRunForSession(context.Background(), "s1"); err != nil {
-		t.Fatalf("DeleteCompletedRunForSession: %v", err)
-	}
-	if err := r.DeleteCompletedRunForSession(context.Background(), "s1"); err != nil {
-		t.Fatalf("DeleteCompletedRunForSession idempotent: %v", err)
 	}
 }
 

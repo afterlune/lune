@@ -33,7 +33,7 @@ func (r *turnContext) HasPending() (bool, error) {
 }
 
 func (r checkpointReader) HasPendingFor(sessionID string, ctx context.Context) (bool, error) {
-	cp, err := r.Checkpoints.Load(ctx, r.CheckpointID(sessionID))
+	cp, err := r.CheckpointForSession(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
 	}

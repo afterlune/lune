@@ -52,6 +52,11 @@ func (s *SessionStore) DeleteCheckpoint(ctx context.Context, id, execution strin
 	if !ok || cp.ExecutionID != execution || cp.Revision != revision {
 		return storage.ErrCheckpointConflict
 	}
+	for k := range s.resume {
+		if k.runID == id && k.invocationID == execution {
+			delete(s.resume, k)
+		}
+	}
 	delete(s.checkpoints, id)
 	return nil
 }

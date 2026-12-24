@@ -1,0 +1,121 @@
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
+)
+
+func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
+	for _, status := range []TaskStatus{TaskCompleted, TaskFailed, TaskCancelled, TaskDiscarded} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := t.Context()
+			s := memory.NewSessionStore()
+			defer s.Close()
+			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: json.RawMessage("{}")}); err != nil {
+				t.Fatal(err)
+			}
+			faults := &faultySessionStore{SessionData: s, CheckpointStore: s}
+			c := &Core{sessions: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: faults}, results: s}}
+			id := c.checkpoints.CheckpointID("s")
+			var cp agentloop.Checkpoint
+			cp.State.RunID = id
+			cp.State.ExecutionID = "e"
+			cp.Wait = agentloop.ExternalWaitContinuation
+			cp.State.PendingExternalWait = &agentloop.PendingExternalWait{WaitID: "job"}
+			if err := c.checkpoints.Create(ctx, cp); err != nil {
+				t.Fatal(err)
+			}
+			event := json.RawMessage("{}")
+			if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s", QueueID: "q", ExecutionID: "e", Request: event}, event); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "paused", event); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: "s", QueueID: "q", ExecutionID: "e", Status: string(status), Event: event}); err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.LatestRuntimeEventCursor(ctx, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			faults.cleanupFailures.Store(1)
+			if err := c.reconcileQueuedTurns(ctx, "s"); err == nil {
+				t.Fatal("missed cleanup failure")
+			}
+			if _, ok, err := c.pendingState(ctx, "s"); err != nil || ok {
+				t.Fatal("stale task is resumable", err)
+			}
+			if waits, err := c.checkpoints.PendingExternalWaits(ctx, "s"); err != nil || len(waits) != 0 {
+				t.Fatal("stale wait visible", err)
+			}
+			if _, err := s.LoadCheckpoint(ctx, id); err != nil {
+				t.Fatal("read reclaimed checkpoint", err)
+			}
+			for range 2 {
+				if err := c.reconcileQueuedTurns(ctx, "s"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.LoadCheckpoint(ctx, id); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatal("checkpoint remains", err)
+			}
+			if after, err := s.LatestRuntimeEventCursor(ctx, "s"); err != nil || after != before {
+				t.Fatal("duplicate terminal event", after, err)
+			}
+			cp.State.ExecutionID = "new"
+			if err := c.checkpoints.Create(ctx, cp); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.cleanupTerminalRun(ctx, "s", "e"); !errors.Is(err, storage.ErrCheckpointConflict) {
+				t.Fatal("accepted stale cleanup", err)
+			}
+			if state, ok, err := c.pendingState(ctx, "s"); err != nil || !ok || state.ExecutionID != "new" {
+				t.Fatal("lost next task", err)
+			}
+		})
+	}
+}
+
+type advanceOnDelete struct{ storage.CheckpointStore }
+
+func (s advanceOnDelete) DeleteCheckpoint(ctx context.Context, id, execution string, revision uint64) error {
+	cp, err := s.LoadCheckpoint(ctx, id)
+	if err != nil {
+		return err
+	}
+	cp.Revision++
+	if err = s.SaveCheckpoint(ctx, cp, nil); err != nil {
+		return err
+	}
+	return s.CheckpointStore.DeleteCheckpoint(ctx, id, execution, revision)
+}
+
+func TestTerminalCleanupUsesObservedRevision(t *testing.T) {
+	ctx := t.Context()
+	s := memory.NewSessionStore()
+	defer s.Close()
+	c := &Core{sessions: s, checkpoints: checkpointReader{Checkpoints: agentloop.Checkpoints{Store: advanceOnDelete{s}}, results: s}}
+	id := c.checkpoints.CheckpointID("s")
+	if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: json.RawMessage("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveCheckpoint(ctx, storage.Checkpoint{RunID: id, ExecutionID: "e", Revision: 1, Payload: json.RawMessage("{}")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteQueuedTurn(ctx, storage.TurnCompletion{SessionID: "s", RunID: id, ExecutionID: "e", Revision: 1, Status: "discarded", Event: json.RawMessage("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.cleanupTerminalRun(ctx, "s", "e"); !errors.Is(err, storage.ErrCheckpointConflict) {
+		t.Fatal(err)
+	}
+	if cp, err := s.LoadCheckpoint(ctx, id); err != nil || cp.Revision != 2 {
+		t.Fatal(cp.Revision, err)
+	}
+}

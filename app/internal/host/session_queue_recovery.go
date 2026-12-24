@@ -237,62 +237,61 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 	if err != nil {
 		return err
 	}
-	pending, found, err := c.readPendingState(ctx, sessionID, true)
-	if err != nil {
+	if err := c.cleanupTerminalRun(ctx, sessionID, ""); err != nil {
 		return err
+	}
+	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	found := err == nil
+	if found && cp.Completed {
+		for _, item := range queued {
+			if item.ExecutionID == cp.State.ExecutionID {
+				if err := c.completeQueuedTurnFromCheckpoint(ctx, item, cp.State); err != nil {
+					return err
+				}
+				return c.cleanupTerminalRun(ctx, sessionID, item.ExecutionID)
+			}
+		}
+		return errors.New("completed checkpoint has neither a matching turn nor a terminal receipt")
 	}
 	for _, item := range queued {
 		if item.Status != storage.QueuedTurnActive {
 			continue
 		}
-		completed, _, finalizeErr := c.completeQueuedTurnFromCheckpoint(ctx, item)
-		if finalizeErr != nil {
-			return finalizeErr
-		}
-		if completed {
-			continue
-		}
-		if _, checkpointErr := c.checkpoints.CheckpointForSession(ctx, sessionID); errors.Is(checkpointErr, storage.ErrNotFound) {
+		if !found {
 			if err := c.failQueuedTurn(ctx, item, errors.New("active task checkpoint is missing; refusing to replay a turn that may have completed tool side effects")); err != nil {
 				return err
 			}
 			continue
-		} else if checkpointErr != nil {
-			return checkpointErr
 		}
-		status := storage.QueuedTurnQueued
-		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
-		var waitEvents []Event
-		if found && pending.ExecutionID == item.ExecutionID {
-			durableApprovals, approvalErr := c.checkpoints.PendingToolApprovals(ctx, sessionID)
-			if approvalErr != nil {
-				return approvalErr
-			}
-			var approvals []ApprovalRequest
-			for _, approval := range durableApprovals {
-				approvals = append(approvals, approvalRequestFromPending(approval))
-			}
-			durableWaits, waitErr := c.checkpoints.PendingExternalWaits(ctx, sessionID)
-			if waitErr != nil {
-				return waitErr
-			}
-			var externalWaits []ExternalWaitInfo
-			for _, wait := range durableWaits {
-				externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
-			}
-			status = storage.QueuedTurnPaused
-			waitEvents = buildWaitEvents(sessionID, "", item.ExecutionID, approvals, externalWaits)
-			if len(waitEvents) == 0 {
-				event.Kind, event.Status = EventTaskFinished, TaskPaused
-			}
+		if cp.State.ExecutionID != item.ExecutionID {
+			return storage.ErrCheckpointConflict
 		}
+		durableApprovals, approvalErr := c.checkpoints.PendingToolApprovals(ctx, sessionID)
+		if approvalErr != nil {
+			return approvalErr
+		}
+		var approvals []ApprovalRequest
+		for _, approval := range durableApprovals {
+			approvals = append(approvals, approvalRequestFromPending(approval))
+		}
+		durableWaits, waitErr := c.checkpoints.PendingExternalWaits(ctx, sessionID)
+		if waitErr != nil {
+			return waitErr
+		}
+		var externalWaits []ExternalWaitInfo
+		for _, wait := range durableWaits {
+			externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
+		}
+		waitEvents := buildWaitEvents(sessionID, "", item.ExecutionID, approvals, externalWaits)
 		var updateErr error
 		if len(waitEvents) > 0 {
 			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
-		} else if status == storage.QueuedTurnPaused {
-			_, updateErr = c.sessions.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, string(TaskPaused), mustMarshalEvent(event))
 		} else {
-			_, updateErr = c.sessions.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, status, mustMarshalEvent(event))
+			event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskPaused}
+			_, updateErr = c.sessions.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, string(TaskPaused), mustMarshalEvent(event))
 		}
 		if updateErr != nil {
 			return updateErr
@@ -304,68 +303,42 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			}
 		}
 	}
-	// A crash can leave the child index after the terminal parent commit.
-	if err := c.cleanupTerminalChildren(ctx, sessionID); err != nil {
-		return err
-	}
-	// A committed result may survive a crash that happened before checkpoint
-	// deletion. It cannot be resumed and should not block the next turn.
-	if completedCheckpoint, err := c.checkpoints.CheckpointForSession(ctx, sessionID); err == nil && completedCheckpoint.Completed {
-		if err := c.checkpoints.DeleteCompletedRunForSession(ctx, sessionID); err != nil {
-			return err
-		}
-	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return err
-	}
 	return nil
 }
 
-func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued storage.QueuedTurn) (bool, json.RawMessage, error) {
-	cp, err := c.checkpoints.CheckpointForSession(ctx, queued.SessionID)
-	if errors.Is(err, storage.ErrNotFound) {
-		return false, nil, nil
-	}
-	if err != nil {
-		return false, nil, err
-	}
-	if !cp.Completed {
-		return false, nil, nil
-	}
-	state := &cp.State
-	if state != nil && state.ExecutionID != "" && state.ExecutionID != queued.ExecutionID {
-		return false, nil, nil
-	}
+func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued storage.QueuedTurn, state agentloop.State) error {
 	status := TaskFailed
-	var response, history, modelContext, agentContext json.RawMessage
-	contextKey := ""
-	if state != nil {
-		agentContext, _ = json.Marshal(state.ConversationState())
-		transcript := state.Transcript
-		if transcript.Items == nil && transcript.Text == nil {
-			transcript = state.History
-		}
-		history, err = json.Marshal(&transcript)
+	var response json.RawMessage
+
+	agentContext, err := json.Marshal(state.ConversationState())
+	if err != nil {
+		return fmt.Errorf("encode completed agent context: %w", err)
+	}
+	transcript := state.Transcript
+	if transcript.Items == nil && transcript.Text == nil {
+		transcript = state.History
+	}
+	history, err := json.Marshal(&transcript)
+	if err != nil {
+		return fmt.Errorf("encode completed transcript: %w", err)
+	}
+	modelContext, err := json.Marshal(&state.History)
+	if err != nil {
+		return fmt.Errorf("encode completed model context: %w", err)
+	}
+	if state.FinalResponse != nil && state.TaskError == "" {
+		response, err = json.Marshal(state.FinalResponse)
 		if err != nil {
-			return true, nil, fmt.Errorf("encode completed transcript: %w", err)
+			return fmt.Errorf("encode completed turn response: %w", err)
 		}
-		modelContext, err = json.Marshal(&state.History)
-		if err != nil {
-			return true, nil, fmt.Errorf("encode completed model context: %w", err)
-		}
-		if state.FinalResponse != nil && state.TaskError == "" {
-			response, err = json.Marshal(state.FinalResponse)
-			if err != nil {
-				return true, nil, fmt.Errorf("encode completed turn response: %w", err)
-			}
-			status = TaskCompleted
-		}
+		status = TaskCompleted
 	}
 	saved, err := c.getSession(ctx, queued.SessionID)
 	if err != nil {
-		return true, nil, err
+		return err
 	}
-	contextKey = saved.ModelContextKey
-	if state != nil && state.Provider != "" {
+	contextKey := saved.ModelContextKey
+	if state.Provider != "" {
 		if snap := c.currentConfig(); snap != nil && snap.models != nil {
 			if providerConfig, ok := snap.models.ProviderConfig(state.Provider); ok {
 				effectiveModel := state.Model
@@ -376,26 +349,9 @@ func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued stor
 			}
 		}
 	}
-	if state != nil && state.TaskError != "" {
-		response = nil
+	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: contextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
+	if state.TaskError != "" {
+		outcome.Err = errors.New(state.TaskError)
 	}
-	if status != TaskCompleted {
-		response = nil
-	}
-	taskError := ""
-	var modelFailure *ModelFailure
-	if state != nil {
-		taskError = state.TaskError
-		if status == TaskFailed && taskError != "" {
-			modelFailure = state.ModelFailure
-		}
-	}
-	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: contextKey, AgentContext: agentContext, ModelFailure: modelFailure}
-	if taskError != "" {
-		outcome.Err = errors.New(taskError)
-	}
-	if err := c.commitQueuedTurn(ctx, queued, outcome); err != nil {
-		return true, nil, err
-	}
-	return true, response, nil
+	return c.commitQueuedTurn(ctx, queued, outcome)
 }

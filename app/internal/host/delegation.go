@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 
 	internaltool "github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -222,15 +223,21 @@ func (c *Core) cleanupTerminalChildren(ctx context.Context, parent string) error
 	if err != nil {
 		return err
 	}
+	var execution string
 	for _, link := range links {
-		receipt, ok, err := c.sessions.TurnResult(ctx, parent, link.ParentExecutionID)
-		if err != nil || !ok || receipt.Status == string(TaskPaused) {
-			return err
+		if link.ParentExecutionID == "" || execution != "" && link.ParentExecutionID != execution {
+			return errManagedChild
 		}
-		// The active index belongs to exactly one execution.
-		return c.cleanupChildren(ctx, parent)
+		execution = link.ParentExecutionID
 	}
-	return nil
+	if execution == "" {
+		return nil
+	}
+	receipt, ok, err := c.sessions.TurnResult(ctx, parent, execution)
+	if err != nil || !ok || !storage.IsTerminal(receipt.Status) {
+		return err
+	}
+	return c.removeChildLinks(ctx, parent, links)
 }
 
 // The parent terminal receipt is the commit point. Keep completed siblings
@@ -240,6 +247,9 @@ func (c *Core) cleanupChildren(ctx context.Context, parent string) error {
 	if err != nil || len(links) == 0 {
 		return err
 	}
+	return c.removeChildLinks(ctx, parent, links)
+}
+func (c *Core) removeChildLinks(ctx context.Context, parent string, links map[string]delegation) error {
 	for _, link := range links {
 		if _, err := c.linkedSession(ctx, link); errors.Is(err, storage.ErrNotFound) {
 			continue
@@ -253,6 +263,15 @@ func (c *Core) cleanupChildren(ctx context.Context, parent string) error {
 			hub.close()
 		}
 	}
-	_, _, err = c.sessions.MutateDocument(ctx, parent, childrenNamespace, "active", "", func(*storage.Document) (*storage.Document, error) { return nil, nil }, nil)
+	_, _, err := c.sessions.MutateDocument(ctx, parent, childrenNamespace, "active", "", func(doc *storage.Document) (*storage.Document, error) {
+		current, err := decodeLinks(parent, doc)
+		if err != nil {
+			return nil, err
+		}
+		if len(current) > 0 && !maps.Equal(current, links) {
+			return nil, storage.ErrCheckpointConflict
+		}
+		return nil, nil
+	}, nil)
 	return err
 }

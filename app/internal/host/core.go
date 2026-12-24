@@ -289,7 +289,7 @@ func New(config Config) (_ *Core, err error) {
 		sessions, _ = extensions.sessions.Get()
 		ownSessions = true
 	}
-	checkpoints := checkpointReader{agentloop.Checkpoints{Store: sessions}}
+	checkpoints := checkpointReader{Checkpoints: agentloop.Checkpoints{Store: sessions}, results: sessions}
 	workspaceCoordinator := config.WorkspaceCoordinator
 	if workspaceCoordinator == nil {
 		workspaceCoordinator, _ = sessions.(storage.WorkspaceCoordinator)

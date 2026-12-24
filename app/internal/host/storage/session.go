@@ -211,7 +211,7 @@ type SessionData interface {
 	ResumeInputs(ctx context.Context, sessionID, runID string) ([]ResumeInput, error)
 	DeleteResumeInputs(ctx context.Context, sessionID, runID string) error
 
-	TurnResult(ctx context.Context, sessionID, executionID string) (TurnResult, bool, error)
+	TurnResultReader
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
 	EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
@@ -268,4 +268,8 @@ type InvocationStore interface {
 type TaskSnapshotReader interface {
 	ListIDsPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error)
 	QueuedTurns(ctx context.Context, sessionID string) ([]QueuedTurn, error)
+}
+
+type TurnResultReader interface {
+	TurnResult(ctx context.Context, sessionID, executionID string) (TurnResult, bool, error)
 }

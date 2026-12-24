@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
@@ -199,7 +200,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		closing = c.closed || c.closing
 		preserve := c.preserveOnClose
 		c.mu.RUnlock()
-		var persistErr error
+		var persistErr, cleanupErr error
 		if preserve && !interrupted && (len(outcome.History) == 0 || outcome.Status == TaskPaused) {
 			persistErr = c.preserveStoppedTurn(ctx, queued, outcome)
 		} else if closing && !preserve && len(outcome.History) == 0 {
@@ -207,6 +208,9 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		} else {
 			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			persistErr = c.commitRunOutcome(persistCtx, queued, outcome)
+			if persistErr == nil && storage.IsTerminal(string(outcome.Status)) {
+				cleanupErr = c.cleanupTerminalRun(persistCtx, sessionID, queued.ExecutionID)
+			}
 			cancel()
 		}
 		c.mu.Lock()
@@ -235,32 +239,32 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			resultErr = context.Canceled
 		}
 		sendTurnResult(waiter, turnResult{response: outcome.Response, err: resultErr})
+		if cleanupErr != nil {
+			return fmt.Errorf("clean up committed turn: %w", cleanupErr)
+		}
 		if outcome.Status == TaskPaused {
-
 			return
 		}
 	}
 }
 
 func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
-	completed, _, err := c.completeQueuedTurnFromCheckpoint(ctx, queued)
+	cp, err := c.checkpoints.CheckpointForSession(ctx, queued.SessionID)
+	if errors.Is(err, storage.ErrNotFound) {
+		// Shutdown can preempt the initial checkpoint before any callback.
+		return c.sessions.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
+	}
 	if err != nil {
 		return err
 	}
-	if completed {
-		return nil
+	if cp.State.ExecutionID != queued.ExecutionID {
+		return storage.ErrCheckpointConflict
 	}
-	pending, found, err := c.pendingState(ctx, queued.SessionID)
-	if err != nil {
-		return err
+	if cp.Completed {
+		return c.completeQueuedTurnFromCheckpoint(ctx, queued, cp.State)
 	}
-	if found && pending.ExecutionID == queued.ExecutionID {
-		outcome.Status = TaskPaused
-		return c.commitRunOutcome(ctx, queued, outcome)
-	}
-	// No matching checkpoint was created. A newly started loop persists its
-	// initial checkpoint before executing callbacks.
-	return c.sessions.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
+	outcome.Status = TaskPaused
+	return c.commitRunOutcome(ctx, queued, outcome)
 }
 
 func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, err error) error {
@@ -278,15 +282,11 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 		c.logger.Warn("finish rejected queued turn", "error", persistErr)
 		c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.Join(err, persistErr)})
 		return persistErr
-	} else {
-		c.notifyEventHub(queued.SessionID)
-		if err := c.cleanupTerminalChildren(ctx, queued.SessionID); err != nil {
-			c.logger.Warn("delete failed turn children", "error", err)
-		}
-
 	}
+	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, TaskFailed)
+	c.notifyEventHub(queued.SessionID)
 	c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: err})
-	return nil
+	return c.cleanupTerminalRun(ctx, queued.SessionID, queued.ExecutionID)
 }
 
 func (c *Core) resolveTurnWaiter(executionID string, result turnResult) {
