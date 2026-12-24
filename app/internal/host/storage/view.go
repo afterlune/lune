@@ -53,11 +53,12 @@ func RetainedOrigins(raw, previous, next json.RawMessage) (json.RawMessage, erro
 // ViewData is one consistent store read. A terminal receipt fences any
 // checkpoint awaiting cleanup. No provider calls or recovery run in this read.
 type ViewData struct {
-	Session     Snapshot
-	Queue       []QueuedTurn
-	Checkpoint  *Checkpoint
-	Invocations []ToolInvocation
-	Cursor      int64
+	Session                     Snapshot
+	LastExecutionID, LastStatus string
+	Queue                       []QueuedTurn
+	Checkpoint                  *Checkpoint
+	Invocations                 []ToolInvocation
+	Cursor                      int64
 }
 
 type ViewReader interface {

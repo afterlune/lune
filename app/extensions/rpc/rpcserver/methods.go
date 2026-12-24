@@ -340,7 +340,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			if err != nil {
 				return nil, err
 			}
-			return c.server.enrichPendingRequests(c.ctx, params.SessionID, pending)
+			return c.server.enrichPendingRequests(c.ctx, params.SessionID, pending), nil
 		})
 	case "turn.submit":
 		return c.submitTurn(raw)

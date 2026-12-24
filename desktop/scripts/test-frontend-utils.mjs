@@ -414,6 +414,20 @@ test('a lead tool ends narration and releases the hold for the next answer', () 
   assert.equal(stream.getSnapshot().narration, '')
 })
 
+test('a committed tool preamble leaves the current reply intact', () => {
+  const stream = new StreamStore()
+  stream.frame('first', 1, 'checking')
+  stream.endTextSegment()
+  stream.frame('second', 1, 'checking')
+  stream.endTextSegment()
+  stream.frame('third', 1, 'result')
+  stream.dropCommitted(new Set(['first']))
+  assert.equal(stream.getSnapshot().narration, 'checking')
+  stream.dropCommitted(new Set(['second']))
+  assert.equal(stream.getSnapshot().narration, '')
+  assert.equal(stream.getSnapshot().text, 'result')
+})
+
 test('draft snapshot, duplicate delivery and sequence gaps converge by stream identity', () => {
   const s = new StreamStore()
   const draft = { executionId: 'exec', taskId: 'task', id: 'request:1', sequence: 2, text: 'AB' }

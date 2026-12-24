@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	core "github.com/afterlune/lune/app/internal/host"
 )
 
@@ -12,6 +13,8 @@ import (
 type viewPage struct {
 	Session    *sessionSummary      `json:"session,omitempty"`
 	State      *core.RuntimeState   `json:"state,omitempty"`
+	Goal       *goals.Goal          `json:"goal,omitempty"`
+	LastResult *core.TurnResult     `json:"lastResult,omitempty"`
 	Pending    []any                `json:"pending,omitempty"`
 	Draft      *core.AnswerDraft    `json:"draft,omitempty"`
 	Cursor     int64                `json:"cursor"`
@@ -48,7 +51,9 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 		if p.Offset == 0 {
 			summary := summarizeSession(v.Session)
 			page.Session, page.State, page.Cursor, page.Draft = &summary, &v.State, v.Cursor, v.Draft
-			page.Pending, err = c.server.enrichPendingRequests(c.ctx, p.SessionID, v.Pending)
+			page.LastResult = v.LastResult
+			page.Pending = c.server.enrichPendingRequests(c.ctx, p.SessionID, v.Pending)
+			page.Goal, err = c.server.goals.GetGoal(c.ctx, p.SessionID)
 			if err != nil {
 				return nil, err
 			}

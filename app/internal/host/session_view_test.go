@@ -83,6 +83,9 @@ func TestSessionViewStableAcrossCommitForkAndRewind(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if final.LastResult == nil || final.LastResult.ExecutionID != sub.ExecutionID || final.LastResult.Status != TaskCompleted {
+			t.Fatalf("wrong receipt: %+v", final.LastResult)
+		}
 		if final.Draft != nil || final.State.Task.Status != TaskIdle || final.Cursor <= live.Cursor || len(final.Entries) != 2*i+2 {
 			t.Fatalf("incomplete view: %+v", final.State)
 		}

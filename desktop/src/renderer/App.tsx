@@ -101,6 +101,8 @@ interface ViewPage {
   cursor: number
   revision: string
   draft?: AnswerDraft
+  goal?: RuntimeState['goal']
+  lastResult?: { executionId: string; status: string }
   entries: ViewEntry[]
   nextOffset: number
   done: boolean
@@ -1091,16 +1093,21 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const refreshSessionData = useCallback(async (targetClient: RuntimeClient, sessionId: string) => {
     const sequence = ++sessionRefreshSequence.current
     const canCommands = capabilitiesRef.current.includes('command.control')
-    const [view, nextCommands] = await Promise.all([
+    let [view, nextCommands] = await Promise.all([
       loadSessionView(targetClient, sessionId),
       canCommands ? targetClient.request<CommandInfo[]>('command.list', { sessionId }).catch(() => []) : Promise.resolve([]),
     ])
-    if (clientRef.current !== targetClient || activeSessionIdRef.current !== sessionId || sequence !== sessionRefreshSequence.current) return
-    if (view.cursor < eventCursor.current) return
+    const isCurrent = () => clientRef.current === targetClient && activeSessionIdRef.current === sessionId && sequence === sessionRefreshSequence.current
+    if (!isCurrent()) return
+    // A durable event can land while the transcript is being paged.
+    if (view.cursor < eventCursor.current) {
+      view = await loadSessionView(targetClient, sessionId)
+      if (!isCurrent() || view.cursor < eventCursor.current) return
+    }
     const { session: summary, pending: nextPending } = view
     const entries = buildTimeline(view.entries)
     const messages = timelineMessages(entries)
-    const normalized = normalizeRuntimeState(view.state)
+    const normalized = normalizeRuntimeState({ ...view.state, goal: view.goal })
     const running = normalized.task.status === 'running'
     const capturedMap = readCapturedReasoning(sessionId)
     let capturedMapChanged = false
@@ -1147,10 +1154,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     appliedUsageKeysRef.current = mergeAppliedUsageKeys(appliedUsageKeysRef.current, summary)
     setHistory(messages)
     const admitted = new Set(view.entries.flatMap(e => e.inputId ? [e.inputId] : []))
+    if (view.lastResult) admitted.add(view.lastResult.executionId)
     setOptimistic(items => items.filter(item => item.sessionId !== sessionId || !item.executionId || !admitted.has(item.executionId)))
     setRuntime(normalized)
     setCommands(nextCommands ?? [])
-    if (normalized.task.executionId) setLatestExecutionId(normalized.task.executionId)
+    const lastId = view.lastResult?.status === 'completed' ? view.lastResult.executionId : undefined
+    setLatestExecutionId(normalized.task.executionId ?? (lastId && view.entries.some(e => e.executionId === lastId) ? lastId : ''))
     setPending(nextPending ?? [])
     const recoveredFailure = (nextPending ?? []).find((item) => item.kind === 'model_recovery')?.modelRecovery?.failure
     if (recoveredFailure) setModelFailure(recoveredFailure)
@@ -1171,8 +1180,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setModels(modelsRef.current)
     }).catch(() => undefined)
   }, [])
-
-  const refreshRuntime = refreshSessionData
 
   useEffect(() => {
     if (!client || initializedClient.current === client || initializingClient.current === client) return
@@ -1335,8 +1342,23 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     eventCursor.current = 0
     committedStreams.current.clear()
     let buffered: RuntimeEvent[] | undefined = []
-    const refreshAll = () => refreshSessionData(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
-    const refreshLiveState = () => refreshRuntime(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
+    let refreshing = false
+    let refreshPending = false
+    const refreshAll = async () => {
+      refreshPending = true
+      if (refreshing) return
+      refreshing = true
+      try {
+        while (refreshPending && !cancelled) {
+          refreshPending = false
+          await refreshSessionData(targetClient, sessionId)
+        }
+      } catch (error) {
+        if (!cancelled) setActionError(errorMessage(error))
+      } finally {
+        refreshing = false
+      }
+    }
     eventHandler.current = (event) => {
       if (cancelled) return
       if (buffered) {
@@ -1484,7 +1506,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         })
       } else if (event.kind === 'model_retry' || event.kind === 'model_recovery_required') {
         if (event.modelFailure) setModelFailure(event.modelFailure)
-        if (event.kind === 'model_recovery_required') void refreshLiveState()
+        if (event.kind === 'model_recovery_required') void refreshAll()
       } else if (event.kind === 'model_recovery_resumed') {
         setModelFailure(null)
       } else if (event.kind === 'mcp_override_changed' && event.mcpOverride) {
@@ -1515,8 +1537,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           setLiveContextOverride((prev) => (prev.compacting ? { ...prev, compacting: false } : prev))
         }
         void refreshAll()
-      } else if (event.kind === 'task_queued' || event.kind === 'goal_updated' || event.kind === 'goal_cleared' || event.kind === 'command_started' || event.kind === 'command_finished') {
-        void refreshLiveState()
+      } else if (event.kind === 'task_queued' || (event.kind === 'extension' && event.extension?.extension === 'lune.goals') || event.kind === 'command_started' || event.kind === 'command_finished') {
+        void refreshAll()
       } else if (event.kind === 'task_input_injected') {
         reading.nextSegment()
         streamStore.endTextSegment()
@@ -1590,8 +1612,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           detail: event.tool?.failed ? 'The tool reported an error.' : undefined,
           failed: event.tool?.failed,
         }, ...items].slice(0, 5))
-      } else if (['approval_required', 'user_question_required', 'user_interaction_required', 'tool_recovery_required', 'execution_blocked'].includes(event.kind)) {
-        void refreshLiveState()
+      } else if (['approval_required', 'approval_cancelled', 'external_wait_required', 'tool_recovery_required'].includes(event.kind)) {
+        void refreshAll()
       } else if (event.kind === 'config_reloaded') {
         refreshModelList(targetClient)
       }
@@ -1623,7 +1645,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         void targetClient.request('runtime.unsubscribe', { subscriptionId }).catch(() => undefined)
       }
     }
-  }, [client, activeSessionId, connection, refreshRuntime, refreshSessionData, reading])
+  }, [client, activeSessionId, connection, refreshSessionData, reading])
 
   const stopScrollRaf = useCallback(() => {
     if (scrollRafRef.current !== null) {
@@ -1912,7 +1934,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setOptimistic((items) => items.map((item) => item.id === submissionId ? { ...item, executionId: submitted.executionId } : item))
       submissionRetry.current = null
       setAttachments([])
-      void refreshRuntime(client, activeSessionId).catch((error) => setActionError(errorMessage(error)))
+      void refreshSessionData(client, activeSessionId).catch((error) => setActionError(errorMessage(error)))
     } catch (error) {
       setOptimistic((items) => items.filter((item) => item.id !== submissionId))
       setDraft(restoreDraft ?? text)
@@ -1978,7 +2000,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         const submitted = await submitReplacement(retrySubmissionId, previousRetry.historyDigest)
         setOptimistic((items) => items.map((item) => item.id === retrySubmissionId ? { ...item, executionId: submitted.executionId } : item))
         if (editResendRetry.current?.id === retrySubmissionId) editResendRetry.current = null
-        void refreshRuntime(client, targetSessionId).catch((error) => setActionError(errorMessage(error)))
+        void refreshSessionData(client, targetSessionId).catch((error) => setActionError(errorMessage(error)))
         return
       }
       let currentRuntime = normalizeRuntimeState(await client.request<RuntimeState>('runtime.state', { sessionId: targetSessionId }))
@@ -2049,12 +2071,11 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       const submitted = await submitReplacement(submissionId, preview.digest)
       setOptimistic((items) => items.map((item) => item.id === submissionId ? { ...item, executionId: submitted.executionId } : item))
       if (editResendRetry.current?.id === submissionId) editResendRetry.current = null
-      void refreshRuntime(client, targetSessionId).catch((error) => setActionError(errorMessage(error)))
+      void refreshSessionData(client, targetSessionId).catch((error) => setActionError(errorMessage(error)))
     } catch (error) {
       if (submittedOptimisticId) setOptimistic((items) => items.filter((item) => item.id !== submittedOptimisticId))
       if (/history changed|preview the edit again|there are no user turns|session_busy|task_paused|session already has active/i.test(errorMessage(error))) editResendRetry.current = null
       void refreshSessionData(client, targetSessionId).catch(() => undefined)
-      void refreshRuntime(client, targetSessionId).catch(() => undefined)
       setActionError(errorMessage(error))
     } finally {
       setWorking(false)
@@ -2087,7 +2108,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setWorking(true)
     try {
       await client.request('turn.interrupt', { sessionId: activeSessionId, executionId: runtime.task.executionId })
-      await refreshRuntime(client, activeSessionId)
+      await refreshSessionData(client, activeSessionId)
     } catch (error) { setActionError(errorMessage(error)) }
     finally { setWorking(false) }
   }
@@ -2097,7 +2118,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setWorking(true)
     try {
       await client.request('turn.recover', { sessionId: activeSessionId })
-      await refreshRuntime(client, activeSessionId)
+      await refreshSessionData(client, activeSessionId)
     } catch (error) { setActionError(errorMessage(error)) }
     finally { setWorking(false) }
   }
@@ -2520,7 +2541,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       await client.request('turn.cancelQueued', { sessionId: activeSessionId, executionId })
       setOptimistic((items) => items.filter((item) => item.executionId !== executionId))
     }
-    finally { await refreshRuntime(client, activeSessionId) }
+    finally { await refreshSessionData(client, activeSessionId) }
   })
 
   const cancelAllPending = () => void sessionAction(async () => {
@@ -2530,7 +2551,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       const cancelled = new Set(result.cancelledExecutionIds ?? [])
       setOptimistic((items) => items.filter((item) => !item.executionId || !cancelled.has(item.executionId)))
     } finally {
-      await refreshRuntime(client, activeSessionId)
+      await refreshSessionData(client, activeSessionId)
     }
   })
 
@@ -2554,7 +2575,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     })
     setEditingQueueExecId('')
     setQueueEditDraft('')
-    await refreshRuntime(client, activeSessionId)
+    await refreshSessionData(client, activeSessionId)
   })
 
   const saveQuestionDraft = useCallback(async (request: NonNullable<Pending['userQuestion']>, draftValue: UserQuestionDraft) => {
@@ -2583,7 +2604,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setActiveSessionId(result.sessionId)
       setListRevision((revision) => revision + 1)
     } else {
-      await refreshRuntime(client, activeSessionId)
+      await refreshSessionData(client, activeSessionId)
     }
   })
 
@@ -2749,7 +2770,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           } else {
             await client.request('goal.create', { sessionId: activeSessionId, objective: args })
           }
-          await refreshRuntime(client, activeSessionId)
+          await refreshSessionData(client, activeSessionId)
           openHarnessTab('goal')
         })
         return
@@ -4781,7 +4802,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                 onClick={() => void sessionAction(async () => {
                   if (!client || !activeSessionId) return
                   await client.request(runtime.goal?.status === 'active' ? 'goal.pause' : 'goal.resume', { sessionId: activeSessionId })
-                  await refreshRuntime(client, activeSessionId)
+                  await refreshSessionData(client, activeSessionId)
                 })}
               >
                 {runtime.goal.status === 'active' ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}

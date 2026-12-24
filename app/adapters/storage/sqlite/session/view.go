@@ -34,6 +34,13 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string) (stor
 	if err = tx.QueryRowContext(ctx, "SELECT coalesce(MAX(id),0) FROM runtime_events WHERE session_id=?", id).Scan(&v.Cursor); err != nil {
 		return v, err
 	}
+	// The journal orders commits even when wall-clock timestamps coincide.
+	err = tx.QueryRowContext(ctx, `SELECT r.execution_id,r.status FROM execution_log l
+ JOIN turn_results r ON r.session_id=l.session_id AND r.execution_id=l.execution_id AND r.status=l.status
+ WHERE l.session_id=? AND r.status <> 'paused' ORDER BY l.seq DESC LIMIT 1`, id).Scan(&v.LastExecutionID, &v.LastStatus)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return v, err
+	}
 	cp := storage.Checkpoint{RunID: runID}
 	err = tx.QueryRowContext(ctx, `SELECT c.execution_id,c.revision,c.payload FROM execution_checkpoints c WHERE c.run_id=?
  AND NOT EXISTS (SELECT 1 FROM turn_results t WHERE t.session_id=? AND t.execution_id=c.execution_id AND t.status <> 'paused')`, runID, id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)

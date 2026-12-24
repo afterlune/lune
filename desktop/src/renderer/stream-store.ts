@@ -155,6 +155,7 @@ function prefersReducedMotion(): boolean {
 export class StreamStore {
   private replyId = ''
   private sequence = 0
+  private readonly segments = new Map<string, string>()
   private narration = ''
   private targetText = ''
   private targetReasoning = ''
@@ -216,15 +217,25 @@ export class StreamStore {
   }
 
   dropCommitted(committed: Set<string>): void {
-    if (!committed.has(this.replyId)) return
-    this.narration = ''
-    this.targetText = this.displayedText = ''
-    this.emit()
+    let changed = false
+    for (const id of this.segments.keys()) {
+      if (committed.has(id)) {
+        this.segments.delete(id)
+        changed = true
+      }
+    }
+    if (changed) this.narration = [...this.segments.values()].join('\n\n')
+    if (committed.has(this.replyId) && this.targetText) {
+      this.targetText = this.displayedText = ''
+      changed = true
+    }
+    if (changed) this.emit()
   }
 
   endTextSegment(): void {
     if (!this.targetText) return
-    this.narration = [this.narration, this.targetText].filter(Boolean).join('\n\n')
+    this.segments.set(this.replyId, this.targetText)
+    this.narration = [...this.segments.values()].join('\n\n')
     this.targetText = ''
     this.displayedText = ''
     this.emit()
@@ -273,6 +284,7 @@ export class StreamStore {
       this.displayedReasoning.length > 0
     this.replyId = ''
     this.sequence = 0
+    this.segments.clear()
     this.narration = ''
     this.targetText = ''
     this.targetReasoning = ''

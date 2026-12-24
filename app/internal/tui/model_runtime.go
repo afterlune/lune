@@ -97,28 +97,25 @@ func (m *tuiModel) finishSessionRestore() {
 		return
 	}
 	if m.runtime != nil {
-		ctx := context.Background()
-		if state, err := m.runtime.State(ctx); err == nil && !m.run.running && !m.hasPausedTask() {
-			// Adopt Core's state when the model is idle; an in-flight local turn or a
-			// paused checkpoint stays authoritative.
-			m.restoreRuntimeSnapshot(state)
+		if v, err := m.runtime.View(context.Background()); err == nil {
+			if !m.run.running && !m.hasPausedTask() {
+				m.restoreRuntimeSnapshot(v.State)
+			}
+			m.applyPendingRequests(v.Pending)
+			m.applyDraft(v.Draft)
+			m.applyUsageSnapshot(v.Session)
 		}
-		m.checkPendingState(ctx)
+	} else if m.client != nil && m.sessionID != "" {
+		if saved, err := m.client.GetSession(context.Background(), m.sessionID); err == nil {
+			m.applyUsageSnapshot(saved)
+		}
 	}
-	m.refreshSessionUsageSnapshot(context.Background())
 	m.selectMainSpeed()
 	m.refreshViewportContent()
 	m.updateLayout()
 }
 
-func (m *tuiModel) refreshSessionUsageSnapshot(ctx context.Context) {
-	if m.client == nil || m.sessionID == "" {
-		return
-	}
-	saved, err := m.client.GetSession(ctx, m.sessionID)
-	if err != nil {
-		return
-	}
+func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 	m.usage.applyTotals(saved.SessionUsage)
 	for _, record := range saved.UsageRequests {
 		m.run.countUsage(record.ExecutionID, record.AgentID, record.RequestID, record.RequestAttempt)
@@ -278,17 +275,7 @@ func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
 	for _, req := range reqs {
 		if req.Kind == core.PendingExternalWaitRequest && req.ExternalWait != nil && req.ExternalWait.Kind == askuser.WaitKind && foundQuestion == nil {
 			if parsed, ok := askuser.RequestFromExternalWait(*req.ExternalWait); ok {
-				if mgr := m.askUserManager(); mgr != nil && m.client != nil {
-					if raw, found, err := mgr.GetDraft(context.Background(), m.sessionID, askuser.WaitKey{
-						ExecutionID: parsed.ExecutionID, RunID: parsed.RunID, InvocationID: parsed.InvocationID, CallID: parsed.CallID,
-					}); err == nil && found && len(raw) > 0 {
-						parsed.DraftPayload = append(json.RawMessage(nil), raw...)
-						var d askuser.Draft
-						if json.Unmarshal(raw, &d) == nil {
-							parsed.Draft = &d
-						}
-					}
-				}
+				parsed = m.askUserManager().WithDraft(context.Background(), m.sessionID, parsed)
 				if m.run.questionSubmissions[m.questionKey(parsed)] == 0 {
 					foundQuestion = &parsed
 				}

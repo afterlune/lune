@@ -305,34 +305,24 @@ func (c *connection) manageGoal(method string, raw json.RawMessage) (any, *rpcEr
 	})
 }
 
-func (s *Server) enrichPendingRequests(ctx context.Context, sessionID string, pending []core.PendingRequest) ([]any, error) {
+func (s *Server) enrichPendingRequests(ctx context.Context, sessionID string, pending []core.PendingRequest) []any {
 	out := make([]any, 0, len(pending))
 	for _, item := range pending {
-		if item.Kind == core.PendingExternalWaitRequest && item.ExternalWait != nil && item.ExternalWait.Kind == askuser.WaitKind {
-			var q *askuser.Request
-			if s.askUser != nil {
-				loaded, err := s.askUser.PendingUserQuestion(ctx, sessionID)
-				if err != nil {
-					return nil, err
+		if item.Kind == core.PendingExternalWaitRequest && item.ExternalWait != nil {
+			if q, ok := askuser.RequestFromExternalWait(*item.ExternalWait); ok {
+				if s.askUser != nil {
+					q = s.askUser.WithQuestionDraft(ctx, sessionID, q)
 				}
-				q = loaded
-			}
-			if q == nil {
-				if parsed, ok := askuser.RequestFromExternalWait(*item.ExternalWait); ok {
-					q = &parsed
-				}
-			}
-			if q != nil {
 				out = append(out, struct {
-					Kind         string           `json:"kind"`
-					UserQuestion *askuser.Request `json:"userQuestion"`
+					Kind         string          `json:"kind"`
+					UserQuestion askuser.Request `json:"userQuestion"`
 				}{Kind: askuser.WaitKind, UserQuestion: q})
 				continue
 			}
 		}
 		out = append(out, item)
 	}
-	return out, nil
+	return out
 }
 
 func (c *connection) saveQuestionDraft(raw json.RawMessage) (any, *rpcError) {

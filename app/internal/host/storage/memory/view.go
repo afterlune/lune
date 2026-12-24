@@ -22,6 +22,14 @@ func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string
 	if events := s.events[id]; len(events) > 0 {
 		v.Cursor = events[len(events)-1].Cursor
 	}
+	records := s.records[id]
+	for i := len(records) - 1; i >= 0; i-- {
+		rec := records[i]
+		if storage.IsTerminal(rec.Status) && s.turnResults[commandKey{id, rec.ExecutionID}].Status == rec.Status {
+			v.LastExecutionID, v.LastStatus = rec.ExecutionID, rec.Status
+			break
+		}
+	}
 	if cp, ok := s.checkpoints[runID]; ok && !storage.IsTerminal(s.turnResults[commandKey{id, cp.ExecutionID}].Status) {
 		cp.Payload = cloneBytes(cp.Payload)
 		v.Checkpoint = &cp

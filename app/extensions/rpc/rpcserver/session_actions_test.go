@@ -185,6 +185,14 @@ func TestDesktopSessionActions(t *testing.T) {
 		t.Fatalf("active turn status = %q", finished.Status)
 	}
 
+	var completedView viewPage
+	decodeResult(t, second.call(t, "session.view", map[string]any{"sessionId": id}), &completedView)
+	if completedView.State == nil || completedView.State.Task.Status != core.TaskIdle ||
+		completedView.LastResult == nil || completedView.LastResult.ExecutionID != active.ExecutionID ||
+		completedView.LastResult.Status != core.TaskCompleted || len(completedView.LastResult.Response) > 0 {
+		t.Fatalf("wrong terminal summary: %+v, state: %+v", completedView.LastResult, completedView.State)
+	}
+
 	var pendingActive, pendingQueued core.TurnSubmission
 	decodeResult(t, first.call(t, "turn.submit", map[string]any{"sessionId": id, "submissionId": "pending-active", "input": "active to cancel"}), &pendingActive)
 	awaitProviderCalls(t, provider.entered, 1)
@@ -483,6 +491,18 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 		pendingWithDraft[0].UserQuestion.Draft.CurrentQuestionID != "q1" {
 		t.Fatalf("pending question draft = %#v", pendingWithDraft)
 	}
+	var questionView struct {
+		Pending []struct {
+			UserQuestion *askuser.Request `json:"userQuestion"`
+		} `json:"pending"`
+	}
+	decodeResult(t, client.call(t, "session.view", map[string]any{"sessionId": session.ID}), &questionView)
+	if len(questionView.Pending) != 1 || questionView.Pending[0].UserQuestion == nil {
+		t.Fatal("session view lost pending question")
+	}
+	if q := questionView.Pending[0].UserQuestion; q.InvocationID != qWait.InvocationID || q.Draft == nil || q.Draft.CurrentQuestionID != "q1" {
+		t.Fatal("session view returned the wrong question draft")
+	}
 	qWait.Answers = []askuser.QuestionResponse{{QuestionID: "q1", Answer: "SQLite"}}
 	decodeResult(t, client.call(t, "question.resolve", map[string]any{
 		"sessionId": session.ID, "answer": qWait,
@@ -559,6 +579,11 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	decodeResult(t, client.call(t, "goal.get", map[string]any{"sessionId": goalSession.ID}), &gotGoal)
 	if gotGoal.Goal == nil || gotGoal.Goal.Objective != "Updated goal objective" {
 		t.Fatalf("goal.get = %#v", gotGoal)
+	}
+	var goalView viewPage
+	decodeResult(t, client.call(t, "session.view", map[string]any{"sessionId": goalSession.ID}), &goalView)
+	if goalView.Goal == nil || goalView.Goal.ID != gotGoal.Goal.ID || goalView.Goal.Revision != gotGoal.Goal.Revision || goalView.Goal.Status != goals.StatusPaused {
+		t.Fatalf("session goal did not match goal.get: %+v", goalView.Goal)
 	}
 	var cleared map[string]bool
 	decodeResult(t, client.call(t, "goal.clear", map[string]any{"sessionId": goalSession.ID}), &cleared)

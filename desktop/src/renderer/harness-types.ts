@@ -216,7 +216,7 @@ export interface RuntimeEvent {
   commandId?: string
   commandStatus?: string
   commandExitCode?: number
-  goal?: Goal | null
+  extension?: { extension: string; type: string }
   mcpOverride?: {
     server: string
     tools: string[]

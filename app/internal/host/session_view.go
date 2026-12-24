@@ -17,13 +17,16 @@ import (
 // carries metadata and the committed history. Entries also include any valid
 // in-progress checkpoint. Draft is transient and never part of model input.
 type SessionView struct {
-	Session  Session
-	State    RuntimeState
-	Pending  []PendingRequest
-	Entries  []TimelineEntry
-	Revision string
-	Cursor   int64
-	Draft    *AnswerDraft
+	Session Session
+	State   RuntimeState
+	// LastResult identifies the latest terminal receipt. Use GetTurnResult
+	// for the response body. It does not change the current task status.
+	LastResult *TurnResult
+	Pending    []PendingRequest
+	Entries    []TimelineEntry
+	Revision   string
+	Cursor     int64
+	Draft      *AnswerDraft
 }
 
 // TimelineEntry preserves the original provider-neutral item and its host
@@ -70,6 +73,9 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool) (Sessi
 	}
 	v.State = projectQueue(task, data.Queue)
 	v.Cursor = data.Cursor
+	if data.LastExecutionID != "" {
+		v.LastResult = &TurnResult{ExecutionID: data.LastExecutionID, Status: TaskStatus(data.LastStatus)}
+	}
 	v.Pending, err = c.projectPending(ctx, id, cp, data.Invocations, task.Status == TaskRunning)
 	if err != nil || !timeline {
 		return v, err
@@ -117,6 +123,7 @@ func (s Session) Timeline() ([]TimelineEntry, error) {
 	entries, _, err := projectTimeline(s.ID, s.History, s.Origins)
 	return entries, err
 }
+
 func projectTimeline(session string, raw json.RawMessage, origins []storage.Origin) ([]TimelineEntry, string, error) {
 	var items []json.RawMessage
 	if len(raw) > 0 && string(raw) != "null" {

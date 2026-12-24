@@ -341,19 +341,24 @@ func (m *Manager) Pending(ctx context.Context, host WaitHost, sessionID string) 
 		if !ok {
 			continue
 		}
-		if m != nil && m.docs != nil {
-			key := WaitKey{ExecutionID: req.ExecutionID, RunID: req.RunID, InvocationID: req.InvocationID, CallID: req.CallID}
-			if raw, found, draftErr := m.GetDraft(ctx, sessionID, key); draftErr == nil && found && len(raw) > 0 {
-				req.DraftPayload = append(json.RawMessage(nil), raw...)
-				var parsed Draft
-				if json.Unmarshal(raw, &parsed) == nil {
-					req.Draft = &parsed
-				}
-			}
-		}
+		req = m.WithDraft(ctx, sessionID, req)
 		return &req, nil
 	}
 	return nil, nil
+}
+
+// WithDraft attaches a saved draft only to the exact wait from the snapshot.
+// A missing or unreadable draft must not hide the question itself.
+func (m *Manager) WithDraft(ctx context.Context, sessionID string, req Request) Request {
+	key := WaitKey{ExecutionID: req.ExecutionID, RunID: req.RunID, InvocationID: req.InvocationID, CallID: req.CallID}
+	if raw, found, err := m.GetDraft(ctx, sessionID, key); err == nil && found && len(raw) > 0 {
+		req.DraftPayload = append(json.RawMessage(nil), raw...)
+		var parsed Draft
+		if json.Unmarshal(raw, &parsed) == nil {
+			req.Draft = &parsed
+		}
+	}
+	return req
 }
 
 // Resolve validates answer against the pending ask_user wait, clears its draft,

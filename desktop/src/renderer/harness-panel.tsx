@@ -630,7 +630,7 @@ function WorkspaceReviewPanel({
 function GoalInspector({
   client,
   sessionId,
-  goal: initialGoal,
+  goal,
   sessionBusy,
   onUpdated,
 }: {
@@ -641,36 +641,17 @@ function GoalInspector({
   onUpdated: () => Promise<void>
 }) {
   const { t } = useTranslation()
-  const [goal, setGoal] = useState<Goal | null>(initialGoal)
   const [objective, setObjective] = useState('')
   const [budget, setBudget] = useState('')
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => { setGoal(initialGoal) }, [initialGoal])
-
-  const load = useCallback(async () => {
+  const run = async (work?: () => Promise<void>) => {
     setBusy(true)
     setError('')
     try {
-      const res = await client.request<{ goal: Goal | null }>('goal.get', { sessionId })
-      setGoal(res.goal)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }, [client, sessionId])
-
-  useEffect(() => { void load() }, [load])
-
-  const run = async (work: () => Promise<void>) => {
-    setBusy(true)
-    setError('')
-    try {
-      await work()
-      await load()
+      await work?.()
       await onUpdated()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -722,7 +703,7 @@ function GoalInspector({
     <div className="inspector-pane flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
       <div className="inspector-head flex items-center justify-between">
         <h3 className="m-0 text-[14px] font-semibold text-ink">{t('Persistent goal')}</h3>
-        <button type="button" className={btnSubtleIcon} aria-label={t('Refresh')} disabled={busy} onClick={() => void load()}>
+        <button type="button" className={btnSubtleIcon} aria-label={t('Refresh')} disabled={busy} onClick={() => void run()}>
           <RefreshCw size={13} className={busy ? 'spin' : undefined} />
         </button>
       </div>

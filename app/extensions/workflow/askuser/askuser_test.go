@@ -59,6 +59,10 @@ func TestAskUserDraftPersistence(t *testing.T) {
 	if !strings.Contains(string(raw), `"note"`) {
 		t.Fatalf("unexpected draft payload: %s", raw)
 	}
+	req := Request{ExecutionID: key.ExecutionID, RunID: key.RunID, InvocationID: "another-invocation", CallID: key.CallID}
+	if q := mgr.WithDraft(ctx, "s1", req); q.Draft != nil || len(q.DraftPayload) != 0 {
+		t.Fatal("a repeated call ID inherited another invocation's draft")
+	}
 	if err := mgr.DeleteDraft(ctx, "s1", key); err != nil {
 		t.Fatal(err)
 	}

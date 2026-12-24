@@ -539,12 +539,12 @@ func (r *Runtime) ResolveMCPInteraction(sessionID, id string, response json.RawM
 	return r.MCPInteractions.Resolve(sessionID, id, response)
 }
 
-// PendingUserQuestion returns the active ask_user wait for sessionID, if any.
-func (r *Runtime) PendingUserQuestion(ctx context.Context, sessionID string) (*askuser.Request, error) {
-	if r == nil || r.Core == nil || r.AskUser == nil {
-		return nil, nil
+// WithQuestionDraft attaches the draft belonging to this specific wait.
+func (r *Runtime) WithQuestionDraft(ctx context.Context, sessionID string, req askuser.Request) askuser.Request {
+	if r == nil {
+		return req
 	}
-	return r.AskUser.Pending(ctx, r.Core, sessionID)
+	return r.AskUser.WithDraft(ctx, sessionID, req)
 }
 
 // ResolveUserQuestion validates and resolves a pending ask_user wait.

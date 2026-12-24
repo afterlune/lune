@@ -63,7 +63,7 @@ type CommandController interface {
 // AskUserController exposes externalized ask_user draft persistence and
 // resolution to the RPC server.
 type AskUserController interface {
-	PendingUserQuestion(ctx context.Context, sessionID string) (*askuser.Request, error)
+	WithQuestionDraft(ctx context.Context, sessionID string, req askuser.Request) askuser.Request
 	ResolveUserQuestionWithPermissionLimit(ctx context.Context, sessionID string, answer askuser.Answer, limit core.PermissionMode) error
 	SaveUserQuestionDraft(ctx context.Context, sessionID string, wait askuser.Answer, draft askuser.Draft) error
 	SaveUserQuestionDraftPayload(ctx context.Context, sessionID string, wait askuser.Answer, payload []byte) error
@@ -74,8 +74,8 @@ type defaultAskUserController struct {
 	manager *askuser.Manager
 }
 
-func (d defaultAskUserController) PendingUserQuestion(ctx context.Context, sessionID string) (*askuser.Request, error) {
-	return d.manager.Pending(ctx, d.core, sessionID)
+func (d defaultAskUserController) WithQuestionDraft(ctx context.Context, sessionID string, req askuser.Request) askuser.Request {
+	return d.manager.WithDraft(ctx, sessionID, req)
 }
 
 func (d defaultAskUserController) ResolveUserQuestionWithPermissionLimit(ctx context.Context, sessionID string, answer askuser.Answer, limit core.PermissionMode) error {
