@@ -22,6 +22,7 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/rewind"
+	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
 )
 
@@ -1894,5 +1895,46 @@ func TestCLIRewindListAndAbsoluteTarget(t *testing.T) {
 	handleCoreCLIRewind(client, client.latest.ID, "/rewind 1", &preview, &stdout, &errs)
 	if client.rewindCount != 0 || !strings.Contains(errs.String(), "history changed") {
 		t.Fatal("stale preview executed", errs.String())
+	}
+}
+
+func TestCLINewKeepsModelAndEffortWithoutPermissions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	client := &fakeCLICore{}
+	_, stderr := runCLI(t, client, "/model fast\n/effort low\n/permissions full-access\n/new\n/new\nhello\n/exit\n", nil)
+	if stderr != "" {
+		t.Fatal(stderr)
+	}
+	s := client.latest.Settings
+	if client.sequence != 2 || s.ModelProfile != "fast" || s.ReasoningEffort != "low" || s.PermissionMode != "" || len(s.Extensions) != 0 {
+		t.Fatalf("sessions=%d settings=%+v", client.sequence, s)
+	}
+}
+
+func TestCLIWorkspaceModelDefaultsAcrossLaunches(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	store, err := settings.Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	launch := func(workspace, model, commands string) core.SessionSettings {
+		t.Helper()
+		client := &fakeCLICore{workspace: workspace, initialSettings: core.SessionSettings{ModelProfile: "primary"}}
+		_, stderr := runCLIWithOptions(t, client, commands+"\n/exit\n", nil, LaunchOptions{preferences: store, ModelProfile: model})
+		if stderr != "" {
+			t.Fatal(stderr)
+		}
+		return client.latest.Settings
+	}
+	launch("one", "", "hello\n/model fast\n/effort low\n/permissions full-access")
+	if s := launch("one", "", "hello"); s.ModelProfile != "fast" || s.ReasoningEffort != "low" || s.PermissionMode != "" {
+		t.Fatal(s)
+	}
+	if s := launch("two", "", "hello"); s.ModelProfile != "primary" || s.ReasoningEffort != settings.DefaultReasoningEffort {
+		t.Fatal(s)
+	}
+	if s := launch("one", "primary", "hello"); s.ModelProfile != "primary" || s.ReasoningEffort != "low" {
+		t.Fatal(s)
 	}
 }

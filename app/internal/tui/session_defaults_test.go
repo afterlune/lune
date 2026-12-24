@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 )
 
@@ -31,8 +33,8 @@ func TestApplyLastSessionDefaultsSeedsDraft(t *testing.T) {
 		t.Fatal("fast mode was not inherited")
 	}
 	// A profile can only be inherited when the client can confirm it still exists.
-	if m.pendingModelProfile != "" {
-		t.Fatalf("profile inherited without a client: %q", m.pendingModelProfile)
+	if m.currentModelProfile != "" {
+		t.Fatalf("profile inherited without a client: %q", m.currentModelProfile)
 	}
 }
 
@@ -97,5 +99,64 @@ func TestSaveLastSessionDefaultsRecordsCurrentChoices(t *testing.T) {
 	}
 	if last.ModelProfile != "deepseek:flash" || last.ReasoningEffort != "xhigh" {
 		t.Fatalf("saved = %+v", last)
+	}
+}
+
+func TestNewSessionCarriesBoundModelAndEffortWithoutPermissions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	client := newLazySessionTestCore(t)
+	ctx := t.Context()
+	m := newTUIModel(client, nil, "")
+	store, err := settings.Open(filepath.Join(t.TempDir(), "preferences.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m.settingsStore = store
+	defer func() {
+		if m.runtime != nil {
+			m.runtime.Close(context.Background())
+		}
+	}()
+	if err := m.ensureSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m.handleSlashCommand("/model fast")
+	m.handleSlashCommand("/effort low")
+	m.savePermissionPair(core.PermissionFullAccess, core.PermissionFullAccess, true, true)
+	first := m.sessionID
+	for range 2 {
+		m.handleSlashCommand("/new")
+		if m.sessionID != "" || m.runtime != nil || sessionCount(t, client) != 1 {
+			t.Fatal("/new created a session before first input")
+		}
+		if m.activeProfile() != "fast" || m.currentReasoningEffort() != "low" {
+			t.Fatalf("draft model=%q effort=%q", m.activeProfile(), m.currentReasoningEffort())
+		}
+		if m.permissionMode != core.PermissionWorkspace || m.planPermission != core.PermissionWorkspace {
+			t.Fatal("/new inherited permissions")
+		}
+	}
+	m.handleSlashCommand("/model")
+	if p := m.modals.model; p == nil || p.current != "fast" {
+		t.Fatal("model picker lost selection")
+	}
+	m.modals.close()
+	if err := m.ensureSession(ctx); err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.GetSession(ctx, m.sessionID)
+	if err != nil || second.ID == first || second.Settings.ModelProfile != "fast" || second.Settings.ReasoningEffort != "low" {
+		t.Fatalf("new session settings=%+v err=%v", second.Settings, err)
+	}
+	normal, plan := settings.PermissionPresets(second.Settings)
+	if normal != core.PermissionWorkspace || plan != core.PermissionWorkspace {
+		t.Fatal("new session persisted previous permissions")
+	}
+	fresh := newTUIModel(client, nil, "")
+	fresh.settingsStore = store
+	fresh.applyLastSessionDefaults()
+	if fresh.activeProfile() != "fast" || fresh.currentReasoningEffort() != "low" {
+		t.Fatalf("restart model=%q effort=%q", fresh.activeProfile(), fresh.currentReasoningEffort())
 	}
 }

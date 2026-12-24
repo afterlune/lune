@@ -79,7 +79,6 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 
 	var sessionID string
 	var sessionTitle string
-	pendingModelProfile := ""
 
 	if opts.SessionID != "" {
 		targetID := ""
@@ -112,13 +111,15 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	// Apply the model profile now for an existing session. A draft session keeps it
 	// pending so launching the TUI never persists an empty session.
 	if opts.ModelProfile != "" {
-		if sessionID == "" {
-			if err := validateTuiModelProfile(client, opts.ModelProfile); err != nil {
+		option, ok := settings.FindProfile(client.ListModelProfiles(), opts.ModelProfile)
+		if !ok {
+			return fmt.Errorf("unknown model profile %q", opts.ModelProfile)
+		}
+		opts.ModelProfile = option.Profile
+		if sessionID != "" {
+			if _, err := settings.ApplyModelProfile(ctx, client, sessionID, opts.ModelProfile); err != nil {
 				return fmt.Errorf("set model profile: %w", err)
 			}
-			pendingModelProfile = opts.ModelProfile
-		} else if err := applySessionModelProfile(ctx, client, sessionID, opts.ModelProfile); err != nil {
-			return fmt.Errorf("set model profile: %w", err)
 		}
 	}
 	if sessionID != "" {
@@ -174,13 +175,13 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		}
 	}()
 	model.settingsStore = userSettings
-	model.pendingModelProfile = pendingModelProfile
 	model.applyLastSessionDefaults()
 	if sessionID == "" {
-		if model.pendingModelProfile == "" {
-			model.pendingModelProfile = model.currentModelProfile
+		if opts.ModelProfile != "" {
+			model.orchestrator.Enabled = false
+			model.setProfile(opts.ModelProfile)
 		}
-		model.currentModelProfile = model.pendingModelProfile
+		model.refreshMainContextWindow()
 	}
 	if opts.ModelConnectionNotice != "" {
 		model.addSystemEntry(opts.ModelConnectionNotice)

@@ -99,12 +99,25 @@ func TestModelPickerShowsOAuthNamesAndSelectsTheStoredProfile(t *testing.T) {
 		t.Fatal(models)
 	}
 	m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
-	if want := openRouter.ProfileID(openRouter.Selected); m.pendingModelProfile != want {
-		t.Fatalf("profile after selection = %q, want %q", m.pendingModelProfile, want)
+	if want := openRouter.ProfileID(openRouter.Selected); m.currentModelProfile != want {
+		t.Fatalf("profile after selection = %q, want %q", m.currentModelProfile, want)
 	}
 	feedback := m.entries[len(m.entries)-1].Text
 	if !strings.Contains(feedback, "Sonnet") || strings.Contains(feedback, "fingerprint") {
 		t.Fatalf("selection feedback = %q", feedback)
+	}
+	if err := m.ensureSession(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	m.handleSlashCommand("/new")
+	m.handleSlashCommand("/model")
+	p := m.modals.model
+	if p == nil || p.current != openRouter.ProfileID(openRouter.Selected) || p.groups[p.provider].name != "OpenRouter" {
+		t.Fatal("new session lost the selected provider")
+	}
+	p.openProvider()
+	if p.groups[p.provider].models[p.row].Profile != p.current {
+		t.Fatal("picker lost the selected profile")
 	}
 }
 

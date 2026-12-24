@@ -3,11 +3,13 @@ package cli
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"os"
 
 	"github.com/afterlune/lune/app/extensions/mcp"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/settings"
 )
 
 // MCPController exposes externalized MCP management to the CLI.
@@ -33,6 +35,7 @@ type ToolchainController interface {
 
 // LaunchOptions configures initial CLI session settings.
 type LaunchOptions struct {
+	preferences    *settings.Store
 	MCP            MCPController
 	Commands       CommandController
 	Toolchains     ToolchainController
@@ -58,6 +61,13 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	stderr := opts.Stderr
 	if stderr == nil {
 		stderr = os.Stderr
+	}
+	store, err := settings.OpenUser()
+	if err != nil {
+		fmt.Fprintln(stderr, "Could not open workspace settings:", err)
+	} else {
+		defer store.Close()
+		opts.preferences = store
 	}
 	return runCoreChatLoopWithOptions(coreCLIApplication{Core: client, mcp: opts.MCP, commands: opts.Commands, toolchains: opts.Toolchains}, bufio.NewReader(stdin), stdout, stderr, startKeyboardInputWatcher, opts)
 }

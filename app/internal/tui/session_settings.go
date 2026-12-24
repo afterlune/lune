@@ -3,23 +3,34 @@ package tui
 import (
 	"context"
 
-	"github.com/afterlune/lune/app/extensions/subagent"
-	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/settings"
 )
 
-func applySessionModelProfile(ctx context.Context, client *core.Core, sessionID, profile string) error {
-	saved, err := client.GetSession(ctx, sessionID)
-	if err != nil {
-		return err
+// An unbound draft uses the same profile ID as the picker and the footer.
+// A bound session must accept the change before we remember it.
+func (m *tuiModel) selectModelProfile(profile string) error {
+	if m.sessionID != "" {
+		if _, err := settings.ApplyModelProfile(context.Background(), m.client, m.sessionID, profile); err != nil {
+			return err
+		}
 	}
-	settings := saved.Settings
-	if settings.ModelProfile != profile {
-		settings.FastMode = false
+	m.orchestrator.Enabled = false
+	m.setProfile(profile)
+	m.refreshMainContextWindow()
+	m.saveLastSessionDefaults()
+	return nil
+}
+
+func (m *tuiModel) setProfile(profile string) {
+	if m.currentModelProfile != profile {
+		m.fastMode = false
 	}
-	if orch, orchErr := subagent.OrchestratorFromSession(settings); orchErr == nil && orch.Enabled {
-		orch.Enabled = false
-		_ = subagent.SetOrchestratorOnSession(&settings, orch)
+	m.currentModelProfile = profile
+	m.currentModel = ""
+	for _, option := range m.client.ListModelProfiles() {
+		if option.Profile == profile {
+			m.currentModel = option.Model
+			break
+		}
 	}
-	settings.ModelProfile = profile
-	return client.SetSessionSettings(ctx, sessionID, settings)
 }

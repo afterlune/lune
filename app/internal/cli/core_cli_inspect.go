@@ -163,7 +163,7 @@ func handleCoreCLIStatus(client cliCore, sessionID, sessionTitle string, planMod
 	}
 }
 
-func handleCoreCLIModel(client cliCore, sessionID, line string, stdout, stderr io.Writer) {
+func handleCoreCLIModel(client cliCore, sessionID, line string, stdout, stderr io.Writer) *core.SessionSettings {
 	fields := strings.Fields(line)
 	ctx := context.Background()
 	profiles := client.ListModelProfiles()
@@ -176,30 +176,24 @@ func handleCoreCLIModel(client cliCore, sessionID, line string, stdout, stderr i
 				fmt.Fprintf(stdout, "  - %-16s (%s / %s)\n", p.Profile, p.Provider, p.Model)
 			}
 		}
-		return
+		return nil
 	}
-	target := fields[1]
-	valid := false
-	for _, p := range profiles {
-		if strings.EqualFold(p.Profile, target) || strings.EqualFold(p.Model, target) {
-			target = p.Profile
-			valid = true
-			break
-		}
-	}
+	option, valid := settings.FindModelChoice(profiles, fields[1])
 	if !valid {
 		var names []string
 		for _, p := range profiles {
 			names = append(names, p.Profile)
 		}
 		fmt.Fprintf(stderr, "Unknown model profile %q. Available profiles: %s\n", fields[1], strings.Join(names, ", "))
-		return
+		return nil
 	}
-	if err := applyCLISessionModelProfile(ctx, client, sessionID, target); err != nil {
+	choice, err := settings.ApplyModelProfile(ctx, client, sessionID, option.Profile)
+	if err != nil {
 		fmt.Fprintf(stderr, "error: set model: %v\n", err)
-		return
+		return nil
 	}
 	fmt.Fprintf(stdout, "Model · %s\n", client.ModelForSession(ctx, sessionID))
+	return &choice
 }
 
 func handleCoreCLISessions(client cliCore, currentSessionID, line string, stdout, stderr io.Writer) {
@@ -409,13 +403,13 @@ func normalizeCLIEffort(raw string) (string, bool) {
 	return "", false
 }
 
-func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr io.Writer) {
+func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr io.Writer) *core.SessionSettings {
 	fields := strings.Fields(line)
 	ctx := context.Background()
 	saved, err := client.GetSession(ctx, sessionID)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: get session: %v\n", err)
-		return
+		return nil
 	}
 	current := saved.Settings.ReasoningEffort
 	if current == "" {
@@ -423,20 +417,21 @@ func handleCoreCLIEffort(client cliCore, sessionID, line string, stdout, stderr 
 	}
 	if len(fields) == 1 {
 		fmt.Fprintf(stdout, "Current reasoning effort: %s\nAvailable levels: %s\n", current, strings.Join(validCLIEffortLevels, ", "))
-		return
+		return nil
 	}
 	target, ok := normalizeCLIEffort(fields[1])
 	if !ok {
 		fmt.Fprintf(stderr, "Invalid reasoning effort %q. Available levels: %s\n", fields[1], strings.Join(validCLIEffortLevels, ", "))
-		return
+		return nil
 	}
 	settings := saved.Settings
 	settings.ReasoningEffort = target
 	if err := client.SetSessionSettings(ctx, sessionID, settings); err != nil {
 		fmt.Fprintf(stderr, "error: set reasoning effort: %v\n", err)
-		return
+		return nil
 	}
 	fmt.Fprintf(stdout, "Effort · %s\n", target)
+	return &settings
 }
 
 func handleCoreCLIAgents(client cliCore, runtime cliRuntime, sessionID, line string, stdout, stderr io.Writer) {

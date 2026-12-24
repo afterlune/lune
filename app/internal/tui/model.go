@@ -45,12 +45,9 @@ type tuiModel struct {
 	boundCancel       context.CancelFunc
 	sessionTitle      string
 	// pendingTitle holds a /title value chosen before the draft session exists.
-	pendingTitle        string
-	currentModel        string
-	currentModelProfile string
-	// pendingModelProfile holds a model profile chosen before the draft session
-	// exists; it is applied when the first message creates the session.
-	pendingModelProfile                   string
+	pendingTitle                          string
+	currentModel                          string
+	currentModelProfile                   string
 	permissionMode                        core.PermissionMode
 	pendingPermission                     core.PermissionMode
 	planPermission, pendingPlanPermission core.PermissionMode

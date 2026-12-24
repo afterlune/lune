@@ -834,8 +834,8 @@ func TestKnownSlashCommandStillDispatches(t *testing.T) {
 	mod, _ := m.Update(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))
 	m = mod.(*tuiModel)
 
-	if m.pendingModelProfile != "fast" {
-		t.Fatalf("expected /model to dispatch as a command, got pending profile %q", m.pendingModelProfile)
+	if m.currentModelProfile != "fast" {
+		t.Fatalf("expected /model to dispatch as a command, got pending profile %q", m.currentModelProfile)
 	}
 	for _, entry := range m.entries {
 		if entry.Kind == KindUser {

@@ -66,27 +66,6 @@ type cliCore interface {
 	SetCommandToolchainPaths([]string) error
 }
 
-func applyCLISessionModelProfile(ctx context.Context, client cliCore, sessionID, profile string) error {
-	saved, err := client.GetSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	settings := saved.Settings
-	settings.ModelProfile = profile
-	return client.SetSessionSettings(ctx, sessionID, settings)
-}
-
-// validateCLIModelProfile fails fast for a `-m` profile that does not exist, even
-// while the session is still a draft.
-func validateCLIModelProfile(client cliCore, profile string) error {
-	for _, candidate := range client.ListModelProfiles() {
-		if strings.EqualFold(candidate.Profile, profile) {
-			return nil
-		}
-	}
-	return fmt.Errorf("unknown model profile %q", profile)
-}
-
 // cliHelpText renders the slash command table from the shared registry. The list
 // is alphabetical so the registry can keep the TUI's semantic order.
 func cliHelpText() string {
@@ -180,15 +159,26 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 
 	// A draft session is created with the first prompt so launching the CLI never
 	// persists an empty session.
-	pendingModelProfile := ""
-	if opts.ModelProfile != "" {
-		if sessionID == "" {
-			// Fail fast for an unknown profile; it is applied when the session exists.
-			if err := validateCLIModelProfile(client, opts.ModelProfile); err != nil {
-				return err
+	var pendingModelProfile, pendingEffort string
+	if sessionID == "" && opts.preferences != nil {
+		last, err := opts.preferences.LastSessionSettings(client.Workspace())
+		if err != nil {
+			fmt.Fprintln(stderr, "Could not load workspace settings:", err)
+		} else {
+			if p, ok := settings.FindProfile(client.ListModelProfiles(), last.ModelProfile); ok {
+				pendingModelProfile = p.Profile
 			}
-			pendingModelProfile = opts.ModelProfile
-		} else if err := applyCLISessionModelProfile(ctx, client, sessionID, opts.ModelProfile); err != nil {
+			pendingEffort = last.ReasoningEffort
+		}
+	}
+	if opts.ModelProfile != "" {
+		option, ok := settings.FindProfile(client.ListModelProfiles(), opts.ModelProfile)
+		if !ok {
+			return fmt.Errorf("unknown model profile %q", opts.ModelProfile)
+		}
+		if sessionID == "" {
+			pendingModelProfile = option.Profile
+		} else if _, err := settings.ApplyModelProfile(ctx, client, sessionID, option.Profile); err != nil {
 			return fmt.Errorf("set model profile: %w", err)
 		}
 	}
@@ -233,6 +223,14 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		}
 	}()
 
+	remember := func(choice core.SessionSettings) {
+		if opts.preferences == nil {
+			return
+		}
+		if err := opts.preferences.SaveModelChoice(client.Workspace(), choice.ModelProfile, choice.ReasoningEffort); err != nil {
+			fmt.Fprintln(stderr, "Could not remember workspace settings:", err)
+		}
+	}
 	ensureSession := func() error {
 		if sessionID != "" {
 			return nil
@@ -241,22 +239,23 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		if err != nil {
 			return err
 		}
-		if err := settings.ApplyTerminalDefaults(ctx, client, created.ID); err != nil {
-			if cleanupErr := client.DeleteSession(ctx, created.ID); cleanupErr != nil {
-				return fmt.Errorf("%w (cleanup failed: %v)", err, cleanupErr)
-			}
-			return err
+		if pendingModelProfile != "" {
+			created.Settings.ModelProfile = pendingModelProfile
+		}
+		if pendingEffort != "" {
+			created.Settings.ReasoningEffort = pendingEffort
+		}
+		if created.Settings.ReasoningEffort == "" {
+			created.Settings.ReasoningEffort = settings.DefaultReasoningEffort
 		}
 		if permissions.pendingPlan {
 			created.Settings.Extensions, err = workflowplan.SetPreferredPermissionMode(created.Settings.Extensions, permissions.planMode)
 			if err != nil {
-				_ = client.DeleteSession(ctx, created.ID)
-				return err
+				return errors.Join(err, client.DeleteSession(ctx, created.ID))
 			}
-			if err := client.SetSessionSettings(ctx, created.ID, created.Settings); err != nil {
-				_ = client.DeleteSession(ctx, created.ID)
-				return err
-			}
+		}
+		if err := client.SetSessionSettings(ctx, created.ID, created.Settings); err != nil {
+			return errors.Join(err, client.DeleteSession(ctx, created.ID))
 		}
 		if permissions.pending {
 			if err := client.SetSessionPermissionMode(ctx, created.ID, permissions.mode); err != nil {
@@ -272,12 +271,8 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		}
 		permissions.id, permissions.pending = created.ID, false
 		sessionID, sessionTitle, workspace, runtime = created.ID, created.Title, created.Workspace, opened
-		if pendingModelProfile != "" {
-			if err := applyCLISessionModelProfile(ctx, client, sessionID, pendingModelProfile); err != nil {
-				return err
-			}
-			pendingModelProfile = ""
-		}
+		pendingModelProfile, pendingEffort = "", ""
+		remember(created.Settings)
 		return nil
 	}
 
@@ -375,6 +370,12 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			fmt.Fprint(stdout, "\033[H\033[2J")
 		case line == "/new":
 			if runtime != nil {
+				saved, err := client.GetSession(ctx, sessionID)
+				if err != nil {
+					fmt.Fprintln(stderr, "error: read current session settings:", err)
+					continue
+				}
+				pendingModelProfile, pendingEffort = saved.Settings.ModelProfile, saved.Settings.ReasoningEffort
 				_ = runtime.Close(context.Background())
 				runtime = nil
 			}
@@ -432,11 +433,15 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		case line == "/detail" || strings.HasPrefix(line, "/detail "):
 			handleCoreCLIDetail(client, runtime, sessionID, line, stdout, stderr)
 		case line == "/effort" || strings.HasPrefix(line, "/effort "):
-			handleCoreCLIEffort(client, sessionID, line, stdout, stderr)
+			if choice := handleCoreCLIEffort(client, sessionID, line, stdout, stderr); choice != nil {
+				remember(*choice)
+			}
 		case line == "/agents" || strings.HasPrefix(line, "/agents "):
 			handleCoreCLIAgents(client, runtime, sessionID, line, stdout, stderr)
 		case line == "/model" || strings.HasPrefix(line, "/model "):
-			handleCoreCLIModel(client, sessionID, line, stdout, stderr)
+			if choice := handleCoreCLIModel(client, sessionID, line, stdout, stderr); choice != nil {
+				remember(*choice)
+			}
 		case line == "/sessions" || strings.HasPrefix(line, "/sessions "):
 			handleCoreCLISessions(client, sessionID, line, stdout, stderr)
 		case line == "/resume" || strings.HasPrefix(line, "/resume "):

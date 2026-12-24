@@ -2,12 +2,13 @@ package tui
 
 import (
 	"context"
-	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"os"
 	"path/filepath"
 	"testing"
 
+	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/settings"
 )
 
 func TestApplySessionModelProfilePreservesSettingsAndRejectsUnknownProfile(t *testing.T) {
@@ -35,14 +36,14 @@ func TestApplySessionModelProfilePreservesSettingsAndRejectsUnknownProfile(t *te
 	reserve := int64(32_000)
 	autoCompact := true
 	threshold := 0.82
-	settings := core.SessionSettings{
+	initial := core.SessionSettings{
 		ModelProfile: "primary", ReasoningEffort: "high",
 		ContextWindow: &window, ReserveOutputTokens: &reserve, AutoCompact: &autoCompact, AutoCompactThreshold: &threshold,
 	}
-	if err := client.SetSessionSettings(ctx, session.ID, settings); err != nil {
+	if err := client.SetSessionSettings(ctx, session.ID, initial); err != nil {
 		t.Fatal(err)
 	}
-	if err := applySessionModelProfile(ctx, client, session.ID, "fast"); err != nil {
+	if _, err := settings.ApplyModelProfile(ctx, client, session.ID, "fast"); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := client.GetSession(ctx, session.ID)
@@ -50,17 +51,17 @@ func TestApplySessionModelProfilePreservesSettingsAndRejectsUnknownProfile(t *te
 		t.Fatal(err)
 	}
 	got := saved.Settings
-	if got.ModelProfile != "fast" || got.ReasoningEffort != settings.ReasoningEffort || got.ContextWindow == nil || *got.ContextWindow != window || got.ReserveOutputTokens == nil || *got.ReserveOutputTokens != reserve || got.AutoCompact == nil || !*got.AutoCompact || got.AutoCompactThreshold == nil || *got.AutoCompactThreshold != threshold {
+	if got.ModelProfile != "fast" || got.ReasoningEffort != initial.ReasoningEffort || got.ContextWindow == nil || *got.ContextWindow != window || got.ReserveOutputTokens == nil || *got.ReserveOutputTokens != reserve || got.AutoCompact == nil || !*got.AutoCompact || got.AutoCompactThreshold == nil || *got.AutoCompactThreshold != threshold {
 		t.Fatalf("model profile update lost session settings: %+v", got)
 	}
-	if err := applySessionModelProfile(ctx, client, session.ID, "missing"); err == nil {
+	if _, err := settings.ApplyModelProfile(ctx, client, session.ID, "missing"); err == nil {
 		t.Fatal("unknown profile unexpectedly succeeded")
 	}
 	unchanged, err := client.GetSession(ctx, session.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unchanged.Settings.ModelProfile != "fast" || unchanged.Settings.ReasoningEffort != settings.ReasoningEffort || unchanged.Settings.ContextWindow == nil || *unchanged.Settings.ContextWindow != window {
+	if unchanged.Settings.ModelProfile != "fast" || unchanged.Settings.ReasoningEffort != initial.ReasoningEffort || unchanged.Settings.ContextWindow == nil || *unchanged.Settings.ContextWindow != window {
 		t.Fatalf("failed profile update changed session settings: %+v", unchanged.Settings)
 	}
 }

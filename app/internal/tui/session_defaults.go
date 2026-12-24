@@ -1,8 +1,6 @@
 package tui
 
-import (
-	"github.com/afterlune/lune/app/internal/settings"
-)
+import "github.com/afterlune/lune/app/internal/settings"
 
 // applyLastSessionDefaults seeds an unbound draft with the model choices this
 // workspace used last, so restarting the TUI does not silently reset the model
@@ -13,19 +11,17 @@ func (m *tuiModel) applyLastSessionDefaults() {
 	}
 	last, err := m.settingsStore.LastSessionSettings(m.workspace)
 	if err != nil {
+		m.addSystemEntry("Could not load workspace settings: " + err.Error())
 		return
 	}
-	if m.pendingModelProfile == "" {
-		m.orchestrator = last.Orchestrator
-	}
-	if m.pendingModelProfile == "" && m.client != nil && (m.profileExists(last.ModelProfile) || internalProfile(last.ModelProfile)) {
-		m.pendingModelProfile = last.ModelProfile
-		m.currentModelProfile = last.ModelProfile
+	m.orchestrator = last.Orchestrator
+	if m.client != nil && (m.profileExists(last.ModelProfile) || internalProfile(last.ModelProfile)) {
+		m.setProfile(last.ModelProfile)
 	}
 	if last.ReasoningEffort != "" && m.reasoningEffort == settings.DefaultReasoningEffort {
 		m.reasoningEffort = last.ReasoningEffort
 	}
-	if last.FastMode && !m.fastMode {
+	if last.FastMode && (last.ModelProfile == m.currentModelProfile || m.client == nil) {
 		m.fastMode = true
 	}
 }
@@ -37,12 +33,9 @@ func (m *tuiModel) saveLastSessionDefaults() {
 	if m.settingsStore == nil {
 		return
 	}
-	profile := m.currentModelProfile
-	if profile == "" {
-		profile = m.pendingModelProfile
-	}
 	if err := m.settingsStore.SaveLastSessionSettings(m.workspace, settings.LastSessionSettings{
-		ModelProfile: profile, Orchestrator: m.orchestrator,
+		ModelProfile:    m.currentModelProfile,
+		Orchestrator:    m.orchestrator,
 		ReasoningEffort: m.reasoningEffort,
 		FastMode:        m.fastMode,
 	}); err != nil {

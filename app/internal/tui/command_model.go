@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/afterlune/lune/app/extensions/subagent"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
 	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
 	core "github.com/afterlune/lune/app/internal/host"
@@ -209,20 +208,6 @@ func saveUserToolchains(workspace string, roots []string) error {
 	return saveErr
 }
 
-// validateTuiModelProfile fails fast for a `-m` profile that does not exist, even
-// while the session is still a draft.
-func validateTuiModelProfile(client *core.Core, profile string) error {
-	if client == nil {
-		return fmt.Errorf("core client is unavailable")
-	}
-	for _, candidate := range client.ListModelProfiles() {
-		if strings.EqualFold(candidate.Profile, profile) {
-			return nil
-		}
-	}
-	return fmt.Errorf("unknown model profile %q", profile)
-}
-
 // handleModelCommand handles the /model command.
 func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 	if m.client == nil {
@@ -230,65 +215,13 @@ func (m *tuiModel) handleModelCommand(parts []string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if len(parts) > 1 {
-		targetProfile := parts[1]
 		profiles := m.client.ListModelProfiles()
-		valid := false
-		label := targetProfile
-		// Prefer an exact profile ID match; model IDs may be shared by profiles.
-		for _, p := range profiles {
-			if strings.EqualFold(p.Profile, targetProfile) {
-				valid = true
-				targetProfile = p.Profile
-				label = modelPickerLabel(p)
-				break
-			}
-		}
-		if !valid {
-			for _, p := range profiles {
-				if strings.EqualFold(p.Model, targetProfile) {
-					valid = true
-					targetProfile = p.Profile
-					label = modelPickerLabel(p)
-					break
-				}
-			}
-		}
+		option, valid := settings.FindModelChoice(profiles, parts[1])
 		if valid {
-			if m.sessionID == "" {
-				if m.pendingModelProfile != targetProfile {
-					m.fastMode = false
-				}
-				m.orchestrator.Enabled = false
-				m.pendingModelProfile = targetProfile
-				m.currentModelProfile = targetProfile
-				m.refreshMainContextWindow()
-				m.saveLastSessionDefaults()
-				m.addSystemEntry(fmt.Sprintf("Model · `%s`", label))
-				m.updateLayout()
-				return m, nil
-			}
-			fast := m.fastMode
-			err := m.mutateSessionSettings(func(settings *core.SessionSettings) {
-				if settings.ModelProfile != targetProfile {
-					settings.FastMode = false
-				}
-				if orch, orchErr := subagent.OrchestratorFromSession(*settings); orchErr == nil && orch.Enabled {
-					orch.Enabled = false
-					_ = subagent.SetOrchestratorOnSession(settings, orch)
-				}
-				settings.ModelProfile = targetProfile
-				fast = settings.FastMode
-			})
-			if err != nil {
+			if err := m.selectModelProfile(option.Profile); err != nil {
 				m.addSystemEntry("Failed to set model: " + err.Error())
 			} else {
-				m.orchestrator.Enabled = false
-				m.fastMode = fast
-				m.currentModelProfile = targetProfile
-				m.currentModel = m.client.ModelForSession(context.Background(), m.sessionID)
-				m.refreshMainContextWindow()
-				m.saveLastSessionDefaults()
-				m.addSystemEntry(fmt.Sprintf("Model · `%s`", m.currentModelDisplayName()))
+				m.addSystemEntry(fmt.Sprintf("Model · `%s`", modelPickerLabel(option)))
 				m.updateLayout()
 			}
 		} else {

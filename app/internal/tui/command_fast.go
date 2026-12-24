@@ -11,11 +11,7 @@ func (m *tuiModel) supportsFastMode() bool {
 	if m.client == nil || m.orchestrator.Enabled {
 		return false
 	}
-	profile := m.currentModelProfile
-	if m.sessionID == "" {
-		profile = m.pendingModelProfile
-	}
-	return m.client.ModelSupportsFastMode(profile)
+	return m.client.ModelSupportsFastMode(m.currentModelProfile)
 }
 
 func (m *tuiModel) handleFastCommand(parts []string) (tea.Model, tea.Cmd) {

@@ -181,11 +181,6 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 		return fmt.Errorf("core client is unavailable")
 	}
 
-	// bindSessionRuntime resets per-session state, so capture the deferred choices first.
-	title := m.pendingTitle
-	profile := m.pendingModelProfile
-	effort := m.reasoningEffort
-	fast := m.fastMode
 	permission, planPermission := m.permissionMode, m.planPermission
 
 	created, err := m.client.CreateSession(ctx, json.RawMessage("null"))
@@ -195,7 +190,7 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 	// Write the deferred choices before anything binds the session. A failure here
 	// deletes the session and keeps the pending values, so the next attempt still
 	// applies them; binding first would silently drop them on later attempts.
-	if err := m.applyDraftSettings(ctx, created.ID, title, profile, effort, fast); err != nil {
+	if err := m.applyDraftSettings(ctx, created); err != nil {
 		_ = m.client.DeleteSession(ctx, created.ID)
 		return err
 	}
@@ -205,7 +200,6 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 	}
 	m.permissionMode, m.planPermission = permission, planPermission
 	m.pendingTitle = ""
-	m.pendingModelProfile = ""
 	m.saveLastSessionDefaults()
 	m.refreshViewportContent()
 	return nil
@@ -214,35 +208,33 @@ func (m *tuiModel) ensureSession(ctx context.Context) error {
 // applyDraftSettings stores the /title, model and effort choices made while the
 // session was still a draft. It runs before the session is bound, so a rejected
 // value cannot leave a half-applied session behind.
-func (m *tuiModel) applyDraftSettings(ctx context.Context, sessionID, title, profile, effort string, fast bool) error {
-	if title != "" {
-		if err := m.client.SetSessionTitle(ctx, sessionID, title); err != nil {
+func (m *tuiModel) applyDraftSettings(ctx context.Context, created core.Session) error {
+	if m.pendingTitle != "" {
+		if err := m.client.SetSessionTitle(ctx, created.ID, m.pendingTitle); err != nil {
 			return fmt.Errorf("apply session title: %w", err)
 		}
 	}
-	if profile != "" {
-		if err := applySessionModelProfile(ctx, m.client, sessionID, profile); err != nil {
-			return fmt.Errorf("apply session model profile: %w", err)
+	next := created.Settings
+	if m.currentModelProfile != "" {
+		next.ModelProfile = m.currentModelProfile
+	}
+	next.ReasoningEffort = m.reasoningEffort
+	next.FastMode = m.fastMode
+	if m.pendingPlanPermission != "" {
+		var err error
+		next.Extensions, err = workflowplan.SetPreferredPermissionMode(next.Extensions, m.pendingPlanPermission)
+		if err != nil {
+			return err
 		}
 	}
-	if effort != "" || fast || m.orchestrator.Planning.Profile != "" || m.pendingPermission != "" || m.pendingPlanPermission != "" {
-		if err := m.applySessionSettings(ctx, sessionID, func(settings *core.SessionSettings) {
-			if m.pendingPlanPermission != "" {
-				var err error
-				settings.Extensions, err = workflowplan.SetPreferredPermissionMode(settings.Extensions, m.pendingPlanPermission)
-				if err != nil {
-					return
-				}
-			}
-			if m.pendingPermission != "" {
-				settings.PermissionMode = string(m.pendingPermission)
-			}
-			_ = subagent.SetOrchestratorOnSession(settings, m.orchestrator)
-			settings.ReasoningEffort = effort
-			settings.FastMode = fast
-		}); err != nil {
-			return fmt.Errorf("apply session model settings: %w", err)
-		}
+	if m.pendingPermission != "" {
+		next.PermissionMode = string(m.pendingPermission)
+	}
+	if err := subagent.SetOrchestratorOnSession(&next, m.orchestrator); err != nil {
+		return err
+	}
+	if err := m.client.SetSessionSettings(ctx, created.ID, next); err != nil {
+		return fmt.Errorf("apply session model settings: %w", err)
 	}
 	return nil
 }

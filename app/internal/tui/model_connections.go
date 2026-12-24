@@ -328,16 +328,8 @@ func (m *tuiModel) updateModelConnections(msg tea.Msg) (bool, tea.Cmd) {
 	screen.cancel()
 	m.connectionScreen = nil
 	if screen.profile != "" && screen.reconnectID == "" {
-		if m.sessionID == "" {
-			m.orchestrator.Enabled = false
-			m.pendingModelProfile = screen.profile
-			m.currentModelProfile = screen.profile
-		} else if err := applySessionModelProfile(context.Background(), m.client, m.sessionID, screen.profile); err != nil {
+		if err := m.selectModelProfile(screen.profile); err != nil {
 			m.addSystemEntry("Connected, but could not switch models: " + err.Error())
-		} else {
-			m.currentModel = m.client.ModelForSession(context.Background(), m.sessionID)
-			m.orchestrator.Enabled = false
-			m.currentModelProfile = screen.profile
 		}
 	}
 	if screen.profile != "" && screen.reconnectID != "" {

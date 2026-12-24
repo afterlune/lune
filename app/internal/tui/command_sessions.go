@@ -29,7 +29,7 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	}
 	m.replaceSessionBinding()
 
-	profile := m.pendingModelProfile
+	model, profile := m.currentModel, m.currentModelProfile
 	effort := m.reasoningEffort
 	orchestrator := m.orchestrator
 
@@ -42,7 +42,7 @@ func (m *tuiModel) startDraftSession() (tea.Model, tea.Cmd) {
 	m.runtime = nil
 	m.sessionTitle = ""
 	m.pendingTitle = ""
-	m.pendingModelProfile = profile
+	m.currentModel, m.currentModelProfile = model, profile
 	m.reasoningEffort = effort
 	m.orchestrator = orchestrator
 	m.refreshMainContextWindow()

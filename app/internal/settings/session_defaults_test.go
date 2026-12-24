@@ -1,6 +1,9 @@
 package settings
 
-import "testing"
+import (
+	core "github.com/afterlune/lune/app/internal/host"
+	"testing"
+)
 
 func TestLastSessionSettingsRoundTripPerWorkspace(t *testing.T) {
 	store, err := Open(t.TempDir() + "/settings.db")
@@ -53,5 +56,41 @@ func TestLastSessionSettingsDefaultsToZeroValues(t *testing.T) {
 	}
 	if loaded != (LastSessionSettings{}) {
 		t.Fatalf("unknown workspace = %+v, want zero values", loaded)
+	}
+}
+
+func TestModelChoicePreservesRoleDefaultsAndScopesFastMode(t *testing.T) {
+	store, err := Open(t.TempDir() + "/settings.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	last := LastSessionSettings{ModelProfile: "original", ReasoningEffort: "high", FastMode: true}
+	last.Orchestrator.Planning.Profile = "planning"
+	if err := store.SaveLastSessionSettings("/work", last); err != nil {
+		t.Fatal(err)
+	}
+	for _, profile := range []string{"original", "another"} {
+		if err := store.SaveModelChoice("/work", profile, "low"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := store.LastSessionSettings("/work")
+		if err != nil || got.ModelProfile != profile || got.ReasoningEffort != "low" || got.FastMode != (profile == "original") || got.Orchestrator != last.Orchestrator {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestModelChoicePrefersExactProfileOverSharedModelName(t *testing.T) {
+	profiles := []core.ModelOption{
+		{Profile: "original", Provider: "a", Model: "shared"},
+		{Profile: "Shared", Provider: "b", Model: "shared"},
+		{Profile: "shared", Provider: "c", Model: "shared"},
+	}
+	if got, found := FindModelChoice(profiles, "shared"); !found || got.Provider != "c" {
+		t.Fatal(got, found)
+	}
+	if _, found := FindProfile(profiles[:1], "shared"); found {
+		t.Fatal("resolved a missing profile by model name")
 	}
 }

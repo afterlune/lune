@@ -36,42 +36,32 @@ func lastSessionKey(field, workspace string) string {
 	return "session." + field + "@" + hex.EncodeToString(digest[:8])
 }
 
-// LastSessionSettings reads the workspace's remembered choices. Missing keys
-// yield zero values so callers keep their existing defaults.
+// LastSessionSettings reads model, effort and role settings from one snapshot.
 func (s *Store) LastSessionSettings(workspace string) (LastSessionSettings, error) {
 	var last LastSessionSettings
-	for _, entry := range []struct {
-		field string
-		apply func(string)
-	}{
-		{lastModelProfileField, func(value string) { last.ModelProfile = value }},
-		{lastReasoningEffortField, func(value string) { last.ReasoningEffort = value }},
-	} {
-		value, found, err := s.setting(lastSessionKey(entry.field, workspace))
-		if err != nil {
-			return LastSessionSettings{}, err
-		}
-		if found {
-			entry.apply(value)
-		}
-	}
-	if value, found, err := s.setting(lastSessionKey(lastFastModeField, workspace)); err != nil {
+	var fast, orchestrator string
+	err := s.db.QueryRow(`SELECT
+    coalesce((SELECT value FROM app_settings WHERE key=?),''),
+    coalesce((SELECT value FROM app_settings WHERE key=?),''),
+    coalesce((SELECT value FROM app_settings WHERE key=?),''),
+    coalesce((SELECT value FROM app_settings WHERE key=?),'')`,
+		lastSessionKey(lastModelProfileField, workspace), lastSessionKey(lastReasoningEffortField, workspace),
+		lastSessionKey(lastFastModeField, workspace), lastSessionKey("last_orchestrator", workspace),
+	).Scan(&last.ModelProfile, &last.ReasoningEffort, &fast, &orchestrator)
+	if err != nil {
 		return LastSessionSettings{}, err
-	} else if found {
-		last.FastMode = value == "1"
 	}
-	if data, found, err := s.setting(lastSessionKey("last_orchestrator", workspace)); err != nil {
-		return LastSessionSettings{}, err
-	} else if found {
-		if err := json.Unmarshal([]byte(data), &last.Orchestrator); err != nil {
+	last.FastMode = fast == "1"
+	if orchestrator != "" {
+		if err := json.Unmarshal([]byte(orchestrator), &last.Orchestrator); err != nil {
 			return LastSessionSettings{}, err
 		}
 	}
 	return last, nil
 }
 
-// SaveLastSessionSettings records the choices for the next session in this
-// workspace.
+// SaveLastSessionSettings publishes the draft defaults together so another
+// terminal cannot pair a new profile with the previous reasoning effort.
 func (s *Store) SaveLastSessionSettings(workspace string, last LastSessionSettings) error {
 	orchestrator, err := json.Marshal(last.Orchestrator)
 	if err != nil {
@@ -81,18 +71,33 @@ func (s *Store) SaveLastSessionSettings(workspace string, last LastSessionSettin
 	if last.FastMode {
 		fast = "1"
 	}
-	for _, entry := range []struct {
-		field string
-		value string
-	}{
-		{"last_orchestrator", string(orchestrator)},
-		{lastModelProfileField, last.ModelProfile},
-		{lastReasoningEffortField, last.ReasoningEffort},
-		{lastFastModeField, fast},
-	} {
-		if err := s.saveSetting(lastSessionKey(entry.field, workspace), entry.value); err != nil {
-			return err
-		}
+	_, err = s.db.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?),(?,?),(?,?),(?,?)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		lastSessionKey(lastModelProfileField, workspace), last.ModelProfile,
+		lastSessionKey(lastReasoningEffortField, workspace), last.ReasoningEffort,
+		lastSessionKey(lastFastModeField, workspace), fast,
+		lastSessionKey("last_orchestrator", workspace), string(orchestrator))
+	return err
+}
+
+// SaveModelChoice changes only the CLI's model and effort. Fast mode belongs
+// to a particular profile, and must not follow a switch to another provider.
+func (s *Store) SaveModelChoice(workspace, profile, effort string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
 	}
-	return nil
+	defer tx.Rollback()
+	key := lastSessionKey(lastModelProfileField, workspace)
+	if _, err = tx.Exec(`UPDATE app_settings SET value='0' WHERE key=? AND NOT EXISTS
+    (SELECT 1 FROM app_settings WHERE key=? AND value=?)`,
+		lastSessionKey(lastFastModeField, workspace), key, profile); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO app_settings(key,value) VALUES (?,?),(?,?)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		key, profile, lastSessionKey(lastReasoningEffortField, workspace), effort); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

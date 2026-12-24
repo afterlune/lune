@@ -212,7 +212,7 @@ func TestEnsureSessionCreatesOnceAndAppliesPendingChoices(t *testing.T) {
 	client := newLazySessionTestCore(t)
 	m := newTUIModel(client, nil, "")
 	m.pendingTitle = "Deferred Title"
-	m.pendingModelProfile = "fast"
+	m.currentModelProfile = "fast"
 	m.reasoningEffort = "high"
 
 	if err := m.ensureSession(context.Background()); err != nil {
@@ -238,8 +238,8 @@ func TestEnsureSessionCreatesOnceAndAppliesPendingChoices(t *testing.T) {
 	if saved.Settings.ReasoningEffort != "high" {
 		t.Fatalf("pending reasoning effort not applied, got %q", saved.Settings.ReasoningEffort)
 	}
-	if m.pendingTitle != "" || m.pendingModelProfile != "" {
-		t.Fatalf("pending choices must be cleared after creation")
+	if m.pendingTitle != "" || m.currentModelProfile != "fast" {
+		t.Fatalf("the bound session must keep its profile and clear the draft title")
 	}
 
 	if err := m.ensureSession(context.Background()); err != nil {
@@ -256,7 +256,7 @@ func TestEnsureSessionRollsBackRejectedDraftSettings(t *testing.T) {
 	client := newLazySessionTestCore(t)
 	m := newTUIModel(client, nil, "")
 	m.pendingTitle = "Deferred Title"
-	m.pendingModelProfile = "missing"
+	m.currentModelProfile = "missing"
 
 	if err := m.ensureSession(context.Background()); err == nil {
 		t.Fatal("expected the unknown model profile to fail the draft creation")
@@ -267,11 +267,11 @@ func TestEnsureSessionRollsBackRejectedDraftSettings(t *testing.T) {
 	if m.sessionID != "" || m.runtime != nil {
 		t.Fatalf("failed draft creation stayed bound, sessionID=%q runtime=%v", m.sessionID, m.runtime)
 	}
-	if m.pendingTitle != "Deferred Title" || m.pendingModelProfile != "missing" {
-		t.Fatalf("pending choices were dropped, title=%q profile=%q", m.pendingTitle, m.pendingModelProfile)
+	if m.pendingTitle != "Deferred Title" || m.currentModelProfile != "missing" {
+		t.Fatalf("pending choices were dropped, title=%q profile=%q", m.pendingTitle, m.currentModelProfile)
 	}
 
-	m.pendingModelProfile = "fast"
+	m.currentModelProfile = "fast"
 	if err := m.ensureSession(context.Background()); err != nil {
 		t.Fatalf("retry after fixing the profile: %v", err)
 	}
@@ -335,29 +335,29 @@ func TestModelSelectionOnDraftStaysPending(t *testing.T) {
 	if m.sessionID != "" {
 		t.Fatalf("/model created a session: %q", m.sessionID)
 	}
-	if m.pendingModelProfile != "fast" {
-		t.Fatalf("expected the model profile to be pending, got %q", m.pendingModelProfile)
+	if m.currentModelProfile != "fast" {
+		t.Fatalf("expected the model profile to be pending, got %q", m.currentModelProfile)
 	}
 	if got := sessionCount(t, client); got != 0 {
 		t.Fatalf("/model persisted %d session(s)", got)
 	}
 }
 
-func TestNewSessionCarriesOnlyExplicitModelChoice(t *testing.T) {
+func TestNewDraftKeepsDefaultOrExplicitProfile(t *testing.T) {
 	client := newLazySessionTestCore(t)
 	m := newTUIModel(client, nil, "")
 
 	mod, _ := m.handleSlashCommand("/new")
 	m = mod.(*tuiModel)
-	if m.pendingModelProfile != "" {
-		t.Fatalf("a bare /new must not invent a model profile, got %q", m.pendingModelProfile)
+	if m.currentModelProfile != client.DefaultModelProfile() {
+		t.Fatalf("a bare /new must keep the default profile, got %q", m.currentModelProfile)
 	}
 
 	mod, _ = m.handleSlashCommand("/model fast")
 	m = mod.(*tuiModel)
 	mod, _ = m.handleSlashCommand("/new")
 	m = mod.(*tuiModel)
-	if m.pendingModelProfile != "fast" {
-		t.Fatalf("expected an explicit /model choice to survive /new, got %q", m.pendingModelProfile)
+	if m.currentModelProfile != "fast" {
+		t.Fatalf("expected an explicit /model choice to survive /new, got %q", m.currentModelProfile)
 	}
 }
