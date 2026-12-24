@@ -6,6 +6,8 @@ import (
 	"errors"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
+	"github.com/afterlune/lune/app/internal/host/storage"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 // EmitExtensionEvent publishes a namespaced extension event. When sessionID is
@@ -57,4 +59,16 @@ func (c *Core) notifyTurnObservers(ctx context.Context, event ext.TurnLifecycleE
 			observer.OnTurnEvent(ctx, event)
 		}
 	}
+}
+
+func (c *Core) notifyCommitted(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) {
+	kind := ext.TurnFinished
+	if outcome.Status == TaskPaused {
+		kind = ext.TurnPaused
+	}
+	ctx = publictool.WithPermissionMode(context.WithoutCancel(ctx), outcome.permissionMode)
+	ctx = publictool.WithNoInteractiveDecisions(ctx, outcome.noInteractive)
+	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
+		Kind: kind, SessionID: queued.SessionID, ExecutionID: queued.ExecutionID, Status: string(outcome.Status),
+	})
 }

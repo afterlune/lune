@@ -226,7 +226,7 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 	return err
 }
 
-func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error {
+func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, committed func(storage.QueuedTurn, runOutcome)) error {
 	queued, err := c.turns.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
@@ -242,9 +242,14 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 	if found && cp.Completed {
 		for _, item := range queued {
 			if item.ExecutionID == cp.State.ExecutionID {
-				if err := c.completeQueuedTurnFromCheckpoint(ctx, item, cp.State); err != nil {
+				outcome, err := c.recoveredOutcome(ctx, item, cp.State)
+				if err != nil {
 					return err
 				}
+				if err := c.commitRunOutcome(ctx, item, outcome); err != nil {
+					return err
+				}
+				committed(item, outcome)
 				return c.cleanupTerminalRun(ctx, sessionID, item.ExecutionID)
 			}
 		}
@@ -293,7 +298,8 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 		if updateErr != nil {
 			return updateErr
 		}
-		c.notifyEventHub(sessionID)
+		c.publishQueuedStatus(item, TaskPaused)
+		committed(item, runOutcome{Status: TaskPaused, permissionMode: cp.State.PermissionOverride, noInteractive: cp.State.NoInteractiveDecisions})
 		if len(waitEvents) > 1 {
 			for _, extra := range waitEvents[1:] {
 				c.emitWithContext(ctx, extra)
@@ -303,36 +309,10 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 	return nil
 }
 
-func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued storage.QueuedTurn, state agentloop.State) error {
-	status := TaskFailed
-	var response json.RawMessage
-
-	agentContext, err := json.Marshal(state.ConversationState())
-	if err != nil {
-		return fmt.Errorf("encode completed agent context: %w", err)
-	}
-	transcript := state.Transcript
-	if transcript.Items == nil && transcript.Text == nil {
-		transcript = state.History
-	}
-	history, err := json.Marshal(&transcript)
-	if err != nil {
-		return fmt.Errorf("encode completed transcript: %w", err)
-	}
-	modelContext, err := json.Marshal(&state.History)
-	if err != nil {
-		return fmt.Errorf("encode completed model context: %w", err)
-	}
-	if state.FinalResponse != nil && state.TaskError == "" {
-		response, err = json.Marshal(state.FinalResponse)
-		if err != nil {
-			return fmt.Errorf("encode completed turn response: %w", err)
-		}
-		status = TaskCompleted
-	}
+func (c *Core) recoveredOutcome(ctx context.Context, queued storage.QueuedTurn, state agentloop.State) (runOutcome, error) {
 	saved, err := c.getSession(ctx, queued.SessionID)
 	if err != nil {
-		return err
+		return runOutcome{}, err
 	}
 	contextKey := saved.ModelContextKey
 	if state.Provider != "" {
@@ -346,9 +326,5 @@ func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued stor
 			}
 		}
 	}
-	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: contextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
-	if state.TaskError != "" {
-		outcome.Err = errors.New(state.TaskError)
-	}
-	return c.commitQueuedTurn(ctx, queued, outcome)
+	return completedOutcome(state, contextKey)
 }

@@ -204,18 +204,24 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		closing = c.closed || c.closing
 		preserve := c.preserveOnClose
 		c.mu.RUnlock()
-		var persistErr, cleanupErr error
+		var persistErr error
+		cleanupErr := outcome.cleanupErr
+		committed := false
 		if preserve && !interrupted && (len(outcome.History) == 0 || outcome.Status == TaskPaused) {
-			persistErr = c.preserveStoppedTurn(ctx, queued, outcome)
+			committed, persistErr = c.preserveStoppedTurn(ctx, queued, &outcome)
 		} else if closing && !preserve && len(outcome.History) == 0 {
 			persistErr = c.turns.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		} else {
 			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			persistErr = c.commitRunOutcome(persistCtx, queued, outcome)
+			committed = persistErr == nil
 			if persistErr == nil && storage.IsTerminal(string(outcome.Status)) {
-				cleanupErr = c.cleanupTerminalRun(persistCtx, sessionID, queued.ExecutionID)
+				cleanupErr = errors.Join(cleanupErr, c.cleanupTerminalRun(persistCtx, sessionID, queued.ExecutionID))
 			}
 			cancel()
+		}
+		if committed {
+			c.notifyCommitted(ctx, queued, outcome)
 		}
 		c.mu.Lock()
 		if persistErr != nil {
@@ -240,7 +246,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			return persistErr
 		}
 		if cleanupErr != nil {
-			return fmt.Errorf("clean up committed turn: %w", cleanupErr)
+			return fmt.Errorf("clean up execution: %w", cleanupErr)
 		}
 		if outcome.Status == TaskPaused {
 			return
@@ -248,42 +254,39 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 	}
 }
 
-func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
+func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTurn, outcome *runOutcome) (bool, error) {
 	cp, err := c.checkpoints.CheckpointForSession(ctx, queued.SessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		// Shutdown can preempt the initial checkpoint before any callback.
-		return c.turns.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
+		return false, c.turns.SetQueuedTurnStatus(ctx, queued.SessionID, queued.QueueID, storage.QueuedTurnQueued)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if cp.State.ExecutionID != queued.ExecutionID {
-		return storage.ErrCheckpointConflict
+		return false, storage.ErrCheckpointConflict
 	}
 	if cp.Completed {
-		return c.completeQueuedTurnFromCheckpoint(ctx, queued, cp.State)
+		*outcome, err = c.recoveredOutcome(ctx, queued, cp.State)
+		if err != nil {
+			return false, err
+		}
+	} else {
+		outcome.Status = TaskPaused
 	}
-	outcome.Status = TaskPaused
-	return c.commitRunOutcome(ctx, queued, outcome)
+	err = c.commitRunOutcome(ctx, queued, *outcome)
+	return err == nil, err
 }
 
 func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, err error) error {
 	if err == nil {
 		err = errors.New("queued task failed without an error")
 	}
-	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskFailed, Err: errorString(err)}
-	if _, persistErr := c.turns.CompleteQueuedTurn(ctx, storage.TurnCompletion{
-		SessionID:   queued.SessionID,
-		QueueID:     queued.QueueID,
-		ExecutionID: queued.ExecutionID,
-		Status:      string(TaskFailed),
-		Event:       mustMarshalEvent(event),
-	}); persistErr != nil {
+	if persistErr := c.commitQueuedTurn(ctx, queued, failedRun(err)); persistErr != nil {
 		c.logger.Warn("finish rejected queued turn", "error", persistErr)
 		c.resolveTurnWaiter(queued.ExecutionID, errors.Join(err, persistErr))
 		return persistErr
 	}
-	c.publishQueuedStatus(queued, TaskFailed)
 	c.resolveTurnWaiter(queued.ExecutionID, err)
 	return c.cleanupTerminalRun(ctx, queued.SessionID, queued.ExecutionID)
 }

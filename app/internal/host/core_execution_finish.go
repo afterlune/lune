@@ -6,22 +6,26 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.
 type runOutcome struct {
-	Status        TaskStatus
-	Response      json.RawMessage
-	History       json.RawMessage
-	ModelContext  json.RawMessage
-	ContextKey    string
-	AgentContext  json.RawMessage
-	BudgetReason  BudgetReason
-	Approvals     []ApprovalRequest
-	ExternalWaits []ExternalWaitInfo
-	ModelFailure  *ModelFailure
-	Err           error
+	permissionMode string
+	noInteractive  bool
+	cleanupErr     error
+	Status         TaskStatus
+	Response       json.RawMessage
+	History        json.RawMessage
+	ModelContext   json.RawMessage
+	ContextKey     string
+	AgentContext   json.RawMessage
+	BudgetReason   BudgetReason
+	Approvals      []ApprovalRequest
+	ExternalWaits  []ExternalWaitInfo
+	ModelFailure   *ModelFailure
+	Err            error
 }
 
 func failedRun(err error) runOutcome {
@@ -60,14 +64,6 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string,
 			}
 		}
 	}
-	var encoded json.RawMessage
-	if response != nil {
-		var encodeErr error
-		encoded, encodeErr = json.Marshal(response)
-		if encodeErr != nil {
-			err = errors.Join(err, fmt.Errorf("encode task response: %w", encodeErr))
-		}
-	}
 	status := TaskCompleted
 	if explicitlyInterrupted {
 		status = TaskCancelled
@@ -93,28 +89,68 @@ func (c *Core) finishTaskRun(ctx context.Context, sessionID, executionID string,
 		status = TaskFailed
 		err = errors.Join(err, errors.New("agent task completed without a response"))
 	}
-	outcome := runOutcome{Status: status, Response: encoded, Err: err, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
-	if status != TaskCompleted {
-		outcome.Response = nil
+	if final, ok := taskRuntime.LastState(); ok && (status == TaskCompleted || (status == TaskFailed && final.TaskError != "")) {
+		outcome, encodeErr := completedOutcome(final, taskRuntime.ContextKey())
+		if encodeErr != nil {
+			return failedRun(encodeErr)
+		}
+		if err != nil {
+			outcome.Err = err
+		}
+		return outcome
 	}
+	outcome := runOutcome{Status: status, Err: err, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
 	transcript := taskRuntime.SessionHistory()
 	if transcript == nil {
 		transcript = model.NewResponseInputItems()
 	}
-	var snapshotErr error
-	outcome.History, snapshotErr = json.Marshal(transcript)
-	if snapshotErr == nil {
-		outcome.ModelContext, snapshotErr = json.Marshal(taskRuntime.ModelContextHistory())
+	outcome.History, err = json.Marshal(transcript)
+	if err != nil {
+		return failedRun(fmt.Errorf("snapshot task transcript: %w", err))
+	}
+	outcome.ModelContext, err = json.Marshal(taskRuntime.ModelContextHistory())
+	if err != nil {
+		return failedRun(fmt.Errorf("snapshot model context: %w", err))
 	}
 	outcome.ContextKey = taskRuntime.ContextKey()
 	outcome.AgentContext = taskRuntime.ConversationState()
-	if snapshotErr != nil {
-		outcome.Status = TaskFailed
-		outcome.Response = nil
-		outcome.Err = errors.Join(outcome.Err, fmt.Errorf("snapshot task conversation: %w", snapshotErr))
-	}
-	if final, found := taskRuntime.LastState(); outcome.Status == TaskFailed && found && final.TaskError != "" {
-		outcome.ModelFailure = final.ModelFailure
-	}
 	return outcome
+}
+
+// completedOutcome encodes the same checkpoint for a live completion,
+// recovery after an interrupted commit, and shutdown.
+func completedOutcome(state agentloop.State, contextKey string) (runOutcome, error) {
+	status := TaskFailed
+	var response json.RawMessage
+
+	agentContext, err := json.Marshal(state.ConversationState())
+	if err != nil {
+		return runOutcome{}, fmt.Errorf("encode completed agent context: %w", err)
+	}
+	transcript := state.Transcript
+	if transcript.Items == nil && transcript.Text == nil {
+		transcript = state.History
+	}
+	history, err := json.Marshal(&transcript)
+	if err != nil {
+		return runOutcome{}, fmt.Errorf("encode completed transcript: %w", err)
+	}
+	modelContext, err := json.Marshal(&state.History)
+	if err != nil {
+		return runOutcome{}, fmt.Errorf("encode completed model context: %w", err)
+	}
+	if state.FinalResponse != nil && state.TaskError == "" {
+		response, err = json.Marshal(state.FinalResponse)
+		if err != nil {
+			return runOutcome{}, fmt.Errorf("encode completed turn response: %w", err)
+		}
+		status = TaskCompleted
+	}
+	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: contextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
+	if state.TaskError != "" {
+		outcome.Err = errors.New(state.TaskError)
+	}
+	outcome.permissionMode = state.PermissionOverride
+	outcome.noInteractive = state.NoInteractiveDecisions
+	return outcome, nil
 }

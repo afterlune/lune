@@ -69,7 +69,7 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 				t.Fatal(err)
 			}
 			faults.cleanupFailures.Store(1)
-			if err := c.reconcileQueuedTurns(ctx, "s"); err == nil {
+			if err := c.reconcileQueuedTurns(ctx, "s", func(storage.QueuedTurn, runOutcome) { t.Fatal("repeated outcome notification") }); err == nil {
 				t.Fatal("missed cleanup failure")
 			}
 			if _, ok, err := c.pendingState(ctx, "s"); err != nil || ok {
@@ -82,7 +82,7 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 				t.Fatal("read reclaimed checkpoint", err)
 			}
 			for range 2 {
-				if err := c.reconcileQueuedTurns(ctx, "s"); err != nil {
+				if err := c.reconcileQueuedTurns(ctx, "s", func(storage.QueuedTurn, runOutcome) { t.Fatal("repeated outcome notification") }); err != nil {
 					t.Fatal(err)
 				}
 			}

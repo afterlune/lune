@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
@@ -52,7 +53,7 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	return c.waitForTurn(ctx, runtime, submission.ExecutionID, waiter)
 }
 
-func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request storedTurnRequest, input *model.ResponseInput) runOutcome {
+func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request storedTurnRequest, input *model.ResponseInput) (outcome runOutcome) {
 	sessionID, executionID, resume := queued.SessionID, queued.ExecutionID, request.Resume
 	if c == nil || ctx == nil {
 		return failedRun(errors.New("core and context are required"))
@@ -120,6 +121,32 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		SessionID: sessionID, TaskID: taskState.TaskID, RunID: c.checkpoints.CheckpointID(sessionID),
 		ExecutionID: taskOptions.ExecutionID, AgentID: "lead",
 	})
+	ctx = runtimepermission.WithPermissionMode(ctx, taskOptions.PermissionOverride)
+	ctx = publictool.WithNoInteractiveDecisions(ctx, taskOptions.NoInteractiveDecisions)
+	defer func() {
+		outcome.permissionMode = taskOptions.PermissionOverride
+		outcome.noInteractive = taskOptions.NoInteractiveDecisions
+	}()
+	for _, open := range c.attemptHooks {
+		if open == nil {
+			continue
+		}
+		release, err := open(ctx, executionID)
+		if err != nil {
+			openErr := fmt.Errorf("open execution scope: %w", err)
+			if resume {
+				return runOutcome{Status: TaskPaused, Err: openErr}
+			}
+			return failedRun(openErr)
+		}
+		if release != nil {
+			defer func() {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				defer cancel()
+				outcome.cleanupErr = errors.Join(outcome.cleanupErr, release(cleanup))
+			}()
+		}
+	}
 	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
 		Kind:        ext.TurnStarted,
 		SessionID:   sessionID,
@@ -128,8 +155,6 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	})
 	ctx = runtimepermission.WithSessionPathGrantStore(ctx, runtimepermission.NewSessionPathGrantStore(saved.PathGrants))
 	ctx = runtimepermission.WithSessionApprovalStore(ctx, runtimepermission.NewSessionApprovalStore(saved.Approvals))
-	ctx = runtimepermission.WithPermissionMode(ctx, taskOptions.PermissionOverride)
-	ctx = publictool.WithNoInteractiveDecisions(ctx, taskOptions.NoInteractiveDecisions)
 	if resume {
 		if recoveryErr := c.checkToolRecovery(ctx, sessionID, taskState); recoveryErr != nil {
 			// A failed ledger read cannot establish that the turn is safe to finish.
@@ -190,23 +215,12 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 		}
 		runSpan.End()
 	}
-	outcome := c.finishTaskRun(ctx, sessionID, executionID, response, err, taskRuntime)
+	outcome = c.finishTaskRun(ctx, sessionID, executionID, response, err, taskRuntime)
 	turnSpan.SetAttributes(observe.String("status", string(outcome.Status)))
 	if outcome.Status == TaskFailed {
 		turnSpan.SetStatus(observe.StatusError, "task_failed")
 	} else {
 		turnSpan.SetStatus(observe.StatusOK, "")
 	}
-	kind := ext.TurnFinished
-	if outcome.Status == TaskPaused {
-		kind = ext.TurnPaused
-	}
-	c.notifyTurnObservers(ctx, ext.TurnLifecycleEvent{
-		Kind:        kind,
-		SessionID:   sessionID,
-		ExecutionID: taskOptions.ExecutionID,
-		Status:      string(outcome.Status),
-	})
 	return outcome
-
 }

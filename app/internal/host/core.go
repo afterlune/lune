@@ -95,7 +95,9 @@ type Config struct {
 	ShutdownHooks []ext.ShutdownHook
 	// BeforeFinalizeHooks run when the model returns a final answer with no tool calls.
 	BeforeFinalizeHooks []ext.BeforeFinalizeHook
-	// TurnObservers receive durable turn lifecycle and usage callbacks.
+	// AttemptHooks own resources whose lifetime is one run or resume.
+	AttemptHooks []ext.AttemptHook
+	// TurnObservers are notified of a pause or finish only after commit.
 	TurnObservers []ext.TurnObserver
 	// ContextContributors contribute byte-stable prompt and developer context sections.
 	ContextContributors []ext.ContextContributor
@@ -167,6 +169,7 @@ type Core struct {
 	settingsResolver    SessionSettingsResolver
 	tracer              observe.Tracer
 	beforeFinalizeHooks []ext.BeforeFinalizeHook
+	attemptHooks        []ext.AttemptHook
 	turnObservers       []ext.TurnObserver
 	contextContributors []ext.ContextContributor
 	shutdownHooks       []ext.ShutdownHook
@@ -356,6 +359,7 @@ func New(config Config) (_ *Core, err error) {
 		settingsResolver:          config.SessionSettingsResolver,
 		tracer:                    tracer,
 		beforeFinalizeHooks:       slices.Clone(config.BeforeFinalizeHooks),
+		attemptHooks:              slices.Clone(config.AttemptHooks),
 		turnObservers:             slices.Clone(config.TurnObservers),
 		contextContributors:       slices.Clone(config.ContextContributors),
 		shutdownHooks:             shutdownHooks,

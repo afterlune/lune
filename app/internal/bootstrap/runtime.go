@@ -262,21 +262,15 @@ func registerSubagent(c *core.Core, cfg subagent.Config) error {
 	return c.ReplaceToolGroup("lune.subagent", registrations)
 }
 
-type commandScopeObserver struct {
-	tools   *tools.Toolset
-	manager *commands.Manager
-}
-
-func (o commandScopeObserver) OnTurnEvent(_ context.Context, event ext.TurnLifecycleEvent) {
-	if o.manager == nil || event.ExecutionID == "" {
-		return
-	}
-	switch event.Kind {
-	case ext.TurnStarted:
-		_ = o.manager.OpenScope(event.ExecutionID, context.Background())
-	case ext.TurnFinished, ext.TurnPaused:
-		o.tools.ForgetEnvironment(event.ExecutionID)
-		_ = o.manager.StopScope(context.Background(), event.ExecutionID, "")
+func commandScope(tools *tools.Toolset, manager *commands.Manager) ext.AttemptHook {
+	return func(ctx context.Context, id string) (func(context.Context) error, error) {
+		if err := manager.OpenScope(id, ctx); err != nil {
+			return nil, err
+		}
+		return func(cleanup context.Context) error {
+			tools.ForgetEnvironment(id)
+			return manager.StopScope(cleanup, id, "")
+		}, nil
 	}
 }
 
@@ -374,7 +368,7 @@ func New(cfg Config) (*Runtime, error) {
 		}
 		toolset.SetCommandManager(cmdMgr)
 		coreCfg.BeforeFinalizeHooks = append(slices.Clone(coreCfg.BeforeFinalizeHooks), commands.NewFinalizeHook(cmdMgr))
-		coreCfg.TurnObservers = append(slices.Clone(coreCfg.TurnObservers), commandScopeObserver{manager: cmdMgr, tools: toolset})
+		coreCfg.AttemptHooks = append(slices.Clone(coreCfg.AttemptHooks), commandScope(toolset, cmdMgr))
 	}
 
 	// Merge built-in tools ahead of caller-supplied overrides (deduplicating by name).

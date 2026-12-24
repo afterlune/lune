@@ -49,6 +49,10 @@ type BeforeFinalizeHook interface {
 	BeforeFinalize(ctx context.Context, input FinalizeInput) (FinalizeDecision, error)
 }
 
+// AttemptHook acquires resources for one run or resume. Each returned release
+// runs in reverse order before the queue commits, even on setup failure.
+type AttemptHook func(ctx context.Context, executionID string) (release func(context.Context) error, err error)
+
 // TurnEventKind identifies one durable turn lifecycle notification.
 type TurnEventKind string
 
@@ -74,7 +78,9 @@ type TurnLifecycleEvent struct {
 	Metadata     json.RawMessage
 }
 
-// TurnObserver receives durable turn lifecycle and usage callbacks.
+// TurnObserver observes a started attempt or a committed pause or terminal
+// result. Notification is not a durable delivery mechanism. Use the stored
+// event stream to recover missed events.
 type TurnObserver interface {
 	OnTurnEvent(ctx context.Context, event TurnLifecycleEvent)
 }

@@ -298,7 +298,14 @@ func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, openin
 	if err := lockContext(ctx, &entry.recovery); err != nil {
 		return err
 	}
-	defer entry.recovery.Unlock()
+	// An observer may reopen the session. Never call it under the recovery lock.
+	var committed []func()
+	defer func() {
+		entry.recovery.Unlock()
+		for _, notify := range committed {
+			notify()
+		}
+	}()
 	if opening {
 		c.mu.RLock()
 		busy := c.queue.isDraining(sessionID) || c.tasks.running(sessionID)
@@ -307,5 +314,7 @@ func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, openin
 			return nil
 		}
 	}
-	return c.reconcileQueuedTurns(ctx, sessionID)
+	return c.reconcileQueuedTurns(ctx, sessionID, func(q storage.QueuedTurn, out runOutcome) {
+		committed = append(committed, func() { c.notifyCommitted(ctx, q, out) })
+	})
 }
