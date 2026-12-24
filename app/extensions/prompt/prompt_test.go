@@ -60,7 +60,7 @@ func TestRuntimePermissionFacts(t *testing.T) {
 	}
 	req := ext.ContextRequest{PermissionMode: "workspace", VisibleTools: []string{"command"}}
 	custom := Contributor{Permissions: customPermissions{}, BuiltinCommand: true}
-	if got := custom.permissionContext(req, true); got != "Permission mode: workspace\nHost-specific restrictions" {
+	if got := custom.permissionContext(req, true); got != "Execution permissions: workspace\nHost-specific restrictions" {
 		t.Fatalf("custom profile got %q", got)
 	}
 	if got, _ := (Contributor{}).ContributeContext(t.Context(), req); strings.Contains(got.RuntimeSection, "sandbox_permissions") {
@@ -70,11 +70,16 @@ func TestRuntimePermissionFacts(t *testing.T) {
 
 func TestEnvironmentContext(t *testing.T) {
 	now := time.Date(2026, 12, 24, 23, 59, 0, 0, time.FixedZone("CST", 8*3600))
-	env := tools.Environment{Workspace: "/work\nspace", Shell: "/bin/sh", Found: "find, git, grep", Missing: "rg"}
+	env := tools.Environment{Workspace: "/work\nspace", Shell: "/bin/sh", FreshShellInWorkspace: true, Found: "find, git, grep", Missing: "rg"}
 	want := "Date: 2026-12-24 (UTC+08:00)\nWorkspace: \"/work\\nspace\"\nHost platform: " + runtime.GOOS + "/" + runtime.GOARCH +
-		"\nShell: \"/bin/sh\"\nPATH matches (execution untested): find, git, grep\nNo PATH match: rg"
+		"\n\nCommand environment:\n  Shell: \"/bin/sh\"\n  Initial working directory: workspace root\n  Each invocation starts a new shell." +
+		"\n  PATH matches: find, git, grep\n  No PATH match: rg"
 	if got := environmentContext(env, now); got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+	env.FreshShellInWorkspace = false
+	if got := environmentContext(env, now); strings.Contains(got, "working directory") || strings.Contains(got, "new shell") {
+		t.Fatal("assumed custom shell startup behavior")
 	}
 	if got := environmentContext(tools.Environment{}, now.Add(time.Minute)); got != "Date: 2026-12-25 (UTC+08:00)" {
 		t.Fatal(got)

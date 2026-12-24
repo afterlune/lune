@@ -166,7 +166,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 		!bytes.Contains(first.Input[0], []byte(`"role":"developer"`)) ||
 		!bytes.Contains(first.Input[0], []byte("Follow the latest user direction")) ||
 		!bytes.Contains(first.Input[1], []byte(`"role":"developer"`)) ||
-		!bytes.Contains(first.Input[1], []byte("Permission mode: workspace")) ||
+		!bytes.Contains(first.Input[1], []byte("Execution permissions: workspace")) ||
 		!bytes.Contains(first.Input[1], []byte("Shell: ")) ||
 		!bytes.Contains(first.Input[2], []byte(`"role":"user"`)) ||
 		!bytes.Contains(first.Input[2], []byte("private fixture prompt")) {
@@ -184,10 +184,10 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 	if countMode(followup, "Host platform:") != 1 {
 		t.Fatal("environment repeated across tool rounds or follow-up")
 	}
-	if planCount, readCount, restoredCount := countMode(plan, "Mode: Plan"), countMode(readOnly, "Mode: Plan"), countMode(restored, "Mode: Plan"); planCount != 1 || readCount != 1 || restoredCount != 1 {
+	if planCount, readCount, restoredCount := countMode(plan, "Task mode: Plan"), countMode(readOnly, "Task mode: Plan"), countMode(restored, "Task mode: Plan"); planCount != 1 || readCount != 1 || restoredCount != 1 {
 		t.Fatalf("Plan prompt copies: active=%d read-only=%d restored=%d, want 1/1/1 in append-only history", planCount, readCount, restoredCount)
 	}
-	if countMode(readOnly, "Mode: Normal") != 0 || countMode(restored, "Mode: Normal") != 0 {
+	if countMode(readOnly, "Task mode: Normal") != 0 || countMode(restored, "Task mode: Normal") != 0 {
 		t.Fatal("Core synthesized a Plan exit prompt instead of letting the extension clear its context")
 	}
 	checkContext := func(req request, permission string, active bool) {
@@ -197,7 +197,7 @@ func TestChatGPTCacheWireAcrossToolRoundsAndTurns(t *testing.T) {
 			if !bytes.Contains(item, []byte(`"role":"developer"`)) || !bytes.Contains(item, []byte("[Runtime context]")) {
 				continue
 			}
-			if !bytes.Contains(item, []byte("Permission mode: "+permission)) || bytes.Contains(item, []byte("Mode: Plan")) != active {
+			if !bytes.Contains(item, []byte("Execution permissions: "+permission)) || bytes.Contains(item, []byte("Task mode: Plan")) != active {
 				t.Fatalf("unexpected latest runtime context: %s", item)
 			}
 			return

@@ -23,6 +23,9 @@ func directShell() (string, string) {
 	return "/bin/sh", "-c"
 }
 
+// StartsFreshShellInWorkspace reports that every command starts a new shell at the workspace root.
+func (DirectCommandExecutor) StartsFreshShellInWorkspace() bool { return true }
+
 // LocalCommandEnvironment reports the direct shell and its inherited search path.
 func (DirectCommandExecutor) LocalCommandEnvironment(_ []string) (shell, path string) {
 	shell, _ = directShell()

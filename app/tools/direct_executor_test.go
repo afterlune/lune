@@ -2,6 +2,9 @@ package tools
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -24,6 +27,37 @@ func TestDirectCommandExecutorRunsCommands(t *testing.T) {
 	}
 	if res.ExitCode == nil || *res.ExitCode != 0 {
 		t.Fatalf("expected exit code 0, got %v", res.ExitCode)
+	}
+}
+
+func TestDirectCommandStartsInWorkspaceEveryTime(t *testing.T) {
+	workspace := t.TempDir()
+	if err := os.Mkdir(filepath.Join(workspace, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(command string) string {
+		t.Helper()
+		result, err := (DirectCommandExecutor{}).Execute(t.Context(), publictool.CommandRequest{Workspace: workspace, Command: command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(result.Output)
+	}
+	run("cd child")
+	pwd := "pwd"
+	if runtime.GOOS == "windows" {
+		pwd = "cd"
+	}
+	got, err := os.Stat(run(pwd))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(got, want) {
+		t.Fatal("second invocation inherited the previous working directory")
 	}
 }
 

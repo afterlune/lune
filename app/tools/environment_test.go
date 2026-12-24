@@ -25,7 +25,7 @@ func TestEnvironmentScope(t *testing.T) {
 	}
 	defer set.Close(context.Background())
 	snapshot := func() Environment { return set.Environment("first", "workspace", true) }
-	if got := snapshot(); got.Shell != "test-shell" || got.Found != "" || got.Missing != "" {
+	if got := snapshot(); got.Shell != "test-shell" || got.FreshShellInWorkspace || got.Found != "" || got.Missing != "" {
 		t.Fatal(got)
 	}
 	root := t.TempDir()
@@ -73,6 +73,16 @@ func TestEnvironmentScope(t *testing.T) {
 }
 
 func TestEnvironmentUsesExecutorPath(t *testing.T) {
+	for _, exec := range []publictool.CommandExecutor{DirectCommandExecutor{}, executor.SandboxedCommandExecutor{}} {
+		set, err := NewToolset(ToolsetOptions{Workspace: t.TempDir(), CommandExecutor: exec})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer set.Close(context.Background())
+		if !set.Environment("turn", "workspace", true).FreshShellInWorkspace || set.Environment("turn", "workspace", false).FreshShellInWorkspace {
+			t.Fatalf("%T shell facts disagree with command visibility", exec)
+		}
+	}
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	direct, host := (DirectCommandExecutor{}).LocalCommandEnvironment(nil)

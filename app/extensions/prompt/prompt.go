@@ -32,7 +32,7 @@ func (c Contributor) ContributeContext(_ context.Context, req ext.ContextRequest
 	section := c.permissionContext(req, command)
 	if c.Tools != nil {
 		env := c.Tools.Environment(req.ExecutionID, req.PermissionMode, command)
-		section = strings.TrimSpace(section + "\n" + environmentContext(env, time.Now()))
+		section = strings.TrimSpace(environmentContext(env, time.Now()) + "\n\n" + section)
 	}
 	return ext.ContextContribution{SystemPromptSection: TaskScope, RuntimeSection: section}, nil
 }
@@ -47,9 +47,9 @@ func (c Contributor) permissionContext(req ext.ContextRequest, command bool) str
 	}
 	mode, ok := provider.Resolve(req.PermissionMode)
 	if !ok {
-		return "Permission mode: " + req.PermissionMode
+		return "Execution permissions: " + req.PermissionMode
 	}
-	text := "Permission mode: " + mode.Name
+	text := "Execution permissions: " + mode.Name
 	builtin := permissions.IsDefault(provider)
 	if !builtin {
 		if mode.Description != "" {
@@ -85,12 +85,15 @@ func environmentContext(env tools.Environment, now time.Time) string {
 		text += "\nHost platform: " + runtime.GOOS + "/" + runtime.GOARCH
 	}
 	if env.Shell != "" {
-		text += "\nShell: " + strconv.Quote(env.Shell)
+		text += "\n\nCommand environment:\n  Shell: " + strconv.Quote(env.Shell)
+		if env.FreshShellInWorkspace && env.Workspace != "" {
+			text += "\n  Initial working directory: workspace root\n  Each invocation starts a new shell."
+		}
 		if env.Found != "" {
-			text += "\nPATH matches (execution untested): " + env.Found
+			text += "\n  PATH matches: " + env.Found
 		}
 		if env.Missing != "" {
-			text += "\nNo PATH match: " + env.Missing
+			text += "\n  No PATH match: " + env.Missing
 		}
 	}
 	return text

@@ -48,11 +48,14 @@ func TestCommandEnvironmentRefreshesBetweenTurns(t *testing.T) {
 			t.Fatalf("turn %d leaked PATH or duplicated the snapshot", i)
 		}
 		latest := text[index:]
+		if !strings.Contains(latest, "Initial working directory: workspace root") || !strings.Contains(latest, "Each invocation starts a new shell.") {
+			t.Fatalf("turn %d missing command startup facts", i)
+		}
 		if i < 2 {
-			if !strings.Contains(latest, name) || strings.Contains(latest, "PATH matches (execution untested)") {
+			if !strings.Contains(latest, name) || strings.Contains(latest, "PATH matches") {
 				t.Fatal("unexpected command match")
 			}
-		} else if !strings.Contains(latest, "PATH matches (execution untested): "+name) || strings.Count(text, "Host platform: ") != 2 {
+		} else if !strings.Contains(latest, "PATH matches: "+name) || strings.Count(text, "Host platform: ") != 2 {
 			t.Fatal("new PATH match did not append one snapshot")
 		}
 	}

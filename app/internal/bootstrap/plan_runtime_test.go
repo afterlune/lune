@@ -98,6 +98,9 @@ func TestCodingPlanTurnInjectsInstructionsAndClearsAfterExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := runtime.SetPermissionMode(core.PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
 	planInput, err := core.NewTaskInput("plan this change")
 	if err != nil {
 		t.Fatal(err)
@@ -122,8 +125,12 @@ func TestCodingPlanTurnInjectsInstructionsAndClearsAfterExit(t *testing.T) {
 		t.Fatalf("active Plan instructions count = %d, want 1", got)
 	}
 	cleared := modelRequestText(requests[1])
-	latest := strings.LastIndex(cleared, "[Runtime context]\nPermission mode: workspace")
-	if strings.Count(cleared, workflowplan.ModeInstructions) != 1 || latest < 0 || strings.Contains(cleared[latest:], "Mode: Plan") {
+	latest := strings.LastIndex(cleared, "[Runtime context]")
+	const permissions = "Execution permissions: full-access"
+	if !strings.Contains(modelRequestText(requests[0]), permissions) || latest < 0 || !strings.Contains(cleared[latest:], permissions) {
+		t.Fatal("Plan must preserve the configured execution permissions on entry and exit")
+	}
+	if strings.Count(cleared, workflowplan.ModeInstructions) != 1 || strings.Contains(cleared[latest:], "Task mode: Plan") {
 		t.Fatalf("Plan context was duplicated or not cleared: %q", cleared)
 	}
 }
@@ -331,7 +338,7 @@ func TestPlanExtensionStateSurvivesPauseAndRestart(t *testing.T) {
 	}
 	requests := provider.snapshotRequests()
 	if len(requests) != 2 || strings.Count(modelRequestText(requests[1]), workflowplan.ModeInstructions) != 1 ||
-		strings.Count(modelRequestText(requests[1]), "Permission mode: workspace") != 1 ||
+		strings.Count(modelRequestText(requests[1]), "Execution permissions: workspace") != 1 ||
 		strings.Count(modelRequestText(requests[1]), "Shell: ") != 1 {
 		t.Fatalf("paused Plan extension state was not restored: requests=%d", len(requests))
 	}

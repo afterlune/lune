@@ -53,8 +53,8 @@ func DecodeTurnExtensions(state map[string]json.RawMessage) (bool, error) {
 }
 
 // ModeInstructions applies only while present in the latest runtime snapshot.
-const ModeInstructions = "Mode: Plan\n" +
-	"Use only non-mutating inspection. Do not implement changes.\n" +
+const ModeInstructions = "Task mode: Plan\n" +
+	"Inspect and plan without making changes.\n" +
 	"Clarify material decisions that cannot be resolved by inspection.\n" +
 	"For workspace changes, return a concrete, decision-complete plan in <proposed_plan>...</proposed_plan>. Revisions replace the entire plan. For questions, lookups or diagnosis, answer directly without a plan block."
 

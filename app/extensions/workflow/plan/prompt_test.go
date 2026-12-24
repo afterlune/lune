@@ -10,9 +10,8 @@ import (
 
 func TestPlanModeInstructionsIncludePlanFormat(t *testing.T) {
 	for _, expected := range []string{
-		"Mode: Plan",
-		"non-mutating inspection",
-		"Do not implement changes",
+		"Task mode: Plan",
+		"Inspect and plan without making changes.",
 		"material decisions",
 		"<proposed_plan>...</proposed_plan>",
 	} {

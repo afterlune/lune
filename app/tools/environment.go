@@ -18,8 +18,9 @@ type localCommandEnvironment interface {
 // Environment contains observed file matches, not guarantees that a sandbox
 // will allow execution. Unknown facts are empty.
 type Environment struct {
-	Workspace, Shell string
-	Found, Missing   string
+	Workspace, Shell      string
+	FreshShellInWorkspace bool
+	Found, Missing        string
 }
 
 type commandSnapshot struct {
@@ -45,6 +46,9 @@ func (t *Toolset) Environment(executionID, mode string, command bool) Environmen
 			if executor != nil {
 				shell, path := executor.LocalCommandEnvironment(roots)
 				env.Shell = shell
+				if startup, ok := executor.(interface{ StartsFreshShellInWorkspace() bool }); ok {
+					env.FreshShellInWorkspace = startup.StartsFreshShellInWorkspace()
+				}
 				env.Found, env.Missing = commandMatches(path)
 			}
 			return env

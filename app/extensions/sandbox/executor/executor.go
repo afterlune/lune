@@ -25,6 +25,9 @@ type SandboxedCommandExecutor struct {
 	HelperPath string
 }
 
+// StartsFreshShellInWorkspace reports that every command starts a new shell at the workspace root.
+func (SandboxedCommandExecutor) StartsFreshShellInWorkspace() bool { return true }
+
 // LocalCommandEnvironment describes the helper's shell and executable search path.
 func (SandboxedCommandExecutor) LocalCommandEnvironment(roots []string) (shell, path string) {
 	return sandbox.CommandShell(), sandbox.CommandSearchPath(roots)
