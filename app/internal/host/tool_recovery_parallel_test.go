@@ -163,6 +163,9 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 		t.Fatal(err)
 	}
 
+	// The receipt was committed before the interrupted batch checkpoint.
+	// The new process no longer registers this tool.
+	cfg.Tools = cfg.Tools[1:]
 	reopened, err := newTestCore(cfg)
 	if err != nil {
 		t.Fatal(err)

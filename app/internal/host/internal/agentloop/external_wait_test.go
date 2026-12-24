@@ -100,6 +100,9 @@ func TestAgentLoopExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 	if _, err := store.Store.(storage.SessionStore).PutResumeInput(context.Background(), storage.CheckpointRef{SessionID: "s", RunID: cp.State.RunID, ExecutionID: cp.State.ExecutionID, Revision: cp.Revision}, reply); err != nil {
 		t.Fatal(err)
 	}
+	agent.options.SettledOutput = func(context.Context, model.OutputFunctionCall) (model.InputFunctionCallOutput, bool, error) {
+		return model.InputFunctionCallOutput{}, false, &publictool.SuspendError{WaitID: "job-1", Kind: "webhook"}
+	}
 	resumed, err := agent.Recover(context.Background(), reply.RunID, &reply, store, Options{})
 	if err != nil {
 		t.Fatalf("Resume: %v", err)

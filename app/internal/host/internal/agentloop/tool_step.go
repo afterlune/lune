@@ -33,19 +33,82 @@ func (s State) approvalMatchesCurrentCall() bool {
 	return call.CallID != "" && s.PendingApproval.CallID == call.CallID && s.PendingApproval.Tool == call.Name
 }
 
-func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error) {
-	ensureTranscript(&state)
+func (state State) validateBatch() error {
 	if err := state.Batch.Validate(); err != nil {
-		return StepResult{}, err
+		return err
 	}
 	for i, out := range state.PendingBatchOutputs {
 		if i < state.PendingIndex || i >= len(state.PendingCalls) || out.CallID != state.PendingCalls[i].CallID {
-			return StepResult{}, errors.New("cached tool result does not match its pending call")
+			return errors.New("cached tool result does not match its pending call")
 		}
 	}
-	if state.ApprovalDecision != "" && (!validDecision(state.ApprovalDecision) || !state.approvalMatchesCurrentCall()) {
-		return StepResult{}, errors.New("approval does not match the pending tool call")
+	if _, ok := state.PendingBatchOutputs[state.PendingIndex]; ok && (state.ApprovalDecision != "" || state.ExternalWaitResult != nil) {
+		return errors.New("cached result conflicts with pending reply")
 	}
+	if state.ApprovalDecision != "" && (!validDecision(state.ApprovalDecision) || !state.approvalMatchesCurrentCall()) {
+		return errors.New("approval does not match the pending tool call")
+	}
+	return nil
+}
+
+// A crash can leave receipts ahead of the step checkpoint. Restore them
+// before today's instruction, permission or availability checks can skip them.
+func (a *Agent) resumeBatch(ctx context.Context, state State) (StepResult, error) {
+	if err := state.validateBatch(); err != nil {
+		return StepResult{}, err
+	}
+	if lookup := a.options.SettledOutput; lookup != nil {
+		for i, call := range state.Unstarted(state.recorded) {
+			toolCtx := a.buildBusinessToolContext(ctx, state, toolInvocationID(state, i, call))
+			out, ok, err := lookup(toolCtx, call)
+			var wait *publictool.SuspendError
+			if errors.As(err, &wait) {
+				if i == state.PendingIndex && state.ExternalWaitResult != nil {
+					waitID := wait.WaitID
+					if waitID == "" {
+						waitID = call.CallID
+					}
+					if state.ExternalWaitResult.WaitID != waitID {
+						return StepResult{}, errors.New("external reply conflicts with stored wait")
+					}
+					continue
+				}
+				ensureTranscript(&state)
+				state = a.consumeCachedOutputs(ctx, state)
+				if i != state.PendingIndex || state.ApprovalDecision == publictool.ApprovalDeny || state.ExternalWaitResult != nil {
+					return StepResult{}, errors.New("stored wait conflicts with checkpoint")
+				}
+				return a.waitForExternalSuspend(state, call, wait), nil
+			}
+			if err != nil {
+				return StepResult{}, err
+			}
+			if ok {
+				if out.CallID != call.CallID || i == state.PendingIndex && (state.ApprovalDecision == publictool.ApprovalDeny || state.ExternalWaitResult != nil) {
+					return StepResult{}, errors.New("stored tool result conflicts with checkpoint")
+				}
+				state.bufferOutput(i, out)
+			}
+		}
+	}
+	// Publish the recovered prefix before admitting another tool. A recovered
+	// approval is consumed by its own result, never by the following call.
+	if _, done := state.PendingBatchOutputs[state.PendingIndex]; done && state.ExternalWaitResult == nil {
+		ensureTranscript(&state)
+		return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
+	}
+	return a.runTools(ctx, state)
+}
+
+func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error) {
+	if err := state.validateBatch(); err != nil {
+		return StepResult{}, err
+	}
+	return a.runTools(ctx, state)
+}
+
+func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
+	ensureTranscript(&state)
 	if state.ExternalWaitResult != nil {
 		if !state.matchesExternalWait(state.ExternalWaitResult.WaitID) || state.PendingIndex >= len(state.PendingCalls) {
 			return StepResult{}, errors.New("external wait resume lost its originating tool call")
@@ -219,18 +282,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 
 func (a *Agent) finishDeniedBatch(ctx context.Context, state State) (StepResult, error) {
 	// Preserve joined results, including siblings outside the current window.
-	for i, sibling := range state.Unstarted(state.recorded) {
-		if lookup := a.options.SettledOutput; lookup != nil {
-			toolCtx := a.buildBusinessToolContext(ctx, state, toolInvocationID(state, i, sibling))
-			out, ok, err := lookup(toolCtx, sibling)
-			if err != nil {
-				return StepResult{}, err
-			}
-			if ok {
-				state.bufferOutput(i, out)
-				continue
-			}
-		}
+	for i := range state.Unstarted(state.recorded) {
 		state.skipCall(i, "Skipped because another call in this batch was denied.")
 	}
 	return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))

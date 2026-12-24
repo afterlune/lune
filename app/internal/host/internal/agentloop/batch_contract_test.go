@@ -85,7 +85,7 @@ func TestBatchDenialContract(t *testing.T) {
 				state.PendingBatchOutputs = map[int]model.InputFunctionCallOutput{2: {CallID: "joined", Output: model.NewToolOutputText("joined")}}
 				state.PendingApproval = &PendingToolApproval{Tool: hostCalls[start].Name, CallID: denied}
 				state.ApprovalDecision = publictool.ApprovalDeny
-				step, err := agent.executeTool(t.Context(), state)
+				step, err := agent.resumeBatch(t.Context(), state)
 				if err != nil || step.State.HasCalls() {
 					t.Fatal("host batch not settled", err)
 				}
@@ -118,5 +118,74 @@ func TestBatchDenialContract(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRestoreReceiptsBeforeInstructionChecks(t *testing.T) {
+	for _, mode := range []string{"changed", "failed", "suspended", "approved"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			store := newTestStore()
+			calls := []model.OutputFunctionCall{streamReadCall("first"), streamReadCall("later")}
+			state := State{RunID: "run", ExecutionID: "exec", AgentID: "lead", InvocationScope: "exec",
+				Batch: lune.Batch[model.OutputFunctionCall]{PendingCalls: calls}}
+			if mode == "approved" {
+				state.PendingApproval = &PendingToolApproval{CallID: "first", Tool: calls[0].Name}
+				state.ApprovalDecision = publictool.ApprovalAllowOnce
+			}
+			cp := Checkpoint{StepResult: StepResult{State: state}}
+			if err := store.Save(ctx, &cp); err != nil {
+				t.Fatal(err)
+			}
+			var checked []string
+			agent, err := NewWithOptions(&scriptedRequester{}, streamRegistry(t), AgentOptions{
+				Execution: ExecutionOptions{MaxSteps: 1},
+				SettledOutput: func(ctx context.Context, c model.OutputFunctionCall) (model.InputFunctionCallOutput, bool, error) {
+					if c.CallID == "first" && mode == "suspended" {
+						return model.InputFunctionCallOutput{}, false, &publictool.SuspendError{Kind: "question", WaitID: "persisted"}
+					}
+					done := c.CallID == "later" || mode == "approved"
+					return model.InputFunctionCallOutput{CallID: c.CallID, Output: model.NewToolOutputText("saved-" + c.CallID)}, done, nil
+				},
+				ProjectInstructionsForTool: func(_ context.Context, _ State, c model.OutputFunctionCall) ([]ProjectInstruction, error) {
+					checked = append(checked, c.CallID)
+					if mode == "failed" {
+						return nil, errors.New("unreadable")
+					}
+					return []ProjectInstruction{{Path: "sub/AGENTS.md", Content: "new rule"}}, nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := agent.Recover(ctx, "run", nil, store, Options{}); err != nil {
+				t.Fatal(err)
+			}
+			after, err := store.Load(ctx, "run")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "suspended" {
+				if after.Wait != ExternalWaitContinuation || after.State.PendingExternalWait == nil || after.State.PendingExternalWait.WaitID != "persisted" || len(checked) > 0 {
+					t.Fatal("lost suspended call")
+				}
+				return
+			}
+			if mode == "approved" {
+				if len(checked) > 0 || after.State.ApprovalDecision != "" || after.State.PendingApproval != nil {
+					t.Fatal("approval was reused")
+				}
+			} else if !slices.Equal(checked, []string{"first"}) {
+				t.Fatalf("preflight included a settled call: %v", checked)
+			}
+			items := after.State.Transcript.Items
+			if len(items) != 2 {
+				t.Fatalf("got %d items", len(items))
+			}
+			saved := items[1].(model.InputFunctionCallOutput)
+			if saved.Output.Text == nil || *saved.Output.Text != "saved-later" || saved.Status == model.ToolCallSkipped {
+				t.Fatal("lost later result")
+			}
+		})
 	}
 }

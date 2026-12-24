@@ -46,7 +46,7 @@ func decodeStoredToolCall(data json.RawMessage) (model.InputFunctionCallOutput, 
 		return model.InputFunctionCallOutput{}, nil, err
 	}
 	if stored.Suspend != nil {
-		return model.InputFunctionCallOutput{}, stored.Suspend, nil
+		return model.InputFunctionCallOutput{CallID: stored.CallID}, stored.Suspend, nil
 	}
 	return model.InputFunctionCallOutput{CallID: stored.CallID, Output: stored.Output, TranscriptOnly: stored.TranscriptOnly.Parts}, nil, nil
 }
@@ -62,8 +62,8 @@ func toolIntent(identity publictool.CallIdentity, call model.OutputFunctionCall)
 	}
 }
 
-// A denial must preserve a result durably recorded before its batch
-// checkpoint, including a manually supplied result. Never invoke a tool here.
+// Look up a persisted outcome without calling or reauthorizing the tool.
+// A suspended invocation resumes through the normal external wait path.
 func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall) (model.InputFunctionCallOutput, bool, error) {
 	var zero model.InputFunctionCallOutput
 	intent := toolIntent(publictool.CallIdentityFromContext(ctx), call)
@@ -81,17 +81,34 @@ func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall)
 	case storage.ToolInvocationRetry:
 		return zero, false, nil
 	case storage.ToolInvocationCompleted, storage.ToolInvocationResolved, storage.ToolInvocationSkipped:
-		output, wait, err := decodeStoredToolCall(row.Output)
-		if err != nil {
+		output, err := c.replayToolCall(ctx, row)
+		return output, err == nil, err
+	case storage.ToolInvocationRunning:
+		if link, err := c.runningChild(ctx, row); err != nil || link != nil {
+			// Delegation resumes the linked child under the original invocation.
 			return zero, false, err
 		}
-		if wait != nil || output.CallID != call.CallID {
-			return zero, false, storage.ErrCheckpointConflict
-		}
-		return output, true, nil
+		return zero, false, &ToolRecoveryRequiredError{InvocationID: intent.InvocationID}
 	default:
 		return zero, false, &ToolRecoveryRequiredError{InvocationID: intent.InvocationID}
 	}
+}
+
+func (c *Core) replayToolCall(ctx context.Context, row storage.ToolInvocation) (model.InputFunctionCallOutput, error) {
+	output, wait, err := decodeStoredToolCall(row.Output)
+	if err != nil {
+		return model.InputFunctionCallOutput{}, fmt.Errorf("decode saved tool invocation result: %w", err)
+	}
+	if output.CallID != row.CallID {
+		return model.InputFunctionCallOutput{}, storage.ErrCheckpointConflict
+	}
+	if wait != nil {
+		return model.InputFunctionCallOutput{}, wait
+	}
+	c.emitWithContext(ctx, Event{Kind: EventToolFinished, SessionID: row.SessionID, TaskID: publictool.CallIdentityFromContext(ctx).TaskID, ExecutionID: row.ExecutionID, Tool: ToolCall{
+		ID: row.CallID, InvocationID: row.InvocationID, AgentID: row.AgentID, Name: row.Name, Arguments: append(json.RawMessage(nil), row.Arguments...), Recovered: true,
+	}})
+	return output, nil
 }
 
 func (c *Core) canRetryToolInvocation(ctx context.Context, name string, args json.RawMessage) bool {
@@ -135,18 +152,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	}
 	switch record.Status {
 	case storage.ToolInvocationCompleted, storage.ToolInvocationSkipped, storage.ToolInvocationResolved:
-		output, suspend, err := decodeStoredToolCall(record.Output)
-		if err != nil {
-			return model.InputFunctionCallOutput{}, fmt.Errorf("decode saved tool invocation result: %w", err)
-		}
-		if suspend != nil {
-			return model.InputFunctionCallOutput{}, suspend
-		}
-		c.emitWithContext(ctx, Event{Kind: EventToolFinished, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, Tool: ToolCall{
-			ID: call.CallID, InvocationID: identity.InvocationID, AgentID: identity.AgentID,
-			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Recovered: true,
-		}})
-		return output, nil
+		return c.replayToolCall(ctx, record)
 	case storage.ToolInvocationRetry:
 		if !c.canRetryToolInvocation(ctx, call.Name, arguments) {
 			// Older releases allowed every unknown call to be marked for retry.
