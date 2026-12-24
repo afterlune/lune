@@ -5,11 +5,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
 )
+
+// AcceptCallIDs returns the execution's updated set only if the entire batch
+// has distinct, nonblank IDs. The caller's checkpoint is never modified.
+func AcceptCallIDs(seen map[string]bool, ids []string) (map[string]bool, error) {
+	next := maps.Clone(seen)
+	if next == nil {
+		next = make(map[string]bool, len(ids))
+	}
+	for _, id := range ids {
+		if strings.TrimSpace(id) == "" {
+			return nil, errors.New("missing tool call ID")
+		}
+		if next[id] {
+			return nil, errors.New("duplicate tool call ID in execution")
+		}
+		next[id] = true
+	}
+	return next, nil
+}
 
 type Call struct{ ID, Name, Input string }
 type Usage struct{ Input, Output, Cached int }
@@ -224,18 +244,24 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		s.Usage.Output += turn.Usage.Output
 		s.Usage.Cached += turn.Usage.Cached
 		s.Pending = slices.Clone(turn.Calls)
-		seen := map[string]bool{}
-		for _, entry := range s.History[s.TurnStart:] {
-			if entry.Call.ID != "" {
-				seen[entry.Call.ID] = true
+		if len(s.Pending) > 0 {
+			seen := map[string]bool{}
+			for _, entry := range s.History[s.TurnStart:] {
+				if entry.Call.ID != "" {
+					seen[entry.Call.ID] = true
+				}
 			}
-		}
-		s.Receipts = make(map[string]Receipt)
-		for _, call := range s.Pending {
-			if strings.TrimSpace(call.ID) == "" || seen[call.ID] || tools[call.Name].Run == nil {
-				return StepResult[Conversation]{}, errors.New("invalid tool call")
+			ids := make([]string, len(s.Pending))
+			for i, call := range s.Pending {
+				if tools[call.Name].Run == nil {
+					return StepResult[Conversation]{}, errors.New("invalid tool call")
+				}
+				ids[i] = call.ID
 			}
-			seen[call.ID] = true
+			if _, err := AcceptCallIDs(seen, ids); err != nil {
+				return StepResult[Conversation]{}, err
+			}
+			s.Receipts = make(map[string]Receipt)
 		}
 		if len(s.Pending) == 0 {
 			s.Answer = turn.Text

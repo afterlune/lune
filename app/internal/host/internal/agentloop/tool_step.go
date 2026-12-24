@@ -44,7 +44,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 		return StepResult{}, errors.New("approval does not match the pending tool call")
 	}
 	if state.ExternalWaitReady {
-		if state.PendingIndex < 0 || state.PendingIndex >= len(state.PendingCalls) {
+		if state.ExternalWaitResult == nil || !state.matchesExternalWait(state.ExternalWaitResult.WaitID) || !state.HasCalls() {
 			return StepResult{}, errors.New("external wait resume lost its originating tool call")
 		}
 		call := state.PendingCalls[state.PendingIndex]
@@ -215,37 +215,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 		var err error
 		output, err = a.executeBusinessTool(ctx, state, call, toolInvocationID(state, state.PendingIndex, call))
 		if err != nil {
-			var approvalErr *runtimepermission.ApprovalRequiredError
-			if errors.As(err, &approvalErr) {
-				var pathGrant *publictool.PathGrant
-				if approvalErr.Request.PathGrant != nil {
-					grant := *approvalErr.Request.PathGrant
-					pathGrant = &grant
-				}
-				state.PendingApproval = &PendingToolApproval{
-					CallID:                      call.CallID,
-					AgentID:                     approvalErr.Request.AgentID,
-					Tool:                        approvalErr.Request.Tool,
-					Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
-					PathGrant:                   pathGrant,
-					Reason:                      approvalErr.Request.Reason,
-					Fingerprint:                 approvalErr.Request.Fingerprint,
-					RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
-				}
-				state.ApprovalDecision = ""
-				state.ApprovalDecisionReady = false
-				return StepResult{State: state, Wait: ToolApprovalContinuation}, nil
-			}
-			var blocker *publictool.ExecutionBlockerError
-			if errors.As(err, &blocker) && state.NoInteractiveDecisions {
-				state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: blocker.ToolOutput()})
-				return a.observeBatch(ctx, state)
-			}
-			var suspendErr *publictool.SuspendError
-			if errors.As(err, &suspendErr) {
-				return a.waitForExternalSuspend(state, call, suspendErr), nil
-			}
-			return StepResult{}, err
+			return a.handleToolError(ctx, state, call, err)
 		}
 	}
 	state = a.appendToolOutput(state, output)
@@ -366,53 +336,54 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 		}
 		err := slot.Err
 		failedCall := candidates[committed]
-		cacheCompletedLaterSiblings := func() {
-			for j := committed + 1; j < len(slots); j++ {
-				if slots[j].Err == nil {
-					if state.PendingBatchOutputs == nil {
-						state.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
-					}
-					state.PendingBatchOutputs[batchStart+j] = slots[j].Output
-				}
+		for j := committed + 1; j < len(slots); j++ {
+			if slots[j].Err != nil {
+				continue
 			}
-		}
-		var approvalErr *runtimepermission.ApprovalRequiredError
-		if errors.As(err, &approvalErr) {
-			cacheCompletedLaterSiblings()
-			var pathGrant *publictool.PathGrant
-			if approvalErr.Request.PathGrant != nil {
-				grant := *approvalErr.Request.PathGrant
-				pathGrant = &grant
+			if state.PendingBatchOutputs == nil {
+				state.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
 			}
-			state.PendingApproval = &PendingToolApproval{
-				CallID:                      failedCall.CallID,
-				AgentID:                     approvalErr.Request.AgentID,
-				Tool:                        approvalErr.Request.Tool,
-				Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
-				PathGrant:                   pathGrant,
-				Reason:                      approvalErr.Request.Reason,
-				Fingerprint:                 approvalErr.Request.Fingerprint,
-				RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
-			}
-			state.ApprovalDecision = ""
-			state.ApprovalDecisionReady = false
-			return StepResult{State: state, Wait: ToolApprovalContinuation}, true, nil
+			state.PendingBatchOutputs[batchStart+j] = slots[j].Output
 		}
-		var blocker *publictool.ExecutionBlockerError
-		if errors.As(err, &blocker) && state.NoInteractiveDecisions {
-			state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: failedCall.CallID, Output: blocker.ToolOutput()})
-			transition, nextErr := a.observeBatch(ctx, state)
-			return transition, true, nextErr
-		}
-		var suspendErr *publictool.SuspendError
-		if errors.As(err, &suspendErr) {
-			cacheCompletedLaterSiblings()
-			return a.waitForExternalSuspend(state, failedCall, suspendErr), true, nil
-		}
-		return StepResult{}, true, err
+		transition, nextErr := a.handleToolError(ctx, state, failedCall, err)
+		return transition, true, nextErr
 	}
 	transition, err := a.observeBatch(ctx, state)
 	return transition, true, err
+}
+
+func (a *Agent) handleToolError(ctx context.Context, state State, call model.OutputFunctionCall, err error) (StepResult, error) {
+	var approvalErr *runtimepermission.ApprovalRequiredError
+	if errors.As(err, &approvalErr) {
+		var pathGrant *publictool.PathGrant
+		if approvalErr.Request.PathGrant != nil {
+			grant := *approvalErr.Request.PathGrant
+			pathGrant = &grant
+		}
+		state.PendingApproval = &PendingToolApproval{
+			CallID:                      call.CallID,
+			AgentID:                     approvalErr.Request.AgentID,
+			Tool:                        approvalErr.Request.Tool,
+			Arguments:                   append(json.RawMessage(nil), approvalErr.Request.Arguments...),
+			PathGrant:                   pathGrant,
+			Reason:                      approvalErr.Request.Reason,
+			Fingerprint:                 approvalErr.Request.Fingerprint,
+			RequireExplicitConfirmation: approvalErr.Request.RequireExplicitConfirmation,
+		}
+		state.ApprovalDecision = ""
+		state.ApprovalDecisionReady = false
+		return StepResult{State: state, Wait: ToolApprovalContinuation}, nil
+	}
+	var blocker *publictool.ExecutionBlockerError
+	if errors.As(err, &blocker) && state.NoInteractiveDecisions {
+		state = a.appendToolOutput(state, model.InputFunctionCallOutput{CallID: call.CallID, Output: blocker.ToolOutput()})
+		return a.observeBatch(ctx, state)
+	}
+	var suspendErr *publictool.SuspendError
+	if errors.As(err, &suspendErr) {
+		return a.waitForExternalSuspend(state, call, suspendErr), nil
+	}
+	return StepResult{}, err
 }
 
 func (a *Agent) replyWithoutToolCalls(ctx context.Context, state State, message string) (StepResult, error) {

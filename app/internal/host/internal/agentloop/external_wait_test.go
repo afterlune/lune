@@ -114,3 +114,36 @@ func TestAgentLoopExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 		t.Fatalf("oversized external wait output was not C9-budgeted (request len=%d, raw len=%d)", len(encodedSecond), len(oversized))
 	}
 }
+
+func TestExternalReplyBindsOriginalCall(t *testing.T) {
+	call := streamReadCall("one")
+	var a Agent
+	var cp Checkpoint
+	cp.Wait = ExternalWaitContinuation
+	cp.State.PendingCalls = []model.OutputFunctionCall{call}
+	cp.State.PendingExternalWait = &PendingExternalWait{WaitID: "job", CallID: call.CallID, Tool: call.Name}
+	for _, id := range []string{"", "stale"} {
+		data, _ := json.Marshal(ExternalWaitResponse{WaitID: id})
+		if a.applyReply(&cp, data) == nil {
+			t.Fatal("accepted stale wait")
+		}
+	}
+	data, _ := json.Marshal(ExternalWaitResponse{WaitID: "job"})
+	cp.State.PendingCalls[0].CallID = "two"
+	if a.applyReply(&cp, data) == nil {
+		t.Fatal("accepted wrong call")
+	}
+	cp.State.PendingCalls[0] = call
+	if err := a.applyReply(&cp, data); err != nil {
+		t.Fatal(err)
+	}
+	cp.State.PendingCalls[0].Name = "changed"
+	if _, err := a.executeTool(t.Context(), cp.State); err == nil {
+		t.Fatal("resumed wrong tool")
+	}
+	cp.State = State{}
+	cp.State.PendingExternalWait = &PendingExternalWait{WaitID: "job"}
+	if err := a.applyReply(&cp, data); err != nil || cp.State.PendingExternalWait != nil {
+		t.Fatalf("finalizer: %v", err)
+	}
+}

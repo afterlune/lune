@@ -4,9 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"strings"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -41,18 +40,13 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	// An invocation receipt also includes round and position, so it cannot catch
 	// a provider repeating the same call at a different position.
 	if len(calls) > 0 {
-		seen := maps.Clone(state.SeenCallIDs)
-		if seen == nil {
-			seen = make(map[string]bool, len(calls))
+		ids := make([]string, len(calls))
+		for i, call := range calls {
+			ids[i] = call.CallID
 		}
-		for _, call := range calls {
-			if strings.TrimSpace(call.CallID) == "" {
-				return a.failTask(state, errors.New("missing tool call ID"))
-			}
-			if seen[call.CallID] {
-				return a.failTask(state, errors.New("duplicate tool call ID in execution"))
-			}
-			seen[call.CallID] = true
+		seen, err := lune.AcceptCallIDs(state.SeenCallIDs, ids)
+		if err != nil {
+			return a.failTask(state, err)
 		}
 		state.SeenCallIDs = seen
 	}

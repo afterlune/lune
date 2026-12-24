@@ -69,6 +69,21 @@ func (a *Agent) Recover(ctx context.Context, id string, reply *storage.ResumeInp
 	return exec.Wait(context.Background())
 }
 
+func (s State) matchesExternalWait(id string) bool {
+	w := s.PendingExternalWait
+	if w == nil || id == "" || id != w.WaitID {
+		return false
+	}
+	if !s.HasCalls() {
+		return w.CallID == "" && w.Tool == ""
+	}
+	if s.PendingIndex < 0 || s.PendingIndex >= len(s.PendingCalls) {
+		return false
+	}
+	c := s.PendingCalls[s.PendingIndex]
+	return c.CallID != "" && w.CallID == c.CallID && w.Tool == c.Name
+}
+
 func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 	s := &cp.State
 	switch cp.Wait {
@@ -95,7 +110,10 @@ func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 		if err := json.Unmarshal(data, &answer); err != nil {
 			return err
 		}
-		if s.PendingExternalWait == nil || answer.WaitID != "" && answer.WaitID != s.PendingExternalWait.WaitID {
+		// Finalization hooks without a business ID use the checkpoint wait ID.
+		w := s.PendingExternalWait
+		anonymous := w != nil && w.WaitID == "" && !s.HasCalls() && w.CallID == "" && w.Tool == "" && answer.WaitID == cp.WaitID()
+		if !anonymous && !s.matchesExternalWait(answer.WaitID) {
 			return errors.New("external reply does not match pending wait")
 		}
 		if len(s.PendingCalls) == 0 {

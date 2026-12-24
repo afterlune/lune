@@ -186,3 +186,16 @@ func continueSession(ctx context.Context, s *lune.Session[lune.Conversation], re
 	}
 	return e.Wait(ctx)
 }
+
+func TestAcceptCallIDsAtomic(t *testing.T) {
+	seen := map[string]bool{"old": true}
+	for _, id := range []string{"old", "new", " ", ""} {
+		if _, err := lune.AcceptCallIDs(seen, []string{"new", id}); err == nil || len(seen) != 1 {
+			t.Fatalf("accepted partial batch %q", id)
+		}
+	}
+	next, err := lune.AcceptCallIDs(seen, []string{"new"})
+	if err != nil || !next["old"] || !next["new"] || len(seen) != 1 {
+		t.Fatal(next, err)
+	}
+}
