@@ -212,3 +212,26 @@ func TestCallIDCanBeReusedByNewTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionStepLimits(t *testing.T) {
+	calls := 0
+	cfg := lune.Config{Store: &lune.Memory{}, Authorize: allowUpper, Model: lune.ModelFunc(func(context.Context, lune.Request) (lune.Turn, error) {
+		calls++
+		if calls == 34 {
+			return lune.Turn{Text: "done"}, nil
+		}
+		return lune.Turn{Calls: []lune.Call{{ID: fmt.Sprint(calls), Name: "upper", Input: "x"}}}, nil
+	}), Tools: []lune.Tool{{Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(context.Context, string) (string, error) { return "X", nil })}}}
+	s, err := lune.NewSession(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Run(t.Context(), "go")
+	if err != nil || result.Final.Answer != "done" || calls != 34 {
+		t.Fatalf("calls=%d status=%v err=%v", calls, result.Status, err)
+	}
+	cfg.Limits.MaxSteps = -1
+	if _, err := lune.NewSession(cfg); err == nil {
+		t.Fatal("accepted negative step limit")
+	}
+}

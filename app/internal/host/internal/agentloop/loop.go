@@ -40,6 +40,7 @@ func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Sessi
 		ModelTimeout: a.options.Execution.ModelTimeout, ToolTimeout: a.options.Execution.ToolTimeout,
 		Delegating: a.delegating, ApplyReply: a.applyReply,
 		Restore: func(s *State) {
+			s.Execution = a.options.Execution
 			a.options.Logger.Info("agent execution", "execution_id", s.ExecutionID)
 			// The runtime intersects the persisted mode with the resumer’s limit.
 			if opts.PermissionOverride != "" {

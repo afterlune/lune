@@ -116,6 +116,10 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			break
 		}
 	}
+	var effective ExecutionOptions
+	if len(executionOverride) == 1 {
+		effective = mergeExecutionOptions(c.ExecutionDefaults(), executionOverride[0])
+	}
 	if item == nil {
 		queueID, idErr := newID()
 		if idErr != nil {
@@ -124,7 +128,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		}
 		resumeRequest := storedTurnRequest{Input: json.RawMessage("null"), Resume: true, PermissionLimit: string(permissionLimit)}
 		if len(executionOverride) == 1 {
-			resumeRequest.Execution, resumeRequest.ExecutionOverride = executionOverride[0], true
+			resumeRequest.Execution, resumeRequest.ExecutionOverride = effective, true
 		}
 		request, _ := json.Marshal(resumeRequest)
 		created, _, enqueueErr := c.turns.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: request, Status: storage.QueuedTurnQueued},
@@ -154,7 +158,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			request.PermissionLimit = string(permissionLimit)
 		}
 		if len(executionOverride) == 1 {
-			request.Execution = executionOverride[0]
+			request.Execution = effective
 			request.ExecutionOverride = true
 		}
 		encoded, err := json.Marshal(request)

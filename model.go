@@ -105,7 +105,11 @@ func (s Conversation) HasCalls() bool             { return len(s.Pending) > 0 }
 
 var ErrUnknownOutcome = errors.New("tool batch outcome unknown")
 
-type Limits struct{ MaxSteps, MaxParallel, MaxOutputBytes int }
+type Limits struct {
+	// MaxSteps limits each run or resume. Zero allows unlimited steps.
+	MaxSteps                    int
+	MaxParallel, MaxOutputBytes int
+}
 
 type Receipt struct {
 	Output    Content
@@ -145,16 +149,13 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 	if cfg.Store == nil {
 		cfg.Store = &Memory{}
 	}
-	if cfg.Limits.MaxSteps == 0 {
-		cfg.Limits.MaxSteps = 64
-	}
 	if cfg.Limits.MaxParallel == 0 {
 		cfg.Limits.MaxParallel = 1
 	}
 	if cfg.Limits.MaxOutputBytes == 0 {
 		cfg.Limits.MaxOutputBytes = 64 << 10
 	}
-	if cfg.Limits.MaxSteps < 1 || cfg.Limits.MaxParallel < 1 || cfg.Limits.MaxOutputBytes < 1 {
+	if cfg.Limits.MaxSteps < 0 || cfg.Limits.MaxParallel < 1 || cfg.Limits.MaxOutputBytes < 1 {
 		return h, errors.New("invalid execution limit")
 	}
 	tools, defs, err := register(cfg)

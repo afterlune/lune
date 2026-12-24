@@ -87,14 +87,16 @@ type TaskState struct {
 
 // ExecutionOptions configures limits and timeouts for one Agent run. Config
 // values become host defaults; task request values override only non-zero fields.
-// Recovery options replace the saved set, so zero restores runtime defaults.
+// Omitting recovery options keeps the checkpoint limits. Supplying options
+// applies non-zero fields to the current host defaults, even for an empty set.
 type ExecutionOptions struct {
 	// ModelMaxAttempts includes the first request; zero defaults to three, one disables retry.
-	ModelMaxAttempts int           `json:"model_max_attempts,omitempty"`
-	MaxSteps         int           `json:"max_steps,omitempty"`
-	MaxConcurrency   int           `json:"max_concurrency,omitempty"`
-	ModelTimeout     time.Duration `json:"model_timeout,omitempty"`
-	ToolTimeout      time.Duration `json:"tool_timeout,omitempty"`
+	ModelMaxAttempts int `json:"model_max_attempts,omitempty"`
+	// MaxSteps limits each run or resume. A resolved zero allows unlimited steps.
+	MaxSteps       int           `json:"max_steps,omitempty"`
+	MaxConcurrency int           `json:"max_concurrency,omitempty"`
+	ModelTimeout   time.Duration `json:"model_timeout,omitempty"`
+	ToolTimeout    time.Duration `json:"tool_timeout,omitempty"`
 	// TokenBudget caps total input and output tokens across the whole execution.
 	// Zero means unlimited when effective; task overrides inherit the host
 	// default at zero. Recovery may raise or replace this absolute total cap.

@@ -390,3 +390,69 @@ func TestTaskBudgetReasonPersistsAndRecoveryCanRaiseLimit(t *testing.T) {
 		t.Fatalf("completed result = %#v, error=%v", completed, err)
 	}
 }
+
+func TestRecoveryExecutionSettings(t *testing.T) {
+	original := ExecutionOptions{MaxSteps: 1, MaxConcurrency: 2, ModelMaxAttempts: 2, ModelTimeout: 10 * time.Second, ToolTimeout: 20 * time.Second, TokenBudget: 400000}
+	defaults := ExecutionOptions{MaxSteps: 1, MaxConcurrency: 3, ModelMaxAttempts: 4, ModelTimeout: 15 * time.Second, ToolTimeout: 25 * time.Second, TokenBudget: 500000}
+	partial := defaults
+	partial.MaxConcurrency = 5
+	for _, tc := range []struct {
+		name    string
+		options []ExecutionOptions
+		want    ExecutionOptions
+	}{
+		{"omitted", nil, original},
+		{"empty", []ExecutionOptions{{}}, defaults},
+		{"partial", []ExecutionOptions{{MaxConcurrency: 5}}, partial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			config := runtimeTestConfig(t.TempDir(), t.TempDir(), &executionBudgetProvider{})
+			config.Execution = defaults
+			client, err := newTestCore(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close(context.Background())
+			saved, err := client.CreateSession(ctx, json.RawMessage("null"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := mustSettingsTaskInput(t, "check recovery")
+			if _, err = client.RunTask(ctx, TaskRequest{SessionID: saved.ID, Input: input, Execution: original}); !errors.Is(err, ErrTaskPaused) {
+				t.Fatal(err)
+			}
+			if _, err = client.ResumeTask(ctx, saved.ID, tc.options...); !errors.Is(err, ErrTaskPaused) {
+				t.Fatalf("resume: %v", err)
+			}
+			if err := client.queue.wait(ctx); err != nil {
+				t.Fatal(err)
+			}
+			fork, err := client.ForkPausedTask(ctx, saved.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{saved.ID, fork.ID} {
+				cp, err := client.checkpoints.Load(ctx, client.checkpoints.CheckpointID(id))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := ExecutionOptions(cp.State.Execution); got != tc.want {
+					t.Fatalf("%s settings=%+v want %+v", id, got, tc.want)
+				}
+			}
+			if err := client.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			config.Execution = ExecutionOptions{TokenBudget: 1}
+			reopened, err := newTestCore(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close(context.Background())
+			if _, err = reopened.ResumeTask(ctx, saved.ID); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

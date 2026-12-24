@@ -147,7 +147,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			ReserveOutputTokens: effective.ReserveOutputTokens, AutoCompact: effective.AutoCompact,
 			AutoCompactThreshold:   effective.AutoCompactThreshold,
 			LastInputTokens:        latestLeadInputTokens(saved.UsageRequests, profile.Provider, settings.ModelProfile),
-			Execution:              agentExecutionOptions(mergeExecutionOptions(snap.executionDefaults, request.executionOptions)),
+			Execution:              agentExecutionOptions(request.executionOptions),
 			PermissionOverride:     request.permissionOverride,
 			Extensions:             turnExtensions,
 			NoInteractiveDecisions: request.noInteractiveDecisions,

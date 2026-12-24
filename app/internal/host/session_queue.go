@@ -152,7 +152,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	}
 	stored := storedTurnRequest{
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
-		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: request.Execution,
+		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: mergeExecutionOptions(snap.executionDefaults, request.Execution),
 		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText), SteerInput: mode == SteerInput,
 	}
