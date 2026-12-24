@@ -248,9 +248,15 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			m.addSystemEntry("Failed to connect to runtime event stream: " + msg.err.Error())
 			return m, m.reconnectRuntimeEventStream()
 		}
-		m.run.streamReconnects = 0
-		m.applyDraft(msg.draft)
-		if msg.draft != nil {
+		if msg.view != nil {
+			if m.run.streamOffline {
+				m.run.resetStream()
+				m.resetStreamReveal()
+				m.run.spinnerTools = nil
+				m.applySessionView(*msg.view)
+			} else {
+				m.applyDraft(msg.view.Draft)
+			}
 			m.refreshViewportContent()
 		}
 		cmds := []tea.Cmd{nextRuntimeEvent(m.sessionID, msg.generation, msg.events)}
@@ -300,7 +306,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		if !m.run.restoringSession && (m.view.transcriptDirty || m.view.cachedDirty || m.view.liveDirty) {
 			m.updateLayout()
 		}
-		cmds = append(cmds, nextRuntimeEvent(m.sessionID, msg.generation, msg.events))
+		if m.matchesSubscription(msg.generation) && msg.events != nil {
+			cmds = append(cmds, nextRuntimeEvent(m.sessionID, msg.generation, msg.events))
+		}
 		return m, tea.Batch(cmds...)
 
 	case runtimeRestoreSettledMsg:

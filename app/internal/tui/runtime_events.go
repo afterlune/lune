@@ -111,6 +111,12 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.run.noteRestoreProgress()
 	}
 	if event.Kind == core.EventRuntimeReplayComplete {
+		m.run.streamReconnects = 0
+		if m.run.streamOffline {
+			m.run.streamOffline = false
+			m.checkPendingState(context.Background())
+			m.updateLayout()
+		}
 		if m.run.restoringSession {
 			m.finishSessionRestore()
 		}
@@ -752,10 +758,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.updateLayout()
 
 	case core.EventRuntimeStreamFailed:
-		m.run.thinking = false
-		m.run.running = false
-		m.run.spinnerTools = nil
-		m.run.taskActivity = ""
 		if event.Err != "" {
 			m.addSystemEntry("Runtime stream error: " + event.Err)
 		}

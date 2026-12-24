@@ -225,6 +225,9 @@ conversations.
 ### Joining a live session
 
 Subscribe with `fromNow: true` before loading `session.view`. Buffer notifications until the view is installed.
+A subscription is ready after both a complete view and `runtime_replay_complete`. An unexpected
+end sends `runtime_stream_failed` while the connection may remain open. Retire that subscription ID,
+subscribe again with a new ID, and reload the view. Do not resubmit turns or approval decisions.
 Skip durable events through the first page's cursor. For main reply text, apply only consecutive
 `sequence` values for the same `streamId`, starting after the draft's sequence. Reload the view on a gap.
 A draft is local to the running process. A truncated draft is a preview. Timeline entries with the

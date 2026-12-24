@@ -139,7 +139,7 @@ func (m *tuiModel) selectSession(target resume.Target) (tea.Model, tea.Cmd) {
 	}
 	m.modals.close()
 	if m.client != nil {
-		if m.taskBusy() {
+		if m.taskBusy() && (!m.run.streamOffline || target.Workspace != "" && target.Workspace != m.workspace) {
 			m.addSystemEntry("Cannot switch sessions while a task is running.")
 			return m, nil
 		}

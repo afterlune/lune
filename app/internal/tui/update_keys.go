@@ -37,6 +37,17 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case modalDiff:
 		return m.handleDiffModalKeyPress(msg, keyStr)
 	}
+	if m.run.streamOffline {
+		switch keyStr {
+		case "ctrl+r":
+			m.run.streamReconnects = 0
+			return m, m.startRuntimeEventSubscription(false)
+		case "ctrl+s":
+			return m.openSessionsModal()
+		case "ctrl+l", "enter", "tab", "shift+tab":
+			return m, nil
+		}
+	}
 	if m.activeCardKind() == cardOrchestrator {
 		return m.handleOrchestratorKey(keyStr)
 	}

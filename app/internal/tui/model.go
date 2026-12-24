@@ -352,7 +352,7 @@ const (
 // Both model_view.go rendering and update_keys.go key dispatch MUST read this method
 // to guarantee that what is displayed on screen is identical to what receives keyboard events.
 func (m *tuiModel) activeCardKind() interactiveCardKind {
-	if m == nil {
+	if m == nil || m.run.streamOffline {
 		return cardNone
 	}
 	switch {

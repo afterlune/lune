@@ -628,13 +628,20 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 	var params struct {
 		SessionID      string `json:"sessionId"`
 		SubscriptionID string `json:"subscriptionId"`
-		AfterCursor    int64  `json:"afterCursor"`
+		AfterCursor    *int64 `json:"afterCursor"`
 		FromNow        bool   `json:"fromNow"`
 	}
 	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
 	}
-	if params.SubscriptionID == "" || len(params.SubscriptionID) > 128 || params.AfterCursor < 0 {
+	var cursor int64
+	if params.AfterCursor != nil {
+		if params.FromNow {
+			return nil, &rpcError{Code: -32602, Message: "specify either afterCursor or fromNow"}
+		}
+		cursor = *params.AfterCursor
+	}
+	if params.SubscriptionID == "" || len(params.SubscriptionID) > 128 || cursor < 0 {
 		return nil, &rpcError{Code: -32602, Message: "subscriptionId (up to 128 characters) and a non-negative afterCursor are required"}
 	}
 	c.mu.Lock()
@@ -654,11 +661,11 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 			return nil, applicationError(err)
 		}
 		if len(recent) > 0 {
-			params.AfterCursor = recent[0].Cursor
+			cursor = recent[0].Cursor
 		}
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
-	events, err := runtime.SubscribeEventsWithReplayComplete(ctx, params.AfterCursor)
+	events, err := runtime.SubscribeEventsWithReplayComplete(ctx, cursor)
 	if err != nil {
 		cancel()
 		_ = runtime.Close(context.Background())
@@ -688,12 +695,8 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 		case <-ctx.Done():
 			return
 		}
-		for event := range events {
-			if err := c.notify("runtime.event", map[string]any{"subscriptionId": params.SubscriptionID, "event": event}); err != nil {
-				cancel()
-				break
-			}
-		}
+		c.forwardEvents(ctx, params.SubscriptionID, params.SessionID, events)
+		cancel()
 		c.mu.Lock()
 		if c.subscriptions[params.SubscriptionID] == sub {
 			delete(c.subscriptions, params.SubscriptionID)
@@ -704,6 +707,27 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 		result: map[string]string{"subscriptionId": params.SubscriptionID},
 		ready:  sub.ready,
 	}, nil
+}
+
+// A closed session stream need not close its transport. Notify the subscriber
+// once on an unexpected end, including a Core failure followed by EOF.
+func (c *connection) forwardEvents(ctx context.Context, id, sessionID string, events <-chan core.Event) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-events:
+			if ctx.Err() != nil {
+				return
+			}
+			if !ok {
+				event = core.Event{Kind: core.EventRuntimeStreamFailed, SessionID: sessionID}
+			}
+			if err := c.notify("runtime.event", map[string]any{"subscriptionId": id, "event": event}); err != nil || event.Kind == core.EventRuntimeStreamFailed {
+				return
+			}
+		}
+	}
 }
 
 func (c *connection) unsubscribe(id string) bool {

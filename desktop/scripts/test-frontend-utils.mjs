@@ -446,3 +446,119 @@ test('draft snapshot, duplicate delivery and sequence gaps converge by stream id
   s.dropCommitted(new Set(['request:2']))
   assert.equal(s.getSnapshot().text, '')
 })
+
+import { SessionSubscription } from '../src/renderer/session-subscription.ts'
+
+function fakeSession(load) {
+  const ids = [], statuses = [], events = [], views = [], removed = []
+  const client = { request: async (method, params) => {
+    if (method === 'runtime.subscribe') ids.push(params.subscriptionId)
+    else if (method === 'runtime.unsubscribe') removed.push(params.subscriptionId)
+    else if (method === 'session.view') return load(params)
+    else assert.fail(method)
+  } }
+  const sub = new SessionSubscription(client, 'one', {
+    commands: () => false,
+    status: status => statuses.push(status),
+    view: view => views.push(view),
+    event: event => events.push(event),
+  })
+  return { sub, ids, statuses, views, events, removed }
+}
+const settle = () => new Promise(resolve => setImmediate(resolve))
+const fixtureView = { session: { id: 'one' }, state: { task: { status: 'idle' } }, revision: 'v', entries: [], cursor: 5, done: true, nextOffset: 0 }
+
+test('subscription drops stale frames, coalesces refreshes and recovers once per failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let release, loads = 0
+  const { sub, ids, statuses, views, events, removed } = fakeSession(() => {
+    loads++
+    if (loads === 1) return new Promise(resolve => { release = resolve })
+    return { ...fixtureView, cursor: 8 }
+  })
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  const first = ids[0]
+  sub.receive(first, { kind: 'usage', cursor: 5 })
+  sub.receive(first, { kind: 'usage', cursor: 6 })
+  sub.receive(first, { kind: 'runtime_replay_complete' })
+  release(fixtureView)
+  await settle()
+  assert.deepEqual(events.map(e => e.cursor), [6])
+  assert.equal(statuses.at(-1), 'ready')
+  await Promise.all([sub.refresh(), sub.refresh(), sub.refresh()])
+  assert.equal(loads, 3)
+  sub.receive(first, { kind: 'runtime_stream_failed' })
+  sub.receive(first, { kind: 'runtime_stream_failed' })
+  assert.deepEqual(removed, [first])
+  t.mock.timers.tick(250)
+  await settle()
+  assert.equal(ids.length, 2)
+  sub.receive(first, { kind: 'usage', cursor: 10 })
+  sub.receive(ids[1], { kind: 'runtime_replay_complete' })
+  assert.equal(events.length, 1)
+  assert.equal(views.length, 4)
+  assert.equal(statuses.at(-1), 'ready')
+})
+
+test('a failed stream cannot retry indefinitely or publish a late snapshot', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let release
+  const { sub, ids, views, statuses } = fakeSession(() => new Promise(resolve => { release = resolve }))
+  sub.start()
+  await settle()
+  for (const delay of [250, 500, 1000, 10000]) {
+    sub.receive(ids.at(-1), { kind: 'runtime_stream_failed' })
+    release(fixtureView)
+    t.mock.timers.tick(delay)
+    await settle()
+  }
+  assert.equal(ids.length, 4)
+  assert.equal(views.length, 0)
+  assert.equal(statuses.at(-1), 'lost')
+  sub.start()
+  await settle()
+  assert.equal(ids.length, 5)
+  sub.close()
+  release(fixtureView)
+  await settle()
+  assert.equal(views.length, 0)
+})
+
+test('startup backlog overflow takes another snapshot before publishing', async t => {
+  let release, loads = 0
+  const { sub, ids, views, events } = fakeSession(() => ++loads === 1
+    ? new Promise(resolve => { release = resolve }) : { ...fixtureView, cursor: 4096 })
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  for (let cursor = 1; cursor <= 4096; cursor++) sub.receive(ids[0], { kind: 'usage', cursor })
+  release(fixtureView)
+  await settle()
+  assert.equal(loads, 2)
+  assert.deepEqual(views.map(v => v.cursor), [4096])
+  assert.equal(events.length, 0)
+})
+
+test('a refresh cannot overwrite a newer event, and closing cancels a scheduled retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let release, loads = 0
+  const { sub, ids, views, statuses } = fakeSession(() => {
+    if (++loads === 2) return new Promise(resolve => { release = resolve })
+    return { ...fixtureView, cursor: loads === 1 ? 5 : 8 }
+  })
+  sub.start()
+  await settle()
+  assert.equal(statuses.at(-1), 'syncing')
+  sub.receive(ids[0], { kind: 'runtime_replay_complete' })
+  const refresh = sub.refresh()
+  sub.receive(ids[0], { kind: 'usage', cursor: 7 })
+  release(fixtureView)
+  await refresh
+  assert.deepEqual(views.map(v => v.cursor), [5, 8])
+  sub.receive(ids[0], { kind: 'runtime_stream_failed' })
+  sub.close()
+  t.mock.timers.tick(10000)
+  assert.equal(ids.length, 1)
+})

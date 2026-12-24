@@ -77,6 +77,9 @@ func TestDesktopSessionActions(t *testing.T) {
 	if reply := first.call(t, "session.delete", map[string]any{"sessionId": paged.ID}); reply.Error != nil {
 		t.Fatal(reply.Error)
 	}
+	if reply := first.call(t, "runtime.subscribe", map[string]any{"sessionId": id, "subscriptionId": "ambiguous", "fromNow": true, "afterCursor": 1}); reply.Error == nil {
+		t.Fatal("accepted both fromNow and afterCursor")
+	}
 	var source map[string]any
 	decodeResult(t, first.call(t, "session.setArchived", map[string]any{"sessionId": id, "archived": true}), &source)
 	var results []sessionSummary
@@ -733,4 +736,30 @@ func TestRecoverExecutionPresence(t *testing.T) {
 	wait(core.TaskPaused)
 	decodeResult(t, client.call(t, "turn.recover", map[string]any{"sessionId": session.ID, "execution": core.ExecutionOptions{}}), &sub)
 	wait(core.TaskCompleted)
+}
+
+func TestSubscribeSignalsUnexpectedCloseExactlyOnce(t *testing.T) {
+	for _, mode := range []string{"failure", "eof", "unsubscribe"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			c := connection{ctx: t.Context(), sendQueue: make(chan []byte, 3)}
+			events := make(chan core.Event, 1)
+			if mode == "failure" {
+				events <- core.Event{Kind: core.EventRuntimeStreamFailed, SessionID: "s"}
+			}
+			if mode == "unsubscribe" {
+				cancel()
+			}
+			close(events)
+			c.forwardEvents(ctx, "sub", "s", events)
+			if mode == "unsubscribe" {
+				if len(c.sendQueue) != 0 {
+					t.Fatal("cancellation reported as loss")
+				}
+			} else if len(c.sendQueue) != 1 || !strings.Contains(string(<-c.sendQueue), "runtime_stream_failed") {
+				t.Fatal("expected one failure")
+			}
+		})
+	}
 }

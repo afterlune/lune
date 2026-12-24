@@ -106,7 +106,7 @@ func (m *tuiModel) cancelActivePlanReview() (tea.Model, tea.Cmd) {
 
 func (m *tuiModel) resolveActiveApproval() (tea.Model, tea.Cmd) {
 	appr := m.activeApproval
-	if appr == nil {
+	if m.run.streamOffline || appr == nil {
 		return m, nil
 	}
 	var approvalDecision publictool.ApprovalDecision
@@ -188,7 +188,7 @@ func (m *tuiModel) finishApprovalResolution(msg approvalResolvedMsg) tea.Cmd {
 // decision; a rejection must show the card, otherwise the task would stay paused
 // with nothing on screen.
 func (m *tuiModel) approveWithoutCard(request core.ApprovalRequest) bool {
-	if request.RequireExplicitConfirmation {
+	if m.run.streamOffline || request.RequireExplicitConfirmation {
 		return false
 	}
 	if m.activePermission() != core.PermissionFullAccess || m.runtime == nil || request.ID == "" {

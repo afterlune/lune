@@ -46,6 +46,7 @@ type runState struct {
 	countedUsage     map[usageRequest]struct{}
 	// streamReconnects counts the failed reconnects of the current stream.
 	streamReconnects int
+	streamOffline    bool
 
 	awaitingTurns         map[string]uint64
 	waitGeneration        uint64

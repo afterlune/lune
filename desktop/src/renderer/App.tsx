@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { loadSessionView, SessionSubscription, type StreamStatus, type ViewPage } from './session-subscription'
 import { AnswerScroll } from './answer-scroll'
 import { createDesktopSettingsAPI, createRemoteOnlySettingsAPI } from './settings-api'
 import { formatCapacity, SettingsModal, type SettingsTab } from './settings-modal'
@@ -39,7 +40,7 @@ import {
   type Activity, type CommandInfo, type HarnessTab, type HistoryAttachment, type HistoryMessage, type LiveAgentRun,
   type LiveToolStep, type ModelFailure, type ModelOption, type OptimisticMessage, type Pending,
   type ReviewContext, type RuntimeEvent, type RuntimeState, type SessionSummary, type TaskDiagnosisContext, type TimelineEntry,
-  type UserQuestionDraft, type ViewEntry, type AnswerDraft,
+  type UserQuestionDraft,
 } from './harness-types'
 import {
   Archive, ArrowDown, ArrowUp, ArrowUpRight, Camera, Check, ChevronDown, CircleHelp, Code2,
@@ -91,39 +92,6 @@ function effortDisplayInfo(raw: string): { idx: number; label: string; bars: num
     case 'minimal': return { idx: 1, label: 'Minimal', bars: 1, isMax: false }
     case 'xhigh': return { idx: 3, label: 'XHigh', bars: 3, isMax: false }
     default: return { idx: 0, label: 'Auto', bars: 0, isMax: false }
-  }
-}
-
-interface ViewPage {
-  session: SessionSummary
-  state: RuntimeState
-  pending?: Pending[]
-  cursor: number
-  revision: string
-  draft?: AnswerDraft
-  goal?: RuntimeState['goal']
-  lastResult?: { executionId: string; status: string }
-  entries: ViewEntry[]
-  nextOffset: number
-  done: boolean
-}
-
-async function loadSessionView(client: RuntimeClient, sessionId: string): Promise<ViewPage> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const first = await client.request<ViewPage>('session.view', { sessionId })
-      let page = first
-      const entries = [...first.entries]
-      while (!page.done) {
-        const offset = page.nextOffset
-        page = await client.request<ViewPage>('session.view', { sessionId, offset, revision: first.revision })
-        if (page.revision !== first.revision || page.nextOffset <= offset) throw new Error('Invalid session view page.')
-        entries.push(...page.entries)
-      }
-      return { ...first, entries }
-    } catch (error) {
-      if (attempt >= 2 || !errorMessage(error).includes('session view changed while loading')) throw error
-    }
   }
 }
 
@@ -435,9 +403,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const reconnectTimer = useRef<number | null>(null)
   const reconnectCount = useRef(0)
   const startConnection = useRef<(options: RuntimeConnection, retry?: boolean) => Promise<void>>(async () => {})
-  const subscriptionRef = useRef('')
-  const eventCursor = useRef(0)
-  const eventHandler = useRef<(event: RuntimeEvent) => void>(() => {})
+  const displayedSession = useRef('')
+  const subscriptionRef = useRef<SessionSubscription | null>(null)
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>('syncing')
   const componentActive = useRef(true)
   const initializedClient = useRef<RuntimeClient | null>(null)
   const initializingClient = useRef<RuntimeClient | null>(null)
@@ -560,7 +528,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       subagentStreamRafRef.current = null
     }
   }, [])
-  const sessionRefreshSequence = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const messagesScrollRef = useRef<HTMLDivElement | null>(null)
   const conversationColumnRef = useRef<HTMLDivElement | null>(null)
@@ -806,7 +773,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       )
       if (previousClient) {
         clientRef.current = null
-        subscriptionRef.current = ''
+        subscriptionRef.current?.close()
         setClient(null)
         await previousClient.close().catch(() => undefined)
       }
@@ -1018,7 +985,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     autoReconnect.current = false
     if (reconnectTimer.current !== null) window.clearTimeout(reconnectTimer.current)
     reconnectTimer.current = null
-    subscriptionRef.current = ''
+    subscriptionRef.current?.close()
     const active = clientRef.current
     clientRef.current = null
     setClient(null)
@@ -1077,7 +1044,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     return client.onNotification((notification) => {
       if (notification.method === 'runtime.connectionClosed') {
         clientRef.current = null
-        subscriptionRef.current = ''
+        subscriptionRef.current?.close()
         setClient(null)
         if (autoReconnect.current) scheduleReconnect()
         else setConnectionStatus('offline')
@@ -1085,25 +1052,17 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       if (notification.method !== 'runtime.event') return
       const params = object(notification.params)
-      if (params.subscriptionId !== subscriptionRef.current) return
-      eventHandler.current(object(params.event) as unknown as RuntimeEvent)
+      subscriptionRef.current?.receive(String(params.subscriptionId), object(params.event) as unknown as RuntimeEvent)
     })
   }, [client, scheduleReconnect])
 
   const refreshSessionData = useCallback(async (targetClient: RuntimeClient, sessionId: string) => {
-    const sequence = ++sessionRefreshSequence.current
-    const canCommands = capabilitiesRef.current.includes('command.control')
-    let [view, nextCommands] = await Promise.all([
-      loadSessionView(targetClient, sessionId),
-      canCommands ? targetClient.request<CommandInfo[]>('command.list', { sessionId }).catch(() => []) : Promise.resolve([]),
-    ])
-    const isCurrent = () => clientRef.current === targetClient && activeSessionIdRef.current === sessionId && sequence === sessionRefreshSequence.current
-    if (!isCurrent()) return
-    // A durable event can land while the transcript is being paged.
-    if (view.cursor < eventCursor.current) {
-      view = await loadSessionView(targetClient, sessionId)
-      if (!isCurrent() || view.cursor < eventCursor.current) return
-    }
+    const sub = subscriptionRef.current
+    if (sub?.client === targetClient && sub.sessionId === sessionId) await sub.refresh()
+  }, [])
+
+  const applySessionView = useCallback((sessionId: string, view: ViewPage, nextCommands: CommandInfo[]) => {
+    displayedSession.current = sessionId
     const { session: summary, pending: nextPending } = view
     const entries = buildTimeline(view.entries)
     const messages = timelineMessages(entries)
@@ -1111,7 +1070,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     const running = normalized.task.status === 'running'
     const capturedMap = readCapturedReasoning(sessionId)
     let capturedMapChanged = false
-    const finished = finishingExecution.current
+    const finished = finishingExecution.current ?? (!running ? streamingExecution.current : undefined)
+    if (running && streamingExecution.current && streamingExecution.current !== normalized.task.executionId) {
+      streamStore.clear()
+      setLiveAgents([])
+      setLiveTools([])
+      reasoningStartTsRef.current = 0
+    }
     committedStreams.current = new Set(view.entries.flatMap(e => e.streamId ? [e.streamId] : []))
     if (finished || !running) {
       const reply = finished && entries.slice().reverse().find(e =>
@@ -1169,7 +1134,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       sessionsRef.current = next
       return next
     })
-    return view.cursor
   }, [reading, streamStore])
 
   const refreshModelList = useCallback((targetClient: RuntimeClient | null) => {
@@ -1301,15 +1265,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
 
   useEffect(() => {
     if (!client || !activeSessionId) return
-    let cancelled = false
-    let subscriptionId = ''
     const targetClient = client
     const sessionId = activeSessionId
     const cachedSession =
       sessionsRef.current.find((item) => item.id === sessionId) ??
       (activeSessionRef.current?.id === sessionId ? activeSessionRef.current : null)
     const preserveTranscript = Boolean(
-      managedWorkspaceRef.current && connectionRef.current && activeSessionIdRef.current === sessionId && cachedSession,
+      managedWorkspaceRef.current && connectionRef.current && displayedSession.current === sessionId && cachedSession,
     )
     activeSessionRef.current = cachedSession
     setActiveSession(cachedSession)
@@ -1339,36 +1301,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setActivity([])
       setSlashNotice('')
     }
-    eventCursor.current = 0
     committedStreams.current.clear()
-    let buffered: RuntimeEvent[] | undefined = []
-    let refreshing = false
-    let refreshPending = false
-    const refreshAll = async () => {
-      refreshPending = true
-      if (refreshing) return
-      refreshing = true
-      try {
-        while (refreshPending && !cancelled) {
-          refreshPending = false
-          await refreshSessionData(targetClient, sessionId)
-        }
-      } catch (error) {
-        if (!cancelled) setActionError(errorMessage(error))
-      } finally {
-        refreshing = false
-      }
-    }
-    eventHandler.current = (event) => {
-      if (cancelled) return
-      if (buffered) {
-        buffered.push(event)
-        return
-      }
-      if (event.cursor) {
-        if (event.cursor <= eventCursor.current) return
-        eventCursor.current = event.cursor
-      }
+    const refreshAll = () => subscription.refresh()
+    const onEvent = (event: RuntimeEvent) => {
+      if (activeSessionIdRef.current !== sessionId || clientRef.current !== targetClient) return
       if (event.kind === 'task_started') {
         const text = streamStore.getSnapshot().text
         const id = streamStore.streamId
@@ -1619,33 +1555,23 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
     }
 
-    // Install the live subscriber before taking the snapshot. Its cursor
-    // covers committed events and draft sequences fence overlapping frames.
-    subscriptionId = crypto.randomUUID()
-    subscriptionRef.current = subscriptionId
-    void targetClient.request('runtime.subscribe', { sessionId, subscriptionId, fromNow: true }).then(async () => {
-      if (cancelled) return
-      const cursor = await refreshSessionData(targetClient, sessionId)
-      if (cancelled) return
-      if (cursor !== undefined) eventCursor.current = cursor
-      const backlog = buffered ?? []
-      buffered = undefined
-      for (const event of backlog) eventHandler.current(event)
-    }).catch((error: unknown) => {
-      if (!cancelled) {
-        buffered = undefined
-        setActionError(errorMessage(error))
-      }
+    const subscription = new SessionSubscription(targetClient, sessionId, {
+      commands: () => capabilitiesRef.current.includes('command.control'),
+      status: setStreamStatus,
+      view: (view, nextCommands) => {
+        if (clientRef.current === targetClient && activeSessionIdRef.current === sessionId) {
+          applySessionView(sessionId, view, nextCommands)
+        }
+      },
+      event: onEvent,
     })
-
+    subscriptionRef.current = subscription
+    subscription.start()
     return () => {
-      cancelled = true
-      if (subscriptionId) {
-        if (subscriptionRef.current === subscriptionId) subscriptionRef.current = ''
-        void targetClient.request('runtime.unsubscribe', { subscriptionId }).catch(() => undefined)
-      }
+      subscription.close()
+      if (subscriptionRef.current === subscription) subscriptionRef.current = null
     }
-  }, [client, activeSessionId, connection, refreshSessionData, reading])
+  }, [client, activeSessionId, connection, applySessionView, reading, refreshModelList, streamStore])
 
   const stopScrollRaf = useCallback(() => {
     if (scrollRafRef.current !== null) {
@@ -1858,7 +1784,16 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     void createSession()
   })
 
+  const streamBlocked = streamStatus !== 'ready' || subscriptionRef.current?.sessionId !== activeSessionId
+  const requireLiveSession = () => {
+    const sub = subscriptionRef.current
+    if (!sub?.ready || sub.sessionId !== activeSessionId || sub.client !== client) {
+      throw new Error(t('The connection was interrupted. Reconnect to continue.'))
+    }
+  }
+
   const sendMessage = async (steer = false, options?: { textOverride?: string; forcePlanMode?: boolean; restoreDraftOnError?: string }) => {
+    if (streamBlocked) return
     let text = (options?.textOverride !== undefined ? options.textOverride : draft).trim()
     let forcePlan = Boolean(options?.forcePlanMode)
     let steerMode = steer
@@ -1926,6 +1861,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           } catch { /* session titles are cosmetic; do not block a turn */ }
         }
       }
+      requireLiveSession()
       const submitted = await client.request<{ executionId: string }>('turn.submit', { sessionId: activeSessionId, submissionId, input: text, mode: submissionMode,
         ...(sessionModelMissing && selectedModel ? { model: selectedModel } : {}),
         ...(plan ? { planMode: true } : {}),
@@ -1944,6 +1880,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const rewindAndSubmit = async (turns: number, nextText: string, historyAttachments: HistoryAttachment[] = [], confirmBusyWork = false) => {
+    if (streamBlocked) return
     const trimmed = nextText.trim()
     const targetSessionId = activeSessionId
     if (!client || !activeSession?.id || !targetSessionId || working || connectionStatus !== 'connected' || !has('session.rewind')) return
@@ -2046,6 +1983,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
 
       const preview = await client.request<{ removed: number; digest: string }>('session.rewindPreview', { sessionId: targetSessionId, turns })
+      requireLiveSession()
       if (!preview.digest || preview.removed === 0) throw new Error('Nothing to rewind.')
       streamingExecution.current = undefined
       finishingExecution.current = undefined
@@ -2114,6 +2052,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const resumeRun = async () => {
+    if (streamBlocked) return
     if (!client || !activeSessionId) return
     setWorking(true)
     try {
@@ -2124,6 +2063,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const discardPaused = async () => {
+    if (streamBlocked) return
     if (!client || !activeSessionId) return
     setWorking(true)
     try {
@@ -2385,6 +2325,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const applyTaskDiagnosis = async () => {
+    if (streamBlocked) return
     const target = diagnosisContext
     if (!client || !target || target.diagnosisSessionId !== activeSessionId) throw new Error('Open a task diagnosis session before handing off its next steps.')
     await sessionAction(async () => {
@@ -2399,6 +2340,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       const sourceRuntime = normalizeRuntimeState(await client.request<RuntimeState>('runtime.state', { sessionId: target.sourceSessionId }))
       if (sourceRuntime.task.status === 'paused') throw new Error(t('Resume the source task before sending it diagnosis next steps.'))
       const mode = runtimeHasPendingWork(sourceRuntime) ? 'queue_input' : 'start_if_idle'
+      requireLiveSession()
       await client.request('turn.submit', {
         sessionId: target.sourceSessionId,
         submissionId: crypto.randomUUID(),
@@ -2411,6 +2353,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }
 
   const applyReviewFindings = async () => {
+    if (streamBlocked) return
     const target = reviewContext
     if (!client || !target || target.reviewSessionId !== activeSessionId) throw new Error('Open a review session before handing off findings.')
     await sessionAction(async () => {
@@ -2426,6 +2369,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       const sourceRuntime = normalizeRuntimeState(await client.request<RuntimeState>('runtime.state', { sessionId: target.sourceSessionId }))
       if (sourceRuntime.task.status === 'paused') throw new Error(t('Resume the source task before sending it review findings.'))
       const mode = runtimeHasPendingWork(sourceRuntime) ? 'queue_input' : 'start_if_idle'
+      requireLiveSession()
       await client.request('turn.submit', {
         sessionId: target.sourceSessionId,
         submissionId: crypto.randomUUID(),
@@ -2556,6 +2500,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   })
 
   const replaceQueued = (executionId: string, nextText: string) => void sessionAction(async () => {
+    if (streamBlocked) return
     const trimmed = nextText.trim()
     if (!client || !activeSessionId || !trimmed) return
     const result = await client.request<{ submission?: { executionId?: string }; cancelledExecutionIds?: string[] }>('turn.replaceQueued', {
@@ -2593,6 +2538,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [client, activeSessionId])
 
   const implementPlan = (sourceExecutionId: string, planModeChoice: 'same_context' | 'new_context') => void sessionAction(async () => {
+    if (streamBlocked) return
     if (!client || !activeSessionId) return
     const result = await client.request<{ sessionId: string }>('turn.implementPlan', {
       sessionId: activeSessionId,
@@ -2944,6 +2890,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   })
 
   const resolvePending = async (method: string, params: unknown) => {
+    if (streamBlocked) return
     if (!client) return
     setWorking(true)
     setActionError('')
@@ -4066,6 +4013,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           </button>
         </div>
       )}
+      {connectionStatus === 'connected' && activeSessionId && streamBlocked && (
+        <div className={bannerStatus} role={streamStatus === 'lost' ? 'alert' : 'status'}>
+          {streamStatus === 'lost' ? <>
+            {t('The connection was interrupted. Reconnect to continue.')}
+            <button type="button" className={btnSecondary} onClick={() => subscriptionRef.current?.start()}>{t('Reconnect')}</button>
+          </> : t('Reconnecting')}
+        </div>
+      )}
       {connectionStatus !== 'connected' && (
         <div
           className="reconnect-banner mb-2 flex items-center gap-2 rounded-[10px] border border-line bg-subtle px-3 py-2 text-[12.5px] text-ink-secondary"
@@ -4197,7 +4152,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                         }}
                       />
                       <button type="button" className={cn(btnPlain, 'min-h-[26px] text-[12px]')} disabled={working} onClick={() => { setEditingQueueExecId(''); setQueueEditDraft('') }}>{t('Cancel')}</button>
-                      <button type="submit" className={cn(btnPrimaryCompact, 'min-h-[26px] px-2.5 text-[12px]')} disabled={working || !queueEditDraft.trim()}>{t('Save')}</button>
+                      <button type="submit" className={cn(btnPrimaryCompact, 'min-h-[26px] px-2.5 text-[12px]')} disabled={streamBlocked || working || !queueEditDraft.trim()}>{t('Save')}</button>
                     </form>
                   ) : (
                     <>
@@ -4538,7 +4493,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               <button
                 type="button"
                 className={composerPillCls}
-                disabled={working || configReloadPending || (!draft.trim() && !attachments.length) || connectionStatus !== 'connected'}
+                disabled={streamBlocked || working || configReloadPending || (!draft.trim() && !attachments.length) || connectionStatus !== 'connected'}
                 onClick={() => void sendMessage(true)}
               >
                 <CornerDownRight size={14} aria-hidden="true" /><span>{t('Add to running task')}</span>
@@ -4559,7 +4514,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             <button
               type="button"
               className="send-button inline-grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-focal text-focal-fg transition-[background,opacity,transform] duration-120 hover:not-disabled:bg-focal-hover active:not-disabled:scale-[0.94] disabled:cursor-default disabled:opacity-35"
-              disabled={!activeSession || (!draft.trim() && !attachments.length) || working || configReloadPending || connectionStatus !== 'connected'}
+              disabled={streamBlocked || !activeSession || (!draft.trim() && !attachments.length) || working || configReloadPending || connectionStatus !== 'connected'}
               onClick={() => void sendMessage()}
               aria-label={t('Send message')}
               title={t('Send message')}
@@ -4849,7 +4804,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                     canImplementPlan={has('turn.implementPlan')}
                     canRewind={has('session.rewind') && has('turn.replaceHistory')}
                     sessionBusy={sessionBusy}
-                    working={working}
+                    working={working || streamBlocked}
                     latestExecutionId={latestExecutionId}
                     detailsExpanded={uiPreferences.timelineDetailsExpanded}
                     onImplementPlan={stableImplementPlan}
@@ -4889,9 +4844,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                         ? <p className="retry-countdown m-0 font-mono text-[12px] text-ink-muted">{t('Retry available in')} {Math.ceil((Date.parse(modelFailure.retry_not_before || '') - recoveryClock) / 1000)}s</p>
                         : <p className="retry-countdown m-0 font-mono text-[12px] text-ink-muted">{t('Retry is available now.')}</p>}
                       <div className="pending-actions flex flex-wrap items-center justify-end gap-2">
-                        <button className={btnPlainDanger} disabled={working} onClick={() => void discardPaused()}>{t('Discard')}</button>
+                        <button className={btnPlainDanger} disabled={streamBlocked || working} onClick={() => void discardPaused()}>{t('Discard')}</button>
                         <button className={btnSecondary} disabled={working} onClick={() => { setSettingsTab('models'); setSettingsOpen(true) }}>{t('Open model settings')}</button>
-                        <button className={btnPrimaryCompact} disabled={working || (Number.isFinite(Date.parse(modelFailure.retry_not_before || '')) && recoveryClock < Date.parse(modelFailure.retry_not_before || ''))} onClick={() => void resumeRun()}><RefreshCw size={14} />{t('Resume run')}</button>
+                        <button className={btnPrimaryCompact} disabled={streamBlocked || working || (Number.isFinite(Date.parse(modelFailure.retry_not_before || '')) && recoveryClock < Date.parse(modelFailure.retry_not_before || ''))} onClick={() => void resumeRun()}><RefreshCw size={14} />{t('Resume run')}</button>
                       </div>
                     </div>
                   )}
@@ -4914,21 +4869,21 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                         {item.approval.reason && <p className="pending-reason m-0 text-[13px] text-ink-secondary">{item.approval.reason}</p>}
                         <details open={!summary?.command}><summary>{t('Arguments')}</summary><pre className="json-preview m-0 max-h-[240px] overflow-auto rounded-[9px] border border-line-subtle bg-code p-3 font-mono text-[12px] leading-[1.55] text-ink-secondary">{JSON.stringify(item.approval.arguments, null, 2)}</pre></details>
                         <div className="pending-actions flex flex-wrap items-center justify-end gap-2">
-                          <button className={btnPlainDanger} disabled={working} onClick={() => void resolveApproval(item.approval!, 'deny')}>{t('Deny')}</button>
-                          <button className={btnSecondary} disabled={working} onClick={() => void resolveApproval(item.approval!, 'allow_once')}>{t('Allow once')}</button>
-                          {!item.approval.requireExplicitConfirmation && <button className={btnSecondary} disabled={working} onClick={() => void resolveApproval(item.approval!, 'allow_session')}>{item.approval.pathGrant ? t('Allow directory this session') : t('Allow same action this session')}</button>}
+                          <button className={btnPlainDanger} disabled={streamBlocked || working} onClick={() => void resolveApproval(item.approval!, 'deny')}>{t('Deny')}</button>
+                          <button className={btnSecondary} disabled={streamBlocked || working} onClick={() => void resolveApproval(item.approval!, 'allow_once')}>{t('Allow once')}</button>
+                          {!item.approval.requireExplicitConfirmation && <button className={btnSecondary} disabled={streamBlocked || working} onClick={() => void resolveApproval(item.approval!, 'allow_session')}>{item.approval.pathGrant ? t('Allow directory this session') : t('Allow same action this session')}</button>}
                         </div>
                       </>}
                       {item.userQuestion && (
                         <QuestionForm
                           request={item.userQuestion}
-                          disabled={working}
+                          disabled={streamBlocked || working}
                           canSaveDraft={has('question.draft')}
                           onSaveDraft={(draftValue) => saveQuestionDraft(item.userQuestion!, draftValue)}
                           onSubmit={(answers) => resolveQuestion(item.userQuestion!, answers)}
                         />
                       )}
-                      {item.interaction && <InteractionForm request={item.interaction} disabled={working} onSubmit={(value) => resolveInteraction(item.interaction!, value)} />}
+                      {item.interaction && <InteractionForm request={item.interaction} disabled={streamBlocked || working} onSubmit={(value) => resolveInteraction(item.interaction!, value)} />}
                       {item.toolRecovery && <>
                         <p className="pending-reason m-0 text-[13px] text-ink-secondary"><strong>{item.toolRecovery.tool}</strong> · {t('The tool outcome is unknown. Record a result to continue without running it again.')}</p>
                         <pre className="json-preview m-0 max-h-[240px] overflow-auto rounded-[9px] border border-line-subtle bg-code p-3 font-mono text-[12px] leading-[1.55] text-ink-secondary">{JSON.stringify(item.toolRecovery.arguments, null, 2)}</pre>
@@ -4937,12 +4892,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                           const output = String(new FormData(event.currentTarget).get('output') ?? '')
                           if (output.trim()) void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'resolve', output })
                         }}>
-                          <textarea name="output" required disabled={working} className="rounded-lg border border-line-subtle bg-code p-2" placeholder={t('Enter the known tool result')} />
-                          <button className={btnSecondary} type="submit" disabled={working}>{t('Record result')}</button>
+                          <textarea name="output" required disabled={streamBlocked || working} className="rounded-lg border border-line-subtle bg-code p-2" placeholder={t('Enter the known tool result')} />
+                          <button className={btnSecondary} type="submit" disabled={streamBlocked || working}>{t('Record result')}</button>
                         </form>
                         <div className="pending-actions flex flex-wrap items-center justify-end gap-2">
-                          <button className={btnSecondary} disabled={working} onClick={() => void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'skip' })}>{t('Skip')}</button>
-                          {item.toolRecovery.retryAllowed && <button className={btnPrimaryCompact} disabled={working} onClick={() => void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'retry' })}>{t('Retry tool')}</button>}
+                          <button className={btnSecondary} disabled={streamBlocked || working} onClick={() => void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'skip' })}>{t('Skip')}</button>
+                          {item.toolRecovery.retryAllowed && <button className={btnPrimaryCompact} disabled={streamBlocked || working} onClick={() => void resolvePending('toolRecovery.resolve', { sessionId: activeSessionId, invocationId: item.toolRecovery!.invocationId, decision: 'retry' })}>{t('Retry tool')}</button>}
                         </div>
                       </>}
                       {item.blocker && <p className="pending-reason m-0 text-[13px] text-ink-secondary">{item.blocker.reason}</p>}
@@ -4954,8 +4909,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                     <div className="paused-banner mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line bg-subtle p-4 text-[13px]">
                       <div className="flex flex-col"><strong className="text-ink">{t('This run is paused')}</strong><span className="text-ink-secondary">{t('Resume from its saved checkpoint, or discard it.')}</span></div>
                       <div className="flex items-center gap-2">
-                        <button className={btnPlainDanger} disabled={working} onClick={() => void discardPaused()}>{t('Discard')}</button>
-                        <button className={btnPrimaryCompact} disabled={working} onClick={() => void resumeRun()}><RefreshCw size={14} />{t('Resume run')}</button>
+                        <button className={btnPlainDanger} disabled={streamBlocked || working} onClick={() => void discardPaused()}>{t('Discard')}</button>
+                        <button className={btnPrimaryCompact} disabled={streamBlocked || working} onClick={() => void resumeRun()}><RefreshCw size={14} />{t('Resume run')}</button>
                       </div>
                     </div>
                   )}
@@ -5184,7 +5139,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             {actionError && <div className={cn('form-error mt-3', bannerError)} role="alert">{actionError}</div>}
             <div className="modal-footer mt-4 flex items-center justify-end gap-2.5 border-t border-line-subtle pt-4 text-[13px]">
               <button className={btnPlain} disabled={working} onClick={() => setEditResendConfirmation(null)}>{t('Cancel')}</button>
-              <button className={btnPrimaryDanger} disabled={working} onClick={confirmEditAndResend}>{t('Stop & Resend')}</button>
+              <button className={btnPrimaryDanger} disabled={streamBlocked || working} onClick={confirmEditAndResend}>{t('Stop & Resend')}</button>
             </div>
           </section>
         </div>

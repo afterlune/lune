@@ -303,13 +303,10 @@ func (m *tuiModel) applyPendingRequests(reqs []core.PendingRequest) {
 	}
 
 	if foundApproval != nil {
-		if !m.approveWithoutCard(*foundApproval) {
-			if m.activeApproval == nil || m.activeApproval.Request.ID != foundApproval.ID {
-				m.activeApproval = &ActiveApproval{
-					Request:  *foundApproval,
-					Selected: 0,
-				}
-			}
+		if m.approveWithoutCard(*foundApproval) {
+			m.activeApproval = nil
+		} else if m.activeApproval == nil || m.activeApproval.Request.ID != foundApproval.ID {
+			m.activeApproval = &ActiveApproval{Request: *foundApproval}
 		}
 	} else {
 		m.activeApproval = nil

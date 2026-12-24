@@ -295,7 +295,7 @@ func (m *tuiModel) filterSessions() {
 
 // switchToSession switches to the specified session runtime and refreshes TUI state.
 func (m *tuiModel) switchToSession(targetID string) (tea.Model, tea.Cmd) {
-	if m.taskBusy() {
+	if m.taskBusy() && !m.run.streamOffline {
 		m.addSystemEntry("Cannot switch sessions while a task is running. Cancel or wait for it to finish.")
 		return m, nil
 	}

@@ -137,6 +137,9 @@ func formatContextAndTokenSummary(m *tuiModel, maxWidth int) string {
 
 // renderFooter renders the bottom two-line status bar.
 func renderFooter(m *tuiModel, width int) string {
+	if m.run.streamOffline {
+		return ansi.Truncate("Ctrl+R reconnect · Ctrl+S sessions", width, "…") + "\n" + ansi.Truncate("Session updates paused · draft retained", width, "…")
+	}
 	// Right side: Permission / Plan mode
 	var rightStr string
 	if m.planMode {

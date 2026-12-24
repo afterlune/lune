@@ -257,3 +257,41 @@ func TestInteractiveCardRenderAndKeyDispatchConsistency(t *testing.T) {
 		t.Fatalf("activeCardKind() after approval resolution = %v, want cardQuestion", kind)
 	}
 }
+
+func TestSubscriptionFailureKeepsTaskAndBlocksSubmission(t *testing.T) {
+	m, _ := newApprovalTestModel(t)
+	m.finishSessionRestore()
+	m.run.subscriptionGeneration = 5
+	m.run.running = true
+	m.run.runningExecution = "known"
+	m.input.composer.SetValue("draft")
+	events := make(chan core.Event, 1)
+	events <- core.Event{Kind: core.EventRuntimeStreamFailed}
+	close(events)
+	m.Update(nextRuntimeEvent(m.sessionID, 5, events)())
+	if !m.run.running || m.run.runningExecution != "known" {
+		t.Error("subscription failure ended the task")
+	}
+	m.Update(nextRuntimeEvent(m.sessionID, 5, events)())
+	if m.run.streamReconnects != 1 {
+		t.Errorf("one failure triggered %d retries", m.run.streamReconnects)
+	}
+	m.handleKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.input.composer.Value() != "draft" || m.run.submissionsInFlight != 0 {
+		t.Fatal("offline submit consumed draft")
+	}
+}
+
+func TestStreamReadyDoesNotResetRetriesBeforeReplay(t *testing.T) {
+	m, _ := newApprovalTestModel(t)
+	m.finishSessionRestore()
+	m.run.streamReconnects = 2
+	m.Update(runtimeStreamReadyMsg{sessionID: m.sessionID, events: make(chan core.Event)})
+	if m.run.streamReconnects != 2 {
+		t.Fatal("opened but unsynchronized stream reset retries")
+	}
+	m.processRuntimeEventNoRefresh(core.Event{Kind: core.EventRuntimeReplayComplete})
+	if m.run.streamReconnects != 0 {
+		t.Fatal("synchronized stream did not clear retries")
+	}
+}

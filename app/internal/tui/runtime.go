@@ -12,7 +12,7 @@ import (
 )
 
 type runtimeStreamReadyMsg struct {
-	draft      *core.AnswerDraft
+	view       *core.SessionView
 	sessionID  string
 	generation uint64
 	events     <-chan core.Event
@@ -94,14 +94,9 @@ func (m *tuiModel) markStreamDirty() {
 	m.view.invalidateLive()
 }
 
-// openRuntimeEventStream subscribes to Core's runtime events. The first
-// subscription also asks for the replay-complete marker so a session restore can
-// settle, while a reconnect resumes after the last processed cursor instead of
-// replaying the whole journal. Tests replace it to simulate a failing stream.
+// An open channel is not yet a healthy subscription. The marker confirms
+// that reading the durable log succeeded, even when resuming at a cursor.
 var openRuntimeEventStream = func(ctx context.Context, runtime *core.SessionRuntime, cursor int64) (<-chan core.Event, error) {
-	if cursor > 0 {
-		return runtime.SubscribeEvents(ctx, cursor)
-	}
 	return runtime.SubscribeEventsWithReplayComplete(ctx, cursor)
 }
 
@@ -162,7 +157,7 @@ func (m *tuiModel) startRuntimeEventSubscription(subscribeNow bool) tea.Cmd {
 			cancel()
 			return runtimeStreamReadyMsg{sessionID: sessionID, generation: generation, err: err}
 		}
-		return runtimeStreamReadyMsg{sessionID: sessionID, generation: generation, events: buffered, draft: view.Draft}
+		return runtimeStreamReadyMsg{sessionID: sessionID, generation: generation, events: buffered, view: &view}
 	}
 	if !subscribeNow {
 		return streamCmd
@@ -185,8 +180,15 @@ func (m *tuiModel) reconnectRuntimeEventStream() tea.Cmd {
 	if m.runtime == nil {
 		return nil
 	}
+	m.run.streamOffline = true
+	// Invalidate this generation before its close message or timer can race us.
+	m.run.subscriptionGeneration++
+	if m.run.runtimeCancel != nil {
+		m.run.runtimeCancel()
+		m.run.runtimeCancel = nil
+	}
 	if m.run.streamReconnects >= maxRuntimeStreamReconnects {
-		m.addSystemEntry("The runtime event stream is lost; run `/resume <id>` to reattach to this session.")
+		m.addSystemEntry("The runtime event stream is lost. Press Ctrl+R to reconnect or Ctrl+S to switch sessions.")
 		return nil
 	}
 	delay := runtimeStreamReconnectDelay << m.run.streamReconnects
@@ -292,6 +294,9 @@ func (m *tuiModel) submitTurn(rawInput string) (tea.Model, tea.Cmd) {
 }
 
 func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.PermissionMode, planMode, expandMentions bool) (tea.Model, tea.Cmd) {
+	if m.run.streamOffline {
+		return m, nil
+	}
 	text := strings.TrimSpace(rawInput)
 	if text == "" {
 		return m, nil
