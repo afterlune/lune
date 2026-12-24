@@ -37,8 +37,7 @@ export async function loadSessionView(client: RuntimeClient, sessionId: string, 
       if (first.done && base && start === base.entries.length && !first.entries.length) {
         return { ...first, entries: base.entries }
       }
-      const entries = start && base ? base.entries.slice(0, start) : []
-      entries.push(...first.entries)
+      const entries = start && base ? base.entries.slice(0, start).concat(first.entries) : first.entries
       let page = first
       while (!page.done) {
         if (sub?.current && !sub.current()) throw new Error('Session subscription closed.')
@@ -46,7 +45,7 @@ export async function loadSessionView(client: RuntimeClient, sessionId: string, 
         page = await client.request<ViewPage>('session.view', { ...params, offset, revision: first.revision })
         if (page.revision !== first.revision) throw new Error('session view changed while loading')
         if (!page.entries.length || page.nextOffset !== offset + page.entries.length) throw new Error('Invalid session view page.')
-        entries.push(...page.entries)
+        for (const entry of page.entries) entries.push(entry)
       }
       return { ...first, entries, nextOffset: page.nextOffset, done: true }
     } catch (error) {

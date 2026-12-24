@@ -9,6 +9,8 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 )
 
+const viewPageTargetBytes = 6 << 20
+
 // The first page owns the cursor, live draft and task state. Later pages
 // extend only that exact transcript. A changing draft does not starve paging.
 type viewPage struct {
@@ -137,7 +139,10 @@ func (page *viewPage) fill(v core.SessionView, base timelineBase, requested stri
 		}
 	}
 	start := page.NextOffset
-	header, err := json.Marshal(page)
+	// Reserve enough digits for the final absolute offset before adding items.
+	headerPage := *page
+	headerPage.NextOffset = max(start, len(entries))
+	header, err := json.Marshal(&headerPage)
 	if err != nil {
 		return timelineBase{}, err
 	}
@@ -149,16 +154,21 @@ func (page *viewPage) fill(v core.SessionView, base timelineBase, requested stri
 	if page.Done {
 		return next, nil
 	}
-	for page.NextOffset < len(entries) && page.NextOffset-start < 100 {
-		data, err := json.Marshal(entries[page.NextOffset])
+	// A single large item can exceed the target, but the RPC limit is hard.
+	// Small items share one page to avoid reading the whole session per batch.
+	for page.NextOffset < len(entries) {
+		data, err := json.Marshal(&entries[page.NextOffset])
 		if err != nil {
 			return timelineBase{}, err
 		}
-		if size+len(data)+1 > max || page.NextOffset > start && size+len(data) > 6<<20 {
+		size += len(data) + 1
+		if size > max || size > viewPageTargetBytes && page.NextOffset > start {
 			break
 		}
-		size += len(data) + 1
 		page.NextOffset++
+		if size >= viewPageTargetBytes {
+			break
+		}
 	}
 	page.Done = page.NextOffset == len(entries)
 	if !page.Done && page.NextOffset == start {

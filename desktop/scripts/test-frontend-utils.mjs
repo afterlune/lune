@@ -709,6 +709,17 @@ test('delta refresh keeps unchanged history, pages the new suffix, and can delet
   sub.close()
 })
 
+test('byte-bounded pages can contain more entries than the JavaScript argument limit', async () => {
+  const many = Array.from({ length: 150000 }, (_, id) => ({ id: String(id), item: null }))
+  const client = { request: async (_, params) => params.offset
+    ? { ...fixtureView, entries: many, nextOffset: many.length + 1 }
+    : { ...fixtureView, entries: [msg('first')], nextOffset: 1, done: false } }
+  const view = await loadSessionView(client, 'one')
+  assert.equal(view.entries.length, many.length + 1)
+  assert.equal(view.entries[0].id, 'first')
+  assert.equal(view.entries.at(-1), many.at(-1))
+})
+
 test('a changing revision discards partial pages, invalid offsets never publish', async () => {
   const requests = []
   const client = { request: async (_, params) => {

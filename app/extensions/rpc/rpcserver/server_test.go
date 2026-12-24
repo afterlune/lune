@@ -123,6 +123,7 @@ func dialTestRPC(t *testing.T, serverURL, token string, cert *x509.Certificate) 
 	if err != nil {
 		t.Fatalf("dial WSS runtime: %v", err)
 	}
+	conn.SetReadLimit(MaxMessageBytes)
 	clientCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	return &testRPCClient{conn: conn, ctx: clientCtx}

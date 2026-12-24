@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/bootstrap"
@@ -44,10 +45,96 @@ func TestDeltaIncludesChangedToolLinksAndNarration(t *testing.T) {
 	check(1, 3, true)
 	v.Revision = "more"
 	v.Entries = append(v.Entries, make([]core.TimelineEntry, 101)...)
-	check(4, 100, false)
+	check(4, 101, true)
 	v.Revision = "empty"
 	v.Entries = []core.TimelineEntry{}
 	check(0, 0, true)
+}
+
+func TestViewPageByteBudget(t *testing.T) {
+	view := core.SessionView{Revision: "first", Entries: make([]core.TimelineEntry, 10000)}
+	for i := range view.Entries {
+		view.Entries[i] = core.TimelineEntry{ID: fmt.Sprint(i), Item: json.RawMessage(`{"type":"message","role":"user","content":"sample"}`)}
+	}
+	page := viewPage{Revision: view.Revision}
+	base, err := page.fill(view, timelineBase{}, "", true)
+	if err != nil || !page.Done || len(page.Entries) != len(view.Entries) || len(base.hashes) != len(view.Entries) {
+		t.Fatalf("small entries should fit in one page, got %d: %v", len(page.Entries), err)
+	}
+	view.Revision = "changed"
+	// The escaped data exceeds the page target only when combined.
+	big := core.TimelineEntry{ID: "big", Item: json.RawMessage(`"` + strings.Repeat("<", 600000) + `"`)}
+	view.Entries = append(view.Entries, big, big)
+	page = viewPage{Revision: view.Revision}
+	if _, err := page.fill(view, base, base.revision, true); err != nil || page.ReplaceFrom != 10000 || page.NextOffset != 10001 || page.Done || len(page.Entries) != 1 {
+		t.Fatalf("invalid first suffix page: start=%d end=%d done=%t err=%v", page.ReplaceFrom, page.NextOffset, page.Done, err)
+	}
+	if data, err := json.Marshal(page); err != nil || len(data) > viewPageTargetBytes {
+		t.Fatalf("encoded page size=%d, err=%v", len(data), err)
+	}
+	last := viewPage{Revision: view.Revision, NextOffset: page.NextOffset}
+	next, err := last.fill(view, base, "", true)
+	if err != nil || !last.Done || last.NextOffset != 10002 || len(last.Entries) != 1 || len(next.hashes) != 10002 {
+		t.Fatalf("invalid final suffix page: end=%d done=%t err=%v", last.NextOffset, last.Done, err)
+	}
+}
+
+func TestSessionViewLargeEntryRequiresCompleteBaseline(t *testing.T) {
+	ctx := t.Context()
+	cfg := workspaceFixtureConfig(&scriptedRPCProvider{})
+	cfg.Workspace = t.TempDir()
+	host, err := core.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close(context.Background())
+	server, err := New(host, rand.Text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := json.RawMessage(`[{"type":"message","role":"user","content":"short"},{"type":"message","role":"assistant","content":"` + strings.Repeat("x", viewPageTargetBytes) + `"}]`)
+	saved, err := host.CreateSession(ctx, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := host.OpenSessionRuntimeReadOnly(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close(context.Background())
+	sub := &subscription{runtime: runtime}
+	c := connection{ctx: ctx, server: server, subscriptions: map[string]*subscription{"s": sub}}
+	read := func(offset int, revision string) viewPage {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"sessionId": saved.ID, "subscriptionId": "s", "offset": offset, "revision": revision})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, rpcErr := c.sessionView(raw)
+		if rpcErr != nil {
+			t.Fatal(rpcErr)
+		}
+		return result.(viewPage)
+	}
+	first := read(0, "")
+	if first.Done || first.NextOffset != 1 || len(first.Entries) != 1 || sub.base.revision != "" {
+		t.Fatal("the first page cannot establish a partial baseline")
+	}
+	last := read(first.NextOffset, first.Revision)
+	if !last.Done || last.NextOffset != 2 || len(last.Entries) != 1 || len(last.Entries[0].Item) < viewPageTargetBytes ||
+		last.Session != nil || last.State != nil || sub.base.revision != first.Revision || len(sub.base.hashes) != 2 {
+		t.Fatal("the final page must deliver the large item and establish the full baseline")
+	}
+}
+
+func TestViewPageRejectsOversizedEntry(t *testing.T) {
+	view := core.SessionView{Revision: "oversize", Entries: []core.TimelineEntry{
+		{ID: "too-big", Item: json.RawMessage(`"` + strings.Repeat("<", MaxMessageBytes/6+1) + `"`)},
+	}}
+	page := viewPage{Revision: view.Revision}
+	if _, err := page.fill(view, timelineBase{}, "", true); err == nil || page.Done || page.NextOffset != 0 {
+		t.Fatalf("an oversized item must fail without advancing: %v", err)
+	}
 }
 
 // Measure the full RPC read path, including SQLite, projection and response
@@ -90,7 +177,7 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 			}
 			sub := &subscription{runtime: runtime}
 			c := connection{server: server, ctx: ctx, subscriptions: map[string]*subscription{"s": sub}}
-			for _, mode := range []string{"full", "unchanged", "append"} {
+			for _, mode := range []string{"full", "initial", "unchanged", "append"} {
 				before := v
 				if mode == "append" {
 					before.Entries = v.Entries[:n-1]
@@ -108,7 +195,11 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 						params := map[string]any{"sessionId": session.ID}
 						if mode != "full" {
 							params["subscriptionId"] = "s"
-							params["baseRevision"] = base.revision
+							if mode == "initial" {
+								sub.base = timelineBase{}
+							} else {
+								params["baseRevision"] = base.revision
+							}
 						}
 						for {
 							req, err := json.Marshal(params)
