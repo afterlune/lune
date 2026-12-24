@@ -13,23 +13,23 @@ import (
 
 type TurnResult = storage.TurnResult
 
-func upsertTurnResultTx(ctx context.Context, tx *sql.Tx, sessionID, executionID, status string, response json.RawMessage, now time.Time, budgetReasons ...string) error {
-	var payload any
-	if len(response) > 0 {
-		payload = []byte(response)
+func upsertTurnResultTx(ctx context.Context, tx *sql.Tx, result TurnResult) error {
+	sessionID, executionID := result.SessionID, result.ExecutionID
+	var payload, failure any
+	if len(result.Response) > 0 {
+		payload = []byte(result.Response)
 	}
-	budgetReason := ""
-	if len(budgetReasons) > 0 {
-		budgetReason = budgetReasons[0]
+	if len(result.ModelFailure) > 0 {
+		failure = []byte(result.ModelFailure)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO turn_results(session_id, execution_id, status, response, budget_reason, updated_at)
-		VALUES(?, ?, ?, ?, ?, ?)
-		ON CONFLICT(session_id, execution_id) DO UPDATE SET model_failure = NULL, status = excluded.status, response = excluded.response, budget_reason = excluded.budget_reason,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO turn_results(session_id, execution_id, status, response, model_failure, budget_reason, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(session_id, execution_id) DO UPDATE SET model_failure = excluded.model_failure, status = excluded.status, response = excluded.response, budget_reason = excluded.budget_reason,
 		updated_at = excluded.updated_at`,
-		sessionID, executionID, status, payload, budgetReason, now.UnixNano()); err != nil {
+		sessionID, executionID, result.Status, payload, failure, result.BudgetReason, result.UpdatedAt.UnixNano()); err != nil {
 		return fmt.Errorf("persist turn result: %w", err)
 	}
-	if !storage.IsTerminal(status) {
+	if !storage.IsTerminal(result.Status) {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=? AND execution_id=?", sessionID, executionID); err != nil {

@@ -46,7 +46,7 @@ func TestTerminalResourceContract(t *testing.T) {
 				if _, ok, err := s.TurnResult(ctx, "s", "other"); err != nil || ok {
 					t.Fatal("incorrect pause receipt", err)
 				}
-				if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, nil); err != nil {
+				if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, json.RawMessage(`{"kind":"paused"}`)); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := s.GetToolInvocationForSession(ctx, "s", "e"); err != nil {
@@ -56,8 +56,20 @@ func TestTerminalResourceContract(t *testing.T) {
 					t.Fatalf("pause released reservation: %v", err)
 				}
 				turn.Status = status
+				turn.Event = json.RawMessage(`{"modelFailure":{"kind":"event"}}`)
+				var want string
+				if status == "failed" {
+					want = `{"kind":"receipt"}`
+					turn.ModelFailure = json.RawMessage(want)
+				}
 				if _, err := s.CompleteQueuedTurn(ctx, turn); err != nil {
 					t.Fatal(err)
+				}
+				clear(turn.ModelFailure)
+				turn.ModelFailure = json.RawMessage(want)
+				receipt, ok, err := s.TurnResult(ctx, "s", "e")
+				if err != nil || !ok || string(receipt.ModelFailure) != want {
+					t.Fatalf("failure=%s want %s: %v", receipt.ModelFailure, want, err)
 				}
 				if _, err := s.CompleteQueuedTurn(ctx, turn); err == nil {
 					t.Fatal("second commit succeeded")
@@ -83,11 +95,13 @@ func TestTerminalResourceContract(t *testing.T) {
 }
 
 func TestCompletionRollback(t *testing.T) {
-	for _, op := range []string{"INSERT ON turn_results", "DELETE ON tool_invocations", "DELETE ON execution_token_reservations", "DELETE ON execution_token_budgets", "INSERT ON runtime_events"} {
+	for _, op := range []string{"INSERT ON turn_results", "INSERT ON turn_results WHEN NEW.model_failure IS NOT NULL", "DELETE ON tool_invocations", "DELETE ON execution_token_reservations", "DELETE ON execution_token_budgets", "INSERT ON runtime_events"} {
 		t.Run(op, func(t *testing.T) {
 			ctx := t.Context()
 			s, _ := openTestStore(t)
 			turn := seedCompletion(t, s)
+			turn.Status = "failed"
+			turn.ModelFailure = json.RawMessage(`{"kind":"failure"}`)
 			if _, err := s.db.Exec("CREATE TRIGGER fail_completion BEFORE " + op + " BEGIN SELECT RAISE(ABORT,'injected'); END"); err != nil {
 				t.Fatal(err)
 			}
@@ -147,7 +161,7 @@ func seedPausedFork(t *testing.T, s storage.SessionStore) storage.PausedFork {
 	t.Helper()
 	ctx := t.Context()
 	turn := seedCompletion(t, s)
-	if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, nil); err != nil {
+	if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, json.RawMessage(`{"kind":"paused"}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SaveCheckpoint(ctx, storage.Checkpoint{RunID: "run", ExecutionID: "e", Revision: 1, Payload: []byte("{}")}, nil); err != nil {
@@ -236,6 +250,33 @@ func TestRejectStaleReplyAndFork(t *testing.T) {
 				t.Fatal(err)
 			}
 			reject()
+		})
+	}
+}
+
+func TestInvalidTerminalModelFailure(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			s := completionStore(t, backend)
+			turn := seedCompletion(t, s)
+			turn.ModelFailure = json.RawMessage("{}")
+			if _, err := s.CompleteQueuedTurn(t.Context(), turn); err == nil {
+				t.Fatal("completed with failure")
+			}
+			turn.Status = "failed"
+			turn.ModelFailure = json.RawMessage("{")
+			if _, err := s.CompleteQueuedTurn(t.Context(), turn); err == nil {
+				t.Fatal("accepted invalid JSON")
+			}
+			turn.ModelFailure = nil
+			turn.Event = json.RawMessage(`{"modelFailure":{"kind":"ignored"}}`)
+			if _, err := s.CompleteQueuedTurn(t.Context(), turn); err != nil {
+				t.Fatal(err)
+			}
+			receipt, ok, err := s.TurnResult(t.Context(), "s", "e")
+			if err != nil || !ok || len(receipt.ModelFailure) != 0 {
+				t.Fatal(receipt, err)
+			}
 		})
 	}
 }

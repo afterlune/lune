@@ -67,6 +67,16 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 
 func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
 	status := outcome.Status
+	var failure json.RawMessage
+	if status != TaskFailed {
+		outcome.ModelFailure = nil
+	} else if outcome.ModelFailure != nil {
+		encoded, err := json.Marshal(outcome.ModelFailure)
+		if err != nil {
+			return err
+		}
+		failure = encoded
+	}
 	taskState, ok := c.StateForSession(queued.SessionID)
 	var taskID string
 	if ok && taskState.ExecutionID == queued.ExecutionID {
@@ -79,6 +89,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 		ExecutionID:  queued.ExecutionID,
 		Status:       string(status),
 		Response:     outcome.Response,
+		ModelFailure: failure,
 		History:      outcome.History,
 		ModelContext: outcome.ModelContext,
 		ContextKey:   outcome.ContextKey,

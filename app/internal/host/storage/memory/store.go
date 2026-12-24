@@ -1044,17 +1044,8 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 		sn.UpdatedAt = now
 		s.sessions[sessionID] = sn
 	}
-	var modelFailure json.RawMessage
-	if status == "failed" {
-		var finished struct {
-			ModelFailure json.RawMessage `json:"modelFailure"`
-		}
-		if json.Unmarshal(event, &finished) == nil && len(finished.ModelFailure) > 0 {
-			modelFailure = cloneRaw(finished.ModelFailure)
-		}
-	}
 	s.saveTurnResultLocked(storage.TurnResult{
-		SessionID: sessionID, ExecutionID: executionID, Status: status, Response: cloneRaw(response), ModelFailure: modelFailure, UpdatedAt: now,
+		SessionID: sessionID, ExecutionID: executionID, Status: status, Response: cloneRaw(response), ModelFailure: cloneRaw(turn.ModelFailure), UpdatedAt: now,
 	})
 	if len(event) > 0 {
 		return s.appendEventLocked(sessionID, event, now), nil

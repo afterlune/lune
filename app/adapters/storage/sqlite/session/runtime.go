@@ -424,16 +424,11 @@ func (s *Store) PauseQueuedTurn(ctx context.Context, sessionID, queueID, executi
 	if updated == 0 {
 		return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
 	}
-	if err := upsertTurnResultTx(ctx, tx, sessionID, executionID, QueuedTurnPaused, nil, time.Now(), budgetReason); err != nil {
-		return 0, err
+	if len(modelFailure) > 0 && !json.Valid(modelFailure) {
+		return 0, errors.New("invalid model failure JSON")
 	}
-	if len(modelFailure) > 0 {
-		if !json.Valid(modelFailure) {
-			return 0, errors.New("invalid model failure JSON")
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE turn_results SET model_failure = ? WHERE session_id = ? AND execution_id = ?`, []byte(modelFailure), sessionID, executionID); err != nil {
-			return 0, err
-		}
+	if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: QueuedTurnPaused, ModelFailure: modelFailure, BudgetReason: budgetReason, UpdatedAt: time.Now()}); err != nil {
+		return 0, err
 	}
 	cursor, err := appendRuntimeEventTx(ctx, tx, sessionID, event, time.Now())
 	if err != nil {
@@ -477,7 +472,7 @@ func (s *Store) InjectQueuedTurn(ctx context.Context, parent, child storage.Queu
 	} else if n != 1 {
 		return errors.New("steering input changed")
 	}
-	if err := upsertTurnResultTx(ctx, tx, child.SessionID, child.ExecutionID, "completed", nil, now); err != nil {
+	if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: child.SessionID, ExecutionID: child.ExecutionID, Status: "completed", UpdatedAt: now}); err != nil {
 		return err
 	}
 	if _, err := appendRuntimeEventTx(ctx, tx, child.SessionID, event, now); err != nil {
@@ -535,19 +530,8 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 			return 0, fmt.Errorf("session %q does not exist", sessionID)
 		}
 	}
-	if err := upsertTurnResultTx(ctx, tx, sessionID, executionID, status, response, time.Now()); err != nil {
+	if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: status, Response: response, ModelFailure: turn.ModelFailure, UpdatedAt: time.Now()}); err != nil {
 		return 0, err
-	}
-	if status == "failed" {
-		var finished struct {
-			ModelFailure json.RawMessage `json:"modelFailure"`
-		}
-		if json.Unmarshal(event, &finished) == nil && len(finished.ModelFailure) > 0 {
-			if _, err := tx.ExecContext(ctx, `UPDATE turn_results SET model_failure = ? WHERE session_id = ? AND execution_id = ?`,
-				[]byte(finished.ModelFailure), sessionID, executionID); err != nil {
-				return 0, fmt.Errorf("persist terminal model failure: %w", err)
-			}
-		}
 	}
 	if queueID != "" {
 		result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ? AND queue_id = ? AND execution_id = ? AND (? <> 'discarded' OR status = 'paused')`, sessionID, queueID, executionID, status)
@@ -661,7 +645,7 @@ func (s *Store) CancelQueuedTurns(ctx context.Context, sessionID, status string,
 			continue
 		}
 		cancelled = append(cancelled, item)
-		if err := upsertTurnResultTx(ctx, tx, sessionID, item.ExecutionID, status, nil, now); err != nil {
+		if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: sessionID, ExecutionID: item.ExecutionID, Status: status, UpdatedAt: now}); err != nil {
 			return nil, err
 		}
 		payload := event(item)
@@ -722,7 +706,7 @@ func (s *Store) CancelQueuedTurn(ctx context.Context, sessionID, executionID, st
 		return item, false, nil
 	}
 	now := time.Now()
-	if err := upsertTurnResultTx(ctx, tx, sessionID, executionID, status, nil, now); err != nil {
+	if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: status, UpdatedAt: now}); err != nil {
 		return QueuedTurn{}, false, err
 	}
 	payload := event(item)
@@ -827,7 +811,7 @@ func (s *Store) ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, 
 		if deleted == 0 {
 			continue
 		}
-		if err := upsertTurnResultTx(ctx, tx, sessionID, item.ExecutionID, cancelledStatus, nil, now); err != nil {
+		if err := upsertTurnResultTx(ctx, tx, TurnResult{SessionID: sessionID, ExecutionID: item.ExecutionID, Status: cancelledStatus, UpdatedAt: now}); err != nil {
 			return QueuedTurn{}, nil, false, err
 		}
 		payload := cancelledEvent(item)

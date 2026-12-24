@@ -100,6 +100,7 @@ type TurnCompletion struct {
 	Response, History, ModelContext json.RawMessage
 	ContextKey                      string
 	Event, AgentContext             json.RawMessage
+	ModelFailure                    json.RawMessage
 }
 
 func IsTerminal(status string) bool {
@@ -120,6 +121,9 @@ func (turn TurnCompletion) Validate() error {
 	}
 	if turn.SessionID == "" || turn.ExecutionID == "" || !IsTerminal(turn.Status) || !json.Valid(turn.Event) {
 		return errors.New("turn identity, terminal status and valid event JSON are required")
+	}
+	if len(turn.ModelFailure) > 0 && (turn.Status != "failed" || !json.Valid(turn.ModelFailure)) {
+		return errors.New("model failure requires a failed turn and valid JSON")
 	}
 	for _, raw := range []json.RawMessage{turn.Response, turn.History, turn.ModelContext, turn.AgentContext} {
 		if len(raw) > 0 && !json.Valid(raw) {

@@ -294,6 +294,10 @@ func TestSessionRuntimeWaitTurnPersistsSafeResponsesFailure(t *testing.T) {
 	if err != nil || result.Status != TaskFailed || result.ModelFailure == nil {
 		t.Fatalf("WaitTurn = %+v, %v", result, err)
 	}
+	stored, found, err := client.turns.TurnResult(ctx, saved.ID, submission.ExecutionID)
+	if err != nil || !found || strings.Contains(string(stored.ModelFailure), private) {
+		t.Fatal("missing or unsafe failure receipt", err)
+	}
 	failure := result.ModelFailure
 	if failure.StatusCode != http.StatusBadRequest || failure.Code != code || failure.Parameter != parameter {
 		t.Fatalf("durable model failure = %+v", failure)
