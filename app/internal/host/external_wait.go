@@ -185,7 +185,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		c.mu.Unlock()
 		return errors.New("core is closed")
 	}
-	state, known := c.tasks.bySession[sessionID]
+	state, known := c.tasks.state(sessionID)
 	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
 		c.mu.Unlock()
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)

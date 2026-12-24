@@ -123,14 +123,6 @@ type runtimeSnapshot struct {
 	hostExecution        ExecutionOptions
 }
 
-// Task and queue transitions share Core.mu with shutdown and session locks.
-type taskTracker struct {
-	bySession  map[string]TaskState
-	latest     string
-	steering   map[string]string
-	executions map[string]*turnExecution
-}
-
 type sessionQueue struct {
 	mutation sync.Mutex
 	draining map[string]bool
@@ -338,7 +330,7 @@ func New(config Config) (_ *Core, err error) {
 	}
 
 	c := &Core{
-		tasks:                     taskTracker{bySession: make(map[string]TaskState)},
+
 		logger:                    logger,
 		workspace:                 storageWorkspace,
 		workspaceIdentityResolver: config.WorkspaceIdentityResolver,

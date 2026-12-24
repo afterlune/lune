@@ -187,7 +187,7 @@ func TestClosedRuntimeKeepsLockUntilActiveWorkFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.mu.Lock()
-	first.tasks.bySession[saved.ID] = TaskState{SessionID: saved.ID, Status: TaskRunning}
+	first.tasks.record(TaskState{SessionID: saved.ID, Status: TaskRunning})
 	first.mu.Unlock()
 	if err := runtime.Close(context.Background()); err != nil {
 		t.Fatalf("close runtime while task is active: %v", err)
@@ -196,9 +196,11 @@ func TestClosedRuntimeKeepsLockUntilActiveWorkFinishes(t *testing.T) {
 		t.Fatalf("open session while detached task runs = %v, want ErrSessionInUse", err)
 	}
 	first.mu.Lock()
-	delete(first.tasks.bySession, saved.ID)
+	first.tasks.record(TaskState{SessionID: saved.ID, Status: TaskIdle})
 	first.mu.Unlock()
-	first.queue.workers.Wait()
+	if err := first.queue.wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if err := first.releasePendingSessionLock(saved.ID); err != nil {
 		t.Fatalf("release idle session lock after task: %v", err)
 	}
@@ -453,16 +455,13 @@ func TestCancelTaskPropagatesToHostTool(t *testing.T) {
 	const executionID = "tool-execution"
 	taskCtx = publictool.WithCallIdentity(taskCtx, publictool.CallIdentity{SessionID: saved.ID, TaskID: "tool-task", ExecutionID: executionID})
 	client.mu.Lock()
-	client.tasks.bySession[saved.ID] = TaskState{Status: TaskRunning, SessionID: saved.ID, TaskID: "tool-task", ExecutionID: executionID}
-	client.tasks.execution(executionID).cancel = cancel
+	client.tasks.start(TaskState{Status: TaskRunning, SessionID: saved.ID, TaskID: "tool-task", ExecutionID: executionID}, cancel)
 	client.mu.Unlock()
 	defer func() {
 		cancel()
 		client.mu.Lock()
-		state := client.tasks.bySession[saved.ID]
-		state.Status = TaskIdle
-		client.tasks.bySession[saved.ID] = state
-		delete(client.tasks.executions, executionID)
+		state, _ := client.tasks.state(saved.ID)
+		client.tasks.end(saved.ID, state.TaskID)
 		client.mu.Unlock()
 	}()
 	done := make(chan internaltool.Result, 1)
@@ -501,15 +500,12 @@ func TestCancelTaskCancelsPendingApproval(t *testing.T) {
 	identity := publictool.CallIdentity{SessionID: saved.ID, TaskID: "approval-task", ExecutionID: executionID, AgentID: "lead"}
 	taskCtx = publictool.WithCallIdentity(taskCtx, identity)
 	client.mu.Lock()
-	client.tasks.bySession[saved.ID] = TaskState{Status: TaskRunning, SessionID: saved.ID, TaskID: identity.TaskID, ExecutionID: executionID}
-	client.tasks.execution(executionID).cancel = cancel
+	client.tasks.start(TaskState{Status: TaskRunning, SessionID: saved.ID, TaskID: identity.TaskID, ExecutionID: executionID}, cancel)
 	client.mu.Unlock()
 	defer func() {
 		client.mu.Lock()
-		state := client.tasks.bySession[saved.ID]
-		state.Status = TaskIdle
-		client.tasks.bySession[saved.ID] = state
-		delete(client.tasks.executions, executionID)
+		state, _ := client.tasks.state(saved.ID)
+		client.tasks.end(saved.ID, state.TaskID)
 		client.mu.Unlock()
 	}()
 	approvalDone := make(chan bool, 1)

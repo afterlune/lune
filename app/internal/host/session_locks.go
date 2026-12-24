@@ -104,7 +104,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 			c.mu.Unlock()
 			return nil
 		}
-		if c.tasks.running(sessionID) || c.queue.draining[sessionID] {
+		if c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
 			entry.releasePending = true
 			c.mu.Unlock()
 			return nil
@@ -114,7 +114,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 		c.mu.Unlock()
 		return lock.Close()
 	}
-	if entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.draining[sessionID] {
+	if entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
 		entry.runtimeRefs--
 		entry.releasePending = true
 		c.mu.Unlock()
@@ -165,7 +165,7 @@ func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
 		c.mu.Unlock()
 		return nil
 	}
-	if c.tasks.running(sessionID) || c.queue.draining[sessionID] {
+	if c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
 		entry.runtimeRefs--
 		entry.releasePending = true
 		c.mu.Unlock()
@@ -242,7 +242,7 @@ func (c *Core) releaseSessionOperation(sessionID string, expected *sessionLockEn
 func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEntry) error {
 	c.mu.Lock()
 	entry := c.sessionLocks[sessionID]
-	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.draining[sessionID] {
+	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
 		c.mu.Unlock()
 		return nil
 	}
@@ -260,7 +260,7 @@ func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEnt
 	}
 	c.mu.Lock()
 	entry = c.sessionLocks[sessionID]
-	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.draining[sessionID] || !entry.releasePending {
+	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.isDraining(sessionID) || !entry.releasePending {
 		c.mu.Unlock()
 		return nil
 	}
@@ -284,4 +284,28 @@ func (c *Core) releasePendingSessionLock(sessionID string) error {
 	entry := c.sessionLocks[sessionID]
 	c.mu.RUnlock()
 	return c.releaseIdleSessionLock(sessionID, entry)
+}
+
+func (c *Core) ownsSessionLocked(id string) bool { return c.sessionLocks[id] != nil }
+
+// Both callers hold a session reference. A drain registers before entering
+// recovery and keeps ownership through its last claim. Check ownership inside
+// the gate so an opener cannot mistake a live claim for a crashed execution.
+func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, opening bool) error {
+	c.mu.RLock()
+	entry := c.sessionLocks[sessionID]
+	c.mu.RUnlock()
+	if err := lockContext(ctx, &entry.recovery); err != nil {
+		return err
+	}
+	defer entry.recovery.Unlock()
+	if opening {
+		c.mu.RLock()
+		busy := c.queue.isDraining(sessionID) || c.tasks.running(sessionID)
+		c.mu.RUnlock()
+		if busy {
+			return nil
+		}
+	}
+	return c.reconcileQueuedTurns(ctx, sessionID)
 }

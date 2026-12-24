@@ -17,20 +17,20 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		return false, err
 	}
 	c.mu.Lock()
-	if x := c.tasks.executions[executionID]; x != nil && x.finishing {
-		state := c.tasks.bySession[sessionID]
-		accepted := state.ExecutionID == executionID && x.interrupted
+	if c.tasks.finishing(executionID) {
+		state, _ := c.tasks.state(sessionID)
+		accepted := state.ExecutionID == executionID && c.tasks.interrupted(executionID)
 		c.mu.Unlock()
 		return accepted, nil
 	}
-	if state, ok := c.tasks.bySession[sessionID]; ok && state.ExecutionID == executionID {
+	if state, ok := c.tasks.state(sessionID); ok && state.ExecutionID == executionID {
 		if state.Status != TaskRunning {
 			c.mu.Unlock()
 			return false, nil
 		}
-		cancel := c.tasks.execution(executionID).cancel
+		cancel := c.tasks.cancellation(executionID)
 		if cancel != nil {
-			c.tasks.execution(executionID).interrupted = true
+			c.tasks.requestInterrupt(executionID)
 		}
 		c.mu.Unlock()
 		if cancel != nil {
@@ -51,7 +51,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		c.mu.Unlock()
 		return false, nil
 	}
-	c.tasks.execution(executionID).interrupted = true
+	c.tasks.requestInterrupt(executionID)
 	c.mu.Unlock()
 	event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: queued.QueueID, ExecutionID: executionID, Status: TaskCancelled, Err: "interrupted before the turn started"}
 	_, deleted, err := c.turns.CancelQueuedTurn(ctx, sessionID, executionID, string(TaskCancelled), func(storage.QueuedTurn) json.RawMessage {
@@ -66,9 +66,9 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		return true, nil
 	}
 	c.mu.Lock()
-	state, running := c.tasks.bySession[sessionID]
+	state, running := c.tasks.state(sessionID)
 	if running && state.ExecutionID == executionID && state.Status == TaskRunning {
-		cancel := c.tasks.execution(executionID).cancel
+		cancel := c.tasks.cancellation(executionID)
 		c.mu.Unlock()
 		if cancel != nil {
 			cancel()
@@ -88,9 +88,9 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 // Called with mu held. A local worker may have claimed the row but not yet
 // installed its cancellation function. Only that worker should retain a flag.
 func (c *Core) interruptClaimedLocked(ctx context.Context, sessionID, executionID string) (bool, error) {
-	local := c.sessionLocks[sessionID] != nil
+	local := c.ownsSessionLocked(sessionID)
 	if local {
-		c.tasks.execution(executionID).interrupted = true
+		c.tasks.requestInterrupt(executionID)
 	} else {
 		c.tasks.clearInterrupt(executionID)
 	}
@@ -101,47 +101,10 @@ func (c *Core) interruptClaimedLocked(ctx context.Context, sessionID, executionI
 	return false, errors.New("interrupt requires the Core instance that owns the session")
 }
 
-// turnExecution owns the in-process state of a queued or running attempt.
-// All access is serialized by Core.mu. Recovery reuses the durable execution
-// ID but must never inherit a prior attempt's interrupt or completion signal.
-type turnExecution struct {
-	cancel                 context.CancelFunc
-	done                   chan struct{}
-	waiter                 chan turnResult
-	interrupted, finishing bool
-}
-
-func (t *taskTracker) execution(id string) *turnExecution {
-	if t.executions == nil {
-		t.executions = make(map[string]*turnExecution)
-	}
-	if t.executions[id] == nil {
-		t.executions[id] = &turnExecution{}
-	}
-	return t.executions[id]
-}
-
-func (t *taskTracker) runDone(id string) <-chan struct{} {
-	if x := t.executions[id]; x != nil {
-		return x.done
-	}
-	return nil
-}
-
-func (t *taskTracker) clearInterrupt(id string) {
-	if x := t.executions[id]; x != nil && !x.finishing {
-		x.interrupted = false
-		if x.done == nil && x.waiter == nil && x.cancel == nil {
-			delete(t.executions, id)
-		}
-	}
-}
-
 func (c *Core) interruptRequested(id string) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	x := c.tasks.executions[id]
-	return x != nil && x.interrupted
+	return c.tasks.interrupted(id)
 }
 
 // beginTaskFinish makes the result immutable with respect to new interrupt
@@ -150,9 +113,7 @@ func (c *Core) interruptRequested(id string) bool {
 func (c *Core) beginTaskFinish(executionID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	x := c.tasks.execution(executionID)
-	x.finishing = true
-	return x.interrupted
+	return c.tasks.beginFinish(executionID)
 }
 
 func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error) {
@@ -233,10 +194,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 			ApprovalID:  cancelledApproval.ID,
 		})
 	}
-	if state, ok := c.tasks.bySession[sessionID]; ok && state.Status == TaskPaused {
-		state.Status, state.QueueID = TaskIdle, ""
-		c.tasks.bySession[sessionID] = state
-	}
+	c.tasks.discard(sessionID)
 	return true, cleanupErr
 }
 

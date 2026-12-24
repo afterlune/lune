@@ -10,6 +10,14 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
+// Drain ownership changes under Core.mu. The worker stays counted until
+// lease release and rescheduling have finished outside the lock.
+func (q *sessionQueue) isDraining(id string) bool      { return q.draining[id] }
+func (q *sessionQueue) idle() bool                     { return len(q.draining) == 0 }
+func (q *sessionQueue) release(id string)              { delete(q.draining, id) }
+func (q *sessionQueue) workerDone()                    { q.workers.Done() }
+func (q *sessionQueue) wait(ctx context.Context) error { return waitContext(ctx, &q.workers) }
+
 func (q *sessionQueue) start(sessionID string) bool {
 	if q.draining[sessionID] {
 		return false
@@ -35,7 +43,7 @@ func (c *Core) scheduleQueueDrain(sessionID string) {
 }
 
 func (c *Core) drainQueue(sessionID string) (drainErr error) {
-	defer c.queue.workers.Done()
+	defer c.queue.workerDone()
 	owned := false
 	defer func() {
 		c.mu.Lock()
@@ -45,7 +53,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		if c.preserveOnClose && drainErr != nil {
 			c.shutdownDrainErr = errors.Join(c.shutdownDrainErr, drainErr)
 		}
-		delete(c.queue.draining, sessionID)
+		c.queue.release(sessionID)
 		closed := c.closed || c.closing
 		c.mu.Unlock()
 		if closed {
@@ -183,12 +191,8 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			}
 			continue
 		}
-		runDone := make(chan struct{})
 		c.mu.Lock()
-		x := c.tasks.execution(queued.ExecutionID)
-		x.done = runDone
-		waiter := x.waiter
-		x.waiter = nil
+		waiter := c.tasks.beginAttempt(queued.ExecutionID)
 		c.mu.Unlock()
 		outcome := c.run(ctx, queued, request, input)
 		interrupted := c.beginTaskFinish(queued.ExecutionID)
@@ -214,13 +218,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			cancel()
 		}
 		c.mu.Lock()
-		if x.waiter == nil {
-			delete(c.tasks.executions, queued.ExecutionID)
-		} else {
-			// Recovery may already have queued another attempt under this ID.
-			c.tasks.executions[queued.ExecutionID] = &turnExecution{waiter: x.waiter}
-		}
-		close(runDone)
+		c.tasks.releaseAttempt(queued.ExecutionID)
 		c.mu.Unlock()
 		c.notifyEventHub(sessionID)
 		if persistErr != nil {
@@ -291,22 +289,9 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 
 func (c *Core) resolveTurnWaiter(executionID string, result turnResult) {
 	c.mu.Lock()
-	waiter := c.takeWaiterLocked(executionID)
+	waiter := c.tasks.takeWaiter(executionID)
 	c.mu.Unlock()
 	sendTurnResult(waiter, result)
-}
-
-func (c *Core) takeWaiterLocked(id string) chan turnResult {
-	x := c.tasks.executions[id]
-	if x == nil {
-		return nil
-	}
-	w := x.waiter
-	x.waiter = nil
-	if x.done == nil && x.cancel == nil {
-		delete(c.tasks.executions, id)
-	}
-	return w
 }
 
 func sendTurnResult(waiter chan turnResult, result turnResult) {

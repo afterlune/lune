@@ -19,12 +19,12 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 	defer c.queue.mutation.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	activeParent, hasMemoryParent := c.tasks.steering[sessionID]
+	activeParent, hasMemoryParent := c.tasks.steeringParent(sessionID)
 	if hasMemoryParent && activeParent != parentExecutionID {
 		return nil, nil
 	}
 	if !hasMemoryParent {
-		if x := c.tasks.executions[parentExecutionID]; x != nil && x.finishing {
+		if c.tasks.finishing(parentExecutionID) {
 			return nil, nil
 		}
 		activeTurn, found, turnErr := c.turns.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
@@ -58,7 +58,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		inputs = append(inputs, agentloop.SteeringInput{QueueID: item.QueueID, ExecutionID: item.ExecutionID, Input: *input})
 	}
 	if finalizing && len(inputs) == 0 {
-		delete(c.tasks.steering, sessionID)
+		c.tasks.stopSteering(sessionID)
 	}
 	return inputs, nil
 }

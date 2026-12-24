@@ -77,7 +77,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if c.closed || c.closing {
 		return Session{}, errors.New("core is closed")
 	}
-	if c.tasks.running(sessionID) || c.queue.draining[sessionID] {
+	if c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
 		return Session{}, errors.New("cannot fork a task while its session is running")
 	}
 

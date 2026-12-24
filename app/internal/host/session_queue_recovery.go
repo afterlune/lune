@@ -173,7 +173,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	var waiter chan turnResult
 	if opts.wait {
 		waiter = make(chan turnResult, 1)
-		c.tasks.execution(pending.ExecutionID).waiter = waiter
+		c.tasks.registerWaiter(pending.ExecutionID, waiter)
 	}
 	c.mu.Unlock()
 	c.scheduleQueueDrain(sessionID)
@@ -230,28 +230,6 @@ func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) er
 	}
 	_, _, err = c.recoverSessionLocked(ctx, sessionID, recoveryOptions{})
 	return err
-}
-
-// Both callers hold a session reference. A drain registers before entering
-// recovery and keeps ownership through its last claim. Check ownership inside
-// the gate so an opener cannot mistake a live claim for a crashed execution.
-func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, opening bool) error {
-	c.mu.RLock()
-	entry := c.sessionLocks[sessionID]
-	c.mu.RUnlock()
-	if err := lockContext(ctx, &entry.recovery); err != nil {
-		return err
-	}
-	defer entry.recovery.Unlock()
-	if opening {
-		c.mu.RLock()
-		busy := c.queue.draining[sessionID] || c.tasks.running(sessionID)
-		c.mu.RUnlock()
-		if busy {
-			return nil
-		}
-	}
-	return c.reconcileQueuedTurns(ctx, sessionID)
 }
 
 func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error {

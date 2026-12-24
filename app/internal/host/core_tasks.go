@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
@@ -24,10 +24,7 @@ func (c *Core) State() TaskState {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if state, ok := c.tasks.bySession[c.tasks.latest]; ok {
-		return state
-	}
-	return TaskState{Status: TaskIdle}
+	return c.tasks.last()
 }
 
 // StateForSession returns the latest in-process observation, including finished work.
@@ -38,8 +35,7 @@ func (c *Core) StateForSession(sessionID string) (TaskState, bool) {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	state, ok := c.tasks.bySession[sessionID]
-	return state, ok
+	return c.tasks.state(sessionID)
 }
 
 // ActiveTasks returns currently running tasks in stable session ID order.
@@ -49,50 +45,7 @@ func (c *Core) ActiveTasks() []TaskState {
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	ids := make([]string, 0, len(c.tasks.bySession))
-	for id, state := range c.tasks.bySession {
-		if state.Status == TaskRunning {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	states := make([]TaskState, 0, len(ids))
-	for _, id := range ids {
-		states = append(states, c.tasks.bySession[id])
-	}
-	return states
-}
-
-func (t *taskTracker) anyRunning() bool {
-	for _, state := range t.bySession {
-		if state.Status == TaskRunning {
-			return true
-		}
-	}
-	return false
-}
-
-func (t *taskTracker) running(sessionID string) bool {
-	return t.bySession[sessionID].Status == TaskRunning
-}
-
-func (t *taskTracker) record(state TaskState) {
-	if t.bySession == nil {
-		t.bySession = make(map[string]TaskState)
-	}
-	t.bySession[state.SessionID] = state
-	t.latest = state.SessionID
-}
-
-func (t *taskTracker) releaseChild(link delegation) {
-	state, ok := t.bySession[link.SessionID]
-	if !ok || state.ExecutionID != link.ExecutionID || state.Status == TaskRunning {
-		return
-	}
-	delete(t.bySession, link.SessionID)
-	if t.latest == link.SessionID {
-		t.latest = link.ParentSessionID
-	}
+	return c.tasks.active()
 }
 
 func approvalRequestFromPending(pending storedApproval) ApprovalRequest {
@@ -223,7 +176,7 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 		Payload:      payload,
 	}
 	c.mu.Lock()
-	state, known := c.tasks.bySession[sessionID]
+	state, known := c.tasks.state(sessionID)
 	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
 		c.mu.Unlock()
 		return fmt.Errorf("approval request %q is no longer pending in this session", id)
@@ -250,7 +203,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		c.mu.Unlock()
 		return "", errors.New("a task is already running in this session")
 	}
-	if x := c.tasks.executions[taskOptions.ExecutionID]; x != nil && x.interrupted {
+	if c.tasks.interrupted(taskOptions.ExecutionID) {
 		c.mu.Unlock()
 		return "", errors.Join(context.Canceled, errExecutionInterrupted)
 	}
@@ -287,15 +240,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		ModelProfile:  settings.ModelProfile, Provider: profile.Provider, Model: modelName,
 		ReasoningEffort: settings.ReasoningEffort, Execution: coreExecutionOptions(taskOptions.Execution),
 	}
-	c.tasks.record(state)
-	if c.tasks.steering == nil {
-		c.tasks.steering = make(map[string]string)
-	}
-	c.tasks.steering[sessionID] = taskOptions.ExecutionID
-	if cancel != nil {
-		c.tasks.execution(taskOptions.ExecutionID).cancel = cancel
-	}
-
+	c.tasks.start(state, cancel)
 	c.mu.Unlock()
 	c.emitWithContext(ctx, Event{Kind: EventTaskStarted, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, SessionID: sessionID, Status: TaskRunning, ContextWindow: taskOptions.ContextWindow,
 		ModelProfile: settings.ModelProfile, Provider: profile.Provider, Model: modelName})
@@ -304,21 +249,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 
 func (c *Core) endTask(sessionID, taskID string, cancel context.CancelFunc) {
 	c.mu.Lock()
-	state, ok := c.tasks.bySession[sessionID]
-	if ok && state.TaskID == taskID {
-		if x := c.tasks.executions[state.ExecutionID]; x != nil {
-			x.cancel = nil
-		}
-		if c.tasks.steering[sessionID] == state.ExecutionID {
-			delete(c.tasks.steering, sessionID)
-		}
-
-		if state.Status == TaskRunning && state.QueueID == "" {
-			state.Status = TaskIdle
-			c.tasks.record(state)
-
-		}
-	}
+	c.tasks.end(sessionID, taskID)
 	c.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -327,7 +258,7 @@ func (c *Core) endTask(sessionID, taskID string, cancel context.CancelFunc) {
 
 func (c *Core) finishTaskState(sessionID string, status TaskStatus, err error) {
 	c.mu.Lock()
-	state := c.tasks.bySession[sessionID]
+	state, _ := c.tasks.state(sessionID)
 	state.SessionID = sessionID
 	state.Status = status
 	c.tasks.record(state)

@@ -197,7 +197,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 	if c.tasks.running(sessionID) {
 		return errors.New("cannot delete a session while its task is running")
 	}
-	if c.queue.draining[sessionID] {
+	if c.queue.isDraining(sessionID) {
 		queued, err := c.turns.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return err
@@ -222,7 +222,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		return err
 	}
 	for _, queued := range queuedTurns {
-		if waiter := c.takeWaiterLocked(queued.ExecutionID); waiter != nil {
+		if waiter := c.tasks.takeWaiter(queued.ExecutionID); waiter != nil {
 			waiter <- turnResult{err: errors.New("session was deleted before the turn started")}
 		}
 	}

@@ -190,9 +190,39 @@ func TestOpenRecoveryExcludesConcurrentClaim(t *testing.T) {
 		if err := <-opened; err != nil {
 			t.Fatal(err)
 		}
-		c.queue.workers.Wait()
+		if err := c.queue.wait(ctx); err != nil {
+			t.Fatal(err)
+		}
 		if result, ok, err := s.TurnResult(ctx, session.ID, q.ExecutionID); err != nil || !ok || result.Status != string(TaskCompleted) {
 			t.Fatalf("result: %s, %v", result.Status, err)
 		}
 	})
+}
+
+func TestRecoveryWaiterSurvivesAttemptRelease(t *testing.T) {
+	var tasks taskTracker
+	first, next := make(chan turnResult, 1), make(chan turnResult, 1)
+	tasks.registerWaiter("e", first)
+	if tasks.beginAttempt("e") != first {
+		t.Fatal("missing initial waiter")
+	}
+	done := tasks.runDone("e")
+	tasks.requestInterrupt("e")
+	if !tasks.beginFinish("e") {
+		t.Fatal("interrupt lost")
+	}
+	tasks.registerWaiter("e", next)
+	tasks.releaseAttempt("e")
+	select {
+	case <-done:
+	default:
+		t.Fatal("previous attempt still live")
+	}
+	if tasks.interrupted("e") || tasks.finishing("e") || tasks.runDone("e") != nil || tasks.beginAttempt("e") != next {
+		t.Fatal("recovery inherited attempt state or lost its waiter")
+	}
+	tasks.releaseAttempt("e")
+	if tasks.runDone("e") != nil || len(tasks.takeAllWaiters()) != 0 {
+		t.Fatal("attempt still registered")
+	}
 }

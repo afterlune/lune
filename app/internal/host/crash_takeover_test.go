@@ -589,7 +589,7 @@ func testApprovalFork(t *testing.T, consumed bool) {
 			}
 		}
 		first.mu.RLock()
-		draining := first.queue.draining[saved.ID]
+		draining := first.queue.isDraining(saved.ID)
 		first.mu.RUnlock()
 		if second.ID != "" && !draining {
 			break

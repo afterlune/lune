@@ -176,11 +176,11 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	}
 	steeringParentID := ""
 	if mode == SteerInput {
-		steeringParentID = c.tasks.steering[sessionID]
+		steeringParentID, _ = c.tasks.steeringParent(sessionID)
 		if steeringParentID == "" {
 			if activeQueued, queueErr := c.turns.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
-					if x := c.tasks.executions[item.ExecutionID]; item.Status == storage.QueuedTurnActive && (x == nil || !x.finishing) {
+					if item.Status == storage.QueuedTurnActive && !c.tasks.finishing(item.ExecutionID) {
 						steeringParentID = item.ExecutionID
 						break
 					}
@@ -259,7 +259,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		return submission, nil, nil
 	}
 	if waiter != nil {
-		c.tasks.execution(executionID).waiter = waiter
+		c.tasks.registerWaiter(executionID, waiter)
 	}
 	unlock()
 	c.eventHub(sessionID).notifyDurable()
