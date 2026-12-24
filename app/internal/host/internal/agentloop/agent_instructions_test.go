@@ -7,8 +7,9 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func TestTaskGoalIsAppliedWithoutForcingPlanInstructions(t *testing.T) {
@@ -23,7 +24,7 @@ func TestTaskGoalIsAppliedWithoutForcingPlanInstructions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := model.NewResponseInput("inspect the project")
+	input, err := modelruntime.NewResponseInput("inspect the project")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 		mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`),
 	}}
 	registered := &namedRecordingTool{name: "inspect"}
-	registry, err := tool.NewRegistry(toolRegistration(registered, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	registry, err := tool.NewRegistry(toolRegistration(registered, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestInstructionsStayStableAcrossToolRounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := model.NewResponseInput("inspect the project")
+	input, err := modelruntime.NewResponseInput("inspect the project")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestExtensionContextIsInjectedOnceFromOpaqueTurnState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := model.NewResponseInput("plan the change")
+	input, err := modelruntime.NewResponseInput("plan the change")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestExtensionContextClearsOnInactiveTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := model.NewResponseInput("plan the change")
+	input, err := modelruntime.NewResponseInput("plan the change")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestExtensionContextClearsOnInactiveTurn(t *testing.T) {
 	if err != nil || first.Status != StatusCompleted || first.Final == nil {
 		t.Fatalf("first run = status %q final=%v error=%v", first.Status, first.Final, err)
 	}
-	secondInput, err := model.NewResponseInput("execute the plan")
+	secondInput, err := modelruntime.NewResponseInput("execute the plan")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,8 +185,8 @@ func TestProjectInstructionsPreflightSkipsWholeToolBatch(t *testing.T) {
 	readFile := &namedRecordingTool{name: "read_file"}
 	writeFile := &namedRecordingTool{name: "write_file"}
 	registry, err := tool.NewRegistry(
-		toolRegistration(readFile, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true),
-		toolRegistration(writeFile, model.ToolCategory{}, model.ToolPermissionWorkspaceWrite, false),
+		toolRegistration(readFile, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
+		toolRegistration(writeFile, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceWrite, false),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -343,7 +344,7 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 	}
 	requester.responses = append(requester.responses, mustDecodeResponse(t, `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}`))
 	inspect := &namedRecordingTool{name: "inspect"}
-	registry, err := tool.NewRegistry(toolRegistration(inspect, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	registry, err := tool.NewRegistry(toolRegistration(inspect, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +352,7 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := model.NewResponseInput("inspect")
+	input, err := modelruntime.NewResponseInput("inspect")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,9 +404,9 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 
 func TestHandoffRetainsScopeAndSummaryFormat(t *testing.T) {
 	req := model.ModelRequest{Input: model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("Review the configuration flow.")})}
-	before := model.EstimateInputTokens(req)
+	before := modelruntime.EstimateInputTokens(req)
 	req.Instructions = "Follow the latest user direction."
-	t.Logf("offline cold first_request_miss_tokens estimate before=%d after=%d", before, model.EstimateInputTokens(req))
+	t.Logf("offline cold first_request_miss_tokens estimate before=%d after=%d", before, modelruntime.EstimateInputTokens(req))
 	for _, condense := range []bool{false, true} {
 		for _, ids := range [][]string{nil, {"call_1"}} {
 			summary := buildSummaryRequest(req, req.Input.Items, condense, 100000, 1024, ids)

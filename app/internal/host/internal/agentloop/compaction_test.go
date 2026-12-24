@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func TestAutomaticCompactionSummarizesOldToolOutputAndKeepsTranscript(t *testing.T) {
@@ -520,7 +520,7 @@ func TestPlanLocalCompactionTailBudgetUsesCurrentInputSize(t *testing.T) {
 		)
 	}
 	request := model.ModelRequest{Input: model.NewResponseInputItems(items...)}
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 	plan, err := planLocalCompaction(request, 1_600_000, 2_000_000, before)
 	if err != nil {
 		t.Fatalf("planLocalCompaction: %v", err)
@@ -539,7 +539,7 @@ func TestLocalCompactionSummarizesLargeRecentToolOutputsByCallID(t *testing.T) {
 		model.InputFunctionCall{CallID: "call-large", Name: "command", Arguments: `{"cmd":"inspect"}`},
 		model.InputFunctionCallOutput{ID: "output-large", Status: "completed", CallID: "call-large", Output: model.NewToolOutputText(largeResult)},
 	)}
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 	var summaryRequests int
 	result, err := CompactHistory(context.Background(), request, CompactionOptions{
 		ContextWindow: before * 4, Ratio: 0.8, Force: true, Reason: "manual",
@@ -691,7 +691,7 @@ type overflowRequester struct {
 func (r *overflowRequester) CreateResponse(ctx context.Context, request model.ResponseRequest) (*model.Response, error) {
 	if !r.fired {
 		r.fired = true
-		return nil, &publicmodel.RequestError{Category: publicmodel.ErrorContextWindow, Code: "context_length_exceeded"}
+		return nil, &model.RequestError{Category: model.ErrorContextWindow, Code: "context_length_exceeded"}
 	}
 	return r.inner.CreateResponse(ctx, request)
 }
@@ -757,7 +757,7 @@ func TestSingleTurnLongToolLoopCompactsCleanlyWithoutOrphanedCalls(t *testing.T)
 		)
 	}
 	request := model.ModelRequest{Model: "test-model", Input: model.NewResponseInputItems(items...)}
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 
 	result, err := CompactHistory(context.Background(), request, CompactionOptions{
 		ContextWindow: before + 500, ReserveOutputTokens: 100, Ratio: 0.8,
@@ -804,7 +804,7 @@ func TestSingleTurnImageToolOutputCompactsWhenExceeded(t *testing.T) {
 			),
 		},
 	)}
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 	if before < 2048 {
 		t.Fatalf("estimated tokens for two images = %d, want >= 2048", before)
 	}
@@ -822,18 +822,18 @@ func TestSingleTurnImageToolOutputCompactsWhenExceeded(t *testing.T) {
 }
 
 func TestCompactionFallbackRequiresRejectedOption(t *testing.T) {
-	for _, failure := range []*publicmodel.RequestError{
-		{StatusCode: 401, Category: publicmodel.ErrorAuthentication},
-		{StatusCode: 429, Category: publicmodel.ErrorRateLimit},
-		{StatusCode: 400, Category: publicmodel.ErrorQuota},
-		{StatusCode: 503, Category: publicmodel.ErrorUnavailable},
+	for _, failure := range []*model.RequestError{
+		{StatusCode: 401, Category: model.ErrorAuthentication},
+		{StatusCode: 429, Category: model.ErrorRateLimit},
+		{StatusCode: 400, Category: model.ErrorQuota},
+		{StatusCode: 503, Category: model.ErrorUnavailable},
 	} {
 		failure.Parameter = "context_management"
 		if compactOptionUnsupported(failure) {
 			t.Fatalf("unexpected fallback for %v", failure)
 		}
 	}
-	if !compactOptionUnsupported(&publicmodel.RequestError{StatusCode: 400, Category: publicmodel.ErrorInvalidRequest, Parameter: "context_management"}) {
+	if !compactOptionUnsupported(&model.RequestError{StatusCode: 400, Category: model.ErrorInvalidRequest, Parameter: "context_management"}) {
 		t.Fatal("missing unsupported option fallback")
 	}
 }
@@ -849,7 +849,7 @@ func TestSummaryBatchesAcrossModelWindows(t *testing.T) {
 	}
 	count, calls := 0, 0
 	send := func(ctx context.Context, r model.ModelRequest) (string, error) {
-		if model.EstimateInputTokens(r) > 272000-8192 {
+		if modelruntime.EstimateInputTokens(r) > 272000-8192 {
 			t.Fatal("over budget")
 		}
 		if count > 0 && !strings.Contains(string(mustMarshal(t, r.Input)), "handoff-marker") {
@@ -913,7 +913,7 @@ func TestSmallerWindowPreflight(t *testing.T) {
 			t.Fatalf("requests=%d error=%s", len(requester.requests), result.Final.TaskError)
 		}
 		for _, r := range requester.requests {
-			if model.EstimateInputTokens(r) > 23000 {
+			if modelruntime.EstimateInputTokens(r) > 23000 {
 				t.Fatal("oversized request reached provider")
 			}
 		}

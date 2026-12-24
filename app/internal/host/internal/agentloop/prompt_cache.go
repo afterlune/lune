@@ -5,7 +5,7 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func requestPromptCacheHint(state State, request model.ModelRequest) *model.PromptCacheHint {

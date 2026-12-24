@@ -10,8 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -520,11 +519,11 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {
 		return TurnSubmission{}, nil, errors.New("session runtime, core, context, and execution id are required")
 	}
-	responseInput, err := model.NewResponseInput(input.Raw)
+	responseInput, err := modelruntime.NewResponseInput(input.Raw)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	if err := model.ValidateInputAttachments(responseInput, r.core.resolvedAttachmentLimits()); err != nil {
+	if err := modelruntime.ValidateInputAttachments(responseInput, r.core.resolvedAttachmentLimits()); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 

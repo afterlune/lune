@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -32,7 +31,7 @@ func TestSessionTitleArchiveForkAndLatest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := SessionSettings{ModelProfile: "review", ReasoningEffort: model.ReasoningEffortHigh}
+	settings := SessionSettings{ModelProfile: "review", ReasoningEffort: publicmodel.ReasoningEffortHigh}
 	if err := client.SetSessionSettings(ctx, source.ID, settings); err != nil {
 		t.Fatal(err)
 	}

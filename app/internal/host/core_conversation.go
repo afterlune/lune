@@ -10,8 +10,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -60,9 +59,9 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	if err != nil {
 		return agentloop.CompactionResult{}, err
 	}
-	var transcript *model.ResponseInput
+	var transcript *publicmodel.ResponseInput
 	if len(saved.History) > 0 {
-		var decoded model.ResponseInput
+		var decoded publicmodel.ResponseInput
 		if err := json.Unmarshal(saved.History, &decoded); err != nil {
 			return agentloop.CompactionResult{}, err
 		}
@@ -108,7 +107,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		AutoCompact: effective.AutoCompact, AutoCompactThreshold: effective.AutoCompactThreshold,
 		Protocol: providerConfig.Protocol, ServerCompaction: providerConfig.ServerCompaction && !providerConfig.LocalCompactionOnly,
 	}
-	if compactOptions.ContextWindow > 0 && model.EstimateInputTokens(model.ModelRequest{Input: modelContext}) >= compactOptions.ContextWindow-compactOptions.ReserveOutputTokens {
+	if compactOptions.ContextWindow > 0 && modelruntime.EstimateInputTokens(publicmodel.ModelRequest{Input: modelContext}) >= compactOptions.ContextWindow-compactOptions.ReserveOutputTokens {
 		compactOptions.ServerCompaction = false
 	}
 	taskID, err := c.beginManualCompaction(ctx, sessionID, settings, profile, compactOptions, saved)
@@ -196,7 +195,7 @@ func (c *Core) saveHistoryUsage(ctx context.Context, sessionID string, runtime *
 	return c.setSessionConversation(ctx, sessionID, runtime.SessionHistory(), runtime.ModelContextHistory(), runtime.ContextKey(), runtime.ConversationState())
 }
 
-func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile model.ModelProfile, options agentloop.TaskOptions, saved Session) (string, error) {
+func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, settings SessionSettings, profile publicmodel.ModelProfile, options agentloop.TaskOptions, saved Session) (string, error) {
 	pending, err := c.hasPending(ctx, sessionID)
 	if err != nil {
 		return "", err
@@ -209,11 +208,11 @@ func (c *Core) beginManualCompaction(ctx context.Context, sessionID string, sett
 
 // workingContext projects a persisted local handoff onto portable messages.
 // A provider checkpoint alone is opaque and cannot replace the transcript.
-func workingContext(saved Session, key string, transcript *model.ResponseInput) (*model.ResponseInput, error) {
+func workingContext(saved Session, key string, transcript *publicmodel.ResponseInput) (*publicmodel.ResponseInput, error) {
 	if !hasSessionHistory(saved.ModelContext) {
 		return transcript, nil
 	}
-	var history model.ResponseInput
+	var history publicmodel.ResponseInput
 	if err := json.Unmarshal(saved.ModelContext, &history); err != nil {
 		if saved.ModelContextKey != key {
 			return transcript, nil
@@ -223,29 +222,29 @@ func workingContext(saved Session, key string, transcript *model.ResponseInput) 
 	if saved.ModelContextKey == key {
 		return &history, nil
 	}
-	portable := make([]model.InputItem, 0, len(history.Items))
+	portable := make([]publicmodel.InputItem, 0, len(history.Items))
 	summary := false
 	for _, item := range history.Items {
 		switch v := item.(type) {
-		case model.InputMessage:
-			if v.Role == model.RoleAssistant && v.Content.Text != nil && strings.HasPrefix(*v.Content.Text, "Earlier conversation summary:\n") {
+		case publicmodel.InputMessage:
+			if v.Role == publicmodel.RoleAssistant && v.Content.Text != nil && strings.HasPrefix(*v.Content.Text, "Earlier conversation summary:\n") {
 				summary = true
 			}
 			v.ID, v.Status = "", ""
 			portable = append(portable, v)
-		case model.InputFunctionCall:
+		case publicmodel.InputFunctionCall:
 			v.ID, v.Status = "", ""
 			portable = append(portable, v)
-		case model.InputFunctionCallOutput:
+		case publicmodel.InputFunctionCallOutput:
 			v.ID, v.Status = "", ""
 			portable = append(portable, v)
-		case model.InputCustomToolCall:
+		case publicmodel.InputCustomToolCall:
 			v.ID, v.Status = "", ""
 			portable = append(portable, v)
-		case model.InputCustomToolCallOutput:
+		case publicmodel.InputCustomToolCallOutput:
 			v.ID, v.Status = "", ""
 			portable = append(portable, v)
-		case model.InputReasoning, model.InputAdditionalTools:
+		case publicmodel.InputReasoning, publicmodel.InputAdditionalTools:
 		default:
 			return transcript, nil
 		}
@@ -253,7 +252,7 @@ func workingContext(saved Session, key string, transcript *model.ResponseInput) 
 	if !summary {
 		return transcript, nil
 	}
-	return model.NewResponseInputItems(portable...), nil
+	return publicmodel.NewResponseInputItems(portable...), nil
 }
 
 // EstimateSessionContext estimates the history that will follow a profile switch.
@@ -271,7 +270,7 @@ func (c *Core) EstimateSessionContext(saved Session, profileID string) (int64, e
 	if !ok {
 		return 0, errors.New("unknown provider")
 	}
-	var history model.ResponseInput
+	var history publicmodel.ResponseInput
 	if hasSessionHistory(saved.History) {
 		if err := json.Unmarshal(saved.History, &history); err != nil {
 			return 0, err
@@ -281,5 +280,5 @@ func (c *Core) EstimateSessionContext(saved Session, profileID string) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	return model.EstimateInputTokens(model.ModelRequest{Input: input}), nil
+	return modelruntime.EstimateInputTokens(publicmodel.ModelRequest{Input: input}), nil
 }

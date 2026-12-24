@@ -7,7 +7,8 @@ import (
 
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -21,9 +22,9 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	}
 	if serverCompactionRequested {
 		if responseContainsCompaction(response.Output) {
-			a.notifyCompaction(ContextCompactionEvent{Stage: "started", Mode: "server", BeforeTokens: model.EstimateInputTokens(request), Threshold: compactionThreshold})
-			a.notifyCompaction(ContextCompactionEvent{Stage: "completed", Mode: "server", BeforeTokens: model.EstimateInputTokens(request), Threshold: compactionThreshold})
-		} else if response.Usage.InputTokens >= compactionThreshold || response.Usage.InputTokens <= 0 && model.EstimateInputTokens(request) >= compactionThreshold {
+			a.notifyCompaction(ContextCompactionEvent{Stage: "started", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold})
+			a.notifyCompaction(ContextCompactionEvent{Stage: "completed", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold})
+		} else if response.Usage.InputTokens >= compactionThreshold || response.Usage.InputTokens <= 0 && modelruntime.EstimateInputTokens(request) >= compactionThreshold {
 			state.ServerCompactionFallback = true
 			a.notifyCompaction(ContextCompactionEvent{
 				Stage: "fallback", Mode: "server", BeforeTokens: response.Usage.InputTokens, Threshold: compactionThreshold,
@@ -50,11 +51,11 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		}
 		state.SeenCallIDs = seen
 	}
-	history, err := model.AppendResponseHistory(append([]model.InputItem(nil), state.History.Items...), response)
+	history, err := modelruntime.AppendResponseHistory(append([]model.InputItem(nil), state.History.Items...), response)
 	if err != nil {
 		return a.failTask(state, err)
 	}
-	state.History = pruneHistoryBeforeLatestCompaction(*model.NewResponseInputItems(history...))
+	state.History = modelruntime.PruneHistoryBeforeLatestCompaction(*model.NewResponseInputItems(history...))
 	state.Transcript, err = appendTranscriptOutput(state.Transcript, response.Output)
 	if err != nil {
 		return a.failTask(state, err)
@@ -89,7 +90,7 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 			state.Transcript.Items = append(state.Transcript.Items, output)
 		}
 		state.FinalResponse = response
-		state.TaskError = fmt.Sprintf("%v: %d", model.ErrToolCallLimit, state.MaxToolRounds)
+		state.TaskError = fmt.Sprintf("maximum tool-call rounds reached: %d", state.MaxToolRounds)
 		return a.finishAgent(state)
 	}
 	state.PendingCalls = calls

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -303,11 +303,11 @@ func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskRes
 	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
 		return TaskResult{}, errors.New("task input must be valid JSON")
 	}
-	input, err := model.NewResponseInput(request.Input.Raw)
+	input, err := modelruntime.NewResponseInput(request.Input.Raw)
 	if err != nil {
 		return TaskResult{}, err
 	}
-	if err := model.ValidateInputAttachments(input, c.resolvedAttachmentLimits()); err != nil {
+	if err := modelruntime.ValidateInputAttachments(input, c.resolvedAttachmentLimits()); err != nil {
 		return TaskResult{}, err
 	}
 	runtime, err := c.OpenSessionRuntime(ctx, request.SessionID)

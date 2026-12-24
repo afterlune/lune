@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -81,7 +80,7 @@ func TestLoadProjectConfigAndApplyDefaults(t *testing.T) {
 		t.Fatalf("extensions[custom] = %q", config.Extensions["custom"])
 	}
 	modelConfig := config.ModelConfig()
-	if modelConfig.DefaultModel != "lead" || modelConfig.ParallelLimit() != model.DefaultMaxParallelAgents {
+	if modelConfig.DefaultModel != "lead" || modelConfig.ParallelLimit() != publicmodel.DefaultMaxParallelAgents {
 		t.Fatalf("model config = %#v", modelConfig)
 	}
 }

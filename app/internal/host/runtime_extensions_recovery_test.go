@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -69,7 +68,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	runID := client.checkpoints.CheckpointID(saved.ID)
 	executionID := "execution-test"
 	invocationID := "tool-unknown-outcome"
-	call := model.OutputFunctionCall{CallID: "call-unknown", Name: "read_file", Arguments: `{}`}
+	call := publicmodel.OutputFunctionCall{CallID: "call-unknown", Name: "read_file", Arguments: `{}`}
 	if _, _, err := client.sessions.StartToolInvocation(context.Background(), storage.ToolInvocation{
 		RunID: runID, InvocationID: invocationID, SessionID: saved.ID, ExecutionID: executionID, AgentID: "lead",
 		CallID: call.CallID, Name: call.Name, Arguments: json.RawMessage(call.Arguments),
@@ -88,7 +87,7 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 		RunID:       runID,
 		ExecutionID: executionID,
 		ToolBatch: agentloop.ToolBatch{PendingIndex: 0,
-			PendingCalls: []model.OutputFunctionCall{call}},
+			PendingCalls: []publicmodel.OutputFunctionCall{call}},
 	}}}); err != nil {
 		t.Fatalf("create pending checkpoint: %v", err)
 	}
@@ -133,9 +132,9 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}
 	identity := publictool.CallIdentity{SessionID: saved.ID, TaskID: "resume-task", RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invocationID}
 	executed := false
-	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, func(context.Context) (model.InputFunctionCallOutput, error) {
+	output, err := client.executeToolCall(publictool.WithCallIdentity(context.Background(), identity), call, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		executed = true
-		return model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("unexpected execution")}, nil
+		return publicmodel.InputFunctionCallOutput{CallID: call.CallID, Output: publicmodel.NewToolOutputText("unexpected execution")}, nil
 	})
 	if err != nil || executed || output.CallID != call.CallID {
 		t.Fatalf("replayed skipped tool = %#v, executed=%v, err=%v", output, executed, err)
@@ -145,17 +144,17 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}
 
 	completedID := "tool-completed-result"
-	completedCall := model.OutputFunctionCall{CallID: "call-completed", Name: "read_file", Arguments: `{}`}
+	completedCall := publicmodel.OutputFunctionCall{CallID: "call-completed", Name: "read_file", Arguments: `{}`}
 	completedContext := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{
 		SessionID: saved.ID, TaskID: "resume-task", RunID: runID, ExecutionID: executionID,
 		AgentID: "lead", InvocationID: completedID,
 	})
 	executions := 0
-	execute := func(context.Context) (model.InputFunctionCallOutput, error) {
+	execute := func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		executions++
-		return model.InputFunctionCallOutput{
-			CallID: completedCall.CallID, Output: model.NewToolOutputText("saved result"),
-			TranscriptOnly: []model.ContentPart{model.InputText{Text: "host-only transcript"}},
+		return publicmodel.InputFunctionCallOutput{
+			CallID: completedCall.CallID, Output: publicmodel.NewToolOutputText("saved result"),
+			TranscriptOnly: []publicmodel.ContentPart{publicmodel.InputText{Text: "host-only transcript"}},
 		}, nil
 	}
 	firstOutput, err := client.executeToolCall(completedContext, completedCall, execute)
@@ -177,7 +176,7 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 	}
 	runID := client.checkpoints.CheckpointID(saved.ID)
 	invocationID := "legacy-unsafe-retry"
-	call := model.OutputFunctionCall{CallID: "call-write", Name: "mcp__server__write", Arguments: `{}`}
+	call := publicmodel.OutputFunctionCall{CallID: "call-write", Name: "mcp__server__write", Arguments: `{}`}
 	if _, _, err := client.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
 		RunID: runID, InvocationID: invocationID, SessionID: saved.ID, ExecutionID: "execution-test", AgentID: "lead",
 		CallID: call.CallID, Name: call.Name, Arguments: json.RawMessage(call.Arguments),
@@ -195,9 +194,9 @@ func TestLegacyRetryForNonIdempotentToolReturnsToRecoveryWithoutExecuting(t *tes
 		SessionID: saved.ID, RunID: runID, ExecutionID: "execution-test", AgentID: "lead", InvocationID: invocationID,
 	})
 	executed := false
-	_, err = client.executeToolCall(identity, call, func(context.Context) (model.InputFunctionCallOutput, error) {
+	_, err = client.executeToolCall(identity, call, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		executed = true
-		return model.InputFunctionCallOutput{}, nil
+		return publicmodel.InputFunctionCallOutput{}, nil
 	})
 	if !errors.Is(err, ErrToolRecoveryRetryNotAllowed) {
 		t.Fatalf("execute legacy retry error = %v, want retry policy rejection", err)

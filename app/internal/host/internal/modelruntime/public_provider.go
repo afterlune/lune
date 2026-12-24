@@ -1,4 +1,4 @@
-package model
+package modelruntime
 
 import (
 	"context"
@@ -9,12 +9,12 @@ import (
 	"maps"
 	"strings"
 
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // NewProviderCatalogWithHostProviders binds protocol factories and explicit providers.
-func NewProviderCatalogWithHostProviders(config Config, overrides map[string]publicmodel.Provider, adapters []publicmodel.ProtocolAdapter) (*ProviderCatalog, error) {
-	registry := make(map[string]publicmodel.ProtocolAdapter, len(adapters))
+func NewProviderCatalogWithHostProviders(config Config, overrides map[string]model.Provider, adapters []model.ProtocolAdapter) (*ProviderCatalog, error) {
+	registry := make(map[string]model.ProtocolAdapter, len(adapters))
 	for _, adapter := range adapters {
 		if adapter.Protocol == "" || strings.TrimSpace(adapter.Protocol) != adapter.Protocol || adapter.NewProvider == nil {
 			return nil, errors.New("protocol adapter requires a valid name and factory")
@@ -40,16 +40,16 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]pub
 	if err := config.ValidateStructure(); err != nil {
 		return nil, err
 	}
-	catalog := &ProviderCatalog{config: config, providers: make(map[string]Provider, len(config.Providers))}
+	catalog := &ProviderCatalog{config: config, providers: make(map[string]model.Provider, len(config.Providers))}
 	for name, settings := range config.Providers {
 		supplied, hasOverride := overrides[name]
 		if hasOverride {
-			var caps publicmodel.ProtocolCapabilities
-			if described, ok := supplied.(publicmodel.ProtocolCapabilityProvider); ok {
+			var caps model.ProtocolCapabilities
+			if described, ok := supplied.(model.ProtocolCapabilityProvider); ok {
 				caps = described.ProtocolCapabilities()
 			}
 			if caps.ServerCompaction {
-				if _, ok := supplied.(publicmodel.CompactionProvider); !ok {
+				if _, ok := supplied.(model.CompactionProvider); !ok {
 					return nil, fmt.Errorf("provider %q declares server compaction but does not implement CompactionProvider", name)
 				}
 			}
@@ -91,12 +91,12 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]pub
 			return nil, fmt.Errorf("protocol factory returned an invalid provider for %q", name)
 		}
 		if adapter.Capabilities.ServerCompaction {
-			if _, ok := provider.(publicmodel.CompactionProvider); !ok {
+			if _, ok := provider.(model.CompactionProvider); !ok {
 				return nil, fmt.Errorf("protocol adapter %q declares server compaction but provider %q does not implement CompactionProvider", settings.Protocol, name)
 			}
 		}
 		// A protocol may support remote compaction on only some endpoints.
-		if endpoint, ok := provider.(publicmodel.ProtocolCapabilityProvider); ok && settings.ServerCompaction && !endpoint.ProtocolCapabilities().ServerCompaction {
+		if endpoint, ok := provider.(model.ProtocolCapabilityProvider); ok && settings.ServerCompaction && !endpoint.ProtocolCapabilities().ServerCompaction {
 			settings.LocalCompactionOnly = true
 			config.Providers[name] = settings
 		}
@@ -108,24 +108,24 @@ func NewProviderCatalogWithHostProviders(config Config, overrides map[string]pub
 
 // hostProvider keeps mutable runtime values isolated from host implementations.
 // The shared DTOs need no conversion, but JSON copying also omits TranscriptOnly.
-type hostProvider struct{ inner publicmodel.Provider }
+type hostProvider struct{ inner model.Provider }
 
 func (p hostProvider) Name() string { return p.inner.Name() }
 
-func (p hostProvider) SupportsFastMode(profile ModelProfile) bool {
-	capability, ok := p.inner.(publicmodel.FastModeProvider)
+func (p hostProvider) SupportsFastMode(profile model.ModelProfile) bool {
+	capability, ok := p.inner.(model.FastModeProvider)
 	return ok && capability.SupportsFastMode(profile)
 }
 
-func (p hostProvider) PromptCacheCapabilities(profile ModelProfile) publicmodel.PromptCacheCapabilities {
-	capability, ok := p.inner.(publicmodel.PromptCacheProvider)
+func (p hostProvider) PromptCacheCapabilities(profile model.ModelProfile) model.PromptCacheCapabilities {
+	capability, ok := p.inner.(model.PromptCacheProvider)
 	if !ok {
-		return publicmodel.PromptCacheCapabilities{}
+		return model.PromptCacheCapabilities{}
 	}
 	return capability.PromptCacheCapabilities(profile)
 }
 
-func (p hostProvider) filterFastMode(request ModelRequest, profile ModelProfile) ModelRequest {
+func (p hostProvider) filterFastMode(request model.ModelRequest, profile model.ModelProfile) model.ModelRequest {
 	if request.FastMode {
 		if request.Model != "" && request.Model != profile.Model {
 			profile.Model = request.Model
@@ -136,7 +136,7 @@ func (p hostProvider) filterFastMode(request ModelRequest, profile ModelProfile)
 	return request
 }
 
-func (p hostProvider) CreateResponse(ctx context.Context, request ModelRequest, profile ModelProfile) (*ModelResponse, error) {
+func (p hostProvider) CreateResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
 	hostRequest, err := cloneModelRequestForHost(p.filterFastMode(request, profile))
 	if err != nil {
 		return nil, fmt.Errorf("copy request for host provider: %w", err)
@@ -159,10 +159,10 @@ func (p hostProvider) CreateResponse(ctx context.Context, request ModelRequest, 
 	return responseCopy, requestErr
 }
 
-func (p hostProvider) CompactResponse(ctx context.Context, request ModelRequest, profile ModelProfile) (*ModelResponse, error) {
-	provider, ok := p.inner.(publicmodel.CompactionProvider)
+func (p hostProvider) CompactResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile) (*model.ModelResponse, error) {
+	provider, ok := p.inner.(model.CompactionProvider)
 	if !ok {
-		return nil, publicmodel.ErrCompactionUnsupported
+		return nil, model.ErrCompactionUnsupported
 	}
 	hostRequest, err := cloneModelRequestForHost(request)
 	if err != nil {
@@ -179,12 +179,12 @@ func (p hostProvider) CompactResponse(ctx context.Context, request ModelRequest,
 	return responseCopy, err
 }
 
-func (p hostProvider) StreamResponse(ctx context.Context, request ModelRequest, profile ModelProfile, emit func(ModelStreamEvent) error) (*ModelResponse, error) {
+func (p hostProvider) StreamResponse(ctx context.Context, request model.ModelRequest, profile model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
 	hostRequest, err := cloneModelRequestForHost(p.filterFastMode(request, profile))
 	if err != nil {
 		return nil, fmt.Errorf("copy request for host provider: %w", err)
 	}
-	response, err := p.inner.StreamResponse(ctx, hostRequest, profile, func(event publicmodel.ModelStreamEvent) error {
+	response, err := p.inner.StreamResponse(ctx, hostRequest, profile, func(event model.ModelStreamEvent) error {
 		if emit == nil {
 			return nil
 		}
@@ -211,7 +211,7 @@ func (p hostProvider) StreamResponse(ctx context.Context, request ModelRequest, 
 	return responseCopy, requestErr
 }
 
-func cloneModelRequestForHost(request ModelRequest) (publicmodel.ModelRequest, error) {
+func cloneModelRequestForHost(request model.ModelRequest) (model.ModelRequest, error) {
 	hostRequest, err := cloneForHost(request)
 	if err != nil {
 		return hostRequest, err

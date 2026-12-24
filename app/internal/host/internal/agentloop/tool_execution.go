@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/afterlune/lune"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/observe"
 	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"

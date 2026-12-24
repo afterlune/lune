@@ -11,7 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -352,7 +353,7 @@ func (c *Core) SetSessionHistory(ctx context.Context, id string, history json.Ra
 	if hasProviderContinuation(history) {
 		return errors.New("session history cannot contain provider continuation state")
 	}
-	if _, err := model.NewResponseInput(history); err != nil {
+	if _, err := modelruntime.NewResponseInput(history); err != nil {
 		return err
 	}
 	return c.withSessionLock(id, func() error {

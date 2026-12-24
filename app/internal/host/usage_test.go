@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -139,8 +140,8 @@ func TestOnAgentUsageContextEmitsRequestDurationMs(t *testing.T) {
 	})
 
 	ctx := publictool.WithCallIdentity(context.Background(), publictool.CallIdentity{SessionID: saved.ID, TaskID: "task-1"})
-	ctx = model.WithUsagePurpose(ctx, UsagePurposeMain)
-	ctx = model.WithUsageTiming(ctx, model.UsageTiming{RequestDuration: 425 * time.Millisecond})
+	ctx = modelruntime.WithUsagePurpose(ctx, UsagePurposeMain)
+	ctx = modelruntime.WithUsageTiming(ctx, modelruntime.UsageTiming{RequestDuration: 425 * time.Millisecond})
 	client.onAgentUsageContext(ctx, model.ResponseUsage{InputTokens: 10, OutputTokens: 85, TotalTokens: 95}, "lead", "primary", "provider-a", "model-a", 0)
 
 	deadline := time.After(time.Second)

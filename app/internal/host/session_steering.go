@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -51,7 +51,7 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		if !request.SteerInput || request.SteerParentExecutionID != parentExecutionID {
 			continue
 		}
-		input, err := model.NewResponseInput(request.Input)
+		input, err := modelruntime.NewResponseInput(request.Input)
 		if err != nil {
 			return nil, fmt.Errorf("decode steering input %s payload: %w", item.ExecutionID, err)
 		}
@@ -107,7 +107,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 		if !request.SteerInput || request.SteerParentExecutionID != parentExecutionID {
 			continue
 		}
-		latest, err := model.NewResponseInput(request.Input)
+		latest, err := modelruntime.NewResponseInput(request.Input)
 		if err != nil {
 			return accepted, err
 		}

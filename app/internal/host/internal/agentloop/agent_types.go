@@ -8,8 +8,8 @@ import (
 
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 	"github.com/afterlune/lune/app/internal/host/observe"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -72,7 +72,7 @@ type AgentOptions struct {
 	Name                       string
 	Logger                     *slog.Logger
 	CacheWire                  *cachewire.History
-	ModelObserver              func(State, string, publicmodel.Failure)
+	ModelObserver              func(State, string, model.Failure)
 	retry                      *retryTiming
 	Profile                    string
 	Provider                   string
@@ -80,7 +80,7 @@ type AgentOptions struct {
 	ServerCompaction           bool
 	LocalCompactionOnly        func(provider string) bool
 	Media                      model.MediaSupport
-	AttachmentLimits           model.AttachmentLimits
+	AttachmentLimits           modelruntime.AttachmentLimits
 	Model                      string
 	Execution                  ExecutionOptions
 	DurableApproval            bool
@@ -145,8 +145,8 @@ type ContextCompactionEvent struct {
 // State is the resumable state for one agent task. Its clone and checkpoint
 // codecs preserve typed and unknown multimodal input items.
 type State struct {
-	ModelFailure *publicmodel.Failure `json:"model_failure,omitempty"`
-	RunID        string               `json:"run_id,omitempty"`
+	ModelFailure *model.Failure `json:"model_failure,omitempty"`
+	RunID        string         `json:"run_id,omitempty"`
 	// InvocationScope follows copied receipts when a paused turn is forked.
 	InvocationScope          string              `json:"invocation_scope"`
 	ExecutionID              string              `json:"execution_id,omitempty"`
@@ -210,22 +210,22 @@ type ExternalWaitState struct {
 }
 
 type ContextState struct {
-	ProjectInstructionsReady bool                 `json:"project_instructions_ready,omitempty"`
-	ProjectInstructions      []ProjectInstruction `json:"project_instructions,omitempty"`
-	ContextWindow            int64                `json:"context_window,omitempty"`
-	ReserveOutputTokens      int64                `json:"reserve_output_tokens,omitempty"`
-	AutoCompact              bool                 `json:"auto_compact,omitempty"`
-	AutoCompactThreshold     float64              `json:"auto_compact_threshold,omitempty"`
-	LastInputTokens          int64                `json:"last_input_tokens,omitempty"`
-	OverflowCompactions      int                  `json:"overflow_compactions,omitempty"`
-	History                  model.ResponseInput  `json:"history"`
-	Transcript               model.ResponseInput  `json:"transcript,omitempty"`
-	CompactionWarningEmitted bool                 `json:"compaction_warning_emitted,omitempty"`
-	LastRequest              model.RequestTrace   `json:"last_request,omitzero"`
-	PromptCacheTurnState     string               `json:"prompt_cache_turn_state,omitempty"`
-	HostContext              string               `json:"host_context,omitempty"`
-	ContextAtTaskStart       bool                 `json:"context_at_task_start,omitempty"`
-	ContextInsertIndex       int                  `json:"context_insert_index,omitempty"`
+	ProjectInstructionsReady bool                      `json:"project_instructions_ready,omitempty"`
+	ProjectInstructions      []ProjectInstruction      `json:"project_instructions,omitempty"`
+	ContextWindow            int64                     `json:"context_window,omitempty"`
+	ReserveOutputTokens      int64                     `json:"reserve_output_tokens,omitempty"`
+	AutoCompact              bool                      `json:"auto_compact,omitempty"`
+	AutoCompactThreshold     float64                   `json:"auto_compact_threshold,omitempty"`
+	LastInputTokens          int64                     `json:"last_input_tokens,omitempty"`
+	OverflowCompactions      int                       `json:"overflow_compactions,omitempty"`
+	History                  model.ResponseInput       `json:"history"`
+	Transcript               model.ResponseInput       `json:"transcript,omitempty"`
+	CompactionWarningEmitted bool                      `json:"compaction_warning_emitted,omitempty"`
+	LastRequest              modelruntime.RequestTrace `json:"last_request,omitzero"`
+	PromptCacheTurnState     string                    `json:"prompt_cache_turn_state,omitempty"`
+	HostContext              string                    `json:"host_context,omitempty"`
+	ContextAtTaskStart       bool                      `json:"context_at_task_start,omitempty"`
+	ContextInsertIndex       int                       `json:"context_insert_index,omitempty"`
 }
 
 // TaskOptions configures one user task. A zero tool-round limit is unlimited.

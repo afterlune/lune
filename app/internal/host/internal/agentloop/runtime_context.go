@@ -6,7 +6,8 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -14,11 +15,11 @@ import (
 // ConversationState is host-owned state saved atomically with the conversation.
 // It is never inferred from user-authored message text.
 type ConversationState struct {
-	InterruptedExecution string              `json:"interrupted_execution,omitempty"`
-	Categories           []string            `json:"categories,omitempty"`
-	SelectedTools        map[string][]string `json:"selected_tools,omitempty"`
-	HostContext          string              `json:"host_context,omitempty"`
-	LastRequest          model.RequestTrace  `json:"last_request,omitzero"`
+	InterruptedExecution string                    `json:"interrupted_execution,omitempty"`
+	Categories           []string                  `json:"categories,omitempty"`
+	SelectedTools        map[string][]string       `json:"selected_tools,omitempty"`
+	HostContext          string                    `json:"host_context,omitempty"`
+	LastRequest          modelruntime.RequestTrace `json:"last_request,omitzero"`
 }
 
 func (s State) ConversationState() ConversationState {

@@ -1,4 +1,4 @@
-package model
+package modelruntime
 
 import (
 	"encoding/base64"
@@ -6,81 +6,83 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func TestValidateInputAttachments(t *testing.T) {
 	dataURL := func(value string) string {
 		return "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte(value))
 	}
-	taskInputWithImages := func(images ...InputImage) *ResponseInput {
-		parts := make([]ContentPart, len(images))
+	taskInputWithImages := func(images ...model.InputImage) *model.ResponseInput {
+		parts := make([]model.ContentPart, len(images))
 		for i, img := range images {
 			parts[i] = img
 		}
-		return NewResponseInputItems(InputMessage{
-			Role:    RoleUser,
-			Content: NewMessageContentParts(parts...),
+		return model.NewResponseInputItems(model.InputMessage{
+			Role:    model.RoleUser,
+			Content: model.NewMessageContentParts(parts...),
 		})
 	}
 
 	tests := []struct {
 		name    string
-		images  []InputImage
+		images  []model.InputImage
 		limits  AttachmentLimits
 		wantErr string
 	}{
 		{
 			name:   "within per-file and total limits",
-			images: []InputImage{{ImageURL: dataURL("1234")}, {ImageURL: dataURL("567")}},
+			images: []model.InputImage{{ImageURL: dataURL("1234")}, {ImageURL: dataURL("567")}},
 			limits: AttachmentLimits{MaxFiles: 2, MaxFileBytes: 4, MaxTotalBytes: 7, Explicit: true},
 		},
 		{
 			name:   "case-insensitive data URL header",
-			images: []InputImage{{ImageURL: "DATA:IMAGE/PNG;BASE64,MTIz"}},
+			images: []model.InputImage{{ImageURL: "DATA:IMAGE/PNG;BASE64,MTIz"}},
 			limits: AttachmentLimits{MaxFiles: 5, MaxFileBytes: 3, MaxTotalBytes: 20 << 20, Explicit: true},
 		},
 		{
 			name:   "URL-escaped base64 payload",
-			images: []InputImage{{ImageURL: "data:image/png;base64,%2B%2F8%3D"}},
+			images: []model.InputImage{{ImageURL: "data:image/png;base64,%2B%2F8%3D"}},
 			limits: AttachmentLimits{MaxFiles: 5, MaxFileBytes: 2, MaxTotalBytes: 20 << 20, Explicit: true},
 		},
 		{
 			name:    "malformed URL escape",
-			images:  []InputImage{{ImageURL: "data:image/png;base64,%2G%2F8%3D"}},
+			images:  []model.InputImage{{ImageURL: "data:image/png;base64,%2G%2F8%3D"}},
 			wantErr: "valid base64",
 		},
 		{
 			name:    "too many images",
-			images:  []InputImage{{ImageURL: dataURL("1")}, {ImageURL: dataURL("2")}},
+			images:  []model.InputImage{{ImageURL: dataURL("1")}, {ImageURL: dataURL("2")}},
 			limits:  AttachmentLimits{MaxFiles: 1, MaxFileBytes: 10 << 20, MaxTotalBytes: 20 << 20, Explicit: true},
 			wantErr: "attachments.maxFiles",
 		},
 		{
 			name:    "file byte limit",
-			images:  []InputImage{{ImageURL: dataURL("12345")}},
+			images:  []model.InputImage{{ImageURL: dataURL("12345")}},
 			limits:  AttachmentLimits{MaxFiles: 5, MaxFileBytes: 4, MaxTotalBytes: 20 << 20, Explicit: true},
 			wantErr: "attachments.maxFileBytes",
 		},
 		{
 			name:    "total byte limit",
-			images:  []InputImage{{ImageURL: dataURL("1234")}, {ImageURL: dataURL("5678")}},
+			images:  []model.InputImage{{ImageURL: dataURL("1234")}, {ImageURL: dataURL("5678")}},
 			limits:  AttachmentLimits{MaxFiles: 5, MaxFileBytes: 10 << 20, MaxTotalBytes: 7, Explicit: true},
 			wantErr: "attachments.maxTotalBytes",
 		},
 		{
 			name:    "remote image cannot satisfy byte limits",
-			images:  []InputImage{{ImageURL: "https://example.test/image.png"}},
+			images:  []model.InputImage{{ImageURL: "https://example.test/image.png"}},
 			limits:  AttachmentLimits{MaxFiles: 5, MaxFileBytes: 10 << 20, MaxTotalBytes: 1024, Explicit: true},
 			wantErr: "size cannot be verified",
 		},
 		{
 			name:   "remote image with count-only limit",
-			images: []InputImage{{FileID: "file-1"}},
+			images: []model.InputImage{{FileID: "file-1"}},
 			limits: AttachmentLimits{MaxFiles: 1, MaxFileBytes: 10 << 20, MaxTotalBytes: 20 << 20, Explicit: false},
 		},
 		{
 			name:   "remote image allowed when not explicit",
-			images: []InputImage{{ImageURL: "https://example.test/image.png"}},
+			images: []model.InputImage{{ImageURL: "https://example.test/image.png"}},
 			limits: AttachmentLimits{MaxFiles: 5, MaxFileBytes: 10 << 20, MaxTotalBytes: 20 << 20, Explicit: false},
 		},
 	}
@@ -100,7 +102,7 @@ func TestValidateInputAttachments(t *testing.T) {
 }
 
 func TestMixedMediaLimitsAndReplay(t *testing.T) {
-	input := NewResponseInputItems(InputFunctionCallOutput{CallID: "one", Output: NewToolOutputParts(InputAudio{Data: "YQ==", Format: "mp3"}, InputVideo{Data: "Yg==", Format: "mp4"}, InputImage{ImageURL: "data:image/png;base64,Yw=="})})
+	input := model.NewResponseInputItems(model.InputFunctionCallOutput{CallID: "one", Output: model.NewToolOutputParts(model.InputAudio{Data: "YQ==", Format: "mp3"}, model.InputVideo{Data: "Yg==", Format: "mp4"}, model.InputImage{ImageURL: "data:image/png;base64,Yw=="})})
 	limits := AttachmentLimits{MaxFiles: 3, MaxTotalBytes: 3, MaxFileBytes: 1}
 	if err := ValidateInputAttachments(input, limits); err != nil {
 		t.Fatal(err)
@@ -113,7 +115,7 @@ func TestMixedMediaLimitsAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var replay ResponseInput
+	var replay model.ResponseInput
 	if err := json.Unmarshal(raw, &replay); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +123,8 @@ func TestMixedMediaLimitsAndReplay(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(*input, clone) {
 		t.Fatalf("clone: %#v %v", clone, err)
 	}
-	req := ModelRequest{Input: &clone}
-	c := Client{profile: ModelProfile{Model: "test", SupportsInputImages: true, SupportsInputAudio: true, SupportsInputVideo: true}, extendedAudio: true}
+	req := model.ModelRequest{Input: &clone}
+	c := Client{profile: model.ModelProfile{Model: "test", SupportsInputImages: true, SupportsInputAudio: true, SupportsInputVideo: true}, extendedAudio: true}
 	if err := c.prepareMedia(&req); err != nil {
 		t.Fatal(err)
 	}

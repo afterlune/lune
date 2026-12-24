@@ -1,4 +1,4 @@
-package model
+package modelruntime
 
 import (
 	"context"
@@ -7,36 +7,37 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 func TestCloneAndContextHelpers(t *testing.T) {
-	in := NewResponseInputItems(
-		InputMessage{Role: RoleUser, Content: NewMessageContentParts(
-			InputText{Text: "hello"},
-			InputImage{ImageURL: "https://example.com/a.png"},
+	in := model.NewResponseInputItems(
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageContentParts(
+			model.InputText{Text: "hello"},
+			model.InputImage{ImageURL: "https://example.com/a.png"},
 		)},
-		InputFunctionCall{CallID: "c1", Name: "read_file", Arguments: `{}`},
-		InputFunctionCallOutput{CallID: "c1", Output: NewToolOutputParts(InputText{Text: "ok"})},
-		UnknownInputItem{Raw: json.RawMessage(`{"type":"future"}`)},
+		model.InputFunctionCall{CallID: "c1", Name: "read_file", Arguments: `{}`},
+		model.InputFunctionCallOutput{CallID: "c1", Output: model.NewToolOutputParts(model.InputText{Text: "ok"})},
+		model.UnknownInputItem{Raw: json.RawMessage(`{"type":"future"}`)},
 	)
 	clonedIn, err := CloneResponseInput(*in)
 	if err != nil || len(clonedIn.Items) != 4 {
 		t.Fatalf("CloneResponseInput = %#v, %v", clonedIn, err)
 	}
-	if _, err := CloneResponseInput(ResponseInput{Text: new("hi"), Items: in.Items}); err == nil {
+	if _, err := CloneResponseInput(model.ResponseInput{Text: new("hi"), Items: in.Items}); err == nil {
 		t.Fatal("expected error for invalid ResponseInput with both text and items")
 	}
 
-	resp := &ModelResponse{
+	resp := &model.ModelResponse{
 		ID:     "r1",
 		Status: "completed",
-		Error:  &ResponseError{Code: "none", Message: "ok"},
-		Output: []ResponseOutputItem{
-			OutputMessage{ID: "m1", Role: "assistant", Content: []OutputContentPart{OutputText{Text: "hi"}}},
-			OutputFunctionCall{ID: "fc1", CallID: "c1", Name: "glob", Arguments: `{}`},
-			OutputCompaction{ID: "cmp1", EncryptedContent: "enc"},
-			UnknownOutputItem{Raw: json.RawMessage(`{"type":"x"}`)},
+		Error:  &model.ResponseError{Code: "none", Message: "ok"},
+		Output: []model.ResponseOutputItem{
+			model.OutputMessage{ID: "m1", Role: "assistant", Content: []model.OutputContentPart{model.OutputText{Text: "hi"}}},
+			model.OutputFunctionCall{ID: "fc1", CallID: "c1", Name: "glob", Arguments: `{}`},
+			model.OutputCompaction{ID: "cmp1", EncryptedContent: "enc"},
+			model.UnknownOutputItem{Raw: json.RawMessage(`{"type":"x"}`)},
 		},
 	}
 	clonedResp, err := CloneModelResponse(resp)
@@ -44,16 +45,16 @@ func TestCloneAndContextHelpers(t *testing.T) {
 		t.Fatalf("CloneModelResponse = %#v, %v", clonedResp, err)
 	}
 
-	ctx := WithAgentID(context.Background(), "agent-1")
-	if AgentIDFromContext(ctx) != "agent-1" {
+	ctx := model.WithAgentID(context.Background(), "agent-1")
+	if model.AgentIDFromContext(ctx) != "agent-1" {
 		t.Fatal("AgentIDFromContext mismatch")
 	}
 	ctx = WithRequestTrace(ctx, RequestTrace{ID: "req-1"})
 	if tr := RequestTraceFromContext(ctx); tr.ID != "req-1" {
 		t.Fatalf("RequestTraceFromContext = %#v", tr)
 	}
-	ctx = WithMediaSupport(ctx, MediaSupport{Audio: true})
-	if !publicmodel.MediaFromContext(ctx).Audio {
+	ctx = model.WithMediaSupport(ctx, model.MediaSupport{Audio: true})
+	if !model.MediaFromContext(ctx).Audio {
 		t.Fatal("missing audio support")
 	}
 	subagentPurpose := UsagePurpose("subagent")
@@ -78,7 +79,7 @@ func TestProviderCatalogAndErrors(t *testing.T) {
 		Providers: map[string]ProviderConfig{
 			"deepseek": {Protocol: "responses", BaseURL: srv.URL, APIKey: "k1"},
 		},
-		Models: map[string]ModelProfile{
+		Models: map[string]model.ModelProfile{
 			"flash": {Provider: "deepseek", Model: "deepseek-chat"},
 		},
 		DefaultModel: "flash",
@@ -99,7 +100,7 @@ func TestProviderCatalogAndErrors(t *testing.T) {
 	if len(cat.Profiles()) != 1 {
 		t.Fatal("expected 1 profile")
 	}
-	client, err := cat.NewClient("flash", newTestExecutor(), nil)
+	client, err := cat.NewClient("flash")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,13 +108,13 @@ func TestProviderCatalogAndErrors(t *testing.T) {
 		t.Fatalf("unexpected client metadata: %q %q %q", client.ProfileID(), client.ProviderName(), client.ModelName())
 	}
 
-	if !IsContextWindowError(&publicmodel.RequestError{Category: publicmodel.ErrorContextWindow}) {
+	if !modeltransport.IsContextWindowError(&model.RequestError{Category: model.ErrorContextWindow}) {
 		t.Fatal("expected IsContextWindowError=true")
 	}
-	if IsContextWindowError(nil) {
+	if modeltransport.IsContextWindowError(nil) {
 		t.Fatal("expected IsContextWindowError(nil)=false")
 	}
-	if ResponseFailure(&ResponseError{Code: "bad", Message: "oops"}) == nil {
+	if modeltransport.ResponseFailure(&model.ResponseError{Code: "bad", Message: "oops"}) == nil {
 		t.Fatal("expected ResponseFailure error")
 	}
 }

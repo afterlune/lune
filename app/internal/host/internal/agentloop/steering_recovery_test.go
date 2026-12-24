@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type suspendAtFinal struct{}

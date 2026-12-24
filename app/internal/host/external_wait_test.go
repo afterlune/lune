@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -206,7 +205,7 @@ func TestExternalWaitSuspendReceiptIsIdempotentAcrossCrashReplay(t *testing.T) {
 		InvocationID: "inv-suspend-1",
 		AgentID:      "lead",
 	})
-	call := model.OutputFunctionCall{CallID: "call-s1", Name: "await_ci", Arguments: `{}`}
+	call := publicmodel.OutputFunctionCall{CallID: "call-s1", Name: "await_ci", Arguments: `{}`}
 
 	// First execution suspends and saves the suspend receipt.
 	_, firstErr := client.registry.ExecuteCallRecoverable(ctx, call)
@@ -230,7 +229,7 @@ func TestExternalWaitSuspendReceiptIsIdempotentAcrossCrashReplay(t *testing.T) {
 }
 
 type suspendFaultStore struct {
-	storage.SessionStore
+	storage.SessionData
 	failSaveOutput  atomic.Bool
 	failResumeInput atomic.Bool
 }
@@ -239,14 +238,14 @@ func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID,
 	if s.failSaveOutput.Swap(false) {
 		return errors.New("injected save tool output failure")
 	}
-	return s.SessionStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output)
+	return s.SessionData.SaveToolInvocationOutput(ctx, runID, invocationID, status, output)
 }
 
 func (s *suspendFaultStore) PutResumeInput(ctx context.Context, sessionID string, input storage.ResumeInput) (bool, error) {
 	if s.failResumeInput.Swap(false) {
 		return false, errors.New("injected resume input persistence failure")
 	}
-	return s.SessionStore.PutResumeInput(ctx, sessionID, input)
+	return s.SessionData.PutResumeInput(ctx, sessionID, input)
 }
 
 func TestExternalWaitFaultInjection(t *testing.T) {
@@ -264,7 +263,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
-	faultStore := &suspendFaultStore{SessionStore: client.sessions}
+	faultStore := &suspendFaultStore{SessionData: client.sessions}
 	client.sessions = faultStore
 
 	saved, err := client.CreateSession(context.Background(), nil)
@@ -285,8 +284,8 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	if _, _, err := client.sessions.StartToolInvocation(context.Background(), rec); err != nil {
 		t.Fatal(err)
 	}
-	_, saveErr := runAndSaveToolCall(context.Background(), client.sessions, rec, func(context.Context) (model.InputFunctionCallOutput, error) {
-		return model.InputFunctionCallOutput{}, &publictool.SuspendError{WaitID: "w-save-fail"}
+	_, saveErr := runAndSaveToolCall(context.Background(), client.sessions, rec, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+		return publicmodel.InputFunctionCallOutput{}, &publictool.SuspendError{WaitID: "w-save-fail"}
 	})
 	if !errors.Is(saveErr, ErrToolInvocationPersistence) {
 		t.Fatalf("saveErr = %v, want ErrToolInvocationPersistence", saveErr)

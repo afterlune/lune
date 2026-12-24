@@ -6,7 +6,7 @@ import (
 	"reflect"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 )
 
 // ConfigReloadResult reports whether ReloadProjectConfig applied immediately.
@@ -78,7 +78,7 @@ func (prev *runtimeSnapshot) resolve(projectConfig projectconfig.ProjectConfig, 
 		return nil, false, err
 	}
 	nextModelConfig := resolvedProject.ModelConfig()
-	models, err := model.NewProviderCatalogWithHostProviders(nextModelConfig, prev.modelProviders, prev.protocolAdapters)
+	models, err := modelruntime.NewProviderCatalogWithHostProviders(nextModelConfig, prev.modelProviders, prev.protocolAdapters)
 	if err != nil {
 		return nil, false, err
 	}

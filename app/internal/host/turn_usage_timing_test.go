@@ -6,7 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type fakeClock struct {
@@ -65,9 +66,9 @@ func TestUsageTrackingRequesterMeasuresRequestDuration(t *testing.T) {
 		req := NewUsageTrackingRequester(inner, "lead", "p", "prov", "m")
 		req.now = clock.Now
 
-		var gotTiming model.UsageTiming
+		var gotTiming modelruntime.UsageTiming
 		req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
-			gotTiming = model.UsageTimingFromContext(ctx)
+			gotTiming = modelruntime.UsageTimingFromContext(ctx)
 			clock.Advance(10 * time.Second)
 		})
 
@@ -103,9 +104,9 @@ func TestUsageTrackingRequesterMeasuresRequestDuration(t *testing.T) {
 		req := NewUsageTrackingRequester(inner, "lead/worker", "p", "prov", "m")
 		req.now = clock.Now
 
-		var gotTiming model.UsageTiming
+		var gotTiming modelruntime.UsageTiming
 		req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
-			gotTiming = model.UsageTimingFromContext(ctx)
+			gotTiming = modelruntime.UsageTimingFromContext(ctx)
 		})
 
 		_, err := req.StreamResponse(context.Background(), model.ModelRequest{Model: "m"}, func(model.ModelStreamEvent) error { return nil })
@@ -132,9 +133,9 @@ func TestUsageTrackingRequesterMeasuresRequestDuration(t *testing.T) {
 		req := NewUsageTrackingRequester(inner, "lead", "p", "prov", "m")
 		req.now = clock.Now
 
-		var gotTiming model.UsageTiming
+		var gotTiming modelruntime.UsageTiming
 		req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
-			gotTiming = model.UsageTimingFromContext(ctx)
+			gotTiming = modelruntime.UsageTimingFromContext(ctx)
 		})
 
 		_, err := req.CreateResponse(context.Background(), model.ModelRequest{Model: "m"})

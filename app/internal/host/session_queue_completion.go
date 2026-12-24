@@ -6,7 +6,8 @@ import (
 	"errors"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -141,7 +142,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 		}
 	}
 	if hasSessionHistory(request.Input) {
-		input, err := model.NewResponseInput(request.Input)
+		input, err := modelruntime.NewResponseInput(request.Input)
 		if err != nil {
 			return err
 		}

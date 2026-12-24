@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -166,7 +166,7 @@ type AttachmentLimits struct {
 }
 
 // Resolved returns effective limits with default values applied.
-func (l AttachmentLimits) Resolved() model.AttachmentLimits {
+func (l AttachmentLimits) Resolved() modelruntime.AttachmentLimits {
 	maxFiles := l.MaxFiles
 	if maxFiles <= 0 {
 		maxFiles = DefaultAttachmentMaxFiles
@@ -179,7 +179,7 @@ func (l AttachmentLimits) Resolved() model.AttachmentLimits {
 	if maxTotalBytes <= 0 {
 		maxTotalBytes = DefaultAttachmentMaxTotalBytes
 	}
-	return model.AttachmentLimits{
+	return modelruntime.AttachmentLimits{
 		MaxFiles:      maxFiles,
 		MaxFileBytes:  maxFileBytes,
 		MaxTotalBytes: maxTotalBytes,
@@ -287,15 +287,15 @@ func (c Config) validateRuntimeSettings() error {
 }
 
 // ModelConfig returns the internal model catalog consumed by model providers.
-func (c Config) ModelConfig() model.Config {
-	providers := make(map[string]model.ProviderConfig, len(c.Models.Providers))
+func (c Config) ModelConfig() modelruntime.Config {
+	providers := make(map[string]modelruntime.ProviderConfig, len(c.Models.Providers))
 	for name, provider := range c.Models.Providers {
-		providers[name] = model.ProviderConfig{
+		providers[name] = modelruntime.ProviderConfig{
 			Protocol: provider.Protocol, BaseURL: provider.BaseURL, APIKey: provider.APIKey,
 			ServerCompaction: provider.ServerCompaction,
 		}
 	}
-	return model.Config{
+	return modelruntime.Config{
 		Providers:         providers,
 		Models:            c.Models.Profiles,
 		DefaultModel:      c.Models.DefaultProfile,

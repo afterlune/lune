@@ -8,8 +8,9 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/transport"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -33,7 +34,7 @@ func defaultRetryTiming() *retryTiming {
 }
 
 type attemptFailure struct {
-	failure publicmodel.Failure
+	failure model.Failure
 	cause   error
 }
 
@@ -53,7 +54,7 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 	if maxAttempts == 0 {
 		maxAttempts = 3
 	}
-	trace := model.RequestTraceFromContext(ctx)
+	trace := modelruntime.RequestTraceFromContext(ctx)
 	if trace.ID == "" {
 		trace = traceRequest(state, request, state.ExecutionID+":aux:"+cryptorand.Text(), a.permissionMode(state))
 	}
@@ -63,8 +64,8 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 			return nil, err
 		}
 		trace.Attempt = attempt
-		attemptCtx := model.WithRequestTrace(ctx, trace)
-		attemptCtx, cacheWire := a.options.CacheWire.WithAttempt(attemptCtx, a.options.Logger, trace.ID, trace.Attempt, string(model.UsagePurposeFromContext(ctx)), threadCacheID(state))
+		attemptCtx := modelruntime.WithRequestTrace(ctx, trace)
+		attemptCtx, cacheWire := a.options.CacheWire.WithAttempt(attemptCtx, a.options.Logger, trace.ID, trace.Attempt, string(modelruntime.UsagePurposeFromContext(ctx)), threadCacheID(state))
 		cacheWire.SetIdentity(state.Provider, request.Model)
 		a.options.Logger.InfoContext(ctx, "model request attempt", "session_run_id", state.RunID, "execution_id", state.ExecutionID, "agent_id", state.AgentID, "request_id", trace.ID, "attempt", attempt, "instructions_hash", trace.Instructions, "tools_hash", trace.Tools, "history_hash", trace.History, "local_changes", trace.Changes)
 		var response *model.ModelResponse
@@ -77,9 +78,9 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		cacheWire.LogUsage(attemptCtx, response)
 		if err == nil && response != nil && response.Status == "failed" {
 			if response.Error != nil {
-				err = model.ResponseFailure(response.Error)
+				err = modeltransport.ResponseFailure(response.Error)
 			} else {
-				err = &publicmodel.RequestError{Category: publicmodel.ErrorUnknown}
+				err = &model.RequestError{Category: model.ErrorUnknown}
 			}
 		}
 		if err == nil {
@@ -91,7 +92,7 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		deadline, hasDeadline := ctx.Deadline()
 		requestErr, decision := defaultRetryDecision(err, attempt, maxAttempts, streamStarted, timing, deadline, hasDeadline)
 		if a.options.RetryPolicy != nil {
-			var policyReqErr *publicmodel.RequestError
+			var policyReqErr *model.RequestError
 			if requestErr != nil {
 				copied := *requestErr
 				policyReqErr = &copied
@@ -126,24 +127,24 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		if decision.Action == ModelRetryFail {
 			return nil, err
 		}
-		var effectiveReqErr publicmodel.RequestError
+		var effectiveReqErr model.RequestError
 		if requestErr != nil {
 			effectiveReqErr = *requestErr
 		} else {
-			effectiveReqErr = publicmodel.RequestError{Category: publicmodel.ErrorUnknown, Cause: err}
+			effectiveReqErr = model.RequestError{Category: model.ErrorUnknown, Cause: err}
 		}
 		if decision.Category != "" {
 			effectiveReqErr.Category = decision.Category
 		}
 		if effectiveReqErr.Category == "" {
-			effectiveReqErr.Category = publicmodel.ErrorUnknown
+			effectiveReqErr.Category = model.ErrorUnknown
 		}
 		effectiveReqErr.Code = failureIdentifier(effectiveReqErr.Code)
 		effectiveReqErr.RequestID = failureIdentifier(effectiveReqErr.RequestID)
 		if decision.Action == ModelRetryWait && hasDeadline && !timing.now().Add(decision.Delay).Before(deadline) {
 			decision.Action = ModelRetryPause
 		}
-		failure := publicmodel.Failure{
+		failure := model.Failure{
 			Category:       effectiveReqErr.Category,
 			StatusCode:     effectiveReqErr.StatusCode,
 			Code:           effectiveReqErr.Code,
@@ -183,13 +184,13 @@ func safeFailureParameter(value string) string {
 	return value
 }
 
-func defaultRetryDecision(err error, attempt, maxAttempts int, streamStarted bool, timing *retryTiming, deadline time.Time, hasDeadline bool) (*publicmodel.RequestError, ModelRetryDecision) {
-	var requestErr *publicmodel.RequestError
+func defaultRetryDecision(err error, attempt, maxAttempts int, streamStarted bool, timing *retryTiming, deadline time.Time, hasDeadline bool) (*model.RequestError, ModelRetryDecision) {
+	var requestErr *model.RequestError
 	if !errors.As(err, &requestErr) {
 		if errors.Is(err, context.DeadlineExceeded) {
-			requestErr = &publicmodel.RequestError{Category: publicmodel.ErrorTimeout, Cause: err}
+			requestErr = &model.RequestError{Category: model.ErrorTimeout, Cause: err}
 		} else if streamStarted {
-			requestErr = &publicmodel.RequestError{Category: publicmodel.ErrorProtocol, Cause: err}
+			requestErr = &model.RequestError{Category: model.ErrorProtocol, Cause: err}
 		} else {
 			return nil, ModelRetryDecision{Action: ModelRetryFail}
 		}
@@ -228,9 +229,9 @@ func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (S
 		}
 		return StepResult{State: state, Wait: ModelRecoveryContinuation}, nil
 	}
-	var requestErr *publicmodel.RequestError
+	var requestErr *model.RequestError
 	if errors.As(err, &requestErr) {
-		state.ModelFailure = &publicmodel.Failure{
+		state.ModelFailure = &model.Failure{
 			Category:   requestErr.Category,
 			StatusCode: requestErr.StatusCode,
 			Code:       failureIdentifier(requestErr.Code),
@@ -238,7 +239,7 @@ func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (S
 			RequestID:  failureIdentifier(requestErr.RequestID),
 		}
 		// Format the validated fields without the provider's underlying error.
-		err = &publicmodel.RequestError{
+		err = &model.RequestError{
 			Category:   state.ModelFailure.Category,
 			StatusCode: state.ModelFailure.StatusCode,
 			Code:       state.ModelFailure.Code,

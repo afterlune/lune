@@ -6,13 +6,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func TestGenerationTiming(t *testing.T) {
 	start := time.Unix(100, 0)
 	clock := &fakeClock{now: start}
-	var got model.UsageTiming
+	var got modelruntime.UsageTiming
 	inner := &scriptedTimingRequester{stream: func(ctx context.Context, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
 		emit(model.ModelStreamEvent{Type: model.ModelStreamTextDelta})
 		clock.Advance(2 * time.Second)
@@ -28,7 +29,7 @@ func TestGenerationTiming(t *testing.T) {
 	req := NewUsageTrackingRequester(inner, "lead", "p", "provider", "m")
 	req.now = clock.Now
 	req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
-		got = model.UsageTimingFromContext(ctx)
+		got = modelruntime.UsageTimingFromContext(ctx)
 	})
 	if _, err := req.StreamResponse(context.Background(), model.ModelRequest{}, func(model.ModelStreamEvent) error { return nil }); err != nil {
 		t.Fatal(err)

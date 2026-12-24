@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/afterlune/lune"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -110,7 +111,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 	}
 	var output model.InputFunctionCallOutput
 	switch call.Name {
-	case model.CategorySelectorName:
+	case modelruntime.CategorySelectorName:
 		if len(a.currentCategories()) == 0 {
 			output = model.InputFunctionCallOutput{
 				CallID: call.CallID,
@@ -126,7 +127,7 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 			}
 			break
 		}
-		category, requested, err := model.ParseCategorySelection(call.Arguments, categories)
+		category, requested, err := modelruntime.ParseCategorySelection(call.Arguments, categories)
 		text := "Category selected. Its tools will be available in the next request."
 		if err != nil {
 			a.options.Logger.WarnContext(ctx, "tool category selection rejected",
@@ -243,7 +244,7 @@ func (a *Agent) canBatchParallelCall(ctx context.Context, state State, mode stri
 		return false
 	}
 	switch call.Name {
-	case model.CategorySelectorName:
+	case modelruntime.CategorySelectorName:
 		return false
 	}
 	if !contains(state.VisibleTools, call.Name) {
@@ -465,7 +466,7 @@ const repeatReadHint = "The same read returned unchanged evidence three times. U
 func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) {
 	call := state.PendingCalls[state.PendingIndex]
 	meta, ok := a.tools.ToolMetadata(call.Name)
-	if !ok || !meta.ReadOnly || meta.PermissionClass != model.ToolPermissionWorkspaceRead || meta.SuppressRepeatReadHint || output.Output.Text == nil {
+	if !ok || !meta.ReadOnly || meta.PermissionClass != modelruntime.ToolPermissionWorkspaceRead || meta.SuppressRepeatReadHint || output.Output.Text == nil {
 		state.ReadStreak = readStreak{}
 		return
 	}
@@ -495,7 +496,7 @@ func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutp
 		}
 		batch := model.NewResponseInputItems(items[start:]...)
 		batch.Items = append(batch.Items, output)
-		if err := model.ValidateInputAttachments(batch, a.options.AttachmentLimits); err != nil {
+		if err := modelruntime.ValidateInputAttachments(batch, a.options.AttachmentLimits); err != nil {
 			output.Output = model.NewToolOutputText("Error: " + err.Error() + "; request fewer or smaller media files")
 		}
 	}

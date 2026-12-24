@@ -1,6 +1,6 @@
 package core
 
-import "github.com/afterlune/lune/app/internal/host/internal/model"
+import "github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 
 // RequestTiming describes one provider attempt. A missing TTFT means the
 // provider did not stream a nonempty content delta.
@@ -12,7 +12,7 @@ type RequestTiming struct {
 	Estimated            bool    `json:"estimated,omitempty"`
 }
 
-func requestTiming(t model.UsageTiming) RequestTiming {
+func requestTiming(t modelruntime.UsageTiming) RequestTiming {
 	out := RequestTiming{RequestDurationMs: max(0, t.RequestDuration.Milliseconds()), GenerationDurationMs: max(0, t.GenerationDuration.Milliseconds()), GenerationTokens: t.GenerationTokens, Estimated: t.Estimated}
 	if t.HasFirstOutput {
 		ms := max(0, t.TimeToFirstToken.Milliseconds())

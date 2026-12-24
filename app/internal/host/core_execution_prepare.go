@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -31,11 +31,11 @@ type taskRunSetup struct {
 	config         *runtimeSnapshot
 	saved          Session
 	settings       SessionSettings
-	profile        model.ModelProfile
+	profile        publicmodel.ModelProfile
 	effectiveModel string
 	taskOptions    agentloop.TaskOptions
-	transcript     *model.ResponseInput
-	modelContext   *model.ResponseInput
+	transcript     *publicmodel.ResponseInput
+	modelContext   *publicmodel.ResponseInput
 	contextKey     string
 }
 
@@ -184,9 +184,9 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 		taskOptions.ProjectInstructionsReady = true
 		taskOptions.ProjectInstructions = instructions
 	}
-	var transcript *model.ResponseInput
+	var transcript *publicmodel.ResponseInput
 	if len(saved.History) > 0 && string(saved.History) != "null" {
-		var decoded model.ResponseInput
+		var decoded publicmodel.ResponseInput
 		if err := json.Unmarshal(saved.History, &decoded); err != nil {
 			return taskRunSetup{}, fmt.Errorf("decode session history: %w", err)
 		}
@@ -212,7 +212,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 // checkContextBudget refuses to start a task whose inherited history already
 // exceeds the resolved usable window when automatic compaction is off, so a
 // role or profile handoff never silently sends an over-budget request.
-func checkContextBudget(options agentloop.TaskOptions, transcript *model.ResponseInput) error {
+func checkContextBudget(options agentloop.TaskOptions, transcript *publicmodel.ResponseInput) error {
 	if options.ContextWindow <= 0 || options.AutoCompact {
 		return nil
 	}
@@ -220,7 +220,7 @@ func checkContextBudget(options agentloop.TaskOptions, transcript *model.Respons
 	if usable <= 0 {
 		return nil
 	}
-	estimated := model.EstimateInputTokens(model.ModelRequest{Input: transcript})
+	estimated := modelruntime.EstimateInputTokens(publicmodel.ModelRequest{Input: transcript})
 	if estimated <= usable {
 		return nil
 	}

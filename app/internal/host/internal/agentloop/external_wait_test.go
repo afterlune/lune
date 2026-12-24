@@ -7,8 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -52,7 +53,7 @@ func TestAgentLoopExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 		metadata: json.RawMessage(`{"callback":"https://hooks.example/job-1"}`),
 	}
 	registry, err := tool.NewRegistry(
-		toolRegistration(suspendTool, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true),
+		toolRegistration(suspendTool, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +68,7 @@ func TestAgentLoopExternalWaitSuspendsResumesAndAppliesC9Budget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, _ := model.NewResponseInput("run async job")
+	input, _ := modelruntime.NewResponseInput("run async job")
 	store := newTestStore()
 
 	waitRes, err := agent.startTestTurn(context.Background(), "ext-wait-1", nil, input, TaskOptions{}, store, Options{})

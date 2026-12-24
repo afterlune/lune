@@ -5,7 +5,8 @@ import (
 	"errors"
 	"reflect"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // Only the lead loop path owns the slot. The worker publishes once via done.
@@ -57,12 +58,12 @@ func (a *Agent) startBackgroundCompaction(ctx context.Context, state State, req 
 	// Begin within the last tenth of the existing local compaction trigger.
 	before := state.LastInputTokens
 	if before == 0 {
-		before = model.EstimateInputTokens(req)
+		before = modelruntime.EstimateInputTokens(req)
 	}
 	if before < threshold-threshold/10 {
 		return
 	}
-	input, err := model.CloneResponseInput(*req.Input)
+	input, err := modelruntime.CloneResponseInput(*req.Input)
 	if err != nil {
 		return
 	}
@@ -142,7 +143,7 @@ func (a *Agent) takeBackgroundCompaction(ctx context.Context, state State, req m
 	// together with all subsequent steering messages and runtime updates.
 	result.Items = append(result.Items, req.Input.Items[n:]...)
 	result.Before = before
-	result.After = model.EstimateInputTokens(withInput(req, result.Items))
+	result.After = modelruntime.EstimateInputTokens(withInput(req, result.Items))
 	if result.After >= before || result.After >= threshold || result.After > job.usable {
 		scope.failed = true
 		return none, false

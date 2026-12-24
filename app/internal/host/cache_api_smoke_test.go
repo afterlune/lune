@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,8 +13,9 @@ import (
 	"time"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
-	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 // Run explicitly with LUNE_CACHE_SMOKE_CONFIG pointing at a private config.json.
@@ -37,16 +37,11 @@ func TestCacheRealAPISmoke(t *testing.T) {
 	profile := project.Models.Profiles[profileID]
 	profile.MaxOutputTokens = 2048
 	project.Models.Profiles = map[string]model.ModelProfile{profileID: profile}
-	catalog, err := model.NewProviderCatalogWithHostProviders((projectconfig.Config{ProjectConfig: project}).ModelConfig(), nil, testProtocolConfig(Config{}).ProtocolAdapters)
+	catalog, err := modelruntime.NewProviderCatalogWithHostProviders((projectconfig.Config{ProjectConfig: project}).ModelConfig(), nil, testProtocolConfig(Config{}).ProtocolAdapters)
 	if err != nil {
 		t.Fatal(err)
 	}
-	emptyTools, err := tool.NewRegistry()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer emptyTools.Close()
-	inner, err := catalog.NewClient(profileID, emptyTools, slog.Default())
+	inner, err := catalog.NewClient(profileID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +153,7 @@ func TestCacheRealAPISmoke(t *testing.T) {
 
 type cacheSmokeProvider struct {
 	mu                    sync.Mutex
-	inner                 *model.Client
+	inner                 *modelruntime.Client
 	name                  string
 	requests              int
 	input, cached, output int64
@@ -168,7 +163,7 @@ func (p *cacheSmokeProvider) Name() string { return p.name }
 func (p *cacheSmokeProvider) reserve(request model.ModelRequest) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.requests >= 12 || p.input+model.EstimateInputTokens(request) > 250000 || p.output+2048 > 10000 {
+	if p.requests >= 12 || p.input+modelruntime.EstimateInputTokens(request) > 250000 || p.output+2048 > 10000 {
 		return fmt.Errorf("cache smoke budget reached")
 	}
 	p.requests++

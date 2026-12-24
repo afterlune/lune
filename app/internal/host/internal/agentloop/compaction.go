@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 const defaultAutoCompactThreshold = 0.8
@@ -62,7 +62,7 @@ type SummarizeFunc func(ctx context.Context, request model.ModelRequest) (string
 // and replace older history with a structured handoff. Callers own events and
 // history commit.
 func CompactHistory(ctx context.Context, request model.ModelRequest, opts CompactionOptions, summarize SummarizeFunc) (CompactionResult, error) {
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 	if opts.MeasuredInputTokens > before {
 		before = opts.MeasuredInputTokens
 	}
@@ -150,7 +150,7 @@ func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan lo
 		})
 		candidate = append(candidate, retained...)
 		candidate = append(candidate, applyToolOutputSummaries(plan.tail, summary.ToolResults)...)
-		after := model.EstimateInputTokens(withInput(request, candidate))
+		after := modelruntime.EstimateInputTokens(withInput(request, candidate))
 		if after < bestEstimate {
 			bestItems = candidate
 			bestEstimate = after
@@ -224,7 +224,7 @@ func NormalizeCompactionResult(request model.ModelRequest, before, threshold int
 		result.Threshold = threshold
 	}
 	if result.Compacted && result.After == 0 && len(result.Items) > 0 {
-		result.After = model.EstimateInputTokens(withInput(request, result.Items))
+		result.After = modelruntime.EstimateInputTokens(withInput(request, result.Items))
 	}
 	return result
 }
@@ -249,7 +249,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 	if ratio <= 0 {
 		ratio = defaultAutoCompactThreshold
 	}
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 	if state.LastInputTokens > before {
 		before = state.LastInputTokens
 	}
@@ -261,7 +261,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		return state, request, false, errors.New("automatic compaction has no available input-token budget")
 	}
 	if !force && state.ServerCompaction && !state.ServerCompactionFallback && threshold > 0 {
-		request.ContextManagement = []model.ContextManagementItem{{Type: "compaction", CompactThreshold: threshold}}
+		request.ContextManagement = model.ServerCompaction(threshold)
 		return state, request, false, nil
 	}
 	if candidate, ok := a.takeBackgroundCompaction(ctx, state, request, before, threshold, force); ok {
@@ -307,7 +307,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 			if a.options.Logger != nil {
 				a.options.Logger.Warn("context compaction failed",
 					"mode", result.Backend, "reason", reason, "before_tokens", before,
-					"threshold", threshold, "failure", publicmodel.CompactionFailureReason(err), "duration", time.Since(started))
+					"threshold", threshold, "failure", model.CompactionFailureReason(err), "duration", time.Since(started))
 			}
 			return state, request, false, err
 		}
@@ -330,7 +330,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 			a.options.Logger.Warn("context compaction failed",
 				"mode", "local", "reason", reason, "before_tokens", before,
 				"threshold", threshold, "context_window", state.ContextWindow,
-				"reserve_output_tokens", state.ReserveOutputTokens, "failure", publicmodel.CompactionFailureReason(err), "duration", time.Since(started))
+				"reserve_output_tokens", state.ReserveOutputTokens, "failure", model.CompactionFailureReason(err), "duration", time.Since(started))
 		}
 		return state, request, false, err
 	}
@@ -387,7 +387,7 @@ func planLocalCompaction(request model.ModelRequest, threshold, usable, before i
 		return localCompactionPlan{}, errors.New("no conversation history can be compacted")
 	}
 	if before <= 0 {
-		before = model.EstimateInputTokens(request)
+		before = modelruntime.EstimateInputTokens(request)
 	}
 	userStarts := make([]int, 0, len(items))
 	for index, item := range items {
@@ -457,7 +457,7 @@ func planIntraTurnSplit(items []model.InputItem, userStart int, tailBudget int64
 	openCalls := make(map[string]struct{})
 	var candidates []int
 	for i := userStart + 1; i < len(items); i++ {
-		if len(openCalls) == 0 && i > userStart+1 && !isToolOutputItem(items[i]) && !isReasoningItem(items[i-1]) {
+		if len(openCalls) == 0 && i > userStart+1 && !isToolOutputItem(items[i]) && !modelruntime.IsReasoningItem(items[i-1]) {
 			candidates = append(candidates, i)
 		}
 		trackOpenCalls(items[i], openCalls)
@@ -483,70 +483,26 @@ func planIntraTurnSplit(items []model.InputItem, userStart int, tailBudget int64
 }
 
 func trackOpenCalls(item model.InputItem, openCalls map[string]struct{}) {
-	switch value := item.(type) {
-	case model.InputFunctionCall:
-		if value.CallID != "" {
-			openCalls[value.CallID] = struct{}{}
-		}
-	case model.InputCustomToolCall:
-		if value.CallID != "" {
-			openCalls[value.CallID] = struct{}{}
-		}
-	case model.InputFunctionCallOutput:
-		if value.CallID != "" {
-			delete(openCalls, value.CallID)
-		}
-	case model.InputCustomToolCallOutput:
-		if value.CallID != "" {
-			delete(openCalls, value.CallID)
-		}
-	case model.UnknownInputItem:
-		var call struct {
-			Type   string `json:"type"`
-			CallID string `json:"call_id"`
-		}
-		if json.Unmarshal(value.Raw, &call) == nil && call.CallID != "" {
-			if call.Type == "function_call" || call.Type == "custom_tool_call" {
-				openCalls[call.CallID] = struct{}{}
-			} else if call.Type == "function_call_output" || call.Type == "custom_tool_call_output" {
-				delete(openCalls, call.CallID)
-			}
-		}
+	id, output := modelruntime.ToolBoundary(item)
+	if id == "" {
+		return
+	}
+	if output {
+		delete(openCalls, id)
+	} else {
+		openCalls[id] = struct{}{}
 	}
 }
 
 func isToolOutputItem(item model.InputItem) bool {
-	switch value := item.(type) {
-	case model.InputFunctionCallOutput, model.InputCustomToolCallOutput:
-		return true
-	case model.UnknownInputItem:
-		var header struct {
-			Type string `json:"type"`
-		}
-		return json.Unmarshal(value.Raw, &header) == nil &&
-			(header.Type == "function_call_output" || header.Type == "custom_tool_call_output")
-	default:
-		return false
-	}
-}
-
-func isReasoningItem(item model.InputItem) bool {
-	if _, ok := item.(model.InputReasoning); ok {
-		return true
-	}
-	if unknown, ok := item.(model.UnknownInputItem); ok {
-		var header struct {
-			Type string `json:"type"`
-		}
-		return json.Unmarshal(unknown.Raw, &header) == nil && header.Type == "reasoning"
-	}
-	return false
+	_, output := modelruntime.ToolBoundary(item)
+	return output
 }
 
 func rangeTokens(items []model.InputItem) int64 {
 	var total int64
 	for _, item := range items {
-		total += model.EstimateInputItemTokens(item)
+		total += modelruntime.EstimateInputItemTokens(item)
 	}
 	return total
 }
@@ -602,7 +558,7 @@ func (a *Agent) summarizeHistoryPrefix(ctx context.Context, request model.ModelR
 }
 
 func (a *Agent) sendSummaryRequest(ctx context.Context, state State, summaryRequest model.ModelRequest) (string, error) {
-	response, err := a.sendModel(model.WithUsagePurpose(ctx, model.UsagePurposeCompaction), state, a.requester, summaryRequest, nil)
+	response, err := a.sendModel(modelruntime.WithUsagePurpose(ctx, modelruntime.UsagePurposeCompaction), state, a.requester, summaryRequest, nil)
 	if err != nil {
 		return "", fmt.Errorf("summarize conversation: %w", err)
 	}
@@ -688,24 +644,15 @@ func compactableTailToolOutputs(items []model.InputItem, minTokens int64) []stri
 	}
 	calls := make(map[string]struct{})
 	for _, item := range items {
-		switch value := item.(type) {
-		case model.InputFunctionCall:
-			calls[value.CallID] = struct{}{}
-		case model.UnknownInputItem:
-			var call struct {
-				Type   string `json:"type"`
-				CallID string `json:"call_id"`
-			}
-			if json.Unmarshal(value.Raw, &call) == nil && call.Type == "function_call" {
-				calls[call.CallID] = struct{}{}
-			}
+		if id := modelruntime.FunctionCallID(item); id != "" {
+			calls[id] = struct{}{}
 		}
 	}
 	var ids []string
 	seen := make(map[string]struct{})
 	for _, item := range items {
 		output, ok := item.(model.InputFunctionCallOutput)
-		if !ok || output.CallID == "" || output.Status != "" && output.Status != "completed" || !hasToolOutputContent(output.Output) || model.EstimateInputItemTokens(item) < minTokens {
+		if !ok || output.CallID == "" || output.Status != "" && output.Status != "completed" || !hasToolOutputContent(output.Output) || modelruntime.EstimateInputItemTokens(item) < minTokens {
 			continue
 		}
 		if _, ok := calls[output.CallID]; !ok {
@@ -792,29 +739,6 @@ func appendTranscriptOutput(transcript model.ResponseInput, output []model.Respo
 	return *model.NewResponseInputItems(items...), nil
 }
 
-// pruneHistoryBeforeLatestCompaction keeps the latest opaque server state and
-// the output that followed it. This agent uses stateless input-array chaining,
-// so items before that state would otherwise be resent on every turn.
-func pruneHistoryBeforeLatestCompaction(history model.ResponseInput) model.ResponseInput {
-	latest := -1
-	for index, item := range history.Items {
-		unknown, ok := item.(model.UnknownInputItem)
-		if !ok {
-			continue
-		}
-		var header struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(unknown.Raw, &header) == nil && header.Type == "compaction" {
-			latest = index
-		}
-	}
-	if latest <= 0 {
-		return history
-	}
-	return *model.NewResponseInputItems(history.Items[latest:]...)
-}
-
 func (a *Agent) notifyCompaction(event ContextCompactionEvent) {
 	if a.options.CompactionObserver != nil {
 		a.options.CompactionObserver(event)
@@ -837,13 +761,13 @@ func compactOptionUnsupported(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	var failure *publicmodel.RequestError
+	var failure *model.RequestError
 	if errors.As(err, &failure) {
 		if failure.StatusCode != 0 && failure.StatusCode != 400 && failure.StatusCode != 422 {
 			return false
 		}
 		switch failure.Category {
-		case "", publicmodel.ErrorInvalidRequest, publicmodel.ErrorUnknown, publicmodel.ErrorProtocol:
+		case "", model.ErrorInvalidRequest, model.ErrorUnknown, model.ErrorProtocol:
 		default:
 			return false
 		}
@@ -872,7 +796,7 @@ func summarizeBatches(ctx context.Context, request model.ModelRequest, items []m
 		if isToolOutputItem(item) && len(open) >= before {
 			return "", errors.New("compaction: unmatched tool output")
 		}
-		if len(open) == 0 && !isReasoningItem(item) {
+		if len(open) == 0 && !modelruntime.IsReasoningItem(item) {
 			cuts = append(cuts, i+1)
 		}
 	}
@@ -883,7 +807,7 @@ func summarizeBatches(ctx context.Context, request model.ModelRequest, items []m
 		return buildSummaryRequest(request, part, condense, opts.ContextWindow, opts.ReserveOutputTokens, keys)
 	}
 	full := build(items, ids)
-	if limit == 0 || model.EstimateInputTokens(full) <= limit {
+	if limit == 0 || modelruntime.EstimateInputTokens(full) <= limit {
 		return send(ctx, full)
 	}
 	var carry []model.InputItem
@@ -893,11 +817,13 @@ func summarizeBatches(ctx context.Context, request model.ModelRequest, items []m
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		part := func(end int) []model.InputItem { return append(carry[:len(carry):len(carry)], items[start:end]...) }
+		part := func(end int) []model.InputItem {
+			return append(carry[:len(carry):len(carry)], items[start:end]...)
+		}
 		lo, hi := 0, len(cuts)
 		for lo < hi {
 			mid := (lo + hi) / 2
-			if model.EstimateInputTokens(build(part(cuts[mid]), ids)) <= limit {
+			if modelruntime.EstimateInputTokens(build(part(cuts[mid]), ids)) <= limit {
 				lo = mid + 1
 			} else {
 				hi = mid

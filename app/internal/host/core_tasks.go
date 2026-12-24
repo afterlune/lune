@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -390,10 +390,10 @@ func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsag
 	if !ok {
 		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID}
 	}
-	c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelID, estimatedInputTokens, model.UsagePurposeFromContext(ctx), model.RequestTraceFromContext(ctx), model.UsageTimingFromContext(ctx))
+	c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelID, estimatedInputTokens, modelruntime.UsagePurposeFromContext(ctx), modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
 }
 
-func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64, purpose UsagePurpose, trace model.RequestTrace, timing model.UsageTiming) {
+func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64, purpose UsagePurpose, trace modelruntime.RequestTrace, timing modelruntime.UsageTiming) {
 	totalTokens := usage.TotalTokens
 	if totalTokens <= 0 {
 		totalTokens = usage.InputTokens + usage.OutputTokens

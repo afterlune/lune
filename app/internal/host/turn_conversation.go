@@ -7,7 +7,8 @@ import (
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // Compact reduces the model context with the same engine as automatic
@@ -50,7 +51,7 @@ func (r *turnContext) Compact(ctx context.Context) (agentloop.CompactionResult, 
 	}
 
 	request := model.ModelRequest{Model: r.modelName, Input: history}
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 	if r.taskOptions.ServerCompaction {
 		remoteRequest := request
 		remoteRequest.Instructions = "Compact this conversation into a context checkpoint for another LLM that will continue the task. Preserve the current goal, user constraints and preferences, decisions, unresolved work, important paths and IDs, and useful completed tool results. Return the compacted context for continued use. " + agentloop.HandoffRules
@@ -92,7 +93,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 		Reason:              "manual",
 	}
 	summarize := func(ctx context.Context, summaryRequest model.ModelRequest) (string, error) {
-		ctx = model.WithUsagePurpose(ctx, model.UsagePurposeCompaction)
+		ctx = modelruntime.WithUsagePurpose(ctx, modelruntime.UsagePurposeCompaction)
 		var response *model.ModelResponse
 		var err error
 		if r.agent != nil {
@@ -119,7 +120,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 	var result agentloop.CompactionResult
 	var err error
 	if r.agent != nil && r.agent.Compactor() != nil {
-		before := model.EstimateInputTokens(request)
+		before := modelruntime.EstimateInputTokens(request)
 		threshold := agentloop.DefaultCompactionThreshold(options.ContextWindow, options.ReserveOutputTokens, options.Ratio, before, true)
 		result, err = r.agent.Compactor().Compact(ctx, agentloop.ContextCompactionRequest{
 			Request:             request,
@@ -147,7 +148,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 }
 
 func serverCompactionResult(request model.ModelRequest, response *model.ModelResponse) (agentloop.CompactionResult, []model.InputItem, error) {
-	before := model.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request)
 	result := agentloop.CompactionResult{Before: before, Backend: "server", Mode: "compact"}
 	if response == nil {
 		return result, nil, errors.New("provider returned no compacted response")
@@ -171,7 +172,7 @@ func serverCompactionResult(request model.ModelRequest, response *model.ModelRes
 		return result, nil, errors.New("provider compact response did not contain a compaction state item")
 	}
 	result.Items = items
-	result.After = model.EstimateInputTokens(withHistory(request, items))
+	result.After = modelruntime.EstimateInputTokens(withHistory(request, items))
 	result.Turns = max(0, userTurnCount(request.Input)-userTurnCount(model.NewResponseInputItems(items...)))
 	result.Compacted = true
 	return result, items, nil

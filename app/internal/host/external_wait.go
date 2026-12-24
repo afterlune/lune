@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -77,7 +75,7 @@ func cloneExternalWaitInfo(info ExternalWaitInfo) ExternalWaitInfo {
 	return info
 }
 
-func convertExternalWaitModelOutput(src *publicmodel.ToolOutput) (*model.ToolOutput, error) {
+func convertExternalWaitModelOutput(src *publicmodel.ToolOutput) (*publicmodel.ToolOutput, error) {
 	if src == nil {
 		return nil, nil
 	}
@@ -85,7 +83,7 @@ func convertExternalWaitModelOutput(src *publicmodel.ToolOutput) (*model.ToolOut
 	if err != nil {
 		return nil, fmt.Errorf("encode external wait model output: %w", err)
 	}
-	var converted model.ToolOutput
+	var converted publicmodel.ToolOutput
 	if err := json.Unmarshal(data, &converted); err != nil {
 		return nil, fmt.Errorf("decode external wait model output: %w", err)
 	}

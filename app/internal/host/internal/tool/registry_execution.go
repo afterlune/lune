@@ -9,7 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -46,7 +47,7 @@ type preparedToolAuth struct {
 	name        string
 	tool        Tool
 	authTool    publictool.AuthorizableTool
-	metadata    model.ToolMetadata
+	metadata    modelruntime.ToolMetadata
 	permissions *permissionSettings
 	ctx         context.Context
 	request     PermissionRequest
@@ -156,8 +157,8 @@ func StreamReadContext(ctx context.Context) context.Context {
 
 var ErrDeferStreamRead = errors.New("defer read to tool step")
 
-func validStreamRead(t Tool, m model.ToolMetadata, args json.RawMessage) bool {
-	if m.PermissionClass != model.ToolPermissionWorkspaceRead || !m.ReadOnly {
+func validStreamRead(t Tool, m modelruntime.ToolMetadata, args json.RawMessage) bool {
+	if m.PermissionClass != modelruntime.ToolPermissionWorkspaceRead || !m.ReadOnly {
 		return false
 	}
 	sr, ok := unwrapPublicTool(t).(publictool.StreamReadableTool)
@@ -462,7 +463,7 @@ type ChildPause struct{ Cause error }
 
 func (e *ChildPause) Error() string { return e.Cause.Error() }
 
-func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool, callID, name string, arguments json.RawMessage, metadata model.ToolMetadata) Result {
+func (r *Registry) runWithInterceptors(ctx context.Context, registeredTool Tool, callID, name string, arguments json.RawMessage, metadata modelruntime.ToolMetadata) Result {
 	if metadata.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, metadata.Timeout)

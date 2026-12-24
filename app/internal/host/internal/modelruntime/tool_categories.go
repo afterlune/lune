@@ -1,4 +1,4 @@
-package model
+package modelruntime
 
 import (
 	"context"
@@ -8,13 +8,14 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
-// ToolExecutor is implemented by the tool registry. Keeping this interface in
-// model avoids importing the tool package and creating an import cycle.
+// ToolExecutor is the tool registry contract used by the execution loop.
 type ToolExecutor interface {
-	Definitions() []ResponseTool
-	ExecuteCall(context.Context, OutputFunctionCall) InputFunctionCallOutput
+	Definitions() []model.ResponseTool
+	ExecuteCall(context.Context, model.OutputFunctionCall) model.InputFunctionCallOutput
 	ToolMetadata(string) (ToolMetadata, bool)
 }
 
@@ -52,8 +53,8 @@ type ToolMetadata struct {
 
 // ToolAlwaysVisible reports whether a registered function is exposed before
 // category discovery. Permission checks remain the executor's responsibility.
-func ToolAlwaysVisible(executor ToolExecutor, definition ResponseTool) bool {
-	function, ok := definition.(FunctionTool)
+func ToolAlwaysVisible(executor ToolExecutor, definition model.ResponseTool) bool {
+	function, ok := definition.(model.FunctionTool)
 	if !ok || executor == nil {
 		return false
 	}
@@ -63,12 +64,12 @@ func ToolAlwaysVisible(executor ToolExecutor, definition ResponseTool) bool {
 
 // AlwaysVisibleDefinitions returns registered tools that bypass category
 // discovery while preserving their registered order.
-func AlwaysVisibleDefinitions(executor ToolExecutor) []ResponseTool {
+func AlwaysVisibleDefinitions(executor ToolExecutor) []model.ResponseTool {
 	if executor == nil {
 		return nil
 	}
 	definitions := executor.Definitions()
-	visible := make([]ResponseTool, 0, len(definitions))
+	visible := make([]model.ResponseTool, 0, len(definitions))
 	for _, definition := range definitions {
 		if ToolAlwaysVisible(executor, definition) {
 			visible = append(visible, definition)
@@ -78,8 +79,8 @@ func AlwaysVisibleDefinitions(executor ToolExecutor) []ResponseTool {
 }
 
 // DeferredDefinitions filters out tools exposed before category discovery.
-func DeferredDefinitions(executor ToolExecutor, definitions []ResponseTool) []ResponseTool {
-	deferred := make([]ResponseTool, 0, len(definitions))
+func DeferredDefinitions(executor ToolExecutor, definitions []model.ResponseTool) []model.ResponseTool {
+	deferred := make([]model.ResponseTool, 0, len(definitions))
 	for _, definition := range definitions {
 		if !ToolAlwaysVisible(executor, definition) {
 			deferred = append(deferred, definition)
@@ -103,30 +104,7 @@ func (c ToolPermissionClass) Valid() bool {
 type CategorizedToolExecutor interface {
 	ToolExecutor
 	Categories() []ToolCategory
-	DefinitionsForCategory(string) []ResponseTool
-}
-
-// ToolVisibilityExecutor optionally lets an executor filter model-visible
-// definitions using its active permission mode.
-type ToolVisibilityExecutor interface {
-	ToolVisible(string) bool
-}
-
-// PermissionVisibleDefinitions applies an executor's active permission-mode
-// visibility policy when it provides one.
-func PermissionVisibleDefinitions(executor ToolExecutor, definitions []ResponseTool) []ResponseTool {
-	visibility, ok := executor.(ToolVisibilityExecutor)
-	if !ok {
-		return definitions
-	}
-	visible := make([]ResponseTool, 0, len(definitions))
-	for _, definition := range definitions {
-		function, ok := definition.(FunctionTool)
-		if !ok || visibility.ToolVisible(function.Name) {
-			visible = append(visible, definition)
-		}
-	}
-	return visible
+	DefinitionsForCategory(string) []model.ResponseTool
 }
 
 const (
@@ -135,7 +113,7 @@ const (
 
 // CategorySelectorDefinition builds the virtual tool used to reveal one
 // category at a time, optionally limited to the named tools.
-func CategorySelectorDefinition(categories []ToolCategory) (FunctionTool, error) {
+func CategorySelectorDefinition(categories []ToolCategory) (model.FunctionTool, error) {
 	names := make([]string, 0, len(categories))
 	descriptions := make([]string, 0, len(categories))
 	for _, category := range categories {
@@ -161,10 +139,10 @@ func CategorySelectorDefinition(categories []ToolCategory) (FunctionTool, error)
 		AdditionalProperties: false,
 	})
 	if err != nil {
-		return FunctionTool{}, err
+		return model.FunctionTool{}, err
 	}
 	strict := true
-	return FunctionTool{
+	return model.FunctionTool{
 		Name:        CategorySelectorName,
 		Description: "Reveal tools by category using a tool's exact registered name or a declared alias. Categories: " + strings.Join(descriptions, "; "),
 		Parameters:  parameters,
@@ -207,50 +185,4 @@ func ParseCategorySelection(arguments string, categories []ToolCategory) (string
 		return input.Category, tools, nil
 	}
 	return "", nil, fmt.Errorf("unknown category %q", input.Category)
-}
-
-func responseToolNames(tools []ResponseTool) map[string]struct{} {
-	names := make(map[string]struct{}, len(tools))
-	for _, tool := range tools {
-		if function, ok := tool.(FunctionTool); ok {
-			names[function.Name] = struct{}{}
-		}
-	}
-	return names
-}
-
-func responseToolNameList(tools []ResponseTool) []string {
-	names := make([]string, 0, len(tools))
-	for _, definition := range tools {
-		if function, ok := definition.(FunctionTool); ok {
-			names = append(names, function.Name)
-		}
-	}
-	return names
-}
-
-func categoryForTool(categorized CategorizedToolExecutor, categories []ToolCategory, name string) string {
-	if categorized == nil {
-		return ""
-	}
-	for _, category := range categories {
-		for _, definition := range categorized.DefinitionsForCategory(category.Name) {
-			if function, ok := definition.(FunctionTool); ok && function.Name == name {
-				return category.Name
-			}
-		}
-	}
-	return ""
-}
-
-func unavailableToolMessage(name, category string, categorized bool) string {
-	if category != "" {
-		return fmt.Sprintf("Tool %q belongs to category %q, which is not visible in this request. Call %s with category %q, then retry the tool in the next request.",
-			name, category, CategorySelectorName, category)
-	}
-	if categorized {
-		return fmt.Sprintf("Tool %q is not registered in a discoverable category. Call %s to review available tools, then use a listed tool.",
-			name, CategorySelectorName)
-	}
-	return fmt.Sprintf("Tool %q is not available in this request. Only call tools listed in the current request.", name)
 }

@@ -1,36 +1,30 @@
-package model
+package modelruntime
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
-	"sync"
 
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type Client struct {
-	mu            sync.Mutex
-	provider      Provider
+	provider      model.Provider
 	profileID     string
-	profile       ModelProfile
+	profile       model.ModelProfile
 	extendedAudio bool
-	tools         ToolExecutor
-	logger        *slog.Logger
-	history       []InputItem
 }
 
 // PromptCacheCapabilities reports the cache behavior for this client's
 // configured provider and profile.
-func (c *Client) PromptCacheCapabilities(modelID string) PromptCacheCapabilities {
+func (c *Client) PromptCacheCapabilities(modelID string) model.PromptCacheCapabilities {
 	if c == nil || c.provider == nil {
-		return PromptCacheCapabilities{}
+		return model.PromptCacheCapabilities{}
 	}
-	capability, ok := c.provider.(PromptCacheProvider)
+	capability, ok := c.provider.(model.PromptCacheProvider)
 	if !ok {
-		return PromptCacheCapabilities{}
+		return model.PromptCacheCapabilities{}
 	}
 	profile := c.profile
 	if modelID != "" {
@@ -41,12 +35,12 @@ func (c *Client) PromptCacheCapabilities(modelID string) PromptCacheCapabilities
 
 // NewResponseInput encodes any JSON-serializable Responses input value. Pass a
 // string for simple text or an item slice for structured and multimodal input.
-func NewResponseInput[T any](value T) (*ResponseInput, error) {
+func NewResponseInput[T any](value T) (*model.ResponseInput, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return nil, fmt.Errorf("encode input: %w", err)
 	}
-	var input ResponseInput
+	var input model.ResponseInput
 	if err := json.Unmarshal(data, &input); err != nil {
 		return nil, fmt.Errorf("decode input: %w", err)
 	}
@@ -58,7 +52,7 @@ func NewResponseInput[T any](value T) (*ResponseInput, error) {
 
 // CreateResponse sends one normalized agent request through the configured
 // provider without managing history or executing returned tool calls.
-func (c *Client) CreateResponse(ctx context.Context, request ModelRequest) (*ModelResponse, error) {
+func (c *Client) CreateResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {
 	if c == nil {
 		return nil, errors.New("model client is nil")
 	}
@@ -76,7 +70,7 @@ func (c *Client) CreateResponse(ctx context.Context, request ModelRequest) (*Mod
 
 // CompactResponse asks a provider with explicit compaction support to compact
 // the supplied conversation without generating a normal assistant turn.
-func (c *Client) CompactResponse(ctx context.Context, request ModelRequest) (*ModelResponse, error) {
+func (c *Client) CompactResponse(ctx context.Context, request model.ModelRequest) (*model.ModelResponse, error) {
 	if c == nil {
 		return nil, errors.New("model client is nil")
 	}
@@ -86,9 +80,9 @@ func (c *Client) CompactResponse(ctx context.Context, request ModelRequest) (*Mo
 	if c.provider == nil {
 		return nil, errors.New("model provider is required")
 	}
-	provider, ok := c.provider.(CompactionProvider)
+	provider, ok := c.provider.(model.CompactionProvider)
 	if !ok {
-		return nil, ErrCompactionUnsupported
+		return nil, model.ErrCompactionUnsupported
 	}
 	if err := c.prepareMedia(&request); err != nil {
 		return nil, err
@@ -98,7 +92,7 @@ func (c *Client) CompactResponse(ctx context.Context, request ModelRequest) (*Mo
 
 // StreamResponse streams normalized model events and returns the final
 // response. A nil event callback discards incremental events.
-func (c *Client) StreamResponse(ctx context.Context, request ModelRequest, emit func(ModelStreamEvent) error) (*ModelResponse, error) {
+func (c *Client) StreamResponse(ctx context.Context, request model.ModelRequest, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
 	if c == nil {
 		return nil, errors.New("model client is nil")
 	}
@@ -115,7 +109,7 @@ func (c *Client) StreamResponse(ctx context.Context, request ModelRequest, emit 
 }
 
 // Revalidate replayed media before sending history to a different model.
-func (c *Client) prepareMedia(request *ModelRequest) error {
+func (c *Client) prepareMedia(request *model.ModelRequest) error {
 	if request.Model == "" {
 		request.Model = c.profile.Model
 	}
@@ -124,17 +118,17 @@ func (c *Client) prepareMedia(request *ModelRequest) error {
 	}
 	media := c.profile.MediaSupport(c.extendedAudio)
 	if request.Model != c.profile.Model {
-		media = MediaSupport{}
+		media = model.MediaSupport{}
 	}
 	for _, item := range request.Input.Items {
 		for _, part := range inputParts(item) {
 			switch v := part.(type) {
-			case InputAudio:
+			case model.InputAudio:
 				if !media.AcceptsAudio(v.Format) {
 					return fmt.Errorf("current model cannot accept %q audio in this conversation", v.Format)
 				}
-			case InputVideo:
-				if !media.Video || publicmodel.VideoMIME(v.Format) == "" {
+			case model.InputVideo:
+				if !media.Video || model.VideoMIME(v.Format) == "" {
 					return fmt.Errorf("current model cannot accept %q video in this conversation", v.Format)
 				}
 			}

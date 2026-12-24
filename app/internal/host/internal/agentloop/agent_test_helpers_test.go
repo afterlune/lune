@@ -6,8 +6,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
 )
 
@@ -77,10 +78,10 @@ func (t *namedRecordingTool) Run(context.Context, json.RawMessage) tool.Result {
 	return tool.Result{Output: t.name + " completed"}
 }
 
-func toolRegistration(registeredTool tool.Tool, category model.ToolCategory, permissionClass model.ToolPermissionClass, readOnly bool) tool.ToolRegistration {
+func toolRegistration(registeredTool tool.Tool, category modelruntime.ToolCategory, permissionClass modelruntime.ToolPermissionClass, readOnly bool) tool.ToolRegistration {
 	return tool.ToolRegistration{
 		Tool: registeredTool,
-		Metadata: model.ToolMetadata{
+		Metadata: modelruntime.ToolMetadata{
 			Category: category, PermissionClass: permissionClass, ReadOnly: readOnly,
 		},
 	}
@@ -120,7 +121,7 @@ func mustMarshal(t *testing.T, value any) []byte {
 
 func streamRegistry(t *testing.T) *tool.Registry {
 	t.Helper()
-	reg, err := tool.NewRegistry(toolRegistration(&recordingTool{}, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	reg, err := tool.NewRegistry(toolRegistration(&recordingTool{}, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func cloneJSON(s State) (State, error) {
 	return result, err
 }
 
-func newTestAgent(requester Requester, tools model.ToolExecutor) (*Agent, error) {
+func newTestAgent(requester Requester, tools modelruntime.ToolExecutor) (*Agent, error) {
 	return NewWithOptions(requester, tools, AgentOptions{
 		ID: "lead", Name: "Lead",
 	})

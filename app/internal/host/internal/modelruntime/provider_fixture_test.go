@@ -1,4 +1,4 @@
-package model
+package modelruntime
 
 import (
 	"bytes"
@@ -7,12 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"strings"
 
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
@@ -28,7 +27,7 @@ type testHTTPProvider struct {
 
 func (p *testHTTPProvider) Name() string { return p.name }
 
-func (p *testHTTPProvider) CreateResponse(ctx context.Context, req ModelRequest, _ ModelProfile) (*ModelResponse, error) {
+func (p *testHTTPProvider) CreateResponse(ctx context.Context, req model.ModelRequest, _ model.ModelProfile) (*model.ModelResponse, error) {
 	if p.endpoint == "" {
 		return nil, errors.New("missing endpoint")
 	}
@@ -62,46 +61,44 @@ func (p *testHTTPProvider) CreateResponse(ctx context.Context, req ModelRequest,
 		return nil, transportError(err)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, &publicmodel.RequestError{StatusCode: resp.StatusCode, Category: publicmodel.ErrorInvalidRequest}
+		return nil, &model.RequestError{StatusCode: resp.StatusCode, Category: model.ErrorInvalidRequest}
 	}
-	var out ModelResponse
+	var out model.ModelResponse
 	if err := json.Unmarshal(data, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func (p *testHTTPProvider) StreamResponse(ctx context.Context, req ModelRequest, prof ModelProfile, emit func(ModelStreamEvent) error) (*ModelResponse, error) {
+func (p *testHTTPProvider) StreamResponse(ctx context.Context, req model.ModelRequest, prof model.ModelProfile, emit func(model.ModelStreamEvent) error) (*model.ModelResponse, error) {
 	out, err := p.CreateResponse(ctx, req, prof)
 	if err == nil && emit != nil {
-		err = emit(ModelStreamEvent{Type: publicmodel.ModelStreamCompleted, Response: out})
+		err = emit(model.ModelStreamEvent{Type: model.ModelStreamCompleted, Response: out})
 	}
 	return out, err
 }
 
-func testProtocols() []publicmodel.ProtocolAdapter {
-	makeAdapter := func(protocol string) publicmodel.ProtocolAdapter {
-		return publicmodel.ProtocolAdapter{
+func testProtocols() []model.ProtocolAdapter {
+	makeAdapter := func(protocol string) model.ProtocolAdapter {
+		return model.ProtocolAdapter{
 			Protocol: protocol,
-			NewProvider: func(name string, cfg publicmodel.ProviderConfig) (publicmodel.Provider, error) {
+			NewProvider: func(name string, cfg model.ProviderConfig) (model.Provider, error) {
 				return &testHTTPProvider{name: name, apiKey: cfg.APIKey, endpoint: cfg.BaseURL}, nil
 			},
 		}
 	}
-	return []publicmodel.ProtocolAdapter{makeAdapter("responses"), makeAdapter("anthropic-messages")}
+	return []model.ProtocolAdapter{makeAdapter("responses"), makeAdapter("anthropic-messages")}
 }
 
 func NewProviderCatalog(config Config) (*ProviderCatalog, error) {
 	return NewProviderCatalogWithHostProviders(config, nil, testProtocols())
 }
 
-func newClient(apiKey, endpoint string, httpClient *http.Client, tools ToolExecutor) *Client {
+func newClient(apiKey, endpoint string, httpClient *http.Client) *Client {
 	return &Client{
 		provider:  &testHTTPProvider{name: "provider-a", apiKey: apiKey, endpoint: endpoint, client: httpClient},
 		profileID: "test-model",
-		profile:   ModelProfile{Provider: "provider-a", Model: "test-model"},
-		tools:     tools,
-		logger:    slog.Default(),
+		profile:   model.ModelProfile{Provider: "provider-a", Model: "test-model"},
 	}
 }
 

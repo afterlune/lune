@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	"log/slog"
 	"maps"
 	"slices"
@@ -14,7 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
+	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -23,12 +24,12 @@ type Registry struct {
 	mu                sync.RWMutex
 	logger            *slog.Logger
 	tools             map[string]Tool
-	toolMetadata      map[string]model.ToolMetadata
+	toolMetadata      map[string]modelruntime.ToolMetadata
 	aliases           map[string][]string
 	definitions       map[string]model.FunctionTool
 	definitionOrder   []string
 	categoryTools     map[string][]string
-	categories        map[string]model.ToolCategory
+	categories        map[string]modelruntime.ToolCategory
 	categoryOrder     []string
 	uncategorized     int
 	groups            map[string][]string
@@ -76,13 +77,13 @@ type ToolCallExecution func(context.Context) (model.InputFunctionCallOutput, err
 
 type ToolCallController func(context.Context, model.OutputFunctionCall, ToolCallExecution) (model.InputFunctionCallOutput, error)
 
-var _ model.ToolExecutor = (*Registry)(nil)
-var _ model.CategorizedToolExecutor = (*Registry)(nil)
+var _ modelruntime.ToolExecutor = (*Registry)(nil)
+var _ modelruntime.CategorizedToolExecutor = (*Registry)(nil)
 
 // ToolRegistration associates a tool with its discovery and safety metadata.
 type ToolRegistration struct {
 	Tool          Tool
-	Metadata      model.ToolMetadata
+	Metadata      modelruntime.ToolMetadata
 	Aliases       []string
 	ReplaceSchema bool
 }
@@ -133,7 +134,7 @@ func newRegistry(logger *slog.Logger, registrations ...ToolRegistration) (*Regis
 	registry := &Registry{
 		logger:           logger,
 		tools:            make(map[string]Tool, len(registrations)),
-		toolMetadata:     make(map[string]model.ToolMetadata, len(registrations)),
+		toolMetadata:     make(map[string]modelruntime.ToolMetadata, len(registrations)),
 		aliases:          make(map[string][]string, len(registrations)),
 		definitions:      make(map[string]model.FunctionTool, len(registrations)),
 		categoryTools:    make(map[string][]string),
@@ -275,7 +276,7 @@ func prepareRegistration(registration ToolRegistration) (model.FunctionTool, err
 	if definition.Name == "" {
 		return model.FunctionTool{}, errors.New("tool name is empty")
 	}
-	if category.Name != "" && definition.Name == model.CategorySelectorName {
+	if category.Name != "" && definition.Name == modelruntime.CategorySelectorName {
 		return model.FunctionTool{}, errors.New("tool name is reserved: " + definition.Name)
 	}
 	if len(definition.Parameters) == 0 {
@@ -289,7 +290,7 @@ func prepareRegistration(registration ToolRegistration) (model.FunctionTool, err
 		if alias == definition.Name {
 			return model.FunctionTool{}, fmt.Errorf("tool alias %q duplicates the tool name", alias)
 		}
-		if alias == model.CategorySelectorName {
+		if alias == modelruntime.CategorySelectorName {
 			return model.FunctionTool{}, errors.New("tool alias is reserved: " + alias)
 		}
 		if _, duplicate := seenAliases[alias]; duplicate {
@@ -319,7 +320,7 @@ func (r *Registry) registerPrepared(registration ToolRegistration, definition mo
 		r.tools = make(map[string]Tool)
 	}
 	if r.toolMetadata == nil {
-		r.toolMetadata = make(map[string]model.ToolMetadata)
+		r.toolMetadata = make(map[string]modelruntime.ToolMetadata)
 	}
 	if r.definitions == nil {
 		r.definitions = make(map[string]model.FunctionTool)
@@ -350,7 +351,7 @@ func (r *Registry) registerPrepared(registration ToolRegistration, definition mo
 	r.definitionOrder[index] = definition.Name
 	if category.Name != "" {
 		if r.categories == nil {
-			r.categories = make(map[string]model.ToolCategory)
+			r.categories = make(map[string]modelruntime.ToolCategory)
 		}
 		if _, exists := r.categories[category.Name]; !exists {
 			r.categories[category.Name] = category
@@ -556,9 +557,9 @@ func (r *Registry) unregister(name string) bool {
 }
 
 // ToolMetadata returns the registration metadata for a tool.
-func (r *Registry) ToolMetadata(name string) (model.ToolMetadata, bool) {
+func (r *Registry) ToolMetadata(name string) (modelruntime.ToolMetadata, bool) {
 	if r == nil {
-		return model.ToolMetadata{}, false
+		return modelruntime.ToolMetadata{}, false
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -633,7 +634,7 @@ func (r *Registry) ToolAvailability(ctx context.Context, name, mode string) Tool
 	return ToolAvailable
 }
 
-func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, metadata model.ToolMetadata, permissions *permissionSettings) bool {
+func (r *Registry) permissionAllowsTool(ctx context.Context, name, mode string, metadata modelruntime.ToolMetadata, permissions *permissionSettings) bool {
 	var disposition permissionDisposition
 	effectiveMode := mode
 	if effectiveMode == "" {
@@ -698,13 +699,13 @@ func (r *Registry) Definitions() []model.ResponseTool {
 }
 
 // Categories returns categories in registration order.
-func (r *Registry) Categories() []model.ToolCategory {
+func (r *Registry) Categories() []modelruntime.ToolCategory {
 	if r == nil {
 		return nil
 	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	categories := make([]model.ToolCategory, len(r.categoryOrder))
+	categories := make([]modelruntime.ToolCategory, len(r.categoryOrder))
 	for i, name := range r.categoryOrder {
 		categories[i] = r.categories[name]
 	}

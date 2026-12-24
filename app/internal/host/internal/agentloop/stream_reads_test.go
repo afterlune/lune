@@ -5,8 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type singleReadStream struct{}
@@ -25,7 +26,7 @@ type panicAvailabilityTool struct{ recordingTool }
 func (*panicAvailabilityTool) Available(context.Context) bool { panic("private callback detail") }
 
 func TestStreamPreflightPanicIsContained(t *testing.T) {
-	reg, err := tool.NewRegistry(toolRegistration(&panicAvailabilityTool{}, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	reg, err := tool.NewRegistry(toolRegistration(&panicAvailabilityTool{}, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}

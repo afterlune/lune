@@ -6,18 +6,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 )
 
 func TestModelContextKeyUsesSelectedProtocolAndEndpointCapability(t *testing.T) {
-	responses := modelContextKey("vendor", "same-model", model.ProviderConfig{
+	responses := modelContextKey("vendor", "same-model", modelruntime.ProviderConfig{
 		Protocol: "responses", BaseURL: "https://gateway.test", ServerCompaction: true,
 	})
-	anthropic := modelContextKey("vendor", "same-model", model.ProviderConfig{
+	anthropic := modelContextKey("vendor", "same-model", modelruntime.ProviderConfig{
 		Protocol: "anthropic-messages", BaseURL: "https://gateway.test",
 	})
-	localResponses := modelContextKey("vendor", "same-model", model.ProviderConfig{
+	localResponses := modelContextKey("vendor", "same-model", modelruntime.ProviderConfig{
 		Protocol: "responses", BaseURL: "https://gateway.test",
 	})
 	if responses == anthropic || responses == localResponses || anthropic == localResponses {

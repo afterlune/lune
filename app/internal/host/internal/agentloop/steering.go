@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func appendSteeringInputs(state State, inputs []SteeringInput) (State, error) {
@@ -32,7 +33,7 @@ func appendSteeringInputs(state State, inputs []SteeringInput) (State, error) {
 	var taskInput *model.ResponseInput
 	if len(state.TaskInput) > 0 {
 		var err error
-		taskInput, err = model.NewResponseInput(state.TaskInput)
+		taskInput, err = modelruntime.NewResponseInput(state.TaskInput)
 		if err != nil {
 			return state, fmt.Errorf("decode original task input: %w", err)
 		}

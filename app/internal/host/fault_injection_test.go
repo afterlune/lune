@@ -15,7 +15,7 @@ import (
 // faultySessionStore wraps a real store and fails selected durable writes so a
 // test can prove that a storage outage never becomes duplicated or lost work.
 type faultySessionStore struct {
-	storage.SessionStore
+	storage.SessionData
 	discardFailures, cleanupFailures atomic.Int32
 	approvalFailures                 atomic.Int32
 	toolStartFailures                atomic.Int32
@@ -25,14 +25,14 @@ func (s *faultySessionStore) CompleteQueuedTurn(ctx context.Context, sessionID, 
 	if status == string(TaskDiscarded) && consumeInjectedFailure(&s.discardFailures) {
 		return 0, errors.New("injected discard failure")
 	}
-	return s.SessionStore.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, key, event, agentContext)
+	return s.SessionData.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, key, event, agentContext)
 }
 
 func (s *faultySessionStore) DeleteToolInvocationsForSession(ctx context.Context, id string) error {
 	if consumeInjectedFailure(&s.cleanupFailures) {
 		return errors.New("injected cleanup failure")
 	}
-	return s.SessionStore.DeleteToolInvocationsForSession(ctx, id)
+	return s.SessionData.DeleteToolInvocationsForSession(ctx, id)
 }
 
 func consumeInjectedFailure(counter *atomic.Int32) bool {
@@ -51,14 +51,14 @@ func (s *faultySessionStore) AdmitToolApproval(ctx context.Context, sessionID, w
 	if consumeInjectedFailure(&s.approvalFailures) {
 		return false, errors.New("injected approval persistence failure")
 	}
-	return s.SessionStore.AdmitToolApproval(ctx, sessionID, workspace, executionID, input, mutate)
+	return s.SessionData.AdmitToolApproval(ctx, sessionID, workspace, executionID, input, mutate)
 }
 
 func (s *faultySessionStore) StartToolInvocation(ctx context.Context, invocation storage.ToolInvocation) (storage.ToolInvocation, bool, error) {
 	if consumeInjectedFailure(&s.toolStartFailures) {
 		return storage.ToolInvocation{}, false, errors.New("injected tool invocation persistence failure")
 	}
-	return s.SessionStore.StartToolInvocation(ctx, invocation)
+	return s.SessionData.StartToolInvocation(ctx, invocation)
 }
 
 func newFaultyRuntime(t *testing.T, provider publicmodel.Provider, tools ...publictool.Registration) (*Core, *faultySessionStore, Config) {
@@ -73,7 +73,7 @@ func newFaultyRuntime(t *testing.T, provider publicmodel.Provider, tools ...publ
 	t.Cleanup(func() { _ = client.Close(context.Background()) })
 	// Wrap the durable store the Core already opened so every later write goes
 	// through the fault injector; the Core keeps ownership of the underlying DB.
-	faulty := &faultySessionStore{SessionStore: client.sessions}
+	faulty := &faultySessionStore{SessionData: client.sessions}
 	client.sessions = faulty
 	return client, faulty, cfg
 }

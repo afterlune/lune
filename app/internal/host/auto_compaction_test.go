@@ -10,7 +10,8 @@ import (
 	"testing"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func TestCoreUsesProtocolSpecificCompactionAndRebuildsContextOnProviderSwitch(t *testing.T) {
@@ -77,7 +78,7 @@ func TestCoreUsesProtocolSpecificCompactionAndRebuildsContextOnProviderSwitch(t 
 
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	writeProjectSettingsConfig(t, workspace, projectSettingsForTest(
-		map[string]model.ProviderConfig{
+		map[string]modelruntime.ProviderConfig{
 			"responses": {Protocol: "responses", BaseURL: responsesServer.URL, APIKey: "responses-key", ServerCompaction: true},
 			"messages":  {Protocol: "anthropic-messages", BaseURL: anthropicServer.URL, APIKey: "anthropic-key"},
 		},

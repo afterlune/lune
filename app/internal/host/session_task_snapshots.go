@@ -22,19 +22,23 @@ func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnaps
 	if c == nil || ctx == nil {
 		return nil, errors.New("core and context are required")
 	}
+	return listTaskSnapshots(ctx, c.sessions, c.workspace, c.StateForSession, c.hasPending)
+}
+
+func listTaskSnapshots(ctx context.Context, store storage.TaskSnapshotReader, workspace string, current func(string) (TaskState, bool), pendingTask func(context.Context, string) (bool, error)) ([]SessionTaskSnapshot, error) {
 	const pageSize = 100
 	var snapshots []SessionTaskSnapshot
 	for offset := 0; ; {
-		sessionIDs, err := c.sessions.ListIDsPage(ctx, c.workspace, offset, pageSize, true)
+		sessionIDs, err := store.ListIDsPage(ctx, workspace, offset, pageSize, true)
 		if err != nil {
 			return nil, err
 		}
 		for _, sessionID := range sessionIDs {
-			queued, err := c.sessions.QueuedTurns(ctx, sessionID)
+			queued, err := store.QueuedTurns(ctx, sessionID)
 			if err != nil {
 				return nil, err
 			}
-			state, found := c.StateForSession(sessionID)
+			state, found := current(sessionID)
 			if !found {
 				state = TaskState{SessionID: sessionID, Status: TaskIdle}
 			}
@@ -53,7 +57,7 @@ func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnaps
 				}
 			}
 			if state.Status != TaskRunning {
-				pending, pendingErr := c.hasPending(ctx, sessionID)
+				pending, pendingErr := pendingTask(ctx, sessionID)
 				if pendingErr != nil {
 					return nil, pendingErr
 				}

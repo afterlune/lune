@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -639,7 +638,7 @@ func testApprovalFork(t *testing.T, consumed bool) {
 		if err != nil || len(replies) != 1 {
 			t.Fatalf("pending decision %v %v", replies, err)
 		}
-		if err := first.sessions.SaveCheckpoint(ctx, storage.Checkpoint{RunID: second.RunID, ExecutionID: sub.ExecutionID, Revision: cp.Revision, Payload: raw}, &replies[0]); err != nil {
+		if err := first.checkpoints.Store.SaveCheckpoint(ctx, storage.Checkpoint{RunID: second.RunID, ExecutionID: sub.ExecutionID, Revision: cp.Revision, Payload: raw}, &replies[0]); err != nil {
 			t.Fatal(err)
 		}
 		checkFork()

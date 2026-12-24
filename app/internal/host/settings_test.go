@@ -14,7 +14,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
@@ -62,7 +62,7 @@ func writeProjectSettingsConfig(t *testing.T, workspace string, config projectco
 	}
 }
 
-func projectSettingsForTest(providers map[string]model.ProviderConfig, profiles map[string]model.ModelProfile, defaultProfile string, runtime projectconfig.RuntimeConfig) projectconfig.ProjectConfig {
+func projectSettingsForTest(providers map[string]modelruntime.ProviderConfig, profiles map[string]publicmodel.ModelProfile, defaultProfile string, runtime projectconfig.RuntimeConfig) projectconfig.ProjectConfig {
 	publicProviders := make(map[string]publicmodel.ProviderConfig, len(providers))
 	for name, provider := range providers {
 		publicProviders[name] = publicmodel.ProviderConfig{
@@ -174,7 +174,7 @@ func TestSessionModelSettingsPersistAndDefault(t *testing.T) {
 	if session.Settings.ModelProfile != "primary" || session.Settings.ReasoningEffort != "" {
 		t.Fatalf("new session settings = %#v", session.Settings)
 	}
-	settings := SessionSettings{ModelProfile: "review", ReasoningEffort: model.ReasoningEffortHigh}
+	settings := SessionSettings{ModelProfile: "review", ReasoningEffort: publicmodel.ReasoningEffortHigh}
 	if err := client.SetSessionSettings(context.Background(), session.ID, settings); err != nil {
 		t.Fatalf("SetSessionSettings: %v", err)
 	}
@@ -423,7 +423,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 		t.Fatal(err)
 	}
 	initial := SessionSettings{
-		ModelProfile: "primary", ReasoningEffort: model.ReasoningEffortLow,
+		ModelProfile: "primary", ReasoningEffort: publicmodel.ReasoningEffortLow,
 		ContextWindow: int64Pointer(32000), ReserveOutputTokens: int64Pointer(2048),
 		AutoCompact: boolPointer(true), AutoCompactThreshold: float64Pointer(0.7),
 	}
@@ -464,7 +464,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 		AutoCompact: true, AutoCompactThreshold: 0.7,
 	})
 	if err := client.SetSessionSettings(context.Background(), saved.ID, SessionSettings{
-		ModelProfile: "review", ReasoningEffort: model.ReasoningEffortHigh,
+		ModelProfile: "review", ReasoningEffort: publicmodel.ReasoningEffortHigh,
 		ContextWindow: int64Pointer(16000), ReserveOutputTokens: int64Pointer(1024),
 		AutoCompact: boolPointer(false), AutoCompactThreshold: float64Pointer(0.9),
 	}); err != nil {
@@ -484,7 +484,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 		t.Fatalf("model requests = %d, want initial and resumed requests", len(seenRequests))
 	}
 	for _, request := range seenRequests {
-		if request.Model != taskModel || request.Reasoning == nil || request.Reasoning.Effort != model.ReasoningEffortLow {
+		if request.Model != taskModel || request.Reasoning == nil || request.Reasoning.Effort != publicmodel.ReasoningEffortLow {
 			t.Fatalf("request after resume = %#v; want pinned model and effort", request)
 		}
 	}
@@ -509,7 +509,7 @@ func TestPausedTaskResumeUsesCheckpointModelAndEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.Settings.ModelProfile != "review" || current.Settings.ReasoningEffort != model.ReasoningEffortHigh {
+	if current.Settings.ModelProfile != "review" || current.Settings.ReasoningEffort != publicmodel.ReasoningEffortHigh {
 		t.Fatalf("session settings after resume = %#v", current.Settings)
 	}
 	for _, request := range current.UsageRequests {
@@ -545,9 +545,9 @@ func assertTaskOptionsSnapshot(t *testing.T, options agentloop.TaskOptions, want
 }
 
 func TestDefaultReasoningEffortIsOmittedFromModelRequest(t *testing.T) {
-	observed := make(chan model.ModelRequest, 1)
+	observed := make(chan publicmodel.ModelRequest, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request model.ModelRequest
+		var request publicmodel.ModelRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode request: %v", err)
 			return

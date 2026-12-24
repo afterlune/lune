@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type backgroundRequester func(context.Context, model.ModelRequest) (*model.ModelResponse, error)
@@ -41,7 +42,7 @@ func TestBackgroundCompactionOverlapsTools(t *testing.T) {
 	})
 	var summaries, requests atomic.Int32
 	requester := backgroundRequester(func(ctx context.Context, req model.ModelRequest) (*model.ModelResponse, error) {
-		if model.UsagePurposeFromContext(ctx) == model.UsagePurposeCompaction {
+		if modelruntime.UsagePurposeFromContext(ctx) == modelruntime.UsagePurposeCompaction {
 			if summaries.Add(1) != 1 {
 				return nil, errors.New("duplicate summary")
 			}

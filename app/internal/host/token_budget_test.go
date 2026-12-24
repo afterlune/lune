@@ -10,8 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 )
@@ -37,7 +36,7 @@ func (p *executionBudgetProvider) CreateResponse(_ context.Context, request publ
 
 	var response *publicmodel.ModelResponse
 	if p.incompleteFirstModelResponse && callNumber == 1 && request.MaxOutputTokens != nil && *request.MaxOutputTokens < profile.MaxOutputTokens {
-		input := model.EstimateInputTokens(request)
+		input := modelruntime.EstimateInputTokens(request)
 		return &publicmodel.ModelResponse{
 			Status: "incomplete", IncompleteDetails: &publicmodel.IncompleteDetails{Reason: "max_output_tokens"},
 			Usage: publicmodel.ResponseUsage{InputTokens: input, OutputTokens: 1, TotalTokens: input + 1},
@@ -45,13 +44,13 @@ func (p *executionBudgetProvider) CreateResponse(_ context.Context, request publ
 	}
 	if callNumber == 1 {
 		response = hostToolCallResponse("budget-select", "select_tool_category", `{"category":"files"}`)
-		input := model.EstimateInputTokens(request)
+		input := modelruntime.EstimateInputTokens(request)
 		response.Usage = publicmodel.ResponseUsage{InputTokens: input, OutputTokens: 100_000 - input, TotalTokens: 100_000}
 	} else {
 		response = hostTextResponse("The requested task is complete.")
 	}
 	if response.Usage.TotalTokens == 0 {
-		input := model.EstimateInputTokens(request)
+		input := modelruntime.EstimateInputTokens(request)
 		response.Usage = publicmodel.ResponseUsage{InputTokens: input, OutputTokens: 10, TotalTokens: input + 10}
 	}
 	return response, nil
@@ -271,12 +270,12 @@ type concurrentBudgetRequester struct {
 	release chan struct{}
 }
 
-func (r *concurrentBudgetRequester) CreateResponse(ctx context.Context, _ model.ModelRequest) (*model.ModelResponse, error) {
+func (r *concurrentBudgetRequester) CreateResponse(ctx context.Context, _ publicmodel.ModelRequest) (*publicmodel.ModelResponse, error) {
 	r.calls.Add(1)
 	r.entered <- struct{}{}
 	select {
 	case <-r.release:
-		return &model.ModelResponse{Status: "completed", Usage: publicmodel.ResponseUsage{TotalTokens: 5}}, nil
+		return &publicmodel.ModelResponse{Status: "completed", Usage: publicmodel.ResponseUsage{TotalTokens: 5}}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -289,8 +288,8 @@ func TestConcurrentAgentsShareExecutionTokenReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	request := model.ModelRequest{Input: model.NewResponseInputText("independent branch request")}
-	limit := model.EstimateInputTokens(request) + 50
+	request := publicmodel.ModelRequest{Input: publicmodel.NewResponseInputText("independent branch request")}
+	limit := modelruntime.EstimateInputTokens(request) + 50
 	if err := store.SetExecutionTokenBudget(context.Background(), "session", "execution", limit); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +315,7 @@ func TestConcurrentAgentsShareExecutionTokenReservations(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("second branch did not reach the shared reservation")
 	}
-	if !errors.Is(secondErr, model.ErrTokenBudgetExceeded) {
+	if !errors.Is(secondErr, modelruntime.ErrTokenBudgetExceeded) {
 		t.Fatalf("second branch error = %v, want shared token budget exhaustion", secondErr)
 	}
 	close(inner.release)

@@ -7,7 +7,8 @@ import (
 	"maps"
 	"math"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func cloneState(state State) (State, error) {
@@ -22,10 +23,10 @@ func cloneState(state State) (State, error) {
 	clone.ResponseText = cloneResponseText(state.ResponseText)
 	clone.ProjectInstructions = append([]ProjectInstruction(nil), state.ProjectInstructions...)
 	var err error
-	if clone.History, err = model.CloneResponseInput(state.History); err != nil {
+	if clone.History, err = modelruntime.CloneResponseInput(state.History); err != nil {
 		return State{}, fmt.Errorf("clone history: %w", err)
 	}
-	if clone.Transcript, err = model.CloneResponseInput(state.Transcript); err != nil {
+	if clone.Transcript, err = modelruntime.CloneResponseInput(state.Transcript); err != nil {
 		return State{}, fmt.Errorf("clone transcript: %w", err)
 	}
 	clone.LastRequest.Changes = append([]string(nil), state.LastRequest.Changes...)
@@ -42,12 +43,12 @@ func cloneState(state State) (State, error) {
 		clone.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput, len(state.PendingBatchOutputs))
 		for idx, out := range state.PendingBatchOutputs {
 			clonedOut := out
-			clonedOut.Output, err = model.CloneToolOutput(out.Output)
+			clonedOut.Output, err = modelruntime.CloneToolOutput(out.Output)
 			if err != nil {
 				return State{}, fmt.Errorf("clone pending batch output %d: %w", idx, err)
 			}
 			if len(out.TranscriptOnly) > 0 {
-				clonedTranscript, transcriptErr := model.CloneToolOutput(model.NewToolOutputParts(out.TranscriptOnly...))
+				clonedTranscript, transcriptErr := modelruntime.CloneToolOutput(model.NewToolOutputParts(out.TranscriptOnly...))
 				if transcriptErr != nil {
 					return State{}, fmt.Errorf("clone pending batch transcript %d: %w", idx, transcriptErr)
 				}
@@ -63,12 +64,12 @@ func cloneState(state State) (State, error) {
 	clone.PendingSteeringInputs = make([]SteeringInput, len(state.PendingSteeringInputs))
 	for index, input := range state.PendingSteeringInputs {
 		clone.PendingSteeringInputs[index] = input
-		clone.PendingSteeringInputs[index].Input, err = model.CloneResponseInput(input.Input)
+		clone.PendingSteeringInputs[index].Input, err = modelruntime.CloneResponseInput(input.Input)
 		if err != nil {
 			return State{}, fmt.Errorf("clone pending steering input: %w", err)
 		}
 	}
-	if clone.FinalResponse, err = model.CloneModelResponse(state.FinalResponse); err != nil {
+	if clone.FinalResponse, err = modelruntime.CloneModelResponse(state.FinalResponse); err != nil {
 		return State{}, fmt.Errorf("clone final response: %w", err)
 	}
 	if state.PendingExternalWait != nil {
@@ -178,7 +179,7 @@ func cloneExternalWaitResponse(src *ExternalWaitResponse) (*ExternalWaitResponse
 	}
 	copyValue := *src
 	if src.ModelOutput != nil {
-		outCopy, err := model.CloneToolOutput(*src.ModelOutput)
+		outCopy, err := modelruntime.CloneToolOutput(*src.ModelOutput)
 		if err != nil {
 			return nil, fmt.Errorf("clone external wait output: %w", err)
 		}

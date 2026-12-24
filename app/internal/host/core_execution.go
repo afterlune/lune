@@ -6,9 +6,8 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
-
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/observe"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"

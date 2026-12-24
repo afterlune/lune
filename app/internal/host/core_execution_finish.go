@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.

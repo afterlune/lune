@@ -6,12 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func TestCloneStateDeepCopiesMutableData(t *testing.T) {
-	failure := publicmodel.Failure{Category: publicmodel.ErrorAuthentication}
+	failure := model.Failure{Category: model.ErrorAuthentication}
 	strict := true
 	resumeAt := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	state := State{

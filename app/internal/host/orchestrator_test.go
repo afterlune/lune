@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -151,8 +150,8 @@ func TestSessionSettingsResolverOverridesTurnAndIgnoresOnResume(t *testing.T) {
 }
 
 func TestCheckContextBudgetRefusesOverLimitHistoryWithoutCompaction(t *testing.T) {
-	transcript := model.NewResponseInputItems(model.InputMessage{
-		Role: model.RoleUser, Content: model.NewMessageText(strings.Repeat("context ", 2000)),
+	transcript := publicmodel.NewResponseInputItems(publicmodel.InputMessage{
+		Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText(strings.Repeat("context ", 2000)),
 	})
 	over := agentloop.TaskOptions{ContextWindow: 500, ReserveOutputTokens: 100}
 	if err := checkContextBudget(over, transcript); err == nil {

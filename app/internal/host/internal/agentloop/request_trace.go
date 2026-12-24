@@ -5,7 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func requestFingerprint(value any) string {
@@ -14,12 +15,12 @@ func requestFingerprint(value any) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func traceRequest(state State, request model.ModelRequest, id, mode string) model.RequestTrace {
+func traceRequest(state State, request model.ModelRequest, id, mode string) modelruntime.RequestTrace {
 	var items []model.InputItem
 	if request.Input != nil {
 		items = request.Input.Items
 	}
-	trace := model.RequestTrace{ID: id, Instructions: requestFingerprint(request.Instructions), Tools: requestFingerprint(request.Tools), History: requestFingerprint(request.Input), Items: len(items), Context: requestFingerprint(state.HostContext), Provider: state.Provider, Mode: mode, Model: request.Model, Protocol: state.Protocol}
+	trace := modelruntime.RequestTrace{ID: id, Instructions: requestFingerprint(request.Instructions), Tools: requestFingerprint(request.Tools), History: requestFingerprint(request.Input), Items: len(items), Context: requestFingerprint(state.HostContext), Provider: state.Provider, Mode: mode, Model: request.Model, Protocol: state.Protocol}
 	previous := state.LastRequest
 	if previous.ID == "" {
 		trace.Changes = append(trace.Changes, "first_request")

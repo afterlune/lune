@@ -11,15 +11,15 @@ import (
 	"time"
 
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
 func compactionTestConfig(serverURL string) projectconfig.ProjectConfig {
 	return projectSettingsForTest(
-		map[string]model.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: serverURL, APIKey: "key"}},
-		map[string]model.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
+		map[string]modelruntime.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: serverURL, APIKey: "key"}},
+		map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)
 }
@@ -29,7 +29,7 @@ func TestAutomaticCompactionUsesStoredMeasuredInput(t *testing.T) {
 	var sawSummary bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		var request model.ModelRequest
+		var request publicmodel.ModelRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
@@ -41,11 +41,11 @@ func TestAutomaticCompactionUsesStoredMeasuredInput(t *testing.T) {
 		if strings.Contains(string(encoded), "handoff summary") {
 			sawSummary = true
 		}
-		response := &model.ModelResponse{
+		response := &publicmodel.ModelResponse{
 			ID: "resp", Object: "response", Status: "completed", Model: request.Model,
-			Output: []model.ResponseOutputItem{model.OutputMessage{Role: model.RoleAssistant,
-				Content: []model.OutputContentPart{model.OutputText{Text: "done"}}}},
-			Usage: model.ResponseUsage{InputTokens: 90000, OutputTokens: 1, TotalTokens: 90001},
+			Output: []publicmodel.ResponseOutputItem{publicmodel.OutputMessage{Role: publicmodel.RoleAssistant,
+				Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: "done"}}}},
+			Usage: publicmodel.ResponseUsage{InputTokens: 90000, OutputTokens: 1, TotalTokens: 90001},
 		}
 		if !request.Stream {
 			w.Header().Set("Content-Type", "application/json")
@@ -91,23 +91,23 @@ func TestCoreCompactReturnsResultAndEmitsEvents(t *testing.T) {
 		if strings.HasSuffix(r.URL.Path, "/compact") {
 			t.Errorf("unexpected compact endpoint %s", r.URL.Path)
 		}
-		var request model.ModelRequest
+		var request publicmodel.ModelRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
 		if request.Stream {
-			_ = writeCompletedSSE(w, &model.ModelResponse{Status: "completed", Model: request.Model,
-				Output: []model.ResponseOutputItem{model.OutputMessage{Role: model.RoleAssistant,
-					Content: []model.OutputContentPart{model.OutputText{Text: "summary of older work"}}}},
-				Usage: model.ResponseUsage{InputTokens: 40, OutputTokens: 4, TotalTokens: 44}})
+			_ = writeCompletedSSE(w, &publicmodel.ModelResponse{Status: "completed", Model: request.Model,
+				Output: []publicmodel.ResponseOutputItem{publicmodel.OutputMessage{Role: publicmodel.RoleAssistant,
+					Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: "summary of older work"}}}},
+				Usage: publicmodel.ResponseUsage{InputTokens: 40, OutputTokens: 4, TotalTokens: 44}})
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(&model.ModelResponse{Status: "completed", Model: request.Model,
-			Output: []model.ResponseOutputItem{model.OutputMessage{Role: model.RoleAssistant,
-				Content: []model.OutputContentPart{model.OutputText{Text: "summary of older work"}}}},
-			Usage: model.ResponseUsage{InputTokens: 40, OutputTokens: 4, TotalTokens: 44}})
+		_ = json.NewEncoder(w).Encode(&publicmodel.ModelResponse{Status: "completed", Model: request.Model,
+			Output: []publicmodel.ResponseOutputItem{publicmodel.OutputMessage{Role: publicmodel.RoleAssistant,
+				Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: "summary of older work"}}}},
+			Usage: publicmodel.ResponseUsage{InputTokens: 40, OutputTokens: 4, TotalTokens: 44}})
 	}))
 	defer server.Close()
 
@@ -120,11 +120,11 @@ func TestCoreCompactReturnsResultAndEmitsEvents(t *testing.T) {
 	client := openLocalCompactionOnlyCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
 
-	history := model.NewResponseInputItems(
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("old request")},
-		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(strings.Repeat("detail.", 600))},
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("recent request")},
-		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("recent answer")},
+	history := publicmodel.NewResponseInputItems(
+		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("old request")},
+		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText(strings.Repeat("detail.", 600))},
+		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("recent request")},
+		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText("recent answer")},
 	)
 	encoded, err := json.Marshal(history)
 	if err != nil {
@@ -261,7 +261,7 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 			return
 		}
 		compactRequests++
-		var request model.ModelRequest
+		var request publicmodel.ModelRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode compact request: %v", err)
 			http.Error(w, "invalid request", http.StatusBadRequest)
@@ -276,17 +276,17 @@ func TestCoreManualCompactUsesResponsesCompactEndpoint(t *testing.T) {
 
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	config := projectSettingsForTest(
-		map[string]model.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
-		map[string]model.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
+		map[string]modelruntime.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
+		map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)
 	writeProjectSettingsConfig(t, workspace, config)
 	client := openRemoteCompactionCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
-	history, err := json.Marshal(model.NewResponseInputItems(
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("first request")},
-		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("first answer")},
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("latest request")},
+	history, err := json.Marshal(publicmodel.NewResponseInputItems(
+		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("first request")},
+		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText("first answer")},
+		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("latest request")},
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -337,7 +337,7 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 			http.NotFound(w, r)
 		case "/responses":
 			summaryRequests++
-			var request model.ModelRequest
+			var request publicmodel.ModelRequest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Errorf("decode local summary request: %v", err)
 				http.Error(w, "invalid request", http.StatusBadRequest)
@@ -347,11 +347,11 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 				t.Error("local fallback did not summarize the original context")
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(&model.ModelResponse{
+			_ = json.NewEncoder(w).Encode(&publicmodel.ModelResponse{
 				ID: "local-summary", Object: "response", Status: "completed", Model: request.Model,
-				Output: []model.ResponseOutputItem{model.OutputMessage{Role: model.RoleAssistant,
-					Content: []model.OutputContentPart{model.OutputText{Text: "Earlier requirements remain in force."}}}},
-				Usage: model.ResponseUsage{InputTokens: 18000, OutputTokens: 10, TotalTokens: 18010},
+				Output: []publicmodel.ResponseOutputItem{publicmodel.OutputMessage{Role: publicmodel.RoleAssistant,
+					Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: "Earlier requirements remain in force."}}}},
+				Usage: publicmodel.ResponseUsage{InputTokens: 18000, OutputTokens: 10, TotalTokens: 18010},
 			})
 		default:
 			t.Errorf("unexpected request path %q", r.URL.Path)
@@ -362,17 +362,17 @@ func TestCoreManualCompactFallsBackWhenStandaloneEndpointIsUnsupported(t *testin
 
 	workspace, stateDir := t.TempDir(), t.TempDir()
 	config := projectSettingsForTest(
-		map[string]model.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
-		map[string]model.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
+		map[string]modelruntime.ProviderConfig{"vendor": {Protocol: "responses", BaseURL: server.URL, APIKey: "key", ServerCompaction: true}},
+		map[string]publicmodel.ModelProfile{"main": {Provider: "vendor", Model: "test-model"}},
 		"main", projectconfig.RuntimeConfig{ContextWindow: 100000, AutoCompact: true, AutoCompactThreshold: 0.8},
 	)
 	writeProjectSettingsConfig(t, workspace, config)
 	client := openRemoteCompactionCore(t, workspace, stateDir)
 	defer client.Close(context.Background())
-	history, err := json.Marshal(model.NewResponseInputItems(
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("first request")},
-		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(oldDetails)},
-		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("latest request")},
+	history, err := json.Marshal(publicmodel.NewResponseInputItems(
+		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("first request")},
+		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText(oldDetails)},
+		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("latest request")},
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -414,11 +414,11 @@ func TestManualCompactPreservesStoredContextOnSkipOrFailure(t *testing.T) {
 	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("")}}
 	client := newProgrammaticCore(t, provider)
 	for _, turns := range []int{1, 2} {
-		items := []model.InputItem{model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("original")}}
+		items := []publicmodel.InputItem{publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("original")}}
 		if turns == 2 {
-			items = append(items, model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(strings.Repeat("detail ", 600))}, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("latest")})
+			items = append(items, publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText(strings.Repeat("detail ", 600))}, publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("latest")})
 		}
-		before, err := client.CreateSession(ctx, mustJSON(t, model.NewResponseInputItems(items...)))
+		before, err := client.CreateSession(ctx, mustJSON(t, publicmodel.NewResponseInputItems(items...)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -440,16 +440,16 @@ func TestManualCompactPreservesStoredContextOnSkipOrFailure(t *testing.T) {
 }
 
 func TestWorkingContextAcrossProfiles(t *testing.T) {
-	full := model.NewResponseInputText("original")
-	summary := model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\nkeep this")}
-	history := model.NewResponseInputItems(summary, model.InputReasoning{ID: "private"}, model.InputFunctionCall{ID: "provider", CallID: "a", Name: "example", Arguments: "{}"}, model.InputFunctionCallOutput{CallID: "a", Output: model.NewToolOutputText("ok")}, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("recent")})
+	full := publicmodel.NewResponseInputText("original")
+	summary := publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText("Earlier conversation summary:\nkeep this")}
+	history := publicmodel.NewResponseInputItems(summary, publicmodel.InputReasoning{ID: "private"}, publicmodel.InputFunctionCall{ID: "provider", CallID: "a", Name: "example", Arguments: "{}"}, publicmodel.InputFunctionCallOutput{CallID: "a", Output: publicmodel.NewToolOutputText("ok")}, publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("recent")})
 	data, err := json.Marshal(history)
 	if err != nil {
 		t.Fatal(err)
 	}
 	saved := Session{ModelContextKey: "ds", ModelContext: data}
 	got, err := workingContext(saved, "gpt", full)
-	if err != nil || len(got.Items) != 4 || got.Items[1].(model.InputFunctionCall).ID != "" || got.Items[2].(model.InputFunctionCallOutput).CallID != "a" {
+	if err != nil || len(got.Items) != 4 || got.Items[1].(publicmodel.InputFunctionCall).ID != "" || got.Items[2].(publicmodel.InputFunctionCallOutput).CallID != "a" {
 		t.Fatalf("portable context: %v %v", got, err)
 	}
 	same, err := workingContext(saved, "ds", full)

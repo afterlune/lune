@@ -6,7 +6,8 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type tokenBudgetProbeRequester struct {
@@ -51,13 +52,13 @@ func TestUsageTrackingRequesterCapsOutputAndPausesOnBudgetIncomplete(t *testing.
 	tracked.SetMaxOutputTokens(1000)
 	request := model.ModelRequest{Input: model.NewResponseInputText("this is a request")}
 	response, err := tracked.CreateResponse(WithTokenBudget(context.Background(), budget), request)
-	if !errors.Is(err, model.ErrTokenBudgetExceeded) || response == nil {
+	if !errors.Is(err, modelruntime.ErrTokenBudgetExceeded) || response == nil {
 		t.Fatalf("CreateResponse = (%#v, %v), want incomplete response and token budget pause", response, err)
 	}
 	if requester.request.MaxOutputTokens == nil || *requester.request.MaxOutputTokens != 20 {
 		t.Fatalf("provider output limit = %v, want 20", requester.request.MaxOutputTokens)
 	}
-	if budget.reservedIn != model.EstimateInputTokens(request) || budget.reservedOut != 1000 {
+	if budget.reservedIn != modelruntime.EstimateInputTokens(request) || budget.reservedOut != 1000 {
 		t.Fatalf("reservation request = input %d/output %d", budget.reservedIn, budget.reservedOut)
 	}
 	if budget.settleCalls != 1 || budget.settledID != 7 || budget.settled != 50 {

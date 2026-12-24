@@ -17,9 +17,8 @@ import (
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/cachewire"
@@ -108,7 +107,7 @@ type Config struct {
 }
 
 type runtimeSnapshot struct {
-	models               *model.ProviderCatalog
+	models               *modelruntime.ProviderCatalog
 	attachmentLimits     projectconfig.AttachmentLimits
 	runtimeConfig        projectconfig.RuntimeConfig
 	extensionConfigs     map[string]json.RawMessage
@@ -117,7 +116,7 @@ type runtimeSnapshot struct {
 	executionDefaults    ExecutionOptions
 	personalInstructions string
 	modelConfig          *publicmodel.Config
-	resolvedModelConfig  model.Config
+	resolvedModelConfig  modelruntime.Config
 	modelProviders       map[string]publicmodel.Provider
 	protocolAdapters     []publicmodel.ProtocolAdapter
 	maxParallelAgents    int
@@ -160,7 +159,7 @@ type Core struct {
 	registry                  *tool.Registry
 
 	checkpoints         checkpointReader
-	sessions            storage.SessionStore
+	sessions            storage.SessionData
 	ownSessions         bool
 	leaseGuard          storage.LeaseGuard
 	compactor           ContextCompactor
@@ -275,7 +274,7 @@ func New(config Config) (_ *Core, err error) {
 	}()
 	resolvedModelConfig := projectConfig.ModelConfig()
 	adapters := config.ProtocolAdapters
-	models, err := model.NewProviderCatalogWithHostProviders(resolvedModelConfig, config.ModelProviders, adapters)
+	models, err := modelruntime.NewProviderCatalogWithHostProviders(resolvedModelConfig, config.ModelProviders, adapters)
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +399,7 @@ func New(config Config) (_ *Core, err error) {
 // the supplied protocol adapters.
 func ValidateModelConfig(project projectconfig.ProjectConfig, adapters []publicmodel.ProtocolAdapter) error {
 	cfg := projectconfig.Config{ProjectConfig: project}
-	_, err := model.NewProviderCatalogWithHostProviders(cfg.ModelConfig(), nil, adapters)
+	_, err := modelruntime.NewProviderCatalogWithHostProviders(cfg.ModelConfig(), nil, adapters)
 	return err
 }
 

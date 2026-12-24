@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func initialState(history, transcript, input *model.ResponseInput) (State, error) {

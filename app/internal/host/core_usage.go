@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -28,11 +28,11 @@ type TokenOutputDetails struct {
 	ReasoningTokens int64 `json:"reasoning_tokens"`
 }
 
-type UsagePurpose = model.UsagePurpose
+type UsagePurpose = modelruntime.UsagePurpose
 
 const (
-	UsagePurposeMain       = model.UsagePurposeMain
-	UsagePurposeCompaction = model.UsagePurposeCompaction
+	UsagePurposeMain       = modelruntime.UsagePurposeMain
+	UsagePurposeCompaction = modelruntime.UsagePurposeCompaction
 )
 
 type UsageRecord struct {
@@ -69,7 +69,7 @@ type UsageTotals struct {
 	CacheWrite     int64             `json:"cache_write,omitempty"`
 }
 
-func modelContextKey(providerName, effectiveModel string, providerConfig model.ProviderConfig) string {
+func modelContextKey(providerName, effectiveModel string, providerConfig modelruntime.ProviderConfig) string {
 	identity, _ := json.Marshal(struct {
 		Provider         string `json:"provider"`
 		Protocol         string `json:"protocol"`
@@ -94,7 +94,7 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 	if len(purposes) > 0 {
 		purpose = purposes[0]
 	}
-	trace := model.RequestTraceFromContext(ctx)
+	trace := modelruntime.RequestTraceFromContext(ctx)
 	record := UsageRecord{
 		RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes,
 		Usage:         usage,

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	profiles "github.com/afterlune/lune/app/internal/host/permissions"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -43,7 +43,7 @@ type PermissionRequest struct {
 	Tool                        string
 	AgentID                     string
 	Arguments                   json.RawMessage
-	Metadata                    model.ToolMetadata
+	Metadata                    modelruntime.ToolMetadata
 	PathGrant                   *publictool.PathGrant
 	Reason                      string
 	Fingerprint                 string
@@ -243,7 +243,7 @@ func (p *permissionSettings) evaluateStatic(ctx context.Context, request Permiss
 	}
 	if p.provider != nil && !profiles.IsDefault(p.provider) {
 		disposition = permissionNeedsApproval
-		if mode == PermissionModeReadOnly && (request.Metadata.PermissionClass == model.ToolPermissionNetwork || request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite) {
+		if mode == PermissionModeReadOnly && (request.Metadata.PermissionClass == modelruntime.ToolPermissionNetwork || request.Metadata.PermissionClass == modelruntime.ToolPermissionWorkspaceWrite) {
 			disposition = permissionDenied
 		}
 		customPolicy = providerPolicy{p.provider, customPolicy}
@@ -355,7 +355,7 @@ func (p *permissionSettings) authorize(ctx context.Context, request PermissionRe
 	// requests; a host policy may authorize other classes only when the tool itself
 	// enforces the required execution constraints.
 	readOnlyCeilingDenied := eval.mode == PermissionModeReadOnly && eval.disposition == permissionDenied &&
-		(request.Metadata.PermissionClass == model.ToolPermissionWorkspaceWrite || request.Metadata.PermissionClass == model.ToolPermissionNetwork)
+		(request.Metadata.PermissionClass == modelruntime.ToolPermissionWorkspaceWrite || request.Metadata.PermissionClass == modelruntime.ToolPermissionNetwork)
 	if readOnlyCeilingDenied || (eval.customPolicy == nil && eval.disposition == permissionDenied) {
 		if publictool.NoInteractiveDecisions(ctx) {
 			return &publictool.ExecutionBlockerError{Tool: request.Tool, Reason: fmt.Sprintf("tool %q is outside the current permission mode (%s)", request.Tool, eval.mode)}
@@ -482,7 +482,7 @@ func permissionsAllowsExplicitBypass(ctx context.Context, request PermissionRequ
 	return preapproved.Decision == ApprovalAllowOnce || preapproved.Decision == ApprovalAllowSession
 }
 
-func permissionModeFromRegistry(ctx context.Context, permissions *permissionSettings, metadata model.ToolMetadata) PermissionMode {
+func permissionModeFromRegistry(ctx context.Context, permissions *permissionSettings, metadata modelruntime.ToolMetadata) PermissionMode {
 	if mode, ok := permissionModeFromContext(ctx); ok {
 		return mode
 	}
@@ -502,7 +502,7 @@ func (p *permissionSettings) setApprovalDecisionHandler(handler PermissionApprov
 	p.mu.Unlock()
 }
 
-func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode, PermissionApprovalDecisionHandler, publictool.PermissionPolicy, permissionDisposition) {
+func (p *permissionSettings) policy(metadata modelruntime.ToolMetadata) (PermissionMode, PermissionApprovalDecisionHandler, publictool.PermissionPolicy, permissionDisposition) {
 	if p == nil {
 		return PermissionModeFullAccess, nil, nil, permissionAllowed
 	}
@@ -512,7 +512,7 @@ func (p *permissionSettings) policy(metadata model.ToolMetadata) (PermissionMode
 	return mode, approveDecision, customPolicy, permissionPolicy(mode, metadata.PermissionClass)
 }
 
-func permissionPolicy(mode PermissionMode, class model.ToolPermissionClass) permissionDisposition {
+func permissionPolicy(mode PermissionMode, class modelruntime.ToolPermissionClass) permissionDisposition {
 	switch profiles.Decision(string(mode), publictool.PermissionClass(class)) {
 	case publictool.PermissionAllow:
 		return permissionAllowed

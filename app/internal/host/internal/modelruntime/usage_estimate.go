@@ -1,15 +1,17 @@
-package model
+package modelruntime
 
 import (
 	"encoding/json"
 	"strings"
 	"unicode"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // EstimateInputTokens makes a provider-neutral estimate from the request sent to
 // the provider, including conservative fixed-range estimates for image, audio and video
 // content parts. Server-reported usage remains authoritative.
-func EstimateInputTokens(request ModelRequest) int64 {
+func EstimateInputTokens(request model.ModelRequest) int64 {
 	estimate := tokenEstimator{}
 	estimate.add(request.Instructions)
 	if request.Input != nil {
@@ -62,11 +64,11 @@ func (estimate *tokenEstimator) addJSON(value any) {
 	}
 }
 
-func (estimate *tokenEstimator) addInputItem(item InputItem) {
+func (estimate *tokenEstimator) addInputItem(item model.InputItem) {
 	switch item := item.(type) {
-	case ProviderContext:
+	case model.ProviderContext:
 		// The portable items already account for the visible text.
-	case InputMessage:
+	case model.InputMessage:
 		estimate.add(string(item.Role))
 		if item.Content.Text != nil {
 			estimate.add(*item.Content.Text)
@@ -74,44 +76,44 @@ func (estimate *tokenEstimator) addInputItem(item InputItem) {
 		for _, part := range item.Content.Parts {
 			estimate.addContentPart(part)
 		}
-	case InputFunctionCall:
+	case model.InputFunctionCall:
 		estimate.add(item.Name)
 		estimate.add(item.Arguments)
-	case InputFunctionCallOutput:
+	case model.InputFunctionCallOutput:
 		estimate.addToolOutput(item.Output)
-	case InputCustomToolCall:
+	case model.InputCustomToolCall:
 		estimate.add(item.Name)
 		estimate.add(item.Input)
-	case InputCustomToolCallOutput:
+	case model.InputCustomToolCallOutput:
 		estimate.addToolOutput(item.Output)
-	case InputReasoning:
+	case model.InputReasoning:
 		for _, part := range item.Content {
 			estimate.add(part.Text)
 		}
-	case InputAdditionalTools:
+	case model.InputAdditionalTools:
 		estimate.addJSON(item.Tools)
 		// Unknown items may contain image or other non-text payloads.
 	}
 }
 
-func (estimate *tokenEstimator) addContentPart(part ContentPart) {
+func (estimate *tokenEstimator) addContentPart(part model.ContentPart) {
 	switch part := part.(type) {
-	case InputText:
+	case model.InputText:
 		estimate.add(part.Text)
-	case OutputText:
+	case model.OutputText:
 		estimate.add(part.Text)
-	case ReasoningText:
+	case model.ReasoningText:
 		estimate.add(part.Text)
-	case InputImage:
+	case model.InputImage:
 		estimate.flushASCII()
 		if strings.EqualFold(part.Detail, "low") {
 			estimate.tokens += 256
 		} else {
 			estimate.tokens += 1024
 		}
-	case InputAudio:
+	case model.InputAudio:
 		estimate.addEncodedMedia(len(part.Data))
-	case InputVideo:
+	case model.InputVideo:
 		estimate.addEncodedMedia(len(part.Data))
 	}
 }
@@ -128,7 +130,7 @@ func (estimate *tokenEstimator) addEncodedMedia(size int) {
 	estimate.tokens += tokens
 }
 
-func (estimate *tokenEstimator) addToolOutput(output ToolOutput) {
+func (estimate *tokenEstimator) addToolOutput(output model.ToolOutput) {
 	if output.Text != nil {
 		estimate.add(*output.Text)
 	}

@@ -3,7 +3,6 @@ package core
 import (
 	"bytes"
 	"context"
-
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
@@ -57,7 +56,7 @@ func (c *Core) StateDir() string {
 	return c.stateDir
 }
 
-func profileOptionsMap(models *model.ProviderCatalog) map[string]ModelOption {
+func profileOptionsMap(models *modelruntime.ProviderCatalog) map[string]ModelOption {
 	if models == nil {
 		return nil
 	}
@@ -296,7 +295,7 @@ func (c *Core) ProjectContextDefaults() ContextDefaults {
 	}
 }
 
-func (c *Core) resolvedAttachmentLimits() model.AttachmentLimits {
+func (c *Core) resolvedAttachmentLimits() modelruntime.AttachmentLimits {
 	if snap := c.currentConfig(); snap != nil {
 		return snap.attachmentLimits.Resolved()
 	}
@@ -324,14 +323,14 @@ func (c *Core) ProjectAttachmentLimits() AttachmentLimits {
 
 func validEffort(effort string) bool {
 	switch effort {
-	case "", model.ReasoningEffortNone, model.ReasoningEffortMinimal, model.ReasoningEffortLow,
-		model.ReasoningEffortMedium, model.ReasoningEffortHigh, model.ReasoningEffortXHigh, model.ReasoningEffortMax:
+	case "", publicmodel.ReasoningEffortNone, publicmodel.ReasoningEffortMinimal, publicmodel.ReasoningEffortLow,
+		publicmodel.ReasoningEffortMedium, publicmodel.ReasoningEffortHigh, publicmodel.ReasoningEffortXHigh, publicmodel.ReasoningEffortMax:
 		return true
 	}
 	return false
 }
 
-func (c *Core) normalizeSessionModelSettingsWithCatalog(models *model.ProviderCatalog, settings SessionSettings) (SessionSettings, error) {
+func (c *Core) normalizeSessionModelSettingsWithCatalog(models *modelruntime.ProviderCatalog, settings SessionSettings) (SessionSettings, error) {
 	if models == nil {
 		return SessionSettings{}, errors.New("model catalog is unavailable")
 	}

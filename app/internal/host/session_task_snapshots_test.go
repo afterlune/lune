@@ -58,3 +58,26 @@ func TestSessionTaskSnapshotsDoNotStartQueuedWork(t *testing.T) {
 		t.Fatalf("read-only snapshots started %d model requests", requests)
 	}
 }
+
+type snapshotPage struct{}
+
+func (snapshotPage) ListIDsPage(context.Context, string, int, int, bool) ([]string, error) {
+	return []string{"running", "waiting"}, nil
+}
+func (snapshotPage) QueuedTurns(_ context.Context, id string) ([]storage.QueuedTurn, error) {
+	return []storage.QueuedTurn{{SessionID: id, ExecutionID: "queued", Status: storage.QueuedTurnQueued}}, nil
+}
+
+func TestSnapshotOnlyNeedsReadAccess(t *testing.T) {
+	got, err := listTaskSnapshots(t.Context(), snapshotPage{}, "workspace", func(id string) (TaskState, bool) {
+		return TaskState{Status: TaskRunning, ExecutionID: "live"}, id == "running"
+	}, func(_ context.Context, id string) (bool, error) {
+		if id != "waiting" {
+			t.Fatal("queried checkpoint of running task")
+		}
+		return false, nil
+	})
+	if err != nil || len(got) != 2 || got[0].ExecutionID != "live" || got[0].Status != TaskRunning || got[1].Status != TaskQueued || got[1].ExecutionID != "queued" {
+		t.Fatal(got, err)
+	}
+}

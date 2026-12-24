@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -370,7 +370,7 @@ func TestSessionRuntimeReplacesQueuedTurnAndCancelsLaterTurns(t *testing.T) {
 	if err := json.Unmarshal(stored.Request, &request); err != nil {
 		t.Fatal(err)
 	}
-	if input, err := model.NewResponseInput(request.Input); err != nil || input.Text == nil || *input.Text != "second revised" {
+	if input, err := modelruntime.NewResponseInput(request.Input); err != nil || input.Text == nil || *input.Text != "second revised" {
 		t.Fatalf("stored replacement input = %#v, error=%v", input, err)
 	}
 	if result, err := runtime.WaitTurn(context.Background(), third.ExecutionID); err != nil || result.Status != TaskCancelled {
@@ -796,7 +796,7 @@ func TestInterruptedSteeringDeduplicatesByExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := *model.NewResponseInputText("same steering")
+	input := *publicmodel.NewResponseInputText("same steering")
 	payload, err := json.Marshal(storedTurnRequest{Input: json.RawMessage(`"original"`), Injected: []agentloop.SteeringInput{
 		{ExecutionID: "a", Input: input}, {ExecutionID: "a", Input: input}, {ExecutionID: "b", Input: input},
 	}})
@@ -811,7 +811,7 @@ func TestInterruptedSteeringDeduplicatesByExecution(t *testing.T) {
 	if strings.Count(string(first.History), "same steering") != 2 || strings.Count(string(first.History), "original") != 1 {
 		t.Fatal(string(first.History))
 	}
-	history, err := model.NewResponseInput(first.History)
+	history, err := modelruntime.NewResponseInput(first.History)
 	if err != nil {
 		t.Fatal(err)
 	}

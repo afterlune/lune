@@ -8,8 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -17,8 +18,8 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 	readFile := &recordingTool{}
 	registry, err := tool.NewRegistry(toolRegistration(
 		readFile,
-		model.ToolCategory{Name: "files", Description: "Workspace files."},
-		model.ToolPermissionWorkspaceRead,
+		modelruntime.ToolCategory{Name: "files", Description: "Workspace files."},
+		modelruntime.ToolPermissionWorkspaceRead,
 		true,
 	))
 	if err != nil {
@@ -34,7 +35,7 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	store := newTestStore()
-	input, err := model.NewResponseInput("read a file")
+	input, err := modelruntime.NewResponseInput("read a file")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 	}
 	for _, index := range []int{1, 2} {
 		got := strings.Join(toolNames(requester.requests[index].Tools), ",")
-		want := model.CategorySelectorName + ",read_file"
+		want := modelruntime.CategorySelectorName + ",read_file"
 		if got != want {
 			t.Errorf("request %d visible tools = %q, want %q", index+1, got, want)
 		}
@@ -82,7 +83,7 @@ func TestAgentResumesAfterCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	input, err := model.NewResponseInput("cancel then resume")
+	input, err := modelruntime.NewResponseInput("cancel then resume")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +108,16 @@ func TestAgentResumesAfterCancellation(t *testing.T) {
 		t.Fatalf("interrupted result = %#v, error = %v", interrupted.result, interrupted.err)
 	}
 
+	cp, err := store.Load(t.Context(), "cancel-poc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, history := range []model.ResponseInput{cp.State.History, cp.State.Transcript} {
+		data, err := json.Marshal(history)
+		if err != nil || strings.Count(string(data), "cancel then resume") != 1 {
+			t.Fatalf("interrupted input lost or duplicated: %s, %v", data, err)
+		}
+	}
 	recovered, err := agent.Recover(context.Background(), "cancel-poc", nil, store, options)
 	if err != nil {
 		t.Fatalf("Recover: %v", err)
@@ -118,7 +129,7 @@ func TestAgentResumesAfterCancellation(t *testing.T) {
 
 func TestToolInvocationUsesStableCallIDAcrossReplay(t *testing.T) {
 	registered := &namedRecordingTool{name: "replay_tool"}
-	registry, err := tool.NewRegistry(toolRegistration(registered, model.ToolCategory{}, model.ToolPermissionWorkspaceRead, true))
+	registry, err := tool.NewRegistry(toolRegistration(registered, modelruntime.ToolCategory{}, modelruntime.ToolPermissionWorkspaceRead, true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +209,7 @@ func TestAgentResumesFromCheckpoint(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	store := newTestStore()
-	input, err := model.NewResponseInput([]map[string]any{{
+	input, err := modelruntime.NewResponseInput([]map[string]any{{
 		"type": "message", "role": "user", "content": []map[string]any{
 			{"type": "input_text", "text": "persist this task"},
 			{"type": "input_audio", "data": "audio-payload"},

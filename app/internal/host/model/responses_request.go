@@ -43,6 +43,11 @@ type PromptCacheHint struct {
 	TurnState string
 }
 
+// ServerCompaction requests compaction at the given token threshold.
+func ServerCompaction(threshold int64) []ContextManagementItem {
+	return []ContextManagementItem{{Type: "compaction", CompactThreshold: threshold}}
+}
+
 // ContextManagementItem configures server-side Responses API compaction.
 type ContextManagementItem struct {
 	Type             string `json:"type"`

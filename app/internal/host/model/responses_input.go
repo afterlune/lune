@@ -56,7 +56,7 @@ func (v *ResponseInput) UnmarshalJSON(data []byte) error {
 	}
 	items := make([]InputItem, 0, len(rawItems))
 	for _, raw := range rawItems {
-		item, err := decodeInputItem(raw)
+		item, err := DecodeInputItem(raw)
 		if err != nil {
 			return err
 		}
@@ -227,7 +227,8 @@ func (UnknownInputItem) isInputItem() {}
 
 func (v UnknownInputItem) MarshalJSON() ([]byte, error) { return rawJSON(v.Raw), nil }
 
-func decodeInputItem(data []byte) (InputItem, error) {
+// DecodeInputItem decodes a single conversation item while preserving unknown items.
+func DecodeInputItem(data []byte) (InputItem, error) {
 	var header struct {
 		Type string `json:"type"`
 		Role Role   `json:"role"`

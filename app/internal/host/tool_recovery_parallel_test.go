@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -116,8 +115,8 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 	var slowIdentities []publictool.CallIdentity
 	// Simulate an unexpected process interruption during slow_read's first execution
 	// after fast_read has finished cleanly in the same parallel batch.
-	client.registry.SetToolCallController(func(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
-		return client.executeToolCall(ctx, call, func(execCtx context.Context) (model.InputFunctionCallOutput, error) {
+	client.registry.SetToolCallController(func(ctx context.Context, call publicmodel.OutputFunctionCall, execute tool.ToolCallExecution) (publicmodel.InputFunctionCallOutput, error) {
+		return client.executeToolCall(ctx, call, func(execCtx context.Context) (publicmodel.InputFunctionCallOutput, error) {
 			if call.Name == "slow_read" {
 				slowIdentitiesMu.Lock()
 				slowIdentities = append(slowIdentities, publictool.CallIdentityFromContext(execCtx))
@@ -127,11 +126,11 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 				select {
 				case <-fastDone:
 				case <-execCtx.Done():
-					return model.InputFunctionCallOutput{}, execCtx.Err()
+					return publicmodel.InputFunctionCallOutput{}, execCtx.Err()
 				}
 				intOnce.Do(func() { close(intStarted) })
 				<-execCtx.Done()
-				return model.InputFunctionCallOutput{}, execCtx.Err()
+				return publicmodel.InputFunctionCallOutput{}, execCtx.Err()
 			}
 			return execute(execCtx)
 		})
@@ -185,8 +184,8 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 	}
 	defer reopenedRT.Close(context.Background())
 
-	reopened.registry.SetToolCallController(func(ctx context.Context, call model.OutputFunctionCall, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
-		return reopened.executeToolCall(ctx, call, func(execCtx context.Context) (model.InputFunctionCallOutput, error) {
+	reopened.registry.SetToolCallController(func(ctx context.Context, call publicmodel.OutputFunctionCall, execute tool.ToolCallExecution) (publicmodel.InputFunctionCallOutput, error) {
+		return reopened.executeToolCall(ctx, call, func(execCtx context.Context) (publicmodel.InputFunctionCallOutput, error) {
 			if call.Name == "slow_read" {
 				slowIdentitiesMu.Lock()
 				slowIdentities = append(slowIdentities, publictool.CallIdentityFromContext(execCtx))
@@ -319,7 +318,7 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	// 1. Non-read-only tool without IdempotentTool: retry is rejected both in
 	// resolveToolRecovery and if forced into ToolInvocationRetry in the store.
 	invNonIdemp := "inv-non-idemp"
-	callNonIdemp := model.OutputFunctionCall{CallID: "call-non-idemp", Name: "side_effect", Arguments: `{}`}
+	callNonIdemp := publicmodel.OutputFunctionCall{CallID: "call-non-idemp", Name: "side_effect", Arguments: `{}`}
 	if _, _, err := client.sessions.StartToolInvocation(ctx, storage.ToolInvocation{
 		RunID: runID, InvocationID: invNonIdemp, SessionID: saved.ID, ExecutionID: executionID, AgentID: "lead",
 		CallID: callNonIdemp.CallID, Name: callNonIdemp.Name, Arguments: json.RawMessage(callNonIdemp.Arguments),
@@ -341,9 +340,9 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	}
 	idNonIdemp := publictool.CallIdentity{SessionID: saved.ID, RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invNonIdemp}
 	executed := false
-	if _, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, func(context.Context) (model.InputFunctionCallOutput, error) {
+	if _, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		executed = true
-		return model.InputFunctionCallOutput{}, nil
+		return publicmodel.InputFunctionCallOutput{}, nil
 	}); !errors.Is(err, ErrToolRecoveryRetryNotAllowed) || executed {
 		t.Fatalf("executeToolCall forced retry err=%v executed=%v, want ErrToolRecoveryRetryNotAllowed without execution", err, executed)
 	}
@@ -366,9 +365,9 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if err := client.resolveToolRecovery(ctx, saved.ID, invNonIdemp, choice); err == nil {
 		t.Fatal("second resolution accepted")
 	}
-	got, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, func(context.Context) (model.InputFunctionCallOutput, error) {
+	got, err := client.executeToolCall(publictool.WithCallIdentity(ctx, idNonIdemp), callNonIdemp, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		t.Fatal("resolved call executed again")
-		return model.InputFunctionCallOutput{}, nil
+		return publicmodel.InputFunctionCallOutput{}, nil
 	})
 	if err != nil || got.Output.Text == nil || !strings.HasPrefix(*got.Output.Text, "Host-supplied") || !strings.Contains(*got.Output.Text, "验证") || len(*got.Output.Text) > publictool.OutputMaxBytes {
 		t.Fatalf("missing or unbounded manual output: %v", err)
@@ -381,13 +380,13 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 
 	// 3. IdempotentTool: allowed when args declare idempotent=true, with fresh AttemptID and stable IdempotencyKey.
 	invIdemp := "inv-idemp-ok"
-	callIdemp := model.OutputFunctionCall{CallID: "call-idemp-ok", Name: "idemp_write", Arguments: `{"idempotent":true}`}
+	callIdemp := publicmodel.OutputFunctionCall{CallID: "call-idemp-ok", Name: "idemp_write", Arguments: `{"idempotent":true}`}
 	idIdemp := publictool.CallIdentity{SessionID: saved.ID, RunID: runID, ExecutionID: executionID, AgentID: "lead", InvocationID: invIdemp}
 	var seen []publictool.CallIdentity
 	execCtx := publictool.WithCallIdentity(ctx, idIdemp)
-	if _, err := client.executeToolCall(execCtx, callIdemp, func(c context.Context) (model.InputFunctionCallOutput, error) {
+	if _, err := client.executeToolCall(execCtx, callIdemp, func(c context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		seen = append(seen, publictool.CallIdentityFromContext(c))
-		return model.InputFunctionCallOutput{}, errors.New("simulated crash")
+		return publicmodel.InputFunctionCallOutput{}, errors.New("simulated crash")
 	}); err == nil {
 		t.Fatal("expected simulated crash error")
 	}
@@ -397,9 +396,9 @@ func TestToolRecoveryRetryPolicyEnforcesReadOnlyOrIdempotentTool(t *testing.T) {
 	if err := client.resolveToolRecovery(ctx, saved.ID, invIdemp, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); err != nil {
 		t.Fatalf("resolveToolRecovery(idemp, retry) err = %v", err)
 	}
-	if _, err := client.executeToolCall(execCtx, callIdemp, func(c context.Context) (model.InputFunctionCallOutput, error) {
+	if _, err := client.executeToolCall(execCtx, callIdemp, func(c context.Context) (publicmodel.InputFunctionCallOutput, error) {
 		seen = append(seen, publictool.CallIdentityFromContext(c))
-		return model.InputFunctionCallOutput{CallID: callIdemp.CallID, Output: model.NewToolOutputText("ok")}, nil
+		return publicmodel.InputFunctionCallOutput{CallID: callIdemp.CallID, Output: publicmodel.NewToolOutputText("ok")}, nil
 	}); err != nil {
 		t.Fatalf("executeToolCall(idemp retry) err = %v", err)
 	}

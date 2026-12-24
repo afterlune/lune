@@ -11,18 +11,19 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // Agent binds model and tool handlers for a single host turn.
 type Agent struct {
 	requester   Requester
-	tools       model.ToolExecutor
-	categorized model.CategorizedToolExecutor
+	tools       modelruntime.ToolExecutor
+	categorized modelruntime.CategorizedToolExecutor
 	options     AgentOptions
 }
 
-func NewWithOptions(requester Requester, tools model.ToolExecutor, options AgentOptions) (*Agent, error) {
+func NewWithOptions(requester Requester, tools modelruntime.ToolExecutor, options AgentOptions) (*Agent, error) {
 	if options.Execution.ModelMaxAttempts < 0 {
 		return nil, errors.New("model maximum attempts must not be negative")
 	}
@@ -46,7 +47,7 @@ func NewWithOptions(requester Requester, tools model.ToolExecutor, options Agent
 	}
 
 	agent := &Agent{requester: requester, tools: tools, options: options}
-	if categorized, ok := tools.(model.CategorizedToolExecutor); ok {
+	if categorized, ok := tools.(modelruntime.CategorizedToolExecutor); ok {
 		agent.categorized = categorized
 	}
 

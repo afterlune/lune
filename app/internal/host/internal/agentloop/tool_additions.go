@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissionMode string) {
@@ -28,7 +29,7 @@ func (a *Agent) ensureToolAdditions(ctx context.Context, state *State, permissio
 		}
 	}
 	for _, category := range state.SelectedCategories {
-		definitions := model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category))
+		definitions := modelruntime.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category))
 		definitions = a.visibleDefinitions(ctx, *state, definitions, permissionMode)
 		if subset, restricted := state.SelectedTools[category]; restricted {
 			definitions = a.filterDefinitions(category, definitions, subset)
@@ -90,7 +91,7 @@ func (a *Agent) recordToolSelection(ctx context.Context, state *State, permissio
 		delete(state.SelectedTools, category)
 		return "Category selected. Its tools will be available in the next request."
 	}
-	definitions := a.visibleDefinitions(ctx, *state, model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category)), permissionMode)
+	definitions := a.visibleDefinitions(ctx, *state, modelruntime.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category)), permissionMode)
 	names := toolNames(definitions)
 	known := make([]string, 0, len(requested))
 	unknown := make([]string, 0)

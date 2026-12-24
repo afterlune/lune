@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	runtimepermission "github.com/afterlune/lune/app/internal/host/internal/tool"
+	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -96,9 +97,9 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 		return definitions, definitions, toolNames(definitions), nil
 	}
 	categories, categoryDefs := a.visibleCategoriesWithDefs(ctx, state, permissionMode)
-	always := a.visibleDefinitions(ctx, state, model.AlwaysVisibleDefinitions(a.tools), permissionMode)
+	always := a.visibleDefinitions(ctx, state, modelruntime.AlwaysVisibleDefinitions(a.tools), permissionMode)
 	if len(categories) > 0 {
-		selector, err := model.CategorySelectorDefinition(categories)
+		selector, err := modelruntime.CategorySelectorDefinition(categories)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("build category selector: %w", err)
 		}
@@ -129,24 +130,24 @@ func (a *Agent) computeRequestTools(ctx context.Context, state State, permission
 	return definitions, topLevel, toolNames(definitions), nil
 }
 
-func (a *Agent) currentCategories() []model.ToolCategory {
+func (a *Agent) currentCategories() []modelruntime.ToolCategory {
 	if a.categorized == nil {
 		return nil
 	}
 	return a.categorized.Categories()
 }
 
-func (a *Agent) visibleCategories(ctx context.Context, state State, permissionMode string) []model.ToolCategory {
+func (a *Agent) visibleCategories(ctx context.Context, state State, permissionMode string) []modelruntime.ToolCategory {
 	categories, _ := a.visibleCategoriesWithDefs(ctx, state, permissionMode)
 	return categories
 }
 
-func (a *Agent) visibleCategoriesWithDefs(ctx context.Context, state State, permissionMode string) ([]model.ToolCategory, map[string][]model.ResponseTool) {
+func (a *Agent) visibleCategoriesWithDefs(ctx context.Context, state State, permissionMode string) ([]modelruntime.ToolCategory, map[string][]model.ResponseTool) {
 	allCategories := a.currentCategories()
-	var categories []model.ToolCategory
+	var categories []modelruntime.ToolCategory
 	categoryDefs := make(map[string][]model.ResponseTool, len(allCategories))
 	for _, category := range allCategories {
-		deferred := model.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category.Name))
+		deferred := modelruntime.DeferredDefinitions(a.tools, a.categorized.DefinitionsForCategory(category.Name))
 		defs := a.visibleDefinitions(ctx, state, deferred, permissionMode)
 		if len(defs) == 0 {
 			continue
@@ -201,7 +202,7 @@ func unavailableToolMessageForStatus(name string, status runtimepermission.ToolA
 	default:
 		if discoverableCategory != "" {
 			return fmt.Sprintf("Tool %q belongs to category %q, which is not visible in this request. Call %s with category %q, then retry the tool in the next request.",
-				name, discoverableCategory, model.CategorySelectorName, discoverableCategory)
+				name, discoverableCategory, modelruntime.CategorySelectorName, discoverableCategory)
 		}
 		return fmt.Sprintf("Tool %q is not visible in this request.", name)
 	}

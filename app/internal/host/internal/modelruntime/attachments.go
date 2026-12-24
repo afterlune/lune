@@ -1,4 +1,4 @@
-package model
+package modelruntime
 
 import (
 	"encoding/base64"
@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // AttachmentLimits configures accepted input attachment limits.
@@ -18,7 +20,7 @@ type AttachmentLimits struct {
 }
 
 // ValidateInputAttachments applies one count and decoded-byte budget to mixed media.
-func ValidateInputAttachments(input *ResponseInput, limits AttachmentLimits) error {
+func ValidateInputAttachments(input *model.ResponseInput, limits AttachmentLimits) error {
 	if input == nil {
 		return nil
 	}
@@ -35,7 +37,7 @@ func ValidateInputAttachments(input *ResponseInput, limits AttachmentLimits) err
 	var total int64
 	for _, item := range input.Items {
 		switch item.(type) {
-		case ProviderContext, *ProviderContext:
+		case model.ProviderContext, *model.ProviderContext:
 			return errors.New("task input cannot contain provider continuation state")
 		}
 		for _, part := range inputParts(item) {
@@ -43,7 +45,7 @@ func ValidateInputAttachments(input *ResponseInput, limits AttachmentLimits) err
 			var err error
 			limit := min(limits.MaxFileBytes, limits.MaxTotalBytes-total)
 			switch p := part.(type) {
-			case InputImage:
+			case model.InputImage:
 				switch {
 				case p.ImageURL != "" && p.FileID != "":
 					return fmt.Errorf("attachment %d must use either image_url or file_id, not both", count+1)
@@ -54,9 +56,9 @@ func ValidateInputAttachments(input *ResponseInput, limits AttachmentLimits) err
 				case limits.Explicit:
 					return fmt.Errorf("attachment %d uses a remote URL or file_id whose size cannot be verified; supply a data:image/...;base64 payload or remove the byte limit", count+1)
 				}
-			case InputAudio:
+			case model.InputAudio:
 				size, err = mediaSize(p.Data, limit)
-			case InputVideo:
+			case model.InputVideo:
 				size, err = mediaSize(p.Data, limit)
 			default:
 				continue
@@ -92,23 +94,23 @@ func mediaSize(data string, limit int64) (int64, error) {
 	return size, nil
 }
 
-func inputParts(item InputItem) []ContentPart {
+func inputParts(item model.InputItem) []model.ContentPart {
 	switch v := item.(type) {
-	case InputMessage:
+	case model.InputMessage:
 		return v.Content.Parts
-	case InputFunctionCallOutput:
+	case model.InputFunctionCallOutput:
 		return v.Output.Parts
-	case InputCustomToolCallOutput:
+	case model.InputCustomToolCallOutput:
 		return v.Output.Parts
-	case *InputMessage:
+	case *model.InputMessage:
 		if v != nil {
 			return v.Content.Parts
 		}
-	case *InputFunctionCallOutput:
+	case *model.InputFunctionCallOutput:
 		if v != nil {
 			return v.Output.Parts
 		}
-	case *InputCustomToolCallOutput:
+	case *model.InputCustomToolCallOutput:
 		if v != nil {
 			return v.Output.Parts
 		}
@@ -117,14 +119,14 @@ func inputParts(item InputItem) []ContentPart {
 }
 
 // TaskInputImages extracts all image parts from input messages and tool results.
-func TaskInputImages(input *ResponseInput) []InputImage {
+func TaskInputImages(input *model.ResponseInput) []model.InputImage {
 	if input == nil {
 		return nil
 	}
-	var images []InputImage
+	var images []model.InputImage
 	for _, item := range input.Items {
 		for _, part := range inputParts(item) {
-			if image, ok := part.(InputImage); ok {
+			if image, ok := part.(model.InputImage); ok {
 				images = append(images, image)
 			}
 		}

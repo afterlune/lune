@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -59,7 +59,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if len(request.Input.Raw) == 0 || !json.Valid(request.Input.Raw) {
 		return TurnSubmission{}, nil, errors.New("task input must be valid JSON")
 	}
-	input, err := model.NewResponseInput(request.Input.Raw)
+	input, err := modelruntime.NewResponseInput(request.Input.Raw)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
@@ -67,7 +67,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if snap == nil || snap.models == nil {
 		return TurnSubmission{}, nil, errors.New("core configuration snapshot is unavailable")
 	}
-	if err := model.ValidateInputAttachments(input, snap.attachmentLimits.Resolved()); err != nil {
+	if err := modelruntime.ValidateInputAttachments(input, snap.attachmentLimits.Resolved()); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	if request.MaxToolRounds < 0 {
@@ -117,7 +117,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	if request.RequireImageProfile && len(model.TaskInputImages(input)) != 0 {
+	if request.RequireImageProfile && len(modelruntime.TaskInputImages(input)) != 0 {
 		profileID := resolvedTurn.SessionSettings.ModelProfile
 		profile, ok := snap.models.Profile(profileID)
 		if !ok || !profile.SupportsInputImages || (request.Model != "" && request.Model != profile.Model) {

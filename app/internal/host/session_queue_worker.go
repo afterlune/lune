@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -175,7 +175,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			}
 			continue
 		}
-		input, err := model.NewResponseInput(request.Input)
+		input, err := modelruntime.NewResponseInput(request.Input)
 		if err != nil {
 			if persistErr := c.failQueuedTurn(ctx, queued, err); persistErr != nil {
 				return persistErr

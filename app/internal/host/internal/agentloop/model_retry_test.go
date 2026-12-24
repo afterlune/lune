@@ -8,8 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type retryRequester struct {
@@ -56,12 +55,12 @@ func TestModelRetryPolicy(t *testing.T) {
 		err                            error
 		paused                         bool
 	}{
-		{"default success", 0, 2, 3, 2, &publicmodel.RequestError{Category: publicmodel.ErrorUnavailable}, false},
-		{"exhausted", 0, 9, 3, 2, &publicmodel.RequestError{Category: publicmodel.ErrorNetwork}, true},
-		{"disabled", 1, 9, 1, 0, &publicmodel.RequestError{Category: publicmodel.ErrorTimeout}, true},
-		{"quota", 0, 9, 1, 0, &publicmodel.RequestError{Category: publicmodel.ErrorQuota}, false},
+		{"default success", 0, 2, 3, 2, &model.RequestError{Category: model.ErrorUnavailable}, false},
+		{"exhausted", 0, 9, 3, 2, &model.RequestError{Category: model.ErrorNetwork}, true},
+		{"disabled", 1, 9, 1, 0, &model.RequestError{Category: model.ErrorTimeout}, true},
+		{"quota", 0, 9, 1, 0, &model.RequestError{Category: model.ErrorQuota}, false},
 		{"unknown", 0, 9, 1, 0, errors.New("unclassified failure"), false},
-		{"long retry after", 0, 9, 1, 0, &publicmodel.RequestError{Category: publicmodel.ErrorRateLimit, RetryAfter: time.Minute}, true},
+		{"long retry after", 0, 9, 1, 0, &model.RequestError{Category: model.ErrorRateLimit, RetryAfter: time.Minute}, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a, waits := retryTestAgent()
@@ -83,7 +82,7 @@ func TestModelRetryPolicy(t *testing.T) {
 
 func TestModelRetryDeadlineAndCancellation(t *testing.T) {
 	a, waits := retryTestAgent()
-	r := &retryRequester{failures: 10, err: &publicmodel.RequestError{Category: publicmodel.ErrorRateLimit}}
+	r := &retryRequester{failures: 10, err: &model.RequestError{Category: model.ErrorRateLimit}}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	_, err := a.sendModel(ctx, State{}, r, model.ModelRequest{}, nil)
@@ -103,7 +102,7 @@ func TestModelRetryDeadlineAndCancellation(t *testing.T) {
 func TestModelRetryStreamingBoundary(t *testing.T) {
 	for _, started := range []bool{false, true} {
 		a, _ := retryTestAgent()
-		r := &retryRequester{failures: 2, err: &publicmodel.RequestError{Category: publicmodel.ErrorNetwork}, stream: started}
+		r := &retryRequester{failures: 2, err: &model.RequestError{Category: model.ErrorNetwork}, stream: started}
 		_, err := a.sendModel(context.Background(), State{}, r, model.ModelRequest{}, func(model.ModelStreamEvent) error { return nil })
 		if !started && (err != nil || r.calls != 3) {
 			t.Fatalf("before stream: error=%v calls=%d", err, r.calls)
@@ -117,7 +116,7 @@ func TestModelRetryStreamingBoundary(t *testing.T) {
 
 func TestModelRetryAfterMinimumAndBackoffCap(t *testing.T) {
 	a, waits := retryTestAgent()
-	r := &retryRequester{failures: 10, err: &publicmodel.RequestError{Category: publicmodel.ErrorRateLimit, RetryAfter: 3 * time.Second}}
+	r := &retryRequester{failures: 10, err: &model.RequestError{Category: model.ErrorRateLimit, RetryAfter: 3 * time.Second}}
 	_, _ = a.sendModel(context.Background(), State{Execution: ExecutionOptions{ModelMaxAttempts: 6}}, r, model.ModelRequest{}, nil)
 	want := []time.Duration{3 * time.Second, 3 * time.Second, 4 * time.Second, 8 * time.Second, 8 * time.Second}
 	for i, delay := range *waits {
@@ -129,7 +128,7 @@ func TestModelRetryAfterMinimumAndBackoffCap(t *testing.T) {
 
 func TestModelRetryCompactionUsesSharedPolicy(t *testing.T) {
 	a, _ := retryTestAgent()
-	r := &retryRequester{failures: 9, err: &publicmodel.RequestError{Category: publicmodel.ErrorUnavailable}}
+	r := &retryRequester{failures: 9, err: &model.RequestError{Category: model.ErrorUnavailable}}
 	a.requester = r
 	_, err := a.summarizeHistoryPrefix(context.Background(), model.ModelRequest{}, nil, false, State{})
 	var failure *attemptFailure

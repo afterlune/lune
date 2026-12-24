@@ -128,6 +128,13 @@ type DocumentStore interface {
 // delegation field). Get still resolves them by ID for the queue owner.
 type SessionStore interface {
 	CheckpointStore
+	SessionData
+}
+
+// SessionData excludes checkpoint operations. Execution revisions and reply
+// consumption go through the checkpoint driver on the same underlying store.
+type SessionData interface {
+	TaskSnapshotReader
 	DocumentStore
 	Close() error
 	UsageStore
@@ -147,7 +154,6 @@ type SessionStore interface {
 	List(ctx context.Context, workspace string, limit int, includeArchived bool) ([]Snapshot, error)
 	ListPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]Snapshot, error)
 	ListIndex(ctx context.Context, workspace string, includeArchived bool) ([]IndexEntry, error)
-	ListIDsPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error)
 
 	UpdateSettings(ctx context.Context, id, workspace string, settings json.RawMessage) error
 
@@ -172,7 +178,6 @@ type SessionStore interface {
 	EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage) (QueuedTurn, int64, []byte, bool, error)
 	ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued QueuedTurn, workspace string, event json.RawMessage, submissionID string, submissionDigest []byte, expectedHistoryDigest string, history json.RawMessage, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
 	ClaimNextQueuedTurn(ctx context.Context, sessionID string) (QueuedTurn, bool, error)
-	QueuedTurns(ctx context.Context, sessionID string) ([]QueuedTurn, error)
 	QueuedTurnByExecutionID(ctx context.Context, sessionID, executionID string) (QueuedTurn, bool, error)
 	SetQueuedTurnStatus(ctx context.Context, sessionID, queueID, status string) error
 	SetQueuedTurnWithEvent(ctx context.Context, sessionID, queueID, status string, request, event json.RawMessage) (int64, error)
@@ -217,4 +222,10 @@ type TokenBudgetStore interface {
 
 type InvocationStore interface {
 	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error
+}
+
+// TaskSnapshotReader lists sessions and their queued work without claiming it.
+type TaskSnapshotReader interface {
+	ListIDsPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error)
+	QueuedTurns(ctx context.Context, sessionID string) ([]QueuedTurn, error)
 }

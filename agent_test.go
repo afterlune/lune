@@ -199,3 +199,16 @@ func TestAcceptCallIDsAtomic(t *testing.T) {
 		t.Fatal(next, err)
 	}
 }
+
+func TestCallIDCanBeReusedByNewTurn(t *testing.T) {
+	s, err := lune.NewSession(lune.Config{Model: lune.ModelFunc(model), Authorize: allowUpper, Tools: []lune.Tool{{Definition: lune.Definition{Name: "upper"}, Run: lune.TextTool(func(_ context.Context, input string) (string, error) { return strings.ToUpper(input), nil })}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{"first", "second"} {
+		r, err := s.Run(t.Context(), input)
+		if err != nil || r.Answer != strings.ToUpper(input) {
+			t.Fatalf("turn %s: %v, %q", input, err, r.Answer)
+		}
+	}
+}

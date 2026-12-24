@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/observe"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -70,8 +72,8 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		requestCtx, cancelRequest = context.WithTimeout(ctx, requestTimeout)
 	}
 	defer cancelRequest()
-	usagePurpose := model.UsagePurposeMain
-	requestCtx = model.WithUsagePurpose(requestCtx, usagePurpose)
+	usagePurpose := modelruntime.UsagePurposeMain
+	requestCtx = modelruntime.WithUsagePurpose(requestCtx, usagePurpose)
 	requester := a.requester
 	if state.ModelProfile != "" && state.ModelProfile != a.options.Profile {
 		return a.failTask(state, fmt.Errorf("model profile changed from %q to %q; the paused task remains pinned to its original profile", state.ModelProfile, a.options.Profile))
@@ -173,13 +175,13 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 		// Server compaction cannot rescue an oversized first request.
 		if useServerCompaction {
-			estimated := model.EstimateInputTokens(request)
+			estimated := modelruntime.EstimateInputTokens(request)
 			if state.ToolRounds == 0 && estimated >= compactionThreshold || estimated > state.ContextWindow-state.ReserveOutputTokens {
 				useServerCompaction = false
 			}
 		}
 		if useServerCompaction {
-			request.ContextManagement = []model.ContextManagementItem{{Type: "compaction", CompactThreshold: compactionThreshold}}
+			request.ContextManagement = model.ServerCompaction(compactionThreshold)
 			serverCompactionRequested = true
 		} else {
 			var compacted bool
@@ -197,7 +199,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 
 	if state.ContextWindow > 0 {
 		usable := state.ContextWindow - state.ReserveOutputTokens
-		if estimate := model.EstimateInputTokens(request); estimate > usable {
+		if estimate := modelruntime.EstimateInputTokens(request); estimate > usable {
 			return a.failTask(state, fmt.Errorf("estimated input %d tokens exceeds %s input budget %d; use /compact or choose a larger model", estimate, activeModel, usable))
 		}
 	}
@@ -253,7 +255,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 				emit = func(model.ModelStreamEvent) error { return nil }
 			}
 		}
-		spanCtx, modelSpan := observe.Start(model.WithRequestTrace(requestCtx, trace), a.options.Tracer, observe.SpanModelRequest,
+		spanCtx, modelSpan := observe.Start(modelruntime.WithRequestTrace(requestCtx, trace), a.options.Tracer, observe.SpanModelRequest,
 			observe.String("execution_id", state.ExecutionID),
 			observe.String("agent_id", state.AgentID),
 			observe.String("request_id", requestID),
@@ -277,7 +279,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	if serverCompactionRequested && requestCtx.Err() == nil && compactOptionUnsupported(responseErr) && !streamFailure(responseErr) {
 		state.ServerCompactionFallback = true
 		a.notifyCompaction(ContextCompactionEvent{
-			Stage: "fallback", Mode: "server", BeforeTokens: model.EstimateInputTokens(request), Threshold: compactionThreshold,
+			Stage: "fallback", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold,
 			Error: errors.New("provider rejected context_management; switching this task to local compaction"),
 		})
 		request.ContextManagement = nil
@@ -293,7 +295,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		serverCompactionRequested = false
 		response, responseErr = sendRequest(&request)
 	}
-	if responseErr != nil && model.IsContextWindowError(responseErr) && state.OverflowCompactions < 1 {
+	if responseErr != nil && modeltransport.IsContextWindowError(responseErr) && state.OverflowCompactions < 1 {
 		// The provider rejected the request as too large: compact once with an
 		// overflow budget, then retry the same request a single time.
 		state.OverflowCompactions++
@@ -322,10 +324,10 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 			"model", request.Model,
 			"error", responseErr,
 		)
-		if serverCompactionRequested && (model.EstimateInputTokens(request) >= compactionThreshold || (state.LastInputTokens > 0 && state.LastInputTokens >= compactionThreshold)) {
-			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "server", BeforeTokens: model.EstimateInputTokens(request), Threshold: compactionThreshold, Error: responseErr})
+		if serverCompactionRequested && (modelruntime.EstimateInputTokens(request) >= compactionThreshold || (state.LastInputTokens > 0 && state.LastInputTokens >= compactionThreshold)) {
+			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold, Error: responseErr})
 		}
-		if errors.Is(responseErr, model.ErrTokenBudgetExceeded) {
+		if errors.Is(responseErr, modelruntime.ErrTokenBudgetExceeded) {
 			return StepResult{State: state, Wait: TokenBudgetContinuation}, nil
 		}
 		if ctx.Err() != nil {

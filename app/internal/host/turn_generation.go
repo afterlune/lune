@@ -3,7 +3,8 @@ package core
 import (
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/model"
+	"github.com/afterlune/lune/app/internal/host/internal/modelruntime"
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type generationMeter struct {
@@ -35,8 +36,8 @@ func (m *generationMeter) observe(now time.Time, event model.ModelStreamEvent) {
 	}
 }
 
-func (m *generationMeter) timing(start, end time.Time, response *model.ModelResponse) model.UsageTiming {
-	t := model.UsageTiming{RequestDuration: max(0, end.Sub(start))}
+func (m *generationMeter) timing(start, end time.Time, response *model.ModelResponse) modelruntime.UsageTiming {
+	t := modelruntime.UsageTiming{RequestDuration: max(0, end.Sub(start))}
 	if !m.seen {
 		return t
 	}

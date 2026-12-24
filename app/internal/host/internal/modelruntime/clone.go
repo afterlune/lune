@@ -1,18 +1,20 @@
-package model
+package modelruntime
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 // CloneResponseInput copies the input while preserving typed and unknown
 // multimodal items. Agent state cloning uses this instead of a JSON round trip.
-func CloneResponseInput(input ResponseInput) (ResponseInput, error) {
+func CloneResponseInput(input model.ResponseInput) (model.ResponseInput, error) {
 	if input.Text != nil && input.Items != nil {
-		return ResponseInput{}, errors.New("responses input cannot contain both text and items")
+		return model.ResponseInput{}, errors.New("responses input cannot contain both text and items")
 	}
-	clone := ResponseInput{Items: cloneSlice(input.Items)}
+	clone := model.ResponseInput{Items: cloneSlice(input.Items)}
 	if input.Text != nil {
 		text := *input.Text
 		clone.Text = &text
@@ -20,7 +22,7 @@ func CloneResponseInput(input ResponseInput) (ResponseInput, error) {
 	for index, item := range input.Items {
 		cloned, err := cloneInputItem(item)
 		if err != nil {
-			return ResponseInput{}, fmt.Errorf("clone input item %d: %w", index, err)
+			return model.ResponseInput{}, fmt.Errorf("clone input item %d: %w", index, err)
 		}
 		clone.Items[index] = cloned
 	}
@@ -28,7 +30,7 @@ func CloneResponseInput(input ResponseInput) (ResponseInput, error) {
 }
 
 // CloneModelResponse deep-copies the provider response retained in agent state.
-func CloneModelResponse(response *ModelResponse) (*ModelResponse, error) {
+func CloneModelResponse(response *model.ModelResponse) (*model.ModelResponse, error) {
 	if response == nil {
 		return nil, nil
 	}
@@ -51,7 +53,7 @@ func CloneModelResponse(response *ModelResponse) (*ModelResponse, error) {
 		clone.PreviousResponseID = &id
 	}
 	if response.Output != nil {
-		clone.Output = make([]ResponseOutputItem, len(response.Output))
+		clone.Output = make([]model.ResponseOutputItem, len(response.Output))
 		for index, item := range response.Output {
 			cloned, err := cloneResponseOutputItem(item)
 			if err != nil {
@@ -63,37 +65,37 @@ func CloneModelResponse(response *ModelResponse) (*ModelResponse, error) {
 	return &clone, nil
 }
 
-func cloneInputItem(item InputItem) (InputItem, error) {
+func cloneInputItem(item model.InputItem) (model.InputItem, error) {
 	switch item := item.(type) {
-	case ProviderContext:
+	case model.ProviderContext:
 		raw, err := cloneRawMessage(item.Payload)
 		item.Payload = raw
 		return item, err
-	case InputMessage:
+	case model.InputMessage:
 		content, err := cloneMessageContent(item.Content)
 		item.Content = content
 		return item, err
-	case *InputMessage:
+	case *model.InputMessage:
 		if item == nil {
-			return UnknownInputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownInputItem{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneInputItem(*item)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(InputMessage)
+		value := cloned.(model.InputMessage)
 		return &value, nil
-	case *InputFunctionCall:
+	case *model.InputFunctionCall:
 		if item == nil {
-			return UnknownInputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownInputItem{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(item), nil
-	case *InputCustomToolCall:
+	case *model.InputCustomToolCall:
 		if item == nil {
-			return UnknownInputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownInputItem{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(item), nil
-	case InputFunctionCallOutput:
+	case model.InputFunctionCallOutput:
 		output, err := cloneToolOutput(item.Output)
 		if err != nil {
 			return nil, err
@@ -101,70 +103,70 @@ func cloneInputItem(item InputItem) (InputItem, error) {
 		item.Output = output
 		item.TranscriptOnly, err = cloneContentParts(item.TranscriptOnly)
 		return item, err
-	case *InputFunctionCallOutput:
+	case *model.InputFunctionCallOutput:
 		if item == nil {
-			return UnknownInputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownInputItem{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneInputItem(*item)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(InputFunctionCallOutput)
+		value := cloned.(model.InputFunctionCallOutput)
 		return &value, nil
-	case InputCustomToolCallOutput:
+	case model.InputCustomToolCallOutput:
 		output, err := cloneToolOutput(item.Output)
 		item.Output = output
 		return item, err
-	case *InputCustomToolCallOutput:
+	case *model.InputCustomToolCallOutput:
 		if item == nil {
-			return UnknownInputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownInputItem{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneInputItem(*item)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(InputCustomToolCallOutput)
+		value := cloned.(model.InputCustomToolCallOutput)
 		return &value, nil
-	case InputReasoning:
+	case model.InputReasoning:
 		item.Content = cloneSlice(item.Content)
 		return item, nil
-	case *InputReasoning:
+	case *model.InputReasoning:
 		if item == nil {
-			return UnknownInputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownInputItem{Raw: json.RawMessage("null")}, nil
 		}
 		value := *item
 		value.Content = cloneSlice(item.Content)
 		return &value, nil
-	case UnknownInputItem:
+	case model.UnknownInputItem:
 		raw, err := cloneRawMessage(item.Raw)
 		item.Raw = raw
 		return item, err
-	case *UnknownInputItem:
+	case *model.UnknownInputItem:
 		if item == nil {
-			return UnknownInputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownInputItem{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneInputItem(*item)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(UnknownInputItem)
+		value := cloned.(model.UnknownInputItem)
 		return &value, nil
-	case InputFunctionCall, InputCustomToolCall:
+	case model.InputFunctionCall, model.InputCustomToolCall:
 		return item, nil
 	default:
 		encoded, err := json.Marshal(item)
 		if err != nil {
 			return nil, err
 		}
-		return decodeInputItem(encoded)
+		return model.DecodeInputItem(encoded)
 	}
 }
 
-func cloneMessageContent(content MessageContent) (MessageContent, error) {
+func cloneMessageContent(content model.MessageContent) (model.MessageContent, error) {
 	if content.Text != nil && content.Parts != nil {
-		return MessageContent{}, errors.New("message content cannot contain both text and parts")
+		return model.MessageContent{}, errors.New("message content cannot contain both text and parts")
 	}
-	clone := MessageContent{Parts: make([]ContentPart, len(content.Parts))}
+	clone := model.MessageContent{Parts: make([]model.ContentPart, len(content.Parts))}
 	if content.Parts == nil {
 		clone.Parts = nil
 	}
@@ -175,7 +177,7 @@ func cloneMessageContent(content MessageContent) (MessageContent, error) {
 	for index, part := range content.Parts {
 		cloned, err := cloneContentPart(part)
 		if err != nil {
-			return MessageContent{}, fmt.Errorf("clone content part %d: %w", index, err)
+			return model.MessageContent{}, fmt.Errorf("clone content part %d: %w", index, err)
 		}
 		clone.Parts[index] = cloned
 	}
@@ -183,15 +185,15 @@ func cloneMessageContent(content MessageContent) (MessageContent, error) {
 }
 
 // CloneToolOutput deep-clones a model ToolOutput value.
-func CloneToolOutput(output ToolOutput) (ToolOutput, error) {
+func CloneToolOutput(output model.ToolOutput) (model.ToolOutput, error) {
 	return cloneToolOutput(output)
 }
 
-func cloneToolOutput(output ToolOutput) (ToolOutput, error) {
+func cloneToolOutput(output model.ToolOutput) (model.ToolOutput, error) {
 	if output.Text != nil && output.Parts != nil {
-		return ToolOutput{}, errors.New("tool output cannot contain both text and parts")
+		return model.ToolOutput{}, errors.New("tool output cannot contain both text and parts")
 	}
-	clone := ToolOutput{Parts: make([]ContentPart, len(output.Parts))}
+	clone := model.ToolOutput{Parts: make([]model.ContentPart, len(output.Parts))}
 	if output.Parts == nil {
 		clone.Parts = nil
 	}
@@ -202,18 +204,18 @@ func cloneToolOutput(output ToolOutput) (ToolOutput, error) {
 	for index, part := range output.Parts {
 		cloned, err := cloneContentPart(part)
 		if err != nil {
-			return ToolOutput{}, fmt.Errorf("clone tool output part %d: %w", index, err)
+			return model.ToolOutput{}, fmt.Errorf("clone tool output part %d: %w", index, err)
 		}
 		clone.Parts[index] = cloned
 	}
 	return clone, nil
 }
 
-func cloneContentParts(parts []ContentPart) ([]ContentPart, error) {
+func cloneContentParts(parts []model.ContentPart) ([]model.ContentPart, error) {
 	if parts == nil {
 		return nil, nil
 	}
-	cloned := make([]ContentPart, len(parts))
+	cloned := make([]model.ContentPart, len(parts))
 	for index, part := range parts {
 		copy, err := cloneContentPart(part)
 		if err != nil {
@@ -224,9 +226,9 @@ func cloneContentParts(parts []ContentPart) ([]ContentPart, error) {
 	return cloned, nil
 }
 
-func cloneContentPart(part ContentPart) (ContentPart, error) {
+func cloneContentPart(part model.ContentPart) (model.ContentPart, error) {
 	switch part := part.(type) {
-	case OutputText:
+	case model.OutputText:
 		part.Annotations = cloneSlice(part.Annotations)
 		for index, annotation := range part.Annotations {
 			cloned, err := cloneRawMessage(annotation)
@@ -236,53 +238,53 @@ func cloneContentPart(part ContentPart) (ContentPart, error) {
 			part.Annotations[index] = cloned
 		}
 		return part, nil
-	case UnknownContentPart:
+	case model.UnknownContentPart:
 		raw, err := cloneRawMessage(part.Raw)
 		part.Raw = raw
 		return part, err
-	case *UnknownContentPart:
+	case *model.UnknownContentPart:
 		if part == nil {
-			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneContentPart(*part)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(UnknownContentPart)
+		value := cloned.(model.UnknownContentPart)
 		return &value, nil
-	case InputText:
+	case model.InputText:
 		return part, nil
-	case *InputText:
+	case *model.InputText:
 		if part == nil {
-			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(part), nil
-	case InputImage:
+	case model.InputImage:
 		return part, nil
-	case *InputImage:
+	case *model.InputImage:
 		if part == nil {
-			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(part), nil
-	case InputAudio:
+	case model.InputAudio:
 		return part, nil
-	case *InputAudio:
+	case *model.InputAudio:
 		if part == nil {
-			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(part), nil
-	case InputVideo:
+	case model.InputVideo:
 		return part, nil
-	case *InputVideo:
+	case *model.InputVideo:
 		if part == nil {
-			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(part), nil
-	case ReasoningText:
+	case model.ReasoningText:
 		return part, nil
-	case *ReasoningText:
+	case *model.ReasoningText:
 		if part == nil {
-			return UnknownContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(part), nil
 	default:
@@ -294,11 +296,11 @@ func cloneContentPart(part ContentPart) (ContentPart, error) {
 	}
 }
 
-func cloneResponseOutputItem(item ResponseOutputItem) (ResponseOutputItem, error) {
+func cloneResponseOutputItem(item model.ResponseOutputItem) (model.ResponseOutputItem, error) {
 	switch item := item.(type) {
-	case OutputMessage:
+	case model.OutputMessage:
 		if item.Content != nil {
-			content := make([]OutputContentPart, len(item.Content))
+			content := make([]model.OutputContentPart, len(item.Content))
 			for index, part := range item.Content {
 				cloned, err := cloneOutputContentPart(part)
 				if err != nil {
@@ -309,59 +311,59 @@ func cloneResponseOutputItem(item ResponseOutputItem) (ResponseOutputItem, error
 			item.Content = content
 		}
 		return item, nil
-	case OutputReasoning:
+	case model.OutputReasoning:
 		item.Content = cloneSlice(item.Content)
 		item.Summary = cloneSlice(item.Summary)
 		return item, nil
-	case UnknownOutputItem:
+	case model.UnknownOutputItem:
 		raw, err := cloneRawMessage(item.Raw)
 		item.Raw = raw
 		return item, err
-	case *OutputMessage:
+	case *model.OutputMessage:
 		if item == nil {
-			return UnknownOutputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputItem{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneResponseOutputItem(*item)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(OutputMessage)
+		value := cloned.(model.OutputMessage)
 		return &value, nil
-	case *OutputReasoning:
+	case *model.OutputReasoning:
 		if item == nil {
-			return UnknownOutputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputItem{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneResponseOutputItem(*item)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(OutputReasoning)
+		value := cloned.(model.OutputReasoning)
 		return &value, nil
-	case *UnknownOutputItem:
+	case *model.UnknownOutputItem:
 		if item == nil {
-			return UnknownOutputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputItem{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneResponseOutputItem(*item)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(UnknownOutputItem)
+		value := cloned.(model.UnknownOutputItem)
 		return &value, nil
-	case OutputFunctionCall, OutputCustomToolCall, OutputCompaction:
+	case model.OutputFunctionCall, model.OutputCustomToolCall, model.OutputCompaction:
 		return item, nil
-	case *OutputFunctionCall:
+	case *model.OutputFunctionCall:
 		if item == nil {
-			return UnknownOutputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputItem{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(item), nil
-	case *OutputCustomToolCall:
+	case *model.OutputCustomToolCall:
 		if item == nil {
-			return UnknownOutputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputItem{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(item), nil
-	case *OutputCompaction:
+	case *model.OutputCompaction:
 		if item == nil {
-			return UnknownOutputItem{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputItem{Raw: json.RawMessage("null")}, nil
 		}
 		return clonePointer(item), nil
 	default:
@@ -373,37 +375,37 @@ func cloneResponseOutputItem(item ResponseOutputItem) (ResponseOutputItem, error
 	}
 }
 
-func cloneOutputContentPart(part OutputContentPart) (OutputContentPart, error) {
+func cloneOutputContentPart(part model.OutputContentPart) (model.OutputContentPart, error) {
 	switch part := part.(type) {
-	case OutputText:
+	case model.OutputText:
 		cloned, err := cloneContentPart(part)
 		if err != nil {
 			return nil, err
 		}
-		return cloned.(OutputText), nil
-	case UnknownOutputContentPart:
+		return cloned.(model.OutputText), nil
+	case model.UnknownOutputContentPart:
 		raw, err := cloneRawMessage(part.Raw)
 		part.Raw = raw
 		return part, err
-	case *OutputText:
+	case *model.OutputText:
 		if part == nil {
-			return UnknownOutputContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneContentPart(*part)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(OutputText)
+		value := cloned.(model.OutputText)
 		return &value, nil
-	case *UnknownOutputContentPart:
+	case *model.UnknownOutputContentPart:
 		if part == nil {
-			return UnknownOutputContentPart{Raw: json.RawMessage("null")}, nil
+			return model.UnknownOutputContentPart{Raw: json.RawMessage("null")}, nil
 		}
 		cloned, err := cloneOutputContentPart(*part)
 		if err != nil {
 			return nil, err
 		}
-		value := cloned.(UnknownOutputContentPart)
+		value := cloned.(model.UnknownOutputContentPart)
 		return &value, nil
 	default:
 		encoded, err := json.Marshal(part)
@@ -414,9 +416,9 @@ func cloneOutputContentPart(part OutputContentPart) (OutputContentPart, error) {
 	}
 }
 
-func decodeMessageContentPart(encoded []byte) (ContentPart, error) {
+func decodeMessageContentPart(encoded []byte) (model.ContentPart, error) {
 	wrapped := wrapJSONArrayItem(encoded)
-	var content MessageContent
+	var content model.MessageContent
 	if err := json.Unmarshal(wrapped, &content); err != nil {
 		return nil, err
 	}
@@ -426,8 +428,8 @@ func decodeMessageContentPart(encoded []byte) (ContentPart, error) {
 	return content.Parts[0], nil
 }
 
-func decodeModelResponseOutputItem(encoded []byte) (ResponseOutputItem, error) {
-	var response ModelResponse
+func decodeModelResponseOutputItem(encoded []byte) (model.ResponseOutputItem, error) {
+	var response model.ModelResponse
 	wrapped := append([]byte(`{"output":[`), encoded...)
 	wrapped = append(wrapped, ']', '}')
 	if err := json.Unmarshal(wrapped, &response); err != nil {
@@ -439,8 +441,8 @@ func decodeModelResponseOutputItem(encoded []byte) (ResponseOutputItem, error) {
 	return response.Output[0], nil
 }
 
-func decodeModelOutputContentPart(encoded []byte) (OutputContentPart, error) {
-	var output OutputMessage
+func decodeModelOutputContentPart(encoded []byte) (model.OutputContentPart, error) {
+	var output model.OutputMessage
 	wrapped := append([]byte(`{"content":[`), encoded...)
 	wrapped = append(wrapped, ']', '}')
 	if err := json.Unmarshal(wrapped, &output); err != nil {
@@ -479,4 +481,8 @@ func clonePointer[T any](value *T) *T {
 	}
 	clone := *value
 	return &clone
+}
+
+func cloneJSON(data []byte) json.RawMessage {
+	return append(json.RawMessage(nil), data...)
 }
