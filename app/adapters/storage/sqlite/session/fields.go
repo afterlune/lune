@@ -8,17 +8,19 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-// These five fixed ownership groups build their SQL once. They are not caller
+// These fixed ownership groups build their SQL once. They are not caller
 // supplied projections; adding a session field does not change existing groups.
 var (
-	settingsFields      = fieldStatements("settings")
-	usageFields         = fieldStatements("usage_requests", "agent_usage", "task_usage", "session_usage")
-	taskUsageFields     = fieldStatements("task_usage")
-	approvalFields      = fieldStatements("approvals")
-	pathGrantFields     = fieldStatements("path_grants")
-	approvalGrantFields = fieldStatements("approvals", "path_grants")
+	settingsFields      = fieldStatements(storage.FieldSettings)
+	usageFields         = fieldStatements(storage.UsageFields()...)
+	taskUsageFields     = fieldStatements(storage.FieldTaskUsage)
+	approvalFields      = fieldStatements(storage.FieldApprovals)
+	pathGrantFields     = fieldStatements(storage.FieldPathGrants)
+	approvalGrantFields = fieldStatements(storage.ApprovalGrantFields()...)
 )
 
 type fieldSQL struct{ selectSQL, updateSQL string }
@@ -40,7 +42,7 @@ func (s *Store) UpdateSettings(ctx context.Context, id, workspace string, settin
 		return errors.New("settings must be valid JSON")
 	}
 	return s.modifyFields(ctx, id, workspace, settingsFields, func(json.RawMessage) (json.RawMessage, error) {
-		return json.Marshal(map[string]json.RawMessage{"settings": settings})
+		return json.Marshal(map[string]json.RawMessage{storage.FieldSettings: settings})
 	})
 }
 
@@ -49,7 +51,7 @@ func (s *Store) ModifyUsage(ctx context.Context, id, workspace string, mutate fu
 }
 
 func (s *Store) ResetTaskUsage(ctx context.Context, id, workspace string) error {
-	return s.modifyFields(ctx, id, workspace, taskUsageFields, func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{"task_usage":{}}`), nil })
+	return s.modifyFields(ctx, id, workspace, taskUsageFields, storage.ResetTaskUsage)
 }
 
 func (s *Store) ModifyApprovals(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {

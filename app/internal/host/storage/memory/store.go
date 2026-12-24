@@ -166,7 +166,7 @@ func (s *SessionStore) UpdateTitle(_ context.Context, id, workspace, title strin
 	if err != nil {
 		return err
 	}
-	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error { m["title"] = raw; return nil })
+	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error { m[storage.FieldTitle] = raw; return nil })
 }
 
 func (s *SessionStore) SetArchived(_ context.Context, id, workspace string, archived bool) error {
@@ -176,7 +176,7 @@ func (s *SessionStore) SetArchived(_ context.Context, id, workspace string, arch
 	if err != nil {
 		return err
 	}
-	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error { m["archived"] = raw; return nil })
+	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error { m[storage.FieldArchived] = raw; return nil })
 }
 
 func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, error) {
@@ -242,17 +242,17 @@ func (s *SessionStore) UpdateConversation(_ context.Context, id, workspace strin
 		if !json.Valid(history) {
 			return errors.New("history must be valid JSON")
 		}
-		m["history"] = cloneRaw(history)
+		m[storage.FieldHistory] = cloneRaw(history)
 		if len(modelContext) > 0 && json.Valid(modelContext) {
-			m["model_context"] = cloneRaw(modelContext)
+			m[storage.FieldModelContext] = cloneRaw(modelContext)
 		} else {
-			m["model_context"] = json.RawMessage("null")
+			m[storage.FieldModelContext] = json.RawMessage("null")
 		}
-		m["model_context_key"] = keyRaw
+		m[storage.FieldModelContextKey] = keyRaw
 		if len(agentContext) > 0 && json.Valid(agentContext) {
-			m["agent_context"] = cloneRaw(agentContext)
+			m[storage.FieldAgentContext] = cloneRaw(agentContext)
 		} else {
-			m["agent_context"] = json.RawMessage("null")
+			m[storage.FieldAgentContext] = json.RawMessage("null")
 		}
 		return nil
 	})
@@ -264,10 +264,7 @@ func (s *SessionStore) listLocked(workspace string, includeArchived bool) []stor
 		if sn.Workspace != workspace {
 			continue
 		}
-		var meta struct {
-			Archived   bool
-			Delegation json.RawMessage
-		}
+		var meta storage.SnapshotMetadata
 		_ = json.Unmarshal(sn.Data, &meta)
 		if len(meta.Delegation) != 0 || (!includeArchived && meta.Archived) {
 			continue
@@ -328,11 +325,7 @@ func (s *SessionStore) ListIndex(_ context.Context, workspace string, includeArc
 	list := s.listLocked(workspace, includeArchived)
 	out := make([]storage.IndexEntry, 0, len(list))
 	for _, sn := range list {
-		var meta struct {
-			Title             string
-			Archived          bool
-			WorkspaceIdentity string `json:"workspace_identity"`
-		}
+		var meta storage.SnapshotMetadata
 		_ = json.Unmarshal(sn.Data, &meta)
 		out = append(out, storage.IndexEntry{ID: sn.ID, UpdatedAt: sn.UpdatedAt, Title: meta.Title, Archived: meta.Archived, WorkspaceIdentity: meta.WorkspaceIdentity})
 	}
@@ -358,17 +351,17 @@ func (s *SessionStore) UpdateSettings(_ context.Context, id, workspace string, s
 		if !json.Valid(settings) {
 			return errors.New("settings must be valid JSON")
 		}
-		m["settings"] = cloneRaw(settings)
+		m[storage.FieldSettings] = cloneRaw(settings)
 		return nil
 	})
 }
 
 var (
-	usageFieldGroup         = []string{"usage_requests", "agent_usage", "task_usage", "session_usage"}
-	taskUsageFieldGroup     = []string{"task_usage"}
-	approvalFieldGroup      = []string{"approvals"}
-	pathGrantFieldGroup     = []string{"path_grants"}
-	approvalGrantFieldGroup = []string{"approvals", "path_grants"}
+	usageFieldGroup         = storage.UsageFields()
+	taskUsageFieldGroup     = []string{storage.FieldTaskUsage}
+	approvalFieldGroup      = []string{storage.FieldApprovals}
+	pathGrantFieldGroup     = []string{storage.FieldPathGrants}
+	approvalGrantFieldGroup = storage.ApprovalGrantFields()
 )
 
 func mutateFieldsInMap(m map[string]json.RawMessage, fields []string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
@@ -415,9 +408,7 @@ func (s *SessionStore) ModifyUsage(_ context.Context, id, workspace string, muta
 }
 
 func (s *SessionStore) ResetTaskUsage(_ context.Context, id, workspace string) error {
-	return s.mutateFields(id, workspace, taskUsageFieldGroup, func(json.RawMessage) (json.RawMessage, error) {
-		return json.RawMessage(`{"task_usage":{}}`), nil
-	})
+	return s.mutateFields(id, workspace, taskUsageFieldGroup, storage.ResetTaskUsage)
 }
 
 func (s *SessionStore) ModifyApprovals(_ context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
@@ -537,25 +528,12 @@ func (s *SessionStore) PutResumeInput(ctx context.Context, expected storage.Chec
 	return true, nil
 }
 
-func isResumeTurnRequest(raw json.RawMessage) bool {
-	if len(raw) == 0 {
-		return false
-	}
-	var req struct {
-		Resume bool `json:"resume"`
-	}
-	return json.Unmarshal(raw, &req) == nil && req.Resume
-}
-
 func (s *SessionStore) hasPendingApprovalExecutionLocked(sessionID, executionID string) bool {
 	for _, q := range s.queue[sessionID] {
 		if q.ExecutionID != executionID {
 			continue
 		}
-		if q.Status == storage.QueuedTurnActive || q.Status == storage.QueuedTurnPaused ||
-			(q.Status == storage.QueuedTurnQueued && isResumeTurnRequest(q.Request)) {
-			return true
-		}
+		return q.AcceptsApproval()
 	}
 	return false
 }
@@ -722,7 +700,7 @@ func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queu
 			if json.Unmarshal(sn.Data, &m) == nil {
 				var a any
 				if json.Unmarshal(analysis, &a) == nil {
-					m["analysis"] = a
+					m[storage.FieldAnalysis] = a
 					if b, err := json.Marshal(m); err == nil {
 						sn.Data = b
 						s.sessions[queued.SessionID] = sn
@@ -783,7 +761,7 @@ func (s *SessionStore) ReplaceHistoryAndEnqueueTurn(_ context.Context, queued st
 	if m == nil {
 		m = make(map[string]json.RawMessage)
 	}
-	savedHistory := m["history"]
+	savedHistory := m[storage.FieldHistory]
 	if len(savedHistory) == 0 {
 		savedHistory = json.RawMessage("null")
 	}
@@ -791,10 +769,10 @@ func (s *SessionStore) ReplaceHistoryAndEnqueueTurn(_ context.Context, queued st
 		return storage.QueuedTurn{}, 0, nil, false, errors.New("session history changed; preview the edit again")
 	}
 	now := time.Now()
-	m["history"] = cloneRaw(history)
-	m["model_context"] = json.RawMessage("null")
-	m["model_context_key"] = json.RawMessage(`""`)
-	m["agent_context"] = json.RawMessage("null")
+	m[storage.FieldHistory] = cloneRaw(history)
+	m[storage.FieldModelContext] = json.RawMessage("null")
+	m[storage.FieldModelContextKey] = json.RawMessage(`""`)
+	m[storage.FieldAgentContext] = json.RawMessage("null")
 	encoded, err := json.Marshal(m)
 	if err != nil {
 		return storage.QueuedTurn{}, 0, nil, false, err
@@ -1048,10 +1026,10 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 		if err != nil {
 			return 0, err
 		}
-		m["history"] = cloneRaw(history)
-		m["model_context"] = cloneRaw(modelContext)
-		m["model_context_key"] = keyRaw
-		m["agent_context"] = cloneRaw(agentContext)
+		m[storage.FieldHistory] = cloneRaw(history)
+		m[storage.FieldModelContext] = cloneRaw(modelContext)
+		m[storage.FieldModelContextKey] = keyRaw
+		m[storage.FieldAgentContext] = cloneRaw(agentContext)
 		encoded, err = json.Marshal(m)
 		if err != nil {
 			return 0, err

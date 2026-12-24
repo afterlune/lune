@@ -96,7 +96,7 @@ func (s *Store) EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued Qu
 	}
 	if len(analysis) > 0 {
 		updated, err := tx.ExecContext(ctx, `UPDATE sessions
-			SET data = CAST(json_set(CAST(data AS TEXT), '$.analysis', json(?)) AS BLOB), updated_at = ?
+			SET data = CAST(json_set(CAST(data AS TEXT), '$.`+storage.FieldAnalysis+`', json(?)) AS BLOB), updated_at = ?
 			WHERE id = ?`, string(analysis), now.UnixNano(), queued.SessionID)
 		if err != nil {
 			return QueuedTurn{}, 0, nil, false, fmt.Errorf("persist analysis metadata: %w", err)
@@ -190,29 +190,20 @@ func (s *Store) ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued QueuedT
 		}
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("load session for history replacement: %w", err)
 	}
-	var savedSession struct {
-		History json.RawMessage `json:"history"`
-	}
+	var savedSession map[string]json.RawMessage
 	if err := json.Unmarshal(originalData, &savedSession); err != nil {
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("decode session history for replacement: %w", err)
 	}
-	if len(savedSession.History) == 0 {
-		savedSession.History = json.RawMessage("null")
+	savedHistory := savedSession[storage.FieldHistory]
+	if len(savedHistory) == 0 {
+		savedHistory = json.RawMessage("null")
 	}
-	currentHistoryDigest := fmt.Sprintf("%x", sha256.Sum256(savedSession.History))
+	currentHistoryDigest := fmt.Sprintf("%x", sha256.Sum256(savedHistory))
 	if currentHistoryDigest != expectedHistoryDigest {
 		return QueuedTurn{}, 0, nil, false, errors.New("session history changed; preview the edit again")
 	}
 
-	updated, err := tx.ExecContext(ctx, `UPDATE sessions
-		SET data = CAST(json_set(
-			json_set(
-				json_set(
-					json_set(CAST(data AS TEXT), '$.history', json(?)),
-					'$.model_context', json('null')),
-				'$.model_context_key', ''),
-			'$.agent_context', json('null')) AS BLOB), updated_at = ?
-		WHERE id = ? AND workspace = ? AND data = ?`, string(history), now.UnixNano(), queued.SessionID, workspace, originalData)
+	updated, err := tx.ExecContext(ctx, updateConversationSQL+` AND workspace=? AND data=?`, string(history), "null", "", "null", now.UnixNano(), queued.SessionID, workspace, originalData)
 	if err != nil {
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("replace session history: %w", err)
 	}
@@ -532,13 +523,7 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 			modelContext = json.RawMessage("null")
 			contextKey = ""
 		}
-		result, err := tx.ExecContext(ctx, `UPDATE sessions
-			SET data = CAST(json_set(
-				json_set(
-					json_set(CAST(data AS TEXT), '$.history', json(?)),
-					'$.model_context', json(?)),
-				'$.model_context_key', ?, '$.agent_context', json(?)) AS BLOB), updated_at = ?
-			WHERE id = ?`, string(history), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), sessionID)
+		result, err := tx.ExecContext(ctx, updateConversationSQL, string(history), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), sessionID)
 		if err != nil {
 			return 0, fmt.Errorf("persist completed conversation for session %q: %w", sessionID, err)
 		}

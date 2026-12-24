@@ -103,3 +103,36 @@ func TestAdmitToolApprovalAtomic(t *testing.T) {
 		t.Fatalf("rollback receipt exists=%t, error=%v", exists, err)
 	}
 }
+
+func TestQueuedApprovalRequiresExplicitResume(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			s := completionStore(t, backend)
+			ctx := t.Context()
+			if err := s.Create(ctx, Snapshot{ID: "s", Workspace: "w", Data: []byte("{}")}); err != nil {
+				t.Fatal(err)
+			}
+			for _, tc := range []struct {
+				name, request string
+				allow         bool
+			}{
+				{"ordinary", `{}`, false}, {"resume", `{"input":"x","resume":true}`, true}, {"false", `{"resume":false}`, false},
+				{"numeric", `{"resume":1}`, false}, {"string", `{"resume":"true"}`, false}, {"nested", `{"input":{"resume":true}}`, false},
+				{"case", `{"Resume":true}`, false}, {"duplicate", `{"resume":false,"resume":true}`, false},
+				{"ambiguous", `{"resume":true,"Resume":false}`, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					q := QueuedTurn{SessionID: "s", ExecutionID: tc.name, QueueID: tc.name, Request: []byte(tc.request)}
+					if _, _, err := s.EnqueueTurn(ctx, q, []byte("{}")); err != nil {
+						t.Fatal(err)
+					}
+					invoked := false
+					ok, err := s.AdmitToolApproval(ctx, "s", "w", tc.name, ResumeInput{RunID: "run", InvocationID: tc.name, CallID: "approval", Payload: []byte("true")}, func(current json.RawMessage) (json.RawMessage, error) { invoked = true; return current, nil })
+					if (err == nil) != tc.allow || ok != tc.allow || invoked != tc.allow {
+						t.Fatalf("inserted=%t mutated=%t err=%v", ok, invoked, err)
+					}
+				})
+			}
+		})
+	}
+}

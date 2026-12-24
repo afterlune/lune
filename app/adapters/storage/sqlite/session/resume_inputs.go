@@ -63,12 +63,14 @@ func (s *Store) putResumeInput(ctx context.Context, sessionID, workspace, execut
 		return false, fmt.Errorf("inspect resume input: %w", err)
 	}
 	if executionID != "" {
-		var pending bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM queued_turn_inputs WHERE session_id = ? AND execution_id = ? AND (status IN (?, ?) OR (status = ? AND json_extract(CAST(request AS TEXT), '$.resume') = 1)))`,
-			sessionID, executionID, QueuedTurnActive, QueuedTurnPaused, QueuedTurnQueued).Scan(&pending); err != nil {
-			return false, err
+		var q storage.QueuedTurn
+		var request []byte
+		err := tx.QueryRowContext(ctx, `SELECT status,request FROM queued_turn_inputs WHERE session_id=? AND execution_id=?`, sessionID, executionID).Scan(&q.Status, &request)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("read approval execution: %w", err)
 		}
-		if !pending {
+		q.Request = request
+		if !q.AcceptsApproval() {
 			return false, errors.New("approval execution is no longer pending in this session")
 		}
 		if mutate != nil {

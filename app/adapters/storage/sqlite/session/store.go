@@ -14,6 +14,18 @@ import (
 
 var ErrNotFound = storage.ErrNotFound
 
+const updateConversationSQL = `UPDATE sessions SET data = CAST(json_set(CAST(data AS TEXT),
+    '$.` + storage.FieldHistory + `', json(?),
+    '$.` + storage.FieldModelContext + `', json(?),
+    '$.` + storage.FieldModelContextKey + `', ?,
+    '$.` + storage.FieldAgentContext + `', json(?)) AS BLOB),
+ updated_at=? WHERE id=?`
+
+const visibleSessionSQL = `json_type(CAST(data AS TEXT), '$.` + storage.FieldDelegation + `') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.` + storage.FieldArchived + `'), 0) = 0)`
+const indexColumnsSQL = `COALESCE(json_extract(CAST(data AS TEXT), '$.` + storage.FieldTitle + `'), ''),
+			COALESCE(json_extract(CAST(data AS TEXT), '$.` + storage.FieldArchived + `'), 0),
+			COALESCE(json_extract(CAST(data AS TEXT), '$.` + storage.FieldWorkspaceIdentity + `'), '')`
+
 type Snapshot = storage.Snapshot
 
 type IndexEntry = storage.IndexEntry
@@ -83,11 +95,11 @@ func (s *Store) ReplaceDataIfUnchanged(ctx context.Context, id, workspace string
 }
 
 func (s *Store) UpdateTitle(ctx context.Context, id, workspace, title string) error {
-	return s.updateMetadata(ctx, id, workspace, "title", title)
+	return s.updateMetadata(ctx, id, workspace, storage.FieldTitle, title)
 }
 
 func (s *Store) SetArchived(ctx context.Context, id, workspace string, archived bool) error {
-	return s.updateMetadata(ctx, id, workspace, "archived", archived)
+	return s.updateMetadata(ctx, id, workspace, storage.FieldArchived, archived)
 }
 
 func (s *Store) updateMetadata(ctx context.Context, id, workspace, key string, value any) error {
@@ -97,7 +109,7 @@ func (s *Store) updateMetadata(ctx context.Context, id, workspace, key string, v
 	if id == "" || workspace == "" {
 		return errors.New("session id and workspace are required")
 	}
-	if key != "title" && key != "archived" {
+	if key != storage.FieldTitle && key != storage.FieldArchived {
 		return fmt.Errorf("unsupported session metadata field %q", key)
 	}
 	encoded, err := json.Marshal(value)
@@ -204,15 +216,7 @@ func (s *Store) UpdateConversation(ctx context.Context, id, workspace string, hi
 	if len(modelContext) == 0 {
 		modelContext = json.RawMessage("null")
 	}
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE sessions
-		SET data = CAST(json_set(
-			json_set(
-				json_set(CAST(data AS TEXT), '$.history', json(?)),
-				'$.model_context', json(?)),
-			'$.model_context_key', ?, '$.agent_context', json(?)) AS BLOB), updated_at = ?
-		WHERE id = ? AND workspace = ?
-	`, string(history), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), id, workspace)
+	result, err := s.db.ExecContext(ctx, updateConversationSQL+` AND workspace=?`, string(history), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), id, workspace)
 	if err != nil {
 		return fmt.Errorf("persist conversation for session %q: %w", id, err)
 	}
@@ -229,9 +233,9 @@ func (s *Store) UpdateConversation(ctx context.Context, id, workspace string, hi
 func (s *Store) Latest(ctx context.Context, workspace string) (*Snapshot, error) {
 	rows, err := s.query(ctx, `
 		SELECT id, workspace, updated_at, data FROM sessions
-		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0
+		WHERE workspace = ? AND `+visibleSessionSQL+`
 		ORDER BY updated_at DESC LIMIT 1
-	`, workspace)
+	`, workspace, false)
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -261,7 +265,7 @@ func (s *Store) List(ctx context.Context, workspace string, limit int, includeAr
 	}
 	return s.query(ctx, `
 		SELECT id, workspace, updated_at, data FROM sessions
-		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND `+visibleSessionSQL+`
 		ORDER BY updated_at DESC LIMIT ?
 	`, workspace, includeArchived, limit)
 }
@@ -284,7 +288,7 @@ func (s *Store) ListPage(ctx context.Context, workspace string, offset, limit in
 	}
 	return s.query(ctx, `
 		SELECT id, workspace, updated_at, data FROM sessions
-		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND `+visibleSessionSQL+`
 		ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
 	`, workspace, includeArchived, limit, offset)
 }
@@ -299,11 +303,9 @@ func (s *Store) ListIndex(ctx context.Context, workspace string, includeArchived
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, updated_at,
-			COALESCE(json_extract(CAST(data AS TEXT), '$.title'), ''),
-			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0),
-			COALESCE(json_extract(CAST(data AS TEXT), '$.workspace_identity'), '')
+			`+indexColumnsSQL+`
 		FROM sessions
-		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND `+visibleSessionSQL+`
 		ORDER BY updated_at DESC, id DESC
 	`, workspace, includeArchived)
 	if err != nil {
@@ -347,11 +349,9 @@ func (s *Store) ListAllIndex(ctx context.Context, includeArchived bool) ([]Works
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, workspace, updated_at,
-			COALESCE(json_extract(CAST(data AS TEXT), '$.title'), ''),
-			COALESCE(json_extract(CAST(data AS TEXT), '$.archived'), 0),
-			COALESCE(json_extract(CAST(data AS TEXT), '$.workspace_identity'), '')
+			`+indexColumnsSQL+`
 		FROM sessions
-		WHERE json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE `+visibleSessionSQL+`
 		ORDER BY updated_at DESC, id DESC
 	`, includeArchived)
 	if err != nil {
@@ -396,7 +396,7 @@ func (s *Store) ListIDsPage(ctx context.Context, workspace string, offset, limit
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id FROM sessions
-		WHERE workspace = ? AND json_type(CAST(data AS TEXT), '$.delegation') IS NULL AND (? OR coalesce(json_extract(CAST(data AS TEXT), '$.archived'), 0) = 0)
+		WHERE workspace = ? AND `+visibleSessionSQL+`
 		ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
 	`, workspace, includeArchived, limit, offset)
 	if err != nil {
