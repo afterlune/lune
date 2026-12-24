@@ -2,6 +2,10 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -452,5 +456,100 @@ func TestExplicitGoalDecisionWinsAtBudgetBoundary(t *testing.T) {
 				t.Fatalf("goal decision lost: %+v", g)
 			}
 		})
+	}
+}
+
+const committedExitCode = 73
+
+type exitAfterFollowUp struct{ storage.SessionStore }
+
+func (s exitAfterFollowUp) CompleteQueuedTurn(ctx context.Context, turn storage.TurnCompletion) (int64, error) {
+	cursor, err := s.SessionStore.CompleteQueuedTurn(ctx, turn)
+	if err == nil && turn.FollowUp != nil {
+		// Only the child test process uses this store. Stop between commit
+		// and in-memory publication, checkpoint cleanup or the next claim.
+		os.Exit(committedExitCode)
+	}
+	return cursor, err
+}
+
+func TestGoalCrashAfterCommit(t *testing.T) {
+	const childKey = "LUNE_TEST_GOAL_CRASH_DIR"
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if dir := os.Getenv(childKey); dir != "" {
+		db, err := sqlite.Open(ctx, filepath.Join(dir, "state"), sqlite.Options{Exclusive: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		p := &planRuntimeProvider{responses: []*model.ModelResponse{meteredGoalResponse("before crash")}}
+		rt := newPlanCodingRuntime(t, filepath.Join(dir, "project"), db.StateDir(), p, exitAfterFollowUp{db.Session()})
+		defer rt.Shutdown(context.Background())
+		id := mustCreatePlanSession(t, rt)
+		if err := os.WriteFile(filepath.Join(dir, "id"), []byte(id), 0600); err != nil {
+			t.Fatal(err)
+		}
+		limit := int64(16)
+		if _, err := rt.CreateGoal(ctx, id, goals.CreateOptions{Objective: "review", TokenBudget: &limit, PermissionMode: core.PermissionReadOnly, NoInteractiveDecisions: true}); err != nil {
+			t.Fatal(err)
+		}
+		<-ctx.Done()
+		t.Fatal("did not reach the post-commit crash point")
+	}
+
+	root := t.TempDir()
+	workspace := filepath.Join(root, "project")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGoalCrashAfterCommit$")
+	child.Env = append(os.Environ(), childKey+"="+root)
+	output, err := child.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != committedExitCode {
+		t.Fatalf("crash fixture: %v %s", err, output)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := string(data)
+	db, err := sqlite.Open(ctx, filepath.Join(root, "state"), sqlite.Options{Exclusive: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Session().QueuedTurns(ctx, id)
+	if err != nil || len(rows) != 1 || rows[0].Status != storage.QueuedTurnQueued {
+		t.Fatal(rows, err)
+	}
+	before, err := goals.NewStore(db.Session()).Get(ctx, id)
+	if err != nil || before == nil || before.EmptyTurns != 1 || before.TokensUsed != 8 || before.CachedTokens != 4 {
+		t.Fatal(before, err)
+	}
+	p := &planRuntimeProvider{responses: []*model.ModelResponse{meteredGoalResponse("after crash")}}
+	rt := newPlanCodingRuntime(t, workspace, db.StateDir(), p, db.Session())
+	defer rt.Shutdown(context.Background())
+	if err := rt.SetPermissionMode(core.PermissionFullAccess); err != nil {
+		t.Fatal(err)
+	}
+	session, err := rt.OpenSessionRuntime(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(context.Background())
+	if res, err := session.WaitTurn(ctx, rows[0].ExecutionID); err != nil || res.Status != core.TaskCompleted {
+		t.Fatal(res, err)
+	}
+	final := awaitGoalIdle(t, rt, id)
+	calls := p.snapshotRequests()
+	if final.Status != goals.StatusBudgetLimited || final.TokensUsed != 16 || final.CachedTokens != 8 || len(calls) != 1 {
+		t.Fatalf("goal=%+v requests=%d", final, len(calls))
+	}
+	assertGoalCeiling(t, calls[0])
+	var results int
+	if err := db.DB().QueryRow("SELECT count(*) FROM turn_results WHERE session_id=?", id).Scan(&results); err != nil || results != 2 {
+		t.Fatal(results, err)
 	}
 }
