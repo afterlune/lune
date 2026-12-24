@@ -136,8 +136,18 @@ func (s *Store) Mutate(ctx context.Context, sessionID, receiptKey string, fn fun
 		return nil, errors.New("goal document store is unavailable")
 	}
 	var out *Goal
-	_, _, err := docs.MutateDocument(ctx, sessionID, Namespace, ActiveKey, receiptKey,
-		func(current *storage.Document) (*storage.Document, error) {
+	change := goalMutation(sessionID, func(cur *Goal) (*Goal, error) {
+		next, err := fn(cur)
+		out = next
+		return next, err
+	})
+	_, _, err := docs.MutateDocument(ctx, sessionID, Namespace, ActiveKey, receiptKey, change.Mutate, change.Event)
+	return out, err
+}
+
+func goalMutation(sessionID string, fn func(*Goal) (*Goal, error)) storage.DocumentMutation {
+	return storage.DocumentMutation{Namespace: Namespace, Key: ActiveKey,
+		Mutate: func(current *storage.Document) (*storage.Document, error) {
 			var cur *Goal
 			if current != nil && len(current.Data) > 0 {
 				var g Goal
@@ -150,7 +160,6 @@ func (s *Store) Mutate(ctx context.Context, sessionID, receiptKey string, fn fun
 			if err != nil {
 				return nil, err
 			}
-			out = next
 			if next == nil {
 				return nil, nil
 			}
@@ -170,7 +179,7 @@ func (s *Store) Mutate(ctx context.Context, sessionID, receiptKey string, fn fun
 				Data:      data,
 			}, nil
 		},
-		func(next *storage.Document) json.RawMessage {
+		Event: func(next *storage.Document) json.RawMessage {
 			eventType := EventCleared
 			var ev EventPayload
 			if next != nil && len(next.Data) > 0 {
@@ -192,8 +201,7 @@ func (s *Store) Mutate(ctx context.Context, sessionID, receiptKey string, fn fun
 			})
 			return raw
 		},
-	)
-	return out, err
+	}
 }
 
 // Registration exposes the lead agent's goal update operation.

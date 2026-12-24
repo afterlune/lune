@@ -37,6 +37,9 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		return TurnSubmission{}, nil, errors.New("core, context, and session id are required")
 	}
 	submissionID, digest := request.SubmissionID, request.SubmissionDigest
+	if request.Document != nil && (submissionID != "" || mode == SteerInput || len(opts.replacementHistory) > 0 || opts.analysis != nil) {
+		return TurnSubmission{}, nil, errors.New("document mutation requires a plain start or queue submission")
+	}
 	if submissionID != "" {
 		saved, found, err := c.turns.TurnSubmission(ctx, sessionID, submissionID, digest)
 		if err != nil {
@@ -234,6 +237,8 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		queued, _, duplicateResult, duplicate, err = c.turns.ReplaceHistoryAndEnqueueTurn(ctx, queuedTurn, c.workspace, event, submissionID, digest, opts.expectedHistoryDigest, opts.replacementHistory, func(saved storage.QueuedTurn) ([]byte, error) {
 			return json.Marshal(TurnSubmission{Status: status, QueueID: saved.QueueID, ExecutionID: executionID, ParentExecutionID: steeringParentID, Position: saved.Position, ReplacedUserTurns: opts.replacedUserTurns})
 		})
+	} else if request.Document != nil {
+		queued, _, err = c.turns.EnqueueTurnWithDocument(ctx, queuedTurn, event, *request.Document)
 	} else if submissionID == "" {
 		queued, _, err = c.turns.EnqueueTurn(ctx, queuedTurn, event)
 	} else if len(analysisJSON) > 0 {

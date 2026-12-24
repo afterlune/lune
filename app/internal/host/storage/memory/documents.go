@@ -72,31 +72,24 @@ func (s *SessionStore) MutateDocument(
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.mutateDocumentLocked(sessionID, namespace, key, receipt, mutate, event)
+}
+
+func (s *SessionStore) mutateDocumentLocked(sessionID, namespace, key, receipt string, mutate func(*storage.Document) (*storage.Document, error), event func(*storage.Document) json.RawMessage) (*storage.Document, bool, error) {
 	dk := docKey{sessionID, namespace, key}
-	current := cloneDoc(s.docs[dk])
-	if receipt != "" {
-		rk := receiptKey{sessionID, namespace, key, receipt}
-		if s.docReceipts[rk] {
-			return current, false, nil
-		}
-		s.docReceipts[rk] = true
+	current := s.docs[dk]
+	rk := receiptKey{sessionID, namespace, key, receipt}
+	if receipt != "" && s.docReceipts[rk] {
+		return cloneDoc(current), false, nil
 	}
 	next, err := mutate(cloneDoc(current))
 	if err != nil {
-		if receipt != "" {
-			delete(s.docReceipts, receiptKey{sessionID, namespace, key, receipt})
-		}
 		return nil, false, err
 	}
 	now := time.Now().UTC()
 	var stored *storage.Document
-	if next == nil {
-		delete(s.docs, dk)
-	} else {
+	if next != nil {
 		if !json.Valid(next.Data) {
-			if receipt != "" {
-				delete(s.docReceipts, receiptKey{sessionID, namespace, key, receipt})
-			}
 			return nil, false, errors.New("document data must be valid JSON")
 		}
 		ver := int64(1)
@@ -111,12 +104,24 @@ func (s *SessionStore) MutateDocument(
 			Data:      append(json.RawMessage(nil), next.Data...),
 			UpdatedAt: now,
 		}
+	}
+	var payload json.RawMessage
+	if event != nil {
+		payload = event(cloneDoc(stored))
+		if len(payload) > 0 && !json.Valid(payload) {
+			return nil, false, errors.New("document event payload must be valid JSON")
+		}
+	}
+	if receipt != "" {
+		s.docReceipts[rk] = true
+	}
+	if stored == nil {
+		delete(s.docs, dk)
+	} else {
 		s.docs[dk] = cloneDoc(stored)
 	}
-	if event != nil {
-		if payload := event(cloneDoc(stored)); len(payload) > 0 && json.Valid(payload) {
-			s.appendEventLocked(sessionID, payload, now)
-		}
+	if len(payload) > 0 {
+		s.appendEventLocked(sessionID, payload, now)
 	}
 	return cloneDoc(stored), true, nil
 }

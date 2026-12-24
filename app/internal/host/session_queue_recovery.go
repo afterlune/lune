@@ -285,7 +285,10 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string) error
 			_, updateErr = c.turns.SetQueuedTurnStatusWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnPaused, mustMarshalEvent(waitEvents[0]))
 		} else {
 			event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskPaused}
-			_, updateErr = c.turns.PauseQueuedTurn(ctx, sessionID, item.QueueID, item.ExecutionID, "", mustMarshalEvent(event), nil)
+			if cp.Wait == agentloop.TokenBudgetContinuation {
+				event.BudgetReason = BudgetMaxTokens
+			}
+			updateErr = c.persistPausedTurn(ctx, item, event, cp.State)
 		}
 		if updateErr != nil {
 			return updateErr

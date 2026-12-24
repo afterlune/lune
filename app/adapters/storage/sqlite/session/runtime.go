@@ -55,6 +55,15 @@ func (s *Store) EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, ev
 // EnqueueTurnIdempotentWithAnalysis atomically stores analysis metadata with
 // the queue row, event, and idempotent submission result.
 func (s *Store) EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage) (QueuedTurn, int64, []byte, bool, error) {
+	return s.enqueueTurn(ctx, queued, event, submissionID, digest, encodeResult, analysis, nil)
+}
+
+func (s *Store) EnqueueTurnWithDocument(ctx context.Context, queued QueuedTurn, event json.RawMessage, update storage.DocumentMutation) (QueuedTurn, int64, error) {
+	q, c, _, _, err := s.enqueueTurn(ctx, queued, event, "", nil, nil, nil, &update)
+	return q, c, err
+}
+
+func (s *Store) enqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage, update *storage.DocumentMutation) (QueuedTurn, int64, []byte, bool, error) {
 	if s == nil || s.db == nil {
 		return QueuedTurn{}, 0, nil, false, errors.New("session store is not open")
 	}
@@ -92,6 +101,14 @@ func (s *Store) EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued Qu
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return QueuedTurn{}, 0, nil, false, fmt.Errorf("check turn submission: %w", err)
+		}
+	}
+	if update != nil {
+		if update.Namespace == "" || update.Key == "" || update.Mutate == nil {
+			return QueuedTurn{}, 0, nil, false, errors.New("invalid document mutation")
+		}
+		if _, _, err := mutateDocumentTx(ctx, tx, queued.SessionID, update.Namespace, update.Key, "", update.Mutate, update.Event); err != nil {
+			return QueuedTurn{}, 0, nil, false, err
 		}
 	}
 	if len(analysis) > 0 {

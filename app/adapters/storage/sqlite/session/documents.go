@@ -97,10 +97,21 @@ func (s *Store) MutateDocument(
 	}
 	defer tx.Rollback()
 
+	next, changed, err := mutateDocumentTx(ctx, tx, sessionID, namespace, key, receiptKey, mutate, event)
+	if err != nil || !changed {
+		return next, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit document mutation: %w", err)
+	}
+	return next, true, nil
+}
+
+func mutateDocumentTx(ctx context.Context, tx *sql.Tx, sessionID, namespace, key, receiptKey string, mutate func(*storage.Document) (*storage.Document, error), event func(*storage.Document) json.RawMessage) (*storage.Document, bool, error) {
 	var current *storage.Document
 	var version, updatedAt int64
 	var data []byte
-	err = tx.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		SELECT version, data, updated_at FROM session_documents
 		WHERE session_id = ? AND namespace = ? AND doc_key = ?
 	`, sessionID, namespace, key).Scan(&version, &data, &updatedAt)
@@ -183,8 +194,5 @@ func (s *Store) MutateDocument(
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		return nil, false, fmt.Errorf("commit document mutation: %w", err)
-	}
 	return next, true, nil
 }

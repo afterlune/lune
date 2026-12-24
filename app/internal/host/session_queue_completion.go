@@ -51,11 +51,11 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		return nil
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: state.TaskID, ExecutionID: queued.ExecutionID, QueueID: queued.QueueID, Status: TaskPaused, BudgetReason: outcome.BudgetReason, Err: errorString(outcome.Err), ContextWindow: state.ContextWindow, ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model}
-	failure, err := c.modelFailureArtifact(ctx, queued.SessionID)
+	pending, _, err := c.pendingState(ctx, queued.SessionID)
 	if err != nil {
 		return err
 	}
-	if _, err := c.turns.PauseQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(outcome.BudgetReason), mustMarshalEvent(event), failure); err != nil {
+	if err := c.persistPausedTurn(ctx, queued, event, pending); err != nil {
 		return err
 	}
 	c.publishQueuedStatus(queued, TaskPaused)
@@ -65,17 +65,33 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	return nil
 }
 
+func encodeModelFailure(failure *ModelFailure) (json.RawMessage, error) {
+	if failure == nil {
+		return nil, nil
+	}
+	return json.Marshal(failure)
+}
+
+func (c *Core) persistPausedTurn(ctx context.Context, queued storage.QueuedTurn, event Event, state agentloop.State) error {
+	if state.ExecutionID != "" && state.ExecutionID != queued.ExecutionID {
+		return storage.ErrCheckpointConflict
+	}
+	failure, err := encodeModelFailure(state.ModelFailure)
+	if err != nil {
+		return err
+	}
+	_, err = c.turns.PauseQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(event.BudgetReason), mustMarshalEvent(event), failure)
+	return err
+}
+
 func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
 	status := outcome.Status
-	var failure json.RawMessage
 	if status != TaskFailed {
 		outcome.ModelFailure = nil
-	} else if outcome.ModelFailure != nil {
-		encoded, err := json.Marshal(outcome.ModelFailure)
-		if err != nil {
-			return err
-		}
-		failure = encoded
+	}
+	failure, err := encodeModelFailure(outcome.ModelFailure)
+	if err != nil {
+		return err
 	}
 	taskState, ok := c.StateForSession(queued.SessionID)
 	var taskID string

@@ -62,6 +62,9 @@ type TurnRequest struct {
 	Execution              ExecutionOptions
 	Extensions             map[string]json.RawMessage
 	NoInteractiveDecisions bool
+	// Document is committed with the queue entry. Only plain submissions
+	// without a submission ID support a document mutation.
+	Document *storage.DocumentMutation `json:"-"`
 	// SubmissionID enables optional idempotent turn submission deduplication.
 	SubmissionID string
 	// SubmissionDigest optionally binds SubmissionID to a specific payload digest.

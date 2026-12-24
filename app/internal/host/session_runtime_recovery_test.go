@@ -11,6 +11,7 @@ import (
 	"time"
 
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 )
 
@@ -403,5 +404,65 @@ func TestSessionRuntimeFinalizesCompletedCheckpointAfterRestartWithoutRerunning(
 	provider.mu.Unlock()
 	if requests != 1 {
 		t.Fatalf("provider requests after checkpoint recovery = %d, want 1", requests)
+	}
+}
+
+type rejectPauseStore struct{ storage.SessionStore }
+
+func (rejectPauseStore) PauseQueuedTurn(context.Context, string, string, string, string, json.RawMessage, json.RawMessage) (int64, error) {
+	return 0, errors.New("injected pause receipt failure")
+}
+
+func TestReconcileModelFailureAfterPauseWriteFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	provider := &faultHostProvider{failAt: 1, streamPartial: true, retryAfter: time.Minute}
+	config := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	config.Execution.ModelMaxAttempts = 1
+	store := storageMemory.NewSessionStore()
+	config.SessionStore = rejectPauseStore{store}
+	c, err := newTestCore(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := c.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := c.SubmitTurn(ctx, saved.ID, TurnRequest{Input: mustSettingsTaskInput(t, "check recovery")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.queue.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, found, err := store.TurnResult(ctx, saved.ID, sub.ExecutionID); err != nil || found {
+		t.Fatal("unexpected receipt before restart", err)
+	}
+	if err := c.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	config.SessionStore = store
+	reopened, err := newTestCore(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close(context.Background())
+	rt, err := reopened.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	pending, ok, err := rt.PendingModelRecovery(ctx)
+	if err != nil || !ok || pending.Failure.RetryNotBefore.IsZero() {
+		t.Fatal("missing checkpoint failure", err)
+	}
+	got, err := rt.WaitTurn(ctx, sub.ExecutionID)
+	if err != nil || got.Status != TaskPaused || got.ModelFailure == nil || got.ModelFailure.Code != pending.Failure.Code || !got.ModelFailure.RetryNotBefore.Equal(pending.Failure.RetryNotBefore) {
+		t.Fatal("recovered failure differs from checkpoint", err)
+	}
+	raw, ok, err := store.TurnResult(ctx, saved.ID, sub.ExecutionID)
+	if err != nil || !ok || strings.Contains(string(raw.ModelFailure), "secret request body") {
+		t.Fatal("missing or unsafe recovered receipt", err)
 	}
 }

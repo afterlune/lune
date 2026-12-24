@@ -3,6 +3,7 @@ package goals
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host"
@@ -12,8 +13,9 @@ import (
 )
 
 type fakeGoalHost struct {
-	docs     storage.DocumentStore
-	notified int
+	docs         storage.DocumentStore
+	notified     int
+	beforeSubmit func(core.SubmissionMode) error
 }
 
 func (f *fakeGoalHost) GetSession(_ context.Context, id string) (core.Session, error) {
@@ -25,8 +27,18 @@ func (f *fakeGoalHost) IsSessionRunning(string) bool         { return false }
 func (f *fakeGoalHost) QueuedTurns(context.Context, string) ([]storage.QueuedTurn, error) {
 	return nil, nil
 }
-func (f *fakeGoalHost) SubmitTurn(context.Context, string, core.TurnRequest, core.SubmissionMode) (core.TurnSubmission, error) {
-	return core.TurnSubmission{}, nil
+func (f *fakeGoalHost) SubmitTurn(ctx context.Context, id string, r core.TurnRequest, mode core.SubmissionMode) (core.TurnSubmission, error) {
+	if f.beforeSubmit != nil {
+		if err := f.beforeSubmit(mode); err != nil {
+			return core.TurnSubmission{}, err
+		}
+	}
+	change := r.Document
+	_, _, err := f.docs.MutateDocument(ctx, id, change.Namespace, change.Key, "", change.Mutate, change.Event)
+	if err == nil {
+		f.NotifySessionEvents(id)
+	}
+	return core.TurnSubmission{}, err
 }
 func (f *fakeGoalHost) OpenSessionRuntime(context.Context, string) (*core.SessionRuntime, error) {
 	return nil, nil
@@ -101,5 +113,95 @@ func TestBlockedGoalVisibleWhenTurnObserverReturns(t *testing.T) {
 	goal, err := mgr.Store().Get(ctx, "s")
 	if err != nil || goal == nil || goal.Status != StatusBlocked {
 		t.Fatalf("goal after final empty turn: %+v, %v", goal, err)
+	}
+}
+
+func TestGoalAdmissionFailures(t *testing.T) {
+	ctx := t.Context()
+	reject := func(core.SubmissionMode) error { return core.ErrTaskPaused }
+	host := &fakeGoalHost{docs: storageMemory.NewSessionStore(), beforeSubmit: reject}
+	m := NewManager(host)
+	if _, err := m.Create(ctx, "s", CreateOptions{Objective: "test"}); !errors.Is(err, core.ErrTaskPaused) {
+		t.Fatal(err)
+	}
+	if g, err := m.Get(ctx, "s"); err != nil || g != nil {
+		t.Fatal("failed create changed goal", g, err)
+	}
+	host.beforeSubmit = nil
+	if _, err := m.Create(ctx, "s", CreateOptions{Objective: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	paused, err := m.Pause(ctx, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.beforeSubmit = reject
+	if _, err := m.Resume(ctx, "s"); !errors.Is(err, core.ErrTaskPaused) {
+		t.Fatal(err)
+	}
+	if g, err := m.Get(ctx, "s"); err != nil || g.Status != StatusPaused || g.Revision != paused.Revision {
+		t.Fatal("failed resume changed goal", g, err)
+	}
+	host.beforeSubmit = nil
+	if _, err := m.Resume(ctx, "s"); err != nil {
+		t.Fatal(err)
+	}
+	host.beforeSubmit = reject
+	m.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnStarted, SessionID: "s", ExecutionID: "e"})
+	m.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnFinished, SessionID: "s", ExecutionID: "e", Status: string(core.TaskCompleted)})
+	if g, err := m.Get(ctx, "s"); err != nil || g.Status != StatusBlocked || g.StopReason == "" {
+		t.Fatal("rejected follow-up left goal active", g, err)
+	}
+}
+
+func TestContinuationCannotOverwriteConcurrentGoalChange(t *testing.T) {
+	for _, action := range []string{"pause", "clear", "resume"} {
+		t.Run(action, func(t *testing.T) {
+			ctx := t.Context()
+			host := &fakeGoalHost{docs: storageMemory.NewSessionStore()}
+			observer, controller := NewManager(host), NewManager(host)
+			if _, err := controller.Create(ctx, "s", CreateOptions{Objective: "test"}); err != nil {
+				t.Fatal(err)
+			}
+			observer.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnStarted, SessionID: "s", ExecutionID: "e"})
+			// Interleave a second manager just before the continuation transaction.
+			changed := false
+			host.beforeSubmit = func(mode core.SubmissionMode) error {
+				if mode != core.QueueInput {
+					return nil
+				}
+				changed = true
+				if action == "clear" {
+					return controller.Clear(ctx, "s")
+				}
+				if _, err := controller.Pause(ctx, "s"); err != nil {
+					t.Fatal(err)
+				}
+				if action == "resume" {
+					if _, err := controller.Resume(ctx, "s"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil
+			}
+			observer.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnFinished, SessionID: "s", ExecutionID: "e", Status: string(core.TaskCompleted)})
+			current, err := controller.Get(ctx, "s")
+			if !changed || err != nil {
+				t.Fatal("did not reach admission", err)
+			}
+			if action == "clear" {
+				if current != nil {
+					t.Fatal("cleared goal resurrected")
+				}
+				return
+			}
+			want := StatusPaused
+			if action == "resume" {
+				want = StatusActive
+			}
+			if current == nil || current.Status != want || current.EmptyTurns != 0 {
+				t.Fatal("stale continuation changed goal", current)
+			}
+		})
 	}
 }

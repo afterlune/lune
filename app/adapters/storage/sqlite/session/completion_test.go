@@ -280,3 +280,65 @@ func TestInvalidTerminalModelFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentAndTurnAdmission(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			data := json.RawMessage("{}")
+			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "ws", Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			q := storage.QueuedTurn{SessionID: "s", QueueID: "q", ExecutionID: "e", Request: data}
+			stale := errors.New("stale")
+			change := storage.DocumentMutation{Namespace: "test", Key: "goal", Mutate: func(cur *storage.Document) (*storage.Document, error) {
+				if cur != nil {
+					return nil, stale
+				}
+				return &storage.Document{Data: data}, nil
+			}, Event: func(*storage.Document) json.RawMessage { return json.RawMessage("{") }}
+			if _, _, err := s.EnqueueTurnWithDocument(ctx, q, data, change); err == nil {
+				t.Fatal("accepted invalid document event")
+			}
+			if _, ok, err := s.GetDocument(ctx, "s", "test", "goal"); err != nil || ok {
+				t.Fatal("failed admission changed document", err)
+			}
+			change.Event = func(*storage.Document) json.RawMessage { return json.RawMessage(`"document"`) }
+			if _, _, err := s.EnqueueTurnWithDocument(ctx, q, data, change); err != nil {
+				t.Fatal(err)
+			}
+			q.QueueID, q.ExecutionID = "q2", "e2"
+			if _, _, err := s.EnqueueTurnWithDocument(ctx, q, data, change); !errors.Is(err, stale) {
+				t.Fatal(err)
+			}
+			turns, err := s.QueuedTurns(ctx, "s")
+			if err != nil || len(turns) != 1 || turns[0].ExecutionID != "e" {
+				t.Fatal("unexpected queue", turns, err)
+			}
+			events, err := s.RuntimeEventsAfter(ctx, "s", 0, 10)
+			if err != nil || len(events) != 2 || string(events[0].Payload) != `"document"` || string(events[1].Payload) != "{}" {
+				t.Fatal("unexpected events", events, err)
+			}
+		})
+	}
+}
+
+func TestEnqueueFailureRollsBackDocumentAndEvent(t *testing.T) {
+	ctx := t.Context()
+	s, _ := openTestStore(t)
+	q := seedCompletion(t, s)
+	if _, err := s.db.Exec("CREATE TRIGGER reject_turn BEFORE INSERT ON queued_turn_inputs BEGIN SELECT RAISE(ABORT,'injected'); END"); err != nil {
+		t.Fatal(err)
+	}
+	change := storage.DocumentMutation{Namespace: "test", Key: "goal", Mutate: func(*storage.Document) (*storage.Document, error) { return &storage.Document{Data: q.Event}, nil }, Event: func(*storage.Document) json.RawMessage { return q.Event }}
+	if _, _, err := s.EnqueueTurnWithDocument(ctx, storage.QueuedTurn{SessionID: "s", QueueID: "q2", ExecutionID: "e2", Request: q.Event}, q.Event, change); err == nil {
+		t.Fatal("injected failure ignored")
+	}
+	if _, ok, err := s.GetDocument(ctx, "s", "test", "goal"); err != nil || ok {
+		t.Fatal("document survived rollback", err)
+	}
+	if events, err := s.RuntimeEventsAfter(ctx, "s", 0, 10); err != nil || len(events) != 1 {
+		t.Fatal("document event survived rollback", err)
+	}
+}

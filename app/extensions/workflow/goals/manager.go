@@ -12,6 +12,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 const maxGoalEmptyTurns = 3
@@ -41,18 +42,6 @@ type Host interface {
 	OpenSessionRuntime(ctx context.Context, sessionID string) (*core.SessionRuntime, error)
 }
 
-type sessionConfig struct {
-	PermissionMode         core.PermissionMode
-	NoInteractiveDecisions bool
-}
-
-type runRef struct {
-	SessionID string
-	GoalID    string
-	Revision  int64
-	Automatic bool
-}
-
 // Manager coordinates persistent session goals, event notifications, and
 // automatic continuation turns without holding locks across turn execution.
 type Manager struct {
@@ -60,8 +49,8 @@ type Manager struct {
 	host  Host
 
 	mu       sync.Mutex
-	sessions map[string]sessionConfig
-	runs     map[string]runRef
+	sessions map[string]ResumeOptions
+	runs     map[string]*Goal
 }
 
 // NewManager creates a Manager backed by host's DocumentStore.
@@ -73,8 +62,8 @@ func NewManager(host Host) *Manager {
 	return &Manager{
 		store:    NewStore(docs),
 		host:     host,
-		sessions: make(map[string]sessionConfig),
-		runs:     make(map[string]runRef),
+		sessions: make(map[string]ResumeOptions),
+		runs:     make(map[string]*Goal),
 	}
 }
 
@@ -110,7 +99,7 @@ func (m *Manager) ActiveRef(executionID string) (string, int64) {
 	if !ok {
 		return "", 0
 	}
-	return ref.GoalID, ref.Revision
+	return ref.ID, ref.Revision
 }
 
 func (m *Manager) notify(sessionID string) {
@@ -178,63 +167,72 @@ func (m *Manager) Create(ctx context.Context, sessionID string, options CreateOp
 		budgetCopy = &v
 	}
 	now := time.Now().UTC()
-	goal, err := m.store.Mutate(ctx, sessionID, "", func(_ *Goal) (*Goal, error) {
-		return &Goal{
-			ID:          newGoalID(),
-			Revision:    1,
-			Objective:   objective,
-			Status:      StatusActive,
-			TokenBudget: budgetCopy,
-			CreatedAt:   now,
-			UpdatedAt:   now,
-		}, nil
-	})
+	previous, err := m.store.Get(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	m.mu.Lock()
-	cfg := sessionConfig{
-		PermissionMode:         options.PermissionMode,
-		NoInteractiveDecisions: options.NoInteractiveDecisions,
+	goal := &Goal{
+		ID: newGoalID(), Revision: 1, Objective: objective, Status: StatusActive,
+		TokenBudget: budgetCopy, CreatedAt: now, UpdatedAt: now,
 	}
-	m.sessions[sessionID] = cfg
+	cfg := ResumeOptions{PermissionMode: options.PermissionMode, NoInteractiveDecisions: options.NoInteractiveDecisions}
+	return m.activate(ctx, sessionID, previous, goal, cfg)
+}
+
+func (m *Manager) activate(ctx context.Context, sessionID string, previous, goal *Goal, cfg ResumeOptions) (*Goal, error) {
+	m.mu.Lock()
 	host := m.host
 	m.mu.Unlock()
-	m.notify(sessionID)
-	if host != nil {
-		_ = m.submitGoalTurn(ctx, host, sessionID, goal, cfg, core.StartIfIdle)
+	if err := submitGoalTurn(ctx, host, sessionID, previous, goal, cfg, core.StartIfIdle); err != nil {
+		return nil, err
 	}
+	m.mu.Lock()
+	m.sessions[sessionID] = cfg
+	m.mu.Unlock()
 	return goal, nil
 }
 
-func (m *Manager) stopActiveTurn(ctx context.Context, sessionID string) {
+func (m *Manager) stopActiveTurn(ctx context.Context, sessionID string) error {
 	m.mu.Lock()
 	host := m.host
 	m.mu.Unlock()
-	if host == nil || sessionID == "" {
-		return
+	if host == nil {
+		return errors.New("goal host is unavailable")
 	}
 	rt, err := host.OpenSessionRuntime(ctx, sessionID)
 	if err != nil || rt == nil {
-		return
+		return err
 	}
-	defer func() { _ = rt.Close(context.Background()) }()
-	_, _ = rt.CancelPendingTurns(ctx)
-	if st, err := rt.State(ctx); err == nil && st.Task.Status == core.TaskRunning && st.Task.ExecutionID != "" {
-		_, _ = rt.Interrupt(ctx, st.Task.ExecutionID)
-		_, _ = rt.WaitTurn(ctx, st.Task.ExecutionID)
+	_, err = rt.CancelPendingTurns(ctx)
+	// An already paused checkpoint belongs to explicit task recovery.
+	if errors.Is(err, core.ErrTaskPaused) {
+		err = nil
+	}
+	return errors.Join(err, rt.Close(context.WithoutCancel(ctx)))
+}
+
+// A previous turn may finish after another manager has paused, cleared
+// or replaced the goal. Check the version inside the enqueue transaction.
+func replaceGoal(previous, next *Goal) func(*Goal) (*Goal, error) {
+	return func(cur *Goal) (*Goal, error) {
+		if (cur == nil) != (previous == nil) || cur != nil && (cur.ID != previous.ID || cur.Revision != previous.Revision || cur.Status != previous.Status) {
+			return nil, ErrStaleGoal
+		}
+		return next, nil
 	}
 }
 
-func (m *Manager) submitGoalTurn(ctx context.Context, host Host, sessionID string, goal *Goal, cfg sessionConfig, mode core.SubmissionMode) error {
-	if host == nil || goal == nil || goal.Status != StatusActive {
-		return nil
+func submitGoalTurn(ctx context.Context, host Host, sessionID string, previous, goal *Goal, cfg ResumeOptions, mode core.SubmissionMode) error {
+	if host == nil {
+		return errors.New("goal host is unavailable")
 	}
 	input, err := core.NewTaskInput("Continue working toward the active goal. Call update_goal when complete or blocked.\n\nGoal: " + goal.Objective)
 	if err != nil {
 		return err
 	}
+	change := goalMutation(sessionID, replaceGoal(previous, goal))
 	_, err = host.SubmitTurn(ctx, sessionID, core.TurnRequest{
+		Document:               &change,
 		Input:                  input,
 		PermissionMode:         cfg.PermissionMode,
 		NoInteractiveDecisions: cfg.NoInteractiveDecisions,
@@ -290,8 +288,7 @@ func (m *Manager) Pause(ctx context.Context, sessionID string) (*Goal, error) {
 		return nil, err
 	}
 	m.notify(sessionID)
-	m.stopActiveTurn(ctx, sessionID)
-	return goal, nil
+	return goal, m.stopActiveTurn(ctx, sessionID)
 }
 
 // Resume activates a paused, blocked, or budget-limited goal.
@@ -303,33 +300,26 @@ func (m *Manager) Resume(ctx context.Context, sessionID string, opts ...ResumeOp
 	if len(opts) > 0 {
 		opt = opts[0]
 	}
-	goal, err := m.store.Mutate(ctx, sessionID, "", func(cur *Goal) (*Goal, error) {
-		if cur == nil {
-			return nil, errors.New("no goal to resume")
-		}
-		cur.Status = StatusActive
-		cur.StopReason = ""
-		cur.Revision++
-		cur.UpdatedAt = time.Now().UTC()
-		return cur, nil
-	})
+	previous, err := m.store.Get(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
+	if previous == nil {
+		return nil, errors.New("no goal to resume")
+	}
+	goal := *previous
+	goal.Status = StatusActive
+	goal.StopReason = ""
+	goal.Revision++
+	goal.UpdatedAt = time.Now().UTC()
 	m.mu.Lock()
 	cfg := m.sessions[sessionID]
+	m.mu.Unlock()
 	if opt.PermissionMode != "" {
 		cfg.PermissionMode = opt.PermissionMode
 	}
 	cfg.NoInteractiveDecisions = opt.NoInteractiveDecisions
-	m.sessions[sessionID] = cfg
-	host := m.host
-	m.mu.Unlock()
-	m.notify(sessionID)
-	if host != nil {
-		_ = m.submitGoalTurn(ctx, host, sessionID, goal, cfg, core.StartIfIdle)
-	}
-	return goal, nil
+	return m.activate(ctx, sessionID, previous, &goal, cfg)
 }
 
 // SetBudget updates the goal's optional token budget.
@@ -380,8 +370,7 @@ func (m *Manager) Clear(ctx context.Context, sessionID string) error {
 	delete(m.sessions, sessionID)
 	m.mu.Unlock()
 	m.notify(sessionID)
-	m.stopActiveTurn(ctx, sessionID)
-	return nil
+	return m.stopActiveTurn(ctx, sessionID)
 }
 
 // OnTurnEvent tracks active goal runs per execution without holding Manager.mu
@@ -397,11 +386,7 @@ func (m *Manager) OnTurnEvent(ctx context.Context, event ext.TurnLifecycleEvent)
 			return
 		}
 		m.mu.Lock()
-		m.runs[event.ExecutionID] = runRef{
-			SessionID: event.SessionID,
-			GoalID:    goal.ID,
-			Revision:  goal.Revision,
-		}
+		m.runs[event.ExecutionID] = goal
 		m.mu.Unlock()
 	case ext.TurnFinished, ext.TurnPaused:
 		m.mu.Lock()
@@ -410,34 +395,34 @@ func (m *Manager) OnTurnEvent(ctx context.Context, event ext.TurnLifecycleEvent)
 		cfg := m.sessions[event.SessionID]
 		host := m.host
 		m.mu.Unlock()
-		if tracked && event.Kind == ext.TurnFinished && event.Status == string(core.TaskCompleted) && host != nil {
-			// Finish counting this turn before the receipt allows a caller
-			// to resume the same goal. A delayed write could count it again
-			// against the resumed goal and dispatch an extra turn.
-			bg := context.WithoutCancel(ctx)
-			var shouldContinue bool
-			next, err := m.store.Mutate(bg, event.SessionID, "", func(cur *Goal) (*Goal, error) {
-				if cur == nil || cur.Status != StatusActive || cur.ID != ref.GoalID {
-					return cur, nil
-				}
-				cur.EmptyTurns++
-				cur.Revision++
-				cur.UpdatedAt = time.Now().UTC()
-				if cur.EmptyTurns >= maxGoalEmptyTurns {
-					cur.Status = StatusBlocked
-					cur.StopReason = "goal paused after consecutive completed turns without calling update_goal"
-					return cur, nil
-				}
-				shouldContinue = true
-				return cur, nil
-			})
-			if err != nil || next == nil {
+		if !tracked || event.Kind != ext.TurnFinished || event.Status != string(core.TaskCompleted) || host == nil {
+			return
+		}
+		// The caller and observer may use different managers. Continue
+		// with the running task's effective permission ceiling.
+		if mode := publictool.PermissionModeFromContext(ctx); mode != "" {
+			cfg.PermissionMode = core.PermissionMode(mode)
+			cfg.NoInteractiveDecisions = publictool.NoInteractiveDecisions(ctx)
+		}
+		bg := context.WithoutCancel(ctx)
+		next := *ref
+		next.EmptyTurns++
+		next.Revision++
+		next.UpdatedAt = time.Now().UTC()
+		if next.EmptyTurns >= maxGoalEmptyTurns {
+			next.Status = StatusBlocked
+			next.StopReason = "goal paused after consecutive completed turns without calling update_goal"
+		} else {
+			err := submitGoalTurn(bg, host, event.SessionID, ref, &next, cfg, core.QueueInput)
+			if err == nil || errors.Is(err, ErrStaleGoal) {
 				return
 			}
+			// Wake readers waiting for the next turn even if admission fails.
+			next.Status = StatusBlocked
+			next.StopReason = "could not queue the next goal turn"
+		}
+		if _, err := m.store.Mutate(bg, event.SessionID, "", replaceGoal(ref, &next)); err == nil {
 			m.notify(event.SessionID)
-			if shouldContinue {
-				go m.submitGoalTurn(context.Background(), host, event.SessionID, next, cfg, core.QueueInput)
-			}
 		}
 	}
 }

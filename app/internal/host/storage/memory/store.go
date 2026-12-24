@@ -31,7 +31,6 @@ type budgetEntry struct {
 	sessionID string
 	limit     int64
 	nextID    int64
-	res       map[int64]*storage.TokenReservation
 	actual    map[int64]int64
 	reserved  map[int64]int64
 }
@@ -667,6 +666,25 @@ func (s *SessionStore) EnqueueTurn(_ context.Context, queued storage.QueuedTurn,
 	return q, c, nil
 }
 
+func (s *SessionStore) EnqueueTurnWithDocument(ctx context.Context, queued storage.QueuedTurn, event json.RawMessage, update storage.DocumentMutation) (storage.QueuedTurn, int64, error) {
+	if queued.SessionID == "" || queued.QueueID == "" || queued.ExecutionID == "" ||
+		(queued.Status != "" && queued.Status != storage.QueuedTurnQueued) ||
+		!json.Valid(queued.Request) || !json.Valid(event) ||
+		update.Namespace == "" || update.Key == "" || update.Mutate == nil {
+		return storage.QueuedTurn{}, 0, errors.New("invalid queue entry or document mutation")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return storage.QueuedTurn{}, 0, err
+	}
+	if _, _, err := s.mutateDocumentLocked(queued.SessionID, update.Namespace, update.Key, "", update.Mutate, update.Event); err != nil {
+		return storage.QueuedTurn{}, 0, err
+	}
+	q, c := s.enqueueLocked(queued, event)
+	return q, c, nil
+}
+
 func (s *SessionStore) TurnSubmission(_ context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1178,6 +1196,9 @@ func (s *SessionStore) LatestRuntimeEventCursor(_ context.Context, sessionID str
 }
 
 func (s *SessionStore) SetExecutionTokenBudget(_ context.Context, sessionID, executionID string, limit int64) error {
+	if sessionID == "" || executionID == "" || limit < 0 {
+		return errors.New("session id, execution id, and a non-negative token limit are required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.setBudgetLocked(sessionID, executionID, limit)
@@ -1186,37 +1207,42 @@ func (s *SessionStore) SetExecutionTokenBudget(_ context.Context, sessionID, exe
 func (s *SessionStore) setBudgetLocked(sessionID, executionID string, limit int64) {
 	b, ok := s.budgets[executionID]
 	if !ok {
-		b = &budgetEntry{sessionID: sessionID, res: make(map[int64]*storage.TokenReservation), actual: make(map[int64]int64), reserved: make(map[int64]int64)}
+		b = &budgetEntry{sessionID: sessionID, actual: make(map[int64]int64), reserved: make(map[int64]int64)}
 		s.budgets[executionID] = b
 	}
 	b.limit = limit
 }
 
 func (s *SessionStore) ReserveExecutionTokens(_ context.Context, executionID string, inputEstimate, requestedOutput int64) (storage.TokenReservation, bool, error) {
+	if executionID == "" || inputEstimate < 0 || requestedOutput < 0 {
+		return storage.TokenReservation{}, false, errors.New("execution id and non-negative token estimates are required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, ok := s.budgets[executionID]
-	if !ok || b.limit <= 0 {
+	if !ok {
 		return storage.TokenReservation{OutputLimit: requestedOutput}, true, nil
 	}
-	var used int64
-	for id, r := range b.reserved {
-		if a, settled := b.actual[id]; settled {
-			used += a
-		} else {
-			used += r
-		}
-	}
-	rem := b.limit - used
-	if rem <= inputEstimate {
-		return storage.TokenReservation{}, false, nil
-	}
-	avail := rem - inputEstimate
 	out := requestedOutput
 	limited := false
-	if out <= 0 || out > avail {
-		out = avail
-		limited = true
+	if b.limit > 0 {
+		var used int64
+		for id, r := range b.reserved {
+			if a, settled := b.actual[id]; settled {
+				used += a
+			} else {
+				used += r
+			}
+		}
+		rem := b.limit - used
+		if rem <= inputEstimate {
+			return storage.TokenReservation{}, false, nil
+		}
+		avail := rem - inputEstimate
+		if out <= 0 || out > avail {
+			out = avail
+			limited = true
+		}
 	}
 	b.nextID++
 	id := b.nextID
@@ -1227,9 +1253,17 @@ func (s *SessionStore) ReserveExecutionTokens(_ context.Context, executionID str
 func (s *SessionStore) SettleExecutionTokens(_ context.Context, executionID string, reservationID, actualTokens int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if b, ok := s.budgets[executionID]; ok {
-		b.actual[reservationID] = actualTokens
+	b := s.budgets[executionID]
+	if b == nil || actualTokens < 0 {
+		return errors.New("invalid token settlement")
 	}
+	if _, ok := b.reserved[reservationID]; !ok {
+		return errors.New("unknown token reservation")
+	}
+	if actual, ok := b.actual[reservationID]; ok && actual != actualTokens {
+		return errors.New("token reservation was already settled with a different usage value")
+	}
+	b.actual[reservationID] = actualTokens
 	return nil
 }
 

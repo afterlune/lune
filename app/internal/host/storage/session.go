@@ -153,6 +153,14 @@ type Document struct {
 	UpdatedAt time.Time       `json:"updatedAt"`
 }
 
+// DocumentMutation runs inside a store transaction. Callbacks must not
+// perform side effects or call back into the store.
+type DocumentMutation struct {
+	Namespace, Key string
+	Mutate         func(*Document) (*Document, error)
+	Event          func(*Document) json.RawMessage
+}
+
 // DocumentStore provides transactional CAS, optional idempotent receipt
 // deduplication, and atomic runtime event emission for extensions.
 type DocumentStore interface {
@@ -258,6 +266,7 @@ type TurnStore interface {
 	TurnResultReader
 	ForkPausedTask(ctx context.Context, fork PausedFork) error
 	EnqueueTurn(ctx context.Context, queued QueuedTurn, event json.RawMessage) (QueuedTurn, int64, error)
+	EnqueueTurnWithDocument(ctx context.Context, queued QueuedTurn, event json.RawMessage, update DocumentMutation) (QueuedTurn, int64, error)
 	TurnSubmission(ctx context.Context, sessionID, submissionID string, digest []byte) ([]byte, bool, error)
 	EnqueueTurnIdempotent(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error)) (QueuedTurn, int64, []byte, bool, error)
 	EnqueueTurnIdempotentWithAnalysis(ctx context.Context, queued QueuedTurn, event json.RawMessage, submissionID string, digest []byte, encodeResult func(QueuedTurn) ([]byte, error), analysis json.RawMessage) (QueuedTurn, int64, []byte, bool, error)

@@ -107,3 +107,42 @@ func TestDeletingSessionClearsItsExecutionTokenLedgers(t *testing.T) {
 		t.Fatalf("deleted session retained %d budget rows and %d reservations", budgets, reservations)
 	}
 }
+
+func TestUnlimitedUsageCountsWhenBudgetIsRestored(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			s := completionStore(t, backend)
+			ctx := t.Context()
+			set := func(n int64) {
+				t.Helper()
+				if err := s.SetExecutionTokenBudget(ctx, "s", "e", n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			set(0)
+			first, ok, err := s.ReserveExecutionTokens(ctx, "e", 10, 100)
+			if err != nil || !ok || first.ID == 0 || first.OutputLimit != 100 {
+				t.Fatal(first, ok, err)
+			}
+			if err := s.SettleExecutionTokens(ctx, "e", first.ID, 90); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SettleExecutionTokens(ctx, "e", first.ID, 10); err == nil {
+				t.Fatal("conflicting settlement accepted")
+			}
+			set(100)
+			r, ok, err := s.ReserveExecutionTokens(ctx, "e", 1, 100)
+			if err != nil || !ok || r.OutputLimit != 9 || !r.OutputWasLimited {
+				t.Fatal(r, ok, err)
+			}
+			set(0)
+			if _, ok, err := s.ReserveExecutionTokens(ctx, "e", 5, 5); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			set(110)
+			if _, ok, err := s.ReserveExecutionTokens(ctx, "e", 1, 1); err != nil || ok {
+				t.Fatal("lost unsettled reservations", err)
+			}
+		})
+	}
+}
