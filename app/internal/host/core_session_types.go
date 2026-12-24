@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -105,7 +106,8 @@ type Session struct {
 	// Approvals are explicit, session-scoped approvals for tool executions.
 	Approvals []publictool.SessionApproval `json:"approvals,omitempty"`
 	// History is the complete provider-neutral conversation shown to clients.
-	History json.RawMessage `json:"history,omitempty"`
+	History json.RawMessage  `json:"history,omitempty"`
+	Origins []storage.Origin `json:"history_origins,omitempty"`
 	// ModelContext is a cached provider-specific request context when it differs
 	// from History. It can contain opaque Responses state and is never rendered.
 	ModelContext json.RawMessage `json:"model_context,omitempty"`

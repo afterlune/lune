@@ -50,8 +50,13 @@ func (s Checkpoints[S]) Load(ctx context.Context, id string) (Checkpoint[S], err
 	if err != nil {
 		return Checkpoint[S]{}, err
 	}
+	return DecodeCheckpoint[S](id, raw)
+}
+
+// DecodeCheckpoint checks the same invariants for both direct loads and transactional reads.
+func DecodeCheckpoint[S State](id string, raw Record) (Checkpoint[S], error) {
 	var cp Checkpoint[S]
-	if err = json.Unmarshal(raw.Payload, &cp); err != nil {
+	if err := json.Unmarshal(raw.Payload, &cp); err != nil {
 		return cp, fmt.Errorf("decode execution checkpoint: %w", err)
 	}
 	run, execution := cp.State.Identity()

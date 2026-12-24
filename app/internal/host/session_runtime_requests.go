@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sort"
 
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -12,22 +14,23 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 	if r == nil || r.core == nil || ctx == nil {
 		return nil, errors.New("session runtime and context are required")
 	}
-	c := r.core
+	v, err := r.core.readSession(ctx, r.sessionID, false)
+	return v.Pending, err
+}
+
+func (c *Core) projectPending(ctx context.Context, id string, cp agentloop.Checkpoint, invocations []storage.ToolInvocation, running bool) ([]PendingRequest, error) {
 	var requests []PendingRequest
 	seenApprovals := make(map[string]bool)
 	c.mu.RLock()
 	for _, pending := range c.approvals {
-		if pending.sessionID == r.sessionID {
+		if pending.sessionID == id && (pending.executionID == "" || cp.State.ExecutionID == "" || pending.executionID == cp.State.ExecutionID) {
 			copy := cloneApproval(pending.request)
 			seenApprovals[copy.ID] = true
 			requests = append(requests, PendingRequest{Kind: PendingApproval, Approval: &copy})
 		}
 	}
 	c.mu.RUnlock()
-	durableApprovals, err := c.checkpoints.PendingToolApprovals(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
+	durableApprovals := checkpointApprovals(cp)
 	for _, item := range durableApprovals {
 		if seenApprovals[item.ID] {
 			continue
@@ -35,14 +38,15 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		copy := approvalRequestFromPending(item)
 		requests = append(requests, PendingRequest{Kind: PendingApproval, Approval: &copy})
 	}
-	modelRecovery, hasModelRecovery, err := c.pendingModelRecovery(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
+	modelRecovery, hasModelRecovery := checkpointModelRecovery(cp)
 	if hasModelRecovery {
 		requests = append(requests, PendingRequest{Kind: PendingModelRecoveryRequest, ModelRecovery: &modelRecovery})
 	}
-	recoveries, err := c.pendingToolRecoveries(ctx, r.sessionID)
+	var recoveries []ToolRecoveryRequest
+	var err error
+	if !running && !cp.Completed {
+		recoveries, err = c.projectRecoveries(ctx, id, "", invocations, false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -50,10 +54,7 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 		copy := recoveries[i]
 		requests = append(requests, PendingRequest{Kind: PendingToolRecovery, ToolRecovery: &copy})
 	}
-	externalWaits, err := c.checkpoints.PendingExternalWaits(ctx, r.sessionID)
-	if err != nil {
-		return nil, err
-	}
+	externalWaits := checkpointWaits(cp)
 	for _, item := range externalWaits {
 		info := externalWaitInfoFromPending(item)
 		requests = append(requests, PendingRequest{Kind: PendingExternalWaitRequest, ExternalWait: &info})

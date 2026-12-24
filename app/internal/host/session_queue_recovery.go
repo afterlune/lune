@@ -265,6 +265,12 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		}
 		return errors.New("completed checkpoint has neither a matching turn nor a terminal receipt")
 	}
+	// Only the owner, under the transition lock, may classify an abandoned invocation.
+	if found && !cp.Completed {
+		if _, err := c.executionRecoveries(ctx, sessionID, cp.State.ExecutionID, "", true); err != nil {
+			return err
+		}
+	}
 	for _, item := range queued {
 		if item.Status != storage.QueuedTurnActive {
 			continue

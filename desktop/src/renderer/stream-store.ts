@@ -1,4 +1,4 @@
-import type { TimelineEntry } from './harness-types'
+import type { AnswerDraft, TimelineEntry } from './harness-types'
 
 export interface StreamSnapshot {
   text: string
@@ -153,6 +153,8 @@ function prefersReducedMotion(): boolean {
 }
 
 export class StreamStore {
+  private replyId = ''
+  private sequence = 0
   private narration = ''
   private targetText = ''
   private targetReasoning = ''
@@ -178,6 +180,31 @@ export class StreamStore {
 
   getSnapshot = (): StreamSnapshot => this.snapshot
 
+  get streamId(): string { return this.replyId }
+
+  // False signals a missing prefix. The caller fetches a view instead of
+  // appending a broken suffix. Replayed frames are harmless.
+  frame(id: string, sequence: number, delta: string): boolean {
+    if (id === this.replyId && sequence <= this.sequence) return true
+    if (sequence !== (id === this.replyId ? this.sequence + 1 : 1)) return false
+    if (id !== this.replyId) {
+      this.targetText = this.displayedText = ''
+      this.replyId = id
+    }
+    this.sequence = sequence
+    this.appendText(delta)
+    return true
+  }
+
+  restore(draft: AnswerDraft): void {
+    if (this.replyId === draft.id && this.sequence >= draft.sequence) return
+    this.replyId = draft.id
+    this.sequence = draft.sequence
+    this.targetText = draft.text
+    this.notifyActive(true)
+    this.flushImmediate()
+  }
+
   getTargetReasoning(): string {
     return this.targetReasoning
   }
@@ -186,6 +213,13 @@ export class StreamStore {
     if (this.targetReasoning.trim() && !this.targetReasoning.endsWith('\n\n')) {
       this.appendReasoning('\n\n')
     }
+  }
+
+  dropCommitted(committed: Set<string>): void {
+    if (!committed.has(this.replyId)) return
+    this.narration = ''
+    this.targetText = this.displayedText = ''
+    this.emit()
   }
 
   endTextSegment(): void {
@@ -237,6 +271,8 @@ export class StreamStore {
       this.targetReasoning.length > 0 ||
       this.displayedText.length > 0 ||
       this.displayedReasoning.length > 0
+    this.replyId = ''
+    this.sequence = 0
     this.narration = ''
     this.targetText = ''
     this.targetReasoning = ''

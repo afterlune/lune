@@ -192,3 +192,33 @@ func TestRevealKeepsCodeFenceAcrossTail(t *testing.T) {
 		t.Fatalf("unexpected preview: %q", got)
 	}
 }
+
+func TestReplyDraftFencesLateAndDuplicateFrames(t *testing.T) {
+	m := readingModel()
+	m.run.taskSnapshot.TaskID = "attempt"
+	m.applyDraft(&core.AnswerDraft{ID: "reply", ExecutionID: "turn", TaskID: "attempt", Text: "AB", Sequence: 2})
+	send := func(id string, seq uint64, s string) {
+		m.handleRuntimeEvent(core.Event{Kind: core.EventModelStream, ExecutionID: "turn", TaskID: "attempt", Stream: &core.ModelStreamEvent{StreamID: id, Sequence: seq, Type: "text_delta", Delta: s}})
+	}
+	send("reply", 2, "B")
+	send("reply", 4, "D")
+	if m.run.currentStreamText != "AB" {
+		t.Fatal(m.run.currentStreamText)
+	}
+	send("reply", 3, "C")
+	if m.run.currentStreamText != "ABC" {
+		t.Fatal(m.run.currentStreamText)
+	}
+	send("retry", 1, "New")
+	if m.run.currentStreamText != "New" {
+		t.Fatal("retry joined two attempts")
+	}
+	m.finishTurn(turnFinishedMsg{executionID: "turn", result: core.TurnResult{Status: core.TaskCompleted}})
+	if last := m.entries[len(m.entries)-1]; last.ID != "retry" || last.Text != "New" {
+		t.Fatalf("lost final identity: %+v", last)
+	}
+	send("retry", 2, "late")
+	if m.run.currentStreamText != "" {
+		t.Fatal("late frame resurrected the turn")
+	}
+}

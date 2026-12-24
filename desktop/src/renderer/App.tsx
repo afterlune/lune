@@ -39,7 +39,7 @@ import {
   type Activity, type CommandInfo, type HarnessTab, type HistoryAttachment, type HistoryMessage, type LiveAgentRun,
   type LiveToolStep, type ModelFailure, type ModelOption, type OptimisticMessage, type Pending,
   type ReviewContext, type RuntimeEvent, type RuntimeState, type SessionSummary, type TaskDiagnosisContext, type TimelineEntry,
-  type UserQuestionDraft,
+  type UserQuestionDraft, type ViewEntry, type AnswerDraft,
 } from './harness-types'
 import {
   Archive, ArrowDown, ArrowUp, ArrowUpRight, Camera, Check, ChevronDown, CircleHelp, Code2,
@@ -94,23 +94,33 @@ function effortDisplayInfo(raw: string): { idx: number; label: string; bars: num
   }
 }
 
-async function loadHistory(client: RuntimeClient, sessionId: string, paged: boolean): Promise<unknown> {
-  if (!paged) return client.request('session.history', { sessionId })
+interface ViewPage {
+  session: SessionSummary
+  state: RuntimeState
+  pending?: Pending[]
+  cursor: number
+  revision: string
+  draft?: AnswerDraft
+  entries: ViewEntry[]
+  nextOffset: number
+  done: boolean
+}
+
+async function loadSessionView(client: RuntimeClient, sessionId: string): Promise<ViewPage> {
   for (let attempt = 0; ; attempt++) {
-    const items: unknown[] = []
-    let offset = 0
-    let digest = ''
     try {
-      for (;;) {
-        const page = await client.request<{ items: unknown[] | null; nextOffset: number; digest: string; done: boolean }>('session.historyPage', { sessionId, offset, digest })
-        items.push(...(page.items ?? []))
-        if (page.done) return items
-        if (page.nextOffset <= offset) throw new Error('Core returned an invalid history page.')
-        offset = page.nextOffset
-        digest = page.digest
+      const first = await client.request<ViewPage>('session.view', { sessionId })
+      let page = first
+      const entries = [...first.entries]
+      while (!page.done) {
+        const offset = page.nextOffset
+        page = await client.request<ViewPage>('session.view', { sessionId, offset, revision: first.revision })
+        if (page.revision !== first.revision || page.nextOffset <= offset) throw new Error('Invalid session view page.')
+        entries.push(...page.entries)
       }
+      return { ...first, entries }
     } catch (error) {
-      if (attempt >= 2 || !errorMessage(error).includes('history changed while loading')) throw error
+      if (attempt >= 2 || !errorMessage(error).includes('session view changed while loading')) throw error
     }
   }
 }
@@ -125,17 +135,6 @@ function normalizeRuntimeState(value: RuntimeState | null | undefined): RuntimeS
     task: value.task ?? emptyRuntime.task,
     queue: Array.isArray(value.queue) ? value.queue : [],
   }
-}
-
-function readCursor(key: string): number {
-  try {
-    const value = Number(localStorage.getItem(key))
-    return Number.isFinite(value) && value > 0 ? value : 0
-  } catch { return 0 }
-}
-
-function writeCursor(key: string, value: number): void {
-  try { localStorage.setItem(key, String(value)) } catch { /* cursors can be replayed after a reload */ }
 }
 
 function errorMessage(error: unknown): string {
@@ -166,10 +165,6 @@ async function coreHasPendingWork(client: RuntimeClient): Promise<boolean> {
     offset += sessions.length
     if (sessions.length < pageSize) return false
   }
-}
-
-function messageIdentity(message: HistoryMessage): string {
-  return JSON.stringify([message.text, message.attachments?.map((item) => item.name) ?? []])
 }
 
 function describeSession(session: SessionSummary, messages: HistoryMessage[], fallback = 'New conversation'): string {
@@ -425,7 +420,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
 
   const capabilitiesRef = useRef<string[]>([])
   const submissionRetry = useRef<{ key: string; id: string; mode: string } | null>(null)
-  const editResendRetry = useRef<{ key: string; id: string; historyDigest: string; baselineCount: number } | null>(null)
+  const editResendRetry = useRef<{ key: string; id: string; historyDigest: string } | null>(null)
   const columnDrag = useRef<{ side: 'sidebar' | 'harness'; x: number; width: number } | null>(null)
   const clientRef = useRef<RuntimeClient | null>(null)
   const connectionRef = useRef<RuntimeConnection | null>(null)
@@ -439,7 +434,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const reconnectCount = useRef(0)
   const startConnection = useRef<(options: RuntimeConnection, retry?: boolean) => Promise<void>>(async () => {})
   const subscriptionRef = useRef('')
-  const cursorKeyRef = useRef('')
+  const eventCursor = useRef(0)
   const eventHandler = useRef<(event: RuntimeEvent) => void>(() => {})
   const componentActive = useRef(true)
   const initializedClient = useRef<RuntimeClient | null>(null)
@@ -490,10 +485,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const createSessionWithDefaultsRef = useRef(createSessionWithDefaults)
   createSessionWithDefaultsRef.current = createSessionWithDefaults
   const streamingExecution = useRef<string | undefined>(undefined)
-  const pendingClearLiveRef = useRef(false)
+  const finishingExecution = useRef<string | undefined>(undefined)
   const reasoningStartTsRef = useRef(0)
-  const lastRawEntryIdRef = useRef('')
-  const turnBaselineEntryIdRef = useRef('')
+  const committedStreams = useRef(new Set<string>())
   const streamStore = useMemo(() => new StreamStore((active) => setHasActiveStream(active)), [])
   useEffect(() => () => streamStore.dispose(), [streamStore])
   useEffect(() => {
@@ -1049,7 +1043,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setModelFailure(null)
     setRuntime(emptyRuntime)
     setCommands([])
-    pendingClearLiveRef.current = false
+    finishingExecution.current = undefined
     streamStore.clear()
     subagentStreamBufRef.current.clear()
     if (subagentStreamRafRef.current !== null) {
@@ -1097,49 +1091,43 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const refreshSessionData = useCallback(async (targetClient: RuntimeClient, sessionId: string) => {
     const sequence = ++sessionRefreshSequence.current
     const canCommands = capabilitiesRef.current.includes('command.control')
-    const [summary, rawHistory, nextRuntime, nextPending, nextCommands] = await Promise.all([
-      targetClient.request<SessionSummary>('session.get', { sessionId }),
-      loadHistory(targetClient, sessionId, capabilitiesRef.current.includes('session.historyPage')),
-      targetClient.request<RuntimeState>('runtime.state', { sessionId }),
-      targetClient.request<Pending[]>('runtime.pending', { sessionId }),
+    const [view, nextCommands] = await Promise.all([
+      loadSessionView(targetClient, sessionId),
       canCommands ? targetClient.request<CommandInfo[]>('command.list', { sessionId }).catch(() => []) : Promise.resolve([]),
     ])
     if (clientRef.current !== targetClient || activeSessionIdRef.current !== sessionId || sequence !== sessionRefreshSequence.current) return
-    const entries = buildTimeline(rawHistory)
-    lastRawEntryIdRef.current = entries.at(-1)?.id ?? ''
+    if (view.cursor < eventCursor.current) return
+    const { session: summary, pending: nextPending } = view
+    const entries = buildTimeline(view.entries)
     const messages = timelineMessages(entries)
-    reading.reconcile(entries)
-    const normalized = normalizeRuntimeState(nextRuntime)
-    const taskDone = ['completed', 'failed', 'cancelled', 'discarded', 'idle'].includes(normalized.task.status)
-
+    const normalized = normalizeRuntimeState(view.state)
+    const running = normalized.task.status === 'running'
     const capturedMap = readCapturedReasoning(sessionId)
     let capturedMapChanged = false
-    if (pendingClearLiveRef.current || (taskDone && !streamingExecution.current)) {
-      const baselineIdx = turnBaselineEntryIdRef.current
-        ? entries.findIndex((e) => e.id === turnBaselineEntryIdRef.current)
-        : -1
-      const newEntries = baselineIdx >= 0 ? entries.slice(baselineIdx + 1) : entries
-      if (pendingClearLiveRef.current) {
-        const last = newEntries.at(-1)
-        reading.commit(last?.kind === 'message' && last.role === 'assistant' ? last.id : '')
-      }
+    const finished = finishingExecution.current
+    committedStreams.current = new Set(view.entries.flatMap(e => e.streamId ? [e.streamId] : []))
+    if (finished || !running) {
+      const reply = finished && entries.slice().reverse().find(e =>
+        e.kind === 'message' && e.executionId === finished && e.role === 'assistant' && !e.narration)
+      if (finished) reading.commit(reply ? reply.id : '')
       const capturedReasoning = streamStore.getTargetReasoning().trim()
-      if (capturedReasoning) {
-        const anchor =
-          [...newEntries].reverse().find((e) => e.kind === 'message' && e.role === 'assistant') ??
-          [...newEntries].reverse().find((e) => e.kind === 'tool_round')
-        if (anchor && !Object.hasOwn(capturedMap, anchor.id)) {
-          const durationMs = reasoningStartTsRef.current ? Math.max(0, Date.now() - reasoningStartTsRef.current) : undefined
-          capturedMap[anchor.id] = { text: capturedReasoning, ...(durationMs !== undefined ? { durationMs } : {}) }
-          capturedMapChanged = true
-        }
+      if (reply && capturedReasoning && !Object.hasOwn(capturedMap, reply.id)) {
+        const durationMs = reasoningStartTsRef.current ? Math.max(0, Date.now() - reasoningStartTsRef.current) : undefined
+        capturedMap[reply.id] = { text: capturedReasoning, ...(durationMs !== undefined ? { durationMs } : {}) }
+        capturedMapChanged = true
       }
       reasoningStartTsRef.current = 0
-      pendingClearLiveRef.current = false
+      finishingExecution.current = undefined
       streamStore.clear()
       setLiveAgents([])
       setLiveTools([])
+    } else {
+      streamStore.dropCommitted(committedStreams.current)
+      const completed = new Set(view.entries.flatMap(e => e.callEntryId && e.invocationId ? [e.invocationId] : []))
+      setLiveTools(steps => steps.filter(step => !completed.has(step.id)))
     }
+    streamingExecution.current = running ? normalized.task.executionId : undefined
+    if (view.draft && view.draft.executionId === streamingExecution.current) streamStore.restore(view.draft)
     if (entries.length > 0) {
       const validIds = new Set(entries.map((e) => e.id))
       for (const k of Object.keys(capturedMap)) {
@@ -1158,39 +1146,21 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setActiveSession(summary)
     appliedUsageKeysRef.current = mergeAppliedUsageKeys(appliedUsageKeysRef.current, summary)
     setHistory(messages)
-    setOptimistic((items) => {
-      const counts = new Map<string, number>()
-      for (const message of messages) if (message.role === 'user') {
-        const identity = messageIdentity(message)
-        counts.set(identity, (counts.get(identity) ?? 0) + 1)
-      }
-      const terminalExecutionId = ['cancelled', 'discarded', 'failed'].includes(normalized.task.status)
-        ? normalized.task.executionId
-        : ''
-      const seen = new Map<string, number>()
-      return items.filter((item) => {
-        if (item.sessionId !== sessionId) return true
-        if (terminalExecutionId && item.executionId === terminalExecutionId) return false
-        const identity = messageIdentity(item)
-        const count = counts.get(identity) ?? 0
-        const alreadySeen = seen.get(identity) ?? 0
-        seen.set(identity, alreadySeen + 1)
-        return count <= item.baselineCount + alreadySeen
-      })
-    })
+    const admitted = new Set(view.entries.flatMap(e => e.inputId ? [e.inputId] : []))
+    setOptimistic(items => items.filter(item => item.sessionId !== sessionId || !item.executionId || !admitted.has(item.executionId)))
     setRuntime(normalized)
     setCommands(nextCommands ?? [])
     if (normalized.task.executionId) setLatestExecutionId(normalized.task.executionId)
     setPending(nextPending ?? [])
     const recoveredFailure = (nextPending ?? []).find((item) => item.kind === 'model_recovery')?.modelRecovery?.failure
     if (recoveredFailure) setModelFailure(recoveredFailure)
-    else if (taskDone) setModelFailure(null)
+    else if (!running) setModelFailure(null)
     setSessions((items) => {
       const next = items.map((item) => item.id === summary.id ? summary : item)
       sessionsRef.current = next
       return next
     })
-    return messages
+    return view.cursor
   }, [reading, streamStore])
 
   const refreshModelList = useCallback((targetClient: RuntimeClient | null) => {
@@ -1202,20 +1172,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     }).catch(() => undefined)
   }, [])
 
-  const refreshRuntime = useCallback(async (targetClient: RuntimeClient, sessionId: string) => {
-    const canCommands = capabilitiesRef.current.includes('command.control')
-    const [nextRuntime, nextPending, nextCommands] = await Promise.all([
-      targetClient.request<RuntimeState>('runtime.state', { sessionId }),
-      targetClient.request<Pending[]>('runtime.pending', { sessionId }),
-      canCommands ? targetClient.request<CommandInfo[]>('command.list', { sessionId }).catch(() => []) : Promise.resolve([]),
-    ])
-    if (clientRef.current !== targetClient || activeSessionIdRef.current !== sessionId) return
-    setRuntime(normalizeRuntimeState(nextRuntime))
-    setCommands(nextCommands ?? [])
-    setPending(nextPending ?? [])
-    const recoveredFailure = (nextPending ?? []).find((item) => item.kind === 'model_recovery')?.modelRecovery?.failure
-    if (recoveredFailure) setModelFailure(recoveredFailure)
-  }, [])
+  const refreshRuntime = refreshSessionData
 
   useEffect(() => {
     if (!client || initializedClient.current === client || initializingClient.current === client) return
@@ -1355,7 +1312,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setTimeline([])
       setHistory([])
       streamingExecution.current = undefined
-      pendingClearLiveRef.current = false
+      finishingExecution.current = undefined
       setPending([])
       setModelFailure(null)
       setRuntime(emptyRuntime)
@@ -1375,30 +1332,40 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setActivity([])
       setSlashNotice('')
     }
-    cursorKeyRef.current = `lune:cursor:${connection?.mode ?? 'remote'}:${connection?.mode === 'local' ? connection.workspace : connection?.url ?? 'local'}:${sessionId}`
-
+    eventCursor.current = 0
+    committedStreams.current.clear()
+    let buffered: RuntimeEvent[] | undefined = []
     const refreshAll = () => refreshSessionData(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
     const refreshLiveState = () => refreshRuntime(targetClient, sessionId).catch((error: unknown) => setActionError(errorMessage(error)))
     eventHandler.current = (event) => {
       if (cancelled) return
-      if (event.cursor && event.cursor > readCursor(cursorKeyRef.current)) writeCursor(cursorKeyRef.current, event.cursor)
+      if (buffered) {
+        buffered.push(event)
+        return
+      }
+      if (event.cursor) {
+        if (event.cursor <= eventCursor.current) return
+        eventCursor.current = event.cursor
+      }
       if (event.kind === 'task_started') {
-        const previous = streamStore.getSnapshot().text
-        if (pendingClearLiveRef.current && reading.retain(previous, turnBaselineEntryIdRef.current)) {
-          // Bridge the gap until the in-flight refresh supplies the real entry.
-          setTimeline(items => [...items, { kind: 'message', id: 'pending', role: 'assistant', text: previous }])
+        const text = streamStore.getSnapshot().text
+        const id = streamStore.streamId
+        const previous = finishingExecution.current
+        if (previous && id && text && reading.held && reading.anchor === 'live') {
+          reading.commit(id)
+          setTimeline(items => [...items, { kind: 'message', id, executionId: previous, role: 'assistant', text }])
         }
         reading.nextSegment()
         streamingExecution.current = event.executionId
-        pendingClearLiveRef.current = false
+        finishingExecution.current = undefined
         reasoningStartTsRef.current = 0
-        turnBaselineEntryIdRef.current = lastRawEntryIdRef.current
         if (event.executionId) setLatestExecutionId(event.executionId)
         streamStore.clear()
         subagentStreamBufRef.current.clear()
         setLiveAgents([])
         setLiveTools([])
         setRuntime((state) => ({ ...state, task: { ...state.task, status: 'running', executionId: event.executionId } }))
+        void refreshAll()
         setActivity((items) => [{ id: `${event.taskId}-started`, label: 'Working on your request', detail: event.executionId }, ...items].slice(0, 5))
       } else if (event.kind === 'task_finished' || event.kind === 'task_discarded') {
         flushSubagentStreams()
@@ -1418,7 +1385,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (event.executionId === streamingExecution.current) {
           streamingExecution.current = undefined
           streamStore.flushImmediate()
-          pendingClearLiveRef.current = true
+          finishingExecution.current = event.executionId
         }
         const finishedAt = Date.parse(event.occurredAt || '') || Date.now()
         setLiveAgents((agents) => agents.map((a) =>
@@ -1575,7 +1542,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           }
         }
       } else if (event.kind === 'model_stream' && event.stream?.type === 'text_delta' && (event.stream.purpose === 'main' || !event.stream.purpose)) {
-        streamStore.appendText(event.stream?.delta ?? '')
+        const { streamId, sequence, delta } = event.stream
+        if (event.executionId !== streamingExecution.current || !streamId || !sequence || committedStreams.current.has(streamId)) return
+        if (!streamStore.frame(streamId, sequence, delta ?? '')) void refreshAll()
       } else if (event.kind === 'model_stream' && event.stream?.type === 'reasoning_delta' && (event.stream.purpose === 'main' || !event.stream.purpose)) {
         if (!reasoningStartTsRef.current) reasoningStartTsRef.current = Date.now()
         streamStore.appendReasoning(event.stream?.delta ?? '')
@@ -1625,19 +1594,26 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         void refreshLiveState()
       } else if (event.kind === 'config_reloaded') {
         refreshModelList(targetClient)
-      } else if (event.kind === 'runtime_replay_complete') {
-        void refreshAll()
       }
     }
 
-    void refreshAll().then(async () => {
+    // Install the live subscriber before taking the snapshot. Its cursor
+    // covers committed events and draft sequences fence overlapping frames.
+    subscriptionId = crypto.randomUUID()
+    subscriptionRef.current = subscriptionId
+    void targetClient.request('runtime.subscribe', { sessionId, subscriptionId, fromNow: true }).then(async () => {
       if (cancelled) return
-      subscriptionId = crypto.randomUUID()
-      const cursor = readCursor(cursorKeyRef.current)
-      subscriptionRef.current = subscriptionId
-      await targetClient.request('runtime.subscribe', { sessionId, subscriptionId, afterCursor: cursor })
+      const cursor = await refreshSessionData(targetClient, sessionId)
+      if (cancelled) return
+      if (cursor !== undefined) eventCursor.current = cursor
+      const backlog = buffered ?? []
+      buffered = undefined
+      for (const event of backlog) eventHandler.current(event)
     }).catch((error: unknown) => {
-      if (!cancelled) setActionError(errorMessage(error))
+      if (!cancelled) {
+        buffered = undefined
+        setActionError(errorMessage(error))
+      }
     })
 
     return () => {
@@ -1842,7 +1818,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setLiveTools([])
       setEditingQueueExecId('')
       setQueueEditDraft('')
-      pendingClearLiveRef.current = false
+      finishingExecution.current = undefined
       streamStore.clear()
       setLatestExecutionId('')
       setSlashNotice('')
@@ -1904,10 +1880,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setWorking(true)
     setActionError('')
     setDraft('')
-    const attachmentNames = attachments.map((item) => item.name)
-    const identity = JSON.stringify([text, attachmentNames])
-    const baselineCount = history.filter((message) => message.role === 'user' && messageIdentity(message) === identity).length
-    setOptimistic((items) => [...items, { id: submissionId, role: 'user', text, baselineCount, sessionId: activeSessionId,
+    setOptimistic((items) => [...items, { id: submissionId, role: 'user', text, sessionId: activeSessionId,
       attachments: attachments.map(({ name, mediaType, data }) => ({ name, image: mediaType.startsWith('image/') ? `data:${mediaType};base64,${data}` : undefined })),
     }])
     try {
@@ -1999,7 +1972,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           id: retrySubmissionId,
           role: 'user',
           text: trimmed,
-          baselineCount: previousRetry.baselineCount,
           sessionId: targetSessionId,
           attachments: nextAttachments.map((item, index) => ({ ...historyAttachments[index], name: item.name })),
         }])
@@ -2034,7 +2006,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (runtimeHasPendingWork(currentRuntime)) throw new Error('The current task is still active. Wait for it to stop, then retry the edit.')
 
         streamingExecution.current = undefined
-        pendingClearLiveRef.current = false
+        finishingExecution.current = undefined
         streamStore.clear()
         subagentStreamBufRef.current.clear()
         if (subagentStreamRafRef.current !== null) {
@@ -2054,7 +2026,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       const preview = await client.request<{ removed: number; digest: string }>('session.rewindPreview', { sessionId: targetSessionId, turns })
       if (!preview.digest || preview.removed === 0) throw new Error('Nothing to rewind.')
       streamingExecution.current = undefined
-      pendingClearLiveRef.current = false
+      finishingExecution.current = undefined
       streamStore.clear()
       subagentStreamBufRef.current.clear()
       if (subagentStreamRafRef.current !== null) {
@@ -2064,21 +2036,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setLiveAgents([])
       setLiveTools([])
       setOptimistic([])
-      const attachmentNames = nextAttachments.map((item) => item.name)
-      const identity = JSON.stringify([trimmed, attachmentNames])
-      const userPositions = history.flatMap((message, index) => message.role === 'user' ? [index] : [])
-      const retainedHistory = preview.removed >= userPositions.length
-        ? []
-        : history.slice(0, userPositions[userPositions.length - preview.removed])
-      const baselineCount = retainedHistory.filter((message) => message.role === 'user' && messageIdentity(message) === identity).length
       const submissionId = crypto.randomUUID()
-      editResendRetry.current = { key: retryKey, id: submissionId, historyDigest: preview.digest, baselineCount }
+      editResendRetry.current = { key: retryKey, id: submissionId, historyDigest: preview.digest }
       submittedOptimisticId = submissionId
       setOptimistic([{
         id: submissionId,
         role: 'user',
         text: trimmed,
-        baselineCount,
         sessionId: targetSessionId,
         attachments: nextAttachments.map((item, index) => ({ ...historyAttachments[index], name: item.name })),
       }])
@@ -2580,15 +2544,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     })
     const cancelled = new Set(result.cancelledExecutionIds ?? [])
     const nextExecId = result.submission?.executionId || executionId
-    const identity = JSON.stringify([trimmed, []])
-    const baselineCount = history.filter((m) => m.role === 'user' && messageIdentity(m) === identity).length
     setOptimistic((items) => {
       const kept = items.filter((item) => !item.executionId || !cancelled.has(item.executionId))
       const found = kept.some((item) => item.executionId === executionId)
       if (found) {
-        return kept.map((item) => item.executionId === executionId ? { ...item, executionId: nextExecId, text: trimmed, baselineCount } : item)
+        return kept.map((item) => item.executionId === executionId ? { ...item, executionId: nextExecId, text: trimmed } : item)
       }
-      return [...kept, { id: nextExecId, role: 'user', text: trimmed, baselineCount, sessionId: activeSessionId, executionId: nextExecId }]
+      return [...kept, { id: nextExecId, role: 'user', text: trimmed, sessionId: activeSessionId, executionId: nextExecId }]
     })
     setEditingQueueExecId('')
     setQueueEditDraft('')
@@ -2630,7 +2592,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (!client || !target) return
     let targetMessages = history
     if (target.id !== activeSessionId) {
-      const raw = await loadHistory(client, target.id, has('session.historyPage'))
+      const { entries: raw } = await loadSessionView(client, target.id)
       targetMessages = timelineMessages(buildTimeline(raw))
     }
     const title = describeSession(target, targetMessages)

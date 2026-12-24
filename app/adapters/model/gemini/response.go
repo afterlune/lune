@@ -10,7 +10,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
-const maxStreamBytes = 16 << 20
+const maxStreamBytes = model.MaxStreamBytes
 
 type reply struct {
 	response *model.ModelResponse

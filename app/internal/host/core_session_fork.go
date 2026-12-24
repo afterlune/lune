@@ -39,8 +39,12 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 	if err != nil {
 		return Session{}, err
 	}
-	forked, err := c.createSession(ctx, saved.History, saved.Settings)
+	forked, err := c.prepareSession(saved.History, saved.Settings, nil)
 	if err != nil {
+		return Session{}, err
+	}
+	forked.Origins = saved.Origins
+	if _, err := c.persistNewSession(ctx, forked); err != nil {
 		return Session{}, err
 	}
 	lease, err := c.acquireSessionLock(forked.ID)
@@ -146,6 +150,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, err
 	}
+	forkedSession.Origins = saved.Origins
 	forkLease, err := c.acquireSessionLock(forkedSession.ID)
 	if err != nil {
 		return Session{}, err

@@ -389,16 +389,9 @@ test('manual reading survives a layout change and only reaching the bottom opts 
 test('new task arriving before history refresh keeps the completed answer visible', () => {
   const reading = new AnswerScroll()
   reading.target(1200, 25, 0)
-  assert.equal(reading.retain('Previous answer\n', '1-user'), true)
+  reading.commit('2-assistant')
   reading.nextSegment()
   assert.equal(reading.target(3200, undefined, 25), 25)
-  reading.reconcile([
-    { kind: 'message', role: 'assistant', id: '0-assistant', text: 'Previous answer' },
-    { kind: 'message', role: 'user', id: '1-user', text: 'Current question' },
-    { kind: 'message', role: 'assistant', id: '2-assistant', text: 'Previous answer' },
-    { kind: 'message', role: 'user', id: '3-user', text: 'Next task' },
-    { kind: 'message', role: 'assistant', id: '4-assistant', text: 'Previous answer' },
-  ])
   assert.equal(reading.anchor, '2-assistant')
   reading.commit('4-assistant')
   assert.equal(reading.anchor, '2-assistant')
@@ -419,4 +412,23 @@ test('a lead tool ends narration and releases the hold for the next answer', () 
   assert.equal(reading.target(3400, 1700, 1500), 1700)
   stream.clear()
   assert.equal(stream.getSnapshot().narration, '')
+})
+
+test('draft snapshot, duplicate delivery and sequence gaps converge by stream identity', () => {
+  const s = new StreamStore()
+  const draft = { executionId: 'exec', taskId: 'task', id: 'request:1', sequence: 2, text: 'AB' }
+  s.restore(draft)
+  assert.equal(s.frame(draft.id, 2, 'B'), true)
+  assert.equal(s.frame(draft.id, 4, 'D'), false)
+  assert.equal(s.getSnapshot().text, 'AB')
+  s.restore({ ...draft, sequence: 4, text: 'ABCD' })
+  assert.equal(s.frame(draft.id, 5, 'E'), true)
+  s.restore(draft)
+  assert.equal(s.getSnapshot().text, 'ABCDE')
+  assert.equal(s.frame('request:2', 1, 'new attempt'), true)
+  assert.equal(s.getSnapshot().text, 'new attempt')
+  s.dropCommitted(new Set(['request:1']))
+  assert.equal(s.getSnapshot().text, 'new attempt')
+  s.dropCommitted(new Set(['request:2']))
+  assert.equal(s.getSnapshot().text, '')
 })

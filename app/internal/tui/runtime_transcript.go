@@ -55,6 +55,10 @@ func (m *tuiModel) flushStreamTextEntry() {
 	if m.run.currentStreamText == "" {
 		return
 	}
+	id := m.run.streamID
+	if id == "" {
+		id = m.nextEntryID("asst")
+	}
 	text := tuiMarkdown.StripProposedPlan(m.run.currentStreamText)
 	m.run.resetStream()
 	if strings.TrimSpace(text) == "" {
@@ -62,7 +66,7 @@ func (m *tuiModel) flushStreamTextEntry() {
 	}
 	m.beginRoundIfNeeded()
 	m.entries = append(m.entries, TranscriptEntry{
-		ID:                 m.nextEntryID("asst"),
+		ID:                 id,
 		ExecutionID:        m.run.runningExecution,
 		Kind:               KindAssistant,
 		Text:               text,
@@ -102,12 +106,14 @@ func (m *tuiModel) finalizeSteeredSegment() {
 func (m *tuiModel) finalizeTurnOutput(proposedPlan string, fallbackResponse json.RawMessage, executionID string, showPlanReview ...bool) {
 	active := m.run.runningExecution == "" || m.run.runningExecution == executionID
 	text := ""
+	streamID := ""
 	segment := 0
 	if active {
 		m.flushReasoningEntry()
 		m.markRunningSubagentsAndToolsDone()
 		m.resetStreamReveal()
 		text = m.run.currentStreamText
+		streamID = m.run.streamID
 		m.run.resetStream()
 		m.view.invalidateLive()
 		segment = m.run.streamSegment
@@ -158,6 +164,9 @@ func (m *tuiModel) finalizeTurnOutput(proposedPlan string, fallbackResponse json
 
 	var turnDur time.Duration
 	finalOutputID := assistantOutputIDForSegment(executionID, segment)
+	if streamID != "" {
+		finalOutputID = streamID
+	}
 	if assistantIndex := m.assistantEntryIndexByID(executionID, finalOutputID); assistantIndex >= 0 {
 		turnDur = m.entries[assistantIndex].TurnDuration
 	} else if active && !m.run.taskStartedAt.IsZero() {
@@ -175,7 +184,7 @@ func (m *tuiModel) finalizeTurnOutput(proposedPlan string, fallbackResponse json
 		postPlanID := ""
 		if executionID != "" {
 			mainID = finalOutputID
-			if segment == 0 {
+			if segment == 0 && streamID == "" {
 				postPlanID = assistantPostPlanID(executionID)
 			} else {
 				postPlanID = mainID + "-after-plan"

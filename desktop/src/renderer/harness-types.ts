@@ -226,7 +226,7 @@ export interface RuntimeEvent {
   error?: string
   modelFailure?: ModelFailure
   tool?: { id?: string; invocationId?: string; agentId?: string; name?: string; arguments?: unknown; failed?: boolean; canceled?: boolean; duration?: number }
-  stream?: { type?: string; purpose?: string; delta?: string; toolName?: string; requestId?: string; requestAttempt?: number; liveTokensPerSecond?: number }
+  stream?: { streamId?: string; sequence?: number; type?: string; purpose?: string; delta?: string; toolName?: string; requestId?: string; requestAttempt?: number; liveTokensPerSecond?: number }
   agentId?: string
   agentName?: string
   agentRole?: string
@@ -411,10 +411,33 @@ export interface ToolCallItem {
   failed?: boolean
 }
 
+export interface ViewEntry {
+  id: string
+  executionId?: string
+  inputId?: string
+  streamId?: string
+  invocationId?: string
+  callEntryId?: string
+  narration?: boolean
+  item: unknown
+}
+
+export interface AnswerDraft {
+  id: string
+  taskId: string
+  executionId: string
+  sequence: number
+  text: string
+}
+
 export type TimelineEntry =
   | {
       kind: 'message'
       id: string
+      executionId?: string
+      inputId?: string
+      streamId?: string
+      narration?: boolean
       role: 'user' | 'assistant'
       text: string
       attachments?: HistoryAttachment[]
@@ -439,21 +462,12 @@ export interface HistoryMessage {
 }
 
 export interface OptimisticMessage extends HistoryMessage {
-  baselineCount: number
   sessionId: string
   executionId?: string
 }
 
 export function objectValue(value: unknown): JsonObject {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : {}
-}
-
-export function historyItems(history: unknown): unknown[] {
-  return Array.isArray(history)
-    ? history
-    : Array.isArray(objectValue(history).items)
-      ? objectValue(history).items as unknown[]
-      : []
 }
 
 export function safeImageURL(value: unknown): string | undefined {
@@ -531,12 +545,12 @@ function isHostInternalMessage(role: unknown, text: string): boolean {
   return trimmed.startsWith('[Lune runtime context]\n') || HOST_INTERNAL_USER_PROMPTS.has(trimmed)
 }
 
-export function buildTimeline(history: unknown): TimelineEntry[] {
+export function buildTimeline(history: ViewEntry[]): TimelineEntry[] {
   const entries: TimelineEntry[] = []
   const byCallId = new Map<string, ToolCallItem>()
 
-  for (const [index, raw] of historyItems(history).entries()) {
-    const item = objectValue(raw)
+  for (const entry of history) {
+    const item = objectValue(entry.item)
     if (item.type === 'message' && (item.role === 'user' || item.role === 'assistant')) {
       const parts = item.content ?? item.parts
       const attachments: HistoryAttachment[] = []
@@ -565,14 +579,15 @@ export function buildTimeline(history: unknown): TimelineEntry[] {
       if ((!text.trim() && !attachments.length) || isHostInternalMessage(item.role, text)) continue
       entries.push({
         kind: 'message',
-        id: `${index}-${String(item.role)}`,
+        id: entry.id,
+        executionId: entry.executionId, inputId: entry.inputId, streamId: entry.streamId, narration: entry.narration,
         role: item.role,
         text,
         attachments: attachments.length ? attachments : undefined,
       })
     } else if (item.type === 'reasoning') {
       const text = extractReasoningText(item)
-      if (text) entries.push({ kind: 'reasoning', id: `${index}-reasoning`, text })
+      if (text) entries.push({ kind: 'reasoning', id: entry.id, text })
     } else if ((item.type === 'function_call' || item.type === 'custom_tool_call') && typeof item.call_id === 'string') {
       const args = item.arguments ?? item.input
       const call: ToolCallItem = {
@@ -580,15 +595,15 @@ export function buildTimeline(history: unknown): TimelineEntry[] {
         name: String(item.name ?? 'Tool'),
         arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}, null, 2),
       }
-      byCallId.set(item.call_id, call)
+      byCallId.set(entry.id, call)
       const previous = entries.at(-1)
       if (previous?.kind === 'tool_round') {
         previous.calls.push(call)
       } else {
-        entries.push({ kind: 'tool_round', id: `${index}-tools`, calls: [call] })
+        entries.push({ kind: 'tool_round', id: entry.id, calls: [call] })
       }
     } else if ((item.type === 'function_call_output' || item.type === 'custom_tool_call_output') && typeof item.call_id === 'string') {
-      const call = byCallId.get(item.call_id)
+      const call = entry.callEntryId && byCallId.get(entry.callEntryId)
       if (call) {
         const text = contentText(item.output) || (typeof item.output === 'string' ? item.output : '[non-text output]')
         call.output = text

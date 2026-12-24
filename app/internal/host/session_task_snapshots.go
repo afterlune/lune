@@ -47,11 +47,14 @@ func (p taskProjection) read(ctx context.Context, id string) (RuntimeState, erro
 	if err != nil {
 		return RuntimeState{}, err
 	}
+	return projectQueue(state, queued), nil
+}
+func projectQueue(state TaskState, queued []storage.QueuedTurn) RuntimeState {
 	result := RuntimeState{Task: state}
 	for _, item := range queued {
 		result.Queue = append(result.Queue, QueuedTurnState{QueueID: item.QueueID, Position: item.Position, ExecutionID: item.ExecutionID, Status: item.Status, CreatedAt: item.CreatedAt})
 	}
-	return result, nil
+	return result
 }
 
 func (p taskProjection) list(ctx context.Context, workspace string) ([]SessionTaskSnapshot, error) {

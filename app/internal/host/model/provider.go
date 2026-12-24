@@ -8,6 +8,9 @@ import (
 	"errors"
 )
 
+// MaxStreamBytes bounds the retained stream preview and buffered model adapters.
+const MaxStreamBytes = 16 << 20
+
 // Provider sends one model request. The runtime owns conversation history and
 // tool execution; implementations translate this shared contract to a model
 // service's native request and response format.

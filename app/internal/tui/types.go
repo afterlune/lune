@@ -42,11 +42,13 @@ type QueuedItem struct {
 
 // TranscriptEntry represents a single visual block in the conversation transcript.
 type TranscriptEntry struct {
-	ID          string
-	ExecutionID string
-	Kind        EntryKind
-	Text        string
-	Timestamp   time.Time
+	StreamID         string
+	ToolInvocationID string
+	ID               string
+	ExecutionID      string
+	Kind             EntryKind
+	Text             string
+	Timestamp        time.Time
 
 	// Round grouping & turn duration fields
 	RoundExpanded      bool

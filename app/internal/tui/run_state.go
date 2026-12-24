@@ -62,6 +62,8 @@ type runState struct {
 	submissionsInFlight      int
 	pendingInjected          map[string]core.Event
 	streamSegment            int
+	streamID                 string
+	streamSequence           uint64
 	cancelingQueuedExecution string
 	discardInFlight          bool
 	compactInFlight          bool
@@ -271,6 +273,7 @@ func planProbeSuffix(text string) string {
 }
 
 func (r *runState) resetStream() {
+	r.streamID, r.streamSequence = "", 0
 	r.streamBuilder.Reset()
 	r.currentStreamText = ""
 	r.currentStreamVisible = false

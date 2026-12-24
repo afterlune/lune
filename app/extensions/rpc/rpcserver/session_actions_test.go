@@ -56,6 +56,27 @@ func TestDesktopSessionActions(t *testing.T) {
 		{"type": "message", "role": "user", "content": "Earlier searchable conversation"},
 	}}), &original)
 	id := original.ID
+	var paged sessionSummary
+	history := make([]map[string]string, 101)
+	for i := range history {
+		history[i] = map[string]string{"type": "message", "role": "user", "content": "identical"}
+	}
+	decodeResult(t, first.call(t, "session.create", map[string]any{"history": history}), &paged)
+	var firstPage, lastPage viewPage
+	decodeResult(t, first.call(t, "session.view", map[string]any{"sessionId": paged.ID}), &firstPage)
+	if firstPage.Done || firstPage.NextOffset != 100 || firstPage.State == nil || firstPage.State.Task.Status != core.TaskIdle || firstPage.Revision == "" {
+		t.Fatal("invalid first page")
+	}
+	decodeResult(t, first.call(t, "session.view", map[string]any{"sessionId": paged.ID, "offset": firstPage.NextOffset, "revision": firstPage.Revision}), &lastPage)
+	if !lastPage.Done || len(lastPage.Entries) != 1 || lastPage.Entries[0].ID == firstPage.Entries[0].ID {
+		t.Fatal("invalid second page")
+	}
+	if reply := first.call(t, "session.view", map[string]any{"sessionId": paged.ID, "offset": 1, "revision": "stale"}); reply.Error == nil {
+		t.Fatal("accepted stale revision")
+	}
+	if reply := first.call(t, "session.delete", map[string]any{"sessionId": paged.ID}); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
 	var source map[string]any
 	decodeResult(t, first.call(t, "session.setArchived", map[string]any{"sessionId": id, "archived": true}), &source)
 	var results []sessionSummary

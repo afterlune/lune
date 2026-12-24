@@ -227,7 +227,11 @@ func (s *Store) ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued QueuedT
 		return QueuedTurn{}, 0, nil, false, errors.New("session history changed; preview the edit again")
 	}
 
-	updated, err := tx.ExecContext(ctx, updateConversationSQL+` AND workspace=? AND data=?`, string(history), "null", "", "null", now.UnixNano(), queued.SessionID, workspace, originalData)
+	origins, err := storage.RetainedOrigins(savedSession[storage.FieldOrigins], savedHistory, history)
+	if err != nil {
+		return QueuedTurn{}, 0, nil, false, err
+	}
+	updated, err := tx.ExecContext(ctx, updateConversationSQL+` AND workspace=? AND data=?`, string(history), string(origins), "null", "", "null", now.UnixNano(), queued.SessionID, workspace, originalData)
 	if err != nil {
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("replace session history: %w", err)
 	}
@@ -541,7 +545,11 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 			modelContext = json.RawMessage("null")
 			contextKey = ""
 		}
-		result, err := tx.ExecContext(ctx, updateConversationSQL, string(history), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), sessionID)
+		origins, err := json.Marshal(turn.Origins)
+		if err != nil {
+			return 0, err
+		}
+		result, err := tx.ExecContext(ctx, updateConversationSQL, string(history), string(origins), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), sessionID)
 		if err != nil {
 			return 0, fmt.Errorf("persist completed conversation for session %q: %w", sessionID, err)
 		}

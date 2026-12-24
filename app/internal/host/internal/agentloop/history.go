@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func initialState(history, transcript, input *model.ResponseInput) (State, error) {
@@ -82,4 +83,17 @@ func ensureTranscript(state *State) {
 		return
 	}
 	state.Transcript = *model.NewResponseInputItems(state.History.Items...)
+}
+
+// recordOrigin indexes the transcript only. Never serialize host identity into a model request.
+func (s *State) recordOrigin(start, count int, input, invocation string) {
+	if count <= 0 {
+		return
+	}
+	origin := storage.Origin{Start: start, Count: count, ExecutionID: s.ExecutionID, InputID: input, InvocationID: invocation}
+	if input == "" {
+		origin.RequestID = s.LastRequest.ID
+		origin.Attempt = max(1, s.LastRequest.Attempt)
+	}
+	s.Origins = append(s.Origins, origin)
 }

@@ -86,6 +86,8 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.startTaskDiagnosis(raw)
 	case "diagnosis.get":
 		return c.getTaskDiagnosis(raw)
+	case "session.view":
+		return c.sessionView(raw)
 	case "session.historyPage":
 		return c.historyPage(raw)
 	case "session.search":
@@ -168,7 +170,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			"capabilities": []string{
 				"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
 				"turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.replaceHistory",
-				"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage",
+				"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
 				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
 				"permission.manage", "session.permission",
 				"review.workspace",
@@ -627,6 +629,7 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 		SessionID      string `json:"sessionId"`
 		SubscriptionID string `json:"subscriptionId"`
 		AfterCursor    int64  `json:"afterCursor"`
+		FromNow        bool   `json:"fromNow"`
 	}
 	if err := c.readParams(raw, &params); err != nil {
 		return nil, err
@@ -643,6 +646,16 @@ func (c *connection) subscribe(raw json.RawMessage) (any, *rpcError) {
 	runtime, err := c.server.core.OpenSessionRuntime(c.ctx, params.SessionID)
 	if err != nil {
 		return nil, applicationError(err)
+	}
+	if params.FromNow {
+		recent, err := runtime.RecentRuntimeEvents(c.ctx, 1)
+		if err != nil {
+			_ = runtime.Close(context.Background())
+			return nil, applicationError(err)
+		}
+		if len(recent) > 0 {
+			params.AfterCursor = recent[0].Cursor
+		}
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	events, err := runtime.SubscribeEventsWithReplayComplete(ctx, params.AfterCursor)

@@ -49,9 +49,12 @@ func (r checkpointReader) PendingToolApprovals(ctx context.Context, sessionID st
 	if err != nil {
 		return nil, err
 	}
+	return checkpointApprovals(cp), nil
+}
+func checkpointApprovals(cp agentloop.Checkpoint) []storedApproval {
 	state := &cp.State
 	if cp.Wait != agentloop.ToolApprovalContinuation || state.PendingApproval == nil {
-		return nil, nil
+		return nil
 	}
 	pa := state.PendingApproval
 	var grant *publictool.PathGrant
@@ -78,7 +81,7 @@ func (r checkpointReader) PendingToolApprovals(ctx context.Context, sessionID st
 		Reason:                      pa.Reason,
 		Fingerprint:                 pa.Fingerprint,
 		RequireExplicitConfirmation: pa.RequireExplicitConfirmation,
-	}}, nil
+	}}
 }
 
 // PendingExternalWaits returns all durable external wait suspensions recorded on
@@ -91,9 +94,12 @@ func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID st
 	if err != nil {
 		return nil, err
 	}
+	return checkpointWaits(cp), nil
+}
+func checkpointWaits(cp agentloop.Checkpoint) []storedExternalWait {
 	state := &cp.State
 	if cp.Wait != agentloop.ExternalWaitContinuation || state.PendingExternalWait == nil {
-		return nil, nil
+		return nil
 	}
 	w := *state.PendingExternalWait
 	if state.PendingExternalWait.ResumeAt != nil {
@@ -116,7 +122,7 @@ func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID st
 		CallID:       cp.WaitID(),
 		ExecutionID:  state.ExecutionID,
 		Wait:         w,
-	}}, nil
+	}}
 }
 
 func (r checkpointReader) CheckpointForSession(ctx context.Context, sessionID string) (agentloop.Checkpoint, error) {

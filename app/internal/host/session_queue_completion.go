@@ -98,6 +98,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 		Response:     outcome.Response,
 		ModelFailure: failure,
 		History:      outcome.History,
+		Origins:      outcome.Origins,
 		ModelContext: outcome.ModelContext,
 		ContextKey:   outcome.ContextKey,
 		Event:        mustMarshalEvent(event),
@@ -114,6 +115,9 @@ func (c *Core) publishQueuedStatus(queued storage.QueuedTurn, status TaskStatus)
 	c.mu.Lock()
 	c.tasks.recordQueued(queued, status)
 	c.mu.Unlock()
+	if hub := c.existingEventHub(queued.SessionID); hub != nil {
+		hub.clearAnswer(queued.ExecutionID)
+	}
 	c.notifyEventHub(queued.SessionID)
 }
 
@@ -128,6 +132,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 	if err != nil {
 		return err
 	}
+	outcome.Origins = saved.Origins
 	var conversation agentloop.ConversationState
 	if len(saved.AgentContext) != 0 {
 		if err := json.Unmarshal(saved.AgentContext, &conversation); err != nil {
@@ -145,11 +150,16 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 		return err
 	}
 	var users []model.InputItem
-	collect := func(input *model.ResponseInput) {
+	var additions []storage.Origin
+	collect := func(input *model.ResponseInput, id string) {
+		start := len(users)
 		for _, item := range responseHistoryItems(input) {
 			if msg, ok := item.(model.InputMessage); ok && msg.Role == model.RoleUser {
 				users = append(users, msg)
 			}
+		}
+		if len(users) > start {
+			additions = append(additions, storage.Origin{Start: start, Count: len(users) - start, ExecutionID: queued.ExecutionID, InputID: id})
 		}
 	}
 	if hasSessionHistory(request.Input) {
@@ -157,7 +167,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 		if err != nil {
 			return err
 		}
-		collect(input)
+		collect(input, queued.ExecutionID)
 	}
 	seen := map[string]bool{queued.ExecutionID: true}
 	for _, item := range request.Injected {
@@ -165,7 +175,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 			continue
 		}
 		seen[item.ExecutionID] = true
-		collect(&item.Input)
+		collect(&item.Input, item.ExecutionID)
 	}
 	if len(users) == 0 {
 		return nil
@@ -178,6 +188,16 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 			}
 		}
 		return json.Marshal(model.NewResponseInputItems(append(responseHistoryItems(&prefix), users...)...))
+	}
+	var prefix model.ResponseInput
+	if hasSessionHistory(saved.History) {
+		if err := json.Unmarshal(saved.History, &prefix); err != nil {
+			return err
+		}
+	}
+	for _, origin := range additions {
+		origin.Start += prefix.ItemCount()
+		outcome.Origins = append(outcome.Origins, origin)
 	}
 	outcome.History, err = extend(saved.History)
 	if err != nil {

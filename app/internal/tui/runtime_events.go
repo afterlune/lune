@@ -345,6 +345,9 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			}
 			if event.Stream.Delta != "" {
 				m.run.thinking = false
+				if !m.acceptTextFrame(event) {
+					return m, nil
+				}
 				prevLen := len(m.run.currentStreamText)
 				m.run.appendStreamDelta(event.Stream.Delta)
 				m.onStreamDelta(prevLen, false, time.Now())
@@ -421,7 +424,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		// Deduplicate if this tool call is already present in m.entries (e.g., from session history replay).
 		if callID != "" {
 			for i := len(m.entries) - 1; i >= 0; i-- {
-				if m.entries[i].Kind == KindTool && m.entries[i].ToolCallID == callID {
+				if m.entries[i].Kind == KindTool && m.entries[i].matchesTool(event) && m.entries[i].ToolCallID == callID {
 					m.entries[i].ToolName = event.Tool.Name
 					if cmdOverride != "" || hasToolSummaryArguments(event.Tool.Name, rawArgs, cmdText) {
 						m.entries[i].ToolCommand = cmdText
@@ -453,18 +456,19 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.flushStreamTextEntry()
 		m.run.thinking = false
 		entry := TranscriptEntry{
-			ID:             callID,
-			ExecutionID:    event.ExecutionID,
-			Kind:           KindTool,
-			ToolCallID:     callID,
-			ToolName:       event.Tool.Name,
-			Timestamp:      time.Now(),
-			ToolCommand:    cmdText,
-			ToolRawCommand: rawCmd,
-			ToolBackground: bg,
-			ToolRunning:    m.run.running,
-			ToolChanges:    changes,
-			ToolOutput:     outText,
+			ID:               callID,
+			ExecutionID:      event.ExecutionID,
+			Kind:             KindTool,
+			ToolInvocationID: event.Tool.InvocationID,
+			ToolCallID:       callID,
+			ToolName:         event.Tool.Name,
+			Timestamp:        time.Now(),
+			ToolCommand:      cmdText,
+			ToolRawCommand:   rawCmd,
+			ToolBackground:   bg,
+			ToolRunning:      m.run.running,
+			ToolChanges:      changes,
+			ToolOutput:       outText,
 		}
 		if entry.ToolRunning {
 			entry.ToolStartedAt = time.Now()
@@ -529,7 +533,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 		found := false
 		for i := len(m.entries) - 1; i >= 0; i-- {
-			if m.entries[i].Kind != KindTool || !((targetID != "" && m.entries[i].ToolCallID == targetID) || (targetID == "" && m.entries[i].ToolName == event.Tool.Name)) {
+			if m.entries[i].Kind != KindTool || !m.entries[i].matchesTool(event) || !((targetID != "" && m.entries[i].ToolCallID == targetID) || (targetID == "" && m.entries[i].ToolName == event.Tool.Name)) {
 				continue
 			}
 			m.entries[i].ToolName = event.Tool.Name
@@ -576,18 +580,19 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 			m.flushStreamTextEntry()
 			m.run.thinking = false
 			entry := TranscriptEntry{
-				ToolSkipped:    skipped,
-				ID:             targetID,
-				ExecutionID:    event.ExecutionID,
-				Kind:           KindTool,
-				ToolCallID:     targetID,
-				ToolName:       event.Tool.Name,
-				ToolCommand:    cmdText,
-				ToolRawCommand: rawCmd,
-				ToolBackground: bg,
-				ToolOutput:     outText,
-				ToolRunning:    event.Tool.Started,
-				Timestamp:      time.Now(),
+				ToolSkipped:      skipped,
+				ID:               targetID,
+				ExecutionID:      event.ExecutionID,
+				Kind:             KindTool,
+				ToolInvocationID: event.Tool.InvocationID,
+				ToolCallID:       targetID,
+				ToolName:         event.Tool.Name,
+				ToolCommand:      cmdText,
+				ToolRawCommand:   rawCmd,
+				ToolBackground:   bg,
+				ToolOutput:       outText,
+				ToolRunning:      event.Tool.Started,
+				Timestamp:        time.Now(),
 			}
 			entry.ToolChanges = changes
 			entry.ToolExitCode = event.CommandExitCode
@@ -627,7 +632,7 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		m.view.invalidateLive()
 		m.recordAgentToolFinished("lead", event.Tool.Name, errText)
 		for i := len(m.entries) - 1; i >= 0; i-- {
-			if m.entries[i].Kind == KindTool && (m.entries[i].ToolCallID == event.Tool.ID || (event.Tool.ID == "" && m.entries[i].ToolName == event.Tool.Name)) {
+			if m.entries[i].Kind == KindTool && m.entries[i].matchesTool(event) && (m.entries[i].ToolCallID == event.Tool.ID || (event.Tool.ID == "" && m.entries[i].ToolName == event.Tool.Name)) {
 				m.entries[i].ToolRunning = false
 				m.entries[i].ToolFailed = isFailed
 				m.entries[i].ToolStatus = event.CommandStatus
@@ -805,4 +810,41 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 
 func isUserFacingStreamPurpose(purpose string) bool {
 	return purpose == "" || purpose == string(core.UsagePurposeMain) || purpose == "subagent"
+}
+
+func (entry TranscriptEntry) matchesTool(event core.Event) bool {
+	if entry.ExecutionID != "" && event.ExecutionID != "" && entry.ExecutionID != event.ExecutionID {
+		return false
+	}
+	return entry.ToolInvocationID == "" || event.Tool.InvocationID == "" || entry.ToolInvocationID == event.Tool.InvocationID
+}
+
+// Sequence numbers are local to an attempt. A hole calls for a snapshot,
+// never concatenation of a suffix onto a different or incomplete reply.
+func (m *tuiModel) acceptTextFrame(event core.Event) bool {
+	stream := event.Stream
+	if stream.StreamID == "" || stream.Sequence == 0 {
+		return true
+	}
+	if !m.run.running || event.ExecutionID != m.run.runningExecution || (m.run.taskSnapshot.TaskID != "" && event.TaskID != "" && event.TaskID != m.run.taskSnapshot.TaskID) {
+		return false
+	}
+	if m.run.streamID != stream.StreamID {
+		m.resetStreamReveal()
+		m.run.resetStream()
+		m.run.streamID = stream.StreamID
+	}
+	if stream.Sequence <= m.run.streamSequence {
+		return false
+	}
+	if stream.Sequence != m.run.streamSequence+1 {
+		if m.runtime != nil {
+			if v, err := m.runtime.View(m.boundContext); err == nil {
+				m.applyDraft(v.Draft)
+			}
+		}
+		return false
+	}
+	m.run.streamSequence = stream.Sequence
+	return true
 }

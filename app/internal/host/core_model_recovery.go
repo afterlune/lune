@@ -38,10 +38,14 @@ func (c *Core) pendingModelRecovery(ctx context.Context, sessionID string) (Pend
 	if err != nil {
 		return PendingModelRecovery{}, false, err
 	}
+	recovery, ok := checkpointModelRecovery(cp)
+	return recovery, ok, nil
+}
+func checkpointModelRecovery(cp agentloop.Checkpoint) (PendingModelRecovery, bool) {
 	if cp.Wait == agentloop.ModelRecoveryContinuation && cp.State.ModelFailure != nil {
-		return PendingModelRecovery{RunID: cp.State.RunID, InvocationID: cp.WaitOwner, CallID: cp.WaitID(), ExecutionID: cp.State.ExecutionID, Failure: *cp.State.ModelFailure}, true, nil
+		return PendingModelRecovery{RunID: cp.State.RunID, InvocationID: cp.WaitOwner, CallID: cp.WaitID(), ExecutionID: cp.State.ExecutionID, Failure: *cp.State.ModelFailure}, true
 	}
-	return PendingModelRecovery{}, false, nil
+	return PendingModelRecovery{}, false
 }
 
 func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {

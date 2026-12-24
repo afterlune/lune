@@ -1,0 +1,202 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/afterlune/lune"
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
+	"github.com/afterlune/lune/app/internal/host/storage"
+)
+
+// SessionView is a read-only presentation of a single store revision. Session
+// carries metadata and the committed history. Entries also include any valid
+// in-progress checkpoint. Draft is transient and never part of model input.
+type SessionView struct {
+	Session  Session
+	State    RuntimeState
+	Pending  []PendingRequest
+	Entries  []TimelineEntry
+	Revision string
+	Cursor   int64
+	Draft    *AnswerDraft
+}
+
+// TimelineEntry preserves the original provider-neutral item and its host
+// identity. CallEntryID ties a tool result to a call even when a later turn
+// reuses the provider's call ID.
+type TimelineEntry struct {
+	ID           string          `json:"id"`
+	ExecutionID  string          `json:"executionId,omitempty"`
+	InputID      string          `json:"inputId,omitempty"`
+	StreamID     string          `json:"streamId,omitempty"`
+	InvocationID string          `json:"invocationId,omitempty"`
+	CallEntryID  string          `json:"callEntryId,omitempty"`
+	Narration    bool            `json:"narration,omitempty"`
+	Item         json.RawMessage `json:"item"`
+}
+
+// View takes no ownership of work and never schedules recovery.
+func (r *SessionRuntime) View(ctx context.Context) (SessionView, error) {
+	if r == nil || r.core == nil || ctx == nil {
+		return SessionView{}, errors.New("session runtime and context are required")
+	}
+	return r.core.readSession(ctx, r.sessionID, true)
+}
+
+func (c *Core) readSession(ctx context.Context, id string, timeline bool) (SessionView, error) {
+	var v SessionView
+	run := c.checkpoints.CheckpointID(id)
+	data, err := c.sessions.ReadView(ctx, id, c.workspace, run)
+	if err != nil {
+		return v, err
+	}
+	var cp agentloop.Checkpoint
+	if data.Checkpoint != nil {
+		cp, err = lune.DecodeCheckpoint[agentloop.State](run, *data.Checkpoint)
+		if err != nil {
+			return v, err
+		}
+	}
+	task, err := projectTask(ctx, id, data.Queue, c.StateForSession, func(context.Context, string) (taskCheckpoint, error) {
+		return taskCheckpoint{executionID: cp.State.ExecutionID, completed: cp.Completed}, nil
+	})
+	if err != nil {
+		return v, err
+	}
+	v.State = projectQueue(task, data.Queue)
+	v.Cursor = data.Cursor
+	v.Pending, err = c.projectPending(ctx, id, cp, data.Invocations, task.Status == TaskRunning)
+	if err != nil || !timeline {
+		return v, err
+	}
+	saved, err := c.decodeSession(ctx, data.Session)
+	if err != nil {
+		return v, err
+	}
+	v.Session = publicSession(saved)
+	raw, origins := saved.History, saved.Origins
+	if data.Checkpoint != nil && !cp.Completed && cp.State.ExecutionID == task.ExecutionID && (cp.State.Transcript.Items != nil || cp.State.Transcript.Text != nil) {
+		raw, err = json.Marshal(cp.State.Transcript)
+		if err != nil {
+			return v, err
+		}
+		origins = cp.State.Origins
+	}
+	v.Entries, v.Revision, err = projectTimeline(id, raw, origins)
+	if err != nil {
+		return v, err
+	}
+	if hub := c.existingEventHub(id); hub != nil && task.Status == TaskRunning {
+		v.Draft = hub.answer(task)
+		if v.Draft != nil {
+			for i := len(v.Entries) - 1; i >= 0; i-- {
+				if v.Entries[i].StreamID == v.Draft.ID {
+					v.Draft = nil
+					break
+				}
+			}
+		}
+	}
+	return v, nil
+}
+
+func streamIdentity(execution, request string, attempt int) string {
+	if execution == "" || request == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s:reply:%s:%d", execution, request, max(1, attempt))
+}
+
+// Timeline projects committed history without opening a runtime.
+func (s Session) Timeline() ([]TimelineEntry, error) {
+	entries, _, err := projectTimeline(s.ID, s.History, s.Origins)
+	return entries, err
+}
+func projectTimeline(session string, raw json.RawMessage, origins []storage.Origin) ([]TimelineEntry, string, error) {
+	var items []json.RawMessage
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &items); err != nil {
+			var text string
+			if err := json.Unmarshal(raw, &text); err != nil {
+				return nil, "", fmt.Errorf("decode timeline: %w", err)
+			}
+			item, _ := json.Marshal(map[string]string{"role": "user", "type": "message", "content": text})
+			items = []json.RawMessage{item}
+		}
+	}
+	hash := sha256.New()
+	hash.Write([]byte(session))
+	hash.Write(raw)
+	if err := json.NewEncoder(hash).Encode(origins); err != nil {
+		return nil, "", err
+	}
+	revision := hex.EncodeToString(hash.Sum(nil))
+	entries := make([]TimelineEntry, 0, len(items))
+	type callKey struct{ execution, id string }
+	calls := make(map[callKey]int)
+	var speakers []int
+	for i, item := range items {
+		var info struct {
+			Type, Role string
+			CallID     string `json:"call_id"`
+		}
+		if err := json.Unmarshal(item, &info); err != nil {
+			return nil, "", err
+		}
+		for len(origins) > 0 && origins[0].Start+origins[0].Count <= i {
+			origins = origins[1:]
+		}
+		var o storage.Origin
+		if len(origins) > 0 && origins[0].Start <= i {
+			o = origins[0]
+		}
+		entry := TimelineEntry{Item: item, ExecutionID: o.ExecutionID, InputID: o.InputID, InvocationID: o.InvocationID}
+		ordinal := i - o.Start
+		switch {
+		case o.InputID != "":
+			entry.ID = fmt.Sprintf("%s:input:%d", o.InputID, ordinal)
+		case o.InvocationID != "":
+			entry.ID = fmt.Sprintf("%s:result:%d", o.InvocationID, ordinal)
+		case o.RequestID != "":
+			entry.StreamID = streamIdentity(o.ExecutionID, o.RequestID, o.Attempt)
+			entry.ID = entry.StreamID
+			if ordinal != 0 || info.Type != "message" {
+				entry.ID = fmt.Sprintf("%s:%d", entry.StreamID, ordinal)
+			}
+		default:
+			// Imported history has no originating request. Keep its identity scoped
+			// to the session and occurrence without inventing execution ownership.
+			entry.ID = fmt.Sprintf("%s:history:%d:%x", session, i, sha256.Sum256(item))
+		}
+		switch info.Type {
+		case "message":
+			if info.Role == "user" {
+				speakers = nil
+				clear(calls)
+			}
+			if info.Role == "assistant" && o.InvocationID == "" {
+				speakers = append(speakers, i)
+			}
+		case "function_call", "custom_tool_call":
+			for _, j := range speakers {
+				if entries[j].ExecutionID == o.ExecutionID {
+					entries[j].Narration = true
+				}
+			}
+			speakers = nil
+			calls[callKey{o.ExecutionID, info.CallID}] = i
+		case "function_call_output", "custom_tool_call_output":
+			if j, ok := calls[callKey{o.ExecutionID, info.CallID}]; ok {
+				entry.CallEntryID = entries[j].ID
+				entries[j].InvocationID = o.InvocationID
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries, revision, nil
+}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.
@@ -22,6 +23,7 @@ type runOutcome struct {
 	Status         TaskStatus
 	Response       json.RawMessage
 	History        json.RawMessage
+	Origins        []storage.Origin
 	ModelContext   json.RawMessage
 	ContextKey     string
 	AgentContext   json.RawMessage
@@ -104,6 +106,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 	outcome := runOutcome{Status: status, Err: err, Approvals: approvals, ExternalWaits: externalWaits, BudgetReason: budgetReasonFromError(err)}
 	if final, ok := taskRuntime.LastState(); ok {
 		outcome.extensions = final.Extensions
+		outcome.Origins = final.Origins
 	}
 	transcript := taskRuntime.SessionHistory()
 	if transcript == nil {
@@ -151,7 +154,7 @@ func completedOutcome(state agentloop.State) (runOutcome, error) {
 		}
 		status = TaskCompleted
 	}
-	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: state.ModelContextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
+	outcome := runOutcome{Status: status, Response: response, History: history, Origins: state.Origins, ModelContext: modelContext, ContextKey: state.ModelContextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
 	if state.TaskError != "" {
 		outcome.Err = errors.New(state.TaskError)
 	}

@@ -259,30 +259,33 @@ func (c *Core) pendingToolRecoveries(ctx context.Context, sessionID string) ([]T
 	if err != nil || !found || pendingState.ExecutionID == "" {
 		return nil, err
 	}
-	return c.executionRecoveries(ctx, sessionID, pendingState.ExecutionID, "")
+	return c.executionRecoveries(ctx, sessionID, pendingState.ExecutionID, "", false)
 }
 
 // Inspect the entire delegation tree before re-entering any tool. A running
 // delegate with a durable link can be joined, but its writes still need an
 // explicit decision if their receipts are missing.
-func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, agentID string) ([]ToolRecoveryRequest, error) {
+func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, agentID string, takeover bool) ([]ToolRecoveryRequest, error) {
 	invocations, err := c.invocations.PendingToolInvocations(ctx, sessionID, executionID)
 	if err != nil {
 		return nil, err
 	}
+	return c.projectRecoveries(ctx, sessionID, agentID, invocations, takeover)
+}
+func (c *Core) projectRecoveries(ctx context.Context, sessionID, agentID string, invocations []storage.ToolInvocation, takeover bool) ([]ToolRecoveryRequest, error) {
 	requests := make([]ToolRecoveryRequest, 0, len(invocations))
 	for _, record := range invocations {
 		if link, err := c.runningChild(ctx, record); err != nil {
 			return nil, err
 		} else if link != nil {
-			childRequests, err := c.executionRecoveries(ctx, link.SessionID, link.ExecutionID, link.AgentID)
+			childRequests, err := c.executionRecoveries(ctx, link.SessionID, link.ExecutionID, link.AgentID, takeover)
 			if err != nil {
 				return nil, err
 			}
 			requests = append(requests, childRequests...)
 			continue
 		}
-		if record.Status == storage.ToolInvocationRunning {
+		if takeover && record.Status == storage.ToolInvocationRunning {
 			if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 				return nil, err
 			}
@@ -301,7 +304,7 @@ func (c *Core) executionRecoveries(ctx context.Context, sessionID, executionID, 
 }
 
 func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskState TaskState) error {
-	requests, err := c.executionRecoveries(ctx, sessionID, taskState.ExecutionID, "")
+	requests, err := c.executionRecoveries(ctx, sessionID, taskState.ExecutionID, "", true)
 	if err != nil || len(requests) == 0 {
 		return err
 	}

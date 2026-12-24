@@ -102,7 +102,12 @@ func (s *Store) PendingToolInvocations(ctx context.Context, sessionID, execution
 	if s == nil || s.db == nil {
 		return nil, errors.New("session store is not open")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
+	return pendingInvocations(ctx, s.db, sessionID, executionID)
+}
+func pendingInvocations(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, sessionID, executionID string) ([]ToolInvocation, error) {
+	rows, err := db.QueryContext(ctx, `SELECT run_id, invocation_id, session_id, execution_id, agent_id, call_id, name, arguments, status, output, updated_at
 		FROM tool_invocations WHERE session_id = ? AND execution_id = ? AND status IN (?, ?) ORDER BY updated_at, run_id, invocation_id`,
 		sessionID, executionID, ToolInvocationRunning, ToolInvocationUnknown)
 	if err != nil {

@@ -56,10 +56,12 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		return a.failTask(state, err)
 	}
 	state.History = modelruntime.PruneHistoryBeforeLatestCompaction(*model.NewResponseInputItems(history...))
+	start := len(state.Transcript.Items)
 	state.Transcript, err = appendTranscriptOutput(state.Transcript, response.Output)
 	if err != nil {
 		return a.failTask(state, err)
 	}
+	state.recordOrigin(start, len(state.Transcript.Items)-start, "", "")
 	if response.ProviderContext != nil {
 		publicResponse := *response
 		publicResponse.ProviderContext = nil

@@ -91,6 +91,26 @@ func TestUnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution(t *testing.T)
 	}}}); err != nil {
 		t.Fatalf("create pending checkpoint: %v", err)
 	}
+	inspect, err := client.OpenSessionRuntimeReadOnly(t.Context(), saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		snapshot, err := inspect.View(t.Context())
+		if err != nil || len(snapshot.Pending) != 2 {
+			t.Fatalf("inspection %v, pending=%d", err, len(snapshot.Pending))
+		}
+		if _, err := inspect.PendingRequests(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		record, err := client.invocations.GetToolInvocationForSession(t.Context(), saved.ID, invocationID)
+		if err != nil || record.Status != storage.ToolInvocationRunning {
+			t.Fatal("read changed receipt", err, record.Status)
+		}
+	}
+	if err := inspect.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	runtime, err := client.OpenSessionRuntime(context.Background(), saved.ID)
 	if err != nil {
 		t.Fatal(err)

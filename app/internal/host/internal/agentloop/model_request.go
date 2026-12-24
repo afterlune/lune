@@ -234,6 +234,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		var emit func(model.ModelStreamEvent) error
 		if a.options.StreamObserverFor != nil || a.options.StreamObserver != nil {
 			emit = func(event model.ModelStreamEvent) error {
+				state.LastRequest.Attempt = max(1, event.RequestAttempt)
 				event.RequestID = requestID
 				event.Purpose = string(usagePurpose)
 				if a.options.StreamObserverFor != nil {

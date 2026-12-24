@@ -43,6 +43,10 @@ func (c *Core) createLinkedSession(ctx context.Context, history json.RawMessage,
 	if err != nil {
 		return Session{}, err
 	}
+	return c.persistNewSession(ctx, saved)
+}
+
+func (c *Core) persistNewSession(ctx context.Context, saved Session) (Session, error) {
 	snapshot, err := sessionSnapshot(saved)
 	if err != nil {
 		return Session{}, err

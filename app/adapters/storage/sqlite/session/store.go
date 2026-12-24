@@ -16,6 +16,7 @@ var ErrNotFound = storage.ErrNotFound
 
 const updateConversationSQL = `UPDATE sessions SET data = CAST(json_set(CAST(data AS TEXT),
     '$.` + storage.FieldHistory + `', json(?),
+    '$.` + storage.FieldOrigins + `', json(?),
     '$.` + storage.FieldModelContext + `', json(?),
     '$.` + storage.FieldModelContextKey + `', ?,
     '$.` + storage.FieldAgentContext + `', json(?)) AS BLOB),
@@ -222,7 +223,24 @@ func (s *Store) UpdateConversation(ctx context.Context, id, workspace string, hi
 	if len(modelContext) == 0 {
 		modelContext = json.RawMessage("null")
 	}
-	result, err := s.db.ExecContext(ctx, updateConversationSQL+` AND workspace=?`, string(history), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), id, workspace)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var saved []byte
+	if err := tx.QueryRowContext(ctx, "SELECT data FROM sessions WHERE id=? AND workspace=?", id, workspace).Scan(&saved); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(saved, &fields); err != nil {
+		return err
+	}
+	origins, err := storage.RetainedOrigins(fields[storage.FieldOrigins], fields[storage.FieldHistory], history)
+	if err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, updateConversationSQL+` AND workspace=?`, string(history), string(origins), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), id, workspace)
 	if err != nil {
 		return fmt.Errorf("persist conversation for session %q: %w", id, err)
 	}
@@ -233,7 +251,7 @@ func (s *Store) UpdateConversation(ctx context.Context, id, workspace string, hi
 	if updated == 0 {
 		return fmt.Errorf("session %q does not exist in workspace", id)
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) Latest(ctx context.Context, workspace string) (*Snapshot, error) {

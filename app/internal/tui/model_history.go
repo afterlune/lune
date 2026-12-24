@@ -2,11 +2,11 @@ package tui
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/assistanttext"
+	core "github.com/afterlune/lune/app/internal/host"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	tuiMarkdown "github.com/afterlune/lune/app/internal/tui/markdown"
@@ -14,16 +14,15 @@ import (
 
 // transcriptFromHistory restores conversation transcript entries from stored JSON history.
 func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
-	if len(history) == 0 || string(history) == "null" {
-		return nil
-	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(history, &items); err != nil {
-		return nil
-	}
+	items, _ := (core.Session{History: history}).Timeline()
+	return transcriptEntries(items)
+}
+
+func transcriptEntries(items []core.TimelineEntry) []TranscriptEntry {
 	var entries []TranscriptEntry
 	commands := make(map[string]string)
-	for i, item := range items {
+	for _, origin := range items {
+		item := origin.Item
 		var value struct {
 			Status    string          `json:"status"`
 			Type      string          `json:"type"`
@@ -52,7 +51,8 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 				appendSegment := func(suffix string, kind EntryKind, body string) {
 					if strings.TrimSpace(body) != "" {
 						entries = append(entries, TranscriptEntry{
-							ID: fmt.Sprintf("hist-%d-%s", i, suffix), Kind: kind,
+							ID: origin.ID + "-" + suffix, ExecutionID: origin.ExecutionID, StreamID: origin.StreamID,
+							AssistantNarration: origin.Narration, Kind: kind,
 							Text: body, Timestamp: time.Now(),
 						})
 					}
@@ -75,10 +75,11 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 				text = tuiMarkdown.CleanProposedPlanTags(text)
 			}
 			entries = append(entries, TranscriptEntry{
-				ID:        fmt.Sprintf("hist-%d", i),
-				Kind:      kind,
-				Text:      text,
-				Timestamp: time.Now(),
+				ID: origin.ID, ExecutionID: origin.ExecutionID, StreamID: origin.StreamID,
+				AssistantNarration: origin.Narration,
+				Kind:               kind,
+				Text:               text,
+				Timestamp:          time.Now(),
 			})
 		case "function_call", "custom_tool_call":
 			if strings.EqualFold(value.Name, "select_tool_category") {
@@ -93,7 +94,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 			}
 			callID := value.CallID
 			if callID == "" {
-				callID = fmt.Sprintf("hist-tool-%d", i)
+				callID = origin.ID
 			}
 			rawCmd := ""
 			if isCommandToolName(value.Name) {
@@ -102,7 +103,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 				}
 			}
 			entries = append(entries, TranscriptEntry{
-				ID:             fmt.Sprintf("hist-tool-%d", i),
+				ID: origin.ID, ExecutionID: origin.ExecutionID, ToolInvocationID: origin.InvocationID,
 				Kind:           KindTool,
 				ToolCallID:     callID,
 				ToolName:       value.Name,
@@ -119,7 +120,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 				if entry.Kind != KindTool {
 					continue
 				}
-				if value.CallID != "" && entry.ToolCallID != value.CallID || value.CallID == "" && entry.ToolOutput != "" {
+				if origin.CallEntryID == "" || entry.ID != origin.CallEntryID {
 					continue
 				}
 				if value.Status == publicmodel.ToolCallSkipped {
@@ -132,28 +133,7 @@ func transcriptFromHistory(history json.RawMessage) []TranscriptEntry {
 			}
 		}
 	}
-	markHistoricalNarrations(entries)
 	return entries
-}
-
-// markHistoricalNarrations flags assistant messages that precede a tool call in the same
-// turn so resumed sessions collapse mid-turn commentary inside the execution round.
-func markHistoricalNarrations(entries []TranscriptEntry) {
-	hasFollowingTool := false
-	for i := len(entries) - 1; i >= 0; i-- {
-		switch entries[i].Kind {
-		case KindTool:
-			hasFollowingTool = true
-		case KindAssistant:
-			if hasFollowingTool {
-				entries[i].AssistantNarration = true
-			}
-		case KindReasoning:
-			// Reasoning stays in the same execution segment.
-		default:
-			hasFollowingTool = false
-		}
-	}
 }
 
 func applyHistoricalToolOutput(entry *TranscriptEntry, outText string, commands map[string]string) {

@@ -22,7 +22,7 @@ const allowedRuntimeMethods = new Set([
   'workspace.info', 'workspace.listDirectory', 'workspace.readFile',
   'review.start', 'review.get',
   'diagnosis.start', 'diagnosis.get',
-  'session.create', 'session.get', 'session.history', 'session.historyPage', 'session.list', 'session.search',
+  'session.create', 'session.get', 'session.view', 'session.history', 'session.historyPage', 'session.list', 'session.search',
   'session.setSettings', 'session.setTitle', 'session.setArchived', 'session.delete', 'session.fork', 'session.rebind',
   'session.rewindPreview', 'session.rewind', 'session.compact',
   'turn.replaceHistory',

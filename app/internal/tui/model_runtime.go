@@ -38,19 +38,7 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 			_ = rt.Close(context.Background())
 		}
 	}()
-	cursor, err := resumeEventCursor(ctx, rt)
-	if err != nil {
-		return fmt.Errorf("read session event cursor: %w", err)
-	}
-	saved, err := m.client.GetSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	state, err := rt.State(ctx)
-	if err != nil {
-		return err
-	}
-	pending, err := rt.PendingRequests(ctx)
+	snapshot, err := rt.View(ctx)
 	if err != nil {
 		return err
 	}
@@ -67,27 +55,33 @@ func (m *tuiModel) bindSessionRuntime(ctx context.Context, sessionID string) err
 		}
 	}
 	m.resetSessionState()
-	m.run.lastEventCursor = cursor
-	m.run.resumedExecution = state.Task.ExecutionID
 	m.runtime = rt
 	keepRuntime = true
 	m.sessionID = sessionID
 	m.currentModel = m.client.ModelForSession(ctx, sessionID)
-	m.loadSessionSnapshot(saved)
-	m.restoreRuntimeSnapshot(state)
-	m.applyPendingRequests(pending)
+	m.applySessionView(snapshot)
 	m.updateLayout()
 	return nil
 }
 
-// Capture the cursor before reading the snapshot so a concurrent completion
-// is either represented by the snapshot or still delivered by the stream.
-func resumeEventCursor(ctx context.Context, runtime *core.SessionRuntime) (int64, error) {
-	events, err := runtime.RecentRuntimeEvents(ctx, 1)
-	if err != nil || len(events) == 0 {
-		return 0, err
+func (m *tuiModel) applySessionView(snapshot core.SessionView) {
+	m.run.lastEventCursor = snapshot.Cursor
+	m.run.resumedExecution = snapshot.State.Task.ExecutionID
+	m.loadTimeline(snapshot.Session, snapshot.Entries)
+	m.restoreRuntimeSnapshot(snapshot.State)
+	m.applyPendingRequests(snapshot.Pending)
+	m.applyDraft(snapshot.Draft)
+}
+
+func (m *tuiModel) applyDraft(draft *core.AnswerDraft) {
+	if draft == nil || draft.ExecutionID != m.run.runningExecution || (m.run.streamID == draft.ID && m.run.streamSequence >= draft.Sequence) {
+		return
 	}
-	return events[0].Cursor, nil
+	m.resetStreamReveal()
+	m.run.resetStream()
+	m.run.streamID, m.run.streamSequence = draft.ID, draft.Sequence
+	m.run.appendStreamDelta(draft.Text)
+	m.view.invalidateLive()
 }
 
 // beginSessionRestore freezes footer metrics and transcript rebuilds until the

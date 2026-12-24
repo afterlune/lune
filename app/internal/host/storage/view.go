@@ -1,0 +1,65 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+)
+
+// Origin ties a consecutive range of transcript items to the input, request
+// or invocation that produced it. The range locates items, it is not their ID.
+type Origin struct {
+	Start        int    `json:"start"`
+	Count        int    `json:"count"`
+	ExecutionID  string `json:"executionId"`
+	InputID      string `json:"inputId,omitempty"`
+	RequestID    string `json:"requestId,omitempty"`
+	Attempt      int    `json:"attempt,omitempty"`
+	InvocationID string `json:"invocationId,omitempty"`
+}
+
+// RetainedOrigins keeps only the unchanged prefix on a user-initiated edit.
+// Imported items need not have a runtime origin.
+func RetainedOrigins(raw, previous, next json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return json.RawMessage("null"), nil
+	}
+	if bytes.Equal(previous, next) {
+		return raw, nil
+	}
+	var origins []Origin
+	if err := json.Unmarshal(raw, &origins); err != nil {
+		return nil, err
+	}
+	var oldItems, newItems []json.RawMessage
+	if json.Unmarshal(previous, &oldItems) != nil || json.Unmarshal(next, &newItems) != nil {
+		return json.RawMessage("null"), nil
+	}
+	n := 0
+	for n < len(oldItems) && n < len(newItems) && bytes.Equal(oldItems[n], newItems[n]) {
+		n++
+	}
+	keep := origins[:0]
+	for _, o := range origins {
+		if o.Start >= n {
+			break
+		}
+		o.Count = min(o.Count, n-o.Start)
+		keep = append(keep, o)
+	}
+	return json.Marshal(keep)
+}
+
+// ViewData is one consistent store read. A terminal receipt fences any
+// checkpoint awaiting cleanup. No provider calls or recovery run in this read.
+type ViewData struct {
+	Session     Snapshot
+	Queue       []QueuedTurn
+	Checkpoint  *Checkpoint
+	Invocations []ToolInvocation
+	Cursor      int64
+}
+
+type ViewReader interface {
+	ReadView(ctx context.Context, id, workspace, runID string) (ViewData, error)
+}

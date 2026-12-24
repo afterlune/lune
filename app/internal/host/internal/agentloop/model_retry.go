@@ -71,7 +71,11 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		var response *model.ModelResponse
 		var err error
 		if streaming, ok := requester.(StreamingRequester); ok && emit != nil {
-			response, err = streaming.StreamResponse(attemptCtx, request, func(event model.ModelStreamEvent) error { streamStarted = true; return emit(event) })
+			response, err = streaming.StreamResponse(attemptCtx, request, func(event model.ModelStreamEvent) error {
+				streamStarted = true
+				event.RequestAttempt = attempt
+				return emit(event)
+			})
 		} else {
 			response, err = requester.CreateResponse(attemptCtx, request)
 		}

@@ -3,8 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type sessionEventHub struct {
@@ -14,6 +17,8 @@ type sessionEventHub struct {
 	nextID   uint64
 	closed   bool
 	drainErr error
+	draft    AnswerDraft
+	text     strings.Builder
 }
 
 type eventSubscriber struct {
@@ -83,6 +88,24 @@ func (h *sessionEventHub) publishLive(event Event) {
 	defer h.mu.Unlock()
 	if h.closed {
 		return
+	}
+	if stream := event.Stream; stream != nil && (event.AgentID == "" || event.AgentID == "lead") && (stream.Purpose == "" || stream.Purpose == "main") && stream.RequestID != "" && event.ExecutionID != "" {
+		copy := *stream
+		copy.StreamID = streamIdentity(event.ExecutionID, copy.RequestID, copy.RequestAttempt)
+		if h.draft.ID != copy.StreamID {
+			h.text.Reset()
+			h.draft = AnswerDraft{ID: copy.StreamID, ExecutionID: event.ExecutionID, TaskID: event.TaskID}
+		}
+		if (copy.Type == "text_delta" || copy.Type == "") && copy.Delta != "" {
+			h.draft.Sequence++
+			copy.Sequence = h.draft.Sequence
+			if !h.draft.Truncated && h.text.Len()+len(copy.Delta) <= model.MaxStreamBytes {
+				h.text.WriteString(copy.Delta)
+			} else {
+				h.draft.Truncated = true
+			}
+		}
+		event.Stream = &copy
 	}
 	for _, subscriber := range h.live {
 		select {
@@ -219,4 +242,37 @@ func cloneApproval(request ApprovalRequest) ApprovalRequest {
 		request.PathGrant = &grant
 	}
 	return request
+}
+
+// AnswerDraft is the live main reply through Sequence inclusive. A subscriber
+// may discard duplicate frames or read View again after a sequence gap.
+type AnswerDraft struct {
+	Truncated   bool   `json:"truncated,omitempty"`
+	ID          string `json:"id"`
+	ExecutionID string `json:"executionId"`
+	TaskID      string `json:"taskId"`
+	Sequence    uint64 `json:"sequence"`
+	Text        string `json:"text"`
+}
+
+func (h *sessionEventHub) answer(task TaskState) *AnswerDraft {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.draft.ExecutionID != task.ExecutionID || h.draft.TaskID != task.TaskID || h.draft.Sequence == 0 {
+		return nil
+	}
+	draft := h.draft
+	draft.Text = h.text.String()
+	if draft.Truncated {
+		draft.Text += "\n[Live preview truncated]\n"
+	}
+	return &draft
+}
+func (h *sessionEventHub) clearAnswer(executionID string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.draft.ExecutionID == executionID {
+		h.draft = AnswerDraft{}
+		h.text.Reset()
+	}
 }

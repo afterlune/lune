@@ -72,7 +72,7 @@ application bootstrap.
 | `model.list` | none | configured model profiles |
 | `runtime.state` | `sessionId` | task, queue, and goal state |
 | `runtime.pending` | `sessionId` | pending approvals and interaction requests |
-| `runtime.subscribe` | `sessionId`, `subscriptionId`, `afterCursor` | subscription ID |
+| `runtime.subscribe` | `sessionId`, `subscriptionId`, `afterCursor` or `fromNow` | subscription ID |
 | `runtime.unsubscribe` | `subscriptionId` | whether it was removed |
 | `turn.submit` | `sessionId`, `submissionId`, `input`, optional `mode`, `model`, `maxToolRounds`, `execution` | accepted or queued turn |
 | `turn.replaceHistory` | `sessionId`, `turns`, `historyDigest`, `submissionId`, `input`, and optional `turn.submit` fields | atomically replaces recent user turns and queues the replacement; stale history leaves the transcript unchanged, and retries return the original acceptance |
@@ -128,6 +128,7 @@ clients can ignore it and newer clients can keep using the base methods.
 | `task.diagnose` | `diagnosis.start` snapshots task state, pending requests, recent durable events, bounded command logs, and recent user/assistant messages before starting an independent read-only model session. Its source IDs, original execution ID, and evidence digest are committed with the queued turn. `diagnosis.get` can take only `sessionId`, returns the original execution's durable report even after follow-up turns, and recomputes evidence freshness while marking deleted sources stale. |
 | `turn.implementPlan` | `turn.implementPlan` takes `sessionId`, `sourceExecutionId`, and optional `mode` (`same_context` or `new_context`), starting an approved plan under the server's active permission mode and returning `sessionId` and `submission`. |
 | `turn.attachments` | `turn.submit` accepts `attachments` with `name`, `mediaType`, and standard base64 `data`. For these requests `input` is a string. |
+| `session.view` | Read the session, state, pending interactions, cursor, optional draft and first timeline page. Pass the returned `revision` and `nextOffset` as `offset` for subsequent pages until `done`. Restart on a changed revision. |
 | `session.historyPage` | `session.historyPage` takes `sessionId` and optional `offset` and `digest`. Returns `items`, `nextOffset`, `done`, and `digest`. Copy the digest into subsequent requests and restart if the history changes. |
 | `goal.manage` | `goal.get`, `goal.create` (`objective`, optional `tokenBudget`, `noInteractiveDecisions`), `goal.pause`, `goal.resume` (optional `noInteractiveDecisions`), `goal.edit` (`objective`), `goal.setBudget` (`tokenBudget`), and `goal.clear` manage persistent cross-turn session goals. |
 | `question.draft` | `question.saveDraft` takes `sessionId`, `wait`, and either structured `draft` or arbitrary JSON `payload` to persist uncommitted clarification form state without resuming execution. |
@@ -220,3 +221,12 @@ Each frontend can own a separate session while sharing one Core. Frontends that
 intentionally use the same `sessionId` also share its history and event stream;
 clients should keep their session IDs distinct when they need independent
 conversations.
+
+### Joining a live session
+
+Subscribe with `fromNow: true` before loading `session.view`. Buffer notifications until the view is installed.
+Skip durable events through the first page's cursor. For main reply text, apply only consecutive
+`sequence` values for the same `streamId`, starting after the draft's sequence. Reload the view on a gap.
+A draft is local to the running process. A truncated draft is a preview. Timeline entries with the
+same stream identity supersede it. Use `inputId` for submitted messages and `callEntryId` for tool results.
+The revision covers the timeline, independently of the live draft and the digest used for history edits.

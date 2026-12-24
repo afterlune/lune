@@ -109,6 +109,7 @@ type TurnCompletion struct {
 	SessionID, QueueID, ExecutionID string
 	Status                          string
 	Response, History, ModelContext json.RawMessage
+	Origins                         []Origin
 	ContextKey                      string
 	Event, AgentContext             json.RawMessage
 	ModelFailure                    json.RawMessage
@@ -216,6 +217,7 @@ type SessionStore interface {
 // SessionData owns session content, metadata and usage. Delete releases all
 // session-owned rows including tool receipts, replies and token reservations.
 type SessionData interface {
+	ViewReader
 	Close() error
 	UsageStore
 	Create(ctx context.Context, snapshot Snapshot) error

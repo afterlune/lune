@@ -532,6 +532,7 @@ func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutp
 	}
 	transcriptOnly := output.TranscriptOnly
 	output.TranscriptOnly = nil
+	start := len(state.Transcript.Items)
 	state.Transcript.Items = append(state.Transcript.Items, output)
 	if output.Status == model.ToolCallSkipped {
 		output.Status = ""
@@ -542,6 +543,7 @@ func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutp
 			Role: model.RoleAssistant, Content: model.NewMessageContentParts(transcriptOnly...),
 		})
 	}
+	state.recordOrigin(start, len(state.Transcript.Items)-start, "", toolInvocationID(state, state.PendingIndex, state.PendingCalls[state.PendingIndex]))
 	state.PendingIndex++
 	return state
 }

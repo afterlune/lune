@@ -249,6 +249,10 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 			return m, m.reconnectRuntimeEventStream()
 		}
 		m.run.streamReconnects = 0
+		m.applyDraft(msg.draft)
+		if msg.draft != nil {
+			m.refreshViewportContent()
+		}
 		cmds := []tea.Cmd{nextRuntimeEvent(m.sessionID, msg.generation, msg.events)}
 		if m.run.restoringSession {
 			cmds = append(cmds, restoreWatchdogCmd(m.run.restoreGeneration))

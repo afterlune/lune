@@ -12,6 +12,7 @@ import (
 )
 
 type runtimeStreamReadyMsg struct {
+	draft      *core.AnswerDraft
 	sessionID  string
 	generation uint64
 	events     <-chan core.Event
@@ -154,7 +155,14 @@ func (m *tuiModel) startRuntimeEventSubscription(subscribeNow bool) tea.Cmd {
 				}
 			}
 		}()
-		return runtimeStreamReadyMsg{sessionID: sessionID, generation: generation, events: buffered}
+		// Register first. The draft covers any frames missed between binding
+		// the session and installing the subscriber. Sequence numbers fence overlap.
+		view, err := runtime.View(ctx)
+		if err != nil {
+			cancel()
+			return runtimeStreamReadyMsg{sessionID: sessionID, generation: generation, err: err}
+		}
+		return runtimeStreamReadyMsg{sessionID: sessionID, generation: generation, events: buffered, draft: view.Draft}
 	}
 	if !subscribeNow {
 		return streamCmd

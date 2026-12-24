@@ -1,20 +1,15 @@
-import type { TimelineEntry } from './harness-types'
-
 // "live" points at the current segment only. Once committed, use its history
 // identity so resizing and subsequent automatic turns keep the same first row.
 export class AnswerScroll {
   anchor = 'live'
   held = false
   manual = false
-  // The next task may start before session.history returns the previous reply.
-  private pending?: { text: string; baseline: string }
   private pageOffset = -1
 
   reset(): void {
     this.anchor = 'live'
     this.held = false
     this.manual = false
-    this.pending = undefined
     this.pageOffset = -1
   }
 
@@ -34,23 +29,6 @@ export class AnswerScroll {
     if (this.anchor !== 'live') return
     this.anchor = id
     if (!id) this.held = false
-  }
-
-  retain(text: string, baseline: string): boolean {
-    if (!text || !this.held || this.anchor !== 'live') return false
-    this.anchor = 'pending'
-    this.pending = { text: text.trim(), baseline }
-    return true
-  }
-
-  reconcile(entries: TimelineEntry[]): void {
-    if (!this.pending) return
-    const { text, baseline } = this.pending
-    const start = baseline ? entries.findIndex(e => e.id === baseline) : -1
-    const reply = entries.find((e, i) => i > start && e.kind === 'message' && e.role === 'assistant' && e.text.trim() === text)
-    this.anchor = reply?.id ?? 'live'
-    this.held = Boolean(reply)
-    this.pending = undefined
   }
 
   firstRow(scroller: HTMLElement): number | undefined {

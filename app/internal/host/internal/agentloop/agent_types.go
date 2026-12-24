@@ -11,6 +11,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 	"github.com/afterlune/lune/app/internal/host/observe"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
@@ -212,6 +213,7 @@ type ExternalWaitState struct {
 }
 
 type ContextState struct {
+	Origins                  []storage.Origin          `json:"origins,omitempty"`
 	ProjectInstructionsReady bool                      `json:"project_instructions_ready,omitempty"`
 	ProjectInstructions      []ProjectInstruction      `json:"project_instructions,omitempty"`
 	ContextWindow            int64                     `json:"context_window,omitempty"`
@@ -232,6 +234,7 @@ type ContextState struct {
 
 // TaskOptions configures one user task. A zero tool-round limit is unlimited.
 type TaskOptions struct {
+	Origins         []storage.Origin
 	ModelContextKey string
 	Conversation    ConversationState
 	ExecutionID     string

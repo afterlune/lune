@@ -12,7 +12,7 @@ import (
 	wire "github.com/afterlune/lune/app/internal/host/model/transport"
 )
 
-const maxStreamBytes = 16 << 20
+const maxStreamBytes = model.MaxStreamBytes
 
 type streamToolCall struct {
 	index   int

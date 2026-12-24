@@ -118,6 +118,9 @@ type ContextCompactionDetails struct {
 }
 
 type ModelStreamEvent struct {
+	StreamID string `json:"streamId,omitempty"`
+	Sequence uint64 `json:"sequence,omitempty"`
+
 	LiveTokensPerSecond float64 `json:"liveTokensPerSecond,omitempty"`
 	RequestAttempt      int     `json:"requestAttempt,omitempty"`
 	RequestID           string  `json:"requestId,omitempty"`

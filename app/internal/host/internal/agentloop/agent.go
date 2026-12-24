@@ -86,6 +86,8 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 		state.ExecutionID = runID
 	}
 	state.InvocationScope = state.ExecutionID
+	state.Origins = slices.Clone(taskOptions.Origins)
+	state.recordOrigin(len(state.Transcript.Items)-len(inputItems), len(inputItems), state.ExecutionID, "")
 	state.AgentID = a.options.ID
 	state.AgentName = a.options.Name
 	state.Provider = a.options.Provider

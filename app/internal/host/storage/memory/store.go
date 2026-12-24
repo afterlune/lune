@@ -247,6 +247,11 @@ func (s *SessionStore) UpdateConversation(_ context.Context, id, workspace strin
 		if !json.Valid(history) {
 			return errors.New("history must be valid JSON")
 		}
+		origins, err := storage.RetainedOrigins(m[storage.FieldOrigins], m[storage.FieldHistory], history)
+		if err != nil {
+			return err
+		}
+		m[storage.FieldOrigins] = origins
 		m[storage.FieldHistory] = cloneRaw(history)
 		if len(modelContext) > 0 && json.Valid(modelContext) {
 			m[storage.FieldModelContext] = cloneRaw(modelContext)
@@ -836,6 +841,11 @@ func (s *SessionStore) ReplaceHistoryAndEnqueueTurn(_ context.Context, queued st
 		return storage.QueuedTurn{}, 0, nil, false, errors.New("session history changed; preview the edit again")
 	}
 	now := time.Now()
+	origins, err := storage.RetainedOrigins(m[storage.FieldOrigins], savedHistory, history)
+	if err != nil {
+		return storage.QueuedTurn{}, 0, nil, false, err
+	}
+	m[storage.FieldOrigins] = origins
 	m[storage.FieldHistory] = cloneRaw(history)
 	m[storage.FieldModelContext] = json.RawMessage("null")
 	m[storage.FieldModelContextKey] = json.RawMessage(`""`)
@@ -1097,6 +1107,11 @@ func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.Turn
 		if err != nil {
 			return 0, err
 		}
+		origins, err := json.Marshal(turn.Origins)
+		if err != nil {
+			return 0, err
+		}
+		m[storage.FieldOrigins] = origins
 		m[storage.FieldHistory] = cloneRaw(history)
 		m[storage.FieldModelContext] = cloneRaw(modelContext)
 		m[storage.FieldModelContextKey] = keyRaw
@@ -1362,10 +1377,15 @@ func (s *SessionStore) GetToolInvocationForSession(_ context.Context, sessionID,
 func (s *SessionStore) PendingToolInvocations(_ context.Context, sessionID, executionID string) ([]storage.ToolInvocation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.pendingInvocationsLocked(sessionID, executionID), nil
+}
+func (s *SessionStore) pendingInvocationsLocked(sessionID, executionID string) []storage.ToolInvocation {
 	var out []storage.ToolInvocation
 	for _, inv := range s.invocations {
 		if inv.SessionID == sessionID && (executionID == "" || inv.ExecutionID == executionID) &&
 			(inv.Status == storage.ToolInvocationRunning || inv.Status == storage.ToolInvocationUnknown) {
+			inv.Arguments = cloneRaw(inv.Arguments)
+			inv.Output = cloneRaw(inv.Output)
 			out = append(out, inv)
 		}
 	}
@@ -1378,7 +1398,7 @@ func (s *SessionStore) PendingToolInvocations(_ context.Context, sessionID, exec
 		}
 		return out[i].InvocationID < out[j].InvocationID
 	})
-	return out, nil
+	return out
 }
 
 func (s *SessionStore) MarkToolInvocationUnknown(_ context.Context, runID, invocationID string) error {

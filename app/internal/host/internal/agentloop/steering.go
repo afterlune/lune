@@ -24,6 +24,7 @@ func appendSteeringInputs(state State, inputs []SteeringInput) (State, error) {
 		if err != nil {
 			return state, fmt.Errorf("decode steering input %q: %w", input.ExecutionID, err)
 		}
+		state.recordOrigin(len(state.Transcript.Items)+len(items), len(messageItems), input.ExecutionID, "")
 		items = append(items, messageItems...)
 	}
 	state.ReadStreak = readStreak{}

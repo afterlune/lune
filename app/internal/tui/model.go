@@ -144,13 +144,12 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 	m.boundContext, m.boundCancel = context.WithCancel(context.Background())
 	m.ensureAgentMetrics("lead")
 	if runtime != nil {
-		if cursor, err := resumeEventCursor(context.Background(), runtime); err == nil {
-			m.run.lastEventCursor = cursor
+		if snapshot, err := runtime.View(context.Background()); err == nil {
+			m.applySessionView(snapshot)
 		} else {
 			m.beginSessionRestore()
 		}
-	}
-	if client != nil && sessionID != "" {
+	} else if client != nil && sessionID != "" {
 		if saved, err := client.GetSession(context.Background(), sessionID); err == nil {
 			m.loadSessionSnapshot(saved)
 		}
@@ -159,11 +158,6 @@ func newTUIModel(client *core.Core, runtime *core.SessionRuntime, sessionID stri
 		m.refreshMainContextWindow()
 	}
 	m.applyThemeStyles()
-	if runtime != nil {
-		m.restoreRuntimeState(context.Background())
-		m.run.resumedExecution = m.run.runningExecution
-		m.checkPendingState(context.Background())
-	}
 	return m
 }
 
@@ -191,6 +185,12 @@ func (m *tuiModel) nextEntryID(prefix string) string {
 
 // loadSessionSnapshot restores the session-owned transcript, prompt history, and usage state.
 func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
+	timeline, _ := saved.Timeline()
+	m.loadTimeline(saved, timeline)
+}
+
+func (m *tuiModel) loadTimeline(saved core.Session, timeline []core.TimelineEntry) {
+	entries := transcriptEntries(timeline)
 	m.permissionMode, m.planPermission = settings.PermissionPresets(saved.Settings)
 	m.pendingPlanPermission = ""
 	if saved.Settings.PermissionMode != "" {
@@ -199,7 +199,7 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	m.pendingPermission = ""
 	m.sessionTitle = saved.Title
 	if strings.TrimSpace(m.sessionTitle) == "" {
-		m.sessionTitle = deriveSessionTitleFromEntries(transcriptFromHistory(saved.History))
+		m.sessionTitle = deriveSessionTitleFromEntries(entries)
 	}
 	m.currentModelProfile = saved.Settings.ModelProfile
 	if strings.TrimSpace(m.currentModelProfile) == "" {
@@ -232,11 +232,16 @@ func (m *tuiModel) loadSessionSnapshot(saved core.Session) {
 	if m.usage.contextWindow <= 0 {
 		m.usage.setContextWindow(m.modelProfileContextWindow(m.activeProfile()))
 	}
-	m.restoreTranscript(saved)
+	m.restoreEntries(saved, entries)
 }
 
 func (m *tuiModel) restoreTranscript(saved core.Session) {
-	m.entries = transcriptFromHistory(saved.History)
+	timeline, _ := saved.Timeline()
+	m.restoreEntries(saved, transcriptEntries(timeline))
+}
+
+func (m *tuiModel) restoreEntries(saved core.Session, entries []TranscriptEntry) {
+	m.entries = entries
 	if m.entries == nil {
 		m.entries = []TranscriptEntry{}
 	}

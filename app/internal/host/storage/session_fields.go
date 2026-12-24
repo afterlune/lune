@@ -15,6 +15,7 @@ const (
 	FieldWorkspaceIdentity = "workspace_identity"
 	FieldAnalysis          = "analysis"
 	FieldHistory           = "history"
+	FieldOrigins           = "history_origins"
 	FieldModelContext      = "model_context"
 	FieldModelContextKey   = "model_context_key"
 	FieldAgentContext      = "agent_context"

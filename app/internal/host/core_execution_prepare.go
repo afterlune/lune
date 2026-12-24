@@ -195,6 +195,7 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 			return taskRunSetup{}, fmt.Errorf("decode agent context: %w", err)
 		}
 	}
+	taskOptions.Origins = saved.Origins
 	var transcript *publicmodel.ResponseInput
 	if len(saved.History) > 0 && string(saved.History) != "null" {
 		var decoded publicmodel.ResponseInput
