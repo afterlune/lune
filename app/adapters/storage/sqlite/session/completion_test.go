@@ -448,3 +448,84 @@ func TestCompletionQueueWriteFailureRollsBackDocumentAndReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAdmissionEncodingFailurePublishesNothing(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			data := json.RawMessage("{}")
+			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "ws", Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			q := storage.QueuedTurn{SessionID: "s", QueueID: "q", ExecutionID: "e", Request: data}
+			_, _, _, _, err := s.EnqueueTurnIdempotent(ctx, q, data, "token", []byte("digest"), func(storage.QueuedTurn) ([]byte, error) { return nil, errors.New("reject") })
+			if err == nil {
+				t.Fatal("missing failure")
+			}
+			if rows, e := s.QueuedTurns(ctx, "s"); e != nil || len(rows) != 0 {
+				t.Fatal("published failed admission", rows, e)
+			}
+			if n, e := s.LatestRuntimeEventCursor(ctx, "s"); e != nil || n != 0 {
+				t.Fatal(n, e)
+			}
+		})
+	}
+}
+
+func TestExecutionProjectionContract(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			turn := seedCompletion(t, s)
+			claim := func() {
+				t.Helper()
+				if _, ok, err := s.ClaimNextQueuedTurn(ctx, "s"); err != nil || !ok {
+					t.Fatal(ok, err)
+				}
+			}
+			claim()
+			if _, err := s.PauseQueuedTurn(ctx, "s", "q", "e", "", turn.Event, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.SetQueuedTurnWithEvent(ctx, "s", "q", "queued", turn.Event, turn.Event); err != nil {
+				t.Fatal(err)
+			}
+			claim()
+			turn.Document = &storage.DocumentMutation{Namespace: "goal", Key: "g", Mutate: func(*storage.Document) (*storage.Document, error) { return nil, storage.ErrDocumentConflict }}
+			if _, err := s.CompleteQueuedTurn(ctx, turn); !errors.Is(err, storage.ErrDocumentConflict) {
+				t.Fatal(err)
+			}
+			turn.Document = nil
+			if _, err := s.CompleteQueuedTurn(ctx, turn); err != nil {
+				t.Fatal(err)
+			}
+			records, err := s.ExecutionRecords(ctx, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(records) != 6 {
+				t.Fatalf("wrong number of commits: %+v", records)
+			}
+			for i, want := range []string{"queued", "active", "paused", "queued", "active", "completed"} {
+				if i >= len(records) {
+					t.Fatal("missing record", want)
+				}
+				projection, err := storage.ProjectExecutions(records[:i+1])
+				if err != nil || projection["e"] != want {
+					t.Fatal(projection, err)
+				}
+			}
+			if _, err := storage.ProjectExecutions(append(records, records[0])); err == nil {
+				t.Fatal("out-of-order replay")
+			}
+			if _, err := s.Delete(ctx, "s", "ws"); err != nil {
+				t.Fatal(err)
+			}
+			if records, err := s.ExecutionRecords(ctx, "s"); err != nil || len(records) != 0 {
+				t.Fatal(records, err)
+			}
+		})
+	}
+}

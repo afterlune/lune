@@ -173,6 +173,9 @@ func (s *Store) Delete(ctx context.Context, id, workspace string) (bool, error) 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ?`, id); err != nil {
 		return false, fmt.Errorf("delete queued turns for session %q: %w", id, err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_log WHERE session_id=?`, id); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runtime_events WHERE session_id = ?`, id); err != nil {
 		return false, fmt.Errorf("delete runtime events for session %q: %w", id, err)
 	}

@@ -203,6 +203,7 @@ type DocumentStore interface {
 // Latest and list queries exclude managed child snapshots (a non-null
 // delegation field). Get still resolves them by ID for the queue owner.
 type SessionStore interface {
+	ExecutionRecords(ctx context.Context, sessionID string) ([]ExecutionRecord, error)
 	SessionData
 	CheckpointStore
 	TurnStore

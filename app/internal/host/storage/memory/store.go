@@ -44,6 +44,7 @@ type SessionStore struct {
 	docReceipts map[receiptKey]bool
 	resume      map[resumeKey]*resumeEntry
 	queue       map[string][]storage.QueuedTurn
+	records     map[string][]storage.ExecutionRecord
 	submissions map[submissionKey]submissionEntry
 	events      map[string][]storage.RuntimeEvent
 	eventSeq    int64
@@ -63,6 +64,7 @@ func NewSessionStore() *SessionStore {
 		docReceipts: make(map[receiptKey]bool),
 		resume:      make(map[resumeKey]*resumeEntry),
 		queue:       make(map[string][]storage.QueuedTurn),
+		records:     make(map[string][]storage.ExecutionRecord),
 		submissions: make(map[submissionKey]submissionEntry),
 		events:      make(map[string][]storage.RuntimeEvent),
 		budgets:     make(map[string]*budgetEntry),
@@ -187,6 +189,7 @@ func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, er
 	}
 	delete(s.sessions, id)
 	delete(s.queue, id)
+	delete(s.records, id)
 	delete(s.events, id)
 	for k := range s.docs {
 		if k.sessionID == id {
@@ -487,6 +490,7 @@ func (s *SessionStore) ForkPausedTask(ctx context.Context, f storage.PausedFork)
 		modelFailure = cloneRaw(result.ModelFailure)
 		budgetReason = result.BudgetReason
 	}
+	s.recordLocked(forkSessionID, forkExecutionID, storage.QueuedTurnPaused, now)
 	s.queue[forkSessionID] = append(s.queue[forkSessionID], storage.QueuedTurn{
 		SessionID: forkSessionID, QueueID: forkQueueID, Position: 0, ExecutionID: forkExecutionID,
 		Request: cloneRaw(request), Status: storage.QueuedTurnPaused, CreatedAt: now, UpdatedAt: now,
@@ -636,27 +640,57 @@ func (s *SessionStore) HasResumeInput(_ context.Context, sessionID, runID, invoc
 	return ok, nil
 }
 
-func (s *SessionStore) enqueueLocked(queued storage.QueuedTurn, event json.RawMessage) (storage.QueuedTurn, int64) {
-	now := time.Now()
-	list := s.queue[queued.SessionID]
-	var maxPos int64
-	for _, q := range list {
-		if q.Position > maxPos {
-			maxPos = q.Position
+func (s *SessionStore) ExecutionRecords(ctx context.Context, id string) ([]storage.ExecutionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]storage.ExecutionRecord(nil), s.records[id]...), ctx.Err()
+}
+func (s *SessionStore) recordLocked(id, exec, status string, at time.Time) {
+	s.records[id] = append(s.records[id], storage.ExecutionRecord{Sequence: int64(len(s.records[id])) + 1, ExecutionID: exec, Status: status, At: at})
+}
+func (s *SessionStore) transitionLocked(q *storage.QueuedTurn, status string, at time.Time) {
+	if q.Status != status {
+		s.recordLocked(q.SessionID, q.ExecutionID, status, at)
+	}
+	q.Status, q.UpdatedAt = status, at
+}
+func (s *SessionStore) prepareLocked(q storage.QueuedTurn) storage.QueuedTurn {
+	list := s.queue[q.SessionID]
+	if q.Position < 0 {
+		q.Position = -1
+		for _, other := range list {
+			q.Position = min(q.Position, other.Position-1)
+		}
+	} else {
+		q.Position = 1
+		for _, other := range list {
+			q.Position = max(q.Position, other.Position+1)
 		}
 	}
-	queued.Position = maxPos + 1
-	if queued.Status == "" {
-		queued.Status = storage.QueuedTurnQueued
+	if q.Status == "" {
+		q.Status = storage.QueuedTurnQueued
 	}
-	queued.CreatedAt, queued.UpdatedAt = now, now
-	queued.Request = cloneRaw(queued.Request)
-	s.queue[queued.SessionID] = append(list, queued)
-	var cursor int64
+	q.CreatedAt = time.Now()
+	q.UpdatedAt = q.CreatedAt
+	q.Request = cloneRaw(q.Request)
+	return q
+}
+func (s *SessionStore) publishLocked(q storage.QueuedTurn, event json.RawMessage) int64 {
+	if q.Position < 0 {
+		s.queue[q.SessionID] = append([]storage.QueuedTurn{q}, s.queue[q.SessionID]...)
+	} else {
+		s.queue[q.SessionID] = append(s.queue[q.SessionID], q)
+	}
+
+	s.recordLocked(q.SessionID, q.ExecutionID, q.Status, q.UpdatedAt)
 	if len(event) > 0 {
-		cursor = s.appendEventLocked(queued.SessionID, event, now)
+		return s.appendEventLocked(q.SessionID, event, q.UpdatedAt)
 	}
-	return queued, cursor
+	return 0
+}
+func (s *SessionStore) enqueueLocked(queued storage.QueuedTurn, event json.RawMessage) (storage.QueuedTurn, int64) {
+	q := s.prepareLocked(queued)
+	return q, s.publishLocked(q, event)
 }
 
 func (s *SessionStore) EnqueueTurn(_ context.Context, queued storage.QueuedTurn, event json.RawMessage) (storage.QueuedTurn, int64, error) {
@@ -712,30 +746,38 @@ func (s *SessionStore) EnqueueTurnIdempotentWithAnalysis(_ context.Context, queu
 		}
 		return storage.QueuedTurn{}, 0, cloneBytes(existing.result), true, nil
 	}
-	if len(analysis) > 0 && json.Valid(analysis) {
-		if sn, ok := s.sessions[queued.SessionID]; ok {
-			var m map[string]any
-			if json.Unmarshal(sn.Data, &m) == nil {
-				var a any
-				if json.Unmarshal(analysis, &a) == nil {
-					m[storage.FieldAnalysis] = a
-					if b, err := json.Marshal(m); err == nil {
-						sn.Data = b
-						s.sessions[queued.SessionID] = sn
-					}
-				}
-			}
-		}
+	q := s.prepareLocked(queued)
+	if encodeResult == nil {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("missing result encoder")
 	}
-	q, c := s.enqueueLocked(queued, event)
-	var encoded []byte
-	if encodeResult != nil {
-		var err error
-		encoded, err = encodeResult(q)
+	encoded, err := encodeResult(q)
+	if err != nil {
+		return storage.QueuedTurn{}, 0, nil, false, err
+	}
+	if !json.Valid(encoded) {
+		return storage.QueuedTurn{}, 0, nil, false, errors.New("submission result encoder returned invalid JSON")
+	}
+	if len(analysis) > 0 {
+		sn, ok := s.sessions[queued.SessionID]
+		if !ok {
+			return storage.QueuedTurn{}, 0, nil, false, storage.ErrNotFound
+		}
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(sn.Data, &m); err != nil {
+			return storage.QueuedTurn{}, 0, nil, false, err
+		}
+		if m == nil {
+			m = make(map[string]json.RawMessage)
+		}
+		m[storage.FieldAnalysis] = analysis
+		sn.Data, err = json.Marshal(m)
 		if err != nil {
 			return storage.QueuedTurn{}, 0, nil, false, err
 		}
+		sn.UpdatedAt = q.UpdatedAt
+		s.sessions[queued.SessionID] = sn
 	}
+	c := s.publishLocked(q, event)
 	s.submissions[sk] = submissionEntry{digest: cloneBytes(digest), result: cloneBytes(encoded)}
 	return q, c, cloneBytes(encoded), false, nil
 }
@@ -817,8 +859,7 @@ func (s *SessionStore) ReplaceHistoryAndEnqueueTurn(_ context.Context, queued st
 	sn.Data = encoded
 	sn.UpdatedAt = now
 	s.sessions[queued.SessionID] = sn
-	s.queue[queued.SessionID] = append(s.queue[queued.SessionID], queued)
-	cursor := s.appendEventLocked(queued.SessionID, event, now)
+	cursor := s.publishLocked(queued, event)
 	s.submissions[sk] = submissionEntry{digest: cloneBytes(submissionDigest), result: cloneBytes(result)}
 	return queued, cursor, cloneBytes(result), false, nil
 }
@@ -834,8 +875,7 @@ func (s *SessionStore) ClaimNextQueuedTurn(_ context.Context, sessionID string) 
 	}
 	for i := range list {
 		if list[i].Status == storage.QueuedTurnQueued {
-			list[i].Status = storage.QueuedTurnActive
-			list[i].UpdatedAt = time.Now()
+			s.transitionLocked(&list[i], storage.QueuedTurnActive, time.Now())
 			cp := list[i]
 			cp.Request = cloneRaw(cp.Request)
 			return cp, true, nil
@@ -877,8 +917,7 @@ func (s *SessionStore) SetQueuedTurnStatus(_ context.Context, sessionID, queueID
 			if status == storage.QueuedTurnQueued || status == storage.QueuedTurnActive {
 				delete(s.turnResults, commandKey{sessionID, list[i].ExecutionID})
 			}
-			list[i].Status = status
-			list[i].UpdatedAt = time.Now()
+			s.transitionLocked(&list[i], status, time.Now())
 			return nil
 		}
 	}
@@ -895,7 +934,7 @@ func (s *SessionStore) SetQueuedTurnWithEvent(_ context.Context, sessionID, queu
 			if status == storage.QueuedTurnQueued || status == storage.QueuedTurnActive {
 				delete(s.turnResults, commandKey{sessionID, list[i].ExecutionID})
 			}
-			list[i].Status = status
+			s.transitionLocked(&list[i], status, now)
 			if len(request) > 0 {
 				list[i].Request = cloneRaw(request)
 			}
@@ -923,8 +962,7 @@ func (s *SessionStore) PauseQueuedTurn(ctx context.Context, sessionID, queueID, 
 			continue
 		}
 		now := time.Now()
-		list[i].Status = storage.QueuedTurnPaused
-		list[i].UpdatedAt = now
+		s.transitionLocked(&list[i], storage.QueuedTurnPaused, now)
 		s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: storage.QueuedTurnPaused, ModelFailure: cloneRaw(modelFailure), BudgetReason: budgetReason, UpdatedAt: now})
 		return s.appendEventLocked(sessionID, event, now), nil
 	}
@@ -1085,8 +1123,7 @@ func (s *SessionStore) SetQueuedTurnStatusWithEvent(_ context.Context, sessionID
 	now := time.Now()
 	for i := range s.queue[sessionID] {
 		if s.queue[sessionID][i].QueueID == queueID {
-			s.queue[sessionID][i].Status = status
-			s.queue[sessionID][i].UpdatedAt = now
+			s.transitionLocked(&s.queue[sessionID][i], status, now)
 		}
 	}
 	if len(event) > 0 {
@@ -1414,6 +1451,7 @@ func (s *SessionStore) saveTurnResultLocked(result storage.TurnResult) {
 	if !storage.IsTerminal(result.Status) {
 		return
 	}
+	s.recordLocked(result.SessionID, result.ExecutionID, result.Status, result.UpdatedAt)
 	for k, inv := range s.invocations {
 		if inv.SessionID == result.SessionID && inv.ExecutionID == result.ExecutionID {
 			delete(s.invocations, k)

@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 19
+const currentSchemaVersion = 20
 
 func openReadOnly(path string) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
@@ -138,6 +138,24 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		)`,
 		`CREATE INDEX IF NOT EXISTS queued_turn_inputs_session_status_position
 			ON queued_turn_inputs(session_id, status, position)`,
+		// Capture every admission (including a fork or follow-up) and status
+		// change in the same statement, even for a crash takeover without an event.
+		`CREATE TABLE IF NOT EXISTS execution_log (
+		    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		    session_id TEXT NOT NULL, execution_id TEXT NOT NULL,
+		    status TEXT NOT NULL, created_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS execution_by_session ON execution_log(session_id,seq)`,
+		`CREATE INDEX IF NOT EXISTS execution_by_id ON execution_log(session_id,execution_id,seq)`,
+		`CREATE TRIGGER IF NOT EXISTS log_admission AFTER INSERT ON queued_turn_inputs BEGIN
+		    INSERT INTO execution_log(session_id,execution_id,status,created_at)
+		    VALUES(new.session_id,new.execution_id,new.status,new.updated_at);
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS log_transition AFTER UPDATE OF status ON queued_turn_inputs
+		WHEN old.status <> new.status BEGIN
+		    INSERT INTO execution_log(session_id,execution_id,status,created_at)
+		    VALUES(new.session_id,new.execution_id,new.status,new.updated_at);
+		END`,
 		`CREATE TABLE IF NOT EXISTS runtime_events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,

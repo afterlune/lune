@@ -32,6 +32,10 @@ func upsertTurnResultTx(ctx context.Context, tx *sql.Tx, result TurnResult) erro
 	if !storage.IsTerminal(result.Status) {
 		return nil
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO execution_log(session_id,execution_id,status,created_at) VALUES(?,?,?,?)`,
+		sessionID, executionID, result.Status, result.UpdatedAt.UnixNano()); err != nil {
+		return fmt.Errorf("record terminal execution: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=? AND execution_id=?", sessionID, executionID); err != nil {
 		return fmt.Errorf("release tool invocations: %w", err)
 	}
