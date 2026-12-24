@@ -44,32 +44,20 @@ func (t publicToolAdapter) Run(ctx context.Context, arguments json.RawMessage) R
 	result := t.inner.Run(ctx, arguments)
 	out := Result{Output: result.Output, Err: result.Err, Details: result.Details}
 	if result.ModelOutput != nil {
-		var converted publicmodel.ToolOutput
-		if err := publicToolJSONRoundTrip(result.ModelOutput, &converted); err != nil {
-			return Result{Err: fmt.Errorf("decode host tool output: %w", err)}
+		converted, err := modelruntime.CloneToolOutput(*result.ModelOutput)
+		if err != nil {
+			return Result{Err: fmt.Errorf("clone tool output: %w", err)}
 		}
 		out.ModelOutput = &converted
 	}
 	if len(result.TranscriptOnly) > 0 {
-		data, err := json.Marshal(publicmodel.NewToolOutputParts(result.TranscriptOnly...))
+		cloned, err := modelruntime.CloneToolOutput(publicmodel.ToolOutput{Parts: result.TranscriptOnly})
 		if err != nil {
-			return Result{Err: fmt.Errorf("encode host tool transcript output: %w", err)}
+			return Result{Err: fmt.Errorf("clone tool transcript: %w", err)}
 		}
-		var converted publicmodel.ToolOutput
-		if err := json.Unmarshal(data, &converted); err != nil {
-			return Result{Err: fmt.Errorf("decode host tool transcript output: %w", err)}
-		}
-		out.TranscriptOnly = converted.Parts
+		out.TranscriptOnly = cloned.Parts
 	}
 	return out
-}
-
-func publicToolJSONRoundTrip(source, destination any) error {
-	data, err := json.Marshal(source)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, destination)
 }
 
 func HostToolRegistrations(registrations []publictool.Registration) ([]ToolRegistration, error) {
@@ -98,15 +86,11 @@ func hostToolRegistrations(registrations []publictool.Registration, override boo
 		if definition.Name == "" || len(definition.Parameters) == 0 || !json.Valid(definition.Parameters) {
 			return nil, fmt.Errorf("%w: tool definition must have a name and valid JSON parameters", publictool.ErrInvalidTool)
 		}
-		var category modelruntime.ToolCategory
-		if err := publicToolJSONRoundTrip(registration.Metadata.Category, &category); err != nil {
-			return nil, fmt.Errorf("convert category for host tool: %w", err)
-		}
 		converted = append(converted, ToolRegistration{
 			Tool: publicToolAdapter{inner: registration.Tool, definition: cloneFunctionTool(definition)},
 			Metadata: modelruntime.ToolMetadata{
 				Owner:    registration.Owner,
-				Category: category, PermissionClass: modelruntime.ToolPermissionClass(registration.Metadata.PermissionClass),
+				Category: modelruntime.ToolCategory(registration.Metadata.Category), PermissionClass: modelruntime.ToolPermissionClass(registration.Metadata.PermissionClass),
 				ReadOnly: registration.Metadata.ReadOnly, Delegates: registration.Metadata.Delegates, AlwaysVisible: registration.Metadata.AlwaysVisible,
 				SuppressRepeatReadHint: registration.Metadata.SuppressRepeatReadHint,
 				Timeout:                registration.Metadata.Timeout,
@@ -133,10 +117,7 @@ func callIDFromContext(ctx context.Context) string {
 
 func publicMetadata(meta modelruntime.ToolMetadata) publictool.Metadata {
 	return publictool.Metadata{
-		Category: publictool.Category{
-			Name:        meta.Category.Name,
-			Description: meta.Category.Description,
-		},
+		Category:        publictool.Category(meta.Category),
 		PermissionClass: publictool.PermissionClass(meta.PermissionClass),
 		ReadOnly:        meta.ReadOnly, Delegates: meta.Delegates,
 		AlwaysVisible:          meta.AlwaysVisible,

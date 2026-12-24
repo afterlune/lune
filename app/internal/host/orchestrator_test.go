@@ -31,31 +31,37 @@ func (s stubSettingsResolver) ResolveTurnSettings(settings SessionSettings, inte
 
 func TestSessionSettingsResolverValidatesAndPersistsExtensions(t *testing.T) {
 	ctx := context.Background()
-	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
-	cfg.SessionSettingsResolver = stubSettingsResolver{validateErr: errors.New("rejected extension settings")}
-	c, err := newRuntimeTestCore(cfg)
-	if err != nil {
-		t.Fatal(err)
+	open := func(resolver SessionSettingsResolver) (*Core, Session) {
+		t.Helper()
+		cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
+		cfg.SessionSettingsResolver = resolver
+		c, err := newRuntimeTestCore(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close(context.Background()) })
+		saved, err := c.CreateSession(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, saved
 	}
-	defer c.Close(context.Background())
-
-	saved, err := c.CreateSession(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	c, saved := open(stubSettingsResolver{validateErr: errors.New("rejected extension settings")})
 	saved.Settings.Extensions = map[string]json.RawMessage{"orchestrator": json.RawMessage(`{"enabled":true}`)}
 	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil || !strings.Contains(err.Error(), "rejected extension settings") {
 		t.Fatalf("expected resolver rejection, got %v", err)
 	}
 
 	// Without a resolver, non-null session extensions must fail closed.
-	c.settingsResolver = nil
+	c, saved = open(nil)
+	saved.Settings.Extensions = map[string]json.RawMessage{"orchestrator": json.RawMessage("{}")}
 	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil || !strings.Contains(err.Error(), "no session settings resolver is wired") {
 		t.Fatalf("expected fail-closed error without resolver, got %v", err)
 	}
 
 	// With a permissive resolver, valid JSON extension settings round-trip and invalid JSON is rejected.
-	c.settingsResolver = stubSettingsResolver{}
+	c, saved = open(stubSettingsResolver{})
+	saved.Settings.Extensions = make(map[string]json.RawMessage)
 	saved.Settings.Extensions["orchestrator"] = json.RawMessage(`{invalid`)
 	if err := c.SetSessionSettings(ctx, saved.ID, saved.Settings); err == nil {
 		t.Fatal("accepted invalid JSON in SessionSettings.Extensions")

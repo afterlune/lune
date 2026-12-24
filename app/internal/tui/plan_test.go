@@ -288,7 +288,7 @@ func TestShiftTabTogglesPlanModeWithGuards(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "config.json"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: loadTUITestProject(t, workspace), ProtocolAdapters: modeladapters.Adapters(), SessionSettingsResolver: testTurnResolver{}})
+	client, err := core.New(core.Config{Workspace: workspace, ProjectConfig: loadTUITestProject(t, workspace), ProtocolAdapters: modeladapters.Adapters(), SessionSettingsResolver: testTurnResolver(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

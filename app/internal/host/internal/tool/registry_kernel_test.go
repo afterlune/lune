@@ -521,3 +521,35 @@ func TestKernelRegistryReturnsStructuredBlockerOutput(t *testing.T) {
 		t.Fatalf("blocker output = %#v, error=%v", output, err)
 	}
 }
+
+type outputFixture struct {
+	plainReadOnlyHostTool
+	result publictool.Result
+}
+
+func (t outputFixture) Run(context.Context, json.RawMessage) publictool.Result { return t.result }
+
+func TestHostOutputCopiesWithoutSharingPayload(t *testing.T) {
+	audio := &model.InputAudio{Format: "wav", Data: "audio"}
+	video := &model.InputVideo{Format: "mp4", Data: "video"}
+	raw := json.RawMessage(`{"type":"future","value":true}`)
+	annotation := json.RawMessage(`{"kind":"source"}`)
+	output := model.NewToolOutputParts(audio, model.UnknownContentPart{Raw: raw}, model.OutputText{Annotations: []json.RawMessage{annotation}})
+	fixture := outputFixture{result: publictool.Result{ModelOutput: &output, TranscriptOnly: []model.ContentPart{video, model.UnknownContentPart{Raw: raw}}}}
+	got := (publicToolAdapter{inner: fixture}).Run(t.Context(), nil)
+	if got.Err != nil {
+		t.Fatal(got.Err)
+	}
+	audio.Data = "mutated"
+	video.Data = "mutated"
+	raw[0] = '!'
+	annotation[0] = '!'
+	if got.ModelOutput.Parts[0].(*model.InputAudio).Data != "audio" || got.TranscriptOnly[0].(*model.InputVideo).Data != "video" ||
+		!json.Valid(got.ModelOutput.Parts[1].(model.UnknownContentPart).Raw) || !json.Valid(got.TranscriptOnly[1].(model.UnknownContentPart).Raw) ||
+		!json.Valid(got.ModelOutput.Parts[2].(model.OutputText).Annotations[0]) {
+		t.Fatal("extension can mutate a captured tool result")
+	}
+	if bad := (publicToolAdapter{inner: fixture}).Run(t.Context(), nil); bad.Err == nil {
+		t.Fatal("accepted malformed raw JSON")
+	}
+}

@@ -75,17 +75,11 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 	if err != nil {
 		return agentloop.CompactionResult{}, err
 	}
-	if c.settingsResolver != nil {
-		resolved, resolveErr := c.settingsResolver.ResolveTurnSettings(
-			settings, TurnSettingsIntent{ExecutionRole: executionRole},
-			contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models),
-		)
-		err = resolveErr
-		if err != nil {
-			return agentloop.CompactionResult{}, err
-		}
-		settings = resolved.SessionSettings
+	resolved, err := c.resolveTurnSettings(settings, TurnSettingsIntent{ExecutionRole: executionRole}, snap)
+	if err != nil {
+		return agentloop.CompactionResult{}, err
 	}
+	settings = resolved.SessionSettings
 	profile, _ := snap.models.Profile(settings.ModelProfile)
 	effective, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
 	if err != nil {

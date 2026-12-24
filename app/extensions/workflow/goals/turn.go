@@ -1,9 +1,11 @@
 package goals
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host"
@@ -29,22 +31,26 @@ func decodeReference(raw json.RawMessage) (turnReference, error) {
 		return turnReference{}, nil
 	}
 	var ref turnReference
-	if err := json.Unmarshal(raw, &ref); err != nil || ref.ID == "" || ref.Revision <= 0 || ref.SessionID == "" {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&ref); err != nil || decoder.Decode(new(any)) != io.EOF || ref.ID == "" || ref.Revision <= 0 || ref.SessionID == "" {
 		return turnReference{}, errors.New("invalid goal turn reference")
 	}
 	return ref, nil
 }
 
-// ValidateTurn rejects malformed or user-created participation records.
-func ValidateTurn(raw json.RawMessage) error {
-	ref, err := decodeReference(raw)
-	if err != nil {
-		return err
-	}
-	if !ref.Owned {
-		return errors.New("goal submission requires an owner")
-	}
-	return nil
+// Settings reserves submission markers for goal-owned work.
+func Settings() core.SettingsExtension {
+	return core.SettingsExtension{Key: ExtensionName, TurnRole: func(raw json.RawMessage) (string, error) {
+		ref, err := decodeReference(raw)
+		if err != nil {
+			return "", err
+		}
+		if !ref.Owned {
+			return "", errors.New("goal submission requires an owner")
+		}
+		return "execution", nil
+	}}
 }
 
 func goalRequest(sessionID string, g *Goal) (core.TurnRequest, error) {

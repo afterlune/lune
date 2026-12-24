@@ -36,7 +36,10 @@ func IsActive(state map[string]json.RawMessage) bool {
 
 // DecodeTurnExtensions validates the Plan payload in an opaque turn extension map.
 func DecodeTurnExtensions(state map[string]json.RawMessage) (bool, error) {
-	raw := state[ExtensionKey]
+	return decodeTurn(state[ExtensionKey])
+}
+
+func decodeTurn(raw json.RawMessage) (bool, error) {
 	if len(raw) == 0 {
 		return false, nil
 	}

@@ -2,13 +2,11 @@ package tui
 
 import (
 	"encoding/json"
-	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/afterlune/lune/app/extensions/subagent"
-	workflowplan "github.com/afterlune/lune/app/extensions/workflow/plan"
+	"github.com/afterlune/lune/app/internal/bootstrap"
 	core "github.com/afterlune/lune/app/internal/host"
 )
 
@@ -27,25 +25,11 @@ func loadTUITestProject(t *testing.T, workspace string) *core.ProjectConfig {
 	return &project
 }
 
-type testTurnResolver struct {
-	subagent.OrchestratorResolver
-}
-
-func (testTurnResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
-	if err := workflowplan.ValidateSessionExtensions(settings.Extensions); err != nil {
-		return err
+func testTurnResolver(t *testing.T) core.SessionSettingsResolver {
+	t.Helper()
+	resolver, err := bootstrap.WorkflowSettings()
+	if err != nil {
+		t.Fatal(err)
 	}
-	subagentSettings := settings
-	if len(settings.Extensions) > 0 {
-		subagentSettings.Extensions = maps.Clone(settings.Extensions)
-		delete(subagentSettings.Extensions, workflowplan.ExtensionKey)
-	}
-	return (subagent.OrchestratorResolver{}).ValidateSessionSettings(subagentSettings, defaults, profiles)
-}
-
-func (testTurnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
-	if workflowplan.IsActive(intent.Extensions) && intent.ExecutionRole == "" {
-		intent.ExecutionRole = "planning"
-	}
-	return (subagent.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
+	return resolver
 }

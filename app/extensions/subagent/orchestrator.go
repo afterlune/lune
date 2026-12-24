@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
-	"sort"
 	"strings"
 
 	core "github.com/afterlune/lune/app/internal/host"
@@ -80,8 +80,13 @@ func OrchestratorFromSession(settings core.SessionSettings) (OrchestratorSetting
 		return OrchestratorSettings{}, nil
 	}
 	var out OrchestratorSettings
-	if err := json.Unmarshal(trimmed, &out); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&out); err != nil {
 		return OrchestratorSettings{}, fmt.Errorf("decode orchestrator session settings: %w", err)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return OrchestratorSettings{}, errors.New("orchestrator settings require one JSON object")
 	}
 	return out, nil
 }
@@ -241,30 +246,13 @@ func ResolveSubagentRole(settings core.SessionSettings, defaults core.ContextDef
 	}, true, nil
 }
 
-// OrchestratorResolver implements core.SessionSettingsResolver for the subagent
-// extension's Orchestrator role settings.
-type OrchestratorResolver struct{}
+// Settings owns orchestrator configuration and resolves model and context
+// overrides after all per-turn extensions have selected the execution role.
+func Settings() core.SettingsExtension {
+	return core.SettingsExtension{Key: OrchestratorSessionKey, ValidateSession: validateSession, ResolveTurn: resolveTurn}
+}
 
-// ValidateSessionSettings validates any Orchestrator configuration stored on
-// settings and rejects any unknown non-null session extension keys.
-func (OrchestratorResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
-	if len(settings.Extensions) > 0 {
-		keys := make([]string, 0, len(settings.Extensions))
-		for key := range settings.Extensions {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			if key == OrchestratorSessionKey {
-				continue
-			}
-			trimmed := bytes.TrimSpace(settings.Extensions[key])
-			if len(trimmed) == 0 || string(trimmed) == "null" {
-				continue
-			}
-			return fmt.Errorf("unknown session extension %q", key)
-		}
-	}
+func validateSession(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
 	orch, err := OrchestratorFromSession(settings)
 	if err != nil {
 		return err
@@ -272,9 +260,9 @@ func (OrchestratorResolver) ValidateSessionSettings(settings core.SessionSetting
 	return ValidateOrchestrator(orch, settings, defaults, profiles)
 }
 
-// ResolveTurnSettings applies the active Orchestrator lead role and its context
+// resolveTurn applies the active Orchestrator lead role and its context
 // budget overrides for the turn.
-func (OrchestratorResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
+func resolveTurn(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
 	orch, err := OrchestratorFromSession(settings)
 	if err != nil {
 		return core.ResolvedTurnSettings{}, err
@@ -299,5 +287,3 @@ func (OrchestratorResolver) ResolveTurnSettings(settings core.SessionSettings, i
 	}
 	return core.ResolvedTurnSettings{SessionSettings: settings, EnforceContextBudget: true, Extensions: intent.Extensions}, nil
 }
-
-var _ core.SessionSettingsResolver = OrchestratorResolver{}

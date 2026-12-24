@@ -21,7 +21,7 @@ func TestOrchestratorRejectsInvalidSettingsAndBudgets(t *testing.T) {
 	highRatio := 1.5
 	zeroRatio := 0.0
 
-	resolver := OrchestratorResolver{}
+	resolver := testResolver(t)
 	for _, bad := range []RoleModel{
 		{Profile: "missing"},
 		{Profile: "host", Effort: "auto"},
@@ -67,7 +67,7 @@ func TestOrchestratorResolvesRoleBudgetsAndCapsWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolver := OrchestratorResolver{}
+	resolver := testResolver(t)
 	planned, err := resolver.ResolveTurnSettings(settings, core.TurnSettingsIntent{ExecutionRole: "planning"}, defaults, profiles)
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestOrchestratorWithCoreSessionSettingsPersistence(t *testing.T) {
 			DefaultProfile: "work",
 		},
 		ModelProviders:          map[string]model.Provider{"host": noopProvider{}},
-		SessionSettingsResolver: OrchestratorResolver{},
+		SessionSettingsResolver: testResolver(t),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestOrchestratorWithCoreSessionSettingsPersistence(t *testing.T) {
 }
 
 func TestOrchestratorResolverRejectsUnknownSessionExtensionKeys(t *testing.T) {
-	resolver := OrchestratorResolver{}
+	resolver := testResolver(t)
 	settings := core.SessionSettings{
 		Extensions: map[string]json.RawMessage{
 			"orchestratorr": json.RawMessage(`{"enabled":true}`),
@@ -190,4 +190,13 @@ func TestOrchestratorResolverRejectsUnknownSessionExtensionKeys(t *testing.T) {
 	if err := resolver.ValidateSessionSettings(settings, core.ContextDefaults{}, nil); err != nil {
 		t.Fatalf("expected null unknown extension to be ignored, got %v", err)
 	}
+}
+
+func testResolver(t *testing.T) core.SessionSettingsResolver {
+	t.Helper()
+	resolver, err := core.ComposeSettings(Settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolver
 }

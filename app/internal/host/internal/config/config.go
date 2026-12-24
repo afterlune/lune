@@ -83,6 +83,11 @@ func CloneExtensions(extensions map[string]json.RawMessage) map[string]json.RawM
 	return cloned
 }
 
+// ValidateExtensions applies host extension validators to this project.
+func (p ProjectConfig) ValidateExtensions(validators map[string]func(json.RawMessage) error) error {
+	return ValidateExtensions(p.Extensions, validators)
+}
+
 // ValidateExtensions validates opaque extension configuration sections using
 // the supplied validators. Any non-null section without a registered validator
 // fails explicitly so configured extensions never silently no-op.

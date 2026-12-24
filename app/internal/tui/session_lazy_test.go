@@ -40,7 +40,7 @@ func newLazySessionTestCore(t *testing.T) *core.Core {
 		SessionStore:            sqlStore.Session(),
 		LeaseGuard:              sqlStore,
 		ProtocolAdapters:        modeladapters.Adapters(),
-		SessionSettingsResolver: testTurnResolver{},
+		SessionSettingsResolver: testTurnResolver(t),
 	})
 	if err != nil {
 		t.Fatal(err)

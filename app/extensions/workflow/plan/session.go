@@ -83,3 +83,20 @@ func ValidateSessionExtensions(extensions map[string]json.RawMessage) error {
 	}
 	return nil
 }
+
+// Settings binds Plan preferences and its per-turn role.
+func Settings() core.SettingsExtension {
+	return core.SettingsExtension{
+		Key: ExtensionKey,
+		ValidateSession: func(s core.SessionSettings, _ core.ContextDefaults, _ map[string]core.ModelOption) error {
+			return ValidateSessionExtensions(s.Extensions)
+		},
+		TurnRole: func(raw json.RawMessage) (string, error) {
+			active, err := decodeTurn(raw)
+			if active {
+				return "planning", err
+			}
+			return "", err
+		},
+	}
+}

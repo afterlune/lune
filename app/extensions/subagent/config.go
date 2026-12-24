@@ -71,3 +71,30 @@ func (c Config) EffectiveChildren() int {
 	}
 	return c.MaxChildrenPerAgent
 }
+
+// ResolveConfig combines the project limits with explicit host defaults.
+// A replacement tool owns its own delegation limits.
+func ResolveConfig(raw json.RawMessage, defaults *Config, overridden bool) (Config, error) {
+	raw = bytes.TrimSpace(raw)
+	if overridden || defaults == nil && (len(raw) == 0 || string(raw) == "null") {
+		return Config{}, nil
+	}
+	cfg, err := DecodeConfig(raw)
+	if err != nil {
+		return Config{}, err
+	}
+	if defaults != nil {
+		if defaults.MaxDepth < 0 || defaults.MaxChildrenPerAgent < 0 {
+			return Config{}, errors.New("invalid subagent limits")
+		}
+		if cfg.MaxDepth == 0 {
+			cfg.MaxDepth = defaults.MaxDepth
+		}
+		if cfg.MaxChildrenPerAgent == 0 {
+			cfg.MaxChildrenPerAgent = defaults.MaxChildrenPerAgent
+		}
+	}
+	cfg.MaxDepth = cfg.EffectiveDepth()
+	cfg.MaxChildrenPerAgent = cfg.EffectiveChildren()
+	return cfg, nil
+}

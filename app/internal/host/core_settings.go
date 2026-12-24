@@ -116,10 +116,11 @@ func (c *Core) resolveTurnSettings(settings SessionSettings, intent TurnSettings
 		return ResolvedTurnSettings{}, err
 	}
 	intent.Extensions = extensions
-	if c.settingsResolver == nil {
+	resolver, _ := c.extensions.settings.Get()
+	if resolver == nil {
 		return ResolvedTurnSettings{SessionSettings: settings, Extensions: extensions}, nil
 	}
-	resolved, err := c.settingsResolver.ResolveTurnSettings(settings, intent, contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models))
+	resolved, err := resolver.ResolveTurnSettings(settings, intent, contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models))
 	if err != nil {
 		return ResolvedTurnSettings{}, err
 	}
@@ -369,7 +370,8 @@ func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, setti
 	if _, err := modelBudget(snap.taskDefaults, settings, profile.ContextWindow); err != nil {
 		return SessionSettings{}, err
 	}
-	if len(settings.Extensions) > 0 && c.settingsResolver == nil {
+	resolver, _ := c.extensions.settings.Get()
+	if len(settings.Extensions) > 0 && resolver == nil {
 		keys := make([]string, 0, len(settings.Extensions))
 		for key := range settings.Extensions {
 			keys = append(keys, key)
@@ -377,8 +379,8 @@ func (c *Core) normalizeSessionSettingsWithSnapshot(snap *runtimeSnapshot, setti
 		sort.Strings(keys)
 		return SessionSettings{}, fmt.Errorf("session extension %q is configured, but no session settings resolver is wired for it", keys[0])
 	}
-	if c.settingsResolver != nil {
-		if err := c.settingsResolver.ValidateSessionSettings(settings, contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models)); err != nil {
+	if resolver != nil {
+		if err := resolver.ValidateSessionSettings(settings, contextDefaultsFromSnapshot(snap), profileOptionsMap(snap.models)); err != nil {
 			return SessionSettings{}, err
 		}
 	}

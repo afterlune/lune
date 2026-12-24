@@ -1,15 +1,14 @@
 package bootstrap
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/afterlune/lune/app/extensions/commands"
@@ -115,40 +114,10 @@ type Runtime struct {
 	mcpServers           map[string]mcp.ServerConfig
 }
 
-type turnResolver struct{}
-
-func (turnResolver) ValidateSessionSettings(settings core.SessionSettings, defaults core.ContextDefaults, profiles map[string]core.ModelOption) error {
-	if err := plan.ValidateSessionExtensions(settings.Extensions); err != nil {
-		return err
-	}
-	subagentSettings := settings
-	if len(settings.Extensions) > 0 {
-		subagentSettings.Extensions = maps.Clone(settings.Extensions)
-		delete(subagentSettings.Extensions, plan.ExtensionKey)
-	}
-	return (subagent.OrchestratorResolver{}).ValidateSessionSettings(subagentSettings, defaults, profiles)
-}
-
-func (turnResolver) ResolveTurnSettings(settings core.SessionSettings, intent core.TurnSettingsIntent, defaults core.ContextDefaults, profiles map[string]core.ModelOption) (core.ResolvedTurnSettings, error) {
-	for key := range intent.Extensions {
-		if key == goals.ExtensionName {
-			if err := goals.ValidateTurn(intent.Extensions[key]); err != nil {
-				return core.ResolvedTurnSettings{}, err
-			}
-			continue
-		}
-		if key != plan.ExtensionKey {
-			return core.ResolvedTurnSettings{}, fmt.Errorf("unknown turn extension %q", key)
-		}
-	}
-	active, err := plan.DecodeTurnExtensions(intent.Extensions)
-	if err != nil {
-		return core.ResolvedTurnSettings{}, err
-	}
-	if active && intent.ExecutionRole == "" {
-		intent.ExecutionRole = "planning"
-	}
-	return (subagent.OrchestratorResolver{}).ResolveTurnSettings(settings, intent, defaults, profiles)
+// WorkflowSettings composes the application workflows with host-owned keys.
+func WorkflowSettings(extra ...core.SettingsExtension) (core.SessionSettingsResolver, error) {
+	entries := []core.SettingsExtension{plan.Settings(), goals.Settings(), subagent.Settings()}
+	return core.ComposeSettings(append(entries, extra...)...)
 }
 
 // MCPToolOverridePolicy returns the built-in toolset's allowed MCP override targets
@@ -172,7 +141,7 @@ func MCPToolOverridePolicy() *mcp.OverridePolicy {
 }
 
 // ExtensionConfigValidators returns validators for all extension sections owned
-// by the application (mcp, tools, subagent).
+// by the application.
 func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
 	return map[string]func(json.RawMessage) error{
 		mcp.ConfigKey: func(raw json.RawMessage) error {
@@ -196,20 +165,7 @@ func ExtensionConfigValidators() map[string]func(json.RawMessage) error {
 
 // ValidateProjectExtensions validates all application extension sections on project.
 func ValidateProjectExtensions(project core.ProjectConfig) error {
-	validators := ExtensionConfigValidators()
-	for name, raw := range project.Extensions {
-		if len(raw) == 0 || string(raw) == "null" {
-			continue
-		}
-		v := validators[name]
-		if v == nil {
-			return fmt.Errorf("extension config %q is configured, but no extension handler is wired for it", name)
-		}
-		if err := v(raw); err != nil {
-			return fmt.Errorf("validate extension config %q: %w", name, err)
-		}
-	}
-	return nil
+	return project.ValidateExtensions(ExtensionConfigValidators())
 }
 
 // MCPServersFromProject decodes MCP server configuration from project.Extensions["mcp"].
@@ -235,29 +191,34 @@ func (r *Runtime) SubagentConfig() subagent.Config {
 	return r.subagentConfig
 }
 
-func resolveSubagent(raw json.RawMessage, defaults *subagent.Config, overridden bool) (subagent.Config, error) {
-	raw = bytes.TrimSpace(raw)
-	if overridden || defaults == nil && (len(raw) == 0 || string(raw) == "null") {
-		return subagent.Config{}, nil
-	}
-	cfg, err := subagent.DecodeConfig(raw)
+type resolvedExtensions struct {
+	tools    tools.Config
+	subagent subagent.Config
+	servers  map[string]mcp.ServerConfig
+}
+
+func resolveExtensions(project core.ProjectConfig, defaults *subagent.Config, overridden bool, servers map[string]mcp.ServerConfig, disableMemory bool) (resolvedExtensions, error) {
+	var result resolvedExtensions
+	var err error
+	result.tools, err = ToolConfigFromProject(project)
 	if err != nil {
-		return subagent.Config{}, err
+		return result, err
 	}
-	if defaults != nil {
-		if defaults.MaxDepth < 0 || defaults.MaxChildrenPerAgent < 0 {
-			return subagent.Config{}, errors.New("invalid subagent limits")
-		}
-		if cfg.MaxDepth == 0 {
-			cfg.MaxDepth = defaults.MaxDepth
-		}
-		if cfg.MaxChildrenPerAgent == 0 {
-			cfg.MaxChildrenPerAgent = defaults.MaxChildrenPerAgent
-		}
+	result.subagent, err = subagent.ResolveConfig(project.Extensions[subagent.ConfigKey], defaults, overridden)
+	if err != nil {
+		return result, err
 	}
-	cfg.MaxDepth = cfg.EffectiveDepth()
-	cfg.MaxChildrenPerAgent = cfg.EffectiveChildren()
-	return cfg, nil
+	if servers == nil {
+		servers, err = MCPServersFromProject(project)
+	} else {
+		err = mcp.ValidateServersWithPolicy(servers, MCPToolOverridePolicy())
+		servers = mcp.CloneServers(servers)
+	}
+	if err != nil {
+		return result, err
+	}
+	result.servers = mcp.ResolveServers(servers, disableMemory)
+	return result, nil
 }
 
 func registerSubagent(c *core.Core, cfg subagent.Config) error {
@@ -287,19 +248,45 @@ func commandScope(tools *tools.Toolset, manager *commands.Manager) ext.AttemptHo
 // toolset, and MCP hooks so Core's LIFO close shuts down MCP, commands, and
 // toolset before storage and locks.
 func New(cfg Config) (*Runtime, error) {
-	var rawServers map[string]mcp.ServerConfig
-	if cfg.MCPServers != nil {
-		rawServers = mcp.CloneServers(cfg.MCPServers)
-	} else if cfg.ProjectConfig != nil {
-		var err error
-		rawServers, err = MCPServersFromProject(*cfg.ProjectConfig)
+	coreCfg := cfg.Config
+	validators := ExtensionConfigValidators()
+	for name, fn := range coreCfg.ExtensionConfigValidators {
+		if _, exists := validators[name]; exists {
+			return nil, fmt.Errorf("duplicate project settings owner for %q", name)
+		}
+		if name == "" || strings.TrimSpace(name) != name || fn == nil {
+			return nil, fmt.Errorf("invalid extension config validator %q", name)
+		}
+		validators[name] = fn
+	}
+	coreCfg.ExtensionConfigValidators = validators
+	overrideNames := make(map[string]bool, len(coreCfg.Tools))
+	for _, reg := range coreCfg.Tools {
+		if reg.Tool != nil {
+			overrideNames[reg.Tool.Definition().Name] = true
+		}
+	}
+	explicitSubagentOpts := cfg.SubagentOptions
+	if explicitSubagentOpts != nil {
+		copied := *explicitSubagentOpts
+		explicitSubagentOpts = &copied
+	}
+	overridden := overrideNames[subagent.ToolName]
+	project := core.DefaultProjectConfig()
+	if cfg.ProjectConfig != nil {
+		project = *cfg.ProjectConfig
+	}
+	settings, err := resolveExtensions(project, explicitSubagentOpts, overridden, cfg.MCPServers, cfg.Memory.Disabled)
+	if err != nil {
+		return nil, err
+	}
+	if coreCfg.SessionSettingsResolver == nil {
+		resolver, err := WorkflowSettings()
 		if err != nil {
 			return nil, err
 		}
+		coreCfg.SessionSettingsResolver = resolver
 	}
-	resolvedServers := mcp.ResolveServers(rawServers, cfg.Memory.Disabled)
-
-	coreCfg := cfg.Config
 	workspace := coreCfg.Workspace
 	if cfg.BuiltInTools == tools.BuiltInToolsAll {
 		if workspace == "" {
@@ -332,17 +319,6 @@ func New(cfg Config) (*Runtime, error) {
 		coreCfg.CommandExecutor = executor
 	}
 
-	var mediaMaxBytes int64
-	var commandOutputMaxLines int
-	if cfg.ProjectConfig != nil {
-		mediaMaxBytes = cfg.ProjectConfig.Attachments.MediaMaxBytes()
-		toolCfg, err := ToolConfigFromProject(*cfg.ProjectConfig)
-		if err != nil {
-			return nil, err
-		}
-		commandOutputMaxLines = toolCfg.CommandOutputMaxLines
-	}
-
 	toolset, err := tools.NewToolset(tools.ToolsetOptions{
 		Workspace:             workspace,
 		StateDir:              coreCfg.StateDir,
@@ -351,8 +327,8 @@ func New(cfg Config) (*Runtime, error) {
 		SandboxHelperPath:     cfg.SandboxHelperPath,
 		CommandToolchainPaths: cfg.CommandToolchainPaths,
 		AllowLocalCommands:    cfg.AllowLocalCommand,
-		MediaMaxBytes:         mediaMaxBytes,
-		CommandOutputMaxLines: commandOutputMaxLines,
+		MediaMaxBytes:         project.Attachments.MediaMaxBytes(),
+		CommandOutputMaxLines: settings.tools.CommandOutputMaxLines,
 	})
 	if err != nil {
 		return nil, err
@@ -378,12 +354,6 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	// Merge built-in tools ahead of caller-supplied overrides (deduplicating by name).
-	overrideNames := make(map[string]bool, len(coreCfg.Tools))
-	for _, reg := range coreCfg.Tools {
-		if reg.Tool != nil {
-			overrideNames[reg.Tool.Definition().Name] = true
-		}
-	}
 	mergedTools := make([]tool.Registration, 0, len(toolset.Registrations())+len(coreCfg.Tools)+1)
 	for _, reg := range toolset.Registrations() {
 		if reg.Tool != nil && !overrideNames[reg.Tool.Definition().Name] {
@@ -400,17 +370,8 @@ func New(cfg Config) (*Runtime, error) {
 	mergedTools = append(mergedTools, coreCfg.Tools...)
 	coreCfg.Tools = mergedTools
 
-	validators := ExtensionConfigValidators()
-	for name, fn := range coreCfg.ExtensionConfigValidators {
-		validators[name] = fn
-	}
-	coreCfg.ExtensionConfigValidators = validators
-
 	var mgr *mcp.Manager
 	interactions := mcp.NewInteractionBroker(nil)
-	if coreCfg.SessionSettingsResolver == nil {
-		coreCfg.SessionSettingsResolver = turnResolver{}
-	}
 	coreCfg.ContextContributors = append(slices.Clone(coreCfg.ContextContributors), prompt.Contributor{
 		Tools:            toolset,
 		Permissions:      coreCfg.PermissionProvider,
@@ -481,35 +442,11 @@ func New(cfg Config) (*Runtime, error) {
 	}
 	goalMgr.SetHost(c)
 
-	if cfg.ProjectConfig == nil {
-		if rawTools, ok := c.ExtensionConfig(tools.ConfigKey); ok {
-			if toolCfg, decErr := tools.DecodeConfig(rawTools); decErr == nil {
-				toolset.SetCommandOutputMaxLines(toolCfg.CommandOutputMaxLines)
-			}
+	if settings.subagent.MaxChildrenPerAgent > 0 {
+		if err := registerSubagent(c, settings.subagent); err != nil {
+			_ = c.Close(context.Background())
+			return nil, err
 		}
-		if cfg.MCPServers == nil {
-			if rawMCP, ok := c.ExtensionConfig(mcp.ConfigKey); ok {
-				if decoded, decErr := mcp.DecodeServers(rawMCP, MCPToolOverridePolicy()); decErr == nil {
-					resolvedServers = mcp.ResolveServers(decoded, cfg.Memory.Disabled)
-				}
-			}
-		}
-	}
-
-	explicitSubagentOpts := cfg.SubagentOptions
-	if explicitSubagentOpts != nil {
-		copied := *explicitSubagentOpts
-		explicitSubagentOpts = &copied
-	}
-	rawSubagent, _ := c.ExtensionConfig(subagent.ConfigKey)
-	overridden := overrideNames[subagent.ToolName]
-	subagentCfg, err := resolveSubagent(rawSubagent, explicitSubagentOpts, overridden)
-	if err == nil && subagentCfg.MaxChildrenPerAgent > 0 {
-		err = registerSubagent(c, subagentCfg)
-	}
-	if err != nil {
-		_ = c.Close(context.Background())
-		return nil, err
 	}
 
 	mcpWorkspace := c.Workspace()
@@ -528,7 +465,7 @@ func New(cfg Config) (*Runtime, error) {
 	mgr, err = mcp.NewManager(mcp.Options{
 		Workspace:      mcpWorkspace,
 		StateDir:       mcpStateDir,
-		Servers:        resolvedServers,
+		Servers:        settings.servers,
 		Limits:         limits,
 		RestoreEnabled: cfg.RestoreEnabledMCP,
 		Logger:         coreCfg.Logger,
@@ -567,11 +504,11 @@ func New(cfg Config) (*Runtime, error) {
 		Toolset:              toolset,
 		AskUser:              askuser.NewManager(c.DocumentStore()),
 		Goals:                goalMgr,
-		subagentConfig:       subagentCfg,
+		subagentConfig:       settings.subagent,
 		subagentOverridden:   overridden,
 		memoryDisabled:       cfg.Memory.Disabled,
 		subagentExplicitOpts: explicitSubagentOpts,
-		mcpServers:           mcp.CloneServers(resolvedServers),
+		mcpServers:           mcp.CloneServers(settings.servers),
 	}, nil
 }
 
@@ -795,18 +732,11 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	if r == nil || r.Core == nil {
 		return ReloadResult{}, errors.New("runtime is unavailable")
 	}
-	toolCfg, err := ToolConfigFromProject(project)
+	settings, err := resolveExtensions(project, r.subagentExplicitOpts, r.subagentOverridden, nil, r.memoryDisabled)
 	if err != nil {
 		return ReloadResult{}, err
 	}
-	next, err := resolveSubagent(project.Extensions[subagent.ConfigKey], r.subagentExplicitOpts, r.subagentOverridden)
-	if err != nil {
-		return ReloadResult{}, err
-	}
-	rawMCP, err := MCPServersFromProject(project)
-	if err != nil {
-		return ReloadResult{}, err
-	}
+	next := settings.subagent
 	coreRes, err := r.Core.ReloadProjectConfig(ctx, project, personalInstructions)
 	if err != nil {
 		return ReloadResult{}, err
@@ -814,7 +744,7 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	res := ReloadResult{Reloaded: coreRes.Reloaded}
 	if r.Toolset != nil {
 		r.Toolset.SetMediaMaxBytes(project.Attachments.MediaMaxBytes())
-		r.Toolset.SetCommandOutputMaxLines(toolCfg.CommandOutputMaxLines)
+		r.Toolset.SetCommandOutputMaxLines(settings.tools.CommandOutputMaxLines)
 	}
 	if r.SubagentConfig() != next {
 		lockEntered := false
@@ -838,7 +768,7 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	if r.MCP == nil {
 		return res, nil
 	}
-	nextMCP := mcp.ResolveServers(rawMCP, r.memoryDisabled)
+	nextMCP := settings.servers
 	limits := mcpLimitsFromAttachments(r.Core.ProjectAttachmentLimits())
 
 	r.mu.Lock()

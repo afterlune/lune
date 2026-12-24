@@ -117,7 +117,7 @@ func TestOrchestratorLivePlanOnce(t *testing.T) {
 	c, err := core.New(core.Config{
 		ProtocolAdapters: modeladapters.Adapters(), Workspace: t.TempDir(), ModelConfig: &publicmodel.Config{
 			Providers: map[string]publicmodel.ProviderConfig{"host": {Protocol: "responses", BaseURL: "https://example.invalid"}},
-			Profiles:  map[string]publicmodel.ModelProfile{"p": {Provider: "host", Model: "planner"}, "e": {Provider: "host", Model: "executor"}}, DefaultProfile: "e"}, ModelProviders: map[string]publicmodel.Provider{"host": &orchestratorPlanProvider{}}, SessionSettingsResolver: testTurnResolver{}})
+			Profiles:  map[string]publicmodel.ModelProfile{"p": {Provider: "host", Model: "planner"}, "e": {Provider: "host", Model: "executor"}}, DefaultProfile: "e"}, ModelProviders: map[string]publicmodel.Provider{"host": &orchestratorPlanProvider{}}, SessionSettingsResolver: testTurnResolver(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

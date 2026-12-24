@@ -29,10 +29,9 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-// Config constructs an embedded runtime. ProjectConfig, when supplied, is the
-// complete project configuration and prevents config.json from being read.
-// Without it, project settings are loaded from config.json. ModelConfig and
-// MaxParallelAgents overlay the matching catalog and runtime values.
+// Config constructs an embedded runtime. ProjectConfig defaults to the
+// built-in project settings. Hosts load configuration files. ModelConfig
+// and MaxParallelAgents overlay the matching catalog and runtime values.
 type Config struct {
 	Workspace                 string
 	WorkspaceIdentity         string
@@ -158,17 +157,16 @@ type Core struct {
 	stateDir                  string
 	registry                  *tool.Registry
 
-	checkpoints      checkpointReader
-	sessions         storage.SessionData
-	documents        storage.DocumentStore
-	events           storage.EventStore
-	budgets          storage.TokenBudgetStore
-	invocations      storage.InvocationStore
-	replies          storage.ResumeStore
-	ownSessions      bool
-	leaseGuard       storage.LeaseGuard
-	settingsResolver SessionSettingsResolver
-	extensions       *extensionSet
+	checkpoints checkpointReader
+	sessions    storage.SessionData
+	documents   storage.DocumentStore
+	events      storage.EventStore
+	budgets     storage.TokenBudgetStore
+	invocations storage.InvocationStore
+	replies     storage.ResumeStore
+	ownSessions bool
+	leaseGuard  storage.LeaseGuard
+	extensions  *extensionSet
 
 	callbackLimiter *lune.Limiter
 	sessionLocks    map[string]*sessionLockEntry
@@ -330,7 +328,6 @@ func New(config Config) (_ *Core, err error) {
 		queue:                     sessionQueue{store: sessions, completionHooks: slices.Clone(config.CompletionHooks)},
 		ownSessions:               ownSessions,
 		leaseGuard:                leaseGuard,
-		settingsResolver:          config.SessionSettingsResolver,
 		extensions:                extensions,
 		callbackLimiter:           lune.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
 

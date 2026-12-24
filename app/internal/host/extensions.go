@@ -32,6 +32,7 @@ type extensionSet struct {
 	lease        *ext.Slot[storage.LeaseGuard]
 	executor     *ext.Slot[publictool.CommandExecutor]
 	profiles     *ext.Slot[profiles.Provider]
+	settings     *ext.Slot[SessionSettingsResolver]
 	permission   *ext.Slot[publictool.PermissionPolicy]
 	compactor    *ext.Slot[ContextCompactor]
 	instructions *ext.Slot[InstructionProvider]
@@ -75,6 +76,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		lease:        ext.NewSlot[storage.LeaseGuard]("storage.lease"),
 		executor:     ext.NewSlot[publictool.CommandExecutor]("exec.command"),
 		profiles:     ext.NewSlot[profiles.Provider]("policy.profiles"),
+		settings:     ext.NewSlot[SessionSettingsResolver]("session.settings"),
 		permission:   ext.NewSlot[publictool.PermissionPolicy]("policy.permission"),
 		compactor:    ext.NewSlot[ContextCompactor]("context.compactor"),
 		instructions: ext.NewSlot[InstructionProvider]("context.instructions"),
@@ -83,6 +85,9 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		tracer:       ext.NewSlot[observe.Tracer]("observe.tracer"),
 	}
 
+	if config.SessionSettingsResolver != nil && isNil(config.SessionSettingsResolver) {
+		return nil, fmt.Errorf("nil session settings resolver")
+	}
 	if config.PermissionProvider != nil && isNil(config.PermissionProvider) {
 		return nil, fmt.Errorf("nil permission provider")
 	}
@@ -95,6 +100,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 	}
 	registrations := []func() error{
 		func() error { return provideConfigured(set.sessions, config.SessionStore) },
+		func() error { return provideConfigured(set.settings, config.SessionSettingsResolver) },
 		func() error { return provideDefaultFallback(set.lease, config.LeaseGuard) },
 		func() error { return provideConfigured(set.executor, config.CommandExecutor) },
 		func() error { return provideDefaultFallback(set.permission, config.PermissionPolicy) },
@@ -183,7 +189,7 @@ func (s *extensionSet) checkRequirements(required map[string][]Capability) error
 func (s *extensionSet) entries() []ExtensionDiagnostic {
 	return []ExtensionDiagnostic{
 		s.sessions.Entry(), s.lease.Entry(),
-		s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(),
+		s.executor.Entry(), s.profiles.Entry(), s.permission.Entry(), s.settings.Entry(),
 		s.compactor.Entry(), s.instructions.Entry(), s.context.Entry(), s.retry.Entry(), s.tracer.Entry(),
 	}
 }
