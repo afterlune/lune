@@ -13,13 +13,17 @@ import (
 
 const currentSchemaVersion = 19
 
-// ReadIndex never initializes the database.
-func ReadIndex(ctx context.Context, path, workspace string) ([]IndexEntry, error) {
+func openReadOnly(path string) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, fmt.Errorf("resolve session database path: %w", err)
 	}
-	db, err := openDatabase(absolute, url.Values{"mode": {"ro"}})
+	return openDatabase(absolute, url.Values{"mode": {"ro"}})
+}
+
+// ReadIndex never initializes the database.
+func ReadIndex(ctx context.Context, path, workspace string) ([]IndexEntry, error) {
+	db, err := openReadOnly(path)
 	if err != nil {
 		return nil, err
 	}
@@ -30,11 +34,7 @@ func ReadIndex(ctx context.Context, path, workspace string) ([]IndexEntry, error
 // ReadAllIndex lists unarchived sessions across all workspaces stored in path
 // without initializing the database.
 func ReadAllIndex(ctx context.Context, path string) ([]WorkspaceIndexEntry, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return nil, fmt.Errorf("resolve session database path: %w", err)
-	}
-	db, err := openDatabase(absolute, url.Values{"mode": {"ro"}})
+	db, err := openReadOnly(path)
 	if err != nil {
 		return nil, err
 	}

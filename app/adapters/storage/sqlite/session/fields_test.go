@@ -113,3 +113,31 @@ func TestFieldUpdatesPreserveJSONTypesAndRollbackInvalidMutation(t *testing.T) {
 		t.Fatal("invalid mutation partially committed")
 	}
 }
+
+func TestReadUsageProjectsOnlyCounters(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "workspace.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	data := json.RawMessage(`{"history":["ignored"],"settings":{},"task_usage":{},"agent_usage":{},"usage_requests":[{"request":1}],"session_usage":{"requests":1}}`)
+	if err := store.Create(t.Context(), Snapshot{ID: "session", Workspace: "test", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	visited := 0
+	err = ReadUsage(t.Context(), path, func(data json.RawMessage) error {
+		visited++
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			return err
+		}
+		if len(fields) != 2 || string(fields["usage_requests"]) != `[{"request":1}]` || string(fields["session_usage"]) != `{"requests":1}` {
+			t.Fatal("unexpected usage projection")
+		}
+		return nil
+	})
+	if err != nil || visited != 1 {
+		t.Fatalf("visited %d, error %v", visited, err)
+	}
+}

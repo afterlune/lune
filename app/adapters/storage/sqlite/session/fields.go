@@ -25,16 +25,49 @@ var (
 
 type fieldSQL struct{ selectSQL, updateSQL string }
 
-func fieldStatements(fields ...string) fieldSQL {
-	var projections, assignments []string
+func fieldProjection(fields ...string) string {
+	var projections []string
 	for _, field := range fields {
 		projections = append(projections, "'"+field+"', json_extract(CAST(data AS TEXT), '$."+field+"')")
+	}
+	return "SELECT json_object(" + strings.Join(projections, ",") + ") FROM sessions"
+}
+
+func fieldStatements(fields ...string) fieldSQL {
+	var assignments []string
+	for _, field := range fields {
 		assignments = append(assignments, "'$."+field+"', updated.value -> '$."+field+"'")
 	}
 	return fieldSQL{
-		selectSQL: "SELECT json_object(" + strings.Join(projections, ",") + ") FROM sessions WHERE id=? AND workspace=?",
+		selectSQL: fieldProjection(fields...) + " WHERE id=? AND workspace=?",
 		updateSQL: "WITH updated(value) AS MATERIALIZED (VALUES(jsonb(?))) UPDATE sessions SET data=CAST((SELECT json_set(CAST(sessions.data AS TEXT)," + strings.Join(assignments, ",") + ") FROM updated) AS BLOB),updated_at=? WHERE id=? AND workspace=?",
 	}
+}
+
+// ReadUsage visits only request usage and session totals for unarchived root
+// sessions, without initializing the database or reading conversation fields.
+func ReadUsage(ctx context.Context, path string, visit func(json.RawMessage) error) error {
+	db, err := openReadOnly(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	query := fieldProjection(storage.FieldUsageRequests, storage.FieldSessionUsage) + " WHERE " + visibleSessionSQL
+	rows, err := db.QueryContext(ctx, query, false)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return err
+		}
+		if err := visit(data); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func (s *Store) UpdateSettings(ctx context.Context, id, workspace string, settings json.RawMessage) error {

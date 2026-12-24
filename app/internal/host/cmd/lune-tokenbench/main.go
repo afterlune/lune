@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -8,7 +9,7 @@ import (
 )
 
 func main() {
-	if err := runCLI(os.Args[1:]); err != nil {
+	if err := runCLI(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -16,7 +17,7 @@ func main() {
 
 func runCLI(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lune-tokenbench run|compare [options]")
+		return errors.New("usage: lune-tokenbench run|compare|cache [options]")
 	}
 	switch args[0] {
 	case "run":
@@ -33,6 +34,23 @@ func runCLI(args []string) error {
 			return errors.New("repeat must be between 1 and 20")
 		}
 		return runBenchmark(*configPath, *casesPath, *profile, *outputPath, *repeat)
+	case "cache":
+		flags := flag.NewFlagSet("cache", flag.ContinueOnError)
+		flags.Usage = func() {
+			fmt.Fprintln(flags.Output(), "usage: lune-tokenbench cache --db <workspace.db>")
+			fmt.Fprintln(flags.Output(), "Show measured cache hits weighted by input tokens for unarchived root sessions.")
+			fmt.Fprintln(flags.Output(), "Windows count consecutive main requests from the start. Gaps, retries, auxiliary requests and model changes end the sample.")
+			fmt.Fprintln(flags.Output(), "Skipped counts apply to full sessions. Complete shorter windows still count.")
+			flags.PrintDefaults()
+		}
+		path := flags.String("db", "", "workspace database to open read-only")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *path == "" || flags.NArg() != 0 {
+			return errors.New("usage: lune-tokenbench cache --db <workspace.db>")
+		}
+		return reportCache(context.Background(), *path, os.Stdout)
 	case "compare":
 		flags := flag.NewFlagSet("compare", flag.ContinueOnError)
 		baselinePath := flags.String("baseline", "", "baseline report JSON")
@@ -45,6 +63,6 @@ func runCLI(args []string) error {
 		}
 		return compareReports(*baselinePath, *candidatePath, os.Stdout)
 	default:
-		return fmt.Errorf("unknown command %q; use run or compare", args[0])
+		return fmt.Errorf("unknown command %q; use run, compare or cache", args[0])
 	}
 }
