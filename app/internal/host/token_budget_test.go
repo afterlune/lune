@@ -456,3 +456,26 @@ func TestRecoveryExecutionSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestAdmittedResumeSurvivesStaleCheckpoint(t *testing.T) {
+	saved := agentloop.ExecutionOptions{MaxSteps: 2, TokenBudget: 100}
+	request := storedTurnRequest{Input: json.RawMessage("null")}
+	request.prepareResume(saved)
+	if request.Execution != ExecutionOptions(saved) {
+		t.Fatal("first recovery did not inherit checkpoint limits")
+	}
+	// An explicit reset is durable even if the process exits before the next step.
+	request.Execution = ExecutionOptions{}
+	raw, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := decodeStoredTurnRequest(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recovered.prepareResume(saved)
+	if !recovered.Resume || recovered.Execution != (ExecutionOptions{}) {
+		t.Fatal("stale checkpoint overrode admitted limits")
+	}
+}

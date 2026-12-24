@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -639,4 +640,51 @@ func TestExtendedRuntimeProtocolCapabilities(t *testing.T) {
 	if enabledMap["enabled"] {
 		t.Fatal("mcp.disable did not report enabled=false")
 	}
+}
+
+func TestRecoverExecutionPresence(t *testing.T) {
+	provider := &scriptedRPCProvider{responses: []*model.ModelResponse{
+		{Status: "completed", Output: []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "select1", Name: "select_tool_category", Arguments: `{"category":"files"}`}}},
+		{Status: "completed", Output: []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "select2", Name: "select_tool_category", Arguments: `{"category":"files"}`}}},
+		rpcTextResponse(),
+	}}
+	runtimeCore, err := bootstrap.New(bootstrap.Config{Config: core.Config{
+		Workspace: t.TempDir(), StateDir: t.TempDir(),
+		ModelConfig: &model.Config{
+			Providers:      map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}},
+			Profiles:       map[string]model.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}},
+			DefaultProfile: "fixture",
+		},
+		ModelProviders: map[string]model.Provider{"fixture": provider},
+	}, Memory: mcp.MemoryConfig{Disabled: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtimeCore.Close(context.Background())
+	token := rand.Text()
+	service, err := New(runtimeCore.Core, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewTLSServer(service)
+	defer server.Close()
+	client := dialTestRPC(t, server.URL, token, server.Certificate())
+	defer client.close()
+	var session sessionSummary
+	decodeResult(t, client.call(t, "session.create", map[string]any{}), &session)
+	var sub core.TurnSubmission
+	decodeResult(t, client.call(t, "turn.submit", map[string]any{"sessionId": session.ID, "submissionId": "limited", "input": "inspect files", "execution": core.ExecutionOptions{MaxSteps: 1}}), &sub)
+	wait := func(want core.TaskStatus) {
+		t.Helper()
+		var result core.TurnResult
+		decodeResult(t, client.call(t, "turn.wait", map[string]any{"sessionId": session.ID, "executionId": sub.ExecutionID}), &result)
+		if result.Status != want {
+			t.Fatalf("got %s want %s", result.Status, want)
+		}
+	}
+	wait(core.TaskPaused)
+	decodeResult(t, client.call(t, "turn.recover", map[string]any{"sessionId": session.ID}), &sub)
+	wait(core.TaskPaused)
+	decodeResult(t, client.call(t, "turn.recover", map[string]any{"sessionId": session.ID, "execution": core.ExecutionOptions{}}), &sub)
+	wait(core.TaskCompleted)
 }

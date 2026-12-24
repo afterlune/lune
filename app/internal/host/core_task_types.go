@@ -88,7 +88,7 @@ type TaskState struct {
 // ExecutionOptions configures limits and timeouts for one Agent run. Config
 // values become host defaults; task request values override only non-zero fields.
 // Omitting recovery options keeps the checkpoint limits. Supplying options
-// applies non-zero fields to the current host defaults, even for an empty set.
+// applies non-zero fields to the current host defaults. An empty set resets all limits to those defaults.
 type ExecutionOptions struct {
 	// ModelMaxAttempts includes the first request; zero defaults to three, one disables retry.
 	ModelMaxAttempts int `json:"model_max_attempts,omitempty"`

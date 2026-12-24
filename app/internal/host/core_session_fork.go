@@ -118,10 +118,8 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err != nil {
 		return Session{}, fmt.Errorf("decode paused task request: %w", err)
 	}
-	if turnRequest.ExecutionOverride {
-		pending.Execution = agentExecutionOptions(turnRequest.Execution)
-	}
-	turnRequest.Resume = true
+	turnRequest.prepareResume(pending.Execution)
+	pending.Execution = agentloop.ExecutionOptions(turnRequest.Execution)
 	requestJSON, err := json.Marshal(turnRequest)
 	if err != nil {
 		return Session{}, fmt.Errorf("encode forked task request: %w", err)

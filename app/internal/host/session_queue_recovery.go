@@ -116,64 +116,54 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			break
 		}
 	}
-	var effective ExecutionOptions
-	if len(executionOverride) == 1 {
-		effective = mergeExecutionOptions(c.ExecutionDefaults(), executionOverride[0])
-	}
-	if item == nil {
-		queueID, idErr := newID()
-		if idErr != nil {
+	request := storedTurnRequest{Input: json.RawMessage("null")}
+	var queueID string
+	if item != nil {
+		queueID = item.QueueID
+		request, err = decodeStoredTurnRequest(item.Request)
+		if err != nil {
 			c.mu.Unlock()
-			return TurnSubmission{}, nil, idErr
+			return TurnSubmission{}, nil, fmt.Errorf("decode paused turn request: %w", err)
 		}
-		resumeRequest := storedTurnRequest{Input: json.RawMessage("null"), Resume: true, PermissionLimit: string(permissionLimit)}
-		if len(executionOverride) == 1 {
-			resumeRequest.Execution, resumeRequest.ExecutionOverride = effective, true
+	} else {
+		queueID, err = newID()
+		if err != nil {
+			c.mu.Unlock()
+			return TurnSubmission{}, nil, err
 		}
-		request, _ := json.Marshal(resumeRequest)
-		created, _, enqueueErr := c.turns.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: request, Status: storage.QueuedTurnQueued},
-			mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, ExecutionID: pending.ExecutionID, QueueID: queueID, Status: TaskQueued}))
+	}
+	request.prepareResume(pending.Execution)
+	if len(executionOverride) == 1 {
+		request.Execution = mergeExecutionOptions(c.ExecutionDefaults(), executionOverride[0])
+	}
+	if permissionLimit != "" {
+		if request.PermissionLimit != "" {
+			permissionLimit, err = c.capPermissionMode(permissionLimit, PermissionMode(request.PermissionLimit))
+			if err != nil {
+				c.mu.Unlock()
+				return TurnSubmission{}, nil, err
+			}
+		}
+		request.PermissionLimit = string(permissionLimit)
+	}
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, err
+	}
+	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Status: TaskQueued})
+	if item == nil {
+		created, _, enqueueErr := c.turns.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: encoded, Status: storage.QueuedTurnQueued}, event)
 		if enqueueErr != nil {
 			c.mu.Unlock()
 			return TurnSubmission{}, nil, enqueueErr
 		}
 		item = &created
-		c.notifyEventHub(sessionID)
-	} else {
-		request, err := decodeStoredTurnRequest(item.Request)
-		if err != nil {
-			c.mu.Unlock()
-			return TurnSubmission{}, nil, fmt.Errorf("decode paused turn request: %w", err)
-		}
-		request.Resume = true
-		if permissionLimit != "" {
-			if request.PermissionLimit != "" {
-				var limitErr error
-				permissionLimit, limitErr = c.capPermissionMode(permissionLimit, PermissionMode(request.PermissionLimit))
-				if err := limitErr; err != nil {
-					c.mu.Unlock()
-					return TurnSubmission{}, nil, err
-				}
-			}
-			request.PermissionLimit = string(permissionLimit)
-		}
-		if len(executionOverride) == 1 {
-			request.Execution = effective
-			request.ExecutionOverride = true
-		}
-		encoded, err := json.Marshal(request)
-		if err != nil {
-			c.mu.Unlock()
-			return TurnSubmission{}, nil, err
-		}
-		event := Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Status: TaskQueued}
-		if _, err := c.turns.SetQueuedTurnWithEvent(ctx, sessionID, item.QueueID, storage.QueuedTurnQueued, encoded, mustMarshalEvent(event)); err != nil {
-			c.mu.Unlock()
-			return TurnSubmission{}, nil, err
-		}
-		c.notifyEventHub(sessionID)
-		item.Status, item.Request = storage.QueuedTurnQueued, encoded
+	} else if _, err := c.turns.SetQueuedTurnWithEvent(ctx, sessionID, queueID, storage.QueuedTurnQueued, encoded, event); err != nil {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, err
 	}
+	c.notifyEventHub(sessionID)
 	var waiter chan error
 	if opts.wait {
 		waiter = make(chan error, 1)

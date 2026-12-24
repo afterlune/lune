@@ -95,7 +95,7 @@ func TestCLIGoalPauseAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := stdout.String()
-	if !strings.Contains(output, "Goal: active") {
+	if strings.Count(output, "Goal: active") < 2 || !strings.Contains(output, "Goal: blocked") {
 		t.Fatalf("expected /goal resume to restart the paused goal; got stdout=%s", output)
 	}
 }

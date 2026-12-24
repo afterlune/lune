@@ -73,7 +73,7 @@ func (c *Core) buildAgent(snap *runtimeSnapshot, profileID string, taskState Tas
 		},
 		Media:            profile.MediaSupport(providerConfig.ExtendedAudio),
 		AttachmentLimits: snap.attachmentLimits.Resolved(),
-		Execution:        agentExecutionOptions(taskState.Execution),
+		Execution:        agentloop.ExecutionOptions(taskState.Execution),
 		DurableApproval:  true,
 		ModelObserver: func(state agentloop.State, stage string, failure publicmodel.Failure) {
 			c.onModelRecoveryEvent(context.Background(), taskState.SessionID, state, stage, failure)

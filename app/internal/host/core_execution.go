@@ -89,7 +89,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	}
 	setup, err := c.prepareTaskRun(ctx, taskRunConfig{
 		sessionID: sessionID, maxRounds: request.MaxToolRounds, modelOverride: request.Model,
-		executionOptions: request.Execution, executionOverride: request.ExecutionOverride,
+		executionOptions:   request.Execution,
 		permissionOverride: request.PermissionOverride, extensions: request.Extensions,
 		permissionLimit:        request.PermissionLimit,
 		noInteractiveDecisions: request.NoInteractiveDecisions, responseText: request.ResponseText, resume: resume, executionID: executionID,

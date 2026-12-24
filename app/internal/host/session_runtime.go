@@ -134,7 +134,6 @@ type storedTurnRequest struct {
 	Model                  string                     `json:"model,omitempty"`
 	MaxToolRounds          int                        `json:"max_tool_rounds,omitempty"`
 	Execution              ExecutionOptions           `json:"execution,omitempty"`
-	ExecutionOverride      bool                       `json:"execution_override,omitempty"`
 	PermissionOverride     string                     `json:"permission_override,omitempty"`
 	PermissionLimit        string                     `json:"permission_limit,omitempty"`
 	Extensions             map[string]json.RawMessage `json:"extensions,omitempty"`
@@ -143,6 +142,14 @@ type storedTurnRequest struct {
 	SteerInput             bool                       `json:"steer_input,omitempty"`
 	SteerParentExecutionID string                     `json:"steer_parent_execution_id,omitempty"`
 	Resume                 bool                       `json:"resume,omitempty"`
+}
+
+func (r *storedTurnRequest) prepareResume(saved agentloop.ExecutionOptions) {
+	// An admitted resume can be newer than the last successful checkpoint.
+	if !r.Resume {
+		r.Execution = ExecutionOptions(saved)
+		r.Resume = true
+	}
 }
 
 func decodeStoredTurnRequest(raw json.RawMessage) (storedTurnRequest, error) {
@@ -602,19 +609,7 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 					return TurnResult{}, ctx.Err()
 				}
 			}
-			response := append(json.RawMessage(nil), stored.Response...)
-			var failure *ModelFailure
-			if len(stored.ModelFailure) > 0 {
-				if err := json.Unmarshal(stored.ModelFailure, &failure); err != nil {
-					return TurnResult{}, fmt.Errorf("decode model failure: %w", err)
-				}
-			}
-			return TurnResult{
-				ModelFailure: failure, ExecutionID: stored.ExecutionID,
-				Status:       TaskStatus(stored.Status),
-				Response:     response,
-				BudgetReason: BudgetReason(stored.BudgetReason),
-			}, nil
+			return decodeTurnResult(stored)
 		}
 		_, queued, err := r.core.turns.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
 		if err != nil {
@@ -654,6 +649,11 @@ func (r *SessionRuntime) GetTurnResult(ctx context.Context, executionID string) 
 	if err != nil || !found {
 		return TurnResult{}, found, err
 	}
+	result, err := decodeTurnResult(stored)
+	return result, err == nil, err
+}
+
+func decodeTurnResult(stored storage.TurnResult) (TurnResult, error) {
 	result := TurnResult{
 		ExecutionID:  stored.ExecutionID,
 		Status:       TaskStatus(stored.Status),
@@ -662,8 +662,8 @@ func (r *SessionRuntime) GetTurnResult(ctx context.Context, executionID string) 
 	}
 	if len(stored.ModelFailure) > 0 {
 		if err := json.Unmarshal(stored.ModelFailure, &result.ModelFailure); err != nil {
-			return TurnResult{}, false, fmt.Errorf("decode model failure: %w", err)
+			return TurnResult{}, fmt.Errorf("decode model failure: %w", err)
 		}
 	}
-	return result, true, nil
+	return result, nil
 }

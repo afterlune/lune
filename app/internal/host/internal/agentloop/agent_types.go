@@ -259,7 +259,7 @@ type TaskOptions struct {
 }
 
 // ExecutionOptions contains the small set of controls that affect one Agent run.
-// Zero limits inherit host defaults or use the built-in defaults.
+// The host resolves defaults before constructing the agent.
 type ExecutionOptions struct {
 	// ModelMaxAttempts includes the first request; zero defaults to three, one disables retry.
 	ModelMaxAttempts int           `json:"model_max_attempts,omitempty"`

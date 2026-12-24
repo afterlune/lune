@@ -17,7 +17,6 @@ type taskRunConfig struct {
 	maxRounds              int
 	modelOverride          string
 	executionOptions       ExecutionOptions
-	executionOverride      bool
 	permissionOverride     string
 	permissionLimit        string
 	extensions             map[string]json.RawMessage
@@ -130,9 +129,6 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			}
 			taskOptions.PermissionOverride = string(capped)
 		}
-		if request.executionOverride {
-			taskOptions.Execution = agentExecutionOptions(request.executionOptions)
-		}
 		request.maxRounds = taskOptions.MaxToolRounds
 	} else {
 		effective, resolveErr := modelBudget(snap.taskDefaults, settings, profile.ContextWindow)
@@ -147,13 +143,13 @@ func (c *Core) prepareTaskRun(ctx context.Context, request taskRunConfig) (taskR
 			ReserveOutputTokens: effective.ReserveOutputTokens, AutoCompact: effective.AutoCompact,
 			AutoCompactThreshold:   effective.AutoCompactThreshold,
 			LastInputTokens:        latestLeadInputTokens(saved.UsageRequests, profile.Provider, settings.ModelProfile),
-			Execution:              agentExecutionOptions(request.executionOptions),
 			PermissionOverride:     request.permissionOverride,
 			Extensions:             turnExtensions,
 			NoInteractiveDecisions: request.noInteractiveDecisions,
 			ResponseText:           clonePublicResponseText(request.responseText),
 		}
 	}
+	taskOptions.Execution = agentloop.ExecutionOptions(request.executionOptions)
 	if !request.resume && len(saved.AgentContext) > 0 {
 		if err := json.Unmarshal(saved.AgentContext, &taskOptions.Conversation); err != nil {
 			return taskRunSetup{}, fmt.Errorf("decode agent context: %w", err)

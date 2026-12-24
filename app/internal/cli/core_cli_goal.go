@@ -81,6 +81,16 @@ func handleCoreCLIGoal(manager goalcmd.Runtime, runtime cliRuntime, workspace st
 		return nil
 	}
 	_, _ = fmt.Fprintln(stdout, goalcmd.Summary(goal))
+	// Follow goal updates in the same durable order as turn starts. A snapshot
+	// can already describe a later completed turn, or miss a pending stop.
+	current := goal
+	observe := func(e core.Event) {
+		if x := e.Extension; x != nil {
+			if update, _, ok := goals.DecodeEvent(x.Extension, x.Type, x.Payload); ok {
+				current = update.Goal
+			}
+		}
+	}
 	for {
 		select {
 		case key, ok := <-keys:
@@ -103,38 +113,31 @@ func handleCoreCLIGoal(manager goalcmd.Runtime, runtime cliRuntime, workspace st
 			if event.Kind == core.EventRuntimeStreamFailed {
 				return fmt.Errorf("goal event stream: %s", event.Err)
 			}
-			if event.Kind != core.EventTaskStarted {
+			var paused, stopped bool
+			switch event.Kind {
+			case core.EventExtension:
+				observe(event)
+			case core.EventTaskStarted:
+				result, callErr, interrupted := awaitCoreExecution(ctx, runtime, workspace, event.ExecutionID, events, keys, stderr, observe)
+				if err := printCoreTaskResult(stdout, stderr, result.Response, callErr, interrupted); err != nil {
+					return err
+				}
+				paused = result.Status == core.TaskPaused
+				stopped = interrupted || result.Status != core.TaskCompleted
+			default:
 				continue
-			}
-			result, callErr, interrupted := awaitCoreExecution(ctx, runtime, workspace, event.ExecutionID, events, keys, stderr)
-			if err := printCoreTaskResult(stdout, stderr, result.Response, callErr, interrupted); err != nil {
-				return err
-			}
-			current, err := manager.GetGoal(ctx)
-			if err != nil {
-				return err
 			}
 			if current == nil || current.ID != goal.ID {
 				return nil
 			}
-			// A fast follow-up turn may have updated the goal before this reader
-			// printed the previous result. Consume its start event and answer too.
-			if current.Status != goals.StatusActive && result.Status == core.TaskCompleted && !interrupted {
-				state, err := runtime.State(ctx)
-				if err != nil {
-					return err
-				}
-				if state.Task.ExecutionID != "" && state.Task.ExecutionID != event.ExecutionID {
-					continue
-				}
+			if current.Status == goals.StatusActive && !stopped {
+				continue
 			}
-			if current.Status != goals.StatusActive || result.Status == core.TaskPaused || interrupted {
-				_, err = fmt.Fprintln(stdout, goalcmd.Summary(current))
-				if result.Status == core.TaskPaused {
-					_, _ = fmt.Fprintln(stdout, "Resolve pending decisions, then use /goal resume to continue.")
-				}
-				return err
+			_, err = fmt.Fprintln(stdout, goalcmd.Summary(current))
+			if paused {
+				_, _ = fmt.Fprintln(stdout, "Resolve pending decisions, then use /goal resume to continue.")
 			}
+			return err
 		}
 	}
 }

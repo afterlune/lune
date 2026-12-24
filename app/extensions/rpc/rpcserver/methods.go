@@ -380,14 +380,17 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		})
 	case "turn.recover":
 		var params struct {
-			SessionID string                `json:"sessionId"`
-			Execution core.ExecutionOptions `json:"execution"`
+			SessionID string                 `json:"sessionId"`
+			Execution *core.ExecutionOptions `json:"execution"`
 		}
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return runtime.RecoverWithPermissionLimit(c.ctx, c.server.maxPermissionMode, params.Execution)
+			if params.Execution == nil {
+				return runtime.RecoverWithPermissionLimit(c.ctx, c.server.maxPermissionMode)
+			}
+			return runtime.RecoverWithPermissionLimit(c.ctx, c.server.maxPermissionMode, *params.Execution)
 		})
 	case "turn.discardPaused":
 		var params struct {

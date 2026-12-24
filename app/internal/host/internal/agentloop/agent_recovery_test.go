@@ -39,7 +39,8 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	paused, err := agent.startTestTurn(context.Background(), "category-recovery", nil, input, TaskOptions{}, store, Options{MaxSteps: 2})
+	agent.options.Execution.MaxSteps = 2
+	paused, err := agent.startTestTurn(context.Background(), "category-recovery", nil, input, TaskOptions{}, store, Options{})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -54,7 +55,8 @@ func TestAgentResumesSelectedCategoryFromCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New recovery agent: %v", err)
 	}
-	completed, err := recoveredAgent.Recover(context.Background(), "category-recovery", nil, store, Options{MaxSteps: 100})
+	recoveredAgent.options.Execution.MaxSteps = 100
+	completed, err := recoveredAgent.Recover(context.Background(), "category-recovery", nil, store, Options{})
 	if err != nil {
 		t.Fatalf("Recover after reopen: %v", err)
 	}
@@ -358,7 +360,8 @@ func TestCallIDFenceSurvivesCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := newTestStore()
-	result, err := agent.startTestTurn(ctx, "review", nil, model.NewResponseInputText("read"), TaskOptions{}, store, Options{MaxSteps: 2})
+	agent.options.Execution.MaxSteps = 2
+	result, err := agent.startTestTurn(ctx, "review", nil, model.NewResponseInputText("read"), TaskOptions{}, store, Options{})
 	if err != nil || result.Status != StatusBudget {
 		t.Fatalf("pause: %v %v", result.Status, err)
 	}

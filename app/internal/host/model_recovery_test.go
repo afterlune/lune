@@ -167,10 +167,10 @@ func TestModelMaxAttemptsSettings(t *testing.T) {
 	if got := mergeExecutionOptions(defaults, ExecutionOptions{}); got.ModelMaxAttempts != 5 {
 		t.Fatal(got)
 	}
-	if got := coreExecutionOptions(agentExecutionOptions(mergeExecutionOptions(defaults, ExecutionOptions{ModelMaxAttempts: 1, TokenBudget: 1000}))); got.ModelMaxAttempts != 1 || got.TokenBudget != 1000 {
+	if got := mergeExecutionOptions(defaults, ExecutionOptions{ModelMaxAttempts: 1, TokenBudget: 1000}); got.ModelMaxAttempts != 1 || got.TokenBudget != 1000 {
 		t.Fatal(got)
 	}
-	if got := coreExecutionOptions(agentExecutionOptions(mergeExecutionOptions(defaults, ExecutionOptions{}))); got.TokenBudget != 500 {
+	if got := mergeExecutionOptions(defaults, ExecutionOptions{}); got.TokenBudget != 500 {
 		t.Fatalf("host token budget default = %d, want 500", got.TokenBudget)
 	}
 }

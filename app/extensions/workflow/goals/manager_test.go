@@ -82,3 +82,24 @@ func TestManagerLifecycleAndTurnObserver(t *testing.T) {
 		t.Fatalf("expected event notifications on mutations, got %d", host.notified)
 	}
 }
+
+func TestBlockedGoalVisibleWhenTurnObserverReturns(t *testing.T) {
+	ctx := t.Context()
+	mgr := NewManager(&fakeGoalHost{docs: storageMemory.NewSessionStore()})
+	if _, err := mgr.Create(ctx, "s", CreateOptions{Objective: "verify"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Store().Mutate(ctx, "s", "", func(g *Goal) (*Goal, error) {
+		g.EmptyTurns = maxGoalEmptyTurns - 1
+		g.Revision++
+		return g, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnStarted, SessionID: "s", ExecutionID: "e"})
+	mgr.OnTurnEvent(ctx, ext.TurnLifecycleEvent{Kind: ext.TurnFinished, SessionID: "s", ExecutionID: "e", Status: string(core.TaskCompleted)})
+	goal, err := mgr.Store().Get(ctx, "s")
+	if err != nil || goal == nil || goal.Status != StatusBlocked {
+		t.Fatalf("goal after final empty turn: %+v, %v", goal, err)
+	}
+}

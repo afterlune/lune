@@ -238,7 +238,7 @@ func (c *Core) beginTask(ctx context.Context, sessionID, queueID string, setting
 		AutoCompactThreshold: taskOptions.AutoCompactThreshold, Goal: taskOptions.Goal, MaxToolRounds: taskOptions.MaxToolRounds,
 		ModelOverride: taskOptions.Model,
 		ModelProfile:  settings.ModelProfile, Provider: profile.Provider, Model: modelName,
-		ReasoningEffort: settings.ReasoningEffort, Execution: coreExecutionOptions(taskOptions.Execution),
+		ReasoningEffort: settings.ReasoningEffort, Execution: ExecutionOptions(taskOptions.Execution),
 	}
 	c.tasks.start(state, cancel)
 	c.mu.Unlock()

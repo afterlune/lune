@@ -45,10 +45,10 @@ func respondCoreWithKeys(ctx context.Context, runtime cliRuntime, workspace stri
 	if err != nil {
 		return core.TurnResult{}, err, false
 	}
-	return awaitCoreExecution(ctx, runtime, workspace, submission.ExecutionID, events, keyEvents, stderr)
+	return awaitCoreExecution(ctx, runtime, workspace, submission.ExecutionID, events, keyEvents, stderr, nil)
 }
 
-func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, executionID string, events <-chan core.Event, keyEvents <-chan cliInputEvent, stderr io.Writer) (core.TurnResult, error, bool) {
+func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, executionID string, events <-chan core.Event, keyEvents <-chan cliInputEvent, stderr io.Writer, onExtension func(core.Event)) (core.TurnResult, error, bool) {
 	progress := &cliProgressWriter{writer: stderr, errors: make(chan error, 1)}
 	stderr = progress
 	if keyEvents != nil {
@@ -149,6 +149,9 @@ func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, exec
 					_, _ = fmt.Fprintf(stderr, "Retrying model request (attempt %d)...\n", attempt)
 				}
 			case core.EventExtension:
+				if onExtension != nil {
+					onExtension(event)
+				}
 				if event.Extension != nil {
 					if change, ok := mcp.DecodeOverrideChange(event.Extension.Extension, event.Extension.Type, event.Extension.Payload); ok {
 						if message := mcpnotice.Format(change); message != "" {

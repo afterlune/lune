@@ -101,7 +101,7 @@ func (c *Core) compactOwned(ctx context.Context, sessionID, executionRole string
 		return agentloop.CompactionResult{}, err
 	}
 	compactOptions := agentloop.TaskOptions{
-		Execution:       agentExecutionOptions(snap.executionDefaults),
+		Execution:       agentloop.ExecutionOptions(snap.executionDefaults),
 		ReasoningEffort: settings.ReasoningEffort, Goal: effective.Goal,
 		ContextWindow: effective.ContextWindow, ReserveOutputTokens: effective.ReserveOutputTokens,
 		AutoCompact: effective.AutoCompact, AutoCompactThreshold: effective.AutoCompactThreshold,

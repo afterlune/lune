@@ -30,13 +30,12 @@ func (s State) HasCalls() bool             { return len(s.PendingCalls) > 0 }
 
 type Options struct {
 	PermissionOverride string
-	MaxSteps           int
 	Limiter            *lune.Limiter
 }
 
 func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Session[State], error) {
 	return (lune.Loop[State]{ID: id,
-		Checkpoints: store, Limiter: opts.Limiter, MaxSteps: opts.MaxSteps,
+		Checkpoints: store, Limiter: opts.Limiter, MaxSteps: a.options.Execution.MaxSteps,
 		ModelTimeout: a.options.Execution.ModelTimeout, ToolTimeout: a.options.Execution.ToolTimeout,
 		Delegating: a.delegating, ApplyReply: a.applyReply,
 		Restore: func(s *State) {

@@ -44,7 +44,7 @@ func (r checkpointReader) HasPendingFor(sessionID string, ctx context.Context) (
 }
 
 func (r *turnContext) options() agentloop.Options {
-	return agentloop.Options{PermissionOverride: r.taskOptions.PermissionOverride, MaxSteps: r.taskOptions.Execution.MaxSteps, Limiter: r.limiter}
+	return agentloop.Options{PermissionOverride: r.taskOptions.PermissionOverride, Limiter: r.limiter}
 }
 
 func (r *turnContext) finish(ctx context.Context, result agentloop.Result, runErr error) (*model.Response, error) {

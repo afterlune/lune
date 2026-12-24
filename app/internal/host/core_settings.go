@@ -19,22 +19,6 @@ import (
 
 type PermissionMode string
 
-func agentExecutionOptions(options ExecutionOptions) agentloop.ExecutionOptions {
-	return agentloop.ExecutionOptions{
-		ModelMaxAttempts: options.ModelMaxAttempts, MaxSteps: options.MaxSteps, MaxConcurrency: options.MaxConcurrency,
-		ModelTimeout: options.ModelTimeout, ToolTimeout: options.ToolTimeout,
-		TokenBudget: options.TokenBudget,
-	}
-}
-
-func coreExecutionOptions(options agentloop.ExecutionOptions) ExecutionOptions {
-	return ExecutionOptions{
-		ModelMaxAttempts: options.ModelMaxAttempts, MaxSteps: options.MaxSteps, MaxConcurrency: options.MaxConcurrency,
-		ModelTimeout: options.ModelTimeout, ToolTimeout: options.ToolTimeout,
-		TokenBudget: options.TokenBudget,
-	}
-}
-
 func (c *Core) Workspace() string {
 	if c == nil {
 		return ""
@@ -454,7 +438,6 @@ func taskOptionsFromState(state agentloop.State) agentloop.TaskOptions {
 		ContextWindow:            state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
 		AutoCompact: state.AutoCompact, AutoCompactThreshold: state.AutoCompactThreshold,
 		LastInputTokens:    state.LastInputTokens,
-		Execution:          state.Execution,
 		PermissionOverride: state.PermissionOverride,
 		Extensions:         cloneRawJSONMap(state.Extensions), NoInteractiveDecisions: state.NoInteractiveDecisions,
 		ResponseText: clonePublicResponseText(state.ResponseText),

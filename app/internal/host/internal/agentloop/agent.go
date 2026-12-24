@@ -107,7 +107,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.AutoCompact = taskOptions.AutoCompact
 	state.AutoCompactThreshold = taskOptions.AutoCompactThreshold
 	state.LastInputTokens = taskOptions.LastInputTokens
-	state.Execution = effectiveExecution(a.options.Execution, taskOptions.Execution)
+	state.Execution = a.options.Execution
 	state.PermissionOverride = taskOptions.PermissionOverride
 	state.Extensions = cloneExtensionState(taskOptions.Extensions)
 	state.NoInteractiveDecisions = taskOptions.NoInteractiveDecisions
@@ -130,13 +130,6 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 		return Result{}, err
 	}
 	return exec.Wait(context.Background())
-}
-
-func effectiveExecution(defaults, options ExecutionOptions) ExecutionOptions {
-	if options.MaxConcurrency == 0 {
-		options.MaxConcurrency = defaults.MaxConcurrency
-	}
-	return options
 }
 
 func RekeyForkState(state State, runID, executionID string) State {

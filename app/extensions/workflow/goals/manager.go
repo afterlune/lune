@@ -411,33 +411,33 @@ func (m *Manager) OnTurnEvent(ctx context.Context, event ext.TurnLifecycleEvent)
 		host := m.host
 		m.mu.Unlock()
 		if tracked && event.Kind == ext.TurnFinished && event.Status == string(core.TaskCompleted) && host != nil {
-			go func() {
-				bg := context.Background()
-				var shouldContinue bool
-				next, err := m.store.Mutate(bg, event.SessionID, "", func(cur *Goal) (*Goal, error) {
-					if cur == nil || cur.Status != StatusActive || cur.ID != ref.GoalID {
-						return cur, nil
-					}
-					cur.EmptyTurns++
-					cur.Revision++
-					cur.UpdatedAt = time.Now().UTC()
-					if cur.EmptyTurns >= maxGoalEmptyTurns {
-						cur.Status = StatusBlocked
-						cur.StopReason = "goal paused after consecutive completed turns without calling update_goal"
-						return cur, nil
-					}
-					shouldContinue = true
+			// Finish counting this turn before the receipt allows a caller
+			// to resume the same goal. A delayed write could count it again
+			// against the resumed goal and dispatch an extra turn.
+			bg := context.WithoutCancel(ctx)
+			var shouldContinue bool
+			next, err := m.store.Mutate(bg, event.SessionID, "", func(cur *Goal) (*Goal, error) {
+				if cur == nil || cur.Status != StatusActive || cur.ID != ref.GoalID {
 					return cur, nil
-				})
-				if err != nil || next == nil {
-					return
 				}
-				m.notify(event.SessionID)
-				if !shouldContinue {
-					return
+				cur.EmptyTurns++
+				cur.Revision++
+				cur.UpdatedAt = time.Now().UTC()
+				if cur.EmptyTurns >= maxGoalEmptyTurns {
+					cur.Status = StatusBlocked
+					cur.StopReason = "goal paused after consecutive completed turns without calling update_goal"
+					return cur, nil
 				}
-				_ = m.submitGoalTurn(bg, host, event.SessionID, next, cfg, core.QueueInput)
-			}()
+				shouldContinue = true
+				return cur, nil
+			})
+			if err != nil || next == nil {
+				return
+			}
+			m.notify(event.SessionID)
+			if shouldContinue {
+				go m.submitGoalTurn(context.Background(), host, event.SessionID, next, cfg, core.QueueInput)
+			}
 		}
 	}
 }

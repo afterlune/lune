@@ -98,6 +98,10 @@ object uses the Core `ExecutionOptions` JSON field names, such as `max_steps`,
 `max_concurrency`, and `token_budget`. A frontend cannot set the permission
 mode or change the server's workspace permissions through this protocol.
 
+Omit `execution` on `turn.recover` to keep the saved limits. Sending an object
+applies its nonzero fields to the current host defaults. An empty object
+resets all execution limits to those defaults.
+
 `turn.submit` requires a frontend-generated `submissionId`. The Core persists
 the accepted result atomically with the queue entry and event. Repeating the
 same ID with the same request returns the original queue and execution IDs.
