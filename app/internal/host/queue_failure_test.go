@@ -20,11 +20,11 @@ type failingCommitStore struct {
 	failErr      error
 }
 
-func (f *failingCommitStore) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event, agentContext json.RawMessage) (int64, error) {
+func (f *failingCommitStore) CompleteQueuedTurn(ctx context.Context, turn storage.TurnCompletion) (int64, error) {
 	if f.failComplete.Load() {
 		return 0, f.failErr
 	}
-	return f.SessionStore.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, contextKey, event, agentContext)
+	return f.SessionStore.CompleteQueuedTurn(ctx, turn)
 }
 
 type queueFailureProvider struct {
@@ -84,6 +84,9 @@ func TestFailedOutcomeCommitStopsDrainUntilSessionReopens(t *testing.T) {
 		t.Fatalf("expected storage failure, got %v", waitErr)
 	}
 
+	if state, ok := client.StateForSession(saved.ID); ok && storage.IsTerminal(string(state.Status)) {
+		t.Fatal("published uncommitted outcome", state.Status)
+	}
 	fs.failComplete.Store(false)
 	reopened, err := client.OpenSessionRuntime(t.Context(), saved.ID)
 	if err != nil {

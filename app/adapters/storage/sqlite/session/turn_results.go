@@ -29,6 +29,19 @@ func upsertTurnResultTx(ctx context.Context, tx *sql.Tx, sessionID, executionID,
 		sessionID, executionID, status, payload, budgetReason, now.UnixNano()); err != nil {
 		return fmt.Errorf("persist turn result: %w", err)
 	}
+	if !storage.IsTerminal(status) {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=? AND execution_id=?", sessionID, executionID); err != nil {
+		return fmt.Errorf("release tool invocations: %w", err)
+	}
+	// A child may use the root's budget. Only the owning execution can release it.
+	if _, err := tx.ExecContext(ctx, "DELETE FROM execution_token_reservations WHERE execution_id IN (SELECT execution_id FROM execution_token_budgets WHERE session_id=? AND execution_id=?)", sessionID, executionID); err != nil {
+		return fmt.Errorf("release token reservations: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM execution_token_budgets WHERE session_id=? AND execution_id=?", sessionID, executionID); err != nil {
+		return fmt.Errorf("release token budget: %w", err)
+	}
 	return nil
 }
 

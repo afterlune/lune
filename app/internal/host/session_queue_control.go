@@ -199,33 +199,32 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return false, err
 	}
-	// The session transaction is the point of no return. Until it commits
-	// leave the checkpoint, pending inputs and tool receipts recoverable.
+	turn := storage.TurnCompletion{SessionID: sessionID, ExecutionID: discardedExecutionID, Status: string(TaskDiscarded)}
 	if paused != nil {
 		var retained runOutcome
 		if err := c.retainTurnInputs(ctx, *paused, &retained); err != nil {
 			return false, err
 		}
-		event := Event{Kind: EventTaskDiscarded, SessionID: sessionID, QueueID: paused.QueueID, ExecutionID: paused.ExecutionID, Status: TaskDiscarded}
-		if _, err := c.sessions.CompleteQueuedTurn(ctx, sessionID, paused.QueueID, paused.ExecutionID, string(TaskDiscarded), nil, retained.History, retained.ModelContext, retained.ContextKey, mustMarshalEvent(event), retained.AgentContext); err != nil {
+		turn.QueueID = paused.QueueID
+		turn.History, turn.ModelContext, turn.ContextKey, turn.AgentContext = retained.History, retained.ModelContext, retained.ContextKey, retained.AgentContext
+	} else {
+		cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+		if err != nil {
 			return false, err
 		}
-		c.notifyEventHub(sessionID)
+		if cp.Completed || cp.State.ExecutionID != discardedExecutionID {
+			return false, storage.ErrCheckpointConflict
+		}
+		turn.RunID, turn.Revision = cp.State.RunID, cp.Revision
 	}
+	turn.Event = mustMarshalEvent(Event{Kind: EventTaskDiscarded, SessionID: sessionID, QueueID: turn.QueueID, ExecutionID: discardedExecutionID, Status: TaskDiscarded})
+	if _, err := c.sessions.CompleteQueuedTurn(ctx, turn); err != nil {
+		return false, err
+	}
+	c.notifyEventHub(sessionID)
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
 	defer cancel()
 	cleanupErr := c.cleanupDiscardedRun(cleanupCtx, sessionID, discardedExecutionID)
-	if cleanupErr != nil && paused == nil {
-		return false, cleanupErr
-	}
-
-	if paused == nil {
-		event := Event{Kind: EventTaskDiscarded, SessionID: sessionID, Status: TaskIdle}
-		if _, err := c.sessions.AppendRuntimeEvent(ctx, sessionID, mustMarshalEvent(event)); err != nil {
-			return true, err
-		}
-		c.notifyEventHub(sessionID)
-	}
 	for _, cancelledApproval := range pendingApprovals {
 		c.emitWithContext(ctx, Event{
 			Kind:        EventApprovalCancelled,
@@ -237,7 +236,6 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 	if state, ok := c.tasks.bySession[sessionID]; ok && state.Status == TaskPaused {
 		state.Status, state.QueueID = TaskIdle, ""
 		c.tasks.bySession[sessionID] = state
-
 	}
 	return true, cleanupErr
 }
@@ -249,16 +247,8 @@ func (c *Core) cleanupDiscardedRun(ctx context.Context, sessionID, executionID s
 		return err
 	}
 	parentID := c.checkpoints.CheckpointID(sessionID)
-	if err := c.sessions.DeleteToolInvocationsForSession(ctx, sessionID); err != nil {
-		return err
-	}
 	if err := c.sessions.DeleteResumeInputs(ctx, sessionID, parentID); err != nil {
 		return err
-	}
-	if executionID != "" {
-		if err := c.sessions.DeleteExecutionTokenBudget(ctx, executionID); err != nil {
-			return err
-		}
 	}
 	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err

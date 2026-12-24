@@ -21,18 +21,18 @@ type faultySessionStore struct {
 	toolStartFailures                atomic.Int32
 }
 
-func (s *faultySessionStore) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, key string, event, agentContext json.RawMessage) (int64, error) {
-	if status == string(TaskDiscarded) && consumeInjectedFailure(&s.discardFailures) {
+func (s *faultySessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.TurnCompletion) (int64, error) {
+	if turn.Status == string(TaskDiscarded) && consumeInjectedFailure(&s.discardFailures) {
 		return 0, errors.New("injected discard failure")
 	}
-	return s.SessionData.CompleteQueuedTurn(ctx, sessionID, queueID, executionID, status, response, history, modelContext, key, event, agentContext)
+	return s.SessionData.CompleteQueuedTurn(ctx, turn)
 }
 
-func (s *faultySessionStore) DeleteToolInvocationsForSession(ctx context.Context, id string) error {
+func (s *faultySessionStore) DeleteResumeInputs(ctx context.Context, id, runID string) error {
 	if consumeInjectedFailure(&s.cleanupFailures) {
 		return errors.New("injected cleanup failure")
 	}
-	return s.SessionData.DeleteToolInvocationsForSession(ctx, id)
+	return s.SessionData.DeleteResumeInputs(ctx, id, runID)
 }
 
 func consumeInjectedFailure(counter *atomic.Int32) bool {

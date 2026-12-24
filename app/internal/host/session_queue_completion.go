@@ -26,7 +26,7 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 		}
 	}
 	if outcome.Status != TaskPaused {
-		return c.commitQueuedTurn(ctx, queued, outcome.Status, outcome.Response, outcome.History, outcome.ModelContext, outcome.ContextKey, outcome.AgentContext, errorString(outcome.Err), outcome.ModelFailure)
+		return c.commitQueuedTurn(ctx, queued, outcome)
 	}
 	state, _ := c.StateForSession(queued.SessionID)
 	waitEvents := buildWaitEvents(queued.SessionID, state.TaskID, queued.ExecutionID, outcome.Approvals, outcome.ExternalWaits)
@@ -67,14 +67,26 @@ func (c *Core) commitRunOutcome(ctx context.Context, queued storage.QueuedTurn, 
 	return nil
 }
 
-func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, status TaskStatus, response, history, modelContext json.RawMessage, contextKey string, agentContext json.RawMessage, taskError string, modelFailure *ModelFailure) error {
+func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, outcome runOutcome) error {
+	status := outcome.Status
 	taskState, ok := c.StateForSession(queued.SessionID)
 	var taskID string
 	if ok && taskState.ExecutionID == queued.ExecutionID {
 		taskID = taskState.TaskID
 	}
-	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: taskID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: status, Err: taskError, ModelFailure: modelFailure}
-	if _, err := c.sessions.CompleteQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(status), response, history, modelContext, contextKey, mustMarshalEvent(event), agentContext); err != nil {
+	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: taskID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: status, Err: errorString(outcome.Err), ModelFailure: outcome.ModelFailure}
+	if _, err := c.sessions.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+		SessionID:    queued.SessionID,
+		QueueID:      queued.QueueID,
+		ExecutionID:  queued.ExecutionID,
+		Status:       string(status),
+		Response:     outcome.Response,
+		History:      outcome.History,
+		ModelContext: outcome.ModelContext,
+		ContextKey:   outcome.ContextKey,
+		Event:        mustMarshalEvent(event),
+		AgentContext: outcome.AgentContext,
+	}); err != nil {
 		return err
 	}
 	c.rememberQueuedTaskStatus(queued.SessionID, queued.ExecutionID, queued.QueueID, status)
@@ -84,12 +96,6 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	}
 	if err := c.checkpoints.DeleteCompletedRunForSession(ctx, queued.SessionID); err != nil {
 		c.logger.Warn("delete completed execution checkpoint", "error", err)
-	}
-	if err := c.sessions.DeleteToolInvocationsForSession(ctx, queued.SessionID); err != nil {
-		c.logger.Warn("delete completed tool invocation records", "error", err)
-	}
-	if err := c.sessions.DeleteExecutionTokenBudget(ctx, queued.ExecutionID); err != nil {
-		c.logger.Warn("delete completed execution token budget", "error", err)
 	}
 	return nil
 }

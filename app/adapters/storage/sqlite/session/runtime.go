@@ -499,18 +499,32 @@ func (s *Store) InjectQueuedTurn(ctx context.Context, parent, child storage.Queu
 	return tx.Commit()
 }
 
-func (s *Store) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event json.RawMessage, agentContext json.RawMessage) (int64, error) {
-	if s == nil || s.db == nil || sessionID == "" || queueID == "" || executionID == "" || status == "" || !json.Valid(event) {
-		return 0, errors.New("session store, turn identity, status, and valid event JSON are required")
+func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnCompletion) (int64, error) {
+	if err := turn.Validate(); err != nil {
+		return 0, err
 	}
-	if len(response) > 0 && !json.Valid(response) || len(history) > 0 && !json.Valid(history) || len(modelContext) > 0 && !json.Valid(modelContext) || len(agentContext) > 0 && !json.Valid(agentContext) {
-		return 0, errors.New("turn response and conversation must be valid JSON")
+	sessionID, queueID, executionID, status := turn.SessionID, turn.QueueID, turn.ExecutionID, turn.Status
+	response, history, modelContext, contextKey, event, agentContext := turn.Response, turn.History, turn.ModelContext, turn.ContextKey, turn.Event, turn.AgentContext
+	if s == nil || s.db == nil {
+		return 0, errors.New("session store is not open")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin turn completion: %w", err)
 	}
 	defer tx.Rollback()
+	if queueID == "" {
+		var ok bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM execution_checkpoints WHERE run_id=? AND execution_id=? AND revision=?)
+ AND NOT EXISTS(SELECT 1 FROM queued_turn_inputs WHERE session_id=? AND (execution_id=? OR status='active'))
+ AND NOT EXISTS(SELECT 1 FROM turn_results WHERE session_id=? AND execution_id=? AND status<>'paused')`, turn.RunID, executionID, turn.Revision, sessionID, executionID, sessionID, executionID).Scan(&ok)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, storage.ErrCheckpointConflict
+		}
+	}
 	if len(history) > 0 {
 		if len(agentContext) == 0 {
 			agentContext = json.RawMessage("null")
@@ -554,16 +568,18 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, sessionID, queueID, exec
 			}
 		}
 	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ? AND queue_id = ? AND execution_id = ? AND (? <> 'discarded' OR status = 'paused')`, sessionID, queueID, executionID, status)
-	if err != nil {
-		return 0, fmt.Errorf("remove completed turn from queue: %w", err)
-	}
-	deleted, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("check completed turn removal: %w", err)
-	}
-	if deleted == 0 {
-		return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
+	if queueID != "" {
+		result, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ? AND queue_id = ? AND execution_id = ? AND (? <> 'discarded' OR status = 'paused')`, sessionID, queueID, executionID, status)
+		if err != nil {
+			return 0, fmt.Errorf("remove completed turn from queue: %w", err)
+		}
+		deleted, err := result.RowsAffected()
+		if err != nil {
+			return 0, fmt.Errorf("check completed turn removal: %w", err)
+		}
+		if deleted == 0 {
+			return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
+		}
 	}
 	cursor, err := appendRuntimeEventTx(ctx, tx, sessionID, event, time.Now())
 	if err != nil {

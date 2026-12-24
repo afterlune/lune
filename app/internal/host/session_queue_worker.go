@@ -220,7 +220,8 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		c.mu.Unlock()
 		c.notifyEventHub(sessionID)
 		if persistErr != nil {
-			c.rememberQueuedTaskStatus(sessionID, queued.ExecutionID, queued.QueueID, TaskFailed)
+			// No terminal receipt was committed. Recovery still owns this turn.
+			c.rememberQueuedTaskStatus(sessionID, queued.ExecutionID, queued.QueueID, TaskQueued)
 			c.logger.Warn("commit execution outcome", "execution_id", queued.ExecutionID, "error", persistErr)
 			sendTurnResult(waiter, turnResult{err: persistErr})
 			return persistErr
@@ -267,7 +268,13 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 		err = errors.New("queued task failed without an error")
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: TaskFailed, Err: errorString(err)}
-	if _, persistErr := c.sessions.CompleteQueuedTurn(ctx, queued.SessionID, queued.QueueID, queued.ExecutionID, string(TaskFailed), nil, nil, nil, "", mustMarshalEvent(event), nil); persistErr != nil {
+	if _, persistErr := c.sessions.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+		SessionID:   queued.SessionID,
+		QueueID:     queued.QueueID,
+		ExecutionID: queued.ExecutionID,
+		Status:      string(TaskFailed),
+		Event:       mustMarshalEvent(event),
+	}); persistErr != nil {
 		c.logger.Warn("finish rejected queued turn", "error", persistErr)
 		c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: errors.Join(err, persistErr)})
 		return persistErr
@@ -276,9 +283,7 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 		if err := c.cleanupTerminalChildren(ctx, queued.SessionID); err != nil {
 			c.logger.Warn("delete failed turn children", "error", err)
 		}
-		if cleanupErr := c.sessions.DeleteExecutionTokenBudget(context.WithoutCancel(ctx), queued.ExecutionID); cleanupErr != nil {
-			c.logger.Warn("delete failed execution token budget", "error", cleanupErr)
-		}
+
 	}
 	c.resolveTurnWaiter(queued.ExecutionID, turnResult{err: err})
 	return nil

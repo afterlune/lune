@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func openTestStore(t *testing.T) (*Store, string) {
@@ -248,7 +250,18 @@ func TestCompleteQueuedTurnAtomicallyPersistsConversationResultAndEvent(t *testi
 	history := json.RawMessage(`{"items":[{"role":"assistant","text":"done"}]}`)
 	response := json.RawMessage(`{"id":"response-1","output":[]}`)
 	event := json.RawMessage(`{"kind":"task_finished","status":"completed"}`)
-	if _, err := store.CompleteQueuedTurn(ctx, "session", "queue", "execution", "completed", response, history, history, "context-key", event, json.RawMessage(`{"categories":["files"]}`)); err == nil {
+	if _, err := store.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+		SessionID:    "session",
+		QueueID:      "queue",
+		ExecutionID:  "execution",
+		Status:       "completed",
+		Response:     response,
+		History:      history,
+		ModelContext: history,
+		ContextKey:   "context-key",
+		Event:        event,
+		AgentContext: json.RawMessage(`{"categories":["files"]}`),
+	}); err == nil {
 		t.Fatal("CompleteQueuedTurn succeeded despite a rejected terminal event")
 	}
 	snapshot, err := store.Get(ctx, "session", "workspace")
@@ -268,7 +281,18 @@ func TestCompleteQueuedTurnAtomicallyPersistsConversationResultAndEvent(t *testi
 	if _, err := store.db.Exec(`DROP TRIGGER reject_terminal_event`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CompleteQueuedTurn(ctx, "session", "queue", "execution", "completed", response, history, history, "context-key", event, json.RawMessage(`{"categories":["files"]}`)); err != nil {
+	if _, err := store.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+		SessionID:    "session",
+		QueueID:      "queue",
+		ExecutionID:  "execution",
+		Status:       "completed",
+		Response:     response,
+		History:      history,
+		ModelContext: history,
+		ContextKey:   "context-key",
+		Event:        event,
+		AgentContext: json.RawMessage(`{"categories":["files"]}`),
+	}); err != nil {
 		t.Fatalf("CompleteQueuedTurn: %v", err)
 	}
 	stored, found, err := store.TurnResult(ctx, "session", "execution")
@@ -297,7 +321,14 @@ func TestCompleteQueuedTurnAtomicallyPersistsConversationResultAndEvent(t *testi
 	}
 	// A repeated worker completion must not overwrite the committed result or
 	// conversation even though the result upsert precedes queue removal in SQL.
-	if _, err := reopened.CompleteQueuedTurn(ctx, "session", "queue", "execution", "failed", nil, json.RawMessage(`["wrong"]`), nil, "", event, nil); err == nil {
+	if _, err := reopened.CompleteQueuedTurn(ctx, storage.TurnCompletion{
+		SessionID:   "session",
+		QueueID:     "queue",
+		ExecutionID: "execution",
+		Status:      "failed",
+		History:     json.RawMessage(`["wrong"]`),
+		Event:       event,
+	}); err == nil {
 		t.Fatal("duplicate completion accepted without queue ownership")
 	}
 	stable, found, err := reopened.TurnResult(ctx, "session", "execution")

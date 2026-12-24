@@ -466,10 +466,10 @@ func (s *SessionStore) ForkPausedTask(_ context.Context, sourceSessionID, source
 		SessionID: forkSessionID, QueueID: forkQueueID, Position: 1, ExecutionID: forkExecutionID,
 		Request: cloneRaw(request), Status: storage.QueuedTurnPaused, CreatedAt: now, UpdatedAt: now,
 	})
-	s.turnResults[commandKey{forkSessionID, forkExecutionID}] = storage.TurnResult{
+	s.saveTurnResultLocked(storage.TurnResult{
 		SessionID: forkSessionID, ExecutionID: forkExecutionID, Status: "paused",
 		ModelFailure: modelFailure, BudgetReason: budgetReason, UpdatedAt: now,
-	}
+	})
 	if len(event) > 0 {
 		s.appendEventLocked(forkSessionID, event, now)
 	}
@@ -882,10 +882,10 @@ func (s *SessionStore) PauseQueuedTurnWithReason(_ context.Context, sessionID, q
 			list[i].UpdatedAt = now
 		}
 	}
-	s.turnResults[commandKey{sessionID, executionID}] = storage.TurnResult{
+	s.saveTurnResultLocked(storage.TurnResult{
 		SessionID: sessionID, ExecutionID: executionID, Status: status,
 		ModelFailure: cloneRaw(modelFailure), BudgetReason: budgetReason, UpdatedAt: now,
-	}
+	})
 	if len(event) > 0 {
 		return s.appendEventLocked(sessionID, event, now), nil
 	}
@@ -928,21 +928,23 @@ func (s *SessionStore) InjectQueuedTurn(_ context.Context, parent, child storage
 		next = append(next, q)
 	}
 	s.queue[parent.SessionID] = next
-	s.turnResults[commandKey{child.SessionID, child.ExecutionID}] = storage.TurnResult{
+	s.saveTurnResultLocked(storage.TurnResult{
 		SessionID: child.SessionID, ExecutionID: child.ExecutionID, Status: "completed", UpdatedAt: now,
-	}
+	})
 	if len(event) > 0 {
 		s.appendEventLocked(parent.SessionID, event, now)
 	}
 	return nil
 }
 
-func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event, agentContext json.RawMessage) (int64, error) {
-	if sessionID == "" || queueID == "" || executionID == "" || status == "" || !json.Valid(event) {
-		return 0, errors.New("session store, turn identity, status, and valid event JSON are required")
+func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.TurnCompletion) (int64, error) {
+	if err := turn.Validate(); err != nil {
+		return 0, err
 	}
-	if len(response) > 0 && !json.Valid(response) || len(history) > 0 && !json.Valid(history) || len(modelContext) > 0 && !json.Valid(modelContext) || len(agentContext) > 0 && !json.Valid(agentContext) {
-		return 0, errors.New("turn response and conversation must be valid JSON")
+	sessionID, queueID, executionID, status := turn.SessionID, turn.QueueID, turn.ExecutionID, turn.Status
+	response, history, modelContext, contextKey, event, agentContext := turn.Response, turn.History, turn.ModelContext, turn.ContextKey, turn.Event, turn.AgentContext
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -954,7 +956,20 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 			break
 		}
 	}
-	if matchIdx < 0 {
+	if queueID == "" {
+		cp := s.checkpoints[turn.RunID]
+		if cp.ExecutionID != executionID || cp.Revision != turn.Revision {
+			return 0, storage.ErrCheckpointConflict
+		}
+		for _, q := range list {
+			if q.ExecutionID == executionID || q.Status == storage.QueuedTurnActive {
+				return 0, storage.ErrCheckpointConflict
+			}
+		}
+		if prev, ok := s.turnResults[commandKey{sessionID, executionID}]; ok && prev.Status != "paused" {
+			return 0, storage.ErrCheckpointConflict
+		}
+	} else if matchIdx < 0 {
 		return 0, fmt.Errorf("queued turn %q does not exist in session %q", queueID, sessionID)
 	}
 	now := time.Now()
@@ -1000,7 +1015,9 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 		}
 		hasUpdate = true
 	}
-	s.queue[sessionID] = append(list[:matchIdx], list[matchIdx+1:]...)
+	if queueID != "" {
+		s.queue[sessionID] = append(list[:matchIdx], list[matchIdx+1:]...)
+	}
 	if hasUpdate {
 		sn.Data = encoded
 		sn.UpdatedAt = now
@@ -1015,9 +1032,9 @@ func (s *SessionStore) CompleteQueuedTurn(_ context.Context, sessionID, queueID,
 			modelFailure = cloneRaw(finished.ModelFailure)
 		}
 	}
-	s.turnResults[commandKey{sessionID, executionID}] = storage.TurnResult{
+	s.saveTurnResultLocked(storage.TurnResult{
 		SessionID: sessionID, ExecutionID: executionID, Status: status, Response: cloneRaw(response), ModelFailure: modelFailure, UpdatedAt: now,
-	}
+	})
 	if len(event) > 0 {
 		return s.appendEventLocked(sessionID, event, now), nil
 	}
@@ -1040,9 +1057,9 @@ func (s *SessionStore) DiscardQueuedTurn(_ context.Context, sessionID, queueID, 
 	}
 	now := time.Now()
 	s.queue[sessionID] = append(list[:matchIdx], list[matchIdx+1:]...)
-	s.turnResults[commandKey{sessionID, executionID}] = storage.TurnResult{
+	s.saveTurnResultLocked(storage.TurnResult{
 		SessionID: sessionID, ExecutionID: executionID, Status: status, UpdatedAt: now,
-	}
+	})
 	var c int64
 	if len(event) > 0 {
 		c = s.appendEventLocked(sessionID, event, now)
@@ -1074,7 +1091,7 @@ func (s *SessionStore) CancelQueuedTurns(_ context.Context, sessionID, status st
 	for _, q := range s.queue[sessionID] {
 		if q.Status == storage.QueuedTurnQueued {
 			cancelled = append(cancelled, q)
-			s.turnResults[commandKey{sessionID, q.ExecutionID}] = storage.TurnResult{SessionID: sessionID, ExecutionID: q.ExecutionID, Status: status, UpdatedAt: now}
+			s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: q.ExecutionID, Status: status, UpdatedAt: now})
 			if event != nil {
 				if p := event(q); len(p) > 0 {
 					s.appendEventLocked(sessionID, p, now)
@@ -1096,7 +1113,7 @@ func (s *SessionStore) CancelQueuedTurn(_ context.Context, sessionID, executionI
 	for i, q := range list {
 		if q.ExecutionID == executionID && q.Status == storage.QueuedTurnQueued {
 			s.queue[sessionID] = append(list[:i], list[i+1:]...)
-			s.turnResults[commandKey{sessionID, executionID}] = storage.TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: status, UpdatedAt: now}
+			s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: executionID, Status: status, UpdatedAt: now})
 			if event != nil {
 				if p := event(q); len(p) > 0 {
 					s.appendEventLocked(sessionID, p, now)
@@ -1131,7 +1148,7 @@ func (s *SessionStore) ReplaceQueuedTurnAndCancelAfter(_ context.Context, sessio
 	var cancelled []storage.QueuedTurn
 	for _, q := range list[idx+1:] {
 		cancelled = append(cancelled, q)
-		s.turnResults[commandKey{sessionID, q.ExecutionID}] = storage.TurnResult{SessionID: sessionID, ExecutionID: q.ExecutionID, Status: cancelledStatus, UpdatedAt: now}
+		s.saveTurnResultLocked(storage.TurnResult{SessionID: sessionID, ExecutionID: q.ExecutionID, Status: cancelledStatus, UpdatedAt: now})
 		if cancelledEvent != nil {
 			if p := cancelledEvent(q); len(p) > 0 {
 				s.appendEventLocked(sessionID, p, now)
@@ -1368,4 +1385,19 @@ func (s *SessionStore) TurnResult(_ context.Context, sessionID, executionID stri
 	defer s.mu.Unlock()
 	r, ok := s.turnResults[commandKey{sessionID, executionID}]
 	return r, ok, nil
+}
+
+func (s *SessionStore) saveTurnResultLocked(result storage.TurnResult) {
+	s.turnResults[commandKey{result.SessionID, result.ExecutionID}] = result
+	if !storage.IsTerminal(result.Status) {
+		return
+	}
+	for k, inv := range s.invocations {
+		if inv.SessionID == result.SessionID && inv.ExecutionID == result.ExecutionID {
+			delete(s.invocations, k)
+		}
+	}
+	if b := s.budgets[result.ExecutionID]; b != nil && b.sessionID == result.SessionID {
+		delete(s.budgets, result.ExecutionID)
+	}
 }

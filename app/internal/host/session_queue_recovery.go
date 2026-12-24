@@ -390,7 +390,11 @@ func (c *Core) completeQueuedTurnFromCheckpoint(ctx context.Context, queued stor
 			modelFailure = state.ModelFailure
 		}
 	}
-	if err := c.commitQueuedTurn(ctx, queued, status, response, history, modelContext, contextKey, agentContext, taskError, modelFailure); err != nil {
+	outcome := runOutcome{Status: status, Response: response, History: history, ModelContext: modelContext, ContextKey: contextKey, AgentContext: agentContext, ModelFailure: modelFailure}
+	if taskError != "" {
+		outcome.Err = errors.New(taskError)
+	}
+	if err := c.commitQueuedTurn(ctx, queued, outcome); err != nil {
 		return true, nil, err
 	}
 	return true, response, nil

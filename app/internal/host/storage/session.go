@@ -89,6 +89,46 @@ type ToolInvocation struct {
 	UpdatedAt    time.Time
 }
 
+// TurnCompletion commits the result, conversation, queue removal and event
+// together with release of this execution's receipts and budget.
+type TurnCompletion struct {
+	// Only a discard with no queue entry may use a checkpoint identity instead.
+	RunID                           string
+	Revision                        uint64
+	SessionID, QueueID, ExecutionID string
+	Status                          string
+	Response, History, ModelContext json.RawMessage
+	ContextKey                      string
+	Event, AgentContext             json.RawMessage
+}
+
+func IsTerminal(status string) bool {
+	switch status {
+	case "completed", "cancelled", "failed", "discarded":
+		return true
+	}
+	return false
+}
+
+func (turn TurnCompletion) Validate() error {
+	if turn.QueueID == "" {
+		if turn.Status != "discarded" || turn.RunID == "" || turn.Revision == 0 {
+			return errors.New("missing queue or discard checkpoint identity")
+		}
+	} else if turn.RunID != "" || turn.Revision != 0 {
+		return errors.New("ambiguous turn identity")
+	}
+	if turn.SessionID == "" || turn.ExecutionID == "" || !IsTerminal(turn.Status) || !json.Valid(turn.Event) {
+		return errors.New("turn identity, terminal status and valid event JSON are required")
+	}
+	for _, raw := range []json.RawMessage{turn.Response, turn.History, turn.ModelContext, turn.AgentContext} {
+		if len(raw) > 0 && !json.Valid(raw) {
+			return errors.New("turn response and conversation must be valid JSON")
+		}
+	}
+	return nil
+}
+
 type TurnResult struct {
 	SessionID    string
 	ExecutionID  string
@@ -186,7 +226,7 @@ type SessionData interface {
 	// InjectQueuedTurn atomically records the accepted input on its active parent,
 	// removes the unchanged child and commits its receipt and event.
 	InjectQueuedTurn(ctx context.Context, parent, child QueuedTurn, updatedParent, event json.RawMessage) error
-	CompleteQueuedTurn(ctx context.Context, sessionID, queueID, executionID, status string, response, history, modelContext json.RawMessage, contextKey string, event json.RawMessage, agentContext json.RawMessage) (int64, error)
+	CompleteQueuedTurn(ctx context.Context, turn TurnCompletion) (int64, error)
 	SetQueuedTurnStatusWithEvent(ctx context.Context, sessionID, queueID, status string, event json.RawMessage) (int64, error)
 	CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) json.RawMessage) ([]QueuedTurn, error)
 	CancelQueuedTurn(ctx context.Context, sessionID, executionID, status string, event func(QueuedTurn) json.RawMessage) (QueuedTurn, bool, error)
