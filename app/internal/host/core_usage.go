@@ -101,7 +101,10 @@ func (c *Core) ExecutionUsage(ctx context.Context, sessionID, executionID string
 	}
 	count, err := c.budgets.ExecutionRequestCount(ctx, executionID)
 	if err != nil {
-		return usage, false, err
+		// We can still charge the durable totals and commit the turn. The
+		// missing cross-check must prevent automatic continuation.
+		c.logger.WarnContext(ctx, "verify execution usage", "execution_id", executionID, "error", err)
+		return usage, false, nil
 	}
 	return usage, count > 0 && count == usage.Requests, nil
 }

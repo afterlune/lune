@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/extensions/workflow/goals"
@@ -19,6 +20,13 @@ type usageFaultStore struct {
 	storage.SessionStore
 	fault  string
 	writes int
+}
+
+func (s *usageFaultStore) ExecutionRequestCount(ctx context.Context, id string) (int, error) {
+	if s.fault == "count" {
+		return 0, errors.New("reservation count failed")
+	}
+	return s.SessionStore.ExecutionRequestCount(ctx, id)
 }
 
 func (s *usageFaultStore) ModifyUsage(ctx context.Context, id, workspace string, mutate func(json.RawMessage) (json.RawMessage, error)) error {
@@ -74,28 +82,35 @@ func TestGoalUsageWriteFailure(t *testing.T) {
 }
 
 func TestOrdinaryTurnFinishesWhenGoalUsageCannotBeSaved(t *testing.T) {
-	ctx := t.Context()
-	store := &usageFaultStore{SessionStore: memory.NewSessionStore(), fault: "persistent"}
-	p := &planRuntimeProvider{responses: []*model.ModelResponse{meteredGoalResponse("answer")}}
-	rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, store)
-	defer rt.Shutdown(context.Background())
-	id := mustCreatePlanSession(t, rt)
-	_, err := rt.Goals.Store().Mutate(ctx, id, "", func(*goals.Goal) (*goals.Goal, error) {
-		return &goals.Goal{ID: "g", Revision: 1, Status: goals.StatusActive, Objective: "finish"}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	input, err := core.NewTaskInput("ordinary")
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := rt.RunTask(ctx, core.TaskRequest{SessionID: id, Input: input})
-	if err != nil || res.Status != core.TaskCompleted {
-		t.Fatal(res.Status, err)
-	}
-	if g := awaitGoalIdle(t, rt, id); g == nil || g.Status != goals.StatusPaused || len(p.snapshotRequests()) != 1 {
-		t.Fatal(g)
+	for _, fault := range []string{"persistent", "count"} {
+		t.Run(fault, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			store := &usageFaultStore{SessionStore: memory.NewSessionStore(), fault: fault}
+			p := &planRuntimeProvider{responses: []*model.ModelResponse{meteredGoalResponse("answer")}}
+			rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, store)
+			defer rt.Shutdown(context.Background())
+			id := mustCreatePlanSession(t, rt)
+			_, err := rt.Goals.Store().Mutate(ctx, id, "", func(*goals.Goal) (*goals.Goal, error) {
+				return &goals.Goal{ID: "g", Revision: 1, Status: goals.StatusActive, Objective: "finish"}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, err := core.NewTaskInput("ordinary")
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := rt.RunTask(ctx, core.TaskRequest{SessionID: id, Input: input})
+			if err != nil || res.Status != core.TaskCompleted {
+				t.Fatal(res.Status, err)
+			}
+			if g := awaitGoalIdle(t, rt, id); g == nil || g.Status != goals.StatusPaused || len(p.snapshotRequests()) != 1 {
+				t.Fatal(g)
+			} else if fault == "count" && g.TokensUsed != 8 {
+				t.Fatalf("lost measured usage: %+v", g)
+			}
+		})
 	}
 }
 
