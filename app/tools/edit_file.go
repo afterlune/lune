@@ -121,7 +121,7 @@ func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: fmt.Errorf("edit %q: %w", args.Path, err)}
 	}
-	result := Result{Output: fmt.Sprintf("Updated %s", args.Path)}
+	result := Result{Private: m.receipt(ctx, false), Output: fmt.Sprintf("Updated %s", args.Path)}
 	if preview {
 		result.Details = fileChange(resolved.absolute, before.String(), after.String())
 	}

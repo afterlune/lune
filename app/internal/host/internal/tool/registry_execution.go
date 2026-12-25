@@ -313,6 +313,9 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			result.Details = details
 		}
 		callOutput, truncated, origBytes := toolCallOutput(execCtx, call.CallID, result, skipBudget)
+		if result.Err == nil && !truncated && execCtx.Err() == nil {
+			callOutput.Private = result.Private
+		}
 		if truncated && !result.Details.Truncated {
 			detailsCopy := *result.Details
 			detailsCopy.Truncated = true

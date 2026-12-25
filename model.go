@@ -108,6 +108,7 @@ type Config struct {
 // Conversation is the portable state for the built-in model and tool adapters.
 // Every call has a separate intent and result, including parallel siblings.
 type Conversation struct {
+	Private                PrivateState `json:",omitzero"`
 	ModelBinding           string
 	PendingReply           *Reply
 	SessionID, ExecutionID string
@@ -132,6 +133,7 @@ type Limits struct {
 }
 
 type Receipt struct {
+	Private   PrivateReceipt `json:",omitzero"`
 	Output    Content
 	Completed bool
 	Manual    bool
@@ -228,6 +230,8 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 	h.Fork = func(s Conversation, id string) (Conversation, error) {
 		s.SessionID = id
 		s.ExecutionID = newID()
+		s.Private = PrivateState{}
+		s.Receipts = nil
 		return s, nil
 	}
 	h.Answer = func(s Conversation) string { return s.Answer }
@@ -274,6 +278,15 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 		if err != nil {
 			return StepResult[Conversation]{}, err
 		}
+		if len(s.Private.Pending) > 0 {
+			s.Private = s.Private.Clone()
+			for _, entry := range req.Context[s.TurnStart:] {
+				if _, ok := s.Private.Pending[entry.Call.ID]; ok {
+					s.Private.Delivered(entry.Call.ID, entry.Output.Display())
+				}
+			}
+			s.Private.Pending = nil
+		}
 		s.Usage.Input += turn.Usage.Input
 		s.Usage.Output += turn.Usage.Output
 		s.Usage.Cached += turn.Usage.Cached
@@ -306,6 +319,7 @@ func (cfg Config) configure() (Loop[Conversation], error) {
 			if len(reply.Continuation) == 0 {
 				reply = nil
 			}
+			s.Private = PrivateState{}
 			s.Answer = turn.Text
 			s.History = append(s.History, Entry{Final: turn.Text, Reply: reply})
 		}
@@ -401,7 +415,9 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 		if err := save(ctx, c.ID, Receipt{}); err != nil {
 			return struct{}{}, err
 		}
-		callCtx := context.WithValue(todo[i].ctx, invocationKey{}, c)
+		var private PrivateReceipt
+		callCtx := context.WithValue(cp.State.Private.Context(todo[i].ctx), invocationKey{}, c)
+		callCtx = context.WithValue(callCtx, privateResultKey{}, &private)
 		output, err := tools[c.Name].Run(callCtx, c.Input)
 		if err != nil {
 			return struct{}{}, err
@@ -409,7 +425,7 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 		if err := output.Validate(); err != nil {
 			return struct{}{}, err
 		}
-		return struct{}{}, save(context.WithoutCancel(ctx), c.ID, Receipt{Completed: true, Output: clipContent(output, cfg.Limits.MaxOutputBytes)})
+		return struct{}{}, save(context.WithoutCancel(ctx), c.ID, Receipt{Completed: true, Private: private, Output: clipContent(output, cfg.Limits.MaxOutputBytes)})
 	})
 	for _, o := range outputs {
 		if o.Err != nil {
@@ -429,10 +445,14 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 			s.Receipts[c.ID] = Receipt{Completed: true, Output: clipContent(TextContent(message), cfg.Limits.MaxOutputBytes)}
 		}
 	}
+	s.Private = s.Private.Clone()
 	s.Batch.Drain(func(i int, c Call) bool {
 		r := s.Receipts[c.ID]
 		if !r.Completed {
 			return false
+		}
+		if !r.Manual {
+			s.Private.Record(c.ID, r.Private)
 		}
 		s.History = append(s.History, Entry{Call: c, Output: r.Output, Reply: s.PendingReply})
 		s.PendingReply = nil

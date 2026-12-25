@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
@@ -140,6 +141,8 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 
 func RekeyForkState(state State, runID, executionID string) State {
 	state.RunID, state.ExecutionID = runID, executionID
+	state.Private = lune.PrivateState{}
+	state.BufferedPrivate = nil
 	state.PromptCacheTurnState = ""
 	return state
 }

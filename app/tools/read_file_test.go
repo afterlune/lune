@@ -112,3 +112,29 @@ func TestReadFileExplainsLimitNumberField(t *testing.T) {
 		}
 	}
 }
+
+func TestFileObservationRequiresCompleteText(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct {
+		name, body, fields string
+		ok                 bool
+	}{
+		{"empty", "", "", true},
+		{"lines", "a\nb\n", `,"limit":2`, true},
+		{"partial", "a\nb\n", `,"limit":1`, false},
+		{"tail", "a\nb\n", `,"start_line":2`, false},
+		{"truncated", strings.Repeat("a", maxToolRunes+1), "", false},
+		{"invalid", strings.Repeat("a", 1024) + "\xff", "", false},
+		{"nul", strings.Repeat("a", 1024) + "\x00", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(filepath.Join(dir, "f"), []byte(tc.body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			r := (ReadFileTool{Workspace: dir}).Run(t.Context(), []byte(`{"path":"f"`+tc.fields+`}`))
+			if r.Err != nil || (r.Private.Key != "") != tc.ok {
+				t.Fatalf("eligible=%t err=%v", r.Private.Key != "", r.Err)
+			}
+		})
+	}
+}

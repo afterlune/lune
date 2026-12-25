@@ -104,3 +104,127 @@ func TestEmbeddedMediaBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultFileReceipts(t *testing.T) {
+	for _, mode := range []string{"full", "create", "same-batch", "clipped", "partial", "edit-only", "read-edit", "external", "delete", "next-task", "restart", "fork"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "file")
+			put := func(content string) {
+				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode != "create" {
+				put("first\nsecond")
+			}
+			set, defaults, err := tools.Default(tools.ToolsetOptions{Workspace: dir, StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer set.Close(context.Background())
+			read := lune.Call{ID: "r", Name: "read_file", Input: `{"path":"file"}`}
+			edit := lune.Call{ID: "e", Name: "edit_file", Input: `{"path":"file","edits":[{"old_text":"first","new_text":"edited"}]}`}
+			write := lune.Call{ID: "w", Name: "write_file", Input: `{"path":"file","content":"new"}`}
+			batches := [][]lune.Call{{read}, {write}}
+			want := "first\nsecond"
+			cfg := lune.Config{Store: &lune.Memory{}, Defaults: defaults, Authorize: access.Workspace.Authorize}
+			switch mode {
+			case "full", "restart":
+				want = "new"
+			case "create":
+				batches[0] = []lune.Call{{ID: "c", Name: "write_file", Input: `{"path":"file","content":"initial"}`}}
+				want = "new"
+			case "clipped":
+				cfg.Limits.MaxOutputBytes = 4
+			case "partial":
+				batches[0][0].Input = `{"path":"file","limit":1}`
+			case "same-batch":
+				batches = [][]lune.Call{{read, write}}
+			case "edit-only":
+				batches[0] = []lune.Call{edit}
+				want = "edited\nsecond"
+			case "read-edit":
+				batches = [][]lune.Call{{read}, {edit}, {write}}
+				want = "new"
+			case "external":
+				want = "user\nsecond"
+			}
+			step := 0
+			interrupted := false
+			cfg.Model = lune.ModelFunc(func(_ context.Context, req lune.Request) (lune.Turn, error) {
+				if step == 1 {
+					switch mode {
+					case "external":
+						put(want)
+					case "delete":
+						if err := os.Remove(path); err != nil {
+							t.Fatal(err)
+						}
+					case "restart", "fork", "next-task":
+						if !interrupted {
+							interrupted = true
+							if mode != "restart" {
+								return lune.Turn{Text: "done"}, nil
+							}
+							return lune.Turn{}, os.ErrDeadlineExceeded
+						}
+					}
+				}
+				if step == len(batches) {
+					return lune.Turn{Text: "done"}, nil
+				}
+				calls := batches[step]
+				step++
+				return lune.Turn{Calls: calls}, nil
+			})
+			s, err := lune.NewSession(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := s.Run(ctx, "test")
+			if mode == "restart" {
+				if err == nil {
+					t.Fatal("missing simulated interruption")
+				}
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				s, err = lune.OpenSession(ctx, s.ID(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				e, err2 := s.Resume(ctx)
+				if err2 != nil {
+					t.Fatal(err2)
+				}
+				r, err = e.Wait(ctx)
+			} else if (mode == "next-task" || mode == "fork") && err == nil {
+				if mode == "fork" {
+					s, err = s.Fork(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				r, err = s.Run(ctx, "next")
+			}
+			if err != nil || r.Status != lune.StatusCompleted || r.Final == nil {
+				t.Fatalf("run %s: %v", r.Status, err)
+			}
+			if len(r.Final.Private.Values) != 0 || len(r.Final.Private.Pending) != 0 {
+				t.Error("terminal state retained private data")
+			}
+			got, err := os.ReadFile(path)
+			if mode == "delete" {
+				if !os.IsNotExist(err) {
+					t.Fatal("recreated removed file")
+				}
+				return
+			}
+			if err != nil || string(got) != want {
+				t.Errorf("got %q want %q, %v", got, want, err)
+			}
+		})
+	}
+}

@@ -59,6 +59,7 @@ func Bind(registrations []tool.Registration, policy tool.PermissionPolicy, media
 			if err != nil {
 				return nil, err
 			}
+			lune.SetPrivateReceipt(ctx, output.Private)
 			return content(output.Output)
 		}})
 	}

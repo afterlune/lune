@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/afterlune/lune"
 )
 
 type ResponseInput struct {
@@ -136,10 +138,11 @@ func (v InputFunctionCall) MarshalJSON() ([]byte, error) {
 const ToolCallSkipped = "skipped"
 
 type InputFunctionCallOutput struct {
-	ID     string     `json:"id,omitempty"`
-	Status string     `json:"status,omitempty"`
-	CallID string     `json:"call_id"`
-	Output ToolOutput `json:"output"`
+	Private lune.PrivateReceipt `json:"-"`
+	ID      string              `json:"id,omitempty"`
+	Status  string              `json:"status,omitempty"`
+	CallID  string              `json:"call_id"`
+	Output  ToolOutput          `json:"output"`
 	// TranscriptOnly is presentation content retained in the user transcript but
 	// omitted from model history. It is populated by trusted client-side tools.
 	TranscriptOnly []ContentPart `json:"-"`

@@ -61,7 +61,7 @@ func TestProtectedPathsBlockWritesAndAllowReads(t *testing.T) {
 	}
 
 	// Normal workspace writes outside protected paths still succeed.
-	if res := registry.Run(context.Background(), "write_file", json.RawMessage(`{"path":"src.txt","content":"updated"}`)); res.Err != nil {
+	if res := registry.Run(afterRead(t, ws, "src.txt"), "write_file", json.RawMessage(`{"path":"src.txt","content":"updated"}`)); res.Err != nil {
 		t.Fatalf("write_file normal file failed: %v", res.Err)
 	}
 

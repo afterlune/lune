@@ -4,14 +4,18 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
+	"unicode/utf8"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -98,7 +102,12 @@ func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: fmt.Errorf("path %q does not refer to a regular file", args.Path)}
 	}
 
-	reader := bufio.NewReaderSize(file, 64*1024)
+	digest := sha256.New()
+	var source io.Reader = file
+	if startLine == 1 {
+		source = io.TeeReader(source, digest)
+	}
+	reader := bufio.NewReaderSize(source, 64*1024)
 	// Peek on the authorized descriptor so detection cannot race a second open.
 	header, err := reader.Peek(512)
 	if err != nil && err != io.EOF {
@@ -132,6 +141,7 @@ func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	nextLine := startLine
 	more := false
 	lineTruncated := false
+	complete := startLine == 1
 	for emitted < lineLimit {
 		if err := ctx.Err(); err != nil {
 			return Result{Err: fmt.Errorf("read stopped: %w", err)}
@@ -143,6 +153,7 @@ func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if !found {
 			break
 		}
+		complete = complete && utf8.Valid(line) && bytes.IndexByte(line, 0) < 0
 		lineText := string(line)
 		if newline {
 			lineText = strings.TrimSuffix(lineText, "\r")
@@ -180,11 +191,24 @@ func (t ReadFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 			return Result{Err: fmt.Errorf("read %q: %w", args.Path, err)}
 		}
 	}
-	if emitted == 0 {
-		return Result{Output: fmt.Sprintf("No lines at or after start_line=%d.\n[end of file]", startLine)}
-	}
 	footer := fmt.Sprintf("[next_start_line=%d; more=%t; line_truncated=%t]", nextLine, more, lineTruncated)
-	return Result{Output: output.String(footer)}
+	if emitted == 0 {
+		footer = fmt.Sprintf("No lines at or after start_line=%d.\n[end of file]", startLine)
+	}
+	result := Result{Output: output.String(footer)}
+	if complete && !more && !lineTruncated {
+		end, err := file.Stat()
+		if err != nil {
+			return Result{Err: err}
+		}
+		current, err := root.Lstat(relative)
+		if err != nil || !os.SameFile(info, current) || fileStamp(resolved.absolute, info) != fileStamp(resolved.absolute, end) {
+			return Result{Err: errFileConflict}
+		}
+		stamp := lune.PrivateReceipt{Key: revisionKey(ctx, resolved.absolute), Value: fileRevision(resolved.absolute, info, digest.Sum(nil))}
+		result.Private = stamp.AfterText(result.Output)
+	}
+	return result
 }
 
 // skipFileLines advances to the requested line by scanning buffered chunks,

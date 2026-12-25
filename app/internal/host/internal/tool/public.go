@@ -43,7 +43,7 @@ func (t publicToolAdapter) Available(ctx context.Context) bool {
 
 func (t publicToolAdapter) Run(ctx context.Context, arguments json.RawMessage) Result {
 	result := t.inner.Run(ctx, arguments)
-	out := Result{Output: result.Output, Err: result.Err, Details: result.Details}
+	out := result
 	if result.ModelOutput != nil {
 		converted, err := modelruntime.ImportToolOutput(*result.ModelOutput)
 		if err != nil {

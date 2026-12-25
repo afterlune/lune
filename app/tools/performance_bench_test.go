@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -70,8 +71,11 @@ func BenchmarkBuiltinFileTools(b *testing.B) {
 		return readTool.Run(ctx, json.RawMessage(`{"path":"000.go","start_line":1,"limit":100}`))
 	})
 	bench("directory", func() Result { return readTool.Run(ctx, json.RawMessage(`{"path":".","limit":100}`)) })
+	var writes lune.PrivateState
 	bench("write_file", func() Result {
-		return writeTool.Run(ctx, json.RawMessage(`{"path":"written.txt","content":"benchmark content"}`))
+		r := writeTool.Run(writes.Context(ctx), json.RawMessage(`{"path":"written.txt","content":"benchmark content"}`))
+		writes.Record("write", r.Private)
+		return r
 	})
 	b.Run("edit_file", func(b *testing.B) {
 		if err := os.WriteFile(filepath.Join(workspace, "edit.txt"), []byte("before\n"), 0o600); err != nil {

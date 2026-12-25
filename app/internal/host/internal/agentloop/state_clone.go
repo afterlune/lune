@@ -27,6 +27,8 @@ func cloneState(state State) (State, error) {
 		return State{}, errors.New("clone state: auto compact threshold must be finite")
 	}
 	clone := state
+	clone.Private = state.Private.Clone()
+	clone.BufferedPrivate = maps.Clone(state.BufferedPrivate)
 	clone.Origins = slices.Clone(state.Origins)
 	if state.ModelFailure != nil {
 		failure := *state.ModelFailure

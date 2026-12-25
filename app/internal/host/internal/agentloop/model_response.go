@@ -36,6 +36,16 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if response.ProviderContext != nil && response.ProviderContext.Protocol != state.Protocol {
 		return a.failTask(state, errors.New("provider returned continuation state for a different protocol"))
 	}
+	if len(state.Private.Pending) > 0 {
+		if request.Input != nil {
+			for _, item := range request.Input.Items {
+				if out, ok := item.(model.InputFunctionCallOutput); ok && out.Output.Text != nil {
+					state.Private.Delivered(out.CallID, *out.Output.Text)
+				}
+			}
+		}
+		state.Private.Pending = nil
+	}
 	calls := modelruntime.FunctionCalls(response.Output)
 	// Validate the entire batch before publishing the response or allowing effects.
 	// An invocation receipt also includes round and position, so it cannot catch

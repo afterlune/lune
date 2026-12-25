@@ -20,7 +20,7 @@ func (a *Agent) profiles() profiles.Provider {
 }
 
 func (a *Agent) buildBusinessToolContext(ctx context.Context, state State, callID string) context.Context {
-	toolContext := runtimepermission.WithPermissionMode(ctx, state.PermissionOverride)
+	toolContext := runtimepermission.WithPermissionMode(state.Private.Context(ctx), state.PermissionOverride)
 	toolContext = ext.WithTurnState(toolContext, state.Extensions)
 	toolContext = publictool.WithNoInteractiveDecisions(toolContext, state.NoInteractiveDecisions)
 	toolContext = model.WithAgentID(toolContext, state.AgentID)

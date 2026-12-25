@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/filelock"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -32,7 +33,20 @@ func fileRevision(path string, info os.FileInfo, digest []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(append([]byte(fileStamp(path, info)), digest...)))
 }
 
+func revisionKey(ctx context.Context, path string) string {
+	id := publictool.CallIdentityFromContext(ctx)
+	return fmt.Sprintf("file:%x", sha256.Sum256([]byte(id.ExecutionID+"\x00"+path)))
+}
+
+func (m *fileMutation) receipt(ctx context.Context, fullWrite bool) lune.PrivateReceipt {
+	if m.published == "" || (!fullWrite && !m.observed) {
+		return lune.PrivateReceipt{}
+	}
+	return lune.PrivateReceipt{Key: revisionKey(ctx, m.path), Value: m.published}
+}
+
 type fileMutation struct {
+	observed             bool
 	root                 *os.Root
 	name, path, stateDir string
 	original             *os.File
@@ -65,6 +79,12 @@ func beginMutation(ctx context.Context, root *os.Root, name, path, stateDir stri
 			return nil, err
 		}
 	}
+	prior, seen := lune.PrivateValue(ctx, revisionKey(ctx, path))
+	if seen && prior != m.version {
+		m.close()
+		return nil, errFileConflict
+	}
+	m.observed = seen
 	return m, nil
 }
 

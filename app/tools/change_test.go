@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/afterlune/lune"
 )
 
 func TestFileChangeCountsSeparateEditsAndFinalNewline(t *testing.T) {
@@ -23,6 +25,22 @@ func TestFileChangeCountsSeparateEditsAndFinalNewline(t *testing.T) {
 			t.Fatalf("change=%+v", change)
 		}
 	}
+}
+
+func afterRead(t testing.TB, dir, path string) context.Context {
+	t.Helper()
+	args, err := json.Marshal(map[string]string{"path": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := (ReadFileTool{Workspace: dir}).Run(t.Context(), args)
+	if r.Err != nil || r.Private.Key == "" {
+		t.Fatalf("missing read receipt: %v", r.Err)
+	}
+	var s lune.PrivateState
+	s.Record("read", r.Private)
+	s.Delivered("read", r.Output)
+	return s.Context(t.Context())
 }
 
 func TestEditAndWriteReturnActualChangesOnlyAfterSuccess(t *testing.T) {
@@ -43,7 +61,7 @@ func TestEditAndWriteReturnActualChangesOnlyAfterSuccess(t *testing.T) {
 	if result.Err == nil || result.Details != nil {
 		t.Fatal("failed edit reported changes")
 	}
-	result = (WriteFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"file.txt","content":"new\n"}`))
+	result = (WriteFileTool{Workspace: workspace}).Run(afterRead(t, workspace, "file.txt"), json.RawMessage(`{"path":"file.txt","content":"new\n"}`))
 	if result.Err != nil || result.Details == nil || result.Details.Changes[0].Removed != 2 {
 		t.Fatalf("write=%+v", result)
 	}
@@ -63,18 +81,18 @@ func TestDiffPreviewIsBounded(t *testing.T) {
 	}
 }
 
-func TestLargeWriteSucceedsWithoutInventingAPreview(t *testing.T) {
+func TestLargeUnobservedOverwriteRejected(t *testing.T) {
 	workspace := t.TempDir()
 	path := filepath.Join(workspace, "large.txt")
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", maxDiffSourceBytes+1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	result := (WriteFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"large.txt","content":"new"}`))
-	if result.Err != nil || result.Details != nil {
+	if result.Err == nil || result.Details != nil {
 		t.Fatalf("large-file write=%+v", result)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || string(data) != "new" {
-		t.Fatal("large file was not replaced")
+	if err != nil || string(data) != strings.Repeat("x", maxDiffSourceBytes+1) {
+		t.Fatal("large file was overwritten")
 	}
 }

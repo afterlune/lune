@@ -153,6 +153,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		var reader *readStream
 		source := requester
 		state.PendingBatchOutputs = nil
+		state.BufferedPrivate = nil
 		if streaming, ok := requester.(StreamingRequester); ok && a.canStreamReads(state) {
 			snapshot := state
 			snapshot.VisibleTools = visibleNames
@@ -178,7 +179,9 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 		modelSpan.End()
 		if reader != nil && err == nil {
-			state.PendingBatchOutputs = reader.outputs
+			for idx, out := range reader.outputs {
+				state.bufferOutput(idx, out)
+			}
 			streamToolErr = reader.toolErr
 		}
 		return response, err

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -101,6 +102,7 @@ type Registration struct {
 }
 
 type Result struct {
+	Private        lune.PrivateReceipt `json:"-"`
 	Details        *ExecutionDetails
 	Output         string
 	ModelOutput    *model.ToolOutput

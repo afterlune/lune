@@ -22,7 +22,7 @@ const TokenBudgetContinuation = lune.BudgetWait
 const ExternalWaitContinuation = "external_wait"
 
 // CurrentTaskSettingsVersion identifies the task-settings snapshot stored in checkpoints.
-const CurrentTaskSettingsVersion = 16
+const CurrentTaskSettingsVersion = 17
 
 // Requester sends one Responses API request without managing history or tools.
 type Requester interface {
@@ -197,6 +197,8 @@ type State struct {
 	PendingSteeringInputs []SteeringInput `json:"pending_steering_inputs,omitempty"`
 	SteeringFinalizing    bool            `json:"pending_steering_finalizing,omitempty"`
 	lune.Batch[model.OutputFunctionCall]
+	Private             lune.PrivateState                     `json:"private,omitzero"`
+	BufferedPrivate     map[int]lune.PrivateReceipt           `json:"buffered_private,omitempty"`
 	PendingBatchOutputs map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
 	ApprovalState
 	ExternalWaitState

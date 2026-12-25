@@ -20,8 +20,8 @@ func TestBuiltInDescriptionsRetainKeyConstraints(t *testing.T) {
 	}
 	want := map[string][]string{
 		"read_file":  {"sorted direct children", "line range", "line numbers", "next start_line", "more content", "workspace or absolute", "png", "jpeg", "webp", "audio", "mp3", "wav", "video", "mp4", "webm", "mov"},
-		"write_file": {"create or replace", "complete contents"},
-		"edit_file":  {"unique exact text match"},
+		"write_file": {"create or replace", "complete contents", "complete untruncated read_file", "external changes"},
+		"edit_file":  {"unique exact text match", "non-overlapping", "original file", "crlf"},
 		"command":    {"partial effects", "workspace command", "64 KB", "background=true", "session", "command_status", "command_stop"},
 		"status":     {"this agent's command", "byte cursor", "wait up to 5 seconds", "start receipt"},
 		"stop":       {"command owned by this agent", "does not mean it succeeded"},

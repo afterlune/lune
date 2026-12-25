@@ -134,7 +134,7 @@ func TestWorkspaceFileToolsKeepFollowingSymlinksInsideWorkspace(t *testing.T) {
 	if read.Err != nil || !strings.Contains(read.Output, "1 | first") {
 		t.Fatalf("read through an in-workspace symlink = %#v", read)
 	}
-	write := (WriteFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"alias.txt","content":"second"}`))
+	write := (WriteFileTool{Workspace: workspace}).Run(afterRead(t, workspace, "alias.txt"), json.RawMessage(`{"path":"alias.txt","content":"second"}`))
 	if write.Err != nil {
 		t.Fatalf("write through an in-workspace symlink: %v", write.Err)
 	}

@@ -459,6 +459,7 @@ func (a *Agent) checkToolInstructions(ctx context.Context, state *State, call mo
 func (s *State) clearBatch() {
 	s.Batch = lune.Batch[model.OutputFunctionCall]{}
 	s.PendingBatchOutputs = nil
+	s.BufferedPrivate = nil
 }
 
 func (s *State) recorded(i int, _ model.OutputFunctionCall) bool {
@@ -469,6 +470,14 @@ func (s *State) recorded(i int, _ model.OutputFunctionCall) bool {
 func (s *State) bufferOutput(i int, out model.InputFunctionCallOutput) {
 	if s.PendingBatchOutputs == nil {
 		s.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
+	}
+	delete(s.BufferedPrivate, i)
+	if out.Private.Key != "" {
+		if s.BufferedPrivate == nil {
+			s.BufferedPrivate = make(map[int]lune.PrivateReceipt)
+		}
+		s.BufferedPrivate[i] = out.Private
+		out.Private = lune.PrivateReceipt{}
 	}
 	s.PendingBatchOutputs[i] = out
 }
@@ -491,6 +500,8 @@ func (a *Agent) consumeCachedOutputs(ctx context.Context, state State) State {
 		if !ok {
 			return false
 		}
+		output.Private = state.BufferedPrivate[i]
+		delete(state.BufferedPrivate, i)
 		delete(state.PendingBatchOutputs, i)
 		if output.Status == model.ToolCallSkipped && a.options.OnToolSkipped != nil && output.Output.Text != nil {
 			a.options.OnToolSkipped(ctx, state, call, *output.Output.Text)
@@ -615,8 +626,10 @@ func (a *Agent) recordToolOutput(state State, output model.InputFunctionCallOutp
 		}
 	}
 	if output.Status != model.ToolCallSkipped {
+		state.Private.Record(output.CallID, output.Private)
 		a.observeRead(&state, output)
 	}
+	output.Private = lune.PrivateReceipt{}
 	transcriptOnly := output.TranscriptOnly
 	output.TranscriptOnly = nil
 	start := len(state.Transcript.Items)
