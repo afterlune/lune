@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/commands/worker"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -450,5 +452,63 @@ func TestCommandRejectsOutputAfterCompletion(t *testing.T) {
 	}
 	if err := callback([]byte("late output")); err == nil {
 		t.Fatal("late output accepted")
+	}
+}
+
+type immediateWorker struct{ executorFunc }
+
+func (w immediateWorker) LaunchWorker(_ context.Context, req worker.Request) error {
+	return worker.Serve(req, io.Discard, w)
+}
+
+func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
+	root := t.TempDir()
+	w := immediateWorker{func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
+		return publictool.CommandResult{Output: "done"}, nil
+	}}
+	m, store := managerForTest(t, w, publictool.CommandOptions{WorkerRoot: root})
+	ctx := identityContext()
+	owner := publictool.CallIdentityFromContext(ctx)
+	info := publictool.CommandInfo{ID: strings.Repeat("a", 32), SessionID: owner.SessionID, ExecutionID: owner.ExecutionID, AgentID: owner.AgentID, InvocationID: owner.InvocationID, Command: "example", Status: publictool.CommandRunning}
+	r := Record{Supervised: true, Info: info, Request: publictool.CommandRequest{Command: info.Command, InvocationID: info.InvocationID}}
+	if err := store.SaveCommand(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	h, err := worker.Open(root, info.ID, info.InvocationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.Start(ctx, w, r.Request); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := m.List(ctx, info.SessionID, info.ExecutionID)
+	if err != nil || len(entries) != 1 || entries[0].Status != publictool.CommandSucceeded {
+		t.Fatalf("list: %+v %v", entries, err)
+	}
+	page, err := m.Read(ctx, info.SessionID, info.ID, info.ExecutionID, info.AgentID, publictool.CommandReadOptions{})
+	if err != nil || page.Output != "done" || page.Command.Status != publictool.CommandSucceeded {
+		t.Fatalf("read: %+v %v", page, err)
+	}
+	// Simulate the follower saving the terminal record and retiring the worker
+	// while another caller still has the stale listing.
+	terminal := r
+	terminal.Info = page.Command
+	terminal.Output = []byte(page.Output)
+	terminal.End = page.EndCursor
+	if err = store.SaveCommand(ctx, terminal); err != nil {
+		t.Fatal(err)
+	}
+	if err = h.Forget(); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.attach(ctx, r); err != nil || m.HasJobs() {
+		t.Fatal("reopened a completed job", err)
+	}
+	if err = m.refreshDetached(ctx, &r); err != nil || r.Info.Status != publictool.CommandSucceeded {
+		t.Fatal("lost terminal record", err)
+	}
+	page, found, err := m.Recover(ctx, owner, info.Command)
+	if err != nil || !found || page.Output != "done" {
+		t.Fatalf("recover: %+v %v", page, err)
 	}
 }

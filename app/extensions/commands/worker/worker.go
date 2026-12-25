@@ -89,6 +89,8 @@ func (h Handle) Forget() error {
 	return os.Remove(h.dir)
 }
 
+var ErrStarting = errors.New("command worker is acquiring ownership")
+
 var ErrLost = errors.New("command worker has no confirmed outcome")
 
 func (h Handle) Read() (Snapshot, error) { return h.read(false) }
@@ -110,7 +112,7 @@ func (h Handle) read(fence bool) (Snapshot, error) {
 	data, err := os.ReadFile(filepath.Join(h.dir, "state"))
 	if errors.Is(err, os.ErrNotExist) {
 		if l == nil {
-			return s, errors.New("command worker is acquiring ownership")
+			return s, ErrStarting
 		}
 		if fence {
 			// Fence a late start if the host died between dispatch and the ready byte.

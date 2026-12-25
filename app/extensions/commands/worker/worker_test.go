@@ -78,3 +78,30 @@ func TestLostWorkerRequiresReconciliation(t *testing.T) {
 		t.Fatal("stale running state mistaken for a live owner")
 	}
 }
+
+func TestTakeoverDuringWorkerHandshake(t *testing.T) {
+	h, _ := Open(t.TempDir(), "0123456789abcdef0123456789abcdef", "inv")
+	if err := os.Mkdir(h.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := h.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if _, err := h.Takeover(); !errors.Is(err, ErrStarting) {
+		t.Fatal("unpublished claim was assumed lost", err)
+	}
+	if err := h.save(Snapshot{ID: h.id, Invocation: h.inv, Status: tool.CommandRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Takeover(); err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Takeover(); !errors.Is(err, ErrLost) {
+		t.Fatal("lost lease accepted", err)
+	}
+}

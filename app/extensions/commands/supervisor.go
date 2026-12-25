@@ -30,7 +30,9 @@ func (m *Manager) follow(ctx context.Context, j *job, h worker.Handle) {
 	for {
 		snap, err := h.Takeover()
 		j.mu.Lock()
-		if err != nil {
+		if errors.Is(err, worker.ErrStarting) {
+			// A supervisor holds its lease but has not published the first snapshot yet.
+		} else if err != nil {
 			j.record.Info.Status = tool.CommandInterrupted
 			j.record.Error = err.Error()
 			j.record.Info.FinishedAt = time.Now()
@@ -92,6 +94,18 @@ func (m *Manager) attach(ctx context.Context, r Record) error {
 		m.mu.Unlock()
 		return nil
 	}
+	// A previous follower can finish and remove its spool between the
+	// store listing and this lock. Never overwrite that receipt as lost.
+	latest, err := m.store.GetCommand(ctx, r.Info.SessionID, r.Info.ID)
+	if err != nil || !latest.Info.Status.Active() {
+		m.mu.Unlock()
+		return err
+	}
+	if !sameWorker(latest, r) {
+		m.mu.Unlock()
+		return errors.New("command ownership changed during recovery")
+	}
+	r = latest
 	h, err := worker.Open(m.root, r.Info.ID, r.Info.InvocationID)
 	if err != nil {
 		m.mu.Unlock()
@@ -137,32 +151,54 @@ func (m *Manager) Recover(ctx context.Context, owner tool.CallIdentity, command 
 		if !found.Supervised || m.launcher == nil {
 			return zero, false, nil
 		}
-		h, err := worker.Open(m.root, found.Info.ID, owner.InvocationID)
-		if err != nil {
+		if err := m.refreshDetached(ctx, found); err != nil {
 			return zero, false, err
 		}
-		snap, err := h.Read()
-		if errors.Is(err, worker.ErrLost) {
-			// A concurrent follower may have persisted the terminal document
-			// and released the spool between our two reads.
-			latest, readErr := m.store.GetCommand(ctx, owner.SessionID, found.Info.ID)
-			if readErr != nil {
-				return zero, false, readErr
-			}
-			if latest.Info.Status.Active() || latest.Info.Status == tool.CommandInterrupted {
-				return zero, false, nil
-			}
-			page, readErr := output(latest, 0)
-			return page, readErr == nil, readErr
-		}
-		if err != nil {
-			return zero, false, err
-		}
-		applySnapshot(found, snap)
 	}
 	if found.Info.Status == tool.CommandInterrupted {
 		return zero, false, nil
 	}
 	page, err := output(*found, 0)
 	return page, err == nil, err
+}
+
+// refreshDetached reads a worker without assuming ownership. Only the
+// follower may publish its terminal record and remove the spool.
+func (m *Manager) refreshDetached(ctx context.Context, r *Record) error {
+	if !r.Supervised || !r.Info.Status.Active() || m.launcher == nil {
+		return nil
+	}
+	h, err := worker.Open(m.root, r.Info.ID, r.Info.InvocationID)
+	if err != nil {
+		return err
+	}
+	snap, err := h.Read()
+	switch {
+	case err == nil:
+		applySnapshot(r, snap)
+	case errors.Is(err, worker.ErrLost):
+		// A follower may have persisted completion and released the spool
+		// between the original lookup and Read.
+		latest, err := m.store.GetCommand(ctx, r.Info.SessionID, r.Info.ID)
+		if err != nil {
+			return err
+		}
+		if !sameWorker(latest, *r) {
+			return errors.New("command owner changed during lookup")
+		}
+		*r = latest
+		if r.Info.Status.Active() {
+			r.Info.Status = tool.CommandInterrupted
+			r.Error = worker.ErrLost.Error()
+		}
+	case !errors.Is(err, worker.ErrStarting):
+		return err
+	}
+	return nil
+}
+
+func sameWorker(a, b Record) bool {
+	return a.Supervised && b.Supervised && a.Info.ID == b.Info.ID && a.Info.SessionID == b.Info.SessionID &&
+		a.Info.InvocationID == b.Info.InvocationID && a.Info.ExecutionID == b.Info.ExecutionID &&
+		a.Info.AgentID == b.Info.AgentID && a.Info.Background == b.Info.Background && a.Info.Command == b.Info.Command
 }

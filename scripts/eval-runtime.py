@@ -6,6 +6,8 @@ import subprocess
 import sys
 
 CASES = {
+    "extensions/commands": ["DetachedCommandSharesOutcomeAcrossLookups"],
+    "extensions/commands/worker": ["TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "internal/app": ["LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],

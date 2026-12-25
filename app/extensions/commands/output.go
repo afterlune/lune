@@ -7,7 +7,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/afterlune/lune/app/extensions/commands/worker"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -73,16 +72,8 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 	if !owned(record, sessionID, executionID, agentID) {
 		return publictool.CommandOutput{}, errors.New("command does not belong to this owner")
 	}
-	if record.Supervised && record.Info.Status.Active() && m.launcher != nil {
-		h, err := worker.Open(m.root, id, record.Info.InvocationID)
-		if err != nil {
-			return publictool.CommandOutput{}, err
-		}
-		snap, err := h.Read()
-		if err != nil {
-			return publictool.CommandOutput{}, err
-		}
-		applySnapshot(&record, snap)
+	if err = m.refreshDetached(ctx, &record); err != nil {
+		return publictool.CommandOutput{}, err
 	}
 	return output(record, options.Cursor)
 }
@@ -137,6 +128,8 @@ func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]pu
 			j.mu.Lock()
 			record.Info = cloneInfo(j.record.Info)
 			j.mu.Unlock()
+		} else if err := m.refreshDetached(ctx, &record); err != nil {
+			return nil, err
 		}
 		result = append(result, record.Info)
 	}
