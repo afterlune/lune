@@ -215,7 +215,11 @@ func (s *Store) ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued QueuedT
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("load session for history replacement: %w", err)
 	}
 	var savedSession map[string]json.RawMessage
-	if err := json.Unmarshal(originalData, &savedSession); err != nil {
+	full, err := sessionHistory(queued.SessionID).unpack(ctx, tx, originalData)
+	if err != nil {
+		return QueuedTurn{}, 0, nil, false, err
+	}
+	if err := json.Unmarshal(full, &savedSession); err != nil {
 		return QueuedTurn{}, 0, nil, false, fmt.Errorf("decode session history for replacement: %w", err)
 	}
 	savedHistory := savedSession[storage.FieldHistory]
@@ -228,6 +232,10 @@ func (s *Store) ReplaceHistoryAndEnqueueTurn(ctx context.Context, queued QueuedT
 	}
 
 	origins, err := storage.RetainedOrigins(savedSession[storage.FieldOrigins], savedHistory, history)
+	if err != nil {
+		return QueuedTurn{}, 0, nil, false, err
+	}
+	history, origins, _, err = packConversation(ctx, tx, queued.SessionID, history, origins, nil)
 	if err != nil {
 		return QueuedTurn{}, 0, nil, false, err
 	}
@@ -546,6 +554,10 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 			contextKey = ""
 		}
 		origins, err := json.Marshal(turn.Origins)
+		if err != nil {
+			return 0, err
+		}
+		history, origins, modelContext, err = packConversation(ctx, tx, sessionID, history, origins, modelContext)
 		if err != nil {
 			return 0, err
 		}

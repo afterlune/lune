@@ -10,9 +10,17 @@ import (
 
 func (s *Store) LoadCheckpoint(ctx context.Context, id string) (storage.Checkpoint, error) {
 	cp := storage.Checkpoint{RunID: id}
-	err := s.db.QueryRowContext(ctx, "SELECT execution_id,revision,payload FROM execution_checkpoints WHERE run_id=?", id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return cp, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, "SELECT execution_id,revision,payload FROM execution_checkpoints WHERE run_id=?", id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return cp, storage.ErrCheckpointNotFound
+	}
+	if err == nil {
+		err = transformCheckpoint(ctx, tx, &cp, false)
 	}
 	return cp, err
 }
@@ -43,6 +51,9 @@ func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consu
 	if cp.Revision == 1 {
 		err = insertCheckpoint(ctx, tx, cp)
 	} else {
+		if err = transformCheckpoint(ctx, tx, &cp, true); err != nil {
+			return err
+		}
 		err = checkChanged(tx.ExecContext(ctx, "UPDATE execution_checkpoints SET execution_id=?,revision=?,payload=? WHERE run_id=? AND execution_id=? AND revision=?", cp.ExecutionID, cp.Revision, []byte(cp.Payload), cp.RunID, cp.ExpectedExecutionID(), cp.Revision-1))
 	}
 	if err != nil {
@@ -69,6 +80,9 @@ func (s *Store) DeleteCheckpoint(ctx context.Context, id, execution string, revi
 	if err = checkChanged(tx.ExecContext(ctx, "DELETE FROM execution_checkpoints WHERE run_id=? AND execution_id=? AND revision=?", id, execution, revision)); err != nil {
 		return err
 	}
+	if err = checkpointHistory(id).remove(ctx, tx); err != nil {
+		return err
+	}
 	// A fork inherits the original wait owner. The guarded delete above owns the entire run inbox.
 	if _, err = tx.ExecContext(ctx, "DELETE FROM resume_inputs WHERE run_id=?", id); err != nil {
 		return err
@@ -90,5 +104,8 @@ func checkLiveCheckpoint(ctx context.Context, tx *sql.Tx, ref storage.Checkpoint
 }
 
 func insertCheckpoint(ctx context.Context, tx *sql.Tx, cp storage.Checkpoint) error {
+	if err := transformCheckpoint(ctx, tx, &cp, true); err != nil {
+		return err
+	}
 	return checkChanged(tx.ExecContext(ctx, "INSERT INTO execution_checkpoints(run_id,execution_id,revision,payload) VALUES(?,?,1,?) ON CONFLICT DO NOTHING", cp.RunID, cp.ExecutionID, []byte(cp.Payload)))
 }

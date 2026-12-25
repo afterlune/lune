@@ -80,7 +80,7 @@ func TestUnifiedLuneDBHostsSessionsDocumentsAndCheckpoints(t *testing.T) {
 func TestFreshExecutionFormat(t *testing.T) {
 	dir := t.TempDir()
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.WriteFile(filepath.Join(dir, "lune-v5.db"+suffix), []byte("untouched"), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "lune-v6.db"+suffix), []byte("untouched"), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,11 +91,11 @@ func TestFreshExecutionFormat(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if DatabaseFile != "lune-v6.db" {
+	if DatabaseFile != "lune-v7.db" {
 		t.Fatal(DatabaseFile)
 	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		b, err := os.ReadFile(filepath.Join(dir, "lune-v5.db"+suffix))
+		b, err := os.ReadFile(filepath.Join(dir, "lune-v6.db"+suffix))
 		if err != nil || string(b) != "untouched" {
 			t.Fatal("previous database touched", err)
 		}

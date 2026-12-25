@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 20
+const currentSchemaVersion = 21
 
 func openReadOnly(path string) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
@@ -100,6 +100,20 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		return nil, fmt.Errorf("unsupported session database schema version %d (expected %d)", version, currentSchemaVersion)
 	}
 	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS history_blocks (
+			id BLOB PRIMARY KEY, body BLOB NOT NULL
+		) WITHOUT ROWID`,
+		`CREATE TABLE IF NOT EXISTS history_pages (
+			owner TEXT NOT NULL, start INTEGER NOT NULL, end_pos INTEGER NOT NULL,
+			block BLOB NOT NULL REFERENCES history_blocks(id), origins BLOB NOT NULL,
+			parent BLOB NOT NULL, digest BLOB NOT NULL, last_user INTEGER NOT NULL,
+			PRIMARY KEY(owner,start)
+		) WITHOUT ROWID`,
+		`CREATE INDEX IF NOT EXISTS history_block_refs ON history_pages(block)`,
+		`CREATE TRIGGER IF NOT EXISTS release_history AFTER DELETE ON history_pages BEGIN
+			DELETE FROM history_blocks WHERE id=old.block AND NOT EXISTS (
+				SELECT 1 FROM history_pages WHERE block=old.block);
+		END`,
 		`CREATE TABLE IF NOT EXISTS execution_checkpoints(run_id TEXT PRIMARY KEY,execution_id TEXT NOT NULL,revision INTEGER NOT NULL,payload BLOB NOT NULL) WITHOUT ROWID`,
 		`CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,

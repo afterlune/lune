@@ -27,7 +27,10 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string) (stor
 		return v, err
 	}
 	v.Session.UpdatedAt = time.Unix(0, updated)
-	v.Session.Data = data
+	v.Session.Data, err = sessionHistory(id).unpack(ctx, tx, data)
+	if err != nil {
+		return v, err
+	}
 	if v.Queue, err = readQueue(ctx, tx, id); err != nil {
 		return v, err
 	}
@@ -48,6 +51,9 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string) (stor
 		return v, nil
 	}
 	if err != nil {
+		return v, err
+	}
+	if err = transformCheckpoint(ctx, tx, &cp, false); err != nil {
 		return v, err
 	}
 	v.Checkpoint = &cp

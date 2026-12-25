@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -48,12 +49,18 @@ func (s *Store) Create(ctx context.Context, snapshot Snapshot) error {
 	if s == nil || s.db == nil {
 		return errors.New("session store is not open")
 	}
-	return insertSession(ctx, s.db, snapshot)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = insertSession(ctx, tx, snapshot); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func insertSession(ctx context.Context, db interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, snapshot Snapshot) error {
+func insertSession(ctx context.Context, db *sql.Tx, snapshot Snapshot) error {
 	if snapshot.ID == "" || snapshot.Workspace == "" {
 		return errors.New("session id and workspace are required")
 	}
@@ -64,7 +71,11 @@ func insertSession(ctx context.Context, db interface {
 	if updatedAt.IsZero() {
 		updatedAt = time.Now()
 	}
-	_, err := db.ExecContext(ctx, `INSERT INTO sessions(id,workspace,updated_at,data) VALUES(?,?,?,?)`, snapshot.ID, snapshot.Workspace, updatedAt.UnixNano(), []byte(snapshot.Data))
+	data, err := sessionHistory(snapshot.ID).pack(ctx, db, snapshot.Data)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO sessions(id,workspace,updated_at,data) VALUES(?,?,?,?)`, snapshot.ID, snapshot.Workspace, updatedAt.UnixNano(), data)
 	if err != nil {
 		return fmt.Errorf("create session %q: %w", snapshot.ID, err)
 	}
@@ -81,18 +92,33 @@ func (s *Store) ReplaceDataIfUnchanged(ctx context.Context, id, workspace string
 	if id == "" || workspace == "" || !json.Valid(expected) || !json.Valid(replacement) {
 		return false, errors.New("session id, workspace, and valid data are required")
 	}
-	result, err := s.db.ExecContext(ctx, `
-		UPDATE sessions SET data = ?
-		WHERE id = ? AND workspace = ? AND data = ?
-	`, []byte(replacement), id, workspace, []byte(expected))
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("replace session data for %q: %w", id, err)
+		return false, err
 	}
-	updated, err := result.RowsAffected()
+	defer tx.Rollback()
+	var current []byte
+	err = tx.QueryRowContext(ctx, "SELECT data FROM sessions WHERE id=? AND workspace=?", id, workspace).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
-		return false, fmt.Errorf("check session data replacement: %w", err)
+		return false, err
 	}
-	return updated > 0, nil
+	o := sessionHistory(id)
+	full, err := o.unpack(ctx, tx, current)
+	if err != nil || !bytes.Equal(full, expected) {
+		return false, err
+	}
+	packed, err := o.pack(ctx, tx, replacement)
+	if err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE sessions SET data=? WHERE id=? AND workspace=?", packed, id, workspace); err != nil {
+		return false, err
+	}
+	err = tx.Commit()
+	return err == nil, err
 }
 
 func (s *Store) UpdateTitle(ctx context.Context, id, workspace, title string) error {
@@ -157,6 +183,9 @@ func (s *Store) Delete(ctx context.Context, id, workspace string) (bool, error) 
 	}
 	if deleted == 0 {
 		return false, nil
+	}
+	if err := sessionHistory(id).remove(ctx, tx); err != nil {
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=?", id); err != nil {
 		return false, fmt.Errorf("delete session invocations: %w", err)
@@ -232,11 +261,19 @@ func (s *Store) UpdateConversation(ctx context.Context, id, workspace string, hi
 	if err := tx.QueryRowContext(ctx, "SELECT data FROM sessions WHERE id=? AND workspace=?", id, workspace).Scan(&saved); err != nil {
 		return err
 	}
+	saved, err = sessionHistory(id).unpack(ctx, tx, saved)
+	if err != nil {
+		return err
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(saved, &fields); err != nil {
 		return err
 	}
 	origins, err := storage.RetainedOrigins(fields[storage.FieldOrigins], fields[storage.FieldHistory], history)
+	if err != nil {
+		return err
+	}
+	history, origins, modelContext, err = packConversation(ctx, tx, id, history, origins, modelContext)
 	if err != nil {
 		return err
 	}
@@ -445,7 +482,12 @@ func (s *Store) query(ctx context.Context, statement string, args ...any) ([]Sna
 	if s == nil || s.db == nil {
 		return nil, errors.New("session store is not open")
 	}
-	rows, err := s.db.QueryContext(ctx, statement, args...)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query sessions: %w", err)
 	}
@@ -465,6 +507,13 @@ func (s *Store) query(ctx context.Context, statement string, args ...any) ([]Sna
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read sessions: %w", err)
+	}
+	for i := range snapshots {
+		v := &snapshots[i]
+		v.Data, err = sessionHistory(v.ID).unpack(ctx, tx, v.Data)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return snapshots, nil
 }
