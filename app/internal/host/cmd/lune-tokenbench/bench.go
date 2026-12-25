@@ -248,9 +248,13 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	started := time.Now()
+	limit := int64(100_000)
+	if protocol == "replay" {
+		limit = 0
+	}
 	result, runErr := client.RunTask(ctx, core.TaskRequest{
 		SessionID: session.ID, Input: input, NoInteractiveDecisions: true,
-		Execution: core.ExecutionOptions{MaxSteps: 20},
+		Execution: core.ExecutionOptions{MaxSteps: 20, TokenBudget: limit, ModelMaxAttempts: 1},
 	})
 	duration := time.Since(started)
 	saved, getErr := client.GetSession(context.Background(), session.ID)

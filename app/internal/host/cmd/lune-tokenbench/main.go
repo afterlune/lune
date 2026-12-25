@@ -22,7 +22,7 @@ func runCLI(args []string) error {
 	switch args[0] {
 	case "run":
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
-		live := flags.Bool("live", false, "use configured model services (may incur charges); default runs offline file tasks")
+		live := flags.Bool("live", false, "use configured model services (may incur charges; 100000 tokens and 10 minutes per task); default runs offline file tasks")
 		configPath := flags.String("config", "", "path to the project config.json")
 		casesPath := flags.String("cases", "", "synthetic JSON case file (defaults to the built-in cases)")
 		profile := flags.String("profile", "", "model profile to evaluate; defaults to config defaultModel")

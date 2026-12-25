@@ -96,6 +96,8 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 		return errors.New("baseline and candidate must contain the same number of case runs")
 	}
 	baseTokens, candidateTokens := int64(0), int64(0)
+	var baseHit, candidateHit, baseMiss, candidateMiss int64
+	var baseCalls, candidateCalls, baseRetries, candidateRetries, baseRequests, candidateRequests int
 	baseLatency, candidateLatency := make([]int64, 0, len(baseCases)), make([]int64, 0, len(baseCases))
 	for key, before := range baseCases {
 		after, ok := candidateCases[key]
@@ -120,6 +122,16 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 		if failedCheck(after.Checks) {
 			return fmt.Errorf("case run %s failed an objective candidate check", key)
 		}
+		baseHit += before.Usage.Cached
+		candidateHit += after.Usage.Cached
+		baseMiss += before.Usage.Input - before.Usage.Cached
+		candidateMiss += after.Usage.Input - after.Usage.Cached
+		baseCalls += before.ToolCalls
+		candidateCalls += after.ToolCalls
+		baseRetries += before.ToolRetries
+		candidateRetries += after.ToolRetries
+		baseRequests += before.RequestCount
+		candidateRequests += after.RequestCount
 		baseTokens += before.Usage.Total
 		candidateTokens += after.Usage.Total
 		baseLatency = append(baseLatency, before.DurationMillis)
@@ -128,6 +140,7 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 	baseP95, candidateP95 := percentile95(baseLatency), percentile95(candidateLatency)
 	fmt.Fprintf(output, "profile: %s (%s / %s)\n", baseline.Profile, baseline.Provider, baseline.Model)
 	fmt.Fprintf(output, "total tokens: %d -> %d\n", baseTokens, candidateTokens)
+	fmt.Fprintf(output, "cached input: %d -> %d\nuncached input: %d -> %d\nrequests: %d -> %d\ntool calls: %d -> %d\nretries: %d -> %d\n", baseHit, candidateHit, baseMiss, candidateMiss, baseRequests, candidateRequests, baseCalls, candidateCalls, baseRetries, candidateRetries)
 	fmt.Fprintf(output, "task p95: %d ms -> %d ms\n", baseP95, candidateP95)
 	fmt.Fprintf(output, "runs compared: %d\n", len(baseCases))
 	if candidateTokens >= baseTokens {
