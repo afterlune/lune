@@ -33,9 +33,7 @@ func (s *countedReads) LoadCheckpoint(ctx context.Context, run string) (storage.
 	return cp, err
 }
 
-// Use a long transcript with an already compacted provider context. Reopen
-// the Core so the measurement includes takeover, inspection and completion.
-func pausedConversation(t testing.TB, n int) (*Core, *countedReads, string, func()) {
+func compactedSession(t testing.TB, n int, provider *scriptedHostProvider) (*Core, *countedReads, Config, *sqlite.Store, string) {
 	t.Helper()
 	ctx := t.Context()
 	must := func(err error) {
@@ -44,7 +42,6 @@ func pausedConversation(t testing.TB, n int) (*Core, *countedReads, string, func
 			t.Fatal(err)
 		}
 	}
-	provider := &scriptedHostProvider{responses: []*model.ModelResponse{askUserToolCallResponse("Continue?", []string{"yes"}), hostTextResponse("done")}}
 	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
 	cfg.Tools = []tool.Registration{pauseToolRegistration()}
 	db, err := sqlite.Open(ctx, cfg.StateDir, sqlite.Options{})
@@ -64,9 +61,25 @@ func pausedConversation(t testing.TB, n int) (*Core, *countedReads, string, func
 	key := modelruntime.ContextKey("host", "test-model", pc)
 	must(c.setSessionConversation(ctx, s.ID, model.NewResponseInputItems(items...), model.NewResponseInputItems(items[n-1]), key, nil))
 	reads.session.Store(0)
+	return c, reads, cfg, db, s.ID
+}
+
+// Use a long transcript with an already compacted provider context. Reopen
+// the Core so the measurement includes takeover, inspection and completion.
+func pausedConversation(t testing.TB, n int) (*Core, *countedReads, string, func()) {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	provider := &scriptedHostProvider{responses: []*model.ModelResponse{askUserToolCallResponse("Continue?", []string{"yes"}), hostTextResponse("done")}}
+	c, reads, cfg, db, id := compactedSession(t, n, provider)
 	input, err := NewTaskInput("pause")
 	must(err)
-	if _, err = c.RunTask(ctx, TaskRequest{SessionID: s.ID, Input: input}); !errors.Is(err, ErrTaskPaused) {
+	if _, err = c.RunTask(ctx, TaskRequest{SessionID: id, Input: input}); !errors.Is(err, ErrTaskPaused) {
 		t.Fatalf("pause: %v", err)
 	}
 	must(c.Close(context.Background()))
@@ -77,7 +90,7 @@ func pausedConversation(t testing.TB, n int) (*Core, *countedReads, string, func
 	reads.checkpoint.Store(0)
 	c, err = newTestCore(cfg)
 	must(err)
-	return c, reads, s.ID, func() { must(c.Close(context.Background())); must(db.Close()) }
+	return c, reads, id, func() { must(c.Close(context.Background())); must(db.Close()) }
 }
 
 func recoverConversation(t testing.TB, c *Core, s *countedReads, id string) {
@@ -129,7 +142,6 @@ func TestRecoveryReads(t *testing.T) {
 			t.Fatal("changed transcript", i)
 		}
 	}
-
 }
 
 func BenchmarkTurnRecovery(b *testing.B) {
@@ -270,5 +282,43 @@ func checkLostResume(t *testing.T, stage string) {
 	cp, err := c.checkpoints.CheckpointForSession(ctx, saved.ID)
 	if err != nil || second.ID == first.ID || cp.State.PermissionOverride != string(PermissionReadOnly) {
 		t.Fatal("takeover replayed wait or lost permission", err)
+	}
+}
+
+func BenchmarkCompactedSession(b *testing.B) {
+	for _, n := range []int{1000, 10000, 100000} {
+		for _, op := range []string{"new-turn", "fork"} {
+			b.Run(fmt.Sprintf("%s/%d", op, n), func(b *testing.B) {
+				b.ReportAllocs()
+				b.StopTimer()
+				for range b.N {
+					provider := &scriptedHostProvider{responses: []*model.ModelResponse{hostTextResponse("done")}}
+					c, reads, _, db, id := compactedSession(b, n, provider)
+					input, err := NewTaskInput("continue")
+					if err != nil {
+						b.Fatal(err)
+					}
+					b.StartTimer()
+					if op == "fork" {
+						_, err = c.ForkSession(b.Context(), id)
+					} else {
+						_, err = c.RunTask(b.Context(), TaskRequest{SessionID: id, Input: input})
+					}
+					b.StopTimer()
+					if err != nil {
+						b.Fatal(err)
+					}
+					if op == "new-turn" && reads.session.Load() != 0 {
+						b.Fatal("full transcript read")
+					}
+					if err := c.Close(context.Background()); err != nil {
+						b.Fatal(err)
+					}
+					if err := db.Close(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }

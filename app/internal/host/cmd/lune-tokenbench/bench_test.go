@@ -139,7 +139,7 @@ func TestRunBenchmarkUsesMeasuredCoreUsageWithoutExternalProvider(t *testing.T) 
 	if usage := report.Cases[0].PurposeUsage["main"]; usage.Input != 100 || usage.Total != 102 || usage.Cached != 40 || usage.CacheCreation != 10 || usage.CacheWrite != 5 {
 		t.Fatalf("purpose usage = %+v", report.Cases[0].PurposeUsage)
 	}
-	if !strings.Contains(report.Cases[0].FinalText, "4") {
-		t.Fatalf("final response = %q", report.Cases[0].FinalText)
+	if bytes.Contains(data, []byte("finalText")) {
+		t.Fatal("raw response persisted")
 	}
 }

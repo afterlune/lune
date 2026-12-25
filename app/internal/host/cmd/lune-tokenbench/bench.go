@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -80,7 +83,7 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 	}
 	for run := 1; run <= repeat; run++ {
 		for _, testCase := range cases {
-			result, err := runCase(configData, modelProfile, profile, protocol, testCase, adapters)
+			result, err := runCase(configData, modelProfile, profile, protocol, testCase, adapters, nil)
 			if err != nil {
 				return fmt.Errorf("case %s run %d: %w", testCase.ID, run, err)
 			}
@@ -88,6 +91,10 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 			report.Cases = append(report.Cases, result)
 		}
 	}
+	return writeReport(outputPath, report)
+}
+
+func writeReport(outputPath string, report benchmarkReport) error {
 	encoded, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode benchmark report: %w", err)
@@ -95,7 +102,16 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 	if err := os.WriteFile(outputPath, append(encoded, '\n'), 0600); err != nil {
 		return fmt.Errorf("write benchmark report: %w", err)
 	}
-	fmt.Printf("wrote %d runs across %d cases for %s (%s) to %s\n", len(report.Cases), len(cases), profile, modelProfile.Model, outputPath)
+	passed := 0
+	for _, r := range report.Cases {
+		if r.Status == "completed" && r.ErrorType == "" && !failedCheck(r.Checks) {
+			passed++
+		}
+	}
+	fmt.Printf("passed %d/%d runs\n", passed, len(report.Cases))
+	if passed != len(report.Cases) {
+		return errors.New("benchmark failed objective checks or execution")
+	}
 	return nil
 }
 
@@ -126,7 +142,7 @@ func validateCases(cases []benchmarkCase) error {
 	return nil
 }
 
-func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile, protocol string, testCase benchmarkCase, adapters []publicmodel.ProtocolAdapter) (caseReport, error) {
+func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile, protocol string, testCase benchmarkCase, adapters []publicmodel.ProtocolAdapter, providers map[string]publicmodel.Provider) (caseReport, error) {
 	workspace, err := os.MkdirTemp("", "lune-tokenbench-workspace-")
 	if err != nil {
 		return caseReport{}, err
@@ -168,7 +184,7 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 			files = append(files, reg)
 		}
 	}
-	client, err := core.New(core.Config{Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project,
+	client, err := core.New(core.Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ModelProviders: providers, Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project,
 		Tools: files, PermissionPolicy: set.PermissionPolicy(nil)})
 	if err != nil {
 		return caseReport{}, err
@@ -204,7 +220,7 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 	checks := evaluateCase(workspace, testCase, finalText(result.Response))
 	caseResult := caseReport{
 		ID: testCase.ID, Status: string(result.Status), DurationMillis: duration.Milliseconds(),
-		FinalText: finalText(result.Response), Usage: saved.TaskUsage, Protocol: protocol, Checks: checks,
+		Usage: saved.TaskUsage, Protocol: protocol, Checks: checks,
 	}
 	for _, request := range saved.UsageRequests {
 		caseResult.PurposeUsage.add(string(request.Purpose), request.Usage, request.Available)
@@ -233,18 +249,24 @@ func safeRelativePath(value string) (string, error) {
 
 func evaluateCase(workspace string, testCase benchmarkCase, response string) []checkResult {
 	checks := make([]checkResult, 0, len(testCase.ResponseMustContain)+len(testCase.FilesMustContain))
-	for _, expected := range testCase.ResponseMustContain {
-		checks = append(checks, checkResult{Description: "response contains " + expected, Passed: strings.Contains(response, expected)})
+	for i, expected := range testCase.ResponseMustContain {
+		checks = append(checks, checkResult{Description: fmt.Sprintf("response check %d", i+1), Passed: strings.Contains(response, expected)})
 	}
-	for name, expectedValues := range testCase.FilesMustContain {
+	names := make([]string, 0, len(testCase.FilesMustContain))
+	for name := range testCase.FilesMustContain {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for i, name := range names {
+		expectedValues := testCase.FilesMustContain[name]
 		path, err := safeRelativePath(name)
 		if err != nil {
-			checks = append(checks, checkResult{Description: "read expected file " + name, Passed: false})
+			checks = append(checks, checkResult{Description: fmt.Sprintf("file check %d", i+1), Passed: false})
 			continue
 		}
 		content, err := os.ReadFile(filepath.Join(workspace, path))
-		for _, expected := range expectedValues {
-			checks = append(checks, checkResult{Description: "file " + name + " contains " + expected, Passed: err == nil && strings.Contains(string(content), expected)})
+		for j, expected := range expectedValues {
+			checks = append(checks, checkResult{Description: fmt.Sprintf("file check %d.%d", i+1, j+1), Passed: err == nil && strings.Contains(string(content), expected)})
 		}
 	}
 	return checks

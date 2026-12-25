@@ -51,7 +51,7 @@ func TestTokenbenchCLIRegistersBuiltInProtocols(t *testing.T) {
 	if err := os.WriteFile(cases, []byte(`[{"id":"demo","input":"write a greeting and answer two plus two","responseMustContain":["four"],"filesMustContain":{"greeting.txt":["hello"]}}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runCLI([]string{"run", "--config", cfg, "--cases", cases, "--out", filepath.Join(dir, "out.json")}); err != nil {
+	if err := runCLI([]string{"run", "--live", "--config", cfg, "--cases", cases, "--out", filepath.Join(dir, "out.json")}); err != nil {
 		t.Fatal(err)
 	}
 	report, err := readReport(filepath.Join(dir, "out.json"))
@@ -64,5 +64,25 @@ func TestTokenbenchCLIRegistersBuiltInProtocols(t *testing.T) {
 	got := report.Cases[0]
 	if got.Status != "completed" || !got.Measured || got.Usage.Total != 156 || got.RequestCount != 2 || len(got.Checks) != 2 || !got.Checks[0].Passed || !got.Checks[1].Passed {
 		t.Fatalf("unexpected result: %+v", got)
+	}
+}
+
+func TestOfflineTaskReplay(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.json")
+	if err := runCLI([]string{"run", "--config", filepath.Join(dir, "unread"), "--out", path}); err == nil {
+		t.Fatal("allowed model config without live opt-in")
+	}
+	if err := runCLI([]string{"run", "--repeat", "2", "--out", path}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := readReport(path)
+	if err != nil || len(report.Cases) != 4 {
+		t.Fatal(err)
+	}
+	for _, r := range report.Cases {
+		if r.RequestCount != 4 || r.Measured || failedCheck(r.Checks) || r.Status != "completed" {
+			t.Fatal("invalid offline replay")
+		}
 	}
 }

@@ -22,7 +22,8 @@ func runCLI(args []string) error {
 	switch args[0] {
 	case "run":
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
-		configPath := flags.String("config", "config.json", "path to the project config.json")
+		live := flags.Bool("live", false, "use configured model services (may incur charges); default runs offline file tasks")
+		configPath := flags.String("config", "", "path to the project config.json")
 		casesPath := flags.String("cases", "", "synthetic JSON case file (defaults to the built-in cases)")
 		profile := flags.String("profile", "", "model profile to evaluate; defaults to config defaultModel")
 		outputPath := flags.String("out", "tokenbench-report.json", "report output path")
@@ -32,6 +33,18 @@ func runCLI(args []string) error {
 		}
 		if *repeat < 1 || *repeat > 20 {
 			return errors.New("repeat must be between 1 and 20")
+		}
+		if flags.NArg() != 0 {
+			return errors.New("unexpected benchmark arguments")
+		}
+		if !*live {
+			if *configPath != "" || *profile != "" || *casesPath != "" {
+				return errors.New("custom cases, profiles and model configs require --live")
+			}
+			return runOffline(*outputPath, *repeat)
+		}
+		if *configPath == "" {
+			*configPath = "config.json"
 		}
 		return runBenchmark(*configPath, *casesPath, *profile, *outputPath, *repeat)
 	case "cache":

@@ -922,3 +922,32 @@ func TestSmallerWindowPreflight(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkContextCompaction(b *testing.B) {
+	for _, n := range []int{1000, 10000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			items := make([]model.InputItem, n)
+			for i := range items {
+				role := model.RoleUser
+				if i%2 != 0 {
+					role = model.RoleAssistant
+				}
+				items[i] = model.InputMessage{Role: role, Content: model.NewMessageText("deterministic code review fixture")}
+			}
+			req := model.ModelRequest{Input: model.NewResponseInputItems(items...)}
+			b.ReportAllocs()
+			b.ResetTimer()
+			var requests int
+			for range b.N {
+				result, err := CompactHistory(b.Context(), req, CompactionOptions{ContextWindow: 32768, Force: true, Reason: "manual"}, func(context.Context, model.ModelRequest) (string, error) {
+					requests++
+					return "Reviewed the fixtures.", nil
+				})
+				if err != nil || !result.Compacted || len(req.Input.Items) != n {
+					b.Fatal("bad compaction", err)
+				}
+			}
+			b.ReportMetric(float64(requests)/float64(b.N), "requests/op")
+		})
+	}
+}

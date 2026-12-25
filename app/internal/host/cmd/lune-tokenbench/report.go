@@ -37,7 +37,6 @@ type caseReport struct {
 	EstimatedInput int64            `json:"estimatedInput,omitempty"`
 	Usage          core.UsageTotals `json:"usage"`
 	PurposeUsage   purposeUsage     `json:"purposeUsage,omitempty"`
-	FinalText      string           `json:"finalText,omitempty"`
 	Checks         []checkResult    `json:"checks,omitempty"`
 }
 
@@ -106,8 +105,11 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 		if before.RequestCount != after.RequestCount && after.RequestCount > before.RequestCount {
 			return fmt.Errorf("case run %s increased model requests from %d to %d", key, before.RequestCount, after.RequestCount)
 		}
-		if before.Status != after.Status {
+		if before.Status != "completed" || after.Status != "completed" || before.ErrorType != "" || after.ErrorType != "" {
 			return fmt.Errorf("case run %s changed task status (%s -> %s)", key, before.Status, after.Status)
+		}
+		if len(before.Checks) != len(after.Checks) {
+			return fmt.Errorf("case run %s changed objective checks", key)
 		}
 		if failedCheck(before.Checks) {
 			return fmt.Errorf("baseline case run %s failed an objective check and cannot establish a quality baseline", key)
@@ -131,7 +133,7 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 	if candidateP95 > baseP95 {
 		return errors.New("candidate p95 task latency regressed")
 	}
-	fmt.Fprintln(output, "automated comparison passed; review finalText fields side by side before accepting the quality result")
+	fmt.Fprintln(output, "automated comparison passed")
 	return nil
 }
 

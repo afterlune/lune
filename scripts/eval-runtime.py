@@ -2,25 +2,33 @@
 """Run the deterministic offline workload, including the scripted host providers."""
 import json
 import pathlib
+import re
 import subprocess
 import sys
+import tempfile
 
 CASES = {
     "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
     "extensions/commands": ["DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
     "extensions/commands/worker": ["TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
-    "internal/app": ["LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
+    "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
+    "internal/bootstrap": ["ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure",
+                           "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
+    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols"],
+    "internal/app": ["OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
-    "internal/host/model/cachewire": ["TraceProviderWireShapes"],
-    "internal/host/internal/agentloop": ["SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
+    "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits"],
+    "internal/host/internal/agentloop": ["BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
     "tools": ["ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",
+        "SessionIsolation", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
+        "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
+        "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",
         "ForkPausedTaskClonesCheckpointAndDurableReceipts", "SQLiteTurnPromotesCheckpointTail", "SessionRuntimeWaitTurnReturnsPausedThenResumedResult",
         "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
         "StreamReadDurableBeforeModelCompletion", "CrashBeforeSecondToolApprovalReusesFirstCompletedTool",
@@ -30,7 +38,7 @@ CASES = {
         "AutomaticCompactionUsesStoredMeasuredInput", "SessionViewStableAcrossCommitForkAndRewind",
         "InterruptedInputsSurviveEditReplayAndRestart",
     ],
-    "adapters/storage/sqlite/session": ["AtomicResumeAdmission", "AdmitToolApprovalAtomic",
+    "adapters/storage/sqlite/session": ["ExecutionReadChecksBothStreams", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
                                         "CompletionRollback", "PausedForkRollback",
@@ -44,10 +52,12 @@ def main():
     pattern = "^(" + "|".join(sorted(name for _, name in targets)) + ")$"
     flags = ["-run", pattern]
     if "--bench" in sys.argv:
-        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites|TurnRecovery)$", "-benchtime=3x", "-benchmem"]
+        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites|TurnRecovery|CompactedSession|ContextCompaction)$", "-benchtime=3x", "-benchmem"]
     command = ["go", "test", "-count=1", "-json", *flags,
                *["./app/" + pkg for pkg in CASES]]
     passed = set()
+    metrics = {}
+    durations = []
     with subprocess.Popen(command, cwd=pathlib.Path(__file__).resolve().parents[1],
                           text=True, stdout=subprocess.PIPE) as proc:
         for line in proc.stdout:
@@ -55,12 +65,40 @@ def main():
             key = event.get("Package"), event.get("Test")
             if key in targets and event["Action"] == "pass":
                 passed.add(key)
+                durations.append(event["Elapsed"])
                 print(json.dumps({"case": key[1], "seconds": event["Elapsed"]}))
             if event.get("Output", "").startswith("Benchmark") and "ns/op" in event["Output"]:
-                print(event["Output"].strip())
+                name = event["Test"]
+                row = {unit: float(value) for value, unit in
+                       re.findall(r"([0-9.]+) ([A-Za-z]+/op)", event["Output"])}
+                metrics[name] = row
+                print(json.dumps({"benchmark": name, **row}))
+    regressions = []
+    if "--bench" in sys.argv:
+        for name in ["BenchmarkTurnRecovery", "BenchmarkCompactedSession/new-turn"]:
+            for size in [1000, 10000, 100000]:
+                key = f"{name}/{size}"
+                row = metrics.get(key, {})
+                if row.get("B/op", float("inf")) > 20_000_000:
+                    regressions.append(key)
+            if metrics.get(name + "/100000", {}).get("B/op", 0) > 2 * metrics.get(name + "/1000", {}).get("B/op", 0):
+                regressions.append(name + "/growth")
+    with tempfile.TemporaryDirectory() as tmp:
+        report = pathlib.Path(tmp) / "offline.json"
+        subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run",
+                        "--out", str(report)], check=True, stdout=subprocess.DEVNULL,
+                       cwd=pathlib.Path(__file__).resolve().parents[1])
+        for task in json.loads(report.read_text())["cases"]:
+            print(json.dumps({"task": task["id"], "status": task["status"],
+                              "millis": task["durationMillis"], "requests": task["requestCount"],
+                              "estimated_input": task.get("estimatedInput"),
+                              "tokens": task["usage"]["total"] if task["measured"] else None,
+                              "cached": task["usage"]["cached"] if task["measured"] else None}))
     print(json.dumps({"passed": len(passed), "total": len(targets),
+                      "case_seconds": round(sum(durations), 3), "benchmarks": len(metrics),
+                      "allocation_regressions": regressions,
                       "missing_or_failed": sorted(targets - passed)}))
-    return proc.returncode or int(passed != targets)
+    return proc.returncode or int(passed != targets or bool(regressions))
 
 
 if __name__ == "__main__":
