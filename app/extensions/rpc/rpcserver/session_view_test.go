@@ -152,7 +152,7 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	for _, n := range []int{100, 1000, 10000} {
+	for _, n := range []int{1000, 10000, 100000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
 			items := make([]map[string]string, n)
 			for i := range items {
