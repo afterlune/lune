@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/afterlune/lune/app/internal/detach"
 	"io"
 	"os"
 	"os/exec"
+	"time"
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
 )
@@ -27,6 +29,7 @@ func (e SandboxedCommandExecutor) LaunchWorker(ctx context.Context, r worker.Req
 		return err
 	}
 	cmd := exec.Command(helper, "supervise")
+	detach.Configure(cmd)
 	cmd.Env = sandboxHelperEnvironment()
 	for _, key := range []string{"HOME", "XDG_CACHE_HOME"} {
 		if v := os.Getenv(key); v != "" {
@@ -41,12 +44,21 @@ func (e SandboxedCommandExecutor) LaunchWorker(ctx context.Context, r worker.Req
 	if err = cmd.Start(); err != nil {
 		return err
 	}
-	var ack [1]byte
-	_, err = io.ReadFull(ready, ack[:])
-	if err != nil || ack[0] != 1 {
-		_ = cmd.Wait()
-		return errors.New("sandbox supervisor failed to acquire command")
+	ack := make(chan bool, 1)
+	go func() {
+		var b [1]byte
+		_, err := io.ReadFull(ready, b[:])
+		ack <- err == nil && b[0] == 1
+	}()
+	select {
+	case ok := <-ack:
+		if ok {
+			go func() { _ = cmd.Wait() }()
+			return nil
+		}
+	case <-time.After(15 * time.Second):
 	}
-	go func() { _ = cmd.Wait() }()
-	return nil
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	return errors.New("sandbox supervisor failed to acquire command")
 }
