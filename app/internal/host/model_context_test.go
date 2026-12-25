@@ -3,10 +3,10 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/model"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/modelruntime"

@@ -92,20 +92,12 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	c.mu.Lock()
-	if c.closed || c.closing {
-		c.mu.Unlock()
-		return TurnSubmission{}, nil, errors.New("core is closed")
-	}
-	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
-		c.mu.Unlock()
-		return TurnSubmission{}, nil, err
-	}
-	if c.tasks.running(sessionID) {
-		c.mu.Unlock()
+	// The inbox excludes deletion from the header read through admission.
+	if closed, running, _ := c.sessionActivity(sessionID); closed {
+		return TurnSubmission{}, nil, errCoreClosed
+	} else if running {
 		return TurnSubmission{}, nil, ErrSessionBusy
 	}
-	c.mu.Unlock()
 	var cp checkpointSummary
 	if opts.observed != nil {
 		cp = *opts.observed

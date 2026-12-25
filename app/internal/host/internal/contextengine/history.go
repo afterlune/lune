@@ -5,8 +5,9 @@ package contextengine
 import (
 	"encoding/json"
 	"fmt"
-	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"strings"
+
+	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
 func HasHistory(raw []byte) bool {

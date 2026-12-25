@@ -49,7 +49,6 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	if err != nil {
 		return TaskResult{}, err
 	}
-	c.scheduleQueueDrain(sessionID)
 	return c.waitForTurn(ctx, runtime, submission.ExecutionID, waiter)
 }
 

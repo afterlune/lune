@@ -303,3 +303,37 @@ func TestShutdownReportsAttemptCleanupFailure(t *testing.T) {
 		t.Fatalf("shutdown error=%v", err)
 	}
 }
+
+type inconsistentReceipts struct{ storage.TurnStore }
+
+func (s inconsistentReceipts) RecoverySnapshot(ctx context.Context, id string) (storage.RecoverySnapshot, error) {
+	v, err := s.TurnStore.RecoverySnapshot(ctx, id)
+	v.Records = nil
+	return v, err
+}
+
+func TestRecoveryFailureReleasesSynchronousWaiter(t *testing.T) {
+	ctx := t.Context()
+	c := newProgrammaticCore(t, &scriptedHostProvider{})
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.queue.store = inconsistentReceipts{c.queue.store}
+	sub, waiter, err := c.submitTurn(ctx, s.ID, TurnRequest{Input: mustSettingsTaskInput(t, "hold")}, submitOptions{mode: StartIfIdle, wait: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-waiter:
+		if err == nil || !strings.Contains(err.Error(), "integrity check failed") {
+			t.Fatal("missing recovery error", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("synchronous waiter stranded before claim")
+	}
+	q, ok, err := c.queue.store.QueuedTurnByExecutionID(ctx, s.ID, sub.ExecutionID)
+	if err != nil || !ok || q.Status != storage.QueuedTurnQueued {
+		t.Fatal("recovery changed the accepted turn", err)
+	}
+}

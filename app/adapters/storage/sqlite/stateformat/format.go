@@ -3,10 +3,11 @@ package stateformat
 
 import (
 	"errors"
-	"github.com/afterlune/lune/app/internal/filelock"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/afterlune/lune/app/internal/filelock"
 )
 
 const Version = "8"

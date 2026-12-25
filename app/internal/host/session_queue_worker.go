@@ -48,15 +48,25 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 	owned := false
 	defer func() {
 		c.mu.Lock()
-		if hub := c.tasks.byID[sessionID].hub; hub != nil {
+		owner := c.tasks.byID[sessionID]
+		// A failed takeover or claim has no attempt to wake synchronous
+		// callers. The durable queue remains intact for explicit recovery.
+		var waiting []chan error
+		if drainErr != nil {
+			waiting = owner.takeAllWaiters()
+		}
+		if hub := owner.hub; hub != nil {
 			hub.setDrainError(drainErr)
 		}
 		if c.preserveOnClose && drainErr != nil {
 			c.shutdownDrainErr = errors.Join(c.shutdownDrainErr, drainErr)
 		}
-		c.tasks.byID[sessionID].draining = false
+		owner.draining = false
 		closed := c.closed || c.closing
 		c.mu.Unlock()
+		for _, w := range waiting {
+			notifyTurnWaiter(w, drainErr)
+		}
 		if closed {
 			return
 		}

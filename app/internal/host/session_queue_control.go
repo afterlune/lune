@@ -212,19 +212,15 @@ func (c *Core) waitForTurn(ctx context.Context, runtime *SessionRuntime, executi
 		resultErr = <-waiter
 		cancelErr = ctx.Err()
 	}
-	// The worker already joined cleanup errors into the synchronous result.
-	// Inspect the receipt directly so a failed cleanup cannot restart the queue.
-	var cleanup *executionCleanupError
-	if errors.As(resultErr, &cleanup) {
+	// A failed drain can leave accepted work queued. Do not schedule a
+	// second attempt by waiting again after the worker reported failure.
+	if resultErr != nil {
 		stored, _, err := runtime.GetTurnResult(context.Background(), executionID)
 		return stored, errors.Join(resultErr, err)
 	}
 	stored, err := runtime.WaitTurn(context.Background(), executionID)
 	if err != nil {
-		return stored, errors.Join(resultErr, err)
-	}
-	if resultErr != nil {
-		return stored, resultErr
+		return stored, err
 	}
 	return stored, cancelErr
 }
@@ -267,6 +263,5 @@ func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskRes
 	if err != nil {
 		return TaskResult{}, err
 	}
-	c.scheduleQueueDrain(request.SessionID)
 	return c.waitForTurn(ctx, runtime, submission.ExecutionID, waiter)
 }

@@ -2,9 +2,10 @@ package core
 
 import (
 	"context"
-	"github.com/afterlune/lune/app/internal/host/storage"
 	"testing"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 type blockedSession struct {

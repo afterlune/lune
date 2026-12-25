@@ -3,11 +3,11 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 )
 
