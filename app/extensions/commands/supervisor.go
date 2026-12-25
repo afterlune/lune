@@ -79,26 +79,33 @@ func (m *Manager) restore(ctx context.Context, session, execution string) error 
 		if !r.Info.Background && r.Info.ExecutionID != execution {
 			continue
 		}
-		m.mu.Lock()
-		if m.jobs[r.Info.ID] != nil || m.closing {
-			m.mu.Unlock()
-			continue
-		}
-		h, err := worker.Open(m.root, r.Info.ID, r.Info.InvocationID)
-		if err != nil {
-			m.mu.Unlock()
+		if err := m.attach(ctx, r); err != nil {
 			return err
 		}
-		parent := ctx
-		if r.Info.Background {
-			parent = context.WithoutCancel(ctx)
-		}
-		jobCtx, cancel := context.WithCancel(parent)
-		j := &job{ctx: jobCtx, cancel: cancel, record: r, changed: make(chan struct{}), done: make(chan struct{}), observerDone: make(chan struct{})}
-		m.jobs[r.Info.ID] = j
-		m.mu.Unlock()
-		go m.follow(jobCtx, j, h)
 	}
+	return nil
+}
+
+func (m *Manager) attach(ctx context.Context, r Record) error {
+	m.mu.Lock()
+	if m.jobs[r.Info.ID] != nil || m.closing {
+		m.mu.Unlock()
+		return nil
+	}
+	h, err := worker.Open(m.root, r.Info.ID, r.Info.InvocationID)
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	parent := ctx
+	if r.Info.Background {
+		parent = context.WithoutCancel(ctx)
+	}
+	jobCtx, cancel := context.WithCancel(parent)
+	j := &job{ctx: jobCtx, cancel: cancel, record: r, changed: make(chan struct{}), done: make(chan struct{}), observerDone: make(chan struct{})}
+	m.jobs[r.Info.ID] = j
+	m.mu.Unlock()
+	go m.follow(jobCtx, j, h)
 	return nil
 }
 

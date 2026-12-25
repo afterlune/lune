@@ -248,3 +248,13 @@ func (m *Manager) StopSession(ctx context.Context, sessionID string) error {
 	}
 	return m.stopMatching(ctx, func(info publictool.CommandInfo) bool { return info.SessionID == sessionID })
 }
+
+// HasJobs includes background commands and outstanding terminal writes.
+func (m *Manager) HasJobs() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.jobs) > 0
+}

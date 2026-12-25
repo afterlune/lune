@@ -200,8 +200,19 @@ func (m *Manager) finish(ctx context.Context, j *job) bool {
 }
 
 func (m *Manager) Stop(ctx context.Context, sessionID, id, executionID, agentID string) (publictool.CommandOutput, error) {
-	if err := m.restore(ctx, sessionID, ""); err != nil {
-		return publictool.CommandOutput{}, err
+	if m.launcher != nil {
+		r, err := m.store.GetCommand(ctx, sessionID, id)
+		if err != nil {
+			return publictool.CommandOutput{}, err
+		}
+		if !owned(r, sessionID, executionID, agentID) {
+			return publictool.CommandOutput{}, errors.New("command does not belong to this owner")
+		}
+		if r.Supervised && r.Info.Status.Active() {
+			if err := m.attach(context.WithoutCancel(ctx), r); err != nil {
+				return publictool.CommandOutput{}, err
+			}
+		}
 	}
 	m.mu.Lock()
 	j := m.jobs[id]
