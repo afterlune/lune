@@ -3,12 +3,13 @@ import { ChevronDown, Monitor, Moon, Sun } from 'lucide-react'
 import { isThemePreference, windowColors, type ThemePreference } from '../shared/theme'
 import { useTranslation } from 'react-i18next'
 
-const storageKey = 'lune:appearance'
+import { createRemoteOnlySettingsAPI } from './settings-api'
+
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
 
 export async function loadTheme(): Promise<ThemePreference> {
   try {
-    const stored = window.luneDesktop ? await window.luneDesktop.getTheme() : localStorage.getItem(storageKey)
+    const stored = window.luneDesktop ? await window.luneDesktop.getTheme() : (await createRemoteOnlySettingsAPI().getUiPreferences()).theme
     return isThemePreference(stored) ? stored : 'light'
   } catch {
     return 'light'
@@ -17,9 +18,6 @@ export async function loadTheme(): Promise<ThemePreference> {
 
 export function applyTheme(preference: ThemePreference): void {
   document.documentElement.dataset.theme = preference
-  if (!window.luneDesktop) {
-    try { localStorage.setItem(storageKey, preference) } catch { /* keep the choice for this page */ }
-  }
   document.querySelector('meta[name="color-scheme"]')?.setAttribute(
     'content',
     preference === 'dark' ? 'dark' : preference === 'system' ? 'light dark' : 'light',
@@ -44,18 +42,15 @@ export function ThemePicker({ value, onChange }: { value: ThemePreference; onCha
   async function choose(next: string) {
     if (!isThemePreference(next)) return
     setError(false)
-    if (window.luneDesktop) {
-      setSaving(true)
-      try {
-        await window.luneDesktop.setTheme(next)
-      } catch {
-        setError(true)
-        return
-      } finally {
-        setSaving(false)
-      }
-    } else {
-      try { localStorage.setItem(storageKey, next) } catch { /* keep the choice for this page */ }
+    setSaving(true)
+    try {
+      if (window.luneDesktop) await window.luneDesktop.setTheme(next)
+      else await createRemoteOnlySettingsAPI().saveUiPreferences({ theme: next })
+    } catch {
+      setError(true)
+      return
+    } finally {
+      setSaving(false)
     }
     applyTheme(next)
     onChange(next)

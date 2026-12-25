@@ -2865,7 +2865,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         const next = args.toLowerCase()
         if (next === 'system' || next === 'light' || next === 'dark') {
           if (window.luneDesktop) await window.luneDesktop.setTheme(next).catch(() => undefined)
-          else try { localStorage.setItem('lune:appearance', next) } catch { /* ignore */ }
+          else if (!managed) await createRemoteOnlySettingsAPI().saveUiPreferences({ theme: next })
           applyTheme(next)
           setTheme(next)
           setInfo(`Theme set to ${next}.`)
