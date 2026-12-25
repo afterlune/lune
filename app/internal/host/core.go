@@ -238,21 +238,6 @@ func New(config Config) (_ *Core, err error) {
 		return nil, err
 	}
 	leaseGuard, _ := extensions.lease.Get()
-	if config.ModelConfig != nil {
-		frozen := *config.ModelConfig
-		frozen.Providers = maps.Clone(frozen.Providers)
-		frozen.Profiles = maps.Clone(frozen.Profiles)
-		config.ModelConfig = &frozen
-	}
-	bindings := runtimeSnapshot{
-		modelConfig: config.ModelConfig, modelProviders: config.ModelProviders,
-		protocolAdapters: config.ProtocolAdapters, maxParallelAgents: config.MaxParallelAgents,
-		extensionValidators: maps.Clone(config.ExtensionConfigValidators), executionDefaults: config.Execution,
-	}
-	snapshot, _, err := bindings.resolve(config.ProjectConfig, config.PersonalInstructions)
-	if err != nil {
-		return nil, err
-	}
 	storageWorkspace := workspace
 	if !hasWorkspace {
 		storageWorkspace = stateDir
@@ -309,6 +294,21 @@ func New(config Config) (_ *Core, err error) {
 	}
 	provider, _ := extensions.profiles.Get()
 	if err := profiles.Validate(provider); err != nil {
+		return nil, err
+	}
+	if config.ModelConfig != nil {
+		frozen := *config.ModelConfig
+		frozen.Providers = maps.Clone(frozen.Providers)
+		frozen.Profiles = maps.Clone(frozen.Profiles)
+		config.ModelConfig = &frozen
+	}
+	bindings := runtimeSnapshot{
+		modelConfig: config.ModelConfig, modelProviders: config.ModelProviders,
+		protocolAdapters: config.ProtocolAdapters, maxParallelAgents: config.MaxParallelAgents,
+		extensionValidators: maps.Clone(config.ExtensionConfigValidators), executionDefaults: config.Execution,
+	}
+	snapshot, _, err := bindings.resolve(config.ProjectConfig, config.PersonalInstructions)
+	if err != nil {
 		return nil, err
 	}
 	registry.SetPermissionProvider(provider, config.PermissionProvider != nil)
