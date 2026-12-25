@@ -30,7 +30,10 @@ type Slot[T any] struct {
 func NewSlot[T any](name string) *Slot[T] { return &Slot[T]{entry: Entry{Slot: name}} }
 
 func (s *Slot[T]) Provide(owner string, value T, caps ...Capability) error {
-	if owner != "default" && IsNil(value) {
+	if s.entry.Slot == "" || strings.TrimSpace(s.entry.Slot) != s.entry.Slot {
+		return fmt.Errorf("invalid slot %q", s.entry.Slot)
+	}
+	if IsNil(value) && (owner != "default" || any(value) != nil || len(caps) > 0) {
 		return fmt.Errorf("slot %s: missing implementation", s.entry.Slot)
 	}
 	if strings.TrimSpace(owner) == "" || strings.TrimSpace(owner) != owner {
@@ -39,6 +42,13 @@ func (s *Slot[T]) Provide(owner string, value T, caps ...Capability) error {
 	if s.entry.Owner != "" {
 		return fmt.Errorf("slot %s: already provided by %q", s.entry.Slot, s.entry.Owner)
 	}
+	for _, cap := range caps {
+		if cap == "" || strings.TrimSpace(cap) != cap {
+			return fmt.Errorf("slot %s: invalid capability %q", s.entry.Slot, cap)
+		}
+	}
+	caps = slices.Clone(caps)
+	slices.Sort(caps)
 	typ := fmt.Sprintf("%T", value)
 	if typed, ok := any(value).(interface{ ExtensionType() string }); ok {
 		typ = typed.ExtensionType()
@@ -47,7 +57,7 @@ func (s *Slot[T]) Provide(owner string, value T, caps ...Capability) error {
 		typ = "builtin"
 	}
 	s.value = value
-	s.entry = Entry{Slot: s.entry.Slot, Owner: owner, Type: typ, Capabilities: slices.Clone(caps)}
+	s.entry = Entry{Slot: s.entry.Slot, Owner: owner, Type: typ, Capabilities: slices.Compact(caps)}
 	return nil
 }
 

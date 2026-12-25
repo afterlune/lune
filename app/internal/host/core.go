@@ -134,11 +134,9 @@ type runtimeSnapshot struct {
 	modelProviders       map[string]publicmodel.Provider
 	protocolAdapters     []publicmodel.ProtocolAdapter
 	maxParallelAgents    int
-	hostExecution        ExecutionOptions
 }
 
-// sessionQueue owns durable turn admission and the in-process drain lease.
-// Core.mu serializes drain ownership with shutdown and task cancellation.
+// sessionQueue serializes admission and tracks outstanding workers for shutdown.
 type sessionQueue struct {
 	store           storage.TurnStore
 	completionHooks []CompletionHook
@@ -239,13 +237,19 @@ func New(config Config) (_ *Core, err error) {
 	if err != nil {
 		return nil, err
 	}
-	executor, hasExecutor := extensions.executor.Get()
-	if hasExecutor {
-		config.CommandExecutor = executor
-	}
 	leaseGuard, _ := extensions.lease.Get()
-	extensionValidators := maps.Clone(config.ExtensionConfigValidators)
-	projectConfig, err := projectconfig.LoadRegistered(config.ModelConfig, config.ModelProviders, config.ProjectConfig, config.MaxParallelAgents, extensionValidators)
+	if config.ModelConfig != nil {
+		frozen := *config.ModelConfig
+		frozen.Providers = maps.Clone(frozen.Providers)
+		frozen.Profiles = maps.Clone(frozen.Profiles)
+		config.ModelConfig = &frozen
+	}
+	bindings := runtimeSnapshot{
+		modelConfig: config.ModelConfig, modelProviders: config.ModelProviders,
+		protocolAdapters: config.ProtocolAdapters, maxParallelAgents: config.MaxParallelAgents,
+		extensionValidators: maps.Clone(config.ExtensionConfigValidators), executionDefaults: config.Execution,
+	}
+	snapshot, _, err := bindings.resolve(config.ProjectConfig, config.PersonalInstructions)
 	if err != nil {
 		return nil, err
 	}
@@ -272,17 +276,11 @@ func New(config Config) (_ *Core, err error) {
 			_ = registry.Close()
 		}
 	}()
-	resolvedModelConfig := projectConfig.ModelConfig()
-	adapters := config.ProtocolAdapters
-	models, err := modelruntime.NewProviderCatalogWithHostProviders(resolvedModelConfig, config.ModelProviders, adapters)
-	if err != nil {
-		return nil, err
-	}
 	sessions, hasSessions := extensions.sessions.Get()
 	ownSessions := false
 	if !hasSessions {
 		var memSessions storage.SessionStore = storageMemory.NewSessionStore()
-		if err := provide(extensions.sessions, "default", memSessions, "memory"); err != nil {
+		if err := extensions.sessions.Provide("default", memSessions, "memory"); err != nil {
 			_ = memSessions.Close()
 			return nil, err
 		}
@@ -305,7 +303,7 @@ func New(config Config) (_ *Core, err error) {
 			_ = sessions.Close()
 		}
 	}()
-	executionDefaults := config.Execution
+
 	if err := extensions.checkRequirements(config.Require); err != nil {
 		return nil, err
 	}
@@ -336,26 +334,10 @@ func New(config Config) (_ *Core, err error) {
 		ownSessions:               ownSessions,
 		leaseGuard:                leaseGuard,
 		extensions:                extensions,
-		callbackLimiter:           lune.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
+		callbackLimiter:           lune.NewLimiter(snapshot.models.ParallelLimit(), config.MaxConcurrentCallbacks),
 	}
 	c.storeWorkspaceIdentity(workspaceIdentity)
-	attachmentLimits := projectConfig.Attachments
-	c.settings.snapshot.Store(&runtimeSnapshot{
-		models:               models,
-		attachmentLimits:     attachmentLimits,
-		runtimeConfig:        projectConfig.Runtime,
-		extensionConfigs:     projectconfig.CloneExtensions(projectConfig.Extensions),
-		extensionValidators:  extensionValidators,
-		taskDefaults:         taskSettings{ContextWindow: projectConfig.Runtime.ContextWindow, ReserveOutputTokens: projectConfig.Runtime.ReserveOutputTokens, AutoCompact: projectConfig.Runtime.AutoCompact, AutoCompactThreshold: projectConfig.Runtime.AutoCompactThreshold},
-		executionDefaults:    executionDefaults,
-		personalInstructions: config.PersonalInstructions,
-		modelConfig:          config.ModelConfig,
-		resolvedModelConfig:  resolvedModelConfig,
-		modelProviders:       config.ModelProviders,
-		protocolAdapters:     adapters,
-		maxParallelAgents:    config.MaxParallelAgents,
-		hostExecution:        config.Execution,
-	})
+	c.settings.snapshot.Store(snapshot)
 	registry.SetWorkspaceIdentity(workspaceIdentity)
 	registry.SetToolEventObserver(c.onToolEvent)
 	registry.SetToolCallController(c.executeToolCall)

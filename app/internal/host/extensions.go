@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -51,21 +52,34 @@ type capabilityReporter interface {
 
 func capabilitiesOf[T any](value T) []Capability {
 	if reporter, ok := any(value).(capabilityReporter); ok {
-		return normalizeCapabilities(reporter.Capabilities())
+		return reporter.Capabilities()
 	}
 	return nil
 }
 
-func normalizeCapabilities(capabilities []Capability) []Capability {
-	if len(capabilities) == 0 {
-		return nil
+func validateBindings[T any](name string, values []T) error {
+	for i, v := range values {
+		if ext.IsNil(v) {
+			return fmt.Errorf("nil %s at index %d", name, i)
+		}
 	}
-	result := slices.Clone(capabilities)
-	slices.Sort(result)
-	return slices.Compact(result)
+	return nil
 }
 
 func newExtensionSet(config Config) (*extensionSet, error) {
+	if err := errors.Join(
+		validateBindings("finalize hook", config.BeforeFinalizeHooks), validateBindings("attempt hook", config.AttemptHooks),
+		validateBindings("turn observer", config.TurnObservers), validateBindings("context contributor", config.ContextContributors),
+		validateBindings("completion hook", config.CompletionHooks), validateBindings("session resource", config.SessionResources),
+		validateBindings("tool interceptor", config.ToolInterceptors),
+	); err != nil {
+		return nil, err
+	}
+	for name, validate := range config.ExtensionConfigValidators {
+		if name == "" || strings.TrimSpace(name) != name || validate == nil {
+			return nil, fmt.Errorf("invalid extension config validator %q", name)
+		}
+	}
 	set := &extensionSet{
 		beforeFinalizeHooks: slices.Clone(config.BeforeFinalizeHooks),
 		turnScopes:          slices.Clone(config.TurnScopes),
@@ -105,7 +119,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		return nil, fmt.Errorf("nil permission provider")
 	}
 	if config.PermissionProvider == nil {
-		if err := provide(set.profiles, "default", profiles.Provider(profiles.Default{}), "profiles"); err != nil {
+		if err := set.profiles.Provide("default", profiles.Provider(profiles.Default{}), "profiles"); err != nil {
 			return nil, err
 		}
 	} else if err := provideConfigured(set.profiles, config.PermissionProvider); err != nil {
@@ -123,7 +137,7 @@ func newExtensionSet(config Config) (*extensionSet, error) {
 		func() error { return provideDefaultFallback(set.retry, config.ModelRetryPolicy) },
 		func() error {
 			if config.Tracer == nil {
-				return provide(set.tracer, "default", observe.Tracer(observe.NoopTracer{}))
+				return set.tracer.Provide("default", observe.Tracer(observe.NoopTracer{}))
 			}
 			return provideConfigured(set.tracer, config.Tracer)
 		},
@@ -143,7 +157,7 @@ func provideConfigured[T any](slot *ext.Slot[T], value T) error {
 	if ext.IsNil(value) {
 		return fmt.Errorf("nil implementation for %s", slot.Entry().Slot)
 	}
-	return provide(slot, "config", value, capabilitiesOf(value)...)
+	return slot.Provide("config", value, capabilitiesOf(value)...)
 }
 
 // Some Core features have a built-in path selected by passing nil to their
@@ -153,18 +167,7 @@ func provideDefaultFallback[T any](slot *ext.Slot[T], value T) error {
 	if any(value) != nil {
 		return provideConfigured(slot, value)
 	}
-	return provide(slot, "default", value)
-}
-
-func provide[T any](slot *ext.Slot[T], owner string, value T, caps ...Capability) error {
-	return slot.Provide(owner, value, normalizeCapabilities(caps)...)
-}
-
-func (s *extensionSet) provideDefaultExecutor(executor publictool.CommandExecutor) error {
-	if _, ok := s.executor.Get(); ok {
-		return nil
-	}
-	return provide(s.executor, "default", executor, capabilitiesOf(executor)...)
+	return slot.Provide("default", value)
 }
 
 func (s *extensionSet) checkRequirements(required map[string][]Capability) error {

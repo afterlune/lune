@@ -191,3 +191,27 @@ func TestQueuedTurnFreezesProfileAndRefusesAccountChange(t *testing.T) {
 		t.Fatal("queued task changed accounts")
 	}
 }
+
+func TestReloadUsesFrozenHostBindings(t *testing.T) {
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), &scriptedHostProvider{})
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	cfg.ModelConfig.DefaultProfile = "missing"
+	delete(cfg.ModelConfig.Profiles, "host")
+	delete(cfg.ModelProviders, "host")
+	project := DefaultProjectConfig()
+	if _, err = c.ReloadProjectConfig(t.Context(), project, "first"); err != nil {
+		t.Fatal(err)
+	}
+	first := c.currentConfig()
+	if first.models.DefaultModel() != "host" || first.personalInstructions != "first" {
+		t.Fatal("host bindings changed")
+	}
+	failure := errors.New("candidate rejected")
+	if _, err = c.ReloadWithExtensions(t.Context(), project, "second", func(AttachmentLimits) error { return failure }); !errors.Is(err, failure) || first != c.currentConfig() {
+		t.Fatal("published failed candidate", err)
+	}
+}

@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
+
 	"sync"
 
 	"github.com/afterlune/lune/app/extensions/commands"
@@ -109,6 +109,7 @@ type Runtime struct {
 
 	reloadMu             sync.Mutex
 	memoryDisabled       bool
+	explicitServers      map[string]mcp.ServerConfig
 	subagentExplicitOpts *subagent.Config
 	mu                   sync.Mutex
 	mcpServers           map[string]mcp.ServerConfig
@@ -251,9 +252,6 @@ func New(cfg Config) (_ *Runtime, err error) {
 		if _, exists := validators[name]; exists {
 			return nil, fmt.Errorf("duplicate project settings owner for %q", name)
 		}
-		if name == "" || strings.TrimSpace(name) != name || fn == nil {
-			return nil, fmt.Errorf("invalid extension config validator %q", name)
-		}
 		validators[name] = fn
 	}
 	coreCfg.ExtensionConfigValidators = validators
@@ -278,7 +276,11 @@ func New(cfg Config) (_ *Runtime, err error) {
 	if cfg.ProjectConfig != nil {
 		project = *cfg.ProjectConfig
 	}
-	settings, err := resolveExtensions(project, explicitSubagentOpts, overridden, cfg.MCPServers, cfg.Memory.Disabled)
+	explicitServers := mcp.CloneServers(cfg.MCPServers)
+	if cfg.MCPServers != nil && explicitServers == nil {
+		explicitServers = map[string]mcp.ServerConfig{}
+	}
+	settings, err := resolveExtensions(project, explicitSubagentOpts, overridden, explicitServers, cfg.Memory.Disabled)
 	if err != nil {
 		return nil, err
 	}
@@ -503,16 +505,16 @@ func New(cfg Config) (_ *Runtime, err error) {
 	}
 
 	return &Runtime{
-		Core:                 c,
-		MCP:                  mgr,
-		MCPInteractions:      interactions,
-		Commands:             cmdMgr,
-		Toolset:              toolset,
-		AskUser:              askuser.NewManager(c.DocumentStore()),
-		Goals:                goalMgr,
-		subagentConfig:       settings.subagent,
-		subagentOverridden:   overridden,
-		memoryDisabled:       cfg.Memory.Disabled,
+		Core:               c,
+		MCP:                mgr,
+		MCPInteractions:    interactions,
+		Commands:           cmdMgr,
+		Toolset:            toolset,
+		AskUser:            askuser.NewManager(c.DocumentStore()),
+		Goals:              goalMgr,
+		subagentConfig:     settings.subagent,
+		subagentOverridden: overridden,
+		memoryDisabled:     cfg.Memory.Disabled, explicitServers: explicitServers,
 		subagentExplicitOpts: explicitSubagentOpts,
 		mcpServers:           mcp.CloneServers(settings.servers),
 	}, nil
@@ -740,7 +742,7 @@ func (r *Runtime) ReloadProjectConfig(ctx context.Context, project core.ProjectC
 	}
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
-	settings, err := resolveExtensions(project, r.subagentExplicitOpts, r.subagentOverridden, nil, r.memoryDisabled)
+	settings, err := resolveExtensions(project, r.subagentExplicitOpts, r.subagentOverridden, r.explicitServers, r.memoryDisabled)
 	if err != nil {
 		return ReloadResult{}, err
 	}

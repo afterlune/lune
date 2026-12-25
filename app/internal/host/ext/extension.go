@@ -29,9 +29,18 @@ func ValidateShutdownHooks(hooks []ShutdownHook) error {
 func CloseHooks(ctx context.Context, hooks []ShutdownHook) error {
 	var result error
 	for i := len(hooks) - 1; i >= 0; i-- {
-		if err := hooks[i].Close(ctx); err != nil {
+		if err := closeHook(ctx, hooks[i]); err != nil {
 			result = errors.Join(result, fmt.Errorf("close %s: %w", hooks[i].Name, err))
 		}
 	}
 	return result
+}
+
+func closeHook(ctx context.Context, h ShutdownHook) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("shutdown hook panicked")
+		}
+	}()
+	return h.Close(ctx)
 }

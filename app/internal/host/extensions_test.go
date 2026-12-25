@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -47,14 +48,11 @@ func TestExtensionSetMarksConfigOwnedProviders(t *testing.T) {
 
 func TestExtensionSetFailsClosedOnMissingCapability(t *testing.T) {
 	config := Config{
-		Require: map[string][]ext.Capability{"exec.command": {"network-deny"}},
+		CommandExecutor: undeclaredExecutor{}, Require: map[string][]ext.Capability{"exec.command": {"network-deny"}},
 	}
 	set, err := newExtensionSet(config)
 	if err != nil {
 		t.Fatalf("newExtensionSet: %v", err)
-	}
-	if err := set.provideDefaultExecutor(undeclaredExecutor{}); err != nil {
-		t.Fatalf("register default executor: %v", err)
 	}
 	err = set.checkRequirements(config.Require)
 	if err == nil {
@@ -130,5 +128,21 @@ func TestShutdownHooksReleaseAllInReverseOnce(t *testing.T) {
 	err = s.shutdown(t.Context())
 	if !errors.Is(err, a) || !errors.Is(err, b) || s.shutdown(t.Context()) != nil || order != "ba" {
 		t.Fatalf("order=%s err=%v", order, err)
+	}
+}
+
+func TestInvalidBindingsAndShutdownPanic(t *testing.T) {
+	for _, cfg := range []Config{{AttemptHooks: []ext.AttemptHook{nil}}, {SessionResources: []SessionResources{nil}}, {ExtensionConfigValidators: map[string]func(json.RawMessage) error{"bad": nil}}} {
+		if _, err := newExtensionSet(cfg); err == nil {
+			t.Fatal("invalid binding accepted")
+		}
+	}
+	closed := false
+	err := ext.CloseHooks(t.Context(), []ext.ShutdownHook{
+		{Name: "first", Close: func(context.Context) error { closed = true; return nil }},
+		{Name: "second", Close: func(context.Context) error { panic("private detail") }},
+	})
+	if err == nil || !closed || strings.Contains(err.Error(), "private detail") {
+		t.Fatal("shutdown stopped or exposed panic")
 	}
 }

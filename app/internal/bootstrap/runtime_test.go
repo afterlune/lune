@@ -879,3 +879,31 @@ func TestFailedServiceUpdateKeepsPriorConfig(t *testing.T) {
 		t.Fatal("partial reload")
 	}
 }
+
+func TestReloadPreservesExplicitMCPServers(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		project, providers := testProjectWithProvider()
+		servers := map[string]mcp.ServerConfig{}
+		if !empty {
+			servers["fixed"] = mcp.ServerConfig{Transport: mcp.TransportStreamableHTTP, URL: "http://127.0.0.1:1"}
+		}
+		rt, err := New(Config{Config: core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ProjectConfig: &project, ModelProviders: providers}, MCPServers: servers, Memory: mcp.MemoryConfig{Disabled: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rt.Close(context.Background())
+		delete(servers, "fixed")
+		raw, err := mcp.EncodeServers(map[string]mcp.ServerConfig{"project": {Transport: mcp.TransportStreamableHTTP, URL: "http://127.0.0.1:2"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		project.Extensions = map[string]json.RawMessage{mcp.ConfigKey: raw}
+		if _, err := rt.ReloadProjectConfig(t.Context(), project, ""); err != nil {
+			t.Fatal(err)
+		}
+		got := rt.MCPServers()
+		if empty && len(got) != 0 || !empty && (len(got) != 1 || got[0].Name != "fixed") {
+			t.Fatal("overrode host server configuration")
+		}
+	}
+}

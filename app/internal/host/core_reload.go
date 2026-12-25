@@ -32,18 +32,11 @@ func (c *Core) ReloadWithExtensions(ctx context.Context, projectConfig projectco
 	if err := ctx.Err(); err != nil {
 		return ConfigReloadResult{}, err
 	}
-	c.mu.RLock()
-	closed := c.closed || c.closing
-	c.mu.RUnlock()
-	if closed {
-		return ConfigReloadResult{}, errors.New("core is closed")
-	}
-
 	c.settings.reload.Lock()
 	defer c.settings.reload.Unlock()
 
 	c.mu.RLock()
-	closed = c.closed || c.closing
+	closed := c.closed || c.closing
 	c.mu.RUnlock()
 	if closed {
 		return ConfigReloadResult{}, errors.New("core is closed")
@@ -54,7 +47,7 @@ func (c *Core) ReloadWithExtensions(ctx context.Context, projectConfig projectco
 		return ConfigReloadResult{}, errors.New("core configuration snapshot is unavailable")
 	}
 
-	next, configChanged, err := prev.resolve(projectConfig, personalInstructions)
+	next, configChanged, err := prev.resolve(&projectConfig, personalInstructions)
 	if err != nil {
 		return ConfigReloadResult{}, err
 	}
@@ -80,8 +73,16 @@ func (c *Core) ReloadWithExtensions(ctx context.Context, projectConfig projectco
 		}
 	}
 	if configChanged {
+		// A pure settings reload may overlap a turn. Serialize publication with
+		// shutdown even when there is no extension installer.
+		c.mu.Lock()
+		if install == nil && (c.closed || c.closing) {
+			c.mu.Unlock()
+			return ConfigReloadResult{}, errCoreClosed
+		}
 		c.callbackLimiter.SetLimit(next.models.ParallelLimit())
 		c.settings.snapshot.Store(next)
+		c.mu.Unlock()
 		c.publishLiveAll(Event{Kind: EventConfigReloaded})
 	}
 	return ConfigReloadResult{Reloaded: true}, nil
@@ -100,8 +101,8 @@ func (c *Core) setAttachmentLimitsForTest(limits projectconfig.AttachmentLimits)
 	c.settings.snapshot.Store(&cloned)
 }
 
-func (prev *runtimeSnapshot) resolve(projectConfig projectconfig.ProjectConfig, personalInstructions string) (*runtimeSnapshot, bool, error) {
-	resolvedProject, err := projectconfig.LoadRegistered(prev.modelConfig, prev.modelProviders, &projectConfig, prev.maxParallelAgents, prev.extensionValidators)
+func (prev *runtimeSnapshot) resolve(projectConfig *projectconfig.ProjectConfig, personalInstructions string) (*runtimeSnapshot, bool, error) {
+	resolvedProject, err := projectconfig.LoadRegistered(prev.modelConfig, prev.modelProviders, projectConfig, prev.maxParallelAgents, prev.extensionValidators)
 	if err != nil {
 		return nil, false, err
 	}
@@ -111,7 +112,6 @@ func (prev *runtimeSnapshot) resolve(projectConfig projectconfig.ProjectConfig, 
 		return nil, false, err
 	}
 
-	executionDefaults := prev.hostExecution
 	nextTaskDefaults := taskSettings{
 		ContextWindow:        resolvedProject.Runtime.ContextWindow,
 		ReserveOutputTokens:  resolvedProject.Runtime.ReserveOutputTokens,
@@ -121,28 +121,19 @@ func (prev *runtimeSnapshot) resolve(projectConfig projectconfig.ProjectConfig, 
 	nextExtensions := projectconfig.CloneExtensions(resolvedProject.Extensions)
 	configChanged := !reflect.DeepEqual(prev.resolvedModelConfig, nextModelConfig) ||
 		prev.taskDefaults != nextTaskDefaults ||
-		prev.executionDefaults != executionDefaults ||
+
 		prev.runtimeConfig != resolvedProject.Runtime ||
 		prev.personalInstructions != personalInstructions ||
 		prev.attachmentLimits != resolvedProject.Attachments ||
 		!reflect.DeepEqual(prev.extensionConfigs, nextExtensions)
 
-	next := &runtimeSnapshot{
-		models:               models,
-		attachmentLimits:     resolvedProject.Attachments,
-		runtimeConfig:        resolvedProject.Runtime,
-		extensionConfigs:     nextExtensions,
-		extensionValidators:  prev.extensionValidators,
-		taskDefaults:         nextTaskDefaults,
-		executionDefaults:    executionDefaults,
-		personalInstructions: personalInstructions,
-		modelConfig:          prev.modelConfig,
-		resolvedModelConfig:  nextModelConfig,
-		modelProviders:       prev.modelProviders,
-		protocolAdapters:     prev.protocolAdapters,
-		maxParallelAgents:    prev.maxParallelAgents,
-		hostExecution:        prev.hostExecution,
-	}
-
-	return next, configChanged, nil
+	next := *prev
+	next.models = models
+	next.attachmentLimits = resolvedProject.Attachments
+	next.runtimeConfig = resolvedProject.Runtime
+	next.extensionConfigs = nextExtensions
+	next.taskDefaults = nextTaskDefaults
+	next.personalInstructions = personalInstructions
+	next.resolvedModelConfig = nextModelConfig
+	return &next, configChanged, nil
 }
