@@ -151,20 +151,35 @@ func (s *Session[S]) Start(ctx context.Context, text string) (*Execution[S], err
 // StartContent submits ordered text and media parts. The session keeps a
 // detached copy and the caller may reuse its input after StartContent returns.
 func (s *Session[S]) StartContent(ctx context.Context, input Content) (*Execution[S], error) {
-	return s.launch(ctx, input, false, nil, nil)
+	return s.launch(ctx, input, nil, nil)
 }
 func (s *Session[S]) Resume(ctx context.Context) (*Execution[S], error) { return s.Continue(ctx, nil) }
 func (s *Session[S]) Continue(ctx context.Context, reply *ResumeInput) (*Execution[S], error) {
-	return s.launch(ctx, nil, true, reply, nil)
+	return s.launch(ctx, nil, &continuation{reply: reply}, nil)
+}
+
+type continuation struct {
+	execution string
+	revision  uint64
+	reply     *ResumeInput
+}
+
+// ContinueAt resumes only the exact checkpoint inspected by the caller.
+// A stale identity or revision fails before restoration or any callbacks.
+func (s *Session[S]) ContinueAt(ctx context.Context, executionID string, revision uint64, reply *ResumeInput) (*Execution[S], error) {
+	if executionID == "" || revision == 0 {
+		return nil, ErrCheckpointConflict
+	}
+	return s.launch(ctx, nil, &continuation{executionID, revision, reply}, nil)
 }
 
 // StartState starts a prepared turn in a host-managed conversation. The
 // checkpoint must be absent. Creation uses the same conditional commit as Start.
 func (s *Session[S]) StartState(ctx context.Context, state S) (*Execution[S], error) {
-	return s.launch(ctx, nil, false, nil, &state)
+	return s.launch(ctx, nil, nil, &state)
 }
 
-func (s *Session[S]) launch(ctx context.Context, input Content, resume bool, reply *ResumeInput, initial *S) (*Execution[S], error) {
+func (s *Session[S]) launch(ctx context.Context, input Content, next *continuation, initial *S) (*Execution[S], error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -182,8 +197,17 @@ func (s *Session[S]) launch(ctx context.Context, input Content, resume bool, rep
 	if initial == nil {
 		cp, err = s.Snapshot(ctx)
 	}
+	resume := next != nil
 	if err != nil && (resume || !errors.Is(err, ErrNotFound)) {
 		return nil, err
+	}
+	var reply *ResumeInput
+	if resume {
+		_, execution := cp.State.Identity()
+		if next.revision != 0 && (execution != next.execution || cp.Revision != next.revision) {
+			return nil, ErrCheckpointConflict
+		}
+		reply = next.reply
 	}
 	if !resume {
 		var previous *S

@@ -278,11 +278,8 @@ func (r *SessionRuntime) Close(ctx context.Context) error {
 }
 
 func (c *Core) pendingState(ctx context.Context, sessionID string) (agentloop.State, bool, error) {
-	state, found, err := c.checkpoints.PendingStateFor(ctx, sessionID)
-	if errors.Is(err, storage.ErrNotFound) {
-		return agentloop.State{}, false, nil
-	}
-	return state, found, err
+	cp, found, err := c.checkpoints.pendingSummary(ctx, sessionID)
+	return cp.State.State, found, err
 }
 
 func (r *SessionRuntime) SessionID() string {
@@ -648,7 +645,7 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {
 		return TurnResult{}, errors.New("session runtime, context, and execution id are required")
 	}
-	if _, err := r.core.GetSession(ctx, r.sessionID); err != nil {
+	if _, err := r.core.sessionHeader(ctx, r.sessionID); err != nil {
 		return TurnResult{}, err
 	}
 	hub := r.core.eventHub(r.sessionID)
@@ -693,7 +690,7 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 			} else if completed {
 				continue
 			}
-			if _, err := r.core.GetSession(ctx, r.sessionID); err != nil {
+			if _, err := r.core.sessionHeader(ctx, r.sessionID); err != nil {
 				return TurnResult{}, err
 			}
 			return TurnResult{}, ErrTurnNotFound

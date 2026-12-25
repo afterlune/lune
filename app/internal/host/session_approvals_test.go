@@ -137,3 +137,20 @@ func beginSessionToolApproval(t *testing.T, client *Core, sessionID string, ctx 
 	t.Fatal("tool approval was not registered")
 	return "", nil
 }
+
+func TestLiveApprovalCannotChangeExecutionMode(t *testing.T) {
+	c := newProgrammaticCore(t, &scriptedHostProvider{})
+	s, err := c.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := publictool.WithCallIdentity(t.Context(), publictool.CallIdentity{SessionID: s.ID})
+	ctx = publictool.WithPermissionMode(ctx, string(PermissionWorkspace))
+	id, result := beginSessionToolApproval(t, c, s.ID, ctx, runtimepermission.PermissionRequest{Tool: "live"})
+	if err = c.resolveApprovalLimited(ctx, s.ID, id, publictool.ApprovalAllowOnce, PermissionReadOnly); err == nil || err.Error() != "live tool call exceeds the current permission limit" {
+		t.Fatal(err)
+	}
+	if err = c.resolveApprovalLimited(ctx, s.ID, id, publictool.ApprovalDeny, PermissionReadOnly); err != nil || awaitApprovalResult(t, result) {
+		t.Fatal("denial unavailable", err)
+	}
+}

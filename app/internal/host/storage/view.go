@@ -58,6 +58,7 @@ type ViewData struct {
 	LastExecutionID, LastStatus string
 	Queue                       []QueuedTurn
 	Checkpoint                  *Checkpoint
+	CheckpointHeader            *CheckpointHeader
 	Invocations                 []ToolInvocation
 	Cursor                      int64
 }
@@ -72,9 +73,10 @@ type TimelineSlice struct {
 	Origins    []Origin
 }
 type ViewQuery struct {
-	Delta  bool
-	Since  string
-	Offset int
+	MetadataOnly bool
+	Delta        bool
+	Since        string
+	Offset       int
 }
 
 type ViewReader interface {

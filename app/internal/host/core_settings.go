@@ -201,7 +201,7 @@ func (c *Core) ModelForSession(ctx context.Context, sessionID string) string {
 	}
 	profileName := ""
 	if sessionID != "" && ctx != nil {
-		if sess, err := c.GetSession(ctx, sessionID); err == nil && sess.Settings.ModelProfile != "" {
+		if sess, err := c.sessionHeader(ctx, sessionID); err == nil && sess.Settings.ModelProfile != "" {
 			profileName = sess.Settings.ModelProfile
 		}
 	}
@@ -242,7 +242,7 @@ func (c *Core) SetSessionPermissionMode(ctx context.Context, sessionID string, m
 		return err
 	}
 	return c.withSessionLock(sessionID, func() error {
-		saved, err := c.GetSession(ctx, sessionID)
+		saved, err := c.sessionHeader(ctx, sessionID)
 		if err != nil {
 			return err
 		}

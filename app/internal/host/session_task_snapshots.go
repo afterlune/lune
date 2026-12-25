@@ -81,7 +81,7 @@ type taskCheckpoint struct {
 }
 
 func (r checkpointReader) taskCheckpoint(ctx context.Context, sessionID string) (taskCheckpoint, error) {
-	cp, err := r.CheckpointForSession(ctx, sessionID)
+	cp, err := r.summaryFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return taskCheckpoint{}, nil
 	}

@@ -763,7 +763,7 @@ func (s *Server) sessionPermissionMode(ctx context.Context, sessionID string) (c
 	if strings.TrimSpace(sessionID) == "" {
 		return "", &rpcError{Code: -32602, Message: "sessionId is required"}
 	}
-	saved, err := s.core.GetSession(ctx, sessionID)
+	saved, err := s.core.SessionMetadata(ctx, sessionID)
 	if err != nil {
 		return "", applicationError(err)
 	}

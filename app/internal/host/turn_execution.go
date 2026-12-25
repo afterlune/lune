@@ -33,7 +33,7 @@ func (r *turnContext) HasPending() (bool, error) {
 }
 
 func (r checkpointReader) HasPendingFor(sessionID string, ctx context.Context) (bool, error) {
-	cp, err := r.CheckpointForSession(ctx, sessionID)
+	cp, err := r.summaryFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
 	}
@@ -44,7 +44,12 @@ func (r checkpointReader) HasPendingFor(sessionID string, ctx context.Context) (
 }
 
 func (r *turnContext) options() agentloop.Options {
-	return agentloop.Options{PermissionOverride: r.taskOptions.PermissionOverride, Limiter: r.limiter}
+	opts := agentloop.Options{PermissionOverride: r.taskOptions.PermissionOverride, Limiter: r.limiter}
+	if r.resume != nil {
+		opts.ExecutionID = r.resume.State.ExecutionID
+		opts.Revision = r.resume.Revision
+	}
+	return opts
 }
 
 func (r *turnContext) finish(ctx context.Context, result agentloop.Result, runErr error) (*model.Response, error) {
@@ -100,7 +105,7 @@ func (r *turnContext) waitingForTokenBudget(ctx context.Context) (bool, error) {
 	if r == nil || r.Checkpoints.Store == nil {
 		return false, nil
 	}
-	cp, err := r.Checkpoints.Load(ctx, r.runID())
+	cp, err := r.loadSummary(ctx, r.runID())
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
 	}

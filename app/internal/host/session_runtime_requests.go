@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -18,7 +17,7 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 	return v.Pending, err
 }
 
-func (c *Core) projectPending(ctx context.Context, id string, cp agentloop.Checkpoint, invocations []storage.ToolInvocation, running bool) ([]PendingRequest, error) {
+func (c *Core) projectPending(ctx context.Context, id string, cp checkpointSummary, invocations []storage.ToolInvocation, running bool) ([]PendingRequest, error) {
 	var requests []PendingRequest
 	seenApprovals := make(map[string]bool)
 	c.mu.RLock()

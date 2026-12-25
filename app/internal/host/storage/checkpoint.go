@@ -12,6 +12,9 @@ var ErrCheckpointNotFound = errors.Join(ErrNotFound, lune.ErrNotFound)
 var ErrCheckpointConflict = lune.ErrCheckpointConflict
 
 type Checkpoint = lune.Record
+
+// CheckpointHeader may omit conversation pages. It cannot be used to resume execution.
+type CheckpointHeader Checkpoint
 type CheckpointStore = lune.Store
 type ResumeInput = lune.ResumeInput
 
@@ -37,5 +40,6 @@ type ConversationDelta struct {
 // the same transaction. A terminal turn may reference the committed revision.
 type ConversationStore interface {
 	SaveConversationCheckpoint(context.Context, Checkpoint, ConversationDelta, *ResumeInput) error
+	LoadCheckpointHeader(context.Context, string) (CheckpointHeader, error)
 	CheckpointIdentity(context.Context, string) (CheckpointRef, error)
 }

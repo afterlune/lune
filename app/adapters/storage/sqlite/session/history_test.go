@@ -126,8 +126,20 @@ func TestTaskHeadersIgnoreConversationBodies(t *testing.T) {
 	if err := s.SaveCheckpoint(ctx, cp, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec("UPDATE history_blocks SET body=X'FF'"); err != nil {
+	if _, err := s.db.Exec("ALTER TABLE history_blocks RENAME TO inaccessible_blocks"); err != nil {
 		t.Fatal(err)
+	}
+	header, err := s.LoadCheckpointHeader(ctx, cp.RunID)
+	if err != nil || header.ExecutionID != "e" || header.Revision != cp.Revision {
+		t.Fatal(header.ExecutionID, header.Revision, err)
+	}
+	query := storage.ViewQuery{MetadataOnly: true}
+	view, err := s.ReadView(ctx, "s", "w", cp.RunID, query)
+	if err != nil || view.CheckpointHeader == nil || view.Checkpoint != nil || view.CheckpointHeader.ExecutionID != "e" {
+		t.Fatal("missing checkpoint metadata", err)
+	}
+	if _, err = s.LoadCheckpoint(ctx, cp.RunID); err == nil {
+		t.Fatal("full read ignored inaccessible history")
 	}
 	rows, err := s.TaskHeaders(ctx, "w")
 	if err != nil || len(rows) != 1 || rows[0].CheckpointExecution != "e" || !rows[0].Completed {
@@ -135,6 +147,10 @@ func TestTaskHeadersIgnoreConversationBodies(t *testing.T) {
 	}
 	if _, err := s.db.Exec("INSERT INTO turn_results(session_id,execution_id,status,updated_at) VALUES('s','e','completed',0)"); err != nil {
 		t.Fatal(err)
+	}
+	view, err = s.ReadView(ctx, "s", "w", cp.RunID, query)
+	if err != nil || view.CheckpointHeader != nil || view.Checkpoint != nil {
+		t.Fatal("terminal receipt did not hide the checkpoint", err)
 	}
 	rows, err = s.TaskHeaders(ctx, "w")
 	if err != nil || len(rows) != 1 || rows[0].CheckpointExecution != "" {

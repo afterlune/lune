@@ -52,7 +52,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 	var approvals []ApprovalRequest
 	var externalWaits []ExternalWaitInfo
 	if paused {
-		cp, readErr := taskRuntime.CheckpointForSession(ctx, sessionID)
+		cp, readErr := taskRuntime.summaryFor(ctx, sessionID)
 		if readErr != nil && !errors.Is(readErr, storage.ErrNotFound) {
 			err = errors.Join(err, readErr)
 		} else if readErr == nil {
@@ -102,8 +102,8 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 		outcome.extensions = final.Extensions
 		outcome.Origins = final.Origins
 	}
-	if status == TaskPaused {
-		// The checkpoint owns the conversation until a terminal receipt.
+	if status == TaskPaused || taskRuntime.resume != nil {
+		// Only a final checkpoint may replace committed history on resume.
 		return outcome
 	}
 	transcript := taskRuntime.SessionHistory()

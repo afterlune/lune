@@ -28,6 +28,8 @@ const (
 func (s State) Identity() (string, string) { return s.RunID, s.ExecutionID }
 
 type Options struct {
+	ExecutionID        string
+	Revision           uint64
 	PermissionOverride string
 	Limiter            *lune.Limiter
 }
@@ -72,7 +74,12 @@ func (a *Agent) Recover(ctx context.Context, id string, reply *storage.ResumeInp
 	if err != nil {
 		return Result{}, err
 	}
-	exec, err := s.Continue(ctx, reply)
+	var exec *lune.Execution[State]
+	if options.ExecutionID != "" || options.Revision != 0 {
+		exec, err = s.ContinueAt(ctx, options.ExecutionID, options.Revision, reply)
+	} else {
+		exec, err = s.Continue(ctx, reply)
+	}
 	if err != nil {
 		return Result{}, err
 	}

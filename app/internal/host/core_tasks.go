@@ -82,7 +82,7 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -102,11 +102,15 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 			if err != nil {
 				return err
 			}
-			fp, err := c.recheckApproval(ctx, saved, pending.executionID, pending.request, mode, decision)
+			// A live call already owns its execution context. Unlike a
+			// durable wait, it cannot be relaunched in a narrower sandbox.
+			if mode != pending.request.TurnPermission {
+				return errors.New("live tool call exceeds the current permission limit")
+			}
+			_, err = c.recheckApproval(ctx, saved, pending.executionID, pending.request, mode, decision)
 			if err != nil {
 				return err
 			}
-			pending.request.Fingerprint = fp
 			c.mu.Lock()
 			if c.approvals[id].response != pending.response {
 				c.mu.Unlock()
@@ -143,7 +147,7 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 	}
 	c.mu.Unlock()
 
-	_, _, err = c.recoverSession(ctx, sessionID, recoveryOptions{limit: limit, answer: func(cp agentloop.Checkpoint, mode PermissionMode, a *storage.ResumeAdmission) error {
+	_, _, err = c.recoverSession(ctx, sessionID, recoveryOptions{limit: limit, answer: func(cp checkpointSummary, mode PermissionMode, a *storage.ResumeAdmission) error {
 		approvals := checkpointApprovals(cp)
 		if len(approvals) != 1 || approvals[0].ID != id {
 			return fmt.Errorf("approval request %q is no longer pending in this session", id)

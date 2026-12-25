@@ -77,7 +77,7 @@ type UsageTotals struct {
 // Complete means every reserved request has a usage record. Some providers
 // omit measurements, so callers with a budget must also check Measured.
 func (c *Core) ExecutionUsage(ctx context.Context, sessionID, executionID string) (usage UsageTotals, complete bool, err error) {
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return usage, false, err
 	}

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/afterlune/lune"
+
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -39,10 +41,59 @@ func (r checkpointReader) PendingStateFor(ctx context.Context, sessionID string)
 	return cp.State, true, nil
 }
 
+// Metadata reads use the same checkpoint identity validation as execution.
+// Shadow the conversation fields so inline stores also skip decoding items.
+type skippedConversation struct{}
+
+func (*skippedConversation) UnmarshalJSON([]byte) error { return nil }
+
+type checkpointState struct {
+	agentloop.State
+	History    skippedConversation `json:"history"`
+	Transcript skippedConversation `json:"transcript"`
+	Origins    skippedConversation `json:"origins"`
+}
+type checkpointSummary = lune.Checkpoint[checkpointState]
+
+func (r checkpointReader) loadSummary(ctx context.Context, run string) (checkpointSummary, error) {
+	var raw storage.Checkpoint
+	var err error
+	if db, ok := r.Store.(storage.ConversationStore); ok {
+		var h storage.CheckpointHeader
+		h, err = db.LoadCheckpointHeader(ctx, run)
+		raw = storage.Checkpoint(h)
+	} else {
+		raw, err = r.Store.LoadCheckpoint(ctx, run)
+	}
+	if err != nil {
+		return checkpointSummary{}, err
+	}
+	return lune.DecodeCheckpoint[checkpointState](run, raw)
+}
+
+func (r checkpointReader) summaryFor(ctx context.Context, sessionID string) (checkpointSummary, error) {
+	cp, err := r.loadSummary(ctx, r.CheckpointID(sessionID))
+	if err != nil {
+		return checkpointSummary{}, err
+	}
+	if err = r.checkReceipt(ctx, sessionID, cp.State.ExecutionID); err != nil {
+		return checkpointSummary{}, err
+	}
+	return cp, nil
+}
+
+func (r checkpointReader) pendingSummary(ctx context.Context, sessionID string) (checkpointSummary, bool, error) {
+	cp, err := r.summaryFor(ctx, sessionID)
+	if errors.Is(err, storage.ErrNotFound) || err == nil && cp.Completed {
+		return checkpointSummary{}, false, nil
+	}
+	return cp, err == nil, err
+}
+
 // PendingToolApprovals returns all durable tool-approval waits recorded on
 // the session's active checkpoint.
 func (r checkpointReader) PendingToolApprovals(ctx context.Context, sessionID string) ([]storedApproval, error) {
-	cp, err := r.CheckpointForSession(ctx, sessionID)
+	cp, err := r.summaryFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, nil
 	}
@@ -51,7 +102,7 @@ func (r checkpointReader) PendingToolApprovals(ctx context.Context, sessionID st
 	}
 	return checkpointApprovals(cp), nil
 }
-func checkpointApprovals(cp agentloop.Checkpoint) []storedApproval {
+func checkpointApprovals(cp checkpointSummary) []storedApproval {
 	state := &cp.State
 	if cp.Wait != agentloop.ToolApprovalContinuation || state.PendingApproval == nil {
 		return nil
@@ -88,7 +139,7 @@ func checkpointApprovals(cp agentloop.Checkpoint) []storedApproval {
 // PendingExternalWaits returns all durable external wait suspensions recorded on
 // the session's active checkpoint.
 func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID string) ([]storedExternalWait, error) {
-	cp, err := r.CheckpointForSession(ctx, sessionID)
+	cp, err := r.summaryFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, nil
 	}
@@ -97,7 +148,7 @@ func (r checkpointReader) PendingExternalWaits(ctx context.Context, sessionID st
 	}
 	return checkpointWaits(cp), nil
 }
-func checkpointWaits(cp agentloop.Checkpoint) []storedExternalWait {
+func checkpointWaits(cp checkpointSummary) []storedExternalWait {
 	state := &cp.State
 	if cp.Wait != agentloop.ExternalWaitContinuation || state.PendingExternalWait == nil {
 		return nil
@@ -131,14 +182,21 @@ func (r checkpointReader) CheckpointForSession(ctx context.Context, sessionID st
 	if err != nil {
 		return cp, err
 	}
-	receipt, found, err := r.results.TurnResult(ctx, sessionID, cp.State.ExecutionID)
-	if err != nil {
+	if err = r.checkReceipt(ctx, sessionID, cp.State.ExecutionID); err != nil {
 		return agentloop.Checkpoint{}, err
 	}
-	if found && storage.IsTerminal(receipt.Status) {
-		return agentloop.Checkpoint{}, storage.ErrCheckpointNotFound
-	}
 	return cp, nil
+}
+
+func (r checkpointReader) checkReceipt(ctx context.Context, sessionID, executionID string) error {
+	receipt, found, err := r.results.TurnResult(ctx, sessionID, executionID)
+	if err != nil {
+		return err
+	}
+	if found && storage.IsTerminal(receipt.Status) {
+		return storage.ErrCheckpointNotFound
+	}
+	return nil
 }
 
 // Only the queue owner reclaims committed work. The observed revision is

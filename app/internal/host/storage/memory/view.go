@@ -17,7 +17,9 @@ func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string
 	if !ok || saved.Workspace != workspace {
 		return v, storage.ErrNotFound
 	}
-	v.Session = cloneSnap(saved)
+	if !query.MetadataOnly {
+		v.Session = cloneSnap(saved)
+	}
 	v.Queue = s.queueLocked(id)
 	if events := s.events[id]; len(events) > 0 {
 		v.Cursor = events[len(events)-1].Cursor
@@ -32,7 +34,12 @@ func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string
 	}
 	if cp, ok := s.checkpoints[runID]; ok && !storage.IsTerminal(s.turnResults[commandKey{id, cp.ExecutionID}].Status) {
 		cp.Payload = cloneBytes(cp.Payload)
-		v.Checkpoint = &cp
+		if query.MetadataOnly {
+			header := storage.CheckpointHeader(cp)
+			v.CheckpointHeader = &header
+		} else {
+			v.Checkpoint = &cp
+		}
 		v.Invocations = s.pendingInvocationsLocked(id, cp.ExecutionID)
 	}
 	return v, nil

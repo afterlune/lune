@@ -17,6 +17,7 @@ import (
 // taskRunSetup binds the settings, provider and history once, before
 // claiming in-process ownership. It is local to one execution attempt.
 type taskRunSetup struct {
+	resume         *checkpointSummary
 	config         *runtimeSnapshot
 	saved          Session
 	settings       SessionSettings
@@ -70,7 +71,11 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		return taskRunSetup{}, errors.New("core configuration snapshot is unavailable")
 	}
 	request.Model = strings.TrimSpace(request.Model)
-	saved, err := c.getSession(ctx, sessionID)
+	load := c.getSession
+	if request.Resume {
+		load = c.sessionHeader
+	}
+	saved, err := load(ctx, sessionID)
 	if err != nil {
 		return taskRunSetup{}, err
 	}
@@ -78,16 +83,17 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		return taskRunSetup{}, err
 	}
 	settings := request.Settings
-	var pendingState agentloop.State
+	var prior checkpointSummary
 	if request.Resume {
 		var ok bool
-		pendingState, ok, err = c.pendingState(ctx, sessionID)
+		prior, ok, err = c.checkpoints.pendingSummary(ctx, sessionID)
 		if err != nil {
 			return taskRunSetup{}, fmt.Errorf("inspect paused task settings: %w", err)
 		}
 		if !ok {
 			return taskRunSetup{}, errors.New("no paused task exists in this session")
 		}
+		pendingState := prior.State.State
 		if err := snap.validateResume(pendingState); err != nil {
 			return taskRunSetup{}, err
 		}
@@ -105,7 +111,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 	profile, _ := snap.models.Profile(settings.ModelProfile)
 	var taskOptions agentloop.TaskOptions
 	if request.Resume {
-		taskOptions = taskOptionsFromState(pendingState)
+		taskOptions = taskOptionsFromState(prior.State.State)
 		if taskOptions.PermissionOverride == "" {
 			switch {
 			case request.PermissionOverride != "":
@@ -157,7 +163,9 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 	if err != nil {
 		return taskRunSetup{}, err
 	}
-	if !request.Resume && request.EnforceBudget && setup.modelContext != nil {
+	if request.Resume {
+		setup.resume = &prior
+	} else if request.EnforceBudget && setup.modelContext != nil {
 		if err := checkContextBudget(setup.taskOptions, setup.modelContext); err != nil {
 			return taskRunSetup{}, err
 		}
@@ -189,7 +197,20 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 	if !ok {
 		return taskRunSetup{}, fmt.Errorf("provider %q is not configured", profile.Provider)
 	}
-	if !resume && len(saved.AgentContext) > 0 {
+	effectiveModel := profile.Model
+	if taskOptions.Model != "" {
+		effectiveModel = taskOptions.Model
+	}
+	taskOptions.Protocol = providerConfig.Protocol
+	taskOptions.ServerCompaction = providerConfig.ServerCompaction
+	taskOptions.ModelBinding = modelBinding(profile, providerConfig, taskOptions.Model)
+	taskOptions.ModelContextKey = modelruntime.ContextKey(profile.Provider, effectiveModel, providerConfig)
+	setup := taskRunSetup{config: snap, provider: providerConfig, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions}
+	// The kernel restores both conversations from the checked revision.
+	if resume {
+		return setup, nil
+	}
+	if len(saved.AgentContext) > 0 {
 		if err := json.Unmarshal(saved.AgentContext, &taskOptions.Conversation); err != nil {
 			return taskRunSetup{}, fmt.Errorf("decode agent context: %w", err)
 		}
@@ -204,14 +225,6 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 		}
 		transcript = &decoded
 	}
-	effectiveModel := profile.Model
-	if taskOptions.Model != "" {
-		effectiveModel = taskOptions.Model
-	}
-	taskOptions.Protocol = providerConfig.Protocol
-	taskOptions.ServerCompaction = providerConfig.ServerCompaction
-	taskOptions.ModelBinding = modelBinding(profile, providerConfig, taskOptions.Model)
-	taskOptions.ModelContextKey = modelruntime.ContextKey(profile.Provider, effectiveModel, providerConfig)
 	if hasSessionHistory(saved.ModelContext) && saved.ModelContextKey != taskOptions.ModelContextKey {
 		taskOptions.Prefix.Context = storage.HistoryPrefix{}
 	}
@@ -219,7 +232,8 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 	if err != nil {
 		return taskRunSetup{}, err
 	}
-	return taskRunSetup{config: snap, provider: providerConfig, saved: saved, settings: settings, profile: profile, effectiveModel: effectiveModel, taskOptions: taskOptions, transcript: transcript, modelContext: modelContext}, nil
+	setup.taskOptions, setup.transcript, setup.modelContext = taskOptions, transcript, modelContext
+	return setup, nil
 }
 
 // checkContextBudget refuses to start a task whose inherited history already

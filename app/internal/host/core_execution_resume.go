@@ -6,10 +6,9 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func (c *Core) pendingReply(ctx context.Context, sessionID string) (*storage.ResumeInput, error) {
-	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
-	if err != nil || cp.Wait == "" {
-		return nil, err
+func (c *Core) pendingReply(ctx context.Context, sessionID string, cp *checkpointSummary) (*storage.ResumeInput, error) {
+	if cp == nil || cp.Wait == "" {
+		return nil, nil
 	}
 	inputs, err := c.replies.ResumeInputs(ctx, sessionID, cp.State.RunID)
 	if err != nil {

@@ -16,11 +16,11 @@ CASES = {
     "internal/host/internal/agentloop": ["ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["WSSConcurrentConflictingQuestionAnswersChooseOne",
-                                 "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
+                                 "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
     "tools": ["ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "SQLiteTurnPromotesCheckpointTail", "SessionRuntimeWaitTurnReturnsPausedThenResumedResult",
+        "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement", "SQLiteTurnPromotesCheckpointTail", "SessionRuntimeWaitTurnReturnsPausedThenResumedResult",
         "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
         "StreamReadDurableBeforeModelCompletion", "CrashBeforeSecondToolApprovalReusesFirstCompletedTool",
         "ParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall",
@@ -29,7 +29,8 @@ CASES = {
         "AutomaticCompactionUsesStoredMeasuredInput", "SessionViewStableAcrossCommitForkAndRewind",
         "InterruptedInputsSurviveEditReplayAndRestart",
     ],
-    "adapters/storage/sqlite/session": ["TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
+    "adapters/storage/sqlite/session": ["AtomicResumeAdmission", "AdmitToolApprovalAtomic",
+                                        "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
                                         "CompletionRollback", "PausedForkRollback",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],
@@ -42,7 +43,7 @@ def main():
     pattern = "^(" + "|".join(sorted(name for _, name in targets)) + ")$"
     flags = ["-run", pattern]
     if "--bench" in sys.argv:
-        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites)$", "-benchtime=3x", "-benchmem"]
+        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites|TurnRecovery)$", "-benchtime=3x", "-benchmem"]
     command = ["go", "test", "-count=1", "-json", *flags,
                *["./app/" + pkg for pkg in CASES]]
     passed = set()

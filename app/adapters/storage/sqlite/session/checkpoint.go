@@ -15,12 +15,25 @@ func (s *Store) LoadCheckpoint(ctx context.Context, id string) (storage.Checkpoi
 		return cp, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(ctx, "SELECT execution_id,revision,payload FROM execution_checkpoints WHERE run_id=?", id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return cp, storage.ErrCheckpointNotFound
-	}
+	cp, err = readCheckpoint(ctx, tx, id)
 	if err == nil {
 		err = transformCheckpoint(ctx, tx, &cp, false)
+	}
+	return cp, err
+}
+
+func (s *Store) LoadCheckpointHeader(ctx context.Context, id string) (storage.CheckpointHeader, error) {
+	cp, err := readCheckpoint(ctx, s.db, id)
+	return storage.CheckpointHeader(cp), err
+}
+
+func readCheckpoint(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, id string) (storage.Checkpoint, error) {
+	cp := storage.Checkpoint{RunID: id}
+	err := db.QueryRowContext(ctx, "SELECT execution_id,revision,payload FROM execution_checkpoints WHERE run_id=?", id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cp, storage.ErrCheckpointNotFound
 	}
 	return cp, err
 }

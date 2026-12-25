@@ -139,7 +139,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID strin
 	if err != nil {
 		return err
 	}
-	_, _, err = c.recoverSession(ctx, sessionID, recoveryOptions{limit: limit, answer: func(cp agentloop.Checkpoint, _ PermissionMode, a *storage.ResumeAdmission) error {
+	_, _, err = c.recoverSession(ctx, sessionID, recoveryOptions{limit: limit, answer: func(cp checkpointSummary, _ PermissionMode, a *storage.ResumeAdmission) error {
 		for _, target := range checkpointWaits(cp) {
 			if target.ID != waitID && target.Wait.WaitID != waitID && target.CallID != waitID {
 				continue

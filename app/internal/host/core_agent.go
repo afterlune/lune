@@ -110,7 +110,7 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 	if err != nil {
 		return nil, err
 	}
-	runtime := &turnContext{taskOptions: setup.taskOptions,
+	runtime := &turnContext{resume: setup.resume, taskOptions: setup.taskOptions,
 		checkpointReader: c.checkpoints, limiter: c.callbackLimiter, logger: c.logger,
 		agent: agent, requester: requester, modelName: setup.effectiveModel,
 	}

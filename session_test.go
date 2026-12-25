@@ -240,7 +240,27 @@ func TestResumeSteeringAndMedia(t *testing.T) {
 	if _, err := e.Wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	r, err := continueSession(ctx, s, nil)
+	cp, err := s.Snapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, id := cp.State.Identity()
+	for _, stale := range []struct {
+		id       string
+		revision uint64
+	}{{id, cp.Revision - 1}, {id, cp.Revision + 1}, {"other", cp.Revision}, {"", cp.Revision}, {id, 0}} {
+		if _, err = s.ContinueAt(ctx, stale.id, stale.revision, nil); !errors.Is(err, lune.ErrCheckpointConflict) {
+			t.Fatalf("stale continuation: %v", err)
+		}
+	}
+	if attempts.Load() != 1 {
+		t.Fatal("stale continuation called the model")
+	}
+	e, err = s.ContinueAt(ctx, id, cp.Revision, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.Wait(ctx)
 	if err != nil || r.Answer != "ok" {
 		t.Fatal(r, err)
 	}

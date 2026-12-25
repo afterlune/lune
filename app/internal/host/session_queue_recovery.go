@@ -13,8 +13,8 @@ import (
 )
 
 type recoveryOptions struct {
-	observed  *agentloop.Checkpoint
-	answer    func(agentloop.Checkpoint, PermissionMode, *storage.ResumeAdmission) error
+	observed  *checkpointSummary
+	answer    func(checkpointSummary, PermissionMode, *storage.ResumeAdmission) error
 	wait      bool
 	limit     PermissionMode
 	execution []ExecutionOptions
@@ -25,7 +25,7 @@ func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recove
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
 	if opts.answer != nil {
-		cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+		cp, err := c.checkpoints.summaryFor(ctx, sessionID)
 		if err != nil {
 			return TurnSubmission{}, nil, err
 		}
@@ -77,7 +77,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			return TurnSubmission{}, nil, err
 		}
 	}
-	saved, err := c.getSession(ctx, sessionID)
+	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
@@ -107,11 +107,11 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		return TurnSubmission{}, nil, ErrSessionBusy
 	}
 	c.mu.Unlock()
-	var cp agentloop.Checkpoint
+	var cp checkpointSummary
 	if opts.observed != nil {
 		cp = *opts.observed
 	} else {
-		cp, err = c.checkpoints.CheckpointForSession(ctx, sessionID)
+		cp, err = c.checkpoints.summaryFor(ctx, sessionID)
 	}
 	if errors.Is(err, storage.ErrNotFound) || err == nil && cp.Completed {
 		return TurnSubmission{}, nil, errors.New("no paused task exists in this session")
@@ -119,7 +119,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	pending := cp.State
+	pending := cp.State.State
 	snap := c.currentConfig()
 	if err = snap.validateResume(pending); err != nil {
 		return TurnSubmission{}, nil, err
@@ -199,26 +199,13 @@ func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool,
 	if err != nil || len(answers) == 0 {
 		return false, err
 	}
-	approvals, err := c.checkpoints.PendingToolApprovals(ctx, sessionID)
-	if err != nil {
+	cp, found, err := c.checkpoints.pendingSummary(ctx, sessionID)
+	if err != nil || !found || (cp.Wait != agentloop.ToolApprovalContinuation && cp.Wait != agentloop.ExternalWaitContinuation) {
 		return false, err
 	}
-	for _, approval := range approvals {
-		for _, answer := range answers {
-			if answer.InvocationID == approval.InvocationID && answer.CallID == approval.CallID {
-				return true, nil
-			}
-		}
-	}
-	externalWaits, err := c.checkpoints.PendingExternalWaits(ctx, sessionID)
-	if err != nil {
-		return false, err
-	}
-	for _, wait := range externalWaits {
-		for _, answer := range answers {
-			if answer.InvocationID == wait.InvocationID && answer.CallID == wait.CallID {
-				return true, nil
-			}
+	for _, answer := range answers {
+		if answer.InvocationID == cp.WaitOwner && answer.CallID == cp.WaitID() {
+			return true, nil
 		}
 	}
 	return false, nil
@@ -249,7 +236,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 	if err := c.cleanupTerminalRun(ctx, sessionID, ""); err != nil {
 		return err
 	}
-	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+	cp, err := c.checkpoints.summaryFor(ctx, sessionID)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
@@ -273,7 +260,14 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 	if found && cp.Completed {
 		for _, item := range queued {
 			if item.ExecutionID == cp.State.ExecutionID {
-				outcome, err := c.checkpoints.completedOutcome(sessionID, cp.State, cp.Revision)
+				full, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+				if err != nil {
+					return err
+				}
+				if !full.Completed || full.State.ExecutionID != item.ExecutionID || full.Revision != cp.Revision {
+					return storage.ErrCheckpointConflict
+				}
+				outcome, err := c.checkpoints.completedOutcome(sessionID, full.State, full.Revision)
 				if err != nil {
 					return err
 				}
@@ -305,20 +299,12 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		if cp.State.ExecutionID != item.ExecutionID {
 			return storage.ErrCheckpointConflict
 		}
-		durableApprovals, approvalErr := c.checkpoints.PendingToolApprovals(ctx, sessionID)
-		if approvalErr != nil {
-			return approvalErr
-		}
 		var approvals []ApprovalRequest
-		for _, approval := range durableApprovals {
+		for _, approval := range checkpointApprovals(cp) {
 			approvals = append(approvals, approvalRequestFromPending(approval))
 		}
-		durableWaits, waitErr := c.checkpoints.PendingExternalWaits(ctx, sessionID)
-		if waitErr != nil {
-			return waitErr
-		}
 		var externalWaits []ExternalWaitInfo
-		for _, wait := range durableWaits {
+		for _, wait := range checkpointWaits(cp) {
 			externalWaits = append(externalWaits, externalWaitInfoFromPending(wait))
 		}
 		outcome := runOutcome{

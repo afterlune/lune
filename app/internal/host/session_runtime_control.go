@@ -62,7 +62,7 @@ func (r *SessionRuntime) DiscardPaused(ctx context.Context) (bool, error) {
 	}
 	deleted, err := r.core.discardPaused(ctx, r.sessionID)
 	if deleted {
-		if saved, getErr := r.core.GetSession(ctx, r.sessionID); getErr == nil && r.core.verifySessionWorkspaceIdentity(saved) == nil {
+		if saved, getErr := r.core.sessionHeader(ctx, r.sessionID); getErr == nil && r.core.verifySessionWorkspaceIdentity(saved) == nil {
 			r.core.scheduleQueueDrain(r.sessionID)
 		}
 	}

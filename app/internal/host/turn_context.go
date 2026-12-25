@@ -12,6 +12,7 @@ import (
 )
 
 type turnContext struct {
+	resume *checkpointSummary
 	logger *slog.Logger
 	agent  *agentloop.Agent
 

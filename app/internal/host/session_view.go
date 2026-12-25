@@ -72,19 +72,29 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 	var v SessionView
 	run := c.checkpoints.CheckpointID(id)
 	knownRevision := query.Since
+	query.MetadataOnly = !timeline
 	data, err := c.sessions.ReadView(ctx, id, c.workspace, run, query)
 	if err != nil {
 		return v, err
 	}
 	var cp agentloop.Checkpoint
-	if data.Checkpoint != nil {
+	var summary checkpointSummary
+	if data.CheckpointHeader != nil {
+		summary, err = lune.DecodeCheckpoint[checkpointState](run, storage.Checkpoint(*data.CheckpointHeader))
+		if err != nil {
+			return v, err
+		}
+	} else if data.Checkpoint != nil {
 		cp, err = lune.DecodeCheckpoint[agentloop.State](run, *data.Checkpoint)
 		if err != nil {
 			return v, err
 		}
+		summary.State.State = cp.State
+		summary.Wait, summary.WaitOwner, summary.Steps = cp.Wait, cp.WaitOwner, cp.Steps
+		summary.Revision, summary.Completed = cp.Revision, cp.Completed
 	}
 	task, err := projectTask(ctx, id, data.Queue, c.StateForSession, func(context.Context, string) (taskCheckpoint, error) {
-		return taskCheckpoint{executionID: cp.State.ExecutionID, completed: cp.Completed}, nil
+		return taskCheckpoint{executionID: summary.State.ExecutionID, completed: summary.Completed}, nil
 	})
 	if err != nil {
 		return v, err
@@ -94,7 +104,7 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, query 
 	if data.LastExecutionID != "" {
 		v.LastResult = &TurnResult{ExecutionID: data.LastExecutionID, Status: TaskStatus(data.LastStatus)}
 	}
-	v.Pending, err = c.projectPending(ctx, id, cp, data.Invocations, task.Status == TaskRunning)
+	v.Pending, err = c.projectPending(ctx, id, summary, data.Invocations, task.Status == TaskRunning)
 	if err != nil || !timeline {
 		return v, err
 	}

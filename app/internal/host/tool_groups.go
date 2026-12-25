@@ -45,7 +45,7 @@ func (r *SessionRuntime) HostToolContext(ctx context.Context) (context.Context, 
 	if r == nil || r.core == nil || ctx == nil || r.sessionID == "" {
 		return nil, errors.New("session runtime and context are required")
 	}
-	session, err := r.core.GetSession(ctx, r.sessionID)
+	session, err := r.core.sessionHeader(ctx, r.sessionID)
 	if err != nil {
 		return nil, err
 	}

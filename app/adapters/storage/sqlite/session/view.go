@@ -46,6 +46,9 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string, query
 	err = tx.QueryRowContext(ctx, `SELECT c.execution_id,c.revision,c.payload FROM execution_checkpoints c WHERE c.run_id=?
  AND NOT EXISTS (SELECT 1 FROM turn_results t WHERE t.session_id=? AND t.execution_id=c.execution_id AND t.status <> 'paused')`, runID, id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
+		if query.MetadataOnly {
+			return v, nil
+		}
 		if query.Delta {
 			v.Timeline, err = readTimeline(ctx, tx, id, sessionHistory(id), query)
 			if err != nil || v.Timeline != nil {
@@ -58,7 +61,7 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string, query
 	if err != nil {
 		return v, err
 	}
-	if query.Delta {
+	if query.Delta && !query.MetadataOnly {
 		var envelope struct{ Completed bool }
 		if err = json.Unmarshal(cp.Payload, &envelope); err != nil {
 			return v, err
@@ -70,7 +73,10 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string, query
 			}
 		}
 	}
-	if v.Timeline == nil {
+	if query.MetadataOnly || v.Timeline != nil {
+		header := storage.CheckpointHeader(cp)
+		v.CheckpointHeader = &header
+	} else {
 		v.Session.Data, err = sessionHistory(id).unpack(ctx, tx, data)
 		if err != nil {
 			return v, err
@@ -78,8 +84,8 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string, query
 		if err = transformCheckpoint(ctx, tx, &cp, false); err != nil {
 			return v, err
 		}
+		v.Checkpoint = &cp
 	}
-	v.Checkpoint = &cp
 	v.Invocations, err = pendingInvocations(ctx, tx, id, cp.ExecutionID)
 	return v, err
 }

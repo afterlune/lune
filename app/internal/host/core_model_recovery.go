@@ -30,7 +30,7 @@ func (r *SessionRuntime) PendingModelRecovery(ctx context.Context) (PendingModel
 }
 
 func (c *Core) pendingModelRecovery(ctx context.Context, sessionID string) (PendingModelRecovery, bool, error) {
-	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+	cp, err := c.checkpoints.summaryFor(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return PendingModelRecovery{}, false, nil
 	}
@@ -40,7 +40,7 @@ func (c *Core) pendingModelRecovery(ctx context.Context, sessionID string) (Pend
 	recovery, ok := checkpointModelRecovery(cp)
 	return recovery, ok, nil
 }
-func checkpointModelRecovery(cp agentloop.Checkpoint) (PendingModelRecovery, bool) {
+func checkpointModelRecovery(cp checkpointSummary) (PendingModelRecovery, bool) {
 	if cp.Wait == agentloop.ModelRecoveryContinuation && cp.State.ModelFailure != nil {
 		return PendingModelRecovery{RunID: cp.State.RunID, InvocationID: cp.WaitOwner, CallID: cp.WaitID(), ExecutionID: cp.State.ExecutionID, Failure: *cp.State.ModelFailure}, true
 	}

@@ -216,7 +216,7 @@ func (c *Core) driveAttempt(ctx context.Context, runtime *turnContext, state Tas
 		span.End()
 	}()
 	if resume {
-		reply, err := c.pendingReply(ctx, state.SessionID)
+		reply, err := c.pendingReply(ctx, state.SessionID, runtime.resume)
 		if err != nil {
 			return nil, err
 		}

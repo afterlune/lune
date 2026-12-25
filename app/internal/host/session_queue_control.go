@@ -159,7 +159,7 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		turn.Origins = retained.Origins
 		turn.History, turn.ModelContext, turn.ContextKey, turn.AgentContext = retained.History, retained.ModelContext, retained.ContextKey, retained.AgentContext
 	}
-	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+	cp, err := c.checkpoints.summaryFor(ctx, sessionID)
 	if err != nil && (paused == nil || !errors.Is(err, storage.ErrNotFound)) {
 		return false, err
 	}
