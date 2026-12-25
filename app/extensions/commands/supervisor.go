@@ -10,6 +10,7 @@ import (
 )
 
 func applySnapshot(r *Record, s worker.Snapshot) {
+	r.Screen = s.Screen
 	r.Output = s.Tail
 	r.End = s.End
 	r.Info.Status = s.Status

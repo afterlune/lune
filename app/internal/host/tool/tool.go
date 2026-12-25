@@ -13,6 +13,10 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
+// ErrOutcomeUnknown reports a dispatched effect without a reliable outcome.
+// Durable hosts must reconcile it before allowing execution to continue.
+var ErrOutcomeUnknown = errors.New("tool outcome unknown")
+
 type PermissionClass string
 
 const (
@@ -197,6 +201,7 @@ func IdempotencyKey(ctx context.Context) string {
 }
 
 type CommandRequest struct {
+	Terminal *TerminalSize `json:"terminal,omitempty"`
 	// OnOutput receives transient stdout/stderr bytes during Execute only.
 	// Implementations must stop on errors and finish callbacks before returning.
 	OnOutput     func([]byte) error `json:"-"`

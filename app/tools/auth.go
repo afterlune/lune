@@ -111,6 +111,14 @@ func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.Ra
 	}
 	var prep publictool.AuthorizationPrep
 	prep.Background = commandRequest.Background
+	if commandRequest.TTY {
+		if restricted || PermissionMode(mode) == PermissionModeReadOnly || !t.interactive() || commandRequest.Background || commandRequest.SandboxPermissions == "network" || publictool.NoInteractiveDecisions(ctx) || publictool.ReadOnlyShell(ctx) {
+			return prep, errors.New("interactive mode requires an approved offline foreground terminal")
+		}
+		prep.RequireApproval = true
+		prep.ExtraFingerprint = ";tty=isolated"
+		prep.Reason = "Allow interactive input to this process until the task ends? The workspace is read-only; temporary files are writable and networking is disabled."
+	}
 	if commandRequest.Command != "" {
 		if reason := commandPolicy(ctx).ExtremeDangerCommandReason(commandRequest.Command); reason != "" {
 			return publictool.AuthorizationPrep{}, &publictool.ExecutionBlockerError{Tool: "command", Reason: "command matches a blocked dangerous pattern: " + reason}
@@ -179,6 +187,18 @@ func (t CommandTool) FinalizeAuthorization(ctx context.Context, arguments json.R
 	var commandRequest commandArguments
 	if err := decodeArguments(arguments, &commandRequest); err != nil {
 		return ctx, err
+	}
+	if commandRequest.TTY {
+		if !prep.RequireApproval || prep.ExtraFingerprint != ";tty=isolated" {
+			return ctx, errors.New("missing terminal authorization")
+		}
+		policy, err := buildEffectiveCommandSandboxPolicy(publictool.WithReadOnlyShell(ctx, true), workspace, t.StateDir, t.ProtectedPaths, nil, t.supportsReadOnlySandbox())
+		if err != nil {
+			return ctx, err
+		}
+		policy.HostReadOnly = false
+		policy.Grants = nil
+		return withEffectiveSandboxPolicy(context.WithValue(ctx, ttyAuthorization{}, true), policy), nil
 	}
 	if prep.RequireApproval {
 		if !t.supportsAdvisoryReadOnly() || publictool.ReadOnlyShell(ctx) || publictool.NoInteractiveDecisions(ctx) || commandRequest.Background || commandRequest.SandboxPermissions == "network" {

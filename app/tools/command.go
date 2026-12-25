@@ -20,7 +20,9 @@ import (
 )
 
 const (
-	commandSchema    = `{"type":"object","properties":{"command":{"type":"string","description":"Non-interactive shell command to run in the workspace"},"sandbox_permissions":{"type":"string","enum":["default","network"],"description":"Select default permissions or request network access."},"justification":{"type":"string","description":"Reason for requesting network access."},"background":{"type":"boolean","description":"Keep a requested long-running service alive across task turns. Keep the service in the foreground; do not use shell detachment such as & or nohup. The session owns and can stop it."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait; defaults to 1000 ms. Query command_status if still running."},"timeout_ms":{"type":"integer","minimum":1,"description":"Optional timeout; bounded by the host command limit. Background commands have no default timeout."}},"required":["command"],"additionalProperties":false}`
+	commandSchema    = `{"type":"object","properties":{"command":{"type":"string","description":"Non-interactive shell command to run in the workspace"}` + commandOptions
+	terminalSchema   = `{"type":"object","properties":{"command":{"type":"string","description":"Shell command to run in the workspace"},"tty":{"type":"boolean","description":"Interactive, task-scoped terminal with read-only workspace, temporary HOME, no network. Use command_input with the screen revision."},"rows":{"type":"integer","minimum":2,"maximum":100},"cols":{"type":"integer","minimum":8,"maximum":240}` + commandOptions
+	commandOptions   = `,"sandbox_permissions":{"type":"string","enum":["default","network"],"description":"Select default permissions or request network access."},"justification":{"type":"string","description":"Reason for requesting network access."},"background":{"type":"boolean","description":"Keep a requested long-running service alive across task turns. Keep the service in the foreground; do not use shell detachment such as & or nohup. The session owns and can stop it."},"yield_time_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Initial wait; defaults to 1000 ms. Query command_status if still running."},"timeout_ms":{"type":"integer","minimum":1,"description":"Optional timeout; bounded by the host command limit. Background commands have no default timeout."}},"required":["command"],"additionalProperties":false}`
 	maxCommandOutput = 1 << 20
 )
 
@@ -53,6 +55,9 @@ func (t CommandTool) outputLimit() outputLimit {
 }
 
 type commandArguments struct {
+	TTY                bool   `json:"tty"`
+	Rows               int    `json:"rows"`
+	Cols               int    `json:"cols"`
 	SandboxPermissions string `json:"sandbox_permissions"`
 	Justification      string `json:"justification"`
 	Command            string `json:"command"`
@@ -61,7 +66,11 @@ type commandArguments struct {
 	Timeout            *int64 `json:"timeout_ms"`
 }
 
-func (CommandTool) Definition() model.FunctionTool {
+func (t CommandTool) interactive() bool { return t.Manager.Interactive() && t.sandboxCapability("pty") }
+func (t CommandTool) Definition() model.FunctionTool {
+	if t.interactive() {
+		return functionDefinition("command", "Run a workspace command. Failed commands may have partial effects. Output is limited to 64 KB. With background=true, the session manages the process beyond this task. Use command_status or command_stop. tty requires foreground execution (default 80x24, maximum 9000 cells).", terminalSchema)
+	}
 	return functionDefinition("command", "Run a non-interactive workspace command. Failed commands may have partial effects. Check before retrying. Output is limited to 64 KB with overflow linked. With background=true, the session manages the foreground process beyond this task. Use command_status or command_stop.", commandSchema)
 }
 
@@ -76,7 +85,7 @@ func (t CommandTool) IsConcurrencySafe(ctx context.Context, raw json.RawMessage)
 	if err := decodeArguments(raw, &args); err != nil {
 		return false
 	}
-	if args.Background || strings.TrimSpace(args.Command) == "" {
+	if args.TTY || args.Background || strings.TrimSpace(args.Command) == "" {
 		return false
 	}
 	if commandPolicy(ctx).ExtremeDangerCommandReason(args.Command) != "" || commandPolicy(ctx).DestructiveConfirmReason(args.Command) != "" {
@@ -154,6 +163,24 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		}
 	}
 	request := publictool.CommandRequest{Command: args.Command, Workspace: workspace, InvocationID: publictool.InvocationID(ctx), Background: args.Background, Sandbox: sandbox}
+	if args.TTY {
+		if !t.interactive() || ctx.Value(ttyAuthorization{}) != true || args.Background || args.SandboxPermissions == "network" {
+			return Result{Err: errors.New("interactive execution requires an approved isolated foreground terminal")}
+		}
+		size := publictool.TerminalSize{Rows: args.Rows, Cols: args.Cols}
+		if size.Rows == 0 {
+			size.Rows = 24
+		}
+		if size.Cols == 0 {
+			size.Cols = 80
+		}
+		if !size.Valid() {
+			return Result{Err: errors.New("invalid terminal size")}
+		}
+		request.Terminal = &size
+	} else if args.Rows != 0 || args.Cols != 0 {
+		return Result{Err: errors.New("rows and cols require tty")}
+	}
 	if t.Manager != nil {
 		output, err := t.Manager.Start(ctx, request, timeout, yield)
 		if err != nil {

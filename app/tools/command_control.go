@@ -16,14 +16,18 @@ type CommandControlTool struct {
 	Stop    bool
 }
 type commandControlArgs struct {
-	ID     string `json:"command_id"`
-	Cursor int64  `json:"cursor"`
-	Wait   *int64 `json:"wait_ms"`
+	AfterRevision uint64 `json:"after_revision"`
+	ID            string `json:"command_id"`
+	Cursor        int64  `json:"cursor"`
+	Wait          *int64 `json:"wait_ms"`
 }
 
 func (t CommandControlTool) Definition() model.FunctionTool {
 	if t.Stop {
 		return functionDefinition("command_stop", "Stop a command owned by this agent, or a managed background service in this session. Stopping does not mean it succeeded.", `{"type":"object","properties":{"command_id":{"type":"string"}},"required":["command_id"],"additionalProperties":false}`)
+	}
+	if t.Manager.Interactive() {
+		return functionDefinition("command_status", "Read output from a byte cursor or observe the current terminal screen. Wait for a new screen with after_revision. A start receipt is not completion.", `{"type":"object","properties":{"command_id":{"type":"string"},"cursor":{"type":"integer","minimum":0},"after_revision":{"type":"integer","minimum":0},"wait_ms":{"type":"integer","minimum":0,"maximum":5000}},"required":["command_id"],"additionalProperties":false}`)
 	}
 	return functionDefinition("command_status", "Read this agent's command, or a managed background service in this session, from a byte cursor; wait up to 5 seconds. A start receipt is not completion.", `{"type":"object","properties":{"command_id":{"type":"string"},"cursor":{"type":"integer","minimum":0,"description":"Byte offset into saved output; defaults to 0"},"wait_ms":{"type":"integer","minimum":0,"maximum":5000,"description":"Maximum wait; defaults to 1000 ms"}},"required":["command_id"],"additionalProperties":false}`)
 }
@@ -84,7 +88,7 @@ func (t CommandControlTool) Run(ctx context.Context, raw json.RawMessage) Result
 			}
 			wait = time.Duration(*args.Wait) * time.Millisecond
 		}
-		output, err = t.Manager.Read(ctx, identity.SessionID, args.ID, identity.ExecutionID, identity.AgentID, publictool.CommandReadOptions{Cursor: args.Cursor, Wait: wait})
+		output, err = t.Manager.Read(ctx, identity.SessionID, args.ID, identity.ExecutionID, identity.AgentID, publictool.CommandReadOptions{Cursor: args.Cursor, Wait: wait, AfterRevision: args.AfterRevision})
 	}
 	if err != nil {
 		return Result{Err: err}

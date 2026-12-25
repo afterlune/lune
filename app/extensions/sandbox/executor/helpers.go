@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/afterlune/lune/app/extensions/sandbox/sandbox"
 	"github.com/afterlune/lune/app/internal/host/ext"
 )
 
@@ -17,6 +18,9 @@ const maxCommandOutput = 1 << 20
 
 // Capabilities reports the policy contract this executor enforces.
 func (SandboxedCommandExecutor) Capabilities() []ext.Capability {
+	if runtime.GOOS == "linux" && sandbox.Diagnostics().BwrapAvailable {
+		return []ext.Capability{"sandbox-policy", "worker", "pty"}
+	}
 	if runtime.GOOS == "windows" {
 		return []ext.Capability{"sandbox-policy", "advisory-read-only", "worker"}
 	}

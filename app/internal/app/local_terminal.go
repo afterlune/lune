@@ -2,12 +2,14 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -153,6 +155,11 @@ func attachTerminal(path string, flags CLIFlags, notice string) error {
 				return errors.New(f.Error)
 			}
 			return nil
+		}
+		// The service renders to a pipe and assumes the terminal driver
+		// maps LF to CRLF. MakeRaw disabled that mapping on the client.
+		if runtime.GOOS != "windows" && bytes.IndexByte(f.Data, '\n') >= 0 {
+			f.Data = bytes.ReplaceAll(f.Data, []byte("\n"), []byte("\r\n"))
 		}
 		if _, err = os.Stdout.Write(f.Data); err != nil {
 			return err

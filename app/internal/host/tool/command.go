@@ -45,21 +45,23 @@ type CommandInfo struct {
 // replaced in Output. Clipped marks a model budget cut. Truncated means
 // some raw output was lost. Terminals return screen revisions instead.
 type CommandOutput struct {
-	SourceBytes     []byte      `json:"-"`
-	NetworkDisabled bool        `json:"network_disabled,omitempty"`
-	Command         CommandInfo `json:"command"`
-	Output          string      `json:"output"`
-	Cursor          int64       `json:"cursor"`
-	NextCursor      int64       `json:"next_cursor"`
-	EndCursor       int64       `json:"end_cursor"`
-	Clipped         bool        `json:"clipped,omitempty"`
-	Truncated       bool        `json:"truncated,omitempty"`
-	Error           string      `json:"error,omitempty"`
+	Screen          *TerminalScreen `json:"screen,omitempty"`
+	SourceBytes     []byte          `json:"-"`
+	NetworkDisabled bool            `json:"network_disabled,omitempty"`
+	Command         CommandInfo     `json:"command"`
+	Output          string          `json:"output"`
+	Cursor          int64           `json:"cursor"`
+	NextCursor      int64           `json:"next_cursor"`
+	EndCursor       int64           `json:"end_cursor"`
+	Clipped         bool            `json:"clipped,omitempty"`
+	Truncated       bool            `json:"truncated,omitempty"`
+	Error           string          `json:"error,omitempty"`
 }
 
 // The call already carries the command text. Only include an identifier
 // when the model can use it to control the process or read another page.
 type commandPage struct {
+	Screen  *TerminalScreen `json:"screen,omitempty"`
 	Command struct {
 		ID         string        `json:"id,omitempty"`
 		Status     CommandStatus `json:"status"`
@@ -77,7 +79,26 @@ type commandPage struct {
 }
 
 type CommandReadOptions struct {
-	Cursor int64
+	AfterRevision uint64
+	Cursor        int64
 	// Wait waits for new output or completion, up to five seconds. Zero polls.
 	Wait time.Duration
+}
+
+type TerminalSize struct {
+	Rows int `json:"rows"`
+	Cols int `json:"cols"`
+}
+
+func (s TerminalSize) Valid() bool {
+	return s.Rows >= 2 && s.Rows <= 100 && s.Cols >= 8 && s.Cols <= 240 && s.Rows*s.Cols <= 9000
+}
+
+type TerminalScreen struct {
+	TerminalSize
+	Revision  uint64 `json:"revision"`
+	X         int    `json:"cursor_x"`
+	Y         int    `json:"cursor_y"`
+	Alternate bool   `json:"alternate,omitempty"`
+	Text      string `json:"text,omitempty"`
 }

@@ -310,3 +310,28 @@ func TestVerifiedInvocationLookupCommitsWithoutDispatch(t *testing.T) {
 		op.observed = false
 	}
 }
+
+func TestUnacknowledgedInputRequiresRecovery(t *testing.T) {
+	client := newProgrammaticCore(t, &scriptedHostProvider{})
+	s, err := client.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := publictool.CallIdentity{SessionID: s.ID, ExecutionID: "e", RunID: client.checkpoints.CheckpointID(s.ID), InvocationID: "input-1", AgentID: "lead"}
+	ctx := publictool.WithCallIdentity(t.Context(), id)
+	count := 0
+	for range 2 {
+		_, err = client.executeToolCall(ctx, publicmodel.OutputFunctionCall{Name: "command_input", CallID: "call", Arguments: "{}"}, func(context.Context) (publicmodel.InputFunctionCallOutput, error) {
+			count++
+			return publicmodel.InputFunctionCallOutput{}, publictool.ErrOutcomeUnknown
+		})
+		var pending *ToolRecoveryRequiredError
+		if !errors.As(err, &pending) || pending.InvocationID != id.InvocationID {
+			t.Fatal(err)
+		}
+	}
+	row, err := client.invocations.GetToolInvocationForSession(ctx, s.ID, id.InvocationID)
+	if err != nil || row.Status != storage.ToolInvocationUnknown || count != 1 {
+		t.Fatal(row.Status, count, err)
+	}
+}

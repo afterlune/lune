@@ -35,6 +35,9 @@ func runPlatform(ctx context.Context, request publictool.CommandRequest, output 
 	info := detectLinuxSandbox()
 	wire := HelperRequest{ProtocolVersion: HelperProtocolVersion, CommandRequest: request}
 	var command *exec.Cmd
+	if request.Terminal != nil && !info.BwrapAvailable {
+		return errors.New("interactive terminal requires bubblewrap")
+	}
 	if info.BwrapAvailable {
 		paths, err := resolveSandboxPaths(request)
 		if err != nil {
@@ -105,13 +108,31 @@ func runChild(request publictool.CommandRequest, netNSIsolated, mountNSActive bo
 	if err := os.Chdir(paths.Workspace); err != nil {
 		return fmt.Errorf("enter sandbox workspace: %w", err)
 	}
+	env := sandboxEnvironment(paths.TempDir, paths.CacheDir, paths.HomeDir, request.Sandbox.CommandToolchainPaths)
+	if request.Terminal != nil {
+		if !mountNSActive || !netNSIsolated || !request.Sandbox.ReadOnlyWorkspace || request.Sandbox.HostReadOnly {
+			return errors.New("terminal isolation unavailable")
+		}
+		// stdin carried the private launch request. Only the restricted child
+		// receives the slave as stdin, after parsing that request.
+		if err := unix.Dup3(1, 0, 0); err != nil {
+			return err
+		}
+		if _, err := unix.Setsid(); err != nil && unix.Getpgrp() != os.Getpid() {
+			return err
+		}
+		if err := unix.IoctlSetInt(0, unix.TIOCSCTTY, 0); err != nil {
+			return fmt.Errorf("attach terminal: %w", err)
+		}
+		env = append(env, "TERM=xterm-256color")
+	}
 	if err := applyLandlock(request.Sandbox, paths.Workspace, paths.TempDir, paths.CacheDir, mountNSActive); err != nil {
 		return fmt.Errorf("install Landlock policy: %w", err)
 	}
 	if err := installSeccomp(request.Sandbox.Network); err != nil {
 		return fmt.Errorf("install seccomp policy: %w", err)
 	}
-	if err := unix.Exec(CommandShell(), []string{CommandShell(), "-c", request.Command}, sandboxEnvironment(paths.TempDir, paths.CacheDir, paths.HomeDir, request.Sandbox.CommandToolchainPaths)); err != nil {
+	if err := unix.Exec(CommandShell(), []string{CommandShell(), "-c", request.Command}, env); err != nil {
 		return fmt.Errorf("execute sandbox command: %w", err)
 	}
 	return nil

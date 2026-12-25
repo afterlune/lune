@@ -161,12 +161,23 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 	if err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w: %w", errToolNotStarted, ErrToolInvocationPersistence, err)
 	}
+	run := func(attemptCtx context.Context) (model.InputFunctionCallOutput, error) {
+		out, err := runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
+		if !errors.Is(err, publictool.ErrOutcomeUnknown) {
+			return out, err
+		}
+		if err := c.invocations.MarkToolInvocationUnknown(context.WithoutCancel(ctx), record.RunID, record.InvocationID); err != nil {
+			return out, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
+		}
+		c.emitToolRecoveryRequired(ctx, identity, record)
+		return out, &ToolRecoveryRequiredError{InvocationID: record.InvocationID}
+	}
 	if created {
 		attemptCtx, err := withToolAttemptIdentity(ctx, identity, record.InvocationID)
 		if err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
-		return runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
+		return run(attemptCtx)
 	}
 	switch record.Status {
 	case storage.ToolInvocationCompleted, storage.ToolInvocationSkipped, storage.ToolInvocationResolved:
@@ -190,7 +201,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		if err != nil {
 			return model.InputFunctionCallOutput{}, err
 		}
-		return runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
+		return run(attemptCtx)
 	case storage.ToolInvocationRunning:
 		if link, err := c.runningChild(ctx, record); err != nil {
 			return model.InputFunctionCallOutput{}, err
@@ -199,7 +210,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 			if err != nil {
 				return model.InputFunctionCallOutput{}, err
 			}
-			return runAndSaveToolCall(attemptCtx, c.invocations, record, execute)
+			return run(attemptCtx)
 		}
 		if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 			return model.InputFunctionCallOutput{}, err

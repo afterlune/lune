@@ -40,12 +40,20 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 			j.mu.Unlock()
 			return publictool.CommandOutput{}, errors.New("command does not belong to this owner")
 		}
+		if options.AfterRevision != 0 && j.record.Request.Terminal == nil {
+			j.mu.Unlock()
+			return publictool.CommandOutput{}, errors.New("after_revision requires a terminal")
+		}
 		if options.Cursor > j.record.End {
 			j.mu.Unlock()
 			return publictool.CommandOutput{}, errors.New("command cursor exceeds output")
 		}
 		changed := j.changed
-		wait := j.record.Info.Status.Active() && options.Wait > 0 && pageEnd(j.record, options.Cursor) == options.Cursor
+		unchanged := pageEnd(j.record, options.Cursor) == options.Cursor
+		if j.record.Request.Terminal != nil {
+			unchanged = j.record.Screen == nil || j.record.Screen.Revision == options.AfterRevision
+		}
+		wait := j.record.Info.Status.Active() && options.Wait > 0 && unchanged
 		j.mu.Unlock()
 		if wait {
 			timer := time.NewTimer(options.Wait)
@@ -72,6 +80,9 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 	}
 	if !owned(record, sessionID, executionID, agentID) {
 		return publictool.CommandOutput{}, errors.New("command does not belong to this owner")
+	}
+	if options.AfterRevision != 0 && record.Request.Terminal == nil {
+		return publictool.CommandOutput{}, errors.New("after_revision requires a terminal")
 	}
 	if err = m.refreshDetached(ctx, &record); err != nil {
 		return publictool.CommandOutput{}, err
@@ -100,6 +111,19 @@ func pageEnd(record Record, cursor int64) int64 {
 }
 
 func output(record Record, cursor int64) (publictool.CommandOutput, error) {
+	if record.Request.Terminal != nil {
+		if cursor != 0 {
+			return publictool.CommandOutput{}, errors.New("terminal observations use after_revision, not byte offsets")
+		}
+		out := publictool.CommandOutput{Command: cloneInfo(record.Info), Error: record.Error}
+		if record.Screen != nil {
+			screen := *record.Screen
+			out.Output = screen.Text
+			screen.Text = ""
+			out.Screen = &screen
+		}
+		return out, nil
+	}
 	if cursor > record.End {
 		return publictool.CommandOutput{}, errors.New("command cursor exceeds output")
 	}

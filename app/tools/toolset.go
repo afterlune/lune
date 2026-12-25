@@ -272,6 +272,13 @@ func (t *Toolset) SetCommandManager(manager CommandManagerRef) {
 		return
 	}
 	cmdCat := publictool.Category{Name: "command", Description: "Run workspace commands."}
+	if t.commandTool.interactive() {
+		input := CommandInputTool{Manager: manager}
+		if _, exists := t.tools["command_input"]; !exists {
+			t.registrations = append(t.registrations, publictool.Registration{Tool: input, Metadata: publictool.Metadata{Category: cmdCat, PermissionClass: publictool.PermissionCommand}})
+			t.tools["command_input"] = input
+		}
+	}
 	for _, stop := range []bool{false, true} {
 		perm := publictool.PermissionWorkspaceRead
 		if stop {

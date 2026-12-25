@@ -1,5 +1,5 @@
 // Package worker runs one authorized command independently of its submitting
-// host. Only the worker may start a process. A reconnect can observe or stop it.
+// host. Only the worker may start a process. Interactive input stays bound to the original worker.
 package worker
 
 import (
@@ -34,6 +34,7 @@ type Launcher interface {
 }
 
 type Snapshot struct {
+	Screen         *tool.TerminalScreen
 	ID, Invocation string
 	End            int64
 	Tail           []byte
@@ -81,7 +82,7 @@ func (h Handle) Forget() error {
 	if err = l.Close(); err != nil {
 		return err
 	}
-	for _, name := range []string{"state", "stop", "lease", "pending"} {
+	for _, name := range []string{"state", "stop", "lease", "pending", "control"} {
 		if err = os.Remove(filepath.Join(h.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -235,7 +236,18 @@ func Serve(req Request, ready io.Writer, executor tool.CommandExecutor) error {
 			}
 		}
 	}()
-	result, runErr := executor.Execute(ctx, req.Command)
+	var result tool.CommandResult
+	var runErr error
+	if req.Command.Terminal != nil {
+		result, runErr = h.terminal(ctx, req.Command, func(screen tool.TerminalScreen) {
+			mu.Lock()
+			defer mu.Unlock()
+			state.Screen = &screen
+			state.End = int64(screen.Revision)
+		})
+	} else {
+		result, runErr = executor.Execute(ctx, req.Command)
+	}
 	close(done)
 	<-joined
 	if saveErr != nil {

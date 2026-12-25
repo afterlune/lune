@@ -31,12 +31,24 @@ type codingPermissionPolicy struct {
 }
 
 func (p codingPermissionPolicy) UsesDefaultDecision(tool string) bool {
-	return p.inner == nil && tool != "command"
+	return p.inner == nil && tool != "command" && tool != "command_input"
 }
 
 func (p codingPermissionPolicy) Authorize(ctx context.Context, eval publictool.PermissionEvaluation) (publictool.PermissionVerdict, error) {
 	if p.inner != nil {
 		return p.inner.Authorize(ctx, eval)
+	}
+	// Interactive input is already confined to an explicitly approved,
+	// offline, read-only worker. The manager checks its owner on each input.
+	if eval.Tool == "command_input" && eval.Metadata.PermissionClass == publictool.PermissionCommand && eval.Mode == string(PermissionModeWorkspace) {
+		if p.toolset != nil {
+			p.toolset.mu.RLock()
+			_, builtin := p.toolset.tools["command_input"].(CommandInputTool)
+			p.toolset.mu.RUnlock()
+			if builtin {
+				return publictool.PermissionVerdict{Decision: publictool.PermissionAllow}, nil
+			}
+		}
 	}
 	if eval.Tool != "command" || eval.Metadata.PermissionClass != publictool.PermissionCommand {
 		return publictool.PermissionVerdict{Decision: eval.DefaultDecision, PathGrant: eval.PathGrant}, nil

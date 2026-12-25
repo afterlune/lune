@@ -497,7 +497,7 @@ func BudgetManagedCommandOutput(ctx context.Context, output CommandOutput, limit
 	if limit.MaxBytes <= 0 {
 		limit.MaxBytes = OutputMaxBytes
 	}
-	page := commandPage{NetworkDisabled: output.NetworkDisabled, Truncated: output.Truncated}
+	page := commandPage{Screen: output.Screen, NetworkDisabled: output.NetworkDisabled, Truncated: output.Truncated}
 	info := output.Command
 	page.Command.Status, page.Command.ExitCode, page.Command.Background = info.Status, info.ExitCode, info.Background
 	if info.Status.Active() || info.Background || output.Cursor > 0 || output.NextCursor < output.EndCursor || output.Truncated {

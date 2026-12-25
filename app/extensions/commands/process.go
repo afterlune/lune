@@ -18,6 +18,9 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	if ctx == nil {
 		return publictool.CommandOutput{}, errors.New("command context is required")
 	}
+	if request.Terminal != nil && (!m.Interactive() || request.Background || !request.Terminal.Valid()) {
+		return publictool.CommandOutput{}, errors.New("terminal requires a supervised foreground command")
+	}
 	if timeout < 0 || timeout > m.options.Timeout || yield < 0 || yield > MaxWait {
 		return publictool.CommandOutput{}, errors.New("command timeout or yield exceeds its limit")
 	}

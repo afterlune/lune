@@ -19,6 +19,7 @@ const MaxWait = 5 * time.Second
 
 // Record persists managed command metadata, request, and bounded output.
 type Record struct {
+	Screen     *publictool.TerminalScreen `json:"screen,omitempty"`
 	version    int64
 	Supervised bool                      `json:"supervised,omitempty"`
 	Info       publictool.CommandInfo    `json:"info"`

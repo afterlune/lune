@@ -337,6 +337,9 @@ func (r *Registry) ExecuteCallRecoverable(ctx context.Context, call model.Output
 			Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...), Duration: duration, Details: result.Details,
 			Failed: result.Err != nil, Canceled: errors.Is(result.Err, context.Canceled) || errors.Is(result.Err, context.DeadlineExceeded),
 		})
+		if errors.Is(result.Err, publictool.ErrOutcomeUnknown) {
+			return model.InputFunctionCallOutput{}, result.Err
+		}
 		return callOutput, nil
 	}
 	r.mu.RLock()
