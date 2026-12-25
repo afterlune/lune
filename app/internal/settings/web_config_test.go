@@ -1,9 +1,12 @@
 package settings
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -541,5 +544,47 @@ func TestWebMediaSettingsRoundTrip(t *testing.T) {
 	profile := cfg.Models.Profiles["main"]
 	if !profile.SupportsInputAudio || !profile.SupportsInputVideo || cfg.Models.Providers["native"].Protocol != "gemini-native" {
 		t.Fatal("media profile lost")
+	}
+}
+
+func TestConfigCipherBindsSecretsToScope(t *testing.T) {
+	if SecretsProtected() {
+		t.Skip("Windows uses DPAPI")
+	}
+	path := filepath.Join(t.TempDir(), "settings.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	text := rand.Text()
+	enc, data, err := store.encodeWebSecret("scope", "one", text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(text)) {
+		t.Fatal("secret in plaintext")
+	}
+	for _, name := range []string{"one", "two"} {
+		if _, err := store.db.Exec("INSERT INTO web_secrets(scope,name,encoding,value,updated_at) VALUES(?,?,?,?,0)", "scope", name, enc, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if v, ok, err := next.readWebSecret("scope", "one"); err != nil || !ok || v != text {
+		t.Fatal("failed to restore credential")
+	}
+	if _, _, err := next.readWebSecret("scope", "two"); err == nil {
+		t.Fatal("accepted another credential's ciphertext")
+	}
+	if err := os.Rename(store.modelAccountDir, store.modelAccountDir+"-unavailable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := next.encodeWebSecret("scope", "one", text); err == nil {
+		t.Fatal("missing key silently replaced")
 	}
 }

@@ -34,7 +34,7 @@
   "Allow tools and user directories without prompts; extremely dangerous commands stay blocked": "Allow tools and user directories without prompts; extremely dangerous commands stay blocked",
   "API key": "API key",
   "API Key (save in SQLite DB)": "API Key (save in SQLite DB)",
-  "API keys are encrypted and stored in this frontend SQLite database.": "API keys are encrypted and stored in this frontend SQLite database.",
+  "API keys are encrypted in the shared local settings database.": "API keys are encrypted in the shared local settings database.",
   "API keys stay in memory for this run because the system credential store is unavailable.": "API keys stay in memory for this run because the system credential store is unavailable.",
   "API keys are stored in this Web SQLite database and are not encrypted at rest.": "API keys are stored in this Web SQLite database and are not encrypted at rest.",
   "Appearance": "Appearance",

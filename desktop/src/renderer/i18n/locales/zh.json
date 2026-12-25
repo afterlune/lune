@@ -34,7 +34,7 @@
   "Allow tools and user directories without prompts; extremely dangerous commands stay blocked": "免确认使用已注册工具与当前用户目录（极危险命令仍拦截）",
   "API key": "API Key",
   "API Key (save in SQLite DB)": "API Key（存入 SQLite 数据库）",
-  "API keys are encrypted and stored in this frontend SQLite database.": "API Key 已加密保存在当前前端 SQLite 数据库中。",
+  "API keys are encrypted in the shared local settings database.": "API 密钥加密保存在共享的本地设置数据库中。",
   "API keys stay in memory for this run because the system credential store is unavailable.": "系统凭据存储不可用，API Key 仅在本次运行内存中保留，不写入磁盘。",
   "API keys are stored in this Web SQLite database and are not encrypted at rest.": "API Key 保存在此 Web SQLite 数据库中，磁盘上的内容未加密。",
   "Appearance": "外观",

@@ -16,6 +16,7 @@ import (
 )
 
 type Store struct {
+	user            bool
 	db              *sql.DB
 	modelAccountDir string
 	importMu        sync.Mutex
@@ -43,7 +44,11 @@ func OpenUser() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Open(path)
+	store, err := Open(path)
+	if err == nil {
+		store.user = true
+	}
+	return store, err
 }
 
 func Open(path string) (*Store, error) {

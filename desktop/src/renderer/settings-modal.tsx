@@ -1629,13 +1629,7 @@ export function SettingsModal({
                 <div className="min-w-0 flex-1">
                   <h3 className="m-0 text-[16px] font-semibold tracking-[-0.02em] text-ink">{t('Models')}</h3>
                   <p className="settings-tab-desc mt-[3px] mb-0 text-[12.5px] leading-[1.5] text-ink-muted">
-                    {view?.secretStorage === 'encrypted'
-                      ? t('API keys are encrypted and stored in this frontend SQLite database.')
-                      : view?.secretStorage === 'legacy-plain'
-                        ? t('Some older credentials remain readable in this database because system credential storage is unavailable. They will be encrypted when it becomes available; new credentials stay in memory for this run.')
-                        : view?.secretStorage === 'sqlite'
-                          ? t('API keys are stored in this Web SQLite database and are not encrypted at rest.')
-                          : t('API keys stay in memory for this run because the system credential store is unavailable.')}
+                    {t('API keys are encrypted in the shared local settings database.')}
                   </p>
                 </div>
                 {editorMode !== 'add' && providerNames.length > 0 && (

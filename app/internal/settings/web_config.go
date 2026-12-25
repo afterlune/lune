@@ -308,15 +308,6 @@ func (s *Store) hasWebSecret(scope, name string) (bool, error) {
 	return true, nil
 }
 
-func (s *Store) encodeWebSecret(text string) (string, []byte) {
-	if SecretsProtected() {
-		if encrypted, err := ProtectSecret(text); err == nil && len(encrypted) > 0 {
-			return "dpapi", encrypted
-		}
-	}
-	return "plain", []byte(text)
-}
-
 func (s *Store) readWebSecret(scope, name string) (string, bool, error) {
 	var encoding string
 	var value []byte
@@ -334,7 +325,18 @@ func (s *Store) readWebSecret(scope, name string) (string, bool, error) {
 		}
 		return plain, true, nil
 	}
-	return string(value), true, nil
+	if encoding != "gcm" {
+		return "", false, errors.New("unrecognized credential encoding")
+	}
+	aead, err := s.configCipher(false)
+	if err != nil {
+		return "", false, err
+	}
+	data, err := aead.Open(nil, nil, value, []byte(scope+"\x00"+name))
+	if err != nil {
+		return "", false, errors.New("cannot unlock saved credential")
+	}
+	return string(data), true, nil
 }
 
 func (s *Store) WebConfig(scope string) (WebConfigView, error) {
@@ -393,10 +395,7 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 		}
 		sort.Strings(inheritedProfiles)
 	}
-	storage := "sqlite"
-	if SecretsProtected() {
-		storage = "encrypted"
-	}
+	storage := "encrypted"
 	return WebConfigView{
 		Document:             doc,
 		SavedKeys:            savedKeys,
@@ -840,7 +839,10 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 			if str == "" {
 				changes["provider:"+name] = webSecretValue{set: false}
 			} else {
-				enc, val := s.encodeWebSecret(str)
+				enc, val, err := s.encodeWebSecret(normalized, "provider:"+name, str)
+				if err != nil {
+					return err
+				}
 				changes["provider:"+name] = webSecretValue{set: true, text: str, encoding: enc, stored: val}
 			}
 		}
@@ -866,7 +868,10 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		if err != nil {
 			return err
 		}
-		oldMCPJSON, _, _ := s.readWebSecret(normalized, "mcp")
+		oldMCPJSON, _, err := s.readWebSecret(normalized, "mcp")
+		if err != nil {
+			return err
+		}
 		mergedMCP, err := mergeIncomingMCPServers(mcpObj, oldMCPJSON)
 		if err != nil {
 			return err
@@ -878,7 +883,10 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 			if err != nil {
 				return err
 			}
-			enc, val := s.encodeWebSecret(string(encodedMCP))
+			enc, val, err := s.encodeWebSecret(normalized, "mcp", string(encodedMCP))
+			if err != nil {
+				return err
+			}
 			changes["mcp"] = webSecretValue{set: true, text: string(encodedMCP), encoding: enc, stored: val}
 		}
 	}
@@ -1054,6 +1062,15 @@ func (s *Store) SaveWebConnection(mode, address, name string, token *string, rem
 			displayName = normalizedAddr
 		}
 	}
+	var enc string
+	var val []byte
+	if mode == "remote" && token != nil && rememberToken && *token != "" {
+		var err error
+		enc, val, err = s.encodeWebSecret("remote:"+normalizedAddr, "token", *token)
+		if err != nil {
+			return err
+		}
+	}
 	now := time.Now().UTC().UnixMilli()
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1073,7 +1090,7 @@ func (s *Store) SaveWebConnection(mode, address, name string, token *string, rem
 				return err
 			}
 		} else {
-			enc, val := s.encodeWebSecret(*token)
+
 			if _, err := tx.Exec(`
 				INSERT INTO web_secrets(scope, name, encoding, value, updated_at) VALUES (?, 'token', ?, ?, ?)
 				ON CONFLICT(scope, name) DO UPDATE SET encoding = excluded.encoding, value = excluded.value, updated_at = excluded.updated_at
