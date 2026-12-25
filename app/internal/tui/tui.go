@@ -57,13 +57,8 @@ type LaunchOptions struct {
 	Output                io.Writer
 }
 
-// sandboxDisabled mirrors the --no-sandbox launch flag so the footer can say
-// that commands run without kernel isolation.
-var sandboxDisabled bool
-
 // RunWithOptions starts the Lune Bubble Tea TUI with custom launch options.
 func RunWithOptions(client *core.Core, opts LaunchOptions) error {
-	sandboxDisabled = opts.NoSandbox
 	ctx := context.Background()
 	userSettings, settingsErr := settings.OpenUser()
 	if settingsErr == nil {
@@ -161,6 +156,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	out, terminalTitle := prepareTerminalOutput(out)
 
 	model := newTUIModel(client, runtime, sessionID)
+	model.sandboxDisabled = opts.NoSandbox
 	if sessionID == "" {
 		model.permissionMode, model.planPermission = settings.PermissionPresets(core.SessionSettings{})
 	}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"sync"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -101,6 +102,7 @@ const (
 )
 
 var (
+	themeMu          sync.RWMutex
 	currentThemeMode = ThemeModeAuto
 	isTerminalDark   = true
 	currentTheme     = DarkTheme
@@ -127,11 +129,15 @@ func recalculateThemeStyles() {
 }
 
 func activeTheme() Theme {
+	themeMu.RLock()
+	defer themeMu.RUnlock()
 	return currentTheme
 }
 
 // SetThemeMode updates the active theme mode and recalculates active theme.
 func SetThemeMode(mode ThemeMode) {
+	themeMu.Lock()
+	defer themeMu.Unlock()
 	currentThemeMode = mode
 	switch mode {
 	case ThemeModeDark:
@@ -150,6 +156,8 @@ func SetThemeMode(mode ThemeMode) {
 
 // UpdateTerminalBackground informs the theme system of the terminal's detected background.
 func UpdateTerminalBackground(dark bool) {
+	themeMu.Lock()
+	defer themeMu.Unlock()
 	isTerminalDark = dark
 	if currentThemeMode == ThemeModeAuto {
 		if dark {
@@ -163,22 +171,32 @@ func UpdateTerminalBackground(dark bool) {
 
 // CurrentThemeMode returns the active theme mode setting.
 func CurrentThemeMode() ThemeMode {
+	themeMu.RLock()
+	defer themeMu.RUnlock()
 	return currentThemeMode
 }
 
 func styleTextPrimary() lipgloss.Style {
+	themeMu.RLock()
+	defer themeMu.RUnlock()
 	return cachedStylePrimary
 }
 
 func styleTextMuted() lipgloss.Style {
+	themeMu.RLock()
+	defer themeMu.RUnlock()
 	return cachedStyleMuted
 }
 
 func stylePlanPurple() lipgloss.Style {
+	themeMu.RLock()
+	defer themeMu.RUnlock()
 	return cachedStylePlan
 }
 
 func styleSelectedRow() lipgloss.Style {
+	themeMu.RLock()
+	defer themeMu.RUnlock()
 	return cachedStyleSelected
 }
 

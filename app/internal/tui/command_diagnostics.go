@@ -202,7 +202,7 @@ func (m *tuiModel) renderContextDiagnostics() string {
 	} else {
 		lines = append(lines, "- Plan Mode: Inactive (all permitted tools available)")
 	}
-	if sandboxDisabled || os.Getenv("LUNE_SANDBOX") == "off" || os.Getenv("LUNE_NO_SANDBOX") == "1" {
+	if m.sandboxDisabled || os.Getenv("LUNE_SANDBOX") == "off" || os.Getenv("LUNE_NO_SANDBOX") == "1" {
 		lines = append(lines, "- Sandbox: Disabled (--no-sandbox / LUNE_SANDBOX=off); Plan commands will fail closed")
 	} else {
 		diag := sandbox.Diagnostics()

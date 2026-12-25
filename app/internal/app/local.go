@@ -43,7 +43,6 @@ type localService struct {
 	clients  int
 	last     time.Time
 	draining bool
-	terminal sync.Mutex
 }
 
 // ServeLocal runs the private per-user service shared by the CLI and desktop binaries.
@@ -192,13 +191,6 @@ func (s *localService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&opts) != nil {
 			http.Error(w, "invalid session parameters", 400)
 			return
-		}
-		if r.URL.Path == "/local/tui" {
-			if !s.terminal.TryLock() {
-				http.Error(w, "another terminal is attached", 409)
-				return
-			}
-			defer s.terminal.Unlock()
 		}
 		s.spaces.lifecycleMu.Lock()
 		_, entry, err := s.spaces.openLocked(opts.Workspace, true)

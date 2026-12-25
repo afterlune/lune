@@ -28,6 +28,7 @@ const (
 )
 
 type tuiModel struct {
+	sandboxDisabled  bool
 	switchRequest    *resume.Switch
 	spinner          spinnerState
 	modelConnections ModelConnections

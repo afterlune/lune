@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/afterlune/lune/app/internal/modelauth"
 	"github.com/afterlune/lune/app/internal/settings"
 )
@@ -151,6 +152,27 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	b.Close()
+	// Two independent terminal streams can attach to the same host, and
+	// losing both input pipes must release the host for idle shutdown.
+	var terminals []io.ReadCloser
+	for range 2 {
+		raw, _ := json.Marshal(localSession{Workspace: workspace, Size: tea.WindowSizeMsg{Width: 90, Height: 24}})
+		term, err := localPost("local/tui", raw, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer term.Close()
+		terminals = append(terminals, term)
+	}
+	for _, term := range terminals {
+		var f terminalFrame
+		if err := json.NewDecoder(term).Decode(&f); err != nil || f.Done || len(f.Data) == 0 {
+			t.Fatalf("terminal did not render: %v %s", err, f.Error)
+		}
+	}
+	for _, term := range terminals {
+		term.Close()
+	}
 	select {
 	case err := <-done:
 		if err != nil {
