@@ -94,6 +94,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	state.Protocol = a.options.Protocol
 	state.ServerCompaction = a.options.ServerCompaction
 	state.Media = a.options.Media
+	state.ModelBinding = taskOptions.ModelBinding
 	state.ModelContextKey = taskOptions.ModelContextKey
 	state.ModelProfile = a.options.Profile
 	state.Model = a.options.Model

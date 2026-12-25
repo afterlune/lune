@@ -168,7 +168,15 @@ func TestOpenRecoveryExcludesConcurrentClaim(t *testing.T) {
 		}
 		s := &blockedQueueRead{TurnStore: c.queue.store, reading: make(chan struct{}), resume: make(chan struct{})}
 		c.queue.store = s
-		q := storage.QueuedTurn{SessionID: session.ID, ExecutionID: "e", QueueID: "q", Request: json.RawMessage(`{"input":"hello"}`)}
+		stored, _, err := c.prepareTurnRequest(ctx, session.ID, TurnRequest{Input: mustSettingsTaskInput(t, "hello")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := json.Marshal(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := storage.QueuedTurn{SessionID: session.ID, ExecutionID: "e", QueueID: "q", Request: request}
 		if _, _, err = s.EnqueueTurn(ctx, q, json.RawMessage("{}")); err != nil {
 			t.Fatal(err)
 		}

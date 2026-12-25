@@ -621,7 +621,11 @@ func TestOpenSessionRuntimeStartsPersistedUnpausedQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := json.Marshal(storedTurnRequest{Input: mustSettingsTaskInput(t, "start on open").Raw})
+	stored, _, err := client.prepareTurnRequest(t.Context(), saved.ID, TurnRequest{Input: mustSettingsTaskInput(t, "start on open")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := json.Marshal(stored)
 	if err != nil {
 		t.Fatal(err)
 	}

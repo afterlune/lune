@@ -156,3 +156,38 @@ func TestCoreReloadProjectConfigUpdatesWithoutDroppingSubscription(t *testing.T)
 	client.tasks.record(TaskState{SessionID: saved.ID, Status: TaskIdle})
 	client.mu.Unlock()
 }
+
+func TestQueuedTurnFreezesProfileAndRefusesAccountChange(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	writeSettingsConfig(t, dir, "http://127.0.0.1:1")
+	client := openSettingsCore(t, dir, t.TempDir())
+	session, err := client.CreateSession(ctx, json.RawMessage("null"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _, err := client.prepareTurnRequest(ctx, session.ID, TurnRequest{Input: mustSettingsTaskInput(t, "queued"), PermissionMode: PermissionReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = client.SetSessionSettings(ctx, session.ID, SessionSettings{ModelProfile: "review", ReasoningEffort: "high"}); err != nil {
+		t.Fatal(err)
+	}
+	setup, err := client.prepareTaskRun(ctx, session.ID, "queued", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setup.settings.ModelProfile != "primary" || setup.settings.ReasoningEffort == "high" || setup.taskOptions.PermissionOverride != string(PermissionReadOnly) {
+		t.Fatal("queued task inherited later session changes")
+	}
+	project := loadSettingsProject(t, dir)
+	p := project.Models.Providers["provider-a"]
+	p.APIKey = project.Models.Providers["provider-b"].APIKey
+	project.Models.Providers["provider-a"] = p
+	if _, err = client.ReloadProjectConfig(ctx, *project, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = client.prepareTaskRun(ctx, session.ID, "queued", req); err == nil {
+		t.Fatal("queued task changed accounts")
+	}
+}

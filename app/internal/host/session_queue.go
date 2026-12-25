@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
@@ -102,7 +103,18 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 			return storedTurnRequest{}, Session{}, fmt.Errorf("model profile %q is not configured for this image input", profileID)
 		}
 	}
+	settings, err := c.normalizeSessionSettingsWithSnapshot(snap, resolvedTurn.SessionSettings)
+	if err != nil {
+		return storedTurnRequest{}, Session{}, err
+	}
+	profile, _ := snap.models.Profile(settings.ModelProfile)
+	provider, ok := snap.models.ProviderConfig(profile.Provider)
+	if !ok {
+		return storedTurnRequest{}, Session{}, fmt.Errorf("provider %q is not configured", profile.Provider)
+	}
+	request.Model = strings.TrimSpace(request.Model)
 	stored := storedTurnRequest{
+		Settings: settings, EnforceBudget: resolvedTurn.EnforceContextBudget, ModelBinding: modelBinding(profile, provider, request.Model),
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: mergeExecutionOptions(snap.executionDefaults, request.Execution),
 		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),

@@ -132,6 +132,9 @@ type SessionRuntime struct {
 }
 
 type storedTurnRequest struct {
+	Settings               SessionSettings            `json:"settings,omitzero"`
+	EnforceBudget          bool                       `json:"enforce_budget,omitempty"`
+	ModelBinding           string                     `json:"model_binding,omitempty"`
 	Injected               []agentloop.SteeringInput  `json:"injected,omitempty"`
 	Input                  json.RawMessage            `json:"input"`
 	Model                  string                     `json:"model,omitempty"`

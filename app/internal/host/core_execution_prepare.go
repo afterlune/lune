@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,14 @@ type taskRunSetup struct {
 	modelContext   *publicmodel.ResponseInput
 }
 
+// Account-backed providers include the account ID in their provider name.
+// For API keys there is no portable account ID. Refuse credential changes
+// during a turn even for protocols whose history is portable between keys.
+func modelBinding(profile publicmodel.ModelProfile, cfg modelruntime.ProviderConfig, override string) string {
+	identity, _ := json.Marshal([]string{modelruntime.ContextKey(profile.Provider, profile.Model, cfg), override, cfg.APIKey})
+	return fmt.Sprintf("%x", sha256.Sum256(identity))
+}
+
 // Check both when admitting a resume and when claiming it. A reload can
 // replace the catalog between those two boundaries.
 func (snap *runtimeSnapshot) validateResume(state agentloop.State) error {
@@ -47,7 +56,7 @@ func (snap *runtimeSnapshot) validateResume(state agentloop.State) error {
 	if state.ModelOverride != "" {
 		effective = state.ModelOverride
 	}
-	if !ok || state.ModelContextKey != modelruntime.ContextKey(profile.Provider, effective, cfg) ||
+	if !ok || state.ModelBinding != modelBinding(profile, cfg, state.ModelOverride) || state.ModelContextKey != modelruntime.ContextKey(profile.Provider, effective, cfg) ||
 		state.Media != profile.MediaSupport(cfg.ExtendedAudio) {
 		return errors.New("paused task model service or capabilities changed; restore the original configuration before resuming")
 	}
@@ -67,10 +76,8 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
 		return taskRunSetup{}, err
 	}
-	settings := saved.Settings
+	settings := request.Settings
 	var pendingState agentloop.State
-	enforceBudget := false
-	var turnExtensions map[string]json.RawMessage
 	if request.Resume {
 		var ok bool
 		pendingState, ok, err = c.pendingState(ctx, sessionID)
@@ -87,19 +94,6 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		settings.ReasoningEffort = pendingState.ReasoningEffort
 		// Only the frozen task settings matter when resuming.
 		settings.Extensions = nil
-	} else {
-		resolved, resolveErr := c.resolveTurnSettings(settings, TurnSettingsIntent{
-			ModelOverride: request.Model, Extensions: request.Extensions,
-		}, snap)
-		err = resolveErr
-		if err != nil {
-			return taskRunSetup{}, err
-		}
-		settings = resolved.SessionSettings
-		enforceBudget = resolved.EnforceContextBudget
-		turnExtensions = resolved.Extensions
-	}
-	if request.Resume {
 		settings, err = c.normalizeSessionModelSettingsWithCatalog(snap.models, settings)
 	} else {
 		settings, err = c.normalizeSessionSettingsWithSnapshot(snap, settings)
@@ -129,6 +123,10 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 			taskOptions.PermissionOverride = string(capped)
 		}
 	} else {
+		provider, ok := snap.models.ProviderConfig(profile.Provider)
+		if !ok || request.ModelBinding != modelBinding(profile, provider, request.Model) {
+			return taskRunSetup{}, errors.New("queued task model or account changed after submission")
+		}
 		taskOptions, err = snap.newTaskOptions(settings, profile, executionID)
 		if err != nil {
 			return taskRunSetup{}, err
@@ -137,7 +135,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		taskOptions.MaxToolRounds = request.MaxToolRounds
 		taskOptions.LastInputTokens = latestLeadInputTokens(saved.UsageRequests, profile.Provider, settings.ModelProfile)
 		taskOptions.PermissionOverride = request.PermissionOverride
-		taskOptions.Extensions = turnExtensions
+		taskOptions.Extensions = request.Extensions
 		taskOptions.NoInteractiveDecisions = request.NoInteractiveDecisions
 		taskOptions.ResponseText = clonePublicResponseText(request.ResponseText)
 	}
@@ -158,7 +156,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 	if err != nil {
 		return taskRunSetup{}, err
 	}
-	if enforceBudget && setup.modelContext != nil {
+	if !request.Resume && request.EnforceBudget && setup.modelContext != nil {
 		if err := checkContextBudget(setup.taskOptions, setup.modelContext); err != nil {
 			return taskRunSetup{}, err
 		}
@@ -210,6 +208,7 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 	}
 	taskOptions.Protocol = providerConfig.Protocol
 	taskOptions.ServerCompaction = providerConfig.ServerCompaction
+	taskOptions.ModelBinding = modelBinding(profile, providerConfig, taskOptions.Model)
 	taskOptions.ModelContextKey = modelruntime.ContextKey(profile.Provider, effectiveModel, providerConfig)
 	modelContext, err := workingContext(saved, taskOptions.ModelContextKey, transcript)
 	if err != nil {
