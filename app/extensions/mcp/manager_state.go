@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/internal/filelock"
 	"os"
 	"path/filepath"
 	"sort"
@@ -41,7 +42,7 @@ func (manager *Manager) writeEnabled(name string, enabled bool) error {
 	if err := os.MkdirAll(filepath.Dir(manager.stateFile), 0700); err != nil {
 		return fmt.Errorf("create MCP state directory: %w", err)
 	}
-	lock, err := AcquireFileLockWithTimeout(manager.stateFile+".lock", 5*time.Second)
+	lock, err := filelock.AcquireFileLockWithTimeout(manager.stateFile+".lock", 5*time.Second)
 	if err != nil {
 		return fmt.Errorf("lock MCP enable state: %w", err)
 	}

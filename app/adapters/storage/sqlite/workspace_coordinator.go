@@ -3,10 +3,10 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"github.com/afterlune/lune/app/internal/filelock"
 	"path/filepath"
 	"time"
 
-	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
@@ -25,11 +25,11 @@ func (s *Store) AcquireWorkspaceUse(ctx context.Context, workspace string) (stor
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lock, err := session.AcquireSharedFileLock(path)
+		lock, err := filelock.AcquireSharedFileLock(path)
 		if err == nil {
 			return &fileWorkspaceUse{lock: lock}, nil
 		}
-		if !errors.Is(err, session.ErrFileLockInUse) {
+		if !errors.Is(err, filelock.ErrFileLockInUse) {
 			return nil, err
 		}
 		timer := time.NewTimer(10 * time.Millisecond)
@@ -53,8 +53,8 @@ func (s *Store) TryAcquireWorkspaceRebind(ctx context.Context, workspace string)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	lock, err := session.AcquireFileLock(filepath.Join(s.stateDir, workspaceUseLockFile))
-	if errors.Is(err, session.ErrFileLockInUse) {
+	lock, err := filelock.AcquireFileLock(filepath.Join(s.stateDir, workspaceUseLockFile))
+	if errors.Is(err, filelock.ErrFileLockInUse) {
 		return nil, storage.ErrWorkspaceBusy
 	}
 	if err != nil {
@@ -64,7 +64,7 @@ func (s *Store) TryAcquireWorkspaceRebind(ctx context.Context, workspace string)
 }
 
 type fileWorkspaceUse struct {
-	lock *session.FileLock
+	lock *filelock.FileLock
 }
 
 func (u *fileWorkspaceUse) Release(context.Context) error {

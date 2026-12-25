@@ -3,11 +3,10 @@ package stateformat
 
 import (
 	"errors"
+	"github.com/afterlune/lune/app/internal/filelock"
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 )
 
 const Version = "7"
@@ -18,8 +17,8 @@ const lockFile = ".state.lock"
 var ErrUnsupportedFormat = errors.New("unsupported execution storage format")
 
 // Open holds a shared lifecycle lock until Core has closed all of its stores.
-func Open(dir string) (*session.FileLock, error) {
-	lock, err := session.AcquireSharedFileLock(filepath.Join(dir, lockFile))
+func Open(dir string) (*filelock.FileLock, error) {
+	lock, err := filelock.AcquireSharedFileLock(filepath.Join(dir, lockFile))
 	if err != nil {
 		return nil, err
 	}
@@ -32,8 +31,8 @@ func Open(dir string) (*session.FileLock, error) {
 
 // OpenExclusive prevents an independently managed Core process from sharing
 // state with an embedded Core instance.
-func OpenExclusive(dir string) (*session.FileLock, error) {
-	lock, err := session.AcquireFileLock(filepath.Join(dir, lockFile))
+func OpenExclusive(dir string) (*filelock.FileLock, error) {
+	lock, err := filelock.AcquireFileLock(filepath.Join(dir, lockFile))
 	if err != nil {
 		return nil, err
 	}

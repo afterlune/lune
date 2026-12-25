@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/internal/filelock"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -37,7 +38,7 @@ type Store struct {
 	sessionStore *session.Store
 	db           *sql.DB
 	stateDir     string
-	stateLock    *session.FileLock
+	stateLock    *filelock.FileLock
 
 	mu     sync.Mutex
 	closed bool
@@ -63,7 +64,7 @@ func Open(ctx context.Context, stateDir string, opts Options) (*Store, error) {
 	if err := os.MkdirAll(absDir, 0700); err != nil {
 		return nil, fmt.Errorf("create state directory: %w", err)
 	}
-	var lock *session.FileLock
+	var lock *filelock.FileLock
 	if opts.Exclusive {
 		lock, err = stateformat.OpenExclusive(absDir)
 	} else {
@@ -179,7 +180,7 @@ func (s *Store) Close() error {
 
 type fileLease struct {
 	sessionID string
-	lock      *session.FileLock
+	lock      *filelock.FileLock
 	once      sync.Once
 }
 

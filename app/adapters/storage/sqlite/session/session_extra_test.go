@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"github.com/afterlune/lune/app/internal/filelock"
 	"path/filepath"
 	"testing"
 	"time"
@@ -86,17 +87,17 @@ func TestGoalsDraftsAndTurnResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = sl.Close()
-	fl, err := AcquireFileLock(filepath.Join(lockDir, "ex.lock"))
+	fl, err := filelock.AcquireFileLock(filepath.Join(lockDir, "ex.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = fl.Close()
-	sh, err := AcquireSharedFileLock(filepath.Join(lockDir, "sh.lock"))
+	sh, err := filelock.AcquireSharedFileLock(filepath.Join(lockDir, "sh.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = sh.Close()
-	tl, err := AcquireFileLockWithTimeout(filepath.Join(lockDir, "to.lock"), 100*time.Millisecond)
+	tl, err := filelock.AcquireFileLockWithTimeout(filepath.Join(lockDir, "to.lock"), 100*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

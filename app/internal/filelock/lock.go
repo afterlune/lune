@@ -1,20 +1,25 @@
-package mcp
+package filelock
 
 import (
 	"errors"
 	"fmt"
 	"os"
+
 	"time"
 )
 
-// ErrFileLockInUse reports that another process holds the target file lock.
+// ErrFileLockInUse reports contention with another owner.
 var ErrFileLockInUse = errors.New("file is already locked")
 
-// FileLock owns one OS file lock across processes.
+// FileLock owns one file lock across processes.
 type FileLock struct{ file *os.File }
 
-// AcquireFileLock takes an exclusive lock on path.
+// AcquireFileLock takes an exclusive lock on path. The lock is released when
+// Close is called or when the operating system closes the underlying handle.
 func AcquireFileLock(path string) (*FileLock, error) { return acquireFileLock(path, false) }
+
+// AcquireSharedFileLock allows live Core instances to coexist while excluding offline upgrades.
+func AcquireSharedFileLock(path string) (*FileLock, error) { return acquireFileLock(path, true) }
 
 func acquireFileLock(path string, shared bool) (*FileLock, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)

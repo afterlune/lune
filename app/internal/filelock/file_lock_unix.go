@@ -1,6 +1,6 @@
 //go:build unix
 
-package mcp
+package filelock
 
 import (
 	"errors"

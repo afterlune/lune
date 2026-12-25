@@ -1,6 +1,6 @@
 //go:build !unix && !windows
 
-package mcp
+package filelock
 
 import (
 	"errors"
