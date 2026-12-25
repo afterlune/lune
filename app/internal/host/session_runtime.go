@@ -221,7 +221,6 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 		}
 		requiresRebind = true
 	}
-	hub := c.eventHub(sessionID)
 	reconcile := mode != openReadOnly && !requiresRebind
 	if reconcile {
 		if err := c.reconcileOwnedQueue(ctx, sessionID, true); err != nil {
@@ -232,7 +231,6 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 	closing := c.closed || c.closing
 	c.mu.RUnlock()
 	if closing {
-		c.removeEventHub(sessionID, hub)
 		return nil, errors.New("core is closed")
 	}
 	if mode == openAndDrain && !requiresRebind {
@@ -640,6 +638,12 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 	scheduled := false
 	for {
 		changed := hub.changeChannel()
+		if hub.isClosed() {
+			if _, err := r.core.sessionHeader(ctx, r.sessionID); err != nil {
+				return TurnResult{}, err
+			}
+			return TurnResult{}, errCoreClosed
+		}
 		// Read the error before the receipt: a failure published during the
 		// lookup wakes the next iteration after the commit is visible.
 		drainErr := hub.drainError()

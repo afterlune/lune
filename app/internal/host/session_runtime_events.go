@@ -74,6 +74,15 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 	go func() {
 		defer close(output)
 		defer unsubscribe()
+		send := func(event Event) bool {
+			select {
+			case output <- event:
+				return true
+			case <-hub.done:
+			case <-ctx.Done():
+			}
+			return false
+		}
 		cursor := afterCursor
 		replayCompleteSent := !includeReplayComplete
 		for {
@@ -83,39 +92,27 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 			changed := hub.changeChannel()
 			events, err := decodeEvents(r.core.events.RuntimeEventsAfter(ctx, r.sessionID, cursor, 200))
 			if err != nil {
-				select {
-				case output <- Event{Kind: EventRuntimeStreamFailed, SessionID: r.sessionID, Err: err.Error()}:
-				case <-ctx.Done():
-				}
+				send(Event{Kind: EventRuntimeStreamFailed, SessionID: r.sessionID, Err: err.Error()})
 				return
 			}
 			for _, event := range events {
-				select {
-				case output <- event:
-					cursor = event.Cursor
-				case <-ctx.Done():
+				if !send(event) {
 					return
 				}
+				cursor = event.Cursor
 			}
 			if len(events) == 200 {
 				continue
 			}
-			if hub.isClosed() {
-				return
-			}
 			if !replayCompleteSent {
-				select {
-				case output <- Event{Kind: EventRuntimeReplayComplete, SessionID: r.sessionID}:
-					replayCompleteSent = true
-				case <-ctx.Done():
+				if !send(Event{Kind: EventRuntimeReplayComplete, SessionID: r.sessionID}) {
 					return
 				}
+				replayCompleteSent = true
 			}
 			select {
 			case event := <-live:
-				select {
-				case output <- event:
-				case <-ctx.Done():
+				if !send(event) {
 					return
 				}
 			case <-changed:

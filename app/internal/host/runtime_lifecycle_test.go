@@ -566,3 +566,38 @@ func sessionLockTestConfig(workspace, stateDir string) Config {
 func toolPermissionRequestForTest() internaltool.PermissionRequest {
 	return internaltool.PermissionRequest{Tool: "test-tool"}
 }
+
+func TestSessionSubscriptionsEndOnCoreShutdown(t *testing.T) {
+	ctx := t.Context()
+	c, err := newTestCore(sessionLockTestConfig(t.TempDir(), t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntimeReadOnly(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := rt.subscribeEvents(ctx, 0, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event := <-events; event.Kind != EventRuntimeReplayComplete {
+		t.Fatal("missing replay boundary", event.Kind)
+	}
+	if err := c.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, ok := <-events:
+		if ok {
+			t.Fatal("unexpected event after shutdown")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown left a subscriber blocked")
+	}
+}

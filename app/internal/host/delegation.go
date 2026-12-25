@@ -264,7 +264,7 @@ func (c *Core) removeChildLinks(ctx context.Context, parent string, links map[st
 		if err := c.removeSessionData(ctx, link.SessionID); err != nil {
 			return err
 		}
-		if hub := c.removeEventHub(link.SessionID, nil); hub != nil {
+		if hub := c.removeEventHub(link.SessionID); hub != nil {
 			hub.close()
 		}
 	}

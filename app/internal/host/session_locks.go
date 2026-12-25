@@ -165,6 +165,9 @@ func (c *Core) closeSessionLocks() error {
 	c.mu.Lock()
 	var locks []sessionLeaseHandle
 	for _, o := range c.tasks.byID {
+		if o.hub != nil {
+			o.hub.close()
+		}
 		if o.lease != nil {
 			locks = append(locks, o.lease.lock)
 			o.lease = nil

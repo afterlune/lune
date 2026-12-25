@@ -15,7 +15,7 @@ type sessionEventHub struct {
 	changed  chan struct{}
 	live     map[uint64]eventSubscriber
 	nextID   uint64
-	closed   bool
+	done     chan struct{}
 	drainErr error
 	draft    AnswerDraft
 	text     strings.Builder
@@ -26,7 +26,7 @@ type eventSubscriber struct {
 }
 
 func newSessionEventHub() *sessionEventHub {
-	return &sessionEventHub{changed: make(chan struct{}), live: make(map[uint64]eventSubscriber)}
+	return &sessionEventHub{done: make(chan struct{}), changed: make(chan struct{}), live: make(map[uint64]eventSubscriber)}
 }
 
 func (h *sessionEventHub) subscribeLive() (<-chan Event, func()) {
@@ -47,7 +47,7 @@ func (h *sessionEventHub) changeChannel() <-chan struct{} {
 
 func (h *sessionEventHub) notifyDurable() {
 	h.mu.Lock()
-	if h.closed {
+	if h.isClosed() {
 		h.mu.Unlock()
 		return
 	}
@@ -61,7 +61,7 @@ func (h *sessionEventHub) setDrainError(err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.drainErr = err
-	if err != nil && !h.closed {
+	if err != nil && !h.isClosed() {
 		close(h.changed)
 		h.changed = make(chan struct{})
 	}
@@ -72,21 +72,28 @@ func (h *sessionEventHub) drainError() error {
 	return h.drainErr
 }
 
-func (h *sessionEventHub) isClosed() bool { h.mu.Lock(); defer h.mu.Unlock(); return h.closed }
+func (h *sessionEventHub) isClosed() bool {
+	select {
+	case <-h.done:
+		return true
+	default:
+		return false
+	}
+}
 
 func (h *sessionEventHub) close() {
 	h.mu.Lock()
-	if !h.closed {
-		h.closed = true
+	defer h.mu.Unlock()
+	if !h.isClosed() {
+		close(h.done)
 		close(h.changed)
 	}
-	h.mu.Unlock()
 }
 
 func (h *sessionEventHub) publishLive(event Event) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.closed {
+	if h.isClosed() {
 		return
 	}
 	if stream := event.Stream; stream != nil && (event.AgentID == "" || event.AgentID == "lead") && (stream.Purpose == "" || stream.Purpose == "main") && stream.RequestID != "" && event.ExecutionID != "" {
@@ -125,7 +132,11 @@ func (o *sessionOwner) eventHub() *sessionEventHub {
 func (c *Core) eventHub(id string) *sessionEventHub {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.tasks.ensure(id).eventHub()
+	hub := c.tasks.ensure(id).eventHub()
+	if c.closeDone != nil {
+		hub.close()
+	}
+	return hub
 }
 
 func (c *Core) existingEventHub(id string) *sessionEventHub {
@@ -137,11 +148,11 @@ func (c *Core) existingEventHub(id string) *sessionEventHub {
 	return nil
 }
 
-func (c *Core) removeEventHub(id string, expected *sessionEventHub) *sessionEventHub {
+func (c *Core) removeEventHub(id string) *sessionEventHub {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	o := c.tasks.byID[id]
-	if o == nil || expected != nil && expected != o.hub {
+	if o == nil {
 		return nil
 	}
 	hub := o.hub
