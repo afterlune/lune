@@ -41,6 +41,7 @@ func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Sessi
 		Delegating: a.delegating, ApplyReply: a.applyReply,
 		Restore: func(s *State) {
 			restoring = s.HasCalls()
+			s.markCommitted()
 			s.Execution = a.options.Execution
 			a.options.Logger.Info("agent execution", "execution_id", s.ExecutionID)
 			// The runtime intersects the persisted mode with the resumer’s limit.
@@ -49,9 +50,11 @@ func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Sessi
 			}
 		},
 		Model: func(ctx context.Context, cp Checkpoint) (StepResult, error) {
+			cp.State.markCommitted()
 			return a.requestModel(ctx, strconv.FormatUint(cp.Revision, 10), cp.State)
 		},
 		Tools: func(ctx context.Context, cp *Checkpoint, _ Checkpoints) (StepResult, error) {
+			cp.State.markCommitted()
 			if restoring {
 				restoring = false
 				return a.resumeBatch(ctx, cp.State)

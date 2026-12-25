@@ -42,6 +42,10 @@ func (cp Checkpoint[S]) WaitID() string { return fmt.Sprintf("%s:%d", cp.WaitOwn
 
 type Checkpoints[S State] struct {
 	Store Store
+	// Write optionally persists the typed snapshot before JSON encoding.
+	// It must enforce the same atomic revision and reply checks as Store,
+	// and LoadCheckpoint must reconstruct the complete JSON record.
+	Write func(context.Context, Record, Checkpoint[S], *ResumeInput) error
 	save  func(context.Context, *Checkpoint[S], *ResumeInput) error
 }
 
@@ -95,11 +99,16 @@ func (s Checkpoints[S]) commit(ctx context.Context, cp *Checkpoint[S], consume *
 	}
 	next := *cp
 	next.Revision++
-	payload, err := json.Marshal(next)
-	if err != nil {
-		return err
+	record := Record{PreviousExecutionID: cp.previous, RunID: run, ExecutionID: execution, Revision: next.Revision}
+	var err error
+	if s.Write != nil {
+		err = s.Write(ctx, record, next, consume)
+	} else {
+		record.Payload, err = json.Marshal(next)
+		if err == nil {
+			err = s.Store.SaveCheckpoint(ctx, record, consume)
+		}
 	}
-	err = s.Store.SaveCheckpoint(ctx, Record{PreviousExecutionID: cp.previous, RunID: run, ExecutionID: execution, Revision: next.Revision, Payload: payload}, consume)
 	if err == nil {
 		cp.previous = ""
 		cp.Revision = next.Revision
@@ -120,6 +129,8 @@ type Result[S State] struct {
 	Answer       string
 	BudgetReason string
 	Final        *S
+	// Revision identifies the committed checkpoint containing Final.
+	Revision uint64
 }
 
 const BudgetWait = "token_budget"
@@ -239,7 +250,7 @@ func (h Loop[S]) run(ctx context.Context, cp Checkpoint[S]) (Result[S], error) {
 			return Result[S]{Status: StatusFailed}, err
 		}
 		if cp.Completed {
-			r := Result[S]{Status: StatusCompleted, Final: &cp.State}
+			r := Result[S]{Status: StatusCompleted, Final: &cp.State, Revision: cp.Revision}
 			if h.Answer != nil {
 				r.Answer = h.Answer(cp.State)
 			}

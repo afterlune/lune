@@ -40,6 +40,10 @@ func checkChanged(result sql.Result, err error) error {
 }
 
 func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput) error {
+	return s.saveCheckpoint(ctx, cp, consume, nil)
+}
+
+func (s *Store) saveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput, d *storage.ConversationDelta) error {
 	if cp.RunID == "" || cp.ExecutionID == "" || cp.Revision == 0 || cp.Revision == 1 && cp.PreviousExecutionID != "" {
 		return storage.ErrCheckpointConflict
 	}
@@ -48,16 +52,23 @@ func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consu
 		return err
 	}
 	defer tx.Rollback()
-	if cp.Revision == 1 {
-		err = insertCheckpoint(ctx, tx, cp)
-	} else {
+	if d == nil {
 		if err = transformCheckpoint(ctx, tx, &cp, true); err != nil {
 			return err
 		}
+	}
+	if cp.Revision == 1 {
+		err = insertPackedCheckpoint(ctx, tx, cp)
+	} else {
 		err = checkChanged(tx.ExecContext(ctx, "UPDATE execution_checkpoints SET execution_id=?,revision=?,payload=? WHERE run_id=? AND execution_id=? AND revision=?", cp.ExecutionID, cp.Revision, []byte(cp.Payload), cp.RunID, cp.ExpectedExecutionID(), cp.Revision-1))
 	}
 	if err != nil {
 		return err
+	}
+	if d != nil {
+		if err = storeDelta(ctx, tx, cp, *d); err != nil {
+			return err
+		}
 	}
 	if consume != nil {
 		if consume.RunID != cp.RunID {
@@ -107,5 +118,9 @@ func insertCheckpoint(ctx context.Context, tx *sql.Tx, cp storage.Checkpoint) er
 	if err := transformCheckpoint(ctx, tx, &cp, true); err != nil {
 		return err
 	}
+	return insertPackedCheckpoint(ctx, tx, cp)
+}
+
+func insertPackedCheckpoint(ctx context.Context, tx *sql.Tx, cp storage.Checkpoint) error {
 	return checkChanged(tx.ExecContext(ctx, "INSERT INTO execution_checkpoints(run_id,execution_id,revision,payload) VALUES(?,?,1,?) ON CONFLICT DO NOTHING", cp.RunID, cp.ExecutionID, []byte(cp.Payload)))
 }

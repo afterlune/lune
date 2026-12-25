@@ -507,7 +507,7 @@ func (s *Store) query(ctx context.Context, statement string, args ...any) ([]Sna
 	}
 	for i := range snapshots {
 		v := &snapshots[i]
-		v.Data, err = sessionHistory(v.ID).unpack(ctx, tx, v.Data)
+		v.Data, err = sessionHistory(v.ID).expand(ctx, tx, v.Data, &v.Prefix)
 		if err != nil {
 			return nil, err
 		}

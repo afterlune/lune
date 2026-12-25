@@ -13,12 +13,14 @@ CASES = {
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
     "internal/host/model/cachewire": ["TraceProviderWireShapes"],
-    "internal/host/internal/agentloop": ["CacheTraceReportsBindingAndReasoningChanges",
+    "internal/host/internal/agentloop": ["ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
-    "extensions/rpc/rpcserver": ["DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
+    "extensions/rpc/rpcserver": ["WSSConcurrentConflictingQuestionAnswersChooseOne",
+                                 "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
     "tools": ["ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
+        "SQLiteTurnPromotesCheckpointTail", "SessionRuntimeWaitTurnReturnsPausedThenResumedResult",
         "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
         "StreamReadDurableBeforeModelCompletion", "CrashBeforeSecondToolApprovalReusesFirstCompletedTool",
         "ParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall",
@@ -40,7 +42,7 @@ def main():
     pattern = "^(" + "|".join(sorted(name for _, name in targets)) + ")$"
     flags = ["-run", pattern]
     if "--bench" in sys.argv:
-        flags += ["-bench", "^BenchmarkSessionViewRefresh$", "-benchtime=3x", "-benchmem"]
+        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites)$", "-benchtime=3x", "-benchmem"]
     command = ["go", "test", "-count=1", "-json", *flags,
                *["./app/" + pkg for pkg in CASES]]
     passed = set()

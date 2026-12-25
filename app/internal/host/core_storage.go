@@ -26,6 +26,7 @@ func (c *Core) decodeSession(ctx context.Context, snapshot storage.Snapshot) (Se
 	if saved.DataVersion != CurrentSessionDataVersion {
 		return Session{}, fmt.Errorf("session %q has unsupported data version %d (expected %d)", snapshot.ID, saved.DataVersion, CurrentSessionDataVersion)
 	}
+	saved.prefix = snapshot.Prefix
 	saved.ID, saved.Workspace, saved.UpdatedAt = snapshot.ID, snapshot.Workspace, snapshot.UpdatedAt
 	if len(saved.History) == 0 {
 		saved.History = json.RawMessage(`null`)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -194,6 +195,7 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 		}
 	}
 	taskOptions.Origins = saved.Origins
+	taskOptions.Prefix = saved.prefix
 	var transcript *publicmodel.ResponseInput
 	if len(saved.History) > 0 && string(saved.History) != "null" {
 		var decoded publicmodel.ResponseInput
@@ -210,6 +212,9 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 	taskOptions.ServerCompaction = providerConfig.ServerCompaction
 	taskOptions.ModelBinding = modelBinding(profile, providerConfig, taskOptions.Model)
 	taskOptions.ModelContextKey = modelruntime.ContextKey(profile.Provider, effectiveModel, providerConfig)
+	if hasSessionHistory(saved.ModelContext) && saved.ModelContextKey != taskOptions.ModelContextKey {
+		taskOptions.Prefix.Context = storage.HistoryPrefix{}
+	}
 	modelContext, err := workingContext(saved, taskOptions.ModelContextKey, transcript)
 	if err != nil {
 		return taskRunSetup{}, err

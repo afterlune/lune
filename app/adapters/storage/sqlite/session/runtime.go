@@ -542,24 +542,37 @@ func (s *Store) CompleteQueuedTurn(ctx context.Context, turn storage.TurnComplet
 			return 0, storage.ErrCheckpointConflict
 		}
 	}
-	if len(history) > 0 {
+	if turn.Conversation != nil || len(history) > 0 {
 		if len(agentContext) == 0 {
 			agentContext = json.RawMessage("null")
 		}
-		if len(modelContext) == 0 {
-			modelContext = json.RawMessage("null")
-		}
-		if bytes.Equal(history, modelContext) {
-			modelContext = json.RawMessage("null")
-			contextKey = ""
-		}
-		origins, err := json.Marshal(turn.Origins)
-		if err != nil {
-			return 0, err
-		}
-		history, origins, modelContext, err = packConversation(ctx, tx, sessionID, history, origins, modelContext)
-		if err != nil {
-			return 0, err
+		var origins []byte
+		if ref := turn.Conversation; ref != nil {
+			equal, err := promoteConversation(ctx, tx, *ref)
+			if err != nil {
+				return 0, err
+			}
+			history, origins, modelContext = json.RawMessage("[]"), []byte("[]"), json.RawMessage("[]")
+			if equal {
+				modelContext = json.RawMessage("null")
+				contextKey = ""
+			}
+		} else {
+			if len(modelContext) == 0 {
+				modelContext = json.RawMessage("null")
+			}
+			if bytes.Equal(history, modelContext) {
+				modelContext = json.RawMessage("null")
+				contextKey = ""
+			}
+			origins, err = json.Marshal(turn.Origins)
+			if err != nil {
+				return 0, err
+			}
+			history, origins, modelContext, err = packConversation(ctx, tx, sessionID, history, origins, modelContext)
+			if err != nil {
+				return 0, err
+			}
 		}
 		result, err := tx.ExecContext(ctx, updateConversationSQL, string(history), string(origins), string(modelContext), contextKey, string(agentContext), time.Now().UnixNano(), sessionID)
 		if err != nil {

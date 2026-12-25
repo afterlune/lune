@@ -1,7 +1,10 @@
 package storage
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+
 	"github.com/afterlune/lune"
 )
 
@@ -11,3 +14,28 @@ var ErrCheckpointConflict = lune.ErrCheckpointConflict
 type Checkpoint = lune.Record
 type CheckpointStore = lune.Store
 type ResumeInput = lune.ResumeInput
+
+// HistoryPrefix identifies a retained range. A session prefix carries its
+// digest. Later checkpoints are fenced by the expected execution and revision.
+type HistoryPrefix struct {
+	Count  int
+	Digest []byte
+}
+
+type ConversationPrefix struct{ Transcript, Context HistoryPrefix }
+
+// ConversationDelta replaces everything after each retained prefix. Origin
+// offsets are absolute and describe only newly appended transcript items.
+type ConversationDelta struct {
+	SessionID           string
+	Prefix              ConversationPrefix
+	Transcript, Context json.RawMessage
+	Origins             []Origin
+}
+
+// ConversationStore persists a compact checkpoint and its conversation in
+// the same transaction. A terminal turn may reference the committed revision.
+type ConversationStore interface {
+	SaveConversationCheckpoint(context.Context, Checkpoint, ConversationDelta, *ResumeInput) error
+	CheckpointIdentity(context.Context, string) (CheckpointRef, error)
+}

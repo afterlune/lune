@@ -451,3 +451,36 @@ func TestTransientAuthorizationFailureCanResume(t *testing.T) {
 		t.Fatalf("resume: %v %v", result, err)
 	}
 }
+
+func TestTypedCheckpointAcknowledgesOnlySuccessfulWrites(t *testing.T) {
+	ctx := t.Context()
+	store := &lune.Memory{}
+	var cp lune.Checkpoint[lune.Conversation]
+	cp.State.SessionID, cp.State.ExecutionID = "s", "e"
+	failure := errors.New("write failed")
+	attempts := 0
+	writer := lune.Checkpoints[lune.Conversation]{Store: store, Write: func(ctx context.Context, record lune.Record, next lune.Checkpoint[lune.Conversation], reply *lune.ResumeInput) error {
+		attempts++
+		if record.Revision != 1 || next.Revision != 1 || record.Payload != nil || record.RunID != "s" || record.ExecutionID != "e" || reply != nil {
+			t.Fatal("invalid typed write")
+		}
+		if attempts == 1 {
+			return failure
+		}
+		var err error
+		record.Payload, err = json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		return store.SaveCheckpoint(ctx, record, reply)
+	}}
+	if err := writer.Save(ctx, &cp); !errors.Is(err, failure) || cp.Revision != 0 {
+		t.Fatalf("failed write advanced revision: %d, %v", cp.Revision, err)
+	}
+	if err := writer.Save(ctx, &cp); err != nil || cp.Revision != 1 {
+		t.Fatalf("retry: %d, %v", cp.Revision, err)
+	}
+	if loaded, err := writer.Load(ctx, "s"); err != nil || loaded.Revision != 1 {
+		t.Fatalf("reload: %d, %v", loaded.Revision, err)
+	}
+}

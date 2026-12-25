@@ -295,3 +295,65 @@ func TestRecoveryProjectionRequiresMatchingReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSQLiteTurnPromotesCheckpointTail(t *testing.T) {
+	ctx := t.Context()
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostTextResponse("first"), hostTextResponse("second")}}
+	cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	db, err := sqlite.Open(ctx, cfg.StateDir, sqlite.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg.SessionStore, cfg.LeaseGuard = db.Session(), db
+	c, err := newTestCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	items := make([]publicmodel.InputItem, 300)
+	for i := range items {
+		items[i] = publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("previous")}
+	}
+	history, err := json.Marshal(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := c.CreateSession(ctx, history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fail if even the first full transcript page gets copied, or if the
+	// receipt is inserted before the completed checkpoint is consumed.
+	_, err = db.DB().Exec(`CREATE TRIGGER reject_prefix BEFORE INSERT ON history_pages
+ WHEN NEW.owner LIKE 't:c:%' AND NEW.start=0 BEGIN SELECT RAISE(ABORT,'copied prefix'); END;
+ CREATE TRIGGER reject_split BEFORE INSERT ON turn_results
+ WHEN NEW.status='completed' AND EXISTS(SELECT 1 FROM execution_checkpoints WHERE execution_id=NEW.execution_id)
+ BEGIN SELECT RAISE(ABORT,'split receipt'); END`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	for i := 1; i <= 2; i++ {
+		sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "next")}, StartIfIdle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := rt.WaitTurn(ctx, sub.ExecutionID)
+		if err != nil || result.Status != TaskCompleted {
+			t.Fatalf("turn %d: %v %v", i, result.Status, err)
+		}
+		got, err := c.GetSession(ctx, saved.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var full publicmodel.ResponseInput
+		if err := json.Unmarshal(got.History, &full); err != nil || len(full.Items) != len(items)+i*2 || len(got.Origins) != 2*i {
+			t.Fatalf("turn %d: items=%d origins=%d err=%v", i, len(full.Items), len(got.Origins), err)
+		}
+	}
+}

@@ -127,6 +127,7 @@ func (a *Agent) prepareHostContext(ctx context.Context, state State, mode string
 		if state.ContextAtTaskStart && state.ContextInsertIndex >= 0 && state.ContextInsertIndex <= index {
 			index = state.ContextInsertIndex
 		}
+		state.prefix.Context.Count = min(state.prefix.Context.Count, index)
 		state.History.Items = slices.Insert(state.History.Items, index, additions...)
 	}
 	state.HostContext = text

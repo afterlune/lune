@@ -16,16 +16,17 @@ type turnContext struct {
 	agent  *agentloop.Agent
 
 	checkpointReader
-	limiter     *lune.Limiter
-	lastState   *agentloop.State
-	requester   *UsageTrackingRequester
-	historyMu   sync.RWMutex
-	history     *model.ResponseInput // provider-specific model context
-	transcript  *model.ResponseInput
-	contextKey  string
-	sessionID   string
-	taskOptions agentloop.TaskOptions
-	modelName   string
+	limiter           *lune.Limiter
+	lastState         *agentloop.State
+	committedRevision uint64
+	requester         *UsageTrackingRequester
+	historyMu         sync.RWMutex
+	history           *model.ResponseInput // provider-specific model context
+	transcript        *model.ResponseInput
+	contextKey        string
+	sessionID         string
+	taskOptions       agentloop.TaskOptions
+	modelName         string
 }
 
 func (r *turnContext) SetSessionState(id string, transcript, modelContext *model.ResponseInput, contextKey string) {
@@ -33,6 +34,7 @@ func (r *turnContext) SetSessionState(id string, transcript, modelContext *model
 	defer r.historyMu.Unlock()
 	r.sessionID = id
 	r.lastState = nil
+	r.committedRevision = 0
 	if transcript == nil {
 		r.transcript = nil
 	} else {

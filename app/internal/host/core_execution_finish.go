@@ -13,6 +13,7 @@ import (
 
 // runOutcome is produced by execution and committed exclusively by its queue worker.
 type runOutcome struct {
+	conversation *storage.CheckpointRef
 	// Scope rejection must not consume a paused checkpoint or retain a
 	// synthetic input, even when an interrupt races admission.
 	rejected       bool
@@ -51,21 +52,14 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 	var approvals []ApprovalRequest
 	var externalWaits []ExternalWaitInfo
 	if paused {
-		durableApprovals, approvalErr := taskRuntime.PendingToolApprovals(ctx, sessionID)
-		if approvalErr != nil {
-			err = errors.Join(err, approvalErr)
-		} else if len(durableApprovals) > 0 {
-			approvals = make([]ApprovalRequest, 0, len(durableApprovals))
-			for _, item := range durableApprovals {
+		cp, readErr := taskRuntime.CheckpointForSession(ctx, sessionID)
+		if readErr != nil && !errors.Is(readErr, storage.ErrNotFound) {
+			err = errors.Join(err, readErr)
+		} else if readErr == nil {
+			for _, item := range checkpointApprovals(cp) {
 				approvals = append(approvals, approvalRequestFromPending(item))
 			}
-		}
-		durableWaits, waitErr := taskRuntime.PendingExternalWaits(ctx, sessionID)
-		if waitErr != nil {
-			err = errors.Join(err, waitErr)
-		} else if len(durableWaits) > 0 {
-			externalWaits = make([]ExternalWaitInfo, 0, len(durableWaits))
-			for _, item := range durableWaits {
+			for _, item := range checkpointWaits(cp) {
 				externalWaits = append(externalWaits, externalWaitInfoFromPending(item))
 			}
 		}
@@ -84,7 +78,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 		status = TaskPaused
 		err = ctx.Err()
 	}
-	if status != TaskCompleted && !errors.Is(err, errToolNotStarted) {
+	if status == TaskFailed && !errors.Is(err, errToolNotStarted) {
 		if pending, pendingErr := taskRuntime.HasPendingFor(sessionID, ctx); pendingErr == nil && pending {
 			status = TaskPaused
 		}
@@ -94,7 +88,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 		err = errors.Join(err, errors.New("agent task completed without a response"))
 	}
 	if final, ok := taskRuntime.LastState(); ok && (status == TaskCompleted || (status == TaskFailed && final.TaskError != "")) {
-		outcome, encodeErr := completedOutcome(final)
+		outcome, encodeErr := taskRuntime.completedOutcome(sessionID, final, taskRuntime.committedRevision)
 		if encodeErr != nil {
 			return failedRun(encodeErr)
 		}
@@ -107,6 +101,10 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 	if final, ok := taskRuntime.LastState(); ok {
 		outcome.extensions = final.Extensions
 		outcome.Origins = final.Origins
+	}
+	if status == TaskPaused {
+		// The checkpoint owns the conversation until a terminal receipt.
+		return outcome
 	}
 	transcript := taskRuntime.SessionHistory()
 	if transcript == nil {
@@ -125,9 +123,9 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 	return outcome
 }
 
-// completedOutcome encodes the same checkpoint for a live completion,
+// completedOutcome uses the same checkpoint for a live completion,
 // recovery after an interrupted commit, and shutdown.
-func completedOutcome(state agentloop.State) (runOutcome, error) {
+func (r checkpointReader) completedOutcome(session string, state agentloop.State, revision uint64) (runOutcome, error) {
 	status := TaskFailed
 	var response json.RawMessage
 
@@ -135,17 +133,24 @@ func completedOutcome(state agentloop.State) (runOutcome, error) {
 	if err != nil {
 		return runOutcome{}, fmt.Errorf("encode completed agent context: %w", err)
 	}
-	transcript := state.Transcript
-	if transcript.Items == nil && transcript.Text == nil {
-		transcript = state.History
-	}
-	history, err := json.Marshal(&transcript)
-	if err != nil {
-		return runOutcome{}, fmt.Errorf("encode completed transcript: %w", err)
-	}
-	modelContext, err := json.Marshal(&state.History)
-	if err != nil {
-		return runOutcome{}, fmt.Errorf("encode completed model context: %w", err)
+	var ref *storage.CheckpointRef
+	var history, modelContext json.RawMessage
+	if _, ok := r.Store.(storage.ConversationStore); ok && revision > 0 && len(state.Transcript.Items) > 0 && len(state.History.Items) > 0 {
+		ref = &storage.CheckpointRef{SessionID: session, RunID: state.RunID, ExecutionID: state.ExecutionID, Revision: revision}
+		state.Origins = nil
+	} else {
+		transcript := state.Transcript
+		if transcript.Items == nil && transcript.Text == nil {
+			transcript = state.History
+		}
+		history, err = json.Marshal(&transcript)
+		if err != nil {
+			return runOutcome{}, fmt.Errorf("encode completed transcript: %w", err)
+		}
+		modelContext, err = json.Marshal(&state.History)
+		if err != nil {
+			return runOutcome{}, fmt.Errorf("encode completed model context: %w", err)
+		}
 	}
 	if state.FinalResponse != nil && state.TaskError == "" {
 		response, err = json.Marshal(state.FinalResponse)
@@ -154,7 +159,7 @@ func completedOutcome(state agentloop.State) (runOutcome, error) {
 		}
 		status = TaskCompleted
 	}
-	outcome := runOutcome{Status: status, Response: response, History: history, Origins: state.Origins, ModelContext: modelContext, ContextKey: state.ModelContextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
+	outcome := runOutcome{Status: status, conversation: ref, Response: response, History: history, Origins: state.Origins, ModelContext: modelContext, ContextKey: state.ModelContextKey, AgentContext: agentContext, ModelFailure: state.ModelFailure}
 	if state.TaskError != "" {
 		outcome.Err = errors.New(state.TaskError)
 	}

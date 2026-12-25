@@ -121,13 +121,14 @@ func (o historyOwner) packFields(ctx context.Context, tx *sql.Tx, fields map[str
 	return changes, nil
 }
 
+type page struct {
+	digest   []byte
+	lastUser int
+}
+
 func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMessage, spans []storage.Origin) error {
 	// Read the small manifest once. Unchanged pages require no write or
 	// message decoding, including turns that span many full pages.
-	type page struct {
-		digest   []byte
-		lastUser int
-	}
 	pages := map[int]page{}
 	if len(items) > 0 {
 		rows, err := tx.QueryContext(ctx, "SELECT start,digest,last_user FROM history_pages WHERE owner=?", key)
@@ -147,15 +148,18 @@ func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMes
 			return err
 		}
 	}
-	previous := make([]byte, sha256.Size)
-	lastUser := -1
-	var lastOrigin storage.Origin
-	for start := 0; start < len(items); start += pageItems {
-		end := min(start+pageItems, len(items))
+	return writeTail(ctx, tx, key, items, spans, 0, pageBoundary{digest: make([]byte, sha256.Size), lastUser: -1}, pages)
+}
+
+func writeTail(ctx context.Context, tx *sql.Tx, key string, items []json.RawMessage, spans []storage.Origin, offset int, prev pageBoundary, pages map[int]page) error {
+	previous, lastUser, lastOrigin := prev.digest, prev.lastUser, prev.lastOrigin
+	total := offset + len(items)
+	for start := offset; start < total; start += pageItems {
+		end := min(start+pageItems, total)
 		var pageOrigins []storage.Origin
 		for len(spans) > 0 && spans[0].Start < end {
 			span := spans[0]
-			if span.Start < lastOrigin.Start+lastOrigin.Count || span.Start < start || span.Count <= 0 || span.Start > len(items)-span.Count {
+			if span.Start < lastOrigin.Start+lastOrigin.Count || span.Start < start || span.Count <= 0 || span.Start > total-span.Count {
 				return errors.New("invalid transcript origin")
 			}
 			lastOrigin = span
@@ -166,7 +170,7 @@ func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMes
 		if err != nil {
 			return err
 		}
-		body := joinItems(items[start:end])
+		body := joinItems(items[start-offset : end-offset])
 		block := sha256.Sum256(body)
 		digest := pageDigest(previous, block[:], origins)
 		old, exists := pages[start]
@@ -177,7 +181,7 @@ func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMes
 		}
 		for i := end - 1; i >= start && key[0] == 't'; i-- {
 			var msg struct{ Type, Role string }
-			if json.Unmarshal(items[i], &msg) == nil && msg.Type == "message" && msg.Role == "user" {
+			if json.Unmarshal(items[i-offset], &msg) == nil && msg.Type == "message" && msg.Role == "user" {
 				lastUser = i
 				break
 			}
@@ -202,13 +206,21 @@ func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMes
 	if len(spans) != 0 {
 		return errors.New("origin outside transcript")
 	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM history_pages WHERE owner=? AND start>=?", key, len(items))
+	if pages == nil { // writeSuffix already removed the replaced range.
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "DELETE FROM history_pages WHERE owner=? AND start>=?", key, total)
 	return err
 }
 
-func readPages(ctx context.Context, tx *sql.Tx, key string, start int) (json.RawMessage, []storage.Origin, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT p.start,p.end_pos,b.body,p.origins FROM history_pages p JOIN history_blocks b ON b.id=p.block
- WHERE p.owner=? AND p.start>=? ORDER BY p.start`, key, start)
+func readPages(ctx context.Context, tx *sql.Tx, source pageSource, start int, ref *storage.HistoryPrefix) (json.RawMessage, []storage.Origin, error) {
+	const selectPages = `SELECT p.start,p.end_pos,b.body,p.origins,p.digest FROM history_pages p JOIN history_blocks b ON b.id=p.block WHERE p.owner=? AND p.start>=?`
+	query, args := selectPages, []any{source.owner, start}
+	if start < source.cut {
+		query += " UNION ALL " + selectPages + " AND p.start<?"
+		args = append(args, source.base, start, source.cut)
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY 1", args...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -217,8 +229,8 @@ func readPages(ctx context.Context, tx *sql.Tx, key string, start int) (json.Raw
 	var origins []storage.Origin
 	for rows.Next() {
 		var offset, end int
-		var body, raw []byte
-		if err = rows.Scan(&offset, &end, &body, &raw); err != nil {
+		var body, raw, digest []byte
+		if err = rows.Scan(&offset, &end, &body, &raw, &digest); err != nil {
 			return nil, nil, err
 		}
 		if offset != start {
@@ -235,6 +247,10 @@ func readPages(ctx context.Context, tx *sql.Tx, key string, start int) (json.Raw
 			return nil, nil, err
 		}
 		origins = append(origins, page...)
+		if ref != nil {
+			ref.Count = end
+			ref.Digest = digest
+		}
 		start = end
 	}
 	if err = rows.Err(); err != nil {
@@ -248,13 +264,44 @@ func readPages(ctx context.Context, tx *sql.Tx, key string, start int) (json.Raw
 }
 
 func (o historyOwner) unpack(ctx context.Context, tx *sql.Tx, raw []byte) ([]byte, error) {
+	return o.expand(ctx, tx, raw, nil)
+}
+func (o historyOwner) expand(ctx context.Context, tx *sql.Tx, raw []byte, base *storage.ConversationPrefix) ([]byte, error) {
 	changes := map[string]json.RawMessage{}
 	for _, field := range []string{o.transcript, o.context} {
 		key := "m:" + o.key
 		if field == o.transcript {
 			key = "t:" + o.key
 		}
-		b, spans, err := readPages(ctx, tx, key, 0)
+		var ref *storage.HistoryPrefix
+		if base != nil {
+			ref = &base.Context
+			if field == o.transcript {
+				ref = &base.Transcript
+			}
+		}
+		if field == storage.FieldModelContext {
+			var header struct {
+				ModelContext json.RawMessage `json:"model_context"`
+			}
+			if err := json.Unmarshal(raw, &header); err != nil {
+				return nil, err
+			}
+			if len(header.ModelContext) == 0 || string(header.ModelContext) == "null" {
+				if ref != nil {
+					err := tx.QueryRowContext(ctx, "SELECT end_pos,digest FROM history_pages WHERE owner=? ORDER BY start DESC LIMIT 1", key).Scan(&ref.Count, &ref.Digest)
+					if err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return nil, err
+					}
+				}
+				continue
+			}
+		}
+		source, err := resolvePages(ctx, tx, key)
+		if err != nil {
+			return nil, err
+		}
+		b, spans, err := readPages(ctx, tx, source, 0, ref)
 		if err != nil {
 			return nil, err
 		}

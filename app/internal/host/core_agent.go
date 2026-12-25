@@ -114,6 +114,7 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 		checkpointReader: c.checkpoints, limiter: c.callbackLimiter, logger: c.logger,
 		agent: agent, requester: requester, modelName: setup.effectiveModel,
 	}
+	runtime.Checkpoints = agentloop.SessionCheckpoints(runtime.Checkpoints, setup.saved.ID)
 	runtime.SetSessionState(setup.saved.ID, setup.transcript, setup.modelContext, setup.taskOptions.ModelContextKey)
 	return runtime, nil
 }

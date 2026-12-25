@@ -91,6 +91,7 @@ func (c *Core) commitQueuedTurn(ctx context.Context, queued storage.QueuedTurn, 
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: queued.SessionID, TaskID: taskID, QueueID: queued.QueueID, ExecutionID: queued.ExecutionID, Status: status, Err: errorString(outcome.Err), ModelFailure: outcome.ModelFailure}
 	turn := storage.TurnCompletion{
+		Conversation: outcome.conversation,
 		SessionID:    queued.SessionID,
 		QueueID:      queued.QueueID,
 		ExecutionID:  queued.ExecutionID,
@@ -132,6 +133,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 	if err != nil {
 		return err
 	}
+	outcome.conversation = nil
 	outcome.Origins = saved.Origins
 	var conversation agentloop.ConversationState
 	if len(saved.AgentContext) != 0 {

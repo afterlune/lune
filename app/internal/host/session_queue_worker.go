@@ -200,6 +200,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		// Cancellation either interrupts this attempt before its outcome is
 		// frozen, or observes its durable receipt and any queued continuation.
 		entry.transition.Lock()
+		hasSnapshot := outcome.Status == TaskPaused || outcome.conversation != nil || len(outcome.History) != 0
 		interrupted := c.beginTaskFinish(queued.ExecutionID)
 		if interrupted && !outcome.rejected {
 			outcome.Status = TaskCancelled
@@ -212,9 +213,9 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		var persistErr error
 		cleanupErr := outcome.cleanupErr
 		committed := false
-		if preserve && !interrupted && (len(outcome.History) == 0 || outcome.Status == TaskPaused) {
+		if preserve && !interrupted && (!hasSnapshot || outcome.Status == TaskPaused) {
 			committed, persistErr = c.preserveStoppedTurn(ctx, queued, &outcome)
-		} else if closing && !preserve && len(outcome.History) == 0 {
+		} else if closing && !preserve && !hasSnapshot {
 			persistErr = c.queue.store.SetQueuedTurnStatus(ctx, sessionID, queued.QueueID, storage.QueuedTurnQueued)
 		} else {
 			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -298,7 +299,7 @@ func (c *Core) preserveStoppedTurn(ctx context.Context, queued storage.QueuedTur
 		return false, storage.ErrCheckpointConflict
 	}
 	if cp.Completed {
-		*outcome, err = completedOutcome(cp.State)
+		*outcome, err = c.checkpoints.completedOutcome(queued.SessionID, cp.State, cp.Revision)
 		if err != nil {
 			return false, err
 		}

@@ -51,14 +51,13 @@ func (r *turnContext) finish(ctx context.Context, result agentloop.Result, runEr
 	if result.Final != nil {
 		state := *result.Final
 		r.lastState = &state
+		r.committedRevision = result.Revision
 	}
 	if result.Status == agentloop.StatusCompleted {
 		if result.Final == nil {
 			return nil, errors.Join(runErr, errors.New("agent completed without a final state"))
 		}
 		state := result.Final
-		// The committed checkpoint is the conversation snapshot. The queue
-		// encodes it once for both live completion and takeover.
 		response := state.FinalResponse
 		if response == nil {
 			if state.TaskError != "" {

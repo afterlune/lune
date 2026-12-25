@@ -56,6 +56,9 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 		return a.failTask(state, err)
 	}
 	state.History = modelruntime.PruneHistoryBeforeLatestCompaction(*model.NewResponseInputItems(history...))
+	if len(state.History.Items) != len(history) {
+		state.prefix.Context.Count = 0
+	}
 	start := len(state.Transcript.Items)
 	state.Transcript, err = appendTranscriptOutput(state.Transcript, response.Output)
 	if err != nil {

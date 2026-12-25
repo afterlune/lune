@@ -8,7 +8,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func initialState(history, transcript, input *model.ResponseInput) (State, error) {
+func initialState(history, transcript, input *model.ResponseInput, prefix storage.ConversationPrefix) (State, error) {
 	if input == nil {
 		return State{}, errors.New("input is nil")
 	}
@@ -31,12 +31,16 @@ func initialState(history, transcript, input *model.ResponseInput) (State, error
 	// A transcript can seed model context after a profile switch.
 	for i, item := range previous {
 		if out, ok := item.(model.InputFunctionCallOutput); ok && out.Status == model.ToolCallSkipped {
+			if i < prefix.Context.Count {
+				prefix.Context = storage.HistoryPrefix{}
+			}
 			out.Status = ""
 			previous[i] = out
 		}
 	}
 	transcriptItems = append(transcriptItems, items...)
 	return State{
+		prefix: prefix,
 		ContextState: ContextState{History: *model.NewResponseInputItems(previous...),
 			Transcript: *model.NewResponseInputItems(transcriptItems...)},
 	}, nil

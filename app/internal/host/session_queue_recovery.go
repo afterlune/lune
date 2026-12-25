@@ -254,7 +254,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 	if found && cp.Completed {
 		for _, item := range queued {
 			if item.ExecutionID == cp.State.ExecutionID {
-				outcome, err := completedOutcome(cp.State)
+				outcome, err := c.checkpoints.completedOutcome(sessionID, cp.State, cp.Revision)
 				if err != nil {
 					return err
 				}

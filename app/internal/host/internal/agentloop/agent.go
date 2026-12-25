@@ -62,7 +62,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	if taskOptions.MaxToolRounds < 0 {
 		return Result{Status: StatusFailed}, errors.New("MaxToolRounds must not be negative")
 	}
-	state, err := initialState(history, transcript, input)
+	state, err := initialState(history, transcript, input, taskOptions.Prefix)
 	if err != nil {
 		return Result{Status: StatusFailed}, err
 	}

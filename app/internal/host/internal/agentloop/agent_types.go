@@ -149,6 +149,7 @@ type ContextCompactionEvent struct {
 // State is the resumable state for one agent task. Its clone and checkpoint
 // codecs preserve typed and unknown multimodal input items.
 type State struct {
+	prefix       storage.ConversationPrefix
 	ModelFailure *model.Failure `json:"model_failure,omitempty"`
 	RunID        string         `json:"run_id,omitempty"`
 	// InvocationScope follows copied receipts when a paused turn is forked.
@@ -211,7 +212,7 @@ type ExternalWaitState struct {
 }
 
 type ContextState struct {
-	Origins                  []storage.Origin          `json:"origins,omitempty"`
+	Origins                  []storage.Origin          `json:"origins"`
 	ProjectInstructionsReady bool                      `json:"project_instructions_ready,omitempty"`
 	ProjectInstructions      []ProjectInstruction      `json:"project_instructions,omitempty"`
 	ContextWindow            int64                     `json:"context_window,omitempty"`
@@ -232,6 +233,7 @@ type ContextState struct {
 
 // TaskOptions configures one user task. A zero tool-round limit is unlimited.
 type TaskOptions struct {
+	Prefix          storage.ConversationPrefix
 	Origins         []storage.Origin
 	ModelBinding    string
 	ModelContextKey string

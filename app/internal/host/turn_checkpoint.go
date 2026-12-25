@@ -144,7 +144,15 @@ func (r checkpointReader) CheckpointForSession(ctx context.Context, sessionID st
 // carried through cleanup so a newer checkpoint can never be deleted.
 func (c *Core) cleanupTerminalRun(ctx context.Context, sessionID, expected string) error {
 	r := c.checkpoints
-	cp, err := r.Store.LoadCheckpoint(ctx, r.CheckpointID(sessionID))
+	var cp storage.CheckpointRef
+	var err error
+	if db, ok := r.Store.(storage.ConversationStore); ok {
+		cp, err = db.CheckpointIdentity(ctx, r.CheckpointID(sessionID))
+	} else {
+		var row storage.Checkpoint
+		row, err = r.Store.LoadCheckpoint(ctx, r.CheckpointID(sessionID))
+		cp = storage.CheckpointRef{SessionID: sessionID, RunID: row.RunID, ExecutionID: row.ExecutionID, Revision: row.Revision}
+	}
 	if errors.Is(err, storage.ErrNotFound) {
 		return c.cleanupTerminalChildren(ctx, sessionID)
 	}

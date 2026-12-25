@@ -36,6 +36,7 @@ const (
 
 // Snapshot is the persisted state for one workspace session.
 type Snapshot struct {
+	Prefix    ConversationPrefix `json:"-"`
 	ID        string
 	Workspace string
 	UpdatedAt time.Time
@@ -112,6 +113,8 @@ var ErrDocumentConflict = errors.New("completion document changed")
 // TurnCompletion commits the result, conversation, queue removal and event
 // together with release of this execution's receipts and budget.
 type TurnCompletion struct {
+	// Conversation promotes an exact completed checkpoint in place of inline histories.
+	Conversation *CheckpointRef
 	// Only a discard with no queue entry may use a checkpoint identity instead.
 	RunID                           string
 	Revision                        uint64
@@ -135,6 +138,11 @@ func IsTerminal(status string) bool {
 }
 
 func (turn TurnCompletion) Validate() error {
+	if ref := turn.Conversation; ref != nil {
+		if !ref.Valid() || turn.SessionID != ref.SessionID || turn.ExecutionID != ref.ExecutionID || ref.RunID != SessionRunID(turn.SessionID) || turn.QueueID == "" || len(turn.History)+len(turn.ModelContext)+len(turn.Origins) != 0 {
+			return errors.New("invalid terminal conversation reference")
+		}
+	}
 	if turn.QueueID == "" {
 		if turn.Status != "discarded" || turn.RunID == "" || turn.Revision == 0 {
 			return errors.New("missing queue or discard checkpoint identity")

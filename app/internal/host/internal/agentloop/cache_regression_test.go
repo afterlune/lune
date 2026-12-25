@@ -10,6 +10,7 @@ import (
 	"github.com/afterlune/lune"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -146,7 +147,7 @@ func TestHostSnapshotsAppendOnModeAndProjectChanges(t *testing.T) {
 	registry, _ := tool.NewRegistry()
 	defer registry.Close()
 	agent, _ := NewWithOptions(&scriptedRequester{}, registry, AgentOptions{})
-	state, _ := initialState(nil, nil, model.NewResponseInputText("request"))
+	state, _ := initialState(nil, nil, model.NewResponseInputText("request"), storage.ConversationPrefix{})
 	state.ContextAtTaskStart = true
 	var err error
 	state, _, err = agent.prepareHostContext(context.Background(), state, "read-only", nil)

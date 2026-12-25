@@ -1075,6 +1075,9 @@ func (s *SessionStore) InjectQueuedTurn(_ context.Context, parent, child storage
 }
 
 func (s *SessionStore) CompleteQueuedTurn(ctx context.Context, turn storage.TurnCompletion) (int64, error) {
+	if turn.Conversation != nil {
+		return 0, storage.ErrCheckpointConflict
+	}
 	if err := turn.Validate(); err != nil {
 		return 0, err
 	}

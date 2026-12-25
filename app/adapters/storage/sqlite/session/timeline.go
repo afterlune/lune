@@ -18,7 +18,7 @@ func timelineToken(id string, n int, digest []byte) string {
 
 // Verify a complete prior view from the last block of its prefix. This also
 // works across reconnects and when a checkpoint becomes a committed turn.
-func verifiedPrefix(ctx context.Context, tx *sql.Tx, id, key, token string, total int) (int, error) {
+func verifiedPrefix(ctx context.Context, tx *sql.Tx, id string, source pageSource, token string, total int) (int, error) {
 	count, _, _ := strings.Cut(token, ".")
 	n, err := strconv.Atoi(count)
 	if err != nil || n <= 0 || n > total {
@@ -28,7 +28,7 @@ func verifiedPrefix(ctx context.Context, tx *sql.Tx, id, key, token string, tota
 	var digest, parent, body, spans []byte
 	var end int
 	err = tx.QueryRowContext(ctx, `SELECT p.end_pos,p.digest,p.parent,b.body,p.origins
- FROM history_pages p JOIN history_blocks b ON p.block=b.id WHERE p.owner=? AND p.start=?`, key, start).Scan(&end, &digest, &parent, &body, &spans)
+ FROM history_pages p JOIN history_blocks b ON p.block=b.id WHERE p.owner=? AND p.start=?`, source.at(start), start).Scan(&end, &digest, &parent, &body, &spans)
 	if err != nil {
 		return 0, err
 	}
@@ -64,9 +64,13 @@ func verifiedPrefix(ctx context.Context, tx *sql.Tx, id, key, token string, tota
 
 func readTimeline(ctx context.Context, tx *sql.Tx, id string, o historyOwner, q storage.ViewQuery) (*storage.TimelineSlice, error) {
 	key := "t:" + o.key
+	source, err := resolvePages(ctx, tx, key)
+	if err != nil {
+		return nil, err
+	}
 	var total int
 	var digest, tail []byte
-	err := tx.QueryRowContext(ctx, "SELECT end_pos,digest,last_origin FROM history_pages WHERE owner=? ORDER BY start DESC LIMIT 1", key).Scan(&total, &digest, &tail)
+	err = tx.QueryRowContext(ctx, "SELECT end_pos,digest,last_origin FROM history_pages WHERE owner=? ORDER BY start DESC LIMIT 1", key).Scan(&total, &digest, &tail)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -81,7 +85,7 @@ func readTimeline(ctx context.Context, tx *sql.Tx, id string, o historyOwner, q 
 		v.Start = total
 		return v, nil
 	}
-	n, err := verifiedPrefix(ctx, tx, id, key, q.Since, total)
+	n, err := verifiedPrefix(ctx, tx, id, source, q.Since, total)
 	if err != nil {
 		return nil, err
 	}
@@ -97,12 +101,12 @@ func readTimeline(ctx context.Context, tx *sql.Tx, id string, o historyOwner, q 
 	block := n / pageItems * pageItems
 	var last int
 	if block > 0 {
-		if err = tx.QueryRowContext(ctx, "SELECT last_user FROM history_pages WHERE owner=? AND start=?", key, block-pageItems).Scan(&last); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT last_user FROM history_pages WHERE owner=? AND start=?", source.at(block-pageItems), block-pageItems).Scan(&last); err != nil {
 			return nil, err
 		}
 	}
 	read := func(from int) error {
-		data, spans, err := readPages(ctx, tx, key, from)
+		data, spans, err := readPages(ctx, tx, source, from, nil)
 		if err != nil {
 			return err
 		}
@@ -135,7 +139,7 @@ func readTimeline(ctx context.Context, tx *sql.Tx, id string, o historyOwner, q 
 	}
 	if block > 0 {
 		var carry storage.Origin
-		if err = tx.QueryRowContext(ctx, "SELECT last_origin FROM history_pages WHERE owner=? AND start=?", key, block-pageItems).Scan(&tail); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT last_origin FROM history_pages WHERE owner=? AND start=?", source.at(block-pageItems), block-pageItems).Scan(&tail); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(tail, &carry); err != nil {

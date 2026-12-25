@@ -352,6 +352,7 @@ func (a *Agent) applyCompactionResult(ctx context.Context, state State, request 
 	if mode != "local" {
 		result.Items = append(missingHostMessages(state.History.Items, result.Items), result.Items...)
 	}
+	state.prefix.Context.Count = 0
 	state.History = *model.NewResponseInputItems(result.Items...)
 	if state.AppendOnlyTools {
 		a.ensureToolAdditions(ctx, &state, a.permissionMode(state))
