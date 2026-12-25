@@ -20,25 +20,28 @@ class Model(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
+    def output(self, request):
+        return {"type": "message", "role": "assistant", "content": [
+            {"type": "output_text", "text": REPLY},
+        ]}
+
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.requests.append(request)
         response = {
             "id": f"response-{len(self.requests)}",
             "status": "completed",
-            "output": [{"type": "message", "role": "assistant", "content": [
-                {"type": "output_text", "text": REPLY},
-            ]}],
+            "output": [self.output(request)],
             "usage": {"input_tokens": 4, "output_tokens": 4},
         }
         self.send_response(200)
         if request.get("stream"):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            for event in (
-                {"type": "response.output_text.delta", "delta": REPLY},
-                {"type": "response.completed", "response": response},
-            ):
+            events = [{"type": "response.completed", "response": response}]
+            if response["output"][0]["type"] == "message":
+                events.insert(0, {"type": "response.output_text.delta", "delta": REPLY})
+            for event in events:
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
         else:

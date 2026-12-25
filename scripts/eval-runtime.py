@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the deterministic offline workload, including the scripted host providers."""
+import argparse
 import json
 import pathlib
 import re
@@ -9,7 +10,8 @@ import tempfile
 
 CASES = {
     "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
-    "extensions/commands": ["DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
+    "extensions/commands": ["CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
+                            "DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
     "extensions/commands/worker": ["TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
     "internal/bootstrap": ["ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure",
@@ -19,19 +21,20 @@ CASES = {
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
     "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits"],
-    "internal/host/internal/agentloop": ["BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
+    "internal/host/internal/contextengine": ["FitOutput"],
+    "internal/host/internal/agentloop": ["MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["DesktopSessionActions", "WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
-    "internal/taskdiff": ["Fold", "Limits"],
+    "internal/taskdiff": ["Fold", "Limits", "VerifiedRestore"],
     "internal/tui": ["TaskDiffViewer"],
     "internal/cli": ["TaskDiffCLI"],
-    "tools": ["ConfirmedWorkspaceWrites", "BatchFileEdits", "DefaultFileReceipts", "FileObservationRequiresCompleteText",
+    "tools": ["DirectCommandObservation", "ConfirmedWorkspaceWrites", "BatchFileEdits", "DefaultFileReceipts", "FileObservationRequiresCompleteText",
               "StaleFileApproval", "ConditionalFilePublish", "ConcurrentFilePublish", "EditLargeFileMatchesAcrossReadChunks",
               "ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "FileObservationRestart", "PrivateReceiptWireIsolation",
+        "UnacknowledgedInputRequiresRecovery", "FileObservationRestart", "PrivateReceiptWireIsolation",
         "SessionIsolation", "RecoveryFailureReleasesSynchronousWaiter", "SessionSubscriptionsEndOnCoreShutdown", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
         "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",
@@ -53,18 +56,28 @@ CASES = {
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bench", action="store_true", help="check allocation and scaling budgets")
+    parser.add_argument("--interaction", action="store_true", help="require Linux terminal recovery, isolated worktrees and real tmux TUI")
+    args = parser.parse_args()
+    root = pathlib.Path(__file__).resolve().parents[1]
+    if args.interaction:
+        if sys.platform != "linux":
+            parser.error("--interaction requires Linux with Bubblewrap and tmux")
+        CASES["tools"].append("InteractiveTerminalRecovery")
+        CASES["internal/app"].append("IsolatedCheckout")
     targets = {("github.com/afterlune/lune/app/" + pkg, "Test" + test)
                for pkg, names in CASES.items() for test in names}
     pattern = "^(" + "|".join(sorted(name for _, name in targets)) + ")$"
     flags = ["-run", pattern]
-    if "--bench" in sys.argv:
+    if args.bench:
         flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites|TurnRecovery|CompactedSession|ContextCompaction|BatchEdit|RegistryDefinitions|BuiltinFileTools)$", "-benchtime=3x", "-benchmem"]
     command = ["go", "test", "-count=1", "-json", *flags,
                *["./app/" + pkg for pkg in CASES]]
     passed = set()
     metrics = {}
     durations = []
-    with subprocess.Popen(command, cwd=pathlib.Path(__file__).resolve().parents[1],
+    with subprocess.Popen(command, cwd=root,
                           text=True, stdout=subprocess.PIPE) as proc:
         for line in proc.stdout:
             event = json.loads(line)
@@ -83,7 +96,7 @@ def main():
                 metrics[name] = row
                 print(json.dumps({"benchmark": name, **row}))
     regressions = []
-    if "--bench" in sys.argv:
+    if args.bench:
         for size in [5, 20]:
             key = f"BenchmarkBatchEdit/{size}"
             if metrics.get(key, {}).get("B/op", float("inf")) > 4_000_000:
@@ -100,7 +113,7 @@ def main():
         report = pathlib.Path(tmp) / "offline.json"
         subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run",
                         "--out", str(report)], check=True, stdout=subprocess.DEVNULL,
-                       cwd=pathlib.Path(__file__).resolve().parents[1])
+                       cwd=root)
         for task in json.loads(report.read_text())["cases"]:
             print(json.dumps({"task": task["id"], "status": task["status"],
                               "millis": task["durationMillis"], "requests": task["requestCount"],
@@ -108,6 +121,11 @@ def main():
                               "estimated_input": task.get("estimatedInput"),
                               "tokens": task["usage"]["total"] if task["measured"] else None,
                               "cached": task["usage"]["cached"] if task["measured"] else None}))
+        if args.interaction:
+            binary = pathlib.Path(tmp) / "lune"
+            for name, package in [("lune", "./app/cmd"), ("lune-sandbox", "./app/extensions/sandbox/cmd/lune-sandbox")]:
+                subprocess.run(["go", "build", "-o", str(binary.with_name(name)), package], cwd=root, check=True)
+            subprocess.run([sys.executable, "scripts/eval-tui.py", str(binary)], cwd=root, check=True, timeout=120)
     print(json.dumps({"passed": len(passed), "total": len(targets),
                       "case_seconds": round(sum(durations), 3), "benchmarks": len(metrics),
                       "allocation_regressions": regressions,

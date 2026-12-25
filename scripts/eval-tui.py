@@ -1,0 +1,149 @@
+"""Run the Linux TUI with its real service and an offline Responses fixture."""
+import http.server
+import json
+import os
+from pathlib import Path
+import pty
+import runpy
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+fixture = runpy.run_path(str(Path(__file__).with_name("smoke-lune.py")))
+Base, reply = fixture["Model"], fixture["REPLY"]
+
+
+class Model(Base):
+    def output(self, request):
+        step = len(self.requests)
+        if step == 1:
+            name, args = "command", {"command": "true"}
+        elif step == 2:
+            name, args = "command", {"command": "exit 7"}
+        elif step == 3:
+            name, args = "command", {"tty": True, "command": 'printf "value> "; read a; echo "received:$a"'}
+        elif step == 4:
+            name, args = "select_tool_category", {"category": "command"}
+        elif step == 5:
+            page = result(request, 3)
+            name, args = "command_input", {"command_id": page["command"]["id"],
+                                          "revision": page["screen"]["revision"], "text": "cobalt\r"}
+        elif step == 7:
+            name, args = "edit_file", {"path": "note.txt", "edits": [{"old_text": "previous", "new_text": "changed"}]}
+        else:
+            return super().output(request)
+        return {"type": "function_call", "call_id": f"tool-{step}", "name": name, "arguments": json.dumps(args)}
+
+
+def result(request, number):
+    item = next(i for i in request["input"] if i.get("type") == "function_call_output" and i["call_id"] == f"tool-{number}")
+    return json.loads(item["output"])
+
+
+def exercise(binary, root, server):
+    settings = root / ".lune"
+    settings.mkdir()
+    project = root / "workspace"
+    project.mkdir()
+    note = project / "note.txt"
+    note.write_bytes(b"previous\r\n")
+    config = {"models": {
+        "providers": {"mock": {"protocol": "responses", "baseURL": f"http://127.0.0.1:{server.server_port}"}},
+        "profiles": {k: {"provider": "mock", "model": k} for k in ("fixture", "alternate")},
+        "defaultProfile": "fixture",
+    }, "extensions": {}, "runtime": {}}
+    (settings / "config.json").write_text(json.dumps(config))
+    env = {"HOME": str(root), "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "TERM": "xterm-256color"}
+
+    def tmux(*args, check=True):
+        return subprocess.run(["tmux", "-S", str(root / "tmux"), "-f", "/dev/null", *args],
+                              env=env, cwd=project, timeout=5, capture_output=True, text=True, check=check).stdout
+
+    def wait(condition):
+        for _ in range(100):
+            if condition():
+                return
+            time.sleep(.1)
+        raise RuntimeError("UI state was not reached: " + tmux("capture-pane", "-p", check=False)[:1500])
+
+    def visible(value):
+        wait(lambda: value in tmux("capture-pane", "-p"))
+
+    def send(text):
+        tmux("send-keys", "-l", text)
+        tmux("send-keys", "Enter")
+
+    with subprocess.Popen([binary, "__local-service"], cwd=project, env=env) as service:
+        try:
+            wait(lambda: (settings / "local" / "service.sock").exists())
+            tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui")
+            visible("fixture")
+            send("verify first session")
+            visible("1. Allow once")
+            tmux("send-keys", "1")
+            visible(reply)
+            final = Model.requests[-1]
+            if result(final, 1)["output"] != "" or result(final, 1)["command"]["exit_code"] != 0:
+                raise RuntimeError("empty output was not preserved")
+            if result(final, 2)["command"] != {"status": "failed", "exit_code": 7}:
+                raise RuntimeError("nonzero exit was lost")
+            if "received:cobalt" not in result(final, 5)["output"]:
+                raise RuntimeError("input was not delivered to the approved terminal")
+            tmux("resize-window", "-x", "84", "-y", "24")
+            visible(reply)
+            send("/model alternate")
+            visible("alternate")
+            send("/new")
+            wait(lambda: reply not in tmux("capture-pane", "-p"))
+            visible("alternate")
+            send("verify second session")
+            visible(reply)
+            if len(Model.requests) != 8 or "verify first session" in json.dumps(Model.requests[-1]):
+                raise RuntimeError("incorrect request count or history leaked across sessions")
+            if [req["model"] for req in Model.requests] != ["fixture"] * 6 + ["alternate"] * 2:
+                raise RuntimeError("selected model did not carry over to the new session")
+            dbfile, = settings.glob("workspaces/*/lune-v8.db")
+            db = sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
+            try:
+                wait(lambda: db.execute("select count(distinct session_id) from turn_results where status='completed'").fetchone()[0] == 2)
+                session, execution = db.execute("select session_id,execution_id from task_changes where path='note.txt' and visible=1").fetchone()
+            finally:
+                db.close()
+            if note.read_bytes() != b"changed\r\n":
+                raise RuntimeError("edit did not preserve CRLF")
+            restore = [binary, "isolate", "restore", session, execution, "note.txt"]
+            master, slave = pty.openpty()
+            try:
+                os.write(master, b"yes\n")
+                subprocess.run(restore, env=env, cwd=project, stdin=slave, timeout=5, check=True, stdout=subprocess.PIPE)
+                if note.read_bytes() != b"previous\r\n":
+                    raise RuntimeError("did not restore the exact preimage")
+                # Even an external edit returning to the same bytes has a different revision.
+                note.write_bytes(b"changed\r\n")
+                os.write(master, b"yes\n")
+                repeated = subprocess.run(restore, env=env, cwd=project, stdin=slave, timeout=5, capture_output=True)
+                if not repeated.returncode or note.read_bytes() != b"changed\r\n":
+                    raise RuntimeError("restore overwrote an intervening change")
+            finally:
+                os.close(slave)
+                os.close(master)
+            send("/exit")
+            wait(lambda: not tmux("list-sessions", check=False))
+        finally:
+            tmux("kill-server", check=False)
+            service.terminate()
+    print(json.dumps({"task": "tui", "requests": len(Model.requests), "verified": True}))
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            exercise(Path(sys.argv[1]).resolve(), Path(tmp), server)
+        finally:
+            server.shutdown()
+            thread.join()
