@@ -82,7 +82,7 @@ func TestProtectedPathsBlockWritesAndAllowReads(t *testing.T) {
 	}
 
 	// EditFile on existing protected file also blocked.
-	editArgs, _ := json.Marshal(map[string]string{"path": ".lune/config.json", "old_text": "{}", "new_text": `{"x":1}`})
+	editArgs, _ := json.Marshal(map[string]any{"path": ".lune/config.json", "edits": []map[string]string{{"old_text": "{}", "new_text": `{"x":1}`}}})
 	if res := registry.Run(context.Background(), "edit_file", editArgs); res.Err == nil || !strings.Contains(res.Err.Error(), "protected") {
 		t.Fatalf("edit_file(.lune/config.json) bypassed protected path guard: err=%v", res.Err)
 	}

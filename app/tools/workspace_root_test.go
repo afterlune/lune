@@ -96,7 +96,7 @@ func TestWorkspaceFileToolsRejectOutsideSymlinkTargets(t *testing.T) {
 	}
 	for name, result := range map[string]Result{
 		"read":  (ReadFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/secret.txt"}`)),
-		"edit":  (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/secret.txt","old_text":"secret","new_text":"changed"}`)),
+		"edit":  (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/secret.txt","edits":[{"old_text":"secret","new_text":"changed"}]}`)),
 		"write": (WriteFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link/created.txt","content":"changed"}`)),
 		"list":  (ReadFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"outside-link"}`)),
 	} {
@@ -138,7 +138,7 @@ func TestWorkspaceFileToolsKeepFollowingSymlinksInsideWorkspace(t *testing.T) {
 	if write.Err != nil {
 		t.Fatalf("write through an in-workspace symlink: %v", write.Err)
 	}
-	edit := (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"alias.txt","old_text":"second","new_text":"third"}`))
+	edit := (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"alias.txt","edits":[{"old_text":"second","new_text":"third"}]}`))
 	if edit.Err != nil {
 		t.Fatalf("edit through an in-workspace symlink: %v", edit.Err)
 	}

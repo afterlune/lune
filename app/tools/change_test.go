@@ -35,11 +35,11 @@ func TestEditAndWriteReturnActualChangesOnlyAfterSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"file.txt","old_text":"second","new_text":"changed"}`))
+	result := (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"file.txt","edits":[{"old_text":"second","new_text":"changed"}]}`))
 	if result.Err != nil || result.Details == nil || result.Details.Changes[0].Added != 1 || result.Details.Changes[0].Removed != 1 {
 		t.Fatalf("edit=%+v", result)
 	}
-	result = (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"file.txt","old_text":"missing","new_text":"changed"}`))
+	result = (EditFileTool{Workspace: workspace}).Run(context.Background(), json.RawMessage(`{"path":"file.txt","edits":[{"old_text":"missing","new_text":"changed"}]}`))
 	if result.Err == nil || result.Details != nil {
 		t.Fatal("failed edit reported changes")
 	}

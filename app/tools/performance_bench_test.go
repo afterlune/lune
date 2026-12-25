@@ -78,8 +78,8 @@ func BenchmarkBuiltinFileTools(b *testing.B) {
 			b.Fatal(err)
 		}
 		editArgs := [2]json.RawMessage{
-			json.RawMessage(`{"path":"edit.txt","old_text":"before","new_text":"after"}`),
-			json.RawMessage(`{"path":"edit.txt","old_text":"after","new_text":"before"}`),
+			json.RawMessage(`{"path":"edit.txt","edits":[{"old_text":"before","new_text":"after"}]}`),
+			json.RawMessage(`{"path":"edit.txt","edits":[{"old_text":"after","new_text":"before"}]}`),
 		}
 		editIndex := 0
 		b.ReportAllocs()

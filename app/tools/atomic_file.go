@@ -97,35 +97,3 @@ func writeContextString(ctx context.Context, destination io.Writer, value string
 	}
 	return nil
 }
-
-func writeContextBytes(ctx context.Context, destination io.Writer, value []byte) error {
-	const chunkSize = 64 * 1024
-	for len(value) > 0 {
-		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("write stopped: %w", err)
-		}
-		chunk := value
-		if len(chunk) > chunkSize {
-			chunk = chunk[:chunkSize]
-		}
-		if err := writeAll(destination, chunk); err != nil {
-			return fmt.Errorf("write temporary file: %w", err)
-		}
-		value = value[len(chunk):]
-	}
-	return nil
-}
-
-func writeAll(destination io.Writer, value []byte) error {
-	for len(value) > 0 {
-		written, err := destination.Write(value)
-		if err != nil {
-			return err
-		}
-		if written <= 0 {
-			return io.ErrShortWrite
-		}
-		value = value[written:]
-	}
-	return nil
-}

@@ -56,7 +56,7 @@ func TestEditLargeFileMatchesAcrossReadChunks(t *testing.T) {
 	if err := os.WriteFile(filePath, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := `{"path":"large.txt","old_text":"` + needle + `","new_text":"replacement"}`
+	args := `{"path":"large.txt","edits":[{"old_text":"` + needle + `","new_text":"replacement"}]}`
 	result := (EditFileTool{Workspace: workspace}).Run(context.Background(), []byte(args))
 	if result.Err != nil || result.Output != "Updated large.txt" || result.Details != nil {
 		t.Fatalf("large edit = %#v", result)
@@ -85,7 +85,7 @@ func TestLargeEditWithNonUniqueTextLeavesOriginal(t *testing.T) {
 	if err := os.WriteFile(filePath, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	result := (EditFileTool{Workspace: workspace}).Run(context.Background(), []byte(`{"path":"large.txt","old_text":"needle","new_text":"changed"}`))
+	result := (EditFileTool{Workspace: workspace}).Run(context.Background(), []byte(`{"path":"large.txt","edits":[{"old_text":"needle","new_text":"changed"}]}`))
 	if result.Err == nil {
 		t.Fatal("edit with multiple matches succeeded")
 	}

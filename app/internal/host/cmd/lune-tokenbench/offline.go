@@ -43,12 +43,11 @@ func (p *replayProvider) CreateResponse(_ context.Context, req model.ModelReques
 	var item model.ResponseOutputItem
 	switch p.step {
 	case 1, 2, 3:
-		args := map[string]string{"path": "sample.go"}
+		args := map[string]any{"path": "sample.go"}
 		name := "read_file"
 		if p.step == 2 {
 			name = "edit_file"
-			args["old_text"] = p.before
-			args["new_text"] = p.after
+			args["edits"] = []map[string]string{{"old_text": p.before, "new_text": p.after}}
 		}
 		raw, _ := json.Marshal(args)
 		item = model.OutputFunctionCall{CallID: fmt.Sprint(p.step), Name: name, Arguments: string(raw)}

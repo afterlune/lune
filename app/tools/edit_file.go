@@ -1,21 +1,28 @@
 package tools
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"sort"
+	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const editFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file path"},"old_text":{"type":"string","description":"Exact text to find; must occur once"},"new_text":{"type":"string","description":"Replacement text"}},"required":["path","old_text","new_text"],"additionalProperties":false}`
+const editFileSchema = `{"type":"object","properties":{"path":{"type":"string","description":"Workspace-relative or absolute file path"},"edits":{"type":"array","minItems":1,"items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string","description":"Replacement, empty to delete"}},"required":["old_text","new_text"],"additionalProperties":false}}},"required":["path","edits"],"additionalProperties":false}`
 
-// EditFileTool replaces one exact, unique text occurrence inside a file.
+type textEdit struct {
+	Old string  `json:"old_text"`
+	New *string `json:"new_text"`
+}
+
+// EditFileTool applies disjoint replacements to one original file.
 type EditFileTool struct {
 	Workspace      string
 	workspace      *workspaceIdentity
@@ -24,7 +31,7 @@ type EditFileTool struct {
 }
 
 func (EditFileTool) Definition() model.FunctionTool {
-	return functionDefinition("edit_file", "Replace one unique exact text match in a file.", editFileSchema)
+	return functionDefinition("edit_file", "Apply non-overlapping edits together. Each old_text must be a unique exact text match in the original file. LF and CRLF are equivalent if no exact match exists.", editFileSchema)
 }
 
 func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
@@ -32,15 +39,19 @@ func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: fmt.Errorf("edit stopped: %w", err)}
 	}
 	var args struct {
-		Path    string `json:"path"`
-		OldText string `json:"old_text"`
-		NewText string `json:"new_text"`
+		Path  string     `json:"path"`
+		Edits []textEdit `json:"edits"`
 	}
 	if err := decodeArguments(raw, &args); err != nil {
 		return Result{Err: fmt.Errorf("invalid edit_file arguments: %w", err)}
 	}
-	if args.OldText == "" {
-		return Result{Err: errors.New("old_text must not be empty")}
+	if len(args.Edits) == 0 {
+		return Result{Err: errors.New("edits must not be empty")}
+	}
+	for i, e := range args.Edits {
+		if e.Old == "" || e.New == nil {
+			return Result{Err: fmt.Errorf("edit %d requires non-empty old_text and a new_text string", i+1)}
+		}
 	}
 	workspaceRoot, closeWorkspace, err := workspaceRootForTool(t.Workspace, t.workspace)
 	if err != nil {
@@ -64,144 +75,189 @@ func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil {
 		return Result{Err: fmt.Errorf("open %q for editing: %w", args.Path, err)}
 	}
+	defer file.Close()
 	info, err := file.Stat()
 	if err != nil {
-		_ = file.Close()
-		return Result{Err: fmt.Errorf("stat %q: %w", args.Path, err)}
+		return Result{Err: err}
 	}
 	if !info.Mode().IsRegular() {
-		_ = file.Close()
 		return Result{Err: fmt.Errorf("path %q does not refer to a regular file", args.Path)}
 	}
-	if err := ctx.Err(); err != nil {
-		_ = file.Close()
-		return Result{Err: fmt.Errorf("edit stopped: %w", err)}
+	changes, err := locateEdits(ctx, file, info.Size(), args.Edits)
+	if err != nil {
+		return Result{Err: fmt.Errorf("edit %q: %w", args.Path, err)}
 	}
-
-	if info.Size() <= maxDiffSourceBytes {
-		contents, readErr := io.ReadAll(io.LimitReader(file, maxDiffSourceBytes+1))
-		closeErr := file.Close()
-		file = nil
-		if readErr != nil {
-			return Result{Err: fmt.Errorf("read %q: %w", args.Path, readErr)}
+	var before, after bytes.Buffer
+	total := info.Size()
+	for _, c := range changes {
+		total += int64(len(c.text)) - c.size
+	}
+	preview := info.Size() <= maxDiffSourceBytes && total <= maxDiffSourceBytes
+	err = replaceFile(ctx, root, relative, info.Mode(), true, func(dst io.Writer) error {
+		var src io.Reader = file
+		if preview {
+			src = io.TeeReader(file, &before)
+			dst = io.MultiWriter(dst, &after)
 		}
-		if closeErr != nil {
-			return Result{Err: fmt.Errorf("close %q: %w", args.Path, closeErr)}
-		}
-		if len(contents) <= maxDiffSourceBytes {
-			count := bytes.Count(contents, []byte(args.OldText))
-			if count != 1 {
-				return Result{Err: uniqueTextError(args.Path, count)}
+		var pos int64
+		for _, c := range changes {
+			if err := ctx.Err(); err != nil {
+				return err
 			}
-			updated := bytes.Replace(contents, []byte(args.OldText), []byte(args.NewText), 1)
-			if err := replaceFile(ctx, root, relative, info.Mode(), true, func(destination io.Writer) error {
-				return writeContextBytes(ctx, destination, updated)
-			}); err != nil {
-				return Result{Err: fmt.Errorf("edit %q: %w", args.Path, err)}
+			if _, err := io.CopyN(dst, src, c.start-pos); err != nil {
+				return err
 			}
-			return Result{Output: fmt.Sprintf("Updated %s", args.Path), Details: fileChange(resolved.absolute, string(contents), string(updated))}
+			if _, err := io.CopyN(io.Discard, src, c.size); err != nil {
+				return err
+			}
+			if err := writeContextString(ctx, dst, c.text); err != nil {
+				return err
+			}
+			pos = c.start + c.size
 		}
-		file, err = root.Open(relative)
-		if err != nil {
-			return Result{Err: fmt.Errorf("open %q for editing: %w", args.Path, err)}
+		if _, err := io.CopyN(dst, src, info.Size()-pos); err != nil {
+			return err
 		}
-	}
-	if int64(len(args.OldText)) > info.Size() {
-		_ = file.Close()
-		return Result{Err: uniqueTextError(args.Path, 0)}
-	}
-	defer func() {
-		if file != nil {
-			_ = file.Close()
-		}
-	}()
-
-	err = replaceFile(ctx, root, relative, info.Mode(), true, func(destination io.Writer) error {
-		count, replaceErr := replaceTextStream(ctx, file, destination, []byte(args.OldText), []byte(args.NewText))
-		closeErr := file.Close()
-		file = nil
-		if replaceErr != nil {
-			return replaceErr
-		}
-		if count != 1 {
-			return uniqueTextError(args.Path, count)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("close %q: %w", args.Path, closeErr)
-		}
-		return nil
+		return file.Close()
 	})
 	if err != nil {
 		return Result{Err: fmt.Errorf("edit %q: %w", args.Path, err)}
 	}
-	return Result{Output: fmt.Sprintf("Updated %s", args.Path)}
+	result := Result{Output: fmt.Sprintf("Updated %s", args.Path)}
+	if preview {
+		result.Details = fileChange(resolved.absolute, before.String(), after.String())
+	}
+	return result
 }
 
-func uniqueTextError(path string, count int) error {
-	return fmt.Errorf("old_text must occur exactly once in %q; found %d occurrences", path, count)
+type replacement struct {
+	index       int
+	start, size int64
+	text        string
+}
+type editMatches struct {
+	normalized        []byte
+	exact, equivalent int
+	match             replacement
+	unchanged         bool
 }
 
-func replaceTextStream(ctx context.Context, source io.Reader, destination io.Writer, oldText, newText []byte) (int, error) {
-	reader := bufio.NewReaderSize(source, 64*1024)
-	readBuffer := make([]byte, 64*1024)
-	pending := make([]byte, 0, 64*1024)
-	matches := 0
-	for {
+// Windows overlap by the largest possible CRLF expansion. Count only starts
+// in the current stride, including overlapping occurrences of the same text.
+func locateEdits(ctx context.Context, file *os.File, size int64, edits []textEdit) ([]replacement, error) {
+	matches := make([]editMatches, len(edits))
+	stride := 64 << 10
+	for i, e := range edits {
+		matches[i].normalized = []byte(strings.ReplaceAll(e.Old, "\r\n", "\n"))
+		stride = max(stride, 2*len(matches[i].normalized)+2)
+	}
+	buf := make([]byte, min(size, int64(2*stride)))
+	var offsets []int
+	var lastEOL string
+	for base := int64(0); base < size; {
 		if err := ctx.Err(); err != nil {
-			return matches, fmt.Errorf("edit stopped: %w", err)
+			return nil, err
 		}
-		read, readErr := reader.Read(readBuffer)
-		if read > 0 {
-			pending = append(pending, readBuffer[:read]...)
+		raw := buf[:min(int64(len(buf)), size-base)]
+		if _, err := file.ReadAt(raw, base); err != nil {
+			return nil, err
 		}
-		atEOF := errors.Is(readErr, io.EOF)
-		if readErr != nil && !atEOF {
-			return matches, readErr
+		if base == 0 && bytes.HasPrefix(raw, []byte("\xef\xbb\xbf")) {
+			base += 3
+			raw = raw[3:]
 		}
-
-		safeEnd := len(pending)
-		if !atEOF {
-			safeEnd = len(pending) - len(oldText) + 1
-			if safeEnd < 0 {
-				safeEnd = 0
+		advance := min(stride, len(raw))
+		if advance < len(raw) && raw[advance-1] == '\r' && raw[advance] == '\n' {
+			advance--
+		}
+		text := raw
+		offsets = offsets[:0]
+		if bytes.Contains(raw, []byte("\r\n")) {
+			text = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+			for i := 0; i < len(raw); i++ {
+				offsets = append(offsets, i)
+				if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
+					i++
+				}
+			}
+			offsets = append(offsets, len(raw))
+		}
+		original := func(i int) int {
+			if len(offsets) > 0 {
+				return offsets[i]
+			}
+			return i
+		}
+		for i, e := range edits {
+			m := &matches[i]
+			for pos := 0; pos < len(text); {
+				j := bytes.Index(text[pos:], m.normalized)
+				if j < 0 {
+					break
+				}
+				j += pos
+				start := original(j)
+				if start >= advance {
+					break
+				}
+				end := original(j + len(m.normalized))
+				pos = j + 1
+				same := string(raw[start:end]) == e.Old
+				m.equivalent++
+				if same {
+					m.exact++
+				}
+				if m.exact > 1 {
+					return nil, fmt.Errorf("edit %d: old_text occurs at least twice", i+1)
+				}
+				if !same && (m.exact > 0 || m.equivalent > 1) {
+					continue
+				}
+				next := strings.ReplaceAll(*e.New, "\r\n", "\n")
+				if strings.Contains(next, "\n") && lineEnding(raw, start, lastEOL) == "\r\n" {
+					next = strings.ReplaceAll(next, "\n", "\r\n")
+				}
+				m.match = replacement{index: i + 1, start: base + int64(start), size: int64(end - start), text: next}
+				m.unchanged = string(raw[start:end]) == next
 			}
 		}
-		position := 0
-		for position < safeEnd {
-			match := bytes.Index(pending[position:], oldText)
-			if match < 0 {
-				break
-			}
-			start := position + match
-			if start >= safeEnd {
-				break
-			}
-			if err := writeAll(destination, pending[position:start]); err != nil {
-				return matches, fmt.Errorf("write temporary file: %w", err)
-			}
-			matches++
-			if matches > 1 {
-				return matches, nil
-			}
-			if err := writeAll(destination, newText); err != nil {
-				return matches, fmt.Errorf("write temporary file: %w", err)
-			}
-			position = start + len(oldText)
+		lastEOL = lineEnding(raw[:advance], advance, lastEOL)
+		base += int64(advance)
+	}
+	out := make([]replacement, len(matches))
+	for i, m := range matches {
+		if m.exact == 0 && m.equivalent != 1 {
+			return nil, fmt.Errorf("edit %d: old_text must occur exactly once, found %d matches", i+1, m.equivalent)
 		}
-		if position < safeEnd {
-			if err := writeAll(destination, pending[position:safeEnd]); err != nil {
-				return matches, fmt.Errorf("write temporary file: %w", err)
-			}
-			position = safeEnd
+		if m.unchanged {
+			return nil, fmt.Errorf("edit %d would not change the file", i+1)
 		}
-		pending = append(pending[:0], pending[position:]...)
-		if atEOF {
-			return matches, nil
-		}
-		if read == 0 && readErr == nil {
-			return matches, io.ErrNoProgress
+		out[i] = m.match
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
+	for i := 1; i < len(out); i++ {
+		p := out[i-1]
+		if out[i].start < p.start+p.size {
+			return nil, fmt.Errorf("edits %d and %d overlap", p.index, out[i].index)
 		}
 	}
+	return out, nil
+}
+
+func lineEnding(raw []byte, start int, fallback string) string {
+	at := bytes.IndexByte(raw[start:], '\n')
+	if at >= 0 {
+		at += start
+	} else {
+		at = bytes.LastIndexByte(raw[:start], '\n')
+	}
+	if at < 0 {
+		return fallback
+	}
+	if at > 0 && raw[at-1] == '\r' {
+		return "\r\n"
+	}
+	return "\n"
 }
 
 func (EditFileTool) InstructionDirectories(ctx context.Context, r *Toolset, args json.RawMessage) ([]string, bool, error) {
