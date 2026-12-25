@@ -46,6 +46,9 @@ func Run() error {
 
 // RunWithStreams executes the application with custom arguments and streams.
 func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "isolate" {
+		return runIsolation(args[1:], stdin, stdout)
+	}
 	if len(args) > 0 && args[0] == "web" {
 		return runWeb(args[1:], stdout, stderr)
 	}

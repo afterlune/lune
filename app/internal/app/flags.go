@@ -249,6 +249,8 @@ func PrintHelp(w io.Writer) {
 Usage:
   lune [flags] [prompt]
   lune session check <id> [--repair-usage] [-C workspace]   Verify journals offline or rebuild usage totals
+  lune isolate create | diff ID | apply ID PATH | discard ID  Review a detached Git worktree (ID is directory name)
+  lune isolate restore SESSION EXECUTION PATH  Restore a verified modification without rewinding chat
   lune resume [--all] [id|prefix]       Resume in the original workspace
   lune resume --rebind <session-id>     Rebind a replaced workspace and clear session grants
   lune web [--workspace DIR] [--no-open]  Start the embedded local Web interface

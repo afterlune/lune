@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/url"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/taskdiff"
@@ -96,4 +97,29 @@ func (s *Store) TaskChanges(ctx context.Context, session, id, after string, limi
 		p.Files = append(p.Files, e.File)
 	}
 	return p, rows.Err()
+}
+
+// ConfirmedChange reads only terminal, verified evidence without opening a
+// writable store. The caller must still verify the filesystem revision.
+func ConfirmedChange(ctx context.Context, path, workspace, id, execution, name string) (taskdiff.Entry, error) {
+	var entry taskdiff.Entry
+	db, err := openDatabase(path, url.Values{"mode": {"ro"}})
+	if err != nil {
+		return entry, err
+	}
+	defer db.Close()
+	var raw []byte
+	var status string
+	err = db.QueryRowContext(ctx, `SELECT c.entry,r.status FROM task_changes c
+ JOIN sessions s ON s.id=c.session_id
+ JOIN turn_results r ON r.session_id=c.session_id AND r.execution_id=c.execution_id
+ WHERE s.workspace=? AND c.session_id=? AND c.execution_id=? AND c.path=? AND c.visible=1
+ AND NOT EXISTS (SELECT 1 FROM task_changes x WHERE x.session_id=c.session_id AND x.execution_id=c.execution_id AND x.path='')`, workspace, id, execution, name).Scan(&raw, &status)
+	if err != nil {
+		return entry, err
+	}
+	if !storage.IsTerminal(status) || json.Unmarshal(raw, &entry) != nil || entry.File.Path != name {
+		return entry, errors.New("unverified or nonterminal file change")
+	}
+	return entry, nil
 }
