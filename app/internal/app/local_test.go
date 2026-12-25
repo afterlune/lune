@@ -151,6 +151,18 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	// A stale handoff may not resolve to a different session by prefix.
+	raw, _ := json.Marshal(localSession{Workspace: workspace, Flags: CLIFlags{Resume: true, SessionID: session.ID[:len(session.ID)-1]}})
+	stale, err := localPost("local/tui", raw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rejected terminalFrame
+	err = json.NewDecoder(stale).Decode(&rejected)
+	stale.Close()
+	if err != nil || !rejected.Done || rejected.Error == "" {
+		t.Fatalf("stale handoff accepted: %v %+v", err, rejected)
+	}
 	b.Close()
 	// Two independent terminal streams can attach to the same host, and
 	// losing both input pipes must release the host for idle shutdown.

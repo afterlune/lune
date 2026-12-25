@@ -300,14 +300,8 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 	if isOneShot {
 		return runOneShot(client.Core, effectivePrompt, flags, stdout, stderr)
 	}
-	if flags.Resume && flags.SessionID != "" {
-		saved, err := client.GetSession(context.Background(), flags.SessionID)
-		if err != nil {
-			return fmt.Errorf("open saved session: %w", err)
-		}
-		if saved.Archived || saved.Workspace != client.Workspace() {
-			return errors.New("session is no longer available in this workspace")
-		}
+	if err := checkResumeTarget(context.Background(), client.Core, flags); err != nil {
+		return err
 	}
 	if flags.PermissionMode == "" {
 		if err := client.SetPermissionMode(core.PermissionWorkspace); err != nil {
@@ -351,6 +345,21 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		Stdout:         stdout,
 		Stderr:         stderr,
 	})
+}
+
+// Resume has already resolved any user-provided prefix. A workspace handoff
+// must open that exact session even when the target changes during startup.
+func checkResumeTarget(ctx context.Context, client *core.Core, flags CLIFlags) error {
+	if flags.Resume && flags.SessionID != "" {
+		saved, err := client.GetSession(ctx, flags.SessionID)
+		if err != nil {
+			return fmt.Errorf("open saved session: %w", err)
+		}
+		if saved.Archived || saved.Workspace != client.Workspace() {
+			return errors.New("session is no longer available in this workspace")
+		}
+	}
+	return nil
 }
 
 // readPipedStdin reads standard input if it is connected to a pipe or file redirection.

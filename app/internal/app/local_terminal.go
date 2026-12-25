@@ -192,6 +192,10 @@ func (s *localService) runTerminal(entry *webWorkspaceEntry, opts localSession, 
 	flags := opts.Flags
 	result := terminalFrame{Done: true}
 	defer func() { _ = output.send(result) }()
+	if err := checkResumeTarget(ctx, entry.core, flags); err != nil {
+		result.Error = err.Error()
+		return
+	}
 	base, err := localBase(w.store, entry.workspace.Path, w.diagnostics)
 	if err != nil {
 		result.Error = err.Error()
