@@ -28,7 +28,8 @@ type backgroundCommandStore struct {
 	records map[string]commandruntime.Record
 }
 
-func (s *backgroundCommandStore) SaveCommand(_ context.Context, record commandruntime.Record) error {
+func (s *backgroundCommandStore) SaveCommand(_ context.Context, r *commandruntime.Record) error {
+	record := *r
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	record.Output = append([]byte(nil), record.Output...)

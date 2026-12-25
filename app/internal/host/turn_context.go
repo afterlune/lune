@@ -11,8 +11,6 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const activeRunID = "lune-cli-active"
-
 type turnContext struct {
 	logger *slog.Logger
 	agent  *agentloop.Agent

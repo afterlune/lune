@@ -187,8 +187,5 @@ func (r *turnContext) RunID() string {
 }
 
 func (r checkpointReader) CheckpointID(sessionID string) string {
-	if sessionID == "" || sessionID == activeRunID {
-		return activeRunID
-	}
-	return "lune-session-" + sessionID
+	return storage.SessionRunID(sessionID)
 }

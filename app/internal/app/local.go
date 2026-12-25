@@ -121,7 +121,10 @@ func (s *localService) tryDrain(now time.Time, idle time.Duration) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, e := range w.entries {
-		if e.mcp != nil && e.mcp.Commands.HasJobs() {
+		if e.restoreWorkers(ctx) != nil {
+			return false
+		}
+		if e.mcp != nil && e.mcp.Commands != nil && (e.mcp.Commands.Flush(ctx) != nil || e.mcp.Commands.HasJobs()) {
 			return false
 		}
 		rows, err := e.core.ListSessionTaskSnapshots(ctx)

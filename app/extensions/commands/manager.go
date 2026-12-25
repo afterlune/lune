@@ -19,6 +19,7 @@ const MaxWait = 5 * time.Second
 
 // Record persists managed command metadata, request, and bounded output.
 type Record struct {
+	version    int64
 	Supervised bool                      `json:"supervised,omitempty"`
 	Info       publictool.CommandInfo    `json:"info"`
 	Request    publictool.CommandRequest `json:"request"`
@@ -28,7 +29,7 @@ type Record struct {
 }
 
 type Store interface {
-	SaveCommand(context.Context, Record) error
+	SaveCommand(context.Context, *Record) error
 	GetCommand(context.Context, string, string) (Record, error)
 	ListCommands(context.Context, string, string) ([]Record, error)
 	InterruptCommands(context.Context) error
@@ -46,6 +47,7 @@ type job struct {
 	done            chan struct{}
 	observerDone    chan struct{}
 	observerStarted bool
+	persisted       bool
 	changed         chan struct{}
 	streamed        bool
 }
@@ -176,7 +178,7 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(publictool.Comm
 		case <-j.done:
 		}
 		j.mu.Lock()
-		err := m.store.SaveCommand(ctx, j.record)
+		err := m.persistTerminal(ctx, j)
 		info := j.record.Info
 		j.mu.Unlock()
 		if err != nil {
@@ -190,6 +192,11 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(publictool.Comm
 		m.mu.Unlock()
 	}
 	return nil
+}
+
+// Flush retries failed terminal writes without stopping a live command.
+func (m *Manager) Flush(ctx context.Context) error {
+	return m.stopMatching(ctx, func(i publictool.CommandInfo) bool { return !i.Status.Active() })
 }
 
 func (m *Manager) OpenAgent(executionID, agentID string) {
@@ -246,7 +253,13 @@ func (m *Manager) StopSession(ctx context.Context, sessionID string) error {
 	if sessionID == "" {
 		return errors.New("command session id is required")
 	}
-	return m.stopMatching(ctx, func(info publictool.CommandInfo) bool { return info.SessionID == sessionID })
+	if err := m.RestoreSession(ctx, sessionID); err != nil {
+		return err
+	}
+	if err := m.stopMatching(ctx, func(info publictool.CommandInfo) bool { return info.SessionID == sessionID }); err != nil {
+		return err
+	}
+	return m.RequireIdle(ctx, sessionID)
 }
 
 // HasJobs includes background commands and outstanding terminal writes.
@@ -257,4 +270,66 @@ func (m *Manager) HasJobs() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.jobs) > 0
+}
+
+// RequireIdle rejects deletion and rebinding before any session data is changed.
+// Report only opaque IDs. The command text can contain sensitive arguments.
+func (m *Manager) RequireIdle(ctx context.Context, session string) error {
+	if err := m.stopMatching(ctx, func(i publictool.CommandInfo) bool { return i.SessionID == session && !i.Status.Active() }); err != nil {
+		return err
+	}
+	records, err := m.store.ListCommands(ctx, session, "")
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, r := range records {
+		if r.Info.SessionID != session {
+			return errors.New("invalid command owner")
+		}
+		if !r.Info.Status.Active() {
+			continue
+		}
+		m.mu.Lock()
+		following := m.jobs[r.Info.ID] != nil
+		m.mu.Unlock()
+		if !following && r.Supervised && m.launcher != nil {
+			// A completed worker may still be waiting for its host to commit
+			// the terminal record. Fence a pending dispatch before deletion.
+			h, err := worker.Open(m.root, r.Info.ID, r.Info.InvocationID)
+			if err != nil {
+				return err
+			}
+			snapshot, err := h.Takeover()
+			switch {
+			case errors.Is(err, worker.ErrStarting):
+			case errors.Is(err, worker.ErrLost):
+				r.Info.Status, r.Info.FinishedAt, r.Error = publictool.CommandInterrupted, time.Now(), err.Error()
+			case err != nil:
+				return err
+			default:
+				applySnapshot(&r, snapshot)
+			}
+			if !r.Info.Status.Active() {
+				if err := m.persistTerminal(ctx, &job{record: r}); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		ids = append(ids, r.Info.ID)
+	}
+	if len(ids) > 0 {
+		return fmt.Errorf("session has outstanding commands (%s). Stop running commands before retrying", strings.Join(ids, ", "))
+	}
+	return nil
+}
+
+// RestoreSession only observes previously dispatched commands. The supplied
+// context bounds discovery, never the lifetime of the existing processes.
+func (m *Manager) RestoreSession(ctx context.Context, session string) error {
+	if m.launcher == nil {
+		return nil
+	}
+	return m.restore(ctx, session, "")
 }

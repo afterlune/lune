@@ -67,11 +67,15 @@ func TestSessionTaskSnapshotsDoNotStartQueuedWork(t *testing.T) {
 
 type snapshotPage struct{}
 
-func (snapshotPage) ListIDsPage(context.Context, string, int, int, bool) ([]string, error) {
-	return []string{"running", "waiting"}, nil
+func (snapshotPage) TaskHeaders(context.Context, string) ([]storage.TaskHeader, error) {
+	var result []storage.TaskHeader
+	for _, id := range []string{"running", "waiting"} {
+		result = append(result, storage.TaskHeader{SessionID: id, Queue: []storage.QueuedTurn{{SessionID: id, ExecutionID: "queued", Status: storage.QueuedTurnQueued}}})
+	}
+	return result, nil
 }
-func (snapshotPage) QueuedTurns(_ context.Context, id string) ([]storage.QueuedTurn, error) {
-	return []storage.QueuedTurn{{SessionID: id, ExecutionID: "queued", Status: storage.QueuedTurnQueued}}, nil
+func (snapshotPage) QueuedTurns(context.Context, string) ([]storage.QueuedTurn, error) {
+	panic("loaded a queue body for a batch snapshot")
 }
 
 func TestSnapshotOnlyNeedsReadAccess(t *testing.T) {

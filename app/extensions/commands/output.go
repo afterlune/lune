@@ -60,8 +60,10 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 		}
 		j.mu.Lock()
 		defer j.mu.Unlock()
-		if err := m.store.SaveCommand(ctx, j.record); err != nil {
-			return publictool.CommandOutput{}, err
+		if !j.record.Supervised && j.record.Info.Status.Active() {
+			if err := m.store.SaveCommand(ctx, &j.record); err != nil {
+				return publictool.CommandOutput{}, err
+			}
 		}
 		return output(j.record, options.Cursor)
 	}

@@ -29,10 +29,19 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
+// SessionResources owns resources that outlive one turn. Checks and recovery
+// must not initiate work. Only disposal of a managed child calls StopSession.
+type SessionResources interface {
+	RequireIdle(context.Context, string) error
+	RestoreSession(context.Context, string) error
+	StopSession(context.Context, string) error
+}
+
 // Config constructs an embedded runtime. ProjectConfig defaults to the
 // built-in project settings. Hosts load configuration files. ModelConfig
 // and MaxParallelAgents overlay the matching catalog and runtime values.
 type Config struct {
+	SessionResources          []SessionResources
 	Workspace                 string
 	WorkspaceIdentity         string
 	WorkspaceIdentityResolver func() (string, error)
@@ -145,6 +154,7 @@ type runtimeSettings struct {
 }
 
 type Core struct {
+	resources                 []SessionResources
 	tasks                     taskTracker
 	queue                     sessionQueue
 	settings                  runtimeSettings
@@ -322,6 +332,7 @@ func New(config Config) (_ *Core, err error) {
 		registry:                  registry,
 		checkpoints:               checkpoints,
 		sessions:                  sessions,
+		resources:                 slices.Clone(config.SessionResources),
 		documents:                 sessions,
 		events:                    sessions,
 		budgets:                   sessions,

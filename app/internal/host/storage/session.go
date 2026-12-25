@@ -409,9 +409,26 @@ type InvocationOutputStore interface {
 	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error
 }
 
+const SessionRunPrefix = "lune-session-"
+const ActiveRunID = "lune-cli-active"
+
+func SessionRunID(id string) string {
+	if id == "" || id == ActiveRunID {
+		return ActiveRunID
+	}
+	return SessionRunPrefix + id
+}
+
+// TaskHeader excludes request bodies, conversation pages and terminal checkpoints.
+type TaskHeader struct {
+	SessionID, CheckpointExecution string
+	Completed                      bool
+	Queue                          []QueuedTurn
+}
+
 // TaskSnapshotReader lists sessions and their queued work without claiming it.
 type TaskSnapshotReader interface {
-	ListIDsPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error)
+	TaskHeaders(ctx context.Context, workspace string) ([]TaskHeader, error)
 	QueuedTurns(ctx context.Context, sessionID string) ([]QueuedTurn, error)
 }
 

@@ -440,42 +440,39 @@ func (s *Store) ListAllIndex(ctx context.Context, includeArchived bool) ([]Works
 
 // ListIDsPage returns session IDs without reading the serialized transcript.
 // It keeps task dashboards efficient for sessions with large histories.
-func (s *Store) ListIDsPage(ctx context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error) {
-	if s == nil || s.db == nil {
-		return nil, errors.New("session store is not open")
-	}
-	if strings.TrimSpace(workspace) == "" {
-		return nil, errors.New("workspace is required")
-	}
-	if offset < 0 {
-		return nil, errors.New("session page offset cannot be negative")
-	}
-	if limit <= 0 {
-		limit = 30
-	} else if limit > 100 {
-		limit = 100
-	}
+// TaskHeaders snapshots all visible sessions, including archived ones, in
+// one query. Keep large message pages and queue requests out of this path.
+func (s *Store) TaskHeaders(ctx context.Context, workspace string) ([]storage.TaskHeader, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id FROM sessions
-		WHERE workspace = ? AND `+visibleSessionSQL+`
-		ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?
-	`, workspace, includeArchived, limit, offset)
+    SELECT s.id,coalesce(c.execution_id,''),coalesce(json_extract(CAST(c.payload AS TEXT),'$.Completed'),0),
+        coalesce(q.queue_id,''),coalesce(q.execution_id,''),coalesce(q.status,'')
+    FROM sessions s
+    LEFT JOIN execution_checkpoints c ON c.run_id=CASE WHEN s.id=? THEN s.id ELSE ?||s.id END
+        AND NOT EXISTS (SELECT 1 FROM turn_results r WHERE r.session_id=s.id AND r.execution_id=c.execution_id AND r.status<>'paused')
+    LEFT JOIN queued_turn_inputs q ON q.session_id=s.id
+    WHERE s.workspace=? AND json_type(CAST(s.data AS TEXT),'$.`+storage.FieldDelegation+`') IS NULL
+    ORDER BY s.updated_at DESC,s.id DESC,q.position`, storage.ActiveRunID, storage.SessionRunPrefix, workspace)
 	if err != nil {
-		return nil, fmt.Errorf("query session ids: %w", err)
+		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
+	var out []storage.TaskHeader
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("read session id: %w", err)
+		var h storage.TaskHeader
+		var q storage.QueuedTurn
+		if err = rows.Scan(&h.SessionID, &h.CheckpointExecution, &h.Completed, &q.QueueID, &q.ExecutionID, &q.Status); err != nil {
+			return nil, err
 		}
-		ids = append(ids, id)
+		if len(out) == 0 || out[len(out)-1].SessionID != h.SessionID {
+			out = append(out, h)
+		}
+		if q.QueueID != "" {
+			q.SessionID = h.SessionID
+			last := &out[len(out)-1]
+			last.Queue = append(last.Queue, q)
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read session ids: %w", err)
-	}
-	return ids, nil
+	return out, rows.Err()
 }
 
 func (s *Store) query(ctx context.Context, statement string, args ...any) ([]Snapshot, error) {

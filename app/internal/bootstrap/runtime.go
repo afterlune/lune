@@ -368,6 +368,7 @@ func New(cfg Config) (_ *Runtime, err error) {
 		}
 		managed = append(managed, ext.ShutdownHook{Name: "lune.commands", Close: cmdMgr.Close})
 		toolset.SetCommandManager(cmdMgr)
+		coreCfg.SessionResources = append(slices.Clone(coreCfg.SessionResources), cmdMgr)
 		coreCfg.BeforeFinalizeHooks = append(slices.Clone(coreCfg.BeforeFinalizeHooks), commands.NewFinalizeHook(cmdMgr))
 		coreCfg.AttemptHooks = append(slices.Clone(coreCfg.AttemptHooks), commandScope(toolset, cmdMgr))
 	}

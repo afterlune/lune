@@ -45,10 +45,7 @@ func (m *Manager) follow(ctx context.Context, j *job, h worker.Handle) {
 			j.changed = make(chan struct{})
 		}
 		if !j.record.Info.Status.Active() {
-			persisted := m.finish(ctx, j)
-			if persisted && err == nil {
-				_ = h.Forget()
-			}
+			m.finish(ctx, j)
 			return
 		}
 		j.mu.Unlock()
@@ -78,10 +75,14 @@ func (m *Manager) restore(ctx context.Context, session, execution string) error 
 		if !r.Supervised || !r.Info.Status.Active() || r.Info.SessionID != session {
 			continue
 		}
-		if !r.Info.Background && r.Info.ExecutionID != execution {
+		if execution != "" && r.Info.ExecutionID != execution {
 			continue
 		}
-		if err := m.attach(ctx, r); err != nil {
+		parent := ctx
+		if execution == "" {
+			parent = context.WithoutCancel(ctx)
+		}
+		if err := m.attach(parent, r); err != nil {
 			return err
 		}
 	}
@@ -101,7 +102,7 @@ func (m *Manager) attach(ctx context.Context, r Record) error {
 		m.mu.Unlock()
 		return err
 	}
-	if !sameWorker(latest, r) {
+	if !latest.Supervised || !sameCommand(latest, r) {
 		m.mu.Unlock()
 		return errors.New("command ownership changed during recovery")
 	}
@@ -183,7 +184,7 @@ func (m *Manager) refreshDetached(ctx context.Context, r *Record) error {
 		if err != nil {
 			return err
 		}
-		if !sameWorker(latest, *r) {
+		if !latest.Supervised || !sameCommand(latest, *r) {
 			return errors.New("command owner changed during lookup")
 		}
 		*r = latest
@@ -195,10 +196,4 @@ func (m *Manager) refreshDetached(ctx context.Context, r *Record) error {
 		return err
 	}
 	return nil
-}
-
-func sameWorker(a, b Record) bool {
-	return a.Supervised && b.Supervised && a.Info.ID == b.Info.ID && a.Info.SessionID == b.Info.SessionID &&
-		a.Info.InvocationID == b.Info.InvocationID && a.Info.ExecutionID == b.Info.ExecutionID &&
-		a.Info.AgentID == b.Info.AgentID && a.Info.Background == b.Info.Background && a.Info.Command == b.Info.Command
 }

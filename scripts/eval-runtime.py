@@ -7,7 +7,7 @@ import sys
 
 CASES = {
     "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
-    "extensions/commands": ["DetachedCommandSharesOutcomeAcrossLookups"],
+    "extensions/commands": ["DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
     "extensions/commands/worker": ["TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "internal/app": ["LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
@@ -19,7 +19,7 @@ CASES = {
     "tools": ["ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
+        "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
         "StreamReadDurableBeforeModelCompletion", "CrashBeforeSecondToolApprovalReusesFirstCompletedTool",
         "ParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall",
         "UnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution",
@@ -27,7 +27,7 @@ CASES = {
         "AutomaticCompactionUsesStoredMeasuredInput", "SessionViewStableAcrossCommitForkAndRewind",
         "InterruptedInputsSurviveEditReplayAndRestart",
     ],
-    "adapters/storage/sqlite/session": ["SharedHistorySurvivesRollbackAndOwnerDeletion",
+    "adapters/storage/sqlite/session": ["TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
                                         "CompletionRollback", "PausedForkRollback",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],

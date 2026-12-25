@@ -218,6 +218,9 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 	} else if saved.Delegation != nil {
 		return errManagedChild
 	}
+	if err := c.requireIdleResources(ctx, sessionID); err != nil {
+		return err
+	}
 	queuedTurns, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
@@ -438,4 +441,36 @@ func (c *Core) SessionMetadata(ctx context.Context, id string) (Session, error) 
 	saved.History, saved.Origins, saved.ModelContext, saved.AgentContext = nil, nil, nil, nil
 	saved.ModelContextKey = ""
 	return publicSession(saved), nil
+}
+
+func (c *Core) requireIdleResources(ctx context.Context, id string) error {
+	for _, resource := range c.resources {
+		if err := resource.RequireIdle(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RestoreSessionResources follows existing workers under a session lease.
+// It does not drain turns, consume approvals or resume the model.
+func (c *Core) RestoreSessionResources(ctx context.Context, id string) (err error) {
+	if err = c.beginSessionOpen(id, openReadOnly); err != nil {
+		return err
+	}
+	defer c.sessionOps.Done()
+	defer func() { err = errors.Join(err, c.releaseSessionLock(ctx, id)) }()
+	saved, err := c.sessionHeader(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err = c.verifySessionWorkspaceIdentity(saved); err != nil {
+		return err
+	}
+	for _, resource := range c.resources {
+		if err = resource.RestoreSession(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

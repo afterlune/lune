@@ -342,16 +342,46 @@ func (s *SessionStore) ListIndex(_ context.Context, workspace string, includeArc
 	return out, nil
 }
 
-func (s *SessionStore) ListIDsPage(_ context.Context, workspace string, offset, limit int, includeArchived bool) ([]string, error) {
-	list, err := s.ListPage(context.Background(), workspace, offset, limit, includeArchived)
-	if err != nil {
-		return nil, err
+func (s *SessionStore) TaskHeaders(ctx context.Context, workspace string) ([]storage.TaskHeader, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []storage.TaskHeader
+	for id, sn := range s.sessions {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if sn.Workspace != workspace {
+			continue
+		}
+		var meta storage.SnapshotMetadata
+		if err := json.Unmarshal(sn.Data, &meta); err != nil {
+			return nil, err
+		}
+		if len(meta.Delegation) != 0 {
+			continue
+		}
+		h := storage.TaskHeader{SessionID: id}
+		if cp, ok := s.checkpoints[storage.SessionRunID(id)]; ok && !storage.IsTerminal(s.turnResults[commandKey{id, cp.ExecutionID}].Status) {
+			var status struct{ Completed bool }
+			if err := json.Unmarshal(cp.Payload, &status); err != nil {
+				return nil, err
+			}
+			h.CheckpointExecution, h.Completed = cp.ExecutionID, status.Completed
+		}
+		for _, q := range s.queue[id] {
+			q.Request = nil
+			h.Queue = append(h.Queue, q)
+		}
+		out = append(out, h)
 	}
-	ids := make([]string, len(list))
-	for i, sn := range list {
-		ids[i] = sn.ID
-	}
-	return ids, nil
+	sort.Slice(out, func(i, j int) bool {
+		a, b := s.sessions[out[i].SessionID], s.sessions[out[j].SessionID]
+		if !a.UpdatedAt.Equal(b.UpdatedAt) {
+			return a.UpdatedAt.After(b.UpdatedAt)
+		}
+		return a.ID > b.ID
+	})
+	return out, nil
 }
 
 func (s *SessionStore) UpdateSettings(_ context.Context, id, workspace string, settings json.RawMessage) error {

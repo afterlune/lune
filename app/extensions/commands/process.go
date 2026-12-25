@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -77,7 +78,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 		ctx: commandCtx, record: Record{Info: info, Request: request, Supervised: m.launcher != nil}, cancel: cancel,
 		done: make(chan struct{}), observerDone: make(chan struct{}), changed: make(chan struct{}),
 	}
-	if err := m.store.SaveCommand(ctx, j.record); err != nil {
+	if err := m.store.SaveCommand(ctx, &j.record); err != nil {
 		cancel()
 		m.mu.Unlock()
 		return publictool.CommandOutput{}, err
@@ -178,9 +179,41 @@ func (m *Manager) run(ctx context.Context, j *job) {
 	m.finish(ctx, j)
 }
 
+// Caller holds the job lock. Concurrent observers may have saved the
+// same worker outcome or advanced its cursor while this host was detached.
+func (m *Manager) persistTerminal(ctx context.Context, j *job) error {
+	if j.persisted {
+		return nil
+	}
+	err := m.store.SaveCommand(ctx, &j.record)
+	if errors.Is(err, storage.ErrDocumentConflict) {
+		latest, readErr := m.store.GetCommand(ctx, j.record.Info.SessionID, j.record.Info.ID)
+		if readErr != nil {
+			return readErr
+		}
+		if !sameCommand(latest, j.record) {
+			return err
+		}
+		if !latest.Info.Status.Active() {
+			j.record = latest
+			err = nil
+		} else if latest.version != j.record.version {
+			j.record.version = latest.version
+			err = m.store.SaveCommand(ctx, &j.record)
+		}
+	}
+	j.persisted = err == nil
+	if j.persisted && j.record.Supervised && j.record.Info.Status != publictool.CommandInterrupted {
+		if h, openErr := worker.Open(m.root, j.record.Info.ID, j.record.Info.InvocationID); openErr == nil {
+			_ = h.Forget()
+		}
+	}
+	return err
+}
+
 // finish consumes the job lock. Observers run only after persistence.
-func (m *Manager) finish(ctx context.Context, j *job) bool {
-	persistErr := m.store.SaveCommand(context.WithoutCancel(ctx), j.record)
+func (m *Manager) finish(ctx context.Context, j *job) {
+	persistErr := m.persistTerminal(context.WithoutCancel(ctx), j)
 	info := cloneInfo(j.record.Info)
 	close(j.changed)
 	j.mu.Unlock()
@@ -196,7 +229,6 @@ func (m *Manager) finish(ctx context.Context, j *job) bool {
 	j.mu.Lock()
 	close(j.done)
 	j.mu.Unlock()
-	return persistErr == nil
 }
 
 func (m *Manager) Stop(ctx context.Context, sessionID, id, executionID, agentID string) (publictool.CommandOutput, error) {
@@ -232,6 +264,9 @@ func (m *Manager) Stop(ctx context.Context, sessionID, id, executionID, agentID 
 		case <-ctx.Done():
 			return publictool.CommandOutput{}, ctx.Err()
 		case <-j.done:
+		}
+		if err := m.stopMatching(ctx, func(i publictool.CommandInfo) bool { return i.ID == id && !i.Status.Active() }); err != nil {
+			return publictool.CommandOutput{}, err
 		}
 	}
 	return m.Read(ctx, sessionID, id, executionID, agentID, publictool.CommandReadOptions{})

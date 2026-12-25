@@ -58,25 +58,21 @@ func projectQueue(state TaskState, queued []storage.QueuedTurn) RuntimeState {
 }
 
 func (p taskProjection) list(ctx context.Context, workspace string) ([]SessionTaskSnapshot, error) {
-	const pageSize = 100
-	var snapshots []SessionTaskSnapshot
-	for offset := 0; ; {
-		sessionIDs, err := p.store.ListIDsPage(ctx, workspace, offset, pageSize, true)
+	headers, err := p.store.TaskHeaders(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	snapshots := make([]SessionTaskSnapshot, 0, len(headers))
+	for _, h := range headers {
+		state, err := projectTask(ctx, h.SessionID, h.Queue, p.current, func(context.Context, string) (taskCheckpoint, error) {
+			return taskCheckpoint{h.CheckpointExecution, h.Completed}, nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		for _, sessionID := range sessionIDs {
-			state, err := p.read(ctx, sessionID)
-			if err != nil {
-				return nil, err
-			}
-			snapshots = append(snapshots, SessionTaskSnapshot{SessionID: sessionID, Status: state.Task.Status, ExecutionID: state.Task.ExecutionID, QueueCount: len(state.Queue)})
-		}
-		offset += len(sessionIDs)
-		if len(sessionIDs) < pageSize {
-			return snapshots, nil
-		}
+		snapshots = append(snapshots, SessionTaskSnapshot{SessionID: h.SessionID, Status: state.Status, ExecutionID: state.ExecutionID, QueueCount: len(h.Queue)})
 	}
+	return snapshots, nil
 }
 
 type taskCheckpoint struct {

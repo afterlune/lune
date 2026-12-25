@@ -115,3 +115,29 @@ func TestTimelineResumptionValidatesSessionAndPrefix(t *testing.T) {
 		t.Fatal("edit accepted stale cursor")
 	}
 }
+
+func TestTaskHeadersIgnoreConversationBodies(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := t.Context()
+	if err := s.Create(ctx, Snapshot{ID: "s", Workspace: "w", Data: json.RawMessage(`{"archived":true,"history":[1]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	cp := storage.Checkpoint{RunID: storage.SessionRunID("s"), ExecutionID: "e", Revision: 1, Payload: json.RawMessage(`{"Completed":true,"State":{"transcript":[1]}}`)}
+	if err := s.SaveCheckpoint(ctx, cp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE history_blocks SET body=X'FF'"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.TaskHeaders(ctx, "w")
+	if err != nil || len(rows) != 1 || rows[0].CheckpointExecution != "e" || !rows[0].Completed {
+		t.Fatal(rows, err)
+	}
+	if _, err := s.db.Exec("INSERT INTO turn_results(session_id,execution_id,status,updated_at) VALUES('s','e','completed',0)"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = s.TaskHeaders(ctx, "w")
+	if err != nil || len(rows) != 1 || rows[0].CheckpointExecution != "" {
+		t.Fatal(rows, err)
+	}
+}

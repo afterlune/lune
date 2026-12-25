@@ -42,15 +42,16 @@ type webWorkspace struct {
 }
 
 type webWorkspaceEntry struct {
-	attached    int // direct client handles, guarded by lifecycleMu
-	workspace   webWorkspace
-	info        os.FileInfo
-	project     core.ProjectConfig
-	core        *core.Core
-	mcp         *bootstrap.Runtime
-	host        *runtimehost.Server
-	closing     bool
-	reloadError string
+	retryWorkers *sqlite.Store
+	attached     int // direct client handles, guarded by lifecycleMu
+	workspace    webWorkspace
+	info         os.FileInfo
+	project      core.ProjectConfig
+	core         *core.Core
+	mcp          *bootstrap.Runtime
+	host         *runtimehost.Server
+	closing      bool
+	reloadError  string
 	// A pending candidate leaves the entire live configuration unchanged.
 	configPending bool
 	// stale means the active Core does not yet reflect the saved configuration.
@@ -369,6 +370,10 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		// session open checks ownership, identity and pending approvals.
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+		entry.retryWorkers = sqlStore
+		if err := entry.restoreWorkers(ctx); err != nil {
+			coreCfg.Logger.Warn("worker recovery pending", "error", err)
+		}
 		rows, listErr := client.ListSessionTaskSnapshots(ctx)
 		if listErr != nil {
 			coreCfg.Logger.Warn("cannot inspect queued work on activation", "error", listErr)
@@ -1705,4 +1710,25 @@ func (workspaces *webWorkspaces) restore(workspace string, stderr io.Writer) err
 	}
 
 	return nil
+}
+
+// Called under lifecycleMu. A busy session may belong to a short-lived CLI.
+// Keep discovery pending so the service retries before declaring itself idle.
+func (e *webWorkspaceEntry) restoreWorkers(ctx context.Context) error {
+	if e.retryWorkers == nil {
+		return nil
+	}
+	active, err := e.retryWorkers.ActiveCommandSessions(ctx, e.workspace.Path)
+	if err != nil {
+		return err
+	}
+	for _, id := range active {
+		if attachErr := e.core.RestoreSessionResources(ctx, id); attachErr != nil {
+			err = errors.Join(err, attachErr)
+		}
+	}
+	if err == nil {
+		e.retryWorkers = nil
+	}
+	return err
 }

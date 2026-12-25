@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,16 +17,20 @@ import (
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
-func TestCommandWorkerSurvivesHostExit(t *testing.T) {
+func TestCommandWorkerSurvivesHostExit(t *testing.T)        { commandRestart(t, false) }
+func TestBackgroundWorkerSurvivesTwoHostExits(t *testing.T) { commandRestart(t, true) }
+func commandRestart(t *testing.T, background bool) {
 	const command = "printf x >> starts; printf before; while [ ! -e resume ]; do sleep 0.05; done; printf after"
 	dir := os.Getenv("LUNE_TEST_CRASH_DIR")
 	child := dir != ""
 	if !child {
 		dir = t.TempDir()
-		host := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCommandWorkerSurvivesHostExit$")
-		host.Env = append(os.Environ(), "LUNE_TEST_CRASH_DIR="+dir, "LUNE_SANDBOX_TEST_HELPER="+sandboxHelperForTest(t))
-		if b, err := host.CombinedOutput(); err != nil {
-			t.Fatalf("child: %v %s", err, b)
+		for _, phase := range []string{"start", "takeover"} {
+			host := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$")
+			host.Env = append(os.Environ(), "LUNE_TEST_CRASH_PHASE="+phase, "LUNE_TEST_CRASH_DIR="+dir, "LUNE_SANDBOX_TEST_HELPER="+sandboxHelperForTest(t))
+			if b, err := host.CombinedOutput(); err != nil {
+				t.Fatalf("child: %v %s", err, b)
+			}
 		}
 	}
 	workspace := filepath.Join(dir, "workspace")
@@ -43,15 +48,32 @@ func TestCommandWorkerSurvivesHostExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.OpenScope("e", ctx); err != nil {
-		t.Fatal(err)
-	}
-	if child {
-		_, err = m.Start(ctx, tool.CommandRequest{Workspace: workspace, Command: command, InvocationID: "inv", Sandbox: tool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace}}, 15*time.Second, 0)
+	if os.Getenv("LUNE_TEST_CRASH_PHASE") == "start" {
+		if err = m.OpenScope("e", ctx); err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.Start(ctx, tool.CommandRequest{Workspace: workspace, Command: command, Background: background, InvocationID: "inv", Sandbox: tool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace}}, 15*time.Second, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Exit the host with neither scope cleanup nor manager shutdown.
+		if background {
+			if err = m.StopScope(ctx, "e", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// For a completed task, Neither a queue nor an open execution scope
+		// remains to trigger recovery of its background worker.
+		os.Exit(0)
+	}
+	if background {
+		err = m.RestoreSession(ctx, "s")
+	} else {
+		err = m.OpenScope("e", ctx)
+	}
+	if err != nil || !m.HasJobs() {
+		t.Fatal("detached worker not claimed", err)
+	}
+	if child {
 		os.Exit(0)
 	}
 	defer m.Close(context.Background())
@@ -70,6 +92,9 @@ func TestCommandWorkerSurvivesHostExit(t *testing.T) {
 			t.Fatal("no worker progress")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	if err = m.RequireIdle(ctx, "s"); err == nil || !strings.Contains(err.Error(), id) {
+		t.Fatal("active command did not prevent deletion", err)
 	}
 	if err = os.WriteFile(filepath.Join(workspace, "resume"), nil, 0600); err != nil {
 		t.Fatal(err)

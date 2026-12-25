@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
+	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -20,7 +22,7 @@ type memoryStore struct {
 	fail    bool
 }
 
-func (s *memoryStore) SaveCommand(_ context.Context, r Record) error {
+func (s *memoryStore) SaveCommand(_ context.Context, r *Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.fail {
@@ -64,7 +66,7 @@ func (s *memoryStore) InterruptCommands(ctx context.Context) error {
 	for _, r := range records {
 		if r.Info.Status.Active() {
 			r.Info.Status = publictool.CommandInterrupted
-			if err := s.SaveCommand(ctx, r); err != nil {
+			if err := s.SaveCommand(ctx, &r); err != nil {
 				return err
 			}
 		}
@@ -387,7 +389,7 @@ func TestCommandReadWaitCancellationAndCleanupPersistence(t *testing.T) {
 
 func TestCommandRestartAndExecutorPanic(t *testing.T) {
 	store := &memoryStore{records: map[string][]byte{}}
-	if err := store.SaveCommand(context.Background(), Record{Info: publictool.CommandInfo{ID: "old", SessionID: "session", ExecutionID: "execution", Status: publictool.CommandRunning}, Output: []byte("saved"), End: 5}); err != nil {
+	if err := store.SaveCommand(context.Background(), &Record{Info: publictool.CommandInfo{ID: "old", SessionID: "session", ExecutionID: "execution", Status: publictool.CommandRunning}, Output: []byte("saved"), End: 5}); err != nil {
 		t.Fatal(err)
 	}
 	m, err := New(context.Background(), store, executorFunc(func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error) {
@@ -471,7 +473,7 @@ func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 	owner := publictool.CallIdentityFromContext(ctx)
 	info := publictool.CommandInfo{ID: strings.Repeat("a", 32), SessionID: owner.SessionID, ExecutionID: owner.ExecutionID, AgentID: owner.AgentID, InvocationID: owner.InvocationID, Command: "example", Status: publictool.CommandRunning}
 	r := Record{Supervised: true, Info: info, Request: publictool.CommandRequest{Command: info.Command, InvocationID: info.InvocationID}}
-	if err := store.SaveCommand(ctx, r); err != nil {
+	if err := store.SaveCommand(ctx, &r); err != nil {
 		t.Fatal(err)
 	}
 	h, err := worker.Open(root, info.ID, info.InvocationID)
@@ -495,7 +497,7 @@ func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 	terminal.Info = page.Command
 	terminal.Output = []byte(page.Output)
 	terminal.End = page.EndCursor
-	if err = store.SaveCommand(ctx, terminal); err != nil {
+	if err = store.SaveCommand(ctx, &terminal); err != nil {
 		t.Fatal(err)
 	}
 	if err = h.Forget(); err != nil {
@@ -511,4 +513,46 @@ func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 	if err != nil || !found || page.Output != "done" {
 		t.Fatalf("recover: %+v %v", page, err)
 	}
+}
+
+func TestCommandDocumentVersionsFenceStaleObservers(t *testing.T) {
+	ctx := t.Context()
+	docs := memory.NewSessionStore()
+	s := NewDocumentStore(docs, "")
+	r := Record{Info: publictool.CommandInfo{ID: "id", SessionID: "s", ExecutionID: "e", InvocationID: "inv", Status: publictool.CommandRunning}}
+	if err := s.SaveCommand(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	stale := r
+	r.End = 3
+	r.Output = []byte("abc")
+	if err := s.SaveCommand(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	reject := func(next Record) {
+		t.Helper()
+		if err := s.SaveCommand(ctx, &next); !errors.Is(err, storage.ErrDocumentConflict) {
+			t.Fatal("invalid write accepted", err)
+		}
+	}
+	reject(stale)
+	next := r
+	next.Info.ExecutionID = "wrong"
+	reject(next)
+	next = r
+	next.Output = []byte("xyz")
+	reject(next)
+	next.End = 2
+	next.Output = []byte("ab")
+	reject(next)
+	r.Info.Status = publictool.CommandSucceeded
+	if err := s.SaveCommand(ctx, &r); err != nil {
+		t.Fatal(err)
+	}
+	r.Info.Status = publictool.CommandRunning
+	reject(r)
+	if _, _, err := docs.MutateDocument(ctx, "s", DocumentNamespace, "id", "", func(*storage.Document) (*storage.Document, error) { return nil, nil }, nil); err != nil {
+		t.Fatal(err)
+	}
+	reject(r)
 }

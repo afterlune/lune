@@ -1,12 +1,15 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
 // DocumentNamespace is the DocumentStore namespace used to persist command records.
@@ -27,7 +30,7 @@ func NewDocumentStore(docs storage.DocumentStore, defaultSessionID string) *Docu
 
 func commandKey(id string) string { return id }
 
-func (a *DocumentStoreAdapter) SaveCommand(ctx context.Context, record Record) error {
+func (a *DocumentStoreAdapter) SaveCommand(ctx context.Context, record *Record) error {
 	if a == nil || a.docs == nil {
 		return errors.New("command document store is unavailable")
 	}
@@ -38,24 +41,71 @@ func (a *DocumentStoreAdapter) SaveCommand(ctx context.Context, record Record) e
 	if sid == "" || strings.TrimSpace(record.Info.ID) == "" {
 		return errors.New("command session ID and ID are required")
 	}
+	if record.End < int64(len(record.Output)) || len(record.Output) > OutputLimit {
+		return errors.New("invalid command output range")
+	}
+	record.Info.SessionID = sid
 	payload, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	_, _, err = a.docs.MutateDocument(ctx, sid, DocumentNamespace, commandKey(record.Info.ID), "", func(current *storage.Document) (*storage.Document, error) {
-		version := int64(1)
-		if current != nil {
-			version = current.Version + 1
+	doc, _, err := a.docs.MutateDocument(ctx, sid, DocumentNamespace, commandKey(record.Info.ID), "", func(current *storage.Document) (*storage.Document, error) {
+		if current == nil {
+			if record.version != 0 || record.Info.Status != tool.CommandRunning || record.End != 0 {
+				return nil, storage.ErrDocumentConflict
+			}
+		} else {
+			if current.Version != record.version {
+				return nil, storage.ErrDocumentConflict
+			}
+			old, err := decodeRecord(current)
+			if err != nil {
+				return nil, err
+			}
+			if !sameCommand(old, *record) || !old.Info.Status.Active() || old.Info.Status == tool.CommandStopping && record.Info.Status == tool.CommandRunning || record.End < old.End {
+				return nil, storage.ErrDocumentConflict
+			}
+			// Bytes already published at an absolute cursor are immutable.
+			oldBase := old.End - int64(len(old.Output))
+			newBase := record.End - int64(len(record.Output))
+			start := max(oldBase, newBase)
+			if start < old.End && !bytes.Equal(old.Output[start-oldBase:], record.Output[start-newBase:old.End-newBase]) {
+				return nil, storage.ErrDocumentConflict
+			}
 		}
-		return &storage.Document{
-			SessionID: sid,
-			Namespace: DocumentNamespace,
-			Key:       commandKey(record.Info.ID),
-			Version:   version,
-			Data:      payload,
-		}, nil
+		return &storage.Document{Data: payload}, nil
 	}, nil)
+	if err == nil {
+		record.version = doc.Version
+	}
 	return err
+}
+
+func sameCommand(a, b Record) bool {
+	left, err := json.Marshal(a.Request)
+	if err != nil {
+		return false
+	}
+	right, err := json.Marshal(b.Request)
+	if err != nil {
+		return false
+	}
+	return a.Supervised == b.Supervised && a.Info.ID == b.Info.ID && a.Info.SessionID == b.Info.SessionID &&
+		a.Info.InvocationID == b.Info.InvocationID && a.Info.ExecutionID == b.Info.ExecutionID &&
+		a.Info.AgentID == b.Info.AgentID && a.Info.TaskID == b.Info.TaskID && a.Info.Background == b.Info.Background &&
+		a.Info.StartedAt.Equal(b.Info.StartedAt) && a.Info.Command == b.Info.Command && bytes.Equal(left, right)
+}
+
+func decodeRecord(doc *storage.Document) (Record, error) {
+	var r Record
+	if err := json.Unmarshal(doc.Data, &r); err != nil {
+		return Record{}, err
+	}
+	if doc.SessionID != r.Info.SessionID || doc.Key != r.Info.ID || r.End < int64(len(r.Output)) || len(r.Output) > OutputLimit {
+		return Record{}, errors.New("invalid command document")
+	}
+	r.version = doc.Version
+	return r, nil
 }
 
 func (a *DocumentStoreAdapter) GetCommand(ctx context.Context, sessionID, id string) (Record, error) {
@@ -72,11 +122,7 @@ func (a *DocumentStoreAdapter) GetCommand(ctx context.Context, sessionID, id str
 	if !ok {
 		return Record{}, errors.New("command not found")
 	}
-	var record Record
-	if err := json.Unmarshal(doc.Data, &record); err != nil {
-		return Record{}, err
-	}
-	return record, nil
+	return decodeRecord(doc)
 }
 
 func (a *DocumentStoreAdapter) ListCommands(ctx context.Context, sessionID, executionID string) ([]Record, error) {
@@ -92,8 +138,8 @@ func (a *DocumentStoreAdapter) ListCommands(ctx context.Context, sessionID, exec
 	}
 	out := make([]Record, 0, len(docs))
 	for _, doc := range docs {
-		var record Record
-		if err := json.Unmarshal(doc.Data, &record); err != nil {
+		record, err := decodeRecord(&doc)
+		if err != nil {
 			return nil, err
 		}
 		if executionID != "" && record.Info.ExecutionID != executionID {
@@ -104,25 +150,5 @@ func (a *DocumentStoreAdapter) ListCommands(ctx context.Context, sessionID, exec
 	return out, nil
 }
 
-// InterruptCommands is a no-op when scoped to generic DocumentStore (callers
-// with known session IDs can call InterruptSessionCommands on startup).
-func (a *DocumentStoreAdapter) InterruptCommands(context.Context) error {
-	return nil
-}
-
-// InterruptSessionCommands marks any active command records for sessionID as interrupted.
-func (a *DocumentStoreAdapter) InterruptSessionCommands(ctx context.Context, sessionID string) error {
-	records, err := a.ListCommands(ctx, sessionID, "")
-	if err != nil {
-		return err
-	}
-	for _, rec := range records {
-		if rec.Info.Status.Active() {
-			rec.Info.Status = "interrupted"
-			if err := a.SaveCommand(ctx, rec); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
+// A shared store can contain live workers owned by another process.
+func (a *DocumentStoreAdapter) InterruptCommands(context.Context) error { return nil }

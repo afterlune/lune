@@ -256,6 +256,11 @@ func (c *Core) removeChildLinks(ctx context.Context, parent string, links map[st
 		} else if err != nil {
 			return err
 		}
+		for _, resource := range c.resources {
+			if err := resource.StopSession(ctx, link.SessionID); err != nil {
+				return err
+			}
+		}
 		if err := c.removeSessionData(ctx, link.SessionID); err != nil {
 			return err
 		}
