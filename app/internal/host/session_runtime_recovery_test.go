@@ -174,6 +174,22 @@ func TestSessionRuntimeWaitTurnReturnsPausedThenResumedResult(t *testing.T) {
 	if paused.err != nil || paused.result.Status != TaskPaused || paused.result.ExecutionID != submission.ExecutionID {
 		t.Fatalf("paused WaitTurn result = %#v, error=%v", paused.result, paused.err)
 	}
+	// A competing drain owns the inbox. A cancelled submission must not
+	// expose a reply to that drain before its permission limit is applied.
+	leave, err := client.queue.inboxes.enter(t.Context(), saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	err = runtime.CompleteExternalWaitWithPermissionLimit(blocked, question.ID, ExternalWaitResult{Output: "premature"}, "")
+	cancel()
+	leave()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("blocked answer: %v", err)
+	}
+	if answers, err := client.replies.ResumeInputs(t.Context(), saved.ID, question.RunID); err != nil || len(answers) != 0 {
+		t.Fatalf("unadmitted replies=%d err=%v", len(answers), err)
+	}
 	if err := runtime.CompleteExternalWaitWithPermissionLimit(context.Background(), question.ID, ExternalWaitResult{Output: "staging"}, ""); err != nil {
 		t.Fatal(err)
 	}

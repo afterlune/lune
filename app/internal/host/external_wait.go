@@ -183,6 +183,30 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		CallID:       target.CallID,
 		Payload:      payload,
 	}
+	if recoverNow {
+		// A wait is visible before the worker finishes publishing its pause.
+		// Let it finish without holding the inbox, then serialize reply
+		// admission and the permission-limited resume with automatic drains.
+		for {
+			leave, err := c.queue.inboxes.enter(ctx, sessionID)
+			if err != nil {
+				return err
+			}
+			c.mu.RLock()
+			done := c.tasks.runDone(target.ExecutionID)
+			c.mu.RUnlock()
+			if done == nil {
+				defer leave()
+				break
+			}
+			leave()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
@@ -193,7 +217,6 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		c.mu.Unlock()
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
 	}
-	admittedRunDone := c.tasks.runDone(target.ExecutionID)
 	inserted, err := c.replies.PutResumeInput(ctx, storage.CheckpointRef{SessionID: sessionID, RunID: target.RunID, ExecutionID: target.ExecutionID, Revision: target.Revision}, input)
 	c.mu.Unlock()
 	if err != nil {
@@ -203,31 +226,7 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expe
 		return fmt.Errorf("external wait %q has already been resolved", waitID)
 	}
 	if recoverNow {
-		if admittedRunDone != nil {
-			select {
-			case <-admittedRunDone:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-			nextWaits, inspectErr := c.checkpoints.PendingExternalWaits(ctx, sessionID)
-			if inspectErr != nil {
-				return inspectErr
-			}
-			stillWaiting := false
-			for _, w := range nextWaits {
-				if w.RunID == target.RunID && w.InvocationID == target.InvocationID && w.CallID == target.CallID && w.ExecutionID == target.ExecutionID {
-					stillWaiting = true
-					break
-				}
-			}
-			if !stillWaiting {
-				return nil
-			}
-		}
-		if _, _, err := c.recoverSession(ctx, sessionID, recoveryOptions{limit: permissionLimit}); err != nil {
-			if errors.Is(err, ErrSessionBusy) {
-				return nil
-			}
+		if _, _, err := c.recoverSessionLocked(ctx, sessionID, recoveryOptions{limit: permissionLimit}); err != nil {
 			return fmt.Errorf("resume external wait: %w", err)
 		}
 		return nil
