@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -194,5 +195,72 @@ func TestRPCResponseTextAndExternalWaitComplete(t *testing.T) {
 	encodedSecond, _ := json.Marshal(provider.seenRequests[1].Input)
 	if !strings.Contains(string(encodedSecond), "webhook delivered") {
 		t.Fatalf("second request input missing completed wait payload: %s", encodedSecond)
+	}
+}
+
+func TestRPCApprovalCeilingOnTakeover(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	provider := &rpcStage3Provider{responses: []*publicmodel.ModelResponse{{Status: "completed", Output: []publicmodel.ResponseOutputItem{publicmodel.OutputFunctionCall{CallID: "network", Name: "rpc_wait", Arguments: "{}"}}}}}
+	c, err := core.New(core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ModelConfig: &publicmodel.Config{
+		Providers: map[string]publicmodel.ProviderConfig{"fixture": {Protocol: "responses"}}, Profiles: map[string]publicmodel.ModelProfile{"fixture": {Provider: "fixture", Model: "fixture-model"}}, DefaultProfile: "fixture",
+	}, ModelProviders: map[string]publicmodel.Provider{"fixture": provider}, Tools: []publictool.Registration{{Tool: rpcSuspendTool{}, Metadata: publictool.Metadata{Category: publictool.Category{Name: "ext", Description: "test"}, PermissionClass: publictool.PermissionNetwork, AlwaysVisible: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close(context.Background())
+	session, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, session.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	input, err := core.NewTaskInput("run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := rt.SubmitTurn(ctx, core.TurnRequest{Input: input, PermissionMode: core.PermissionWorkspace}, core.StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := rand.Text()
+	server, err := NewWithOptions(c, token, ServerOptions{MaxPermissionMode: core.PermissionReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpServer := httptest.NewTLSServer(server)
+	defer httpServer.Close()
+	rpc := dialTestRPC(t, httpServer.URL, token, httpServer.Certificate())
+	defer rpc.close()
+	var id string
+	for id == "" {
+		pending, err := rt.PendingRequests(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) > 0 && pending[0].Approval != nil {
+			id = pending[0].Approval.ID
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(time.Millisecond):
+		}
+	}
+	resolve := func(decision publictool.ApprovalDecision) testRPCReply {
+		return rpc.call(t, "approval.resolve", map[string]any{"sessionId": session.ID, "id": id, "decision": decision})
+	}
+	if reply := resolve(publictool.ApprovalAllowSession); reply.Error == nil {
+		t.Fatal("read-only client granted network access")
+	}
+	if reply := resolve(publictool.ApprovalDeny); reply.Error != nil {
+		t.Fatal(reply.Error)
+	}
+	if result, err := rt.WaitTurn(ctx, sub.ExecutionID); err != nil || result.Status != core.TaskCompleted {
+		t.Fatal(result.Status, err)
 	}
 }

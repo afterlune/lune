@@ -50,11 +50,11 @@ func consumeInjectedFailure(counter *atomic.Int32) bool {
 	}
 }
 
-func (s *faultySessionStore) AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input storage.ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
+func (s *faultySessionStore) AdmitResume(ctx context.Context, a storage.ResumeAdmission) (storage.QueuedTurn, error) {
 	if consumeInjectedFailure(&s.approvalFailures) {
-		return false, errors.New("injected approval persistence failure")
+		return storage.QueuedTurn{}, errors.New("injected resume persistence failure")
 	}
-	return s.ResumeStore.AdmitToolApproval(ctx, sessionID, workspace, executionID, input, mutate)
+	return s.ResumeStore.AdmitResume(ctx, a)
 }
 
 func (s *faultySessionStore) StartToolInvocation(ctx context.Context, invocation storage.ToolInvocation) (storage.ToolInvocation, bool, error) {

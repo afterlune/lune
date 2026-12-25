@@ -600,9 +600,9 @@ func testApprovalFork(t *testing.T, consumed bool) {
 		t.Fatal(err)
 	}
 	// Simulate stopping after the decision transaction, before the wakeup.
-	inserted, err := first.replies.AdmitToolApproval(ctx, saved.ID, cfg.Workspace, sub.ExecutionID, storage.ResumeInput{
+	inserted, err := first.replies.PutResumeInput(ctx, storage.CheckpointRef{SessionID: saved.ID, RunID: second.RunID, ExecutionID: sub.ExecutionID, Revision: second.Revision}, storage.ResumeInput{
 		RunID: second.RunID, InvocationID: second.InvocationID, CallID: second.CallID, Payload: payload,
-	}, nil)
+	})
 	if err != nil || !inserted {
 		t.Fatalf("record decision: inserted=%v error=%v", inserted, err)
 	}
@@ -663,5 +663,60 @@ func testApprovalFork(t *testing.T, consumed bool) {
 	result, err := recovery.WaitTurn(ctx, sub.ExecutionID)
 	if err != nil || result.Status != TaskCompleted || echo.calls.Load() != 2 {
 		t.Fatalf("result=%#v error=%v calls=%d", result, err, echo.calls.Load())
+	}
+}
+
+func TestApprovalCallerCeiling(t *testing.T) {
+	for _, decision := range []publictool.ApprovalDecision{publictool.ApprovalDeny, publictool.ApprovalAllowOnce, publictool.ApprovalAllowSession} {
+		t.Run(string(decision), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			echo := &countedHostTool{name: "host_echo", permissionClass: publictool.PermissionNetwork}
+			provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostToolCallResponse("call", "host_echo", "{}"), hostTextResponse("done")}}
+			c := newProgrammaticCore(t, provider, echo.registration())
+			s, err := c.CreateSession(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rt, err := c.OpenSessionRuntime(ctx, s.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rt.Close(context.Background())
+			events := subscribeTestEvents(t, c, s.ID)
+			sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "run"), PermissionMode: PermissionWorkspace}, StartIfIdle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			approval := waitForApprovalRequest(t, rt, events)
+			for _, invalid := range []publictool.ApprovalDecision{publictool.ApprovalAllowOnce, publictool.ApprovalAllowSession} {
+				if err := rt.ResolveApprovalWithPermissionLimit(ctx, approval.ID, invalid, PermissionReadOnly); err == nil {
+					t.Fatal("accepted a network approval under read-only")
+				}
+			}
+			pending, err := rt.PendingRequests(ctx)
+			if err != nil || len(pending) != 1 || pending[0].Approval == nil || pending[0].Approval.ID != approval.ID {
+				t.Fatal("lost pending approval", err)
+			}
+			before, err := c.GetSession(ctx, s.ID)
+			if err != nil || len(before.Approvals) != 0 || echo.calls.Load() != 0 {
+				t.Fatal("rejected grant changed state", err)
+			}
+			limit := PermissionWorkspace
+			if decision == publictool.ApprovalDeny {
+				limit = PermissionReadOnly
+			}
+			if err = rt.ResolveApprovalWithPermissionLimit(ctx, approval.ID, decision, limit); err != nil {
+				t.Fatal(err)
+			}
+			res, err := rt.WaitTurn(ctx, sub.ExecutionID)
+			if err != nil || res.Status != TaskCompleted {
+				t.Fatal(res.Status, err)
+			}
+			after, err := c.GetSession(ctx, s.ID)
+			if err != nil || (len(after.Approvals) == 1) != (decision == publictool.ApprovalAllowSession) || (echo.calls.Load() == 1) != (decision != publictool.ApprovalDeny) {
+				t.Fatalf("grants=%d calls=%d err=%v", len(after.Approvals), echo.calls.Load(), err)
+			}
+		})
 	}
 }

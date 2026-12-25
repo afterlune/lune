@@ -13,6 +13,8 @@ import (
 )
 
 type recoveryOptions struct {
+	observed  *agentloop.Checkpoint
+	answer    func(agentloop.Checkpoint, PermissionMode, *storage.ResumeAdmission) error
 	wait      bool
 	limit     PermissionMode
 	execution []ExecutionOptions
@@ -22,11 +24,37 @@ func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recove
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
-	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
-	if lockErr != nil {
-		return TurnSubmission{}, nil, lockErr
+	if opts.answer != nil {
+		cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+		if err != nil {
+			return TurnSubmission{}, nil, err
+		}
+		opts.observed = &cp
 	}
-	defer leave()
+	// An interactive wait is visible before the worker has published the
+	// pause. Never hold the inbox while waiting for that worker to finish.
+	for {
+		leave, err := c.queue.inboxes.enter(ctx, sessionID)
+		if err != nil {
+			return TurnSubmission{}, nil, err
+		}
+		var done <-chan struct{}
+		if opts.observed != nil {
+			c.mu.RLock()
+			done = c.tasks.runDone(opts.observed.State.ExecutionID)
+			c.mu.RUnlock()
+		}
+		if done == nil {
+			defer leave()
+			break
+		}
+		leave()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return TurnSubmission{}, nil, ctx.Err()
+		}
+	}
 	return c.recoverSessionLocked(ctx, sessionID, opts)
 }
 
@@ -57,7 +85,10 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		if ctx.Value(childKey{}) != *link {
 			return TurnSubmission{}, nil, errManagedChild
 		}
-		permissionLimit = PermissionMode(saved.Settings.PermissionMode)
+		permissionLimit, err = c.restrictResume(permissionLimit, saved.Settings.PermissionMode)
+		if err != nil {
+			return TurnSubmission{}, nil, err
+		}
 	}
 	if err := c.verifySessionWorkspaceIdentity(saved); err != nil {
 		return TurnSubmission{}, nil, err
@@ -75,59 +106,46 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, ErrSessionBusy
 	}
-	pending, found, err := c.pendingState(ctx, sessionID)
-	if err != nil {
-		c.mu.Unlock()
-		return TurnSubmission{}, nil, err
+	c.mu.Unlock()
+	var cp agentloop.Checkpoint
+	if opts.observed != nil {
+		cp = *opts.observed
+	} else {
+		cp, err = c.checkpoints.CheckpointForSession(ctx, sessionID)
 	}
-	if !found {
-		c.mu.Unlock()
+	if errors.Is(err, storage.ErrNotFound) || err == nil && cp.Completed {
 		return TurnSubmission{}, nil, errors.New("no paused task exists in this session")
 	}
-	snap := c.currentConfig()
-	if err := snap.validateResume(pending); err != nil {
-		c.mu.Unlock()
+	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	if err := c.extensions.checkTurn(ctx, sessionID, pending.Extensions); err != nil {
-		c.mu.Unlock()
+	pending := cp.State
+	snap := c.currentConfig()
+	if err = snap.validateResume(pending); err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	if err = c.extensions.checkTurn(ctx, sessionID, pending.Extensions); err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	if pending.ModelFailure != nil && time.Now().Before(pending.ModelFailure.RetryNotBefore) {
-		c.mu.Unlock()
 		return TurnSubmission{}, nil, ErrModelRetryNotReady
 	}
-	if pending.ModelFailure != nil {
-		if err := c.admitModelRecovery(ctx, sessionID); err != nil {
-			c.mu.Unlock()
-			return TurnSubmission{}, nil, err
-		}
-	}
-	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
+	old, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, pending.ExecutionID)
 	if err != nil {
-		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
-	var item *storage.QueuedTurn
-	for i := range queued {
-		if queued[i].ExecutionID == pending.ExecutionID {
-			item = &queued[i]
-			break
-		}
-	}
+	admission := storage.ResumeAdmission{Workspace: c.workspace, Wait: cp.Wait, Expected: storage.CheckpointRef{SessionID: sessionID, RunID: pending.RunID, ExecutionID: pending.ExecutionID, Revision: cp.Revision}}
 	request := storedTurnRequest{Input: json.RawMessage("null")}
-	var queueID string
-	if item != nil {
-		queueID = item.QueueID
-		request, err = decodeStoredTurnRequest(item.Request)
+	queueID := old.QueueID
+	if found {
+		admission.Previous = &old
+		request, err = decodeStoredTurnRequest(old.Request)
 		if err != nil {
-			c.mu.Unlock()
 			return TurnSubmission{}, nil, fmt.Errorf("decode paused turn request: %w", err)
 		}
 	} else {
 		queueID, err = newID()
 		if err != nil {
-			c.mu.Unlock()
 			return TurnSubmission{}, nil, err
 		}
 	}
@@ -135,30 +153,31 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if len(executionOverride) == 1 {
 		request.Execution = mergeExecutionOptions(snap.executionDefaults, executionOverride[0])
 	}
-	if permissionLimit != "" {
-		if request.PermissionLimit != "" {
-			permissionLimit, err = c.capPermissionMode(permissionLimit, PermissionMode(request.PermissionLimit))
-			if err != nil {
-				c.mu.Unlock()
-				return TurnSubmission{}, nil, err
-			}
+	permissionLimit, err = c.restrictResume(permissionLimit, request.PermissionLimit, pending.PermissionOverride, request.PermissionOverride)
+	if err != nil {
+		return TurnSubmission{}, nil, err
+	}
+	request.PermissionLimit = string(permissionLimit)
+	if opts.answer != nil {
+		if err = opts.answer(cp, permissionLimit, &admission); err != nil {
+			return TurnSubmission{}, nil, err
 		}
-		request.PermissionLimit = string(permissionLimit)
+	} else if recovery, ok := checkpointModelRecovery(cp); ok {
+		admission.Reply = &storage.ResumeInput{RunID: pending.RunID, InvocationID: recovery.InvocationID, CallID: recovery.CallID, Payload: json.RawMessage(`""`)}
 	}
 	encoded, err := json.Marshal(request)
 	if err != nil {
-		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
-	event := mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Status: TaskQueued})
-	if item == nil {
-		created, _, enqueueErr := c.queue.store.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, Position: -1, ExecutionID: pending.ExecutionID, Request: encoded, Status: storage.QueuedTurnQueued}, event)
-		if enqueueErr != nil {
-			c.mu.Unlock()
-			return TurnSubmission{}, nil, enqueueErr
-		}
-		item = &created
-	} else if _, err := c.queue.store.SetQueuedTurnWithEvent(ctx, sessionID, queueID, storage.QueuedTurnQueued, encoded, event); err != nil {
+	admission.Turn = storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Request: encoded, Status: storage.QueuedTurnQueued}
+	admission.Event = mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Status: TaskQueued})
+	c.mu.Lock()
+	if c.closed || c.closing {
+		c.mu.Unlock()
+		return TurnSubmission{}, nil, errCoreClosed
+	}
+	item, err := c.replies.AdmitResume(ctx, admission)
+	if err != nil {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
@@ -355,4 +374,25 @@ func verifyExecutionProjection(snapshot storage.RecoverySnapshot) error {
 		return errors.New("request log disagrees with usage projection")
 	}
 	return nil
+}
+
+func (c *Core) restrictResume(limit PermissionMode, modes ...string) (PermissionMode, error) {
+	for _, mode := range modes {
+		if mode == "" || mode == string(limit) {
+			continue
+		}
+		if limit == "" {
+			if err := c.validatePermissionOverride(mode); err != nil {
+				return "", err
+			}
+			limit = PermissionMode(mode)
+			continue
+		}
+		var err error
+		limit, err = c.capPermissionMode(limit, PermissionMode(mode))
+		if err != nil {
+			return "", err
+		}
+	}
+	return limit, nil
 }

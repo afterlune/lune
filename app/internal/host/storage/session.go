@@ -291,14 +291,13 @@ func (f PausedFork) Validate() error {
 
 // ResumeStore admits replies. Only the checkpoint driver may consume one.
 type ResumeStore interface {
+	// AdmitResume atomically validates the checkpoint and queue, stores the
+	// optional answer and grants, and publishes the queued request and event.
+	AdmitResume(context.Context, ResumeAdmission) (QueuedTurn, error)
 	// PutResumeInput verifies the observed checkpoint and absence of a terminal
 	// receipt in the same transaction as the reply. A fork may inherit a wait
 	// whose invocation ID differs from the execution ID.
 	PutResumeInput(ctx context.Context, expected CheckpointRef, input ResumeInput) (bool, error)
-	// AdmitToolApproval records a decision for an execution that can still resume.
-	// On first insertion, mutate may update the session's approvals and path grants
-	// in the same transaction. The callback must be pure and may be nil.
-	AdmitToolApproval(ctx context.Context, sessionID, workspace, executionID string, input ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error)
 	ResumeInputs(ctx context.Context, sessionID, runID string) ([]ResumeInput, error)
 	DeleteResumeInputs(ctx context.Context, sessionID, runID string) error
 }

@@ -67,6 +67,7 @@ func checkpointApprovals(cp agentloop.Checkpoint) []storedApproval {
 		agentID = state.AgentID
 	}
 	return []storedApproval{{
+		Revision:                    cp.Revision,
 		extensions:                  state.Extensions,
 		PermissionMode:              state.PermissionOverride,
 		ID:                          cp.WaitID(),

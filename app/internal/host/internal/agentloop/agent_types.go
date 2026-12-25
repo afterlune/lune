@@ -131,7 +131,8 @@ type PendingToolApproval struct {
 // ToolApprovalResponse is the durable continuation payload supplied when
 // resuming a suspended tool approval wait.
 type ToolApprovalResponse struct {
-	Decision publictool.ApprovalDecision `json:"decision"`
+	Fingerprint string                      `json:"fingerprint,omitempty"`
+	Decision    publictool.ApprovalDecision `json:"decision"`
 }
 
 type ContextCompactionEvent struct {

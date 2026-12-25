@@ -547,7 +547,10 @@ func (s *SessionStore) PutResumeInput(ctx context.Context, expected storage.Chec
 	if input.InvocationID == "" || input.CallID == "" || len(input.Payload) == 0 {
 		return false, errors.New("missing wait identity or payload")
 	}
-	sessionID := expected.SessionID
+	return s.admitReplyLocked(expected.SessionID, "", input, nil)
+}
+
+func (s *SessionStore) admitReplyLocked(sessionID, workspace string, input storage.ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
 	k := resumeKey{sessionID, input.RunID, input.InvocationID, input.CallID}
 	d := sha256.Sum256(input.Payload)
 	if existing, ok := s.resume[k]; ok {
@@ -555,38 +558,6 @@ func (s *SessionStore) PutResumeInput(ctx context.Context, expected storage.Chec
 			return false, storage.ErrSubmissionConflict
 		}
 		return false, nil
-	}
-	input.Payload = cloneBytes(input.Payload)
-	s.resume[k] = &resumeEntry{input: input, digest: d}
-	return true, nil
-}
-
-func (s *SessionStore) hasPendingApprovalExecutionLocked(sessionID, executionID string) bool {
-	for _, q := range s.queue[sessionID] {
-		if q.ExecutionID != executionID {
-			continue
-		}
-		return q.AcceptsApproval()
-	}
-	return false
-}
-
-func (s *SessionStore) AdmitToolApproval(_ context.Context, sessionID, workspace, executionID string, input storage.ResumeInput, mutate func(json.RawMessage) (json.RawMessage, error)) (bool, error) {
-	if sessionID == "" || workspace == "" || executionID == "" || input.RunID == "" || input.InvocationID == "" || input.CallID == "" || len(input.Payload) == 0 {
-		return false, errors.New("session id, workspace, execution id, wait identity, and payload are required for tool approval")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	k := resumeKey{sessionID, input.RunID, input.InvocationID, input.CallID}
-	d := sha256.Sum256(input.Payload)
-	if existing, ok := s.resume[k]; ok {
-		if existing.digest != d {
-			return false, storage.ErrSubmissionConflict
-		}
-		return false, nil
-	}
-	if !s.hasPendingApprovalExecutionLocked(sessionID, executionID) {
-		return false, errors.New("approval execution is no longer pending in this session")
 	}
 	var (
 		hasSession bool
@@ -622,6 +593,52 @@ func (s *SessionStore) AdmitToolApproval(_ context.Context, sessionID, workspace
 		s.sessions[sessionID] = sn
 	}
 	return true, nil
+}
+
+func (s *SessionStore) AdmitResume(ctx context.Context, a storage.ResumeAdmission) (storage.QueuedTurn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var zero storage.QueuedTurn
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	ref, q := a.Expected, a.Turn
+	sn, ok := s.sessions[ref.SessionID]
+	if !ok || sn.Workspace != a.Workspace || !s.liveCheckpointLocked(ref) {
+		return zero, storage.ErrCheckpointConflict
+	}
+	var old *storage.QueuedTurn
+	for i, item := range s.queue[ref.SessionID] {
+		if item.ExecutionID == ref.ExecutionID {
+			old = &s.queue[ref.SessionID][i]
+		} else if item.QueueID == q.QueueID {
+			return zero, storage.ErrCheckpointConflict
+		}
+	}
+	if err := a.Validate(s.checkpoints[ref.RunID].Payload, old); err != nil {
+		return zero, err
+	}
+	if r := a.Reply; r != nil {
+		inserted, err := s.admitReplyLocked(ref.SessionID, a.Workspace, *r, a.Grant)
+		if err != nil {
+			return zero, err
+		}
+		if !inserted {
+			return zero, storage.ErrSubmissionConflict
+		}
+	}
+	delete(s.turnResults, commandKey{q.SessionID, q.ExecutionID})
+	if old == nil {
+		q.Position = -1
+		q, _ = s.enqueueLocked(q, a.Event)
+	} else {
+		now := time.Now()
+		q.Position = old.Position
+		old.Request = cloneRaw(q.Request)
+		s.transitionLocked(old, q.Status, now)
+		s.appendEventLocked(q.SessionID, a.Event, now)
+	}
+	return q, nil
 }
 
 func (s *SessionStore) ResumeInputs(_ context.Context, sessionID, runID string) ([]storage.ResumeInput, error) {

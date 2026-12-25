@@ -242,11 +242,11 @@ func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID,
 	return s.InvocationStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output)
 }
 
-func (s *suspendFaultStore) PutResumeInput(ctx context.Context, expected storage.CheckpointRef, input storage.ResumeInput) (bool, error) {
+func (s *suspendFaultStore) AdmitResume(ctx context.Context, a storage.ResumeAdmission) (storage.QueuedTurn, error) {
 	if s.failResumeInput.Swap(false) {
-		return false, errors.New("injected resume input persistence failure")
+		return storage.QueuedTurn{}, errors.New("injected resume persistence failure")
 	}
-	return s.ResumeStore.PutResumeInput(ctx, expected, input)
+	return s.ResumeStore.AdmitResume(ctx, a)
 }
 
 func TestExternalWaitFaultInjection(t *testing.T) {
@@ -292,7 +292,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 		t.Fatalf("saveErr = %v, want ErrToolInvocationPersistence", saveErr)
 	}
 
-	// Verify PutResumeInput failure keeps external wait pending until retry succeeds.
+	// Verify AdmitResume failure keeps external wait pending until retry succeeds.
 	rt, err := client.OpenSessionRuntime(context.Background(), saved.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +308,7 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	waitInfo := waitForExternalWaitRequest(t, rt, events)
 	faultStore.failResumeInput.Store(true)
 	if err := rt.CompleteExternalWait(context.Background(), waitInfo.WaitID, ExternalWaitResult{Output: "ok"}); err == nil {
-		t.Fatal("expected injected PutResumeInput error")
+		t.Fatal("expected injected AdmitResume error")
 	}
 	// Wait remains pending and retry succeeds.
 	if err := rt.CompleteExternalWait(context.Background(), waitInfo.WaitID, ExternalWaitResult{Output: "ok"}); err != nil {

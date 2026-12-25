@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
@@ -46,19 +45,6 @@ func checkpointModelRecovery(cp agentloop.Checkpoint) (PendingModelRecovery, boo
 		return PendingModelRecovery{RunID: cp.State.RunID, InvocationID: cp.WaitOwner, CallID: cp.WaitID(), ExecutionID: cp.State.ExecutionID, Failure: *cp.State.ModelFailure}, true
 	}
 	return PendingModelRecovery{}, false
-}
-
-func (c *Core) admitModelRecovery(ctx context.Context, sessionID string) error {
-	cp, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if cp.Wait != agentloop.ModelRecoveryContinuation || cp.State.ModelFailure == nil {
-		return nil
-	}
-	expected := storage.CheckpointRef{SessionID: sessionID, RunID: cp.State.RunID, ExecutionID: cp.State.ExecutionID, Revision: cp.Revision}
-	_, err = c.replies.PutResumeInput(ctx, expected, storage.ResumeInput{RunID: expected.RunID, InvocationID: cp.WaitOwner, CallID: cp.WaitID(), Payload: json.RawMessage(`""`)})
-	return err
 }
 
 func (c *Core) onModelRecoveryEvent(ctx context.Context, task TaskState, state agentloop.State, stage string, failure publicmodel.Failure) {

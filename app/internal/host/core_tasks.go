@@ -67,6 +67,15 @@ func approvalRequestFromPending(pending storedApproval) ApprovalRequest {
 }
 
 func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string, decision publictool.ApprovalDecision) error {
+	return c.resolveApprovalLimited(ctx, sessionID, id, decision, "")
+}
+
+func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string, decision publictool.ApprovalDecision, limit PermissionMode) error {
+	if limit != "" {
+		if err := c.validatePermissionOverride(string(limit)); err != nil {
+			return err
+		}
+	}
 	if decision != publictool.ApprovalAllowOnce && decision != publictool.ApprovalAllowSession && decision != publictool.ApprovalDeny {
 		return errors.New("invalid approval decision")
 	}
@@ -86,6 +95,23 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 		if pending.request.RequireExplicitConfirmation && decision == publictool.ApprovalAllowSession {
 			c.mu.Unlock()
 			return errors.New("explicit confirmation requires allow once or deny")
+		}
+		if decision != publictool.ApprovalDeny && limit != "" {
+			c.mu.Unlock()
+			mode, err := c.restrictResume(limit, string(pending.request.TurnPermission))
+			if err != nil {
+				return err
+			}
+			fp, err := c.recheckApproval(ctx, saved, pending.executionID, pending.request, mode, decision)
+			if err != nil {
+				return err
+			}
+			pending.request.Fingerprint = fp
+			c.mu.Lock()
+			if c.approvals[id].response != pending.response {
+				c.mu.Unlock()
+				return errors.New("approval is no longer pending")
+			}
 		}
 		delete(c.approvals, id)
 		c.mu.Unlock()
@@ -117,79 +143,65 @@ func (c *Core) resolveApprovalDecision(ctx context.Context, sessionID, id string
 	}
 	c.mu.Unlock()
 
-	durableApprovals, err := c.checkpoints.PendingToolApprovals(ctx, sessionID)
-	if err != nil {
-		return fmt.Errorf("inspect pending tool approvals: %w", err)
-	}
-	var target storedApproval
-	var found bool
-	for _, candidate := range durableApprovals {
-		if candidate.ID == id {
-			target = candidate
-			found = true
-			break
+	_, _, err = c.recoverSession(ctx, sessionID, recoveryOptions{limit: limit, answer: func(cp agentloop.Checkpoint, mode PermissionMode, a *storage.ResumeAdmission) error {
+		approvals := checkpointApprovals(cp)
+		if len(approvals) != 1 || approvals[0].ID != id {
+			return fmt.Errorf("approval request %q is no longer pending in this session", id)
 		}
-	}
-	if !found {
-		return fmt.Errorf("approval request %q is no longer pending in this session", id)
-	}
-	if err := c.extensions.checkTurn(ctx, sessionID, target.extensions); err != nil {
-		return err
-	}
-	var mutate func(json.RawMessage) (json.RawMessage, error)
-	if decision == publictool.ApprovalAllowSession && target.RequireExplicitConfirmation {
-		return errors.New("explicit confirmation requires allow once or deny")
-	}
-	if decision == publictool.ApprovalAllowSession {
-		// The store invokes this only for the winning decision. A rejected or
-		// repeated decision must not change the session's grants.
-		mutate = func(previous json.RawMessage) (json.RawMessage, error) {
-			var saved Session
-			if err := json.Unmarshal(previous, &saved); err != nil {
-				return nil, err
+		target := approvals[0]
+		if decision == publictool.ApprovalAllowSession && target.RequireExplicitConfirmation {
+			return errors.New("explicit confirmation requires allow once or deny")
+		}
+		if decision != publictool.ApprovalDeny && (limit != "" || string(mode) != target.PermissionMode) {
+			fp, err := c.recheckApproval(ctx, saved, target.ExecutionID, approvalRequestFromPending(target), mode, decision)
+			if err != nil {
+				return err
 			}
-			if target.PathGrant != nil {
-				grant, err := canonicalSessionPathGrant(*target.PathGrant)
-				if err != nil {
+			target.Fingerprint = fp
+		}
+		if decision == publictool.ApprovalAllowSession {
+			// The store invokes this only for the winning decision. A rejected or
+			// repeated decision must not change the session's grants.
+			a.Grant = func(previous json.RawMessage) (json.RawMessage, error) {
+				var saved Session
+				if err := json.Unmarshal(previous, &saved); err != nil {
 					return nil, err
 				}
-				grants := tool.NewSessionPathGrantStore(saved.PathGrants)
-				grants.Add(grant)
-				saved.PathGrants = grants.Snapshot()
-			} else {
-				approvals := tool.NewSessionApprovalStore(saved.Approvals)
-				approvals.Add(publictool.SessionApproval{
-					Tool: target.Tool, Arguments: tool.NormalizeArguments(target.Arguments),
-					Fingerprint: target.Fingerprint,
-				})
-				saved.Approvals = approvals.Snapshot()
+				if target.PathGrant != nil {
+					grant, err := canonicalSessionPathGrant(*target.PathGrant)
+					if err != nil {
+						return nil, err
+					}
+					grants := tool.NewSessionPathGrantStore(saved.PathGrants)
+					grants.Add(grant)
+					saved.PathGrants = grants.Snapshot()
+				} else {
+					approvals := tool.NewSessionApprovalStore(saved.Approvals)
+					approvals.Add(publictool.SessionApproval{
+						Tool: target.Tool, Arguments: tool.NormalizeArguments(target.Arguments),
+						Fingerprint: target.Fingerprint,
+					})
+					saved.Approvals = approvals.Snapshot()
+				}
+				return json.Marshal(saved)
 			}
-			return json.Marshal(saved)
 		}
-	}
-	payload, err := json.Marshal(agentloop.ToolApprovalResponse{Decision: decision})
-	if err != nil {
-		return err
-	}
-	input := storage.ResumeInput{
-		RunID:        target.RunID,
-		InvocationID: target.InvocationID,
-		CallID:       target.CallID,
-		Payload:      payload,
-	}
-	c.mu.Lock()
-	state, known := c.tasks.state(sessionID)
-	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
-		c.mu.Unlock()
-		return fmt.Errorf("approval request %q is no longer pending in this session", id)
-	}
-	_, err = c.replies.AdmitToolApproval(ctx, sessionID, c.workspace, target.ExecutionID, input, mutate)
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	c.scheduleQueueDrain(sessionID)
-	return nil
+		payload, err := json.Marshal(agentloop.ToolApprovalResponse{Decision: decision, Fingerprint: target.Fingerprint})
+		if err != nil {
+			return err
+		}
+		a.Reply = &storage.ResumeInput{RunID: target.RunID, InvocationID: target.InvocationID, CallID: target.CallID, Payload: payload}
+		return nil
+	}})
+	return err
+}
+
+func (c *Core) recheckApproval(ctx context.Context, saved Session, execution string, req ApprovalRequest, mode PermissionMode, decision publictool.ApprovalDecision) (string, error) {
+	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{SessionID: saved.ID, ExecutionID: execution, RunID: c.checkpoints.CheckpointID(saved.ID), AgentID: req.AgentID, PermissionMode: string(mode)})
+	ctx = model.WithAgentID(ctx, req.AgentID)
+	ctx = tool.WithSessionPathGrantStore(ctx, tool.NewSessionPathGrantStore(saved.PathGrants))
+	ctx = tool.WithSessionApprovalStore(ctx, tool.NewSessionApprovalStore(saved.Approvals))
+	return c.registry.RecheckApproval(ctx, string(req.TurnPermission), string(mode), tool.PreapprovedRequest{Decision: decision, Tool: req.Tool, Arguments: req.Arguments, Fingerprint: req.Fingerprint, PathGrant: req.PathGrant}, req.RequireExplicitConfirmation)
 }
 
 func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetup, cancel context.CancelFunc) (TaskState, error) {

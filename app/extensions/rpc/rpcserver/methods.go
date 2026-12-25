@@ -415,7 +415,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, err
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"resolved": true}, runtime.ResolveApprovalDecision(c.ctx, params.ID, params.Decision)
+			return map[string]bool{"resolved": true}, runtime.ResolveApprovalWithPermissionLimit(c.ctx, params.ID, params.Decision, c.server.maxPermissionMode)
 		})
 	case "question.resolve":
 		var params struct {
@@ -474,11 +474,11 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			return nil, &rpcError{Code: -32602, Message: "sessionId and waitId are required"}
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"completed": true}, runtime.CompleteExternalWait(c.ctx, params.WaitID, core.ExternalWaitResult{
+			return map[string]bool{"completed": true}, runtime.CompleteExternalWaitWithPermissionLimit(c.ctx, params.WaitID, core.ExternalWaitResult{
 				Output:      params.Output,
 				ModelOutput: params.ModelOutput,
 				Err:         params.Error,
-			})
+			}, c.server.maxPermissionMode)
 		})
 	case "runtime.subscribe":
 		return c.subscribe(raw)

@@ -598,3 +598,38 @@ func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.
 	}
 	return out, true, nil
 }
+
+// RecheckApproval prepares the same operation at the intersected mode without
+// executing it or calling the interactive handler. A mode change must not
+// transfer approval to a different tool implementation or path.
+func (r *Registry) RecheckApproval(ctx context.Context, original, mode string, approval PreapprovedRequest, explicit bool) (string, error) {
+	if original == "" || mode == "" {
+		return "", errors.New("approval permission mode is missing")
+	}
+	prepare := func(profile string) (preparedToolAuth, error) {
+		return r.prepareToolAuthorization(WithPermissionMode(ctx, profile), approval.Tool, approval.Arguments)
+	}
+	old, err := prepare(original)
+	if err != nil {
+		return "", err
+	}
+	if old.request.Fingerprint != approval.Fingerprint {
+		return "", errors.New("approval no longer matches the tool")
+	}
+	next := old
+	if original != mode {
+		next, err = prepare(mode)
+		if err != nil {
+			return "", err
+		}
+	}
+	if next.request.RequireExplicitConfirmation != explicit || next.request.PathGrant != nil && (approval.PathGrant == nil || *next.request.PathGrant != *approval.PathGrant) {
+		return "", errors.New("approval scope changed")
+	}
+	approval.Fingerprint = next.request.Fingerprint
+	check := WithPreapprovedRequest(WithDurableApproval(next.ctx, true), approval)
+	if err = next.permissions.authorize(check, next.request); err != nil {
+		return "", err
+	}
+	return approval.Fingerprint, nil
+}

@@ -117,7 +117,7 @@ func (r *SessionRuntime) PendingExternalWaits(ctx context.Context) ([]ExternalWa
 // CompleteExternalWait records the completion payload for a suspended external wait
 // and schedules resumption of the owning session.
 func (c *Core) CompleteExternalWait(ctx context.Context, sessionID, waitID string, result ExternalWaitResult) error {
-	return c.completeExternalWait(ctx, sessionID, waitID, "", result, false)
+	return c.completeExternalWait(ctx, sessionID, waitID, result, "")
 }
 
 // CompleteExternalWaitWithPermissionLimit records the completion payload for a
@@ -128,111 +128,32 @@ func (c *Core) CompleteExternalWaitWithPermissionLimit(ctx context.Context, sess
 			return err
 		}
 	}
-	return c.completeExternalWait(ctx, sessionID, waitID, "", result, true, permissionLimit)
+	return c.completeExternalWait(ctx, sessionID, waitID, result, permissionLimit)
 }
 
-func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID, expectedExecutionID string, result ExternalWaitResult, recoverNow bool, permissionLimitOpt ...PermissionMode) error {
-	if c == nil || ctx == nil || sessionID == "" || waitID == "" {
-		return errors.New("core, context, session id, and wait id are required")
+func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID string, result ExternalWaitResult, limit PermissionMode) error {
+	if waitID == "" {
+		return errors.New("wait id is required")
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	var permissionLimit PermissionMode
-	if len(permissionLimitOpt) > 0 {
-		permissionLimit = permissionLimitOpt[0]
-	}
-	waits, err := c.checkpoints.PendingExternalWaits(ctx, sessionID)
-	if err != nil {
-		return fmt.Errorf("inspect pending external waits: %w", err)
-	}
-	var target storedExternalWait
-	var found bool
-	for _, candidate := range waits {
-		if candidate.ID == waitID || candidate.Wait.WaitID == waitID || candidate.CallID == waitID {
-			target = candidate
-			found = true
-			break
-		}
-	}
-	if !found {
-		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
-	}
-	if expectedExecutionID != "" && target.ExecutionID != expectedExecutionID {
-		return fmt.Errorf("external wait %q belongs to a stale execution", waitID)
-	}
-	if err := c.extensions.checkTurn(ctx, sessionID, target.extensions); err != nil {
-		return err
-	}
-	convertedOutput, err := convertExternalWaitModelOutput(result.ModelOutput)
+	converted, err := convertExternalWaitModelOutput(result.ModelOutput)
 	if err != nil {
 		return err
 	}
-	payload, err := json.Marshal(agentloop.ExternalWaitResponse{
-		WaitID:      target.ID,
-		Output:      result.Output,
-		ModelOutput: convertedOutput,
-		Err:         result.Err,
-	})
-	if err != nil {
-		return err
-	}
-	input := storage.ResumeInput{
-		RunID:        target.RunID,
-		InvocationID: target.InvocationID,
-		CallID:       target.CallID,
-		Payload:      payload,
-	}
-	if recoverNow {
-		// A wait is visible before the worker finishes publishing its pause.
-		// Let it finish without holding the inbox, then serialize reply
-		// admission and the permission-limited resume with automatic drains.
-		for {
-			leave, err := c.queue.inboxes.enter(ctx, sessionID)
+	_, _, err = c.recoverSession(ctx, sessionID, recoveryOptions{limit: limit, answer: func(cp agentloop.Checkpoint, _ PermissionMode, a *storage.ResumeAdmission) error {
+		for _, target := range checkpointWaits(cp) {
+			if target.ID != waitID && target.Wait.WaitID != waitID && target.CallID != waitID {
+				continue
+			}
+			payload, err := json.Marshal(agentloop.ExternalWaitResponse{WaitID: target.ID, Output: result.Output, ModelOutput: converted, Err: result.Err})
 			if err != nil {
 				return err
 			}
-			c.mu.RLock()
-			done := c.tasks.runDone(target.ExecutionID)
-			c.mu.RUnlock()
-			if done == nil {
-				defer leave()
-				break
-			}
-			leave()
-			select {
-			case <-done:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
+			a.Reply = &storage.ResumeInput{RunID: target.RunID, InvocationID: target.InvocationID, CallID: target.CallID, Payload: payload}
+			return nil
 		}
-	}
-	c.mu.Lock()
-	if c.closed || c.closing {
-		c.mu.Unlock()
-		return errors.New("core is closed")
-	}
-	state, known := c.tasks.state(sessionID)
-	if known && state.Status == TaskRunning && state.ExecutionID != target.ExecutionID {
-		c.mu.Unlock()
 		return fmt.Errorf("external wait %q is no longer pending in this session", waitID)
-	}
-	inserted, err := c.replies.PutResumeInput(ctx, storage.CheckpointRef{SessionID: sessionID, RunID: target.RunID, ExecutionID: target.ExecutionID, Revision: target.Revision}, input)
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if !inserted {
-		return fmt.Errorf("external wait %q has already been resolved", waitID)
-	}
-	if recoverNow {
-		if _, _, err := c.recoverSessionLocked(ctx, sessionID, recoveryOptions{limit: permissionLimit}); err != nil {
-			return fmt.Errorf("resume external wait: %w", err)
-		}
-		return nil
-	}
-	c.scheduleQueueDrain(sessionID)
-	return nil
+	}})
+	return err
 }
 
 // CompleteExternalWait records the completion payload for a suspended external wait

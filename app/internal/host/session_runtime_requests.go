@@ -100,6 +100,15 @@ func (r *SessionRuntime) ResolveApprovalDecision(ctx context.Context, id string,
 	return r.core.resolveApprovalDecision(ctx, r.sessionID, id, decision)
 }
 
+// ResolveApprovalWithPermissionLimit applies the caller's ceiling before
+// accepting an approval or scheduling the suspended turn.
+func (r *SessionRuntime) ResolveApprovalWithPermissionLimit(ctx context.Context, id string, decision publictool.ApprovalDecision, limit PermissionMode) error {
+	if r == nil || r.core == nil || ctx == nil || id == "" || limit == "" {
+		return errors.New("runtime, approval and permission limit are required")
+	}
+	return r.core.resolveApprovalLimited(ctx, r.sessionID, id, decision, limit)
+}
+
 func (r *SessionRuntime) ResolveToolRecovery(ctx context.Context, invocationID string, choice ToolRecoveryResolution) error {
 	if r == nil || r.core == nil {
 		return errors.New("session runtime is nil")

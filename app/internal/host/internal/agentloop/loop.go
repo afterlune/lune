@@ -109,6 +109,9 @@ func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 		if !s.approvalMatchesCurrentCall() || !validDecision(answer.Decision) {
 			return errors.New("invalid approval reply")
 		}
+		if answer.Fingerprint != "" {
+			s.PendingApproval.Fingerprint = answer.Fingerprint
+		}
 		s.ApprovalDecision = answer.Decision
 	case ModelRecoveryContinuation:
 		if s.ModelFailure == nil || time.Now().Before(s.ModelFailure.RetryNotBefore) {

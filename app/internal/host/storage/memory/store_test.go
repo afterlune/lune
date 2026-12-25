@@ -83,15 +83,7 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 	if err := s.ResetTaskUsage(ctx, "s2", "ws"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
-		SessionID: "s2", QueueID: "q1", ExecutionID: "exec-1", Status: storage.QueuedTurnPaused,
-		Request: json.RawMessage(`{}`),
-	}, json.RawMessage(`{"kind":"task_queued"}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AdmitToolApproval(ctx, "s2", "ws", "exec-1", storage.ResumeInput{
-		RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`),
-	}, func(json.RawMessage) (json.RawMessage, error) {
+	if err := s.mutateFields("s2", "ws", approvalGrantFieldGroup, func(json.RawMessage) (json.RawMessage, error) {
 		return json.RawMessage(`{"approvals":[{"tool":"echo"}],"path_grants":[{"path":"/ext","access":"read"}],"title":"must-ignore"}`), nil
 	}); err != nil {
 		t.Fatal(err)
@@ -121,107 +113,6 @@ func TestSessionSnakeCaseFieldsAndOwnershipGroups(t *testing.T) {
 	}
 	if pg, _ := m["path_grants"].([]any); len(pg) != 1 {
 		t.Fatalf("path_grants missing: %s", sn.Data)
-	}
-}
-
-func TestAdmitToolApprovalAtomicRollbackAndRetry(t *testing.T) {
-	ctx := context.Background()
-	s := NewSessionStore()
-	defer s.Close()
-
-	if err := s.Create(ctx, storage.Snapshot{ID: "s1", Workspace: "ws", Data: json.RawMessage(`{"title":"keep"}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
-		SessionID: "s1", QueueID: "q1", ExecutionID: "exec-1", Status: storage.QueuedTurnPaused,
-		Request: json.RawMessage(`{}`),
-	}, json.RawMessage(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	in := storage.ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
-
-	// Wrong workspace must not persist the approval input.
-	if inserted, err := s.AdmitToolApproval(ctx, "s1", "other-ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
-		return json.RawMessage(`{"approvals":[{"tool":"bad"}]}`), nil
-	}); err == nil || inserted {
-		t.Fatalf("wrong workspace = (%t, %v), want (false, err)", inserted, err)
-	}
-	if has, err := s.HasResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
-		t.Fatalf("approval input leaked on wrong workspace: has=%t err=%v", has, err)
-	}
-
-	// Callback error must roll back both the approval input and session mutation.
-	boom := errors.New("grant boom")
-	if inserted, err := s.AdmitToolApproval(ctx, "s1", "ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
-		return nil, boom
-	}); !errors.Is(err, boom) || inserted {
-		t.Fatalf("callback error = (%t, %v), want (false, boom)", inserted, err)
-	}
-	if has, err := s.HasResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
-		t.Fatalf("approval input leaked on callback error: has=%t err=%v", has, err)
-	}
-
-	// Retrying with the exact same payload must succeed and run mutate.
-	calls := 0
-	inserted, err := s.AdmitToolApproval(ctx, "s1", "ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
-		calls++
-		return json.RawMessage(`{"approvals":[{"tool":"echo"}],"path_grants":null}`), nil
-	})
-	if err != nil || !inserted || calls != 1 {
-		t.Fatalf("retry = (%t, %v) calls=%d, want (true, nil) calls=1", inserted, err, calls)
-	}
-	// Duplicate retry after commit is an idempotent no-op.
-	inserted, err = s.AdmitToolApproval(ctx, "s1", "ws", "exec-1", in, func(json.RawMessage) (json.RawMessage, error) {
-		calls++
-		return json.RawMessage(`{}`), nil
-	})
-	if err != nil || inserted || calls != 1 {
-		t.Fatalf("idempotent retry = (%t, %v) calls=%d, want (false, nil) calls=1", inserted, err, calls)
-	}
-}
-
-func TestAdmitToolApprovalRejectsStaleExecution(t *testing.T) {
-	ctx := context.Background()
-	s := NewSessionStore()
-	defer s.Close()
-
-	if err := s.Create(ctx, storage.Snapshot{ID: "s1", Workspace: "ws", Data: json.RawMessage(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	in := storage.ResumeInput{RunID: "r1", InvocationID: "i1", CallID: "c1", Payload: []byte(`"allow"`)}
-	called := false
-	mutate := func(json.RawMessage) (json.RawMessage, error) {
-		called = true
-		return json.RawMessage(`{"approvals":[{"tool":"echo"}]}`), nil
-	}
-
-	// Missing execution.
-	if _, err := s.AdmitToolApproval(ctx, "s1", "ws", "missing", in, mutate); err == nil || called {
-		t.Fatalf("missing execution allowed: err=%v called=%t", err, called)
-	}
-	// Non-resume queued turn is not pending for approval.
-	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
-		SessionID: "s1", QueueID: "q1", ExecutionID: "non-resume", Status: storage.QueuedTurnQueued,
-		Request: json.RawMessage(`{"resume":false}`),
-	}, json.RawMessage(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.AdmitToolApproval(ctx, "s1", "ws", "non-resume", in, mutate); err == nil || called {
-		t.Fatalf("non-resume queued turn allowed: err=%v called=%t", err, called)
-	}
-	if has, err := s.HasResumeInput(ctx, "s1", "r1", "i1", "c1"); err != nil || has {
-		t.Fatalf("stale approval persisted resume input: has=%t err=%v", has, err)
-	}
-
-	// Queued turn with resume=true is accepted.
-	if _, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{
-		SessionID: "s1", QueueID: "q2", ExecutionID: "resume-ok", Status: storage.QueuedTurnQueued,
-		Request: json.RawMessage(`{"resume":true}`),
-	}, json.RawMessage(`{}`)); err != nil {
-		t.Fatal(err)
-	}
-	if inserted, err := s.AdmitToolApproval(ctx, "s1", "ws", "resume-ok", in, mutate); err != nil || !inserted || !called {
-		t.Fatalf("resume queued turn rejected: inserted=%t err=%v called=%t", inserted, err, called)
 	}
 }
 
