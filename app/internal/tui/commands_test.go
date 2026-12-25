@@ -46,7 +46,7 @@ func TestSlashCommandAvailabilityDuringTask(t *testing.T) {
 	m.run.running = true
 	allowed := []string{
 		"/permissions auto", "/model", "/effort", "/theme", "/agents", "/ps", "/stop all",
-		"/logs process", "/sessions", "/detail", "/title In progress", "/context", "/diff",
+		"/logs process", "/sessions", "/detail", "/title In progress", "/context", "/diff", "/task-diff",
 		"/mcp", "/mcp list", "/cancel-queue", "/status", "/shortcuts", "/thought", "/help",
 		"/toolchains", "/toolchains list", "/toolchains detect", "/toolchains refresh",
 	}

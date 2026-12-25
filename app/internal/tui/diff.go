@@ -10,6 +10,7 @@ import (
 
 // DiffFile represents the diff output and statistics for a single changed file.
 type DiffFile struct {
+	NoStats   bool
 	Path      string   // Relative file path, e.g. "internal/tui/model.go"
 	Additions int      // Count of added lines (+)
 	Deletions int      // Count of deleted lines (-)

@@ -15,6 +15,7 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 type helloParams struct {
@@ -86,6 +87,21 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.startTaskDiagnosis(raw)
 	case "diagnosis.get":
 		return c.getTaskDiagnosis(raw)
+	case "turn.changes":
+		var params struct {
+			SessionID   string `json:"sessionId"`
+			ExecutionID string `json:"executionId"`
+			After       string `json:"after"`
+			Limit       int    `json:"limit"`
+		}
+		if err := c.readParams(raw, &params); err != nil {
+			return nil, err
+		}
+		if params.SessionID == "" || params.Limit < 0 || params.Limit > taskdiff.MaxPage || params.After != "" && params.ExecutionID == "" {
+			return nil, &rpcError{Code: -32602, Message: "invalid session, cursor or limit"}
+		}
+		page, err := c.server.core.TaskChanges(c.ctx, params.SessionID, params.ExecutionID, params.After, params.Limit)
+		return page, applicationError(err)
 	case "session.view":
 		return c.sessionView(raw)
 	case "session.historyPage":
@@ -174,7 +190,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
 				"permission.manage", "session.permission",
 				"review.workspace",
-				"task.diagnose",
+				"task.diagnose", "turn.changes",
 			},
 		}, nil
 	case "session.create":

@@ -23,7 +23,7 @@ const allowedRuntimeMethods = new Set([
   'session.create', 'session.get', 'session.view', 'session.history', 'session.historyPage', 'session.list', 'session.search',
   'session.setSettings', 'session.setTitle', 'session.setArchived', 'session.delete', 'session.fork', 'session.rebind',
   'session.rewindPreview', 'session.rewind', 'session.compact',
-  'turn.replaceHistory',
+  'turn.replaceHistory', 'turn.changes',
   'goal.get', 'goal.create', 'goal.pause', 'goal.resume', 'goal.edit', 'goal.setBudget', 'goal.clear',
   'command.list', 'command.read', 'command.stop',
   'mcp.servers', 'mcp.enable', 'mcp.disable', 'mcp.listPrompts', 'mcp.getPrompt',

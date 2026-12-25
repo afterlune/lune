@@ -186,6 +186,20 @@ func TestDesktopSessionActions(t *testing.T) {
 		t.Fatalf("active turn status = %q", finished.Status)
 	}
 
+	var changes struct {
+		ExecutionID string
+		Status      string
+		Files       []json.RawMessage
+	}
+	decodeResult(t, second.call(t, "turn.changes", map[string]any{"sessionId": id, "executionId": active.ExecutionID}), &changes)
+	if changes.ExecutionID != active.ExecutionID || changes.Status != "completed" || len(changes.Files) != 0 {
+		t.Fatal("wrong task changes", changes)
+	}
+	for _, invalid := range []map[string]any{{"sessionId": id, "after": "file"}, {"sessionId": id, "limit": 1000}, {"sessionId": id, "executionId": "not-a-task"}} {
+		if reply := second.call(t, "turn.changes", invalid); reply.Error == nil {
+			t.Fatal("accepted invalid task query", invalid)
+		}
+	}
 	var completedView viewPage
 	decodeResult(t, second.call(t, "session.view", map[string]any{"sessionId": id}), &completedView)
 	if completedView.State == nil || completedView.State.Task.Status != core.TaskIdle ||

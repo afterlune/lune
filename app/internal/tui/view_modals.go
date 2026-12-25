@@ -272,8 +272,18 @@ func renderDiffModal(m *tuiModel, width int) string {
 
 	// Header line with total workspace stats
 	totAdds, totDels := computeDiffStats(m.modals.diff.files)
+	title := "Workspace Diff Pager"
+	if cur := m.modals.diff.task; cur != nil {
+		title = "Task diff"
+		if cur.prev != nil {
+			title = "‹ " + title
+		}
+		if cur.next != "" {
+			title += " ›"
+		}
+	}
 	titleLeft := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(th.AccentBlue)).
-		Render("Workspace Diff Pager") +
+		Render(title) +
 		styleTextMuted().Render(fmt.Sprintf(" (File %d of %d · %d files +%d/-%d)", fileNum, totalFiles, totalFiles, totAdds, totDels))
 
 	totalLines := len(file.Lines)
@@ -307,6 +317,9 @@ func renderDiffModal(m *tuiModel, width int) string {
 		lipgloss.NewStyle().Foreground(lipgloss.Color(th.SuccessGreen)).Bold(true).Render(fmt.Sprintf("+%d", file.Additions)),
 		lipgloss.NewStyle().Foreground(lipgloss.Color(th.FailureRed)).Bold(true).Render(fmt.Sprintf("-%d", file.Deletions)),
 	)
+	if file.NoStats {
+		statsStyled = ""
+	}
 	if file.IsBinary {
 		statsStyled += " " + lipgloss.NewStyle().Foreground(lipgloss.Color(th.WarningAmber)).Render("[binary]")
 	}

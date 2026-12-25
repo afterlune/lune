@@ -80,6 +80,7 @@ application bootstrap.
 | `review.get` | `sessionId`; older clients may also send `sourceSessionId`, `sourceExecutionId`, `materialsDigest`, `executionId`, and `path` | restores the source and original execution from the session; returns current runtime/history, that execution's durable result and report, and whether workspace evidence changed |
 | `diagnosis.start` | `sourceSessionId`, optional `sourceExecutionId` | creates a separate read-only diagnosis session from runtime state, pending requests, recent events, command logs, and recent conversation |
 | `diagnosis.get` | `sessionId`; older clients may also send `sourceSessionId`, `sourceExecutionId`, `evidenceDigest`, and analysis `executionId` | restores the source and original execution from the session; returns that execution's durable result and report, and whether source runtime evidence changed |
+| `turn.changes` | `sessionId`, optional `executionId` (latest non-queued by default), `after`, `limit` (1–8) | Confirmed built-in workspace file writes only. Returns `executionId`, `status`, `files`, optional `unverified` and `next`. Continue with the returned execution ID and next path as after. Active results may change. Mixed sources and omitted previews carry no patch. |
 | `turn.wait` | `sessionId`, `executionId` | terminal turn result |
 | `turn.interrupt` | `sessionId`, `executionId` | whether interruption was accepted |
 | `turn.recover` | `sessionId`, optional `execution` | resumed turn submission |

@@ -51,7 +51,7 @@ func TestTargetDifferenceMatchesFrontends(t *testing.T) {
 func TestNeedsSessionSetIsStable(t *testing.T) {
 	want := []string{
 		"/agents", "/compact", "/detail", "/effort", "/export", "/fast",
-		"/fork", "/logs", "/model", "/ps", "/review", "/rewind", "/stop", "/title",
+		"/fork", "/logs", "/model", "/ps", "/review", "/rewind", "/stop", "/task-diff", "/title",
 	}
 	var got []string
 	for _, command := range All() {
@@ -74,7 +74,7 @@ func TestPausedTaskCommandsAreNotRegistered(t *testing.T) {
 }
 
 func TestDraftCommandsMatchTUIDraftGate(t *testing.T) {
-	want := []string{"/agents", "/compact", "/export", "/fork", "/logs", "/ps", "/rewind", "/stop"}
+	want := []string{"/agents", "/compact", "/export", "/fork", "/logs", "/ps", "/rewind", "/stop", "/task-diff"}
 	var got []string
 	for _, command := range All() {
 		if command.NeedsSession && !command.DraftOK {
@@ -91,7 +91,7 @@ func TestAvailableDuringTaskSetIsStable(t *testing.T) {
 	want := []string{
 		"/agents", "/cancel-queue", "/context", "/detail", "/diff", "/effort", "/fast", "/goal", "/help",
 		"/logs", "/mcp", "/model", "/permissions", "/ps", "/sessions",
-		"/shortcuts", "/status", "/stop", "/theme", "/thought", "/title", "/toolchains",
+		"/shortcuts", "/status", "/stop", "/task-diff", "/theme", "/thought", "/title", "/toolchains",
 	}
 	var got []string
 	for _, command := range All() {

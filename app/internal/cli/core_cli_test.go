@@ -24,6 +24,7 @@ import (
 	"github.com/afterlune/lune/app/internal/rewind"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 type fakeCLICore struct {
@@ -1936,5 +1937,23 @@ func TestCLIWorkspaceModelDefaultsAcrossLaunches(t *testing.T) {
 	}
 	if s := launch("one", "primary", "hello"); s.ModelProfile != "primary" || s.ReasoningEffort != "low" {
 		t.Fatal(s)
+	}
+}
+
+func (f *fakeCLICore) TaskChanges(_ context.Context, session, id, after string, _ int) (taskdiff.Page, error) {
+	if id == "" && after == "" {
+		return taskdiff.Page{ExecutionID: "pinned", Status: "completed", Files: []taskdiff.File{{Path: "one", Kind: "created"}}, Next: "one"}, nil
+	}
+	if id == "pinned" && after == "one" {
+		return taskdiff.Page{ExecutionID: id, Files: []taskdiff.File{{Path: "two", Kind: "mixed", Omitted: "mixed"}}}, nil
+	}
+	return taskdiff.Page{}, errors.New("invalid continuation")
+}
+
+func TestTaskDiffCLI(t *testing.T) {
+	var out, stderr bytes.Buffer
+	handleTaskDiff(&fakeCLICore{}, "s", "/task-diff", &out, &stderr)
+	if stderr.Len() > 0 || !strings.Contains(out.String(), "Mixed sources") || !strings.Contains(out.String(), "one +0/-0") || !strings.Contains(out.String(), "pinned") {
+		t.Fatal(out.String(), stderr.String())
 	}
 }

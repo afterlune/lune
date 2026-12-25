@@ -100,6 +100,7 @@ type pagerModalState struct {
 }
 
 type diffModalState struct {
+	task      *taskCursor
 	open      bool
 	files     []DiffFile
 	fileIndex int

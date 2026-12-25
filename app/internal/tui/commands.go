@@ -217,6 +217,12 @@ func (m *tuiModel) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m.handleRewindCommand(parts)
 	case "/title":
 		return m.handleTitleCommand(parts)
+	case "/task-diff":
+		if len(parts) > 2 {
+			m.addSystemEntry("Usage: /task-diff [executionID]")
+			return m, nil
+		}
+		return m.loadTaskDiff(taskCursor{id: strings.Join(parts[1:], "")}, false)
 	case "/diff":
 		targetPath := ""
 		if len(parts) > 1 {

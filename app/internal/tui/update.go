@@ -148,6 +148,8 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 		return m.handlePlanArchived(msg)
 	case fileMentionResultsMsg:
 		return m.applyFileMentionResults(msg)
+	case taskDiffMsg:
+		return m.handleTaskDiff(msg)
 	case diffLoadedMsg:
 		return m.handleDiffLoaded(msg)
 	case reviewMaterialsMsg:

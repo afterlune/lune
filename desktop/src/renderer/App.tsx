@@ -24,6 +24,7 @@ import { applyTheme, ThemePicker } from './theme'
 import type { ThemePreference } from '../shared/theme'
 import { defaultUiPreferences, type UiPreferences } from '../shared/ui-preferences'
 import { MarkdownContent } from './markdown'
+import { TaskChanges } from './task-changes'
 import { HarnessPanel } from './harness-panel'
 import { HomeAmbientStage } from './home-ambient'
 import { deriveAgentSnapshots } from './agent-state'
@@ -306,6 +307,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const configSaveEpochRef = useRef(-1)
   const [harnessOpen, setHarnessOpen] = useState(false)
   const [harnessTab, setHarnessTab] = useState<HarnessTab>('files')
+  const [taskDiff, setTaskDiff] = useState<{ session: string; id: string; revision: number }>()
   const [requestedFile, setRequestedFile] = useState('')
   const [requestedCommandId, setRequestedCommandId] = useState('')
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null)
@@ -894,6 +896,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const workspaceIdRef = useRef(workspaceId)
   workspaceIdRef.current = workspaceId
 
+  useEffect(() => {
+    if (!harnessOpen || harnessTab !== 'context' || taskDiff?.session !== activeSessionId) setTaskDiff(undefined)
+  }, [harnessOpen, harnessTab, activeSessionId, taskDiff?.session])
   useEffect(() => { activeSessionIdRef.current = activeSessionId }, [activeSessionId])
   useEffect(() => {
     if (!activeSessionId) {
@@ -2696,6 +2701,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         return
       case '/review':
         await startWorkspaceReview(args)
+        return
+      case '/task-diff':
+        if (!activeSessionId || /\s/.test(args)) {
+          setActionError(t('Open a session and use /task-diff [executionID].'))
+          return
+        }
+        setTaskDiff((prev) => ({ session: activeSessionId, id: args, revision: (prev?.revision ?? 0) + 1 }))
+        openHarnessTab('context')
         return
       case '/diagnose':
         await startTaskDiagnosis()
@@ -4986,6 +4999,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           activeSession={activeSession}
           runtime={runtime}
           models={models}
+          taskChanges={has('turn.changes') && activeSessionId && activeSession?.id === activeSessionId && (
+            <TaskChanges key={activeSessionId + ':' + taskDiff?.revision} client={client} sessionId={activeSessionId}
+              initialId={taskDiff?.session === activeSessionId ? taskDiff.id : undefined} />
+          )}
           initialFile={requestedFile}
           initialCommandId={requestedCommandId}
           onInsertPath={insertPathReference}

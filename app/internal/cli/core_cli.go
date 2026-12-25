@@ -23,6 +23,7 @@ import (
 	"github.com/afterlune/lune/app/internal/rewind"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 type cliRuntime interface {
@@ -40,6 +41,7 @@ type cliRuntime interface {
 }
 
 type cliCore interface {
+	TaskChanges(context.Context, string, string, string, int) (taskdiff.Page, error)
 	Workspace() string
 	LatestSession(context.Context) (core.Session, bool, error)
 	CreateSession(context.Context, json.RawMessage) (core.Session, error)
@@ -484,6 +486,8 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 			sessionTitle = handleCoreCLITitle(client, sessionID, line, stdout, stderr)
 		case line == "/rewind" || strings.HasPrefix(line, "/rewind "):
 			handleCoreCLIRewind(client, sessionID, line, &rewindPreview, stdout, stderr)
+		case line == "/task-diff" || strings.HasPrefix(line, "/task-diff "):
+			handleTaskDiff(client, sessionID, line, stdout, stderr)
 		case line == "/diff" || strings.HasPrefix(line, "/diff "):
 			targetWorkspace := workspace
 			if targetWorkspace == "" {

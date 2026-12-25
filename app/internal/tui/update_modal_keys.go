@@ -396,6 +396,8 @@ func (m *tuiModel) handleDiffModalKeyPress(msg tea.KeyPressMsg, keyStr string) (
 		case "tab", "]", "n", "ctrl+n":
 			if m.modals.diff.fileIndex < fileCount-1 {
 				m.modals.diff.fileIndex++
+			} else if cur := m.modals.diff.task; cur != nil && cur.next != "" {
+				return m.loadTaskDiff(taskCursor{id: cur.id, after: cur.next, prev: cur}, false)
 			} else {
 				m.modals.diff.fileIndex = 0
 			}
@@ -406,6 +408,8 @@ func (m *tuiModel) handleDiffModalKeyPress(msg tea.KeyPressMsg, keyStr string) (
 		case "shift+tab", "[", "p", "ctrl+p":
 			if m.modals.diff.fileIndex > 0 {
 				m.modals.diff.fileIndex--
+			} else if cur := m.modals.diff.task; cur != nil && cur.prev != nil {
+				return m.loadTaskDiff(*cur.prev, true)
 			} else {
 				m.modals.diff.fileIndex = fileCount - 1
 			}
@@ -429,7 +433,7 @@ func (m *tuiModel) handleDiffModalKeyPress(msg tea.KeyPressMsg, keyStr string) (
 			}
 			fullText := strings.Join(allDiffs, "\n\n")
 			cmd := m.copyTextToClipboardAs(fullText, func(count int) string {
-				return fmt.Sprintf("Copied all diffs (%d chars) to clipboard", count)
+				return fmt.Sprintf("Copied visible diff page (%d chars) to clipboard", count)
 			})
 			m.updateLayout()
 			return m, cmd

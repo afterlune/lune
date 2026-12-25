@@ -13,6 +13,7 @@ export const slashCommands: SlashCommandDef[] = [
   { name: '/plan', usage: '/plan [prompt]', argHint: '[prompt]', description: 'Toggle Plan mode or send a prompt in Plan mode', capability: 'turn.plan', category: 'execution' },
   { name: '/files', usage: '/files [path]', argHint: '[path]', description: 'Open workspace file tree or preview a file', capability: 'workspace.files', category: 'harness' },
   { name: '/review', usage: '/review [path]', argHint: '[path]', description: 'Review workspace changes in a separate read-only session', capability: 'review.workspace', category: 'harness' },
+  { name: '/task-diff', usage: '/task-diff [executionID]', argHint: '[executionID]', description: 'Inspect recorded task file changes', capability: 'turn.changes', category: 'harness' },
   { name: '/diagnose', usage: '/diagnose', description: 'Analyze the current task state and recent evidence', capability: 'task.diagnose', category: 'harness' },
   { name: '/agents', aliases: ['/agent'], usage: '/agents [name|id]', argHint: '[name|id]', description: 'Inspect main agent and subagents', category: 'harness' },
   { name: '/goal', usage: '/goal [objective|pause|resume|budget N|edit text|clear]', argHint: '[objective | pause | resume | budget N | clear]', description: 'View or manage persistent cross-turn goal', capability: 'goal.manage', category: 'harness' },

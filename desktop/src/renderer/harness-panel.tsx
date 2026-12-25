@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Activity, Bot, Check, ChevronRight, Copy, Cpu, FileSearch, FolderOpen, Maximize2, Minimize2, Pause, Play,
   Plug, RefreshCw, Settings, Square, SquareTerminal, Target, Terminal, Trash2, X,
@@ -86,6 +86,7 @@ export function HarnessPanel({
   models,
   initialFile,
   initialCommandId,
+  taskChanges,
   onInsertPath,
   onInsertText,
   onOpenMCPSettings,
@@ -123,6 +124,7 @@ export function HarnessPanel({
   models: ModelOption[]
   initialFile?: string
   initialCommandId?: string
+  taskChanges?: ReactNode
   onInsertPath: (path: string) => void
   onInsertText?: (text: string) => void
   onOpenMCPSettings?: () => void
@@ -412,6 +414,7 @@ export function HarnessPanel({
         )}
         {visible && effectiveTab === 'context' && (
           <ContextInspector
+            taskChanges={taskChanges}
             activeSession={activeSession}
             runtime={runtime}
             models={models}
@@ -1448,6 +1451,7 @@ const PERM_LABEL: Record<string, string> = {
 }
 
 function ContextInspector({
+  taskChanges,
   activeSession,
   runtime,
   models,
@@ -1458,6 +1462,7 @@ function ContextInspector({
   allowedPermissionModes,
   onChangePermissionMode,
 }: {
+  taskChanges?: ReactNode
   activeSession: SessionSummary | null
   runtime: RuntimeState
   models: ModelOption[]
@@ -1531,6 +1536,8 @@ function ContextInspector({
         <div className={kvRowCls}><span>{t('Task state')}</span><code>{t(runtime.task.status || 'idle')}</code></div>
         <div className={kvRowCls}><span>{t('Queued turns')}</span><code>{runtime.queue.length}</code></div>
       </div>
+
+      {taskChanges}
 
       {metrics.hasUsage && (
         <div className={cn('inspector-section flex flex-col gap-2 p-3', subtleCard, 'bg-canvas')}>

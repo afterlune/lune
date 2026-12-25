@@ -138,3 +138,37 @@ func handleCoreCLIMCP(client cliCore, line string, stdout, stderr io.Writer) {
 		fmt.Fprintf(stderr, "Unknown MCP subcommand %q. Usage: /mcp [list|enable|disable|auth]\n", cleanCLIInlineText(subcommand))
 	}
 }
+
+func handleTaskDiff(client cliCore, sessionID, line string, stdout, stderr io.Writer) {
+	fields := strings.Fields(line)
+	if len(fields) > 2 {
+		fmt.Fprintln(stderr, "Usage: /task-diff [executionID]")
+		return
+	}
+	id, after := "", ""
+	if len(fields) == 2 {
+		id = fields[1]
+	}
+	for {
+		p, err := client.TaskChanges(context.Background(), sessionID, id, after, 0)
+		if err != nil {
+			fmt.Fprintln(stderr, terminaltext.Sanitize(err.Error()))
+			return
+		}
+		if after == "" {
+			fmt.Fprintln(stdout, workspacereview.TaskSummary(p))
+		}
+		for _, f := range p.Files {
+			fmt.Fprint(stdout, terminaltext.Sanitize(f.Path))
+			if f.Omitted == "" {
+				fmt.Fprintf(stdout, " +%d/-%d", f.Added, f.Removed)
+			}
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, strings.Join(workspacereview.TaskFileLines(f), "\n"))
+		}
+		if p.Next == "" {
+			return
+		}
+		id, after = p.ExecutionID, p.Next
+	}
+}
