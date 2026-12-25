@@ -3,10 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 
 	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -59,29 +57,21 @@ func (t WriteFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: fmt.Errorf("write stopped: %w", err)}
 	}
 
-	mode := fs.FileMode(0o644)
-	preserveMode := false
-	var before []byte
-	captured := false
-	info, statErr := root.Stat(relative)
-	if statErr == nil {
-		if !info.Mode().IsRegular() {
-			return Result{Err: fmt.Errorf("path %q does not refer to a regular file", args.Path)}
-		}
-		mode = info.Mode().Perm()
-		preserveMode = true
-		if info.Size() <= maxDiffSourceBytes && len(args.Content) <= maxDiffSourceBytes {
-			if oldFile, openErr := root.Open(relative); openErr == nil {
-				before, openErr = io.ReadAll(io.LimitReader(oldFile, maxDiffSourceBytes+1))
-				_ = oldFile.Close()
-				captured = openErr == nil && len(before) <= maxDiffSourceBytes
-			}
-		}
-	} else if !errors.Is(statErr, fs.ErrNotExist) {
-		return Result{Err: fmt.Errorf("stat %q: %w", args.Path, statErr)}
+	m, err := beginMutation(ctx, root, relative, resolved.absolute, t.StateDir)
+	if err != nil {
+		return Result{Err: fmt.Errorf("prepare %q: %w", args.Path, err)}
 	}
-
-	if err := replaceFile(ctx, root, relative, mode, preserveMode, func(destination io.Writer) error {
+	defer m.close()
+	var before []byte
+	captured := m.info != nil && m.info.Size() <= maxDiffSourceBytes && len(args.Content) <= maxDiffSourceBytes
+	if captured {
+		before, err = io.ReadAll(io.LimitReader(m.original, maxDiffSourceBytes+1))
+		if err != nil {
+			return Result{Err: err}
+		}
+	}
+	m.close()
+	if err := m.replace(ctx, func(destination io.Writer) error {
 		return writeContextString(ctx, destination, args.Content)
 	}); err != nil {
 		return Result{Err: fmt.Errorf("write %q: %w", args.Path, err)}

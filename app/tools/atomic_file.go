@@ -3,18 +3,19 @@ package tools
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 )
 
-func replaceFile(ctx context.Context, root *os.Root, relative string, mode fs.FileMode, preserveMode bool, write func(io.Writer) error) error {
-	tempMode := mode.Perm()
-	if preserveMode {
-		tempMode = 0o600
+func (m *fileMutation) replace(ctx context.Context, write func(io.Writer) error) error {
+	root, relative := m.root, m.name
+	tempMode := os.FileMode(0644)
+	if m.info != nil {
+		tempMode = 0600
 	}
 	tempName, file, err := createWorkspaceTemp(root, filepath.Dir(relative), tempMode)
 	if err != nil {
@@ -32,16 +33,21 @@ func replaceFile(ctx context.Context, root *os.Root, relative string, mode fs.Fi
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("write stopped: %w", err)
 	}
-	if err := write(file); err != nil {
+	digest := sha256.New()
+	if err := write(io.MultiWriter(file, digest)); err != nil {
 		return err
 	}
-	if preserveMode {
-		if err := file.Chmod(mode.Perm()); err != nil {
+	if m.info != nil {
+		if err := file.Chmod(m.info.Mode().Perm()); err != nil {
 			return fmt.Errorf("preserve permissions for %q: %w", relative, err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("write stopped: %w", err)
+	}
+	staged, err := file.Stat()
+	if err != nil {
+		return err
 	}
 	if err := file.Close(); err != nil {
 		file = nil
@@ -51,14 +57,14 @@ func replaceFile(ctx context.Context, root *os.Root, relative string, mode fs.Fi
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("write stopped: %w", err)
 	}
-	if err := root.Rename(tempName, relative); err != nil {
+	if err := m.publish(ctx, tempName, staged, digest.Sum(nil)); err != nil {
 		return fmt.Errorf("replace %q: %w", relative, err)
 	}
 	committed = true
 	return nil
 }
 
-func createWorkspaceTemp(root *os.Root, directory string, mode fs.FileMode) (string, *os.File, error) {
+func createWorkspaceTemp(root *os.Root, directory string, mode os.FileMode) (string, *os.File, error) {
 	for attempt := 0; attempt < 8; attempt++ {
 		var random [12]byte
 		if _, err := rand.Read(random[:]); err != nil {

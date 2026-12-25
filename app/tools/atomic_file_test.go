@@ -21,7 +21,12 @@ func TestReplaceFileLeavesOriginalWhenStagingFails(t *testing.T) {
 	}
 	defer root.Close()
 	wantErr := errors.New("injected write failure")
-	err = replaceFile(context.Background(), root, "existing.txt", 0o600, true, func(destination io.Writer) error {
+	m, err := beginMutation(t.Context(), root, "existing.txt", path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.close()
+	err = m.replace(t.Context(), func(destination io.Writer) error {
 		if _, err := io.WriteString(destination, "partial"); err != nil {
 			return err
 		}
@@ -92,5 +97,132 @@ func TestLargeEditWithNonUniqueTextLeavesOriginal(t *testing.T) {
 	updated, err := os.ReadFile(filePath)
 	if err != nil || string(updated) != string(content) {
 		t.Fatalf("file changed after rejected edit; error = %v", err)
+	}
+}
+
+func TestConditionalFilePublish(t *testing.T) {
+	for _, kind := range []string{"create", "replace", "rewrite", "delete", "cancel"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "file")
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			write := func(s string) {
+				if err := os.WriteFile(path, []byte(s), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if kind != "create" {
+				write("first")
+			}
+			m, err := beginMutation(ctx, root, "file", path, t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.close()
+			want := "saved"
+			err = m.replace(ctx, func(w io.Writer) error {
+				switch kind {
+				case "cancel":
+					cancel()
+					want = "first"
+				case "delete":
+					return os.Remove(path)
+				case "replace":
+					if err := os.Rename(path, path+".old"); err != nil {
+						return err
+					}
+					want = "first"
+					write(want)
+				default:
+					write(want)
+				}
+				_, err := io.WriteString(w, "lune")
+				return err
+			})
+			if !errors.Is(err, errFileConflict) && !errors.Is(err, context.Canceled) {
+				t.Fatalf("publish: %v", err)
+			}
+			got, err := os.ReadFile(path)
+			if kind == "delete" {
+				if !os.IsNotExist(err) {
+					t.Fatal("restored deleted file")
+				}
+			} else if err != nil || string(got) != want {
+				t.Fatalf("external change lost %q %v", got, err)
+			}
+			if files, _ := filepath.Glob(filepath.Join(dir, ".lune-tmp-*")); len(files) != 0 {
+				t.Fatal("staging file leaked")
+			}
+		})
+	}
+}
+
+func TestStaleFileApproval(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file")
+	tool := EditFileTool{Workspace: dir}
+	args := []byte(`{"path":"file","edits":[{"old_text":"old","new_text":"changed"}]}`)
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := tool.PrepareAuthorization(t.Context(), args, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old plus user work"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := tool.PrepareAuthorization(t.Context(), args, "", false)
+	if err != nil || second.ExtraFingerprint == first.ExtraFingerprint {
+		t.Fatal("stale approval", err)
+	}
+	ctx, err := tool.FinalizeAuthorization(t.Context(), args, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := tool.Run(ctx, args); !errors.Is(result.Err, errFileConflict) {
+		t.Fatal("approval applied to changed file", result.Err)
+	}
+}
+
+func TestConcurrentFilePublish(t *testing.T) {
+	dir, state := t.TempDir(), t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	path := filepath.Join(dir, "x")
+	for range 2 {
+		ready, done := make(chan struct{}, 2), make(chan error, 2)
+		start := make(chan struct{})
+		for _, content := range []string{"one", "two"} {
+			m, err := beginMutation(t.Context(), root, "x", path, state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.close()
+			go func() {
+				done <- m.replace(t.Context(), func(w io.Writer) error {
+					ready <- struct{}{}
+					<-start
+					_, err := io.WriteString(w, content)
+					return err
+				})
+			}()
+		}
+		<-ready
+		<-ready
+		close(start)
+		a, b := <-done, <-done
+		if (a == nil) == (b == nil) || !errors.Is(errors.Join(a, b), errFileConflict) {
+			t.Fatalf("want one conflict: %v %v", a, b)
+		}
 	}
 }

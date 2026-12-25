@@ -240,25 +240,6 @@ func isOrdinaryHostRead(arguments json.RawMessage, grant *publictool.PathGrant) 
 		!pathWithin(spill, grant.Path) && !pathWithin(grant.Path, spill)
 }
 
-func checkWriteBoundary(workspace, stateDir string, protected []string, arguments json.RawMessage) error {
-	rawPath, err := extractTargetPathArgument(arguments)
-	if err != nil {
-		return nil
-	}
-	targetAbs, err := resolveRequestedFileTarget(workspace, rawPath)
-	if err != nil {
-		return nil
-	}
-	effective := protected
-	if workspace != "" {
-		effective = ResolveProtectedPaths(workspace, stateDir).FileWrite
-	}
-	if matched, ok := IsProtectedWriteTarget(targetAbs, effective); ok {
-		return protectedWriteError(rawPath, matched)
-	}
-	return nil
-}
-
 func (t ReadFileTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {
 	grant, err := t.PathAccessRequest(ctx, args)
 	if err != nil {
@@ -275,29 +256,23 @@ func (ReadFileTool) ValidStreamRead(args json.RawMessage) bool {
 }
 
 func (t WriteFileTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {
-	grant, err := t.PathAccessRequest(ctx, args)
+	path, err := extractTargetPathArgument(args)
 	if err != nil {
 		return publictool.AuthorizationPrep{}, err
 	}
-	if err := checkWriteBoundary(t.Workspace, t.StateDir, t.ProtectedPaths, args); err != nil {
-		return publictool.AuthorizationPrep{}, err
-	}
-	return publictool.AuthorizationPrep{PathGrant: grant}, nil
+	return prepareMutation(t.Workspace, t.StateDir, t.ProtectedPaths, path, false)
 }
-func (t WriteFileTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
-	return ctx, nil
+func (t WriteFileTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, prep publictool.AuthorizationPrep) (context.Context, error) {
+	return context.WithValue(ctx, approvedFileKey{}, prep.ExtraFingerprint), nil
 }
 
 func (t EditFileTool) PrepareAuthorization(ctx context.Context, args json.RawMessage, _ string, _ bool) (publictool.AuthorizationPrep, error) {
-	grant, err := t.PathAccessRequest(ctx, args)
+	path, err := extractTargetPathArgument(args)
 	if err != nil {
 		return publictool.AuthorizationPrep{}, err
 	}
-	if err := checkWriteBoundary(t.Workspace, t.StateDir, t.ProtectedPaths, args); err != nil {
-		return publictool.AuthorizationPrep{}, err
-	}
-	return publictool.AuthorizationPrep{PathGrant: grant}, nil
+	return prepareMutation(t.Workspace, t.StateDir, t.ProtectedPaths, path, true)
 }
-func (t EditFileTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ publictool.AuthorizationPrep) (context.Context, error) {
-	return ctx, nil
+func (t EditFileTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, prep publictool.AuthorizationPrep) (context.Context, error) {
+	return context.WithValue(ctx, approvedFileKey{}, prep.ExtraFingerprint), nil
 }

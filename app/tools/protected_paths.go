@@ -3,7 +3,6 @@ package tools
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -245,22 +244,6 @@ func IsProtectedWriteTarget(target string, protected []string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func resolveRequestedFileTarget(workspace, rawPath string) (string, error) {
-	trimmed := strings.TrimSpace(rawPath)
-	if trimmed == "" {
-		return "", errors.New("path must not be empty")
-	}
-	if filepath.IsAbs(trimmed) {
-		return canonicalizeExistingOrMissing(trimmed), nil
-	}
-	root := canonicalizeExistingOrMissing(workspace)
-	if root == "" {
-		return "", errors.New("workspace is unavailable")
-	}
-	joined := filepath.Clean(filepath.Join(root, trimmed))
-	return canonicalizeExistingOrMissing(joined), nil
 }
 
 func extractTargetPathArgument(raw json.RawMessage) (string, error) {

@@ -71,17 +71,14 @@ func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: err}
 	}
 	defer closeRoot()
-	file, err := root.Open(relative)
+	m, err := beginMutation(ctx, root, relative, resolved.absolute, t.StateDir)
 	if err != nil {
-		return Result{Err: fmt.Errorf("open %q for editing: %w", args.Path, err)}
+		return Result{Err: fmt.Errorf("prepare %q: %w", args.Path, err)}
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return Result{Err: err}
-	}
-	if !info.Mode().IsRegular() {
-		return Result{Err: fmt.Errorf("path %q does not refer to a regular file", args.Path)}
+	defer m.close()
+	file, info := m.original, m.info
+	if file == nil {
+		return Result{Err: errFileConflict}
 	}
 	changes, err := locateEdits(ctx, file, info.Size(), args.Edits)
 	if err != nil {
@@ -93,10 +90,10 @@ func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		total += int64(len(c.text)) - c.size
 	}
 	preview := info.Size() <= maxDiffSourceBytes && total <= maxDiffSourceBytes
-	err = replaceFile(ctx, root, relative, info.Mode(), true, func(dst io.Writer) error {
-		var src io.Reader = file
+	err = m.replace(ctx, func(dst io.Writer) error {
+		var src io.Reader = checkedReader{ctx, file}
 		if preview {
-			src = io.TeeReader(file, &before)
+			src = io.TeeReader(src, &before)
 			dst = io.MultiWriter(dst, &after)
 		}
 		var pos int64
@@ -118,7 +115,8 @@ func (t EditFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if _, err := io.CopyN(dst, src, info.Size()-pos); err != nil {
 			return err
 		}
-		return file.Close()
+		m.close()
+		return nil
 	})
 	if err != nil {
 		return Result{Err: fmt.Errorf("edit %q: %w", args.Path, err)}

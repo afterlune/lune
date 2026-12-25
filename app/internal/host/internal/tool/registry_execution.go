@@ -184,6 +184,11 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	if ctx.Value(streamReadKey{}) == true && !r.streamReadAllowed(prepared.ctx, prepared) {
 		return nil, ctx, ErrDeferStreamRead
 	}
+	// A directory grant may have been saved alongside the approval. It
+	// cannot turn a stale approved operation into a fresh automatic one.
+	if prior, ok := PreapprovedRequestFromContext(ctx); ok && prior.Tool == name && prepared.prep.ExtraFingerprint != "" && prior.Fingerprint != prepared.request.Fingerprint {
+		return nil, ctx, errors.New("approved target changed; review the current target before retrying")
+	}
 	if err := prepared.permissions.authorize(prepared.ctx, prepared.request); err != nil {
 		return nil, prepared.ctx, err
 	}
