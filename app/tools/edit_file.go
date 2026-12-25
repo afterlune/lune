@@ -151,6 +151,7 @@ func locateEdits(ctx context.Context, file *os.File, size int64, edits []textEdi
 	}
 	buf := make([]byte, min(size, int64(2*stride)))
 	var offsets []int
+	var normalized []byte
 	var lastEOL string
 	for base := int64(0); base < size; {
 		if err := ctx.Err(); err != nil {
@@ -171,12 +172,17 @@ func locateEdits(ctx context.Context, file *os.File, size int64, edits []textEdi
 		text := raw
 		offsets = offsets[:0]
 		if bytes.Contains(raw, []byte("\r\n")) {
-			text = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+			if normalized == nil {
+				normalized = make([]byte, 0, len(buf))
+				offsets = make([]int, 0, len(buf)+1)
+			}
+			text = normalized[:0]
 			for i := 0; i < len(raw); i++ {
 				offsets = append(offsets, i)
 				if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
 					i++
 				}
+				text = append(text, raw[i])
 			}
 			offsets = append(offsets, len(raw))
 		}
@@ -187,6 +193,9 @@ func locateEdits(ctx context.Context, file *os.File, size int64, edits []textEdi
 			return i
 		}
 		for i, e := range edits {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			m := &matches[i]
 			for pos := 0; pos < len(text); {
 				j := bytes.Index(text[pos:], m.normalized)

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
@@ -31,6 +32,7 @@ type benchmarkCase struct {
 	History             json.RawMessage     `json:"history,omitempty"`
 	Files               map[string]string   `json:"files,omitempty"`
 	ResponseMustContain []string            `json:"responseMustContain,omitempty"`
+	FilesExact          map[string]string   `json:"filesExact,omitempty"`
 	FilesMustContain    map[string][]string `json:"filesMustContain,omitempty"`
 }
 
@@ -64,6 +66,13 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 	var cases []benchmarkCase
 	if err := json.Unmarshal(casesData, &cases); err != nil {
 		return fmt.Errorf("decode benchmark cases: %w", err)
+	}
+	if casesPath == "" {
+		for _, task := range editTasks() {
+			if !task.reject {
+				cases = append(cases, task.benchmarkCase())
+			}
+		}
 	}
 	if len(cases) == 0 {
 		return errors.New("benchmark case list is empty")
@@ -133,6 +142,11 @@ func validateCases(cases []benchmarkCase) error {
 				return fmt.Errorf("case %q file fixture: %w", testCase.ID, err)
 			}
 		}
+		for path := range testCase.FilesExact {
+			if _, err := safeRelativePath(path); err != nil {
+				return fmt.Errorf("case %q exact file: %w", testCase.ID, err)
+			}
+		}
 		for path := range testCase.FilesMustContain {
 			if _, err := safeRelativePath(path); err != nil {
 				return fmt.Errorf("case %q file check: %w", testCase.ID, err)
@@ -184,7 +198,32 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 			files = append(files, reg)
 		}
 	}
-	client, err := core.New(core.Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ModelProviders: providers, Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project,
+	// A retry is the next execution of the same tool on the same path
+	// after a failure. Never include arguments or file contents in the report.
+	var mu sync.Mutex
+	var calls, failures, retries int
+	failed := map[[2]string]bool{}
+	count := func(ctx context.Context, inv tool.ToolInvocation, next tool.ToolInvoker) tool.Result {
+		var args struct{ Path string }
+		_ = json.Unmarshal(inv.Arguments, &args)
+		key := [2]string{inv.Name, filepath.Clean(args.Path)}
+		mu.Lock()
+		calls++
+		if failed[key] {
+			retries++
+			delete(failed, key)
+		}
+		mu.Unlock()
+		result := next(ctx, inv)
+		if result.Err != nil {
+			mu.Lock()
+			failures++
+			failed[key] = true
+			mu.Unlock()
+		}
+		return result
+	}
+	client, err := core.New(core.Config{ToolInterceptors: []tool.Interceptor{count}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ModelProviders: providers, Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project,
 		Tools: files, PermissionPolicy: set.PermissionPolicy(nil)})
 	if err != nil {
 		return caseReport{}, err
@@ -218,10 +257,13 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		return caseReport{}, getErr
 	}
 	checks := evaluateCase(workspace, testCase, finalText(result.Response))
+	mu.Lock()
 	caseResult := caseReport{
+		ToolCalls: calls, ToolFailures: failures, ToolRetries: retries,
 		ID: testCase.ID, Status: string(result.Status), DurationMillis: duration.Milliseconds(),
 		Usage: saved.TaskUsage, Protocol: protocol, Checks: checks,
 	}
+	mu.Unlock()
 	for _, request := range saved.UsageRequests {
 		caseResult.PurposeUsage.add(string(request.Purpose), request.Usage, request.Available)
 	}
@@ -268,6 +310,45 @@ func evaluateCase(workspace string, testCase benchmarkCase, response string) []c
 		for j, expected := range expectedValues {
 			checks = append(checks, checkResult{Description: fmt.Sprintf("file check %d.%d", i+1, j+1), Passed: err == nil && strings.Contains(string(content), expected)})
 		}
+	}
+	if len(testCase.FilesExact) > 0 {
+		// Exact cases describe the entire permitted delta. Preserve every other
+		// fixture and reject unexpected files or symlinks in the temporary tree.
+		expected := map[string]string{}
+		for path, text := range testCase.Files {
+			expected[filepath.Clean(path)] = text
+		}
+		for path, text := range testCase.FilesExact {
+			expected[filepath.Clean(path)] = text
+		}
+		ok := true
+		err := filepath.WalkDir(workspace, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(workspace, path)
+			if err != nil {
+				return err
+			}
+			want, exists := expected[rel]
+			if !exists || !entry.Type().IsRegular() {
+				ok = false
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if string(data) != want {
+				ok = false
+			}
+			delete(expected, rel)
+			return nil
+		})
+		checks = append(checks, checkResult{Description: "exact workspace contents", Passed: ok && err == nil && len(expected) == 0})
 	}
 	return checks
 }

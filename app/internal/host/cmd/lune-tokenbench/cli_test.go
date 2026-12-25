@@ -77,12 +77,41 @@ func TestOfflineTaskReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	report, err := readReport(path)
-	if err != nil || len(report.Cases) != 4 {
+	if err != nil || len(report.Cases) != 2*len(editTasks()) || len(editTasks()) < 12 {
 		t.Fatal(err)
 	}
 	for _, r := range report.Cases {
-		if r.RequestCount != 4 || r.Measured || failedCheck(r.Checks) || r.Status != "completed" {
+		if r.RequestCount != r.ToolCalls+1 || r.ToolCalls < 3 || r.Measured || failedCheck(r.Checks) || r.Status != "completed" {
 			t.Fatal("invalid offline replay")
 		}
 	}
+}
+
+func TestExactWorkspaceChecks(t *testing.T) {
+	dir := t.TempDir()
+	task := benchmarkCase{Files: map[string]string{"keep": "before"}, FilesExact: map[string]string{"edit": "after\r\n"}}
+	put := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify := func(want bool) {
+		t.Helper()
+		checks := evaluateCase(dir, task, "")
+		if len(checks) != 1 || checks[0].Passed != want {
+			t.Fatalf("checks %+v, want %v", checks, want)
+		}
+	}
+	put("keep", "before")
+	verify(false)
+	put("edit", "after\n")
+	verify(false)
+	put("edit", "after\r\n")
+	verify(true)
+	put("keep", "unrelated")
+	verify(false)
+	put("keep", "before")
+	put("extra", "")
+	verify(false)
 }

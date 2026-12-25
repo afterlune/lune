@@ -32,6 +32,9 @@ type caseReport struct {
 	Status         string           `json:"status"`
 	ErrorType      string           `json:"errorType,omitempty"`
 	DurationMillis int64            `json:"durationMillis"`
+	ToolCalls      int              `json:"toolCalls"`
+	ToolFailures   int              `json:"toolFailures"`
+	ToolRetries    int              `json:"toolRetries"`
 	RequestCount   int              `json:"requestCount"`
 	Measured       bool             `json:"measured"`
 	EstimatedInput int64            `json:"estimatedInput,omitempty"`

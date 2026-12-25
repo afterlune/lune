@@ -14,7 +14,7 @@ CASES = {
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
     "internal/bootstrap": ["ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
-    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols"],
+    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks"],
     "internal/app": ["OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
@@ -23,9 +23,12 @@ CASES = {
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
-    "tools": ["ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
+    "tools": ["BatchFileEdits", "DefaultFileReceipts", "FileObservationRequiresCompleteText",
+              "StaleFileApproval", "ConditionalFilePublish", "ConcurrentFilePublish", "EditLargeFileMatchesAcrossReadChunks",
+              "ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
+        "FileObservationRestart", "PrivateReceiptWireIsolation",
         "SessionIsolation", "RecoveryFailureReleasesSynchronousWaiter", "SessionSubscriptionsEndOnCoreShutdown", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
         "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",
@@ -52,7 +55,7 @@ def main():
     pattern = "^(" + "|".join(sorted(name for _, name in targets)) + ")$"
     flags = ["-run", pattern]
     if "--bench" in sys.argv:
-        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites|TurnRecovery|CompactedSession|ContextCompaction)$", "-benchtime=3x", "-benchmem"]
+        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites|TurnRecovery|CompactedSession|ContextCompaction|BatchEdit|RegistryDefinitions|BuiltinFileTools)$", "-benchtime=3x", "-benchmem"]
     command = ["go", "test", "-count=1", "-json", *flags,
                *["./app/" + pkg for pkg in CASES]]
     passed = set()
@@ -71,10 +74,17 @@ def main():
                 name = event["Test"]
                 row = {unit: float(value) for value, unit in
                        re.findall(r"([0-9.]+) ([A-Za-z]+/op)", event["Output"])}
+                schema = re.search(r"([0-9.]+) schema-bytes", event["Output"])
+                if schema:
+                    row["schema-bytes"] = float(schema.group(1))
                 metrics[name] = row
                 print(json.dumps({"benchmark": name, **row}))
     regressions = []
     if "--bench" in sys.argv:
+        for size in [5, 20]:
+            key = f"BenchmarkBatchEdit/{size}"
+            if metrics.get(key, {}).get("B/op", float("inf")) > 4_000_000:
+                regressions.append(key)
         for name in ["BenchmarkTurnRecovery", "BenchmarkCompactedSession/new-turn"]:
             for size in [1000, 10000, 100000]:
                 key = f"{name}/{size}"
@@ -91,6 +101,7 @@ def main():
         for task in json.loads(report.read_text())["cases"]:
             print(json.dumps({"task": task["id"], "status": task["status"],
                               "millis": task["durationMillis"], "requests": task["requestCount"],
+                              "calls": task["toolCalls"], "failures": task["toolFailures"], "retries": task["toolRetries"],
                               "estimated_input": task.get("estimatedInput"),
                               "tokens": task["usage"]["total"] if task["measured"] else None,
                               "cached": task["usage"]["cached"] if task["measured"] else None}))

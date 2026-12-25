@@ -16,6 +16,7 @@ import (
 	"github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
+	"github.com/afterlune/lune/app/tools"
 )
 
 func TestSummaryCachePreservesPrefixWithoutToolAuthority(t *testing.T) {
@@ -140,12 +141,16 @@ func TestSummaryWireDeclarationsAndChoice(t *testing.T) {
 				t.Fatal(err)
 			}
 			req := model.ModelRequest{Model: "demo", Instructions: "unchanged", Input: backgroundHistory(), Tools: []model.ResponseTool{model.FunctionTool{Name: "lookup", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}}}
-			for _, r := range []model.ModelRequest{req, buildSummaryRequest(req, req.Input.Items, false, 12000, 500, nil)} {
-				if _, err := provider.CreateResponse(t.Context(), r, model.ModelProfile{Model: "demo", MaxOutputTokens: 128}); err != nil {
-					t.Fatal(err)
+			sendPair := func() (map[string]json.RawMessage, map[string]json.RawMessage, [2]string) {
+				t.Helper()
+				for _, r := range []model.ModelRequest{req, buildSummaryRequest(req, req.Input.Items, false, 12000, 500, nil)} {
+					if _, err := provider.CreateResponse(t.Context(), r, model.ModelProfile{Model: "demo", MaxOutputTokens: 128}); err != nil {
+						t.Fatal(err)
+					}
 				}
+				return <-received, <-received, [2]string{<-digests, <-digests}
 			}
-			first, summary := <-received, <-received
+			first, summary, got := sendPair()
 			// The fixed fixture pins both full wire bodies, including ordering and whitespace.
 			want := map[string][2]string{
 				"responses":          {"3799ebf4babf2468ccaaccb7bd731e022f334e94812648ccbe94aa29a8698d97", "32013e326d7666d06604172747590e87b17a90cb93b4904aba612a8d0fd75091"},
@@ -153,7 +158,7 @@ func TestSummaryWireDeclarationsAndChoice(t *testing.T) {
 				"anthropic-messages": {"8331e630f26aefc79749ac3f781bf5a01ef727c26b320cd4b8c614695590829c", "bc64ddaa69ae96fda5e9a8d60767d817eb442328756241b2ff17d1be8fe0b5ca"},
 				"gemini-native":      {"022cc6d0455e36a826e3a72c639bf7ed1b4d9ca7f26988a52590e949ed837f4c", "4e9ee32d0a91aec28188251863e4c4c1381c73be9ca2ba47d490342c944d3abd"},
 			}[adapter.Protocol]
-			if got := [2]string{<-digests, <-digests}; got != want {
+			if got != want {
 				t.Errorf("request or summary changed: %v", got)
 			}
 			for _, field := range []string{"tools", "instructions", "system", "systemInstruction"} {
@@ -163,6 +168,17 @@ func TestSummaryWireDeclarationsAndChoice(t *testing.T) {
 			}
 			if len(summary["tools"]) == 0 || string(summary[key]) != choice {
 				t.Fatalf("tool choice = %s", summary[key])
+			}
+			req.Tools = []model.ResponseTool{tools.EditFileTool{}.Definition(), tools.WriteFileTool{}.Definition()}
+			mainEdit, summaryEdit, _ := sendPair()
+			declarations := mainEdit["tools"]
+			if !bytes.Equal(declarations, summaryEdit["tools"]) || string(summaryEdit[key]) != choice {
+				t.Fatal("summary changed file declarations or allowed execution")
+			}
+			for _, field := range []string{"edit_file", "write_file", "edits", "items", "old_text", "new_text", "content"} {
+				if !bytes.Contains(declarations, []byte(`"`+field+`"`)) {
+					t.Errorf("missing %q in file declarations", field)
+				}
 			}
 		})
 	}

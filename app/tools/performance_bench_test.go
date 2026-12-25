@@ -242,3 +242,29 @@ func mustJSON(b *testing.B, value any) []byte {
 	}
 	return encoded
 }
+
+func BenchmarkBatchEdit(b *testing.B) {
+	for _, mb := range []int{5, 20} {
+		b.Run(fmt.Sprint(mb), func(b *testing.B) {
+			dir := b.TempDir()
+			file := filepath.Join(dir, "sample")
+			body := strings.Repeat("a", 65533) + "X\r\nY\r\n" + strings.Repeat("line\r\n", mb*(1<<20)/6) + "end"
+			if err := os.WriteFile(file, []byte(body), 0600); err != nil {
+				b.Fatal(err)
+			}
+			tool := EditFileTool{Workspace: dir}
+			edits := []json.RawMessage{
+				json.RawMessage(`{"path":"sample","edits":[{"old_text":"X\nY","new_text":"Y\nX"},{"old_text":"end","new_text":"END"}]}`),
+				json.RawMessage(`{"path":"sample","edits":[{"old_text":"Y\nX","new_text":"X\nY"},{"old_text":"END","new_text":"end"}]}`),
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(body)))
+			b.ResetTimer()
+			for i := range b.N {
+				if r := tool.Run(b.Context(), edits[i%2]); r.Err != nil {
+					b.Fatal(r.Err)
+				}
+			}
+		})
+	}
+}
