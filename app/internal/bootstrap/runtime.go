@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -357,6 +358,9 @@ func New(cfg Config) (_ *Runtime, err error) {
 			cmdStore = commands.NewDocumentStore(coreCfg.SessionStore, "")
 		} else {
 			cmdStore = commands.NewDocumentStore(storageMemory.NewSessionStore(), "")
+		}
+		if caps, ok := executor.(interface{ Capabilities() []ext.Capability }); ok && coreCfg.SessionStore != nil && coreCfg.StateDir != "" && slices.Contains(caps.Capabilities(), "worker") {
+			cfg.Commands.WorkerRoot = filepath.Join(coreCfg.StateDir, "command-workers")
 		}
 		cmdMgr, err = commands.New(context.Background(), cmdStore, executor, cfg.Commands, nil)
 		if err != nil {

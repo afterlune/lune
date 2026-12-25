@@ -5,6 +5,9 @@ import "time"
 // CommandOptions bounds Core-managed commands. Timeout is the default for
 // task-scoped commands and the maximum for explicit command timeouts.
 type CommandOptions struct {
+	// WorkerRoot is private host state for reconnectable commands. When set,
+	// the executor must provide an independent worker launcher.
+	WorkerRoot    string
 	Timeout       time.Duration
 	MaxConcurrent int
 }

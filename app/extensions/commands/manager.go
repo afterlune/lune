@@ -9,20 +9,22 @@ import (
 	"sync"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/commands/worker"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
-const OutputLimit = 1 << 20
+const OutputLimit = worker.OutputLimit
 const ReadLimit = 64 << 10
 const MaxWait = 5 * time.Second
 
 // Record persists managed command metadata, request, and bounded output.
 type Record struct {
-	Info    publictool.CommandInfo    `json:"info"`
-	Request publictool.CommandRequest `json:"request"`
-	Output  []byte                    `json:"output,omitempty"`
-	End     int64                     `json:"end"`
-	Error   string                    `json:"error,omitempty"`
+	Supervised bool                      `json:"supervised,omitempty"`
+	Info       publictool.CommandInfo    `json:"info"`
+	Request    publictool.CommandRequest `json:"request"`
+	Output     []byte                    `json:"output,omitempty"`
+	End        int64                     `json:"end"`
+	Error      string                    `json:"error,omitempty"`
 }
 
 type Store interface {
@@ -49,6 +51,8 @@ type job struct {
 }
 
 type Manager struct {
+	root     string
+	launcher worker.Launcher
 	mu       sync.Mutex
 	store    Store
 	executor publictool.CommandExecutor
@@ -75,22 +79,39 @@ func New(ctx context.Context, store Store, executor publictool.CommandExecutor, 
 	if err := store.InterruptCommands(ctx); err != nil {
 		return nil, err
 	}
-	return &Manager{store: store, executor: executor, options: options, scopes: map[string]*scope{}, jobs: map[string]*job{}, observer: observer}, nil
+	m := &Manager{store: store, executor: executor, options: options, scopes: map[string]*scope{}, jobs: map[string]*job{}, observer: observer}
+	if options.WorkerRoot != "" {
+		m.launcher, _ = executor.(worker.Launcher)
+		if m.launcher == nil {
+			return nil, errors.New("command executor lacks supervisor support")
+		}
+		m.root = options.WorkerRoot
+	}
+	return m, nil
 }
 
 func (m *Manager) OpenScope(executionID string, ctx context.Context) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if executionID == "" || ctx == nil {
+		m.mu.Unlock()
 		return errors.New("command execution scope is required")
 	}
 	if m.closing {
+		m.mu.Unlock()
 		return errors.New("command manager is closing")
 	}
 	if _, exists := m.scopes[executionID]; exists {
+		m.mu.Unlock()
 		return errors.New("command scope already exists")
 	}
 	m.scopes[executionID] = &scope{ctx: ctx, closed: map[string]bool{}}
+	m.mu.Unlock()
+	if err := m.restore(ctx, publictool.CallIdentityFromContext(ctx).SessionID, executionID); err != nil {
+		m.mu.Lock()
+		delete(m.scopes, executionID)
+		m.mu.Unlock()
+		return err
+	}
 	return nil
 }
 

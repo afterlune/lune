@@ -252,3 +252,24 @@ func (b *limitedBuffer) String() (string, bool) {
 }
 
 func commandPolicy(context.Context) commandRiskPolicy { return defaultCommandPolicy{} }
+
+// LookupInvocation can join an existing supervised process or recover a saved
+// command page. It never starts a shell or changes the authorization decision.
+func (t CommandTool) LookupInvocation(ctx context.Context, raw json.RawMessage) (string, bool, error) {
+	if t.Manager == nil {
+		return "", false, nil
+	}
+	var args commandArguments
+	if err := decodeArguments(raw, &args); err != nil {
+		return "", false, err
+	}
+	out, found, err := t.Manager.Recover(ctx, publictool.CallIdentityFromContext(ctx), args.Command)
+	if err != nil || !found {
+		return "", false, err
+	}
+	if out.Command.Background != args.Background {
+		return "", false, errors.New("command background mode changed")
+	}
+	data, _, _ := budgetManagedCommandOutput(ctx, out, t.outputLimit(), true)
+	return string(data), true, nil
+}

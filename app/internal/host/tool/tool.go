@@ -380,3 +380,10 @@ func (e *SuspendError) Error() string {
 	}
 	return "tool execution suspended awaiting external completion"
 }
+
+// InvocationLookup reads a previously admitted operation's model-visible
+// response. It must never dispatch work. False means the owner cannot verify
+// the outcome and the host must retain the unknown-result decision.
+type InvocationLookup interface {
+	LookupInvocation(context.Context, json.RawMessage) (string, bool, error)
+}

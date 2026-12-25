@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/afterlune/lune/app/extensions/commands/worker"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -73,7 +74,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	info := publictool.CommandInfo{Command: request.Command, ID: id, SessionID: identity.SessionID, ExecutionID: identity.ExecutionID, AgentID: identity.AgentID, InvocationID: identity.InvocationID, TaskID: identity.TaskID, Background: request.Background, Status: publictool.CommandRunning, StartedAt: time.Now()}
 	request.OnOutput = nil
 	j := &job{
-		ctx: commandCtx, record: Record{Info: info, Request: request}, cancel: cancel,
+		ctx: commandCtx, record: Record{Info: info, Request: request, Supervised: m.launcher != nil}, cancel: cancel,
 		done: make(chan struct{}), observerDone: make(chan struct{}), changed: make(chan struct{}),
 	}
 	if err := m.store.SaveCommand(ctx, j.record); err != nil {
@@ -84,7 +85,24 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	m.jobs[id] = j
 	m.mu.Unlock()
 	m.observe(commandCtx, info)
-	go m.run(commandCtx, j)
+	if m.launcher != nil {
+		h, startErr := worker.Open(m.root, id, identity.InvocationID)
+		if startErr == nil {
+			startErr = h.Start(commandCtx, m.launcher, request)
+		}
+		if startErr != nil {
+			j.mu.Lock()
+			j.record.Info.Status = publictool.CommandInterrupted
+			j.record.Error = startErr.Error()
+			j.record.Info.FinishedAt = time.Now()
+			m.finish(commandCtx, j)
+			cancel()
+			return publictool.CommandOutput{}, startErr
+		}
+		go m.follow(commandCtx, j, h)
+	} else {
+		go m.run(commandCtx, j)
+	}
 	if yield > 0 {
 		timer := time.NewTimer(yield)
 		defer timer.Stop()
@@ -157,6 +175,11 @@ func (m *Manager) run(ctx context.Context, j *job) {
 		j.record.Error = err.Error()
 	}
 	j.record.Info.FinishedAt = time.Now()
+	m.finish(ctx, j)
+}
+
+// finish consumes the job lock. Observers run only after persistence.
+func (m *Manager) finish(ctx context.Context, j *job) bool {
 	persistErr := m.store.SaveCommand(context.WithoutCancel(ctx), j.record)
 	info := cloneInfo(j.record.Info)
 	close(j.changed)
@@ -173,9 +196,13 @@ func (m *Manager) run(ctx context.Context, j *job) {
 	j.mu.Lock()
 	close(j.done)
 	j.mu.Unlock()
+	return persistErr == nil
 }
 
 func (m *Manager) Stop(ctx context.Context, sessionID, id, executionID, agentID string) (publictool.CommandOutput, error) {
+	if err := m.restore(ctx, sessionID, ""); err != nil {
+		return publictool.CommandOutput{}, err
+	}
 	m.mu.Lock()
 	j := m.jobs[id]
 	m.mu.Unlock()

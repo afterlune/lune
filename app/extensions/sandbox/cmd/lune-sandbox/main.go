@@ -11,11 +11,21 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/afterlune/lune/app/extensions/commands/worker"
+	"github.com/afterlune/lune/app/extensions/sandbox/executor"
 	"github.com/afterlune/lune/app/extensions/sandbox/sandbox"
 )
 
 func main() {
 	input := bufio.NewReader(os.Stdin)
+	if len(os.Args) == 2 && os.Args[1] == "supervise" {
+		self, err := os.Executable()
+		var req worker.Request
+		if err != nil || json.NewDecoder(input).Decode(&req) != nil || worker.Serve(req, os.Stdout, executor.SandboxedCommandExecutor{HelperPath: self}) != nil {
+			os.Exit(2)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "exec" {
 		wire, err := readRequest(input)
 		if err != nil {

@@ -574,3 +574,27 @@ func (r *Registry) observeToolEvent(event ToolEvent) {
 	}()
 	observer(event)
 }
+
+// LookupInvocation can only recover plain text results. An interceptor may have
+// transformed the output, so it must not be skipped when reconstructing one.
+func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.RawMessage) (string, bool, error) {
+	if r == nil {
+		return "", false, nil
+	}
+	r.mu.RLock()
+	registered := r.tools[name]
+	intercepted := len(r.interceptors) != 0
+	r.mu.RUnlock()
+	lookup, ok := unwrapPublicTool(registered).(publictool.InvocationLookup)
+	if !ok || intercepted {
+		return "", false, nil
+	}
+	out, found, err := lookup.LookupInvocation(ctx, args)
+	if err != nil || !found {
+		return "", false, err
+	}
+	if len(out) > publictool.OutputMaxBytes {
+		return "", false, errors.New("recovered output exceeds tool budget")
+	}
+	return out, true, nil
+}

@@ -271,3 +271,42 @@ func TestSettledOutputRequiresExactOperation(t *testing.T) {
 		t.Fatal("conflicting arguments reused")
 	}
 }
+
+type observedTool struct {
+	*countedHostTool
+	observed bool
+}
+
+func (t *observedTool) LookupInvocation(ctx context.Context, _ json.RawMessage) (string, bool, error) {
+	if publictool.InvocationID(ctx) != "inv" || !t.observed {
+		return "", false, nil
+	}
+	return "already completed", true, nil
+}
+
+func TestVerifiedInvocationLookupCommitsWithoutDispatch(t *testing.T) {
+	op := &observedTool{countedHostTool: &countedHostTool{name: "process", permissionClass: publictool.PermissionCommand}, observed: true}
+	reg := op.registration()
+	reg.Tool = op
+	c := newProgrammaticCore(t, &scriptedHostProvider{}, reg)
+	saved, err := c.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := publictool.CallIdentity{SessionID: saved.ID, RunID: c.checkpoints.CheckpointID(saved.ID), AgentID: "lead", ExecutionID: "exec", InvocationID: "inv"}
+	ctx := publictool.WithCallIdentity(t.Context(), who)
+	call := publicmodel.OutputFunctionCall{CallID: "c", Name: op.name, Arguments: "{}"}
+	if _, created, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); !created || err != nil {
+		t.Fatal(err)
+	}
+	if items, err := c.executionRecoveries(ctx, saved.ID, "exec", "", true); err != nil || len(items) != 0 {
+		t.Fatalf("recoveries: %v %v", items, err)
+	}
+	for range 2 {
+		out, found, err := c.settledOutput(ctx, call)
+		if err != nil || !found || out.Output.Text == nil || *out.Output.Text != "already completed" || op.calls.Load() != 0 {
+			t.Fatalf("lost result: %v %v", found, err)
+		}
+		op.observed = false
+	}
+}

@@ -1,0 +1,95 @@
+//go:build linux || darwin
+
+package tools
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
+	"github.com/afterlune/lune/app/extensions/commands"
+	"github.com/afterlune/lune/app/extensions/sandbox/executor"
+	"github.com/afterlune/lune/app/internal/host/tool"
+)
+
+func TestCommandWorkerSurvivesHostExit(t *testing.T) {
+	const command = "printf x >> starts; printf before; while [ ! -e resume ]; do sleep 0.05; done; printf after"
+	dir := os.Getenv("LUNE_TEST_CRASH_DIR")
+	child := dir != ""
+	if !child {
+		dir = t.TempDir()
+		host := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCommandWorkerSurvivesHostExit$")
+		host.Env = append(os.Environ(), "LUNE_TEST_CRASH_DIR="+dir, "LUNE_SANDBOX_TEST_HELPER="+sandboxHelperForTest(t))
+		if b, err := host.CombinedOutput(); err != nil {
+			t.Fatalf("child: %v %s", err, b)
+		}
+	}
+	workspace := filepath.Join(dir, "workspace")
+	if err := os.MkdirAll(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := session.Open(filepath.Join(dir, "commands.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	identity := tool.CallIdentity{SessionID: "s", ExecutionID: "e", AgentID: "lead", InvocationID: "inv"}
+	ctx := tool.WithCallIdentity(t.Context(), identity)
+	m, err := commands.New(ctx, commands.NewDocumentStore(store, ""), executor.SandboxedCommandExecutor{HelperPath: sandboxHelperForTest(t)}, tool.CommandOptions{WorkerRoot: filepath.Join(dir, "workers")}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.OpenScope("e", ctx); err != nil {
+		t.Fatal(err)
+	}
+	if child {
+		_, err = m.Start(ctx, tool.CommandRequest{Workspace: workspace, Command: command, InvocationID: "inv", Sandbox: tool.SandboxPolicy{PermissionMode: "workspace", Workspace: workspace}}, 15*time.Second, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Exit the host with neither scope cleanup nor manager shutdown.
+		os.Exit(0)
+	}
+	defer m.Close(context.Background())
+	limit := time.Now().Add(8 * time.Second)
+	var id string
+	for {
+		page, found, err := m.Recover(ctx, identity, command)
+		if err != nil || !found || !page.Command.Status.Active() {
+			t.Fatalf("recover: %v %v %+v", found, err, page)
+		}
+		if page.Output == "before" {
+			id = page.Command.ID
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatal("no worker progress")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err = os.WriteFile(filepath.Join(workspace, "resume"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		page, err := m.Read(ctx, "s", id, "e", "lead", tool.CommandReadOptions{Cursor: 6, Wait: time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !page.Command.Status.Active() {
+			if page.Command.Status != tool.CommandSucceeded || page.Output != "after" {
+				t.Fatalf("lost output: %+v", page)
+			}
+			break
+		}
+		if time.Now().After(limit) {
+			t.Fatal("worker did not finish")
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, "starts")); err != nil || string(data) != "x" {
+		t.Fatalf("duplicate process or missing start: %q %v", data, err)
+	}
+}

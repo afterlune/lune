@@ -84,6 +84,21 @@ func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall)
 		output, err := c.replayToolCall(ctx, row)
 		return output, err == nil, err
 	case storage.ToolInvocationRunning:
+		if out, found, err := c.lookupInvocation(ctx, row); err != nil || found {
+			if err != nil {
+				return zero, false, err
+			}
+			encoded, err := encodeToolCallOutput(out)
+			if err == nil {
+				err = c.invocations.SaveToolInvocationOutput(ctx, row.RunID, row.InvocationID, storage.ToolInvocationCompleted, encoded)
+			}
+			if err != nil {
+				return zero, false, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
+			}
+			row.Output = encoded
+			replayed, err := c.replayToolCall(ctx, row)
+			return replayed, err == nil, err
+		}
 		if link, err := c.runningChild(ctx, row); err != nil || link != nil {
 			// Delegation resumes the linked child under the original invocation.
 			return zero, false, err
@@ -329,6 +344,13 @@ func (c *Core) projectRecoveries(ctx context.Context, sessionID, agentID string,
 			requests = append(requests, childRequests...)
 			continue
 		}
+		if record.Status == storage.ToolInvocationRunning {
+			if _, ok, err := c.lookupInvocation(ctx, record); err != nil {
+				return nil, err
+			} else if ok {
+				continue
+			}
+		}
 		if takeover && record.Status == storage.ToolInvocationRunning {
 			if err := c.invocations.MarkToolInvocationUnknown(ctx, record.RunID, record.InvocationID); err != nil {
 				return nil, err
@@ -356,4 +378,13 @@ func (c *Core) checkToolRecovery(ctx context.Context, sessionID string, taskStat
 		c.emitWithContext(ctx, Event{Kind: EventToolRecoveryRequired, SessionID: sessionID, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID, AgentID: requests[i].AgentID, ToolRecovery: &requests[i]})
 	}
 	return &ToolRecoveryRequiredError{InvocationID: requests[0].InvocationID}
+}
+
+func (c *Core) lookupInvocation(ctx context.Context, row storage.ToolInvocation) (model.InputFunctionCallOutput, bool, error) {
+	owner := publictool.CallIdentity{RunID: row.RunID, SessionID: row.SessionID, ExecutionID: row.ExecutionID, AgentID: row.AgentID, InvocationID: row.InvocationID}
+	text, ok, err := c.registry.LookupInvocation(publictool.WithCallIdentity(ctx, owner), row.Name, row.Arguments)
+	if !ok || err != nil {
+		return model.InputFunctionCallOutput{}, false, err
+	}
+	return model.InputFunctionCallOutput{CallID: row.CallID, Output: model.NewToolOutputText(text)}, true, nil
 }
