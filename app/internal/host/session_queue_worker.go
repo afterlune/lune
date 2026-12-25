@@ -122,7 +122,7 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 }
 
 func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr error) {
-	saved, err := c.GetSession(ctx, sessionID)
+	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return err
 	}
@@ -171,13 +171,17 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		if lockErr != nil {
 			return lockErr
 		}
-		c.mu.Lock()
-		if c.closed || c.closing || c.tasks.running(sessionID) {
-			c.mu.Unlock()
+		c.mu.RLock()
+		unavailable := c.closed || c.closing || c.tasks.running(sessionID)
+		c.mu.RUnlock()
+		if unavailable {
 			leave()
 			return nil
 		}
+		// The inbox excludes competing claims and interrupts. The worker
+		// holds the session lease and shutdown joins it even during store I/O.
 		queued, claimed, err := c.queue.store.ClaimNextQueuedTurn(ctx, sessionID)
+		c.mu.Lock()
 		var waiter chan error
 		if err == nil && claimed {
 			waiter = c.tasks.beginAttempt(queued.ExecutionID)

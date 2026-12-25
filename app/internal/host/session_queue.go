@@ -67,7 +67,7 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 			return storedTurnRequest{}, Session{}, err
 		}
 	}
-	saved, err := c.getSession(ctx, sessionID)
+	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return storedTurnRequest{}, Session{}, err
 	}
@@ -181,7 +181,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 		unlock()
 		return TurnSubmission{}, nil, errors.New("core is closed")
 	}
-	if _, err := c.sessions.Get(ctx, sessionID, c.workspace); err != nil {
+	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
 		unlock()
 		return TurnSubmission{}, nil, err
 	}

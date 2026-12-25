@@ -221,7 +221,7 @@ func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetu
 			return TaskState{}, ErrSessionBusy
 		}
 	}
-	snapshot, err := c.sessions.Get(ctx, sessionID, c.workspace)
+	snapshot, err := c.sessions.Header(ctx, sessionID, c.workspace)
 	if err != nil {
 		c.mu.Unlock()
 		return TaskState{}, err
