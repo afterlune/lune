@@ -278,3 +278,20 @@ func TestWaitNotificationFailureCannotCommitAPartialPause(t *testing.T) {
 		t.Fatal("partial receipt", err)
 	}
 }
+
+func TestRecoveryProjectionRequiresMatchingReceipts(t *testing.T) {
+	snapshot := storage.RecoverySnapshot{
+		Records:    []storage.ExecutionRecord{{Sequence: 1, ExecutionID: "turn", Status: "queued"}, {Sequence: 2, ExecutionID: "turn", Status: "completed"}},
+		Projection: json.RawMessage("{}"),
+	}
+	for _, receipts := range []map[string]string{nil, {"turn": "cancelled"}, {"turn": "completed", "orphan": "completed"}} {
+		snapshot.Terminal = receipts
+		if err := verifyExecutionProjection(snapshot); err == nil {
+			t.Fatal("accepted inconsistent receipts")
+		}
+	}
+	snapshot.Terminal = map[string]string{"turn": "completed"}
+	if err := verifyExecutionProjection(snapshot); err != nil {
+		t.Fatal(err)
+	}
+}

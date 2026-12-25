@@ -67,7 +67,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, errors.New("core is closed")
 	}
-	if _, err := c.sessions.Get(ctx, sessionID, c.workspace); err != nil {
+	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
@@ -326,15 +326,22 @@ func verifyExecutionProjection(snapshot storage.RecoverySnapshot) error {
 		return err
 	}
 	for _, q := range queue {
-		if states[q.ExecutionID] != q.Status {
+		if storage.IsTerminal(q.Status) || states[q.ExecutionID] != q.Status {
 			return fmt.Errorf("execution log disagrees with queue for %q", q.ExecutionID)
 		}
 		delete(states, q.ExecutionID)
+	}
+	for exec, status := range snapshot.Terminal {
+		if !storage.IsTerminal(status) || states[exec] != status {
+			return fmt.Errorf("execution log disagrees with terminal receipt for %q", exec)
+		}
+		delete(states, exec)
 	}
 	for exec, status := range states {
 		if !storage.IsTerminal(status) {
 			return fmt.Errorf("missing queue entry for execution %q", exec)
 		}
+		return fmt.Errorf("missing terminal receipt for execution %q", exec)
 	}
 	view, err := replayUsage(snapshot.Usage)
 	if err != nil {

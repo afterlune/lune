@@ -65,6 +65,10 @@ func TestTerminalResourceContract(t *testing.T) {
 				if _, err := s.CompleteQueuedTurn(ctx, turn); err != nil {
 					t.Fatal(err)
 				}
+				snapshot, err := s.RecoverySnapshot(ctx, "s")
+				if err != nil || snapshot.Terminal["e"] != status {
+					t.Fatalf("terminal receipt projection %v: %v", snapshot.Terminal, err)
+				}
 				clear(turn.ModelFailure)
 				turn.ModelFailure = json.RawMessage(want)
 				receipt, ok, err := s.TurnResult(ctx, "s", "e")

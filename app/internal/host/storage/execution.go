@@ -12,6 +12,7 @@ import (
 type RecoverySnapshot struct {
 	Queue      []QueuedTurn
 	Records    []ExecutionRecord
+	Terminal   map[string]string // execution ID to committed receipt status
 	Usage      []json.RawMessage
 	Projection json.RawMessage
 }

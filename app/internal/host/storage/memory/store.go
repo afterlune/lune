@@ -643,7 +643,12 @@ func (s *SessionStore) HasResumeInput(_ context.Context, sessionID, runID, invoc
 func (s *SessionStore) RecoverySnapshot(ctx context.Context, id string) (storage.RecoverySnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := storage.RecoverySnapshot{Queue: s.queueLocked(id), Records: append([]storage.ExecutionRecord(nil), s.records[id]...)}
+	out := storage.RecoverySnapshot{Queue: s.queueLocked(id), Records: append([]storage.ExecutionRecord(nil), s.records[id]...), Terminal: make(map[string]string)}
+	for key, result := range s.turnResults {
+		if key.sessionID == id && result.Status != "paused" {
+			out.Terminal[key.id] = result.Status
+		}
+	}
 	if log := s.usage[id]; log != nil {
 		for _, item := range log.entries {
 			out.Usage = append(out.Usage, cloneRaw(item))

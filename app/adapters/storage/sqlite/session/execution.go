@@ -22,6 +22,22 @@ func (s *Store) RecoverySnapshot(ctx context.Context, id string) (storage.Recove
 	if out.Records, err = executionRecords(ctx, tx, id); err != nil {
 		return out, err
 	}
+	rows, err := tx.QueryContext(ctx, "SELECT execution_id,status FROM turn_results WHERE session_id=? AND status<>'paused'", id)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	out.Terminal = make(map[string]string)
+	for rows.Next() {
+		var execution, status string
+		if err := rows.Scan(&execution, &status); err != nil {
+			return out, err
+		}
+		out.Terminal[execution] = status
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
 	if out.Usage, err = usageHistory(ctx, tx, id); err != nil {
 		return out, err
 	}
