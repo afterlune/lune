@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -116,10 +118,16 @@ func TestSummaryWireDeclarationsAndChoice(t *testing.T) {
 			default:
 				t.Fatal(adapter.Protocol)
 			}
+			digests := make(chan string, 2)
 			received := make(chan map[string]json.RawMessage, 2)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body map[string]json.RawMessage
-				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				digests <- fmt.Sprintf("%x", sha256.Sum256(raw))
+				if err := json.Unmarshal(raw, &body); err != nil {
 					t.Error(err)
 				}
 				received <- body
@@ -138,6 +146,16 @@ func TestSummaryWireDeclarationsAndChoice(t *testing.T) {
 				}
 			}
 			first, summary := <-received, <-received
+			// The fixed fixture pins both full wire bodies, including ordering and whitespace.
+			want := map[string][2]string{
+				"responses":          {"3799ebf4babf2468ccaaccb7bd731e022f334e94812648ccbe94aa29a8698d97", "32013e326d7666d06604172747590e87b17a90cb93b4904aba612a8d0fd75091"},
+				"chat-completions":   {"d84e6c2f1eedd1ec27c60730d04576ba87f271ef953f921dd8f6511b8aa0b93e", "8befa2bf87f1e8b6a0eb8dca9aefca8a65c3d80a9d2df3214ebd6831669efa34"},
+				"anthropic-messages": {"8331e630f26aefc79749ac3f781bf5a01ef727c26b320cd4b8c614695590829c", "bc64ddaa69ae96fda5e9a8d60767d817eb442328756241b2ff17d1be8fe0b5ca"},
+				"gemini-native":      {"022cc6d0455e36a826e3a72c639bf7ed1b4d9ca7f26988a52590e949ed837f4c", "4e9ee32d0a91aec28188251863e4c4c1381c73be9ca2ba47d490342c944d3abd"},
+			}[adapter.Protocol]
+			if got := [2]string{<-digests, <-digests}; got != want {
+				t.Errorf("request or summary changed: %v", got)
+			}
 			for _, field := range []string{"tools", "instructions", "system", "systemInstruction"} {
 				if !bytes.Equal(first[field], summary[field]) {
 					t.Errorf("changed %s", field)

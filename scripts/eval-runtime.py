@@ -13,7 +13,7 @@ CASES = {
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
     "internal/host/model/cachewire": ["TraceProviderWireShapes"],
-    "internal/host/internal/agentloop": ["ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
+    "internal/host/internal/agentloop": ["SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
