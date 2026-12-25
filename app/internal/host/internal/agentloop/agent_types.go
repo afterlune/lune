@@ -67,6 +67,7 @@ type ExternalWaitResponse struct {
 }
 
 type AgentOptions struct {
+	MaxOutputTokens int64
 	// A crash can separate a committed receipt from its batch checkpoint.
 	SettledOutput              func(context.Context, model.OutputFunctionCall) (model.InputFunctionCallOutput, bool, error)
 	LoadSteeringInputs         func(context.Context, string, bool) ([]SteeringInput, error)
@@ -216,6 +217,7 @@ type ExternalWaitState struct {
 }
 
 type ContextState struct {
+	InputOverhead            int64                     `json:"input_overhead,omitempty"`
 	Origins                  []storage.Origin          `json:"origins"`
 	ProjectInstructionsReady bool                      `json:"project_instructions_ready,omitempty"`
 	ProjectInstructions      []ProjectInstruction      `json:"project_instructions,omitempty"`

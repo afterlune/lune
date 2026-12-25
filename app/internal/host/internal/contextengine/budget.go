@@ -25,3 +25,20 @@ func CheckBudget(model string, estimate, window, reserve int64) error {
 	}
 	return nil
 }
+
+// FitOutput keeps the adapter's existing default when the configured cap fits.
+// Treat measured overhead as an estimate only. An overestimate must never
+// reduce an otherwise admissible request to a single output token.
+func FitOutput(window, estimate, overhead, configured int64) *int64 {
+	if window <= 0 || configured <= 0 || estimate <= 0 || estimate >= window {
+		return nil
+	}
+	remaining := window - estimate
+	if overhead > 0 && overhead < remaining && remaining-overhead >= min(configured, 1024) {
+		remaining -= overhead
+	}
+	if configured <= remaining {
+		return nil
+	}
+	return &remaining
+}

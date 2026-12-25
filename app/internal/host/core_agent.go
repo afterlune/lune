@@ -40,7 +40,8 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 	retryPolicy, _ := c.extensions.retry.Get()
 	tracer, _ := c.extensions.tracer.Get()
 	agent, err := agentloop.NewWithOptions(requester, c.registry, agentloop.AgentOptions{
-		ID: "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
+		MaxOutputTokens: profile.MaxOutputTokens,
+		ID:              "lead", Name: "Lead", Profile: profileID, Provider: profile.Provider, Model: profile.Model,
 		Logger:              c.logger,
 		Tracer:              tracer,
 		BeforeFinalizeHooks: c.extensions.beforeFinalizeHooks,

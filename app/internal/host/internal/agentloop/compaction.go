@@ -213,7 +213,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		return state, request, false, nil
 	}
 	ratio := contextengine.Ratio(state.AutoCompactThreshold)
-	before := modelruntime.EstimateInputTokens(request)
+	before := modelruntime.EstimateInputTokens(request) + state.InputOverhead
 	if state.LastInputTokens > before {
 		before = state.LastInputTokens
 	}
@@ -281,7 +281,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 
 	result, err := CompactHistory(ctx, request, CompactionOptions{
 		ContextWindow: state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
-		Ratio: ratio, MeasuredInputTokens: state.LastInputTokens,
+		Ratio: ratio, MeasuredInputTokens: before,
 		Force: force, Reason: reason,
 	}, summarize)
 	if err != nil {
@@ -320,6 +320,7 @@ func (a *Agent) applyCompactionResult(ctx context.Context, state State, request 
 	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
 	state.LastInputTokens = 0
+	state.InputOverhead = 0
 	a.notifyCompaction(ContextCompactionEvent{
 		Stage: "completed", Mode: mode, Reason: reason, Strategy: result.Mode,
 		BeforeTokens: result.Before, AfterTokens: result.After, Threshold: result.Threshold, Turns: result.Turns,

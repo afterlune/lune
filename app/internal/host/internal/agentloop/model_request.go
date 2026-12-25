@@ -128,6 +128,11 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		if promptCacheCapabilities.AppendOnlyTools {
 			request.ToolChoice = appendOnlyToolChoice(request.Input, visibleNames)
 		}
+		if state.ContextWindow > 0 && a.options.MaxOutputTokens > 0 {
+			// Derive this on every send, including after compaction changed the input.
+			request.MaxOutputTokens = contextengine.FitOutput(state.ContextWindow, modelruntime.EstimateInputTokens(*request), state.InputOverhead, a.options.MaxOutputTokens)
+		}
+
 		request.PromptCache = requestPromptCacheHint(state, *request, promptCacheCapabilities)
 		sendIndex++
 		requestID := fmt.Sprintf("%s:%s:%d", state.ExecutionID, stepID, sendIndex)

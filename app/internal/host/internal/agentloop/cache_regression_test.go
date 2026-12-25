@@ -786,3 +786,50 @@ func TestCacheTraceReportsBindingAndReasoningChanges(t *testing.T) {
 		t.Fatal(got.Changes)
 	}
 }
+
+type measuringRequester struct {
+	scriptedRequester
+	estimates []int64
+}
+
+func (r *measuringRequester) CreateResponse(ctx context.Context, request model.ResponseRequest) (*model.Response, error) {
+	r.estimates = append(r.estimates, modelruntime.EstimateInputTokens(request))
+	return r.scriptedRequester.CreateResponse(ctx, request)
+}
+
+// Calibrate within this task only. Replaying with identical usage must not
+// change the request bytes or require an extra call to the provider.
+func TestMeasuredOutputCap(t *testing.T) {
+	run := func() []byte {
+		registry, err := tool.NewRegistry(toolRegistration(&namedRecordingTool{name: "read_file"}, modelruntime.ToolCategory{Name: "files", Description: "Files"}, modelruntime.ToolPermissionWorkspaceRead, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer registry.Close()
+		first := mustDecodeResponse(t, `{"output":[{"type":"function_call","call_id":"a","name":"select_tool_category","arguments":"{\"category\":\"files\"}"}]}`)
+		first.Usage.InputTokens = 5000
+		req := &measuringRequester{}
+		req.responses = []*model.Response{first, subagentTextResponse("done")}
+		a, err := NewWithOptions(req, registry, AgentOptions{Provider: "test", Model: "test", MaxOutputTokens: 6000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := a.startTestTurn(t.Context(), "session", nil, model.NewResponseInputText("first"), TaskOptions{ExecutionID: "first", ContextWindow: 8192}, newTestStore(), Options{})
+		if err != nil || result.Final == nil || len(req.requests) != 2 {
+			t.Fatal(err, len(req.requests))
+		}
+		start, next := req.requests[0], req.requests[1]
+		want := 8192 - first.Usage.InputTokens - (req.estimates[1] - req.estimates[0])
+		if start.MaxOutputTokens != nil || next.MaxOutputTokens == nil || *next.MaxOutputTokens != want {
+			t.Fatalf("unexpected output caps, want default then %d, requests %v", want, req.estimates)
+		}
+		b, err := json.Marshal(req.requests)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if !reflect.DeepEqual(run(), run()) {
+		t.Fatal("request bytes changed across replay")
+	}
+}
