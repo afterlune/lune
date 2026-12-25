@@ -11,6 +11,7 @@ import (
 
 type usageLog struct {
 	entries []json.RawMessage
+	ordered []storage.UsageKey
 	keys    map[storage.UsageKey]bool
 }
 
@@ -53,6 +54,7 @@ func (s *SessionStore) CommitUsage(ctx context.Context, id, workspace string, w 
 		return err
 	}
 	log.keys[w.Key] = true
+	log.ordered = append(log.ordered, w.Key)
 	log.entries = append(log.entries, cloneRaw(change.Record))
 	s.appendEventLocked(id, change.Event, time.Now())
 	return nil
@@ -70,5 +72,25 @@ func (s *SessionStore) ResetTaskUsage(ctx context.Context, id, workspace string)
 	}
 	log := s.usageLocked(id)
 	log.entries = append(log.entries, nil)
+	log.ordered = append(log.ordered, storage.UsageKey{})
 	return nil
+}
+
+func (s *SessionStore) RepairUsage(ctx context.Context, id string, build storage.UsageRebuilder) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snapshot, err := s.recoveryLocked(ctx, id)
+	if err != nil {
+		return err
+	}
+	projection, err := build(snapshot)
+	if err != nil || projection == nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.mutateSessionMapLocked(id, snapshot.Workspace, false, func(m map[string]json.RawMessage) error {
+		return mutateFieldsInMap(m, usageFieldGroup, func(json.RawMessage) (json.RawMessage, error) { return projection, nil })
+	})
 }

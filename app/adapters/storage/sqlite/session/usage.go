@@ -69,19 +69,46 @@ func (s *Store) ResetTaskUsage(ctx context.Context, id, workspace string) error 
 	return tx.Commit()
 }
 
-func usageHistory(ctx context.Context, tx *sql.Tx, id string) ([]json.RawMessage, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT payload FROM usage_log WHERE session_id=? ORDER BY seq`, id)
+func usageHistory(ctx context.Context, tx *sql.Tx, id string) ([]json.RawMessage, []storage.UsageKey, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT payload,execution_id,agent_id,request_id,attempt FROM usage_log WHERE session_id=? ORDER BY seq`, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var log []json.RawMessage
+	var keys []storage.UsageKey
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
+		var exec, agent, request sql.NullString
+		var attempt sql.NullInt64
+		if err := rows.Scan(&raw, &exec, &agent, &request, &attempt); err != nil {
+			return nil, nil, err
 		}
+		if (raw != nil) != (exec.Valid && agent.Valid && request.Valid && attempt.Valid) || raw == nil && (exec.Valid || agent.Valid || request.Valid || attempt.Valid) {
+			return nil, nil, errors.New("invalid usage journal key")
+		}
+		keys = append(keys, storage.UsageKey{ExecutionID: exec.String, AgentID: agent.String, RequestID: request.String, Attempt: int(attempt.Int64)})
 		log = append(log, raw)
 	}
-	return log, rows.Err()
+	return log, keys, rows.Err()
+}
+
+func (s *Store) RepairUsage(ctx context.Context, id string, build storage.UsageRebuilder) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	snapshot, err := recoverySnapshotTx(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	projection, err := build(snapshot)
+	if err != nil || projection == nil {
+		return err
+	}
+	if err = modifyFieldsTx(ctx, tx, id, snapshot.Workspace, usageFields, func(json.RawMessage) (json.RawMessage, error) { return projection, nil }); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

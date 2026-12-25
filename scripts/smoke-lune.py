@@ -85,9 +85,9 @@ def main():
             run("First task with Lune")
             if (workspace / ".lune").exists():
                 raise RuntimeError("unexpected .lune directory created in workspace")
-            dbpaths = sorted((settings / "workspaces").glob("*/lune-v7.db"))
+            dbpaths = sorted((settings / "workspaces").glob("*/lune-v8.db"))
             if len(dbpaths) != 1:
-                raise RuntimeError(f"expected exactly 1 workspace lune-v7.db, found {dbpaths}")
+                raise RuntimeError(f"expected exactly 1 workspace lune-v8.db, found {dbpaths}")
             with closing(sqlite3.connect(dbpaths[0])) as db:
                 session, = db.execute("SELECT id FROM sessions").fetchone()
             # A previous format in the same directory must never be opened or upgraded.

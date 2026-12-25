@@ -7,14 +7,26 @@ import (
 	"time"
 )
 
+// UsageRebuilder validates the complete snapshot inside the write transaction.
+// A nil projection leaves the session untouched.
+type UsageRebuilder func(RecoverySnapshot) (json.RawMessage, error)
+type ReservationCounts struct {
+	Reserved, Settled int
+	Tokens            int64
+}
+
 // RecoverySnapshot reads both journals and their projections at the same
 // commit. A nil usage entry resets task totals.
 type RecoverySnapshot struct {
-	Queue      []QueuedTurn
-	Records    []ExecutionRecord
-	Terminal   map[string]string // execution ID to committed receipt status
-	Usage      []json.RawMessage
-	Projection json.RawMessage
+	Workspace    string
+	DataVersion  int
+	Reservations map[string]ReservationCounts
+	UsageKeys    []UsageKey
+	Queue        []QueuedTurn
+	Records      []ExecutionRecord
+	Terminal     map[string]string // execution ID to committed receipt status
+	Usage        []json.RawMessage
+	Projection   json.RawMessage
 }
 
 // ExecutionRecord is a committed change to the durable lifecycle. Active
@@ -36,7 +48,18 @@ func ProjectExecutions(records []ExecutionRecord) (map[string]string, error) {
 		}
 		seq = r.Sequence
 		prev := states[r.ExecutionID]
-		if IsTerminal(prev) || prev == r.Status || (!IsTerminal(r.Status) && r.Status != QueuedTurnQueued && r.Status != QueuedTurnPaused && r.Status != QueuedTurnActive) {
+		valid := false
+		switch r.Status {
+		case QueuedTurnActive:
+			valid = prev == QueuedTurnQueued
+		case QueuedTurnPaused:
+			valid = prev == "" || prev == QueuedTurnActive || prev == QueuedTurnQueued
+		case QueuedTurnQueued:
+			valid = prev == "" || prev == QueuedTurnPaused || prev == QueuedTurnActive
+		default:
+			valid = IsTerminal(r.Status) && !IsTerminal(prev)
+		}
+		if !valid {
 			return nil, fmt.Errorf("invalid execution transition %q to %q for %q", prev, r.Status, r.ExecutionID)
 		}
 		states[r.ExecutionID] = r.Status

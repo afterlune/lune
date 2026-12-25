@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const Version = "7"
+const Version = "8"
 const DatabaseFile = "lune-v" + Version + ".db"
 const markerFile = "execution-format-v" + Version
 const lockFile = ".state.lock"

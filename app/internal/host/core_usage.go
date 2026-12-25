@@ -91,7 +91,26 @@ func (c *Core) ExecutionUsage(ctx context.Context, sessionID, executionID string
 		c.logger.WarnContext(ctx, "verify execution usage", "execution_id", executionID, "error", err)
 		return usage, false, nil
 	}
-	return usage, count > 0 && count == usage.Requests, nil
+	if count == 0 || count != usage.Requests {
+		return usage, false, nil
+	}
+	// A matching request count alone cannot prove the projected totals
+	// used to admit another goal turn.
+	snapshot, err := c.queue.store.RecoverySnapshot(ctx, sessionID)
+	if err != nil {
+		return UsageTotals{}, false, err
+	}
+	if err := CheckSession(snapshot); err != nil {
+		return UsageTotals{}, false, err
+	}
+	var verified usageView
+	if err := json.Unmarshal(snapshot.Projection, &verified); err != nil {
+		return UsageTotals{}, false, err
+	}
+	if verified.TaskUsage.ExecutionID != executionID {
+		return UsageTotals{}, false, nil
+	}
+	return verified.TaskUsage, verified.TaskUsage.Requests == count, nil
 }
 
 func (c *Core) recordUsage(ctx context.Context, id string, usage Usage) error {
@@ -156,9 +175,16 @@ func (saved *usageView) append(record *UsageRecord) GenerationMetrics {
 }
 
 func replayUsage(records []json.RawMessage) (usageView, error) {
+	return replayRequests(records, nil)
+}
+func replayRequests(records []json.RawMessage, keys []storage.UsageKey) (usageView, error) {
 	var view usageView
-	for _, raw := range records {
+	seen := map[storage.UsageKey]bool{}
+	for i, raw := range records {
 		if raw == nil {
+			if keys != nil && keys[i] != (storage.UsageKey{}) {
+				return usageView{}, fmt.Errorf("invalid reset at entry %d", i)
+			}
 			view.TaskUsage = UsageTotals{}
 			continue
 		}
@@ -166,9 +192,11 @@ func replayUsage(records []json.RawMessage) (usageView, error) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return usageView{}, err
 		}
-		if r.Request != view.SessionUsage.Requests+1 || r.RequestID == "" {
+		k := storage.UsageKey{ExecutionID: r.ExecutionID, AgentID: r.AgentID, RequestID: r.RequestID, Attempt: r.RequestAttempt}
+		if r.Request != view.SessionUsage.Requests+1 || r.RequestID == "" || seen[k] || keys != nil && keys[i] != k || r.Usage.TotalTokens < 0 || r.Usage.InputTokens < 0 || r.Usage.OutputTokens < 0 {
 			return usageView{}, fmt.Errorf("invalid usage record at request %d", view.SessionUsage.Requests+1)
 		}
+		seen[k] = true
 		view.append(&r)
 	}
 	return view, nil

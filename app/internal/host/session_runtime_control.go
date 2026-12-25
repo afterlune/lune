@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 // State reports current work. Idle sessions have no execution ID. Use
@@ -11,7 +12,8 @@ func (r *SessionRuntime) State(ctx context.Context) (RuntimeState, error) {
 	if r == nil || r.core == nil || ctx == nil {
 		return RuntimeState{}, errors.New("session runtime and context are required")
 	}
-	return r.core.taskProjection().read(ctx, r.sessionID)
+	view, err := r.core.readSession(ctx, r.sessionID, false, storage.ViewQuery{})
+	return view.State, err
 }
 
 // Interrupt accepts a cancellation request; it does not wait for task cleanup.

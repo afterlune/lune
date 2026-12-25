@@ -49,6 +49,9 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 	if len(args) > 0 && args[0] == "web" {
 		return runWeb(args[1:], stdout, stderr)
 	}
+	if len(args) > 1 && args[0] == "session" && args[1] == "check" {
+		return runSessionCheck(args[2:], stdout)
+	}
 	flags, err := ParseFlags(args)
 	if err != nil {
 		return err

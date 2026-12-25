@@ -687,6 +687,9 @@ func (s *SessionStore) HasResumeInput(_ context.Context, sessionID, runID, invoc
 func (s *SessionStore) RecoverySnapshot(ctx context.Context, id string) (storage.RecoverySnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.recoveryLocked(ctx, id)
+}
+func (s *SessionStore) recoveryLocked(ctx context.Context, id string) (storage.RecoverySnapshot, error) {
 	out := storage.RecoverySnapshot{Queue: s.queueLocked(id), Records: append([]storage.ExecutionRecord(nil), s.records[id]...), Terminal: make(map[string]string)}
 	for key, result := range s.turnResults {
 		if key.sessionID == id && result.Status != "paused" {
@@ -694,6 +697,7 @@ func (s *SessionStore) RecoverySnapshot(ctx context.Context, id string) (storage
 		}
 	}
 	if log := s.usage[id]; log != nil {
+		out.UsageKeys = append([]storage.UsageKey(nil), log.ordered...)
 		for _, item := range log.entries {
 			out.Usage = append(out.Usage, cloneRaw(item))
 		}
@@ -701,6 +705,24 @@ func (s *SessionStore) RecoverySnapshot(ctx context.Context, id string) (storage
 	sn, ok := s.sessions[id]
 	if !ok {
 		return out, storage.ErrNotFound
+	}
+	out.Workspace = sn.Workspace
+	var meta struct {
+		Version int `json:"data_version"`
+	}
+	if err := json.Unmarshal(sn.Data, &meta); err != nil {
+		return out, err
+	}
+	out.DataVersion = meta.Version
+	out.Reservations = map[string]storage.ReservationCounts{}
+	for exec, b := range s.budgets {
+		if b.sessionID == id {
+			var tokens int64
+			for _, n := range b.actual {
+				tokens += n
+			}
+			out.Reservations[exec] = storage.ReservationCounts{Reserved: len(b.reserved), Settled: len(b.actual), Tokens: tokens}
+		}
 	}
 	out.Projection = cloneRaw(sn.Data)
 	return out, ctx.Err()

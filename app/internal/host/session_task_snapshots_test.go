@@ -81,11 +81,6 @@ func (snapshotPage) QueuedTurns(context.Context, string) ([]storage.QueuedTurn, 
 func TestSnapshotOnlyNeedsReadAccess(t *testing.T) {
 	p := taskProjection{store: snapshotPage{}, current: func(id string) (TaskState, bool) {
 		return TaskState{Status: TaskRunning, ExecutionID: "live"}, id == "running"
-	}, checkpoint: func(_ context.Context, id string) (taskCheckpoint, error) {
-		if id != "waiting" {
-			t.Fatal("queried checkpoint of running task")
-		}
-		return taskCheckpoint{}, nil
 	}}
 	got, err := p.list(t.Context(), "workspace")
 	if err != nil || len(got) != 2 || got[0].ExecutionID != "live" || got[0].Status != TaskRunning || got[1].Status != TaskQueued || got[1].ExecutionID != "queued" {

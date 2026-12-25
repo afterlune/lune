@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
@@ -205,6 +204,13 @@ func (c *Core) storeResume(ctx context.Context, cp checkpointSummary, a storage.
 }
 
 func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, committed func(storage.QueuedTurn, runOutcome)) error {
+	snapshot, err := c.queue.store.RecoverySnapshot(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if err := verifyExecutionProjection(snapshot); err != nil {
+		return fmt.Errorf("session integrity check failed: %w", err)
+	}
 	if err := c.cleanupTerminalRun(ctx, sessionID, ""); err != nil {
 		return err
 	}
@@ -213,22 +219,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		return err
 	}
 	found := err == nil
-	var queued []storage.QueuedTurn
-	if found {
-		snapshot, err := c.queue.store.RecoverySnapshot(ctx, sessionID)
-		if err != nil {
-			return err
-		}
-		if err := verifyExecutionProjection(snapshot); err != nil {
-			return err
-		}
-		queued = snapshot.Queue
-	} else {
-		queued, err = c.queue.store.QueuedTurns(ctx, sessionID)
-		if err != nil {
-			return err
-		}
-	}
+	queued := snapshot.Queue
 	if found && cp.Completed {
 		for _, item := range queued {
 			if item.ExecutionID == cp.State.ExecutionID {
@@ -312,7 +303,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 
 // The session transition gate protects takeover, but admission can still
 // commit. Compare only values read from the same store snapshot.
-func verifyExecutionProjection(snapshot storage.RecoverySnapshot) error {
+func verifyReceipts(snapshot storage.RecoverySnapshot) error {
 	queue := snapshot.Queue
 	states, err := storage.ProjectExecutions(snapshot.Records)
 	if err != nil {
@@ -335,17 +326,6 @@ func verifyExecutionProjection(snapshot storage.RecoverySnapshot) error {
 			return fmt.Errorf("missing queue entry for execution %q", exec)
 		}
 		return fmt.Errorf("missing terminal receipt for execution %q", exec)
-	}
-	view, err := replayUsage(snapshot.Usage)
-	if err != nil {
-		return err
-	}
-	var current usageView
-	if err = json.Unmarshal(snapshot.Projection, &current); err != nil {
-		return err
-	}
-	if !reflect.DeepEqual(view, current) {
-		return errors.New("request log disagrees with usage projection")
 	}
 	return nil
 }

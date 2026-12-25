@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const currentSchemaVersion = 21
+const currentSchemaVersion = 22
 
 func openReadOnly(path string) (*sql.DB, error) {
 	absolute, err := filepath.Abs(path)
@@ -176,6 +176,16 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		    UNIQUE(session_id,execution_id,agent_id,request_id,attempt)
 		)`,
 		`CREATE INDEX IF NOT EXISTS usage_by_session ON usage_log(session_id,seq)`,
+		// Compare journal lengths independently of the usage projection. A
+		// missing final record otherwise looks like a valid shorter replay.
+		`CREATE TABLE IF NOT EXISTS journal_counts(session_id TEXT PRIMARY KEY,executions INTEGER NOT NULL DEFAULT 0,usage INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID`,
+		`CREATE TRIGGER IF NOT EXISTS count_executions AFTER INSERT ON execution_log BEGIN
+          INSERT INTO journal_counts(session_id,executions) VALUES(new.session_id,1) ON CONFLICT(session_id) DO UPDATE SET executions=executions+1;
+        END`,
+		`CREATE TRIGGER IF NOT EXISTS count_usage AFTER INSERT ON usage_log BEGIN
+          INSERT INTO journal_counts(session_id,usage) VALUES(new.session_id,1) ON CONFLICT(session_id) DO UPDATE SET usage=usage+1;
+        END`,
+		`CREATE TRIGGER IF NOT EXISTS remove_journal_counts AFTER DELETE ON sessions BEGIN DELETE FROM journal_counts WHERE session_id=old.id; END`,
 		`CREATE TABLE IF NOT EXISTS runtime_events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,

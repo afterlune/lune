@@ -91,7 +91,7 @@ func TestFreshExecutionFormat(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if DatabaseFile != "lune-v7.db" {
+	if DatabaseFile != "lune-v8.db" {
 		t.Fatal(DatabaseFile)
 	}
 	for _, suffix := range []string{"", "-wal", "-shm"} {

@@ -29,26 +29,14 @@ func (c *Core) ListSessionTaskSnapshots(ctx context.Context) ([]SessionTaskSnaps
 // taskProjection is a read-only view. Inspection never opens a session,
 // claims a queue row, recovers a checkpoint or publishes an event.
 type taskProjection struct {
-	store      storage.TaskSnapshotReader
-	current    func(string) (TaskState, bool)
-	checkpoint func(context.Context, string) (taskCheckpoint, error)
+	store   storage.TaskSnapshotReader
+	current func(string) (TaskState, bool)
 }
 
 func (c *Core) taskProjection() taskProjection {
-	return taskProjection{store: c.queue.store, current: c.StateForSession, checkpoint: c.checkpoints.taskCheckpoint}
+	return taskProjection{store: c.queue.store, current: c.StateForSession}
 }
 
-func (p taskProjection) read(ctx context.Context, id string) (RuntimeState, error) {
-	queued, err := p.store.QueuedTurns(ctx, id)
-	if err != nil {
-		return RuntimeState{}, err
-	}
-	state, err := projectTask(ctx, id, queued, p.current, p.checkpoint)
-	if err != nil {
-		return RuntimeState{}, err
-	}
-	return projectQueue(state, queued), nil
-}
 func projectQueue(state TaskState, queued []storage.QueuedTurn) RuntimeState {
 	result := RuntimeState{Task: state}
 	for _, item := range queued {
@@ -78,17 +66,6 @@ func (p taskProjection) list(ctx context.Context, workspace string) ([]SessionTa
 type taskCheckpoint struct {
 	executionID string
 	completed   bool
-}
-
-func (r checkpointReader) taskCheckpoint(ctx context.Context, sessionID string) (taskCheckpoint, error) {
-	cp, err := r.summaryFor(ctx, sessionID)
-	if errors.Is(err, storage.ErrNotFound) {
-		return taskCheckpoint{}, nil
-	}
-	if err != nil {
-		return taskCheckpoint{}, err
-	}
-	return taskCheckpoint{executionID: cp.State.ExecutionID, completed: cp.Completed}, nil
 }
 
 // Only a running task is authoritative in memory. History belongs to turn receipts.
