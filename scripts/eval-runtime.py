@@ -6,9 +6,17 @@ import subprocess
 import sys
 
 CASES = {
+    "internal/app": ["LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
+    "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
+                                 "ConcurrentBudgetEditReevaluatesCurrentActivation"],
+    "internal/host/model/cachewire": ["TraceProviderWireShapes"],
+    "internal/host/internal/agentloop": ["CacheTraceReportsBindingAndReasoningChanges",
+                                        "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
+    "extensions/rpc/rpcserver": ["DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
     "tools": ["ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
+        "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
         "StreamReadDurableBeforeModelCompletion", "CrashBeforeSecondToolApprovalReusesFirstCompletedTool",
         "ParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall",
         "UnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution",
@@ -16,7 +24,9 @@ CASES = {
         "AutomaticCompactionUsesStoredMeasuredInput", "SessionViewStableAcrossCommitForkAndRewind",
         "InterruptedInputsSurviveEditReplayAndRestart",
     ],
-    "adapters/storage/sqlite/session": ["CompletionRollback", "PausedForkRollback",
+    "adapters/storage/sqlite/session": ["SharedHistorySurvivesRollbackAndOwnerDeletion",
+                                        "TimelineResumptionValidatesSessionAndPrefix",
+                                        "CompletionRollback", "PausedForkRollback",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],
 }
 
@@ -29,7 +39,7 @@ def main():
     if "--bench" in sys.argv:
         flags += ["-bench", "^BenchmarkSessionViewRefresh$", "-benchtime=3x", "-benchmem"]
     command = ["go", "test", "-count=1", "-json", *flags,
-               *["./app/" + pkg for pkg in CASES], "./app/extensions/rpc/rpcserver"]
+               *["./app/" + pkg for pkg in CASES]]
     passed = set()
     with subprocess.Popen(command, cwd=pathlib.Path(__file__).resolve().parents[1],
                           text=True, stdout=subprocess.PIPE) as proc:
