@@ -22,14 +22,15 @@ func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recove
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
-	if err := lockContext(ctx, &c.queue.mutation); err != nil {
-		return TurnSubmission{}, nil, err
+	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
+	if lockErr != nil {
+		return TurnSubmission{}, nil, lockErr
 	}
-	defer c.queue.mutation.Unlock()
+	defer leave()
 	return c.recoverSessionLocked(ctx, sessionID, opts)
 }
 
-// recoverSessionLocked requires queue.mutation.
+// recoverSessionLocked requires the session inbox.
 func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts recoveryOptions) (TurnSubmission, <-chan error, error) {
 	permissionLimit, executionOverride := opts.limit, opts.execution
 	if permissionLimit != "" {
@@ -205,10 +206,11 @@ func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool,
 }
 
 func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) error {
-	if err := lockContext(ctx, &c.queue.mutation); err != nil {
-		return err
+	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
+	if lockErr != nil {
+		return lockErr
 	}
-	defer c.queue.mutation.Unlock()
+	defer leave()
 	ready, err := c.hasAnsweredApproval(ctx, sessionID)
 	if err != nil || !ready {
 		return err

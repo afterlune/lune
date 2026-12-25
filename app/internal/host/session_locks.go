@@ -46,7 +46,7 @@ func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) 
 
 type sessionLockEntry struct {
 	// Serializes completion, takeover and cancellation for this session.
-	// When both locks are needed, take queue.mutation before transition.
+	// When both locks are needed, take the session inbox before transition.
 	transition     sync.Mutex
 	lock           sessionLeaseHandle
 	runtimeRefs    int
@@ -327,4 +327,53 @@ func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, openin
 	return c.reconcileQueuedTurns(ctx, sessionID, func(q storage.QueuedTurn, out runOutcome) {
 		committed = append(committed, func() { c.notifyCommitted(ctx, q, out) })
 	})
+}
+
+// Each inbox serializes just one session's admission, claim, control and
+// steering operations. A slot exists only while an operation holds or waits
+// for it. A runtime may be opened or closed while a request waits.
+type inboxes struct {
+	mu     sync.Mutex
+	active map[string]*inbox
+}
+type inbox struct {
+	turn chan struct{}
+	refs int
+}
+
+func (m *inboxes) enter(ctx context.Context, id string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if m.active == nil {
+		m.active = make(map[string]*inbox)
+	}
+	slot := m.active[id]
+	if slot == nil {
+		slot = &inbox{turn: make(chan struct{}, 1)}
+		m.active[id] = slot
+	}
+	slot.refs++
+	m.mu.Unlock()
+	release := func() {
+		m.mu.Lock()
+		slot.refs--
+		if slot.refs == 0 {
+			delete(m.active, id)
+		}
+		m.mu.Unlock()
+	}
+	select {
+	case slot.turn <- struct{}{}:
+		exit := func() { <-slot.turn; release() }
+		if err := ctx.Err(); err != nil {
+			exit()
+			return nil, err
+		}
+		return exit, nil
+	case <-ctx.Done():
+		release()
+		return nil, ctx.Err()
+	}
 }

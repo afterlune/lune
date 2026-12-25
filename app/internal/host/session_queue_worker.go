@@ -167,11 +167,14 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 				return
 			}
 		}
-		c.queue.mutation.Lock()
+		leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
+		if lockErr != nil {
+			return lockErr
+		}
 		c.mu.Lock()
 		if c.closed || c.closing || c.tasks.running(sessionID) {
 			c.mu.Unlock()
-			c.queue.mutation.Unlock()
+			leave()
 			return nil
 		}
 		queued, claimed, err := c.queue.store.ClaimNextQueuedTurn(ctx, sessionID)
@@ -181,7 +184,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		}
 		entry := c.sessionLocks[sessionID]
 		c.mu.Unlock()
-		c.queue.mutation.Unlock()
+		leave()
 		if err != nil {
 			c.logger.Warn("claim queued turn", "error", err)
 			return err

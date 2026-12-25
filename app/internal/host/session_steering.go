@@ -15,8 +15,11 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 	if c == nil || ctx == nil || sessionID == "" || parentExecutionID == "" {
 		return nil, errors.New("core, context, session id, and parent execution id are required")
 	}
-	c.queue.mutation.Lock()
-	defer c.queue.mutation.Unlock()
+	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer leave()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	activeParent, hasMemoryParent := c.tasks.steeringParent(sessionID)
@@ -67,8 +70,11 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 	if c == nil || ctx == nil || sessionID == "" || parentExecutionID == "" {
 		return nil, errors.New("core, context, session id, and parent execution id are required")
 	}
-	c.queue.mutation.Lock()
-	defer c.queue.mutation.Unlock()
+	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
+	if lockErr != nil {
+		return nil, lockErr
+	}
+	defer leave()
 	parent, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
 	if err != nil {
 		return nil, err

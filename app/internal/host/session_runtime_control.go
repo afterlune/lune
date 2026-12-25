@@ -19,11 +19,12 @@ func (r *SessionRuntime) Interrupt(ctx context.Context, executionID string) (boo
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {
 		return false, errors.New("session runtime, context, and execution id are required")
 	}
-	if err := lockContext(ctx, &r.core.queue.mutation); err != nil {
-		return false, err
+	leave, lockErr := r.core.queue.inboxes.enter(ctx, r.sessionID)
+	if lockErr != nil {
+		return false, lockErr
 	}
 	accepted, err := r.core.interruptExecution(ctx, r.sessionID, executionID)
-	r.core.queue.mutation.Unlock()
+	leave()
 	if errors.Is(err, errUnownedAttempt) {
 		// A lease can outlive a worker. Reconcile the checkpoint without
 		// starting the queue or waiting for an absent worker to acknowledge.

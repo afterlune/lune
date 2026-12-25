@@ -23,10 +23,11 @@ func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnReq
 	if c == nil || ctx == nil {
 		return TurnSubmission{}, nil, errors.New("core and context are required")
 	}
-	if err := lockContext(ctx, &c.queue.mutation); err != nil {
-		return TurnSubmission{}, nil, err
+	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
+	if lockErr != nil {
+		return TurnSubmission{}, nil, lockErr
 	}
-	defer c.queue.mutation.Unlock()
+	defer leave()
 	return c.submitTurnLocked(ctx, sessionID, request, opts)
 }
 
@@ -110,7 +111,7 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 	return stored, saved, nil
 }
 
-// submitTurnLocked requires queue.mutation, including during history edits.
+// submitTurnLocked requires the session inbox, including during history edits.
 func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request TurnRequest, opts submitOptions) (TurnSubmission, <-chan error, error) {
 	mode := opts.mode
 	if c == nil || ctx == nil || sessionID == "" {

@@ -335,10 +335,11 @@ func (r *SessionRuntime) ReplaceHistoryAndSubmitTurnWithID(ctx context.Context, 
 		return TurnSubmission{}, errors.New("session runtime, context, positive turn count, history digest, submission id, and submission digest are required")
 	}
 	c := r.core
-	if err := lockContext(ctx, &c.queue.mutation); err != nil {
-		return TurnSubmission{}, err
+	leave, lockErr := c.queue.inboxes.enter(ctx, r.sessionID)
+	if lockErr != nil {
+		return TurnSubmission{}, lockErr
 	}
-	defer c.queue.mutation.Unlock()
+	defer leave()
 
 	if savedResult, found, err := c.queue.store.TurnSubmission(ctx, r.sessionID, submissionID, digest); err != nil {
 		return TurnSubmission{}, err
@@ -419,10 +420,11 @@ func (r *SessionRuntime) cancelPending(ctx context.Context) ([]storage.QueuedTur
 	}
 	// Prevent the worker claiming a continuation while waiting for a
 	// concurrent completion or recovery to publish the new queue.
-	if err := lockContext(ctx, &c.queue.mutation); err != nil {
-		return nil, "", err
+	leave, lockErr := c.queue.inboxes.enter(ctx, r.sessionID)
+	if lockErr != nil {
+		return nil, "", lockErr
 	}
-	defer c.queue.mutation.Unlock()
+	defer leave()
 	if err := lockContext(ctx, &entry.transition); err != nil {
 		return nil, "", err
 	}
@@ -510,11 +512,14 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 		return errors.New("session runtime, core, context, and execution id are required")
 	}
 	c := r.core
-	c.queue.mutation.Lock()
+	leave, lockErr := c.queue.inboxes.enter(ctx, r.sessionID)
+	if lockErr != nil {
+		return lockErr
+	}
 	locked := true
 	defer func() {
 		if locked {
-			c.queue.mutation.Unlock()
+			leave()
 		}
 	}()
 
@@ -541,7 +546,7 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 	if !cancelled {
 		return ErrQueuedTurnStarted
 	}
-	c.queue.mutation.Unlock()
+	leave()
 	locked = false
 	c.resolveTurnWaiter(executionID, context.Canceled)
 	c.eventHub(r.sessionID).notifyDurable()
@@ -565,34 +570,37 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 	}
 
 	c := r.core
-	c.queue.mutation.Lock()
+	leave, lockErr := c.queue.inboxes.enter(ctx, r.sessionID)
+	if lockErr != nil {
+		return TurnSubmission{}, nil, lockErr
+	}
 	state, err := r.State(ctx)
 	if err != nil {
-		c.queue.mutation.Unlock()
+		leave()
 		return TurnSubmission{}, nil, err
 	}
 	if state.Task.Status == TaskPaused {
-		c.queue.mutation.Unlock()
+		leave()
 		return TurnSubmission{}, nil, ErrTaskPaused
 	}
 	queued, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, r.sessionID, executionID)
 	if err != nil {
-		c.queue.mutation.Unlock()
+		leave()
 		return TurnSubmission{}, nil, err
 	}
 	if !found {
-		c.queue.mutation.Unlock()
+		leave()
 		return TurnSubmission{}, nil, ErrTurnNotFound
 	}
 	stored, err := editableTurn(queued)
 	if err != nil {
-		c.queue.mutation.Unlock()
+		leave()
 		return TurnSubmission{}, nil, err
 	}
 	stored.Input = append(json.RawMessage(nil), input.Raw...)
 	encoded, err := json.Marshal(stored)
 	if err != nil {
-		c.queue.mutation.Unlock()
+		leave()
 		return TurnSubmission{}, nil, fmt.Errorf("encode replacement queued turn: %w", err)
 	}
 	updatedEvent := mustMarshalEvent(Event{
@@ -608,7 +616,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 			})
 		},
 	)
-	c.queue.mutation.Unlock()
+	leave()
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}

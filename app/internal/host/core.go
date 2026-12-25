@@ -133,7 +133,7 @@ type runtimeSnapshot struct {
 type sessionQueue struct {
 	store           storage.TurnStore
 	completionHooks []CompletionHook
-	mutation        sync.Mutex
+	inboxes         inboxes
 	draining        map[string]bool
 	workers         sync.WaitGroup
 }

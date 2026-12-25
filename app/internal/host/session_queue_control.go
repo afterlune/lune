@@ -13,7 +13,7 @@ import (
 var errExecutionInterrupted = errors.New("execution interrupted")
 var errUnownedAttempt = errors.New("active turn has no live worker")
 
-// interruptExecution runs under queue.mutation so a queued turn cannot
+// interruptExecution runs under the session inbox so a queued turn cannot
 // become a live claim between the lookup and the cancellation transaction.
 func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID string) (bool, error) {
 	if err := ctx.Err(); err != nil {
@@ -101,10 +101,11 @@ func (c *Core) beginTaskFinish(executionID string) bool {
 }
 
 func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error) {
-	if err := lockContext(ctx, &c.queue.mutation); err != nil {
-		return false, err
+	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
+	if lockErr != nil {
+		return false, lockErr
 	}
-	defer c.queue.mutation.Unlock()
+	defer leave()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed || c.closing {
