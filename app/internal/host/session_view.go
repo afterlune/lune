@@ -21,12 +21,13 @@ type SessionView struct {
 	State   RuntimeState
 	// LastResult identifies the latest terminal receipt. Use GetTurnResult
 	// for the response body. It does not change the current task status.
-	LastResult *TurnResult
-	Pending    []PendingRequest
-	Entries    []TimelineEntry
-	Revision   string
-	Cursor     int64
-	Draft      *AnswerDraft
+	LastResult    *TurnResult
+	Pending       []PendingRequest
+	Entries       []TimelineEntry
+	TimelineStart *int
+	Revision      string
+	Cursor        int64
+	Draft         *AnswerDraft
 }
 
 // TimelineEntry preserves the original provider-neutral item and its host
@@ -55,13 +56,23 @@ func (r *SessionRuntime) ViewSince(ctx context.Context, revision string) (Sessio
 	if r == nil || r.core == nil || ctx == nil {
 		return SessionView{}, errors.New("session runtime and context are required")
 	}
-	return r.core.readSession(ctx, r.sessionID, true, revision)
+	return r.core.readSession(ctx, r.sessionID, true, storage.ViewQuery{Since: revision})
 }
 
-func (c *Core) readSession(ctx context.Context, id string, timeline bool, knownRevision string) (SessionView, error) {
+// TimelineSince reads a presentation delta. Session contains metadata only.
+// A store without an indexed transcript returns a complete view instead.
+func (r *SessionRuntime) TimelineSince(ctx context.Context, revision string, offset int) (SessionView, error) {
+	if r == nil || r.core == nil || ctx == nil || offset < 0 {
+		return SessionView{}, errors.New("invalid timeline query")
+	}
+	return r.core.readSession(ctx, r.sessionID, true, storage.ViewQuery{Delta: true, Since: revision, Offset: offset})
+}
+
+func (c *Core) readSession(ctx context.Context, id string, timeline bool, query storage.ViewQuery) (SessionView, error) {
 	var v SessionView
 	run := c.checkpoints.CheckpointID(id)
-	data, err := c.sessions.ReadView(ctx, id, c.workspace, run)
+	knownRevision := query.Since
+	data, err := c.sessions.ReadView(ctx, id, c.workspace, run, query)
 	if err != nil {
 		return v, err
 	}
@@ -92,6 +103,23 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, knownR
 		return v, err
 	}
 	v.Session = publicSession(saved)
+	if hub := c.existingEventHub(id); hub != nil && task.Status == TaskRunning {
+		v.Draft = hub.answer(task)
+	}
+	if d := data.Timeline; d != nil {
+		o := d.LastOrigin
+		if v.Draft != nil && v.Draft.ID == streamIdentity(o.ExecutionID, o.RequestID, o.Attempt) {
+			v.Draft = nil
+		}
+		v.TimelineStart = &d.Start
+		v.Revision = d.Revision
+		v.Entries, err = projectItems(id, d.Items, d.Origins, d.Start)
+		if err != nil {
+			return v, err
+		}
+		v.reconcileDraft(v.Entries)
+		return v, nil
+	}
 	raw, origins := saved.History, saved.Origins
 	if data.Checkpoint != nil && !cp.Completed && cp.State.ExecutionID == task.ExecutionID && (cp.State.Transcript.Items != nil || cp.State.Transcript.Text != nil) {
 		raw, err = json.Marshal(cp.State.Transcript)
@@ -104,9 +132,6 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, knownR
 	if err != nil {
 		return v, err
 	}
-	if hub := c.existingEventHub(id); hub != nil && task.Status == TaskRunning {
-		v.Draft = hub.answer(task)
-	}
 	// A committed answer takes precedence over a live draft. Even on a
 	// matching revision, check for overlap when the hub still has an answer.
 	if v.Revision == knownRevision && v.Draft == nil {
@@ -116,6 +141,14 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, knownR
 	if err != nil {
 		return v, err
 	}
+	v.reconcileDraft(entries)
+	if v.Revision != knownRevision {
+		v.Entries = entries
+	}
+	return v, nil
+}
+
+func (v *SessionView) reconcileDraft(entries []TimelineEntry) {
 	if v.Draft != nil {
 		for i := len(entries) - 1; i >= 0; i-- {
 			if entries[i].StreamID == v.Draft.ID {
@@ -124,10 +157,6 @@ func (c *Core) readSession(ctx context.Context, id string, timeline bool, knownR
 			}
 		}
 	}
-	if v.Revision != knownRevision {
-		v.Entries = entries
-	}
-	return v, nil
 }
 
 func streamIdentity(execution, request string, attempt int) string {
@@ -164,6 +193,9 @@ func projectTimeline(session string, raw json.RawMessage, origins []storage.Orig
 			items = []json.RawMessage{item}
 		}
 	}
+	return projectItems(session, items, origins, 0)
+}
+func projectItems(session string, items []json.RawMessage, origins []storage.Origin, offset int) ([]TimelineEntry, error) {
 	entries := make([]TimelineEntry, 0, len(items))
 	type callKey struct{ execution, id string }
 	calls := make(map[callKey]int)
@@ -176,15 +208,15 @@ func projectTimeline(session string, raw json.RawMessage, origins []storage.Orig
 		if err := json.Unmarshal(item, &info); err != nil {
 			return nil, err
 		}
-		for len(origins) > 0 && origins[0].Start+origins[0].Count <= i {
+		for len(origins) > 0 && origins[0].Start+origins[0].Count <= i+offset {
 			origins = origins[1:]
 		}
 		var o storage.Origin
-		if len(origins) > 0 && origins[0].Start <= i {
+		if len(origins) > 0 && origins[0].Start <= i+offset {
 			o = origins[0]
 		}
 		entry := TimelineEntry{Item: item, ExecutionID: o.ExecutionID, InputID: o.InputID, InvocationID: o.InvocationID}
-		ordinal := i - o.Start
+		ordinal := i + offset - o.Start
 		switch {
 		case o.InputID != "":
 			entry.ID = fmt.Sprintf("%s:input:%d", o.InputID, ordinal)
@@ -199,7 +231,7 @@ func projectTimeline(session string, raw json.RawMessage, origins []storage.Orig
 		default:
 			// Imported history has no originating request. Keep its identity scoped
 			// to the session and occurrence without inventing execution ownership.
-			entry.ID = fmt.Sprintf("%s:history:%d:%x", session, i, sha256.Sum256(item))
+			entry.ID = fmt.Sprintf("%s:history:%d:%x", session, i+offset, sha256.Sum256(item))
 		}
 		switch info.Type {
 		case "message":

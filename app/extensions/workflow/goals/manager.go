@@ -31,7 +31,7 @@ type ResumeOptions struct {
 
 // Host abstracts the generic Core methods used by Manager.
 type Host interface {
-	GetSession(ctx context.Context, id string) (core.Session, error)
+	SessionMetadata(ctx context.Context, id string) (core.Session, error)
 	ExecutionUsage(ctx context.Context, sessionID, executionID string) (core.UsageTotals, bool, error)
 	DocumentStore() storage.DocumentStore
 	NotifySessionEvents(sessionID string)
@@ -103,7 +103,7 @@ func (m *Manager) Get(ctx context.Context, sessionID string) (*Goal, error) {
 		return nil, errors.New("goal manager and session id are required")
 	}
 	if m.host != nil {
-		if _, err := m.host.GetSession(ctx, sessionID); err != nil {
+		if _, err := m.host.SessionMetadata(ctx, sessionID); err != nil {
 			return nil, err
 		}
 	}
@@ -123,7 +123,7 @@ func (m *Manager) Create(ctx context.Context, sessionID string, options CreateOp
 		return nil, err
 	}
 	if m.host != nil {
-		if _, err := m.host.GetSession(ctx, sessionID); err != nil {
+		if _, err := m.host.SessionMetadata(ctx, sessionID); err != nil {
 			return nil, err
 		}
 		if m.host.IsSessionRunning(sessionID) {
@@ -159,7 +159,7 @@ func (m *Manager) activate(ctx context.Context, sessionID string, previous, goal
 	if m.host == nil {
 		return nil, errors.New("goal host is unavailable")
 	}
-	saved, err := m.host.GetSession(ctx, sessionID)
+	saved, err := m.host.SessionMetadata(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}

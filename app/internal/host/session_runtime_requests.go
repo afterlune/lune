@@ -14,7 +14,7 @@ func (r *SessionRuntime) PendingRequests(ctx context.Context) ([]PendingRequest,
 	if r == nil || r.core == nil || ctx == nil {
 		return nil, errors.New("session runtime and context are required")
 	}
-	v, err := r.core.readSession(ctx, r.sessionID, false, "")
+	v, err := r.core.readSession(ctx, r.sessionID, false, storage.ViewQuery{})
 	return v.Pending, err
 }
 

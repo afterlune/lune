@@ -704,7 +704,7 @@ test('delta refresh keeps unchanged history, pages the new suffix, and can delet
   assert.ok(requests.every(p => p.subscriptionId === ids[0]))
   sub.start()
   await settle()
-  assert.equal(requests[5].baseRevision, undefined)
+  assert.equal(requests[5].baseRevision, 'v3')
   assert.equal(views.at(-1).entries[0].id, 'reset')
   sub.close()
 })
@@ -778,4 +778,30 @@ test('a missing replay marker cannot leave a session syncing forever', async t =
   assert.equal(sub.ready, true)
   assert.equal(statuses.at(-1), 'ready')
   assert.equal(removed.length, 1)
+})
+
+test('reattach resumes a fully installed view and its durable event cursor', async t => {
+  const joins = [], reads = [], views = []
+  const client = { request: async (method, params) => {
+    if (method === 'runtime.subscribe') joins.push(params)
+    if (method !== 'session.view') return
+    reads.push(params)
+    if (reads.length === 1) return { ...fixtureView, entries: [msg('first')], nextOffset: 1 }
+    return { ...fixtureView, cursor: 7, revision: 'v2', entries: [msg('second')], replaceFrom: 1, nextOffset: 2 }
+  } }
+  const sub = new SessionSubscription(client, 'one', {
+    commands: () => false, status() {}, event() {}, view: view => views.push(view),
+  })
+  t.after(() => sub.close())
+  sub.start()
+  await settle()
+  sub.receive(joins[0].subscriptionId, { kind: 'runtime_replay_complete' })
+  sub.start()
+  await settle()
+  assert.equal(joins[1].afterCursor, 5)
+  assert.equal(joins[1].fromNow, undefined)
+  assert.equal(reads[1].baseRevision, 'v')
+  assert.deepEqual(views[1].entries.map(e => e.id), ['first', 'second'])
+  sub.receive(joins[1].subscriptionId, { kind: 'runtime_replay_complete' })
+  assert.equal(sub.ready, true)
 })

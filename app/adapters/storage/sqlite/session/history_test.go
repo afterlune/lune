@@ -62,3 +62,50 @@ func TestSharedHistorySurvivesRollbackAndOwnerDeletion(t *testing.T) {
 	}
 	count(0)
 }
+
+func TestTimelineResumptionValidatesSessionAndPrefix(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := t.Context()
+	items := make([]json.RawMessage, pageItems*3+3)
+	for i := range items {
+		items[i] = json.RawMessage(`{"type":"message","role":"user","content":"go"}`)
+	}
+	read := func(id, token string, n int) *storage.TimelineSlice {
+		t.Helper()
+		b, err := json.Marshal(items[:n])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = s.UpdateHistory(ctx, id, "w", b); err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.ReadView(ctx, id, "w", "run", storage.ViewQuery{Delta: true, Since: token})
+		if err != nil || v.Timeline == nil {
+			t.Fatal(err)
+		}
+		return v.Timeline
+	}
+	for _, id := range []string{"s", "fork"} {
+		if err := s.Create(ctx, Snapshot{ID: id, Workspace: "w", Data: json.RawMessage("{}")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []int{1, pageItems - 1, pageItems, pageItems + 1, pageItems * 3} {
+		base := read("s", "", n)
+		delta := read("s", base.Revision, n+1)
+		if delta.Start != n || len(delta.Items) != 1 {
+			t.Fatalf("failed to resume at %d, start %d", n, delta.Start)
+		}
+		if read("fork", base.Revision, n+1).Start != 0 {
+			t.Fatal("cross-session prefix")
+		}
+		if read("s", delta.Revision, n).Start != 0 {
+			t.Fatal("rewind accepted future cursor")
+		}
+	}
+	token := read("s", "", len(items)-1).Revision
+	items[0] = json.RawMessage(`{"type":"message","role":"user","content":"changed"}`)
+	if read("s", token, len(items)).Start != 0 {
+		t.Fatal("edit accepted stale cursor")
+	}
+}

@@ -204,7 +204,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 			}
 		}
 	}()
-	saved, err := c.getSession(ctx, sessionID)
+	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +225,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 		c.removeEventHub(sessionID, hub)
 		return nil, errors.New("core is closed")
 	}
-	if _, err := c.sessions.Get(ctx, sessionID, c.workspace); err != nil {
+	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
 		c.mu.Unlock()
 		c.removeEventHub(sessionID, hub)
 		return nil, err
@@ -735,4 +735,12 @@ func decodeTurnResult(stored storage.TurnResult) (TurnResult, error) {
 		}
 	}
 	return result, nil
+}
+
+func (c *Core) sessionHeader(ctx context.Context, id string) (Session, error) {
+	snap, err := c.sessions.Header(ctx, id, c.workspace)
+	if err != nil {
+		return Session{}, err
+	}
+	return c.decodeSession(ctx, *snap)
 }

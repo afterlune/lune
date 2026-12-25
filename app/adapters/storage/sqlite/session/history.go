@@ -116,14 +116,16 @@ func (o historyOwner) pack(ctx context.Context, tx *sql.Tx, raw []byte) ([]byte,
 func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMessage, spans []storage.Origin) error {
 	previous := make([]byte, sha256.Size)
 	lastUser := -1
+	var lastOrigin storage.Origin
 	for start := 0; start < len(items); start += pageItems {
 		end := min(start+pageItems, len(items))
 		var pageOrigins []storage.Origin
 		for len(spans) > 0 && spans[0].Start < end {
 			span := spans[0]
-			if span.Start < start || span.Count <= 0 || span.Start > len(items)-span.Count {
+			if span.Start < lastOrigin.Start+lastOrigin.Count || span.Start < start || span.Count <= 0 || span.Start > len(items)-span.Count {
 				return errors.New("invalid transcript origin")
 			}
+			lastOrigin = span
 			pageOrigins = append(pageOrigins, span)
 			spans = spans[1:]
 		}
@@ -155,7 +157,11 @@ func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMes
 			if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO history_blocks(id,body) VALUES(?,?)", block[:], body); err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, "INSERT INTO history_pages(owner,start,end_pos,block,origins,parent,digest,last_user) VALUES(?,?,?,?,?,?,?,?)", key, start, end, block[:], origins, previous, digest, lastUser); err != nil {
+			last, err := json.Marshal(lastOrigin)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "INSERT INTO history_pages(owner,start,end_pos,block,origins,parent,digest,last_user,last_origin) VALUES(?,?,?,?,?,?,?,?,?)", key, start, end, block[:], origins, previous, digest, lastUser, last); err != nil {
 				return err
 			}
 		}

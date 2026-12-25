@@ -425,3 +425,17 @@ func (c *Core) removeSessionData(ctx context.Context, sessionID string) error {
 	}
 	return nil
 }
+
+// SessionMetadata reads settings and usage without exposing conversation data.
+func (c *Core) SessionMetadata(ctx context.Context, id string) (Session, error) {
+	if c == nil || ctx == nil || id == "" {
+		return Session{}, errors.New("core, context, and session id are required")
+	}
+	saved, err := c.sessionHeader(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	saved.History, saved.Origins, saved.ModelContext, saved.AgentContext = nil, nil, nil, nil
+	saved.ModelContextKey = ""
+	return publicSession(saved), nil
+}

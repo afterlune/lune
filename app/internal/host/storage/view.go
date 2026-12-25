@@ -53,6 +53,7 @@ func RetainedOrigins(raw, previous, next json.RawMessage) (json.RawMessage, erro
 // ViewData is one consistent store read. A terminal receipt fences any
 // checkpoint awaiting cleanup. No provider calls or recovery run in this read.
 type ViewData struct {
+	Timeline                    *TimelineSlice
 	Session                     Snapshot
 	LastExecutionID, LastStatus string
 	Queue                       []QueuedTurn
@@ -61,6 +62,23 @@ type ViewData struct {
 	Cursor                      int64
 }
 
+// TimelineSlice contains only the validated suffix. Origins retain their
+// absolute positions, including when an item links to an earlier request.
+type TimelineSlice struct {
+	LastOrigin Origin
+	Revision   string
+	Start      int
+	Items      []json.RawMessage
+	Origins    []Origin
+}
+type ViewQuery struct {
+	Delta  bool
+	Since  string
+	Offset int
+}
+
 type ViewReader interface {
-	ReadView(ctx context.Context, id, workspace, runID string) (ViewData, error)
+	// Header preserves ownership and authorization metadata. Conversation fields may be omitted.
+	Header(ctx context.Context, id, workspace string) (*Snapshot, error)
+	ReadView(ctx context.Context, id, workspace, runID string, query ViewQuery) (ViewData, error)
 }

@@ -19,7 +19,7 @@ type fakeGoalHost struct {
 	beforeSubmit func(core.SubmissionMode) error
 }
 
-func (f *fakeGoalHost) GetSession(_ context.Context, id string) (core.Session, error) {
+func (f *fakeGoalHost) SessionMetadata(_ context.Context, id string) (core.Session, error) {
 	return core.Session{ID: id, TaskUsage: f.usage}, nil
 }
 func (f *fakeGoalHost) ExecutionUsage(_ context.Context, _, executionID string) (core.UsageTotals, bool, error) {

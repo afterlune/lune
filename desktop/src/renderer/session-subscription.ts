@@ -92,7 +92,7 @@ export class SessionSubscription {
   }
 
   start() {
-    this.close()
+    this.detach()
     this.retries = 0
     void this.attach()
   }
@@ -109,7 +109,8 @@ export class SessionSubscription {
     this.replayed = false
     this.bufferEvents()
     try {
-      await this.client.request('runtime.subscribe', { sessionId: this.sessionId, subscriptionId, fromNow: true })
+      const boundary = this.base ? { afterCursor: this.base.cursor } : { fromNow: true }
+      await this.client.request('runtime.subscribe', { sessionId: this.sessionId, subscriptionId, ...boundary })
     } catch {
       // The server may have installed the subscription before an RPC timeout.
       this.unsubscribe(subscriptionId)
@@ -131,6 +132,12 @@ export class SessionSubscription {
   }
 
   close() {
+    this.detach()
+    this.base = undefined
+    this.cursor = 0
+  }
+
+  private detach() {
     clearTimeout(this.timer)
     const id = this.id
     this.id = ''
@@ -138,12 +145,11 @@ export class SessionSubscription {
     this.connected = false
     this.backlog = undefined
     this.flight = undefined
-    this.base = undefined
     this.pending = false
   }
 
   private fail() {
-    this.close()
+    this.detach()
     const delay = retryDelays[this.retries++]
     if (delay === undefined) {
       this.handlers.status('lost')

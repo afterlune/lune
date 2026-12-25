@@ -3,13 +3,14 @@ package session
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func (s *Store) ReadView(ctx context.Context, id, workspace, runID string) (storage.ViewData, error) {
+func (s *Store) ReadView(ctx context.Context, id, workspace, runID string, query storage.ViewQuery) (storage.ViewData, error) {
 	var v storage.ViewData
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -27,10 +28,7 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string) (stor
 		return v, err
 	}
 	v.Session.UpdatedAt = time.Unix(0, updated)
-	v.Session.Data, err = sessionHistory(id).unpack(ctx, tx, data)
-	if err != nil {
-		return v, err
-	}
+	v.Session.Data = data
 	if v.Queue, err = readQueue(ctx, tx, id); err != nil {
 		return v, err
 	}
@@ -48,15 +46,57 @@ func (s *Store) ReadView(ctx context.Context, id, workspace, runID string) (stor
 	err = tx.QueryRowContext(ctx, `SELECT c.execution_id,c.revision,c.payload FROM execution_checkpoints c WHERE c.run_id=?
  AND NOT EXISTS (SELECT 1 FROM turn_results t WHERE t.session_id=? AND t.execution_id=c.execution_id AND t.status <> 'paused')`, runID, id).Scan(&cp.ExecutionID, &cp.Revision, &cp.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
-		return v, nil
+		if query.Delta {
+			v.Timeline, err = readTimeline(ctx, tx, id, sessionHistory(id), query)
+			if err != nil || v.Timeline != nil {
+				return v, err
+			}
+		}
+		v.Session.Data, err = sessionHistory(id).unpack(ctx, tx, data)
+		return v, err
 	}
 	if err != nil {
 		return v, err
 	}
-	if err = transformCheckpoint(ctx, tx, &cp, false); err != nil {
-		return v, err
+	if query.Delta {
+		var envelope struct{ Completed bool }
+		if err = json.Unmarshal(cp.Payload, &envelope); err != nil {
+			return v, err
+		}
+		if !envelope.Completed {
+			v.Timeline, err = readTimeline(ctx, tx, id, checkpointHistory(runID), query)
+			if err != nil {
+				return v, err
+			}
+		}
+	}
+	if v.Timeline == nil {
+		v.Session.Data, err = sessionHistory(id).unpack(ctx, tx, data)
+		if err != nil {
+			return v, err
+		}
+		if err = transformCheckpoint(ctx, tx, &cp, false); err != nil {
+			return v, err
+		}
 	}
 	v.Checkpoint = &cp
 	v.Invocations, err = pendingInvocations(ctx, tx, id, cp.ExecutionID)
 	return v, err
+}
+
+// Header includes identity and delegation but never materializes history pages.
+func (s *Store) Header(ctx context.Context, id, workspace string) (*storage.Snapshot, error) {
+	v := storage.Snapshot{ID: id, Workspace: workspace}
+	var updated int64
+	var raw []byte
+	err := s.db.QueryRowContext(ctx, "SELECT updated_at,data FROM sessions WHERE id=? AND workspace=?", id, workspace).Scan(&updated, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, storage.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	v.UpdatedAt = time.Unix(0, updated)
+	v.Data = raw
+	return &v, nil
 }

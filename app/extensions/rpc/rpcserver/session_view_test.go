@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/afterlune/lune/app/adapters/storage/sqlite"
 	"github.com/afterlune/lune/app/internal/bootstrap"
 	core "github.com/afterlune/lune/app/internal/host"
 )
@@ -143,6 +144,12 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 	ctx := context.Background()
 	config := workspaceFixtureConfig(&scriptedRPCProvider{})
 	config.Workspace, config.StateDir = b.TempDir(), b.TempDir()
+	db, err := sqlite.Open(ctx, config.StateDir, sqlite.Options{})
+	if err != nil {
+		b.Fatal(err)
+	}
+	config.SessionStore, config.LeaseGuard = db.Session(), db
+	config.ShutdownHooks = append(config.ShutdownHooks, db.ShutdownHook())
 	rt, err := bootstrap.New(bootstrap.Config{Config: config})
 	if err != nil {
 		b.Fatal(err)
@@ -162,7 +169,11 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			session, err := rt.Core.CreateSession(ctx, raw)
+			prefix, err := json.Marshal(items[:n-1])
+			if err != nil {
+				b.Fatal(err)
+			}
+			session, err := rt.Core.CreateSession(ctx, prefix)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -171,7 +182,14 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 				b.Fatal(err)
 			}
 			defer runtime.Close(ctx)
-			v, err := runtime.View(ctx)
+			prev, err := runtime.TimelineSince(ctx, "", 0)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err = rt.Core.SetSessionHistory(ctx, session.ID, raw); err != nil {
+				b.Fatal(err)
+			}
+			v, err := runtime.TimelineSince(ctx, "", 0)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -180,8 +198,7 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 			for _, mode := range []string{"full", "initial", "unchanged", "append"} {
 				before := v
 				if mode == "append" {
-					before.Entries = v.Entries[:n-1]
-					before.Revision = "previous"
+					before = prev
 				}
 				base, err := fingerprintTimeline(before)
 				if err != nil {
@@ -217,6 +234,9 @@ func BenchmarkSessionViewRefresh(b *testing.B) {
 							calls++
 							size += len(data)
 							page := result.(viewPage)
+							if mode == "append" && (page.ReplaceFrom != n-1 || len(page.Entries) != 1) {
+								b.Fatal("expected one appended entry", page.ReplaceFrom, len(page.Entries))
+							}
 							if page.Done {
 								break
 							}

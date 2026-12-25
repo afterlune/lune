@@ -6,7 +6,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string) (storage.ViewData, error) {
+func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string, query storage.ViewQuery) (storage.ViewData, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var v storage.ViewData
@@ -36,4 +36,8 @@ func (s *SessionStore) ReadView(ctx context.Context, id, workspace, runID string
 		v.Invocations = s.pendingInvocationsLocked(id, cp.ExecutionID)
 	}
 	return v, nil
+}
+
+func (s *SessionStore) Header(ctx context.Context, id, workspace string) (*storage.Snapshot, error) {
+	return s.Get(ctx, id, workspace)
 }

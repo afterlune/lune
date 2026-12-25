@@ -106,7 +106,7 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 		`CREATE TABLE IF NOT EXISTS history_pages (
 			owner TEXT NOT NULL, start INTEGER NOT NULL, end_pos INTEGER NOT NULL,
 			block BLOB NOT NULL REFERENCES history_blocks(id), origins BLOB NOT NULL,
-			parent BLOB NOT NULL, digest BLOB NOT NULL, last_user INTEGER NOT NULL,
+			parent BLOB NOT NULL, digest BLOB NOT NULL, last_user INTEGER NOT NULL, last_origin BLOB NOT NULL,
 			PRIMARY KEY(owner,start)
 		) WITHOUT ROWID`,
 		`CREATE INDEX IF NOT EXISTS history_block_refs ON history_pages(block)`,

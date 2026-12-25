@@ -61,12 +61,12 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 	if r == nil || r.core == nil || ctx == nil || afterCursor < 0 {
 		return nil, errors.New("session runtime, context, and a non-negative event cursor are required")
 	}
-	if _, err := r.core.GetSession(ctx, r.sessionID); err != nil {
+	if _, err := r.core.sessionHeader(ctx, r.sessionID); err != nil {
 		return nil, err
 	}
 	hub := r.core.eventHub(r.sessionID)
 	live, unsubscribe := hub.subscribeLive()
-	if _, err := r.core.GetSession(ctx, r.sessionID); err != nil {
+	if _, err := r.core.sessionHeader(ctx, r.sessionID); err != nil {
 		unsubscribe()
 		return nil, err
 	}

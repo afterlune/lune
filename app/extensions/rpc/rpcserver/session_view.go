@@ -73,19 +73,26 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 		base = sub.base
 		c.mu.Unlock()
 	}
-	return c.withDormantRuntime(c.ctx, p.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+	read := func(runtime *core.SessionRuntime) (any, error) {
 		known := p.BaseRevision
-		if known != base.revision {
+		if known != base.revision && base.revision != "" {
 			known = ""
 		}
-		v, err := runtime.ViewSince(c.ctx, known)
+		v, err := runtime.TimelineSince(c.ctx, known, p.Offset)
 		if err != nil {
 			return nil, err
 		}
 		if p.Revision != "" && p.Revision != v.Revision {
 			return nil, errors.New("session view changed while loading")
 		}
-		if p.Offset > len(v.Entries) {
+		if v.TimelineStart == nil && known != base.revision && known != "" {
+			known = ""
+			v, err = runtime.View(c.ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if v.TimelineStart == nil && p.Offset > len(v.Entries) {
 			return nil, errors.New("invalid session view offset")
 		}
 		page := viewPage{Revision: v.Revision, NextOffset: p.Offset}
@@ -111,13 +118,32 @@ func (c *connection) sessionView(raw json.RawMessage) (any, *rpcError) {
 			c.mu.Unlock()
 		}
 		return page, nil
-	})
+	}
+	if sub != nil {
+		result, err := read(sub.runtime)
+		if err != nil {
+			return nil, applicationError(err)
+		}
+		return result, nil
+	}
+	return c.withDormantRuntime(c.ctx, p.SessionID, read)
 }
 
 func (page *viewPage) fill(v core.SessionView, base timelineBase, requested string, remember bool) (timelineBase, error) {
 	entries := v.Entries
 	next := base
-	if requested != "" {
+	offset := 0
+	if v.TimelineStart != nil {
+		offset = *v.TimelineStart
+		if page.NextOffset == 0 {
+			page.ReplaceFrom = offset
+			page.NextOffset = offset
+		}
+		if page.NextOffset < offset || page.NextOffset > offset+len(entries) {
+			return timelineBase{}, errors.New("invalid session view offset")
+		}
+		next = timelineBase{revision: v.Revision}
+	} else if requested != "" {
 		if requested == v.Revision {
 			page.ReplaceFrom = len(base.hashes)
 			page.NextOffset = page.ReplaceFrom
@@ -141,7 +167,7 @@ func (page *viewPage) fill(v core.SessionView, base timelineBase, requested stri
 	start := page.NextOffset
 	// Reserve enough digits for the final absolute offset before adding items.
 	headerPage := *page
-	headerPage.NextOffset = max(start, len(entries))
+	headerPage.NextOffset = max(start, offset+len(entries))
 	header, err := json.Marshal(&headerPage)
 	if err != nil {
 		return timelineBase{}, err
@@ -156,8 +182,8 @@ func (page *viewPage) fill(v core.SessionView, base timelineBase, requested stri
 	}
 	// A single large item can exceed the target, but the RPC limit is hard.
 	// Small items share one page to avoid reading the whole session per batch.
-	for page.NextOffset < len(entries) {
-		data, err := json.Marshal(&entries[page.NextOffset])
+	for page.NextOffset < offset+len(entries) {
+		data, err := json.Marshal(&entries[page.NextOffset-offset])
 		if err != nil {
 			return timelineBase{}, err
 		}
@@ -170,11 +196,11 @@ func (page *viewPage) fill(v core.SessionView, base timelineBase, requested stri
 			break
 		}
 	}
-	page.Done = page.NextOffset == len(entries)
+	page.Done = page.NextOffset == offset+len(entries)
 	if !page.Done && page.NextOffset == start {
 		return timelineBase{}, errors.New("timeline item exceeds maximum response size")
 	}
-	page.Entries = entries[start:page.NextOffset]
+	page.Entries = entries[start-offset : page.NextOffset-offset]
 
 	if remember && page.Done && next.revision != v.Revision {
 		return fingerprintTimeline(v)
