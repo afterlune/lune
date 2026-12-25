@@ -118,7 +118,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if _, _, err := client.invocations.StartToolInvocation(ctx, invocation); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.invocations.SaveToolInvocationOutput(ctx, invocation.RunID, invocation.InvocationID, storage.ToolInvocationCompleted, json.RawMessage(`{"output":"saved"}`)); err != nil {
+	if err := client.invocations.SaveToolInvocationOutput(ctx, invocation.RunID, invocation.InvocationID, storage.ToolInvocationCompleted, json.RawMessage(`{"output":"saved"}`), nil); err != nil {
 		t.Fatal(err)
 	}
 

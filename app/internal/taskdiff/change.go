@@ -97,3 +97,14 @@ func Fold(e Entry, w Write, remaining int) Entry {
 	e.File, e.LastVersion = f, w.AfterVersion
 	return e
 }
+
+// Page is ordered by workspace-relative path. Continue with ExecutionID and Next.
+type Page struct {
+	ExecutionID string `json:"executionId"`
+	Status      string `json:"status"`
+	Unverified  bool   `json:"unverified"`
+	Files       []File `json:"files"`
+	Next        string `json:"next,omitempty"`
+}
+
+const MaxPage = 8

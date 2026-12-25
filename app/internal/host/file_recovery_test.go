@@ -104,6 +104,11 @@ func TestFileObservationRestart(t *testing.T) {
 			if string(got) != want {
 				t.Fatalf("got %q, want %q", got, want)
 			}
+			page, err := c.invocations.TaskChanges(ctx, saved.ID, wait.ExecutionID, "", 1)
+			must(err)
+			if page.Unverified || (mode == "resume" && (len(page.Files) != 1 || page.Files[0].Path != "sample" || page.Files[0].Kind != "modified")) || (mode != "resume" && len(page.Files) != 0) {
+				t.Fatalf("unexpected task changes %+v", page)
+			}
 			for _, request := range provider.seenRequests {
 				for _, item := range request.Input.Items {
 					if f, ok := item.(model.InputFunctionCallOutput); ok && f.Private.Key != "" {

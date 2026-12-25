@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 type resumeKey struct{ sessionID, runID, invocationID, callID string }
@@ -51,6 +52,7 @@ type SessionStore struct {
 	eventSeq    int64
 	budgets     map[string]*budgetEntry
 	invocations map[invocationKey]storage.ToolInvocation
+	changes     map[commandKey]map[string]taskdiff.Entry
 	turnResults map[commandKey]storage.TurnResult
 }
 
@@ -71,6 +73,7 @@ func NewSessionStore() *SessionStore {
 		events:      make(map[string][]storage.RuntimeEvent),
 		budgets:     make(map[string]*budgetEntry),
 		invocations: make(map[invocationKey]storage.ToolInvocation),
+		changes:     make(map[commandKey]map[string]taskdiff.Entry),
 		turnResults: make(map[commandKey]storage.TurnResult),
 	}
 }
@@ -222,6 +225,11 @@ func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, er
 	for k, inv := range s.invocations {
 		if inv.SessionID == id {
 			delete(s.invocations, k)
+		}
+	}
+	for k := range s.changes {
+		if k.sessionID == id {
+			delete(s.changes, k)
 		}
 	}
 	for k := range s.turnResults {
@@ -1519,16 +1527,27 @@ func (s *SessionStore) ClaimToolInvocationRetry(_ context.Context, runID, invoca
 	return nil
 }
 
-func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invocationID, status string, output json.RawMessage) error {
+func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := invocationKey{runID, invocationID}
-	if inv, ok := s.invocations[k]; ok {
-		inv.Status = status
-		inv.Output = cloneRaw(output)
-		inv.UpdatedAt = time.Now()
-		s.invocations[k] = inv
+	inv, ok := s.invocations[k]
+	if !ok || (inv.Status != storage.ToolInvocationRunning && inv.Status != storage.ToolInvocationRetry && inv.Status != storage.ToolInvocationUnknown) {
+		return errors.New("tool invocation is no longer in a writable state")
 	}
+	if write != nil {
+		k := commandKey{inv.SessionID, inv.ExecutionID}
+		files := s.changeSet(k)
+		remaining := taskdiff.MaxBaselineBytes
+		for _, e := range files {
+			remaining -= len(e.Baseline)
+		}
+		files[write.Path] = taskdiff.Fold(files[write.Path], *write, remaining)
+	}
+	inv.Status = status
+	inv.Output = cloneRaw(output)
+	inv.UpdatedAt = time.Now()
+	s.invocations[k] = inv
 	return nil
 }
 
@@ -1568,8 +1587,20 @@ func (s *SessionStore) saveTurnResultLocked(result storage.TurnResult) {
 		return
 	}
 	s.recordLocked(result.SessionID, result.ExecutionID, result.Status, result.UpdatedAt)
+	key := commandKey{result.SessionID, result.ExecutionID}
+	for path, e := range s.changes[key] {
+		if !e.Visible() {
+			delete(s.changes[key], path)
+			continue
+		}
+		e.Baseline = ""
+		s.changes[key][path] = e
+	}
 	for k, inv := range s.invocations {
 		if inv.SessionID == result.SessionID && inv.ExecutionID == result.ExecutionID {
+			if uncertain(inv) {
+				s.changeSet(key)[""] = taskdiff.Entry{}
+			}
 			delete(s.invocations, k)
 		}
 	}

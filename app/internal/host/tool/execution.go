@@ -19,8 +19,8 @@ type FileChange struct {
 }
 
 type DiffLine struct {
-	Kind    string
-	OldLine int
-	NewLine int
-	Text    string
+	Kind    string `json:"kind"`
+	OldLine int    `json:"oldLine"`
+	NewLine int    `json:"newLine"`
+	Text    string `json:"text"`
 }

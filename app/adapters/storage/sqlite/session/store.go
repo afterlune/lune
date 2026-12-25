@@ -187,6 +187,9 @@ func (s *Store) Delete(ctx context.Context, id, workspace string) (bool, error) 
 	if err := sessionHistory(id).remove(ctx, tx); err != nil {
 		return false, err
 	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM task_changes WHERE session_id=?", id); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=?", id); err != nil {
 		return false, fmt.Errorf("delete session invocations: %w", err)
 	}

@@ -30,7 +30,7 @@ func TestToolInvocationUnknownOutcomeRequiresExplicitResolution(t *testing.T) {
 		t.Fatalf("ClaimToolInvocationRetry: %v", err)
 	}
 	output := json.RawMessage(`{"call_id":"call-1","output":"done"}`)
-	if err := store.SaveToolInvocationOutput(ctx, initial.RunID, initial.InvocationID, ToolInvocationCompleted, output); err != nil {
+	if err := store.SaveToolInvocationOutput(ctx, initial.RunID, initial.InvocationID, ToolInvocationCompleted, output, nil); err != nil {
 		t.Fatalf("SaveToolInvocationOutput: %v", err)
 	}
 	replayed, created, err := store.StartToolInvocation(ctx, initial)

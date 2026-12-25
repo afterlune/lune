@@ -256,7 +256,7 @@ func TestSettledOutputRequiresExactOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.invocations.SaveToolInvocationOutput(ctx, who.RunID, who.InvocationID, storage.ToolInvocationCompleted, output); err != nil {
+	if err := c.invocations.SaveToolInvocationOutput(ctx, who.RunID, who.InvocationID, storage.ToolInvocationCompleted, output, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := c.settledOutput(ctx, call)

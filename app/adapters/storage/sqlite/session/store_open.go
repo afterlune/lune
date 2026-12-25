@@ -137,6 +137,11 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 			PRIMARY KEY (run_id, invocation_id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS tool_invocations_session ON tool_invocations(session_id, run_id)`,
+		`CREATE TABLE IF NOT EXISTS task_changes (
+ session_id TEXT NOT NULL, execution_id TEXT NOT NULL, path TEXT NOT NULL,
+ entry BLOB, baseline BLOB, visible INTEGER NOT NULL,
+ PRIMARY KEY(session_id,execution_id,path)
+ ) WITHOUT ROWID`,
 		`CREATE TABLE IF NOT EXISTS queued_turn_inputs (
 			session_id TEXT NOT NULL,
 			queue_id TEXT NOT NULL,

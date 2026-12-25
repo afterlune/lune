@@ -12,6 +12,7 @@ import (
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 type externalWaitHostTool struct {
@@ -235,11 +236,11 @@ type suspendFaultStore struct {
 	failResumeInput atomic.Bool
 }
 
-func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error {
+func (s *suspendFaultStore) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error {
 	if s.failSaveOutput.Swap(false) {
 		return errors.New("injected save tool output failure")
 	}
-	return s.InvocationStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output)
+	return s.InvocationStore.SaveToolInvocationOutput(ctx, runID, invocationID, status, output, write)
 }
 
 func (s *suspendFaultStore) AdmitResume(ctx context.Context, a storage.ResumeAdmission) (storage.QueuedTurn, error) {

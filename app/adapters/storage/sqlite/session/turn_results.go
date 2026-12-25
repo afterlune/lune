@@ -36,6 +36,9 @@ func upsertTurnResultTx(ctx context.Context, tx *sql.Tx, result TurnResult) erro
 		sessionID, executionID, result.Status, result.UpdatedAt.UnixNano()); err != nil {
 		return fmt.Errorf("record terminal execution: %w", err)
 	}
+	if err := finishTaskChanges(ctx, tx, sessionID, executionID); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=? AND execution_id=?", sessionID, executionID); err != nil {
 		return fmt.Errorf("release tool invocations: %w", err)
 	}

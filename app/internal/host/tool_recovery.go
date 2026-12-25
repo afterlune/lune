@@ -13,6 +13,7 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 var errToolNotStarted = errors.New("tool admission failed")
@@ -92,7 +93,7 @@ func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall)
 			}
 			encoded, err := encodeToolCallOutput(out)
 			if err == nil {
-				err = c.invocations.SaveToolInvocationOutput(ctx, row.RunID, row.InvocationID, storage.ToolInvocationCompleted, encoded)
+				err = c.invocations.SaveToolInvocationOutput(ctx, row.RunID, row.InvocationID, storage.ToolInvocationCompleted, encoded, nil)
 			}
 			if err != nil {
 				return zero, false, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
@@ -215,7 +216,14 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 }
 
 func runAndSaveToolCall(ctx context.Context, store storage.InvocationOutputStore, record storage.ToolInvocation, execute tool.ToolCallExecution) (model.InputFunctionCallOutput, error) {
+	var write *taskdiff.Write
+	if record.Name == "edit_file" || record.Name == "write_file" {
+		ctx, write = taskdiff.Capture(ctx, record.InvocationID)
+	}
 	output, execErr := execute(ctx)
+	if write != nil && write.Path == "" {
+		write = nil
+	}
 	if execErr != nil {
 		var suspendErr *publictool.SuspendError
 		if errors.As(execErr, &suspendErr) {
@@ -223,7 +231,7 @@ func runAndSaveToolCall(ctx context.Context, store storage.InvocationOutputStore
 			if err != nil {
 				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode suspend receipt: %w", ErrToolInvocationPersistence, err)
 			}
-			if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded); err != nil {
+			if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded, write); err != nil {
 				return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 			}
 			return model.InputFunctionCallOutput{}, suspendErr
@@ -234,7 +242,7 @@ func runAndSaveToolCall(ctx context.Context, store storage.InvocationOutputStore
 	if err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: encode result: %w", ErrToolInvocationPersistence, err)
 	}
-	if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded); err != nil {
+	if err := store.SaveToolInvocationOutput(context.WithoutCancel(ctx), record.RunID, record.InvocationID, storage.ToolInvocationCompleted, encoded, write); err != nil {
 		return model.InputFunctionCallOutput{}, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 	}
 	return output, nil

@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 var (
@@ -382,6 +384,7 @@ type TokenBudgetStore interface {
 }
 
 type InvocationStore interface {
+	TaskChanges(ctx context.Context, sessionID, executionID, after string, limit int) (taskdiff.Page, error)
 	InvocationOutputStore
 	StartToolInvocation(ctx context.Context, invocation ToolInvocation) (ToolInvocation, bool, error)
 	GetToolInvocationForSession(ctx context.Context, sessionID, invocationID string) (ToolInvocation, error)
@@ -422,7 +425,7 @@ type TokenLedger interface {
 }
 
 type InvocationOutputStore interface {
-	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error
+	SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error
 }
 
 const SessionRunPrefix = "lune-session-"

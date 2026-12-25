@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 const (
@@ -173,14 +174,25 @@ func (s *Store) ClaimToolInvocationRetry(ctx context.Context, runID, invocationI
 	return nil
 }
 
-func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage) error {
+func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write) error {
 	if status != ToolInvocationCompleted && status != ToolInvocationSkipped {
 		return fmt.Errorf("unsupported completed tool invocation status %q", status)
 	}
 	if !json.Valid(output) {
 		return errors.New("tool invocation output must be valid JSON")
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE tool_invocations SET status = ?, output = ?, updated_at = ?
+	exec := s.db.ExecContext
+	var tx *sql.Tx
+	if write != nil {
+		var err error
+		tx, err = s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		exec = tx.ExecContext
+	}
+	result, err := exec(ctx, `UPDATE tool_invocations SET status = ?, output = ?, updated_at = ?
 		WHERE run_id = ? AND invocation_id = ? AND status IN (?, ? , ?)
 	`, status, []byte(output), time.Now().UnixNano(), runID, invocationID,
 		ToolInvocationRunning, ToolInvocationRetry, ToolInvocationUnknown)
@@ -193,6 +205,16 @@ func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationI
 	}
 	if updated == 0 {
 		return errors.New("tool invocation is no longer in a writable state")
+	}
+	if tx != nil {
+		var sessionID, executionID string
+		if err := tx.QueryRowContext(ctx, "SELECT session_id,execution_id FROM tool_invocations WHERE run_id=? AND invocation_id=?", runID, invocationID).Scan(&sessionID, &executionID); err != nil {
+			return err
+		}
+		if err := saveTaskChange(ctx, tx, sessionID, executionID, *write); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	return nil
 }
