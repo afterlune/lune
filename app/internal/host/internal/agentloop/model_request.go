@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
@@ -93,116 +94,20 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	}
 	permissionMode := a.permissionMode(state)
 	view := a.requestView()
-	activeModel := state.ModelOverride
-	if activeModel == "" {
-		activeModel = state.Model
-	}
-	if activeModel == "" {
-		activeModel = a.options.Model
-	}
-	promptCacheCapabilities := model.PromptCacheCapabilities{}
-	if capability, ok := requester.(PromptCacheRequester); ok {
-		promptCacheCapabilities = capability.PromptCacheCapabilities(activeModel)
-	}
-	if !promptCacheCapabilities.SessionAffinity {
-		state.PromptCacheTurnState = ""
-	}
-	state.AppendOnlyTools = promptCacheCapabilities.AppendOnlyTools
-	topLevelTools, visibleNames, err := view.requestTools(ctx, state, permissionMode, promptCacheCapabilities.AppendOnlyTools)
+	state, request, visibleNames, promptCacheCapabilities, err := view.buildRequest(ctx, state, permissionMode)
 	if err != nil {
 		return a.failTask(state, err)
 	}
-	request := model.ModelRequest{
-		Model:    activeModel,
-		Tools:    topLevelTools,
-		FastMode: state.FastMode,
-	}
-	if state.ResponseText != nil {
-		request.Text = cloneResponseText(state.ResponseText)
-	}
-	if state.ReasoningEffort != "" {
-		request.Reasoning = &model.ReasoningConfig{Effort: state.ReasoningEffort}
-	}
-	var systemPrompt string
-	state, systemPrompt, err = view.prepareHostContext(ctx, state, permissionMode, visibleNames)
+	state, request, compactionThreshold, serverCompactionRequested, err := view.preflight(requestCtx, state, request)
 	if err != nil {
-		return a.failTask(state, fmt.Errorf("build runtime context: %w", err))
+		if ctx.Err() != nil {
+			return StepResult{}, ctx.Err()
+		}
+		return a.failOrPauseModel(ctx, state, fmt.Errorf("automatic context compaction: %w", err))
 	}
-	if promptCacheCapabilities.AppendOnlyTools {
-		view.ensureToolAdditions(ctx, &state, permissionMode)
-	}
-	request.Input = model.NewResponseInputItems(state.History.Items...)
-	request.Instructions = systemPrompt
-	request.PromptCache = requestPromptCacheHint(state, request, promptCacheCapabilities)
-	compactionThreshold := int64(0)
-	serverCompactionRequested := false
-	_, hasCustomTrigger := a.options.Compactor.(ContextCompactionTrigger)
-	// Preserve the configured flag for resumed tasks and provider context keys.
-	if state.ServerCompaction && a.options.LocalCompactionOnly != nil && a.options.LocalCompactionOnly(state.Provider) {
-		state.ServerCompactionFallback = true
-	}
-	if state.AutoCompact && state.ContextWindow <= 0 && !hasCustomTrigger && !state.CompactionWarningEmitted {
-		a.notifyCompaction(ContextCompactionEvent{
-			Stage: "skipped", Mode: "local", Error: errors.New("contextWindow is unset or disabled; automatic compaction is waiting for a positive window"),
-		})
-		state.CompactionWarningEmitted = true
-	}
-	if state.AutoCompact && state.ContextWindow <= 0 && hasCustomTrigger {
-		var compacted bool
-		state, request, compacted, err = view.prepareCompaction(requestCtx, state, request, "threshold", false)
-		_ = compacted
-		if err != nil {
-			if ctx.Err() != nil {
-				return StepResult{}, ctx.Err()
-			}
-			return a.failOrPauseModel(ctx, state, fmt.Errorf("automatic context compaction: %w", err))
-		}
-	} else if state.AutoCompact && state.ContextWindow > 0 {
-		ratio := state.AutoCompactThreshold
-		if ratio <= 0 {
-			ratio = defaultAutoCompactThreshold
-		}
-		compactionThreshold = contextTokenThreshold(state.ContextWindow, state.ReserveOutputTokens, ratio)
-		if compactionThreshold <= 0 {
-			return a.failOrPauseModel(ctx, state, errors.New("automatic compaction has no available input-token budget"))
-		}
-		useServerCompaction := state.ServerCompaction && !state.ServerCompactionFallback
-		if useServerCompaction && compactionThreshold < minimumServerCompactionThreshold {
-			state.ServerCompactionFallback = true
-			a.notifyCompaction(ContextCompactionEvent{
-				Stage: "fallback", Mode: "server", Threshold: compactionThreshold,
-				Error: fmt.Errorf("server compaction requires a threshold of at least %d tokens; switching this task to local compaction", minimumServerCompactionThreshold),
-			})
-			useServerCompaction = false
-		}
-		// Server compaction cannot rescue an oversized first request.
-		if useServerCompaction {
-			estimated := modelruntime.EstimateInputTokens(request)
-			if state.ToolRounds == 0 && estimated >= compactionThreshold || estimated > state.ContextWindow-state.ReserveOutputTokens {
-				useServerCompaction = false
-			}
-		}
-		if useServerCompaction {
-			request.ContextManagement = model.ServerCompaction(compactionThreshold)
-			serverCompactionRequested = true
-		} else {
-			var compacted bool
-			localPreflight := state.ServerCompaction && !state.ServerCompactionFallback
-			state, request, compacted, err = view.prepareCompaction(requestCtx, state, request, "threshold", localPreflight)
-			_ = compacted
-			if err != nil {
-				if ctx.Err() != nil {
-					return StepResult{}, ctx.Err()
-				}
-				return a.failOrPauseModel(ctx, state, fmt.Errorf("automatic context compaction: %w", err))
-			}
-		}
-	}
-
 	if state.ContextWindow > 0 {
-		usable := state.ContextWindow - state.ReserveOutputTokens
-		if estimate := modelruntime.EstimateInputTokens(request); estimate > usable {
-			return a.failTask(state, fmt.Errorf("estimated input %d tokens exceeds %s input budget %d; use /compact or choose a larger model", estimate, activeModel, usable))
+		if err := contextengine.CheckBudget(request.Model, modelruntime.EstimateInputTokens(request), state.ContextWindow, state.ReserveOutputTokens); err != nil {
+			return a.failTask(state, err)
 		}
 	}
 	a.options.Logger.InfoContext(ctx, "agent model request started",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -164,7 +165,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 			additions = append(additions, storage.Origin{Start: start, Count: len(users) - start, ExecutionID: queued.ExecutionID, InputID: id})
 		}
 	}
-	if hasSessionHistory(request.Input) {
+	if contextengine.HasHistory(request.Input) {
 		input, err := modelruntime.NewResponseInput(request.Input)
 		if err != nil {
 			return err
@@ -184,7 +185,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 	}
 	extend := func(raw json.RawMessage) (json.RawMessage, error) {
 		var prefix model.ResponseInput
-		if hasSessionHistory(raw) {
+		if contextengine.HasHistory(raw) {
 			if err := json.Unmarshal(raw, &prefix); err != nil {
 				return nil, err
 			}
@@ -192,7 +193,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 		return json.Marshal(model.NewResponseInputItems(append(responseHistoryItems(&prefix), users...)...))
 	}
 	var prefix model.ResponseInput
-	if hasSessionHistory(saved.History) {
+	if contextengine.HasHistory(saved.History) {
 		if err := json.Unmarshal(saved.History, &prefix); err != nil {
 			return err
 		}
@@ -205,7 +206,7 @@ func (c *Core) retainTurnInputs(ctx context.Context, queued storage.QueuedTurn, 
 	if err != nil {
 		return err
 	}
-	if hasSessionHistory(saved.ModelContext) {
+	if contextengine.HasHistory(saved.ModelContext) {
 		outcome.ModelContext, err = extend(saved.ModelContext)
 		if err != nil {
 			return err

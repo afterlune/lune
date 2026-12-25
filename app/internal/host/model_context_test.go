@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"strings"
 	"testing"
 
@@ -48,7 +49,7 @@ func TestSessionConversationPersistsProviderContextAndClearsItOnHistoryEdit(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasSessionHistory(loaded.ModelContext) || loaded.ModelContextKey != "responses:openai:gpt-test" {
+	if !contextengine.HasHistory(loaded.ModelContext) || loaded.ModelContextKey != "responses:openai:gpt-test" {
 		t.Fatalf("provider context = %s key=%q", loaded.ModelContext, loaded.ModelContextKey)
 	}
 	if err := client.SetSessionHistory(context.Background(), saved.ID, json.RawMessage(`[]`)); err != nil {
@@ -58,7 +59,7 @@ func TestSessionConversationPersistsProviderContextAndClearsItOnHistoryEdit(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hasSessionHistory(loaded.ModelContext) || loaded.ModelContextKey != "" {
+	if contextengine.HasHistory(loaded.ModelContext) || loaded.ModelContextKey != "" {
 		t.Fatalf("history edit retained stale provider context: %s key=%q", loaded.ModelContext, loaded.ModelContextKey)
 	}
 }
@@ -88,7 +89,7 @@ func TestSessionConversationDoesNotDuplicateUncompactedContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hasSessionHistory(loaded.ModelContext) || loaded.ModelContextKey != "" {
+	if contextengine.HasHistory(loaded.ModelContext) || loaded.ModelContextKey != "" {
 		t.Fatalf("identical context was stored twice: model_context=%s key=%q", loaded.ModelContext, loaded.ModelContextKey)
 	}
 	if !strings.Contains(string(loaded.History), "data:image/png;base64,") {

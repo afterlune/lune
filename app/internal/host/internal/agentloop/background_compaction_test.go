@@ -90,7 +90,7 @@ func TestBackgroundCompactionOverlapsTools(t *testing.T) {
 }
 
 func TestBackgroundCompactionCandidate(t *testing.T) {
-	for _, scenario := range []string{"append", "stale", "tools", "failure", "cancel", "pending", "budget", "server", "subagent", "low", "overflow"} {
+	for _, scenario := range []string{"append", "stale", "binding", "reasoning", "tools", "failure", "cancel", "pending", "budget", "server", "subagent", "low", "overflow"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx, finish := WithCompactionScope(t.Context())
 			defer finish()
@@ -165,6 +165,10 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 					t.Fatal("premature commit")
 				}
 				close(release)
+			case "binding":
+				state.ModelBinding = "another"
+			case "reasoning":
+				req.Reasoning = &model.ReasoningConfig{Effort: "high"}
 			case "tools":
 				req.Tools = []model.ResponseTool{model.FunctionTool{Name: "changed"}}
 			case "stale":

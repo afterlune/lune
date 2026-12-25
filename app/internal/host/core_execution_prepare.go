@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
@@ -225,7 +226,7 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 		}
 		transcript = &decoded
 	}
-	if hasSessionHistory(saved.ModelContext) && saved.ModelContextKey != taskOptions.ModelContextKey {
+	if contextengine.HasHistory(saved.ModelContext) && saved.ModelContextKey != taskOptions.ModelContextKey {
 		taskOptions.Prefix.Context = storage.HistoryPrefix{}
 	}
 	modelContext, err := workingContext(saved, taskOptions.ModelContextKey, transcript)

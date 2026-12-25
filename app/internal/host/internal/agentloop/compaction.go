@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"strings"
 	"time"
 
@@ -13,7 +13,6 @@ import (
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
-const defaultAutoCompactThreshold = 0.8
 const minimumServerCompactionThreshold int64 = 1000
 
 // Compaction keeps a working tail and reduces the older history. The tail budget
@@ -66,14 +65,7 @@ func CompactHistory(ctx context.Context, request model.ModelRequest, opts Compac
 	if opts.MeasuredInputTokens > before {
 		before = opts.MeasuredInputTokens
 	}
-	ratio := opts.Ratio
-	if ratio <= 0 {
-		ratio = defaultAutoCompactThreshold
-	}
-	threshold := contextTokenThreshold(opts.ContextWindow, opts.ReserveOutputTokens, ratio)
-	if opts.Force && opts.ContextWindow <= 0 {
-		threshold = max(1, before*3/4)
-	}
+	threshold := contextengine.Threshold(opts.ContextWindow, opts.ReserveOutputTokens, opts.Ratio, before, opts.Force)
 	if threshold == 0 {
 		return CompactionResult{}, errors.New("context compaction has no available input-token budget")
 	}
@@ -186,31 +178,6 @@ type localCompactionPlan struct {
 	target         int64
 }
 
-func contextTokenThreshold(window, reserve int64, ratio float64) int64 {
-	usable := window - reserve
-	if usable <= 0 || ratio <= 0 {
-		return 0
-	}
-	threshold := int64(math.Floor(float64(usable) * ratio))
-	if threshold < 1 {
-		return 1
-	}
-	return threshold
-}
-
-// DefaultCompactionThreshold computes the input-token compaction threshold for
-// the given context window settings.
-func DefaultCompactionThreshold(window, reserve int64, ratio float64, before int64, force bool) int64 {
-	if ratio <= 0 {
-		ratio = defaultAutoCompactThreshold
-	}
-	threshold := contextTokenThreshold(window, reserve, ratio)
-	if force && window <= 0 {
-		threshold = max(1, before*3/4)
-	}
-	return threshold
-}
-
 // NormalizeCompactionResult populates default metrics and backend metadata on
 // results returned by custom ContextCompactor implementations.
 func NormalizeCompactionResult(request model.ModelRequest, before, threshold int64, result CompactionResult) CompactionResult {
@@ -245,18 +212,12 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		}
 		return state, request, false, nil
 	}
-	ratio := state.AutoCompactThreshold
-	if ratio <= 0 {
-		ratio = defaultAutoCompactThreshold
-	}
+	ratio := contextengine.Ratio(state.AutoCompactThreshold)
 	before := modelruntime.EstimateInputTokens(request)
 	if state.LastInputTokens > before {
 		before = state.LastInputTokens
 	}
-	threshold := contextTokenThreshold(state.ContextWindow, state.ReserveOutputTokens, ratio)
-	if force && state.ContextWindow <= 0 {
-		threshold = max(1, before*3/4)
-	}
+	threshold := contextengine.Threshold(state.ContextWindow, state.ReserveOutputTokens, ratio, before, force)
 	if threshold == 0 && !(!force && hasCustomTrigger) {
 		return state, request, false, errors.New("automatic compaction has no available input-token budget")
 	}

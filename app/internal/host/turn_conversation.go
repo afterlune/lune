@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -117,7 +118,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 	var err error
 	if r.agent != nil && r.agent.Compactor() != nil {
 		before := modelruntime.EstimateInputTokens(request)
-		threshold := agentloop.DefaultCompactionThreshold(options.ContextWindow, options.ReserveOutputTokens, options.Ratio, before, true)
+		threshold := contextengine.Threshold(options.ContextWindow, options.ReserveOutputTokens, options.Ratio, before, true)
 		result, err = r.agent.Compactor().Compact(ctx, agentloop.ContextCompactionRequest{
 			Request:             request,
 			ContextWindow:       options.ContextWindow,

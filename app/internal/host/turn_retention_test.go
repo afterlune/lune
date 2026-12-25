@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"strings"
 	"testing"
 	"time"
@@ -89,11 +90,11 @@ func TestInterruptedInputsSurviveEditReplayAndRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasSessionHistory(after.History) {
+	if !contextengine.HasHistory(after.History) {
 		t.Fatal("empty transcript")
 	}
 	for _, raw := range []json.RawMessage{after.History, after.ModelContext} {
-		if !hasSessionHistory(raw) {
+		if !contextengine.HasHistory(raw) {
 			continue
 		}
 		history := string(raw)

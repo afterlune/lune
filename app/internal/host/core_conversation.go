@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"time"
 
 	"github.com/afterlune/lune/app/internal/host/ext"
@@ -185,53 +185,8 @@ func (c *Core) finishManualCompaction(state TaskState, status TaskStatus, err er
 		BudgetReason: budgetReasonFromError(err), ContextWindow: state.ContextWindow, Err: errorString(err), ModelProfile: state.ModelProfile, Provider: state.Provider, Model: state.Model})
 }
 
-// workingContext projects a persisted local handoff onto portable messages.
-// A provider checkpoint alone is opaque and cannot replace the transcript.
 func workingContext(saved Session, key string, transcript *publicmodel.ResponseInput) (*publicmodel.ResponseInput, error) {
-	if !hasSessionHistory(saved.ModelContext) {
-		return transcript, nil
-	}
-	var history publicmodel.ResponseInput
-	if err := json.Unmarshal(saved.ModelContext, &history); err != nil {
-		if saved.ModelContextKey != key {
-			return transcript, nil
-		}
-		return nil, fmt.Errorf("decode provider model context: %w", err)
-	}
-	if saved.ModelContextKey == key {
-		return &history, nil
-	}
-	portable := make([]publicmodel.InputItem, 0, len(history.Items))
-	summary := false
-	for _, item := range history.Items {
-		switch v := item.(type) {
-		case publicmodel.InputMessage:
-			if v.Role == publicmodel.RoleAssistant && v.Content.Text != nil && strings.HasPrefix(*v.Content.Text, "Earlier conversation summary:\n") {
-				summary = true
-			}
-			v.ID, v.Status = "", ""
-			portable = append(portable, v)
-		case publicmodel.InputFunctionCall:
-			v.ID, v.Status = "", ""
-			portable = append(portable, v)
-		case publicmodel.InputFunctionCallOutput:
-			v.ID, v.Status = "", ""
-			portable = append(portable, v)
-		case publicmodel.InputCustomToolCall:
-			v.ID, v.Status = "", ""
-			portable = append(portable, v)
-		case publicmodel.InputCustomToolCallOutput:
-			v.ID, v.Status = "", ""
-			portable = append(portable, v)
-		case publicmodel.InputReasoning, publicmodel.InputAdditionalTools:
-		default:
-			return transcript, nil
-		}
-	}
-	if !summary {
-		return transcript, nil
-	}
-	return publicmodel.NewResponseInputItems(portable...), nil
+	return contextengine.Working(saved.ModelContext, saved.ModelContextKey, key, transcript)
 }
 
 // EstimateSessionContext estimates the history that will follow a profile switch.
@@ -250,7 +205,7 @@ func (c *Core) EstimateSessionContext(saved Session, profileID string) (int64, e
 		return 0, errors.New("unknown provider")
 	}
 	var history publicmodel.ResponseInput
-	if hasSessionHistory(saved.History) {
+	if contextengine.HasHistory(saved.History) {
 		if err := json.Unmarshal(saved.History, &history); err != nil {
 			return 0, err
 		}
