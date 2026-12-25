@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 CASES = {
+    "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
     "extensions/commands": ["DetachedCommandSharesOutcomeAcrossLookups"],
     "extensions/commands/worker": ["TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "internal/app": ["LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],

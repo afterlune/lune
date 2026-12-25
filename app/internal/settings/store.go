@@ -20,7 +20,7 @@ type Store struct {
 	db              *sql.DB
 	modelAccountDir string
 	importMu        sync.Mutex
-	importDrafts    map[string]map[string]any
+	importDrafts    map[string]configDraft
 }
 
 const tuiThemeKey = "tui.theme"
@@ -156,6 +156,12 @@ func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
+	s.importMu.Lock()
+	for _, draft := range s.importDrafts {
+		draft.expiry.Stop()
+	}
+	clear(s.importDrafts)
+	s.importMu.Unlock()
 	return s.db.Close()
 }
 

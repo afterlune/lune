@@ -558,7 +558,12 @@ func TestConfigCipherBindsSecretsToScope(t *testing.T) {
 	}
 	defer store.Close()
 	text := rand.Text()
-	enc, data, err := store.encodeWebSecret("scope", "one", text)
+	tx, err := store.beginConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.close()
+	enc, data, err := tx.encodeWebSecret("scope", "one", text)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,25 +571,116 @@ func TestConfigCipherBindsSecretsToScope(t *testing.T) {
 		t.Fatal("secret in plaintext")
 	}
 	for _, name := range []string{"one", "two"} {
-		if _, err := store.db.Exec("INSERT INTO web_secrets(scope,name,encoding,value,updated_at) VALUES(?,?,?,?,0)", "scope", name, enc, data); err != nil {
+		if _, err := tx.Exec("INSERT INTO web_secrets(scope,name,encoding,value,updated_at) VALUES(?,?,?,?,0)", "scope", name, enc, data); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
 	}
 	next, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer next.Close()
-	if v, ok, err := next.readWebSecret("scope", "one"); err != nil || !ok || v != text {
+	tx, err = next.beginConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.close()
+	if v, ok, err := tx.readWebSecret("scope", "one"); err != nil || !ok || v != text {
 		t.Fatal("failed to restore credential")
 	}
-	if _, _, err := next.readWebSecret("scope", "two"); err == nil {
+	if _, _, err := tx.readWebSecret("scope", "two"); err == nil {
 		t.Fatal("accepted another credential's ciphertext")
 	}
 	if err := os.Rename(store.modelAccountDir, store.modelAccountDir+"-unavailable"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := next.encodeWebSecret("scope", "one", text); err == nil {
+	if _, _, err := tx.encodeWebSecret("scope", "one", text); err == nil {
 		t.Fatal("missing key silently replaced")
+	}
+}
+
+func TestSharedConfigReadsOneSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.db")
+	reader, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	writer, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	save := func(url, key string) {
+		doc := map[string]any{"models": map[string]any{"providers": map[string]any{"model": map[string]any{"baseURL": url, "protocol": "responses", "apiKey": key}}}}
+		if err := writer.SaveWebConfig("", doc, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := rand.Text(), rand.Text()
+	save("https://first.example", first)
+	tx, err := reader.beginConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.close()
+	doc, err := tx.webDocument("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("https://second.example", second)
+	resolved, err := tx.resolvedWebConfigMap("", doc, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := parseWebCatalog(resolved)
+	if err != nil || cat.providers["model"]["apiKey"] != first || cat.providers["model"]["baseURL"] != "https://first.example" {
+		t.Fatal("combined different versions of the provider")
+	}
+	tx.close()
+	_, url, key, _, err := reader.resolveProviderForFetch("", "model")
+	if err != nil || key != second || url != "https://second.example" {
+		t.Fatal("new read did not observe updated provider", err)
+	}
+}
+
+func TestConcurrentConfigPreviews(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	preview := func(key string) WebConfigImport {
+		imp, err := store.PrepareWebImport(`{"models":{"providers":{"model":{"protocol":"responses","baseURL":"https://first.example","apiKey":"` + key + `"}}}}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return imp
+	}
+	first, second := rand.Text(), rand.Text()
+	a, b := preview(first), preview(second)
+	provider := a.Document["models"].(map[string]any)["providers"].(map[string]any)["model"].(map[string]any)
+	provider["baseURL"] = "https://second.example"
+	if err := store.SaveWebConfig("", a.Document, a.ID); err == nil {
+		t.Fatal("imported secret allowed at changed origin")
+	}
+	provider["baseURL"] = "https://first.example"
+	for _, item := range []struct {
+		preview WebConfigImport
+		key     string
+	}{{a, first}, {b, second}} {
+		if err := store.SaveWebConfig("", item.preview.Document, item.preview.ID); err != nil {
+			t.Fatal(err)
+		}
+		_, _, key, _, err := store.resolveProviderForFetch("", "model")
+		if err != nil || key != item.key {
+			t.Fatal("mixed credentials from different previews", err)
+		}
+		if err := store.SaveWebConfig("", item.preview.Document, item.preview.ID); err == nil {
+			t.Fatal("accepted consumed preview")
+		}
 	}
 }

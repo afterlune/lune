@@ -197,18 +197,23 @@ func (s *Store) resolveProviderForFetch(scope, providerName string) (protocol, b
 	if err != nil {
 		return "", "", "", "", err
 	}
-	globalDoc, err := s.webDocument("")
+	tx, err := s.beginConfig()
+	if err != nil {
+		return "", "", "", "", err
+	}
+	defer tx.close()
+	globalDoc, err := tx.webDocument("")
 	if err != nil {
 		return "", "", "", "", err
 	}
 	publicDoc := globalDoc
-	globalResolved, err := s.resolvedWebConfigMap("", globalDoc, nil)
+	globalResolved, err := tx.resolvedWebConfigMap("", globalDoc, nil)
 	if err != nil {
 		return "", "", "", "", err
 	}
 	merged := globalResolved
 	if normalized != "" {
-		localDoc, err := s.webDocument(normalized)
+		localDoc, err := tx.webDocument(normalized)
 		if err != nil {
 			return "", "", "", "", err
 		}
@@ -216,7 +221,7 @@ func (s *Store) resolveProviderForFetch(scope, providerName string) (protocol, b
 		if err != nil {
 			return "", "", "", "", err
 		}
-		localResolved, err := s.resolvedWebConfigMap(normalized, localDoc, nil)
+		localResolved, err := tx.resolvedWebConfigMap(normalized, localDoc, nil)
 		if err != nil {
 			return "", "", "", "", err
 		}

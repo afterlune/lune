@@ -48,6 +48,12 @@ type WebConfigView struct {
 	InheritedProfiles    []string                    `json:"inheritedProfiles"`
 }
 
+type configDraft struct {
+	document map[string]any
+	created  time.Time
+	expiry   *time.Timer
+}
+
 type WebConfigImport struct {
 	ID             string         `json:"id"`
 	Document       map[string]any `json:"document"`
@@ -280,9 +286,9 @@ func mergeConfigMaps(globalDoc, localDoc map[string]any) (map[string]any, error)
 	return out, nil
 }
 
-func (s *Store) webDocument(scope string) (map[string]any, error) {
+func (tx *configTx) webDocument(scope string) (map[string]any, error) {
 	var encoded string
-	err := s.db.QueryRow(`SELECT document FROM web_configs WHERE scope = ?`, scope).Scan(&encoded)
+	err := tx.QueryRow(`SELECT document FROM web_configs WHERE scope = ?`, scope).Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return map[string]any{}, nil
 	}
@@ -296,9 +302,9 @@ func (s *Store) webDocument(scope string) (map[string]any, error) {
 	return doc, nil
 }
 
-func (s *Store) hasWebSecret(scope, name string) (bool, error) {
+func (tx *configTx) hasWebSecret(scope, name string) (bool, error) {
 	var one int
-	err := s.db.QueryRow(`SELECT 1 FROM web_secrets WHERE scope = ? AND name = ?`, scope, name).Scan(&one)
+	err := tx.QueryRow(`SELECT 1 FROM web_secrets WHERE scope = ? AND name = ?`, scope, name).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -308,10 +314,10 @@ func (s *Store) hasWebSecret(scope, name string) (bool, error) {
 	return true, nil
 }
 
-func (s *Store) readWebSecret(scope, name string) (string, bool, error) {
+func (tx *configTx) readWebSecret(scope, name string) (string, bool, error) {
 	var encoding string
 	var value []byte
-	err := s.db.QueryRow(`SELECT encoding, value FROM web_secrets WHERE scope = ? AND name = ?`, scope, name).Scan(&encoding, &value)
+	err := tx.QueryRow(`SELECT encoding, value FROM web_secrets WHERE scope = ? AND name = ?`, scope, name).Scan(&encoding, &value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -328,7 +334,7 @@ func (s *Store) readWebSecret(scope, name string) (string, bool, error) {
 	if encoding != "gcm" {
 		return "", false, errors.New("unrecognized credential encoding")
 	}
-	aead, err := s.configCipher(false)
+	aead, err := tx.configCipher(false)
 	if err != nil {
 		return "", false, err
 	}
@@ -344,7 +350,12 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 	if err != nil {
 		return WebConfigView{}, err
 	}
-	doc, err := s.webDocument(normalized)
+	tx, err := s.beginConfig()
+	if err != nil {
+		return WebConfigView{}, err
+	}
+	defer tx.close()
+	doc, err := tx.webDocument(normalized)
 	if err != nil {
 		return WebConfigView{}, err
 	}
@@ -361,7 +372,7 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 			}
 			continue
 		}
-		ok, err := s.hasWebSecret(normalized, "provider:"+name)
+		ok, err := tx.hasWebSecret(normalized, "provider:"+name)
 		if err != nil {
 			return WebConfigView{}, err
 		}
@@ -372,7 +383,7 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 	}
 	sort.Strings(savedKeys)
 	sort.Strings(availableCredentials)
-	mcpJSON, hasMCP, err := s.readWebSecret(normalized, "mcp")
+	mcpJSON, hasMCP, err := tx.readWebSecret(normalized, "mcp")
 	if err != nil {
 		return WebConfigView{}, err
 	}
@@ -380,9 +391,9 @@ func (s *Store) WebConfig(scope string) (WebConfigView, error) {
 	if hasMCP && strings.TrimSpace(mcpJSON) != "" {
 		mcpSummaries = summarizeMCPServers(mcpJSON)
 	}
-	var inheritedProfiles []string
+	inheritedProfiles := []string{}
 	if normalized != "" {
-		globalDoc, err := s.webDocument("")
+		globalDoc, err := tx.webDocument("")
 		if err != nil {
 			return WebConfigView{}, err
 		}
@@ -585,12 +596,29 @@ func (s *Store) PrepareWebImport(rawJSON string) (WebConfigImport, error) {
 
 	id := rand.Text()
 	s.importMu.Lock()
+	// Windows share a service. Bound the number and lifetime of previews
+	// containing credentials without invalidating another window on import.
+	const maxDrafts = 8
 	if s.importDrafts == nil {
-		s.importDrafts = make(map[string]map[string]any)
-	} else {
-		clear(s.importDrafts)
+		s.importDrafts = make(map[string]configDraft)
 	}
-	s.importDrafts[id] = cloneMap(doc)
+	if len(s.importDrafts) >= maxDrafts {
+		oldest := ""
+		for key, d := range s.importDrafts {
+			if oldest == "" || d.created.Before(s.importDrafts[oldest].created) {
+				oldest = key
+			}
+		}
+		s.importDrafts[oldest].expiry.Stop()
+		delete(s.importDrafts, oldest)
+	}
+	draft := configDraft{document: doc, created: time.Now()}
+	draft.expiry = time.AfterFunc(15*time.Minute, func() {
+		s.importMu.Lock()
+		delete(s.importDrafts, id)
+		s.importMu.Unlock()
+	})
+	s.importDrafts[id] = draft
 	s.importMu.Unlock()
 
 	return WebConfigImport{
@@ -602,7 +630,7 @@ func (s *Store) PrepareWebImport(rawJSON string) (WebConfigImport, error) {
 	}, nil
 }
 
-func (s *Store) resolvedWebConfigMap(scope string, doc map[string]any, pending map[string]webSecretValue) (map[string]any, error) {
+func (tx *configTx) resolvedWebConfigMap(scope string, doc map[string]any, pending map[string]webSecretValue) (map[string]any, error) {
 	cat, err := parseWebCatalog(doc)
 	if err != nil {
 		return nil, err
@@ -617,7 +645,7 @@ func (s *Store) resolvedWebConfigMap(scope string, doc map[string]any, pending m
 				return change.text, true, nil
 			}
 		}
-		return s.readWebSecret(scope, name)
+		return tx.readWebSecret(scope, name)
 	}
 	for name, provider := range cat.providers {
 		item := cloneMap(provider)
@@ -763,7 +791,12 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 	if err != nil {
 		return err
 	}
-	oldDoc, err := s.webDocument(normalized)
+	tx, err := s.beginConfig()
+	if err != nil {
+		return err
+	}
+	defer tx.close()
+	oldDoc, err := tx.webDocument(normalized)
 	if err != nil {
 		return err
 	}
@@ -775,8 +808,8 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 	var importedDoc map[string]any
 	if importID != "" {
 		s.importMu.Lock()
-		importedDoc = s.importDrafts[importID]
-		s.importMu.Unlock()
+		defer s.importMu.Unlock()
+		importedDoc = s.importDrafts[importID].document
 		if importedDoc == nil {
 			return errors.New("select the configuration file again")
 		}
@@ -792,10 +825,16 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		delete(clean, "apiKey")
 		delete(clean, "apiKeyKeyringRef")
 
-		if !hasRawKey && incomingCat.providers[name] != nil {
-			if ik, ok := incomingCat.providers[name]["apiKey"]; ok {
-				rawKey = ik
-				hasRawKey = true
+		if !hasRawKey {
+			imported := incomingCat.providers[name]
+			if ik, ok := imported["apiKey"]; ok {
+				source, _ := imported["baseURL"].(string)
+				destination, _ := clean["baseURL"].(string)
+				key, _ := ik.(string)
+				if key != "" && providerOriginsDiffer(source, destination) {
+					return errors.New(providerOriginCredentialError)
+				}
+				rawKey, hasRawKey = ik, true
 			}
 		}
 		oldRef, _ := rawRef.(string)
@@ -803,7 +842,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 			oldRef, _ = incomingCat.providers[name]["apiKeyKeyringRef"].(string)
 		}
 		envName, hasEnv := clean["apiKeyEnv"].(string)
-		hasSaved, err := s.hasWebSecret(normalized, "provider:"+name)
+		hasSaved, err := tx.hasWebSecret(normalized, "provider:"+name)
 		if err != nil {
 			return err
 		}
@@ -839,7 +878,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 			if str == "" {
 				changes["provider:"+name] = webSecretValue{set: false}
 			} else {
-				enc, val, err := s.encodeWebSecret(normalized, "provider:"+name, str)
+				enc, val, err := tx.encodeWebSecret(normalized, "provider:"+name, str)
 				if err != nil {
 					return err
 				}
@@ -868,7 +907,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		if err != nil {
 			return err
 		}
-		oldMCPJSON, _, err := s.readWebSecret(normalized, "mcp")
+		oldMCPJSON, _, err := tx.readWebSecret(normalized, "mcp")
 		if err != nil {
 			return err
 		}
@@ -883,7 +922,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 			if err != nil {
 				return err
 			}
-			enc, val, err := s.encodeWebSecret(normalized, "mcp", string(encodedMCP))
+			enc, val, err := tx.encodeWebSecret(normalized, "mcp", string(encodedMCP))
 			if err != nil {
 				return err
 			}
@@ -891,17 +930,17 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		}
 	}
 
-	candidate, err := s.resolvedWebConfigMap(normalized, publicDoc, changes)
+	candidate, err := tx.resolvedWebConfigMap(normalized, publicDoc, changes)
 	if err != nil {
 		return err
 	}
 	mergedForValidation := candidate
 	if normalized != "" {
-		globalDoc, err := s.webDocument("")
+		globalDoc, err := tx.webDocument("")
 		if err != nil {
 			return err
 		}
-		globalResolved, err := s.resolvedWebConfigMap("", globalDoc, nil)
+		globalResolved, err := tx.resolvedWebConfigMap("", globalDoc, nil)
 		if err != nil {
 			return err
 		}
@@ -923,11 +962,6 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 	}
 
 	now := time.Now().UTC().UnixNano()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec(`
 		INSERT INTO web_configs(scope, document, updated_at) VALUES (?, ?, ?)
@@ -953,9 +987,8 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		return err
 	}
 	if importID != "" {
-		s.importMu.Lock()
+		s.importDrafts[importID].expiry.Stop()
 		delete(s.importDrafts, importID)
-		s.importMu.Unlock()
 	}
 	return nil
 }
@@ -984,21 +1017,26 @@ func (s *Store) EffectiveWebConfig(workspace string) (core.ProjectConfig, bool, 
 	if err != nil {
 		return core.ProjectConfig{}, false, err
 	}
-	globalDoc, err := s.webDocument("")
+	tx, err := s.beginConfig()
 	if err != nil {
 		return core.ProjectConfig{}, false, err
 	}
-	globalResolved, err := s.resolvedWebConfigMap("", globalDoc, nil)
+	defer tx.close()
+	globalDoc, err := tx.webDocument("")
+	if err != nil {
+		return core.ProjectConfig{}, false, err
+	}
+	globalResolved, err := tx.resolvedWebConfigMap("", globalDoc, nil)
 	if err != nil {
 		return core.ProjectConfig{}, false, err
 	}
 	merged := globalResolved
 	if normalized != "" {
-		localDoc, err := s.webDocument(normalized)
+		localDoc, err := tx.webDocument(normalized)
 		if err != nil {
 			return core.ProjectConfig{}, false, err
 		}
-		localResolved, err := s.resolvedWebConfigMap(normalized, localDoc, nil)
+		localResolved, err := tx.resolvedWebConfigMap(normalized, localDoc, nil)
 		if err != nil {
 			return core.ProjectConfig{}, false, err
 		}
@@ -1062,21 +1100,21 @@ func (s *Store) SaveWebConnection(mode, address, name string, token *string, rem
 			displayName = normalizedAddr
 		}
 	}
+	tx, err := s.beginConfig()
+	if err != nil {
+		return err
+	}
+	defer tx.close()
 	var enc string
 	var val []byte
 	if mode == "remote" && token != nil && rememberToken && *token != "" {
 		var err error
-		enc, val, err = s.encodeWebSecret("remote:"+normalizedAddr, "token", *token)
+		enc, val, err = tx.encodeWebSecret("remote:"+normalizedAddr, "token", *token)
 		if err != nil {
 			return err
 		}
 	}
 	now := time.Now().UTC().UnixMilli()
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.Exec(`
 		INSERT INTO web_connections(mode, address, name, touched) VALUES (?, ?, ?, ?)
 		ON CONFLICT(mode, address) DO UPDATE SET name = excluded.name, touched = excluded.touched
@@ -1127,7 +1165,12 @@ func (s *Store) WebRemoteToken(address string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	token, _, err := s.readWebSecret("remote:"+normalized, "token")
+	tx, err := s.beginConfig()
+	if err != nil {
+		return "", err
+	}
+	defer tx.close()
+	token, _, err := tx.readWebSecret("remote:"+normalized, "token")
 	return token, err
 }
 
