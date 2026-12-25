@@ -26,7 +26,7 @@ CASES = {
     "tools": ["ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "SessionIsolation", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
+        "SessionIsolation", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
         "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",
         "ForkPausedTaskClonesCheckpointAndDurableReceipts", "SQLiteTurnPromotesCheckpointTail", "SessionRuntimeWaitTurnReturnsPausedThenResumedResult",
@@ -38,7 +38,7 @@ CASES = {
         "AutomaticCompactionUsesStoredMeasuredInput", "SessionViewStableAcrossCommitForkAndRewind",
         "InterruptedInputsSurviveEditReplayAndRestart",
     ],
-    "adapters/storage/sqlite/session": ["ExecutionReadChecksBothStreams", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
+    "adapters/storage/sqlite/session": ["TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
                                         "CompletionRollback", "PausedForkRollback",

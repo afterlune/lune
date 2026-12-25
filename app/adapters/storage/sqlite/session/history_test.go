@@ -180,3 +180,35 @@ func TestExecutionReadChecksBothStreams(t *testing.T) {
 		})
 	}
 }
+
+func TestTranscriptForkSharesOnlyDisplayPages(t *testing.T) {
+	s, _ := openTestStore(t)
+	ctx := t.Context()
+	data := json.RawMessage(`{"history":[1,2],"model_context":[3],"history_origins":[{"start":0,"count":2}],"title":"private"}`)
+	if err := s.Create(ctx, Snapshot{ID: "s", Workspace: "w", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	source, err := s.Header(ctx, "s", "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := Snapshot{ID: "fork", Workspace: "w", Data: json.RawMessage(`{"history":[]}`)}
+	if _, _, err := s.ForkTranscript(ctx, "s", dst.UpdatedAt, dst); !errors.Is(err, storage.ErrCheckpointConflict) {
+		t.Fatal("accepted stale version", err)
+	}
+	raw, origins, err := s.ForkTranscript(ctx, "s", source.UpdatedAt, dst)
+	if err != nil || string(raw) != "[1,2]" || len(origins) != 1 {
+		t.Fatal("bad fork", err)
+	}
+	if _, err := s.Delete(ctx, "s", "w"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Get(ctx, "fork", "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err = json.Unmarshal(saved.Data, &fields); err != nil || len(fields) != 2 || string(fields["history"]) != "[1,2]" || string(fields["history_origins"]) == "[]" {
+		t.Fatal("fork did not preserve just the display data", err)
+	}
+}

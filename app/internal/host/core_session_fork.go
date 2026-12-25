@@ -36,7 +36,12 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 	if running {
 		return Session{}, errors.New("cannot fork a session while its task is running")
 	}
-	saved, err := c.getSession(ctx, sessionID)
+	db, paged := c.sessions.(storage.ConversationStore)
+	load := c.getSession
+	if paged {
+		load = c.sessionHeader
+	}
+	saved, err := load(ctx, sessionID)
 	if err == nil {
 		err = c.checkForkChildren(ctx, saved)
 	}
@@ -48,7 +53,16 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 		return Session{}, err
 	}
 	forked.Origins = saved.Origins
-	if _, err := c.persistNewSession(ctx, forked); err != nil {
+	if paged && string(saved.History) == "[]" {
+		target, err := sessionSnapshot(forked)
+		if err != nil {
+			return Session{}, err
+		}
+		forked.History, forked.Origins, err = db.ForkTranscript(ctx, sessionID, saved.UpdatedAt, target)
+		if err != nil {
+			return Session{}, err
+		}
+	} else if _, err := c.persistNewSession(ctx, forked); err != nil {
 		return Session{}, err
 	}
 	lease, err := c.acquireSessionLock(ctx, forked.ID)

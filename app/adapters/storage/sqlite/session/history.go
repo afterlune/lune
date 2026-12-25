@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -443,4 +444,43 @@ func (o historyOwner) execution(ctx context.Context, tx *sql.Tx, raw []byte, bas
 		transcript = json.RawMessage("null")
 	}
 	return replaceFields(raw, map[string]json.RawMessage{o.transcript: transcript, o.context: data})
+}
+
+// ForkTranscript materializes the return value once for callers of ForkSession.
+// The database only copies page references. The model context, usage and
+// grants are never selected from the source row.
+func (s *Store) ForkTranscript(ctx context.Context, id string, version time.Time, target storage.Snapshot) (json.RawMessage, []storage.Origin, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	var matches bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=? AND workspace=? AND updated_at=?)", id, target.Workspace, version.UnixNano()).Scan(&matches); err != nil {
+		return nil, nil, err
+	}
+	if !matches || id == target.ID {
+		return nil, nil, storage.ErrCheckpointConflict
+	}
+	source := "t:" + sessionHistory(id).key
+	data, origins, err := readPages(ctx, tx, pageSource{owner: source}, 0, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if data == nil {
+		data = json.RawMessage("[]")
+	}
+	if err := insertSession(ctx, tx, target); err != nil {
+		return nil, nil, err
+	}
+	if len(origins) != 0 {
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET data=CAST(json_set(data,'$."+storage.FieldOrigins+"',json('[]')) AS BLOB) WHERE id=?", target.ID); err != nil {
+			return nil, nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO history_pages(owner,start,end_pos,block,origins,parent,digest,last_user,last_origin)
+ SELECT ?,start,end_pos,block,origins,parent,digest,last_user,last_origin FROM history_pages WHERE owner=?`, "t:"+sessionHistory(target.ID).key, source); err != nil {
+		return nil, nil, err
+	}
+	return data, origins, tx.Commit()
 }
