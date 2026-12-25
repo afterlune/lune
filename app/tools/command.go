@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
@@ -186,8 +187,25 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if err != nil || result.ExitCode != nil && *result.ExitCode != 0 {
 		status = publictool.CommandFailed
 	}
-	details := &publictool.ExecutionDetails{Command: &publictool.CommandOutput{Command: publictool.CommandInfo{Command: args.Command, InvocationID: publictool.InvocationID(ctx), Status: status, ExitCode: result.ExitCode}, Output: result.Output}}
-	modelOutput, truncated := budgetOutput(ctx, result.Output, t.outputLimit(), true)
+	details := &publictool.ExecutionDetails{Command: &publictool.CommandOutput{Command: publictool.CommandInfo{Command: args.Command, InvocationID: publictool.InvocationID(ctx), Status: status, ExitCode: result.ExitCode}, Output: result.Output, Truncated: result.OutputTruncated}}
+	if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
+		details.Command.Command.Status = publictool.CommandTimedOut
+	} else if commandCtx.Err() != nil {
+		details.Command.Command.Status = publictool.CommandCancelled
+	}
+	// An exited process has a complete structured outcome. Keep launch,
+	// authorization and capture errors on the tool failure path.
+	var exit *exec.ExitError
+	var blocker *publictool.ExecutionBlockerError
+	if errors.As(err, &blocker) {
+		return Result{Err: blocker}
+	}
+	if commandCtx.Err() == nil && result.ExitCode != nil && *result.ExitCode != 0 && errors.As(err, &exit) {
+		details.Command.Error = err.Error()
+		err = nil
+	}
+	encoded, truncated, _ := budgetManagedCommandOutput(ctx, *details.Command, t.outputLimit(), true)
+	modelOutput := string(encoded)
 	details.Truncated = truncated
 	if truncated {
 		details.OriginalBytes = len(result.Output)
@@ -196,10 +214,6 @@ func (t CommandTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("command stopped: %w", commandCtx.Err())}
 	}
 	if err != nil {
-		var blocker *publictool.ExecutionBlockerError
-		if errors.As(err, &blocker) {
-			return Result{Err: blocker}
-		}
 		return Result{Details: details, Output: modelOutput, Err: fmt.Errorf("run sandboxed command: %w", err)}
 	}
 	return Result{Output: modelOutput, Details: details}

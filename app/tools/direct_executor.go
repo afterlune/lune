@@ -63,17 +63,17 @@ func (DirectCommandExecutor) Execute(ctx context.Context, request publictool.Com
 	}
 
 	if callbackErr := writer.Error(); callbackErr != nil {
-		return publictool.CommandResult{Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("capture command output: %w", callbackErr)
+		return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("capture command output: %w", callbackErr)
 	}
 	if ctx.Err() != nil {
-		return publictool.CommandResult{Output: text}, fmt.Errorf("command stopped: %w", ctx.Err())
+		return publictool.CommandResult{OutputTruncated: truncated, Output: text}, fmt.Errorf("command stopped: %w", ctx.Err())
 	}
 	if err != nil {
-		return publictool.CommandResult{Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("command failed: %w", err)
+		return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("command failed: %w", err)
 	}
 
 	exitCode := 0
-	return publictool.CommandResult{Output: text, ExitCode: &exitCode}, nil
+	return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: &exitCode}, nil
 }
 
 func IsSandboxDisabled(allowLocalCommand bool) bool {

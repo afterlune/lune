@@ -506,21 +506,58 @@ func BudgetManagedCommandOutput(ctx context.Context, output CommandOutput, limit
 	}
 	// Reserve the envelope and error field before apportioning the text budget.
 	envelope, _ := json.Marshal(page)
-	available := limit.MaxBytes - len(envelope)
+	available := limit.MaxBytes - len(envelope) - len(`,"clipped":true`)
 	if output.Error != "" {
 		available -= len(`,"error":""`)
 	}
 	outBytes, errBytes := jsonTextBytes(output.Output), jsonTextBytes(output.Error)
 	errReserve := min(errBytes, max(4096, available-outBytes))
 	outBudget := available - errReserve
-	if outBudget > 0 {
+	// A managed page can be resumed. Return a contiguous prefix and
+	// charge the JSON envelope before advancing the absolute byte cursor.
+	if info.ID != "" && output.NextCursor > output.Cursor && (outBytes > outBudget || limit.MaxLines > 0 && strings.Count(output.Output, "\n") >= limit.MaxLines) {
+		page.Command.ID = info.ID
+		page.Cursor, page.NextCursor, page.EndCursor = output.Cursor, output.NextCursor, output.EndCursor
+		encoded, _ := json.Marshal(page)
+		room := outBudget - (len(encoded) - len(envelope))
+		body := output.Output
+		if limit.MaxLines > 0 {
+			for i, n := 0, 0; i < len(body); i++ {
+				if body[i] == '\n' {
+					n++
+					if n == limit.MaxLines {
+						body = body[:i+1]
+						break
+					}
+				}
+			}
+		}
+		lo, hi := 0, len(body)
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if jsonTextBytes(body[:mid]) <= room {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		for lo > 0 && lo < len(body) && !utf8.RuneStart(body[lo]) {
+			lo--
+		}
+		page.Output = body[:lo]
+		page.NextCursor = output.Cursor + int64(lo)
+		if output.SourceBytes != nil {
+			page.NextCursor = output.Cursor + int64(sourcePrefix(output.SourceBytes, lo))
+		}
+	} else if outBudget > 0 {
 		page.Output, _ = budgetOutputWithin(ctx, output.Output, OutputLimit{MaxBytes: outBudget, MaxLines: limit.MaxLines}, keepTail, false, jsonTextBytes)
 	}
 	if room := available - jsonTextBytes(page.Output); room > 0 && output.Error != "" {
 		page.Error, _ = budgetOutputWithin(ctx, output.Error, OutputLimit{MaxBytes: room}, false, false, jsonTextBytes)
 	}
-	data, _ := json.Marshal(page)
 	truncated := page.Output != output.Output || page.Error != output.Error
+	page.Clipped = truncated || output.Clipped
+	data, _ := json.Marshal(page)
 	if len(data) > limit.MaxBytes {
 		// Only possible if even the fixed fields exceed the caller's limit.
 		data = json.RawMessage(`{"error":"command metadata exceeds output budget"}`)
@@ -538,6 +575,18 @@ func BudgetManagedCommandOutput(ctx context.Context, output CommandOutput, limit
 		return data, true, original
 	}
 	return data, false, 0
+}
+
+// Invalid input bytes appear as U+FFFD in the observation, but offsets
+// in the retained process output always count original bytes.
+func sourcePrefix(raw []byte, n int) int {
+	i := 0
+	for i < len(raw) && n > 0 {
+		r, size := utf8.DecodeRune(raw[i:])
+		i += size
+		n -= utf8.RuneLen(r)
+	}
+	return i
 }
 
 func jsonTextBytes(s string) int {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/afterlune/lune"
@@ -582,16 +583,29 @@ func (a *Agent) formatExternalWaitOutput(ctx context.Context, response *External
 
 // Keep only a digest across checkpoints. Observe in model order, never completion order.
 type readStreak struct {
-	Digest string `json:"digest"`
-	Count  int    `json:"count"`
+	Failure bool   `json:"failure,omitempty"`
+	Digest  string `json:"digest"`
+	Count   int    `json:"count"`
 }
 
+const repeatFailureHint = "The same tool call returned the same failure three times."
 const repeatReadHint = "The same read returned unchanged evidence three times."
 
 func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) {
 	call := state.PendingCalls[state.PendingIndex]
 	meta, ok := a.tools.ToolMetadata(call.Name)
-	if !ok || !meta.ReadOnly || meta.PermissionClass != modelruntime.ToolPermissionWorkspaceRead || meta.SuppressRepeatReadHint || output.Output.Text == nil {
+	failure := false
+	if output.Output.Text != nil {
+		text := *output.Output.Text
+		switch call.Name {
+		case "command":
+			var page publictool.CommandOutput
+			failure = json.Unmarshal([]byte(text), &page) == nil && page.Command.Status == publictool.CommandFailed
+		case "edit_file", "write_file":
+			failure = strings.HasPrefix(text, "Error: ")
+		}
+	}
+	if output.Output.Text == nil || (!failure && (!ok || !meta.ReadOnly || meta.PermissionClass != modelruntime.ToolPermissionWorkspaceRead || meta.SuppressRepeatReadHint)) {
 		state.ReadStreak = readStreak{}
 		return
 	}
@@ -599,7 +613,7 @@ func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) 
 	fmt.Fprintf(h, "%s\x00%s\x00%s", call.Name, runtimepermission.NormalizeArguments([]byte(call.Arguments)), *output.Output.Text)
 	digest := fmt.Sprintf("%x", h.Sum(nil))
 	if state.ReadStreak.Digest != digest {
-		state.ReadStreak = readStreak{Digest: digest}
+		state.ReadStreak = readStreak{Digest: digest, Failure: failure}
 	}
 	if state.ReadStreak.Count < 3 {
 		state.ReadStreak.Count++
@@ -652,7 +666,11 @@ func (a *Agent) observeBatch(ctx context.Context, state State) (StepResult, erro
 		return StepResult{State: state}, nil
 	}
 	if state.ReadStreak.Count == 3 {
-		state.History.Items = append(state.History.Items, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(repeatReadHint)})
+		hint := repeatReadHint
+		if state.ReadStreak.Failure {
+			hint = repeatFailureHint
+		}
+		state.History.Items = append(state.History.Items, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText(hint)})
 		state.ReadStreak.Count++
 	}
 	state.ToolRounds++

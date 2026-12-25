@@ -23,6 +23,15 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
+func commandText(t *testing.T, raw string) string {
+	t.Helper()
+	var page publictool.CommandOutput
+	if err := json.Unmarshal([]byte(raw), &page); err != nil || page.Command.Status != publictool.CommandSucceeded {
+		t.Fatalf("invalid command result %q", raw)
+	}
+	return page.Output
+}
+
 type commandExecutorFunc func(context.Context, publictool.CommandRequest) (publictool.CommandResult, error)
 
 func (f commandExecutorFunc) Execute(ctx context.Context, request publictool.CommandRequest) (publictool.CommandResult, error) {
@@ -154,7 +163,7 @@ func TestCommandToolDelegatesToHostExecutorWithStableInvocationID(t *testing.T) 
 	arguments := json.RawMessage(`{"command":"echo test"}`)
 	ctx := publictool.WithInvocationID(context.Background(), "tool_stable")
 	result := (CommandTool{Workspace: workspace, Executor: executor}).Run(ctx, arguments)
-	if result.Err != nil || result.Output != "sandbox result" {
+	if result.Err != nil || commandText(t, result.Output) != "sandbox result" {
 		t.Fatalf("CommandTool result = %#v", result)
 	}
 	if received.Command != "echo test" || received.Workspace != workspace || received.InvocationID != "tool_stable" {
@@ -396,7 +405,7 @@ func TestCommandToolOutputLineLimitDefaultAndDynamicReload(t *testing.T) {
 
 	// Default (0 = unlimited lines): 3000 short lines (< 64 KB) stay intact.
 	res := registry.Run(context.Background(), "command", args)
-	if res.Err != nil || res.Output != short3000 {
+	if res.Err != nil || commandText(t, res.Output) != short3000 {
 		t.Fatalf("default unlimited lines failed: err=%v len=%d", res.Err, len(res.Output))
 	}
 
@@ -428,7 +437,18 @@ func TestCommandToolOutputLineLimitDefaultAndDynamicReload(t *testing.T) {
 	// Reset back to 0 (unlimited lines) and verify 3000 short lines are untrimmed again.
 	registry.SetCommandOutputMaxLines(0)
 	res = registry.Run(context.Background(), "command", args)
-	if res.Err != nil || res.Output != short3000 {
+	if res.Err != nil || commandText(t, res.Output) != short3000 {
 		t.Fatalf("reset to unlimited lines failed: err=%v len=%d", res.Err, len(res.Output))
+	}
+}
+
+func TestDirectCommandObservation(t *testing.T) {
+	cmd := CommandTool{Workspace: canonicalTestDir(t), Executor: DirectCommandExecutor{}}
+	for _, code := range []int{0, 7} {
+		r := cmd.Run(t.Context(), json.RawMessage(fmt.Sprintf(`{"command":"exit %d"}`, code)))
+		var page publictool.CommandOutput
+		if r.Err != nil || json.Unmarshal([]byte(r.Output), &page) != nil || page.Command.ExitCode == nil || *page.Command.ExitCode != code || page.Output != "" || (page.Command.Status == publictool.CommandFailed) != (code != 0) {
+			t.Fatalf("exit %d: %q, %v", code, r.Output, r.Err)
+		}
 	}
 }

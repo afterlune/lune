@@ -91,7 +91,7 @@ func TestSearchBeyondDirectoryReadBudget(t *testing.T) {
 		t.Skip("rg unavailable")
 	}
 	out = reg.Run(t.Context(), "command", args)
-	if out.Err != nil || strings.TrimSpace(out.Output) != strconv.Itoa(maxDirectoryEntries+1) {
+	if out.Err != nil || strings.TrimSpace(commandText(t, out.Output)) != strconv.Itoa(maxDirectoryEntries+1) {
 		t.Fatalf("command search: %v %q", out.Err, out.Output)
 	}
 }

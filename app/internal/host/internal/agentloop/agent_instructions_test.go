@@ -400,6 +400,18 @@ func TestRepeatReadHintOnceAndOnlyInModelContext(t *testing.T) {
 	observe := func(text string) {
 		agent.observeRead(&state, model.InputFunctionCallOutput{Output: model.NewToolOutputText(text)})
 	}
+	state.PendingCalls[0].Name = "command"
+	for range 3 {
+		observe(`{"command":{"status":"failed","exit_code":1},"output":""}`)
+	}
+	if state.ReadStreak.Count != 3 || !state.ReadStreak.Failure || repeatFailureHint != "The same tool call returned the same failure three times." {
+		t.Fatal(state.ReadStreak)
+	}
+	observe(`{"command":{"status":"succeeded","exit_code":0},"output":""}`)
+	if state.ReadStreak.Count != 0 {
+		t.Fatal(state.ReadStreak)
+	}
+	state.PendingCalls[0].Name = "inspect"
 	observe("a")
 	state.PendingCalls[0].Arguments = `{"file":"x", "page":1}`
 	observe("a")

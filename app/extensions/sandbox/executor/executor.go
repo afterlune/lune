@@ -102,18 +102,18 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 			text += "\n[command output truncated at 1 MiB]"
 		}
 		if callbackErr := writer.Error(); callbackErr != nil {
-			return publictool.CommandResult{Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("capture command output: %w", callbackErr)
+			return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("capture command output: %w", callbackErr)
 		}
 		if ctx.Err() != nil {
-			return publictool.CommandResult{Output: text}, fmt.Errorf("sandbox command stopped: %w", ctx.Err())
+			return publictool.CommandResult{OutputTruncated: truncated, Output: text}, fmt.Errorf("sandbox command stopped: %w", ctx.Err())
 		}
-		return publictool.CommandResult{Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("sandbox command failed: %w", err)
+		return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, fmt.Errorf("sandbox command failed: %w", err)
 	}
 	text, truncated := output.String()
 	if truncated {
 		text += "\n[command output truncated at 1 MiB]"
 	}
-	return publictool.CommandResult{Output: text, ExitCode: commandExitCode(command)}, nil
+	return publictool.CommandResult{OutputTruncated: truncated, Output: text, ExitCode: commandExitCode(command)}, nil
 }
 
 func (e SandboxedCommandExecutor) helperPath(workspace string) (string, error) {

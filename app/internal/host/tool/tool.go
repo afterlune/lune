@@ -314,8 +314,9 @@ func NoInteractiveDecisions(ctx context.Context) bool {
 }
 
 type CommandResult struct {
-	ExitCode *int
-	Output   string
+	OutputTruncated bool
+	ExitCode        *int
+	Output          string
 }
 
 // CommandExecutor executes a shell command. The built-in executor enforces

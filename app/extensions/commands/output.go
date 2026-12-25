@@ -3,7 +3,6 @@ package commands
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -113,7 +112,14 @@ func output(record Record, cursor int64) (publictool.CommandOutput, error) {
 	// A failed process may have failed for any reason. Report the actual
 	// boundary without inferring denial from untrusted stderr or replaying it.
 	offlineFailure := record.Info.Status == publictool.CommandFailed && record.Request.Sandbox.PermissionMode != "" && !record.Request.Sandbox.Network
-	return publictool.CommandOutput{NetworkDisabled: offlineFailure, Command: cloneInfo(record.Info), Output: strings.ToValidUTF8(string(record.Output[cursor-base:end-base]), "\uFFFD"), Cursor: cursor, NextCursor: end, EndCursor: record.End, Truncated: truncated, Error: record.Error}, nil
+	raw := record.Output[cursor-base : end-base]
+	body := string(raw)
+	var source []byte
+	if !utf8.Valid(raw) {
+		source = append([]byte(nil), raw...)
+		body = string([]rune(body))
+	}
+	return publictool.CommandOutput{SourceBytes: source, NetworkDisabled: offlineFailure, Command: cloneInfo(record.Info), Output: body, Cursor: cursor, NextCursor: end, EndCursor: record.End, Truncated: truncated, Error: record.Error}, nil
 }
 
 func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]publictool.CommandInfo, error) {

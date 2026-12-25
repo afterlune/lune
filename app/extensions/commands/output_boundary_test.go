@@ -88,3 +88,27 @@ func TestEscapedCommandLinePreservesRequestedEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestResumableCommandBudget(t *testing.T) {
+	raw := bytes.Repeat([]byte("行<&>\xff\n"), 500)
+	r := Record{Info: tool.CommandInfo{ID: "job", Status: tool.CommandSucceeded}, Output: raw, End: int64(len(raw))}
+	for _, lines := range []int{0, 3} {
+		var got strings.Builder
+		for cursor := int64(0); cursor < r.End; {
+			out, err := output(r, cursor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _, _ := tool.BudgetManagedCommandOutput(t.Context(), out, tool.OutputLimit{MaxBytes: 512, MaxLines: lines}, true)
+			var p tool.CommandOutput
+			if len(data) > 512 || json.Unmarshal(data, &p) != nil || p.NextCursor <= cursor || p.NextCursor < r.End && !p.Clipped || p.Truncated {
+				t.Fatalf("invalid page %s", data)
+			}
+			got.WriteString(p.Output)
+			cursor = p.NextCursor
+		}
+		if got.String() != string([]rune(string(raw))) {
+			t.Fatal("output lost or repeated")
+		}
+	}
+}

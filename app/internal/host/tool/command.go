@@ -41,15 +41,18 @@ type CommandInfo struct {
 	ExitCode     *int          `json:"exit_code,omitempty"`
 }
 
-// Cursor and NextCursor are absolute byte offsets. Truncated means the
-// requested cursor preceded the retained output. EndCursor may exceed NextCursor.
+// Cursor and NextCursor count process bytes, even when invalid UTF-8 is
+// replaced in Output. Clipped marks a model budget cut. Truncated means
+// some raw output was lost. Terminals return screen revisions instead.
 type CommandOutput struct {
+	SourceBytes     []byte      `json:"-"`
 	NetworkDisabled bool        `json:"network_disabled,omitempty"`
 	Command         CommandInfo `json:"command"`
 	Output          string      `json:"output"`
 	Cursor          int64       `json:"cursor"`
 	NextCursor      int64       `json:"next_cursor"`
 	EndCursor       int64       `json:"end_cursor"`
+	Clipped         bool        `json:"clipped,omitempty"`
 	Truncated       bool        `json:"truncated,omitempty"`
 	Error           string      `json:"error,omitempty"`
 }
@@ -66,6 +69,7 @@ type commandPage struct {
 	Output          string `json:"output"`
 	Error           string `json:"error,omitempty"`
 	NetworkDisabled bool   `json:"network_disabled,omitempty"`
+	Clipped         bool   `json:"clipped,omitempty"`
 	Truncated       bool   `json:"truncated,omitempty"`
 	Cursor          int64  `json:"cursor,omitempty"`
 	NextCursor      int64  `json:"next_cursor,omitempty"`
