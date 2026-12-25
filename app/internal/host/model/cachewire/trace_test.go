@@ -109,7 +109,7 @@ func TestTraceProviderWireShapes(t *testing.T) {
 		logger := slog.New(slog.NewJSONHandler(&logs, nil))
 		for i := 1; i <= 2; i++ {
 			ctx, attempt := history.NewTask("e", "t").WithAttempt(t.Context(), logger, "r", i, "main", "lead")
-			attempt.SetIdentity("provider", "model")
+			attempt.SetIdentity("provider", "model", "protocol", "")
 			req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -122,6 +122,35 @@ func TestTraceProviderWireShapes(t *testing.T) {
 		if bytes.Contains(logs.Bytes(), []byte("sensitive-body")) || bytes.Count(logs.Bytes(), []byte("model cache wire request")) != 1 ||
 			!bytes.Contains(logs.Bytes(), []byte(`"common_input_items":1`)) || !bytes.Contains(logs.Bytes(), []byte(`"changed":["instructions"]`)) {
 			t.Errorf("invalid diagnostic for %s", test.input)
+		}
+	}
+}
+
+func TestCacheCandidatesAreNotProviderHits(t *testing.T) {
+	var h History
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	task := h.NewTask("e", "t")
+	for _, tc := range []struct {
+		protocol, effort, purpose, tools string
+		want                             int
+	}{
+		{"responses", "low", "main", "[]", 0},
+		{"responses", "high", "main", "[]", 0},
+		{"messages", "low", "main", "[]", 0},
+		{"responses", "low", "compaction", "[]", 0},
+		{"responses", "low", "main", "[]", 9},
+		{"responses", "low", "main", "[{}]", 0},
+	} {
+		logs.Reset()
+		ctx, a := task.WithAttempt(t.Context(), logger, "r", 1, tc.purpose, "thread")
+		a.SetIdentity("p", "m", tc.protocol, tc.effort)
+		ObserveRequestHeaders(ctx, nil, map[string]json.RawMessage{"tools": json.RawMessage(tc.tools), "input": json.RawMessage(`["private"]`)})
+		var got struct {
+			Bytes int `json:"candidate_input_bytes"`
+		}
+		if err := json.Unmarshal(logs.Bytes(), &got); err != nil || got.Bytes != tc.want || bytes.Contains(logs.Bytes(), []byte("private")) || bytes.Contains(logs.Bytes(), []byte("cached_tokens")) {
+			t.Errorf("invalid prefix estimate %d %v", got.Bytes, err)
 		}
 	}
 }

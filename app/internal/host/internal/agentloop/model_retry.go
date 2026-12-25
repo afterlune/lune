@@ -66,7 +66,11 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 		trace.Attempt = attempt
 		attemptCtx := modelruntime.WithRequestTrace(ctx, trace)
 		attemptCtx, cacheWire := a.options.CacheWire.WithAttempt(attemptCtx, a.options.Logger, trace.ID, trace.Attempt, string(modelruntime.UsagePurposeFromContext(ctx)), threadCacheID(state))
-		cacheWire.SetIdentity(state.Provider, request.Model)
+		reasoning := ""
+		if request.Reasoning != nil {
+			reasoning = request.Reasoning.Effort
+		}
+		cacheWire.SetIdentity(state.Provider, request.Model, state.Protocol, reasoning)
 		a.options.Logger.InfoContext(ctx, "model request attempt", "session_run_id", state.RunID, "execution_id", state.ExecutionID, "agent_id", state.AgentID, "request_id", trace.ID, "attempt", attempt, "instructions_hash", trace.Instructions, "tools_hash", trace.Tools, "history_hash", trace.History, "local_changes", trace.Changes)
 		var response *model.ModelResponse
 		var err error

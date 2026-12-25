@@ -223,7 +223,7 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 	if found && cp.Completed {
 		for _, item := range queued {
 			if item.ExecutionID == cp.State.ExecutionID {
-				full, err := c.checkpoints.CheckpointForSession(ctx, sessionID)
+				full, err := agentloop.LoadExecution(ctx, c.checkpoints.Checkpoints, c.checkpoints.CheckpointID(sessionID))
 				if err != nil {
 					return err
 				}

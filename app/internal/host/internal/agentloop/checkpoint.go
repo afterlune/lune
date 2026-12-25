@@ -10,13 +10,18 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
+func (s State) TranscriptCount() int { return s.transcriptBase.Count + len(s.Transcript.Items) }
+
 // A model or tool step always starts from the acknowledged revision.
 // Transcript entries are append-only. Compaction and context insertions
 // explicitly shorten the reusable model prefix.
 func (s *State) markCommitted() {
 	s.prefix = storage.ConversationPrefix{
-		Transcript: storage.HistoryPrefix{Count: len(s.Transcript.Items)},
+		Transcript: storage.HistoryPrefix{Count: s.TranscriptCount()},
 		Context:    storage.HistoryPrefix{Count: len(s.History.Items)},
+	}
+	if len(s.Transcript.Items) == 0 {
+		s.prefix.Transcript = s.transcriptBase
 	}
 }
 
@@ -45,7 +50,7 @@ func writeConversation(ctx context.Context, db storage.ConversationStore, sessio
 		return tail, err
 	}
 	var err error
-	if d.Transcript, err = suffix(&s.Transcript, d.Prefix.Transcript.Count); err != nil {
+	if d.Transcript, err = suffix(&s.Transcript, d.Prefix.Transcript.Count-s.transcriptBase.Count); err != nil {
 		return err
 	}
 	if d.Context, err = suffix(&s.History, d.Prefix.Context.Count); err != nil {
@@ -59,4 +64,39 @@ func writeConversation(ctx context.Context, db storage.ConversationStore, sessio
 		return err
 	}
 	return db.SaveConversationCheckpoint(ctx, record, d, reply)
+}
+
+// One reader belongs to one loop drive. Restore runs after the kernel
+// validates the loaded execution ID and revision and before any reply commit.
+type executionReader struct {
+	storage.CheckpointStore
+	db   storage.ConversationStore
+	base storage.HistoryPrefix
+}
+
+func (r *executionReader) LoadCheckpoint(ctx context.Context, id string) (storage.Checkpoint, error) {
+	cp, base, err := r.db.ExecutionCheckpoint(ctx, id)
+	r.base = base
+	return cp, err
+}
+
+func (r *executionReader) restore(s *State) {
+	if r != nil && r.base.Count != 0 {
+		s.transcriptBase = r.base
+		s.Transcript.Items = []model.InputItem{}
+	}
+}
+
+// LoadExecution reads a terminal snapshot for promotion, without loading
+// immutable transcript pages into the loop.
+func LoadExecution(ctx context.Context, store Checkpoints, id string) (Checkpoint, error) {
+	db, ok := store.Store.(storage.ConversationStore)
+	if !ok {
+		return store.Load(ctx, id)
+	}
+	reader := &executionReader{CheckpointStore: store.Store, db: db}
+	store.Store = reader
+	cp, err := store.Load(ctx, id)
+	reader.restore(&cp.State)
+	return cp, err
 }

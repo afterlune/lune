@@ -37,12 +37,18 @@ type Options struct {
 func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Session[State], error) {
 	// Only the batch loaded by Continue can have receipts ahead of its checkpoint.
 	var restoring bool
+	var reader *executionReader
+	if db, ok := store.Store.(storage.ConversationStore); ok && store.Write != nil {
+		reader = &executionReader{CheckpointStore: store.Store, db: db}
+		store.Store = reader
+	}
 	return (lune.Loop[State]{ID: id,
 		Checkpoints: store, Limiter: opts.Limiter, MaxSteps: a.options.Execution.MaxSteps,
 		ModelTimeout: a.options.Execution.ModelTimeout, ToolTimeout: a.options.Execution.ToolTimeout,
 		Delegating: a.delegating, ApplyReply: a.applyReply,
 		Restore: func(s *State) {
 			restoring = s.HasCalls()
+			reader.restore(s)
 			s.markCommitted()
 			s.Execution = a.options.Execution
 			a.options.Logger.Info("agent execution", "execution_id", s.ExecutionID)

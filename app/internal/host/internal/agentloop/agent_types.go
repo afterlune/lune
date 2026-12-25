@@ -150,9 +150,10 @@ type ContextCompactionEvent struct {
 // State is the resumable state for one agent task. Its clone and checkpoint
 // codecs preserve typed and unknown multimodal input items.
 type State struct {
-	prefix       storage.ConversationPrefix
-	ModelFailure *model.Failure `json:"model_failure,omitempty"`
-	RunID        string         `json:"run_id,omitempty"`
+	prefix         storage.ConversationPrefix
+	transcriptBase storage.HistoryPrefix
+	ModelFailure   *model.Failure `json:"model_failure,omitempty"`
+	RunID          string         `json:"run_id,omitempty"`
 	// InvocationScope follows copied receipts when a paused turn is forked.
 	InvocationScope          string              `json:"invocation_scope"`
 	ExecutionID              string              `json:"execution_id,omitempty"`

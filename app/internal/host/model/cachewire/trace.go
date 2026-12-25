@@ -161,24 +161,25 @@ func (h *History) swap(snapshot cacheWireSnapshot) (cacheWireSnapshot, bool) {
 type cacheWireTraceKey struct{}
 
 type Attempt struct {
-	logger   *slog.Logger
-	task     *Task
-	id       string
-	number   int
-	purpose  string
-	thread   string
-	provider string
-	model    string
-	items    int
-	seen     bool
+	logger                               *slog.Logger
+	task                                 *Task
+	id                                   string
+	number                               int
+	purpose                              string
+	thread                               string
+	provider, model, protocol, reasoning string
+	items                                int
+	seen                                 bool
 }
 
 // SetIdentity records which provider and model produced this attempt so the
 // usage line names them.
-func (a *Attempt) SetIdentity(provider, model string) {
+func (a *Attempt) SetIdentity(provider, model, protocol, reasoning string) {
 	if a == nil {
 		return
 	}
+	a.protocol = protocol
+	a.reasoning = reasoning
 	a.provider = provider
 	a.model = model
 }
@@ -244,7 +245,7 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 		return
 	}
 	snapshot := cacheWireSnapshot{
-		thread: sha256.Sum256([]byte(thread + "\x00" + attempt.purpose + "\x00" + attempt.provider + "\x00" + attempt.model)),
+		thread: sha256.Sum256([]byte(thread + "\x00" + attempt.purpose + "\x00" + attempt.provider + "\x00" + attempt.model + "\x00" + attempt.protocol + "\x00" + attempt.reasoning)),
 		fields: make(map[string]cacheDigest, len(cacheWireFields)+len(cacheWireHeaders)),
 	}
 	for _, field := range cacheWireFields {
@@ -269,7 +270,7 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 	}
 	previous, compared := attempt.task.history.swap(snapshot)
 	var changes []string
-	common := 0
+	common, commonBytes := 0, 0
 	if compared {
 		for _, fields := range [][]string{cacheWireFields, cacheWireHeaders} {
 			for _, field := range fields {
@@ -280,13 +281,24 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 		}
 		for common < min(len(previous.input), len(snapshot.input)) &&
 			previous.input[common] == snapshot.input[common] {
+			commonBytes += len(items[common])
 			common++
+		}
+	}
+	// Equal item bytes are only a local reuse candidate. A changed
+	// declaration can invalidate the entire prefix. Per-request IDs do not.
+	reusable := commonBytes
+	for _, field := range changes {
+		if field != "x-client-request-id" {
+			reusable = 0
+			break
 		}
 	}
 	attempt.seen = true
 	attempt.logger.InfoContext(ctx, "model cache wire request",
 		"request_id", attempt.id, "attempt", attempt.number,
-		"purpose", attempt.purpose,
+		"purpose", attempt.purpose, "provider", attempt.provider, "model", attempt.model, "protocol", attempt.protocol, "reasoning", attempt.reasoning,
+		"candidate_input_bytes", reusable,
 		"compared", compared, "changed", changes, "input_items", snapshot.count,
 		"previous_input_items", previous.count, "common_input_items", common,
 		"turn_state", shortDigest(snapshot.fields["x-codex-turn-state"]),
@@ -310,7 +322,7 @@ func (a *Attempt) LogUsage(ctx context.Context, response *model.ModelResponse) {
 	}
 	a.logger.InfoContext(ctx, "model cache wire usage",
 		"request_id", a.id, "attempt", a.number, "purpose", a.purpose,
-		"provider", a.provider, "model", a.model,
+		"provider", a.provider, "model", a.model, "protocol", a.protocol, "reasoning", a.reasoning,
 		"input_tokens", usage.InputTokens, "cached_tokens", usage.InputTokensDetails.CachedTokens,
 		"cache_write_tokens", usage.InputTokensDetails.CacheWriteTokens,
 		"cache_creation_tokens", usage.InputTokensDetails.CacheCreationTokens,
@@ -353,7 +365,7 @@ func ObserveTransportHeaders(ctx context.Context, transport string, continued bo
 	}
 	attrs := []slog.Attr{
 		slog.String("request_id", attempt.id), slog.Int("attempt", attempt.number),
-		slog.String("transport", transport), slog.Bool("continued", continued), slog.Int("sent_bytes", bytes),
+		slog.String("protocol", attempt.protocol), slog.String("purpose", attempt.purpose), slog.String("model", attempt.model), slog.String("provider", attempt.provider), slog.String("reasoning", attempt.reasoning), slog.String("transport", transport), slog.Bool("continued", continued), slog.Int("sent_bytes", bytes),
 		slog.String("turn_state", shortDigest(sha256.Sum256([]byte(turnState)))),
 	}
 	if items >= 0 {

@@ -75,6 +75,14 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 	load := c.getSession
 	if request.Resume {
 		load = c.sessionHeader
+	} else if db, ok := c.sessions.(storage.ConversationStore); ok {
+		load = func(ctx context.Context, id string) (Session, error) {
+			sn, err := db.ExecutionSession(ctx, id, c.workspace)
+			if err != nil {
+				return Session{}, err
+			}
+			return c.decodeSession(ctx, *sn)
+		}
 	}
 	saved, err := load(ctx, sessionID)
 	if err != nil {
@@ -163,6 +171,20 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 	setup, err := snap.bindTask(saved, settings, profile, taskOptions, request.Resume)
 	if err != nil {
 		return taskRunSetup{}, err
+	}
+	if !request.Resume && saved.prefix.Transcript.Count != 0 && setup.transcript == nil && setup.modelContext == nil {
+		// A provider switch with no portable summary needs the display history.
+		full, err := c.getSession(ctx, sessionID)
+		if err != nil {
+			return taskRunSetup{}, err
+		}
+		if !full.UpdatedAt.Equal(saved.UpdatedAt) {
+			return taskRunSetup{}, storage.ErrCheckpointConflict
+		}
+		setup, err = snap.bindTask(full, settings, profile, taskOptions, false)
+		if err != nil {
+			return taskRunSetup{}, err
+		}
 	}
 	if request.Resume {
 		setup.resume = &prior

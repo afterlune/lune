@@ -70,7 +70,7 @@ func pausedConversation(t testing.TB, n int) (*Core, *countedReads, string, func
 		t.Fatalf("pause: %v", err)
 	}
 	must(c.Close(context.Background()))
-	if reads.session.Load() != 1 || reads.checkpoint.Load() != 0 {
+	if reads.session.Load() != 0 || reads.checkpoint.Load() != 0 {
 		t.Fatalf("new turn full reads: sessions=%d checkpoints=%d", reads.session.Load(), reads.checkpoint.Load())
 	}
 	reads.session.Store(0)
@@ -113,9 +113,23 @@ func TestRecoveryReads(t *testing.T) {
 	c, s, id, close := pausedConversation(t, 1000)
 	defer close()
 	recoverConversation(t, c, s, id)
-	if s.session.Load() != 0 || s.checkpoint.Load() != 1 {
+	if s.session.Load() != 0 || s.checkpoint.Load() != 0 {
 		t.Fatalf("resume full reads: sessions=%d checkpoints=%d", s.session.Load(), s.checkpoint.Load())
 	}
+	saved, err := c.getSession(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := modelruntime.NewResponseInput(saved.History)
+	if err != nil || len(history.Items) < 1004 || len(saved.Origins) < 4 || saved.Origins[0].Start != 1000 || saved.Origins[len(saved.Origins)-1].Start != len(history.Items)-1 {
+		t.Fatalf("lost transcript or origin offsets: %v %v", err, saved.Origins)
+	}
+	for i := range 1000 {
+		if got := history.Items[i].(model.InputMessage); *got.Content.Text != fmt.Sprintf("message %d", i) {
+			t.Fatal("changed transcript", i)
+		}
+	}
+
 }
 
 func BenchmarkTurnRecovery(b *testing.B) {

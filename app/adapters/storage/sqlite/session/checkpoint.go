@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -136,4 +137,27 @@ func insertCheckpoint(ctx context.Context, tx *sql.Tx, cp storage.Checkpoint) er
 
 func insertPackedCheckpoint(ctx context.Context, tx *sql.Tx, cp storage.Checkpoint) error {
 	return checkChanged(tx.ExecContext(ctx, "INSERT INTO execution_checkpoints(run_id,execution_id,revision,payload) VALUES(?,?,1,?) ON CONFLICT DO NOTHING", cp.RunID, cp.ExecutionID, []byte(cp.Payload)))
+}
+
+func (s *Store) ExecutionCheckpoint(ctx context.Context, id string) (storage.Checkpoint, storage.HistoryPrefix, error) {
+	var prefix storage.ConversationPrefix
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return storage.Checkpoint{}, prefix.Transcript, err
+	}
+	defer tx.Rollback()
+	cp, err := readCheckpoint(ctx, tx, id)
+	if err != nil {
+		return cp, prefix.Transcript, err
+	}
+	var envelope struct{ State json.RawMessage }
+	if err = json.Unmarshal(cp.Payload, &envelope); err != nil {
+		return cp, prefix.Transcript, err
+	}
+	state, err := checkpointHistory(id).execution(ctx, tx, envelope.State, &prefix)
+	if err != nil {
+		return cp, prefix.Transcript, err
+	}
+	cp.Payload, err = replaceFields(cp.Payload, map[string]json.RawMessage{"State": state})
+	return cp, prefix.Transcript, err
 }

@@ -214,12 +214,17 @@ func writeTail(ctx context.Context, tx *sql.Tx, key string, items []json.RawMess
 }
 
 func readPages(ctx context.Context, tx *sql.Tx, source pageSource, start int, ref *storage.HistoryPrefix) (json.RawMessage, []storage.Origin, error) {
-	const selectPages = `SELECT p.start,p.end_pos,b.body,p.origins,p.digest FROM history_pages p JOIN history_blocks b ON b.id=p.block WHERE p.owner=? AND p.start>=?`
+	const selectPages = `SELECT p.start,p.end_pos,b.body,p.origins,p.digest,p.parent FROM history_pages p JOIN history_blocks b ON b.id=p.block WHERE p.owner=? AND p.start>=?`
 	query, args := selectPages, []any{source.owner, start}
 	if start < source.cut {
 		query += " UNION ALL " + selectPages + " AND p.start<?"
 		args = append(args, source.base, start, source.cut)
 	}
+	boundary, err := source.boundary(ctx, tx, start)
+	if err != nil {
+		return nil, nil, err
+	}
+	previous := boundary.digest
 	rows, err := tx.QueryContext(ctx, query+" ORDER BY 1", args...)
 	if err != nil {
 		return nil, nil, err
@@ -229,13 +234,18 @@ func readPages(ctx context.Context, tx *sql.Tx, source pageSource, start int, re
 	var origins []storage.Origin
 	for rows.Next() {
 		var offset, end int
-		var body, raw, digest []byte
-		if err = rows.Scan(&offset, &end, &body, &raw, &digest); err != nil {
+		var body, raw, digest, parent []byte
+		if err = rows.Scan(&offset, &end, &body, &raw, &digest, &parent); err != nil {
 			return nil, nil, err
 		}
 		if offset != start {
 			return nil, nil, fmt.Errorf("history gap at %d", start)
 		}
+		block := sha256.Sum256(body)
+		if end <= start || end > start+pageItems || !bytes.Equal(parent, previous) || !bytes.Equal(pageDigest(parent, block[:], raw), digest) {
+			return nil, nil, storage.ErrCheckpointConflict
+		}
+		previous = digest
 		if data.Len() == 0 {
 			data.WriteByte('[')
 		} else {
@@ -378,4 +388,59 @@ func transformCheckpoint(ctx context.Context, tx *sql.Tx, cp *storage.Checkpoint
 	}
 	cp.Payload, err = replaceFields(cp.Payload, map[string]json.RawMessage{"State": state})
 	return err
+}
+
+// execution reads the model stream and only the end of the transcript.
+// Inline histories and sessions with no separate context use a full read.
+func (o historyOwner) execution(ctx context.Context, tx *sql.Tx, raw []byte, base *storage.ConversationPrefix) ([]byte, error) {
+	fallback := func() ([]byte, error) {
+		if o.transcript == storage.FieldHistory {
+			return o.expand(ctx, tx, raw, base)
+		}
+		return o.unpack(ctx, tx, raw)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if string(fields[o.transcript]) != "[]" || string(fields[o.context]) != "[]" {
+		return fallback()
+	}
+	model, err := resolvePages(ctx, tx, "m:"+o.key)
+	if err != nil {
+		return nil, err
+	}
+	data, _, err := readPages(ctx, tx, model, 0, &base.Context)
+	if err != nil {
+		return nil, err
+	}
+	if data == nil {
+		return fallback()
+	}
+	source, err := resolvePages(ctx, tx, "t:"+o.key)
+	if err != nil {
+		return nil, err
+	}
+	var start int
+	var parent, block, origins []byte
+	ref := &base.Transcript
+	err = tx.QueryRowContext(ctx, "SELECT start,end_pos,parent,block,origins,digest FROM history_pages WHERE owner=? ORDER BY start DESC LIMIT 1", source.owner).Scan(&start, &ref.Count, &parent, &block, &origins, &ref.Digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fallback()
+	}
+	if err != nil {
+		return nil, err
+	}
+	prev, err := source.boundary(ctx, tx, start)
+	if err != nil {
+		return nil, err
+	}
+	if start%pageItems != 0 || start >= ref.Count || ref.Count > start+pageItems || !bytes.Equal(prev.digest, parent) || !bytes.Equal(pageDigest(parent, block, origins), ref.Digest) {
+		return nil, storage.ErrCheckpointConflict
+	}
+	transcript := json.RawMessage("[]")
+	if o.transcript == storage.FieldHistory {
+		transcript = json.RawMessage("null")
+	}
+	return replaceFields(raw, map[string]json.RawMessage{o.transcript: transcript, o.context: data})
 }

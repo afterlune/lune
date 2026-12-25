@@ -102,7 +102,7 @@ func (taskRuntime *turnContext) outcome(ctx context.Context, response *model.Res
 		outcome.extensions = final.Extensions
 		outcome.Origins = final.Origins
 	}
-	if status == TaskPaused || taskRuntime.resume != nil {
+	if status == TaskPaused || taskRuntime.resume != nil || taskRuntime.taskOptions.Prefix.Transcript.Count != 0 && taskRuntime.SessionHistory() == nil {
 		// Only a final checkpoint may replace committed history on resume.
 		return outcome
 	}
@@ -135,10 +135,13 @@ func (r checkpointReader) completedOutcome(session string, state agentloop.State
 	}
 	var ref *storage.CheckpointRef
 	var history, modelContext json.RawMessage
-	if _, ok := r.Store.(storage.ConversationStore); ok && revision > 0 && len(state.Transcript.Items) > 0 && len(state.History.Items) > 0 {
+	if _, ok := r.Store.(storage.ConversationStore); ok && revision > 0 && state.TranscriptCount() > 0 && len(state.History.Items) > 0 {
 		ref = &storage.CheckpointRef{SessionID: session, RunID: state.RunID, ExecutionID: state.ExecutionID, Revision: revision}
 		state.Origins = nil
 	} else {
+		if state.TranscriptCount() != len(state.Transcript.Items) {
+			return runOutcome{}, storage.ErrCheckpointConflict
+		}
 		transcript := state.Transcript
 		if transcript.Items == nil && transcript.Text == nil {
 			transcript = state.History

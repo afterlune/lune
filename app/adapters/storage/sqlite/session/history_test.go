@@ -157,3 +157,26 @@ func TestTaskHeadersIgnoreConversationBodies(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestExecutionReadChecksBothStreams(t *testing.T) {
+	for _, stream := range []string{"t", "m"} {
+		t.Run(stream, func(t *testing.T) {
+			s, _ := openTestStore(t)
+			ctx := t.Context()
+			data := json.RawMessage(`{"history":[1,2,3],"model_context":[3]}`)
+			if err := s.Create(ctx, Snapshot{ID: "s", Workspace: "w", Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			sn, err := s.ExecutionSession(ctx, "s", "w")
+			if err != nil || sn.Prefix.Transcript.Count != 3 || sn.Prefix.Context.Count != 1 || bytes.Contains(sn.Data, []byte("[1,2,3]")) {
+				t.Fatal("incorrect partial read", err)
+			}
+			if _, err := s.db.Exec("UPDATE history_pages SET digest=zeroblob(32) WHERE owner=?", stream+":s:s"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.ExecutionSession(ctx, "s", "w"); !errors.Is(err, storage.ErrCheckpointConflict) {
+				t.Fatal("bad digest accepted", err)
+			}
+		})
+	}
+}

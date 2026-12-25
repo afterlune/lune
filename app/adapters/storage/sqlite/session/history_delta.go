@@ -103,7 +103,7 @@ func writeSuffix(ctx context.Context, tx *sql.Tx, key, session string, prefix st
 		if err != nil {
 			return err
 		}
-		if keep > count || initial && (count != keep || !bytes.Equal(digest, prefix.Digest)) {
+		if keep > count || (initial || len(prefix.Digest) > 0) && (count != keep || !bytes.Equal(digest, prefix.Digest)) {
 			return storage.ErrCheckpointConflict
 		}
 		if !initial && count == keep && len(items) == 0 && len(origins) == 0 {
@@ -120,10 +120,14 @@ func writeSuffix(ctx context.Context, tx *sql.Tx, key, session string, prefix st
 		return err
 	}
 	if keep > start {
-		var body, spans []byte
-		err = tx.QueryRowContext(ctx, `SELECT b.body,p.origins FROM history_pages p JOIN history_blocks b ON p.block=b.id WHERE p.owner=? AND p.start=?`, source.at(start), start).Scan(&body, &spans)
+		var body, spans, digest []byte
+		err = tx.QueryRowContext(ctx, `SELECT b.body,p.origins,p.digest FROM history_pages p JOIN history_blocks b ON p.block=b.id WHERE p.owner=? AND p.start=?`, source.at(start), start).Scan(&body, &spans, &digest)
 		if err != nil {
 			return err
+		}
+		block := sha256.Sum256(body)
+		if !bytes.Equal(pageDigest(prev.digest, block[:], spans), digest) {
+			return storage.ErrCheckpointConflict
 		}
 		var head []json.RawMessage
 		if err = json.Unmarshal(append(append([]byte{'['}, body...), ']'), &head); err != nil {

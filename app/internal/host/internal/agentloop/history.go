@@ -39,8 +39,12 @@ func initialState(history, transcript, input *model.ResponseInput, prefix storag
 		}
 	}
 	transcriptItems = append(transcriptItems, items...)
+	var base storage.HistoryPrefix
+	if transcript == nil {
+		base = prefix.Transcript
+	}
 	return State{
-		prefix: prefix,
+		transcriptBase: base, prefix: prefix,
 		ContextState: ContextState{History: *model.NewResponseInputItems(previous...),
 			Transcript: *model.NewResponseInputItems(transcriptItems...)},
 	}, nil
@@ -94,7 +98,7 @@ func (s *State) recordOrigin(start, count int, input, invocation string) {
 	if count <= 0 {
 		return
 	}
-	origin := storage.Origin{Start: start, Count: count, ExecutionID: s.ExecutionID, InputID: input, InvocationID: invocation}
+	origin := storage.Origin{Start: s.transcriptBase.Count + start, Count: count, ExecutionID: s.ExecutionID, InputID: input, InvocationID: invocation}
 	if input == "" {
 		origin.RequestID = s.LastRequest.ID
 		origin.Attempt = max(1, s.LastRequest.Attempt)

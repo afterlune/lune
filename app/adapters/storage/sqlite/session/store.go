@@ -304,10 +304,16 @@ func (s *Store) Latest(ctx context.Context, workspace string) (*Snapshot, error)
 }
 
 func (s *Store) Get(ctx context.Context, id, workspace string) (*Snapshot, error) {
+	return s.get(ctx, id, workspace, false)
+}
+func (s *Store) ExecutionSession(ctx context.Context, id, workspace string) (*Snapshot, error) {
+	return s.get(ctx, id, workspace, true)
+}
+func (s *Store) get(ctx context.Context, id, workspace string, execution bool) (*Snapshot, error) {
 	if id == "" || workspace == "" {
 		return nil, errors.New("session id and workspace are required")
 	}
-	rows, err := s.query(ctx, `
+	rows, err := s.querySessions(ctx, execution, `
 		SELECT id, workspace, updated_at, data FROM sessions
 		WHERE id = ? AND workspace = ? LIMIT 1
 	`, id, workspace)
@@ -476,6 +482,9 @@ func (s *Store) TaskHeaders(ctx context.Context, workspace string) ([]storage.Ta
 }
 
 func (s *Store) query(ctx context.Context, statement string, args ...any) ([]Snapshot, error) {
+	return s.querySessions(ctx, false, statement, args...)
+}
+func (s *Store) querySessions(ctx context.Context, execution bool, statement string, args ...any) ([]Snapshot, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("session store is not open")
 	}
@@ -507,7 +516,12 @@ func (s *Store) query(ctx context.Context, statement string, args ...any) ([]Sna
 	}
 	for i := range snapshots {
 		v := &snapshots[i]
-		v.Data, err = sessionHistory(v.ID).expand(ctx, tx, v.Data, &v.Prefix)
+		o := sessionHistory(v.ID)
+		if execution {
+			v.Data, err = o.execution(ctx, tx, v.Data, &v.Prefix)
+		} else {
+			v.Data, err = o.expand(ctx, tx, v.Data, &v.Prefix)
+		}
 		if err != nil {
 			return nil, err
 		}
