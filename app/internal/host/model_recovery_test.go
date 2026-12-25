@@ -115,6 +115,21 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 	if delay := time.Until(paused.ModelFailure.RetryNotBefore); delay > 0 {
 		time.Sleep(delay + time.Millisecond)
 	}
+	// The retry signal survives an interrupt before claim. The next
+	// explicit retry must reuse it without submitting a second answer.
+	if err = client.queue.wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	replies := client.replies
+	lost := errors.New("lost acknowledgement")
+	client.replies = lostResumeAck{replies, lost}
+	if _, err = runtime.Recover(ctx); !errors.Is(err, lost) {
+		t.Fatal(err)
+	}
+	client.replies = replies
+	if ok, err := runtime.Interrupt(ctx, result.ExecutionID); err != nil || !ok {
+		t.Fatal("interrupt", err)
+	}
 	completed, err := client.ResumeTask(ctx, saved.ID)
 	if err != nil || completed.Status != TaskCompleted || completed.ExecutionID != result.ExecutionID || completed.ModelFailure != nil {
 		t.Fatalf("completed=%+v error=%v", completed, err)

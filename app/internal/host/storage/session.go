@@ -268,18 +268,27 @@ func (r CheckpointRef) Valid() bool {
 	return r.SessionID != "" && r.RunID != "" && r.ExecutionID != "" && r.Revision > 0
 }
 
-// PausedFork creates a new session, checkpoint, budget and paused turn with
-// the source receipts in one commit, conditional on the source still being paused.
+// PausedFork copies the checkpoint and receipts only while the source is
+// paused. A matching external reply queues the new turn in the same commit.
+// Approvals are never inherited.
 type PausedFork struct {
-	Source                  CheckpointRef
-	Session                 Snapshot
-	Checkpoint              Checkpoint
-	TokenBudget             int64
-	QueueID, ExternalWaitID string
-	Request, Event          json.RawMessage
+	Source                                     CheckpointRef
+	Session                                    Snapshot
+	Checkpoint                                 Checkpoint
+	TokenBudget                                int64
+	QueueID, ExternalWaitID, ExternalWaitOwner string
+	AnsweredEvent                              json.RawMessage
+	Request, Event                             json.RawMessage
+}
+
+func (f PausedFork) AnsweredTurn() QueuedTurn {
+	return QueuedTurn{SessionID: f.Session.ID, QueueID: f.QueueID, ExecutionID: f.Checkpoint.ExecutionID, Request: f.Request, Status: QueuedTurnQueued}
 }
 
 func (f PausedFork) Validate() error {
+	if f.ExternalWaitID != "" && (f.ExternalWaitOwner == "" || !json.Valid(f.AnsweredEvent) || !f.AnsweredTurn().AcceptsApproval()) {
+		return errors.New("invalid external wait fork")
+	}
 	cp := f.Checkpoint
 	if !f.Source.Valid() || f.Session.ID == "" || f.Session.ID == f.Source.SessionID || f.Session.Workspace == "" || !json.Valid(f.Session.Data) ||
 		cp.RunID == "" || cp.RunID == f.Source.RunID || cp.ExecutionID == "" || cp.ExecutionID == f.Source.ExecutionID || cp.Revision != 1 || cp.PreviousExecutionID != "" || !json.Valid(cp.Payload) ||

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
@@ -595,16 +594,14 @@ func testApprovalFork(t *testing.T, consumed bool) {
 			break
 		}
 	}
-	payload, err := json.Marshal(agentloop.ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})
-	if err != nil {
+	// Stop the accepted continuation before the worker can claim it.
+	lost := errors.New("lost acknowledgement")
+	first.replies = lostResumeAck{first.replies, lost}
+	if err := rt.ResolveApprovalDecision(ctx, second.ID, publictool.ApprovalAllowOnce); !errors.Is(err, lost) {
 		t.Fatal(err)
 	}
-	// Simulate stopping after the decision transaction, before the wakeup.
-	inserted, err := first.replies.PutResumeInput(ctx, storage.CheckpointRef{SessionID: saved.ID, RunID: second.RunID, ExecutionID: sub.ExecutionID, Revision: second.Revision}, storage.ResumeInput{
-		RunID: second.RunID, InvocationID: second.InvocationID, CallID: second.CallID, Payload: payload,
-	})
-	if err != nil || !inserted {
-		t.Fatalf("record decision: inserted=%v error=%v", inserted, err)
+	if ok, err := rt.Interrupt(ctx, sub.ExecutionID); err != nil || !ok {
+		t.Fatal("stop before claim", err)
 	}
 	checkFork := func() {
 		t.Helper()
@@ -616,8 +613,8 @@ func testApprovalFork(t *testing.T, consumed bool) {
 		if err != nil || len(forkApprovals) != 1 || forkApprovals[0].ID == second.ID {
 			t.Fatalf("fork must ask separately: %v %v", forkApprovals, err)
 		}
-		if ok, err := first.hasAnsweredApproval(ctx, fork.ID); err != nil || ok {
-			t.Fatalf("fork inherited approval: %t %v", ok, err)
+		if replies, err := first.replies.ResumeInputs(ctx, fork.ID, forkApprovals[0].RunID); err != nil || len(replies) != 0 {
+			t.Fatalf("fork inherited approval: %d %v", len(replies), err)
 		}
 	}
 	checkFork()
@@ -643,6 +640,10 @@ func testApprovalFork(t *testing.T, consumed bool) {
 		}
 		checkFork()
 		return
+	}
+	// An explicit resume can reuse the recorded decision after an interrupt.
+	if _, err = rt.Recover(ctx); !errors.Is(err, lost) {
+		t.Fatal(err)
 	}
 	if err := rt.Close(ctx); err != nil {
 		t.Fatal(err)

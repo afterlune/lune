@@ -175,7 +175,7 @@ func seedPausedFork(t *testing.T, s storage.SessionStore) storage.PausedFork {
 		Source:      storage.CheckpointRef{SessionID: "s", RunID: "run", ExecutionID: "e", Revision: 1},
 		Session:     storage.Snapshot{ID: "fork", Workspace: "ws", Data: []byte("{}")},
 		Checkpoint:  storage.Checkpoint{RunID: "fork-run", ExecutionID: "fork-exec", Revision: 1, Payload: []byte("{}")},
-		TokenBudget: 17, QueueID: "fork-queue", Request: []byte("{}"), Event: turn.Event, ExternalWaitID: "wait",
+		TokenBudget: 17, QueueID: "fork-queue", Request: []byte(`{"resume":true}`), Event: turn.Event, ExternalWaitID: "wait", ExternalWaitOwner: "e", AnsweredEvent: turn.Event,
 	}
 }
 
@@ -211,6 +211,12 @@ func TestPausedForkRollback(t *testing.T) {
 			}
 			if err := s.ForkPausedTask(ctx, f); err != nil {
 				t.Fatalf("retry fork: %v", err)
+			}
+			if row, ok, err := s.QueuedTurnByExecutionID(ctx, "fork", "fork-exec"); err != nil || !ok || row.Status != storage.QueuedTurnQueued {
+				t.Fatalf("answered fork was not queued: %v", err)
+			}
+			if _, ok, err := s.TurnResult(ctx, "fork", "fork-exec"); err != nil || ok {
+				t.Fatalf("unexpected pause receipt: %v", err)
 			}
 			if replies, err := s.ResumeInputs(ctx, "fork", "fork-run"); err != nil || len(replies) != 1 {
 				t.Fatalf("forked replies: %d, %v", len(replies), err)

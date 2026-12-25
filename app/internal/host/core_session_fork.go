@@ -57,9 +57,8 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 }
 
 // ForkPausedTask clones a paused, nonterminal task checkpoint into a sibling
-// session. The fork is created paused; opening its session runtime starts the
-// normal queue drain, which resumes it immediately when the cloned receipts
-// already answer the pending wait.
+// session. The fork stays paused unless it inherits an external answer,
+// in which case it is queued and runs when the runtime opens.
 func (c *Core) ForkPausedTask(ctx context.Context, sessionID string) (Session, error) {
 	if c == nil || ctx == nil || sessionID == "" {
 		return Session{}, errors.New("core, context, and session id are required")
@@ -161,9 +160,11 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	forkedCheckpoint.State = agentloop.RekeyForkState(pending, newRunID, newExecutionID)
 	// An approval may already have moved from the inbox into the checkpoint.
 	// Neither form authorizes a different session.
-	var externalWaitID string
+	var externalWaitID, externalWaitOwner string
+	var answeredEvent json.RawMessage
 	if sourceCheckpoint.Wait == agentloop.ExternalWaitContinuation {
-		externalWaitID = sourceCheckpoint.WaitID()
+		externalWaitID, externalWaitOwner = sourceCheckpoint.WaitID(), sourceCheckpoint.WaitOwner
+		answeredEvent = mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: forkedSession.ID, QueueID: newQueueID, ExecutionID: newExecutionID, Status: TaskQueued})
 	}
 	if sourceCheckpoint.Wait == agentloop.ToolApprovalContinuation || pending.ApprovalDecision != "" {
 		forkedCheckpoint.Wait = agentloop.ToolApprovalContinuation
@@ -192,7 +193,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 	if err := c.queue.store.ForkPausedTask(ctx, storage.PausedFork{
 		Source:  storage.CheckpointRef{SessionID: sessionID, RunID: sourceRunID, ExecutionID: pending.ExecutionID, Revision: sourceCheckpoint.Revision},
 		Session: snapshot, Checkpoint: storage.Checkpoint{RunID: newRunID, ExecutionID: newExecutionID, Revision: forkedCheckpoint.Revision, Payload: payload},
-		TokenBudget: pending.Execution.TokenBudget, QueueID: newQueueID, ExternalWaitID: externalWaitID, Request: requestJSON, Event: mustMarshalEvent(event),
+		TokenBudget: pending.Execution.TokenBudget, QueueID: newQueueID, ExternalWaitID: externalWaitID, ExternalWaitOwner: externalWaitOwner, AnsweredEvent: answeredEvent, Request: requestJSON, Event: mustMarshalEvent(event),
 	}); err != nil {
 		return Session{}, fmt.Errorf("fork paused task: %w", err)
 	}

@@ -88,9 +88,6 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 		}
 		for _, item := range queued {
 			if item.Status == storage.QueuedTurnPaused {
-				if ready, err := c.hasAnsweredApproval(context.Background(), sessionID); err == nil && ready {
-					c.scheduleQueueDrain(sessionID)
-				}
 				return
 			}
 			if item.Status == storage.QueuedTurnActive {
@@ -152,9 +149,6 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			return err
 		}
 		if found {
-			if err := c.enqueueAnsweredApproval(ctx, sessionID); err != nil {
-				return err
-			}
 			queued, listErr := c.queue.store.QueuedTurns(ctx, sessionID)
 			if listErr != nil {
 				return listErr

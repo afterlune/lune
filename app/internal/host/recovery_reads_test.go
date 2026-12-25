@@ -141,12 +141,12 @@ func BenchmarkTurnRecovery(b *testing.B) {
 
 // Simulate losing the response to COMMIT before the owner schedules a drain.
 type lostResumeAck struct {
-	storage.SessionStore
+	storage.ResumeStore
 	err error
 }
 
 func (s lostResumeAck) AdmitResume(ctx context.Context, a storage.ResumeAdmission) (storage.QueuedTurn, error) {
-	q, err := s.SessionStore.AdmitResume(ctx, a)
+	q, err := s.ResumeStore.AdmitResume(ctx, a)
 	if err == nil {
 		err = s.err
 	}
@@ -154,6 +154,12 @@ func (s lostResumeAck) AdmitResume(ctx context.Context, a storage.ResumeAdmissio
 }
 
 func TestResumeLimitSurvivesLostAcknowledgement(t *testing.T) {
+	for _, stage := range []string{"queued", "claimed", "stopped"} {
+		t.Run(stage, func(t *testing.T) { checkLostResume(t, stage) })
+	}
+}
+
+func checkLostResume(t *testing.T, stage string) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	provider := &scriptedHostProvider{responses: []*model.ModelResponse{
@@ -173,11 +179,11 @@ func TestResumeLimitSurvivesLostAcknowledgement(t *testing.T) {
 		db, err := sqlite.Open(ctx, cfg.StateDir, sqlite.Options{})
 		must(err)
 		cfg.SessionStore, cfg.LeaseGuard = db.Session(), db
-		if lose {
-			cfg.SessionStore = lostResumeAck{cfg.SessionStore, lost}
-		}
 		c, err := newTestCore(cfg)
 		must(err)
+		if lose {
+			c.replies = lostResumeAck{c.replies, lost}
+		}
 		return c, func() { must(c.Close(context.Background())); must(db.Close()) }
 	}
 	c, closeCore := open(false)
@@ -203,7 +209,7 @@ func TestResumeLimitSurvivesLostAcknowledgement(t *testing.T) {
 	closeCore()
 
 	c, closeCore = open(false)
-	defer closeCore()
+
 	q, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, saved.ID, sub.ExecutionID)
 	if err != nil || !found || q.Status != storage.QueuedTurnQueued {
 		t.Fatal(q.Status, err)
@@ -212,9 +218,36 @@ func TestResumeLimitSurvivesLostAcknowledgement(t *testing.T) {
 	if err != nil || !stored.Resume || stored.PermissionLimit != string(PermissionReadOnly) {
 		t.Fatal("lost resume permission", err)
 	}
+	switch stage {
+	case "claimed":
+		_, ok, err := c.queue.store.ClaimNextQueuedTurn(ctx, saved.ID)
+		if err != nil || !ok {
+			t.Fatal("claim", err)
+		}
+	case "stopped":
+		rt, err = c.openSessionRuntime(ctx, saved.ID, openForResume)
+		must(err)
+		ok, err := rt.Interrupt(ctx, sub.ExecutionID)
+		if err != nil || !ok {
+			t.Fatal("interrupt", err)
+		}
+		must(rt.Close(ctx))
+	}
+	closeCore()
+	c, closeCore = open(false)
+	defer closeCore()
 	rt, err = c.OpenSessionRuntime(ctx, saved.ID)
 	must(err)
 	defer rt.Close(context.Background())
+	if stage == "stopped" {
+		must(c.queue.wait(ctx))
+		current, ok, err := c.queue.store.QueuedTurnByExecutionID(ctx, saved.ID, sub.ExecutionID)
+		if err != nil || !ok || current.Status != storage.QueuedTurnPaused || waitPendingPause(t, rt, sub.ExecutionID).ID != first.ID {
+			t.Fatal("reopen ignored interrupt", err)
+		}
+		_, err = rt.RecoverWithPermissionLimit(ctx, PermissionFullAccess)
+		must(err)
+	}
 	res, err = rt.WaitTurn(ctx, sub.ExecutionID)
 	if err != nil || res.Status != TaskPaused {
 		t.Fatal(res.Status, err)

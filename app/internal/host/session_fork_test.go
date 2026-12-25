@@ -127,6 +127,23 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// An answered fork is already queued. Discard must never race an
+		// accepted continuation, so explicitly stop it before discarding.
+		if ok, err := client.discardPaused(ctx, fork.ID); ok || !errors.Is(err, ErrSessionBusy) {
+			t.Fatalf("discarded queued fork: %t %v", ok, err)
+		}
+		rt, err := client.openSessionRuntime(ctx, fork.ID, openForResume)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rt.Close(context.Background())
+		state, err := rt.State(ctx)
+		if err != nil || state.Task.Status != TaskQueued {
+			t.Fatal(state.Task.Status, err)
+		}
+		if ok, err := rt.Interrupt(ctx, state.Task.ExecutionID); err != nil || !ok {
+			t.Fatal("stop answered fork", err)
+		}
 		if ok, err := client.discardPaused(ctx, fork.ID); err != nil || !ok {
 			t.Fatalf("discard fork: %v", err)
 		}
@@ -187,20 +204,9 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline = time.Now().Add(5 * time.Second)
-	var forkResult TaskResult
-	for {
-		forkResult, err = forkRuntime.WaitTurn(ctx, forkExecutionID)
-		if err != nil {
-			t.Fatalf("wait for auto-resumed fork: %v", err)
-		}
-		if forkResult.Status == TaskCompleted {
-			break
-		}
-		if forkResult.Status != TaskPaused || time.Now().After(deadline) {
-			t.Fatalf("fork result = %#v, want completion after auto-resume", forkResult)
-		}
-		time.Sleep(time.Millisecond)
+	forkResult, err := forkRuntime.WaitTurn(ctx, forkExecutionID)
+	if err != nil || forkResult.Status != TaskCompleted {
+		t.Fatalf("fork result = %s, error=%v", forkResult.Status, err)
 	}
 	if _, err := sourceRuntime.Recover(ctx); err != nil {
 		t.Fatalf("recover source: %v", err)

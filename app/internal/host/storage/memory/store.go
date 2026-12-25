@@ -502,17 +502,14 @@ func (s *SessionStore) ForkPausedTask(ctx context.Context, f storage.PausedFork)
 	for _, inv := range copiedInv {
 		s.invocations[invocationKey{inv.RunID, inv.InvocationID}] = inv
 	}
-	var copiedResume []*resumeEntry
-	for k, e := range s.resume {
-		if externalWaitID != "" && k.sessionID == sourceSessionID && k.runID == sourceRunID && k.callID == externalWaitID && !e.consumed {
-			cp := *e
-			cp.input.RunID = forkRunID
-			cp.input.Payload = cloneBytes(e.input.Payload)
-			copiedResume = append(copiedResume, &cp)
-		}
-	}
-	for _, e := range copiedResume {
-		s.resume[resumeKey{forkSessionID, forkRunID, e.input.InvocationID, e.input.CallID}] = e
+	key := resumeKey{sourceSessionID, sourceRunID, f.ExternalWaitOwner, externalWaitID}
+	if e := s.resume[key]; externalWaitID != "" && e != nil && !e.consumed {
+		reply := *e
+		reply.input.SessionID, reply.input.RunID = forkSessionID, forkRunID
+		reply.input.Payload = cloneBytes(e.input.Payload)
+		s.resume[resumeKey{forkSessionID, forkRunID, f.ExternalWaitOwner, externalWaitID}] = &reply
+		s.enqueueLocked(f.AnsweredTurn(), f.AnsweredEvent)
+		return nil
 	}
 	var modelFailure json.RawMessage
 	var budgetReason string

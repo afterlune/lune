@@ -49,14 +49,27 @@ func (s *Store) ForkPausedTask(ctx context.Context, f storage.PausedFork) error 
 		forkRunID, forkSessionID, forkExecutionID, sourceSessionID, sourceRunID, sourceExecutionID); err != nil {
 		return fmt.Errorf("copy forked task tool receipts: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO resume_inputs(
-		session_id, run_id, invocation_id, call_id, payload, digest, consumed, created_at
-	) SELECT ?, ?, invocation_id, call_id, payload, digest, consumed, created_at
-		FROM resume_inputs WHERE session_id = ? AND run_id = ? AND call_id = ? AND consumed = 0`,
-		forkSessionID, forkRunID, sourceSessionID, sourceRunID, externalWaitID); err != nil {
-		return fmt.Errorf("copy forked task continuation receipts: %w", err)
+	if externalWaitID != "" {
+		copied, err := tx.ExecContext(ctx, `INSERT INTO resume_inputs(
+ session_id, run_id, invocation_id, call_id, payload, digest, consumed, created_at
+ ) SELECT ?, ?, invocation_id, call_id, payload, digest, consumed, created_at
+ FROM resume_inputs WHERE session_id=? AND run_id=? AND invocation_id=? AND call_id=? AND consumed=0`,
+			forkSessionID, forkRunID, sourceSessionID, sourceRunID, f.ExternalWaitOwner, externalWaitID)
+		if err != nil {
+			return fmt.Errorf("copy external reply: %w", err)
+		}
+		n, err := copied.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			turn := f.AnsweredTurn()
+			if _, err = enqueueTurnTx(ctx, tx, &turn, f.AnsweredEvent, time.Now()); err != nil {
+				return err
+			}
+			return tx.Commit()
+		}
 	}
-
 	if _, err := tx.ExecContext(ctx, `INSERT INTO queued_turn_inputs(
 		session_id, queue_id, position, execution_id, request, status, created_at, updated_at
 	) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, forkSessionID, forkQueueID, 0, forkExecutionID, []byte(request), QueuedTurnPaused, now, now); err != nil {

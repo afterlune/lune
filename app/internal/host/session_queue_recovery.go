@@ -134,7 +134,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	admission := storage.ResumeAdmission{Workspace: c.workspace, Wait: cp.Wait, Expected: storage.CheckpointRef{SessionID: sessionID, RunID: pending.RunID, ExecutionID: pending.ExecutionID, Revision: cp.Revision}}
+	var admission storage.ResumeAdmission
 	request := storedTurnRequest{Input: json.RawMessage("null")}
 	queueID := old.QueueID
 	if found {
@@ -163,20 +163,26 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 			return TurnSubmission{}, nil, err
 		}
 	} else if recovery, ok := checkpointModelRecovery(cp); ok {
-		admission.Reply = &storage.ResumeInput{RunID: pending.RunID, InvocationID: recovery.InvocationID, CallID: recovery.CallID, Payload: json.RawMessage(`""`)}
+		// An interrupted retry may still have its unconsumed signal.
+		existing, err := c.pendingReply(ctx, sessionID, &cp)
+		if err != nil {
+			return TurnSubmission{}, nil, err
+		}
+		if existing == nil {
+			admission.Reply = &storage.ResumeInput{RunID: pending.RunID, InvocationID: recovery.InvocationID, CallID: recovery.CallID, Payload: json.RawMessage(`""`)}
+		}
 	}
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
 	admission.Turn = storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Request: encoded, Status: storage.QueuedTurnQueued}
-	admission.Event = mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Status: TaskQueued})
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, errCoreClosed
 	}
-	item, err := c.replies.AdmitResume(ctx, admission)
+	item, err := c.storeResume(ctx, cp, admission)
 	if err != nil {
 		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
@@ -192,44 +198,13 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	return TurnSubmission{Status: SubmissionAccepted, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Position: item.Position}, waiter, nil
 }
 
-// hasAnsweredApproval matches durable answers to the current waiting invocation.
-// Inputs for completed or superseded waits cannot wake a session.
-func (c *Core) hasAnsweredApproval(ctx context.Context, sessionID string) (bool, error) {
-	answers, err := c.replies.ResumeInputs(ctx, sessionID, c.checkpoints.CheckpointID(sessionID))
-	if err != nil || len(answers) == 0 {
-		return false, err
-	}
-	cp, found, err := c.checkpoints.pendingSummary(ctx, sessionID)
-	if err != nil || !found || (cp.Wait != agentloop.ToolApprovalContinuation && cp.Wait != agentloop.ExternalWaitContinuation) {
-		return false, err
-	}
-	for _, answer := range answers {
-		if answer.InvocationID == cp.WaitOwner && answer.CallID == cp.WaitID() {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (c *Core) enqueueAnsweredApproval(ctx context.Context, sessionID string) error {
-	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
-	if lockErr != nil {
-		return lockErr
-	}
-	defer leave()
-	ready, err := c.hasAnsweredApproval(ctx, sessionID)
-	if err != nil || !ready {
-		return err
-	}
-	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	if len(queued) == 0 || queued[0].Status != storage.QueuedTurnPaused {
-		return nil
-	}
-	_, _, err = c.recoverSessionLocked(ctx, sessionID, recoveryOptions{})
-	return err
+func (c *Core) storeResume(ctx context.Context, cp checkpointSummary, a storage.ResumeAdmission) (storage.QueuedTurn, error) {
+	q := a.Turn
+	a.Workspace = c.workspace
+	a.Wait = cp.Wait
+	a.Expected = storage.CheckpointRef{SessionID: q.SessionID, RunID: cp.State.RunID, ExecutionID: cp.State.ExecutionID, Revision: cp.Revision}
+	a.Event = mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: q.SessionID, QueueID: q.QueueID, ExecutionID: q.ExecutionID, Status: TaskQueued})
+	return c.replies.AdmitResume(ctx, a)
 }
 
 func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, committed func(storage.QueuedTurn, runOutcome)) error {
@@ -298,6 +273,22 @@ func (c *Core) reconcileQueuedTurns(ctx context.Context, sessionID string, commi
 		}
 		if cp.State.ExecutionID != item.ExecutionID {
 			return storage.ErrCheckpointConflict
+		}
+		// A reply and its queue row commit together. Only an abandoned
+		// claim can need a wakeup. A paused row may have been explicitly
+		// stopped after admission, even if the reply is still unconsumed.
+		reply, err := c.pendingReply(ctx, sessionID, &cp)
+		if err != nil {
+			return err
+		}
+		if reply != nil {
+			next := item
+			next.Status = storage.QueuedTurnQueued
+			if _, err = c.storeResume(ctx, cp, storage.ResumeAdmission{Previous: &item, Turn: next}); err != nil {
+				return err
+			}
+			c.notifyEventHub(sessionID)
+			continue
 		}
 		var approvals []ApprovalRequest
 		for _, approval := range checkpointApprovals(cp) {
