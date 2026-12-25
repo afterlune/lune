@@ -79,6 +79,14 @@ func (o historyOwner) pack(ctx context.Context, tx *sql.Tx, raw []byte) ([]byte,
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
 	}
+	changes, err := o.packFields(ctx, tx, fields)
+	if err != nil {
+		return nil, err
+	}
+	return replaceFields(raw, changes)
+}
+
+func (o historyOwner) packFields(ctx context.Context, tx *sql.Tx, fields map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	var origins []storage.Origin
 	if b := fields[o.origins]; len(b) > 0 {
 		if err := json.Unmarshal(b, &origins); err != nil {
@@ -110,10 +118,35 @@ func (o historyOwner) pack(ctx context.Context, tx *sql.Tx, raw []byte) ([]byte,
 			}
 		}
 	}
-	return replaceFields(raw, changes)
+	return changes, nil
 }
 
 func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMessage, spans []storage.Origin) error {
+	// Read the small manifest once. Unchanged pages require no write or
+	// message decoding, including turns that span many full pages.
+	type page struct {
+		digest   []byte
+		lastUser int
+	}
+	pages := map[int]page{}
+	if len(items) > 0 {
+		rows, err := tx.QueryContext(ctx, "SELECT start,digest,last_user FROM history_pages WHERE owner=?", key)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var start int
+			var p page
+			if err := rows.Scan(&start, &p.digest, &p.lastUser); err != nil {
+				rows.Close()
+				return err
+			}
+			pages[start] = p
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
 	previous := make([]byte, sha256.Size)
 	lastUser := -1
 	var lastOrigin storage.Origin
@@ -133,6 +166,15 @@ func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMes
 		if err != nil {
 			return err
 		}
+		body := joinItems(items[start:end])
+		block := sha256.Sum256(body)
+		digest := pageDigest(previous, block[:], origins)
+		old, exists := pages[start]
+		if exists && bytes.Equal(old.digest, digest) {
+			previous = digest
+			lastUser = old.lastUser
+			continue
+		}
 		for i := end - 1; i >= start && key[0] == 't'; i-- {
 			var msg struct{ Type, Role string }
 			if json.Unmarshal(items[i], &msg) == nil && msg.Type == "message" && msg.Role == "user" {
@@ -140,30 +182,20 @@ func writePages(ctx context.Context, tx *sql.Tx, key string, items []json.RawMes
 				break
 			}
 		}
-		body := joinItems(items[start:end])
-		block := sha256.Sum256(body)
-		digest := pageDigest(previous, block[:], origins)
-		var old []byte
-		err = tx.QueryRowContext(ctx, "SELECT digest FROM history_pages WHERE owner=? AND start=?", key, start).Scan(&old)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if exists {
+			if _, err = tx.ExecContext(ctx, "DELETE FROM history_pages WHERE owner=? AND start=?", key, start); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO history_blocks(id,body) VALUES(?,?)", block[:], body); err != nil {
 			return err
 		}
-		if !bytes.Equal(old, digest) {
-			if len(old) > 0 {
-				if _, err = tx.ExecContext(ctx, "DELETE FROM history_pages WHERE owner=? AND start=?", key, start); err != nil {
-					return err
-				}
-			}
-			if _, err = tx.ExecContext(ctx, "INSERT OR IGNORE INTO history_blocks(id,body) VALUES(?,?)", block[:], body); err != nil {
-				return err
-			}
-			last, err := json.Marshal(lastOrigin)
-			if err != nil {
-				return err
-			}
-			if _, err = tx.ExecContext(ctx, "INSERT INTO history_pages(owner,start,end_pos,block,origins,parent,digest,last_user,last_origin) VALUES(?,?,?,?,?,?,?,?,?)", key, start, end, block[:], origins, previous, digest, lastUser, last); err != nil {
-				return err
-			}
+		last, err := json.Marshal(lastOrigin)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO history_pages(owner,start,end_pos,block,origins,parent,digest,last_user,last_origin) VALUES(?,?,?,?,?,?,?,?,?)", key, start, end, block[:], origins, previous, digest, lastUser, last); err != nil {
+			return err
 		}
 		previous = digest
 	}
@@ -242,22 +274,30 @@ func (o historyOwner) unpack(ctx context.Context, tx *sql.Tx, raw []byte) ([]byt
 func packConversation(ctx context.Context, tx *sql.Tx, id string, history, origins, modelContext []byte) ([]byte, []byte, []byte, error) {
 	o := sessionHistory(id)
 	var fields = map[string]json.RawMessage{o.transcript: history, o.origins: origins, o.context: modelContext}
-	b, err := json.Marshal(fields)
+	for k, v := range fields {
+		if v == nil {
+			fields[k] = json.RawMessage("null")
+		} else {
+			fields[k] = bytes.TrimSpace(v)
+		}
+	}
+	changes, err := o.packFields(ctx, tx, fields)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	b, err = o.pack(ctx, tx, b)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if err = json.Unmarshal(b, &fields); err != nil {
-		return nil, nil, nil, err
+	for k, v := range changes {
+		fields[k] = v
 	}
 	return fields[o.transcript], fields[o.origins], fields[o.context], nil
 }
 
 func joinItems(items []json.RawMessage) []byte {
 	var b bytes.Buffer
+	size := len(items)
+	for _, item := range items {
+		size += len(item)
+	}
+	b.Grow(size)
 	for i, item := range items {
 		if i > 0 {
 			b.WriteByte(',')

@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/afterlune/lune/app/internal/host/storage"
 	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func TestSharedHistorySurvivesRollbackAndOwnerDeletion(t *testing.T) {
@@ -102,6 +103,11 @@ func TestTimelineResumptionValidatesSessionAndPrefix(t *testing.T) {
 		if read("s", delta.Revision, n).Start != 0 {
 			t.Fatal("rewind accepted future cursor")
 		}
+	}
+	rewound := read("s", "", 1)
+	v, err := s.ReadView(ctx, "s", "w", "run", storage.ViewQuery{Delta: true, Offset: pageItems})
+	if err != nil || v.Timeline == nil || v.Timeline.Revision != rewound.Revision || v.Timeline.Start != 1 {
+		t.Fatalf("missing replacement revision for stale offset: %v", err)
 	}
 	token := read("s", "", len(items)-1).Revision
 	items[0] = json.RawMessage(`{"type":"message","role":"user","content":"changed"}`)

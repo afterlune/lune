@@ -87,7 +87,10 @@ func readTimeline(ctx context.Context, tx *sql.Tx, id string, o historyOwner, q 
 	}
 	n = max(n, q.Offset)
 	if n > total {
-		return nil, fmt.Errorf("invalid session view offset")
+		// Let RPC compare the new revision before validating its page offset.
+		// A rewind between pages must trigger a fresh load on the client.
+		v.Start = total
+		return v, nil
 	}
 	// Tool results may link back to calls and convert earlier assistant text
 	// to narration. Reproject from a user boundary within the affected turn.
