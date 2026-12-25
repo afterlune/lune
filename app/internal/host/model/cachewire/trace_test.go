@@ -99,3 +99,29 @@ func TestTaskSummaryAggregatesOneTask(t *testing.T) {
 		t.Fatalf("counters were not reset: %s", logs.Bytes())
 	}
 }
+
+func TestTraceProviderWireShapes(t *testing.T) {
+	for _, test := range []struct{ input, system string }{
+		{"messages", "system"}, {"contents", "systemInstruction"}, {"input", "instructions"},
+	} {
+		var history History
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logs, nil))
+		for i := 1; i <= 2; i++ {
+			ctx, attempt := history.NewTask("e", "t").WithAttempt(t.Context(), logger, "r", i, "main", "lead")
+			attempt.SetIdentity("provider", "model")
+			req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := json.Marshal(map[string]any{test.input: []string{"sensitive-body", "new-item"}[:i], test.system: i})
+			logs.Reset()
+			ObserveJSON(req, body)
+			ObserveJSON(req, body)
+		}
+		if bytes.Contains(logs.Bytes(), []byte("sensitive-body")) || bytes.Count(logs.Bytes(), []byte("model cache wire request")) != 1 ||
+			!bytes.Contains(logs.Bytes(), []byte(`"common_input_items":1`)) || !bytes.Contains(logs.Bytes(), []byte(`"changed":["instructions"]`)) {
+			t.Errorf("invalid diagnostic for %s", test.input)
+		}
+	}
+}

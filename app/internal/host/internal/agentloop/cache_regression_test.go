@@ -773,3 +773,15 @@ func TestParallelMediaChargesOneRoundBudget(t *testing.T) {
 		t.Fatalf("over budget: %+v", got)
 	}
 }
+
+func TestCacheTraceReportsBindingAndReasoningChanges(t *testing.T) {
+	s := State{Provider: "p", ModelContextKey: "a"}
+	r := model.ModelRequest{Model: "m", Input: model.NewResponseInputText("stable")}
+	s.LastRequest = traceRequest(s, r, "previous", "read-only")
+	s.ModelContextKey = "b"
+	r.Reasoning = &model.ReasoningConfig{Effort: "high"}
+	got := traceRequest(s, r, "next", "read-only")
+	if !reflect.DeepEqual(got.Changes, []string{"binding_changed", "reasoning_changed"}) {
+		t.Fatal(got.Changes)
+	}
+}

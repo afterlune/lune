@@ -13,6 +13,7 @@ import (
 	"time"
 
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 )
 
 const (
@@ -42,6 +43,7 @@ func PostJSON(ctx context.Context, client *http.Client, endpoint string, headers
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
+	cachewire.ObserveJSON(request, encoded)
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, TransportError(err)

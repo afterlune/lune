@@ -43,10 +43,16 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) mode
 	if trace.Provider != previous.Provider || trace.Model != previous.Model || trace.Protocol != previous.Protocol {
 		trace.Changes = append(trace.Changes, "model_changed")
 	}
+	if trace.Binding != previous.Binding {
+		trace.Changes = append(trace.Changes, "binding_changed")
+	}
+	if trace.Reasoning != previous.Reasoning {
+		trace.Changes = append(trace.Changes, "reasoning_changed")
+	}
 	if trace.Context != previous.Context {
 		trace.Changes = append(trace.Changes, "context_updated")
 	}
-	if previous.Items > trace.Items || requestFingerprint(model.NewResponseInputItems(items[:min(previous.Items, trace.Items)]...)) != previous.History {
+	if trace.History != previous.History && (previous.Items < 0 || previous.Items >= trace.Items || requestFingerprint(model.NewResponseInputItems(items[:previous.Items]...)) != previous.History) {
 		trace.Changes = append(trace.Changes, "history_rebuilt")
 	}
 	return trace

@@ -21,6 +21,7 @@ const (
 var cacheWireFields = []string{
 	"model", "instructions", "tools", "tool_choice", "reasoning", "text",
 	"service_tier", "parallel_tool_calls", "context_management", "prompt_cache_key", "prompt_cache_options",
+	"reasoning_effort", "thinking", "generationConfig", "toolConfig", "cache_control", "cachedContent",
 }
 
 var cacheWireHeaders = []string{"session-id", "thread-id", "x-client-request-id", "x-codex-turn-state"}
@@ -190,6 +191,40 @@ func (h *Task) WithAttempt(ctx context.Context, logger *slog.Logger, id string, 
 	return context.WithValue(ctx, cacheWireTraceKey{}, attempt), attempt
 }
 
+// ObserveJSON inspects the serialized body once for transports that do not
+// supply a specialized trace. Large media requests only report byte counts.
+func ObserveJSON(request *http.Request, encoded []byte) {
+	attempt, _ := request.Context().Value(cacheWireTraceKey{}).(*Attempt)
+	if attempt == nil || attempt.seen {
+		return
+	}
+	transport := "http"
+	if request.Header.Get("Accept") == "text/event-stream" {
+		transport = "sse"
+	}
+	if len(encoded) > 4<<20 {
+		ObserveTransport(request, transport, false, -1, len(encoded))
+		return
+	}
+	var body map[string]json.RawMessage
+	if json.Unmarshal(encoded, &body) != nil || body == nil {
+		return
+	}
+	for _, name := range []string{"messages", "contents"} {
+		if len(body["input"]) == 0 {
+			body["input"] = body[name]
+		}
+	}
+	for _, name := range []string{"system", "systemInstruction", "system_instruction"} {
+		if len(body["instructions"]) == 0 {
+			body["instructions"] = body[name]
+		}
+	}
+	ObserveRequest(request, body)
+	ObservePayload(request, len(body["input"]), len(body["tools"]), len(body["instructions"]))
+	ObserveTransport(request, transport, false, attempt.items, len(encoded))
+}
+
 func ObserveRequest(request *http.Request, body map[string]json.RawMessage) {
 	ObserveRequestHeaders(request.Context(), request.Header, body)
 }
@@ -209,7 +244,7 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 		return
 	}
 	snapshot := cacheWireSnapshot{
-		thread: sha256.Sum256([]byte(thread + "\x00" + attempt.purpose)),
+		thread: sha256.Sum256([]byte(thread + "\x00" + attempt.purpose + "\x00" + attempt.provider + "\x00" + attempt.model)),
 		fields: make(map[string]cacheDigest, len(cacheWireFields)+len(cacheWireHeaders)),
 	}
 	for _, field := range cacheWireFields {
@@ -278,6 +313,7 @@ func (a *Attempt) LogUsage(ctx context.Context, response *model.ModelResponse) {
 		"provider", a.provider, "model", a.model,
 		"input_tokens", usage.InputTokens, "cached_tokens", usage.InputTokensDetails.CachedTokens,
 		"cache_write_tokens", usage.InputTokensDetails.CacheWriteTokens,
+		"cache_creation_tokens", usage.InputTokensDetails.CacheCreationTokens,
 		// input_items is the history size of this one request. input_tokens is a
 		// per-request value too, not the session's current context.
 		"input_items", a.items)
