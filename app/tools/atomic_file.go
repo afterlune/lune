@@ -37,7 +37,11 @@ func (m *fileMutation) replace(ctx context.Context, write func(io.Writer) error)
 	if err := write(io.MultiWriter(file, digest)); err != nil {
 		return err
 	}
+	sum := digest.Sum(nil)
 	if m.info != nil {
+		if m.kind == partialEdit && fileRevision(m.path, m.info, sum) == m.version {
+			return fmt.Errorf("edits would not change %q", relative)
+		}
 		if err := file.Chmod(m.info.Mode().Perm()); err != nil {
 			return fmt.Errorf("preserve permissions for %q: %w", relative, err)
 		}
@@ -57,7 +61,7 @@ func (m *fileMutation) replace(ctx context.Context, write func(io.Writer) error)
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("write stopped: %w", err)
 	}
-	if err := m.publish(ctx, tempName, staged, digest.Sum(nil)); err != nil {
+	if err := m.publish(ctx, tempName, staged, sum); err != nil {
 		return fmt.Errorf("replace %q: %w", relative, err)
 	}
 	committed = true

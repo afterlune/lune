@@ -21,7 +21,7 @@ func TestReplaceFileLeavesOriginalWhenStagingFails(t *testing.T) {
 	}
 	defer root.Close()
 	wantErr := errors.New("injected write failure")
-	m, err := beginMutation(t.Context(), root, "existing.txt", path, "")
+	m, err := beginMutation(t.Context(), root, "existing.txt", path, "", partialEdit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestConditionalFilePublish(t *testing.T) {
 			if kind != "create" {
 				write("first")
 			}
-			m, err := beginMutation(ctx, root, "file", path, t.TempDir())
+			m, err := beginMutation(ctx, root, "file", path, t.TempDir(), partialEdit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,11 +199,11 @@ func TestConcurrentFilePublish(t *testing.T) {
 	}
 	defer root.Close()
 	path := filepath.Join(dir, "x")
-	for range 2 {
+	for _, candidates := range [][]string{{"one", "two"}, {"three", "four"}} {
 		ready, done := make(chan struct{}, 2), make(chan error, 2)
 		start := make(chan struct{})
-		for _, content := range []string{"one", "two"} {
-			m, err := beginMutation(t.Context(), root, "x", path, state)
+		for _, content := range candidates {
+			m, err := beginMutation(t.Context(), root, "x", path, state, partialEdit)
 			if err != nil {
 				t.Fatal(err)
 			}

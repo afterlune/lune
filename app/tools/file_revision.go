@@ -38,14 +38,22 @@ func revisionKey(ctx context.Context, path string) string {
 	return fmt.Sprintf("file:%x", sha256.Sum256([]byte(id.ExecutionID+"\x00"+path)))
 }
 
-func (m *fileMutation) receipt(ctx context.Context, fullWrite bool) lune.PrivateReceipt {
-	if m.published == "" || (!fullWrite && !m.observed) {
+type mutationKind uint8
+
+const (
+	partialEdit mutationKind = iota
+	fullWrite
+)
+
+func (m *fileMutation) receipt(ctx context.Context) lune.PrivateReceipt {
+	if m.published == "" || (m.kind == partialEdit && !m.observed) {
 		return lune.PrivateReceipt{}
 	}
 	return lune.PrivateReceipt{Key: revisionKey(ctx, m.path), Value: m.published}
 }
 
 type fileMutation struct {
+	kind                 mutationKind
 	observed             bool
 	root                 *os.Root
 	name, path, stateDir string
@@ -55,8 +63,8 @@ type fileMutation struct {
 	published            string
 }
 
-func beginMutation(ctx context.Context, root *os.Root, name, path, stateDir string) (*fileMutation, error) {
-	m := &fileMutation{root: root, name: name, path: path, stateDir: stateDir}
+func beginMutation(ctx context.Context, root *os.Root, name, path, stateDir string, kind mutationKind) (*fileMutation, error) {
+	m := &fileMutation{kind: kind, root: root, name: name, path: path, stateDir: stateDir}
 	info, err := root.Lstat(name)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -67,7 +75,11 @@ func beginMutation(ctx context.Context, root *os.Root, name, path, stateDir stri
 	if stamp, ok := ctx.Value(approvedFileKey{}).(string); ok && stamp != fileStamp(path, info) {
 		return nil, errFileConflict
 	}
+	prior, seen := lune.PrivateValue(ctx, revisionKey(ctx, path))
 	if info != nil {
+		if kind == fullWrite && !seen {
+			return nil, errors.New("cannot overwrite without a complete read_file result in this task; read the file or use edit_file")
+		}
 		file, err := root.Open(name)
 		if err != nil {
 			return nil, err
@@ -79,7 +91,6 @@ func beginMutation(ctx context.Context, root *os.Root, name, path, stateDir stri
 			return nil, err
 		}
 	}
-	prior, seen := lune.PrivateValue(ctx, revisionKey(ctx, path))
 	if seen && prior != m.version {
 		m.close()
 		return nil, errFileConflict
@@ -111,7 +122,8 @@ func (m *fileMutation) inspect(ctx context.Context, f *os.File) (string, error) 
 		return "", err
 	}
 	h := sha256.New()
-	if _, err := io.Copy(h, checkedReader{ctx, io.NewSectionReader(f, 0, m.info.Size())}); err != nil {
+	buf := make([]byte, min(32<<10, max(1, m.info.Size())))
+	if _, err := io.CopyBuffer(h, checkedReader{ctx, io.NewSectionReader(f, 0, m.info.Size())}, buf); err != nil {
 		return "", err
 	}
 	if err := check(); err != nil {
@@ -149,6 +161,10 @@ func (m *fileMutation) publish(ctx context.Context, temp string, staged os.FileI
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	tmp, err := m.root.Lstat(temp)
+	if err != nil || !os.SameFile(tmp, staged) || tmp.Size() != staged.Size() {
+		return errFileConflict
 	}
 	if m.info == nil {
 		// An exclusive link publishes all bytes at once without clobbering a

@@ -61,14 +61,11 @@ func (t WriteFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: fmt.Errorf("write stopped: %w", err)}
 	}
 
-	m, err := beginMutation(ctx, root, relative, resolved.absolute, t.StateDir)
+	m, err := beginMutation(ctx, root, relative, resolved.absolute, t.StateDir, fullWrite)
 	if err != nil {
 		return Result{Err: fmt.Errorf("prepare %q: %w", args.Path, err)}
 	}
 	defer m.close()
-	if m.info != nil && !m.observed {
-		return Result{Err: fmt.Errorf("cannot overwrite %q without a complete read_file result in this task; read the file or use edit_file", args.Path)}
-	}
 	var before []byte
 	captured := m.info != nil && m.info.Size() <= maxDiffSourceBytes && len(content) <= maxDiffSourceBytes
 	if captured {
@@ -83,7 +80,7 @@ func (t WriteFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	}); err != nil {
 		return Result{Err: fmt.Errorf("write %q: %w", args.Path, err)}
 	}
-	result := Result{Private: m.receipt(ctx, true), Output: fmt.Sprintf("Wrote %d bytes to %s", len(content), args.Path)}
+	result := Result{Private: m.receipt(ctx), Output: fmt.Sprintf("Wrote %d bytes to %s", len(content), args.Path)}
 	if captured {
 		result.Details = fileChange(resolved.absolute, string(before), content)
 	}

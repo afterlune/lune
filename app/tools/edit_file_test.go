@@ -40,6 +40,7 @@ func TestBatchFileEdits(t *testing.T) {
 		{"ambiguous", "aaa", `[{"old_text":"aa","new_text":"z"}]`, ""},
 		{"missing replacement", "abc", `[{"old_text":"abc"}]`, ""},
 		{"no change", "abc", `[{"old_text":"abc","new_text":"abc"}]`, ""},
+		{"changes cancel out", "ab", `[{"old_text":"a","new_text":""},{"old_text":"b","new_text":"ab"}]`, ""},
 		{"empty", "abc", `[]`, ""},
 		{"no fuzzy", "a b", `[{"old_text":"a  b","new_text":"x"}]`, ""},
 	} {
