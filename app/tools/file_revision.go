@@ -53,14 +53,15 @@ func (m *fileMutation) receipt(ctx context.Context) lune.PrivateReceipt {
 }
 
 type fileMutation struct {
-	kind                 mutationKind
-	observed             bool
-	root                 *os.Root
-	name, path, stateDir string
-	original             *os.File
-	info                 os.FileInfo
-	version              string
-	published            string
+	kind                  mutationKind
+	beforeHash, afterHash string
+	observed              bool
+	root                  *os.Root
+	name, path, stateDir  string
+	original              *os.File
+	info                  os.FileInfo
+	version               string
+	published             string
 }
 
 func beginMutation(ctx context.Context, root *os.Root, name, path, stateDir string, kind mutationKind) (*fileMutation, error) {
@@ -129,7 +130,11 @@ func (m *fileMutation) inspect(ctx context.Context, f *os.File) (string, error) 
 	if err := check(); err != nil {
 		return "", err
 	}
-	return fileRevision(m.path, m.info, h.Sum(nil)), nil
+	digest := h.Sum(nil)
+	if m.version == "" {
+		m.beforeHash = fmt.Sprintf("%x", digest)
+	}
+	return fileRevision(m.path, m.info, digest), nil
 }
 
 type checkedReader struct {
@@ -205,6 +210,7 @@ func (m *fileMutation) publish(ctx context.Context, temp string, staged os.FileI
 			return err
 		}
 	}
+	m.afterHash = fmt.Sprintf("%x", digest)
 	// A successful publication stays successful even if the name was replaced
 	// immediately afterwards. Only the staged object can yield a new revision.
 	if info, err := m.root.Lstat(m.name); err == nil && os.SameFile(staged, info) {

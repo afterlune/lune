@@ -81,8 +81,10 @@ func (t WriteFileTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		return Result{Err: fmt.Errorf("write %q: %w", args.Path, err)}
 	}
 	result := Result{Private: m.receipt(ctx), Output: fmt.Sprintf("Wrote %d bytes to %s", len(content), args.Path)}
+	old := string(before)
+	m.report(ctx, resolved, old, content, captured || (m.info == nil && len(content) <= maxDiffSourceBytes))
 	if captured {
-		result.Details = fileChange(resolved.absolute, string(before), content)
+		result.Details = fileChange(resolved.absolute, old, content)
 	}
 	return result
 }

@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/afterlune/lune"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
+	"github.com/afterlune/lune/app/internal/taskdiff"
 )
 
 func TestFileChangeCountsSeparateEditsAndFinalNewline(t *testing.T) {
@@ -94,5 +96,25 @@ func TestLargeUnobservedOverwriteRejected(t *testing.T) {
 	data, err := os.ReadFile(path)
 	if err != nil || string(data) != strings.Repeat("x", maxDiffSourceBytes+1) {
 		t.Fatal("large file was overwritten")
+	}
+}
+
+func TestConfirmedWorkspaceWrites(t *testing.T) {
+	dir := t.TempDir()
+	ctx := publictool.WithInvocationID(t.Context(), "inv")
+	ctx, w := taskdiff.Capture(ctx, "inv")
+	result := (WriteFileTool{Workspace: dir}).Run(ctx, []byte(`{"path":"f","content":"new"}`))
+	if result.Err != nil || w.Path != "f" || w.BeforeHash != "" || w.After != "new" || w.AfterHash == "" {
+		t.Fatalf("create %v %+v", result.Err, w)
+	}
+	ctx, next := taskdiff.Capture(ctx, "inv")
+	edit := EditFileTool{Workspace: dir}
+	args := []byte(`{"path":"f","edits":[{"old_text":"new","new_text":"final"}]}`)
+	if r := edit.Run(ctx, args); r.Err != nil || next.BeforeVersion != w.AfterVersion || next.BeforeHash != w.AfterHash || next.After != "final" {
+		t.Fatalf("edit %v %+v", r.Err, next)
+	}
+	ctx, failed := taskdiff.Capture(ctx, "inv")
+	if r := edit.Run(ctx, args); r.Err == nil || failed.Path != "" {
+		t.Fatal("reported failed write")
 	}
 }
