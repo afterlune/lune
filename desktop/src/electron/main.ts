@@ -8,11 +8,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import WebSocket from 'ws'
 import { JsonRpcPeer, type JsonRpcNotification } from '../shared/jsonrpc.js'
-import { providerOriginsDiffer } from '../shared/provider-origin.js'
-import { readLimitedResponseBody } from '../shared/response-body.js'
 import { isThemePreference, windowColors } from '../shared/theme.js'
-import type { ConfigDocument, DesktopConnectionOptions, ProviderModelInfo, ProviderTestInput, ProviderTestResult } from '../shared/desktop-settings.js'
-import { configFrame, DesktopSettings, remoteAddress, startupConfigLimit, workspacePath } from './settings.js'
+import type { DesktopConnectionOptions, WorkspaceRecord, ProviderModelInfo, ProviderTestInput, ProviderTestResult } from '../shared/desktop-settings.js'
+import { DesktopSettings, remoteAddress, startupConfigLimit, workspacePath } from './settings.js'
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url))
 const developmentServer = process.env.ELECTRON_RENDERER_URL
@@ -103,11 +101,6 @@ function coreExecutable(): string {
   const binary = candidates.find(existsSync)
   if (!binary) throw new Error('lune-core was not found. Build the desktop app with `npm run build:core`.')
   return binary
-}
-
-function sandboxExecutable(): string {
-  const suffix = process.platform === 'win32' ? '.exe' : ''
-  return join(dirname(coreExecutable()), `lune-sandbox${suffix}`)
 }
 
 function ptyExecutable(): string {
@@ -281,47 +274,26 @@ ipcMain.handle('desktop:screenshot', async (event) => {
   return { name: 'screenshot.jpg', mediaType: 'image/jpeg', data: data.toString('base64'), size: data.length }
 })
 
-function configSecrets(config: ConfigDocument): string[] {
-  const models = config.models as { providers?: Record<string, { apiKey?: string }> } | undefined
-  const values: unknown[] = Object.values(models?.providers ?? {}).map((provider) => provider?.apiKey)
-  const servers = config.mcpServers as Record<string, { env?: Record<string, string>; args?: string[]; url?: string }> | undefined
-  for (const server of Object.values(servers ?? {})) {
-    if (!server || typeof server !== 'object') continue
-    if (server.env && typeof server.env === 'object') values.push(...Object.values(server.env))
-    if (Array.isArray(server.args)) values.push(...server.args)
-    values.push(server.url)
-  }
-  const secrets = values.filter((value): value is string => typeof value === 'string' && value.length > 0)
-  return [...new Set(secrets)].sort((a, b) => b.length - a.length)
-}
-
-function redact(text: string, credentials: string[]): string {
-  for (const credential of credentials) text = text.replaceAll(credential, '[redacted]')
-  return text
-}
-
-function validateCoreConfig(config: ConfigDocument): Promise<void> {
-  const frame = configFrame(config)
-  const child = spawn(coreExecutable(), ['validate-config'], { stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true })
-  return new Promise((resolve, reject) => {
-    let diagnostics = ''
-    child.stderr.setEncoding('utf8').on('data', (part: string) => { if (diagnostics.length < 8192) diagnostics += part })
-    const deadline = setTimeout(() => {
-      child.kill()
-      reject(new Error('Core configuration validation timed out.'))
-    }, 15_000)
-    child.once('error', () => {
-      clearTimeout(deadline)
-      reject(new Error('Could not start Core to validate the configuration.'))
+function localRequest<T>(method: string, data: unknown): Promise<T> {
+  const body = JSON.stringify(data)
+  if (Buffer.byteLength(body) > 2 * 1024 * 1024) throw new Error('Local settings request is too large.')
+  return new Promise((resolveRequest, reject) => {
+    const child = spawn(coreExecutable(), ['local-request', method], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    const deadline = setTimeout(() => child.kill(), 45_000)
+    let reply = ''
+    child.stdout.setEncoding('utf8').on('data', (part: string) => {
+      reply += part
+      if (reply.length > 8 * 1024 * 1024) child.kill()
     })
+    child.once('error', () => reject(new Error('Cannot start the local service.')))
     child.once('close', (code) => {
       clearTimeout(deadline)
-      if (code === 0) resolve()
-      else reject(new Error(redact(diagnostics.trim(), configSecrets(config)) ||
-        'Core rejected the configuration. Make sure the bundled Core supports Electron configuration.'))
+      if (code !== 0) return reject(new Error('Local request failed. Check your configuration and workspace.'))
+      try { resolveRequest(JSON.parse(reply) as T) }
+      catch { reject(new Error('Invalid local service response.')) }
     })
-    child.stdin.on('error', () => { /* exit status supplies the validation error */ })
-    child.stdin.end(frame)
+    child.stdin.on('error', () => { /* the exit status reports transport failures */ })
+    child.stdin.end(body)
   })
 }
 
@@ -329,7 +301,7 @@ function configScope(workspace: unknown) { return workspace === '' ? '' : worksp
 
 ipcMain.handle('settings:config', (event, scope: unknown) => {
   assertMainWindow(event)
-  return settings.config(configScope(scope))
+  return localRequest('config/get', { scope: configScope(scope) })
 })
 
 ipcMain.handle('settings:ui-preferences', (event) => {
@@ -359,108 +331,26 @@ ipcMain.handle('settings:import', async (event) => {
       size += bytesRead
     }
     if (size > startupConfigLimit) throw new Error('The configuration file exceeds 1 MiB.')
-    return settings.prepareImport(buffer.toString('utf8', 0, size))
+    return localRequest('config/import', { text: buffer.toString('utf8', 0, size) })
   } finally { await file.close() }
 })
 
 ipcMain.handle('settings:save-config', (event, scope: unknown, document: unknown, importId?: string) => {
   assertMainWindow(event)
-  return serial(settingsWrite, () => settings.saveConfig(configScope(scope), document, importId, validateCoreConfig), (pending) => { settingsWrite = pending })
+  return serial(settingsWrite, () => localRequest('config/save', { scope: configScope(scope), document, importId }), (pending) => { settingsWrite = pending })
 })
 
 ipcMain.handle('settings:reset-workspace', (event, workspace: unknown) => {
   assertMainWindow(event)
-  return serial(settingsWrite, () => settings.resetWorkspace(workspacePath(workspace), validateCoreConfig), (pending) => { settingsWrite = pending })
+  return serial(settingsWrite, () => localRequest('config/reset', { scope: workspacePath(workspace) }), (pending) => { settingsWrite = pending })
 })
-
-async function requestProviderModels(protocol: string, baseURL: string, apiKey: string) {
-  if (protocol !== 'responses' && protocol !== 'chat-completions' && protocol !== 'anthropic-messages' && protocol !== 'gemini-native') throw new Error('Choose a supported provider protocol.')
-  if (baseURL.length > 2048) throw new Error('Provider URL is too long.')
-  let parsedBase: URL
-  try { parsedBase = new URL(baseURL) } catch { throw new Error('Enter a valid provider URL.') }
-  if (!['http:', 'https:'].includes(parsedBase.protocol) || parsedBase.username || parsedBase.password || parsedBase.hash) throw new Error('Use an HTTP or HTTPS provider URL without embedded credentials or fragments.')
-  const base = baseURL.replace(/\/+$/, '')
-  const urls = protocol === 'anthropic-messages'
-    ? [base.endsWith('/v1') ? `${base}/models` : `${base}/v1/models`]
-    : [`${base}/models`, ...(base.endsWith('/v1') ? [] : [`${base}/v1/models`])]
-  let lastError = 'Provider connection failed. Check the URL and credentials.'
-  for (let i = 0; i < urls.length; i++) {
-    try {
-      const headers: Record<string, string> = { Accept: 'application/json' }
-      if (protocol === 'anthropic-messages') {
-        headers['anthropic-version'] = '2023-06-01'
-        if (apiKey) headers['x-api-key'] = apiKey
-      } else if (protocol === 'gemini-native') {
-        if (apiKey) headers['x-goog-api-key'] = apiKey
-      } else if (apiKey) headers.Authorization = `Bearer ${apiKey}`
-      const res = await fetch(urls[i], { headers, signal: AbortSignal.timeout(12_000), redirect: 'error' })
-      if (res.status === 404 && i + 1 < urls.length) { lastError = 'Provider returned HTTP 404.'; continue }
-      if (!res.ok) throw new Error(`Provider returned HTTP ${res.status}.`)
-      const declaredLength = Number(res.headers.get('content-length') || 0)
-      if (declaredLength > 4 * 1024 * 1024) {
-        await res.body?.cancel().catch(() => undefined)
-        throw new Error('Provider model response is too large.')
-      }
-      const body = await readLimitedResponseBody(res, 4 * 1024 * 1024)
-      let parsed: {
-        data?: Array<{
-          id?: string; display_name?: string; name?: string
-          context_window?: number; contextWindow?: number
-          max_output_tokens?: number; maxOutputTokens?: number; max_tokens?: number
-          input_modalities?: string[]; inputModalities?: string[]
-        }>
-        models?: Array<{
-          inputTokenLimit?: number; outputTokenLimit?: number; supportedGenerationMethods?: string[]
-          id?: string; displayName?: string; display_name?: string; name?: string
-          context_window?: number; contextWindow?: number
-          max_output_tokens?: number; maxOutputTokens?: number; max_tokens?: number
-          input_modalities?: string[]; inputModalities?: string[]
-        }>
-      }
-      try { parsed = JSON.parse(body) as typeof parsed } catch { throw new Error('Provider returned invalid model data.') }
-      const map = new Map<string, ProviderModelInfo>()
-      const collect = (items: typeof parsed.models, fallbackNameAsID: boolean) => {
-        for (const item of items ?? []) {
-          const gemini = protocol === 'gemini-native'
-          if (gemini && item.supportedGenerationMethods?.length && !item.supportedGenerationMethods.includes('generateContent')) continue
-          const rawId = (item.id || (fallbackNameAsID ? item.name : ''))?.trim()
-          const id = gemini ? rawId?.replace(/^models\//, '') : rawId
-          if (!id || map.has(id)) continue
-          const displayName = item.displayName?.trim() || item.display_name?.trim() || item.name?.trim() || undefined
-          const contextWindow = item.inputTokenLimit || item.contextWindow || item.context_window || undefined
-          const maxOutputTokens = item.outputTokenLimit || item.maxOutputTokens || item.max_output_tokens || item.max_tokens || undefined
-          const modalities = (item.inputModalities ?? item.input_modalities ?? []).map((m) => String(m).toLowerCase().trim())
-          const supportsInputImages = modalities.some((m) => m === 'image' || m === 'images' || m === 'vision')
-          const supportsInputAudio = modalities.includes('audio')
-          map.set(id, {
-            id,
-            ...(displayName ? { displayName } : {}),
-            ...(contextWindow ? { contextWindow } : {}),
-            ...(maxOutputTokens ? { maxOutputTokens } : {}),
-            ...(supportsInputImages ? { supportsInputImages: true } : {}),
-            ...(supportsInputAudio ? { supportsInputAudio: true } : {}),
-            ...(gemini && modalities.includes('video') ? { supportsInputVideo: true } : {}),
-          })
-        }
-      }
-      collect(parsed.data, false)
-      collect(parsed.models, true)
-      return [...map.values()].sort((a, b) => a.id.localeCompare(b.id))
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      lastError = /^Provider (returned HTTP|model response)/.test(message) || message === 'Provider returned invalid model data.'
-        ? message : 'Provider connection failed. Check the URL and credentials.'
-    }
-  }
-  throw new Error(lastError)
-}
 
 ipcMain.handle('settings:fetch-provider-models', async (event, scope: unknown, provider: unknown) => {
   assertMainWindow(event)
   if (typeof provider !== 'string' || !provider.trim()) throw new Error('Provider name is required.')
   const normalizedScope = typeof scope === 'string' && scope ? configScope(scope) : ''
-  const saved = await settings.providerCredentials(normalizedScope, provider.trim())
-  return requestProviderModels(saved.protocol, saved.baseURL, saved.apiKey)
+  const result = await localRequest<{ models: ProviderModelInfo[] }>('providers/models', { scope: normalizedScope, provider: provider.trim() })
+  return result.models
 })
 
 ipcMain.handle('settings:test-provider', async (event, scope: unknown, rawInput: unknown): Promise<ProviderTestResult> => {
@@ -469,36 +359,7 @@ ipcMain.handle('settings:test-provider', async (event, scope: unknown, rawInput:
   const input = rawInput as Partial<ProviderTestInput>
   if (typeof input.provider !== 'string' || input.provider.length > 120 || typeof input.baseURL !== 'string' || input.baseURL.length > 2048) throw new Error('Enter a provider name and URL.')
   const normalizedScope = typeof scope === 'string' && scope ? configScope(scope) : ''
-  let saved: { protocol: string; baseURL: string; apiKey: string; apiKeyEnv?: string } | undefined
-  try { if (input.provider.trim()) saved = await settings.providerCredentials(normalizedScope, input.provider.trim()) } catch { /* a new provider can be tested before saving */ }
-  const protocol = input.protocol === 'anthropic-messages' || input.protocol === 'gemini-native'
-    ? input.protocol
-    : input.protocol === 'chat-completions'
-      ? input.protocol
-      : input.protocol === 'responses'
-        ? input.protocol
-        : saved?.protocol || 'responses'
-  const baseURL = input.baseURL.trim() || saved?.baseURL || ''
-  const suppliedAPIKey = typeof input.apiKey === 'string' && !input.apiKeyEnv
-  const suppliedEnv = typeof input.apiKeyEnv === 'string' && input.apiKeyEnv.trim() !== ''
-  if (saved && providerOriginsDiffer(saved.baseURL, baseURL) && (saved.apiKey || saved.apiKeyEnv) &&
-    !suppliedAPIKey && (!suppliedEnv || input.apiKeyEnv === saved.apiKeyEnv)) {
-    return { ok: false, durationMs: 0, error: 'Provider URL origin changed; enter a new API key or environment variable, or explicitly clear the saved credential.' }
-  }
-  let apiKey = suppliedAPIKey ? input.apiKey! : saved?.apiKey || ''
-  if (input.apiKeyEnv) {
-    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(input.apiKeyEnv)) throw new Error('Enter a valid environment variable name.')
-    const value = process.env[input.apiKeyEnv]
-    if (!value) return { ok: false, durationMs: 0, error: 'The selected environment variable is not set.' }
-    apiKey = value
-  }
-  const started = Date.now()
-  try {
-    const models = await requestProviderModels(protocol, baseURL, apiKey)
-    return { ok: true, durationMs: Date.now() - started, modelCount: models.length, models }
-  } catch (error) {
-    return { ok: false, durationMs: Date.now() - started, error: error instanceof Error ? error.message : 'Provider connection failed.' }
-  }
+  return localRequest<ProviderTestResult>('providers/test', { ...input, scope: normalizedScope })
 })
 
 function connectionAddress(connection: DesktopConnectionOptions) {
@@ -535,6 +396,10 @@ ipcMain.handle('settings:forget-connection', async (event, mode: unknown, addres
 
 ipcMain.handle('settings:last-session', (event) => {
   assertMainWindow(event)
+  if (lastConnection?.mode === 'local') {
+    const path = lastConnection.workspace
+    return localRequest<WorkspaceRecord[]>('index', {}).then(records => records.find(item => item.path === path)?.lastSessionId || null)
+  }
   return lastConnection ? settings.lastSession(lastConnection.mode, connectionAddress(lastConnection)) ?? null : null
 })
 
@@ -543,37 +408,33 @@ ipcMain.handle('settings:remember-session', (event, mode: unknown, address: unkn
   if (!peer || !lastConnection || mode !== lastConnection.mode || typeof session !== 'string' || !session || session.length > 160) return
   const normalized = mode === 'local' ? workspacePath(address) : remoteAddress(address)
   if (normalized !== connectionAddress(lastConnection)) return
+  if (mode === 'local') return localRequest('workspaces/active-session', { path: normalized, sessionId: session })
   settings.rememberSession(lastConnection.mode, normalized, session)
 })
 
 ipcMain.handle('settings:workspaces', (event) => {
   assertMainWindow(event)
-  return settings.listWorkspacesWithSessions(true)
+  return localRequest('index', {})
 })
 
 ipcMain.handle('settings:close-workspace', (event, id: unknown) => {
   assertMainWindow(event)
   if (typeof id !== 'string' || !id.trim()) throw new Error('Workspace id is required.')
-  settings.closeWorkspace(id.trim())
+  return localRequest('close-workspace', { id: id.trim() })
 })
 
 ipcMain.handle('settings:save-workspace-permission', (event, workspace: unknown, mode: unknown) => {
   assertMainWindow(event)
   if (typeof workspace !== 'string' || !workspace.trim()) throw new Error('Workspace path is required.')
   if (mode !== 'read-only' && mode !== 'workspace' && mode !== 'full-access') throw new Error('Invalid permission mode.')
-  settings.saveWorkspacePermissionMode(workspacePath(workspace), mode)
+  return localRequest('workspaces/permission', { path: workspacePath(workspace), permissionMode: mode })
 })
 
 async function openRuntime(options: DesktopConnectionOptions): Promise<unknown> {
   if (!options || (options.mode !== 'local' && options.mode !== 'remote')) throw new Error('Choose a valid connection type.')
-  let frame: string | undefined
-  let credentials: string[] = []
   let suppliedToken = ''
   if (options.mode === 'local') {
     options = { mode: 'local', workspace: workspacePath(options.workspace) }
-    const config = await settings.effectiveConfig(options.workspace)
-    frame = configFrame(config)
-    credentials = configSecrets(config)
   } else {
     const url = remoteAddress(options.url)
     if (typeof options.token !== 'string' || options.token.trim() !== options.token) throw new Error('Enter a token without surrounding whitespace.')
@@ -589,13 +450,7 @@ async function openRuntime(options: DesktopConnectionOptions): Promise<unknown> 
   let finishLocalStartup: (() => void) | undefined
   if (options.mode === 'local') {
     const binary = coreExecutable()
-    const helper = sandboxExecutable()
-    const permissionMode = settings.workspacePermissionMode(options.workspace)
-    const child = spawn(binary, [
-      'stdio', '--config-stdin', '--workspace', options.workspace,
-      '--sandbox-helper', helper,
-      '--permission-mode', permissionMode,
-    ], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env } })
+    const child = spawn(binary, ['local', options.workspace], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env } })
     coreProcess = child
     coreExit = new Promise((resolveExit) => child.once('close', () => resolveExit()))
     // Keep provider diagnostics off Electron's console. Core startup errors
@@ -623,11 +478,10 @@ async function openRuntime(options: DesktopConnectionOptions): Promise<unknown> 
     })
     child.once('error', (error) => nextPeer.fail(error))
     child.once('close', (code, signal) => {
-      const detail = connecting && diagnostics ? redact(diagnostics.trim(), credentials) : ''
+      const detail = connecting && diagnostics ? diagnostics.trim() : ''
       nextPeer.fail(new Error(detail || `lune-core exited (${code ?? signal ?? 'unknown'})`))
     })
     child.stdin.on('error', () => { /* let close report the startup error */ })
-    child.stdin.write(frame!)
     finishLocalStartup = () => {
       connecting = false
       diagnostics = ''
@@ -659,9 +513,6 @@ async function openRuntime(options: DesktopConnectionOptions): Promise<unknown> 
     try {
       const transient = await settings.recordConnection(options.mode, connectionAddress(options), options.mode === 'remote' ? options.name : undefined, remember)
       if (transient) connectionNotice = 'The system credential store is unavailable. This token is remembered only until the app closes.'
-      if (options.mode === 'local') {
-        settings.ensureWorkspace(options.workspace, true)
-      }
     } catch {
       connectionNotice = 'The connection is active, but its settings could not be saved.'
     }
@@ -691,46 +542,8 @@ ipcMain.handle('runtime:request', async (event, message: { method?: unknown; par
   assertMainWindow(event)
   if (typeof message?.method !== 'string' || !allowedRuntimeMethods.has(message.method)) throw new Error('This Runtime Protocol method is not available to the frontend.')
   const requestPeer = peer
-  const requestConnection = lastConnection
   if (!requestPeer) throw new Error('Connect to Core first.')
   const result = await requestPeer.request(message.method, message.params ?? {}, message.method === 'session.compact' ? 600_000 : undefined)
-  if (requestPeer !== peer || requestConnection !== lastConnection) return result
-  if (requestConnection?.mode === 'local') {
-    const wsPath = requestConnection.workspace
-    const params = (message.params && typeof message.params === 'object' ? message.params : {}) as Record<string, unknown>
-    try {
-      switch (message.method) {
-        case 'session.list':
-          if (Array.isArray(result)) {
-            settings.upsertWorkspaceSessions(wsPath, result as Array<{ id?: unknown }>)
-          }
-          break
-        case 'session.create':
-        case 'session.get':
-        case 'session.fork':
-        case 'session.rebind':
-          if (result && typeof result === 'object' && 'id' in result) {
-            settings.upsertWorkspaceSessions(wsPath, [result as { id?: unknown }])
-          }
-          break
-        case 'session.setTitle':
-          if (typeof params.sessionId === 'string' && typeof params.title === 'string') {
-            settings.updateWorkspaceSessionMeta(wsPath, params.sessionId, { title: params.title })
-          }
-          break
-        case 'session.setArchived':
-          if (typeof params.sessionId === 'string' && typeof params.archived === 'boolean') {
-            settings.updateWorkspaceSessionMeta(wsPath, params.sessionId, { archived: params.archived })
-          }
-          break
-        case 'session.delete':
-          if (typeof params.sessionId === 'string') {
-            settings.deleteWorkspaceSession(wsPath, params.sessionId)
-          }
-          break
-      }
-    } catch { /* metadata sync failure must not fail runtime RPC */ }
-  }
   return result
 })
 

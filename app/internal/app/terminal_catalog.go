@@ -123,6 +123,9 @@ func (cat *terminalCatalog) reload(ctx context.Context, client *core.Core) error
 }
 
 func (cat *terminalCatalog) refresh(ctx context.Context, client *core.Core) error {
+	return cat.refreshWith(ctx, func() error { return cat.reload(ctx, client) })
+}
+func (cat *terminalCatalog) refreshWith(ctx context.Context, reload func() error) error {
 	accounts, readErr := cat.manager.Accounts(ctx)
 	var jobs []func(context.Context) error
 	for _, account := range accounts {
@@ -163,5 +166,5 @@ func (cat *terminalCatalog) refresh(ctx context.Context, client *core.Core) erro
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return errors.Join(readErr, cat.reload(ctx, client))
+	return errors.Join(readErr, reload())
 }

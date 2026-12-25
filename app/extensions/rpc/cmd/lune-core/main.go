@@ -23,6 +23,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/rpc/rpcserver"
 	sandboxexec "github.com/afterlune/lune/app/extensions/sandbox/executor"
 	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
+	"github.com/afterlune/lune/app/internal/app"
 	"github.com/afterlune/lune/app/internal/bootstrap"
 	core "github.com/afterlune/lune/app/internal/host"
 )
@@ -39,6 +40,12 @@ func run(args []string) error {
 		return errors.New("usage: lune-core <stdio|serve|validate-config> [options]")
 	}
 	mode := args[0]
+	if mode == "__local-service" && len(args) == 1 {
+		return app.ServeLocal()
+	}
+	if (mode == "local" || mode == "local-request") && len(args) == 2 {
+		return app.LocalBridge(mode, args[1], os.Stdin, os.Stdout)
+	}
 	if mode == "validate-config" {
 		if len(args) != 1 {
 			return errors.New("usage: lune-core validate-config < configuration.json")

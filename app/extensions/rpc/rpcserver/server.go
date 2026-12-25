@@ -266,7 +266,6 @@ func (s *Server) ServeStdio(ctx context.Context, input io.ReadCloser, output io.
 		return err
 	})
 	defer func() {
-		_ = s.core.BeginShutdown()
 		client.cancel()
 		client.join()
 		<-writerDone

@@ -38,6 +38,9 @@ var runOneShot = RunOneShot
 
 // Run executes the application using os.Args[1:] and standard I/O streams.
 func Run() error {
+	if len(os.Args) == 2 && os.Args[1] == "__local-service" {
+		return ServeLocal()
+	}
 	return RunWithStreams(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
 
@@ -189,7 +192,8 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		}
 	}
 	isOneShot := effectivePrompt != ""
-	if interactive {
+	sharedTerminal := interactive && !flags.NoSandbox && input == os.Stdin && stdout == os.Stdout && useTUI(os.Stdin, os.Stdout)
+	if interactive && !sharedTerminal {
 		logPath, err := tuiAgentLogPath(workspace)
 		if err != nil {
 			return fmt.Errorf("resolve TUI log path: %w", err)
@@ -219,7 +223,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		manager := modelauth.New(userStore)
 		connections.Manager = manager
 		ctx := context.Background()
-		base, configErr := terminalBaseConfig(stderr)
+		base, configErr := localBase(userStore, workspace, stderr)
 		if configErr != nil {
 			return configErr
 		}
@@ -243,6 +247,9 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 			if !ready {
 				return errors.New("no model connection could be loaded; reopen lune and use /login")
 			}
+		}
+		if sharedTerminal {
+			return attachTerminal(workspace, flags, connectionNotice)
 		}
 		if interactive {
 			catalog = newTerminalCatalog(userStore, manager, base)

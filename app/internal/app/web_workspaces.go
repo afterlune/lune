@@ -1,5 +1,3 @@
-//go:build lune_web
-
 package app
 
 import (
@@ -27,6 +25,8 @@ import (
 	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	"github.com/afterlune/lune/app/internal/bootstrap"
 	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/ext"
+	"github.com/afterlune/lune/app/internal/modelauth"
 	"github.com/afterlune/lune/app/internal/ptyterm"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
@@ -42,6 +42,7 @@ type webWorkspace struct {
 }
 
 type webWorkspaceEntry struct {
+	attached    int // direct client handles, guarded by lifecycleMu
 	workspace   webWorkspace
 	info        os.FileInfo
 	project     core.ProjectConfig
@@ -63,6 +64,7 @@ type webWorkspaceRecovery struct {
 }
 
 type webWorkspaces struct {
+	accounts    *modelauth.Manager
 	token       string
 	diagnostics io.Writer
 	initial     string
@@ -212,7 +214,7 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	}
 	s.mu.Unlock()
 
-	projectConfig, configured, err := s.store.EffectiveWebConfig(canonical)
+	projectConfig, configured, err := s.projectFor(canonical)
 	if err != nil {
 		return webWorkspace{}, nil, err
 	}
@@ -262,6 +264,9 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		CommandExecutor:      sandboxexec.SandboxedCommandExecutor{HelperPath: helperPath},
 		Require:              map[string][]core.Capability{"exec.command": {"sandbox-policy"}},
 	}
+	if s.accounts != nil {
+		coreCfg.ProtocolAdapters = append(coreCfg.ProtocolAdapters, s.accounts.Adapter())
+	}
 	newCore := s.newCore
 	var sqlStore *sqlite.Store
 	var mcpRT *bootstrap.Runtime
@@ -270,6 +275,20 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		sqlStore, err = sqlite.Open(context.Background(), stateDir, sqlite.Options{Exclusive: coreCfg.ExclusiveState})
 		if err != nil {
 			return webWorkspace{}, nil, err
+		}
+		if s.accounts != nil {
+			logFile, logErr := newRotatingLogWriter(filepath.Join(stateDir, "logs", "tui.log"), tuiLogMaxBytes, tuiLogBackupCount)
+			if logErr != nil {
+				_ = sqlStore.Close()
+				return webWorkspace{}, nil, logErr
+			}
+			defer func() {
+				if client == nil {
+					_ = logFile.Close()
+				}
+			}()
+			coreCfg.Logger = slog.New(slog.NewTextHandler(logFile, nil))
+			coreCfg.ShutdownHooks = append(coreCfg.ShutdownHooks, ext.ShutdownHook{Name: "workspace.log", Close: func(context.Context) error { return logFile.Close() }})
 		}
 		coreCfg.SessionStore = sqlStore.Session()
 		if coreCfg.WorkspaceCoordinator == nil {
@@ -345,6 +364,27 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 	s.needsSetup = false
 	s.mu.Unlock()
 
+	if s.accounts != nil {
+		// Reconcile durable work when this workspace is activated. The normal
+		// session open checks ownership, identity and pending approvals.
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		rows, listErr := client.ListSessionTaskSnapshots(ctx)
+		if listErr != nil {
+			coreCfg.Logger.Warn("cannot inspect queued work on activation", "error", listErr)
+		}
+		for _, row := range rows {
+			if row.Status != core.TaskQueued {
+				continue
+			}
+			handle, openErr := client.OpenSessionRuntime(ctx, row.SessionID)
+			if openErr != nil {
+				coreCfg.Logger.Warn("cannot claim queued work", "session_id", row.SessionID, "error", openErr)
+				continue
+			}
+			_ = handle.Close(context.Background())
+		}
+	}
 	_ = s.store.TouchWorkspace(canonical)
 	_ = s.store.SaveWebConnection("local", canonical, filepath.Base(canonical), nil, false)
 	return ws, entry, nil
@@ -455,7 +495,7 @@ func (s *webWorkspaces) closeWorkspaceLocked(id string, persistClose bool) error
 	if entry == nil {
 		_, recoverable := s.recoveries[id]
 		s.mu.Unlock()
-		if recoverable && persistClose && s.store != nil {
+		if (recoverable || s.accounts != nil) && persistClose && s.store != nil {
 			if err := s.store.CloseWorkspace(id); err != nil {
 				return err
 			}
@@ -470,6 +510,9 @@ func (s *webWorkspaces) closeWorkspaceLocked(id string, persistClose bool) error
 		return errors.New("workspace not found")
 	}
 	s.mu.Unlock()
+	if entry.attached > 0 || entry.mcp != nil && entry.mcp.Commands.HasJobs() {
+		return errWebWorkspaceBusy
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -660,7 +703,7 @@ func (s *webWorkspaces) reloadConfigEntryLocked(entry *webWorkspaceEntry) (hotRe
 	if entry == nil {
 		return false, false, nil, errors.New("workspace not found")
 	}
-	nextProject, configured, cfgErr := s.store.EffectiveWebConfig(entry.workspace.Path)
+	nextProject, configured, cfgErr := s.projectFor(entry.workspace.Path)
 	if cfgErr != nil || !configured || entry.core == nil {
 		return false, false, nil, s.reloadWorkspaceEntryLocked(entry)
 	}
@@ -1229,6 +1272,14 @@ func (s *webWorkspaces) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		result = map[string]any{"ok": err == nil}
 	case "/_lune/workspaces/active-session":
+		if input.ID == "" && input.Path != "" && s.store != nil {
+			rec, _, lookupErr := s.store.WorkspaceByPath(input.Path)
+			if lookupErr != nil {
+				err = lookupErr
+				break
+			}
+			input.ID = rec.ID
+		}
 		s.mu.Lock()
 		entry := s.entries[input.ID]
 		s.mu.Unlock()
@@ -1587,4 +1638,71 @@ func (s *webWorkspaces) deferReload(scope string) {
 			}
 		}
 	}()
+}
+
+func (w *webWorkspaces) requiresSetup() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.needsSetup }
+func (workspaces *webWorkspaces) restore(workspace string, stderr io.Writer) error {
+	if records, listErr := workspaces.store.ListWorkspaces(true); listErr == nil {
+		for _, rec := range records {
+			info, statErr := os.Stat(rec.Path)
+			if statErr != nil || !info.IsDir() {
+				fmt.Fprintf(stderr, "Skipping unavailable workspace %s\n", rec.Path)
+				_ = workspaces.store.CloseWorkspace(rec.ID)
+				continue
+			}
+			if _, openErr := workspaces.openWithOptions(rec.Path, false); errors.Is(openErr, errWebConfigRequired) {
+				workspaces.mu.Lock()
+				if workspaces.pendingInitial == "" {
+					workspaces.pendingInitial = rec.Path
+				}
+				workspaces.needsSetup = true
+				workspaces.mu.Unlock()
+				fmt.Fprintln(stderr, "No model provider configured in settings DB yet; open Settings in Web UI to configure providers and models.")
+				break
+			} else if openErr != nil {
+				workspaces.recordRecovery(rec.ID, rec.Path, openErr)
+				fmt.Fprintf(stderr, "Failed to restore workspace %s: %v\n", rec.Path, openErr)
+			}
+		}
+	}
+
+	if strings.TrimSpace(workspace) != "" {
+		abs, err := filepath.Abs(workspace)
+		if err != nil {
+			return err
+		}
+		canonicalArg, canonErr := workspacefs.CanonicalPath(abs)
+		if canonErr != nil {
+			canonicalArg = filepath.Clean(abs)
+		}
+		alreadyOpen := false
+		for _, item := range workspaces.listOpened() {
+			if item.Path == canonicalArg {
+				alreadyOpen = true
+				break
+			}
+		}
+		if !alreadyOpen && !workspaces.requiresSetup() {
+			if _, err := workspaces.openWithOptions(abs, true); errors.Is(err, errWebConfigRequired) {
+				workspaces.mu.Lock()
+				if workspaces.pendingInitial == "" {
+					workspaces.pendingInitial = abs
+				}
+				workspaces.needsSetup = true
+				workspaces.mu.Unlock()
+				fmt.Fprintln(stderr, "No model provider configured in settings DB yet; open Settings in Web UI to configure providers and models.")
+			} else if err != nil && len(workspaces.listOpened()) == 0 {
+				return err
+			} else if err != nil {
+				fmt.Fprintf(stderr, "Failed to open workspace %s: %v\n", abs, err)
+			}
+		}
+	}
+	if opened := workspaces.listOpened(); len(opened) > 0 {
+		workspaces.mu.Lock()
+		workspaces.initial = opened[0].ID
+		workspaces.mu.Unlock()
+	}
+
+	return nil
 }

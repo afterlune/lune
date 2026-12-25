@@ -1,4 +1,4 @@
-import type { ConfigDocument, ConfigImport, ConfigView, ProviderModelInfo, ProviderTestInput, ProviderTestResult, SavedConnection, UiPreferences } from '../shared/desktop-settings'
+import type { SaveConfigResult, ConfigDocument, ConfigImport, ConfigView, ProviderModelInfo, ProviderTestInput, ProviderTestResult, SavedConnection, UiPreferences } from '../shared/desktop-settings'
 import { defaultUiPreferences, normalizeUiPreferences } from '../shared/ui-preferences'
 import { loadSavedWebConnection, saveWebConnection } from './loopback'
 
@@ -11,16 +11,7 @@ export interface SaveRemoteInput {
   rememberToken?: boolean
 }
 
-export interface SaveConfigResult {
-  reloaded?: boolean
-  hotReloaded?: boolean
-  reloadPending?: boolean
-  requiresReconnect?: boolean
-  reconnectError?: string
-  mcpWarnings?: string[]
-  initial?: string
-  needsSetup?: boolean
-}
+export type { SaveConfigResult } from '../shared/desktop-settings'
 
 export interface ActiveDelegationLimits {
   workspaceId: string
@@ -61,14 +52,8 @@ export function createDesktopSettingsAPI(): FrontendSettingsAPI {
     supportsModelConfig: true,
     supportsShortcut: true,
     getConfig: (scope) => desktop.getConfig(scope),
-    saveConfig: async (scope, document, importId) => {
-      await desktop.saveConfig(scope, document, importId)
-      return { requiresReconnect: true }
-    },
-    resetWorkspaceConfig: async (workspace) => {
-      await desktop.resetWorkspaceConfig(workspace)
-      return { requiresReconnect: true }
-    },
+    saveConfig: (scope, document, importId) => desktop.saveConfig(scope, document, importId),
+    resetWorkspaceConfig: (workspace) => desktop.resetWorkspaceConfig(workspace),
     fetchProviderModels: (scope, provider) => desktop.fetchProviderModels(scope, provider),
     testProvider: (scope, input) => desktop.testProvider(scope, input),
     getUiPreferences: () => desktop.getUiPreferences(),

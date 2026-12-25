@@ -12,6 +12,7 @@ import (
 	"github.com/afterlune/lune/app/extensions/mcp"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
+	"github.com/charmbracelet/colorprofile"
 )
 
 // MCPController exposes externalized MCP management to the TUI.
@@ -37,6 +38,10 @@ type ToolchainController interface {
 
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
+	TerminalContext       context.Context
+	Size                  tea.WindowSizeMsg
+	Resizes               <-chan tea.WindowSizeMsg
+	ColorProfile          colorprofile.Profile
 	MCP                   MCPController
 	Commands              CommandController
 	Toolchains            ToolchainController
@@ -228,8 +233,7 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 
 	// Run Bubble Tea v2 program (WithWindowSize provides a fallback size when launched
 	// with non-TTY pipes; real TTYs automatically override it via term.GetSize).
-	program := tea.NewProgram(
-		model,
+	options := []tea.ProgramOption{
 		tea.WithInput(in),
 		tea.WithOutput(out),
 		tea.WithWindowSize(120, 36),
@@ -237,7 +241,28 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 		// higher cap keeps streaming frames dense without extra render work, since
 		// the renderer only repaints the cells that changed.
 		tea.WithFPS(120),
-	)
+	}
+	if opts.TerminalContext != nil {
+		options = append(options, tea.WithContext(opts.TerminalContext), tea.WithoutSignalHandler(), tea.WithWindowSize(opts.Size.Width, opts.Size.Height), tea.WithColorProfile(opts.ColorProfile))
+	}
+	program := tea.NewProgram(model, options...)
+	if opts.Resizes != nil {
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			for {
+				select {
+				case <-done:
+					return
+				case size, ok := <-opts.Resizes:
+					if !ok {
+						return
+					}
+					program.Send(size)
+				}
+			}
+		}()
+	}
 
 	if _, err := program.Run(); err != nil {
 		return fmt.Errorf("run TUI: %w", err)

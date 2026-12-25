@@ -1,5 +1,3 @@
-//go:build lune_web
-
 package app
 
 import (
@@ -20,6 +18,9 @@ const terminalSubprotocol = "lune-terminal.v1"
 const terminalAuthPrefix = "lune-terminal-auth."
 
 func authorizeTerminalRequest(r *http.Request, expectedToken string) bool {
+	return authorizeSocketRequest(r, expectedToken, terminalAuthPrefix)
+}
+func authorizeSocketRequest(r *http.Request, expectedToken, prefix string) bool {
 	if expectedToken == "" {
 		return false
 	}
@@ -31,7 +32,7 @@ func authorizeTerminalRequest(r *http.Request, expectedToken string) bool {
 	for _, header := range r.Header.Values("Sec-WebSocket-Protocol") {
 		for _, part := range strings.Split(header, ",") {
 			tokenProto := strings.TrimSpace(part)
-			if encoded, ok := strings.CutPrefix(tokenProto, terminalAuthPrefix); ok {
+			if encoded, ok := strings.CutPrefix(tokenProto, prefix); ok {
 				decoded, err := base64.RawURLEncoding.DecodeString(encoded)
 				if err == nil && subtle.ConstantTimeCompare(decoded, []byte(expectedToken)) == 1 {
 					return true
