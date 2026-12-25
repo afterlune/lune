@@ -14,7 +14,7 @@ const MaxBaselineBytes = 32 << 20
 // Write is private to the invocation. Never serialize it into a tool result.
 type Write struct {
 	Path, BeforeVersion, AfterVersion, BeforeHash, AfterHash string
-	Before, After                                            string
+	Before, After                                            string `json:"-"`
 	Captured                                                 bool
 }
 type captureKey struct{}
@@ -88,7 +88,12 @@ func Fold(e Entry, w Write, remaining int) Entry {
 	case !utf8.ValidString(e.Baseline) || !utf8.ValidString(w.After) || strings.ContainsRune(e.Baseline, 0) || strings.ContainsRune(w.After, 0):
 		f.Omitted = "binary"
 	case f.BeforeHash != f.AfterHash:
-		preview := Preview(f.Path, e.Baseline, w.After).Changes[0]
+		details := Preview(f.Path, e.Baseline, w.After)
+		if details == nil {
+			f.Omitted = "size"
+			break
+		}
+		preview := details.Changes[0]
 		f.Lines, f.Added, f.Removed, f.Truncated = preview.Lines, preview.Added, preview.Removed, preview.Truncated
 	}
 	if f.Omitted != "" {

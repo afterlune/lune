@@ -45,6 +45,10 @@ func TestLimits(t *testing.T) {
 	if e := Fold(Entry{}, w, 10); e.File.Omitted != "size" || e.Baseline != "" {
 		t.Fatal(e)
 	}
+	w.After = strings.Repeat("\n", MaxSourceBytes)
+	if e := Fold(Entry{}, w, 10); e.File.Omitted != "size" || e.Baseline != "" {
+		t.Fatal("unbounded line index")
+	}
 	w.After = strings.Repeat("line\n", 1000)
 	if e := Fold(Entry{}, w, 10); !e.File.Truncated || e.File.Added != 1000 || len(e.File.Lines) > 512 {
 		t.Fatal("unbounded diff")

@@ -16,7 +16,7 @@ import (
 )
 
 func TestFileObservationRestart(t *testing.T) {
-	for _, mode := range []string{"resume", "fork", "conflict", "substituted"} {
+	for _, mode := range []string{"resume", "fork", "conflict", "substituted", "net", "mixed", "revert", "fork-edit"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			must := func(err error) {
@@ -31,6 +31,15 @@ func TestFileObservationRestart(t *testing.T) {
 				hostToolCallResponse("write", "write_file", `{"path":"sample","content":"changed"}`),
 				hostTextResponse("finished"),
 			}}
+			edits := mode == "net" || mode == "mixed" || mode == "revert" || mode == "fork-edit"
+			if edits {
+				provider.responses[0] = hostToolCallResponse("first", "edit_file", `{"path":"sample","edits":[{"old_text":"original","new_text":"intermediate"}]}`)
+				next := "final"
+				if mode == "revert" {
+					next = "original"
+				}
+				provider.responses[2] = hostToolCallResponse("last", "edit_file", `{"path":"sample","edits":[{"old_text":"intermediate","new_text":"`+next+`"}]}`)
+			}
 			cfg := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
 			path := filepath.Join(cfg.Workspace, "sample")
 			must(os.WriteFile(path, []byte("original"), 0600))
@@ -77,7 +86,15 @@ func TestFileObservationRestart(t *testing.T) {
 			switch mode {
 			case "resume":
 				want = "changed"
-			case "fork":
+			case "net":
+				want = "final"
+			case "mixed":
+				want = "user final"
+				must(os.WriteFile(path, []byte("user intermediate"), 0600))
+			case "fork", "fork-edit":
+				if edits {
+					want = "final"
+				}
 				saved, err = c.ForkPausedTask(ctx, saved.ID)
 				must(err)
 			case "conflict":
@@ -104,10 +121,32 @@ func TestFileObservationRestart(t *testing.T) {
 			if string(got) != want {
 				t.Fatalf("got %q, want %q", got, want)
 			}
-			page, err := c.invocations.TaskChanges(ctx, saved.ID, wait.ExecutionID, "", 1)
+			page, err := c.TaskChanges(ctx, saved.ID, wait.ExecutionID, "", 1)
 			must(err)
-			if page.Unverified || (mode == "resume" && (len(page.Files) != 1 || page.Files[0].Path != "sample" || page.Files[0].Kind != "modified")) || (mode != "resume" && len(page.Files) != 0) {
-				t.Fatalf("unexpected task changes %+v", page)
+			if page.Unverified {
+				t.Fatal("unverified write")
+			}
+			switch mode {
+			case "resume", "net", "fork-edit":
+				initial := "original"
+				if mode == "fork-edit" {
+					initial = "intermediate"
+				}
+				if len(page.Files) != 1 {
+					t.Fatal("missing change")
+				}
+				f := page.Files[0]
+				if f.Path != "sample" || f.Kind != "modified" || len(f.Lines) != 2 || f.Lines[0].Text != initial || f.Lines[1].Text != want {
+					t.Fatal("incorrect net diff", f)
+				}
+			case "mixed":
+				if len(page.Files) != 1 || page.Files[0].Kind != "mixed" || len(page.Files[0].Lines) != 0 {
+					t.Fatal("external change attributed")
+				}
+			default:
+				if len(page.Files) != 0 {
+					t.Fatal("expected no changes")
+				}
 			}
 			for _, request := range provider.seenRequests {
 				for _, item := range request.Input.Items {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -257,6 +258,19 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		return caseReport{}, getErr
 	}
 	checks := evaluateCase(workspace, testCase, finalText(result.Response))
+	if protocol == "replay" {
+		page, err := client.TaskChanges(ctx, session.ID, result.ExecutionID, "", 0)
+		if err != nil {
+			return caseReport{}, err
+		}
+		before, after := testCase.Files["sample.go"], testCase.FilesExact["sample.go"]
+		matches := before == after && len(page.Files) == 0
+		if before != after && len(page.Files) == 1 {
+			f := page.Files[0]
+			matches = f.Path == "sample.go" && f.Kind == "modified" && f.BeforeHash == fmt.Sprintf("%x", sha256.Sum256([]byte(before))) && f.AfterHash == fmt.Sprintf("%x", sha256.Sum256([]byte(after)))
+		}
+		checks = append(checks, checkResult{Description: "task changes match original and final bytes", Passed: matches && !page.Unverified && page.Next == "" && page.ExecutionID == result.ExecutionID})
+	}
 	mu.Lock()
 	caseResult := caseReport{
 		ToolCalls: calls, ToolFailures: failures, ToolRetries: retries,

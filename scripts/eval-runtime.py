@@ -21,9 +21,12 @@ CASES = {
     "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits"],
     "internal/host/internal/agentloop": ["BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
-    "extensions/rpc/rpcserver": ["WSSConcurrentConflictingQuestionAnswersChooseOne",
+    "extensions/rpc/rpcserver": ["DesktopSessionActions", "WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
-    "tools": ["BatchFileEdits", "DefaultFileReceipts", "FileObservationRequiresCompleteText",
+    "internal/taskdiff": ["Fold", "Limits"],
+    "internal/tui": ["TaskDiffViewer"],
+    "internal/cli": ["TaskDiffCLI"],
+    "tools": ["ConfirmedWorkspaceWrites", "BatchFileEdits", "DefaultFileReceipts", "FileObservationRequiresCompleteText",
               "StaleFileApproval", "ConditionalFilePublish", "ConcurrentFilePublish", "EditLargeFileMatchesAcrossReadChunks",
               "ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
@@ -44,7 +47,7 @@ CASES = {
     "adapters/storage/sqlite/session": ["TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
-                                        "CompletionRollback", "PausedForkRollback",
+                                        "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],
 }
 

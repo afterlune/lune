@@ -11,7 +11,11 @@ const MaxSourceBytes = 4 << 20
 
 // Keep the model result separate from a bounded, structured change preview.
 func Preview(path, before, after string) *publictool.ExecutionDetails {
-	if len(before) > MaxSourceBytes || len(after) > MaxSourceBytes {
+	// The matcher builds indexes per line. A small byte count alone can
+	// still admit millions of lines and stall the receipt transaction.
+	const maxLines = 128 << 10
+	if len(before) > MaxSourceBytes || len(after) > MaxSourceBytes ||
+		strings.Count(before, "\n") > maxLines || strings.Count(after, "\n") > maxLines {
 		return nil
 	}
 	split := func(s string) []string {

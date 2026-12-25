@@ -3,6 +3,8 @@ package session
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -132,4 +134,53 @@ func TestTaskChangesRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("")
+}
+
+func TestTaskChangesBudget(t *testing.T) {
+	for _, backend := range []string{"sqlite", "memory"} {
+		t.Run(backend, func(t *testing.T) {
+			s := completionStore(t, backend)
+			turn := seedCompletion(t, s)
+			ctx := t.Context()
+			original := strings.Repeat("a", taskdiff.MaxSourceBytes)
+			capacity := taskdiff.MaxBaselineBytes / len(original)
+			for i := 0; i <= capacity; i++ {
+				path := fmt.Sprintf("file-%04d", i)
+				w := taskdiff.Write{Path: path, BeforeHash: "one", AfterHash: "two", BeforeVersion: "v1", AfterVersion: "v2", Before: original, After: "short", Captured: true}
+				startEdit(t, s, path)
+				if err := s.SaveToolInvocationOutput(ctx, "run", path, ToolInvocationCompleted, turn.Event, &w); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if db, ok := s.(*Store); ok {
+				var bytes int
+				if err := db.db.QueryRow("SELECT SUM(length(baseline)) FROM task_changes").Scan(&bytes); err != nil || bytes != taskdiff.MaxBaselineBytes {
+					t.Fatal(bytes, err)
+				}
+			}
+			if _, err := s.CompleteQueuedTurn(ctx, turn); err != nil {
+				t.Fatal(err)
+			}
+			after, n := "", 0
+			for {
+				page, err := s.TaskChanges(ctx, "s", "e", after, 3)
+				if err != nil || len(page.Files) > 3 {
+					t.Fatal(err)
+				}
+				for _, f := range page.Files {
+					if n < capacity && (!f.Truncated || f.Omitted != "") || n == capacity && (f.Omitted != "budget" || len(f.Lines) > 0) {
+						t.Fatal(f.Path, "incorrect preview budget")
+					}
+					n++
+				}
+				if page.Next == "" {
+					break
+				}
+				after = page.Next
+			}
+			if n != capacity+1 {
+				t.Fatal(n)
+			}
+		})
+	}
 }
