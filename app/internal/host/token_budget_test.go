@@ -158,7 +158,7 @@ func TestForkPausedTaskStartsWithFreshTokenBudget(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		client.mu.RLock()
-		draining := client.queue.isDraining(source.ID)
+		draining := client.tasks.isDraining(source.ID)
 		client.mu.RUnlock()
 		if !draining {
 			break
@@ -208,7 +208,7 @@ func TestDiscardPausedTaskClearsTokenBudget(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		client.mu.RLock()
-		draining := client.queue.isDraining(saved.ID)
+		draining := client.tasks.isDraining(saved.ID)
 		client.mu.RUnlock()
 		if !draining {
 			break

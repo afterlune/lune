@@ -30,9 +30,9 @@ func (l guardedSessionLease) Close() error {
 	return l.lease.Release(context.Background())
 }
 
-func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) {
+func (c *Core) acquireSessionLock(ctx context.Context, sessionID string) (sessionLeaseHandle, error) {
 	if c.leaseGuard != nil {
-		lease, err := c.leaseGuard.AcquireSession(context.Background(), sessionID)
+		lease, err := c.leaseGuard.AcquireSession(ctx, sessionID)
 		if err != nil {
 			return nil, err
 		}
@@ -47,150 +47,135 @@ func (c *Core) acquireSessionLock(sessionID string) (sessionLeaseHandle, error) 
 type sessionLockEntry struct {
 	// Serializes completion, takeover and cancellation for this session.
 	// When both locks are needed, take the session inbox before transition.
-	transition     sync.Mutex
-	lock           sessionLeaseHandle
-	runtimeRefs    int
-	operationRefs  int
-	releasePending bool
+	transition    sync.Mutex
+	lock          sessionLeaseHandle
+	runtimeRefs   int
+	operationRefs int
+
 	// Inspection alone cannot retain a lease on work it never claimed.
 	inspectionOnly bool
 }
 
-func (c *Core) beginSessionOpen(sessionID string, mode openMode) error {
-	if c == nil || sessionID == "" {
-		return errors.New("core and session id are required")
+func (c *Core) retainSession(ctx context.Context, id string, runtime, inspection bool) (*sessionLockEntry, error) {
+	leave, err := c.tasks.leases.enter(ctx, id)
+	if err != nil {
+		return nil, err
 	}
+	defer leave()
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
-		return errors.New("core is closed")
+		return nil, errCoreClosed
 	}
-	if entry := c.sessionLocks[sessionID]; entry != nil {
+	c.sessionOps.Add(1)
+	entry := c.tasks.lease(id)
+	if entry == nil {
+		c.mu.Unlock()
+		handle, err := c.acquireSessionLock(ctx, id)
+		if err != nil {
+			c.sessionOps.Done()
+			return nil, fmt.Errorf("acquire session lock: %w", err)
+		}
+		c.mu.Lock()
+		if c.closed || c.closing {
+			c.mu.Unlock()
+			defer c.sessionOps.Done()
+			return nil, errors.Join(errCoreClosed, handle.Close())
+		}
+		entry = &sessionLockEntry{lock: handle, inspectionOnly: inspection}
+		c.tasks.ensure(id).lease = entry
+	}
+	if runtime {
 		entry.runtimeRefs++
-		if mode != openReadOnly {
+		if !inspection {
 			entry.inspectionOnly = false
 		}
-		entry.releasePending = false
+	} else {
+		entry.operationRefs++
+	}
+
+	c.mu.Unlock()
+	return entry, nil
+}
+
+func (c *Core) beginSessionOpen(ctx context.Context, id string, mode openMode) error {
+	_, err := c.retainSession(ctx, id, true, mode == openReadOnly)
+	return err
+}
+
+func (c *Core) releaseSessionLock(ctx context.Context, id string) error {
+	return c.releaseReference(ctx, id, true, nil)
+}
+
+// Keep the last runtime reference until the durable queue check succeeds so
+// callers can retry Close. A short mutation has no handle to retry with.
+func (c *Core) releaseReference(ctx context.Context, id string, runtime bool, expected *sessionLockEntry) error {
+	leave, err := c.tasks.leases.enter(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	c.mu.Lock()
+	o := c.tasks.byID[id]
+	if o == nil || o.lease == nil || expected != nil && o.lease != expected {
+		c.mu.Unlock()
+		return nil
+	}
+	entry := o.lease
+	if runtime {
+		if entry.runtimeRefs == 0 {
+			c.mu.Unlock()
+			return nil
+		}
+		entry.runtimeRefs--
+	} else if expected == nil {
+		entry.operationRefs--
+	}
+	if entry.runtimeRefs > 0 || entry.operationRefs > 0 || o.draining || o.task.Status == TaskRunning {
+		c.mu.Unlock()
+		return nil
+	}
+	if !c.closing && !entry.inspectionOnly {
 		c.sessionOps.Add(1)
+		defer c.sessionOps.Done()
 		c.mu.Unlock()
-		return nil
-	}
-	lock, err := c.acquireSessionLock(sessionID)
-	if err != nil {
-		c.mu.Unlock()
-		return fmt.Errorf("acquire session lock: %w", err)
-	}
-	c.sessionLocks[sessionID] = &sessionLockEntry{lock: lock, runtimeRefs: 1, inspectionOnly: mode == openReadOnly}
-	c.sessionOps.Add(1)
-	c.mu.Unlock()
-	return nil
-}
-
-func (c *Core) releaseSessionLock(ctx context.Context, sessionID string) error {
-	if c == nil || sessionID == "" {
-		return nil
-	}
-	c.mu.Lock()
-	entry := c.sessionLocks[sessionID]
-	if entry == nil {
-		c.mu.Unlock()
-		return nil
-	}
-	if entry.runtimeRefs > 1 {
-		entry.runtimeRefs--
-		c.mu.Unlock()
-		return nil
-	}
-	if entry.runtimeRefs == 0 {
-		c.mu.Unlock()
-		return nil
-	}
-	if c.closing || entry.inspectionOnly {
-		entry.runtimeRefs--
-		if entry.runtimeRefs > 0 || entry.operationRefs > 0 {
-			c.mu.Unlock()
-			return nil
-		}
-		if c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
-			entry.releasePending = true
-			c.mu.Unlock()
-			return nil
-		}
-		delete(c.sessionLocks, sessionID)
-		lock := entry.lock
-		c.mu.Unlock()
-		return lock.Close()
-	}
-	if entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
-		entry.runtimeRefs--
-		entry.releasePending = true
-		c.mu.Unlock()
-		return nil
-	}
-	c.sessionOps.Add(1)
-	c.mu.Unlock()
-	defer c.sessionOps.Done()
-
-	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
-	if err != nil {
-		return fmt.Errorf("check queued session work before releasing lock: %w", err)
-	}
-	if hasExecutableQueuedTurn(queued) {
+		queued, err := c.queue.store.QueuedTurns(ctx, id)
 		c.mu.Lock()
-		if current := c.sessionLocks[sessionID]; current == entry {
-			if current.runtimeRefs > 1 {
-				current.runtimeRefs--
-			} else if current.runtimeRefs == 1 {
-				current.runtimeRefs--
-				current.releasePending = true
+		if err != nil {
+			if runtime {
+				entry.runtimeRefs++
 			}
+			c.mu.Unlock()
+			return fmt.Errorf("check queued session work before releasing lock: %w", err)
 		}
-		c.mu.Unlock()
-		return nil
+		if hasExecutableQueuedTurn(queued) || o.draining || o.task.Status == TaskRunning {
+			c.mu.Unlock()
+			return nil
+		}
 	}
-
-	c.mu.Lock()
-	entry = c.sessionLocks[sessionID]
-	if entry == nil {
-		c.mu.Unlock()
-		return nil
+	o.lease = nil
+	if o.hub == nil && o.task.SessionID == "" && len(o.approvals) == 0 && len(o.executions) == 0 {
+		delete(c.tasks.byID, id)
 	}
-	if entry.runtimeRefs > 1 {
-		entry.runtimeRefs--
-		c.mu.Unlock()
-		return nil
-	}
-	if entry.runtimeRefs == 0 && entry.operationRefs == 0 {
-		delete(c.sessionLocks, sessionID)
-		lock := entry.lock
-		c.mu.Unlock()
-		return lock.Close()
-	}
-	if entry.operationRefs > 0 {
-		entry.runtimeRefs--
-		entry.releasePending = true
-		c.mu.Unlock()
-		return nil
-	}
-	if c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
-		entry.runtimeRefs--
-		entry.releasePending = true
-		c.mu.Unlock()
-		return nil
-	}
-	delete(c.sessionLocks, sessionID)
-	lock := entry.lock
 	c.mu.Unlock()
-	return lock.Close()
+	return entry.lock.Close()
 }
 
-func (c *Core) closeSessionLocksLocked() error {
-	var closeErr error
-	for sessionID, entry := range c.sessionLocks {
-		delete(c.sessionLocks, sessionID)
-		closeErr = errors.Join(closeErr, entry.lock.Close())
+func (c *Core) closeSessionLocks() error {
+	c.mu.Lock()
+	var locks []sessionLeaseHandle
+	for _, o := range c.tasks.byID {
+		if o.lease != nil {
+			locks = append(locks, o.lease.lock)
+			o.lease = nil
+		}
 	}
-	return closeErr
+	c.mu.Unlock()
+	var err error
+	for _, lock := range locks {
+		err = errors.Join(err, lock.Close())
+	}
+	return err
 }
 
 // withSessionLock serializes a short session-scoped mutation with any runtime
@@ -200,81 +185,14 @@ func (c *Core) withSessionLock(sessionID string, operation func() error) error {
 	if c == nil || sessionID == "" || operation == nil {
 		return errors.New("core, session id, and operation are required")
 	}
-	c.mu.Lock()
-	if c.closed || c.closing {
-		c.mu.Unlock()
-		return errCoreClosed
-	}
-	entry := c.sessionLocks[sessionID]
-	if entry == nil {
-		lock, err := c.acquireSessionLock(sessionID)
-		if err != nil {
-			c.mu.Unlock()
-			return fmt.Errorf("acquire session lock: %w", err)
-		}
-		entry = &sessionLockEntry{lock: lock}
-		c.sessionLocks[sessionID] = entry
-	}
-	entry.operationRefs++
-	entry.releasePending = false
-	c.sessionOps.Add(1)
-	c.mu.Unlock()
-	operationErr := operation()
-	releaseErr := c.releaseSessionOperation(sessionID, entry)
-	c.sessionOps.Done()
-	return errors.Join(operationErr, releaseErr)
-}
-
-func (c *Core) releaseSessionOperation(sessionID string, expected *sessionLockEntry) error {
-	c.mu.Lock()
-	entry := c.sessionLocks[sessionID]
-	if entry != expected || entry == nil {
-		c.mu.Unlock()
-		return nil
-	}
-	entry.operationRefs--
-	if entry.operationRefs < 0 {
-		c.mu.Unlock()
-		return errors.New("session lock operation reference underflow")
-	}
-	if entry.operationRefs > 0 || entry.runtimeRefs > 0 {
-		c.mu.Unlock()
-		return nil
-	}
-	entry.releasePending = true
-	c.mu.Unlock()
-	return c.releaseIdleSessionLock(sessionID, entry)
-}
-
-func (c *Core) releaseIdleSessionLock(sessionID string, expected *sessionLockEntry) error {
-	c.mu.Lock()
-	entry := c.sessionLocks[sessionID]
-	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
-		c.mu.Unlock()
-		return nil
-	}
-	if !entry.releasePending {
-		c.mu.Unlock()
-		return nil
-	}
-	c.mu.Unlock()
-	queued, err := c.queue.store.QueuedTurns(context.Background(), sessionID)
+	_, err := c.retainSession(context.Background(), sessionID, false, false)
 	if err != nil {
 		return err
 	}
-	if hasExecutableQueuedTurn(queued) {
-		return nil
-	}
-	c.mu.Lock()
-	entry = c.sessionLocks[sessionID]
-	if entry != expected || entry == nil || entry.runtimeRefs > 0 || entry.operationRefs > 0 || c.tasks.running(sessionID) || c.queue.isDraining(sessionID) || !entry.releasePending {
-		c.mu.Unlock()
-		return nil
-	}
-	delete(c.sessionLocks, sessionID)
-	lock := entry.lock
-	c.mu.Unlock()
-	return lock.Close()
+	defer c.sessionOps.Done()
+	operationErr := operation()
+	releaseErr := c.releaseReference(context.Background(), sessionID, false, nil)
+	return errors.Join(operationErr, releaseErr)
 }
 
 func hasExecutableQueuedTurn(queued []storage.QueuedTurn) bool {
@@ -288,19 +206,22 @@ func hasExecutableQueuedTurn(queued []storage.QueuedTurn) bool {
 
 func (c *Core) releasePendingSessionLock(sessionID string) error {
 	c.mu.RLock()
-	entry := c.sessionLocks[sessionID]
+	entry := c.tasks.lease(sessionID)
 	c.mu.RUnlock()
-	return c.releaseIdleSessionLock(sessionID, entry)
+	if entry == nil {
+		return nil
+	}
+	return c.releaseReference(context.Background(), sessionID, false, entry)
 }
 
-func (c *Core) ownsSessionLocked(id string) bool { return c.sessionLocks[id] != nil }
+func (c *Core) ownsSessionLocked(id string) bool { return c.tasks.lease(id) != nil }
 
 // Both callers hold a session reference. A drain registers before entering
 // recovery and keeps ownership through its last claim. Check ownership inside
 // the gate so an opener cannot mistake a live claim for a crashed execution.
 func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, opening bool) error {
 	c.mu.RLock()
-	entry := c.sessionLocks[sessionID]
+	entry := c.tasks.lease(sessionID)
 	c.mu.RUnlock()
 	if entry == nil {
 		return errors.New("session runtime is closed")
@@ -318,7 +239,7 @@ func (c *Core) reconcileOwnedQueue(ctx context.Context, sessionID string, openin
 	}()
 	if opening {
 		c.mu.RLock()
-		busy := c.queue.isDraining(sessionID) || c.tasks.running(sessionID)
+		busy := c.tasks.isDraining(sessionID) || c.tasks.running(sessionID)
 		c.mu.RUnlock()
 		if busy {
 			return nil
@@ -376,4 +297,19 @@ func (m *inboxes) enter(ctx context.Context, id string) (func(), error) {
 		release()
 		return nil, ctx.Err()
 	}
+}
+
+func (c *Core) sessionActivity(id string) (closed, running, draining bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.closed || c.closing, c.tasks.running(id), c.tasks.isDraining(id)
+}
+func (c *Core) beginOperation() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.closing {
+		return errCoreClosed
+	}
+	c.sessionOps.Add(1)
+	return nil
 }

@@ -139,7 +139,7 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		closingAfterQueueDrain = true
 		c.mu.Lock()
 	} else if !runtimeConfigLocked {
-		if c.queue.idle() {
+		if c.tasks.idle() {
 			c.mu.Unlock()
 			return errors.New("cannot close core while runtime configuration changes are active")
 		}
@@ -173,7 +173,7 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		c.mu.Unlock()
 		return errors.New("cannot close core while a task is running")
 	}
-	if !closingAfterQueueDrain && !c.queue.idle() {
+	if !closingAfterQueueDrain && !c.tasks.idle() {
 		c.mu.Unlock()
 		c.settings.lifecycle.Unlock()
 		runtimeConfigLocked = false
@@ -194,9 +194,13 @@ func (c *Core) close(ctx context.Context, preserve bool) error {
 		c.mu.Lock()
 	}
 	waiters := c.tasks.takeAllWaiters()
-	approvals := c.approvals
-
-	c.approvals = make(map[string]pendingApproval)
+	var approvals []pendingApproval
+	for _, o := range c.tasks.byID {
+		for _, a := range o.approvals {
+			approvals = append(approvals, a)
+		}
+		o.approvals = nil
+	}
 	// Terminal command observers append events through Core and may need c.mu.
 	// Keep new work out via c.closing, but release the lock while joining them.
 	c.mu.Unlock()
@@ -246,7 +250,6 @@ func (c *Core) finishClose() {
 	// Shutdown hooks can unregister tools and publish final events. Admission
 	// is already closed. Join them without holding Core.mu and before storage.
 	closeExt := c.extensions.shutdown(context.Background())
-	c.mu.Lock()
 	var closeSessions, closeRegistry error
 	if c.ownSessions && c.sessions != nil {
 		closeSessions = c.sessions.Close()
@@ -254,7 +257,8 @@ func (c *Core) finishClose() {
 	if c.registry != nil {
 		closeRegistry = c.registry.Close()
 	}
-	closeLocks := c.closeSessionLocksLocked()
+	closeLocks := c.closeSessionLocks()
+	c.mu.Lock()
 	c.closeErr = errors.Join(c.shutdownDrainErr, closeSessions, closeRegistry, closeLocks, closeExt)
 	c.closed = true
 	c.closing = false

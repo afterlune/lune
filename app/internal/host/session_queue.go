@@ -175,23 +175,25 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if opts.wait {
 		waiter = make(chan error, 1)
 	}
-	c.mu.Lock()
-	unlock := c.mu.Unlock
-	if c.closed || c.closing {
-		unlock()
-		return TurnSubmission{}, nil, errors.New("core is closed")
+	if err := c.beginOperation(); err != nil {
+		return TurnSubmission{}, nil, err
 	}
+	defer c.sessionOps.Done()
 	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
-		unlock()
 		return TurnSubmission{}, nil, err
 	}
 	steeringParentID := ""
 	if mode == SteerInput {
+		c.mu.RLock()
 		steeringParentID, _ = c.tasks.steeringParent(sessionID)
+		c.mu.RUnlock()
 		if steeringParentID == "" {
 			if activeQueued, queueErr := c.queue.store.QueuedTurns(ctx, sessionID); queueErr == nil {
 				for _, item := range activeQueued {
-					if item.Status == storage.QueuedTurnActive && !c.tasks.finishing(item.ExecutionID) {
+					c.mu.RLock()
+					finishing := c.tasks.byID[sessionID].finishing(item.ExecutionID)
+					c.mu.RUnlock()
+					if item.Status == storage.QueuedTurnActive && !finishing {
 						steeringParentID = item.ExecutionID
 						break
 					}
@@ -202,30 +204,25 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	}
 	storedRequest, err := json.Marshal(stored)
 	if err != nil {
-		unlock()
 		return TurnSubmission{}, nil, fmt.Errorf("encode queued turn: %w", err)
 	}
 	if mode == StartIfIdle {
-		if c.tasks.running(sessionID) {
-			unlock()
+		if _, running, _ := c.sessionActivity(sessionID); running {
 			return TurnSubmission{}, nil, ErrSessionBusy
 		}
 		pending, pendingErr := c.checkpoints.HasPendingFor(sessionID, ctx)
 		if pendingErr != nil {
-			unlock()
 			return TurnSubmission{}, nil, pendingErr
 		}
 		if pending {
-			unlock()
 			return TurnSubmission{}, nil, ErrTaskPaused
 		}
 		queued, queueErr := c.queue.store.QueuedTurns(ctx, sessionID)
 		if queueErr != nil {
-			unlock()
 			return TurnSubmission{}, nil, queueErr
 		}
 		if len(queued) > 0 {
-			unlock()
+
 			for _, item := range queued {
 				if item.Status == storage.QueuedTurnPaused {
 					return TurnSubmission{}, nil, ErrTaskPaused
@@ -239,14 +236,13 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	}
 	submission, duplicate, err := c.queue.admit(ctx, c.workspace, queuedTurn, steeringParentID, request, opts)
 	if err != nil || duplicate {
-		unlock()
 		return submission, nil, err
 	}
 
 	if waiter != nil {
-		c.tasks.registerWaiter(executionID, waiter)
+		c.registerWaiter(sessionID, executionID, waiter)
 	}
-	unlock()
+
 	c.eventHub(sessionID).notifyDurable()
 	c.scheduleQueueDrain(sessionID)
 	return submission, waiter, nil
@@ -310,4 +306,15 @@ func (q *sessionQueue) admit(ctx context.Context, workspace string, turn storage
 
 func queuedEvent(turn storage.QueuedTurn, parent string) json.RawMessage {
 	return mustMarshalEvent(Event{Kind: EventTaskQueued, SessionID: turn.SessionID, ExecutionID: turn.ExecutionID, QueueID: turn.QueueID, ParentExecutionID: parent, Status: TaskQueued})
+}
+
+// The caller holds the inbox until the waiter is visible to the next claim.
+func (c *Core) registerWaiter(sessionID, id string, w chan error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.closing {
+		notifyTurnWaiter(w, errCoreClosed)
+		return
+	}
+	c.tasks.ensure(sessionID).registerWaiter(id, w)
 }

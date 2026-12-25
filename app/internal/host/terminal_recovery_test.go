@@ -63,7 +63,7 @@ func TestTerminalReceiptSuppressesResidualWait(t *testing.T) {
 				}
 			}
 			checkIdle()
-			c.tasks = taskTracker{}
+			c.tasks = sessionRegistry{}
 			checkIdle()
 			before, err := s.LatestRuntimeEventCursor(ctx, "s")
 			if err != nil {
@@ -209,7 +209,7 @@ func TestOpenRecoveryExcludesConcurrentClaim(t *testing.T) {
 }
 
 func TestRecoveryWaiterSurvivesAttemptRelease(t *testing.T) {
-	var tasks taskTracker
+	var tasks sessionOwner
 	first, next := make(chan error, 1), make(chan error, 1)
 	tasks.registerWaiter("e", first)
 	if tasks.beginAttempt("e") != first {

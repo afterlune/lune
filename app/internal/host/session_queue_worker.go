@@ -24,23 +24,8 @@ func (e *executionCleanupError) Unwrap() error { return e.cause }
 
 // Drain ownership changes under Core.mu. The worker stays counted until
 // lease release and rescheduling have finished outside the lock.
-func (q *sessionQueue) isDraining(id string) bool      { return q.draining[id] }
-func (q *sessionQueue) idle() bool                     { return len(q.draining) == 0 }
-func (q *sessionQueue) release(id string)              { delete(q.draining, id) }
 func (q *sessionQueue) workerDone()                    { q.workers.Done() }
 func (q *sessionQueue) wait(ctx context.Context) error { return waitContext(ctx, &q.workers) }
-
-func (q *sessionQueue) start(sessionID string) bool {
-	if q.draining[sessionID] {
-		return false
-	}
-	if q.draining == nil {
-		q.draining = make(map[string]bool)
-	}
-	q.draining[sessionID] = true
-	q.workers.Add(1)
-	return true
-}
 
 func (c *Core) scheduleQueueDrain(sessionID string) {
 	c.mu.Lock()
@@ -49,10 +34,12 @@ func (c *Core) scheduleQueueDrain(sessionID string) {
 }
 
 func (c *Core) startQueueDrainLocked(sessionID string) {
-	if c.closed || c.closing || !c.queue.start(sessionID) {
+	if c.closed || c.closing || c.tasks.isDraining(sessionID) {
 		return
 	}
-	c.eventHub(sessionID).setDrainError(nil)
+	c.tasks.ensure(sessionID).draining = true
+	c.queue.workers.Add(1)
+	c.tasks.byID[sessionID].eventHub().setDrainError(nil)
 	go c.drainQueue(sessionID)
 }
 
@@ -61,13 +48,13 @@ func (c *Core) drainQueue(sessionID string) (drainErr error) {
 	owned := false
 	defer func() {
 		c.mu.Lock()
-		if hub := c.existingEventHub(sessionID); hub != nil {
+		if hub := c.tasks.byID[sessionID].hub; hub != nil {
 			hub.setDrainError(drainErr)
 		}
 		if c.preserveOnClose && drainErr != nil {
 			c.shutdownDrainErr = errors.Join(c.shutdownDrainErr, drainErr)
 		}
-		c.queue.release(sessionID)
+		c.tasks.byID[sessionID].draining = false
 		closed := c.closed || c.closing
 		c.mu.Unlock()
 		if closed {
@@ -178,9 +165,9 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		c.mu.Lock()
 		var waiter chan error
 		if err == nil && claimed {
-			waiter = c.tasks.beginAttempt(queued.ExecutionID)
+			waiter = c.tasks.byID[sessionID].beginAttempt(queued.ExecutionID)
 		}
-		entry := c.sessionLocks[sessionID]
+		entry := c.tasks.lease(sessionID)
 		c.mu.Unlock()
 		leave()
 		if err != nil {
@@ -195,7 +182,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 		// frozen, or observes its durable receipt and any queued continuation.
 		entry.transition.Lock()
 		hasSnapshot := outcome.Status == TaskPaused || outcome.conversation != nil || len(outcome.History) != 0
-		interrupted := c.beginTaskFinish(queued.ExecutionID)
+		interrupted := c.beginTaskFinish(sessionID, queued.ExecutionID)
 		if interrupted && !outcome.rejected {
 			outcome.Status = TaskCancelled
 			outcome.Response = nil
@@ -235,7 +222,7 @@ func (c *Core) drainOwnedQueue(ctx context.Context, sessionID string) (drainErr 
 			// The durable row still belongs to recovery. Publish before waking joiners.
 			c.tasks.recordQueued(queued, TaskQueued)
 		}
-		c.tasks.releaseAttempt(queued.ExecutionID)
+		c.tasks.byID[sessionID].releaseAttempt(queued.ExecutionID)
 		c.mu.Unlock()
 		c.notifyEventHub(sessionID)
 		resultErr := outcome.Err
@@ -310,16 +297,16 @@ func (c *Core) failQueuedTurn(ctx context.Context, queued storage.QueuedTurn, er
 	}
 	if persistErr := c.commitQueuedTurn(ctx, queued, failedRun(err)); persistErr != nil {
 		c.logger.Warn("finish rejected queued turn", "error", persistErr)
-		c.resolveTurnWaiter(queued.ExecutionID, errors.Join(err, persistErr))
+		c.resolveTurnWaiter(queued.SessionID, queued.ExecutionID, errors.Join(err, persistErr))
 		return persistErr
 	}
-	c.resolveTurnWaiter(queued.ExecutionID, err)
+	c.resolveTurnWaiter(queued.SessionID, queued.ExecutionID, err)
 	return c.cleanupTerminalRun(ctx, queued.SessionID, queued.ExecutionID)
 }
 
-func (c *Core) resolveTurnWaiter(executionID string, result error) {
+func (c *Core) resolveTurnWaiter(sessionID, executionID string, result error) {
 	c.mu.Lock()
-	waiter := c.tasks.takeWaiter(executionID)
+	waiter := c.tasks.byID[sessionID].takeWaiter(executionID)
 	c.mu.Unlock()
 	notifyTurnWaiter(waiter, result)
 }

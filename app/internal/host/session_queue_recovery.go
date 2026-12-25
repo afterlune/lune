@@ -41,7 +41,7 @@ func (c *Core) recoverSession(ctx context.Context, sessionID string, opts recove
 		var done <-chan struct{}
 		if opts.observed != nil {
 			c.mu.RLock()
-			done = c.tasks.runDone(opts.observed.State.ExecutionID)
+			done = c.tasks.byID[sessionID].runDone(opts.observed.State.ExecutionID)
 			c.mu.RUnlock()
 		}
 		if done == nil {
@@ -177,23 +177,20 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		return TurnSubmission{}, nil, err
 	}
 	admission.Turn = storage.QueuedTurn{SessionID: sessionID, QueueID: queueID, ExecutionID: pending.ExecutionID, Request: encoded, Status: storage.QueuedTurnQueued}
-	c.mu.Lock()
-	if c.closed || c.closing {
-		c.mu.Unlock()
-		return TurnSubmission{}, nil, errCoreClosed
+	if err := c.beginOperation(); err != nil {
+		return TurnSubmission{}, nil, err
 	}
+	defer c.sessionOps.Done()
 	item, err := c.storeResume(ctx, cp, admission)
 	if err != nil {
-		c.mu.Unlock()
 		return TurnSubmission{}, nil, err
 	}
 	c.notifyEventHub(sessionID)
 	var waiter chan error
 	if opts.wait {
 		waiter = make(chan error, 1)
-		c.tasks.registerWaiter(pending.ExecutionID, waiter)
+		c.registerWaiter(sessionID, pending.ExecutionID, waiter)
 	}
-	c.mu.Unlock()
 	c.scheduleQueueDrain(sessionID)
 	return TurnSubmission{Status: SubmissionAccepted, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Position: item.Position}, waiter, nil
 }

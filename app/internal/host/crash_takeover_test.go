@@ -151,7 +151,10 @@ func TestDurableToolApprovalResumesAfterCoreRestart(t *testing.T) {
 		t.Fatalf("tool ran before approval: calls=%d", echoTool.calls.Load())
 	}
 	client.mu.RLock()
-	inMemApprovals := len(client.approvals)
+	inMemApprovals := 0
+	for _, o := range client.tasks.byID {
+		inMemApprovals += len(o.approvals)
+	}
 	client.mu.RUnlock()
 	if inMemApprovals != 0 {
 		t.Fatalf("durable approval unexpectedly kept %d in-memory approval(s)", inMemApprovals)
@@ -588,7 +591,7 @@ func testApprovalFork(t *testing.T, consumed bool) {
 			}
 		}
 		first.mu.RLock()
-		draining := first.queue.isDraining(saved.ID)
+		draining := first.tasks.isDraining(saved.ID)
 		first.mu.RUnlock()
 		if second.ID != "" && !draining {
 			break

@@ -195,14 +195,14 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 	if c == nil || ctx == nil || sessionID == "" {
 		return nil, errors.New("core, context, and session id are required")
 	}
-	if err := c.beginSessionOpen(sessionID, mode); err != nil {
+	if err := c.beginSessionOpen(ctx, sessionID, mode); err != nil {
 		return nil, err
 	}
 	defer c.sessionOps.Done()
 	keepSessionLock := false
 	defer func() {
 		if !keepSessionLock {
-			if releaseErr := c.releaseSessionLock(ctx, sessionID); releaseErr != nil {
+			if releaseErr := c.releaseSessionLock(context.WithoutCancel(ctx), sessionID); releaseErr != nil {
 				err = errors.Join(err, fmt.Errorf("release session lock after open failure: %w", releaseErr))
 			}
 		}
@@ -222,19 +222,7 @@ func (c *Core) openSessionRuntime(ctx context.Context, sessionID string, mode op
 		requiresRebind = true
 	}
 	hub := c.eventHub(sessionID)
-	c.mu.Lock()
-	if c.closed || c.closing {
-		c.mu.Unlock()
-		c.removeEventHub(sessionID, hub)
-		return nil, errors.New("core is closed")
-	}
-	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
-		c.mu.Unlock()
-		c.removeEventHub(sessionID, hub)
-		return nil, err
-	}
 	reconcile := mode != openReadOnly && !requiresRebind
-	c.mu.Unlock()
 	if reconcile {
 		if err := c.reconcileOwnedQueue(ctx, sessionID, true); err != nil {
 			return nil, err
@@ -383,7 +371,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 	affected := make([]string, 0, len(cancelled)+1)
 	for _, item := range cancelled {
 		affected = append(affected, item.ExecutionID)
-		c.resolveTurnWaiter(item.ExecutionID, context.Canceled)
+		c.resolveTurnWaiter(r.sessionID, item.ExecutionID, context.Canceled)
 	}
 	if len(cancelled) > 0 {
 		c.eventHub(r.sessionID).notifyDurable()
@@ -413,7 +401,7 @@ func (r *SessionRuntime) CancelPendingTurns(ctx context.Context) ([]string, erro
 func (r *SessionRuntime) cancelPending(ctx context.Context) ([]storage.QueuedTurn, string, error) {
 	c := r.core
 	c.mu.RLock()
-	entry := c.sessionLocks[r.sessionID]
+	entry := c.tasks.lease(r.sessionID)
 	c.mu.RUnlock()
 	if entry == nil {
 		return nil, "", errors.New("session runtime is closed")
@@ -457,7 +445,7 @@ func (r *SessionRuntime) cancelPending(ctx context.Context) ([]storage.QueuedTur
 		if item.Status == storage.QueuedTurnActive {
 			activeExecutionID = item.ExecutionID
 			c.mu.RLock()
-			live := c.tasks.runDone(activeExecutionID) != nil && !c.tasks.finishing(activeExecutionID)
+			live := c.tasks.byID[r.sessionID].runDone(activeExecutionID) != nil && !c.tasks.byID[r.sessionID].finishing(activeExecutionID)
 			c.mu.RUnlock()
 			if !live {
 				return nil, "", errUnownedAttempt
@@ -548,7 +536,7 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 	}
 	leave()
 	locked = false
-	c.resolveTurnWaiter(executionID, context.Canceled)
+	c.resolveTurnWaiter(r.sessionID, executionID, context.Canceled)
 	c.eventHub(r.sessionID).notifyDurable()
 	c.scheduleQueueDrain(r.sessionID)
 	return nil
@@ -627,7 +615,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		return TurnSubmission{}, nil, ErrTurnNotFound
 	}
 	for _, item := range cancelled {
-		c.resolveTurnWaiter(item.ExecutionID, context.Canceled)
+		c.resolveTurnWaiter(r.sessionID, item.ExecutionID, context.Canceled)
 	}
 	c.eventHub(r.sessionID).notifyDurable()
 	c.scheduleQueueDrain(r.sessionID)
@@ -661,7 +649,7 @@ func (r *SessionRuntime) WaitTurn(ctx context.Context, executionID string) (Turn
 		}
 		if found {
 			r.core.mu.RLock()
-			runDone := r.core.tasks.runDone(executionID)
+			runDone := r.core.tasks.byID[r.sessionID].runDone(executionID)
 			r.core.mu.RUnlock()
 			if runDone != nil {
 				select {

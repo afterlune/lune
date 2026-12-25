@@ -20,14 +20,15 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		return nil, lockErr
 	}
 	defer leave()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
 	activeParent, hasMemoryParent := c.tasks.steeringParent(sessionID)
+	finishing := c.tasks.byID[sessionID].finishing(parentExecutionID)
+	c.mu.RUnlock()
 	if hasMemoryParent && activeParent != parentExecutionID {
 		return nil, nil
 	}
 	if !hasMemoryParent {
-		if c.tasks.finishing(parentExecutionID) {
+		if finishing {
 			return nil, nil
 		}
 		activeTurn, found, turnErr := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, parentExecutionID)
@@ -61,7 +62,9 @@ func (c *Core) loadSteeringInputs(ctx context.Context, sessionID, parentExecutio
 		inputs = append(inputs, agentloop.SteeringInput{QueueID: item.QueueID, ExecutionID: item.ExecutionID, Input: *input})
 	}
 	if finalizing && len(inputs) == 0 {
+		c.mu.Lock()
 		c.tasks.stopSteering(sessionID)
+		c.mu.Unlock()
 	}
 	return inputs, nil
 }
@@ -131,7 +134,7 @@ func (c *Core) acknowledgeSteeringInputs(ctx context.Context, sessionID, parentE
 			return accepted, fmt.Errorf("acknowledge steering input %s: %w", input.ExecutionID, err)
 		}
 		parent.Request = updated
-		c.resolveTurnWaiter(input.ExecutionID, nil)
+		c.resolveTurnWaiter(sessionID, input.ExecutionID, nil)
 		accepted = append(accepted, input)
 		c.eventHub(sessionID).notifyDurable()
 	}

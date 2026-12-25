@@ -143,7 +143,6 @@ type sessionQueue struct {
 	store           storage.TurnStore
 	completionHooks []CompletionHook
 	inboxes         inboxes
-	draining        map[string]bool
 	workers         sync.WaitGroup
 }
 
@@ -155,7 +154,7 @@ type runtimeSettings struct {
 
 type Core struct {
 	resources                 []SessionResources
-	tasks                     taskTracker
+	tasks                     sessionRegistry
 	queue                     sessionQueue
 	settings                  runtimeSettings
 	logger                    *slog.Logger
@@ -181,13 +180,8 @@ type Core struct {
 	extensions  *extensionSet
 
 	callbackLimiter *lune.Limiter
-	sessionLocks    map[string]*sessionLockEntry
 
-	mu         sync.RWMutex
-	eventHubMu sync.Mutex
-
-	approvals map[string]pendingApproval
-	eventHubs map[string]*sessionEventHub
+	mu sync.RWMutex
 
 	sessionOps       sync.WaitGroup
 	closed           bool
@@ -343,11 +337,6 @@ func New(config Config) (_ *Core, err error) {
 		leaseGuard:                leaseGuard,
 		extensions:                extensions,
 		callbackLimiter:           lune.NewLimiter(models.ParallelLimit(), config.MaxConcurrentCallbacks),
-
-		approvals: make(map[string]pendingApproval),
-		eventHubs: make(map[string]*sessionEventHub),
-
-		sessionLocks: make(map[string]*sessionLockEntry),
 	}
 	c.storeWorkspaceIdentity(workspaceIdentity)
 	attachmentLimits := projectConfig.Attachments

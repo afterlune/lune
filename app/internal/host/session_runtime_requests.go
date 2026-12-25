@@ -21,7 +21,7 @@ func (c *Core) projectPending(ctx context.Context, id string, cp checkpointSumma
 	var requests []PendingRequest
 	seenApprovals := make(map[string]bool)
 	c.mu.RLock()
-	for _, pending := range c.approvals {
+	for _, pending := range c.tasks.pending(id) {
 		if pending.sessionID == id && (pending.executionID == "" || cp.State.ExecutionID == "" || pending.executionID == cp.State.ExecutionID) {
 			copy := cloneApproval(pending.request)
 			seenApprovals[copy.ID] = true

@@ -19,10 +19,11 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	queued, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, executionID)
 	c.mu.Lock()
-	if c.tasks.finishing(executionID) {
+	if c.tasks.byID[sessionID].finishing(executionID) {
 		state, _ := c.tasks.state(sessionID)
-		accepted := state.ExecutionID == executionID && c.tasks.interrupted(executionID)
+		accepted := state.ExecutionID == executionID && c.tasks.byID[sessionID].interrupted(executionID)
 		c.mu.Unlock()
 		return accepted, nil
 	}
@@ -33,7 +34,6 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		}
 		return true, nil
 	}
-	queued, found, err := c.queue.store.QueuedTurnByExecutionID(ctx, sessionID, executionID)
 	if err != nil || !found {
 		c.mu.Unlock()
 		return false, err
@@ -42,10 +42,10 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		// A claim is registered before the attempt installs its cancel
 		// function. Merely holding the session lease proves no such claim.
 		defer c.mu.Unlock()
-		if c.tasks.runDone(executionID) == nil {
+		if c.tasks.byID[sessionID].runDone(executionID) == nil {
 			return false, errUnownedAttempt
 		}
-		c.tasks.requestInterrupt(executionID)
+		c.tasks.byID[sessionID].requestInterrupt(executionID)
 		return true, nil
 	}
 	c.mu.Unlock()
@@ -71,7 +71,7 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 		if err := c.commitRunOutcome(ctx, queued, runOutcome{Status: TaskPaused, Err: reason}); err != nil {
 			return false, err
 		}
-		c.resolveTurnWaiter(executionID, errors.Join(ErrTaskPaused, reason))
+		c.resolveTurnWaiter(sessionID, executionID, errors.Join(ErrTaskPaused, reason))
 		return true, nil
 	}
 	event := Event{Kind: EventTaskFinished, SessionID: sessionID, QueueID: queued.QueueID, ExecutionID: executionID, Status: TaskCancelled, Err: "interrupted before the turn started"}
@@ -80,24 +80,24 @@ func (c *Core) interruptExecution(ctx context.Context, sessionID, executionID st
 	})
 	if err == nil && deleted {
 		c.eventHub(sessionID).notifyDurable()
-		c.resolveTurnWaiter(executionID, context.Canceled)
+		c.resolveTurnWaiter(sessionID, executionID, context.Canceled)
 	}
 	return deleted, err
 }
 
-func (c *Core) interruptRequested(id string) bool {
+func (c *Core) interruptRequested(sessionID, id string) bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.tasks.interrupted(id)
+	return c.tasks.byID[sessionID].interrupted(id)
 }
 
 // beginTaskFinish makes the result immutable with respect to new interrupt
 // requests. An interrupt accepted after run() has returned could otherwise
 // make the host render cancellation while the queue commits a paused task.
-func (c *Core) beginTaskFinish(executionID string) bool {
+func (c *Core) beginTaskFinish(sessionID, executionID string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.tasks.beginFinish(executionID)
+	return c.tasks.byID[sessionID].beginFinish(executionID)
 }
 
 func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error) {
@@ -106,12 +106,11 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		return false, lockErr
 	}
 	defer leave()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || c.closing {
-		return false, errors.New("core is closed")
+	if err := c.beginOperation(); err != nil {
+		return false, err
 	}
-	if c.tasks.running(sessionID) {
+	defer c.sessionOps.Done()
+	if _, running, _ := c.sessionActivity(sessionID); running {
 		return false, errors.New("cannot discard a task while another task is running")
 	}
 	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
@@ -170,14 +169,8 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 		turn.RunID, turn.Revision = cp.State.RunID, cp.Revision
 	}
 	turn.Event = mustMarshalEvent(Event{Kind: EventTaskDiscarded, SessionID: sessionID, QueueID: turn.QueueID, ExecutionID: discardedExecutionID, Status: TaskDiscarded})
-	// Keep queue admission and recovery serialized, but never run extension
-	// callbacks with the host mutex held.
-	c.sessionOps.Add(1)
-	defer c.sessionOps.Done()
-	c.mu.Unlock()
 	outcome := runOutcome{Status: TaskDiscarded, extensions: cp.State.Extensions, permissionMode: cp.State.PermissionOverride, noInteractive: cp.State.NoInteractiveDecisions}
 	err = c.queue.complete(ctx, turn, outcome, c.prepareFollowUp)
-	c.mu.Lock()
 	if err != nil {
 		return false, err
 	}
@@ -193,7 +186,9 @@ func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error
 			ApprovalID:  cancelledApproval.ID,
 		})
 	}
+	c.mu.Lock()
 	c.tasks.discard(sessionID)
+	c.mu.Unlock()
 	return true, cleanupErr
 }
 

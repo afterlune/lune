@@ -78,7 +78,7 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	if err := c.validatePermissionOverride(request.PermissionOverride); err != nil {
 		return reject(err)
 	}
-	if !resume && executionID != "" && c.interruptRequested(executionID) {
+	if !resume && executionID != "" && c.interruptRequested(queued.SessionID, executionID) {
 		return reject(errors.Join(context.Canceled, errExecutionInterrupted))
 	}
 	c.settings.lifecycle.RLock()

@@ -115,35 +115,38 @@ func (h *sessionEventHub) publishLive(event Event) {
 	}
 }
 
-func (c *Core) eventHub(sessionID string) *sessionEventHub {
-	c.eventHubMu.Lock()
-	defer c.eventHubMu.Unlock()
-	if c.eventHubs == nil {
-		c.eventHubs = make(map[string]*sessionEventHub)
+func (o *sessionOwner) eventHub() *sessionEventHub {
+	if o.hub == nil {
+		o.hub = newSessionEventHub()
 	}
-	hub := c.eventHubs[sessionID]
-	if hub == nil {
-		hub = newSessionEventHub()
-		c.eventHubs[sessionID] = hub
-	}
-	return hub
+	return o.hub
 }
 
-func (c *Core) existingEventHub(sessionID string) *sessionEventHub {
-	c.eventHubMu.Lock()
-	defer c.eventHubMu.Unlock()
-	return c.eventHubs[sessionID]
+func (c *Core) eventHub(id string) *sessionEventHub {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tasks.ensure(id).eventHub()
 }
 
-func (c *Core) removeEventHub(sessionID string, expected *sessionEventHub) *sessionEventHub {
-	c.eventHubMu.Lock()
-	defer c.eventHubMu.Unlock()
-	hub := c.eventHubs[sessionID]
-	if hub != nil && (expected == nil || hub == expected) {
-		delete(c.eventHubs, sessionID)
-		return hub
+func (c *Core) existingEventHub(id string) *sessionEventHub {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if o := c.tasks.byID[id]; o != nil {
+		return o.hub
 	}
 	return nil
+}
+
+func (c *Core) removeEventHub(id string, expected *sessionEventHub) *sessionEventHub {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	o := c.tasks.byID[id]
+	if o == nil || expected != nil && expected != o.hub {
+		return nil
+	}
+	hub := o.hub
+	o.hub = nil
+	return hub
 }
 
 func (c *Core) notifyEventHub(sessionID string) {
@@ -157,16 +160,20 @@ func (c *Core) publishLiveEvent(event Event) {
 }
 
 func (c *Core) publishLiveAll(event Event) {
-	c.eventHubMu.Lock()
+	c.mu.RLock()
 	type target struct {
 		sessionID string
 		hub       *sessionEventHub
 	}
-	targets := make([]target, 0, len(c.eventHubs))
-	for sid, hub := range c.eventHubs {
+	targets := make([]target, 0, len(c.tasks.byID))
+	for sid, o := range c.tasks.byID {
+		hub := o.hub
+		if hub == nil {
+			continue
+		}
 		targets = append(targets, target{sessionID: sid, hub: hub})
 	}
-	c.eventHubMu.Unlock()
+	c.mu.RUnlock()
 	for _, t := range targets {
 		ev := event
 		ev.SessionID = t.sessionID

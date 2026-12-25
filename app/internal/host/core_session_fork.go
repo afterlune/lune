@@ -24,12 +24,16 @@ func (c *Core) ForkSession(ctx context.Context, sessionID string) (Session, erro
 }
 
 func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || c.closing {
+	leave, err := c.queue.inboxes.enter(ctx, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	defer leave()
+	closed, running, _ := c.sessionActivity(sessionID)
+	if closed {
 		return Session{}, errors.New("core is closed")
 	}
-	if c.tasks.running(sessionID) {
+	if running {
 		return Session{}, errors.New("cannot fork a session while its task is running")
 	}
 	saved, err := c.getSession(ctx, sessionID)
@@ -47,7 +51,7 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 	if _, err := c.persistNewSession(ctx, forked); err != nil {
 		return Session{}, err
 	}
-	lease, err := c.acquireSessionLock(forked.ID)
+	lease, err := c.acquireSessionLock(ctx, forked.ID)
 	if err != nil {
 		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(ctx), forked.ID, c.workspace)
 		return Session{}, errors.Join(err, cleanupErr)
@@ -75,12 +79,16 @@ func (c *Core) ForkPausedTask(ctx context.Context, sessionID string) (Session, e
 func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Session, error) {
 	c.settings.lifecycle.RLock()
 	defer c.settings.lifecycle.RUnlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || c.closing {
+	leave, err := c.queue.inboxes.enter(ctx, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	defer leave()
+	closed, running, draining := c.sessionActivity(sessionID)
+	if closed {
 		return Session{}, errors.New("core is closed")
 	}
-	if c.tasks.running(sessionID) || c.queue.isDraining(sessionID) {
+	if running || draining {
 		return Session{}, errors.New("cannot fork a task while its session is running")
 	}
 
@@ -150,7 +158,7 @@ func (c *Core) forkPausedTaskOwned(ctx context.Context, sessionID string) (Sessi
 		return Session{}, err
 	}
 	forkedSession.Origins = saved.Origins
-	forkLease, err := c.acquireSessionLock(forkedSession.ID)
+	forkLease, err := c.acquireSessionLock(ctx, forkedSession.ID)
 	if err != nil {
 		return Session{}, err
 	}

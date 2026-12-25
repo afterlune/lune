@@ -130,7 +130,7 @@ func TestQueuedRecoveryPreservesCheckpoint(t *testing.T) {
 	defer sr.Close(context.Background())
 	for {
 		c.mu.Lock()
-		busy := c.queue.isDraining(s.ID)
+		busy := c.tasks.isDraining(s.ID)
 		c.mu.Unlock()
 		if !busy {
 			break

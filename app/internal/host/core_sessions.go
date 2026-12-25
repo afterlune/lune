@@ -193,15 +193,19 @@ func (c *Core) DeleteSession(ctx context.Context, sessionID string) error {
 }
 
 func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || c.closing {
+	leave, err := c.queue.inboxes.enter(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	defer leave()
+	closed, running, draining := c.sessionActivity(sessionID)
+	if closed {
 		return errors.New("core is closed")
 	}
-	if c.tasks.running(sessionID) {
+	if running {
 		return errors.New("cannot delete a session while its task is running")
 	}
-	if c.queue.isDraining(sessionID) {
+	if draining {
 		queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
 		if err != nil {
 			return err
@@ -229,7 +233,7 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 		return err
 	}
 	for _, queued := range queuedTurns {
-		notifyTurnWaiter(c.tasks.takeWaiter(queued.ExecutionID), errors.New("session was deleted before the turn started"))
+		c.resolveTurnWaiter(sessionID, queued.ExecutionID, errors.New("session was deleted before the turn started"))
 	}
 	if hub := c.removeEventHub(sessionID, nil); hub != nil {
 		hub.close()
@@ -259,8 +263,11 @@ func (c *Core) RewindSessionIfCurrent(ctx context.Context, sessionID string, use
 }
 
 func (c *Core) rewindSessionOwned(ctx context.Context, sessionID string, userTurns int, digest string) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	leave, err := c.queue.inboxes.enter(ctx, sessionID)
+	if err != nil {
+		return 0, err
+	}
+	defer leave()
 	if err := c.requireIdleHistoryLocked(ctx, sessionID); err != nil {
 		return 0, err
 	}
@@ -334,10 +341,11 @@ func (c *Core) getSession(ctx context.Context, id string) (Session, error) {
 }
 
 func (c *Core) requireIdleHistoryLocked(ctx context.Context, sessionID string) error {
-	if c.closed || c.closing {
+	closed, running, _ := c.sessionActivity(sessionID)
+	if closed {
 		return errors.New("core is closed")
 	}
-	if c.tasks.running(sessionID) {
+	if running {
 		return errors.New("cannot change history for a session while its task is running")
 	}
 	queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
@@ -374,8 +382,11 @@ func (c *Core) SetSessionHistory(ctx context.Context, id string, history json.Ra
 		return err
 	}
 	return c.withSessionLock(id, func() error {
-		c.mu.Lock()
-		defer c.mu.Unlock()
+		leave, err := c.queue.inboxes.enter(ctx, id)
+		if err != nil {
+			return err
+		}
+		defer leave()
 		if err := c.requireIdleHistoryLocked(ctx, id); err != nil {
 			return err
 		}
@@ -455,11 +466,11 @@ func (c *Core) requireIdleResources(ctx context.Context, id string) error {
 // RestoreSessionResources follows existing workers under a session lease.
 // It does not drain turns, consume approvals or resume the model.
 func (c *Core) RestoreSessionResources(ctx context.Context, id string) (err error) {
-	if err = c.beginSessionOpen(id, openReadOnly); err != nil {
+	if err = c.beginSessionOpen(ctx, id, openReadOnly); err != nil {
 		return err
 	}
 	defer c.sessionOps.Done()
-	defer func() { err = errors.Join(err, c.releaseSessionLock(ctx, id)) }()
+	defer func() { err = errors.Join(err, c.releaseSessionLock(context.WithoutCancel(ctx), id)) }()
 	saved, err := c.sessionHeader(ctx, id)
 	if err != nil {
 		return err

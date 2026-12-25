@@ -125,7 +125,7 @@ func beginSessionToolApproval(t *testing.T, client *Core, sessionID string, ctx 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		client.mu.RLock()
-		for id, pending := range client.approvals {
+		for id, pending := range client.tasks.pending(sessionID) {
 			if pending.sessionID == sessionID {
 				client.mu.RUnlock()
 				return id, result

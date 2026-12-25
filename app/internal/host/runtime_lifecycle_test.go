@@ -56,7 +56,7 @@ func TestSessionLockIsExclusivePerSessionAndReleased(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		first.mu.RLock()
-		_, held := first.sessionLocks[sessionA.ID]
+		held := first.ownsSessionLocked(sessionA.ID)
 		first.mu.RUnlock()
 		if !held {
 			break

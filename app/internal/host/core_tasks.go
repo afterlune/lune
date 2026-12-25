@@ -90,7 +90,8 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 		return err
 	}
 	c.mu.Lock()
-	pending, ok := c.approvals[id]
+	owner := c.tasks.ensure(sessionID)
+	pending, ok := owner.approvals[id]
 	if ok && pending.sessionID == sessionID {
 		if pending.request.RequireExplicitConfirmation && decision == publictool.ApprovalAllowSession {
 			c.mu.Unlock()
@@ -112,12 +113,12 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 				return err
 			}
 			c.mu.Lock()
-			if c.approvals[id].response != pending.response {
+			if owner.approvals[id].response != pending.response {
 				c.mu.Unlock()
 				return errors.New("approval is no longer pending")
 			}
 		}
-		delete(c.approvals, id)
+		delete(owner.approvals, id)
 		c.mu.Unlock()
 		if decision == publictool.ApprovalAllowSession && pending.request.PathGrant != nil {
 			if err := c.addSessionPathGrant(ctx, sessionID, *pending.request.PathGrant); err != nil {
@@ -213,6 +214,35 @@ func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetu
 	if ctx == nil {
 		return TaskState{}, errors.New("context is nil")
 	}
+	leave, err := c.queue.inboxes.enter(ctx, sessionID)
+	if err != nil {
+		return TaskState{}, err
+	}
+	defer func() {
+		if leave != nil {
+			leave()
+		}
+	}()
+	if queueID == "" {
+		queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
+		if err != nil {
+			return TaskState{}, err
+		}
+		if len(queued) > 0 {
+			return TaskState{}, ErrSessionBusy
+		}
+	}
+	snapshot, err := c.sessions.Header(ctx, sessionID, c.workspace)
+	if err != nil {
+		return TaskState{}, err
+	}
+	if !snapshot.UpdatedAt.Equal(setup.saved.UpdatedAt) {
+		return TaskState{}, errors.New("session changed while preparing the task; retry with the latest session state")
+	}
+	id, err := newID()
+	if err != nil {
+		return TaskState{}, err
+	}
 	c.mu.Lock()
 	if c.closed || c.closing {
 		c.mu.Unlock()
@@ -222,34 +252,9 @@ func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetu
 		c.mu.Unlock()
 		return TaskState{}, errors.New("a task is already running in this session")
 	}
-	if c.tasks.interrupted(taskOptions.ExecutionID) {
+	if c.tasks.byID[sessionID].interrupted(taskOptions.ExecutionID) {
 		c.mu.Unlock()
 		return TaskState{}, errors.Join(context.Canceled, errExecutionInterrupted)
-	}
-	if queueID == "" {
-		queued, err := c.queue.store.QueuedTurns(ctx, sessionID)
-		if err != nil {
-			c.mu.Unlock()
-			return TaskState{}, err
-		}
-		if len(queued) > 0 {
-			c.mu.Unlock()
-			return TaskState{}, ErrSessionBusy
-		}
-	}
-	snapshot, err := c.sessions.Header(ctx, sessionID, c.workspace)
-	if err != nil {
-		c.mu.Unlock()
-		return TaskState{}, err
-	}
-	if !snapshot.UpdatedAt.Equal(setup.saved.UpdatedAt) {
-		c.mu.Unlock()
-		return TaskState{}, errors.New("session changed while preparing the task; retry with the latest session state")
-	}
-	id, err := newID()
-	if err != nil {
-		c.mu.Unlock()
-		return TaskState{}, err
 	}
 	state := TaskState{
 		Status: TaskRunning, SessionID: sessionID, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, ContextWindow: taskOptions.ContextWindow,
@@ -261,6 +266,8 @@ func (c *Core) beginTask(ctx context.Context, queueID string, setup *taskRunSetu
 	}
 	c.tasks.start(state, cancel)
 	c.mu.Unlock()
+	leave()
+	leave = nil
 	c.emitWithContext(ctx, Event{Kind: EventTaskStarted, TaskID: id, ExecutionID: taskOptions.ExecutionID, QueueID: queueID, SessionID: sessionID, Status: TaskRunning, ContextWindow: taskOptions.ContextWindow,
 		ModelProfile: settings.ModelProfile, Provider: profile.Provider, Model: modelName})
 	return state, nil
@@ -387,7 +394,11 @@ func (c *Core) requestApprovalDecision(ctx context.Context, request tool.Permiss
 		Fingerprint:                 request.Fingerprint,
 		RequireExplicitConfirmation: request.RequireExplicitConfirmation,
 	}
-	c.approvals[id] = pendingApproval{
+	owner := c.tasks.ensure(identity.SessionID)
+	if owner.approvals == nil {
+		owner.approvals = make(map[string]pendingApproval)
+	}
+	owner.approvals[id] = pendingApproval{
 		response:         response,
 		request:          approval,
 		pathGrants:       tool.SessionPathGrantStoreFromContext(ctx),
@@ -404,7 +415,7 @@ func (c *Core) requestApprovalDecision(ctx context.Context, request tool.Permiss
 		return decision
 	case <-ctx.Done():
 		c.mu.Lock()
-		delete(c.approvals, id)
+		delete(owner.approvals, id)
 		c.mu.Unlock()
 		c.emitWithContext(ctx, Event{Kind: EventApprovalCancelled, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID, ApprovalID: id})
 		return publictool.ApprovalDeny

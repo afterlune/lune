@@ -7,13 +7,58 @@ import (
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
-// taskTracker owns process-local task and attempt state. Callers hold Core.mu
-// for transitions, or its read lock for observations.
-type taskTracker struct {
-	bySession  map[string]TaskState
-	latest     string
-	steering   map[string]string
+// sessionRegistry holds one owner per session, shared by all runtime handles.
+// Core.mu protects only short in-memory transitions and observations.
+type sessionRegistry struct {
+	byID   map[string]*sessionOwner
+	latest string
+	leases inboxes
+}
+
+type sessionOwner struct {
+	hub        *sessionEventHub
+	lease      *sessionLockEntry
+	draining   bool
+	task       TaskState
+	steering   string
+	approvals  map[string]pendingApproval
 	executions map[string]*turnExecution
+}
+
+func (t *sessionRegistry) ensure(id string) *sessionOwner {
+	if t.byID == nil {
+		t.byID = make(map[string]*sessionOwner)
+	}
+	if t.byID[id] == nil {
+		t.byID[id] = &sessionOwner{}
+	}
+	return t.byID[id]
+}
+func (t *sessionRegistry) lease(id string) *sessionLockEntry {
+	if o := t.byID[id]; o != nil {
+		return o.lease
+	}
+	return nil
+}
+func (t *sessionRegistry) isDraining(id string) bool { return t.byID[id] != nil && t.byID[id].draining }
+func (t *sessionRegistry) idle() bool {
+	for _, o := range t.byID {
+		if o.draining {
+			return false
+		}
+	}
+	return true
+}
+func (t *sessionRegistry) cancelAll() {
+	for _, o := range t.byID {
+		o.cancelAll()
+	}
+}
+func (t *sessionRegistry) takeAllWaiters() (w []chan error) {
+	for _, o := range t.byID {
+		w = append(w, o.takeAllWaiters()...)
+	}
+	return w
 }
 
 // turnExecution owns the in-process state of a queued or running attempt.
@@ -26,7 +71,7 @@ type turnExecution struct {
 	interrupted, finishing bool
 }
 
-func (t *taskTracker) execution(id string) *turnExecution {
+func (t *sessionOwner) execution(id string) *turnExecution {
 	if t.executions == nil {
 		t.executions = make(map[string]*turnExecution)
 	}
@@ -36,36 +81,36 @@ func (t *taskTracker) execution(id string) *turnExecution {
 	return t.executions[id]
 }
 
-func (t *taskTracker) runDone(id string) <-chan struct{} {
+func (t *sessionOwner) runDone(id string) <-chan struct{} {
+	if t == nil {
+		return nil
+	}
 	if x := t.executions[id]; x != nil {
 		return x.done
 	}
 	return nil
 }
 
-func (t *taskTracker) anyRunning() bool {
-	for _, state := range t.bySession {
-		if state.Status == TaskRunning {
+func (t *sessionRegistry) anyRunning() bool {
+	for _, state := range t.byID {
+		if state.task.Status == TaskRunning {
 			return true
 		}
 	}
 	return false
 }
 
-func (t *taskTracker) running(sessionID string) bool {
-	return t.bySession[sessionID].Status == TaskRunning
+func (t *sessionRegistry) running(sessionID string) bool {
+	return t.byID[sessionID] != nil && t.byID[sessionID].task.Status == TaskRunning
 }
 
-func (t *taskTracker) record(state TaskState) {
-	if t.bySession == nil {
-		t.bySession = make(map[string]TaskState)
-	}
-	t.bySession[state.SessionID] = state
+func (t *sessionRegistry) record(state TaskState) {
+	t.ensure(state.SessionID).task = state
 	t.latest = state.SessionID
 }
 
-func (t *taskTracker) recordQueued(q storage.QueuedTurn, status TaskStatus) {
-	state := t.bySession[q.SessionID]
+func (t *sessionRegistry) recordQueued(q storage.QueuedTurn, status TaskStatus) {
+	state, _ := t.state(q.SessionID)
 	if state.ExecutionID != q.ExecutionID {
 		state = TaskState{SessionID: q.SessionID, ExecutionID: q.ExecutionID}
 	}
@@ -73,66 +118,66 @@ func (t *taskTracker) recordQueued(q storage.QueuedTurn, status TaskStatus) {
 	t.record(state)
 }
 
-func (t *taskTracker) releaseChild(link delegation) {
-	state, ok := t.bySession[link.SessionID]
+func (t *sessionRegistry) releaseChild(link delegation) {
+	state, ok := t.state(link.SessionID)
 	if !ok || state.ExecutionID != link.ExecutionID || state.Status == TaskRunning {
 		return
 	}
-	delete(t.bySession, link.SessionID)
+	t.byID[link.SessionID].task = TaskState{}
 	if t.latest == link.SessionID {
 		t.latest = link.ParentSessionID
 	}
 }
 
-func (t *taskTracker) state(id string) (TaskState, bool) {
-	state, ok := t.bySession[id]
-	return state, ok
+func (t *sessionRegistry) state(id string) (TaskState, bool) {
+	if o := t.byID[id]; o != nil {
+		return o.task, o.task.SessionID != ""
+	}
+	return TaskState{}, false
 }
 
-func (t *taskTracker) last() TaskState {
-	if state, ok := t.bySession[t.latest]; ok {
+func (t *sessionRegistry) last() TaskState {
+	if state, ok := t.state(t.latest); ok {
 		return state
 	}
 	return TaskState{Status: TaskIdle}
 }
 
-func (t *taskTracker) active() []TaskState {
-	ids := make([]string, 0, len(t.bySession))
-	for id, state := range t.bySession {
-		if state.Status == TaskRunning {
+func (t *sessionRegistry) active() []TaskState {
+	ids := make([]string, 0, len(t.byID))
+	for id, state := range t.byID {
+		if state.task.Status == TaskRunning {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	states := make([]TaskState, 0, len(ids))
 	for _, id := range ids {
-		states = append(states, t.bySession[id])
+		states = append(states, t.byID[id].task)
 	}
 	return states
 }
 
-func (t *taskTracker) start(state TaskState, cancel context.CancelFunc) {
+func (t *sessionRegistry) start(state TaskState, cancel context.CancelFunc) {
 	t.record(state)
-	if t.steering == nil {
-		t.steering = make(map[string]string)
-	}
-	t.steering[state.SessionID] = state.ExecutionID
+	o := t.byID[state.SessionID]
+	o.steering = state.ExecutionID
 	if cancel != nil {
-		t.execution(state.ExecutionID).cancel = cancel
+		o.execution(state.ExecutionID).cancel = cancel
 	}
 }
 
-func (t *taskTracker) end(sessionID, taskID string) {
-	state, ok := t.bySession[sessionID]
+func (t *sessionRegistry) end(sessionID, taskID string) {
+	state, ok := t.state(sessionID)
 	if ok && state.TaskID == taskID {
-		if x := t.executions[state.ExecutionID]; x != nil {
+		if x := t.byID[sessionID].executions[state.ExecutionID]; x != nil {
 			x.cancel = nil
 			if x.done == nil && x.waiter == nil {
-				delete(t.executions, state.ExecutionID)
+				delete(t.byID[sessionID].executions, state.ExecutionID)
 			}
 		}
-		if t.steering[sessionID] == state.ExecutionID {
-			delete(t.steering, sessionID)
+		if t.byID[sessionID].steering == state.ExecutionID {
+			t.byID[sessionID].steering = ""
 		}
 
 		if state.Status == TaskRunning && state.QueueID == "" {
@@ -142,7 +187,7 @@ func (t *taskTracker) end(sessionID, taskID string) {
 	}
 }
 
-func (t *taskTracker) cancelAll() {
+func (t *sessionOwner) cancelAll() {
 	for _, x := range t.executions {
 		if x.cancel != nil {
 			x.cancel()
@@ -150,7 +195,7 @@ func (t *taskTracker) cancelAll() {
 	}
 }
 
-func (t *taskTracker) takeAllWaiters() []chan error {
+func (t *sessionOwner) takeAllWaiters() []chan error {
 	var waiters []chan error
 	for id := range t.executions {
 		if w := t.takeWaiter(id); w != nil {
@@ -160,7 +205,11 @@ func (t *taskTracker) takeAllWaiters() []chan error {
 	return waiters
 }
 
-func (t *taskTracker) takeWaiter(id string) chan error {
+func (t *sessionOwner) takeWaiter(id string) chan error {
+	if t == nil {
+		return nil
+	}
+
 	x := t.executions[id]
 	if x == nil {
 		return nil
@@ -173,8 +222,8 @@ func (t *taskTracker) takeWaiter(id string) chan error {
 	return w
 }
 
-func (t *taskTracker) registerWaiter(id string, w chan error) { t.execution(id).waiter = w }
-func (t *taskTracker) beginAttempt(id string) chan error {
+func (t *sessionOwner) registerWaiter(id string, w chan error) { t.execution(id).waiter = w }
+func (t *sessionOwner) beginAttempt(id string) chan error {
 	x := t.execution(id)
 	x.done = make(chan struct{})
 	w := x.waiter
@@ -182,7 +231,7 @@ func (t *taskTracker) beginAttempt(id string) chan error {
 	return w
 }
 
-func (t *taskTracker) releaseAttempt(id string) {
+func (t *sessionOwner) releaseAttempt(id string) {
 	x := t.executions[id]
 	if x.waiter == nil {
 		delete(t.executions, id)
@@ -193,38 +242,48 @@ func (t *taskTracker) releaseAttempt(id string) {
 	close(x.done)
 }
 
-func (t *taskTracker) steeringParent(sessionID string) (string, bool) {
-	id, ok := t.steering[sessionID]
-	return id, ok
+func (t *sessionRegistry) steeringParent(sessionID string) (string, bool) {
+	if o := t.byID[sessionID]; o != nil {
+		return o.steering, o.steering != ""
+	}
+	return "", false
 }
 
-func (t *taskTracker) stopSteering(sessionID string) { delete(t.steering, sessionID) }
-func (t *taskTracker) finishing(id string) bool {
+func (t *sessionRegistry) stopSteering(sessionID string) { t.byID[sessionID].steering = "" }
+func (t *sessionOwner) finishing(id string) bool {
+	if t == nil {
+		return false
+	}
+
 	x := t.executions[id]
 	return x != nil && x.finishing
 }
 
-func (t *taskTracker) interrupted(id string) bool {
+func (t *sessionOwner) interrupted(id string) bool {
+	if t == nil {
+		return false
+	}
+
 	x := t.executions[id]
 	return x != nil && x.interrupted
 }
 
-func (t *taskTracker) beginFinish(id string) bool {
+func (t *sessionOwner) beginFinish(id string) bool {
 	x := t.execution(id)
 	x.finishing = true
 	return x.interrupted
 }
 
-func (t *taskTracker) requestInterrupt(id string) { t.execution(id).interrupted = true }
+func (t *sessionOwner) requestInterrupt(id string) { t.execution(id).interrupted = true }
 
 // interruptRunning marks only the attempt currently owned by this session.
 // Invoke the cancellation function after releasing the host lock.
-func (t *taskTracker) interruptRunning(sessionID, id string) (context.CancelFunc, bool) {
+func (t *sessionRegistry) interruptRunning(sessionID, id string) (context.CancelFunc, bool) {
 	state, ok := t.state(sessionID)
 	if !ok || state.Status != TaskRunning || state.ExecutionID != id {
 		return nil, false
 	}
-	x := t.executions[id]
+	x := t.byID[sessionID].executions[id]
 	// Between run returning and beginFinish, cancellation can still win
 	// even though there is no longer a context to cancel.
 	if x == nil || x.finishing || x.cancel == nil && x.done == nil {
@@ -234,8 +293,15 @@ func (t *taskTracker) interruptRunning(sessionID, id string) (context.CancelFunc
 	return x.cancel, true
 }
 
-func (t *taskTracker) discard(sessionID string) {
-	if state, ok := t.bySession[sessionID]; ok && state.Status == TaskPaused {
-		t.bySession[sessionID] = TaskState{SessionID: sessionID, Status: TaskIdle}
+func (t *sessionRegistry) discard(sessionID string) {
+	if state, ok := t.state(sessionID); ok && state.Status == TaskPaused {
+		t.byID[sessionID].task = TaskState{SessionID: sessionID, Status: TaskIdle}
 	}
+}
+
+func (t *sessionRegistry) pending(id string) map[string]pendingApproval {
+	if o := t.byID[id]; o != nil {
+		return o.approvals
+	}
+	return nil
 }
