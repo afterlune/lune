@@ -54,12 +54,12 @@ try {
 
 	$env:GOWORK = 'off'
 	$engramModule = 'github.com/Gentleman-Programming/engram/v3'
-	$engramSourceOutput = & go list -m -f '{{.Dir}}' "$engramModule@$engramVersion"
+	$engramSourceOutput = & go mod download -json "$engramModule@$engramVersion"
 	if ($LASTEXITCODE -ne 0) {
 		throw "Could not download Engram $engramVersion."
 	}
-	$engramSource = ($engramSourceOutput | Out-String).Trim()
-	if ([string]::IsNullOrWhiteSpace($engramSource)) {
+	$engramSource = ($engramSourceOutput | Out-String | ConvertFrom-Json).Dir
+	if ([string]::IsNullOrWhiteSpace($engramSource) -or !(Test-Path -LiteralPath (Join-Path $engramSource 'cmd/engram') -PathType Container)) {
 		throw "Engram $engramVersion has no module source directory."
 	}
 	Push-Location $engramSource

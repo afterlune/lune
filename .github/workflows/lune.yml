@@ -65,6 +65,11 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap tmux xvfb xauth x11-utils dbus-x11 at-spi2-core libgtk-3-0t64
+      - name: Build the pinned companion from a cold module cache
+        run: |
+          export GOMODCACHE="$(mktemp -d)" GOWORK=off CGO_ENABLED=0
+          source_dir=$(sh scripts/engram-source.sh go "$(cat scripts/engram.version)")
+          (cd "$source_dir" && go build -o "$RUNNER_TEMP/engram" ./cmd/engram)
       - run: python3 scripts/eval-runtime.py --interaction
       - working-directory: desktop
         run: |

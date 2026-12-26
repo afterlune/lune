@@ -18,7 +18,7 @@ RUN set -eu; \
     CGO_ENABLED=0 go build -trimpath -o /out/lune-a2a-proxy ./app/cmd/a2a-proxy; \
     engram_version=$(tr -d '[:space:]' < scripts/engram.version); \
     engram_build_version=${engram_version#v}; \
-    engram_dir=$(GOWORK=off go list -m -f '{{.Dir}}' "github.com/Gentleman-Programming/engram/v3@${engram_version}"); \
+    engram_dir=$(sh scripts/engram-source.sh go "$engram_version"); \
     (cd "$engram_dir" && GOWORK=off CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${engram_build_version}" -o /out/engram ./cmd/engram)
 
 FROM debian:bookworm-slim

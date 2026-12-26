@@ -34,15 +34,7 @@ fi
 mkdir -p "${output_directory}"
 cd "${workspace_root}"
 
-engram_module="github.com/Gentleman-Programming/engram/v3"
-if ! engram_module_directory="$(GOWORK=off "${go_binary}" list -m -f '{{.Dir}}' "${engram_module}@${engram_version}")"; then
-	printf 'Could not download Engram %s.\n' "${engram_version}" >&2
-	exit 1
-fi
-if [[ -z "${engram_module_directory}" || ! -d "${engram_module_directory}" ]]; then
-	printf 'Engram %s has no module source directory.\n' "${engram_version}" >&2
-	exit 1
-fi
+engram_module_directory=$(sh scripts/engram-source.sh "$go_binary" "$engram_version")
 
 build_engram() {
 	local destination=$1

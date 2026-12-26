@@ -29,15 +29,7 @@ fi
   node scripts/embed-web.mjs
 )
 
-engram_module=github.com/Gentleman-Programming/engram/v3
-if ! engram_module_directory=$(GOWORK=off go list -m -f '{{.Dir}}' "${engram_module}@${engram_version}"); then
-  printf 'Could not download Engram %s.\n' "$engram_version" >&2
-  exit 1
-fi
-if [[ -z "$engram_module_directory" || ! -d "$engram_module_directory" ]]; then
-  printf 'Engram %s has no module source directory.\n' "$engram_version" >&2
-  exit 1
-fi
+engram_module_directory=$(sh scripts/engram-source.sh go "$engram_version")
 
 export GOWORK="$repo/go.work" CGO_ENABLED=0
 stage_root="$repo/bin/release-stage"
