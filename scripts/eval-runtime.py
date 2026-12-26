@@ -90,8 +90,10 @@ def main():
                 passed.add(key)
                 durations.append(event["Elapsed"])
                 print(json.dumps({"case": key[1], "seconds": event["Elapsed"]}))
-            if event.get("Output", "").startswith("Benchmark") and "ns/op" in event["Output"]:
-                name = event["Test"]
+            # Go can flush a benchmark name and its measurements in
+            # separate output events. Both carry the same test identity.
+            name = event.get("Test", "")
+            if name.startswith("Benchmark") and "ns/op" in event.get("Output", ""):
                 row = {unit: float(value) for value, unit in
                        re.findall(r"([0-9.]+) ([A-Za-z]+/op)", event["Output"])}
                 schema = re.search(r"([0-9.]+) schema-bytes", event["Output"])
