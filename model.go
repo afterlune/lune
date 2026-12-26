@@ -136,6 +136,7 @@ type Receipt struct {
 	Private   PrivateReceipt `json:",omitzero"`
 	Output    Content
 	Completed bool
+	Denied    bool
 	Manual    bool
 }
 
@@ -353,9 +354,15 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 		}
 	}
 	// Recovery is resolved before any newly authorized sibling may start.
+	var deniedID string
 	for _, call := range batch.PendingCalls[batch.PendingIndex:] {
-		if receipt, ok := cp.State.Receipts[call.ID]; ok && !receipt.Completed {
-			return zero, fmt.Errorf("%w: %s", ErrUnknownOutcome, call.ID)
+		if receipt, ok := cp.State.Receipts[call.ID]; ok {
+			if !receipt.Completed {
+				return zero, fmt.Errorf("%w: %s", ErrUnknownOutcome, call.ID)
+			}
+			if receipt.Denied {
+				deniedID = call.ID
+			}
 		}
 	}
 	recorded := func(_ int, c Call) bool { _, ok := cp.State.Receipts[c.ID]; return ok }
@@ -364,9 +371,8 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 		ctx  context.Context
 	}
 	var todo []authorized
-	var deniedID string
 	for i, c := range batch.Unstarted(recorded) {
-		if i >= end {
+		if deniedID != "" || i >= end {
 			break
 		}
 		t, ok := tools[c.Name]
@@ -378,7 +384,6 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 			// The model response defines the batch. MaxParallel only
 			// limits in-flight work, including after a restart.
 			deniedID = c.ID
-			end = len(batch.PendingCalls)
 			todo = nil
 			break
 		}
@@ -394,9 +399,12 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 		todo = append(todo, authorized{c, authorizedCtx})
 	}
 	var mu sync.Mutex
-	save := func(ctx context.Context, id string, r Receipt) error {
+	save := func(ctx context.Context, id string, r Receipt) (bool, error) {
 		mu.Lock()
 		defer mu.Unlock()
+		if !r.Completed && deniedID != "" {
+			return false, nil
+		}
 		previous, exists := cp.State.Receipts[id]
 		cp.State.Receipts[id] = r
 		if err := store.Save(ctx, cp); err != nil {
@@ -406,26 +414,39 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 			} else {
 				delete(cp.State.Receipts, id)
 			}
-			return err
+			return false, err
 		}
-		return nil
+		if r.Denied {
+			deniedID = id
+		}
+		return true, nil
+	}
+	denial := func() Receipt {
+		return Receipt{Completed: true, Denied: true, Output: clipContent(TextContent("Error: permission denied."), cfg.Limits.MaxOutputBytes)}
 	}
 	outputs := Dispatch(ctx, len(todo), cfg.Limits.MaxParallel, func(int) bool { return true }, func(i int) (struct{}, error) {
 		c := todo[i].call
-		if err := save(ctx, c.ID, Receipt{}); err != nil {
+		if started, err := save(ctx, c.ID, Receipt{}); !started {
 			return struct{}{}, err
 		}
 		var private PrivateReceipt
 		callCtx := context.WithValue(cp.State.Private.Context(todo[i].ctx), invocationKey{}, c)
 		callCtx = context.WithValue(callCtx, privateResultKey{}, &private)
 		output, err := tools[c.Name].Run(callCtx, c.Input)
-		if err != nil {
+		var receipt Receipt
+		switch {
+		case errors.Is(err, ErrPermissionDenied):
+			receipt = denial()
+		case err != nil:
 			return struct{}{}, err
+		default:
+			if err := output.Validate(); err != nil {
+				return struct{}{}, err
+			}
+			receipt = Receipt{Completed: true, Private: private, Output: clipContent(output, cfg.Limits.MaxOutputBytes)}
 		}
-		if err := output.Validate(); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, save(context.WithoutCancel(ctx), c.ID, Receipt{Completed: true, Private: private, Output: clipContent(output, cfg.Limits.MaxOutputBytes)})
+		_, err = save(context.WithoutCancel(ctx), c.ID, receipt)
+		return struct{}{}, err
 	})
 	for _, o := range outputs {
 		if o.Err != nil {
@@ -437,12 +458,13 @@ func (cfg Config) runBatch(ctx context.Context, cp *Checkpoint[Conversation], st
 	}
 	s := cp.State
 	if deniedID != "" {
+		end = len(batch.PendingCalls)
 		for _, c := range batch.Unstarted(recorded) {
-			message := "Skipped because another call in this batch was denied."
 			if c.ID == deniedID {
-				message = "Error: permission denied."
+				s.Receipts[c.ID] = denial()
+				continue
 			}
-			s.Receipts[c.ID] = Receipt{Completed: true, Output: clipContent(TextContent(message), cfg.Limits.MaxOutputBytes)}
+			s.Receipts[c.ID] = Receipt{Completed: true, Output: clipContent(TextContent("Skipped because another call in this batch was denied."), cfg.Limits.MaxOutputBytes)}
 		}
 	}
 	s.Private = s.Private.Clone()

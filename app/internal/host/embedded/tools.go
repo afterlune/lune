@@ -56,6 +56,10 @@ func Bind(registrations []tool.Registration, policy tool.PermissionPolicy, media
 			ctx = model.WithMediaSupport(ctx, media)
 
 			output, err := r.ExecuteCallRecoverable(ctx, model.OutputFunctionCall{CallID: call.ID, Name: call.Name, Arguments: input})
+			var blocked *tool.ExecutionBlockerError
+			if errors.As(err, &blocked) {
+				return nil, lune.ErrPermissionDenied
+			}
 			if err != nil {
 				return nil, err
 			}
