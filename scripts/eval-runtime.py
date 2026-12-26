@@ -35,7 +35,7 @@ CASES = {
               "ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "SteeringRequiresCompatibleAuthority",
+        "SteeringRequiresCompatibleAuthority", "IncompleteResponsePauses", "PresentationIsolation",
         "UnacknowledgedInputRequiresRecovery", "FileObservationRestart", "PrivateReceiptWireIsolation",
         "SessionIsolation", "RecoveryFailureReleasesSynchronousWaiter", "SessionSubscriptionsEndOnCoreShutdown", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",

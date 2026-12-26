@@ -185,9 +185,6 @@ func (r *reply) complete() (*model.ModelResponse, error) {
 		}
 		r.response.Status = "completed"
 	case "MAX_TOKENS":
-		if len(r.native.CallIDs) != 0 {
-			return r.response, protocolError("truncated_tool_call")
-		}
 		r.response.Status = "incomplete"
 		r.response.IncompleteDetails = &model.IncompleteDetails{Reason: "max_output_tokens"}
 	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY":

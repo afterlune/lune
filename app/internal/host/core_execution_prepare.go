@@ -254,6 +254,9 @@ func (snap *runtimeSnapshot) bindTask(saved Session, settings SessionSettings, p
 	if err != nil {
 		return taskRunSetup{}, err
 	}
+	if modelContext != nil && modelContext.ItemCount() < taskOptions.Prefix.Context.Count {
+		taskOptions.Prefix.Context = storage.HistoryPrefix{}
+	}
 	setup.taskOptions, setup.transcript, setup.modelContext = taskOptions, transcript, modelContext
 	return setup, nil
 }

@@ -55,6 +55,29 @@ type ResponseError struct {
 	Message string `json:"message,omitempty"`
 }
 
+// Complete accepts a synchronous host response without a wire status.
+// An explicit partial status or truncation signal always takes precedence.
+func (r *ModelResponse) Complete() bool {
+	if r == nil || r.IncompleteDetails != nil || (r.Status != "" && r.Status != "completed") {
+		return false
+	}
+	for _, item := range r.Output {
+		var status string
+		switch v := item.(type) {
+		case OutputMessage:
+			status = v.Status
+		case OutputFunctionCall:
+			status = v.Status
+		case OutputCustomToolCall:
+			status = v.Status
+		}
+		if status != "" && status != "completed" {
+			return false
+		}
+	}
+	return true
+}
+
 type IncompleteDetails struct {
 	Reason string `json:"reason,omitempty"`
 }

@@ -416,7 +416,7 @@ func (s *chatGPTSocketStream) Read(dst []byte) (int, error) {
 
 func (s *chatGPTSocketStream) rememberResponse(raw json.RawMessage) {
 	var response model.ModelResponse
-	if json.Unmarshal(raw, &response) != nil || response.Status != "completed" || response.ID == "" {
+	if json.Unmarshal(raw, &response) != nil || response.Status != "completed" || !response.Complete() || response.ID == "" {
 		return
 	}
 	output, err := responses.ResponseReplayInput(&response)

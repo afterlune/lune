@@ -106,7 +106,7 @@ func (p *portableModel) Next(ctx context.Context, req lune.Request) (lune.Turn, 
 	if err != nil {
 		return turn, err
 	}
-	if response == nil || response.Status != "" && response.Status != "completed" {
+	if !response.Complete() {
 		return turn, errors.New("model did not complete its response")
 	}
 	if response.ProviderContext != nil && response.ProviderContext.Protocol != p.profile.Provider {

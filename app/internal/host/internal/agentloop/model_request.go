@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/model/transport"
 	"github.com/afterlune/lune/app/internal/host/observe"
@@ -234,6 +234,14 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 	}
 	if responseErr != nil {
+		if response != nil && !response.Complete() && response.Status != "failed" {
+			if text := modelruntime.ResponseText(response.Output); text != "" {
+				partial, _ := publictool.TruncateOutput("[Incomplete model response]\n"+text, publictool.OutputLimit{MaxBytes: publictool.OutputMaxBytes}, false)
+				start := len(state.Transcript.Items)
+				state.Transcript.Items = append(state.Transcript.Items, model.InputMessage{Role: model.RoleAssistant, DisplayOnly: true, Status: "incomplete", Content: model.NewMessageText(partial)})
+				state.recordOrigin(start, 1, "", "")
+			}
+		}
 		a.options.Logger.ErrorContext(ctx, "agent model request failed",
 			"agent_id", state.AgentID,
 			"provider", state.Provider,

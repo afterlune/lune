@@ -85,7 +85,7 @@ func (c *connection) startTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	if err != nil {
 		return nil, applicationError(err)
 	}
-	evidence, encoded, err := c.collectTaskDiagnosis(params.SourceSessionID, params.SourceExecutionID, source.History)
+	evidence, encoded, err := c.collectTaskDiagnosis(params.SourceSessionID, params.SourceExecutionID, source)
 	if err != nil {
 		return nil, applicationError(err)
 	}
@@ -134,7 +134,7 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	sourceAvailable := sourceErr == nil
 	currentDigest := ""
 	if sourceAvailable {
-		_, currentEvidence, evidenceErr := c.collectTaskDiagnosis(metadata.SourceSessionID, metadata.SourceExecutionID, source.History)
+		_, currentEvidence, evidenceErr := c.collectTaskDiagnosis(metadata.SourceSessionID, metadata.SourceExecutionID, source)
 		if evidenceErr != nil {
 			return nil, applicationError(evidenceErr)
 		}
@@ -172,7 +172,11 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	}, nil
 }
 
-func (c *connection) collectTaskDiagnosis(sessionID, executionID string, history json.RawMessage) (diagnosisEvidence, []byte, error) {
+func (c *connection) collectTaskDiagnosis(sessionID, executionID string, source core.Session) (diagnosisEvidence, []byte, error) {
+	history, err := source.PortableTranscript()
+	if err != nil {
+		return diagnosisEvidence{}, nil, err
+	}
 	runtime, err := c.server.core.OpenSessionRuntimeReadOnly(c.ctx, sessionID)
 	if err != nil {
 		return diagnosisEvidence{}, nil, err

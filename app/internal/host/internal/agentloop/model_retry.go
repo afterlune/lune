@@ -84,6 +84,21 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 			response, err = requester.CreateResponse(attemptCtx, request)
 		}
 		cacheWire.LogUsage(attemptCtx, response)
+		// A provider can return valid-looking calls in a partial response.
+		// This is never eligible for automatic retry or for dispatch.
+		if response != nil && response.Status != "failed" && !response.Complete() && (err == nil || response.Status == "incomplete" || response.IncompleteDetails != nil) {
+			if errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
+				return response, err
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			cause := &model.RequestError{Category: model.ErrorProtocol, Code: "incomplete_response"}
+			if response.IncompleteDetails != nil && response.IncompleteDetails.Reason == "max_output_tokens" {
+				cause.Code = "max_output_tokens"
+			}
+			return response, &attemptFailure{failure: model.Failure{Category: cause.Category, Code: cause.Code, Attempts: attempt, StreamStarted: streamStarted}, cause: cause}
+		}
 		if err == nil && response != nil && response.Status == "failed" {
 			if response.Error != nil {
 				err = modeltransport.ResponseFailure(response.Error)

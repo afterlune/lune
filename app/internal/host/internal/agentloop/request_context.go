@@ -51,7 +51,7 @@ func (view *Agent) buildRequest(ctx context.Context, state State, permissionMode
 	if promptCacheCapabilities.AppendOnlyTools {
 		view.ensureToolAdditions(ctx, &state, permissionMode)
 	}
-	request.Input = model.NewResponseInputItems(state.History.Items...)
+	request.Input = contextengine.ForModel(model.NewResponseInputItems(state.History.Items...), nil)
 	request.Instructions = systemPrompt
 	request.PromptCache = requestPromptCacheHint(state, request, promptCacheCapabilities)
 

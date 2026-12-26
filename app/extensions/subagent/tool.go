@@ -105,7 +105,10 @@ func (t delegate) run(ctx context.Context, a assignment) (output string, err err
 	}
 	var history json.RawMessage
 	if a.Mode == "fork" {
-		history = parent.History
+		history, err = parent.PortableTranscript()
+		if err != nil {
+			return "", err
+		}
 	}
 	input, err := core.NewTaskInput(a.Task)
 	if err != nil {

@@ -166,7 +166,7 @@ func (p *accountProvider) StreamResponse(ctx context.Context, request model.Mode
 		}
 		return response, err
 	}
-	if p.kind == ChatGPT && (response == nil || response.Status != "completed") {
+	if p.kind == ChatGPT && (!response.Complete() || response.Status != "completed") {
 		return response, &model.RequestError{Category: model.ErrorProtocol, Code: "chatgpt_response_incomplete"}
 	}
 	return response, nil

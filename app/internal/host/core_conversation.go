@@ -186,7 +186,24 @@ func (c *Core) finishManualCompaction(state TaskState, status TaskStatus, err er
 }
 
 func workingContext(saved Session, key string, transcript *publicmodel.ResponseInput) (*publicmodel.ResponseInput, error) {
-	return contextengine.Working(saved.ModelContext, saved.ModelContextKey, key, transcript)
+	return contextengine.Working(saved.ModelContext, saved.ModelContextKey, key, transcript, saved.Origins)
+}
+
+// PortableTranscript returns the model-visible portion of display history
+// for an explicit handoff to another session (delegation or diagnosis).
+func (s Session) PortableTranscript() (json.RawMessage, error) {
+	if !contextengine.HasHistory(s.History) {
+		return s.History, nil
+	}
+	var history publicmodel.ResponseInput
+	if err := json.Unmarshal(s.History, &history); err != nil {
+		return nil, err
+	}
+	visible := contextengine.ForModel(&history, s.Origins)
+	if visible == &history {
+		return s.History, nil
+	}
+	return json.Marshal(visible)
 }
 
 // EstimateSessionContext estimates the history that will follow a profile switch.

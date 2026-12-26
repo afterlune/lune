@@ -142,3 +142,35 @@ func TestPortableStreamBatchAndMedia(t *testing.T) {
 		t.Fatal(result.Status, delta, requests.Load(), err)
 	}
 }
+
+func TestPortableRejectsIncompleteBatches(t *testing.T) {
+	for _, tc := range []struct{ protocol, body string }{
+		{"responses", `{"status":"incomplete","output":[{"type":"function_call","call_id":"a","name":"read","arguments":"{}"}]}`},
+		{"responses", `{"status":"completed","output":[{"type":"function_call","status":"incomplete","call_id":"a","name":"read","arguments":"{}"}]}`},
+		{"responses", `data: {"type":"response.incomplete","response":{"output":[{"type":"function_call","call_id":"a","name":"read","arguments":"{}"}]}}`},
+		{"chat-completions", `{"choices":[{"message":{"role":"assistant","content":"plan","tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"length"}]}`},
+		{"anthropic-messages", `{"type":"message","role":"assistant","content":[{"type":"tool_use","id":"a","name":"read","input":{}}],"stop_reason":"max_tokens"}`},
+		{"gemini-native", `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"read","args":{}},"thoughtSignature":"opaque"}]},"finishReason":"MAX_TOKENS"}]}`},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			stream := strings.HasPrefix(tc.body, "data: ")
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if stream {
+					w.Header().Set("Content-Type", "text/event-stream")
+				} else {
+					w.Header().Set("Content-Type", "application/json")
+				}
+				fmt.Fprint(w, tc.body+"\n\n")
+			}))
+			defer srv.Close()
+			m, err := modeladapters.New(modeladapters.Options{Protocol: tc.protocol, Model: "demo", APIKey: rand.Text(), BaseURL: srv.URL, MaxOutputTokens: 128, Stream: stream})
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn, err := m.Next(t.Context(), lune.Request{Context: []lune.Entry{{User: lune.TextContent("start")}}})
+			if err == nil || err.Error() != "model did not complete its response" || len(turn.Calls) != 0 {
+				t.Fatalf("turn=%+v err=%v", turn, err)
+			}
+		})
+	}
+}

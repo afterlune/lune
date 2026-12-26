@@ -107,10 +107,13 @@ func (v ProviderContext) MarshalJSON() ([]byte, error) {
 }
 
 type InputMessage struct {
-	ID      string         `json:"id,omitempty"`
-	Status  string         `json:"status,omitempty"`
-	Role    Role           `json:"role"`
-	Content MessageContent `json:"content"`
+	// DisplayOnly marks a local presentation item. The host excludes these
+	// items from model input even when rebuilding context from a transcript.
+	DisplayOnly bool           `json:"display_only,omitempty"`
+	ID          string         `json:"id,omitempty"`
+	Status      string         `json:"status,omitempty"`
+	Role        Role           `json:"role"`
+	Content     MessageContent `json:"content"`
 }
 
 func (InputMessage) isInputItem() {}

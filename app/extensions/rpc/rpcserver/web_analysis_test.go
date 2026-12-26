@@ -473,7 +473,7 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 	}
 	appendEvent(saved.ID, `{"kind":"task_started","executionId":"newer"}`)
 	t.Run("interleaved", func(t *testing.T) {
-		ev, _, err := c.collectTaskDiagnosis(saved.ID, "target", saved.History)
+		ev, _, err := c.collectTaskDiagnosis(saved.ID, "target", saved)
 		if err != nil || len(ev.RecentEvents) != 1 || ev.RecentEvents[0].Cursor != first || ev.Omitted != "" {
 			t.Fatalf("wanted the target event, got %d events: %v", len(ev.RecentEvents), err)
 		}
@@ -482,11 +482,11 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 		appendEvent(saved.ID, `{"kind":"usage","executionId":"newer"}`)
 	}
 	t.Run("outside window", func(t *testing.T) {
-		ev, encoded, err := c.collectTaskDiagnosis(saved.ID, "target", saved.History)
+		ev, encoded, err := c.collectTaskDiagnosis(saved.ID, "target", saved)
 		if err != nil || len(ev.RecentEvents) != 0 || !strings.Contains(ev.Omitted, "200") || !strings.Contains(string(encoded), `"omitted"`) {
 			t.Fatalf("missing evidence window disclosure: %v", err)
 		}
-		ev, _, err = c.collectTaskDiagnosis(saved.ID, "", saved.History)
+		ev, _, err = c.collectTaskDiagnosis(saved.ID, "", saved)
 		if err != nil || ev.Omitted != "" || len(ev.RecentEvents) != 1 {
 			t.Fatalf("wrong unfiltered evidence: %v", err)
 		}

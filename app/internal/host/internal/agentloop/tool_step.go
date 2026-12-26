@@ -654,7 +654,7 @@ func (a *Agent) recordToolOutput(state State, output model.InputFunctionCallOutp
 	state.History.Items = append(state.History.Items, output)
 	if len(transcriptOnly) > 0 {
 		state.Transcript.Items = append(state.Transcript.Items, model.InputMessage{
-			Role: model.RoleAssistant, Content: model.NewMessageContentParts(transcriptOnly...),
+			DisplayOnly: true, Role: model.RoleAssistant, Content: model.NewMessageContentParts(transcriptOnly...),
 		})
 	}
 	state.recordOrigin(start, len(state.Transcript.Items)-start, "", toolInvocationID(state, state.PendingIndex, state.PendingCalls[state.PendingIndex]))

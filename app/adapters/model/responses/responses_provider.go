@@ -431,8 +431,19 @@ func (p *Provider) StreamResponse(ctx context.Context, request model.ModelReques
 		if err := modeltransport.DecodeSSEJSON(data, &event); err != nil {
 			return err
 		}
-		if event.Type == model.EventResponseCompleted || event.Type == model.EventResponseIncomplete {
+		if terminal {
+			return nil
+		}
+		switch event.Type {
+		case model.EventResponseIncomplete:
+			// The event itself is authoritative even if the nested status is absent.
+			if event.Response == nil {
+				event.Response = &model.Response{}
+			}
+			event.Response.Status = "incomplete"
 			terminal = true
+		case model.EventResponseCompleted:
+			terminal = event.Response != nil
 		}
 		if event.Type == "error" {
 			return modeltransport.ProviderPayloadError(0, []byte(data))

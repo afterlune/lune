@@ -16,6 +16,7 @@ REPLY = "Lune smoke fixture completed."
 
 class Model(http.server.BaseHTTPRequestHandler):
     requests = []
+    incomplete = False
 
     def log_message(self, *_args):
         pass
@@ -30,15 +31,17 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.requests.append(request)
         response = {
             "id": f"response-{len(self.requests)}",
-            "status": "completed",
+            "status": "incomplete" if self.incomplete else "completed",
             "output": [self.output(request)],
             "usage": {"input_tokens": 4, "output_tokens": 4},
         }
+        if self.incomplete:
+            response["incomplete_details"] = {"reason": "max_output_tokens"}
         self.send_response(200)
         if request.get("stream"):
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            events = [{"type": "response.completed", "response": response}]
+            events = [{"type": "response." + response["status"], "response": response}]
             if response["output"][0]["type"] == "message":
                 events.insert(0, {"type": "response.output_text.delta", "delta": REPLY})
             for event in events:
@@ -76,11 +79,15 @@ def main():
         env = {**os.environ, "HOME": str(root), "USERPROFILE": str(root),
                "APPDATA": str(root / "legacy"), "XDG_CONFIG_HOME": str(root / "legacy")}
 
-        def run(*args):
+        def run(*args, expect_pause=False):
             result = subprocess.run(
                 [str(binary), "-C", str(workspace), *args],
                 env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=30,
             )
+            if expect_pause:
+                if result.returncode == 0:
+                    raise RuntimeError("CLI reported success after a truncated response")
+                return
             if result.returncode != 0 or REPLY not in result.stdout:
                 raise RuntimeError(f"Lune returned {result.returncode}\n{result.stdout}\n{result.stderr}")
 
@@ -101,6 +108,13 @@ def main():
                 raise RuntimeError("an older execution database was modified")
             if not any("First task with Lune" in json.dumps(item) for item in Model.requests[1:]):
                 raise RuntimeError("the second process did not recover the first task")
+            Model.incomplete = True
+            before = len(Model.requests)
+            run("--session", session, "Truncated reply", expect_pause=True)
+            with closing(sqlite3.connect(dbpaths[0])) as db:
+                paused, = db.execute("SELECT count(*) FROM turn_results WHERE status='paused'").fetchone()
+            if paused != 1 or len(Model.requests) != before + 1:
+                raise RuntimeError("a truncated response must pause without automatic retry")
         finally:
             server.shutdown()
             worker.join()

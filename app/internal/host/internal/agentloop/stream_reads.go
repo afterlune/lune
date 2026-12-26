@@ -122,7 +122,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 	if err == nil && conflict != nil {
 		err = conflict
 	}
-	if err == nil && response != nil && response.Status != "failed" {
+	if err == nil && response.Complete() {
 		final := modelruntime.FunctionCalls(response.Output)
 		for i, c := range calls {
 			if i >= len(final) || !sameCall(c, final[i]) {
@@ -131,7 +131,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 			}
 		}
 	}
-	if err != nil || response == nil || response.Status == "failed" {
+	if err != nil || !response.Complete() {
 		cancel()
 	}
 	close(jobs)
@@ -140,7 +140,7 @@ func (r *readStream) StreamResponse(ctx context.Context, req model.ModelRequest,
 	if dispatcherErr != nil {
 		return nil, dispatcherErr
 	}
-	if err != nil || response == nil || response.Status == "failed" {
+	if err != nil || !response.Complete() {
 		return response, err
 	}
 	if ctx.Err() != nil {
