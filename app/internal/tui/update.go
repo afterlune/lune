@@ -369,6 +369,9 @@ func (m *tuiModel) Update(msg tea.Msg) (updated tea.Model, cmd tea.Cmd) {
 				}
 			}
 		}
+		if msg.steerRequested && msg.submission.Mode == core.QueueInput {
+			m.addSystemEntry(fmt.Sprintf("Queued separately with %s permissions. The running task will not receive this message.", msg.submission.PermissionMode))
+		}
 		if msg.autoPlan && msg.submission.ParentExecutionID == "" {
 			m.run.autoPlanID = msg.submission.ExecutionID
 		}

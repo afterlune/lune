@@ -54,10 +54,6 @@ type runState struct {
 	interruptedExecutions map[string]struct{}
 	questionSubmissions   map[questionWaitKey]questionSubmissionState
 
-	// autoApprovalFailures keeps approval IDs whose silent full-access
-	// auto-approval failed, so the card is shown instead of retrying forever.
-	autoApprovalFailures map[string]struct{}
-
 	queuedTurns              []QueuedItem
 	terminalTurns            map[string]core.TaskStatus
 	submissionsInFlight      int
@@ -138,7 +134,6 @@ func newRunState() runState {
 		terminalTurns:         map[string]core.TaskStatus{},
 
 		pendingInjected:        map[string]core.Event{},
-		autoApprovalFailures:   map[string]struct{}{},
 		reasoningLiveCollapsed: true,
 		assistantTail:          tuiMarkdown.NewLiveTail(liveMarkdownTailLines),
 		reasoningTail:          tuiMarkdown.NewLiveTail(liveMarkdownTailLines),

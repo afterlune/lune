@@ -1869,12 +1869,15 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         }
       }
       requireLiveSession()
-      const submitted = await client.request<{ executionId: string }>('turn.submit', { sessionId: activeSessionId, submissionId, input: text, mode: submissionMode,
+      const submitted = await client.request<{ executionId: string; mode: string; permissionMode: PermissionMode }>('turn.submit', { sessionId: activeSessionId, submissionId, input: text, mode: submissionMode,
         ...(sessionModelMissing && selectedModel ? { model: selectedModel } : {}),
         ...(plan ? { planMode: true } : {}),
         ...(attachments.length ? { attachments: attachments.map(({ name, mediaType, data }) => ({ name, mediaType, data })) } : {}),
       })
       setOptimistic((items) => items.map((item) => item.id === submissionId ? { ...item, executionId: submitted.executionId } : item))
+      if (submissionMode === 'steer_input' && submitted.mode === 'queue_input') {
+        setInfo(t('Queued separately with {{mode}} permissions. The running task will not receive this message.', { mode: submitted.permissionMode }))
+      }
       submissionRetry.current = null
       setAttachments([])
       void refreshSessionData(client, activeSessionId).catch((error) => setActionError(errorMessage(error)))
@@ -2513,13 +2516,14 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     if (streamBlocked) return
     const trimmed = nextText.trim()
     if (!client || !activeSessionId || !trimmed) return
-    const result = await client.request<{ submission?: { executionId?: string }; cancelledExecutionIds?: string[] }>('turn.replaceQueued', {
+    const result = await client.request<{ submission?: { executionId?: string; permissionMode?: PermissionMode }; cancelledExecutionIds?: string[] }>('turn.replaceQueued', {
       sessionId: activeSessionId,
       executionId,
       input: trimmed,
     })
     const cancelled = new Set(result.cancelledExecutionIds ?? [])
     const nextExecId = result.submission?.executionId || executionId
+    if (result.submission?.permissionMode) setInfo(t('Queued message saved with {{mode}} permissions.', { mode: result.submission.permissionMode }))
     setOptimistic((items) => {
       const kept = items.filter((item) => !item.executionId || !cancelled.has(item.executionId))
       const found = kept.some((item) => item.executionId === executionId)

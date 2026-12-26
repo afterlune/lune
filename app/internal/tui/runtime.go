@@ -64,6 +64,7 @@ type turnSubmittedMsg struct {
 	bindingGeneration uint64
 	entryID           string
 	countedSubmission bool
+	steerRequested    bool
 	autoPlan          bool
 	submission        core.TurnSubmission
 	err               error
@@ -397,7 +398,7 @@ func (m *tuiModel) submitTurnWithOptions(rawInput string, permissionMode core.Pe
 				mode = core.SteerInput
 			}
 			sub, err := runtime.SubmitTurn(ctx, req, mode)
-			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, autoPlan: autoPlan, submission: sub, err: err}
+			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, entryID: entryID, countedSubmission: true, steerRequested: steerInput, autoPlan: autoPlan, submission: sub, err: err}
 		}
 		return m, tea.Batch(runtimeEventsCmd, submitCmd)
 	}

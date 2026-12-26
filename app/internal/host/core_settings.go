@@ -505,6 +505,31 @@ func (c *Core) capPermissionMode(a, b PermissionMode) (PermissionMode, error) {
 	}
 	return PermissionMode(m), nil
 }
+
+func (c *Core) restrictPermissions(limit PermissionMode, modes ...string) (PermissionMode, error) {
+	if err := c.validatePermissionOverride(string(limit)); err != nil {
+		return "", err
+	}
+	for _, mode := range modes {
+		if mode == "" || mode == string(limit) {
+			continue
+		}
+		if limit == "" {
+			if err := c.validatePermissionOverride(mode); err != nil {
+				return "", err
+			}
+			limit = PermissionMode(mode)
+			continue
+		}
+		var err error
+		limit, err = c.capPermissionMode(limit, PermissionMode(mode))
+		if err != nil {
+			return "", err
+		}
+	}
+	return limit, nil
+}
+
 func mergeExecutionOptions(defaults, overrides ExecutionOptions) ExecutionOptions {
 	if overrides.ModelMaxAttempts != 0 {
 		defaults.ModelMaxAttempts = overrides.ModelMaxAttempts

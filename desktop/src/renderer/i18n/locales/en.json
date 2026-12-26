@@ -1,4 +1,6 @@
 {
+  "Queued separately with {{mode}} permissions. The running task will not receive this message.": "Queued separately with {{mode}} permissions. The running task will not receive this message.",
+  "Queued message saved with {{mode}} permissions.": "Queued message saved with {{mode}} permissions.",
   "Task changes": "Task changes",
   "Built-in workspace file writes only. Shell and child tasks excluded.": "Built-in workspace file writes only. Shell and child tasks excluded.",
   "Could not load task changes.": "Could not load task changes.",

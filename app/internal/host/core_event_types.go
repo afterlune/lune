@@ -195,7 +195,5 @@ type pendingApproval struct {
 	request          ApprovalRequest
 	pathGrants       *runtimepermission.SessionPathGrantStore
 	sessionApprovals *runtimepermission.SessionApprovalStore
-	sessionID        string
-	taskID           string
-	executionID      string
+	identity         publictool.CallIdentity
 }

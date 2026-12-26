@@ -99,6 +99,11 @@ object uses the Core `ExecutionOptions` JSON field names, such as `max_steps`,
 `max_concurrency`, and `token_budget`. A frontend cannot set the permission
 mode or change the server's workspace permissions through this protocol.
 
+The submission receipt reports the effective `mode` and `permissionMode`.
+A steering request that cannot safely join its parent is admitted as
+`queue_input` without a parent. A queued edit keeps its original execution
+and model and cannot raise the permission ceiling.
+
 Omit `execution` on `turn.recover` to keep the saved limits. Sending an object
 applies its nonzero fields to the current host defaults. An empty object
 resets all execution limits to those defaults.

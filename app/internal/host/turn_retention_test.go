@@ -41,7 +41,7 @@ func TestInterruptedInputsSurviveEditReplayAndRestart(t *testing.T) {
 	if err != nil || len(stale) != 1 {
 		t.Fatalf("load: %v %v", stale, err)
 	}
-	if _, _, err := rt.ReplaceQueuedTurnInput(ctx, child.ExecutionID, mustSettingsTaskInput(t, "keep my data")); err != nil {
+	if _, _, err := rt.ReplaceQueuedTurnInput(ctx, child.ExecutionID, QueuedEdit{Input: mustSettingsTaskInput(t, "keep my data")}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {

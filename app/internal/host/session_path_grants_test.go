@@ -234,7 +234,7 @@ func beginPathGrantApproval(t *testing.T, client *Core, sessionID string, ctx co
 	for time.Now().Before(deadline) {
 		client.mu.RLock()
 		for id, pending := range client.tasks.pending(sessionID) {
-			if pending.sessionID == sessionID {
+			if pending.identity.SessionID == sessionID {
 				client.mu.RUnlock()
 				return id, result
 			}

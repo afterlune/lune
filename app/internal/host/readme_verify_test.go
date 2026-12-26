@@ -50,7 +50,7 @@ func TestReadmeAPISignatures(t *testing.T) {
 	input, _ := core.NewTaskInput("test")
 	_ = runtime.CancelQueuedTurn(ctx, "fake-id")
 	_, _ = runtime.CancelPendingTurns(ctx)
-	_, _, _ = runtime.ReplaceQueuedTurnInput(ctx, "fake-id", input)
+	_, _, _ = runtime.ReplaceQueuedTurnInput(ctx, "fake-id", core.QueuedEdit{Input: input})
 
 	// Event replay complete signature
 	events, _ := runtime.SubscribeEventsWithReplayComplete(ctx, 0)

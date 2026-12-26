@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -133,6 +132,7 @@ func (m *tuiModel) resolveActiveApproval() (tea.Model, tea.Cmd) {
 			decisionText = "Denied"
 		}
 	}
+	limit := m.activePermission()
 	apprID := appr.Request.ID
 	toolName := appr.Request.Tool
 	m.activeApproval = nil
@@ -153,7 +153,7 @@ func (m *tuiModel) resolveActiveApproval() (tea.Model, tea.Cmd) {
 		tickClock(),
 		m.waitForExecution(executionID),
 		func() tea.Msg {
-			return approvalResolvedMsg{approvalID: apprID, sessionID: sessionID, bindingGeneration: bindingGeneration, err: runtime.ResolveApprovalDecision(ctx, apprID, approvalDecision)}
+			return approvalResolvedMsg{approvalID: apprID, sessionID: sessionID, bindingGeneration: bindingGeneration, err: runtime.ResolveApprovalWithPermissionLimit(ctx, apprID, approvalDecision, limit)}
 		},
 	)
 }
@@ -183,61 +183,13 @@ func (m *tuiModel) finishApprovalResolution(msg approvalResolvedMsg) tea.Cmd {
 	return nil
 }
 
-// approveWithoutCard resolves an approval without a card when the active
-// permission mode already grants every tool. It reports whether Core accepted the
-// decision; a rejection must show the card, otherwise the task would stay paused
-// with nothing on screen.
-func (m *tuiModel) approveWithoutCard(request core.ApprovalRequest) bool {
-	if m.run.streamOffline || request.RequireExplicitConfirmation {
-		return false
-	}
-	if m.activePermission() != core.PermissionFullAccess || m.runtime == nil || request.ID == "" {
-		return false
-	}
-	if _, failed := m.run.autoApprovalFailures[request.ID]; failed {
-		return false
-	}
-	// Durable events omit the in-process permission snapshot. Read the
-	// original wait before silently approving anything from a replay.
-	if request.TurnPermission == "" {
-		pending, err := m.runtime.PendingRequests(m.boundContext)
-		if err != nil {
-			return false
-		}
-		for _, item := range pending {
-			if item.Approval != nil && item.Approval.ID == request.ID {
-				request = *item.Approval
-				break
-			}
-		}
-	}
-	if request.TurnPermission != core.PermissionFullAccess || request.RequireExplicitConfirmation {
-		return false
-	}
-	if err := m.runtime.ResolveApprovalDecision(m.boundContext, request.ID, publictool.ApprovalAllowOnce); err != nil {
-		slog.Warn("auto-approve tool call in full-access mode", "tool", request.Tool, "error", err)
-		m.noteAutoApprovalFailure(request.ID)
-		return false
-	}
-	return true
-}
-
-// noteAutoApprovalFailure reports a failed silent approval once and stops
-// retrying that request so the card stays visible.
-func (m *tuiModel) noteAutoApprovalFailure(approvalID string) {
-	if m.run.autoApprovalFailures == nil {
-		m.run.autoApprovalFailures = map[string]struct{}{}
-	}
-	m.run.autoApprovalFailures[approvalID] = struct{}{}
-	m.addSystemEntry("Full-access auto-approval failed; resolve the tool approval below.")
-}
-
 func (m *tuiModel) resolveActiveToolRecovery(output string) (tea.Model, tea.Cmd) {
 	tr := m.activeToolRecovery
 	if tr == nil {
 		return m, nil
 	}
 	retry := tr.RetryAllowed && tr.Selected == 0
+	limit := m.activePermission()
 	invocationID := tr.InvocationID
 	toolName := tr.ToolName
 	m.activeToolRecovery = nil
@@ -270,7 +222,7 @@ func (m *tuiModel) resolveActiveToolRecovery(output string) (tea.Model, tea.Cmd)
 		if err := runtime.ResolveToolRecovery(ctx, invocationID, core.ToolRecoveryResolution{Decision: decision, Output: output}); err != nil {
 			return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, err: err}
 		}
-		sub, err := runtime.Recover(ctx)
+		sub, err := runtime.RecoverWithPermissionLimit(ctx, limit)
 		return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, submission: sub, err: err}
 	}
 }

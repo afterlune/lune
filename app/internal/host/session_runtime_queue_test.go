@@ -352,7 +352,7 @@ func TestSessionRuntimeReplacesQueuedTurnAndCancelsLaterTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	replacement, cancelled, err := runtime.ReplaceQueuedTurnInput(context.Background(), second.ExecutionID, mustSettingsTaskInput(t, "second revised"))
+	replacement, cancelled, err := runtime.ReplaceQueuedTurnInput(context.Background(), second.ExecutionID, QueuedEdit{Input: mustSettingsTaskInput(t, "second revised")})
 	if err != nil {
 		t.Fatalf("ReplaceQueuedTurnInput: %v", err)
 	}
@@ -419,7 +419,7 @@ func TestSessionRuntimeReplaceQueuedTurnDetectsClaimRace(t *testing.T) {
 	if got := receiveProviderInput(t, provider.entered); got != "target" {
 		t.Fatalf("next provider input = %q, want target", got)
 	}
-	if _, _, err := runtime.ReplaceQueuedTurnInput(context.Background(), target.ExecutionID, mustSettingsTaskInput(t, "edited")); !errors.Is(err, ErrQueuedTurnStarted) {
+	if _, _, err := runtime.ReplaceQueuedTurnInput(context.Background(), target.ExecutionID, QueuedEdit{Input: mustSettingsTaskInput(t, "edited")}); !errors.Is(err, ErrQueuedTurnStarted) {
 		t.Fatalf("ReplaceQueuedTurnInput on active target = %v, want ErrQueuedTurnStarted", err)
 	}
 	state, err := runtime.State(context.Background())
@@ -827,5 +827,77 @@ func TestInterruptedSteeringDeduplicatesByExecution(t *testing.T) {
 	}
 	if string(first.History) != string(again.History) || string(first.AgentContext) != string(again.AgentContext) {
 		t.Fatalf("replaying cancellation changed history: %s", again.History)
+	}
+}
+
+func TestSteeringRequiresCompatibleAuthority(t *testing.T) {
+	for _, change := range []string{"mode", "interaction", "model", "edit"} {
+		t.Run(change, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			provider := &steeringFinalBoundaryProvider{entered: make(chan struct{}, 1), release: make(chan struct{}, 1)}
+			c := newProgrammaticCore(t, provider)
+			s, err := c.CreateSession(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rt, err := c.OpenSessionRuntime(ctx, s.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rt.Close(context.Background())
+			initial, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "initial"), PermissionMode: PermissionWorkspace}, StartIfIdle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-provider.entered:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			defer close(provider.release)
+			next := TurnRequest{Input: mustSettingsTaskInput(t, "separate"), PermissionMode: PermissionWorkspace}
+			switch change {
+			case "mode":
+				next.PermissionLimit = PermissionReadOnly
+			case "interaction":
+				next.NoInteractiveDecisions = true
+			case "model":
+				next.Model = "another-model"
+			}
+			sub, err := rt.SubmitTurn(ctx, next, SteerInput)
+			if change == "edit" {
+				if err != nil || sub.ParentExecutionID != initial.ExecutionID {
+					t.Fatal("missing initial parent", err)
+				}
+				stale, err := c.loadSteeringInputs(ctx, s.ID, initial.ExecutionID, false)
+				if err != nil || len(stale) != 1 {
+					t.Fatal("no staged input", err)
+				}
+				var cancelled []string
+				sub, cancelled, err = rt.ReplaceQueuedTurnInput(ctx, sub.ExecutionID, QueuedEdit{Input: next.Input, PermissionLimit: PermissionReadOnly})
+				if err != nil || len(cancelled) > 0 || sub.PermissionMode != PermissionReadOnly {
+					t.Fatal("edit did not retain a lower ceiling", err)
+				}
+				if accepted, err := c.acknowledgeSteeringInputs(ctx, s.ID, initial.ExecutionID, stale); err != nil || len(accepted) != 0 {
+					t.Fatal("injected stale input", err)
+				}
+			}
+			if err != nil || sub.Mode != QueueInput || sub.ParentExecutionID != "" || sub.Status != SubmissionQueued {
+				t.Fatalf("unexpected admission: %+v, %v", sub, err)
+			}
+			if inputs, err := c.loadSteeringInputs(ctx, s.ID, initial.ExecutionID, false); err != nil || len(inputs) != 0 {
+				t.Fatal("accepted incompatible input", err)
+			}
+			provider.release <- struct{}{}
+			for _, id := range []string{initial.ExecutionID, sub.ExecutionID} {
+				if r, err := rt.WaitTurn(ctx, id); err != nil || r.Status != TaskCompleted {
+					t.Fatal(r.Status, err)
+				}
+			}
+			if len(provider.seen) != 2 || !responseInputContainsUserText(provider.seen[1].Input, "separate") {
+				t.Fatal("lost queued input")
+			}
+		})
 	}
 }

@@ -343,12 +343,13 @@ func (m *tuiModel) submitQuestionBatch(q *ActiveQuestion) tea.Cmd {
 	client := m.client
 	mgr := m.askUserManager()
 	sessionID := m.sessionID
+	limit := m.activePermission()
 	bindingGeneration := m.bindingGeneration
 	return func() tea.Msg {
 		if mgr == nil || client == nil {
 			return questionSubmittedMsg{key: key, bindingGeneration: bindingGeneration, err: errors.New("session runtime is unavailable")}
 		}
-		return questionSubmittedMsg{key: key, bindingGeneration: bindingGeneration, err: mgr.Resolve(context.Background(), client, sessionID, answer, "")}
+		return questionSubmittedMsg{key: key, bindingGeneration: bindingGeneration, err: mgr.Resolve(context.Background(), client, sessionID, answer, limit)}
 	}
 }
 

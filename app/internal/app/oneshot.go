@@ -38,14 +38,11 @@ func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr
 		return fmt.Errorf("set default reasoning effort: %w", err)
 	}
 
-	// An unspecified mode falls back to workspace rather than full-access: this run
-	// is unattended, so an approval prompt would only stall the task.
-	mode := flags.PermissionMode
-	if mode == "" {
-		mode = core.PermissionWorkspace
-	}
-	if err := client.SetPermissionMode(mode); err != nil {
-		return fmt.Errorf("set permission mode: %w", err)
+	// A launch override applies to one new execution. Never let an old
+	// full-access preference elevate an unattended run by default.
+	limit := flags.PermissionMode
+	if limit == "" {
+		limit = core.PermissionWorkspace
 	}
 
 	// Open session runtime
@@ -71,6 +68,8 @@ func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr
 
 	turnReq := core.TurnRequest{
 		Input:                  input,
+		PermissionMode:         flags.PermissionMode,
+		PermissionLimit:        limit,
 		Extensions:             workflowplan.TurnExtensions(flags.PlanMode),
 		NoInteractiveDecisions: true,
 	}

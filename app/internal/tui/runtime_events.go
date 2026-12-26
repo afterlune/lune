@@ -708,11 +708,6 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 
 	case core.EventApprovalRequired:
 		m.run.thinking = false
-		if event.Approval != nil && m.approveWithoutCard(*event.Approval) {
-			m.view.invalidateLive()
-			m.updateLayout()
-			return m, nil
-		}
 		m.checkPendingState(context.Background())
 		m.view.invalidateLive()
 		m.updateLayout()

@@ -37,48 +37,15 @@ func countEntriesContaining(m *tuiModel, fragment string) int {
 	return count
 }
 
-// TestFullAccessAutoApprovalFailureFallsBackToCard covers C1: a silent approval
-// that Core rejects must surface the card instead of leaving the task paused with
-// nothing on screen.
-func TestFullAccessAutoApprovalFailureFallsBackToCard(t *testing.T) {
+func TestHostApprovalAlwaysRequiresCard(t *testing.T) {
 	m, _ := newApprovalTestModel(t)
-	m.permissionMode = core.PermissionFullAccess
-
-	request := core.ApprovalRequest{ID: "approval-unknown", Tool: "command", TurnPermission: core.PermissionWorkspace}
-	if m.approveWithoutCard(request) || len(m.run.autoApprovalFailures) > 0 {
-		t.Fatal("changing session permission must not elevate an earlier turn")
-	}
-	request.TurnPermission = core.PermissionFullAccess
-	if m.approveWithoutCard(request) {
-		t.Fatal("a rejected silent approval must fall back to the approval card")
-	}
-	if _, failed := m.run.autoApprovalFailures[request.ID]; !failed {
-		t.Fatal("failed auto-approval was not recorded, so it would be retried forever")
-	}
-	const message = "Full-access auto-approval failed"
-	if got := countEntriesContaining(m, message); got != 1 {
-		t.Fatalf("auto-approval failure entries = %d, want exactly one", got)
-	}
-	// A second pass over the same request must neither retry nor repeat the message.
-	if m.approveWithoutCard(request) {
-		t.Fatal("a recorded failure must keep the card visible")
-	}
-	if got := countEntriesContaining(m, message); got != 1 {
-		t.Fatalf("auto-approval failure entries = %d after retry, want one", got)
-	}
-}
-
-// TestApprovalOutsideFullAccessAlwaysShowsCard guards the silent path: only
-// full-access may resolve an approval without the user.
-func TestApprovalOutsideFullAccessAlwaysShowsCard(t *testing.T) {
-	m, _ := newApprovalTestModel(t)
-	m.permissionMode = core.PermissionWorkspace
-	if m.approveWithoutCard(core.ApprovalRequest{ID: "approval-1", Tool: "command"}) {
-		t.Fatal("workspace mode must never auto-approve a tool call")
-	}
-	m.permissionMode = core.PermissionFullAccess
-	if m.approveWithoutCard(core.ApprovalRequest{ID: "approval-2", Tool: "command", RequireExplicitConfirmation: true}) {
-		t.Fatal("full-access mode must never auto-approve a request requiring explicit confirmation")
+	for _, mode := range []core.PermissionMode{core.PermissionReadOnly, core.PermissionWorkspace, core.PermissionFullAccess} {
+		m.permissionMode = mode
+		req := &core.ApprovalRequest{ID: string(mode), Tool: "command", TurnPermission: mode}
+		m.applyPendingRequests([]core.PendingRequest{{Kind: core.PendingApproval, Approval: req}})
+		if m.activeApproval == nil || m.activeApproval.Request.ID != req.ID || countEntriesContaining(m, "auto-approval") != 0 {
+			t.Fatalf("lost host approval in %s", mode)
+		}
 	}
 }
 

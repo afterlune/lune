@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
@@ -30,6 +31,17 @@ func (c *Core) submitTurn(ctx context.Context, sessionID string, request TurnReq
 	}
 	defer leave()
 	return c.submitTurnLocked(ctx, sessionID, request, opts)
+}
+
+func (snap *runtimeSnapshot) validateImageProfile(input *model.ResponseInput, profileID, override string) error {
+	if len(modelruntime.TaskInputImages(input)) == 0 {
+		return nil
+	}
+	profile, ok := snap.models.Profile(profileID)
+	if !ok || !profile.SupportsInputImages || (override != "" && override != profile.Model) {
+		return fmt.Errorf("model profile %q is not configured for this image input", profileID)
+	}
+	return nil
 }
 
 // prepareTurnRequest validates and freezes the same limits, permissions and
@@ -58,15 +70,6 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 	if err := validateResponseText(request.ResponseText); err != nil {
 		return storedTurnRequest{}, Session{}, err
 	}
-	permissionOverride := string(request.PermissionMode)
-	if err := c.validatePermissionOverride(permissionOverride); err != nil {
-		return storedTurnRequest{}, Session{}, err
-	}
-	if request.PermissionLimit != "" {
-		if err := c.validatePermissionOverride(string(request.PermissionLimit)); err != nil {
-			return storedTurnRequest{}, Session{}, err
-		}
-	}
 	saved, err := c.sessionHeader(ctx, sessionID)
 	if err != nil {
 		return storedTurnRequest{}, Session{}, err
@@ -81,26 +84,17 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 			request.PermissionMode = c.PermissionMode()
 		}
 	}
-	permissionOverride = string(request.PermissionMode)
-	if err := c.validatePermissionOverride(permissionOverride); err != nil {
+	mode, err := c.restrictPermissions(request.PermissionLimit, string(request.PermissionMode))
+	if err != nil {
 		return storedTurnRequest{}, Session{}, err
-	}
-	if request.PermissionLimit != "" {
-		request.PermissionMode, err = c.capPermissionMode(request.PermissionMode, request.PermissionLimit)
-		if err != nil {
-			return storedTurnRequest{}, Session{}, err
-		}
-		permissionOverride = string(request.PermissionMode)
 	}
 	resolvedTurn, err := c.resolveTurnSettings(saved.Settings, TurnSettingsIntent{ModelOverride: request.Model, Extensions: request.Extensions}, snap)
 	if err != nil {
 		return storedTurnRequest{}, Session{}, err
 	}
-	if request.RequireImageProfile && len(modelruntime.TaskInputImages(input)) != 0 {
-		profileID := resolvedTurn.SessionSettings.ModelProfile
-		profile, ok := snap.models.Profile(profileID)
-		if !ok || !profile.SupportsInputImages || (request.Model != "" && request.Model != profile.Model) {
-			return storedTurnRequest{}, Session{}, fmt.Errorf("model profile %q is not configured for this image input", profileID)
+	if request.RequireImageProfile {
+		if err := snap.validateImageProfile(input, resolvedTurn.SessionSettings.ModelProfile, request.Model); err != nil {
+			return storedTurnRequest{}, Session{}, err
 		}
 	}
 	settings, err := c.normalizeSessionSettingsWithSnapshot(snap, resolvedTurn.SessionSettings)
@@ -117,7 +111,7 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 		Settings: settings, EnforceBudget: resolvedTurn.EnforceContextBudget, ModelBinding: modelBinding(profile, provider, request.Model),
 		Input: append(json.RawMessage(nil), request.Input.Raw...),
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: mergeExecutionOptions(snap.executionDefaults, request.Execution),
-		PermissionOverride: permissionOverride, PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
+		PermissionOverride: string(mode), PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText),
 	}
 	return stored, saved, nil
@@ -156,7 +150,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	stored.SteerInput = mode == SteerInput
+	request.PermissionMode = PermissionMode(stored.PermissionOverride)
 	executionID, err := newID()
 	if err != nil {
 		return TurnSubmission{}, nil, err
@@ -182,25 +176,14 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	if _, err := c.sessions.Header(ctx, sessionID, c.workspace); err != nil {
 		return TurnSubmission{}, nil, err
 	}
-	steeringParentID := ""
 	if mode == SteerInput {
-		c.mu.RLock()
-		steeringParentID, _ = c.tasks.steeringParent(sessionID)
-		c.mu.RUnlock()
-		if steeringParentID == "" {
-			if activeQueued, queueErr := c.queue.store.QueuedTurns(ctx, sessionID); queueErr == nil {
-				for _, item := range activeQueued {
-					c.mu.RLock()
-					finishing := c.tasks.byID[sessionID].finishing(item.ExecutionID)
-					c.mu.RUnlock()
-					if item.Status == storage.QueuedTurnActive && !finishing {
-						steeringParentID = item.ExecutionID
-						break
-					}
-				}
-			}
+		stored.SteerParentExecutionID, err = c.steeringTarget(ctx, sessionID, stored)
+		if err != nil {
+			return TurnSubmission{}, nil, err
 		}
-		stored.SteerParentExecutionID = steeringParentID
+		if stored.SteerParentExecutionID == "" {
+			opts.mode = QueueInput
+		}
 	}
 	storedRequest, err := json.Marshal(stored)
 	if err != nil {
@@ -234,7 +217,7 @@ func (c *Core) submitTurnLocked(ctx context.Context, sessionID string, request T
 	queuedTurn := storage.QueuedTurn{
 		SessionID: sessionID, QueueID: queueID, ExecutionID: executionID, Request: storedRequest, Status: storage.QueuedTurnQueued,
 	}
-	submission, duplicate, err := c.queue.admit(ctx, c.workspace, queuedTurn, steeringParentID, request, opts)
+	submission, duplicate, err := c.queue.admit(ctx, c.workspace, queuedTurn, stored.SteerParentExecutionID, request, opts)
 	if err != nil || duplicate {
 		return submission, nil, err
 	}
@@ -269,7 +252,7 @@ func (q *sessionQueue) admit(ctx context.Context, workspace string, turn storage
 		status = SubmissionAccepted
 	}
 	event := queuedEvent(turn, parent)
-	submission := TurnSubmission{Status: status, QueueID: turn.QueueID, ExecutionID: turn.ExecutionID, ParentExecutionID: parent, ReplacedUserTurns: opts.replacedUserTurns}
+	submission := TurnSubmission{Mode: opts.mode, PermissionMode: request.PermissionMode, Status: status, QueueID: turn.QueueID, ExecutionID: turn.ExecutionID, ParentExecutionID: parent, ReplacedUserTurns: opts.replacedUserTurns}
 	encode := func(saved storage.QueuedTurn) ([]byte, error) {
 		submission.Position = saved.Position
 		return json.Marshal(submission)

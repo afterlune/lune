@@ -1,4 +1,6 @@
 {
+  "Queued separately with {{mode}} permissions. The running task will not receive this message.": "消息已按 {{mode}} 权限独立排队，不会插入当前任务。",
+  "Queued message saved with {{mode}} permissions.": "已按 {{mode}} 权限保存排队消息。",
   "Task changes": "任务变更",
   "Built-in workspace file writes only. Shell and child tasks excluded.": "仅统计内置文件工具对工作区的写入，不含 Shell 和子任务。",
   "Could not load task changes.": "无法加载任务变更。",

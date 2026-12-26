@@ -209,8 +209,12 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 				return nil, &rpcError{Code: -32602, Message: err.Error()}
 			}
 		}
-		return c.withRuntime(c.ctx, replaceParams.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			submission, cancelled, err := runtime.ReplaceQueuedTurnInput(c.ctx, replaceParams.ExecutionID, core.TaskInput{Raw: input})
+		limit, modeErr := c.server.sessionPermissionMode(c.ctx, replaceParams.SessionID)
+		if modeErr != nil {
+			return nil, modeErr
+		}
+		return c.withDormantRuntime(c.ctx, replaceParams.SessionID, func(runtime *core.SessionRuntime) (any, error) {
+			submission, cancelled, err := runtime.ReplaceQueuedTurnInput(c.ctx, replaceParams.ExecutionID, core.QueuedEdit{Input: core.TaskInput{Raw: input}, PermissionLimit: limit, RequireImageProfile: true})
 			if cancelled == nil {
 				cancelled = []string{}
 			}

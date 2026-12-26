@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -92,14 +93,14 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 	c.mu.Lock()
 	owner := c.tasks.ensure(sessionID)
 	pending, ok := owner.approvals[id]
-	if ok && pending.sessionID == sessionID {
+	if ok && pending.identity.SessionID == sessionID {
 		if pending.request.RequireExplicitConfirmation && decision == publictool.ApprovalAllowSession {
 			c.mu.Unlock()
 			return errors.New("explicit confirmation requires allow once or deny")
 		}
 		if decision != publictool.ApprovalDeny && limit != "" {
 			c.mu.Unlock()
-			mode, err := c.restrictResume(limit, string(pending.request.TurnPermission))
+			mode, err := c.restrictPermissions(limit, string(pending.request.TurnPermission))
 			if err != nil {
 				return err
 			}
@@ -108,7 +109,7 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 			if mode != pending.request.TurnPermission {
 				return errors.New("live tool call exceeds the current permission limit")
 			}
-			_, err = c.recheckApproval(ctx, saved, pending.executionID, pending.request, mode, decision)
+			_, err = c.recheckApproval(ctx, saved, pending.identity, pending.request, mode, decision)
 			if err != nil {
 				return err
 			}
@@ -158,7 +159,10 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 			return errors.New("explicit confirmation requires allow once or deny")
 		}
 		if decision != publictool.ApprovalDeny && (limit != "" || string(mode) != target.PermissionMode) {
-			fp, err := c.recheckApproval(ctx, saved, target.ExecutionID, approvalRequestFromPending(target), mode, decision)
+			identity := publictool.CallIdentity{SessionID: saved.ID, ExecutionID: target.ExecutionID, RunID: target.RunID, AgentID: target.AgentID, ModelProfile: cp.State.ModelProfile, InvocationID: cp.State.PendingInvocationID()}
+			checkCtx := ext.WithTurnState(ctx, cp.State.Extensions)
+			checkCtx = publictool.WithNoInteractiveDecisions(checkCtx, cp.State.NoInteractiveDecisions)
+			fp, err := c.recheckApproval(checkCtx, saved, identity, approvalRequestFromPending(target), mode, decision)
 			if err != nil {
 				return err
 			}
@@ -201,8 +205,9 @@ func (c *Core) resolveApprovalLimited(ctx context.Context, sessionID, id string,
 	return err
 }
 
-func (c *Core) recheckApproval(ctx context.Context, saved Session, execution string, req ApprovalRequest, mode PermissionMode, decision publictool.ApprovalDecision) (string, error) {
-	ctx = publictool.WithCallIdentity(ctx, publictool.CallIdentity{SessionID: saved.ID, ExecutionID: execution, RunID: c.checkpoints.CheckpointID(saved.ID), AgentID: req.AgentID, PermissionMode: string(mode)})
+func (c *Core) recheckApproval(ctx context.Context, saved Session, identity publictool.CallIdentity, req ApprovalRequest, mode PermissionMode, decision publictool.ApprovalDecision) (string, error) {
+	identity.PermissionMode = string(mode)
+	ctx = publictool.WithCallIdentity(ctx, identity)
 	ctx = model.WithAgentID(ctx, req.AgentID)
 	ctx = tool.WithSessionPathGrantStore(ctx, tool.NewSessionPathGrantStore(saved.PathGrants))
 	ctx = tool.WithSessionApprovalStore(ctx, tool.NewSessionApprovalStore(saved.Approvals))
@@ -403,9 +408,7 @@ func (c *Core) requestApprovalDecision(ctx context.Context, request tool.Permiss
 		request:          approval,
 		pathGrants:       tool.SessionPathGrantStoreFromContext(ctx),
 		sessionApprovals: tool.SessionApprovalStoreFromContext(ctx),
-		sessionID:        identity.SessionID,
-		taskID:           identity.TaskID,
-		executionID:      identity.ExecutionID,
+		identity:         identity,
 	}
 	c.mu.Unlock()
 	c.emitWithContext(ctx, Event{Kind: EventApprovalRequired, SessionID: identity.SessionID, TaskID: identity.TaskID, ExecutionID: identity.ExecutionID,

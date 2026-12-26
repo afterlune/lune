@@ -84,7 +84,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		if ctx.Value(childKey{}) != *link {
 			return TurnSubmission{}, nil, errManagedChild
 		}
-		permissionLimit, err = c.restrictResume(permissionLimit, saved.Settings.PermissionMode)
+		permissionLimit, err = c.restrictPermissions(permissionLimit, saved.Settings.PermissionMode)
 		if err != nil {
 			return TurnSubmission{}, nil, err
 		}
@@ -144,7 +144,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 	if len(executionOverride) == 1 {
 		request.Execution = mergeExecutionOptions(snap.executionDefaults, executionOverride[0])
 	}
-	permissionLimit, err = c.restrictResume(permissionLimit, request.PermissionLimit, pending.PermissionOverride, request.PermissionOverride)
+	permissionLimit, err = c.restrictPermissions(permissionLimit, request.PermissionLimit, pending.PermissionOverride, request.PermissionOverride)
 	if err != nil {
 		return TurnSubmission{}, nil, err
 	}
@@ -320,25 +320,4 @@ func verifyReceipts(snapshot storage.RecoverySnapshot) error {
 		return fmt.Errorf("missing terminal receipt for execution %q", exec)
 	}
 	return nil
-}
-
-func (c *Core) restrictResume(limit PermissionMode, modes ...string) (PermissionMode, error) {
-	for _, mode := range modes {
-		if mode == "" || mode == string(limit) {
-			continue
-		}
-		if limit == "" {
-			if err := c.validatePermissionOverride(mode); err != nil {
-				return "", err
-			}
-			limit = PermissionMode(mode)
-			continue
-		}
-		var err error
-		limit, err = c.capPermissionMode(limit, PermissionMode(mode))
-		if err != nil {
-			return "", err
-		}
-	}
-	return limit, nil
 }

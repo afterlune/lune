@@ -73,6 +73,9 @@ type TurnRequest struct {
 }
 
 type TurnSubmission struct {
+	// Mode is the admitted schedule. Only EventTaskInputInjected confirms consumption.
+	Mode              SubmissionMode   `json:"mode,omitempty"`
+	PermissionMode    PermissionMode   `json:"permissionMode,omitempty"`
 	Status            SubmissionStatus `json:"status"`
 	QueueID           string           `json:"queueId"`
 	ExecutionID       string           `json:"executionId"`
@@ -145,7 +148,6 @@ type storedTurnRequest struct {
 	Extensions             map[string]json.RawMessage `json:"extensions,omitempty"`
 	NoInteractiveDecisions bool                       `json:"no_interactive_decisions,omitempty"`
 	ResponseText           *publicmodel.ResponseText  `json:"response_text,omitempty"`
-	SteerInput             bool                       `json:"steer_input,omitempty"`
 	SteerParentExecutionID string                     `json:"steer_parent_execution_id,omitempty"`
 	Resume                 bool                       `json:"resume,omitempty"`
 }
@@ -540,13 +542,22 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 	return nil
 }
 
+// QueuedEdit preserves the execution identity and frozen model. The editor
+// may only narrow the permissions of an existing turn.
+type QueuedEdit struct {
+	Input               TaskInput
+	PermissionLimit     PermissionMode
+	RequireImageProfile bool
+}
+
 // ReplaceQueuedTurnInput replaces a turn that has not started, keeping its
 // queue position and cancelling later queued turns atomically. If the target
 // has already been claimed, callers should use the active-turn edit path.
-func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID string, input TaskInput) (TurnSubmission, []string, error) {
+func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID string, edit QueuedEdit) (TurnSubmission, []string, error) {
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {
 		return TurnSubmission{}, nil, errors.New("session runtime, core, context, and execution id are required")
 	}
+	input := edit.Input
 	responseInput, err := modelruntime.NewResponseInput(input.Raw)
 	if err != nil {
 		return TurnSubmission{}, nil, err
@@ -583,6 +594,31 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		leave()
 		return TurnSubmission{}, nil, err
 	}
+	mode, err := c.restrictPermissions(edit.PermissionLimit, stored.PermissionOverride, stored.PermissionLimit)
+	if err != nil {
+		leave()
+		return TurnSubmission{}, nil, err
+	}
+	if edit.RequireImageProfile {
+		if err := c.currentConfig().validateImageProfile(responseInput, stored.Settings.ModelProfile, stored.Model); err != nil {
+			leave()
+			return TurnSubmission{}, nil, err
+		}
+	}
+	stored.PermissionOverride, stored.PermissionLimit = string(mode), string(mode)
+	dispatch := QueueInput
+	if stored.SteerParentExecutionID != "" {
+		parent, err := c.steeringTarget(ctx, r.sessionID, stored)
+		if err != nil {
+			leave()
+			return TurnSubmission{}, nil, err
+		}
+		if parent == stored.SteerParentExecutionID {
+			dispatch = SteerInput
+		} else {
+			stored.SteerParentExecutionID = ""
+		}
+	}
 	stored.Input = append(json.RawMessage(nil), input.Raw...)
 	encoded, err := json.Marshal(stored)
 	if err != nil {
@@ -591,7 +627,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 	}
 	updatedEvent := mustMarshalEvent(Event{
 		Kind: EventTaskQueued, SessionID: r.sessionID, QueueID: queued.QueueID,
-		ExecutionID: executionID, Status: TaskQueued,
+		ExecutionID: executionID, Status: TaskQueued, ParentExecutionID: stored.SteerParentExecutionID,
 	})
 	updated, cancelled, replaced, err := c.queue.store.ReplaceQueuedTurnAndCancelAfter(
 		ctx, r.sessionID, queued.QueueID, executionID, encoded, updatedEvent, string(TaskCancelled),
@@ -621,7 +657,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 	for _, item := range cancelled {
 		cancelledIDs = append(cancelledIDs, item.ExecutionID)
 	}
-	return TurnSubmission{Status: SubmissionQueued, QueueID: updated.QueueID, ExecutionID: updated.ExecutionID, Position: updated.Position}, cancelledIDs, nil
+	return TurnSubmission{Mode: dispatch, PermissionMode: mode, ParentExecutionID: stored.SteerParentExecutionID, Status: SubmissionQueued, QueueID: updated.QueueID, ExecutionID: updated.ExecutionID, Position: updated.Position}, cancelledIDs, nil
 }
 
 // WaitTurn returns the durable outcome for an accepted execution. A local

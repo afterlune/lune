@@ -397,16 +397,12 @@ func TestRunOneShotPermissionModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.Close(context.Background())
+			initial := client.PermissionMode()
 			if err := RunOneShot(client, "hello", CLIFlags{PlanMode: true, PermissionMode: mode}, io.Discard, io.Discard); err != nil {
 				t.Fatal(err)
 			}
-			// An unattended run cannot answer approvals, so it defaults to workspace.
-			want := mode
-			if want == "" {
-				want = core.PermissionWorkspace
-			}
-			if got := client.PermissionMode(); got != want {
-				t.Fatalf("permission=%q, want %q", got, want)
+			if got := client.PermissionMode(); got != initial {
+				t.Fatalf("one-shot changed host permission from %q to %q", initial, got)
 			}
 		})
 	}

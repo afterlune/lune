@@ -161,7 +161,7 @@ func TestQueuedRecoveryPreservesCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed, _ := NewTaskInput("REPLACEMENT_TEXT")
-	if _, _, err := sr.ReplaceQueuedTurnInput(ctx, q.ExecutionID, changed); !errors.Is(err, ErrQueuedTurnStarted) {
+	if _, _, err := sr.ReplaceQueuedTurnInput(ctx, q.ExecutionID, QueuedEdit{Input: changed}); !errors.Is(err, ErrQueuedTurnStarted) {
 		t.Fatalf("edit: %v", err)
 	}
 	if err := sr.CancelQueuedTurn(ctx, q.ExecutionID); !errors.Is(err, ErrQueuedTurnStarted) {

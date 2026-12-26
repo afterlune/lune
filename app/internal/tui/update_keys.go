@@ -287,43 +287,25 @@ func (m *tuiModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				m.updateLayout()
 			}
 			return m, nil
-		case "1", "r":
-			m.activeRecovery.Selected = 0
+		case "2", "d":
+			return m.discardPausedTask(discardSourceModelRecovery)
+		case "enter", "1", "r":
+			if keyStr == "enter" && m.activeRecovery.Selected != 0 {
+				return m.discardPausedTask(discardSourceModelRecovery)
+			}
 			m.activeRecovery = nil
 			m.pausedCheckpoint = nil
 			m.run.running = true
 			m.run.taskStartedAt = time.Now()
 			m.updateLayout()
 			runtime, sessionID, bindingGeneration := m.runtime, m.sessionID, m.bindingGeneration
-			ctx := m.boundContext
+			ctx, limit := m.boundContext, m.activePermission()
 			if ctx == nil {
 				ctx = context.Background()
 			}
 			return m, func() tea.Msg {
-				sub, err := runtime.Recover(ctx)
+				sub, err := runtime.RecoverWithPermissionLimit(ctx, limit)
 				return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, submission: sub, err: err}
-			}
-		case "2", "d":
-			m.activeRecovery.Selected = 1
-			return m.discardPausedTask(discardSourceModelRecovery)
-		case "enter":
-			if m.activeRecovery.Selected == 0 {
-				m.activeRecovery = nil
-				m.pausedCheckpoint = nil
-				m.run.running = true
-				m.run.taskStartedAt = time.Now()
-				m.updateLayout()
-				runtime, sessionID, bindingGeneration := m.runtime, m.sessionID, m.bindingGeneration
-				ctx := m.boundContext
-				if ctx == nil {
-					ctx = context.Background()
-				}
-				return m, func() tea.Msg {
-					sub, err := runtime.Recover(ctx)
-					return turnSubmittedMsg{sessionID: sessionID, bindingGeneration: bindingGeneration, submission: sub, err: err}
-				}
-			} else {
-				return m.discardPausedTask(discardSourceModelRecovery)
 			}
 		}
 	}

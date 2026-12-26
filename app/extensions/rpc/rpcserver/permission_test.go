@@ -279,3 +279,65 @@ func TestGoalRPCUsesServerCeilingAcrossManagers(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedReplacementCeiling(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p := &rpcBarrierProvider{entered: make(chan struct{}, 3), release: make(chan struct{})}
+	c, e := core.New(core.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), ModelConfig: &model.Config{Providers: map[string]model.ProviderConfig{"fixture": {Protocol: "responses"}}, Profiles: map[string]model.ModelProfile{"main": {Provider: "fixture", Model: "mock"}}, DefaultProfile: "main"}, ModelProviders: map[string]model.Provider{"fixture": p}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close(context.Background())
+	ss, e := c.CreateSession(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	rt, e := c.OpenSessionRuntime(ctx, ss.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rt.Close(context.Background())
+	defer close(p.release)
+	prompt, _ := core.NewTaskInput("fixture")
+	req := core.TurnRequest{Input: prompt, PermissionMode: core.PermissionWorkspace}
+	_, e = rt.SubmitTurn(ctx, req, core.StartIfIdle)
+	if e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case <-p.entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	sub, e := rt.SubmitTurn(ctx, req, core.QueueInput)
+	if e != nil {
+		t.Fatal(e)
+	}
+	server, e := NewWithOptions(c, "", ServerOptions{MaxPermissionMode: core.PermissionReadOnly})
+	if e != nil {
+		t.Fatal(e)
+	}
+	conn := &connection{server: server, ctx: ctx}
+	replacement, _ := json.Marshal(map[string]string{"sessionId": ss.ID, "executionId": sub.ExecutionID, "input": "new text"})
+	_, e2 := conn.dispatch("turn.replaceQueued", replacement)
+	if e2 != nil {
+		t.Fatal(e2)
+	}
+	rows, e := c.QueuedTurns(ctx, ss.ID)
+	if e != nil || len(rows) != 2 {
+		t.Fatal(e)
+	}
+	var x struct {
+		Input string `json:"input"`
+		Mode  string `json:"permission_override"`
+		Limit string `json:"permission_limit"`
+	}
+	if e = json.Unmarshal(rows[1].Request, &x); e != nil {
+		t.Fatal(e)
+	}
+	t.Logf("server ceiling=%s, stored after edit=%+v", server.maxPermissionMode, x)
+	if x.Input != "new text" || x.Mode != "read-only" || x.Limit != "read-only" {
+		t.Error("caller restriction not preserved after edit")
+	}
+}
