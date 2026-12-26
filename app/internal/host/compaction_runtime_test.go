@@ -470,3 +470,88 @@ func TestWorkingContextAcrossProfiles(t *testing.T) {
 		t.Fatal("rewound session reused context")
 	}
 }
+
+func TestCompactionAndRewindInvalidateMeasurementAcrossRestart(t *testing.T) {
+	for _, change := range []string{"compact", "rewind", "unchanged"} {
+		t.Run(change, func(t *testing.T) {
+			var summaries int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req publicmodel.ModelRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				input, _ := json.Marshal(req.Input)
+				n := int64(90000)
+				if strings.Contains(string(input), "handoff summary") {
+					summaries++
+					n = 50
+				}
+				resp := &publicmodel.ModelResponse{Status: "completed", Model: req.Model, Output: []publicmodel.ResponseOutputItem{
+					publicmodel.OutputMessage{Role: publicmodel.RoleAssistant, Content: []publicmodel.OutputContentPart{publicmodel.OutputText{Text: "ok"}}},
+				}, Usage: publicmodel.ResponseUsage{InputTokens: n, OutputTokens: 1, TotalTokens: n + 1}}
+				if req.Stream {
+					_ = writeCompletedSSE(w, resp)
+				} else {
+					_ = json.NewEncoder(w).Encode(resp)
+				}
+			}))
+			defer server.Close()
+			workspace, stateDir := t.TempDir(), t.TempDir()
+			writeProjectSettingsConfig(t, workspace, compactionTestConfig(server.URL))
+			client := openLocalCompactionOnlyCore(t, workspace, stateDir)
+			defer func() { _ = client.Close(context.Background()) }()
+			history, _ := json.Marshal(publicmodel.NewResponseInputItems(
+				publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("old")},
+				publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText(strings.Repeat("detail ", 1500))}))
+			s, err := client.CreateSession(t.Context(), history)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(text string) {
+				result, err := client.RunTask(t.Context(), TaskRequest{SessionID: s.ID, Input: mustSettingsTaskInput(t, text)})
+				if err != nil || result.Status != TaskCompleted {
+					t.Fatal(result.Status, err)
+				}
+			}
+			run("original")
+			switch change {
+			case "compact":
+				if result, err := client.Compact(t.Context(), s.ID); err != nil || !result.Compacted {
+					t.Fatal("manual compaction", err)
+				}
+			case "rewind":
+				if _, err := client.RewindSession(t.Context(), s.ID, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := client.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			client = openLocalCompactionOnlyCore(t, workspace, stateDir)
+			run("continue")
+			want := 1
+			if change == "rewind" {
+				want = 0
+			}
+			if summaries != want {
+				t.Fatalf("summaries=%d, want %d", summaries, want)
+			}
+		})
+	}
+}
+
+func TestServerCompactionRejectsPartialCheckpoint(t *testing.T) {
+	req := publicmodel.ModelRequest{Input: publicmodel.NewResponseInputText("work")}
+	checkpoint := publicmodel.OutputCompaction{EncryptedContent: "checkpoint"}
+	for _, response := range []*publicmodel.ModelResponse{
+		{Output: []publicmodel.ResponseOutputItem{checkpoint}, IncompleteDetails: &publicmodel.IncompleteDetails{Reason: "max_output_tokens"}},
+		{Output: []publicmodel.ResponseOutputItem{checkpoint, publicmodel.OutputMessage{Status: "incomplete"}}},
+		{Output: []publicmodel.ResponseOutputItem{publicmodel.OutputCompaction{}}},
+	} {
+		if _, _, err := serverCompactionResult(req, response); err == nil {
+			t.Fatal("accepted incomplete checkpoint")
+		}
+	}
+}

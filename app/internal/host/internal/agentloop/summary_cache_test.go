@@ -34,7 +34,7 @@ func TestSummaryCachePreservesPrefixWithoutToolAuthority(t *testing.T) {
 		t.Fatal("mutated main request or prefix")
 	}
 	req.Tools = []model.ResponseTool{model.FunctionTool{Name: "huge", Description: strings.Repeat("x", 100000)}}
-	_, err := summarizeBatches(t.Context(), req, input.Items, false, CompactionOptions{ContextWindow: 16000, ReserveOutputTokens: 1000}, nil, func(_ context.Context, r model.ModelRequest) (string, error) {
+	_, err := summarizeBatches(t.Context(), req, input.Items, CompactionOptions{ContextWindow: 16000, ReserveOutputTokens: 1000}, nil, func(_ context.Context, r model.ModelRequest) (string, error) {
 		if modelruntime.EstimateInputTokens(r) > summaryInputLimit(16000, 1000) || r.ToolChoice != nil || len(r.Tools) != 0 {
 			t.Fatal("unbounded summary metadata")
 		}

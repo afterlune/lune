@@ -429,7 +429,6 @@ func taskOptionsFromState(state agentloop.State) agentloop.TaskOptions {
 		ProjectInstructions:      append([]agentloop.ProjectInstruction(nil), state.ProjectInstructions...),
 		ContextWindow:            state.ContextWindow, ReserveOutputTokens: state.ReserveOutputTokens,
 		AutoCompact: state.AutoCompact, AutoCompactThreshold: state.AutoCompactThreshold,
-		LastInputTokens:    state.LastInputTokens,
 		PermissionOverride: state.PermissionOverride,
 		Extensions:         cloneRawJSONMap(state.Extensions), NoInteractiveDecisions: state.NoInteractiveDecisions,
 		ResponseText: clonePublicResponseText(state.ResponseText),

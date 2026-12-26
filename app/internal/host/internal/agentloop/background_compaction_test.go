@@ -119,13 +119,13 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			req := model.ModelRequest{Input: history, Model: "test"}
 			state := State{
 				ContextState: ContextState{AutoCompact: true,
-					ContextWindow:   20000,
-					LastInputTokens: 15000,
-					History:         *history},
+					ContextWindow: 20000,
+					History:       *history},
 			}
+			state.LastRequest.InputTokens = 15000
 			switch scenario {
 			case "low":
-				state.LastInputTokens = 12000
+				state.LastRequest.InputTokens = 12000
 			case "subagent":
 				return
 			case "budget":
@@ -180,7 +180,7 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			}
 			<-job.done
 			if scenario == "failure" {
-				state.LastInputTokens = 16000
+				state.LastRequest.InputTokens = 16000
 				_, _, ok, err := agent.prepareCompaction(ctx, state, req, "threshold", false)
 				agent.startBackgroundCompaction(ctx, state, req, 16000, false)
 				if scope.pending != nil {

@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type ModelResponse struct {
@@ -64,6 +65,10 @@ func (r *ModelResponse) Complete() bool {
 	for _, item := range r.Output {
 		var status string
 		switch v := item.(type) {
+		case OutputCompaction:
+			if strings.TrimSpace(v.EncryptedContent) == "" {
+				return false
+			}
 		case OutputMessage:
 			status = v.Status
 		case OutputFunctionCall:

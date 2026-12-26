@@ -56,7 +56,7 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 	}
 	trace := modelruntime.RequestTraceFromContext(ctx)
 	if trace.ID == "" {
-		trace = traceRequest(state, request, state.ExecutionID+":aux:"+cryptorand.Text(), a.permissionMode(state))
+		trace, _ = traceRequest(state, request, state.ExecutionID+":aux:"+cryptorand.Text(), a.permissionMode(state))
 	}
 	streamStarted := false
 	for attempt := 1; ; attempt++ {

@@ -64,6 +64,7 @@ func (r *turnContext) Compact(ctx context.Context) (agentloop.CompactionResult, 
 			}
 			r.historyMu.Lock()
 			r.history = model.NewResponseInputItems(items...)
+			r.taskOptions.Conversation.LastRequest = modelruntime.RequestTrace{}
 			r.historyMu.Unlock()
 			return result, nil
 		}
@@ -139,6 +140,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 	if result.Compacted {
 		r.historyMu.Lock()
 		r.history = model.NewResponseInputItems(result.Items...)
+		r.taskOptions.Conversation.LastRequest = modelruntime.RequestTrace{}
 		r.historyMu.Unlock()
 	}
 	return result, nil
@@ -150,8 +152,8 @@ func serverCompactionResult(request model.ModelRequest, response *model.ModelRes
 	if response == nil {
 		return result, nil, errors.New("provider returned no compacted response")
 	}
-	if response.Status != "" && response.Status != "completed" {
-		return result, nil, errors.New("provider compaction status is " + response.Status)
+	if !response.Complete() {
+		return result, nil, errors.New("incomplete provider compaction response")
 	}
 	items := make([]model.InputItem, 0, len(response.Output))
 	hasCompactionState := false

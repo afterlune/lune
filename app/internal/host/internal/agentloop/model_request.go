@@ -98,6 +98,13 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	if err != nil {
 		return a.failTask(state, err)
 	}
+	// Only charge previous input pressure to an unchanged request prefix.
+	// The rolling usage view may refer to an entirely different history.
+	before := request.Input
+	trace, samePrefix := traceRequest(state, request, "", permissionMode)
+	if !samePrefix {
+		state.LastRequest.InputTokens, state.LastRequest.InputOverhead = 0, 0
+	}
 	state, request, compactionThreshold, serverCompactionRequested, err := view.preflight(requestCtx, state, request)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -130,7 +137,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 		if state.ContextWindow > 0 && a.options.MaxOutputTokens > 0 {
 			// Derive this on every send, including after compaction changed the input.
-			request.MaxOutputTokens = contextengine.FitOutput(state.ContextWindow, modelruntime.EstimateInputTokens(*request), state.InputOverhead, a.options.MaxOutputTokens)
+			request.MaxOutputTokens = contextengine.FitOutput(state.ContextWindow, modelruntime.EstimateInputTokens(*request), state.LastRequest.InputOverhead, a.options.MaxOutputTokens)
 		}
 
 		request.PromptCache = requestPromptCacheHint(state, *request, promptCacheCapabilities)
@@ -139,16 +146,20 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		if taskID != "" {
 			requestID = fmt.Sprintf("%s:%s:%s:%d", state.ExecutionID, stepID, taskID, sendIndex)
 		}
-		trace := traceRequest(state, *request, requestID, permissionMode)
-		state.LastRequest = trace
+		if request.Input != before || sendIndex > 1 {
+			trace, _ = traceRequest(state, *request, requestID, permissionMode)
+		}
+		trace.ID = requestID
 		var emit func(model.ModelStreamEvent) error
 		if a.options.StreamObserverFor != nil || a.options.StreamObserver != nil {
 			emit = func(event model.ModelStreamEvent) error {
-				state.LastRequest.Attempt = max(1, event.RequestAttempt)
+				trace.Attempt = max(1, event.RequestAttempt)
 				event.RequestID = requestID
 				event.Purpose = string(usagePurpose)
 				if a.options.StreamObserverFor != nil {
-					a.options.StreamObserverFor(state, event)
+					streamState := state
+					streamState.LastRequest = trace
+					a.options.StreamObserverFor(streamState, event)
 				} else {
 					a.options.StreamObserver(event)
 				}
@@ -234,6 +245,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 	}
 	if responseErr != nil {
 		if response != nil && !response.Complete() && response.Status != "failed" {
+			state.LastRequest = trace
 			if text := modelruntime.ResponseText(response.Output); text != "" {
 				partial, _ := publictool.TruncateOutput("[Incomplete model response]\n"+text, publictool.OutputLimit{MaxBytes: publictool.OutputMaxBytes}, false)
 				start := len(state.Transcript.Items)
@@ -247,7 +259,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 			"model", request.Model,
 			"error", responseErr,
 		)
-		if serverCompactionRequested && (modelruntime.EstimateInputTokens(request) >= compactionThreshold || (state.LastInputTokens > 0 && state.LastInputTokens >= compactionThreshold)) {
+		if serverCompactionRequested && (modelruntime.EstimateInputTokens(request) >= compactionThreshold || (state.LastRequest.InputTokens > 0 && state.LastRequest.InputTokens >= compactionThreshold)) {
 			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold, Error: responseErr})
 		}
 		if errors.Is(responseErr, modelruntime.ErrTokenBudgetExceeded) {
@@ -265,6 +277,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		return a.failOrPauseModel(ctx, state, errors.New("requester returned a nil response"))
 	}
 
+	state.LastRequest = trace
 	return a.handleModelResponse(ctx, state, request, response, visibleNames, compactionThreshold, serverCompactionRequested)
 }
 

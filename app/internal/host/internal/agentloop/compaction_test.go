@@ -661,10 +661,13 @@ func TestAutomaticCompactionUsesMeasuredInputTokens(t *testing.T) {
 	store := newTestStore()
 	// The local estimate is far below the threshold; only the provider-measured
 	// size from the previous request crosses it.
+	previous := State{Provider: "vendor", Protocol: "anthropic-messages"}
+	last, _ := traceRequest(previous, model.ModelRequest{Model: "claude-test", Input: history, Tools: []model.ResponseTool{}}, "previous", agent.permissionMode(previous))
+	last.InputTokens = 3500
 	result, err := agent.StartWithTranscript(context.Background(), "auto-compact-measured", history, history,
 		model.NewResponseInputText("continue"), TaskOptions{
 			ContextWindow: 4000, ReserveOutputTokens: 100, AutoCompact: true, AutoCompactThreshold: 0.8,
-			LastInputTokens: 3500,
+			Conversation: ConversationState{LastRequest: last},
 		}, store, Options{})
 	if err != nil {
 		t.Fatalf("StartWithTranscript: %v", err)
@@ -678,8 +681,8 @@ func TestAutomaticCompactionUsesMeasuredInputTokens(t *testing.T) {
 	if len(events) == 0 || events[0].Stage != "started" || events[0].BeforeTokens != 3500 {
 		t.Fatalf("compaction events = %#v", events)
 	}
-	if result.Final.LastInputTokens != 0 {
-		t.Fatalf("compaction must clear the measured input, got %d", result.Final.LastInputTokens)
+	if result.Final.LastRequest.InputTokens != 0 {
+		t.Fatalf("compaction must clear the measured input, got %d", result.Final.LastRequest.InputTokens)
 	}
 }
 
@@ -871,11 +874,11 @@ func TestSummaryBatchesAcrossModelWindows(t *testing.T) {
 		count++
 		return "handoff-marker", nil
 	}
-	_, err := summarizeBatches(context.Background(), model.ModelRequest{}, items, false, CompactionOptions{ContextWindow: 272000}, nil, send)
+	_, err := summarizeBatches(context.Background(), model.ModelRequest{}, items, CompactionOptions{ContextWindow: 272000}, nil, send)
 	if err != nil || count < 2 || calls != 441 {
 		t.Fatalf("batches=%d calls=%d err=%v", count, calls, err)
 	}
-	_, err = summarizeBatches(context.Background(), model.ModelRequest{}, items[2:3], false, CompactionOptions{ContextWindow: 272000}, nil, send)
+	_, err = summarizeBatches(context.Background(), model.ModelRequest{}, items[2:3], CompactionOptions{ContextWindow: 272000}, nil, send)
 	if err == nil {
 		t.Fatal("orphan output accepted")
 	}
@@ -949,5 +952,98 @@ func BenchmarkContextCompaction(b *testing.B) {
 			}
 			b.ReportMetric(float64(requests)/float64(b.N), "requests/op")
 		})
+	}
+}
+
+func TestSummaryTargetsReferToOneExchange(t *testing.T) {
+	large := strings.Repeat("evidence ", 2400)
+	call := model.InputFunctionCall{CallID: "same", Name: "read_file", Arguments: "{}"}
+	out := func(text string) model.InputFunctionCallOutput {
+		return model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(text)}
+	}
+	req := model.ModelRequest{Input: model.NewResponseInputItems(
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("past")},
+		call, out("earlier"),
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("current")},
+		model.UnknownInputItem{Raw: mustMarshal(t, call)}, out("first "+large),
+		call, out("second "+large),
+		call, out("latest"),
+	)}
+	before := string(mustMarshal(t, req))
+	requests := 0
+	result, err := CompactHistory(t.Context(), req, CompactionOptions{Force: true, ContextWindow: 65536}, func(_ context.Context, r model.ModelRequest) (string, error) {
+		requests++
+		var seen []string
+		for _, item := range r.Input.Items {
+			if output, ok := item.(model.InputFunctionCallOutput); ok {
+				seen = append(seen, *output.Output.Text)
+			}
+		}
+		if len(seen) != 1 {
+			t.Fatalf("ambiguous batch with %d outputs", len(seen))
+		}
+		switch seen[0] {
+		case "earlier", "latest":
+			if strings.Contains(requestContextText(r), "tool_results") {
+				t.Fatal("asked for a short result")
+			}
+			return "carry forward", nil
+		case "first " + large:
+			return `{"handoff":"older reads","tool_results":{"same":"first evidence"}}`, nil
+		case "second " + large:
+			return `{"handoff":"newer read","tool_results":{"same":"second evidence"}}`, nil
+		}
+		return "", errors.New("unexpected batch")
+	})
+	if err != nil || !result.Compacted || requests != 4 {
+		t.Fatalf("compacted=%v requests=%d err=%v", result.Compacted, requests, err)
+	}
+	var got []string
+	for _, item := range result.Items {
+		if out, ok := item.(model.InputFunctionCallOutput); ok {
+			if out.CallID != "same" {
+				t.Fatal("changed provider identity")
+			}
+			got = append(got, *out.Output.Text)
+		}
+	}
+	if strings.Join(got, "/") != "[Tool result summary]\nfirst evidence/[Tool result summary]\nsecond evidence/latest" || string(mustMarshal(t, req)) != before {
+		t.Fatalf("changed original or substituted an unrelated result: %.200q", got)
+	}
+}
+
+func TestSummaryRejectsUnrequestedOrIncompleteEvidence(t *testing.T) {
+	text := model.OutputMessage{Content: []model.OutputContentPart{model.OutputText{Text: "partial"}}}
+	for _, r := range []*model.ModelResponse{
+		{Status: "completed", IncompleteDetails: &model.IncompleteDetails{Reason: "max_output_tokens"}, Output: []model.ResponseOutputItem{text}},
+		{Status: "completed", Output: []model.ResponseOutputItem{model.OutputMessage{Status: "incomplete", Content: text.Content}}},
+		{Status: "completed", Output: []model.ResponseOutputItem{text, model.OutputMessage{Content: []model.OutputContentPart{model.UnknownOutputContentPart{Raw: json.RawMessage(`{"type":"refusal"}`)}}}}},
+	} {
+		if _, err := SummaryText(r); err == nil {
+			t.Fatal("invalid partial summary accepted")
+		}
+	}
+	if _, err := decodeCompactionSummary(`{"handoff":"x","tool_results":{"other":"forged"}}`, []string{"allowed"}); err == nil {
+		t.Fatal("unrequested key accepted")
+	}
+	s, err := decodeCompactionSummary(`{"handoff":"x","tool_results":{"allowed":""}}`, []string{"allowed"})
+	if err != nil || len(s.ToolResults) != 0 {
+		t.Fatal("missing summary should leave output intact")
+	}
+	items := []model.InputItem{model.InputFunctionCall{CallID: "x"}, model.InputFunctionCall{CallID: "x"}, model.InputFunctionCallOutput{CallID: "x"}}
+	if _, err = summarizeBatches(t.Context(), model.ModelRequest{}, items, CompactionOptions{}, nil, nil); err == nil {
+		t.Fatal("duplicate open ID was not rejected")
+	}
+}
+
+func TestSummaryCutsIgnoreUnrequestedRepeats(t *testing.T) {
+	var items []model.InputItem
+	for range 100 {
+		items = append(items, model.InputFunctionCall{CallID: "a"}, model.InputFunctionCallOutput{CallID: "a"})
+	}
+	items = append(items, model.InputFunctionCall{CallID: "b"}, model.InputFunctionCall{CallID: "a"}, model.InputFunctionCallOutput{CallID: "a"}, model.InputFunctionCallOutput{CallID: "b"})
+	_, boundaries, err := summaryCuts(items, []summaryTarget{{index: 202, id: "a"}})
+	if err != nil || fmt.Sprint(boundaries) != "[200 204]" {
+		t.Fatal(boundaries, err)
 	}
 }

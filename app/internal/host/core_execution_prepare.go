@@ -143,7 +143,6 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		}
 		taskOptions.Model = request.Model
 		taskOptions.MaxToolRounds = request.MaxToolRounds
-		taskOptions.LastInputTokens = latestLeadInputTokens(saved.UsageRequests, profile.Provider, settings.ModelProfile)
 		taskOptions.PermissionOverride = request.PermissionOverride
 		taskOptions.Extensions = request.Extensions
 		taskOptions.NoInteractiveDecisions = request.NoInteractiveDecisions

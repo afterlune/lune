@@ -15,7 +15,9 @@ func requestFingerprint(value any) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-func traceRequest(state State, request model.ModelRequest, id, mode string) modelruntime.RequestTrace {
+// The measurement survives append-only history growth, including tool
+// discovery. New declarations are already counted in the next estimate.
+func traceRequest(state State, request model.ModelRequest, id, mode string) (modelruntime.RequestTrace, bool) {
 	var items []model.InputItem
 	if request.Input != nil {
 		items = request.Input.Items
@@ -23,13 +25,16 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) mode
 	trace := modelruntime.RequestTrace{
 		ID: id, Provider: state.Provider, Mode: mode, Model: request.Model, Protocol: state.Protocol,
 		Binding: state.ModelContextKey, Reasoning: requestFingerprint(request.Reasoning),
-		Instructions: requestFingerprint(request.Instructions), Tools: requestFingerprint(request.Tools),
+		Instructions: requestFingerprint(request.Instructions), Tools: requestFingerprint(request.Tools), Format: requestFingerprint(request.Text),
 		History: requestFingerprint(request.Input), Items: len(items), Context: requestFingerprint(state.HostContext),
 	}
 	previous := state.LastRequest
 	if previous.ID == "" {
 		trace.Changes = append(trace.Changes, "first_request")
-		return trace
+		return trace, false
+	}
+	if trace.Format != previous.Format {
+		trace.Changes = append(trace.Changes, "format_changed")
 	}
 	if trace.Instructions != previous.Instructions {
 		trace.Changes = append(trace.Changes, "instructions_changed")
@@ -40,11 +45,14 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) mode
 	if trace.Mode != previous.Mode {
 		trace.Changes = append(trace.Changes, "permissions_changed")
 	}
+	samePrefix := true
 	if trace.Provider != previous.Provider || trace.Model != previous.Model || trace.Protocol != previous.Protocol {
 		trace.Changes = append(trace.Changes, "model_changed")
+		samePrefix = false
 	}
 	if trace.Binding != previous.Binding {
 		trace.Changes = append(trace.Changes, "binding_changed")
+		samePrefix = false
 	}
 	if trace.Reasoning != previous.Reasoning {
 		trace.Changes = append(trace.Changes, "reasoning_changed")
@@ -54,6 +62,7 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) mode
 	}
 	if trace.History != previous.History && (previous.Items < 0 || previous.Items >= trace.Items || requestFingerprint(model.NewResponseInputItems(items[:previous.Items]...)) != previous.History) {
 		trace.Changes = append(trace.Changes, "history_rebuilt")
+		samePrefix = false
 	}
-	return trace
+	return trace, samePrefix
 }

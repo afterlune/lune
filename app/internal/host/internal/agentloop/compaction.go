@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -111,29 +113,26 @@ func CompactHistory(ctx context.Context, request model.ModelRequest, opts Compac
 }
 
 func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan localCompactionPlan, opts CompactionOptions, summarize SummarizeFunc) ([]model.InputItem, int64, error) {
-	toolThreshold := compactToolOutputTokens
-	toolOutputIDs := compactableTailToolOutputs(plan.tail, toolThreshold)
-	if len(plan.head) == 0 && len(toolOutputIDs) == 0 {
-		toolOutputIDs = compactableTailToolOutputs(plan.tail, 1024)
+	offset := len(plan.preservePrefix) + len(plan.head)
+	targets := summaryTargets(plan.tail, offset, compactToolOutputTokens)
+	if len(plan.head) == 0 && len(targets) == 0 {
+		targets = summaryTargets(plan.tail, offset, 1024)
 	}
 	working := make([]model.InputItem, 0, len(plan.preservePrefix)+len(plan.head)+len(plan.tail))
 	working = append(working, plan.preservePrefix...)
 	working = append(working, plan.head...)
 	retained := missingHostMessages(plan.head, plan.tail)
-	if len(toolOutputIDs) > 0 {
+	if len(targets) > 0 {
 		working = append(working, plan.tail...)
 	}
 	var bestItems []model.InputItem
 	bestEstimate := plan.before
+	summary, err := summarizeBatches(ctx, request, working, opts, targets, summarize)
+	if err != nil {
+		return nil, bestEstimate, err
+	}
 	for attempt := 0; attempt < compactSummaryAttempts; attempt++ {
-		rawSummary, err := summarizeBatches(ctx, request, working, attempt > 0, opts, toolOutputIDs, summarize)
-		if err != nil {
-			return bestItems, bestEstimate, err
-		}
-		summary, parseErr := decodeCompactionSummary(rawSummary, toolOutputIDs)
-		if parseErr != nil {
-			return bestItems, bestEstimate, parseErr
-		}
+		tail := applyToolOutputSummaries(plan.tail, offset, summary.ToolResults)
 		candidate := make([]model.InputItem, 0, len(plan.preservePrefix)+2+len(retained)+len(plan.tail))
 		candidate = append(candidate, plan.preservePrefix...)
 		candidate = append(candidate, model.InputMessage{
@@ -141,7 +140,7 @@ func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan lo
 			Content: model.NewMessageText("Earlier conversation summary:\n" + summary.Handoff),
 		})
 		candidate = append(candidate, retained...)
-		candidate = append(candidate, applyToolOutputSummaries(plan.tail, summary.ToolResults)...)
+		candidate = append(candidate, tail...)
 		after := modelruntime.EstimateInputTokens(withInput(request, candidate))
 		if after < bestEstimate {
 			bestItems = candidate
@@ -150,14 +149,35 @@ func summarizeCandidate(ctx context.Context, request model.ModelRequest, plan lo
 		if after <= plan.target {
 			return candidate, after, nil
 		}
-		if rangeTokens(applyToolOutputSummaries(plan.tail, summary.ToolResults)) >= plan.target {
+		if rangeTokens(tail) >= plan.target {
 			break
 		}
 		if attempt+1 < compactSummaryAttempts {
-			working = []model.InputItem{model.InputMessage{
-				Role:    model.RoleAssistant,
-				Content: model.NewMessageText(rawSummary),
-			}}
+			raw := summary.Handoff
+			var keys []string
+			if len(summary.ToolResults) > 0 {
+				data, err := json.Marshal(summary)
+				if err != nil {
+					return nil, bestEstimate, err
+				}
+				raw = string(data)
+				for key := range summary.ToolResults {
+					keys = append(keys, key)
+				}
+			}
+			prior := []model.InputItem{model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText(raw)}}
+			followup := buildSummaryRequest(request, prior, true, opts.ContextWindow, opts.ReserveOutputTokens, keys)
+			if limit := summaryInputLimit(opts.ContextWindow, opts.ReserveOutputTokens); limit > 0 && modelruntime.EstimateInputTokens(followup) > limit {
+				break
+			}
+			condensed, err := summarize(ctx, followup)
+			if err != nil {
+				return nil, bestEstimate, err
+			}
+			summary, err = decodeCompactionSummary(condensed, keys)
+			if err != nil {
+				return nil, bestEstimate, err
+			}
 		}
 	}
 	if len(bestItems) == 0 {
@@ -213,9 +233,9 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 		return state, request, false, nil
 	}
 	ratio := contextengine.Ratio(state.AutoCompactThreshold)
-	before := modelruntime.EstimateInputTokens(request) + state.InputOverhead
-	if state.LastInputTokens > before {
-		before = state.LastInputTokens
+	before := modelruntime.EstimateInputTokens(request) + state.LastRequest.InputOverhead
+	if state.LastRequest.InputTokens > before {
+		before = state.LastRequest.InputTokens
 	}
 	threshold := contextengine.Threshold(state.ContextWindow, state.ReserveOutputTokens, ratio, before, force)
 	if threshold == 0 && !(!force && hasCustomTrigger) {
@@ -241,7 +261,7 @@ func (a *Agent) prepareCompaction(ctx context.Context, state State, request mode
 			ContextWindow:       state.ContextWindow,
 			ReserveOutputTokens: state.ReserveOutputTokens,
 			Ratio:               ratio,
-			MeasuredInputTokens: state.LastInputTokens,
+			MeasuredInputTokens: state.LastRequest.InputTokens,
 			HostContext:         state.HostContext,
 			Force:               force,
 			Reason:              reason,
@@ -310,7 +330,10 @@ func (a *Agent) applyCompactionResult(ctx context.Context, state State, request 
 			Turns: result.Turns, Error: errors.New(result.FallbackReason),
 		})
 	}
+	// External rewrites cannot attest that the last batch survived. A
+	// matching ID and text in an earlier turn is not evidence of delivery.
 	if mode != "local" {
+		state.Private.Pending = nil
 		result.Items = append(missingHostMessages(state.History.Items, result.Items), result.Items...)
 	}
 	state.prefix.Context.Count = 0
@@ -319,8 +342,8 @@ func (a *Agent) applyCompactionResult(ctx context.Context, state State, request 
 		a.ensureToolAdditions(ctx, &state, a.permissionMode(state))
 	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
-	state.LastInputTokens = 0
-	state.InputOverhead = 0
+	state.LastRequest.InputTokens = 0
+	state.LastRequest.InputOverhead = 0
 	a.notifyCompaction(ContextCompactionEvent{
 		Stage: "completed", Mode: mode, Reason: reason, Strategy: result.Mode,
 		BeforeTokens: result.Before, AfterTokens: result.After, Threshold: result.Threshold, Turns: result.Turns,
@@ -579,12 +602,18 @@ func SummaryText(response *model.ModelResponse) (string, error) {
 	if response == nil {
 		return "", errors.New("summarize conversation: model returned no response")
 	}
-	if response.Status != "" && response.Status != "completed" {
-		return "", fmt.Errorf("summarize conversation: model response status is %s", response.Status)
+	if !response.Complete() {
+		return "", errors.New("summarize conversation: incomplete model response")
 	}
 	for _, item := range response.Output {
-		switch item.(type) {
-		case model.OutputMessage, model.OutputReasoning:
+		switch value := item.(type) {
+		case model.OutputMessage:
+			for _, part := range value.Content {
+				if _, ok := part.(model.OutputText); !ok {
+					return "", errors.New("summarize conversation: unexpected non-text content")
+				}
+			}
+		case model.OutputReasoning:
 		default:
 			return "", errors.New("summarize conversation: unexpected tool call or non-text response")
 		}
@@ -633,6 +662,9 @@ func decodeCompactionSummary(raw string, toolOutputIDs []string) (compactionSumm
 		return compactionSummary{}, errors.New("structured compaction summary has no handoff")
 	}
 	for id, text := range summary.ToolResults {
+		if !slices.Contains(toolOutputIDs, id) {
+			return compactionSummary{}, errors.New("unexpected result key in compaction summary")
+		}
 		if strings.TrimSpace(text) == "" {
 			delete(summary.ToolResults, id)
 		}
@@ -640,51 +672,46 @@ func decodeCompactionSummary(raw string, toolOutputIDs []string) (compactionSumm
 	return summary, nil
 }
 
-func compactableTailToolOutputs(items []model.InputItem, minTokens int64) []string {
-	if minTokens <= 0 {
-		minTokens = compactToolOutputTokens
-	}
-	calls := make(map[string]struct{})
-	for _, item := range items {
-		if id := modelruntime.FunctionCallID(item); id != "" {
-			calls[id] = struct{}{}
-		}
-	}
-	var ids []string
-	seen := make(map[string]struct{})
-	for _, item := range items {
-		output, ok := item.(model.InputFunctionCallOutput)
-		if !ok || output.CallID == "" || output.Status != "" && output.Status != "completed" || !hasToolOutputContent(output.Output) || modelruntime.EstimateInputItemTokens(item) < minTokens {
-			continue
-		}
-		if _, ok := calls[output.CallID]; !ok {
-			continue
-		}
-		if _, ok := seen[output.CallID]; ok {
-			continue
-		}
-		seen[output.CallID] = struct{}{}
-		ids = append(ids, output.CallID)
-	}
-	return ids
+// A call ID is unique within an execution, not across a conversation.
+// Use its position in the exact snapshot for every merge and replacement.
+type summaryTarget struct {
+	index int
+	id    string
 }
 
-func applyToolOutputSummaries(items []model.InputItem, summaries map[string]string) []model.InputItem {
-	if len(summaries) == 0 {
-		return append([]model.InputItem(nil), items...)
+func summaryTargets(items []model.InputItem, offset int, minTokens int64) []summaryTarget {
+	open := make(map[string]bool)
+	var targets []summaryTarget
+	for i, item := range items {
+		if id := modelruntime.FunctionCallID(item); id != "" {
+			open[id] = true
+			continue
+		}
+		out, ok := item.(model.InputFunctionCallOutput)
+		if !ok || !open[out.CallID] {
+			continue
+		}
+		delete(open, out.CallID)
+		if (out.Status == "" || out.Status == "completed") && hasToolOutputContent(out.Output) && modelruntime.EstimateInputItemTokens(item) >= minTokens {
+			targets = append(targets, summaryTarget{offset + i, out.CallID})
+		}
 	}
-	compacted := append([]model.InputItem(nil), items...)
-	for index, item := range compacted {
-		output, ok := item.(model.InputFunctionCallOutput)
-		if !ok {
+	return targets
+}
+
+func applyToolOutputSummaries(items []model.InputItem, offset int, summaries map[string]string) []model.InputItem {
+	if len(summaries) == 0 {
+		return items
+	}
+	compacted := slices.Clone(items)
+	for key, text := range summaries {
+		pos, err := strconv.Atoi(key)
+		if err != nil || pos < offset || pos-offset >= len(items) {
 			continue
 		}
-		summary := strings.TrimSpace(summaries[output.CallID])
-		if summary == "" {
-			continue
-		}
-		output.Output = toolOutputWithSummary(output.Output, summary)
-		compacted[index] = output
+		out := items[pos-offset].(model.InputFunctionCallOutput)
+		out.Output = toolOutputWithSummary(out.Output, text)
+		compacted[pos-offset] = out
 	}
 	return compacted
 }
@@ -782,105 +809,143 @@ func compactOptionUnsupported(err error) bool {
 	return strings.Contains(message, "context_management") || strings.Contains(message, "compact_threshold")
 }
 
+// cuts are possible batch ends. boundaries are mandatory cuts where
+// another output would make a requested call ID ambiguous. Repetitions
+// entirely outside the selected results do not force extra requests.
+func summaryCuts(items []model.InputItem, targets []summaryTarget) (cuts, boundaries []int, err error) {
+	open := map[string]bool{}
+	last := map[string]int{}
+	selected := map[string]bool{}
+	start, nativeUntil := 0, 0
+	for i, item := range items {
+		if native, ok := item.(model.ProviderContext); ok {
+			if native.ItemCount < 0 || native.ItemCount > len(items)-i-1 {
+				return nil, nil, errors.New("compaction: incomplete provider continuation")
+			}
+			nativeUntil = i + native.ItemCount
+		}
+		id, output := modelruntime.ToolBoundary(item)
+		switch {
+		case output:
+			if !open[id] {
+				return nil, nil, errors.New("compaction: unmatched tool output")
+			}
+			delete(open, id)
+			target := len(targets) > 0 && targets[0].index == i
+			if target {
+				targets = targets[1:]
+			}
+			if prev, ok := last[id]; ok && prev >= start && (selected[id] || target) {
+				if len(cuts) == 0 || cuts[len(cuts)-1] <= prev {
+					return nil, nil, errors.New("compaction: ambiguous result in overlapping tool calls")
+				}
+				start = cuts[len(cuts)-1]
+				boundaries = append(boundaries, start)
+			}
+			last[id], selected[id] = i, target
+		case id != "":
+			if open[id] {
+				return nil, nil, errors.New("compaction: duplicate open tool call")
+			}
+			open[id] = true
+		}
+		if i >= nativeUntil && len(open) == 0 && !modelruntime.IsReasoningItem(item) {
+			cuts = append(cuts, i+1)
+		}
+	}
+	if len(open) > 0 {
+		return nil, nil, errors.New("compaction: incomplete tool exchange")
+	}
+	return cuts, append(boundaries, len(items)), nil
+}
+
 // summarizeBatches rolls the previous handoff into each subsequent batch.
-// Never discard an early instruction just to make the summary request fit.
-func summarizeBatches(ctx context.Context, request model.ModelRequest, items []model.InputItem, condense bool, opts CompactionOptions, ids []string, send SummarizeFunc) (string, error) {
+// Keep paired calls together. A batch asking about a reused ID must show
+// exactly one instance, including when its previous use was in the head.
+func summarizeBatches(ctx context.Context, request model.ModelRequest, items []model.InputItem, opts CompactionOptions, targets []summaryTarget, send SummarizeFunc) (compactionSummary, error) {
+	if len(items) == 0 {
+		return compactionSummary{}, errors.New("compaction: no history eligible for summary")
+	}
 	limit := summaryInputLimit(opts.ContextWindow, opts.ReserveOutputTokens)
 	if limit > 0 {
 		// Cross-provider token estimates can undercount large tool transcripts.
 		limit = max(1, limit*7/10)
 	}
-	open := map[string]struct{}{}
-	var cuts []int
-	for i, item := range items {
-		before := len(open)
-		trackOpenCalls(item, open)
-		if isToolOutputItem(item) && len(open) >= before {
-			return "", errors.New("compaction: unmatched tool output")
-		}
-		if len(open) == 0 && !modelruntime.IsReasoningItem(item) {
-			cuts = append(cuts, i+1)
-		}
-	}
-	if len(open) > 0 {
-		return "", errors.New("compaction: incomplete tool exchange")
-	}
-	build := func(part []model.InputItem, keys []string) model.ModelRequest {
-		return buildSummaryRequest(request, part, condense, opts.ContextWindow, opts.ReserveOutputTokens, keys)
-	}
-	full := build(items, ids)
-	// An optional cache prefix must never force an extra model call or
-	// prevent summarizing a complete tool exchange within the input budget.
-	if limit > 0 && len(request.Tools) > 0 && modelruntime.EstimateInputTokens(full) > limit {
-		request.Tools = nil
-		full = build(items, ids)
-	}
-	if limit == 0 || modelruntime.EstimateInputTokens(full) <= limit {
-		return send(ctx, full)
+	cuts, boundaries, err := summaryCuts(items, targets)
+	if err != nil {
+		return compactionSummary{}, err
 	}
 	var carry []model.InputItem
 	merged := compactionSummary{ToolResults: map[string]string{}}
-	start := 0
-	for start < len(items) {
+	for start := 0; start < len(items); {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return compactionSummary{}, err
 		}
-		part := func(end int) []model.InputItem {
-			return append(carry[:len(carry):len(carry)], items[start:end]...)
+		build := func(end int) (model.ModelRequest, []string) {
+			var keys []string
+			for _, target := range targets {
+				if target.index >= end {
+					break
+				}
+				keys = append(keys, target.id)
+			}
+			part := append(carry[:len(carry):len(carry)], items[start:end]...)
+			return buildSummaryRequest(request, part, false, opts.ContextWindow, opts.ReserveOutputTokens, keys), keys
 		}
-		lo, hi := 0, len(cuts)
-		for lo < hi {
-			mid := (lo + hi) / 2
-			if modelruntime.EstimateInputTokens(build(part(cuts[mid]), ids)) <= limit {
-				lo = mid + 1
-			} else {
+		end := boundaries[0]
+		batch, keys := build(end)
+		if limit > 0 && modelruntime.EstimateInputTokens(batch) > limit {
+			// An optional prefix must never force another billed request.
+			request.Tools = nil
+			lo, hi := 0, len(cuts)
+			for lo < hi {
+				mid := (lo + hi) / 2
+				if cuts[mid] <= end {
+					candidate, _ := build(cuts[mid])
+					if modelruntime.EstimateInputTokens(candidate) <= limit {
+						lo = mid + 1
+						continue
+					}
+				}
 				hi = mid
 			}
-		}
-		if lo == 0 {
-			return "", errors.New("compaction: single exchange exceeds summary budget")
-		}
-		end := cuts[lo-1]
-		if end < len(items) {
-			for i := lo - 1; i >= 0; i-- {
-				if msg, ok := items[cuts[i]].(model.InputMessage); ok && msg.Role == model.RoleUser {
-					end = cuts[i]
-					lo = i + 1
-					break
+			if lo == 0 {
+				return compactionSummary{}, errors.New("compaction: single exchange exceeds summary budget")
+			}
+			end = cuts[lo-1]
+			if end < boundaries[0] {
+				for i := lo - 1; i >= 0; i-- {
+					if msg, ok := items[cuts[i]].(model.InputMessage); ok && msg.Role == model.RoleUser {
+						end = cuts[i]
+						break
+					}
 				}
 			}
+			batch, keys = build(end)
 		}
-		batch := part(end)
-		var keys []string
-		for _, id := range ids {
-			for _, it := range batch {
-				if v, ok := it.(model.InputFunctionCallOutput); ok && v.CallID == id {
-					keys = append(keys, id)
-					break
-				}
-			}
-		}
-		raw, err := send(ctx, build(batch, keys))
+		raw, err := send(ctx, batch)
 		if err != nil {
-			return "", err
+			return compactionSummary{}, err
 		}
 		result, err := decodeCompactionSummary(raw, keys)
 		if err != nil {
-			return "", err
+			return compactionSummary{}, err
 		}
 		merged.Handoff = result.Handoff
-		for _, id := range keys {
-			if v := result.ToolResults[id]; v != "" {
-				merged.ToolResults[id] = v
+		for _, target := range targets[:len(keys)] {
+			if text := result.ToolResults[target.id]; text != "" {
+				merged.ToolResults[strconv.Itoa(target.index)] = text
 			}
 		}
+		targets = targets[len(keys):]
 		carry = []model.InputItem{model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\n" + result.Handoff)}}
 		start = end
-		cuts = cuts[lo:]
+		if end == boundaries[0] {
+			boundaries = boundaries[1:]
+		}
+		for len(cuts) > 0 && cuts[0] <= end {
+			cuts = cuts[1:]
+		}
 	}
-	if len(ids) == 0 {
-		return merged.Handoff, nil
-	}
-	data, err := json.Marshal(merged)
-	return string(data), err
+	return merged, nil
 }

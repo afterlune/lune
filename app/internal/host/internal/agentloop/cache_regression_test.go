@@ -778,10 +778,10 @@ func TestParallelMediaChargesOneRoundBudget(t *testing.T) {
 func TestCacheTraceReportsBindingAndReasoningChanges(t *testing.T) {
 	s := State{Provider: "p", ModelContextKey: "a"}
 	r := model.ModelRequest{Model: "m", Input: model.NewResponseInputText("stable")}
-	s.LastRequest = traceRequest(s, r, "previous", "read-only")
+	s.LastRequest, _ = traceRequest(s, r, "previous", "read-only")
 	s.ModelContextKey = "b"
 	r.Reasoning = &model.ReasoningConfig{Effort: "high"}
-	got := traceRequest(s, r, "next", "read-only")
+	got, _ := traceRequest(s, r, "next", "read-only")
 	if !reflect.DeepEqual(got.Changes, []string{"binding_changed", "reasoning_changed"}) {
 		t.Fatal(got.Changes)
 	}
@@ -831,5 +831,39 @@ func TestMeasuredOutputCap(t *testing.T) {
 	}
 	if !reflect.DeepEqual(run(), run()) {
 		t.Fatal("request bytes changed across replay")
+	}
+}
+
+func TestMeasuredInputFollowsOnlyMatchingHistory(t *testing.T) {
+	r := model.ModelRequest{Model: "demo", Input: model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("one")})}
+	s := State{Provider: "p", Protocol: "responses", ModelContextKey: "a"}
+	s.LastRequest, _ = traceRequest(s, r, "1", "workspace")
+	for _, test := range []struct {
+		name  string
+		match bool
+	}{
+		{"append", true}, {"discover", true}, {"model", false}, {"profile-binding", false}, {"rewrite", false}, {"shorten", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			next, req := s, r
+			req.Input = model.NewResponseInputItems(r.Input.Items...)
+			switch test.name {
+			case "append":
+				req.Input.Items = append(req.Input.Items, model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("more")})
+			case "discover":
+				req.Tools = []model.ResponseTool{model.FunctionTool{Name: "new"}}
+			case "model":
+				req.Model = "another"
+			case "profile-binding":
+				next.ModelContextKey = "b"
+			case "rewrite":
+				req.Input.Items[0] = model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("changed")}
+			case "shorten":
+				req.Input.Items = nil
+			}
+			if _, ok := traceRequest(next, req, "2", "workspace"); ok != test.match {
+				t.Fatal("wrong pressure reuse", ok)
+			}
+		})
 	}
 }

@@ -17,18 +17,14 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if request.PromptCache != nil && request.PromptCache.ThreadID != "" && state.PromptCacheTurnState == "" {
 		state.PromptCacheTurnState = response.PromptCacheTurnState
 	}
-	if measured := response.Usage.InputTokens; measured > 0 && state.ContextWindow > 0 && measured <= state.ContextWindow {
-		// Keep only the last measured undercount within this pinned task.
-		// Cached input is already included in normalized input usage.
-		state.InputOverhead = max(0, measured-modelruntime.EstimateInputTokens(request))
-	}
-	if measured := response.Usage.InputTokens; measured > state.LastInputTokens {
-		state.LastInputTokens = measured
+	if measured := response.Usage.InputTokens; measured > 0 && !responseContainsCompaction(response.Output) {
+		state.LastRequest.InputTokens = measured
+		if state.ContextWindow > 0 && measured <= state.ContextWindow {
+			state.LastRequest.InputOverhead = max(0, measured-modelruntime.EstimateInputTokens(request))
+		}
 	}
 	if serverCompactionRequested {
 		if responseContainsCompaction(response.Output) {
-			state.InputOverhead = 0
-			state.LastInputTokens = 0
 			a.notifyCompaction(ContextCompactionEvent{Stage: "started", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold})
 			a.notifyCompaction(ContextCompactionEvent{Stage: "completed", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold})
 		} else if response.Usage.InputTokens >= compactionThreshold || response.Usage.InputTokens <= 0 && modelruntime.EstimateInputTokens(request) >= compactionThreshold {

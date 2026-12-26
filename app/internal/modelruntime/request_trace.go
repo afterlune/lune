@@ -2,23 +2,27 @@ package modelruntime
 
 import "context"
 
-// RequestTrace contains only local request identity and content fingerprints.
+// RequestTrace binds the last successful input measurement to its request.
+// A rewritten prefix or model switch invalidates both size and overhead.
 // Changes describe local mutations, not provider cache eviction reasons.
 type RequestTrace struct {
-	Binding      string   `json:"binding,omitempty"`
-	Reasoning    string   `json:"reasoning,omitempty"`
-	ID           string   `json:"id,omitempty"`
-	Attempt      int      `json:"attempt,omitempty"`
-	Changes      []string `json:"changes,omitempty"`
-	Instructions string   `json:"instructions,omitempty"`
-	Tools        string   `json:"tools,omitempty"`
-	History      string   `json:"history,omitempty"`
-	Items        int      `json:"items,omitempty"`
-	Context      string   `json:"context,omitempty"`
-	Provider     string   `json:"provider,omitempty"`
-	Mode         string   `json:"mode,omitempty"`
-	Model        string   `json:"model,omitempty"`
-	Protocol     string   `json:"protocol,omitempty"`
+	InputTokens   int64    `json:"input_tokens,omitempty"`
+	InputOverhead int64    `json:"input_overhead,omitempty"`
+	Format        string   `json:"format,omitempty"`
+	Binding       string   `json:"binding,omitempty"`
+	Reasoning     string   `json:"reasoning,omitempty"`
+	ID            string   `json:"id,omitempty"`
+	Attempt       int      `json:"attempt,omitempty"`
+	Changes       []string `json:"changes,omitempty"`
+	Instructions  string   `json:"instructions,omitempty"`
+	Tools         string   `json:"tools,omitempty"`
+	History       string   `json:"history,omitempty"`
+	Items         int      `json:"items,omitempty"`
+	Context       string   `json:"context,omitempty"`
+	Provider      string   `json:"provider,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Model         string   `json:"model,omitempty"`
+	Protocol      string   `json:"protocol,omitempty"`
 }
 type requestTraceKey struct{}
 

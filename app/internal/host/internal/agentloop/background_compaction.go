@@ -57,7 +57,7 @@ func (a *Agent) startBackgroundCompaction(ctx context.Context, state State, req 
 		return
 	}
 	// Begin within the last tenth of the existing local compaction trigger.
-	before := state.LastInputTokens
+	before := state.LastRequest.InputTokens
 	if before == 0 {
 		before = modelruntime.EstimateInputTokens(req)
 	}

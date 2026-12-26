@@ -77,7 +77,7 @@ func (view *Agent) preflight(ctx context.Context, state State, request model.Mod
 	}
 	force := false
 	if state.ContextWindow > 0 && state.ServerCompaction && !state.ServerCompactionFallback {
-		estimate := modelruntime.EstimateInputTokens(request) + state.InputOverhead
+		estimate := modelruntime.EstimateInputTokens(request) + state.LastRequest.InputOverhead
 		force = state.ToolRounds == 0 && estimate >= threshold || estimate > state.ContextWindow-state.ReserveOutputTokens
 		if !force {
 			request.ContextManagement = model.ServerCompaction(threshold)
