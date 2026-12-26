@@ -246,3 +246,36 @@ func TestJoinedReceiptsAcrossExternalWait(t *testing.T) {
 		t.Fatal("batch did not drain", err)
 	}
 }
+
+func TestOnlyDeliveredBatchMayPublishObservations(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		newest *model.ToolOutput
+		want   bool
+	}{
+		{"fresh", ptrBatchOutput(model.NewToolOutputText("full")), true},
+		{"substituted", ptrBatchOutput(model.NewToolOutputText("summary")), false},
+		{"media", ptrBatchOutput(model.NewToolOutputParts(model.InputText{Text: "full"})), false},
+		{"omitted", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s State
+			s.Private.Record("a", lune.PrivateReceipt{Key: "file", Value: "fresh"}.AfterText("full"))
+			in := model.NewResponseInputItems(
+				model.InputFunctionCall{CallID: "a", Name: "read_file"},
+				model.InputFunctionCallOutput{CallID: "a", Output: model.NewToolOutputText("full")},
+				model.UnknownInputItem{Raw: json.RawMessage(`{"type":"function_call","name":"read_file","call_id":"a","arguments":"{}"}`)},
+			)
+			if tc.newest != nil {
+				in.Items = append(in.Items, model.InputFunctionCallOutput{CallID: "a", Output: *tc.newest})
+			}
+			in.Items = append(in.Items, model.InputMessage{Role: model.RoleDeveloper, Content: model.NewMessageText("context")}, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("steer")})
+			s.confirmDeliveries(in)
+			if len(s.Private.Pending) != 0 || (s.Private.Values["file"] == "fresh") != tc.want {
+				t.Fatal(s.Private)
+			}
+		})
+	}
+}
+
+func ptrBatchOutput(out model.ToolOutput) *model.ToolOutput { return &out }

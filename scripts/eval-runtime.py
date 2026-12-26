@@ -25,7 +25,7 @@ CASES = {
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
     "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits"],
     "internal/host/internal/contextengine": ["FitOutput"],
-    "internal/host/internal/agentloop": ["JoinedReceiptsAcrossExternalWait", "MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
+    "internal/host/internal/agentloop": ["OnlyDeliveredBatchMayPublishObservations", "JoinedReceiptsAcrossExternalWait", "MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["QueuedReplacementCeiling", "DesktopSessionActions", "WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
@@ -38,7 +38,7 @@ CASES = {
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
         "SteeringRequiresCompatibleAuthority", "IncompleteResponsePauses", "PresentationIsolation", "ConcurrentExternalWaits",
-        "UnacknowledgedInputRequiresRecovery", "FileObservationRestart", "PrivateReceiptWireIsolation",
+        "UnacknowledgedInputRequiresRecovery", "FileObservationRepeatedCallID", "FileObservationRestart", "PrivateReceiptWireIsolation",
         "SessionIsolation", "RecoveryFailureReleasesSynchronousWaiter", "SessionSubscriptionsEndOnCoreShutdown", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
         "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",

@@ -43,16 +43,7 @@ func (a *Agent) handleModelResponse(ctx context.Context, state State, request mo
 	if response.ProviderContext != nil && response.ProviderContext.Protocol != state.Protocol {
 		return a.failTask(state, errors.New("provider returned continuation state for a different protocol"))
 	}
-	if len(state.Private.Pending) > 0 {
-		if request.Input != nil {
-			for _, item := range request.Input.Items {
-				if out, ok := item.(model.InputFunctionCallOutput); ok && out.Output.Text != nil {
-					state.Private.Delivered(out.CallID, *out.Output.Text)
-				}
-			}
-		}
-		state.Private.Pending = nil
-	}
+	state.confirmDeliveries(request.Input)
 	calls := modelruntime.FunctionCalls(response.Output)
 	// Validate the entire batch before publishing the response or allowing effects.
 	// An invocation receipt also includes round and position, so it cannot catch
@@ -162,4 +153,24 @@ func (a *Agent) finalizeResponse(ctx context.Context, state State) (StepResult, 
 		}
 	}
 	return a.finishAgent(state)
+}
+
+// Pending observations belong to the most recent batch. Older calls may
+// have the same ID even when the newest result was omitted or summarized.
+func (state *State) confirmDeliveries(input *model.ResponseInput) {
+	if len(state.Private.Pending) == 0 {
+		return
+	}
+	if input != nil {
+		for i := len(input.Items) - 1; i >= 0 && len(state.Private.Pending) > 0; i-- {
+			item := input.Items[i]
+			if id, output := modelruntime.ToolBoundary(item); id != "" && !output {
+				break
+			}
+			if out, ok := item.(model.InputFunctionCallOutput); ok && out.Output.Text != nil {
+				state.Private.Delivered(out.CallID, *out.Output.Text)
+			}
+		}
+	}
+	state.Private.Pending = nil
 }
