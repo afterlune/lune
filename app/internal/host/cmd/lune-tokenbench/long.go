@@ -141,6 +141,8 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 	if !s.report.Live {
 		cfg.ModelProviders = map[string]model.Provider{replay.Name(): replay}
 	} else {
+		cfg.SessionStore = labStore{db.Session()}
+		cfg.WorkspaceCoordinator = db
 		// The terminal transaction releases reservations. Validate the
 		// evidence while the complete execution ledger still exists.
 		cfg.CompletionHooks = []core.CompletionHook{func(ctx context.Context, in core.CompletionInput) (*core.CompletionChange, error) {
@@ -177,6 +179,9 @@ func (s longSuite) settings(task scenario) core.SessionSettings {
 
 func (s longSuite) run(parent context.Context, task scenario, n int) (c caseReport, runErr error) {
 	c = caseReport{ID: task.ID, Repeat: n, Provider: s.report.Provider, Protocol: s.report.Protocol, Model: s.report.Model, Status: "failed", Contract: fingerprint(task), Group: "daily"}
+	if s.report.Live {
+		c.Admission = "measured-prefix"
+	}
 	if task.pressure() {
 		c.Group = "pressure"
 	}

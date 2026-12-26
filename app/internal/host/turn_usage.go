@@ -146,7 +146,8 @@ func (r *usageTrackingRequester) reserveTokens(ctx context.Context, request mode
 	if request.MaxOutputTokens != nil {
 		output = *request.MaxOutputTokens
 	}
-	reservation, allowed, err := r.reserve(ctx, modelruntime.EstimateInputTokens(request), output)
+	input := max(modelruntime.EstimateInputTokens(request), modelruntime.RequestTraceFromContext(ctx).ReservationFloor)
+	reservation, allowed, err := r.reserve(ctx, input, output)
 	if err != nil {
 		return request, storage.TokenReservation{}, err
 	}

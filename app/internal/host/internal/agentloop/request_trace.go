@@ -67,5 +67,8 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) (mod
 		trace.Changes = append(trace.Changes, "history_rebuilt")
 		samePrefix = false
 	}
+	if state.Execution.TokenBudget > 0 && samePrefix && len(trace.Changes) == 0 && previous.InputTokens > 0 && previous.Items >= 0 && previous.Items <= len(items) {
+		trace.ReservationFloor = previous.InputTokens + modelruntime.AddedInputBudget(items[previous.Items:])
+	}
 	return trace, samePrefix
 }

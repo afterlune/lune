@@ -277,6 +277,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		return a.failOrPauseModel(ctx, state, errors.New("requester returned a nil response"))
 	}
 
+	trace.ReservationFloor = 0
 	state.LastRequest = trace
 	return a.handleModelResponse(ctx, state, request, response, visibleNames, compactionThreshold, serverCompactionRequested)
 }

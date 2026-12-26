@@ -91,3 +91,18 @@ func TestUsageTrackingRequesterKeepsReservationWithoutCertainUsage(t *testing.T)
 }
 
 var _ agentloop.Requester = (*tokenBudgetProbeRequester)(nil)
+
+func TestMeasuredFloorPreventsUnfundedCall(t *testing.T) {
+	called := false
+	req := &usageTrackingRequester{inner: &tokenBudgetProbeRequester{}, reserve: func(_ context.Context, in, out int64) (storage.TokenReservation, bool, error) {
+		called = true
+		if in < 11287 {
+			t.Fatalf("reserved %d for an already measured 11287-token prefix", in)
+		}
+		return storage.TokenReservation{}, in < 9765, nil
+	}}
+	ctx := modelruntime.WithRequestTrace(t.Context(), modelruntime.RequestTrace{ReservationFloor: 11287})
+	if _, err := req.CreateResponse(ctx, model.ModelRequest{Input: model.NewResponseInputText("local estimate")}); !called || !errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
+		t.Fatal(err)
+	}
+}

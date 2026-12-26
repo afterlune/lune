@@ -867,3 +867,21 @@ func TestMeasuredInputFollowsOnlyMatchingHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestBudgetUsesMeasuredPrefixAndRawSuffix(t *testing.T) {
+	state := State{Provider: "p", Protocol: "responses", ModelContextKey: "same"}
+	state.Execution.TokenBudget = 100000
+	r := model.ModelRequest{Model: "model", Input: model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("small estimate")})}
+	state.LastRequest, _ = traceRequest(state, r, "first", "workspace")
+	state.LastRequest.InputTokens = 11287
+	r.Input.Items = append(r.Input.Items, model.UnknownInputItem{Raw: json.RawMessage(`{"type":"function_call","name":"read_file","call_id":"x","arguments":"{}"}`)},
+		model.InputFunctionCallOutput{CallID: "x", Output: model.NewToolOutputText("result")})
+	trace, ok := traceRequest(state, r, "next", "workspace")
+	if !ok || trace.ReservationFloor < 11287+int64(len("read_file{}result")) {
+		t.Fatal("ignored measured input or replayed call")
+	}
+	state.ModelContextKey = "changed"
+	if trace, ok = traceRequest(state, r, "next", "workspace"); ok || trace.ReservationFloor != 0 {
+		t.Fatal("stale budget pressure")
+	}
+}

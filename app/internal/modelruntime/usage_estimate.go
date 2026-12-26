@@ -34,12 +34,35 @@ func EstimateInputTokens(request model.ModelRequest) int64 {
 	return estimate.value()
 }
 
+// AddedInputBudget reserves new text by bytes while preserving normal
+// media accounting. For an already measured prefix, the only uncertain
+// part is the appended exchange, including raw provider replay messages.
+func AddedInputBudget(items []model.InputItem) int64 {
+	e := tokenEstimator{reserveText: true}
+	for _, item := range items {
+		if raw, ok := item.(model.UnknownInputItem); ok {
+			if parsed, err := model.DecodeInputItem(raw.Raw); err == nil {
+				item = parsed
+			}
+		}
+		e.addInputItem(item)
+		// Allow for provider role and per-item framing.
+		e.tokens += 16
+	}
+	return e.value()
+}
+
 type tokenEstimator struct {
-	tokens    int64
-	asciiSize int64
+	reserveText bool
+	tokens      int64
+	asciiSize   int64
 }
 
 func (estimate *tokenEstimator) add(text string) {
+	if estimate.reserveText {
+		estimate.tokens += int64(len(text))
+		return
+	}
 	for _, character := range text {
 		switch {
 		case character <= unicode.MaxASCII:

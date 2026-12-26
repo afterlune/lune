@@ -11,6 +11,7 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 	"github.com/afterlune/lune/app/internal/host/storage"
+	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 // Deliberately exclude account, session, request and execution IDs, tool
@@ -80,4 +81,19 @@ func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error 
 	u.Speeds = nil
 	c.Usage, c.RequestCount, c.EstimatedInput = u, len(j.Requests), u.EstimatedInput
 	return nil
+}
+
+// The fixture suite is text only. On an unmeasured request (including a
+// summary) reserve the full ASCII byte allowance instead of assuming four
+// bytes per token. A warm request already reserves its measured input and
+// the new text by byte. Leave room for provider-specific framing in both
+// cases. Only actual reported usage is charged after a successful call.
+type labStore struct{ storage.SessionStore }
+
+func (labStore) Capabilities() []string { return []string{"durable", "shared"} }
+func (s labStore) ReserveExecutionTokens(ctx context.Context, id string, input, output int64) (storage.TokenReservation, bool, error) {
+	if modelruntime.RequestTraceFromContext(ctx).ReservationFloor == 0 {
+		input *= 4
+	}
+	return s.SessionStore.ReserveExecutionTokens(ctx, id, input+1024, output)
 }
