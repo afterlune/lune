@@ -17,6 +17,7 @@ var (
 	ErrNotFound = errors.New("session not found")
 	// ErrSubmissionConflict reports a reused submission ID with differing content.
 	ErrSubmissionConflict = errors.New("submission id was reused with different content")
+	ErrQueuedInputChanged = errors.New("queued input changed, reopen the editor")
 	// ErrSessionInUse indicates that another Core instance currently owns a session.
 	ErrSessionInUse = errors.New("session is already in use by another Core instance")
 )
@@ -377,7 +378,7 @@ type TurnStore interface {
 	CompleteQueuedTurn(ctx context.Context, turn TurnCompletion) (int64, error)
 	CancelQueuedTurns(ctx context.Context, sessionID, status string, event func(QueuedTurn) json.RawMessage) ([]QueuedTurn, error)
 	CancelQueuedTurn(ctx context.Context, sessionID, executionID, status string, event func(QueuedTurn) json.RawMessage) (QueuedTurn, bool, error)
-	ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, queueID, executionID string, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error)
+	ReplaceQueuedTurnAndCancelAfter(ctx context.Context, expected QueuedTurn, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error)
 }
 
 const MaxRuntimeEvents = 2000

@@ -747,6 +747,8 @@ func applicationError(err error) *rpcError {
 		code = "workspace_busy"
 	case errors.Is(err, core.ErrWorkspaceIdentityMismatch):
 		code = "workspace_identity_mismatch"
+	case errors.Is(err, storage.ErrQueuedInputChanged):
+		code = "queued_input_changed"
 	case errors.Is(err, core.ErrQueuedTurnStarted):
 		code = "queued_turn_started"
 	case errors.Is(err, plan.ErrPlanUnavailable):

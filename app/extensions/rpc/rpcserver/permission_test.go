@@ -319,7 +319,11 @@ func TestQueuedReplacementCeiling(t *testing.T) {
 		t.Fatal(e)
 	}
 	conn := &connection{server: server, ctx: ctx}
-	replacement, _ := json.Marshal(map[string]string{"sessionId": ss.ID, "executionId": sub.ExecutionID, "input": "new text"})
+	preview, e := rt.QueuedInput(ctx, sub.ExecutionID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	replacement, _ := json.Marshal(map[string]string{"sessionId": ss.ID, "executionId": sub.ExecutionID, "input": "new text", "version": preview.Version})
 	_, e2 := conn.dispatch("turn.replaceQueued", replacement)
 	if e2 != nil {
 		t.Fatal(e2)

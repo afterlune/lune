@@ -352,7 +352,7 @@ func TestSessionRuntimeReplacesQueuedTurnAndCancelsLaterTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	replacement, cancelled, err := runtime.ReplaceQueuedTurnInput(context.Background(), second.ExecutionID, QueuedEdit{Input: mustSettingsTaskInput(t, "second revised")})
+	replacement, cancelled, err := runtime.ReplaceQueuedTurnInput(context.Background(), second.ExecutionID, QueuedEdit{Version: mustQueuedVersion(t, runtime, second.ExecutionID), Input: mustSettingsTaskInput(t, "second revised")})
 	if err != nil {
 		t.Fatalf("ReplaceQueuedTurnInput: %v", err)
 	}
@@ -875,7 +875,7 @@ func TestSteeringRequiresCompatibleAuthority(t *testing.T) {
 					t.Fatal("no staged input", err)
 				}
 				var cancelled []string
-				sub, cancelled, err = rt.ReplaceQueuedTurnInput(ctx, sub.ExecutionID, QueuedEdit{Input: next.Input, PermissionLimit: PermissionReadOnly})
+				sub, cancelled, err = rt.ReplaceQueuedTurnInput(ctx, sub.ExecutionID, QueuedEdit{Version: mustQueuedVersion(t, rt, sub.ExecutionID), Input: next.Input, PermissionLimit: PermissionReadOnly})
 				if err != nil || len(cancelled) > 0 || sub.PermissionMode != PermissionReadOnly {
 					t.Fatal("edit did not retain a lower ceiling", err)
 				}
@@ -900,4 +900,13 @@ func TestSteeringRequiresCompatibleAuthority(t *testing.T) {
 			}
 		})
 	}
+}
+
+func mustQueuedVersion(t *testing.T, rt *SessionRuntime, executionID string) string {
+	t.Helper()
+	q, err := rt.QueuedInput(t.Context(), executionID)
+	if err != nil || q.Version == "" {
+		t.Fatal("queued version", err)
+	}
+	return q.Version
 }

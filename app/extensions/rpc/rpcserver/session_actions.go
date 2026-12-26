@@ -185,11 +185,19 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 			}
 			return map[string]any{"cancelledExecutionIds": cancelled}, err
 		})
+	case "turn.queuedInput":
+		if params.ExecutionID == "" {
+			return nil, &rpcError{Code: -32602, Message: "executionId is required"}
+		}
+		return c.withDormantRuntime(c.ctx, params.SessionID, func(rt *core.SessionRuntime) (any, error) {
+			return rt.QueuedInput(c.ctx, params.ExecutionID)
+		})
 	case "turn.replaceQueued":
 		var replaceParams struct {
 			SessionID   string          `json:"sessionId"`
 			ExecutionID string          `json:"executionId"`
 			Input       json.RawMessage `json:"input"`
+			Version     string          `json:"version"`
 			Attachments []attachment    `json:"attachments,omitempty"`
 		}
 		if err := c.readParams(raw, &replaceParams); err != nil {
@@ -198,23 +206,23 @@ func (c *connection) manageSession(method string, raw json.RawMessage) (any, *rp
 		if strings.TrimSpace(replaceParams.ExecutionID) == "" {
 			return nil, &rpcError{Code: -32602, Message: "executionId is required"}
 		}
-		if len(replaceParams.Input) == 0 || !json.Valid(replaceParams.Input) {
-			return nil, &rpcError{Code: -32602, Message: "input must be valid JSON"}
+		if len(replaceParams.Version) != 64 {
+			return nil, &rpcError{Code: -32602, Message: "queued input version is required"}
 		}
-		input := replaceParams.Input
-		if len(replaceParams.Attachments) > 0 {
-			var err error
-			input, err = attachmentInput(submitParams{Input: replaceParams.Input, Attachments: replaceParams.Attachments})
-			if err != nil {
-				return nil, &rpcError{Code: -32602, Message: err.Error()}
-			}
+		var prompt *string
+		if json.Unmarshal(replaceParams.Input, &prompt) != nil || prompt == nil || len(*prompt) > maxAttachmentTextBytes {
+			return nil, &rpcError{Code: -32602, Message: "queued input must be plain text of at most 128 KiB"}
+		}
+		input, err := submittedInput(replaceParams.Input, replaceParams.Attachments)
+		if err != nil {
+			return nil, &rpcError{Code: -32602, Message: err.Error()}
 		}
 		limit, modeErr := c.server.sessionPermissionMode(c.ctx, replaceParams.SessionID)
 		if modeErr != nil {
 			return nil, modeErr
 		}
 		return c.withDormantRuntime(c.ctx, replaceParams.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			submission, cancelled, err := runtime.ReplaceQueuedTurnInput(c.ctx, replaceParams.ExecutionID, core.QueuedEdit{Input: core.TaskInput{Raw: input}, PermissionLimit: limit, RequireImageProfile: true})
+			submission, cancelled, err := runtime.ReplaceQueuedTurnInput(c.ctx, replaceParams.ExecutionID, core.QueuedEdit{Version: replaceParams.Version, Input: input, PermissionLimit: limit, ClearAttachments: replaceParams.Attachments != nil && len(replaceParams.Attachments) == 0})
 			if cancelled == nil {
 				cancelled = []string{}
 			}

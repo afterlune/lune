@@ -108,7 +108,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		return c.historyPage(raw)
 	case "session.search":
 		return c.searchSessions(raw)
-	case "session.fork", "session.rebind", "session.rewindPreview", "session.rewind", "session.compact", "turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.implementPlan":
+	case "session.fork", "session.rebind", "session.rewindPreview", "session.rewind", "session.compact", "turn.cancelQueued", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.implementPlan":
 		return c.manageSession(method, raw)
 	case "goal.get", "goal.create", "goal.pause", "goal.resume", "goal.edit", "goal.setBudget", "goal.clear":
 		return c.manageGoal(method, raw)
@@ -185,7 +185,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 			"permissionMode":  string(c.server.initialPermissionMode),
 			"capabilities": []string{
 				"session.search", "session.fork", "session.rebind", "session.rewind", "session.compact",
-				"turn.cancelQueued", "turn.cancelPending", "turn.replaceQueued", "turn.replaceHistory",
+				"turn.cancelQueued", "turn.cancelPending", "turn.queuedInput", "turn.replaceQueued", "turn.replaceHistory",
 				"turn.plan", "turn.implementPlan", "turn.attachments", "session.historyPage", "session.view",
 				"goal.manage", "question.draft", "command.control", "mcp.inspect", "workspace.files",
 				"permission.manage", "session.permission",
@@ -561,15 +561,12 @@ func (c *connection) submitTurn(raw json.RawMessage) (any, *rpcError) {
 		return nil, applicationError(err)
 	}
 	digest := sha256.Sum256(digestInput)
-	input := params.Input
-	if len(params.Attachments) > 0 {
-		input, err = attachmentInput(params)
-		if err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}
-		}
+	input, err := submittedInput(params.Input, params.Attachments)
+	if err != nil {
+		return nil, &rpcError{Code: -32602, Message: err.Error()}
 	}
 	request := core.TurnRequest{
-		Input: core.TaskInput{Raw: input}, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode), RequireImageProfile: len(params.Attachments) > 0,
+		Input: input, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode),
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
 	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID)
@@ -618,15 +615,12 @@ func (c *connection) replaceHistoryAndSubmitTurn(raw json.RawMessage) (any, *rpc
 		return nil, applicationError(err)
 	}
 	digest := sha256.Sum256(digestInput)
-	input := params.Input
-	if len(params.Attachments) > 0 {
-		input, err = attachmentInput(submitParams{Input: params.Input, Attachments: params.Attachments})
-		if err != nil {
-			return nil, &rpcError{Code: -32602, Message: err.Error()}
-		}
+	input, err := submittedInput(params.Input, params.Attachments)
+	if err != nil {
+		return nil, &rpcError{Code: -32602, Message: err.Error()}
 	}
 	request := core.TurnRequest{
-		Input: core.TaskInput{Raw: input}, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode), RequireImageProfile: len(params.Attachments) > 0,
+		Input: input, Model: params.Model, Extensions: plan.TurnExtensions(params.PlanMode),
 		MaxToolRounds: params.MaxToolRounds, Execution: params.Execution, ResponseText: params.ResponseText,
 	}
 	mode, modeErr := c.server.sessionPermissionMode(c.ctx, params.SessionID)

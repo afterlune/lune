@@ -1300,7 +1300,8 @@ func (s *SessionStore) CancelQueuedTurn(_ context.Context, sessionID, executionI
 	return storage.QueuedTurn{}, false, nil
 }
 
-func (s *SessionStore) ReplaceQueuedTurnAndCancelAfter(_ context.Context, sessionID, queueID, executionID string, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(storage.QueuedTurn) json.RawMessage) (storage.QueuedTurn, []storage.QueuedTurn, bool, error) {
+func (s *SessionStore) ReplaceQueuedTurnAndCancelAfter(_ context.Context, expected storage.QueuedTurn, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(storage.QueuedTurn) json.RawMessage) (storage.QueuedTurn, []storage.QueuedTurn, bool, error) {
+	sessionID, queueID, executionID := expected.SessionID, expected.QueueID, expected.ExecutionID
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -1314,6 +1315,9 @@ func (s *SessionStore) ReplaceQueuedTurnAndCancelAfter(_ context.Context, sessio
 	}
 	if idx < 0 {
 		return storage.QueuedTurn{}, nil, false, nil
+	}
+	if !bytes.Equal(list[idx].Request, expected.Request) || !list[idx].UpdatedAt.Equal(expected.UpdatedAt) {
+		return storage.QueuedTurn{}, nil, false, storage.ErrQueuedInputChanged
 	}
 	list[idx].Request = cloneRaw(request)
 	list[idx].UpdatedAt = now

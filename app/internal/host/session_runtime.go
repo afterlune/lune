@@ -53,10 +53,8 @@ type TurnRequest struct {
 	PermissionMode PermissionMode
 	// PermissionLimit is an optional host-enforced upper bound that remains in
 	// the durable queue request for any later continuation of this turn.
-	PermissionLimit PermissionMode
-	Input           TaskInput
-	// RequireImageProfile applies the model capability check to frontend attachments.
-	RequireImageProfile    bool
+	PermissionLimit        PermissionMode
+	Input                  TaskInput
 	Model                  string
 	MaxToolRounds          int
 	Execution              ExecutionOptions
@@ -140,6 +138,7 @@ type storedTurnRequest struct {
 	ModelBinding           string                     `json:"model_binding,omitempty"`
 	Injected               []agentloop.SteeringInput  `json:"injected,omitempty"`
 	Input                  json.RawMessage            `json:"input"`
+	Attachments            *attachmentLayout          `json:"attachments,omitempty"`
 	Model                  string                     `json:"model,omitempty"`
 	MaxToolRounds          int                        `json:"max_tool_rounds,omitempty"`
 	Execution              ExecutionOptions           `json:"execution,omitempty"`
@@ -545,9 +544,11 @@ func (r *SessionRuntime) CancelQueuedTurn(ctx context.Context, executionID strin
 // QueuedEdit preserves the execution identity and frozen model. The editor
 // may only narrow the permissions of an existing turn.
 type QueuedEdit struct {
-	Input               TaskInput
-	PermissionLimit     PermissionMode
-	RequireImageProfile bool
+	Version         string
+	Input           TaskInput
+	PermissionLimit PermissionMode
+	// Without a replacement bundle, omit this to retain the original attachments.
+	ClearAttachments bool
 }
 
 // ReplaceQueuedTurnInput replaces a turn that has not started, keeping its
@@ -557,15 +558,6 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 	if r == nil || r.core == nil || ctx == nil || executionID == "" {
 		return TurnSubmission{}, nil, errors.New("session runtime, core, context, and execution id are required")
 	}
-	input := edit.Input
-	responseInput, err := modelruntime.NewResponseInput(input.Raw)
-	if err != nil {
-		return TurnSubmission{}, nil, err
-	}
-	if err := modelruntime.ValidateInputAttachments(responseInput, r.core.resolvedAttachmentLimits()); err != nil {
-		return TurnSubmission{}, nil, err
-	}
-
 	c := r.core
 	leave, lockErr := c.queue.inboxes.enter(ctx, r.sessionID)
 	if lockErr != nil {
@@ -599,11 +591,25 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		leave()
 		return TurnSubmission{}, nil, err
 	}
-	if edit.RequireImageProfile {
-		if err := c.currentConfig().validateImageProfile(responseInput, stored.Settings.ModelProfile, stored.Model); err != nil {
-			leave()
-			return TurnSubmission{}, nil, err
-		}
+	if edit.Version != queuedInputVersion(queued) {
+		leave()
+		return TurnSubmission{}, nil, storage.ErrQueuedInputChanged
+	}
+	input, err := stored.editedInput(edit)
+	if err != nil {
+		leave()
+		return TurnSubmission{}, nil, err
+	}
+	responseInput, err := modelruntime.NewResponseInput(input.Raw)
+	if err == nil {
+		err = modelruntime.ValidateInputAttachments(responseInput, c.resolvedAttachmentLimits())
+	}
+	if err == nil {
+		err = c.currentConfig().validateImageProfile(responseInput, stored.Settings.ModelProfile, stored.Model)
+	}
+	if err != nil {
+		leave()
+		return TurnSubmission{}, nil, err
 	}
 	stored.PermissionOverride, stored.PermissionLimit = string(mode), string(mode)
 	dispatch := QueueInput
@@ -620,6 +626,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		}
 	}
 	stored.Input = append(json.RawMessage(nil), input.Raw...)
+	stored.Attachments = input.attachments
 	encoded, err := json.Marshal(stored)
 	if err != nil {
 		leave()
@@ -630,7 +637,7 @@ func (r *SessionRuntime) ReplaceQueuedTurnInput(ctx context.Context, executionID
 		ExecutionID: executionID, Status: TaskQueued, ParentExecutionID: stored.SteerParentExecutionID,
 	})
 	updated, cancelled, replaced, err := c.queue.store.ReplaceQueuedTurnAndCancelAfter(
-		ctx, r.sessionID, queued.QueueID, executionID, encoded, updatedEvent, string(TaskCancelled),
+		ctx, queued, encoded, updatedEvent, string(TaskCancelled),
 		func(item storage.QueuedTurn) json.RawMessage {
 			return mustMarshalEvent(Event{
 				Kind: EventTaskFinished, SessionID: r.sessionID, QueueID: item.QueueID,

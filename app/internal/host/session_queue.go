@@ -92,7 +92,7 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 	if err != nil {
 		return storedTurnRequest{}, Session{}, err
 	}
-	if request.RequireImageProfile {
+	if request.Input.attachments != nil {
 		if err := snap.validateImageProfile(input, resolvedTurn.SessionSettings.ModelProfile, request.Model); err != nil {
 			return storedTurnRequest{}, Session{}, err
 		}
@@ -109,7 +109,7 @@ func (c *Core) prepareTurnRequest(ctx context.Context, sessionID string, request
 	request.Model = strings.TrimSpace(request.Model)
 	stored := storedTurnRequest{
 		Settings: settings, EnforceBudget: resolvedTurn.EnforceContextBudget, ModelBinding: modelBinding(profile, provider, request.Model),
-		Input: append(json.RawMessage(nil), request.Input.Raw...),
+		Input: append(json.RawMessage(nil), request.Input.Raw...), Attachments: request.Input.attachments,
 		Model: request.Model, MaxToolRounds: request.MaxToolRounds, Execution: mergeExecutionOptions(snap.executionDefaults, request.Execution),
 		PermissionOverride: string(mode), PermissionLimit: string(request.PermissionLimit), Extensions: cloneRawJSONMap(resolvedTurn.Extensions),
 		NoInteractiveDecisions: request.NoInteractiveDecisions, ResponseText: clonePublicResponseText(request.ResponseText),

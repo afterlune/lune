@@ -30,7 +30,7 @@ const allowedRuntimeMethods = new Set([
   'mcp.listResources', 'mcp.listResourceTemplates', 'mcp.readResource',
   'model.list', 'turn.submit', 'turn.interrupt', 'turn.recover', 'turn.discardPaused',
   'permission.get', 'permission.set',
-  'turn.cancelQueued', 'turn.cancelPending', 'turn.replaceQueued', 'turn.implementPlan',
+  'turn.cancelQueued', 'turn.cancelPending', 'turn.queuedInput', 'turn.replaceQueued', 'turn.implementPlan',
   'approval.resolve', 'question.resolve', 'question.saveDraft', 'interaction.resolve', 'toolRecovery.resolve',
 ])
 let mainWindow: BrowserWindow | null = null

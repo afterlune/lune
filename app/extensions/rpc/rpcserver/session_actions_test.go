@@ -156,18 +156,63 @@ func TestDesktopSessionActions(t *testing.T) {
 	}
 
 	var queued core.TurnSubmission
-	decodeResult(t, second.call(t, "turn.submit", map[string]any{"sessionId": id, "submissionId": "queued", "input": "queued work", "mode": "queue_input"}), &queued)
+	decodeResult(t, second.call(t, "turn.submit", map[string]any{"sessionId": id, "submissionId": "queued", "input": "queued work", "mode": "queue_input",
+		"attachments": []attachment{{Name: "first.md", MediaType: "text/markdown", Data: []byte("unique queued body")}}}), &queued)
 	var secondQueued core.TurnSubmission
 	decodeResult(t, second.call(t, "turn.submit", map[string]any{"sessionId": id, "submissionId": "queued-2", "input": "second queued work", "mode": "queue_input"}), &secondQueued)
 	var replaced struct {
 		Submission            core.TurnSubmission `json:"submission"`
 		CancelledExecutionIDs []string            `json:"cancelledExecutionIds"`
 	}
+	var queuedInput core.QueuedInput
+	decodeResult(t, second.call(t, "turn.queuedInput", map[string]any{"sessionId": id, "executionId": queued.ExecutionID}), &queuedInput)
+	if queuedInput.Input != "queued work" || queuedInput.Version == "" || strings.Join(queuedInput.AttachmentNames, ",") != "first.md" {
+		t.Fatal(queuedInput)
+	}
+	invalid := first.call(t, "turn.replaceQueued", map[string]any{"sessionId": id, "executionId": queued.ExecutionID, "version": queuedInput.Version, "input": "new", "attachments": submit["attachments"]})
+	if invalid.Error == nil || !strings.Contains(invalid.Error.Message, "not configured") {
+		t.Fatal("replaced input using a different model profile")
+	}
 	decodeResult(t, second.call(t, "turn.replaceQueued", map[string]any{
-		"sessionId": id, "executionId": queued.ExecutionID, "input": "updated queued work",
+		"sessionId": id, "executionId": queued.ExecutionID, "input": "updated queued work", "version": queuedInput.Version,
 	}), &replaced)
 	if replaced.Submission.ExecutionID != queued.ExecutionID || len(replaced.CancelledExecutionIDs) != 1 || replaced.CancelledExecutionIDs[0] != secondQueued.ExecutionID {
 		t.Fatalf("turn.replaceQueued = %+v", replaced)
+	}
+	var current core.QueuedInput
+	getQueued := func() core.QueuedInput {
+		var v core.QueuedInput
+		resp := first.call(t, "turn.queuedInput", map[string]any{"sessionId": id, "executionId": queued.ExecutionID})
+		if strings.Contains(string(resp.Result), "unique queued body") {
+			t.Fatal("attachment data leaked into editor preview")
+		}
+		decodeResult(t, resp, &v)
+		return v
+	}
+	current = getQueued()
+	if current.Input != "updated queued work" || current.Version == queuedInput.Version || strings.Join(current.AttachmentNames, ",") != "first.md" {
+		t.Fatal(current)
+	}
+	rows, err := runtimeCore.QueuedTurns(t.Context(), id)
+	if err != nil || len(rows) != 2 || !strings.Contains(string(rows[1].Request), "unique queued body") {
+		t.Fatal("lost attachment", err)
+	}
+	decodeResult(t, second.call(t, "turn.submit", map[string]any{"sessionId": id, "submissionId": "late", "input": "keep", "mode": "queue_input"}), &secondQueued)
+	if stale := second.call(t, "turn.replaceQueued", map[string]any{"sessionId": id, "executionId": queued.ExecutionID, "input": "stale", "version": queuedInput.Version}); stale.Error == nil || !strings.Contains(string(stale.Error.Data), "queued_input_changed") {
+		t.Fatal("stale edit accepted", stale.Error)
+	}
+	if rows, err := runtimeCore.QueuedTurns(t.Context(), id); err != nil || len(rows) != 3 {
+		t.Fatal("stale edit cancelled an unrelated turn", err)
+	}
+	decodeResult(t, first.call(t, "turn.replaceQueued", map[string]any{"sessionId": id, "executionId": queued.ExecutionID, "input": "", "version": current.Version, "attachments": []attachment{{Name: "other.txt", MediaType: "text/plain", Data: []byte("new attachment")}}}), &replaced)
+	current = getQueued()
+	if current.Input != "" || strings.Join(current.AttachmentNames, ",") != "other.txt" {
+		t.Fatal(current)
+	}
+	decodeResult(t, first.call(t, "turn.replaceQueued", map[string]any{"sessionId": id, "executionId": queued.ExecutionID, "input": "Attachment: test", "version": current.Version, "attachments": []attachment{}}), &replaced)
+	current = getQueued()
+	if current.Input != "Attachment: test" || len(current.AttachmentNames) != 0 {
+		t.Fatal(current)
 	}
 	if reply := first.call(t, "session.compact", map[string]any{"sessionId": id}); reply.Error == nil {
 		t.Fatal("compaction admitted with active and queued turns")

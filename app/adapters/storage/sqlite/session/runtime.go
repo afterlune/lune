@@ -764,7 +764,8 @@ func (s *Store) CancelQueuedTurn(ctx context.Context, sessionID, executionID, st
 // ReplaceQueuedTurnAndCancelAfter updates a still-queued turn in place and
 // cancels later queued turns in one transaction. If the target has started,
 // the method leaves the queue unchanged and reports replaced=false.
-func (s *Store) ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, queueID, executionID string, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error) {
+func (s *Store) ReplaceQueuedTurnAndCancelAfter(ctx context.Context, expected storage.QueuedTurn, request, updatedEvent json.RawMessage, cancelledStatus string, cancelledEvent func(QueuedTurn) json.RawMessage) (QueuedTurn, []QueuedTurn, bool, error) {
+	sessionID, queueID, executionID := expected.SessionID, expected.QueueID, expected.ExecutionID
 	if s == nil || s.db == nil || sessionID == "" || queueID == "" || executionID == "" || !json.Valid(request) || !json.Valid(updatedEvent) || cancelledStatus == "" || cancelledEvent == nil {
 		return QueuedTurn{}, nil, false, errors.New("session store, turn identity, request, events, and cancelled status are required")
 	}
@@ -791,6 +792,9 @@ func (s *Store) ReplaceQueuedTurnAndCancelAfter(ctx context.Context, sessionID, 
 	target.UpdatedAt = time.Unix(0, updatedAt)
 	if target.Status != QueuedTurnQueued {
 		return target, nil, false, nil
+	}
+	if !bytes.Equal(oldRequest, expected.Request) || !target.UpdatedAt.Equal(expected.UpdatedAt) {
+		return target, nil, false, storage.ErrQueuedInputChanged
 	}
 
 	rows, err := tx.QueryContext(ctx, `SELECT session_id, queue_id, position, execution_id, request, status, created_at, updated_at

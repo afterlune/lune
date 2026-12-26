@@ -54,7 +54,7 @@ CASES = {
     "adapters/storage/sqlite/session": ["TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
-                                        "UsageNotificationFailureRollsBack", "DeleteChecksWholeSet", "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
+                                        "UsageNotificationFailureRollsBack", "QueuedEditCompareAndSwap", "DeleteChecksWholeSet", "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],
 }
 

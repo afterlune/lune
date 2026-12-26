@@ -23,7 +23,32 @@ const (
 	TaskDiscarded TaskStatus = "discarded"
 )
 
-type TaskInput struct{ Raw json.RawMessage }
+type TaskInput struct {
+	Raw         json.RawMessage
+	attachments *attachmentLayout
+}
+
+// The layout stays with the queued input. The model receives only the
+// original content parts, and editor previews never include file bodies.
+type attachmentLayout struct {
+	Names []string `json:"names"`
+	Parts int      `json:"parts"`
+}
+
+// NewAttachedTaskInput binds an editable prompt to a suffix of already
+// validated attachment parts. Filenames alone cannot identify that suffix.
+func NewAttachedTaskInput(prompt string, names []string, parts []publicmodel.ContentPart) (TaskInput, error) {
+	if len(names) == 0 || len(parts) < len(names) {
+		return TaskInput{}, errors.New("invalid attachment layout")
+	}
+	layout := &attachmentLayout{Names: append([]string(nil), names...), Parts: len(parts)}
+	if prompt != "" {
+		parts = append([]publicmodel.ContentPart{publicmodel.InputText{Text: prompt}}, parts...)
+	}
+	input, err := NewTaskInput(publicmodel.NewResponseInputItems(publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageContentParts(parts...)}))
+	input.attachments = layout
+	return input, err
+}
 
 func NewTaskInput[T any](value T) (TaskInput, error) {
 	raw, err := json.Marshal(value)

@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -29,53 +30,53 @@ type attachment struct {
 	Data      []byte `json:"data"`
 }
 
-func attachmentInput(params submitParams) (json.RawMessage, error) {
-	if len(params.Attachments) > maxAttachmentFiles {
-		return nil, fmt.Errorf("a message can contain up to %d attachments", maxAttachmentFiles)
+func submittedInput(raw json.RawMessage, files []attachment) (core.TaskInput, error) {
+	if len(files) == 0 {
+		return core.TaskInput{Raw: raw}, nil
+	}
+	if len(files) > maxAttachmentFiles {
+		return core.TaskInput{}, fmt.Errorf("a message can contain up to %d attachments", maxAttachmentFiles)
 	}
 	var prompt string
-	if err := json.Unmarshal(params.Input, &prompt); err != nil || len(prompt) > maxAttachmentTextBytes {
-		return nil, fmt.Errorf("messages with attachments require a plain text prompt of at most 128 KiB")
+	if err := json.Unmarshal(raw, &prompt); err != nil || len(prompt) > maxAttachmentTextBytes {
+		return core.TaskInput{}, fmt.Errorf("messages with attachments require a plain text prompt of at most 128 KiB")
 	}
-	parts := make([]model.ContentPart, 0, 1+len(params.Attachments)*2)
-	if prompt != "" {
-		parts = append(parts, model.InputText{Text: prompt})
-	}
+	parts := make([]model.ContentPart, 0, 1+len(files)*2)
+	names := make([]string, 0, len(files))
 	total := 0
-	for _, file := range params.Attachments {
+	for _, file := range files {
 		if file.Name == "" || len(file.Name) > 255 || file.Name == "." || file.Name == ".." || strings.ContainsAny(file.Name, "/\\") || strings.ContainsFunc(file.Name, unicode.IsControl) {
-			return nil, fmt.Errorf("invalid attachment filename")
+			return core.TaskInput{}, fmt.Errorf("invalid attachment filename")
 		}
 		total += len(file.Data)
 		if len(file.Data) > maxAttachmentFileBytes || total > maxAttachmentTotalBytes {
-			return nil, fmt.Errorf("attachments are limited to 2 MiB per file and 4 MiB per message")
+			return core.TaskInput{}, fmt.Errorf("attachments are limited to 2 MiB per file and 4 MiB per message")
 		}
+		names = append(names, file.Name)
 		name, _ := json.Marshal(file.Name)
 		label := "Attachment: " + string(name)
 		switch file.MediaType {
 		case "text/plain", "text/markdown", "text/csv":
 			if len(file.Data) > maxAttachmentTextBytes || !utf8.Valid(file.Data) || bytes.ContainsRune(file.Data, 0) {
-				return nil, fmt.Errorf("%s must be UTF-8 text of at most 128 KiB", file.Name)
+				return core.TaskInput{}, fmt.Errorf("%s must be UTF-8 text of at most 128 KiB", file.Name)
 			}
 			if ext := strings.ToLower(path.Ext(file.Name)); ext != ".txt" && ext != ".md" && ext != ".markdown" && ext != ".csv" && ext != "" {
-				return nil, fmt.Errorf("unsupported text attachment: %s", file.Name)
+				return core.TaskInput{}, fmt.Errorf("unsupported text attachment: %s", file.Name)
 			}
 			parts = append(parts, model.InputText{Text: label + "\n" + string(file.Data)})
 		case "image/png", "image/jpeg":
 			config, format, err := image.DecodeConfig(bytes.NewReader(file.Data))
 			if err != nil || "image/"+format != file.MediaType || config.Width <= 0 || config.Height <= 0 || config.Width > 8192 || config.Height > 8192 {
-				return nil, fmt.Errorf("%s must be a PNG or JPEG image with dimensions up to 8192 pixels", file.Name)
+				return core.TaskInput{}, fmt.Errorf("%s must be a PNG or JPEG image with dimensions up to 8192 pixels", file.Name)
 			}
 			parts = append(parts, model.InputText{Text: label}, model.InputImage{
 				ImageURL: "data:" + file.MediaType + ";base64," + base64.StdEncoding.EncodeToString(file.Data),
 			})
 		default:
-			return nil, fmt.Errorf("unsupported attachment format: %s", file.MediaType)
+			return core.TaskInput{}, fmt.Errorf("unsupported attachment format: %s", file.MediaType)
 		}
 	}
-	return json.Marshal(model.NewResponseInputItems(model.InputMessage{
-		Role: model.RoleUser, Content: model.NewMessageContentParts(parts...),
-	}))
+	return core.NewAttachedTaskInput(prompt, names, parts)
 }
 
 func (c *connection) historyPage(raw json.RawMessage) (any, *rpcError) {

@@ -582,3 +582,47 @@ func TestDeleteChecksWholeSet(t *testing.T) {
 		})
 	}
 }
+
+func TestQueuedEditCompareAndSwap(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			data := json.RawMessage("{}")
+			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "ws", Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			queue := func(id string) storage.QueuedTurn {
+				v, _, err := s.EnqueueTurn(ctx, storage.QueuedTurn{SessionID: "s", QueueID: id, ExecutionID: id, Request: data}, data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			old := queue("original")
+			edit := func(expected storage.QueuedTurn) (storage.QueuedTurn, error) {
+				item, _, _, err := s.ReplaceQueuedTurnAndCancelAfter(ctx, expected, json.RawMessage(`{"input":"new"}`), data, "cancelled", func(storage.QueuedTurn) json.RawMessage { return data })
+				return item, err
+			}
+			current, err := edit(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			later := queue("later")
+			before, err := s.LatestRuntimeEventCursor(ctx, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := edit(old); !errors.Is(err, storage.ErrQueuedInputChanged) {
+				t.Fatal("stale edit", err)
+			}
+			list, err := s.QueuedTurns(ctx, "s")
+			if err != nil || len(list) != 2 || string(list[0].Request) != string(current.Request) || list[1].ExecutionID != later.ExecutionID {
+				t.Fatal("queue changed", err)
+			}
+			if after, err := s.LatestRuntimeEventCursor(ctx, "s"); err != nil || after != before {
+				t.Fatal("published stale event", err)
+			}
+		})
+	}
+}
