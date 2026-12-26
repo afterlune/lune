@@ -79,7 +79,7 @@ func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID 
 	if options.AfterRevision != 0 && record.Request.Terminal == nil {
 		return publictool.CommandOutput{}, errors.New("after_revision requires a terminal")
 	}
-	if err = m.refreshDetached(ctx, &record); err != nil {
+	if err = m.refreshDetached(ctx, &record); err != nil && !errors.Is(err, publictool.ErrObservationPending) {
 		return publictool.CommandOutput{}, err
 	}
 	return output(record, options.Cursor)
@@ -164,7 +164,7 @@ func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]pu
 			if err != nil {
 				return nil, err
 			}
-			if err := m.refreshDetached(ctx, &full); err != nil {
+			if err := m.refreshDetached(ctx, &full); err != nil && !errors.Is(err, publictool.ErrObservationPending) {
 				return nil, err
 			}
 			record.Info = full.Info

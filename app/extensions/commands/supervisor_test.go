@@ -39,6 +39,15 @@ func TestWorkerSnapshotReadFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(jobDir, "state"), []byte("invalid snapshot"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if list, err := m.List(ctx, owner.SessionID, ""); err != nil || len(list) != 1 || list[0].ID != id || !list[0].Status.Active() {
+		t.Fatal("cannot inspect detached worker", list, err)
+	}
+	if page, err := m.Read(ctx, owner.SessionID, id, "", "", tool.CommandReadOptions{}); err != nil || page.Error == "" || !page.Command.Status.Active() {
+		t.Fatal("no status warning", err, page.Command.Status)
+	}
+	if _, ok, err := m.Recover(ctx, owner, info.Command); !errors.Is(err, tool.ErrObservationPending) || ok {
+		t.Fatal("unverified result", err)
+	}
 	if err := m.RestoreSession(ctx, owner.SessionID); err != nil {
 		t.Fatal(err)
 	}

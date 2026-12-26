@@ -43,9 +43,8 @@ func (m *Manager) follow(ctx context.Context, j *job, h worker.Handle) {
 		case err != nil:
 			// Keep the last confirmed cursor, ownership and stop path. A
 			// transient error is an observation, never a terminal receipt.
-			const unavailable = "Worker status temporarily unavailable. Waiting for confirmation."
-			changed = j.record.Error != unavailable
-			j.record.Error = unavailable
+			changed = j.record.Error != tool.ErrObservationPending.Error()
+			j.record.Error = tool.ErrObservationPending.Error()
 		case j.record.End != snap.End || !snap.Status.Active() || j.record.Error != "":
 			applySnapshot(&j.record, snap)
 			if j.ctx.Err() != nil && snap.Status.Active() {
@@ -201,8 +200,11 @@ func (m *Manager) refreshDetached(ctx context.Context, r *Record) error {
 			r.Info.Status = tool.CommandInterrupted
 			r.Error = worker.ErrLost.Error()
 		}
-	case !errors.Is(err, worker.ErrStarting):
-		return err
+	default:
+		// Readers can still show the last confirmed page and stop this ID.
+		// Recovery must wait for actual evidence before settling an invocation.
+		r.Error = tool.ErrObservationPending.Error()
+		return tool.ErrObservationPending
 	}
 	return nil
 }

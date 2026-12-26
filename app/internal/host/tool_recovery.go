@@ -352,9 +352,14 @@ func (c *Core) projectRecoveries(ctx context.Context, sessionID, agentID string,
 			continue
 		}
 		if record.Status == storage.ToolInvocationRunning {
-			if _, ok, err := c.lookupInvocation(ctx, record); err != nil {
+			_, ok, err := c.lookupInvocation(ctx, record)
+			if !takeover && errors.Is(err, publictool.ErrObservationPending) {
+				continue
+			}
+			if err != nil {
 				return nil, err
-			} else if ok {
+			}
+			if ok {
 				continue
 			}
 		}

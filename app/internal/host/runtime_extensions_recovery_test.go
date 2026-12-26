@@ -275,9 +275,13 @@ func TestSettledOutputRequiresExactOperation(t *testing.T) {
 type observedTool struct {
 	*countedHostTool
 	observed bool
+	pending  bool
 }
 
 func (t *observedTool) LookupInvocation(ctx context.Context, _ json.RawMessage) (string, bool, error) {
+	if t.pending {
+		return "", false, publictool.ErrObservationPending
+	}
 	if publictool.InvocationID(ctx) != "inv" || !t.observed {
 		return "", false, nil
 	}
@@ -299,6 +303,17 @@ func TestVerifiedInvocationLookupCommitsWithoutDispatch(t *testing.T) {
 	if _, created, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); !created || err != nil {
 		t.Fatal(err)
 	}
+	op.pending = true
+	if items, err := c.executionRecoveries(ctx, saved.ID, "exec", "", false); err != nil || len(items) != 0 {
+		t.Fatal("inspection unavailable", err)
+	}
+	if _, err := c.executionRecoveries(ctx, saved.ID, "exec", "", true); !errors.Is(err, publictool.ErrObservationPending) {
+		t.Fatal("unguarded takeover", err)
+	}
+	if row, err := c.invocations.GetToolInvocationForSession(ctx, saved.ID, "inv"); err != nil || row.Status != storage.ToolInvocationRunning {
+		t.Fatal("lost claim", err)
+	}
+	op.pending = false
 	if items, err := c.executionRecoveries(ctx, saved.ID, "exec", "", true); err != nil || len(items) != 0 {
 		t.Fatalf("recoveries: %v %v", items, err)
 	}

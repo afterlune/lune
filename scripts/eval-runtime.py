@@ -38,7 +38,7 @@ CASES = {
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
         "SteeringRequiresCompatibleAuthority", "IncompleteResponsePauses", "PresentationIsolation", "ConcurrentExternalWaits",
-        "UnacknowledgedInputRequiresRecovery", "FileObservationRepeatedCallID", "FileObservationRestart", "PrivateReceiptWireIsolation",
+        "VerifiedInvocationLookupCommitsWithoutDispatch", "UnacknowledgedInputRequiresRecovery", "FileObservationRepeatedCallID", "FileObservationRestart", "PrivateReceiptWireIsolation",
         "SessionIsolation", "RecoveryFailureReleasesSynchronousWaiter", "SessionSubscriptionsEndOnCoreShutdown", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
         "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",

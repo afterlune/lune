@@ -391,6 +391,10 @@ func (e *SuspendError) Error() string {
 	return "tool execution suspended awaiting external completion"
 }
 
+// ErrObservationPending means an existing worker cannot currently be
+// inspected. Keep its claim and allow later inspection, never redispatch.
+var ErrObservationPending = errors.New("tool worker status temporarily unavailable")
+
 // InvocationLookup reads a previously admitted operation's model-visible
 // response. It must never dispatch work. False means the owner cannot verify
 // the outcome and the host must retain the unknown-result decision.
