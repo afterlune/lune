@@ -187,6 +187,11 @@ func (c checkout) diff(source, tree *os.Root, state string, out io.Writer) error
 		if err != nil {
 			return err
 		}
+		// Equal bytes and permissions leave no difference to publish. Keep
+		// the original version fence for any subsequent edit.
+		if current.Hash == edited.Hash && current.Mode == edited.Mode {
+			continue
+		}
 		kind := "modified"
 		switch {
 		case current != base:
@@ -328,6 +333,10 @@ func runIsolation(args []string, stdin *os.File, out io.Writer) error {
 	}
 	edited, data, err := tools.ReviewFile(tree, state, name)
 	if err != nil {
+		return err
+	}
+	if edited.Version != "" && current.Hash == edited.Hash && current.Mode == edited.Mode {
+		_, err = fmt.Fprintf(out, "already matches %q\n", name)
 		return err
 	}
 	if current != base {

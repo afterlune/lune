@@ -79,6 +79,34 @@ func TestIsolatedCheckout(t *testing.T) {
 	defer master.Close()
 	defer slave.Close()
 	for _, args := range [][]string{{"apply", id, "existing"}, {"apply", id, "added"}, {"discard", id}} {
+		if args[0] == "discard" {
+			out.Reset()
+			if err := runIsolation(diff, nil, &out); err != nil || strings.Contains(out.String(), `"existing"`) || strings.Contains(out.String(), `"added"`) || !strings.Contains(out.String(), `conflict "other"`) {
+				t.Fatal(out.String(), err)
+			}
+			before, err := os.Stat("existing")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			if err = runIsolation([]string{"apply", id, "existing"}, nil, &out); err != nil || !strings.Contains(out.String(), "already matches") {
+				t.Fatal(out.String(), err)
+			}
+			if after, err := os.Stat("existing"); err != nil || !os.SameFile(before, after) {
+				t.Fatal("identical file was rewritten", err)
+			}
+			write(filepath.Join(tree, "existing"), "another edit")
+			if err := runIsolation([]string{"apply", id, "existing"}, nil, &out); err == nil || !strings.Contains(err.Error(), "conflict") {
+				t.Fatal("lost baseline protection", err)
+			}
+			if err := os.Chmod("added", 0600); err != nil {
+				t.Fatal(err)
+			}
+			out.Reset()
+			if err := runIsolation(diff, nil, &out); err != nil || !strings.Contains(out.String(), `conflict "added"`) {
+				t.Fatal("mode conflict hidden", out.String(), err)
+			}
+		}
 		if _, err = master.WriteString("yes\n"); err != nil {
 			t.Fatal(err)
 		}
