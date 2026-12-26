@@ -252,3 +252,12 @@ data: {"type":"message_stop"}
 		t.Fatalf("stream %+v, JSON %+v", got.Usage, want.Usage)
 	}
 }
+
+func TestAnthropicCacheCounterPresence(t *testing.T) {
+	for _, raw := range []string{`{"usage":{"input_tokens":5}}`, `{"usage":{"input_tokens":5,"cache_read_input_tokens":0}}`} {
+		r, err := decodeAnthropicResponse([]byte(raw))
+		if err != nil || r.Usage.InputTokensDetails.HasCacheRead() != strings.Contains(raw, "cache_read") {
+			t.Fatal(raw, err)
+		}
+	}
+}

@@ -233,3 +233,12 @@ func TestRuntimeUpdatesStayInGeminiHistory(t *testing.T) {
 		t.Fatalf("system=%s history=%s", system, history)
 	}
 }
+
+func TestGeminiCacheCounterPresence(t *testing.T) {
+	for _, raw := range []string{`{"usageMetadata":{"promptTokenCount":5}}`, `{"usageMetadata":{"promptTokenCount":5,"cachedContentTokenCount":0}}`} {
+		r := newReply("test", "scope", nil)
+		if err := r.accept([]byte(raw)); err != nil || r.response.Usage.InputTokensDetails.HasCacheRead() != strings.Contains(raw, "cachedContent") {
+			t.Fatal(raw, err)
+		}
+	}
+}

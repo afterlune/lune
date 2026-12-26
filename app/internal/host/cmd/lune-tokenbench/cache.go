@@ -33,6 +33,24 @@ func (c *cacheCounts) add(other cacheCounts) {
 	c.write += other.write
 }
 
+// Cache accounting is independent of input accounting. A recorded zero
+// means a miss only when the adapter saw a provider cache counter.
+func measuredCache(r core.UsageRecord) (cacheCounts, string) {
+	u, d := r.Usage, r.Usage.InputTokensDetails
+	if !r.Available || u.InputTokens <= 0 || r.EstimatedInputTokens != 0 {
+		return cacheCounts{}, "unmeasured"
+	}
+	if r.RequestAttempt < 0 || d.CachedTokens < 0 || d.CachedTokens > u.InputTokens ||
+		d.CacheCreationTokens < 0 || d.CacheCreationTokens > u.InputTokens-d.CachedTokens ||
+		d.CacheWriteTokens < 0 || d.CacheWriteTokens > u.InputTokens {
+		return cacheCounts{}, "invalid"
+	}
+	if !d.CacheReported && d.CachedTokens == 0 {
+		return cacheCounts{}, "cache-unknown"
+	}
+	return cacheCounts{u.InputTokens, d.CachedTokens, d.CacheCreationTokens, d.CacheWriteTokens}, ""
+}
+
 type cacheWindow struct {
 	samples int
 	cacheCounts
@@ -84,16 +102,14 @@ func (report cacheReport) observe(s cacheSession) string {
 		if r.RequestAttempt > 1 || retried[r.RequestID] {
 			return "retry"
 		}
-		u, d := r.Usage, r.Usage.InputTokensDetails
-		if !r.Available || u.InputTokens <= 0 || r.EstimatedInputTokens != 0 {
-			return "unmeasured"
+		if r.Failed {
+			return "failed"
 		}
-		if r.RequestAttempt < 0 || d.CachedTokens < 0 || d.CachedTokens > u.InputTokens ||
-			d.CacheCreationTokens < 0 || d.CacheCreationTokens > u.InputTokens-d.CachedTokens ||
-			d.CacheWriteTokens < 0 || d.CacheWriteTokens > u.InputTokens {
-			return "invalid"
+		counts, reason := measuredCache(r)
+		if reason != "" {
+			return reason
 		}
-		sum.add(cacheCounts{u.InputTokens, d.CachedTokens, d.CacheCreationTokens, d.CacheWriteTokens})
+		sum.add(counts)
 		if slices.Contains(cacheWindows[:], r.Request) {
 			record(r.Request)
 		}
@@ -107,8 +123,70 @@ func (report cacheReport) observe(s cacheSession) string {
 	return ""
 }
 
+func displayProvider(provider string) string {
+	if kind, _, ok := strings.Cut(provider, ":"); ok {
+		hash := sha256.Sum256([]byte(provider))
+		return fmt.Sprintf("%s#%x", kind, hash[:4])
+	}
+	return provider
+}
+
+// Each attempt contributes once, including failures, compaction and work
+// beyond the first gap. Do not infer that a background summary was applied.
+func cachePhase(r core.UsageRecord) string {
+	switch {
+	case r.Purpose == core.UsagePurposeCompaction:
+		return "summary"
+	case (r.AgentID != "" && r.AgentID != "lead") || r.Purpose != "" && r.Purpose != core.UsagePurposeMain:
+		return "auxiliary"
+	case slices.Contains(r.RequestChanges, "after_compaction"):
+		return "after-compaction"
+	case slices.Contains(r.RequestChanges, "model_changed") || slices.Contains(r.RequestChanges, "binding_changed"):
+		return "model-change"
+	case slices.Contains(r.RequestChanges, "history_rebuilt"):
+		return "rebuilt"
+	default:
+		return "main"
+	}
+}
+
+type segmentKey struct{ provider, model, phase string }
+type cacheSegment struct {
+	cacheCounts
+	Requests, Unknown, Failures, Retries, Compared, Limited int
+	UnknownInput, CommonBytes, SentBytes, Millis            int64
+}
+
+func (s *cacheSegment) addRequest(r core.UsageRecord) {
+	s.Requests++
+	if r.Failed {
+		s.Failures++
+	}
+	if r.RequestAttempt > 1 {
+		s.Retries++
+	}
+	if r.Prefix.Compared {
+		s.Compared++
+		s.CommonBytes += int64(r.Prefix.CommonBytes)
+	}
+	if r.Prefix.Limited {
+		s.Limited++
+	}
+	s.SentBytes += int64(r.Prefix.SentBytes)
+	s.Millis += r.Timing.RequestDurationMs
+	if counts, reason := measuredCache(r); reason == "" {
+		s.add(counts)
+	} else {
+		s.Unknown++
+		if r.Available && r.Usage.InputTokens > 0 {
+			s.UnknownInput += r.Usage.InputTokens
+		}
+	}
+}
+
 func reportCache(ctx context.Context, path string, out io.Writer) error {
 	report := make(cacheReport)
+	segments := make(map[segmentKey]*cacheSegment)
 	skipped := make(map[string]int)
 	var sessions, complete int
 	err := session.ReadUsage(ctx, path, func(raw json.RawMessage) error {
@@ -116,7 +194,19 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 		var s cacheSession
 		if err := json.Unmarshal(raw, &s); err != nil {
 			skipped["invalid"]++
-		} else if reason := report.observe(s); reason != "" {
+			return nil
+		}
+		for _, r := range s.Requests {
+			if r.Provider == "" || r.Model == "" {
+				continue
+			}
+			k := segmentKey{r.Provider, r.Model, cachePhase(r)}
+			if segments[k] == nil {
+				segments[k] = &cacheSegment{}
+			}
+			segments[k].addRequest(r)
+		}
+		if reason := report.observe(s); reason != "" {
 			skipped[reason]++
 		} else {
 			complete++
@@ -132,13 +222,7 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "provider\tmodel\twindow\tsamples\tinput\thit\tmiss\thit%\tcreation\twrite")
 	for _, key := range keys {
-		provider := key.provider
-		// Login providers include a local account identifier. Keep accounts
-		// distinct without printing their identifiers.
-		if kind, _, ok := strings.Cut(provider, ":"); ok {
-			hash := sha256.Sum256([]byte(provider))
-			provider = fmt.Sprintf("%s#%x", kind, hash[:4])
-		}
+		provider := displayProvider(key.provider)
 		for _, n := range cacheWindows {
 			v := report[key][n]
 			if v.samples == 0 {
@@ -157,5 +241,15 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 		fmt.Fprintf(w, " %s=%d", reason, skipped[reason])
 	}
 	fmt.Fprintln(w)
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, "provider\tmodel\tphase\trequests\tfailed\tretried\tunknown\tunknown-in\tmeasured-in\thit\tmiss\tcreation\twrite\tcompared\tlimited\tcommon-B\tsent-B\tms")
+	for _, k := range slices.SortedFunc(maps.Keys(segments), func(a, b segmentKey) int {
+		return cmp.Or(strings.Compare(a.provider, b.provider), strings.Compare(a.model, b.model), strings.Compare(a.phase, b.phase))
+	}) {
+		s := segments[k]
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", displayProvider(k.provider), k.model, k.phase, s.Requests, s.Failures, s.Retries, s.Unknown, s.UnknownInput, s.input, s.hit, s.input-s.hit, s.creation, s.write, s.Compared, s.Limited, s.CommonBytes, s.SentBytes, s.Millis)
+	}
 	return w.Flush()
 }

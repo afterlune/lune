@@ -25,7 +25,7 @@ func TestFailedRequestUsagePreservesActualUsageWithoutEstimates(t *testing.T) {
 			tracked.observe = func(_ context.Context, o usageObservation) {
 				actual, estimate := o.usage, o.estimate
 				observations++
-				if actual != usage || estimate != 0 {
+				if actual != usage || estimate != 0 || !o.failed || o.reservationID != 0 {
 					t.Fatalf("actual=%+v estimate=%d", actual, estimate)
 				}
 			}
@@ -35,13 +35,29 @@ func TestFailedRequestUsagePreservesActualUsageWithoutEstimates(t *testing.T) {
 			} else {
 				_, _ = tracked.CreateResponse(context.Background(), request)
 			}
-			want := 0
-			if usage != (model.ResponseUsage{}) {
-				want = 1
-			}
-			if observations != want {
+			if observations != 1 {
 				t.Fatalf("usage=%+v stream=%v observations=%d", usage, stream, observations)
 			}
 		}
+	}
+}
+
+func TestFailedAttemptWithoutResponseLeavesUnknownCost(t *testing.T) {
+	observed := 0
+	r := usageTrackingRequester{inner: partialUsageRequester{}, observe: func(_ context.Context, o usageObservation) {
+		observed++
+		if !o.failed || o.estimate != 0 || o.reservationID != 0 {
+			t.Fatalf("settled unknown failure %+v", o)
+		}
+	}}
+	_, _ = r.CreateResponse(t.Context(), model.ModelRequest{})
+	_, _ = r.StreamResponse(t.Context(), model.ModelRequest{}, nil)
+	if observed != 2 {
+		t.Fatal("attempts omitted")
+	}
+	var view usageView
+	view.append(&UsageRecord{Failed: true})
+	if view.TaskUsage.Requests != 1 || view.TaskUsage.Unconfirmed != 1 || view.TaskUsage.Measured != 0 {
+		t.Fatal(view.TaskUsage)
 	}
 }

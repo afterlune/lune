@@ -49,12 +49,12 @@ func (r *reply) accept(data []byte) error {
 			Status string `json:"status"`
 		} `json:"error"`
 		Usage *struct {
-			Prompt     int64 `json:"promptTokenCount"`
-			ToolPrompt int64 `json:"toolUsePromptTokenCount"`
-			Cached     int64 `json:"cachedContentTokenCount"`
-			Candidates int64 `json:"candidatesTokenCount"`
-			Thoughts   int64 `json:"thoughtsTokenCount"`
-			Total      int64 `json:"totalTokenCount"`
+			Prompt     int64  `json:"promptTokenCount"`
+			ToolPrompt int64  `json:"toolUsePromptTokenCount"`
+			Cached     *int64 `json:"cachedContentTokenCount"`
+			Candidates int64  `json:"candidatesTokenCount"`
+			Thoughts   int64  `json:"thoughtsTokenCount"`
+			Total      int64  `json:"totalTokenCount"`
 		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(data, &chunk); err != nil {
@@ -78,7 +78,7 @@ func (r *reply) accept(data []byte) error {
 	}
 	if usage := chunk.Usage; usage != nil {
 		r.response.Usage = model.ResponseUsage{
-			InputTokens: usage.Prompt + usage.ToolPrompt, InputTokensDetails: model.TokenInputDetails{CachedTokens: usage.Cached},
+			InputTokens: usage.Prompt + usage.ToolPrompt, InputTokensDetails: model.CacheReadTokens(usage.Cached),
 			OutputTokens: usage.Candidates + usage.Thoughts, OutputTokensDetails: model.TokenOutputDetails{ReasoningTokens: usage.Thoughts},
 			TotalTokens: usage.Total,
 		}

@@ -29,6 +29,9 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) (mod
 		History: requestFingerprint(request.Input), Items: len(items), Context: requestFingerprint(state.HostContext),
 	}
 	previous := state.LastRequest
+	if previous.Compacted {
+		trace.Changes = append(trace.Changes, "after_compaction")
+	}
 	if previous.ID == "" {
 		trace.Changes = append(trace.Changes, "first_request")
 		return trace, false

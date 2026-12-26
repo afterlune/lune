@@ -58,30 +58,39 @@ func (h *History) NewTask(executionID, taskID string) *Task {
 // taskTotals accumulates one task's cache usage so a run can be summarized in a
 // single line instead of being reconstructed from individual requests.
 type taskTotals struct {
-	requests  int
-	input     int64
-	cached    int64
-	miss      int64
-	continued int
-	maxSent   int
-	trims     int
-	firstMiss int64
-	firstSeen bool
+	requests   int
+	input      int64
+	cached     int64
+	miss       int64
+	continued  int
+	maxSent    int
+	trims      int
+	firstMiss  int64
+	firstSeen  bool
+	unknown    int64
+	firstKnown bool
 }
 
-func (h *Task) recordUsage(input, cached int64) {
+func (h *Task) recordUsage(input, cached int64, known bool) {
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
 	h.totals.requests++
 	h.totals.input += input
+	if !known || cached < 0 || cached > input {
+		h.totals.unknown += input
+		h.totals.firstSeen = true
+		h.mu.Unlock()
+		return
+	}
 	h.totals.cached += cached
 	if input > cached {
 		h.totals.miss += input - cached
 	}
 	if !h.totals.firstSeen {
 		h.totals.firstSeen = true
+		h.totals.firstKnown = true
 		if input > cached {
 			h.totals.firstMiss = input - cached
 		}
@@ -126,9 +135,12 @@ func (h *Task) LogSummary(ctx context.Context, logger *slog.Logger) {
 	if totals.requests == 0 {
 		return
 	}
-	ratio := 0.0
-	if totals.input > 0 {
-		ratio = float64(totals.cached) / float64(totals.input)
+	var ratio, firstMiss any
+	if observed := totals.input - totals.unknown; observed > 0 {
+		ratio = math.Round(float64(totals.cached)/float64(observed)*1000) / 1000
+	}
+	if totals.firstKnown {
+		firstMiss = totals.firstMiss
 	}
 	logger.InfoContext(ctx, "task cache summary",
 		"execution_id", h.executionID, "task_id", h.taskID,
@@ -136,10 +148,10 @@ func (h *Task) LogSummary(ctx context.Context, logger *slog.Logger) {
 		"input_tokens", totals.input,
 		"cached_tokens", totals.cached,
 		"miss_tokens", totals.miss,
-		"hit_ratio", math.Round(ratio*1000)/1000,
+		"hit_ratio", ratio, "cache_unknown_input_tokens", totals.unknown,
 		"continued", totals.continued,
 		"truncated_tool_outputs", totals.trims,
-		"first_request_miss_tokens", totals.firstMiss,
+		"first_request_miss_tokens", firstMiss,
 		"max_sent_bytes", totals.maxSent,
 	)
 }
@@ -160,7 +172,33 @@ func (h *History) swap(snapshot cacheWireSnapshot) (cacheWireSnapshot, bool) {
 
 type cacheWireTraceKey struct{}
 
+// Prefix is a bounded comparison of serialized input items. It never
+// contains messages, routing keys or provider credentials. Matching bytes
+// do not imply that the provider reused any input tokens.
+type Prefix struct {
+	Observed      bool     `json:"observed,omitempty"`
+	Compared      bool     `json:"compared,omitempty"`
+	Items         int      `json:"items,omitempty"`
+	PreviousItems int      `json:"previous_items,omitempty"`
+	CommonItems   int      `json:"common_items,omitempty"`
+	CommonBytes   int      `json:"common_bytes,omitempty"`
+	Limited       bool     `json:"limited,omitempty"`
+	Changed       []string `json:"changed,omitempty"`
+	Continued     bool     `json:"continued,omitempty"`
+	SentBytes     int      `json:"sent_bytes,omitempty"`
+}
+
+// FromContext returns the completed transport observation for this attempt.
+func FromContext(ctx context.Context) Prefix {
+	a, _ := ctx.Value(cacheWireTraceKey{}).(*Attempt)
+	if a == nil {
+		return Prefix{}
+	}
+	return a.prefix
+}
+
 type Attempt struct {
+	prefix                               Prefix
 	logger                               *slog.Logger
 	task                                 *Task
 	id                                   string
@@ -185,7 +223,7 @@ func (a *Attempt) SetIdentity(provider, model, protocol, reasoning string) {
 }
 
 func (h *Task) WithAttempt(ctx context.Context, logger *slog.Logger, id string, number int, purpose, thread string) (context.Context, *Attempt) {
-	if h == nil || logger == nil || !logger.Enabled(ctx, slog.LevelInfo) {
+	if h == nil || logger == nil {
 		return ctx, nil
 	}
 	attempt := &Attempt{logger: logger, task: h, id: id, number: number, purpose: purpose, thread: thread}
@@ -204,6 +242,7 @@ func ObserveJSON(request *http.Request, encoded []byte) {
 		transport = "sse"
 	}
 	if len(encoded) > 4<<20 {
+		attempt.prefix.Limited = true
 		ObserveTransport(request, transport, false, -1, len(encoded))
 		return
 	}
@@ -295,6 +334,8 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 		}
 	}
 	attempt.seen = true
+	attempt.prefix = Prefix{Observed: true, Compared: compared, Items: snapshot.count, PreviousItems: previous.count,
+		CommonItems: common, CommonBytes: commonBytes, Changed: changes, Limited: common == cacheTraceItems && min(previous.count, snapshot.count) > cacheTraceItems}
 	attempt.logger.InfoContext(ctx, "model cache wire request",
 		"request_id", attempt.id, "attempt", attempt.number,
 		"purpose", attempt.purpose, "provider", attempt.provider, "model", attempt.model, "protocol", attempt.protocol, "reasoning", attempt.reasoning,
@@ -303,7 +344,7 @@ func ObserveRequestHeaders(ctx context.Context, headers http.Header, body map[st
 		"previous_input_items", previous.count, "common_input_items", common,
 		"turn_state", shortDigest(snapshot.fields["x-codex-turn-state"]),
 		"cache_key", shortDigest(snapshot.fields["prompt_cache_key"]),
-		"prefix_comparison_limited", common == cacheTraceItems && min(previous.count, snapshot.count) > cacheTraceItems)
+		"prefix_comparison_limited", attempt.prefix.Limited)
 }
 
 // shortDigest renders a stable short fingerprint so transport evidence can be
@@ -318,12 +359,12 @@ func (a *Attempt) LogUsage(ctx context.Context, response *model.ModelResponse) {
 	}
 	usage := response.Usage
 	if a.purpose != "compaction" {
-		a.task.recordUsage(usage.InputTokens, usage.InputTokensDetails.CachedTokens)
+		a.task.recordUsage(usage.InputTokens, usage.InputTokensDetails.CachedTokens, usage.InputTokensDetails.HasCacheRead())
 	}
 	a.logger.InfoContext(ctx, "model cache wire usage",
 		"request_id", a.id, "attempt", a.number, "purpose", a.purpose,
 		"provider", a.provider, "model", a.model, "protocol", a.protocol, "reasoning", a.reasoning,
-		"input_tokens", usage.InputTokens, "cached_tokens", usage.InputTokensDetails.CachedTokens,
+		"input_tokens", usage.InputTokens, "cached_tokens", usage.InputTokensDetails.CachedTokens, "cache_reported", usage.InputTokensDetails.HasCacheRead(),
 		"cache_write_tokens", usage.InputTokensDetails.CacheWriteTokens,
 		"cache_creation_tokens", usage.InputTokensDetails.CacheCreationTokens,
 		// input_items is the history size of this one request. input_tokens is a
@@ -360,6 +401,7 @@ func ObserveTransportHeaders(ctx context.Context, transport string, continued bo
 	if attempt == nil {
 		return
 	}
+	attempt.prefix.Continued, attempt.prefix.SentBytes = continued, bytes
 	if attempt.purpose != "compaction" {
 		attempt.task.recordTransport(continued, bytes)
 	}

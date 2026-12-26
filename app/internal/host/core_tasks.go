@@ -330,7 +330,7 @@ func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID,
 		totalTokens = usage.InputTokens + usage.OutputTokens
 	}
 	value := Usage{InputTokens: usage.InputTokens, InputTokensDetails: TokenInputDetails{
-		CachedTokens: usage.InputTokensDetails.CachedTokens, CacheCreationTokens: usage.InputTokensDetails.CacheCreationTokens,
+		CacheReported: usage.InputTokensDetails.HasCacheRead(), CachedTokens: usage.InputTokensDetails.CachedTokens, CacheCreationTokens: usage.InputTokensDetails.CacheCreationTokens,
 		CacheWriteTokens: usage.InputTokensDetails.CacheWriteTokens,
 	},
 		OutputTokens: usage.OutputTokens, OutputTokensDetails: TokenOutputDetails{ReasoningTokens: usage.OutputTokensDetails.ReasoningTokens}, TotalTokens: totalTokens}
@@ -353,6 +353,7 @@ func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID,
 		trace.ID = rand.Text()
 	}
 	record := UsageRecord{
+		Prefix: o.prefix, Failed: o.failed,
 		TaskID: state.TaskID, ExecutionID: state.ExecutionID, AgentID: agentID,
 		RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes,
 		ModelProfile: profile, Provider: provider, Model: o.modelName, Usage: value, Purpose: purpose,

@@ -154,3 +154,33 @@ func TestCacheCandidatesAreNotProviderHits(t *testing.T) {
 		}
 	}
 }
+
+func TestWireEvidenceIndependentOfLogging(t *testing.T) {
+	var h History
+	for _, stage := range []int{1, 2, 3} {
+		ctx, _ := h.NewTask("e", "t").WithAttempt(t.Context(), slog.New(slog.DiscardHandler), "r", stage, "main", "thread")
+		req, err := http.NewRequestWithContext(ctx, "POST", "http://localhost", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded := []byte(`{"messages":["private"],"tools":["fixed"]}`)
+		if stage > 1 {
+			encoded = []byte(`{"messages":["private","next"],"tools":["different"]}`)
+		}
+		if stage == 3 {
+			encoded = make([]byte, 5<<20)
+		}
+		ObserveJSON(req, encoded)
+		p := FromContext(ctx)
+		if p.SentBytes != len(encoded) || p.Limited != (stage == 3) || p.Compared != (stage == 2) {
+			t.Fatal(stage, p)
+		}
+		if stage == 2 && (p.CommonItems != 1 || p.CommonBytes != len(`"private"`) || len(p.Changed) != 1 || p.Changed[0] != "tools") {
+			t.Fatal(p)
+		}
+		body, _ := json.Marshal(p)
+		if bytes.Contains(body, []byte("private")) || bytes.Contains(body, []byte("different")) {
+			t.Fatal("payload leaked")
+		}
+	}
+}

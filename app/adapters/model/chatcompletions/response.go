@@ -11,10 +11,10 @@ import (
 )
 
 type wireUsage struct {
-	PromptTokens         int64 `json:"prompt_tokens"`
-	CompletionTokens     int64 `json:"completion_tokens"`
-	TotalTokens          int64 `json:"total_tokens"`
-	PromptCacheHitTokens int64 `json:"prompt_cache_hit_tokens"`
+	PromptTokens         int64  `json:"prompt_tokens"`
+	CompletionTokens     int64  `json:"completion_tokens"`
+	TotalTokens          int64  `json:"total_tokens"`
+	PromptCacheHitTokens *int64 `json:"prompt_cache_hit_tokens"`
 	PromptTokensDetails  *struct {
 		CachedTokens *int64 `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
@@ -36,10 +36,10 @@ func (u wireUsage) toModelUsage() model.ResponseUsage {
 	// present the standard count is authoritative, including explicit zero.
 	cached := u.PromptCacheHitTokens
 	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens != nil {
-		cached = *u.PromptTokensDetails.CachedTokens
+		cached = u.PromptTokensDetails.CachedTokens
 	}
-	if cached > 0 && cached <= usage.InputTokens {
-		usage.InputTokensDetails.CachedTokens = cached
+	if cached != nil && *cached >= 0 && *cached <= usage.InputTokens {
+		usage.InputTokensDetails = model.CacheReadTokens(cached)
 	}
 	if u.CompletionTokensDetails != nil {
 		usage.OutputTokensDetails.ReasoningTokens = u.CompletionTokensDetails.ReasoningTokens

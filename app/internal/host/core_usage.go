@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
@@ -19,6 +20,7 @@ type Usage struct {
 }
 
 type TokenInputDetails struct {
+	CacheReported       bool  `json:"cache_reported,omitempty"`
 	CachedTokens        int64 `json:"cached_tokens"`
 	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
 	CacheWriteTokens    int64 `json:"cache_write_tokens,omitempty"`
@@ -36,25 +38,29 @@ const (
 )
 
 type UsageRecord struct {
-	TaskID               string        `json:"task_id,omitempty"`
-	ExecutionID          string        `json:"execution_id,omitempty"`
-	Timing               RequestTiming `json:"timing,omitzero"`
-	RequestID            string        `json:"request_id,omitempty"`
-	RequestAttempt       int           `json:"request_attempt,omitempty"`
-	RequestChanges       []string      `json:"request_changes,omitempty"`
-	Request              int           `json:"request"`
-	Usage                Usage         `json:"usage"`
-	EstimatedInputTokens int64         `json:"estimated_input_tokens,omitempty"`
-	Available            bool          `json:"available"`
-	ContextWindow        int64         `json:"context_window,omitempty"`
-	AgentID              string        `json:"agent_id,omitempty"`
-	Purpose              UsagePurpose  `json:"purpose,omitempty"`
-	Provider             string        `json:"provider,omitempty"`
-	ModelProfile         string        `json:"model_profile,omitempty"`
-	Model                string        `json:"model,omitempty"`
+	Prefix               cachewire.Prefix `json:"prefix,omitzero"`
+	Failed               bool             `json:"failed,omitempty"`
+	TaskID               string           `json:"task_id,omitempty"`
+	ExecutionID          string           `json:"execution_id,omitempty"`
+	Timing               RequestTiming    `json:"timing,omitzero"`
+	RequestID            string           `json:"request_id,omitempty"`
+	RequestAttempt       int              `json:"request_attempt,omitempty"`
+	RequestChanges       []string         `json:"request_changes,omitempty"`
+	Request              int              `json:"request"`
+	Usage                Usage            `json:"usage"`
+	EstimatedInputTokens int64            `json:"estimated_input_tokens,omitempty"`
+	Available            bool             `json:"available"`
+	ContextWindow        int64            `json:"context_window,omitempty"`
+	AgentID              string           `json:"agent_id,omitempty"`
+	Purpose              UsagePurpose     `json:"purpose,omitempty"`
+	Provider             string           `json:"provider,omitempty"`
+	ModelProfile         string           `json:"model_profile,omitempty"`
+	Model                string           `json:"model,omitempty"`
 }
 
 type UsageTotals struct {
+	// An attempt without a response cannot prove the cost of another goal turn.
+	Unconfirmed int `json:"unconfirmed,omitempty"`
 	// ExecutionID identifies per-task totals across pause and recovery.
 	// Session and per-agent aggregates have no single execution.
 	ExecutionID string                       `json:"execution_id,omitempty"`
@@ -110,7 +116,7 @@ func (c *Core) ExecutionUsage(ctx context.Context, sessionID, executionID string
 	if verified.TaskUsage.ExecutionID != executionID {
 		return UsageTotals{}, false, nil
 	}
-	return verified.TaskUsage, verified.TaskUsage.Requests == count, nil
+	return verified.TaskUsage, verified.TaskUsage.Requests == count && verified.TaskUsage.Unconfirmed == 0, nil
 }
 
 func (c *Core) recordUsage(ctx context.Context, id string, usage Usage) error {
@@ -162,6 +168,11 @@ func (saved *usageView) append(record *UsageRecord) GenerationMetrics {
 		agentTotals.Speeds[key] = speed
 		agentTotals.Speed = speed
 	}
+	if record.Failed && !record.Available {
+		agentTotals.Unconfirmed++
+		saved.TaskUsage.Unconfirmed++
+		saved.SessionUsage.Unconfirmed++
+	}
 	addUsage(&agentTotals, usage, record.Available)
 	estimatedInput := record.EstimatedInputTokens
 	agentTotals.EstimatedInput += estimatedInput
@@ -210,7 +221,7 @@ func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id stri
 	if record.Usage.TotalTokens <= 0 {
 		record.Usage.TotalTokens = record.Usage.InputTokens + record.Usage.OutputTokens
 	}
-	record.Available = record.Usage != (Usage{})
+	record.Available = record.Usage.InputTokens > 0 || record.Usage.OutputTokens > 0 || record.Usage.TotalTokens > 0
 	write := storage.UsageWrite{
 		Key: storage.UsageKey{ExecutionID: record.ExecutionID, AgentID: record.AgentID, RequestID: record.RequestID, Attempt: record.RequestAttempt},
 		Build: func(previous json.RawMessage, duplicate bool) (storage.UsageChange, error) {

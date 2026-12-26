@@ -342,6 +342,7 @@ func (a *Agent) applyCompactionResult(ctx context.Context, state State, request 
 		a.ensureToolAdditions(ctx, &state, a.permissionMode(state))
 	}
 	request.Input = model.NewResponseInputItems(state.History.Items...)
+	state.LastRequest.Compacted = true
 	state.LastRequest.InputTokens = 0
 	state.LastRequest.InputOverhead = 0
 	a.notifyCompaction(ContextCompactionEvent{

@@ -95,10 +95,46 @@ type ResponseUsage struct {
 	TotalTokens         int64              `json:"total_tokens"`
 }
 
+// CacheReported distinguishes a measured miss from a provider that omitted
+// cache accounting. A nonzero count is itself evidence of a measurement.
 type TokenInputDetails struct {
-	CachedTokens        int64 `json:"cached_tokens"`
-	CacheCreationTokens int64 `json:"cache_creation_tokens,omitempty"`
-	CacheWriteTokens    int64 `json:"cache_write_tokens,omitempty"`
+	CachedTokens        int64
+	CacheReported       bool
+	CacheCreationTokens int64
+	CacheWriteTokens    int64
+}
+
+type wireTokenInputDetails struct {
+	CachedTokens        *int64 `json:"cached_tokens,omitempty"`
+	CacheCreationTokens int64  `json:"cache_creation_tokens,omitempty"`
+	CacheWriteTokens    int64  `json:"cache_write_tokens,omitempty"`
+}
+
+func CacheReadTokens(value *int64) TokenInputDetails {
+	if value == nil {
+		return TokenInputDetails{}
+	}
+	return TokenInputDetails{CachedTokens: *value, CacheReported: true}
+}
+
+func (d TokenInputDetails) HasCacheRead() bool { return d.CacheReported || d.CachedTokens != 0 }
+
+func (d *TokenInputDetails) UnmarshalJSON(raw []byte) error {
+	var w wireTokenInputDetails
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return err
+	}
+	*d = CacheReadTokens(w.CachedTokens)
+	d.CacheCreationTokens, d.CacheWriteTokens = w.CacheCreationTokens, w.CacheWriteTokens
+	return nil
+}
+
+func (d TokenInputDetails) MarshalJSON() ([]byte, error) {
+	w := wireTokenInputDetails{CacheCreationTokens: d.CacheCreationTokens, CacheWriteTokens: d.CacheWriteTokens}
+	if d.HasCacheRead() {
+		w.CachedTokens = &d.CachedTokens
+	}
+	return json.Marshal(w)
 }
 
 type TokenOutputDetails struct {

@@ -6,6 +6,7 @@ import "context"
 // A rewritten prefix or model switch invalidates both size and overhead.
 // Changes describe local mutations, not provider cache eviction reasons.
 type RequestTrace struct {
+	Compacted     bool     `json:"compacted,omitempty"`
 	InputTokens   int64    `json:"input_tokens,omitempty"`
 	InputOverhead int64    `json:"input_overhead,omitempty"`
 	Format        string   `json:"format,omitempty"`

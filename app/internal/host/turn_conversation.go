@@ -64,7 +64,7 @@ func (r *turnContext) Compact(ctx context.Context) (agentloop.CompactionResult, 
 			}
 			r.historyMu.Lock()
 			r.history = model.NewResponseInputItems(items...)
-			r.taskOptions.Conversation.LastRequest = modelruntime.RequestTrace{}
+			r.taskOptions.Conversation.LastRequest = modelruntime.RequestTrace{Compacted: true}
 			r.historyMu.Unlock()
 			return result, nil
 		}
@@ -140,7 +140,7 @@ func (r *turnContext) compactLocally(ctx context.Context, request model.ModelReq
 	if result.Compacted {
 		r.historyMu.Lock()
 		r.history = model.NewResponseInputItems(result.Items...)
-		r.taskOptions.Conversation.LastRequest = modelruntime.RequestTrace{}
+		r.taskOptions.Conversation.LastRequest = modelruntime.RequestTrace{Compacted: true}
 		r.historyMu.Unlock()
 	}
 	return result, nil

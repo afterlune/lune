@@ -236,3 +236,12 @@ func TestChatCacheUsageFields(t *testing.T) {
 		}
 	}
 }
+
+func TestChatCacheCounterPresence(t *testing.T) {
+	for _, raw := range []string{`{"usage":{"prompt_tokens":5}}`, `{"usage":{"prompt_tokens":5,"prompt_cache_hit_tokens":0}}`, `{"usage":{"prompt_tokens":5,"prompt_tokens_details":{"cached_tokens":0}}}`} {
+		r, err := decodeChatResponse([]byte(raw), "test")
+		if err != nil || r.Usage.InputTokensDetails.HasCacheRead() != strings.Contains(raw, "cache") {
+			t.Fatal(raw, err)
+		}
+	}
+}

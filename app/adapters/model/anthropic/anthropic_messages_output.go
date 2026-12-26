@@ -8,21 +8,21 @@ import (
 )
 
 type anthropicUsage struct {
-	InputTokens              int64 `json:"input_tokens"`
-	OutputTokens             int64 `json:"output_tokens"`
-	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	InputTokens              int64  `json:"input_tokens"`
+	OutputTokens             int64  `json:"output_tokens"`
+	CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int64  `json:"cache_creation_input_tokens"`
 }
 
 func (u anthropicUsage) responseUsage() model.ResponseUsage {
-	input := u.InputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens
+	details := model.CacheReadTokens(u.CacheReadInputTokens)
+	details.CacheCreationTokens = u.CacheCreationInputTokens
+	input := u.InputTokens + details.CachedTokens + u.CacheCreationInputTokens
 	return model.ResponseUsage{
-		InputTokens: input,
-		InputTokensDetails: model.TokenInputDetails{
-			CachedTokens: u.CacheReadInputTokens, CacheCreationTokens: u.CacheCreationInputTokens,
-		},
-		OutputTokens: u.OutputTokens,
-		TotalTokens:  input + u.OutputTokens,
+		InputTokens:        input,
+		InputTokensDetails: details,
+		OutputTokens:       u.OutputTokens,
+		TotalTokens:        input + u.OutputTokens,
 	}
 }
 

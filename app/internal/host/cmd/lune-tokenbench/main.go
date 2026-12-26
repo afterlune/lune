@@ -54,6 +54,7 @@ func runCLI(args []string) error {
 			fmt.Fprintln(flags.Output(), "Show measured cache hits weighted by input tokens for unarchived root sessions.")
 			fmt.Fprintln(flags.Output(), "Windows count consecutive main requests from the start. Gaps, retries, auxiliary requests and model changes end the sample.")
 			fmt.Fprintln(flags.Output(), "Skipped counts apply to full sessions. Complete shorter windows still count.")
+			fmt.Fprintln(flags.Output(), "Phase totals cover the entire usage journal. Unknown cache counts are excluded from hit and miss. Common bytes compare serialized input items only.")
 			flags.PrintDefaults()
 		}
 		path := flags.String("db", "", "workspace database to open read-only")

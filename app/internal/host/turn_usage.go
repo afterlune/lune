@@ -6,11 +6,14 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/model/cachewire"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
 type usageObservation struct {
+	prefix                  cachewire.Prefix
+	failed                  bool
 	usage                   model.ResponseUsage
 	modelName               string
 	estimate, reservationID int64
@@ -112,14 +115,19 @@ func (r *usageTrackingRequester) StreamResponse(ctx context.Context, request mod
 }
 
 func (r *usageTrackingRequester) observeUsage(ctx context.Context, request model.ModelRequest, reservation storage.TokenReservation, response *model.ModelResponse, err error) {
-	if r.observe == nil || response == nil || err != nil && response.Usage == (model.ResponseUsage{}) {
+	if r.observe == nil {
 		return
 	}
-	o := usageObservation{usage: response.Usage, modelName: r.modelName}
+	// An attempted request is still evidence when the connection dies
+	// before usage arrives. It cannot settle a reservation.
+	o := usageObservation{modelName: r.modelName, prefix: cachewire.FromContext(ctx), failed: err != nil || !response.Complete()}
+	if response != nil {
+		o.usage = response.Usage
+	}
 	if request.Model != "" {
 		o.modelName = request.Model
 	}
-	if err == nil {
+	if err == nil && response != nil {
 		if response.Usage.InputTokens <= 0 {
 			o.estimate = modelruntime.EstimateInputTokens(request)
 		}

@@ -76,3 +76,21 @@ func TestModelProfileJSONUsesModelField(t *testing.T) {
 		t.Fatalf("negative model profile contextWindow error = %v", err)
 	}
 }
+
+func TestResponseCacheCounterPresence(t *testing.T) {
+	for _, tc := range []struct {
+		input    string
+		measured bool
+	}{
+		{`{}`, false}, {`{"cached_tokens":null}`, false}, {`{"cached_tokens":0}`, true}, {`{"cached_tokens":10}`, true},
+	} {
+		var d TokenInputDetails
+		if err := json.Unmarshal([]byte(tc.input), &d); err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(d)
+		if err != nil || d.HasCacheRead() != tc.measured || strings.Contains(string(encoded), "cached_tokens") != tc.measured {
+			t.Fatalf("counter presence %s -> %s", tc.input, encoded)
+		}
+	}
+}

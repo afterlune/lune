@@ -22,7 +22,7 @@ func cacheSample(n int, input, hit int64) cacheSession {
 			Request: i, Available: true, RequestAttempt: 1, AgentID: "lead", Purpose: core.UsagePurposeMain,
 			Provider: "host", Model: "actual", ModelProfile: "profile",
 			Usage: core.Usage{InputTokens: input, InputTokensDetails: core.TokenInputDetails{
-				CachedTokens: hit, CacheCreationTokens: 2, CacheWriteTokens: 1,
+				CacheReported: true, CachedTokens: hit, CacheCreationTokens: 2, CacheWriteTokens: 1,
 			}},
 		})
 	}
@@ -161,5 +161,26 @@ func TestCacheReportReadOnlyWeightedUsage(t *testing.T) {
 	}
 	if strings.Contains(got, "private") || strings.Contains(got, "profile") {
 		t.Fatal("unexpected account, profile or history data")
+	}
+}
+
+func TestCachePhasePreservesTailAndUnknown(t *testing.T) {
+	s := cacheSample(203, 100, 0)
+	s.Requests[4].Usage.InputTokensDetails.CacheReported = false
+	s.Requests[198].Purpose = core.UsagePurposeCompaction
+	s.Requests[199].RequestChanges = []string{"history_rebuilt", "after_compaction"}
+	s.Requests[200].Failed = true
+	s.Requests[201].RequestAttempt = 2
+	s.Requests[202].Usage.InputTokensDetails.CachedTokens = 50
+	report := cacheReport{}
+	if reason := report.observe(s); reason != "cache-unknown" || report[cacheModel{"host", "actual"}][4].input != 400 {
+		t.Fatal(reason, report)
+	}
+	var all cacheSegment
+	for _, r := range s.Requests {
+		all.addRequest(r)
+	}
+	if all.input != 20200 || all.hit != 50 || all.Unknown != 1 || all.UnknownInput != 100 || all.Retries != 1 || all.Failures != 1 || cachePhase(s.Requests[198]) != "summary" || cachePhase(s.Requests[199]) != "after-compaction" {
+		t.Fatal(all)
 	}
 }
