@@ -60,6 +60,9 @@ func RunContext(ctx context.Context, request publictool.CommandRequest, output i
 	if output == nil {
 		return errors.New("command output writer is required")
 	}
+	if request.Sandbox.MinimalRuntime && !Diagnostics().BwrapAvailable {
+		return errors.New("minimal runtime requires Linux bubblewrap")
+	}
 	return runPlatform(ctx, request, output)
 }
 
@@ -74,6 +77,9 @@ func RunChild(request publictool.CommandRequest) error {
 func RunChildWithOptions(request publictool.CommandRequest, netNSIsolated, mountNSActive bool) error {
 	if request.Command == "" || request.Workspace == "" {
 		return errors.New("sandbox child command and workspace are required")
+	}
+	if request.Sandbox.MinimalRuntime && (!netNSIsolated || !mountNSActive) {
+		return errors.New("minimal runtime requires isolated mounts and network")
 	}
 	return runChild(request, netNSIsolated, mountNSActive)
 }

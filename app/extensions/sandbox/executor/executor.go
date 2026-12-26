@@ -44,7 +44,7 @@ func (e SandboxedCommandExecutor) Execute(ctx context.Context, request publictoo
 	if err != nil {
 		return publictool.CommandResult{}, err
 	}
-	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+	if !request.Sandbox.MinimalRuntime && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 		cacheDir, cacheErr := workspaceSandboxCacheDir(request.Workspace)
 		if cacheErr != nil {
 			return publictool.CommandResult{}, cacheErr

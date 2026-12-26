@@ -108,7 +108,18 @@ func runChild(request publictool.CommandRequest, netNSIsolated, mountNSActive bo
 	if err := os.Chdir(paths.Workspace); err != nil {
 		return fmt.Errorf("enter sandbox workspace: %w", err)
 	}
+	if request.Sandbox.MinimalRuntime {
+		for i := range request.Sandbox.CommandToolchainPaths {
+			root := minimalToolchainPath(i)
+			request.Sandbox.CommandToolchainPaths[i] = root
+			request.Sandbox.Grants = append(request.Sandbox.Grants, publictool.PathGrant{Path: root, Access: publictool.PathRead})
+		}
+	}
 	env := sandboxEnvironment(paths.TempDir, paths.CacheDir, paths.HomeDir, request.Sandbox.CommandToolchainPaths)
+	if request.Sandbox.MinimalRuntime {
+		env[0] = "PATH=" + appendSearchPaths("", append(commandToolchainSearchPaths(request.Sandbox.CommandToolchainPaths), "/usr/bin", "/bin"), ":")
+		env = append(env, "GOTOOLCHAIN=local", "GOPROXY=off", "CGO_ENABLED=0")
+	}
 	if request.Terminal != nil {
 		if !mountNSActive || !netNSIsolated || !request.Sandbox.ReadOnlyWorkspace || request.Sandbox.HostReadOnly {
 			return errors.New("terminal isolation unavailable")
@@ -131,6 +142,17 @@ func runChild(request publictool.CommandRequest, netNSIsolated, mountNSActive bo
 	}
 	if err := installSeccomp(request.Sandbox.Network); err != nil {
 		return fmt.Errorf("install seccomp policy: %w", err)
+	}
+	if request.Sandbox.MinimalRuntime {
+		// The offline sandbox cannot launch Go's telemetry child. Use the
+		// temporary home only, after enforcing the filesystem restrictions.
+		dir := filepath.Join(paths.HomeDir, ".config", "go", "telemetry")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, "mode"), []byte("off\n"), 0600); err != nil {
+			return err
+		}
 	}
 	if err := unix.Exec(CommandShell(), []string{CommandShell(), "-c", request.Command}, env); err != nil {
 		return fmt.Errorf("execute sandbox command: %w", err)

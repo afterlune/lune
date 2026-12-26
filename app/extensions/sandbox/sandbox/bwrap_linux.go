@@ -62,8 +62,13 @@ func detectLinuxSandbox() DiagnosticsInfo {
 	return bwrapDetectInfo
 }
 
+func minimalToolchainPath(index int) string { return fmt.Sprintf("/toolchains/%d", index) }
+
 func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths resolvedSandboxPaths) ([]string, error) {
 	policy := request.Sandbox
+	if policy.MinimalRuntime && (policy.HostReadOnly || policy.Network || policy.PermissionMode != "workspace" || len(policy.Grants) != 0 || policy.AdvisoryReadOnly || request.Terminal != nil || request.Background) {
+		return nil, errors.New("minimal runtime requires an offline foreground workspace command without grants")
+	}
 	if policy.HostReadOnly && (policy.PermissionMode != "workspace" || (policy.ReadOnlyWorkspace && policy.Network)) {
 		return nil, errors.New("invalid host read sandbox policy")
 	}
@@ -108,7 +113,11 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 	}
 
 	isolateRuntime := policy.IsolateHostRuntime || !policy.Network
-	for _, runtimePath := range linuxRuntimeReadPaths(isolateRuntime) {
+	runtimePaths := linuxRuntimeReadPaths(isolateRuntime)
+	if policy.MinimalRuntime {
+		runtimePaths = []string{"/usr/bin", "/usr/lib", "/usr/lib64", "/bin", "/lib", "/lib64"}
+	}
+	for _, runtimePath := range runtimePaths {
 		if strings.HasPrefix(runtimePath, "/dev/") {
 			// --dev /dev already provides writable /dev/null and device nodes.
 			continue
@@ -121,8 +130,14 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 			args = appendBwrapBindIfExists(args, "--ro-bind", resolvedResolv)
 		}
 	}
-	for _, toolchainPath := range policy.CommandToolchainPaths {
-		if resolved, err := filepath.EvalSymlinks(toolchainPath); err == nil {
+	for i, toolchainPath := range policy.CommandToolchainPaths {
+		resolved, err := filepath.EvalSymlinks(toolchainPath)
+		if policy.MinimalRuntime {
+			if err != nil {
+				return nil, errors.New("missing runtime toolchain")
+			}
+			args = append(args, "--ro-bind", resolved, minimalToolchainPath(i))
+		} else if err == nil {
 			args = appendBwrapBindIfExists(args, "--ro-bind", resolved)
 		}
 	}
@@ -169,8 +184,19 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		visibleReadRoots = append(visibleReadRoots, resolved)
 	}
 	if !policy.ReadOnlyWorkspace {
+		// A protective bind outside the visible tree would expose the very
+		// host state the restricted namespace is meant to omit.
+		protected := policy.ProtectedPaths
+		if policy.MinimalRuntime {
+			protected = nil
+			for _, p := range policy.ProtectedPaths {
+				if resolved := canonicalizeSandboxPath(p); resolved != "" && sandboxPathWithin(paths.Workspace, resolved) {
+					protected = append(protected, resolved)
+				}
+			}
+		}
 		var err error
-		args, err = appendBwrapProtectedReadOnly(args, policy.ProtectedPaths)
+		args, err = appendBwrapProtectedReadOnly(args, protected)
 		if err != nil {
 			return nil, err
 		}

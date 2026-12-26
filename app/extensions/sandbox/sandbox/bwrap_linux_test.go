@@ -339,3 +339,43 @@ func argPairIndex(args []string, a, b string) int {
 	}
 	return -1
 }
+
+func TestMinimalRuntimeExposesOnlyPrivateRoots(t *testing.T) {
+	ws := t.TempDir()
+	external, toolchain := t.TempDir(), t.TempDir()
+	internal := filepath.Join(ws, ".lune")
+	if err := os.Mkdir(internal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	paths := resolvedSandboxPaths{Workspace: ws, TempDir: t.TempDir(), CacheDir: t.TempDir()}
+	policy := publictool.SandboxPolicy{MinimalRuntime: true, Workspace: ws, PermissionMode: "workspace", ProtectedPaths: []string{external, internal}, CommandToolchainPaths: []string{toolchain}}
+	req := publictool.CommandRequest{Command: "go version", Workspace: ws, Sandbox: policy}
+	args, err := buildBwrapArgs("/tmp/trusted-helper", req, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{external, "/", "/opt", "/usr", "/etc", "/home", "/run", "/var/cache"} {
+		if slices.Contains(args, path) {
+			t.Fatalf("unexpected host mount %q", path)
+		}
+	}
+	if !slices.Contains(args, "--unshare-net") || !hasArgTriple(args, "--ro-bind", internal, internal) || !hasArgTriple(args, "--ro-bind", toolchain, minimalToolchainPath(0)) {
+		t.Fatalf("lost isolation %q", args)
+	}
+	for _, invalid := range []func(*publictool.CommandRequest){
+		func(r *publictool.CommandRequest) { r.Sandbox.HostReadOnly = true },
+		func(r *publictool.CommandRequest) { r.Sandbox.Network = true },
+		func(r *publictool.CommandRequest) { r.Sandbox.PermissionMode = "full-access" },
+		func(r *publictool.CommandRequest) {
+			r.Sandbox.Grants = []publictool.PathGrant{{Path: external, Access: publictool.PathRead}}
+		},
+		func(r *publictool.CommandRequest) { r.Background = true },
+		func(r *publictool.CommandRequest) { r.Terminal = &publictool.TerminalSize{} },
+	} {
+		attempt := req
+		invalid(&attempt)
+		if _, err := buildBwrapArgs("/tmp/helper", attempt, paths); err == nil {
+			t.Errorf("accepted incompatible isolation %+v", attempt)
+		}
+	}
+}

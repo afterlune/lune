@@ -262,10 +262,14 @@ type SandboxPolicy struct {
 	ProtectedPaths []string `json:"protected_paths,omitempty"`
 	// DeniedReadPaths are host credential paths masked or denied inside
 	// restricted read-only command sandboxes.
-	DeniedReadPaths    []string `json:"denied_read_paths,omitempty"`
-	Network            bool     `json:"network,omitempty"`
-	IsolateHostRuntime bool     `json:"isolate_host_runtime,omitempty"`
-	TempDir            string   `json:"temp_dir,omitempty"`
+	DeniedReadPaths []string `json:"denied_read_paths,omitempty"`
+	Network         bool     `json:"network,omitempty"`
+	// MinimalRuntime requires an offline Linux mount namespace with only
+	// runtime binaries, libraries, the supplied toolchains and private
+	// working directories. It rejects extra grants and host visibility.
+	MinimalRuntime     bool   `json:"minimal_runtime,omitempty"`
+	IsolateHostRuntime bool   `json:"isolate_host_runtime,omitempty"`
+	TempDir            string `json:"temp_dir,omitempty"`
 	// CacheDir is a host-selected, workspace-scoped persistent cache directory.
 	// The Linux sandbox grants write access only to this directory.
 	CacheDir string `json:"cache_dir,omitempty"`
