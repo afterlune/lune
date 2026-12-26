@@ -183,7 +183,7 @@ func (c *Core) recoverSessionLocked(ctx context.Context, sessionID string, opts 
 		c.registerWaiter(sessionID, pending.ExecutionID, waiter)
 	}
 	c.scheduleQueueDrain(sessionID)
-	return TurnSubmission{Status: SubmissionAccepted, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Position: item.Position}, waiter, nil
+	return TurnSubmission{PermissionMode: permissionLimit, Status: SubmissionAccepted, QueueID: item.QueueID, ExecutionID: item.ExecutionID, Position: item.Position}, waiter, nil
 }
 
 func (c *Core) storeResume(ctx context.Context, cp checkpointSummary, a storage.ResumeAdmission) (storage.QueuedTurn, error) {

@@ -344,7 +344,7 @@ func (s *Server) parkTask(t *managedTask, p core.PendingRequest) error {
 	t.notifyLocked()
 	return nil
 }
-func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text string, data map[string]any) error {
+func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, messageID, text string, data map[string]any) error {
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(s.admissionCtx, cancel)
 	defer stop()
@@ -353,35 +353,77 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 		return err
 	}
 	defer t.opMu.Unlock()
-	t.mu.Lock()
-	if t.cancelRequested || t.state != "TASK_STATE_INPUT_REQUIRED" || t.pending == nil {
-		t.mu.Unlock()
-		return errors.New("task is not waiting for input")
+	requestID, _ := data["request_id"].(string)
+	if strings.TrimSpace(messageID) == "" || len(messageID) > 256 || messageID == t.messageID || requestID == "" {
+		return errors.New("a distinct messageId and a current request_id are required")
 	}
-	p := *t.pending
-	t.mu.Unlock()
-	if len(data) > 0 {
-		if id, ok := data["request_id"].(string); !ok || id != pendingID(p) {
-			return errors.New("missing or stale request_id")
+	encoded, err := json.Marshal([]any{text, data})
+	if err != nil {
+		return err
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(encoded))
+	t.mu.Lock()
+	if receipt, ok := t.replies[messageID]; ok {
+		if receipt.Digest != digest {
+			t.mu.Unlock()
+			return errors.New("messageId has already been used for a different reply")
+		}
+		if receipt.Accepted {
+			// An acknowledgement can fail after Core has committed the answer.
+			// Retry only the index write, never the decision.
+			err := s.saveTask(t)
+			t.mu.Unlock()
+			return err
 		}
 	}
-	decision := strings.ToLower(strings.TrimSpace(text))
-	if v, ok := data["decision"].(string); ok {
-		decision = v
+	if t.cancelRequested || t.state != "TASK_STATE_INPUT_REQUIRED" || t.pending == nil || requestID != pendingID(*t.pending) {
+		t.mu.Unlock()
+		return errors.New("missing or stale request_id")
 	}
+	p := *t.pending
+	if t.replies == nil {
+		t.replies = make(map[string]replyReceipt)
+	}
+	t.replies[messageID] = replyReceipt{Digest: digest}
+	if err := s.saveTask(t); err != nil {
+		delete(t.replies, messageID)
+		t.mu.Unlock()
+		return err
+	}
+	t.mu.Unlock()
+	if err = s.applyReply(ctx, t, p, text, data); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.replies[messageID] = replyReceipt{Digest: digest, Accepted: true}
+	t.pending = nil
+	t.toolDecision = core.ToolRecoveryResolution{}
+	if !terminal(t.state) {
+		t.state = "TASK_STATE_WORKING"
+		t.statusData = nil
+		t.statusText = ""
+	}
+	err = s.saveTask(t)
+	t.notifyLocked()
+	return err
+}
+
+func (s *Server) applyReply(ctx context.Context, t *managedTask, p core.PendingRequest, text string, data map[string]any) error {
+	decision, _ := data["decision"].(string)
 	var err error
 	switch p.Kind {
 	case core.PendingApproval:
 		var d publictool.ApprovalDecision
 		switch decision {
-		case "allow_once", "y", "yes", "true", "1", "approve", "approved", "allow", "allowed", "允许", "同意", "确认", "通过":
+		case "allow_once":
 			d = publictool.ApprovalAllowOnce
 		case "allow_session":
 			if p.Approval.RequireExplicitConfirmation {
 				return errors.New("explicit confirmation requires allow once or deny")
 			}
 			d = publictool.ApprovalAllowSession
-		case "deny", "n", "no", "false", "拒绝":
+		case "deny":
 			d = publictool.ApprovalDeny
 		default:
 			return errors.New("decision must be allow_once, allow_session, or deny")
@@ -390,12 +432,13 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 	case core.PendingExternalWaitRequest:
 		if p.ExternalWait != nil && p.ExternalWait.Kind == askuser.WaitKind {
 			req, _ := askuser.RequestFromExternalWait(*p.ExternalWait)
-			if len(data) == 0 && len(req.Questions) != 1 {
-				return errors.New("multiple questions require structured answers")
-			}
 			answers, _ := data["answers"].(map[string]any)
-			if len(data) > 0 && answers == nil {
-				return errors.New("answers must be an object keyed by question ID")
+			if answers == nil {
+				if len(req.Questions) != 1 || text == "" || data["answers"] != nil {
+					return errors.New("answers must be an object keyed by question ID")
+				}
+			} else {
+				text = ""
 			}
 			ans := buildUserQuestionAnswer(req, text, answers)
 			if err = askuser.ValidateAnswers(req.Questions, ans.Answers); err != nil {
@@ -449,18 +492,7 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, text strin
 	default:
 		return fmt.Errorf("unsupported pending request %q", p.Kind)
 	}
-	if err != nil {
-		return err
-	}
-	t.mu.Lock()
-	t.pending = nil
-	t.toolDecision = core.ToolRecoveryResolution{}
-	t.state = "TASK_STATE_WORKING"
-	t.statusData = nil
-	t.statusText = ""
-	t.notifyLocked()
-	t.mu.Unlock()
-	return nil
+	return err
 }
 func (s *Server) cancelTask(ctx context.Context, t *managedTask) error {
 	if err := acquireTaskOperation(ctx, t); err != nil {

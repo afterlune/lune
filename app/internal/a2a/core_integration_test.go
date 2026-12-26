@@ -120,10 +120,10 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 	found.mu.Lock()
 	requestID := pendingID(*found.pending)
 	found.mu.Unlock()
-	if err := restored.resumeTaskInput(ctx, found, "", map[string]any{"request_id": "stale", "answers": map[string]any{"target": "staging"}}); err == nil {
+	if err := restored.resumeTaskInput(ctx, found, "old", "", map[string]any{"request_id": "stale", "answers": map[string]any{"target": "staging"}}); err == nil {
 		t.Fatal("accepted a stale request ID")
 	}
-	if err := restored.resumeTaskInput(ctx, found, "", map[string]any{"request_id": requestID, "answers": map[string]any{"target": "staging"}}); err != nil {
+	if err := restored.resumeTaskInput(ctx, found, "answer", "staging", map[string]any{"request_id": requestID}); err != nil {
 		t.Fatal(err)
 	}
 	eventuallyTask(t, restored, found, "TASK_STATE_COMPLETED")
@@ -137,6 +137,12 @@ func TestDurableTaskResumesQuestionAfterCoreRestart(t *testing.T) {
 	final := restored.findTask(task.id)
 	if final == nil {
 		t.Fatal("completed task was lost after restart")
+	}
+	if err := restored.resumeTaskInput(ctx, final, "answer", "staging", map[string]any{"request_id": requestID}); err != nil {
+		t.Fatal("repeat after restart", err)
+	}
+	if err := restored.resumeTaskInput(ctx, final, "answer", "local", map[string]any{"request_id": requestID}); err == nil {
+		t.Fatal("accepted conflicting reply after restart")
 	}
 	if final.state != "TASK_STATE_COMPLETED" || final.outputText != "done" {
 		t.Fatalf("restored completed task = %s, %q", final.state, final.outputText)

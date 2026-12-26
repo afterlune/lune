@@ -510,7 +510,7 @@ func (c *Core) restrictPermissions(limit PermissionMode, modes ...string) (Permi
 	if err := c.validatePermissionOverride(string(limit)); err != nil {
 		return "", err
 	}
-	for _, mode := range modes {
+	for _, mode := range append(modes, string(c.permissionCeiling)) {
 		if mode == "" || mode == string(limit) {
 			continue
 		}

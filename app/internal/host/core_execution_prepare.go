@@ -131,13 +131,7 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 				taskOptions.PermissionOverride = string(c.PermissionMode())
 			}
 		}
-		if request.PermissionLimit != "" {
-			capped, err := c.capPermissionMode(PermissionMode(taskOptions.PermissionOverride), PermissionMode(request.PermissionLimit))
-			if err != nil {
-				return taskRunSetup{}, err
-			}
-			taskOptions.PermissionOverride = string(capped)
-		}
+
 	} else {
 		provider, ok := snap.models.ProviderConfig(profile.Provider)
 		if !ok || request.ModelBinding != modelBinding(profile, provider, request.Model) {
@@ -155,6 +149,11 @@ func (c *Core) prepareTaskRun(ctx context.Context, sessionID, executionID string
 		taskOptions.NoInteractiveDecisions = request.NoInteractiveDecisions
 		taskOptions.ResponseText = clonePublicResponseText(request.ResponseText)
 	}
+	mode, err := c.restrictPermissions(PermissionMode(request.PermissionLimit), taskOptions.PermissionOverride, request.PermissionOverride)
+	if err != nil {
+		return taskRunSetup{}, err
+	}
+	taskOptions.PermissionOverride = string(mode)
 	taskOptions.Execution = agentloop.ExecutionOptions(request.Execution)
 	if request.Resume {
 		if executionID != "" && executionID != taskOptions.ExecutionID {

@@ -94,20 +94,20 @@ func TestReplyFailureAndStaleIDKeepPending(t *testing.T) {
 	if payload["tool"] != "read_file" || payload["path_grant"].(*publictool.PathGrant).Path != "/private" {
 		t.Fatalf("missing approval scope: %v", payload)
 	}
-	if e := s.resumeTaskInput(context.Background(), task, "", map[string]any{"request_id": "old", "decision": "allow_session"}); e == nil {
+	if e := s.resumeTaskInput(context.Background(), task, "old", "", map[string]any{"request_id": "old", "decision": "allow_session"}); e == nil {
 		t.Fatal("stale input accepted")
 	}
 	rt.mu.Lock()
 	rt.failResolve = true
 	rt.mu.Unlock()
-	if e := s.resumeTaskInput(context.Background(), task, "allow_session", nil); e == nil {
+	if e := s.resumeTaskInput(context.Background(), task, "first", "", map[string]any{"request_id": "approve", "decision": "allow_session"}); e == nil {
 		t.Fatal("resolve should fail")
 	}
 	eventuallyTask(t, s, task, "TASK_STATE_INPUT_REQUIRED")
 	rt.mu.Lock()
 	rt.failResolve = false
 	rt.mu.Unlock()
-	if e := s.resumeTaskInput(context.Background(), task, "yes", nil); e != nil {
+	if e := s.resumeTaskInput(context.Background(), task, "second", "", map[string]any{"request_id": "approve", "decision": "allow_once"}); e != nil {
 		t.Fatal(e)
 	}
 	eventuallyTask(t, s, task, "TASK_STATE_COMPLETED")
@@ -195,7 +195,7 @@ func TestRecoveryKindsRemainUsable(t *testing.T) {
 			task := submitFake(t, s)
 			eventuallyTask(t, s, task, "TASK_STATE_INPUT_REQUIRED")
 			data := map[string]any{"request_id": pendingID(p), "decision": "retry", "response": map[string]any{"action": "accept"}}
-			if e := s.resumeTaskInput(context.Background(), task, "", data); e != nil {
+			if e := s.resumeTaskInput(context.Background(), task, "message", "", data); e != nil {
 				t.Fatal(e)
 			}
 			rt.releaseCh <- core.TurnResult{Status: core.TaskCompleted}
@@ -239,7 +239,7 @@ func TestToolRecoveryRetriesAdvanceWithoutRepeatingDecision(t *testing.T) {
 	s := testServer(t, rt)
 	task := submitFake(t, s)
 	eventuallyTask(t, s, task, "TASK_STATE_INPUT_REQUIRED")
-	if e := s.resumeTaskInput(context.Background(), task, "retry", nil); e == nil {
+	if e := s.resumeTaskInput(context.Background(), task, "retry", "", map[string]any{"request_id": "tool", "decision": "retry"}); e == nil {
 		t.Fatal("expected recover failure")
 	}
 	task.opMu.Lock()
@@ -248,7 +248,7 @@ func TestToolRecoveryRetriesAdvanceWithoutRepeatingDecision(t *testing.T) {
 	if finished {
 		t.Fatal("failed Recover lost the interaction")
 	}
-	if e := s.resumeTaskInput(context.Background(), task, "retry", nil); e != nil {
+	if e := s.resumeTaskInput(context.Background(), task, "retry", "", map[string]any{"request_id": "tool", "decision": "retry"}); e != nil {
 		t.Fatal(e)
 	}
 	rt.releaseCh <- core.TurnResult{Status: core.TaskCompleted}
@@ -271,5 +271,57 @@ func TestObserveUsesExecutionReceipt(t *testing.T) {
 			rt.releaseCh <- core.TurnResult{ExecutionID: "exec-1", Status: status}
 			eventuallyTask(t, s, task, want)
 		})
+	}
+}
+
+func TestRepliesStayBoundToTheirWait(t *testing.T) {
+	s := NewServer(&fakeBackend{}, "")
+	defer s.cancel()
+	defer s.stopAdmission()
+	s.responseWait = time.Millisecond
+	rt := newFakeRuntime()
+	task := &managedTask{id: "fixture", sessionID: "s", state: "TASK_STATE_WORKING", runtime: rt, changed: make(chan struct{})}
+	s.tasks[task.id] = task
+	reply := func(message, request, choice string) bool {
+		parts := []map[string]any{{"text": choice}}
+		if request != "" {
+			parts = []map[string]any{{"data": map[string]any{"request_id": request, "decision": choice}}}
+		}
+		raw, _ := json.Marshal(map[string]any{"message": map[string]any{"taskId": task.id, "messageId": message, "parts": parts}})
+		w := httptest.NewRecorder()
+		s.handleSendMessage(w, t.Context(), rpcRequest{ID: 1, Params: raw})
+		var r struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if e := json.Unmarshal(w.Body.Bytes(), &r); e != nil {
+			t.Fatal(e)
+		}
+		select {
+		case <-rt.releaseCh:
+		default:
+		}
+		return r.Error == nil
+	}
+	park := func(id string) {
+		if err := s.parkTask(task, core.PendingRequest{Kind: core.PendingApproval, Approval: &core.ApprovalRequest{ID: id, Tool: "fixture"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	park("first")
+	if reply("a", "", "deny") || reply("", "first", "deny") {
+		t.Fatal("unbound reply accepted")
+	}
+	if !reply("a", "first", "deny") {
+		t.Fatal("decision rejected")
+	}
+	park("second")
+	if !reply("a", "first", "deny") || rt.resolvedID != "first" {
+		t.Fatal("lost acknowledgement or redirected replay")
+	}
+	if reply("a", "second", "deny") || reply("b", "first", "deny") || reply("a", "first", "allow_once") {
+		t.Fatal("conflicting/stale reply accepted")
+	}
+	if !reply("b", "second", "deny") || rt.resolvedID != "second" {
+		t.Fatal("second wait lost")
 	}
 }

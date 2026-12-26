@@ -11,7 +11,14 @@ import (
 	"time"
 )
 
+// Only a digest of the reply is kept in the A2A index. Core owns the decision.
+type replyReceipt struct {
+	Digest   string
+	Accepted bool
+}
+
 type taskRecord struct {
+	Replies                                                     map[string]replyReceipt `json:",omitempty"`
 	ID, ContextID, SessionID, ExecutionID, MessageID, InputHash string
 	State, StatusText, OutputText                               string
 	StatusData                                                  map[string]any
@@ -68,7 +75,7 @@ func (s *Server) restoreTasks(ctx context.Context) error {
 			return fmt.Errorf("invalid A2A state %s", entry.Name())
 		}
 		task := &managedTask{
-			id: row.ID, contextID: row.ContextID, sessionID: row.SessionID,
+			id: row.ID, replies: row.Replies, contextID: row.ContextID, sessionID: row.SessionID,
 			executionID: row.ExecutionID, messageID: row.MessageID, inputHash: row.InputHash,
 			state: row.State, statusText: row.StatusText, outputText: row.OutputText,
 			statusData: row.StatusData, finishedAt: row.FinishedAt, changed: make(chan struct{}),
@@ -102,10 +109,14 @@ func (s *Server) saveTask(t *managedTask) error {
 		return nil
 	}
 	row := taskRecord{
-		ID: t.id, ContextID: t.contextID, SessionID: t.sessionID,
+		ID: t.id, Replies: t.replies, ContextID: t.contextID, SessionID: t.sessionID,
 		ExecutionID: t.executionID, MessageID: t.messageID, InputHash: t.inputHash,
 		State: t.state, StatusText: t.statusText, OutputText: t.outputText,
 		StatusData: t.statusData, FinishedAt: t.finishedAt,
+	}
+	// Reconstruct live decisions from Core, never from an old UI payload.
+	if !terminal(row.State) {
+		row.State, row.StatusText, row.StatusData = "TASK_STATE_WORKING", "", nil
 	}
 	encoded, err := json.Marshal(row)
 	if err != nil {

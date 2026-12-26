@@ -38,12 +38,13 @@ type Backend interface {
 }
 
 type coreBackend struct {
+	limit  core.PermissionMode
 	client *core.Core
 }
 
 // NewCoreBackend wraps *core.Core as an A2A Backend.
 func NewCoreBackend(client *core.Core) Backend {
-	return &coreBackend{client: client}
+	return &coreBackend{client: client, limit: client.PermissionMode()}
 }
 
 func (b *coreBackend) CreateSession(ctx context.Context, meta json.RawMessage) (core.Session, error) {
@@ -51,7 +52,31 @@ func (b *coreBackend) CreateSession(ctx context.Context, meta json.RawMessage) (
 }
 
 func (b *coreBackend) OpenSessionRuntime(ctx context.Context, sessionID string) (SessionRuntime, error) {
-	return b.client.OpenSessionRuntime(ctx, sessionID)
+	r, err := b.client.OpenSessionRuntime(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	return boundedRuntime{r, b.limit}, nil
+}
+
+// Keep the launch ceiling when a context is shared with another client.
+type boundedRuntime struct {
+	*core.SessionRuntime
+	limit core.PermissionMode
+}
+
+func (r boundedRuntime) SubmitTurn(ctx context.Context, req core.TurnRequest, mode core.SubmissionMode) (core.TurnSubmission, error) {
+	req.PermissionLimit = r.limit
+	return r.SessionRuntime.SubmitTurn(ctx, req, mode)
+}
+func (r boundedRuntime) Recover(ctx context.Context, opts ...core.ExecutionOptions) (core.TurnSubmission, error) {
+	return r.RecoverWithPermissionLimit(ctx, r.limit, opts...)
+}
+func (r boundedRuntime) ResolveApprovalDecision(ctx context.Context, id string, decision publictool.ApprovalDecision) error {
+	return r.ResolveApprovalWithPermissionLimit(ctx, id, decision, r.limit)
+}
+func (r boundedRuntime) CompleteExternalWait(ctx context.Context, id string, result core.ExternalWaitResult) error {
+	return r.CompleteExternalWaitWithPermissionLimit(ctx, id, result, r.limit)
 }
 
 func (b *coreBackend) GetSession(ctx context.Context, id string) (core.Session, error) {
@@ -67,6 +92,7 @@ type managedTask struct {
 	executionID     string
 	messageID       string
 	inputHash       string
+	replies         map[string]replyReceipt
 	state           string
 	runtime         SessionRuntime
 	pending         *core.PendingRequest
@@ -242,6 +268,9 @@ type incomingPart struct {
 	Data map[string]any `json:"data"`
 }
 
+// Continuations pair a unique messageId with the current status data.request_id.
+// Approval and recovery use data.decision. One question may use a text part;
+// multiple questions require data.answers keyed by question ID.
 type incomingMessage struct {
 	MessageID string         `json:"messageId"`
 	TaskID    string         `json:"taskId"`
@@ -310,7 +339,11 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, ctx context.Context, r
 			writeRPCError(w, req.ID, -32001, "task not found")
 			return
 		}
-		if err := s.resumeTaskInput(ctx, task, text, data); err != nil {
+		if sid := params.Message.effectiveContextID(); sid != "" && sid != task.contextID {
+			writeRPCError(w, req.ID, -32602, "wrong task context")
+			return
+		}
+		if err := s.resumeTaskInput(ctx, task, params.Message.MessageID, text, data); err != nil {
 			writeRPCError(w, req.ID, -32002, err.Error())
 			return
 		}

@@ -79,6 +79,9 @@ type Config struct {
 	// preserving durable approval continuations and session grants.
 	PermissionPolicy   publictool.PermissionPolicy
 	PermissionProvider profiles.Provider
+	// PermissionCeiling bounds every execution admitted or claimed by this host,
+	// including durable work recovered from another process.
+	PermissionCeiling PermissionMode
 	// ToolInterceptors wrap authorized tool executions inside Core's idempotency
 	// boundary.
 	ToolInterceptors []publictool.Interceptor
@@ -151,6 +154,7 @@ type runtimeSettings struct {
 }
 
 type Core struct {
+	permissionCeiling         PermissionMode
 	resources                 []SessionResources
 	tasks                     sessionRegistry
 	queue                     sessionQueue
@@ -311,10 +315,16 @@ func New(config Config) (_ *Core, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if config.PermissionCeiling != "" {
+		if _, ok := provider.Resolve(string(config.PermissionCeiling)); !ok {
+			return nil, errors.New("unsupported host permission ceiling")
+		}
+	}
 	registry.SetPermissionProvider(provider, config.PermissionProvider != nil)
 	permissionPolicy, _ := extensions.permission.Get()
 	c := &Core{
 		logger:                    logger,
+		permissionCeiling:         config.PermissionCeiling,
 		workspace:                 storageWorkspace,
 		workspaceIdentityResolver: config.WorkspaceIdentityResolver,
 		prepareWorkspaceRebind:    config.PrepareWorkspaceRebind,

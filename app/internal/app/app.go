@@ -220,7 +220,15 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 	var catalog *terminalCatalog
 	var connectionNotice string
 	if flags.A2AListen != "" {
-		client, err = newCoreWithDiagnostics(workspace, stderr, flags.NoSandbox)
+		if flags.PermissionMode == "" {
+			flags.PermissionMode = core.PermissionWorkspace
+		}
+		config, configErr := workspaceCoreConfig(workspace, stderr)
+		if configErr != nil {
+			return configErr
+		}
+		config.PermissionCeiling = flags.PermissionMode
+		client, err = startCore(config, findSandboxHelper(), flags.NoSandbox, stderr)
 	} else {
 		userStore, storeErr := settings.OpenUser()
 		if storeErr == nil {
@@ -290,11 +298,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		if err := validateA2AListen(flags.A2AListen, token); err != nil {
 			return err
 		}
-		mode := flags.PermissionMode
-		if mode == "" {
-			mode = core.PermissionWorkspace
-		}
-		if err := client.SetPermissionMode(mode); err != nil {
+		if err := client.SetPermissionMode(flags.PermissionMode); err != nil {
 			return err
 		}
 		fmt.Fprintf(stderr, "Lune A2A server listening on %s\n", flags.A2AListen)

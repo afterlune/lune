@@ -271,8 +271,8 @@ func TestSendMessageApprovalInputRequiredToCompleted(t *testing.T) {
 
 	code, resp2 := postRPC(t, srv, "token-ok", "SendMessage", map[string]any{
 		"message": map[string]any{
-			"taskId": taskID,
-			"parts":  []map[string]any{{"text": "approve"}},
+			"taskId":    taskID,
+			"messageId": "approve-42", "parts": []map[string]any{{"data": map[string]string{"decision": "allow_once", "request_id": "apr-42"}}},
 		},
 	})
 	if code != http.StatusOK {

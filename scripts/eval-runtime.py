@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 CASES = {
+    "internal/a2a": ["ExistingSessionPermissionCeiling","RepliesStayBoundToTheirWait","DurableTaskResumesQuestionAfterCoreRestart"],
     "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
     "extensions/commands": ["CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
                             "DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
