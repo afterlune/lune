@@ -48,7 +48,7 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) (mod
 	if trace.Mode != previous.Mode {
 		trace.Changes = append(trace.Changes, "permissions_changed")
 	}
-	samePrefix := true
+	samePrefix := !previous.Compacted
 	if trace.Provider != previous.Provider || trace.Model != previous.Model || trace.Protocol != previous.Protocol {
 		trace.Changes = append(trace.Changes, "model_changed")
 		samePrefix = false
@@ -67,8 +67,13 @@ func traceRequest(state State, request model.ModelRequest, id, mode string) (mod
 		trace.Changes = append(trace.Changes, "history_rebuilt")
 		samePrefix = false
 	}
-	if state.Execution.TokenBudget > 0 && samePrefix && len(trace.Changes) == 0 && previous.InputTokens > 0 && previous.Items >= 0 && previous.Items <= len(items) {
+	if state.Execution.TokenBudget > 0 && samePrefix && previous.InputTokens > 0 && previous.Items >= 0 && previous.Items <= len(items) {
 		trace.ReservationFloor = previous.InputTokens + modelruntime.AddedInputBudget(items[previous.Items:])
+		if len(trace.Changes) > 0 {
+			// Changes outside the history, such as a larger tool catalog,
+			// contribute additional cost even on the same history prefix.
+			trace.ReservationFloor = max(trace.ReservationFloor, modelruntime.EstimateInputTokens(request)+previous.InputOverhead)
+		}
 	}
 	return trace, samePrefix
 }

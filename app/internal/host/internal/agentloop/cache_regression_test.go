@@ -880,6 +880,17 @@ func TestBudgetUsesMeasuredPrefixAndRawSuffix(t *testing.T) {
 	if !ok || trace.ReservationFloor < 11287+int64(len("read_file{}result")) {
 		t.Fatal("ignored measured input or replayed call")
 	}
+	state.LastRequest.InputOverhead = 11000
+	r.Tools = []model.ResponseTool{model.FunctionTool{Name: "new", Description: strings.Repeat("introduced ", 800)}}
+	withTools, ok := traceRequest(state, r, "discover", "workspace")
+	if !ok || withTools.ReservationFloor < trace.ReservationFloor || withTools.ReservationFloor < modelruntime.EstimateInputTokens(r)+state.LastRequest.InputOverhead {
+		t.Fatal("discovery lost a measured reservation floor")
+	}
+	state.LastRequest.Compacted = true
+	if trace, ok = traceRequest(state, r, "rebuilt", "workspace"); ok || trace.ReservationFloor != 0 {
+		t.Fatal("retained pre-compaction charge")
+	}
+	state.LastRequest.Compacted = false
 	state.ModelContextKey = "changed"
 	if trace, ok = traceRequest(state, r, "next", "workspace"); ok || trace.ReservationFloor != 0 {
 		t.Fatal("stale budget pressure")
