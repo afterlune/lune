@@ -69,19 +69,23 @@ func runCLI(args []string) error {
 	case "cache":
 		flags := flag.NewFlagSet("cache", flag.ContinueOnError)
 		flags.Usage = func() {
-			fmt.Fprintln(flags.Output(), "usage: lune-tokenbench cache --db <workspace.db>")
+			fmt.Fprintln(flags.Output(), "usage: lune-tokenbench cache --db <workspace.db> [--requests]")
 			fmt.Fprintln(flags.Output(), "Show measured cache hits weighted by input tokens for unarchived root sessions.")
 			fmt.Fprintln(flags.Output(), "Windows count consecutive main requests from the start. Gaps, retries, auxiliary requests and model changes end the sample.")
 			fmt.Fprintln(flags.Output(), "Skipped counts apply to full sessions. Complete shorter windows still count.")
 			fmt.Fprintln(flags.Output(), "Phase totals cover the entire usage journal. Unknown cache counts are excluded from hit and miss. Common bytes compare serialized input items only.")
 			flags.PrintDefaults()
 		}
+		requests := flags.Bool("requests", false, "show anonymous per-attempt counters, prefix changes and timing in session order")
 		path := flags.String("db", "", "workspace database to open read-only")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if *path == "" || flags.NArg() != 0 {
-			return errors.New("usage: lune-tokenbench cache --db <workspace.db>")
+			return errors.New("usage: lune-tokenbench cache --db <workspace.db> [--requests]")
+		}
+		if *requests {
+			return reportRequests(context.Background(), *path, os.Stdout)
 		}
 		return reportCache(context.Background(), *path, os.Stdout)
 	case "compare":

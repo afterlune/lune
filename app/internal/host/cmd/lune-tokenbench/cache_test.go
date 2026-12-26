@@ -103,6 +103,10 @@ func TestCacheReportReadOnlyWeightedUsage(t *testing.T) {
 	account := cacheSample(1, 100, 50)
 	account.Requests[0].Provider = "chatgpt:private-account"
 	account.Requests[0].Model = "other"
+	account.Requests[0].RequestID = "private-request"
+	account.Requests[0].Prefix.Compared = true
+	account.Requests[0].Prefix.CommonBytes = 1357
+	account.Requests[0].Prefix.Changed = []string{"tools"}
 	mixed := cacheSample(2, 100, 0)
 	mixed.Requests[0].Model = ""
 	for id, s := range map[string]cacheSession{"a": first, "b": second, "c": account, "d": mixed, "archived": first, "child": first} {
@@ -132,6 +136,13 @@ func TestCacheReportReadOnlyWeightedUsage(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	var requests bytes.Buffer
+	if err := reportRequests(t.Context(), path, &requests); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(requests.String(), "1357") || !strings.Contains(requests.String(), "wire.tools") || strings.Contains(requests.String(), "private") || strings.Contains(requests.String(), "profile") {
+		t.Fatal("unsafe or incomplete request timeline")
 	}
 	before, err := os.ReadFile(path)
 	if err != nil {

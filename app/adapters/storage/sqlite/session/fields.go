@@ -57,7 +57,7 @@ func ReadUsage(ctx context.Context, path string, visit func(json.RawMessage) err
 	query := `SELECT json_object('usage_requests',
  (SELECT json_group_array(json(payload) ORDER BY seq) FROM usage_log WHERE session_id=sessions.id AND payload IS NOT NULL),
  'session_usage', json_extract(CAST(data AS TEXT),'$.session_usage'))
- FROM sessions WHERE ` + visibleSessionSQL
+ FROM sessions WHERE ` + visibleSessionSQL + " ORDER BY id"
 	rows, err := db.QueryContext(ctx, query, false)
 	if err != nil {
 		return err

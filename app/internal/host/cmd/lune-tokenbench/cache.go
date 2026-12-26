@@ -253,3 +253,52 @@ func reportCache(ctx context.Context, path string, out io.Writer) error {
 	}
 	return w.Flush()
 }
+
+// A diagnostic timeline uses local ordinals rather than session, account,
+// invocation or request IDs. Retain the original request numbers even at gaps.
+func reportRequests(ctx context.Context, path string, out io.Writer) error {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "session\trequest\tprovider\tmodel\tphase\tattempt\tfailed\tinput\thit\tmiss\tttft-ms\tms\tcommon-B\tsent-B\tchanges")
+	ordinal := 0
+	err := session.ReadUsage(ctx, path, func(raw json.RawMessage) error {
+		var s cacheSession
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return fmt.Errorf("decode session usage: %w", err)
+		}
+		ordinal++
+		for _, r := range s.Requests {
+			var input, hit, miss, ttft, common, sent any = "-", "-", "-", "-", "-", "-"
+			if r.Available && r.Usage.InputTokens > 0 {
+				input = r.Usage.InputTokens
+			}
+			if c, reason := measuredCache(r); reason == "" {
+				hit, miss = c.hit, c.input-c.hit
+			}
+			if r.Timing.TTFTMs != nil {
+				ttft = *r.Timing.TTFTMs
+			}
+			if r.Prefix.SentBytes > 0 {
+				sent = r.Prefix.SentBytes
+			}
+			if r.Prefix.Compared {
+				common = r.Prefix.CommonBytes
+			}
+			changes := slices.Clone(r.RequestChanges)
+			for _, field := range r.Prefix.Changed {
+				changes = append(changes, "wire."+field)
+			}
+			if r.Prefix.Limited {
+				changes = append(changes, "limited")
+			}
+			if r.Prefix.Continued {
+				changes = append(changes, "continued")
+			}
+			fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%d\t%t\t%v\t%v\t%v\t%v\t%d\t%v\t%v\t%s\n", ordinal, r.Request, displayProvider(r.Provider), r.Model, cachePhase(r), r.RequestAttempt, r.Failed, input, hit, miss, ttft, r.Timing.RequestDurationMs, common, sent, strings.Join(changes, ","))
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return w.Flush()
+}
