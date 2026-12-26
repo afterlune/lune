@@ -8,7 +8,7 @@ import type {
   UsageRecord,
   UsageTotals,
 } from './harness-types'
-import type { LiveContextOverride } from './usage-metrics'
+import { cachePercent, isLeadMainUsage, latestInputRecord, latestLeadUsageRecord, type LiveContextOverride } from './usage-metrics.ts'
 
 export type AgentStatus = 'idle' | 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled'
 
@@ -39,7 +39,7 @@ export interface AgentSnapshot {
   inputTokens: number
   outputTokens: number
   cachedTokens: number
-  cachePct: number
+  cachePct: number | null
   reasoningTokens: number
   totalTokens: number
   usedContext: number
@@ -75,13 +75,6 @@ function latestLinePreview(text: string): string {
     }
   }
   return ''
-}
-
-function isLeadRecord(agentId?: string, purpose?: string): boolean {
-  const agent = (agentId ?? '').trim()
-  if (agent !== '' && agent !== 'lead') return false
-  const p = (purpose ?? '').trim()
-  return p === '' || p === 'main'
 }
 
 export function parseSubagentHistory(timeline: TimelineEntry[]): HistoricalSubagentResult[] {
@@ -149,6 +142,7 @@ function accumulateRecordUsage(acc: UsageTotals, rec: UsageRecord): UsageTotals 
     reasoning: acc.reasoning + reasoning,
     total: acc.total + total,
     cached: acc.cached + cached,
+    cache_input: (acc.cache_input ?? 0) + (rec.usage?.input_tokens_details?.cache_reported ? input : 0),
   }
 }
 
@@ -176,15 +170,14 @@ export function deriveAgentSnapshots(params: {
 
   // Group usageRequests by agent_id
   const requestsByAgent = new Map<string, UsageRecord[]>()
+  const latestLeadInput = latestLeadUsageRecord(usageRequests)
   let latestLeadReq: UsageRecord | undefined
   for (const rec of usageRequests) {
     const key = (rec.agent_id ?? '').trim() || 'lead'
     const list = requestsByAgent.get(key)
     if (list) list.push(rec)
     else requestsByAgent.set(key, [rec])
-    if (isLeadRecord(rec.agent_id, rec.purpose)) {
-      latestLeadReq = rec
-    }
+    if (isLeadMainUsage(rec.agent_id, rec.purpose)) latestLeadReq = rec
   }
 
   // Lead metrics
@@ -194,7 +187,7 @@ export function deriveAgentSnapshots(params: {
   const leadCached = leadTotals?.cached ?? 0
   const leadReasoning = leadTotals?.reasoning ?? 0
   const leadTotal = leadTotals ? (leadTotals.total > 0 ? leadTotals.total : leadInput + leadOutput) : 0
-  const leadCachePct = leadInput > 0 ? Math.min(100, Math.round((leadCached / leadInput) * 100)) : 0
+  const leadCachePct = cachePercent(leadTotals)
   const leadModelProfile = runtime.task.modelProfile || session?.settings.modelProfile || models[0]?.profile || ''
   const leadContextWindow =
     latestLeadReq?.context_window ||
@@ -204,7 +197,7 @@ export function deriveAgentSnapshots(params: {
     0
   let leadUsedContext = 0
   if (liveContext?.afterTokens && liveContext.afterTokens > 0) leadUsedContext = liveContext.afterTokens
-  else if (latestLeadReq) leadUsedContext = (latestLeadReq.usage?.input_tokens ?? 0) > 0 ? (latestLeadReq.usage?.input_tokens ?? 0) : (latestLeadReq.estimated_input_tokens ?? 0)
+  else if (latestLeadInput) leadUsedContext = (latestLeadInput.usage?.input_tokens ?? 0) > 0 ? (latestLeadInput.usage?.input_tokens ?? 0) : (latestLeadInput.estimated_input_tokens ?? 0)
   else if (leadTotals && leadTotals.requests === 1 && leadTotals.input > 0) leadUsedContext = leadTotals.input
   const leadContextPct = leadContextWindow > 0 ? Math.min(100, Math.round((leadUsedContext / leadContextWindow) * 100)) : 0
 
@@ -285,7 +278,7 @@ export function deriveAgentSnapshots(params: {
       inputTokens: 0,
       outputTokens: 0,
       cachedTokens: 0,
-      cachePct: 0,
+      cachePct: null,
       reasoningTokens: 0,
       totalTokens: 0,
       usedContext: 0,
@@ -323,7 +316,7 @@ export function deriveAgentSnapshots(params: {
         inputTokens: 0,
         outputTokens: 0,
         cachedTokens: 0,
-        cachePct: 0,
+        cachePct: null,
         reasoningTokens: 0,
         totalTokens: 0,
         usedContext: 0,
@@ -365,6 +358,7 @@ export function deriveAgentSnapshots(params: {
     const resolved = resolveSubKey(key)
     const reqs = requestsByAgent.get(key) ?? []
     const lastReq = reqs.at(-1)
+    const lastInput = latestInputRecord(reqs)
     let totals = session?.agentUsage?.[key]
     if (!totals && reqs.length > 0) {
       totals = reqs.reduce(accumulateRecordUsage, emptyAgentUsage())
@@ -375,9 +369,9 @@ export function deriveAgentSnapshots(params: {
     const cachedTokens = totals?.cached ?? existing?.cachedTokens ?? 0
     const reasoningTokens = totals?.reasoning ?? existing?.reasoningTokens ?? 0
     const totalTokens = totals ? (totals.total > 0 ? totals.total : inputTokens + outputTokens) : (existing?.totalTokens ?? 0)
-    const cachePct = inputTokens > 0 ? Math.min(100, Math.round((cachedTokens / inputTokens) * 100)) : 0
-    const usedContext = lastReq
-      ? ((lastReq.usage?.input_tokens ?? 0) > 0 ? (lastReq.usage?.input_tokens ?? 0) : (lastReq.estimated_input_tokens ?? 0))
+    const cachePct = cachePercent(totals)
+    const usedContext = lastInput
+      ? ((lastInput.usage?.input_tokens ?? 0) > 0 ? (lastInput.usage?.input_tokens ?? 0) : (lastInput.estimated_input_tokens ?? 0))
       : (inputTokens > 0 && totals?.requests === 1 ? inputTokens : (totals?.estimated_input ?? existing?.usedContext ?? 0))
     const profile = existing?.modelProfile || lastReq?.model_profile
     const contextWindow =
@@ -440,13 +434,13 @@ export function deriveAgentSnapshots(params: {
       const directReqs = requestsByAgent.get(agent.id) ?? requestsByAgent.get(shortId) ?? []
       const totals = session?.agentUsage?.[agent.id] ?? session?.agentUsage?.[shortId]
       if (totals) {
-        const lastReq = directReqs.at(-1)
+        const lastReq = latestInputRecord(directReqs)
         agent.inputTokens = totals.input
         agent.outputTokens = totals.output
         agent.cachedTokens = totals.cached
         agent.reasoningTokens = totals.reasoning
         agent.totalTokens = totals.total > 0 ? totals.total : totals.input + totals.output
-        agent.cachePct = totals.input > 0 ? Math.min(100, Math.round((totals.cached / totals.input) * 100)) : 0
+        agent.cachePct = cachePercent(totals)
         if (lastReq) {
           agent.usedContext = (lastReq.usage?.input_tokens ?? 0) > 0 ? (lastReq.usage?.input_tokens ?? 0) : (lastReq.estimated_input_tokens ?? 0)
           agent.contextWindow = lastReq.context_window || agent.contextWindow || leadContextWindow

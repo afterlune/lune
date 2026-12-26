@@ -19,6 +19,7 @@ func TestFooterLiveTokenDiagnostics(t *testing.T) {
 	m.usage.estimatedInputTokens = 12400
 	m.usage.contextWindow = 200000
 	m.usage.totalInputTokens = 15000
+	m.usage.cacheInput = m.usage.totalInputTokens
 	m.usage.cachedTokens = 12750 // 85% cache
 	m.usage.totalOutputTokens = 9500
 	m.ensureAgentMetrics("lead").Speed.GenerationTPS = 48.5
@@ -68,6 +69,7 @@ func TestContextMetricsUseLatestPromptNotCumulative(t *testing.T) {
 	m.usage.lastInputTokens = 42000
 	m.usage.totalInputTokens = 794000
 	m.usage.totalOutputTokens = 12000
+	m.usage.cacheInput = m.usage.totalInputTokens
 	m.usage.cachedTokens = 754300 // ~95%
 	m.ensureAgentMetrics("lead").Speed.GenerationTPS = 20.4
 
@@ -284,5 +286,25 @@ func TestStreamingGenerationSpeedCalculation(t *testing.T) {
 	m.processRuntimeEventNoRefresh(stream)
 	if lead.Speed != summary || agentSpeedLabel(lead) != "240.0 tok/s" {
 		t.Fatal("stream overrode settled speed")
+	}
+}
+
+func TestCacheCoverageDistinguishesUnknownFromZero(t *testing.T) {
+	m := newTUIModel(nil, nil, "scope")
+	zero := core.Usage{InputTokens: 100, InputTokensDetails: core.TokenInputDetails{CacheReported: true}}
+	m.usage.addEventUsage(zero)
+	m.usage.applyLeadRequest(zero, 0, 10000, "one", 1, nil)
+	if !strings.Contains(formatContextAndTokenSummary(m, 200), "Cache: 0% session") || !strings.Contains(m.usage.lastCacheLabel(), "100 uncached") {
+		t.Fatal("reported zero is a cache miss")
+	}
+	unknown := core.Usage{InputTokens: 400}
+	m.usage.addEventUsage(unknown)
+	m.usage.applyLeadRequest(unknown, 0, 10000, "two", 1, nil)
+	if !strings.Contains(formatContextAndTokenSummary(m, 200), "Cache: — session") || m.usage.lastCacheLabel() != "unavailable" {
+		t.Fatal("absent counter became a measured miss")
+	}
+	m.usage.applyTotals(core.UsageTotals{Input: 500, CacheInput: 100})
+	if !strings.Contains(formatContextAndTokenSummary(m, 200), "Cache: — session") {
+		t.Fatal("restored mixed coverage")
 	}
 }

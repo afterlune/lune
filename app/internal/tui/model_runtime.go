@@ -129,6 +129,7 @@ func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 			stats.InputTokens = totals.Input
 			stats.OutputTokens = totals.Output
 			stats.CachedTokens = totals.Cached
+			stats.CacheInput = totals.CacheInput
 			stats.ReasoningTokens = totals.Reasoning
 		}
 	} else if m.usage.seededSessionUsage {
@@ -136,6 +137,7 @@ func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 		stats.InputTokens = saved.SessionUsage.Input
 		stats.OutputTokens = saved.SessionUsage.Output
 		stats.CachedTokens = saved.SessionUsage.Cached
+		stats.CacheInput = saved.SessionUsage.CacheInput
 		stats.ReasoningTokens = saved.SessionUsage.Reasoning
 	}
 
@@ -150,7 +152,7 @@ func (m *tuiModel) applyUsageSnapshot(saved core.Session) {
 		default:
 			window = last.ContextWindow
 		}
-		m.usage.applyLeadRequest(last.Usage.InputTokens, last.Usage.InputTokensDetails.CachedTokens,
+		m.usage.applyLeadRequest(last.Usage,
 			last.EstimatedInputTokens, window, last.RequestID, last.RequestAttempt, last.RequestChanges)
 		stats := m.ensureAgentMetrics("lead")
 		stats.ContextInputTokens = last.Usage.InputTokens

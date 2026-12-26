@@ -20,7 +20,7 @@ import {
   type MCPPromptResult, type MCPResource, type MCPResourceTemplate, type MCPServerStatus,
   type ModelOption, type ReviewContext, type RuntimeState, type SessionSummary, type TaskDiagnosisContext,
 } from './harness-types'
-import { deriveSessionUsageMetrics, formatTokenCount, type LiveContextOverride } from './usage-metrics'
+import { deriveSessionUsageMetrics, formatTokenCount, formatCachedInput, type LiveContextOverride } from './usage-metrics'
 
 function extractResponseInputText(input: unknown): string {
   if (input === null || input === undefined) return ''
@@ -1559,7 +1559,7 @@ function ContextInspector({
           )}
           <div className={kvRowCls}><span>{t('Input tokens')}</span><code title={metrics.input.toLocaleString()}>{formatTokenCount(metrics.input)}</code></div>
           <div className={kvRowCls}><span>{t('Output tokens')}</span><code title={metrics.output.toLocaleString()}>{formatTokenCount(metrics.output)}</code></div>
-          <div className={kvRowCls}><span>{t('Cached input')}</span><code title={metrics.cached.toLocaleString()}>{formatTokenCount(metrics.cached)} ({metrics.cachePct}%)</code></div>
+          <div className={kvRowCls}><span>{t('Cached input')}</span><code title={metrics.cachePct === null ? undefined : metrics.cached.toLocaleString()}>{formatCachedInput(metrics.cached, metrics.cachePct)}</code></div>
           {metrics.reasoning > 0 && <div className={kvRowCls}><span>{t('Reasoning tokens')}</span><code title={metrics.reasoning.toLocaleString()}>{formatTokenCount(metrics.reasoning)}</code></div>}
           <div className={kvRowCls}><span>{t('Total tokens')}</span><code title={metrics.total.toLocaleString()}>{formatTokenCount(metrics.total)}</code></div>
         </div>

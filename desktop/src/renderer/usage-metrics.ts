@@ -1,4 +1,4 @@
-import type { ModelOption, RuntimeEvent, RuntimeState, SessionSummary, UsageRecord } from './harness-types'
+import type { ModelOption, RuntimeEvent, RuntimeState, SessionSummary, UsageRecord, UsageTotals } from './harness-types'
 
 export function formatTokenCount(value: number | undefined | null): string {
   if (value === undefined || value === null || !Number.isFinite(value) || value <= 0) return '0'
@@ -12,6 +12,16 @@ export function formatTokenCount(value: number | undefined | null): string {
   return `${Number.isInteger(k) ? k.toFixed(0) : k.toFixed(1)}K`
 }
 
+export function cachePercent(totals: UsageTotals | undefined): number | null {
+  if (!totals || totals.input <= 0 || totals.cache_input !== totals.input ||
+    totals.cached < 0 || totals.cached > totals.input) return null
+  return Math.round((totals.cached / totals.input) * 100)
+}
+
+export function formatCachedInput(tokens: number, percent: number | null): string {
+  return percent === null ? '—' : `${formatTokenCount(tokens)} (${percent}%)`
+}
+
 export function isLeadMainUsage(agentId?: string, purpose?: string): boolean {
   const agent = (agentId ?? '').trim()
   if (agent !== '' && agent !== 'lead') return false
@@ -20,10 +30,15 @@ export function isLeadMainUsage(agentId?: string, purpose?: string): boolean {
 }
 
 export function latestLeadUsageRecord(records?: UsageRecord[]): UsageRecord | undefined {
+  return latestInputRecord(records, true)
+}
+
+export function latestInputRecord(records?: UsageRecord[], leadOnly = false): UsageRecord | undefined {
   if (!records) return undefined
   for (let i = records.length - 1; i >= 0; i--) {
     const record = records[i]
-    if (isLeadMainUsage(record.agent_id, record.purpose)) return record
+    if (leadOnly && !isLeadMainUsage(record.agent_id, record.purpose)) continue
+    if ((record.usage?.input_tokens ?? 0) > 0 || (record.estimated_input_tokens ?? 0) > 0) return record
   }
   return undefined
 }
@@ -33,13 +48,15 @@ function extractEventUsageNumbers(event: RuntimeEvent) {
   const input = u.input_tokens ?? u.input ?? 0
   const output = u.output_tokens ?? u.output ?? 0
   const cached = u.input_tokens_details?.cached_tokens ?? u.cached ?? 0
+  const cacheInput = u.input_tokens_details?.cache_reported && cached >= 0 && cached <= input
+    ? input : (u.cache_input ?? 0)
   const cacheCreation = (u.input_tokens_details?.cache_creation_tokens ?? u.cache_creation ?? 0) +
     (u.input_tokens_details?.cache_write_tokens ?? u.cache_write ?? 0)
   const reasoning = u.output_tokens_details?.reasoning_tokens ?? u.reasoning ?? 0
   const rawTotal = u.total_tokens ?? u.total ?? 0
   const total = rawTotal > 0 ? rawTotal : input + output
   const estimatedInput = input > 0 ? 0 : Math.max(0, event.estimatedInputTokens ?? 0)
-  return { input, output, cached, cacheCreation, reasoning, total, estimatedInput, available: input > 0 || output > 0 || total > 0 }
+  return { input, output, cached, cacheInput, cacheCreation, reasoning, total, estimatedInput, available: input > 0 || output > 0 || total > 0 }
 }
 
 function usageKey(execution: string | undefined, id: string, attempt?: number, agent?: string, purpose?: string) {
@@ -81,6 +98,7 @@ export function applyUsageEvent(session: SessionSummary, event: RuntimeEvent): S
     reasoning: cur.reasoning + nums.reasoning,
     total: (cur.total || (cur.input + cur.output)) + nums.total,
     cached: cur.cached + nums.cached,
+    cache_input: (cur.cache_input ?? 0) + nums.cacheInput,
     cache_creation: (cur.cache_creation ?? 0) + nums.cacheCreation,
   }
   const agentKey = (event.agentId || '').trim() || 'lead'
@@ -106,6 +124,7 @@ export function applyUsageEvent(session: SessionSummary, event: RuntimeEvent): S
       reasoning: prevAgent.reasoning + nums.reasoning,
       total: (prevAgent.total || (prevAgent.input + prevAgent.output)) + nums.total,
       cached: prevAgent.cached + nums.cached,
+      cache_input: (prevAgent.cache_input ?? 0) + nums.cacheInput,
       cache_creation: (prevAgent.cache_creation ?? 0) + nums.cacheCreation,
     },
   }
@@ -120,6 +139,7 @@ export function applyUsageEvent(session: SessionSummary, event: RuntimeEvent): S
       input_tokens: nums.input,
       input_tokens_details: {
         cached_tokens: nums.cached,
+        cache_reported: nums.cacheInput > 0,
         ...(nums.cacheCreation > 0 ? { cache_creation_tokens: nums.cacheCreation } : {}),
       },
       output_tokens: nums.output,
@@ -148,7 +168,7 @@ export interface SessionUsageMetrics {
   input: number
   output: number
   cached: number
-  cachePct: number
+  cachePct: number | null
   reasoning: number
   total: number
   usedContext: number
@@ -170,7 +190,7 @@ export function deriveSessionUsageMetrics(params: {
   const cached = usage?.cached ?? 0
   const reasoning = usage?.reasoning ?? 0
   const total = usage ? (usage.total > 0 ? usage.total : input + output) : 0
-  const cachePct = input > 0 ? Math.min(100, Math.round((cached / input) * 100)) : 0
+  const cachePct = cachePercent(usage)
   const latestLead = latestLeadUsageRecord(session?.usageRequests)
   const leadInput = latestLead
     ? ((latestLead.usage?.input_tokens ?? 0) > 0 ? (latestLead.usage?.input_tokens ?? 0) : (latestLead.estimated_input_tokens ?? 0))

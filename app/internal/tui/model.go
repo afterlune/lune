@@ -225,7 +225,7 @@ func (m *tuiModel) loadTimeline(saved core.Session, timeline []core.TimelineEntr
 		if !contextWindowConfigured {
 			window = last.ContextWindow
 		}
-		m.usage.applyLeadRequest(last.Usage.InputTokens, last.Usage.InputTokensDetails.CachedTokens,
+		m.usage.applyLeadRequest(last.Usage,
 			last.EstimatedInputTokens, window, last.RequestID, last.RequestAttempt, last.RequestChanges)
 	} else if m.client != nil && len(saved.History) > 0 {
 		m.usage.estimatedInputTokens, _ = m.client.EstimateSessionContext(saved, m.activeProfile())

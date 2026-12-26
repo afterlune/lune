@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import type { AgentSnapshot } from './agent-state'
 import { MarkdownContent } from './markdown'
 import { bannerError, btnPlain, cn, subtleCard } from './ui'
-import { formatTokenCount } from './usage-metrics'
+import { formatCachedInput, formatTokenCount } from './usage-metrics'
 
 function speedLabel(agent: AgentSnapshot): string {
   const rate = agent.tokensPerSecond
@@ -130,7 +130,7 @@ export function AgentInspector({
             )}
             <div className={kvRowCls}><span>{t('Input tokens')}</span><code>{formatTokenCount(selected.inputTokens)}</code></div>
             <div className={kvRowCls}><span>{t('Output tokens')}</span><code>{formatTokenCount(selected.outputTokens)}</code></div>
-            <div className={kvRowCls}><span>{t('Cached input')}</span><code>{formatTokenCount(selected.cachedTokens)} ({selected.cachePct}%)</code></div>
+            <div className={kvRowCls}><span>{t('Cached input')}</span><code>{formatCachedInput(selected.cachedTokens, selected.cachePct)}</code></div>
             {selected.reasoningTokens > 0 && (
               <div className={kvRowCls}><span>{t('Reasoning tokens')}</span><code>{formatTokenCount(selected.reasoningTokens)}</code></div>
             )}
@@ -255,7 +255,7 @@ export function AgentInspector({
                   {agent.contextWindow > 0 && (
                     <span>ctx {formatTokenCount(agent.usedContext)}/{formatTokenCount(agent.contextWindow)} ({agent.contextPct}%)</span>
                   )}
-                  {agent.inputTokens > 0 && <span>{t('Cache')} {agent.cachePct}%</span>}
+                  {agent.inputTokens > 0 && <span>{t('Cache')} {agent.cachePct === null ? '—' : `${agent.cachePct}%`}</span>}
                   {agent.totalTokens > 0 && <span>{t('Total')} {formatTokenCount(agent.totalTokens)}</span>}
                   {agent.toolCount > 0 && <span>{agent.toolCount} {t('tools')}</span>}
                   <span>{speedLabel(agent)}</span>

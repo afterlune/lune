@@ -1,7 +1,7 @@
 package tui
 
 import (
-	"math"
+	"fmt"
 	"time"
 
 	core "github.com/afterlune/lune/app/internal/host"
@@ -16,6 +16,7 @@ type sessionUsage struct {
 	totalInputTokens   int64
 	totalOutputTokens  int64
 	cachedTokens       int64
+	cacheInput         int64
 	reasoningTokens    int64
 	seededSessionUsage bool
 
@@ -23,6 +24,7 @@ type sessionUsage struct {
 	contextWindow        int64
 	lastInputTokens      int64
 	lastCachedTokens     int64
+	lastCacheReported    bool
 	lastRequestID        string
 	lastRequestAttempt   int
 	lastRequestChanges   []string
@@ -44,25 +46,27 @@ func (u *sessionUsage) applyTotals(usage core.UsageTotals) {
 	u.totalInputTokens = usage.Input
 	u.totalOutputTokens = usage.Output
 	u.cachedTokens = usage.Cached
+	u.cacheInput = usage.CacheInput
 	u.reasoningTokens = usage.Reasoning
 	u.seededSessionUsage = usage.Input > 0 || usage.Output > 0 || usage.Cached > 0 || usage.Reasoning > 0
 }
 
 // clearLastRequest drops the measured numbers of the previous main-agent request.
 func (u *sessionUsage) clearLastRequest() {
-	u.lastInputTokens, u.lastCachedTokens = 0, 0
+	u.lastInputTokens, u.lastCachedTokens, u.lastCacheReported = 0, 0, false
 	u.lastRequestID, u.lastRequestAttempt, u.lastRequestChanges = "", 0, nil
 	u.estimatedInputTokens = 0
 }
 
 // applyLeadRequest records one authoritative main-agent request. A zero window
 // keeps the current budget, mirroring Core's optional ContextWindow field.
-func (u *sessionUsage) applyLeadRequest(input, cached, estimated, window int64, requestID string, attempt int, changes []string) {
+func (u *sessionUsage) applyLeadRequest(usage core.Usage, estimated, window int64, requestID string, attempt int, changes []string) {
 	if window > 0 {
 		u.contextWindow = window
 	}
-	u.lastInputTokens = input
-	u.lastCachedTokens = cached
+	u.lastInputTokens = usage.InputTokens
+	u.lastCachedTokens = usage.InputTokensDetails.CachedTokens
+	u.lastCacheReported = usage.CacheInput() > 0 || u.lastCachedTokens > 0
 	u.lastRequestID, u.lastRequestAttempt = requestID, attempt
 	u.lastRequestChanges = append([]string(nil), changes...)
 	u.estimatedInputTokens = estimated
@@ -73,6 +77,7 @@ func (u *sessionUsage) addEventUsage(usage core.Usage) {
 	u.totalInputTokens += usage.InputTokens
 	u.totalOutputTokens += usage.OutputTokens
 	u.cachedTokens += usage.InputTokensDetails.CachedTokens
+	u.cacheInput += usage.CacheInput()
 	u.reasoningTokens += usage.OutputTokensDetails.ReasoningTokens
 }
 
@@ -88,7 +93,7 @@ func (u *sessionUsage) finishCompaction(afterTokens int64) {
 	u.compacting = false
 	if afterTokens > 0 {
 		u.estimatedInputTokens = afterTokens
-		u.lastInputTokens, u.lastCachedTokens = 0, 0
+		u.lastInputTokens, u.lastCachedTokens, u.lastCacheReported = 0, 0, false
 	}
 }
 
@@ -107,16 +112,29 @@ func (u *sessionUsage) resetCompaction() {
 // input of the request that the compaction replaced.
 func (u *sessionUsage) applyCompactResult(afterTokens int64) {
 	u.compacting = false
-	u.lastInputTokens, u.lastCachedTokens = 0, 0
+	u.lastInputTokens, u.lastCachedTokens, u.lastCacheReported = 0, 0, false
 	u.estimatedInputTokens = afterTokens
 }
 
-// cachePercent is the weighted cache rate of every request in this session.
-func (u *sessionUsage) cachePercent() float64 {
-	if u.totalInputTokens <= 0 {
-		return 0
+func cacheRate(input, covered, cached int64) string {
+	if input <= 0 || covered != input || cached < 0 || cached > input {
+		return "—"
 	}
-	return math.Min(100, float64(u.cachedTokens)/float64(u.totalInputTokens)*100)
+	return fmt.Sprintf("%.0f%%", float64(cached)*100/float64(input))
+}
+
+func (u *sessionUsage) lastCacheLabel() string {
+	if !u.lastCacheReported && u.lastCachedTokens == 0 {
+		return "unavailable"
+	}
+	return formatPromptCacheBreakdown(u.lastInputTokens, u.lastCachedTokens)
+}
+
+func (u *sessionUsage) cachedLabel() string {
+	if u.totalInputTokens != u.cacheInput {
+		return "—"
+	}
+	return formatTokens(u.cachedTokens)
 }
 
 // totalTokens counts everything the session has billed so far.

@@ -90,6 +90,7 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 		stats.EstimatedInputTokens = totals.EstimatedInput
 		stats.OutputTokens = totals.Output
 		stats.CachedTokens = totals.Cached
+		stats.CacheInput = totals.CacheInput
 		stats.ReasoningTokens = totals.Reasoning
 	}
 	if len(saved.AgentUsage) == 0 && (saved.SessionUsage.Input > 0 || saved.SessionUsage.Output > 0) {
@@ -97,6 +98,7 @@ func (m *tuiModel) seedAgentMetrics(saved core.Session) {
 		stats.InputTokens = saved.SessionUsage.Input
 		stats.OutputTokens = saved.SessionUsage.Output
 		stats.CachedTokens = saved.SessionUsage.Cached
+		stats.CacheInput = saved.SessionUsage.CacheInput
 		stats.ReasoningTokens = saved.SessionUsage.Reasoning
 	}
 	for _, record := range saved.UsageRequests {
@@ -210,14 +212,17 @@ func (m *tuiModel) recordAgentUsage(event core.Event, current bool) {
 	stats.InputTokens += event.Usage.InputTokens
 	stats.OutputTokens += event.Usage.OutputTokens
 	stats.CachedTokens += event.Usage.InputTokensDetails.CachedTokens
+	stats.CacheInput += event.Usage.CacheInput()
 	stats.ReasoningTokens += event.Usage.OutputTokensDetails.ReasoningTokens
 	if !current {
 		return
 	}
-	stats.EstimatedInputTokens = event.EstimatedInputTokens
-	stats.ContextInputTokens = event.Usage.InputTokens
-	if stats.ContextInputTokens <= 0 {
-		stats.ContextInputTokens = event.EstimatedInputTokens
+	if event.Usage.InputTokens > 0 || event.EstimatedInputTokens > 0 {
+		stats.EstimatedInputTokens = event.EstimatedInputTokens
+		stats.ContextInputTokens = event.Usage.InputTokens
+		if stats.ContextInputTokens <= 0 {
+			stats.ContextInputTokens = event.EstimatedInputTokens
+		}
 	}
 	m.applyAgentModelContext(stats, event.ModelProfile, event.ContextWindow)
 	if event.Provider != "" {
@@ -503,15 +508,11 @@ func agentContextLabel(stats *agentRuntimeMetrics) string {
 }
 
 func agentCachePercentLabel(stats *agentRuntimeMetrics) string {
-	if stats.InputTokens <= 0 {
-		return "—"
-	}
-	pct := float64(stats.CachedTokens) / float64(stats.InputTokens) * 100
-	return fmt.Sprintf("%.0f%%", pct)
+	return cacheRate(stats.InputTokens, stats.CacheInput, stats.CachedTokens)
 }
 
 func agentCacheLabel(stats *agentRuntimeMetrics) string {
-	if stats.InputTokens <= 0 {
+	if stats.InputTokens <= 0 || stats.CacheInput != stats.InputTokens {
 		return "unknown"
 	}
 	pct := float64(stats.CachedTokens) / float64(stats.InputTokens) * 100

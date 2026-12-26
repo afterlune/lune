@@ -83,11 +83,11 @@ func (m *tuiModel) renderStatusTable() string {
 		lines = append(lines, "Compaction:      in progress…")
 	}
 	if m.usage.lastInputTokens > 0 {
-		lines = append(lines, "Last Prompt Cache: "+formatPromptCacheBreakdown(m.usage.lastInputTokens, m.usage.lastCachedTokens))
+		lines = append(lines, "Last Prompt Cache: "+m.usage.lastCacheLabel())
 	}
 	if m.usage.totalInputTokens > 0 || m.usage.totalOutputTokens > 0 {
 		lines = append(lines, fmt.Sprintf("Total Tokens:   in: %s (cached: %s) · out: %s (reasoning: %s)",
-			formatTokens(m.usage.totalInputTokens), formatTokens(m.usage.cachedTokens),
+			formatTokens(m.usage.totalInputTokens), m.usage.cachedLabel(),
 			formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens)))
 	}
 
@@ -232,10 +232,10 @@ func (m *tuiModel) renderContextDiagnostics() string {
 		lines = append(lines, "- Auto-compaction: "+label)
 	}
 	lines = append(lines, fmt.Sprintf("- Session Cumulative Tokens: in: %s (cached: %s) · out: %s (reasoning: %s)",
-		formatTokens(m.usage.totalInputTokens), formatTokens(m.usage.cachedTokens),
+		formatTokens(m.usage.totalInputTokens), m.usage.cachedLabel(),
 		formatTokens(m.usage.totalOutputTokens), formatTokens(m.usage.reasoningTokens)))
 	if m.usage.lastInputTokens > 0 {
-		lines = append(lines, "- Last prompt cache: "+formatPromptCacheBreakdown(m.usage.lastInputTokens, m.usage.lastCachedTokens))
+		lines = append(lines, "- Last prompt cache: "+m.usage.lastCacheLabel())
 		if m.usage.lastRequestID != "" {
 			lines = append(lines, fmt.Sprintf("- Last main request: %s (attempt %d, input %s)", m.usage.lastRequestID, m.usage.lastRequestAttempt, formatTokens(m.usage.lastInputTokens)))
 			changes := strings.Join(m.usage.lastRequestChanges, ", ")

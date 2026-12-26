@@ -54,6 +54,7 @@ export interface UsageTotals {
   reasoning: number
   total: number
   cached: number
+  cache_input?: number
   cache_creation?: number
   cache_write?: number
 }
@@ -62,6 +63,7 @@ export interface ModelUsage {
   input_tokens?: number
   input_tokens_details?: {
     cached_tokens?: number
+    cache_reported?: boolean
     cache_creation_tokens?: number
     cache_write_tokens?: number
   }

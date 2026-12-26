@@ -23,7 +23,7 @@ func isLeadMainUsage(agentID string, purpose core.UsagePurpose) bool {
 func latestLeadUsageRecord(records []core.UsageRecord) (core.UsageRecord, bool) {
 	for i := len(records) - 1; i >= 0; i-- {
 		record := records[i]
-		if isLeadMainUsage(record.AgentID, record.Purpose) {
+		if (record.Usage.InputTokens > 0 || record.EstimatedInputTokens > 0) && isLeadMainUsage(record.AgentID, record.Purpose) {
 			return record, true
 		}
 	}

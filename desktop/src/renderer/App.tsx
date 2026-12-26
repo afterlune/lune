@@ -14,7 +14,7 @@ import {
   sessionDefaultsScopeKey,
 } from './session-defaults'
 import {
-  applyUsageEvent, deriveSessionUsageMetrics, formatTokenCount, isLeadMainUsage,
+  applyUsageEvent, deriveSessionUsageMetrics, formatTokenCount, formatCachedInput, isLeadMainUsage,
   mergeAppliedUsageKeys, usageEventDedupKey, type LiveContextOverride,
 } from './usage-metrics'
 import { useTranslation } from 'react-i18next'
@@ -2875,7 +2875,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           `**Session** \`${activeSessionId}\``,
           `- **Model**: \`${selectedModel || '-'}\` (${activeSession?.settings.reasoningEffort || 'default'})`,
           `- **Task**: \`${runtime.task.status}\` · **Queued**: ${runtime.queue.length}`,
-          m.hasUsage ? `- **Tokens**: ${formatTokenCount(m.input)} in / ${formatTokenCount(m.output)} out · ${formatTokenCount(m.cached)} cached (${m.cachePct}%) · ${formatTokenCount(m.total)} total` : '',
+          m.hasUsage ? `- **Tokens**: ${formatTokenCount(m.input)} in / ${formatTokenCount(m.output)} out · cached ${formatCachedInput(m.cached, m.cachePct)} · ${formatTokenCount(m.total)} total` : '',
           m.hasUsage && m.contextWindow > 0 ? `- **Context**: ${formatTokenCount(m.usedContext)} / ${formatTokenCount(m.contextWindow)} (${m.contextPct}%)` : '',
         ].filter(Boolean).join('\n'))
         return
@@ -4593,12 +4593,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             <button
               type="button"
               className="telemetry-chip inline-flex min-h-[22px] cursor-pointer items-center gap-1.5 rounded-[8px] border-0 bg-transparent px-2 py-0.5 font-mono text-[11.5px] tabular-nums text-ink-muted transition-[background,color] duration-120 hover:bg-hover hover:text-ink"
-              title={`${t('input')} ${usageMetrics.input.toLocaleString()} · ${t('output')} ${usageMetrics.output.toLocaleString()} · ${t('Cache')} ${usageMetrics.cached.toLocaleString()} · ${t('Total')} ${usageMetrics.total.toLocaleString()} · ${t('Context usage')} ${usageMetrics.usedContext.toLocaleString()} / ${usageMetrics.contextWindow.toLocaleString()}`}
+              title={`${t('input')} ${usageMetrics.input.toLocaleString()} · ${t('output')} ${usageMetrics.output.toLocaleString()} · ${t('Cache')} ${usageMetrics.cachePct === null ? '—' : usageMetrics.cached.toLocaleString()} · ${t('Total')} ${usageMetrics.total.toLocaleString()} · ${t('Context usage')} ${usageMetrics.usedContext.toLocaleString()} / ${usageMetrics.contextWindow.toLocaleString()}`}
               onClick={() => openHarnessTab('context')}
             >
               <span>
                 {t('In')} {formatTokenCount(usageMetrics.input)} · {t('Out')} {formatTokenCount(usageMetrics.output)}
-                {' · '}{t('Cache')} {formatTokenCount(usageMetrics.cached)} ({usageMetrics.cachePct}%)
+                {' · '}{t('Cache')} {formatCachedInput(usageMetrics.cached, usageMetrics.cachePct)}
                 {' · '}{t('Total')} {formatTokenCount(usageMetrics.total)}
                 {usageMetrics.compacting
                   ? ` · ${t('Context usage')} ${t('Compacting')}…`

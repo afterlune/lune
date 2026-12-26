@@ -567,6 +567,7 @@ func TestStatusTableUsageFormatting(t *testing.T) {
 	m.usage.contextWindow = 128000
 	m.usage.estimatedInputTokens = 4200
 	m.usage.totalInputTokens = 12450
+	m.usage.cacheInput = 12450
 	m.usage.cachedTokens = 8192
 	m.usage.totalOutputTokens = 3210
 	m.usage.reasoningTokens = 512

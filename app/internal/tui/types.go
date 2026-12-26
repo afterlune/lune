@@ -115,6 +115,7 @@ type agentRuntimeMetrics struct {
 	EstimatedInputTokens int64
 	OutputTokens         int64
 	CachedTokens         int64
+	CacheInput           int64
 	ReasoningTokens      int64
 	ToolCount            int
 	ContextInputTokens   int64

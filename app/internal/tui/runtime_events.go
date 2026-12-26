@@ -730,8 +730,8 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 				m.recordAgentUsage(event, current)
 			}
 		}
-		if current && isLeadMainUsage(event.AgentID, event.UsagePurpose) {
-			m.usage.applyLeadRequest(event.Usage.InputTokens, event.Usage.InputTokensDetails.CachedTokens,
+		if current && (event.Usage.InputTokens > 0 || event.EstimatedInputTokens > 0) && isLeadMainUsage(event.AgentID, event.UsagePurpose) {
+			m.usage.applyLeadRequest(event.Usage,
 				event.EstimatedInputTokens, event.ContextWindow, event.RequestID, event.RequestAttempt, event.RequestChanges)
 		}
 

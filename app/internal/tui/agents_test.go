@@ -22,7 +22,7 @@ func TestAgentMetricsTrackPerAgentUsageAndStreamSpeed(t *testing.T) {
 	}, true)
 	m.recordAgentUsage(core.Event{
 		AgentID: "lead/researcher", ContextWindow: 64000, ModelProfile: "review",
-		Usage: core.Usage{InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CachedTokens: 250}, OutputTokens: 80, TotalTokens: 1080},
+		Usage: core.Usage{InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CacheReported: true, CachedTokens: 250}, OutputTokens: 80, TotalTokens: 1080},
 	}, true)
 	stats := m.agentMetric("lead/researcher")
 	m.recordAgentStream(core.Event{
@@ -63,7 +63,7 @@ func TestWorkerUsageDoesNotOverwriteMainSpeedAndAgentsPanelIsInteractive(t *test
 	m.processRuntimeEventNoRefresh(core.Event{
 		Kind: core.EventUsage, AgentID: "lead/worker", UsagePurpose: core.UsagePurpose("subagent"),
 		ContextWindow: 128000,
-		Usage:         core.Usage{InputTokens: 900, InputTokensDetails: core.TokenInputDetails{CachedTokens: 300}, OutputTokens: 100, TotalTokens: 1000},
+		Usage:         core.Usage{InputTokens: 900, InputTokensDetails: core.TokenInputDetails{CacheReported: true, CachedTokens: 300}, OutputTokens: 100, TotalTokens: 1000},
 	})
 	if m.agentMetrics["lead"].Speed.GenerationTPS != 42 {
 		t.Fatalf("worker usage replaced main speed: got %v", m.agentMetrics["lead"].Speed.GenerationTPS)
@@ -407,7 +407,7 @@ func TestSubagentTrackingAndCommands(t *testing.T) {
 
 	// 4. /agents opens the interactive list with the main agent and worker.
 	m.recordAgentUsage(core.Event{AgentID: "researcher-1", ContextWindow: 64000, Usage: core.Usage{
-		InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CachedTokens: 400}, OutputTokens: 200, TotalTokens: 1200,
+		InputTokens: 1000, InputTokensDetails: core.TokenInputDetails{CacheReported: true, CachedTokens: 400}, OutputTokens: 200, TotalTokens: 1200,
 	}}, true)
 	_, _ = m.handleAgentsCommand([]string{"/agents"})
 	if !m.modals.agents.open {

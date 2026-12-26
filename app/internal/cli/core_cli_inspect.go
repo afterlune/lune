@@ -159,7 +159,7 @@ func handleCoreCLIStatus(client cliCore, sessionID, sessionTitle string, planMod
 	fmt.Fprintf(stdout, "Permissions: %s (Plan mode: %v)\n", mode, planMode)
 	if saved, err := client.GetSession(ctx, sessionID); err == nil {
 		usage := saved.SessionUsage
-		fmt.Fprintf(stdout, "Session tokens: %d input (%d cached), %d output; %d model requests\n", usage.Input, usage.Cached, usage.Output, usage.Requests)
+		fmt.Fprintf(stdout, "Session tokens: %d input (%s cached), %d output; %d model requests\n", usage.Input, cacheCountLabel(usage), usage.Output, usage.Requests)
 	}
 }
 
@@ -338,6 +338,8 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 			if input == 0 && last.EstimatedInputTokens > 0 {
 				input = last.EstimatedInputTokens
 				fmt.Fprintf(stdout, "  Last prompt: %s input tokens (estimated)\n", compactCLITokens(input))
+			} else if last.Usage.CacheInput() == 0 && last.Usage.InputTokensDetails.CachedTokens == 0 {
+				fmt.Fprintf(stdout, "  Last prompt: %s input tokens (cache unavailable)\n", compactCLITokens(input))
 			} else {
 				cached, missed, hitRate := promptCacheBreakdown(input, last.Usage.InputTokensDetails.CachedTokens)
 				fmt.Fprintf(stdout, "  Last prompt: %s input tokens (%s cached, %s uncached; %.1f%% hit)\n",
@@ -346,7 +348,7 @@ func handleCoreCLIContext(client cliCore, sessionID, sessionTitle string, planMo
 		}
 		fmt.Fprintln(stdout, "")
 		fmt.Fprintln(stdout, "Token Usage:")
-		fmt.Fprintf(stdout, "  Input:       %d (cached: %d)\n", s.SessionUsage.Input, s.SessionUsage.Cached)
+		fmt.Fprintf(stdout, "  Input:       %d (cached: %s)\n", s.SessionUsage.Input, cacheCountLabel(s.SessionUsage))
 		fmt.Fprintf(stdout, "  Output:      %d (reasoning: %d)\n", s.SessionUsage.Output, s.SessionUsage.Reasoning)
 	}
 }
@@ -371,13 +373,20 @@ func configuredContextWindow(client cliCore, saved core.Session, model string) i
 func latestMainUsage(saved core.Session) (core.UsageRecord, bool) {
 	for i := len(saved.UsageRequests) - 1; i >= 0; i-- {
 		request := saved.UsageRequests[i]
-		if request.Purpose == "" || request.Purpose == core.UsagePurposeMain {
+		if (request.Usage.InputTokens > 0 || request.EstimatedInputTokens > 0) && (request.Purpose == "" || request.Purpose == core.UsagePurposeMain) {
 			if request.AgentID == "" || request.AgentID == "lead" {
 				return request, true
 			}
 		}
 	}
 	return core.UsageRecord{}, false
+}
+
+func cacheCountLabel(usage core.UsageTotals) string {
+	if usage.CacheInput != usage.Input {
+		return "unknown"
+	}
+	return fmt.Sprint(usage.Cached)
 }
 
 func promptCacheBreakdown(inputTokens, cachedTokens int64) (int64, int64, float64) {
@@ -468,8 +477,8 @@ func handleCoreCLIAgents(client cliCore, runtime cliRuntime, sessionID, line str
 		fmt.Fprintf(stdout, "Agent [%s]:\n", targetAgent)
 		fmt.Fprintf(stdout, "  Role:      worker\n")
 		fmt.Fprintf(stdout, "  Requests:  %d\n", usage.Requests)
-		fmt.Fprintf(stdout, "  Tokens:    %d in (%d cached), %d out (%d reasoning)\n",
-			usage.Input, usage.Cached, usage.Output, usage.Reasoning)
+		fmt.Fprintf(stdout, "  Tokens:    %d in (%s cached), %d out (%d reasoning)\n",
+			usage.Input, cacheCountLabel(usage), usage.Output, usage.Reasoning)
 		return
 	}
 

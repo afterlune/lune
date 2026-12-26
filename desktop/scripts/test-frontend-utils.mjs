@@ -9,7 +9,7 @@ import { providerOriginsDiffer } from '../src/shared/provider-origin.ts'
 import {
   applyUsageEvent,
   deriveSessionUsageMetrics,
-  formatTokenCount,
+  formatTokenCount, formatCachedInput,
   mergeAppliedUsageKeys,
 } from '../src/renderer/usage-metrics.ts'
 import {
@@ -83,6 +83,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
       reasoning: 0,
       total: 104_000,
       cached: 50_000,
+      cache_input: 100_000,
     },
     usageRequests: [
       {
@@ -121,7 +122,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
     usagePurpose: 'subagent',
     usage: {
       input_tokens: 90_000,
-      input_tokens_details: { cached_tokens: 80_000 },
+      input_tokens_details: { cache_reported: true, cached_tokens: 80_000 },
       output_tokens: 1_000,
       total_tokens: 91_000,
     },
@@ -144,7 +145,7 @@ test('applyUsageEvent + deriveSessionUsageMetrics tracks totals, subagents, lead
     model: 'alpha-v1',
     usage: {
       input_tokens: 82_000,
-      input_tokens_details: { cached_tokens: 60_000 },
+      input_tokens_details: { cache_reported: true, cached_tokens: 60_000 },
       output_tokens: 2_000,
       total_tokens: 84_000,
     },
@@ -261,7 +262,7 @@ test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical su
         purpose: 'main',
         model_profile: 'pro',
         context_window: 200_000,
-        usage: { input_tokens: 10_000, input_tokens_details: { cached_tokens: 5_000 }, output_tokens: 500, total_tokens: 10_500 },
+        usage: { input_tokens: 10_000, input_tokens_details: { cache_reported: true, cached_tokens: 5_000 }, output_tokens: 500, total_tokens: 10_500 },
       },
     ],
   }
@@ -274,7 +275,7 @@ test('parseSubagentHistory & deriveAgentSnapshots aggregate live + historical su
     usagePurpose: 'subagent',
     modelProfile: 'flash',
     contextWindow: 128_000,
-    usage: { input_tokens: 32_000, input_tokens_details: { cached_tokens: 16_000 }, output_tokens: 1_200, total_tokens: 33_200 },
+    usage: { input_tokens: 32_000, input_tokens_details: { cache_reported: true, cached_tokens: 16_000 }, output_tokens: 1_200, total_tokens: 33_200 },
   })
 
   const snaps = deriveAgentSnapshots({
@@ -821,4 +822,21 @@ test('draft ownership survives reconnects but not session deletion', () => {
   drafts.forget(key, 'same')
   a.setText('late result')
   assert.equal(drafts.forSession(key, 'same').snapshot().text, '')
+})
+
+test('a missing cache counter differs from zero and cannot dilute the session rate', () => {
+  const runtime = { task: {}, queue: [] }
+  const start = { id: 'test', settings: {} }
+  const known = applyUsageEvent(start, {
+    kind: 'usage', usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 0, cache_reported: true } },
+  })
+  assert.equal(deriveSessionUsageMetrics({ session: known, runtime }).cachePct, 0)
+  assert.equal(formatCachedInput(0, 0), '0 (0%)')
+  const mixed = applyUsageEvent(known, { kind: 'usage', usage: { input_tokens: 500 } })
+  const stats = deriveSessionUsageMetrics({ session: mixed, runtime })
+  assert.equal(stats.input, 600)
+  assert.equal(stats.cachePct, null)
+  assert.equal(formatCachedInput(stats.cached, stats.cachePct), '—')
+  const missing = applyUsageEvent(mixed, { kind: 'usage', usage: {} })
+  assert.equal(deriveSessionUsageMetrics({ session: missing, runtime }).usedContext, 500)
 })

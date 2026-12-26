@@ -102,7 +102,7 @@ func formatContextAndTokenSummary(m *tuiModel, maxWidth int) string {
 		ctxStr = fmt.Sprintf("Context: %s/%s (%.1f%%)", formatCompactTokens(usedCtx), formatCompactTokens(totalCtx), pct)
 	}
 
-	cacheStr := fmt.Sprintf("Cache: %.0f%% session", m.usage.cachePercent())
+	cacheStr := "Cache: " + cacheRate(m.usage.totalInputTokens, m.usage.cacheInput, m.usage.cachedTokens) + " session"
 
 	speedStr := agentSpeedLabel(m.agentMetrics["lead"])
 

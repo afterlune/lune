@@ -1401,7 +1401,7 @@ func TestCLIContext(t *testing.T) {
 	window := int64(1_000_000)
 	client.latest = core.Session{
 		ID: "sess-ctx-1", Title: "Context CLI Test", Settings: core.SessionSettings{ModelProfile: "primary"},
-		SessionUsage:  core.UsageTotals{Input: 900, Cached: 300, Output: 120, Requests: 2},
+		SessionUsage:  core.UsageTotals{Input: 900, CacheInput: 900, Cached: 300, Output: 120, Requests: 2},
 		UsageRequests: []core.UsageRecord{{Purpose: core.UsagePurposeMain, ModelProfile: "primary", AgentID: "lead", ContextWindow: window, Usage: core.Usage{InputTokens: 540, InputTokensDetails: core.TokenInputDetails{CachedTokens: 200}}}},
 	}
 	var diagnostics bytes.Buffer
@@ -1411,6 +1411,20 @@ func TestCLIContext(t *testing.T) {
 			t.Errorf("context diagnostics %q missing %q", diagnostics.String(), want)
 		}
 	}
+	client.latest.UsageRequests[0].Usage.InputTokensDetails = core.TokenInputDetails{}
+	client.latest.SessionUsage.CacheInput = 360
+	diagnostics.Reset()
+	handleCoreCLIContext(client, "sess-ctx-1", "Context CLI Test", false, &diagnostics)
+	if !strings.Contains(diagnostics.String(), "cache unavailable") || !strings.Contains(diagnostics.String(), "cached: unknown") {
+		t.Fatal("missing counters must not turn into zero hits")
+	}
+	client.latest.UsageRequests[0].Usage.InputTokensDetails.CacheReported = true
+	diagnostics.Reset()
+	handleCoreCLIContext(client, "sess-ctx-1", "Context CLI Test", false, &diagnostics)
+	if !strings.Contains(diagnostics.String(), "540 uncached; 0.0% hit") {
+		t.Fatal("reported zero is a cache miss")
+	}
+
 }
 
 func TestCLIReviewSubmitsReadOnlyReviewIntoCurrentSession(t *testing.T) {

@@ -26,6 +26,16 @@ type TokenInputDetails struct {
 	CacheWriteTokens    int64 `json:"cache_write_tokens,omitempty"`
 }
 
+// CacheInput counts only input for which the provider reported a valid
+// cache counter. This preserves the distinction between missing and zero.
+func (u Usage) CacheInput() int64 {
+	d := u.InputTokensDetails
+	if !d.CacheReported || d.CachedTokens < 0 || d.CachedTokens > u.InputTokens {
+		return 0
+	}
+	return u.InputTokens
+}
+
 type TokenOutputDetails struct {
 	ReasoningTokens int64 `json:"reasoning_tokens"`
 }
@@ -59,6 +69,7 @@ type UsageRecord struct {
 }
 
 type UsageTotals struct {
+	CacheInput int64 `json:"cache_input,omitempty"`
 	// An attempt without a response cannot prove the cost of another goal turn.
 	Unconfirmed int `json:"unconfirmed,omitempty"`
 	// ExecutionID identifies per-task totals across pause and recovery.
@@ -221,6 +232,9 @@ func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id stri
 	if record.Usage.TotalTokens <= 0 {
 		record.Usage.TotalTokens = record.Usage.InputTokens + record.Usage.OutputTokens
 	}
+	if record.Usage.InputTokensDetails.CachedTokens > 0 {
+		record.Usage.InputTokensDetails.CacheReported = true
+	}
 	record.Available = record.Usage.InputTokens > 0 || record.Usage.OutputTokens > 0 || record.Usage.TotalTokens > 0
 	write := storage.UsageWrite{
 		Key: storage.UsageKey{ExecutionID: record.ExecutionID, AgentID: record.AgentID, RequestID: record.RequestID, Attempt: record.RequestAttempt},
@@ -280,6 +294,7 @@ func addUsage(totals *UsageTotals, usage Usage, available bool) {
 	totals.Output += usage.OutputTokens
 	totals.Reasoning += usage.OutputTokensDetails.ReasoningTokens
 	totals.Total += usage.TotalTokens
+	totals.CacheInput += usage.CacheInput()
 	totals.Cached += usage.InputTokensDetails.CachedTokens
 	totals.CacheCreation += usage.InputTokensDetails.CacheCreationTokens
 	totals.CacheWrite += usage.InputTokensDetails.CacheWriteTokens

@@ -17,7 +17,7 @@ func TestSessionUsageRestoreIsFinal(t *testing.T) {
 	window := int64(200000)
 	m.loadSessionSnapshot(core.Session{
 		ID:           "usage-session",
-		SessionUsage: core.UsageTotals{Input: 150000, Output: 9500, Cached: 127500},
+		SessionUsage: core.UsageTotals{Input: 150000, Output: 9500, Cached: 127500, CacheInput: 150000},
 		Settings:     core.SessionSettings{ContextWindow: &window},
 		UsageRequests: []core.UsageRecord{{
 			RequestID:            "req-1",
