@@ -34,6 +34,8 @@ type benchmarkReport struct {
 }
 
 type caseReport struct {
+	Runner         string           `json:"runner,omitempty"`
+	HTTPStatus     int              `json:"httpStatus,omitempty"`
 	Admission      string           `json:"admission,omitempty"`
 	Group          string           `json:"group,omitempty"`
 	Contract       string           `json:"contract"`

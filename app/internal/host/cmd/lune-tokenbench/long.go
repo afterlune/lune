@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ const (
 )
 
 type longSuite struct {
+	runner string
 	labRuntime
 	project core.ProjectConfig
 	report  benchmarkReport
@@ -99,7 +101,22 @@ func newLongSuite(ctx context.Context, live bool, config, profile, helper string
 		report.Protocol = "replay"
 	}
 	report.Contract = fingerprint([]any{longScenarios(), project.Runtime, m, p.Protocol, p.BaseURL, p.ServerCompaction, pressureWindow, pressureReserve, pressureThreshold, caseBudget, caseTimeout})
-	return longSuite{labRuntime: lab, project: project, report: report}, nil
+	// A resumed report may span builds. Record the runner per trial so
+	// a mixed experiment cannot silently change the default.
+	exe, err := os.Executable()
+	if err != nil {
+		return longSuite{}, err
+	}
+	file, err := os.Open(exe)
+	if err != nil {
+		return longSuite{}, err
+	}
+	defer file.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return longSuite{}, err
+	}
+	return longSuite{labRuntime: lab, project: project, report: report, runner: fmt.Sprintf("%x", digest.Sum(nil))}, nil
 }
 
 type labHost struct {
@@ -178,7 +195,7 @@ func (s longSuite) settings(task scenario) core.SessionSettings {
 }
 
 func (s longSuite) run(parent context.Context, task scenario, n int) (c caseReport, runErr error) {
-	c = caseReport{ID: task.ID, Repeat: n, Provider: s.report.Provider, Protocol: s.report.Protocol, Model: s.report.Model, Status: "failed", Contract: fingerprint(task), Group: "daily"}
+	c = caseReport{Runner: s.runner, ID: task.ID, Repeat: n, Provider: s.report.Provider, Protocol: s.report.Protocol, Model: s.report.Model, Status: "failed", Contract: fingerprint(task), Group: "daily"}
 	if s.report.Live {
 		c.Admission = "measured-prefix"
 	}
@@ -261,6 +278,7 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 			c.ErrorType = "turn_failed"
 			if result.ModelFailure != nil {
 				c.ErrorType = string(result.ModelFailure.Category)
+				c.HTTPStatus = result.ModelFailure.StatusCode
 			}
 			if result.BudgetReason != "" {
 				c.ErrorType = string(result.BudgetReason)

@@ -434,3 +434,63 @@ func TestAudioReplayPreservesToolOrderAndHistory(t *testing.T) {
 		t.Fatal("history changed")
 	}
 }
+
+func TestResponsesReplayScopesReusedIDsToCompletedPairs(t *testing.T) {
+	call := model.InputFunctionCall{CallID: "read", Name: "read_file", Arguments: "{}"}
+	out := model.InputFunctionCallOutput{CallID: "read", Output: model.NewToolOutputText("old")}
+	input := model.NewResponseInputItems(call, out,
+		model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("new turn")},
+		model.UnknownInputItem{Raw: json.RawMessage(`{"type":"function_call","name":"read_file","call_id":"read","arguments":"{}","extra":"keep"}`)},
+		model.InputFunctionCallOutput{CallID: "read", Output: model.NewToolOutputText("new")})
+	wire := func() []json.RawMessage {
+		t.Helper()
+		raw, err := json.Marshal(normalizeHistoryInput(input, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	id := func(raw json.RawMessage) string {
+		t.Helper()
+		var v struct {
+			ID string `json:"call_id"`
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.ID
+	}
+	original, _ := json.Marshal(input)
+	first := wire()
+	if len(first) != 5 || id(first[0]) != "read" || id(first[1]) != "read" || id(first[3]) == "read" || id(first[3]) == "" || id(first[3]) != id(first[4]) || !strings.Contains(string(first[3]), "keep") || !strings.Contains(string(first[4]), "new") {
+		t.Fatalf("wrong replay: %s", first)
+	}
+	after, _ := json.Marshal(input)
+	if string(original) != string(after) {
+		t.Fatal("mutated stored calls")
+	}
+	// A future pair may use an ID that we already reserved on the wire.
+	call.CallID = id(first[3])
+	out.CallID = call.CallID
+	input.Items = append(input.Items, call, out)
+	second := wire()
+	for i := range first {
+		if string(first[i]) != string(second[i]) {
+			t.Fatal("changed cached item", i)
+		}
+	}
+	if id(second[5]) == call.CallID || id(second[5]) != id(second[6]) {
+		t.Fatal("generated collision")
+	}
+}
+
+func TestResponsesDoesNotRepairOverlappingCalls(t *testing.T) {
+	input := model.NewResponseInputItems(model.InputFunctionCall{CallID: "x"}, model.InputFunctionCall{CallID: "x"}, model.InputFunctionCallOutput{CallID: "x"})
+	if normalizeHistoryInput(input, false) != input {
+		t.Fatal("ambiguous provider calls were silently rewritten")
+	}
+}

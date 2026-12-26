@@ -207,7 +207,7 @@ func normalizeHistoryInput(source *model.ResponseInput, includeAdditionalTools b
 		items = append(items, model.UnknownInputItem{Raw: encoded})
 		copied = true
 	}
-	if !copied {
+	if !distinguishReplayPairs(items) && !copied {
 		return source
 	}
 	input := *source
