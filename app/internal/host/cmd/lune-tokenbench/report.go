@@ -15,6 +15,7 @@ import (
 )
 
 type benchmarkReport struct {
+	Paired         bool         `json:"paired,omitempty"`
 	Suite          string       `json:"suite"`
 	Strategy       string       `json:"strategy"`
 	Live           bool         `json:"live"`
@@ -101,7 +102,10 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 		return errors.New("unsupported tokenbench report version")
 	}
 	if !baseline.matches(candidate) {
-		return errors.New("baseline and candidate must use the same profile, provider, and model")
+		return errors.New("baseline and candidate must share the same suite, fixtures, provider, model, settings and budget")
+	}
+	if baseline.Suite == "long" {
+		return compareLong(baseline, candidate, output)
 	}
 	baseCases, err := indexCases(baseline.Cases)
 	if err != nil {
@@ -222,7 +226,7 @@ func percentile95(values []int64) int64 {
 
 func (r benchmarkReport) matches(other benchmarkReport) bool {
 	return r.Version == reportVersion && other.Version == r.Version && r.Contract != "" && r.Contract == other.Contract &&
-		r.Suite == other.Suite && r.Live == other.Live && r.Repeats == other.Repeats &&
+		r.Suite == other.Suite && r.Paired == other.Paired && r.Live == other.Live && r.Repeats == other.Repeats &&
 		r.TokenBudget == other.TokenBudget && r.TimeoutSeconds == other.TimeoutSeconds &&
 		r.Profile == other.Profile && r.Provider == other.Provider && r.Protocol == other.Protocol &&
 		r.Model == other.Model && r.Reasoning == other.Reasoning

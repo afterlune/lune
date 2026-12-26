@@ -24,6 +24,7 @@ func runCLI(args []string) error {
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
 		suite := flags.String("suite", "files", "files or long (six isolated Linux CLI projects)")
 		helper := flags.String("sandbox-helper", "", "path to the matching lune-sandbox helper for long tasks")
+		paired := flags.Bool("paired", false, "run both long-task strategies in alternating order (twice as many runs); writes --out and a sibling .candidate.json")
 		resume := flags.Bool("resume", false, "continue matching long reports without repeating started runs")
 		live := flags.Bool("live", false, "use configured model services (may incur charges; 100000 tokens and 10 minutes per task); default runs offline file tasks")
 		configPath := flags.String("config", "", "path to the project config.json")
@@ -52,10 +53,11 @@ func runCLI(args []string) error {
 			if err != nil {
 				return err
 			}
+			runner.report.Paired = *paired
 			return runner.execute(ctx, *outputPath, *resume)
 		}
-		if *suite != "files" || *helper != "" || *resume {
-			return errors.New("expected --suite files or --suite long; --resume and --sandbox-helper are for long tasks")
+		if *suite != "files" || *helper != "" || *resume || *paired {
+			return errors.New("expected --suite files or --suite long; --paired, --resume and --sandbox-helper are for long tasks")
 		}
 		if !*live {
 			return runOffline(*outputPath, *repeat)

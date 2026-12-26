@@ -32,6 +32,8 @@ const (
 // CompactionOptions configures one compaction pass. Force compacts even when the
 // request is below the threshold (manual /compact and overflow recovery).
 type CompactionOptions struct {
+	// PruneOldText is selected only by the paired benchmark compactor.
+	PruneOldText        bool
 	ContextWindow       int64
 	ReserveOutputTokens int64
 	Ratio               float64
@@ -85,6 +87,16 @@ func CompactHistory(ctx context.Context, request model.ModelRequest, opts Compac
 	}
 	plan.hard = usable
 	plan.target = max(1, plan.before/2)
+	if opts.PruneOldText && opts.Reason == "threshold" && !opts.Force {
+		if items, after := pruneOldText(request, plan); items != nil {
+			if err := ctx.Err(); err != nil {
+				return CompactionResult{}, err
+			}
+			result.Items, result.After, result.Turns = items, after, plan.turns
+			result.Compacted, result.Mode = true, "prune"
+			return result, nil
+		}
+	}
 	compacted, after, summaryErr := summarizeCandidate(ctx, request, plan, opts, summarize)
 	if ctx.Err() != nil {
 		return result, ctx.Err()

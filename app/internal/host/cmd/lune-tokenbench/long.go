@@ -134,6 +134,9 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 	}
 	cfg := core.Config{Logger: slog.New(slog.DiscardHandler), Workspace: e.workspace, StateDir: state, ProjectConfig: &s.project, Tools: available,
 		SessionStore: db.Session(), LeaseGuard: db, PermissionCeiling: core.PermissionWorkspace, PermissionPolicy: set.PermissionPolicy(nil), ProtocolAdapters: modeladapters.Adapters()}
+	if s.report.Paired {
+		cfg.ContextCompactor = trialCompactor{s.report.Strategy == "prune"}
+	}
 	var client *core.Core
 	if !s.report.Live {
 		cfg.ModelProviders = map[string]model.Provider{replay.Name(): replay}
@@ -287,6 +290,9 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 		c.Status = "completed"
 	}
 	c.Checks = append(c.Checks, checkResult{Description: "independent verification and successful command", Passed: c.Turns == len(task.Turns) && c.CommandsOK > 0})
+	if task.pressure() {
+		c.Checks = append(c.Checks, checkResult{Description: "exercised assigned compaction strategy", Passed: c.Compactions > 0 && (c.Pruned > 0) == (s.report.Strategy == "prune")})
+	}
 	return c, nil
 }
 
@@ -352,20 +358,37 @@ func (s *longSuite) runNext(ctx context.Context, path string, task scenario, n i
 }
 
 func (s longSuite) execute(ctx context.Context, path string, resume bool) error {
-	lock, err := filelock.AcquireFileLock(path + ".lock")
-	if err != nil {
-		return err
+	runners := []longSuite{s}
+	paths := []string{path}
+	if s.report.Paired {
+		other := s
+		other.report.Strategy = "prune"
+		runners = append(runners, other)
+		paths = append(paths, strings.TrimSuffix(path, ".json")+".candidate.json")
 	}
-	defer lock.Close()
-	if err := s.prepareReport(path, resume); err != nil {
-		return err
+	for i, out := range paths {
+		lock, err := filelock.AcquireFileLock(out + ".lock")
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		if err := runners[i].prepareReport(out, resume); err != nil {
+			return err
+		}
 	}
 	for n := 1; n <= s.report.Repeats; n++ {
-		for _, task := range longScenarios() {
-			if err := s.runNext(ctx, path, task, n); err != nil {
-				return err
+		for index, task := range longScenarios() {
+			for j := range runners {
+				i := (n - 1 + index + j) % len(runners)
+				if err := runners[i].runNext(ctx, paths[i], task, n); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	return summarizeReport(s.report)
+	var errs []error
+	for _, runner := range runners {
+		errs = append(errs, summarizeReport(runner.report))
+	}
+	return errors.Join(errs...)
 }

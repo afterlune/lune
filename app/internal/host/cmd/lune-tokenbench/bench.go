@@ -112,7 +112,7 @@ func writeReport(outputPath string, report benchmarkReport) error {
 func summarizeReport(report benchmarkReport) error {
 	passed := 0
 	for _, r := range report.Cases {
-		if r.Status == "completed" && r.ErrorType == "" && !failedCheck(r.Checks) {
+		if r.passed() {
 			passed++
 		}
 	}
