@@ -14,7 +14,7 @@ Open the project in the Web workspace to browse conversations and read the file 
 
 ## What Lune does
 
-Lune is a coding agent that can read and edit files and run commands in your project. When a tool needs approval, you can close Lune and come back to the same request later.
+Lune helps a model carry out a task and verify the result. For coding work, it can inspect a project, edit files, run tests and use the results to correct its own changes. When a tool needs approval, you can close Lune and come back to the same request later.
 
 The same runtime runs as a terminal app (TUI and line CLI), a browser workspace, a desktop app, an A2A service, and an embeddable Go runtime in the root Go package.
 
@@ -36,7 +36,9 @@ Open a new terminal after installation; on Linux and macOS the script installs i
 
 ## Configure
 
-Connect a ChatGPT plan or OpenRouter account on first launch, or set a provider and API key in `~/.lune/config.json` (`%USERPROFILE%\.lune\config.json` on Windows). Project settings and model profiles live in the workspace `config.json`; [config.example.json](config.example.json) is the complete reference. Sessions and workspace state live under `~/.lune/workspaces/` (grouped by workspace).
+Connect a ChatGPT plan or OpenRouter account on first launch, or configure a provider in `~/.lune/config.json` (`%USERPROFILE%\.lune\config.json` on Windows). See the [example configuration](config.example.json).
+
+The local terminal uses shared model settings, including workspace overrides, when a model catalog is configured there. Otherwise it reads the user configuration file. Editing the file alone does not replace a credential saved in shared settings. Sessions and workspace state live under `~/.lune/workspaces/`, grouped by workspace.
 
 The Go workspace includes the library and the application.
 
@@ -56,7 +58,7 @@ The root package `github.com/afterlune/lune` provides the execution loop and che
 
 ## Contributing
 
-Read [AGENTS.md](AGENTS.md) for design principles, rules, and documentation policy.
+See the [roadmap and progress](ROADMAP.md) for project goals and priorities. Read [AGENTS.md](AGENTS.md) for design principles, rules, and documentation policy.
 
 ## License
 
