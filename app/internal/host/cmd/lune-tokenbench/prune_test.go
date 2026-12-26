@@ -1,4 +1,4 @@
-package agentloop
+package main
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
@@ -22,11 +23,12 @@ func TestOldTextCompactorPreservesRecentEvidence(t *testing.T) {
 		call, model.InputFunctionCallOutput{CallID: call.CallID, ID: "new", Output: model.NewToolOutputText("latest")},
 	)}
 	before, _ := json.Marshal(request)
-	opts := CompactionOptions{PruneOldText: true, Reason: "threshold", ContextWindow: 30000, Ratio: 0.4}
-	result, err := CompactHistory(t.Context(), request, opts, func(context.Context, model.ModelRequest) (string, error) {
+	opts := core.ContextCompactionRequest{Request: request, Reason: "threshold", ContextWindow: 30000, Ratio: 0.4}
+	opts.Summarize = func(context.Context, model.ModelRequest) (string, error) {
 		t.Fatal("unexpected model call")
 		return "", nil
-	})
+	}
+	result, err := (trialCompactor{true}).Compact(t.Context(), opts)
 	if err != nil || !result.Compacted || result.Mode != "prune" || result.After > result.Before/2 || len(result.Items) != len(request.Input.Items) {
 		t.Fatal(result.Mode, err)
 	}
@@ -54,7 +56,7 @@ func TestOldTextCompactorFallsBackWithoutMutation(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			large := strings.Repeat("full text\n", 1850)
 			out := model.InputFunctionCallOutput{CallID: "x", Output: model.NewToolOutputText(large)}
-			opts := CompactionOptions{PruneOldText: scenario != "disabled", Reason: "threshold", ContextWindow: 40000, Ratio: .1}
+			opts := core.ContextCompactionRequest{Reason: "threshold", ContextWindow: 40000, Ratio: .1}
 			lead := "first"
 			if scenario == "media" {
 				out.Output = model.NewToolOutputParts(model.InputText{Text: large}, model.InputImage{ImageURL: "data:image/png;base64,AA=="})
@@ -73,12 +75,14 @@ func TestOldTextCompactorFallsBackWithoutMutation(t *testing.T) {
 			req := model.ModelRequest{Input: model.NewResponseInputItems(items...)}
 			before, _ := json.Marshal(req)
 			sentinel := errors.New("summary called")
-			_, err := CompactHistory(t.Context(), req, opts, func(_ context.Context, r model.ModelRequest) (string, error) {
+			opts.Request = req
+			opts.Summarize = func(_ context.Context, r model.ModelRequest) (string, error) {
 				if v, ok := r.Input.Items[2].(model.InputFunctionCallOutput); !ok || !reflect.DeepEqual(v, out) {
 					t.Fatal("fallback summarized altered evidence")
 				}
 				return "", sentinel
-			})
+			}
+			_, err := (trialCompactor{scenario != "disabled"}).Compact(t.Context(), opts)
 			if !errors.Is(err, sentinel) {
 				t.Fatal("expected unmodified fallback", err)
 			}

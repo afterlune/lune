@@ -1,9 +1,10 @@
-package agentloop
+package main
 
 import (
 	"slices"
 	"strings"
 
+	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
@@ -11,17 +12,17 @@ import (
 
 // Only completed exchanges in whole older turns are eligible. Keep the
 // original snapshot for the ordinary summarizer if clipping is insufficient.
-func pruneOldText(request model.ModelRequest, plan localCompactionPlan) ([]model.InputItem, int64) {
-	if len(plan.preservePrefix) > 0 || len(plan.head) == 0 {
+func pruneOldText(request model.ModelRequest, plan contextengine.Plan) ([]model.InputItem, int64) {
+	if len(plan.Prefix) > 0 || len(plan.Head) == 0 {
 		return nil, 0
 	}
-	if _, _, err := summaryCuts(plan.head, nil); err != nil {
+	if _, _, err := contextengine.SummaryCuts(plan.Head, nil); err != nil {
 		return nil, 0
 	}
 	items := slices.Clone(request.Input.Items)
 	changed := false
-	for _, target := range summaryTargets(plan.head, 0, compactToolOutputTokens) {
-		out := items[target.index].(model.InputFunctionCallOutput)
+	for _, target := range contextengine.SummaryTargets(plan.Head, 0, contextengine.LargeToolOutputTokens) {
+		out := items[target.Index].(model.InputFunctionCallOutput)
 		if out.Output.Text == nil || len(out.Output.Parts) > 0 {
 			continue
 		}
@@ -35,14 +36,15 @@ func pruneOldText(request model.ModelRequest, plan localCompactionPlan) ([]model
 			continue
 		}
 		out.Output = model.NewToolOutputText(clipped)
-		items[target.index] = out
+		items[target.Index] = out
 		changed = true
 	}
 	if !changed {
 		return nil, 0
 	}
-	after := modelruntime.EstimateInputTokens(withInput(request, items))
-	if after >= plan.before || after > min(plan.target, plan.hard) {
+	request.Input = model.NewResponseInputItems(items...)
+	after := modelruntime.EstimateInputTokens(request)
+	if after >= plan.Before || after > min(plan.Target, plan.Hard) {
 		return nil, 0
 	}
 	return items, after
