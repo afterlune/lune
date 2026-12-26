@@ -45,8 +45,9 @@ func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr
 		limit = core.PermissionWorkspace
 	}
 
-	// Open session runtime
-	runtime, err := client.OpenSessionRuntime(ctx, sessionID)
+	// Only admission of this new turn may start a drain. An unattended
+	// prompt must not take over earlier work with a different authority.
+	runtime, err := client.OpenSessionRuntimeReadOnly(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("open session runtime: %w", err)
 	}
@@ -55,7 +56,11 @@ func RunOneShot(client *core.Core, prompt string, flags CLIFlags, stdout, stderr
 	streamCtx, stopStream := context.WithCancel(ctx)
 	defer stopStream()
 
-	events, err := runtime.SubscribeEvents(streamCtx, 0)
+	cursor, err := runtime.LatestRuntimeEventCursor(ctx)
+	if err != nil {
+		return fmt.Errorf("read event boundary: %w", err)
+	}
+	events, err := runtime.SubscribeEvents(streamCtx, cursor)
 	if err != nil {
 		return fmt.Errorf("subscribe events: %w", err)
 	}

@@ -582,7 +582,7 @@ func TestSessionSubscriptionsEndOnCoreShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	events, err := rt.subscribeEvents(ctx, 0, false, true)
+	events, err := rt.SubscribeEventsWithReplayComplete(ctx, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

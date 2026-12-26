@@ -45,19 +45,20 @@ func decodeEvents(stored []storage.RuntimeEvent, err error) ([]Event, error) {
 }
 
 // SubscribeEvents replays durable events after afterCursor, then follows new
-// events. Model stream deltas are live-only and may be dropped if a consumer is slow.
+// events. Subscription alone never claims queued work. Model stream deltas
+// are live-only and may be dropped if a consumer is slow.
 func (r *SessionRuntime) SubscribeEvents(ctx context.Context, afterCursor int64) (<-chan Event, error) {
-	return r.subscribeEvents(ctx, afterCursor, true, false)
+	return r.subscribeEvents(ctx, afterCursor, false)
 }
 
 // SubscribeEventsWithReplayComplete behaves like SubscribeEvents and emits one
 // transient EventRuntimeReplayComplete after durable replay catches up. The marker
 // is sent before events observed after that replay boundary and is never persisted.
 func (r *SessionRuntime) SubscribeEventsWithReplayComplete(ctx context.Context, afterCursor int64) (<-chan Event, error) {
-	return r.subscribeEvents(ctx, afterCursor, true, true)
+	return r.subscribeEvents(ctx, afterCursor, true)
 }
 
-func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64, schedule, includeReplayComplete bool) (<-chan Event, error) {
+func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64, includeReplayComplete bool) (<-chan Event, error) {
 	if r == nil || r.core == nil || ctx == nil || afterCursor < 0 {
 		return nil, errors.New("session runtime, context, and a non-negative event cursor are required")
 	}
@@ -121,8 +122,5 @@ func (r *SessionRuntime) subscribeEvents(ctx context.Context, afterCursor int64,
 			}
 		}
 	}()
-	if schedule {
-		r.core.scheduleQueueDrain(r.sessionID)
-	}
 	return output, nil
 }

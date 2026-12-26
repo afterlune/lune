@@ -247,7 +247,7 @@ func (c *Core) runSynchronous(ctx context.Context, request TaskRequest) (TaskRes
 	}
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
-	events, err := runtime.subscribeEvents(streamCtx, cursor, false, false)
+	events, err := runtime.SubscribeEvents(streamCtx, cursor)
 	if err != nil {
 		return TaskResult{}, err
 	}

@@ -37,7 +37,7 @@ func (c *Core) ResumeTask(ctx context.Context, sessionID string, options ...Exec
 	}
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	defer cancelStream()
-	events, err := runtime.subscribeEvents(streamCtx, cursor, false, false)
+	events, err := runtime.SubscribeEvents(streamCtx, cursor)
 	if err != nil {
 		return TaskResult{}, err
 	}

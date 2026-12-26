@@ -20,7 +20,7 @@ CASES = {
     "internal/bootstrap": ["CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
     "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks"],
-    "internal/app": ["OneShotExistingSessionCeiling", "OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
+    "internal/app": ["OneShotExistingSessionCeiling", "OneShotDoesNotDrainExistingQueue", "OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
     "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits"],
@@ -134,6 +134,8 @@ def main():
             binary = pathlib.Path(tmp) / "lune"
             for name, package in [("lune", "./app/cmd"), ("lune-sandbox", "./app/extensions/sandbox/cmd/lune-sandbox")]:
                 subprocess.run(["go", "build", "-o", str(binary.with_name(name)), package], cwd=root, check=True)
+            # The child shares stdout with this JSONL stream.
+            sys.stdout.flush()
             subprocess.run([sys.executable, "scripts/eval-tui.py", str(binary)], cwd=root, check=True, timeout=120)
     print(json.dumps({"passed": len(passed), "total": len(targets),
                       "case_seconds": round(sum(durations), 3), "benchmarks": len(metrics),
