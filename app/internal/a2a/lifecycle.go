@@ -363,7 +363,8 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, messageID,
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(encoded))
 	t.mu.Lock()
-	if receipt, ok := t.replies[messageID]; ok {
+	receipt, reserved := t.replies[messageID]
+	if reserved {
 		if receipt.Digest != digest {
 			t.mu.Unlock()
 			return errors.New("messageId has already been used for a different reply")
@@ -380,18 +381,24 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, messageID,
 		t.mu.Unlock()
 		return errors.New("missing or stale request_id")
 	}
-	p := *t.pending
-	if t.replies == nil {
-		t.replies = make(map[string]replyReceipt)
-	}
-	t.replies[messageID] = replyReceipt{Digest: digest}
-	if err := s.saveTask(t); err != nil {
-		delete(t.replies, messageID)
+	apply, err := s.prepareReply(ctx, t, *t.pending, text, data)
+	if err != nil {
 		t.mu.Unlock()
 		return err
 	}
+	if !reserved {
+		if t.replies == nil {
+			t.replies = make(map[string]replyReceipt)
+		}
+		t.replies[messageID] = replyReceipt{Digest: digest}
+		if err := s.saveTask(t); err != nil {
+			delete(t.replies, messageID)
+			t.mu.Unlock()
+			return err
+		}
+	}
 	t.mu.Unlock()
-	if err = s.applyReply(ctx, t, p, text, data); err != nil {
+	if err = apply(); err != nil {
 		return err
 	}
 	t.mu.Lock()
@@ -409,9 +416,10 @@ func (s *Server) resumeTaskInput(ctx context.Context, t *managedTask, messageID,
 	return err
 }
 
-func (s *Server) applyReply(ctx context.Context, t *managedTask, p core.PendingRequest, text string, data map[string]any) error {
+// Validate before reserving a message ID. Only the returned function may
+// cross the persistence boundary and make a decision in Core.
+func (s *Server) prepareReply(ctx context.Context, t *managedTask, p core.PendingRequest, text string, data map[string]any) (func() error, error) {
 	decision, _ := data["decision"].(string)
-	var err error
 	switch p.Kind {
 	case core.PendingApproval:
 		var d publictool.ApprovalDecision
@@ -420,49 +428,51 @@ func (s *Server) applyReply(ctx context.Context, t *managedTask, p core.PendingR
 			d = publictool.ApprovalAllowOnce
 		case "allow_session":
 			if p.Approval.RequireExplicitConfirmation {
-				return errors.New("explicit confirmation requires allow once or deny")
+				return nil, errors.New("explicit confirmation requires allow once or deny")
 			}
 			d = publictool.ApprovalAllowSession
 		case "deny":
 			d = publictool.ApprovalDeny
 		default:
-			return errors.New("decision must be allow_once, allow_session, or deny")
+			return nil, errors.New("decision must be allow_once, allow_session, or deny")
 		}
-		err = t.runtime.ResolveApprovalDecision(ctx, p.Approval.ID, d)
+		return func() error { return t.runtime.ResolveApprovalDecision(ctx, p.Approval.ID, d) }, nil
 	case core.PendingExternalWaitRequest:
 		if p.ExternalWait != nil && p.ExternalWait.Kind == askuser.WaitKind {
 			req, _ := askuser.RequestFromExternalWait(*p.ExternalWait)
 			answers, _ := data["answers"].(map[string]any)
 			if answers == nil {
 				if len(req.Questions) != 1 || text == "" || data["answers"] != nil {
-					return errors.New("answers must be an object keyed by question ID")
+					return nil, errors.New("answers must be an object keyed by question ID")
 				}
 			} else {
 				text = ""
 			}
 			ans := buildUserQuestionAnswer(req, text, answers)
-			if err = askuser.ValidateAnswers(req.Questions, ans.Answers); err != nil {
-				return err
+			if err := askuser.ValidateAnswers(req.Questions, ans.Answers); err != nil {
+				return nil, err
 			}
 			encoded, e := json.Marshal(ans.Answers)
 			if e != nil {
-				return e
+				return nil, e
 			}
-			err = t.runtime.CompleteExternalWait(ctx, p.ExternalWait.ID, core.ExternalWaitResult{Output: string(encoded)})
+			return func() error {
+				return t.runtime.CompleteExternalWait(ctx, p.ExternalWait.ID, core.ExternalWaitResult{Output: string(encoded)})
+			}, nil
 		} else {
-			err = errors.New("unsupported external wait kind")
+			return nil, errors.New("unsupported external wait kind")
 		}
 	case core.PendingModelRecoveryRequest:
 		if decision == "cancel" {
-			return s.cancelTaskLocked(ctx, t)
+			return func() error { return s.cancelTaskLocked(ctx, t) }, nil
 		}
 		if decision != "retry" {
-			return errors.New("decision must be retry or cancel")
+			return nil, errors.New("decision must be retry or cancel")
 		}
-		_, err = t.runtime.Recover(ctx)
+		return func() error { return t.runtime.Recover(ctx, t.executionID, p.ModelRecovery.CallID) }, nil
 	case core.PendingToolRecovery:
 		if decision == "cancel" {
-			return s.cancelTaskLocked(ctx, t)
+			return func() error { return s.cancelTaskLocked(ctx, t) }, nil
 		}
 		var d core.ToolRecoveryDecision
 		switch decision {
@@ -473,27 +483,30 @@ func (s *Server) applyReply(ctx context.Context, t *managedTask, p core.PendingR
 		case "resolve":
 			d = core.ToolRecoveryResolve
 		default:
-			return errors.New("decision must be retry, skip, resolve, or cancel")
+			return nil, errors.New("decision must be retry, skip, resolve, or cancel")
 		}
 		output, _ := data["output"].(string)
 		choice := core.ToolRecoveryResolution{Decision: d, Output: output}
 		if t.toolDecision.Decision != "" && t.toolDecision != choice {
-			return errors.New("tool recovery decision already committed; retry the same decision")
+			return nil, errors.New("tool recovery decision already committed; retry the same decision")
 		}
-		if t.toolDecision.Decision == "" {
-			err = t.runtime.ResolveToolRecovery(ctx, p.ToolRecovery.InvocationID, choice)
-			if err == nil {
+		if d == core.ToolRecoveryResolve && strings.TrimSpace(output) == "" || d != core.ToolRecoveryResolve && output != "" {
+			return nil, errors.New("only resolve accepts and requires nonempty output")
+		}
+		return func() error {
+			if t.toolDecision.Decision == "" {
+				if err := t.runtime.ResolveToolRecovery(ctx, p.ToolRecovery.InvocationID, choice); err != nil {
+					return err
+				}
 				t.toolDecision = choice
 			}
-		}
-		if err == nil {
-			_, err = t.runtime.Recover(ctx)
-		}
+			return t.runtime.Recover(ctx, t.executionID, "")
+		}, nil
 	default:
-		return fmt.Errorf("unsupported pending request %q", p.Kind)
+		return nil, fmt.Errorf("unsupported pending request %q", p.Kind)
 	}
-	return err
 }
+
 func (s *Server) cancelTask(ctx context.Context, t *managedTask) error {
 	if err := acquireTaskOperation(ctx, t); err != nil {
 		return err

@@ -23,7 +23,7 @@ type SessionRuntime interface {
 	PendingRequests(context.Context) ([]core.PendingRequest, error)
 	ResolveApprovalDecision(context.Context, string, publictool.ApprovalDecision) error
 	State(context.Context) (core.RuntimeState, error)
-	Recover(context.Context, ...core.ExecutionOptions) (core.TurnSubmission, error)
+	Recover(ctx context.Context, executionID, modelRequestID string) error
 	DiscardPaused(context.Context) (bool, error)
 	ResolveToolRecovery(context.Context, string, core.ToolRecoveryResolution) error
 	CompleteExternalWait(context.Context, string, core.ExternalWaitResult) error
@@ -69,8 +69,8 @@ func (r boundedRuntime) SubmitTurn(ctx context.Context, req core.TurnRequest, mo
 	req.PermissionLimit = r.limit
 	return r.SessionRuntime.SubmitTurn(ctx, req, mode)
 }
-func (r boundedRuntime) Recover(ctx context.Context, opts ...core.ExecutionOptions) (core.TurnSubmission, error) {
-	return r.RecoverWithPermissionLimit(ctx, r.limit, opts...)
+func (r boundedRuntime) Recover(ctx context.Context, executionID, modelRequestID string) error {
+	return r.RecoverPending(ctx, executionID, modelRequestID, r.limit)
 }
 func (r boundedRuntime) ResolveApprovalDecision(ctx context.Context, id string, decision publictool.ApprovalDecision) error {
 	return r.ResolveApprovalWithPermissionLimit(ctx, id, decision, r.limit)

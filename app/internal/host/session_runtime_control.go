@@ -59,6 +59,32 @@ func (r *SessionRuntime) RecoverWithPermissionLimit(ctx context.Context, limit P
 	return submission, err
 }
 
+// RecoverPending resumes a previously identified execution under the
+// caller's limit. A model retry must address the exact advertised request.
+// An empty modelRequestID permits resuming after a tool resolution only.
+func (r *SessionRuntime) RecoverPending(ctx context.Context, executionID, modelRequestID string, limit PermissionMode) error {
+	if r == nil || r.core == nil || ctx == nil || executionID == "" || limit == "" {
+		return errors.New("runtime, execution and permission limit are required")
+	}
+	cp, err := r.core.checkpoints.summaryFor(ctx, r.sessionID)
+	if err != nil {
+		return err
+	}
+	if cp.State.ExecutionID != executionID {
+		return storage.ErrCheckpointConflict
+	}
+	if modelRequestID != "" {
+		if p, ok := checkpointModelRecovery(cp); !ok || p.CallID != modelRequestID {
+			return storage.ErrCheckpointConflict
+		}
+	} else if cp.Wait != "" {
+		return storage.ErrCheckpointConflict
+	}
+	// AdmitResume compares this same revision in its write transaction.
+	_, _, err = r.core.recoverSession(ctx, r.sessionID, recoveryOptions{observed: &cp, limit: limit})
+	return err
+}
+
 func (r *SessionRuntime) DiscardPaused(ctx context.Context) (bool, error) {
 	if r == nil || r.core == nil || ctx == nil {
 		return false, errors.New("session runtime and context are required")

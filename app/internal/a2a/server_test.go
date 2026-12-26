@@ -81,16 +81,22 @@ func (f *fakeRuntime) GetTurnResult(_ context.Context, id string) (core.TurnResu
 	}
 	return core.TurnResult{}, false, nil
 }
-func (f *fakeRuntime) Recover(context.Context, ...core.ExecutionOptions) (core.TurnSubmission, error) {
+func (f *fakeRuntime) Recover(_ context.Context, executionID, modelRequestID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.recoverFailures > 0 {
 		f.recoverFailures--
-		return core.TurnSubmission{}, fmt.Errorf("retry temporarily unavailable")
+		return fmt.Errorf("retry temporarily unavailable")
+	}
+	if executionID != "exec-1" {
+		return fmt.Errorf("wrong execution")
+	}
+	if modelRequestID != "" && (len(f.pending) == 0 || pendingID(f.pending[0]) != modelRequestID) {
+		return fmt.Errorf("wrong model retry")
 	}
 	f.pending = nil
 	f.result = nil
-	return core.TurnSubmission{ExecutionID: "exec-1"}, nil
+	return nil
 }
 func (f *fakeRuntime) DiscardPaused(context.Context) (bool, error) { return false, nil }
 func (f *fakeRuntime) ResolveToolRecovery(context.Context, string, core.ToolRecoveryResolution) error {

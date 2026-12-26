@@ -10,6 +10,7 @@ import (
 	"time"
 
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -115,6 +116,11 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 	if delay := time.Until(paused.ModelFailure.RetryNotBefore); delay > 0 {
 		time.Sleep(delay + time.Millisecond)
 	}
+	for _, stale := range [][2]string{{pending.ExecutionID, "different"}, {"other", pending.CallID}, {pending.ExecutionID, ""}} {
+		if err := runtime.RecoverPending(ctx, stale[0], stale[1], PermissionReadOnly); !errors.Is(err, storage.ErrCheckpointConflict) {
+			t.Fatal("stale retry admitted", err)
+		}
+	}
 	// The retry signal survives an interrupt before claim. The next
 	// explicit retry must reuse it without submitting a second answer.
 	if err = client.queue.wait(ctx); err != nil {
@@ -123,7 +129,7 @@ func TestModelRecoverySurvivesRestartAndDoesNotReplayTools(t *testing.T) {
 	replies := client.replies
 	lost := errors.New("lost acknowledgement")
 	client.replies = lostResumeAck{replies, lost}
-	if _, err = runtime.Recover(ctx); !errors.Is(err, lost) {
+	if err = runtime.RecoverPending(ctx, pending.ExecutionID, pending.CallID, PermissionWorkspace); !errors.Is(err, lost) {
 		t.Fatal(err)
 	}
 	client.replies = replies

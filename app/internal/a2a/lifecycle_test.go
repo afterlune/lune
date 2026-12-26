@@ -308,6 +308,9 @@ func TestRepliesStayBoundToTheirWait(t *testing.T) {
 		}
 	}
 	park("first")
+	if reply("a", "first", "bad-decision") || len(task.replies) != 0 {
+		t.Fatal("malformed answer consumed its message ID")
+	}
 	if reply("a", "", "deny") || reply("", "first", "deny") {
 		t.Fatal("unbound reply accepted")
 	}
