@@ -196,7 +196,9 @@ func (r *Registry) authorizedTool(ctx context.Context, name string, arguments js
 	if err != nil {
 		return nil, finalCtx, err
 	}
-	return prepared.tool, finalCtx, nil
+	identity := publictool.CallIdentityFromContext(finalCtx)
+	identity.ToolReadOnly = prepared.metadata.ReadOnly
+	return prepared.tool, publictool.WithCallIdentity(finalCtx, identity), nil
 }
 
 func (r *Registry) contextWithPermissionMode(ctx context.Context, name string) context.Context {

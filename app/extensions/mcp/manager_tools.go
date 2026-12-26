@@ -188,7 +188,7 @@ func (remote *remoteTool) Run(ctx context.Context, arguments json.RawMessage) to
 	result, err := withServerOperation(remote.server.owner, ctx, remote.serverName, remote.server, func(ctx context.Context, _ *serverInstance) (tool.Result, error) {
 		return remote.call(ctx, arguments), nil
 	})
-	if err != nil {
+	if err != nil && result.ModelOutput == nil && result.Err == nil {
 		if len(remote.server.config.ToolOverrides) != 0 && errors.Is(err, ErrServerLifecycleChanged) && ctx.Err() == nil {
 			return tool.Result{Err: fmt.Errorf("MCP connection changed. Check the operation before retrying; its result may be unknown: %w", err)}
 		}
@@ -225,23 +225,41 @@ func (remote *remoteTool) call(ctx context.Context, arguments json.RawMessage) t
 		}
 		params["_meta"] = map[string]any{"lune.dev/toolPolicy": policy}
 	}
+	if err := ctx.Err(); err != nil {
+		return tool.Result{Err: err}
+	}
+	identity := tool.CallIdentityFromContext(ctx)
+	readOnly := identity.ToolReadOnly
+	if identity.InvocationID == "" {
+		_, override := remote.server.config.ToolOverrides[remote.definition.Name]
+		readOnly = readOnly || remote.readOnly && !override
+	}
+	unconfirmed := func(err error) error {
+		var rejected rejectedRequest
+		if readOnly || errors.As(err, &rejected) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", tool.ErrOutcomeUnknown, err)
+	}
 	data, err := remote.server.client.Request(ctx, "tools/call", params, remote.remoteName, remote.bindings)
 	if err != nil {
-		return tool.Result{Err: err}
+		return tool.Result{Err: unconfirmed(err)}
 	}
 	data, err = remote.withMRTR(ctx, "tools/call", params, remote.remoteName, remote.bindings, data)
 	if err != nil {
-		return tool.Result{Err: err}
+		return tool.Result{Err: unconfirmed(err)}
 	}
 	output, transcriptOnly, isError, err := remote.convertToolResult(ctx, data)
 	if err != nil {
-		return tool.Result{Err: err}
+		return tool.Result{Err: unconfirmed(err)}
 	}
 	result := tool.Result{ModelOutput: &output, TranscriptOnly: transcriptOnly}
 	if isError {
 		result.Err = errors.New("MCP server reported that the tool call failed")
 	} else if remote.definition.Name == "command" {
-		result.Err = remote.recordCommand(ctx, values, data)
+		if err := remote.recordCommand(ctx, values, data); err != nil {
+			result.Err = unconfirmed(err)
+		}
 	}
 	return result
 }

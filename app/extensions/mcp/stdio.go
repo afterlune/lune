@@ -54,6 +54,7 @@ type stdioResult struct {
 
 type stdioWrite struct {
 	id   uint64
+	sent *atomic.Bool
 	body []byte
 	ctx  context.Context
 }
@@ -235,6 +236,9 @@ func (client *stdioTransport) writeLoop() {
 			if job.id != 0 {
 				client.mu.Lock()
 				active := client.pending[job.id] != nil && client.terminalErr == nil
+				if active {
+					job.sent.Store(true)
+				}
 				client.mu.Unlock()
 				if !active {
 					continue
@@ -262,7 +266,13 @@ func (client *stdioTransport) waitProcess() {
 	}
 }
 
-func (client *stdioTransport) Request(ctx context.Context, method string, params map[string]any, _ string, _ []headerBinding) (json.RawMessage, error) {
+func (client *stdioTransport) Request(ctx context.Context, method string, params map[string]any, _ string, _ []headerBinding) (data json.RawMessage, err error) {
+	var sent atomic.Bool
+	defer func() {
+		if err != nil && !sent.Load() {
+			err = rejectedRequest{err}
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -282,7 +292,7 @@ func (client *stdioTransport) Request(ctx context.Context, method string, params
 	client.pending[id] = pending
 	client.mu.Unlock()
 	select {
-	case client.writes <- stdioWrite{id: id, body: append(body, '\n'), ctx: ctx}:
+	case client.writes <- stdioWrite{id: id, sent: &sent, body: append(body, '\n'), ctx: ctx}:
 	case result := <-pending:
 		return result.data, result.err
 	case <-ctx.Done():

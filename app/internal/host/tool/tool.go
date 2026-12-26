@@ -158,6 +158,8 @@ type CallIdentity struct {
 	InvocationID                 string
 	AttemptID                    string
 	IdempotencyKey               string
+	// ToolReadOnly is the effective registration, including host overrides.
+	ToolReadOnly bool
 }
 
 type callIdentityKey struct{}

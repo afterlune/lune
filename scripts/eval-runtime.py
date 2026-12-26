@@ -11,6 +11,7 @@ import tempfile
 CASES = {
     "internal/a2a": ["ExistingSessionPermissionCeiling","RepliesStayBoundToTheirWait","DurableTaskResumesQuestionAfterCoreRestart"],
     "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
+    "extensions/mcp": ["UnconfirmedRemoteWrite", "RemoteDispatchEvidence"],
     "extensions/commands": ["CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
                             "DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
     "extensions/commands/worker": ["TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],

@@ -22,6 +22,9 @@ func (remote *remoteTool) convertToolResult(ctx context.Context, raw json.RawMes
 	if err := json.Unmarshal(raw, &response); err != nil {
 		return model.ToolOutput{}, nil, false, fmt.Errorf("decode MCP tool result: %w", err)
 	}
+	if response.Content == nil && len(response.StructuredContent) == 0 && !response.IsError {
+		return model.ToolOutput{}, nil, false, errors.New("MCP tool response has no result")
+	}
 	parts := make([]model.ContentPart, 0)
 	var transcript []model.ContentPart
 	budget := binaryBudget{limits: remote.server.managerLimits()}

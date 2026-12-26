@@ -123,6 +123,9 @@ func TestMCPStdioHelper(t *testing.T) {
 				_, _ = file.WriteString("call\n")
 				_ = file.Close()
 			}
+			if mode == "drop_reply" {
+				return
+			}
 			result["resultType"] = "complete"
 			result["content"] = []any{map[string]any{"type": "text", "text": "call completed"}}
 			if mode == "overrides" {

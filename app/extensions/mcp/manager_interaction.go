@@ -59,10 +59,10 @@ func withMRTR(ctx context.Context, server *serverInstance, serverName, method st
 			return response, nil
 		}
 		if round == maxMRTRRounds {
-			return nil, fmt.Errorf("MCP server %q exceeded the %d-round input limit", serverName, maxMRTRRounds)
+			return nil, rejectedRequest{fmt.Errorf("MCP server %q exceeded the %d-round input limit", serverName, maxMRTRRounds)}
 		}
 		if len(result.InputRequests) == 0 {
-			return nil, errors.New("MCP server requested input without any input requests")
+			return nil, rejectedRequest{errors.New("MCP server requested input without any input requests")}
 		}
 		responses := make(map[string]json.RawMessage, len(result.InputRequests))
 		keys := make([]string, 0, len(result.InputRequests))
@@ -73,21 +73,21 @@ func withMRTR(ctx context.Context, server *serverInstance, serverName, method st
 		for _, key := range keys {
 			request := result.InputRequests[key]
 			if request.Method != "elicitation/create" {
-				return nil, fmt.Errorf("MCP server %q requested unsupported interaction %q", serverName, request.Method)
+				return nil, rejectedRequest{fmt.Errorf("MCP server %q requested unsupported interaction %q", serverName, request.Method)}
 			}
 			if serverName == "" || server == nil {
-				return nil, errors.New("MCP server interaction is unavailable")
+				return nil, rejectedRequest{errors.New("MCP server interaction is unavailable")}
 			}
 			payload, err := json.Marshal(request)
 			if err != nil {
-				return nil, err
+				return nil, rejectedRequest{err}
 			}
 			answer, err := withInteraction(ctx, server, serverName, payload)
 			if err != nil {
-				return nil, err
+				return nil, rejectedRequest{err}
 			}
 			if err := validateElicitationResponse(answer, request.Params); err != nil {
-				return nil, err
+				return nil, rejectedRequest{err}
 			}
 			responses[key] = answer
 		}

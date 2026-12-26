@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/textproto"
 	"strings"
 	"sync"
@@ -67,9 +68,15 @@ func requestParams(params map[string]any) map[string]any {
 	return params
 }
 
+// Only explicit rejection or proof that dispatch never began makes a
+// transport failure safe to treat as a normal tool error.
+type rejectedRequest struct{ error }
+
+func (e rejectedRequest) Unwrap() error { return e.error }
+
 func responseResult(response rpcResponse) (json.RawMessage, error) {
 	if response.Error != nil {
-		return nil, fmt.Errorf("MCP request failed (%d): %s", response.Error.Code, response.Error.Message)
+		return nil, rejectedRequest{fmt.Errorf("MCP request failed (%d): %s", response.Error.Code, response.Error.Message)}
 	}
 	if len(response.Result) == 0 || !json.Valid(response.Result) {
 		return nil, errors.New("MCP server returned an invalid response")
@@ -167,7 +174,7 @@ func (client *httpTransport) Request(ctx context.Context, method string, params 
 	id := client.sequence.Add(1)
 	body, err := json.Marshal(rpcRequest{JSONRPC: "2.0", ID: id, Method: method, Params: requestParams(params)})
 	if err != nil {
-		return nil, err
+		return nil, rejectedRequest{err}
 	}
 	response, err := client.doAuthenticatedPost(ctx, body, method, name, bindings, params)
 	if err != nil {
@@ -235,16 +242,16 @@ func (client *httpTransport) doAuthenticatedPost(ctx context.Context, body []byt
 		if token == nil {
 			token, err = client.loadOAuthRecord()
 			if err != nil {
-				return nil, fmt.Errorf("load MCP OAuth credentials from the system keyring: %w", err)
+				return nil, rejectedRequest{fmt.Errorf("load MCP OAuth credentials from the system keyring: %w", err)}
 			}
 		}
 		if token == nil {
-			return nil, fmt.Errorf("%w: server %q requires authorization", ErrAuthorizationRequired, client.serverName)
+			return nil, rejectedRequest{fmt.Errorf("%w: server %q requires authorization", ErrAuthorizationRequired, client.serverName)}
 		}
 		if token.ExpiresAt > 0 && time.Now().Unix() >= token.ExpiresAt {
 			token, err = client.refresh(ctx, token)
 			if err != nil {
-				return nil, fmt.Errorf("refresh MCP OAuth credentials: %w", err)
+				return nil, rejectedRequest{fmt.Errorf("refresh MCP OAuth credentials: %w", err)}
 			}
 		}
 		response, err = client.post(ctx, body, method, name, bindings, params, token)
@@ -255,7 +262,7 @@ func (client *httpTransport) doAuthenticatedPost(ctx context.Context, body []byt
 			_ = response.Body.Close()
 			token, err = client.refresh(ctx, token)
 			if err != nil {
-				return nil, fmt.Errorf("refresh MCP OAuth credentials: %w", err)
+				return nil, rejectedRequest{fmt.Errorf("refresh MCP OAuth credentials: %w", err)}
 			}
 			response, err = client.post(ctx, body, method, name, bindings, params, token)
 			if err != nil {
@@ -271,9 +278,13 @@ func (client *httpTransport) doAuthenticatedPost(ctx context.Context, body []byt
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		_ = response.Body.Close()
 		if response.StatusCode == http.StatusForbidden && strings.Contains(strings.ToLower(response.Header.Get("WWW-Authenticate")), "insufficient_scope") {
-			return nil, fmt.Errorf("MCP server requires additional OAuth scopes; run /mcp auth %s", client.serverName)
+			return nil, rejectedRequest{fmt.Errorf("MCP server requires additional OAuth scopes; run /mcp auth %s", client.serverName)}
 		}
-		return nil, fmt.Errorf("MCP HTTP server returned status %d", response.StatusCode)
+		err := fmt.Errorf("MCP HTTP server returned status %d", response.StatusCode)
+		if response.StatusCode >= 400 && response.StatusCode < 500 && response.StatusCode != http.StatusRequestTimeout {
+			return nil, rejectedRequest{err}
+		}
+		return nil, err
 	}
 	client.captureSessionID(response)
 	return response, nil
@@ -282,7 +293,7 @@ func (client *httpTransport) doAuthenticatedPost(ctx context.Context, body []byt
 func (client *httpTransport) post(ctx context.Context, body []byte, method, name string, bindings []headerBinding, params map[string]any, token *oauthRecord) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, rejectedRequest{err}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json, text/event-stream")
@@ -307,14 +318,27 @@ func (client *httpTransport) post(ctx context.Context, body []byte, method, name
 			}
 			encoded, ok := encodeHeaderParameter(value, binding.valueType)
 			if !ok {
-				return nil, fmt.Errorf("MCP tool argument at %s cannot be encoded as an HTTP header", strings.Join(binding.path, "."))
+				return nil, rejectedRequest{fmt.Errorf("MCP tool argument at %s cannot be encoded as an HTTP header", strings.Join(binding.path, "."))}
 			}
 			request.Header.Set("Mcp-Param-"+textproto.CanonicalMIMEHeaderKey(binding.headerName), encoded)
 		}
 	}
+	var connected atomic.Bool
+	_, standard := client.client.Transport.(*http.Transport)
+	if method == "tools/call" && (client.client.Transport == nil || standard) {
+		request = request.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		}))
+	} else {
+		connected.Store(true)
+	}
 	response, err := client.client.Do(request)
 	if err != nil {
-		return nil, errors.Join(errHTTPUnavailable, err)
+		err = errors.Join(errHTTPUnavailable, err)
+		if !connected.Load() {
+			return nil, rejectedRequest{err}
+		}
+		return nil, err
 	}
 	return response, nil
 }
