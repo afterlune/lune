@@ -125,7 +125,7 @@ func (m *Manager) attach(ctx context.Context, r Record) error {
 		return err
 	}
 	parent := ctx
-	if r.Info.Background {
+	if r.Info.Background || r.Request.Terminal != nil {
 		parent = context.WithoutCancel(ctx)
 	}
 	jobCtx, cancel := context.WithCancel(parent)

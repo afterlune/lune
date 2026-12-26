@@ -539,5 +539,18 @@ func (c *Core) RestoreSessionResources(ctx context.Context, id string) (err erro
 			return err
 		}
 	}
-	return nil
+	// A crash after the terminal commit can leave workers attached to a
+	// retained checkpoint. Do not start a queue drain just to reclaim them.
+	cp, err := c.checkpoints.checkpointIdentity(ctx, id)
+	if errors.Is(err, storage.ErrCheckpointNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	receipt, ok, err := c.queue.store.TurnResult(ctx, id, cp.ExecutionID)
+	if err != nil || !ok || !storage.IsTerminal(receipt.Status) {
+		return err
+	}
+	return c.finishExecutionResources(ctx, id, cp.ExecutionID)
 }

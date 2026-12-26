@@ -596,8 +596,12 @@ func (r *Registry) LookupInvocation(ctx context.Context, name string, args json.
 	}
 	r.mu.RLock()
 	registered := r.tools[name]
+	fallback := r.overrideDefaults[name].tool
 	intercepted := len(r.interceptors) != 0
 	r.mu.RUnlock()
+	if owner, ok := unwrapPublicTool(fallback).(publictool.FallbackOwnerTool); ok && owner.OwnsCall(ctx, args) {
+		registered = fallback
+	}
 	lookup, ok := unwrapPublicTool(registered).(publictool.InvocationLookup)
 	if !ok || intercepted {
 		return "", false, nil

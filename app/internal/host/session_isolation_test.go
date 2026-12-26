@@ -26,9 +26,9 @@ func (b *blockedSession) AcquireSession(ctx context.Context, id string) (storage
 	b.block(id)
 	return b.LeaseGuard.AcquireSession(ctx, id)
 }
-func (b *blockedSession) Get(ctx context.Context, id, w string) (*storage.Snapshot, error) {
+func (b *blockedSession) Header(ctx context.Context, id, w string) (*storage.Snapshot, error) {
 	b.block(id)
-	return b.SessionData.Get(ctx, id, w)
+	return b.SessionData.Header(ctx, id, w)
 }
 func (b *blockedSession) RequireIdle(ctx context.Context, id string) error { b.block(id); return nil }
 func TestSessionIsolation(t *testing.T) {

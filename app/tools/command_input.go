@@ -17,16 +17,20 @@ type CommandInputTool struct{ Manager CommandManagerRef }
 func (CommandInputTool) Definition() model.FunctionTool {
 	return functionDefinition("command_input", "Send one text (up to 4096 bytes), key (enter, tab, escape, backspace, arrows, home, end, pageup, pagedown, ctrl-a through ctrl-z), or resize to an owned terminal at its current revision. Returns the observed screen.", `{"type":"object","properties":{"command_id":{"type":"string"},"revision":{"type":"integer","minimum":1},"text":{"type":"string","maxLength":4096},"key":{"type":"string"},"resize":{"type":"object","properties":{"rows":{"type":"integer"},"cols":{"type":"integer"}},"required":["rows","cols"],"additionalProperties":false}},"required":["command_id","revision"],"additionalProperties":false}`)
 }
+
 func (CommandInputTool) SelfBudgetsOutput() bool { return true }
+
 func (CommandInputTool) PrepareAuthorization(ctx context.Context, _ json.RawMessage, mode string, restricted bool) (tool.AuthorizationPrep, error) {
 	if restricted || PermissionMode(mode) == PermissionModeReadOnly || tool.ReadOnlyShell(ctx) {
 		return tool.AuthorizationPrep{}, errors.New("terminal input unavailable in read-only mode")
 	}
 	return tool.AuthorizationPrep{}, nil
 }
+
 func (CommandInputTool) FinalizeAuthorization(ctx context.Context, _ json.RawMessage, _ tool.AuthorizationPrep) (context.Context, error) {
 	return context.WithValue(ctx, ttyAuthorization{}, true), nil
 }
+
 func (t CommandInputTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	if ctx.Value(ttyAuthorization{}) != true || tool.ReadOnlyShell(ctx) || resolvedMode(ctx) == PermissionModeReadOnly {
 		return Result{Err: errors.New("terminal input requires authorization")}
@@ -45,11 +49,9 @@ func (t CommandInputTool) Run(ctx context.Context, raw json.RawMessage) Result {
 		if a.Text != "" || a.Resize != nil {
 			return Result{Err: errors.New("send exactly one terminal action")}
 		}
-		k := strings.ToLower(a.Key)
-		if len(k) == 7 && strings.HasPrefix(k, "ctrl-") && k[6] >= 'a' && k[6] <= 'z' {
-			a.Text = string([]byte{k[6] - 'a' + 1})
-		} else {
-			a.Text = map[string]string{"enter": "\r", "escape": "\x1b", "tab": "\t", "backspace": "\x7f", "up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D", "home": "\x1b[H", "end": "\x1b[F", "pageup": "\x1b[5~", "pagedown": "\x1b[6~"}[k]
+		a.Text = terminalKey(a.Key)
+		if a.Text == "" {
+			return Result{Err: errors.New("unknown terminal key")}
 		}
 	}
 	out, err := t.Manager.Input(ctx, a.ID, worker.Input{Revision: a.Revision, Text: a.Text, Resize: a.Resize})
@@ -58,4 +60,12 @@ func (t CommandInputTool) Run(ctx context.Context, raw json.RawMessage) Result {
 	}
 	data, cut, n := budgetManagedCommandOutput(ctx, out, commandOutputLimit, false)
 	return Result{Output: string(data), Details: &tool.ExecutionDetails{Command: &out, Truncated: cut, OriginalBytes: n}}
+}
+
+func terminalKey(key string) string {
+	k := strings.ToLower(key)
+	if c, ok := strings.CutPrefix(k, "ctrl-"); ok && len(c) == 1 && c[0] >= 'a' && c[0] <= 'z' {
+		return string(rune(c[0] - 'a' + 1))
+	}
+	return map[string]string{"enter": "\r", "escape": "\x1b", "tab": "\t", "backspace": "\x7f", "up": "\x1b[A", "down": "\x1b[B", "right": "\x1b[C", "left": "\x1b[D", "home": "\x1b[H", "end": "\x1b[F", "pageup": "\x1b[5~", "pagedown": "\x1b[6~"}[k]
 }

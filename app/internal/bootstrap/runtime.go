@@ -229,7 +229,7 @@ func commandScope(tools *tools.Toolset, manager *commands.Manager) ext.AttemptHo
 		}
 		return func(cleanup context.Context) error {
 			tools.ForgetEnvironment(id)
-			return manager.StopScope(cleanup, id, "")
+			return manager.EndAttempt(cleanup, id)
 		}, nil
 	}
 }

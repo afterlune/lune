@@ -63,9 +63,9 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	}
 	var commandCtx context.Context
 	var cancel context.CancelFunc
-	if request.Background {
-		// Detach only from task cancellation. The manager keeps the process handle
-		// and stops it on explicit request, session deletion, or Core shutdown.
+	if request.Background || request.Terminal != nil {
+		// A terminal belongs to the execution across attempts. Background
+		// services belong to the session. Neither extends its original deadline.
 		parent := context.WithoutCancel(ctx)
 		if timeout > 0 {
 			commandCtx, cancel = context.WithTimeout(parent, timeout)
@@ -280,7 +280,7 @@ func (m *Manager) Stop(ctx context.Context, sessionID, id, executionID, agentID 
 			return publictool.CommandOutput{}, ctx.Err()
 		case <-j.done:
 		}
-		if err := m.stopMatching(ctx, func(i publictool.CommandInfo) bool { return i.ID == id && !i.Status.Active() }); err != nil {
+		if err := m.stopMatching(ctx, func(r Record) bool { return r.Info.ID == id && !r.Info.Status.Active() }); err != nil {
 			return publictool.CommandOutput{}, err
 		}
 	}

@@ -19,8 +19,10 @@ func (m *Manager) Input(ctx context.Context, id string, in worker.Input) (tool.C
 	}
 	m.mu.Lock()
 	j := m.jobs[id]
+	scope := m.scopes[owner.ExecutionID]
+	active := !m.closing && scope != nil && scope.ctx.Err() == nil && !scope.closed[owner.AgentID]
 	m.mu.Unlock()
-	if j == nil {
+	if j == nil || !active {
 		return empty, errors.New("no active terminal")
 	}
 	j.mu.Lock()

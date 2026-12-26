@@ -132,12 +132,33 @@ func (m *Manager) Active(executionID, agentID string) bool {
 	return false
 }
 
-// StopScope closes admission before cancelling task-scoped processes, then
-// waits for durable termination. Session-managed background services survive.
-// The caller must not advance its queue on cleanup errors.
+// EndAttempt closes admission and stops ordinary foreground jobs. An
+// approved terminal stays available to the same execution after a pause.
+func (m *Manager) EndAttempt(ctx context.Context, executionID string) error {
+	return m.closeScope(ctx, executionID, "", true)
+}
+
+// FinishExecution is idempotent, including after losing the host between
+// committing the terminal turn receipt and stopping its remaining jobs.
+func (m *Manager) FinishExecution(ctx context.Context, sessionID, executionID string) error {
+	if sessionID == "" || executionID == "" {
+		return errors.New("command execution owner is required")
+	}
+	if err := m.restore(ctx, sessionID, executionID); err != nil {
+		return err
+	}
+	return m.StopScope(ctx, executionID, "")
+}
+
+// StopScope closes admission before stopping foreground jobs, including
+// interactive terminals. Session-managed background services survive.
 func (m *Manager) StopScope(ctx context.Context, executionID, agentID string) error {
-	if ctx == nil {
-		return errors.New("command cleanup context is required")
+	return m.closeScope(ctx, executionID, agentID, false)
+}
+
+func (m *Manager) closeScope(ctx context.Context, executionID, agentID string, keepTerminal bool) error {
+	if ctx == nil || executionID == "" {
+		return errors.New("command cleanup context and execution ID are required")
 	}
 	m.mu.Lock()
 	if s := m.scopes[executionID]; s != nil {
@@ -147,13 +168,14 @@ func (m *Manager) StopScope(ctx context.Context, executionID, agentID string) er
 		}
 	}
 	m.mu.Unlock()
-	return m.stopMatching(ctx, func(info publictool.CommandInfo) bool {
-		return !info.Background && info.ExecutionID == executionID &&
+	return m.stopMatching(ctx, func(r Record) bool {
+		info := r.Info
+		return (!keepTerminal || r.Request.Terminal == nil) && !info.Background && info.ExecutionID == executionID &&
 			(agentID == "" || info.AgentID == agentID || strings.HasPrefix(info.AgentID, agentID+"/"))
 	})
 }
 
-func (m *Manager) stopMatching(ctx context.Context, matches func(publictool.CommandInfo) bool) error {
+func (m *Manager) stopMatching(ctx context.Context, matches func(Record) bool) error {
 	if ctx == nil {
 		return errors.New("command cleanup context is required")
 	}
@@ -161,7 +183,7 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(publictool.Comm
 	var jobs []*job
 	for _, j := range m.jobs {
 		j.mu.Lock()
-		match := matches(j.record.Info)
+		match := matches(j.record)
 		if match && j.record.Info.Status.Active() {
 			j.record.Info.Status = publictool.CommandStopping
 			j.cancel()
@@ -197,7 +219,7 @@ func (m *Manager) stopMatching(ctx context.Context, matches func(publictool.Comm
 
 // Flush retries failed terminal writes without stopping a live command.
 func (m *Manager) Flush(ctx context.Context) error {
-	return m.stopMatching(ctx, func(i publictool.CommandInfo) bool { return !i.Status.Active() })
+	return m.stopMatching(ctx, func(r Record) bool { return !r.Info.Status.Active() })
 }
 
 func (m *Manager) OpenAgent(executionID, agentID string) {
@@ -217,7 +239,7 @@ func (m *Manager) Close(ctx context.Context) error {
 	m.closing = true
 	m.scopes = map[string]*scope{}
 	m.mu.Unlock()
-	err := m.stopMatching(ctx, func(publictool.CommandInfo) bool { return true })
+	err := m.stopMatching(ctx, func(Record) bool { return true })
 	m.mu.Lock()
 	m.closing = false
 	m.mu.Unlock()
@@ -257,7 +279,7 @@ func (m *Manager) StopSession(ctx context.Context, sessionID string) error {
 	if err := m.RestoreSession(ctx, sessionID); err != nil {
 		return err
 	}
-	if err := m.stopMatching(ctx, func(info publictool.CommandInfo) bool { return info.SessionID == sessionID }); err != nil {
+	if err := m.stopMatching(ctx, func(r Record) bool { return r.Info.SessionID == sessionID }); err != nil {
 		return err
 	}
 	return m.RequireIdle(ctx, sessionID)
@@ -276,7 +298,7 @@ func (m *Manager) HasJobs() bool {
 // RequireIdle rejects deletion and rebinding before any session data is changed.
 // Report only opaque IDs. The command text can contain sensitive arguments.
 func (m *Manager) RequireIdle(ctx context.Context, session string) error {
-	if err := m.stopMatching(ctx, func(i publictool.CommandInfo) bool { return i.SessionID == session && !i.Status.Active() }); err != nil {
+	if err := m.stopMatching(ctx, func(r Record) bool { return r.Info.SessionID == session && !r.Info.Status.Active() }); err != nil {
 		return err
 	}
 	records, err := m.store.ListCommands(ctx, session, "")

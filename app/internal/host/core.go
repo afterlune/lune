@@ -34,6 +34,9 @@ import (
 type SessionResources interface {
 	RequireIdle(context.Context, string) error
 	RestoreSession(context.Context, string) error
+	// FinishExecution reclaims only resources tied to a committed terminal
+	// execution. It may run again during crash recovery.
+	FinishExecution(ctx context.Context, sessionID, executionID string) error
 	StopSession(context.Context, string) error
 }
 

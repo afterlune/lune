@@ -207,12 +207,26 @@ func (r checkpointReader) checkpointIdentity(ctx context.Context, id string) (st
 	return storage.CheckpointRef{SessionID: id, RunID: run, ExecutionID: row.ExecutionID, Revision: row.Revision}, err
 }
 
+func (c *Core) finishExecutionResources(ctx context.Context, sessionID, executionID string) error {
+	for _, r := range c.resources {
+		if err := r.FinishExecution(ctx, sessionID, executionID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Only the queue owner reclaims committed work. The observed revision is
 // carried through cleanup so a newer checkpoint can never be deleted.
 func (c *Core) cleanupTerminalRun(ctx context.Context, sessionID, expected string) error {
 	r := c.checkpoints
 	cp, err := r.checkpointIdentity(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
+		if expected != "" {
+			if err := c.finishExecutionResources(ctx, sessionID, expected); err != nil {
+				return err
+			}
+		}
 		return c.cleanupTerminalChildren(ctx, sessionID)
 	}
 	if err != nil {
@@ -230,6 +244,9 @@ func (c *Core) cleanupTerminalRun(ctx context.Context, sessionID, expected strin
 			return storage.ErrCheckpointConflict
 		}
 		return nil
+	}
+	if err := c.finishExecutionResources(ctx, sessionID, cp.ExecutionID); err != nil {
+		return err
 	}
 	if err := c.cleanupTerminalChildren(ctx, sessionID); err != nil {
 		return err

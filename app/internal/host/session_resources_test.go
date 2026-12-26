@@ -3,7 +3,10 @@ package core
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/model"
 )
 
 type testResources struct {
@@ -19,8 +22,12 @@ func (r *testResources) RequireIdle(context.Context, string) error {
 	}
 	return nil
 }
+
+func (r *testResources) FinishExecution(context.Context, string, string) error { return nil }
+
 func (r *testResources) RestoreSession(context.Context, string) error { return nil }
-func (r *testResources) StopSession(context.Context, string) error    { r.stopped++; return nil }
+
+func (r *testResources) StopSession(context.Context, string) error { r.stopped++; return nil }
 
 func TestSessionResourcesBlockDeleteAndRebind(t *testing.T) {
 	c := newProgrammaticCore(t, &scriptedHostProvider{})
@@ -42,6 +49,58 @@ func TestSessionResourcesBlockDeleteAndRebind(t *testing.T) {
 	}
 	r.busy = false
 	if err = c.DeleteSession(ctx, saved.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type receiptResource struct {
+	testResources
+	c     *Core
+	calls atomic.Int32
+}
+
+func (r *receiptResource) FinishExecution(ctx context.Context, s, e string) error {
+	receipt, found, err := r.c.TurnResult(ctx, s, e)
+	if err != nil || !found || receipt.Status != string(TaskDiscarded) {
+		return errors.New("cleanup without a discard receipt")
+	}
+	if r.calls.Add(1) == 1 {
+		return errResourceBusy
+	}
+	return nil
+}
+
+func TestExecutionResourceCleanupAfterDiscard(t *testing.T) {
+	ctx := t.Context()
+	c := newProgrammaticCore(t, &scriptedHostProvider{responses: []*model.ModelResponse{askUserToolCallResponse("choose", []string{"a", "b"})}}, pauseToolRegistration())
+	resource := &receiptResource{c: c}
+	c.resources = []SessionResources{resource}
+	s, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "start")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := rt.WaitTurn(ctx, sub.ExecutionID); err != nil || res.Status != TaskPaused {
+		t.Fatal(res.Status, err)
+	}
+	if err = c.RestoreSessionResources(ctx, s.ID); err != nil || resource.calls.Load() != 0 {
+		t.Fatal("premature cleanup", err)
+	}
+	if ok, err := c.discardPaused(ctx, s.ID); !errors.Is(err, errResourceBusy) || !ok {
+		t.Fatal(ok, err)
+	}
+	if err = c.RestoreSessionResources(ctx, s.ID); err != nil || resource.calls.Load() != 2 {
+		t.Fatal("did not retry cleanup on takeover", err, resource.calls.Load())
+	}
+	if err = c.cleanupTerminalRun(ctx, s.ID, sub.ExecutionID); err != nil {
 		t.Fatal(err)
 	}
 }

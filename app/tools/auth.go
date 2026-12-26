@@ -104,6 +104,13 @@ func (t CommandTool) NormalizeApprovalArguments(arguments json.RawMessage, finge
 
 const advisoryWarning = "The sandbox cannot enforce read-only access. This command may modify workspace files. Only allow it after checking that it is an offline inspection command."
 
+// The interactive protocol belongs to the local worker, even when an MCP
+// server supplies the non-interactive command implementation.
+func (t CommandTool) OwnsCall(_ context.Context, raw json.RawMessage) bool {
+	var args commandArguments
+	return decodeArguments(raw, &args) == nil && args.TTY
+}
+
 func (t CommandTool) PrepareAuthorization(ctx context.Context, arguments json.RawMessage, mode string, restricted bool) (publictool.AuthorizationPrep, error) {
 	var commandRequest commandArguments
 	if err := decodeArguments(arguments, &commandRequest); err != nil {

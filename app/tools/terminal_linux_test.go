@@ -169,4 +169,67 @@ func TestInteractiveTerminalRecovery(t *testing.T) {
 	if _, err = send("late", "x", nil, rev); err == nil {
 		t.Fatal("input after stop")
 	}
+
+	// A terminal belongs to the execution, but input requires an open attempt.
+	owner.InvocationID = "control"
+	control := tool.WithCallIdentity(ctx, owner)
+	raw = json.RawMessage(`{"command":"read a || printf 'EOF received'","tty":true,"timeout_ms":12000}`)
+	prep, err = c.PrepareAuthorization(control, raw, "workspace", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err = c.FinalizeAuthorization(control, raw, prep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = c.Run(approved, raw)
+	if r.Err != nil || r.Details == nil || r.Details.Command.Screen == nil {
+		t.Fatal("control terminal", r.Err)
+	}
+	id = r.Details.Command.Command.ID
+	rev = r.Details.Command.Screen.Revision
+	if err = m.EndAttempt(ctx, "e"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = send("during-pause", "x", nil, rev); err == nil {
+		t.Fatal("accepted input between attempts")
+	}
+	if err = m.OpenScope("e", ctx); err != nil {
+		t.Fatal(err)
+	}
+	input := CommandInputTool{Manager: m}
+	raw, _ = json.Marshal(map[string]any{"command_id": id, "revision": rev, "key": "ctrl-d"})
+	owner.InvocationID = "key"
+	keyCtx := tool.WithCallIdentity(ctx, owner)
+	if _, err := input.PrepareAuthorization(keyCtx, raw, "read-only", true); err == nil {
+		t.Fatal("input after permission reduction")
+	}
+	prep, err = input.PrepareAuthorization(keyCtx, raw, "workspace", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err = input.FinalizeAuthorization(keyCtx, raw, prep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r = input.Run(approved, raw); r.Err != nil {
+		t.Fatal("ctrl-d", r.Err)
+	}
+	out = *r.Details.Command
+	for range 5 {
+		if !out.Command.Status.Active() {
+			break
+		}
+		out, err = m.Read(ctx, "s", id, "e", "lead", tool.CommandReadOptions{Wait: time.Second, AfterRevision: out.Screen.Revision})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(out.Output, "EOF received") || out.Command.Status != tool.CommandSucceeded {
+		t.Fatalf("control action failed: %+v", out)
+	}
+	if err = m.FinishExecution(ctx, "s", "e"); err != nil {
+		t.Fatal(err)
+	}
+
 }

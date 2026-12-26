@@ -26,12 +26,15 @@ class Model(Base):
         elif step == 3:
             name, args = "command", {"tty": True, "command": 'printf "value> "; read a; echo "received:$a"'}
         elif step == 4:
-            name, args = "select_tool_category", {"category": "command"}
+            name, args = "ask_user", {"questions": [{"id": "color", "question": "Select fixture color",
+                                                      "options": [{"label": "cobalt"}, {"label": "green"}]}]}
         elif step == 5:
+            name, args = "select_tool_category", {"category": "command"}
+        elif step == 6:
             page = result(request, 3)
             name, args = "command_input", {"command_id": page["command"]["id"],
                                           "revision": page["screen"]["revision"], "text": "cobalt\r"}
-        elif step == 7:
+        elif step == 8:
             name, args = "edit_file", {"path": "note.txt", "edits": [{"old_text": "previous", "new_text": "changed"}]}
         else:
             return super().output(request)
@@ -79,18 +82,36 @@ def exercise(binary, root, server):
     with subprocess.Popen([binary, "__local-service"], cwd=project, env=env) as service:
         try:
             wait(lambda: (settings / "local" / "service.sock").exists())
-            tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui")
+            tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "-p", "full-access")
             visible("fixture")
             send("verify first session")
             visible("1. Allow once")
+            if len(Model.requests) != 3:
+                raise RuntimeError("unexpected action before the terminal approval")
             tmux("send-keys", "1")
+            visible("Select fixture color")
+            dbfile, = settings.glob("workspaces/*/lune-v8.db")
+            db = sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
+            try:
+                wait(lambda: db.execute("SELECT count(*) FROM queued_turn_inputs WHERE status='paused'").fetchone()[0] == 1)
+                if db.execute("SELECT count(*) FROM session_documents WHERE namespace='lune.command' AND json_extract(data,'$.info.status')='running'").fetchone()[0] != 1:
+                    raise RuntimeError("terminal did not survive the task pause")
+                paused, = db.execute("SELECT session_id FROM queued_turn_inputs WHERE status='paused'").fetchone()
+            finally:
+                db.close()
+            # Simulate closing the terminal window with no graceful TUI shutdown.
+            tmux("kill-session")
+            wait(lambda: not tmux("list-sessions", check=False))
+            tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "--session", paused)
+            visible("Select fixture color")
+            tmux("send-keys", "Enter")
             visible(reply)
             final = Model.requests[-1]
             if result(final, 1)["output"] != "" or result(final, 1)["command"]["exit_code"] != 0:
                 raise RuntimeError("empty output was not preserved")
             if result(final, 2)["command"] != {"status": "failed", "exit_code": 7}:
                 raise RuntimeError("nonzero exit was lost")
-            if "received:cobalt" not in result(final, 5)["output"]:
+            if "received:cobalt" not in result(final, 6)["output"]:
                 raise RuntimeError("input was not delivered to the approved terminal")
             tmux("resize-window", "-x", "84", "-y", "24")
             visible(reply)
@@ -101,9 +122,9 @@ def exercise(binary, root, server):
             visible("alternate")
             send("verify second session")
             visible(reply)
-            if len(Model.requests) != 8 or "verify first session" in json.dumps(Model.requests[-1]):
+            if len(Model.requests) != 9 or "verify first session" in json.dumps(Model.requests[-1]):
                 raise RuntimeError("incorrect request count or history leaked across sessions")
-            if [req["model"] for req in Model.requests] != ["fixture"] * 6 + ["alternate"] * 2:
+            if [req["model"] for req in Model.requests] != ["fixture"] * 7 + ["alternate"] * 2:
                 raise RuntimeError("selected model did not carry over to the new session")
             dbfile, = settings.glob("workspaces/*/lune-v8.db")
             db = sqlite3.connect(dbfile.as_uri() + "?mode=ro", uri=True)
