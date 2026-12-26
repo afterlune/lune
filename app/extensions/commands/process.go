@@ -94,6 +94,14 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 		if startErr == nil {
 			startErr = h.Start(commandCtx, m.launcher, request)
 		}
+		if errors.Is(startErr, publictool.ErrOutcomeUnknown) {
+			// The worker's durable claim outranks a missing launch acknowledgement.
+			if _, err := h.Takeover(); err != nil {
+				go m.follow(commandCtx, j, h)
+				return publictool.CommandOutput{}, startErr
+			}
+			startErr = nil
+		}
 		if startErr != nil {
 			j.mu.Lock()
 			j.record.Info.Status = publictool.CommandInterrupted
@@ -113,7 +121,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 		select {
 		case <-ctx.Done():
 			cancel()
-			return publictool.CommandOutput{}, ctx.Err()
+			return publictool.CommandOutput{}, errors.Join(publictool.ErrOutcomeUnknown, ctx.Err())
 		case <-j.done:
 		case <-timer.C:
 		}
@@ -121,8 +129,12 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 	output, err := m.Read(ctx, identity.SessionID, id, identity.ExecutionID, identity.AgentID, publictool.CommandReadOptions{})
 	if err != nil {
 		cancel()
+		return output, errors.Join(publictool.ErrOutcomeUnknown, err)
 	}
-	return output, err
+	if output.Command.Status == publictool.CommandInterrupted {
+		return output, publictool.ErrOutcomeUnknown
+	}
+	return output, nil
 }
 
 func appendOutput(j *job, data []byte) {

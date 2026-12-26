@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/afterlune/lune/app/internal/detach"
 	"io"
 	"os"
 	"os/exec"
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
+	"github.com/afterlune/lune/app/internal/detach"
+	"github.com/afterlune/lune/app/internal/host/tool"
 )
 
 // LaunchWorker uses the same trusted helper and environment as Execute.
@@ -49,16 +50,17 @@ func (e SandboxedCommandExecutor) LaunchWorker(ctx context.Context, r worker.Req
 		var b [1]byte
 		_, err := io.ReadFull(ready, b[:])
 		ack <- err == nil && b[0] == 1
+		_ = cmd.Wait()
 	}()
+	// Once started the helper may already own a live child. Losing the
+	// ready byte must not kill the supervisor or authorize another launch.
 	select {
 	case ok := <-ack:
 		if ok {
-			go func() { _ = cmd.Wait() }()
 			return nil
 		}
+	case <-ctx.Done():
 	case <-time.After(15 * time.Second):
 	}
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
-	return errors.New("sandbox supervisor failed to acquire command")
+	return errors.Join(tool.ErrOutcomeUnknown, errors.New("sandbox supervisor did not confirm command launch"))
 }

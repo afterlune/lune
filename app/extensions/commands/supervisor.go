@@ -31,17 +31,28 @@ func (m *Manager) follow(ctx context.Context, j *job, h worker.Handle) {
 	for {
 		snap, err := h.Takeover()
 		j.mu.Lock()
-		if errors.Is(err, worker.ErrStarting) {
-			// A supervisor holds its lease but has not published the first snapshot yet.
-		} else if err != nil {
+		changed := false
+		switch {
+		case errors.Is(err, worker.ErrLost):
 			j.record.Info.Status = tool.CommandInterrupted
-			j.record.Error = err.Error()
+			j.record.Error = worker.ErrLost.Error()
 			j.record.Info.FinishedAt = time.Now()
-		} else if j.record.End != snap.End || !snap.Status.Active() {
+		case errors.Is(err, worker.ErrStarting):
+			// The worker has its lease but has not published a snapshot yet.
+		case err != nil:
+			// Keep the last confirmed cursor, ownership and stop path. A
+			// transient error is an observation, never a terminal receipt.
+			const unavailable = "Worker status temporarily unavailable. Waiting for confirmation."
+			changed = j.record.Error != unavailable
+			j.record.Error = unavailable
+		case j.record.End != snap.End || !snap.Status.Active() || j.record.Error != "":
 			applySnapshot(&j.record, snap)
-			if stopping == nil && snap.Status.Active() {
+			if j.ctx.Err() != nil && snap.Status.Active() {
 				j.record.Info.Status = tool.CommandStopping
 			}
+			changed = true
+		}
+		if changed {
 			close(j.changed)
 			j.changed = make(chan struct{})
 		}

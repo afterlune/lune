@@ -307,7 +307,7 @@ func (m *Manager) RequireIdle(ctx context.Context, session string) error {
 			case errors.Is(err, worker.ErrLost):
 				r.Info.Status, r.Info.FinishedAt, r.Error = publictool.CommandInterrupted, time.Now(), err.Error()
 			case err != nil:
-				return err
+				return fmt.Errorf("cannot verify command %s: %w", r.Info.ID, err)
 			default:
 				applySnapshot(&r, snapshot)
 			}

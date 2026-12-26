@@ -28,7 +28,8 @@ type Request struct {
 }
 
 // Launcher starts a trusted executable with a private input pipe. It returns
-// after the worker has taken ownership or the launch has definitively failed.
+// after ownership or a definitive failure. Wrap tool.ErrOutcomeUnknown if
+// the process may have started but the acknowledgement was lost.
 type Launcher interface {
 	LaunchWorker(context.Context, Request) error
 }
@@ -92,7 +93,10 @@ func (h Handle) Forget() error {
 
 var ErrStarting = errors.New("command worker is acquiring ownership")
 
+// ErrLost is conclusive only when no worker holds the lease. A bad read
+// by itself says nothing about whether the command is still executing.
 var ErrLost = errors.New("command worker has no confirmed outcome")
+var ErrUnverified = errors.New("command worker state unavailable while lease is held")
 
 func (h Handle) Read() (Snapshot, error) { return h.read(false) }
 
@@ -126,19 +130,20 @@ func (h Handle) read(fence bool) (Snapshot, error) {
 	if err != nil {
 		return s, err
 	}
-	if err = json.Unmarshal(data, &s); err != nil {
-		return Snapshot{}, err
-	}
-	if s.ID != h.id || s.Invocation != h.inv || s.End < int64(len(s.Tail)) || len(s.Tail) > OutputLimit {
-		return Snapshot{}, ErrLost
-	}
+	valid := json.Unmarshal(data, &s) == nil && s.ID == h.id && s.Invocation == h.inv && s.End >= int64(len(s.Tail)) && len(s.Tail) <= OutputLimit
 	switch s.Status {
 	case tool.CommandRunning:
 		if l != nil {
-			return s, ErrLost
+			return Snapshot{}, ErrLost
 		}
 	case tool.CommandSucceeded, tool.CommandCancelled, tool.CommandTimedOut, tool.CommandFailed:
 	default:
+		valid = false
+	}
+	if !valid {
+		if l == nil {
+			return Snapshot{}, ErrUnverified
+		}
 		return Snapshot{}, ErrLost
 	}
 	return s, nil

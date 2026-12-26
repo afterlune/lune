@@ -26,7 +26,7 @@ func (m *Manager) Input(ctx context.Context, id string, in worker.Input) (tool.C
 	j.mu.Lock()
 	r := j.record
 	j.mu.Unlock()
-	if !owned(r, owner.SessionID, owner.ExecutionID, owner.AgentID) || r.Request.Terminal == nil || r.Info.Background || j.ctx.Err() != nil || r.Info.Status != tool.CommandRunning {
+	if !owned(r, owner.SessionID, owner.ExecutionID, owner.AgentID) || r.Error != "" || r.Request.Terminal == nil || r.Info.Background || j.ctx.Err() != nil || r.Info.Status != tool.CommandRunning {
 		return empty, errors.New("terminal is not active for this owner")
 	}
 	h, err := worker.Open(m.root, id, r.Info.InvocationID)

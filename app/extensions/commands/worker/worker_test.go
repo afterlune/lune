@@ -105,3 +105,36 @@ func TestTakeoverDuringWorkerHandshake(t *testing.T) {
 		t.Fatal("lost lease accepted", err)
 	}
 }
+
+func TestUnverifiedSnapshotRequiresLeaseLoss(t *testing.T) {
+	h, err := Open(t.TempDir(), "0123456789abcdef0123456789abcdef", "inv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(h.dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := h.lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	for _, s := range []Snapshot{
+		{ID: h.id, Invocation: "foreign", Status: tool.CommandSucceeded},
+		{ID: h.id, Invocation: h.inv, Status: "invalid"},
+		{ID: h.id, Invocation: h.inv, Status: tool.CommandRunning, End: 0, Tail: []byte("bad")},
+	} {
+		if err = h.save(s); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = h.Takeover(); !errors.Is(err, ErrUnverified) {
+			t.Fatal("assumed a live worker was lost", err)
+		}
+	}
+	if err = lock.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.Takeover(); !errors.Is(err, ErrLost) {
+		t.Fatal("lease loss not reconciled", err)
+	}
+}
