@@ -17,7 +17,7 @@ func decisionReport(prune bool) benchmarkReport {
 	}
 	for n := 1; n <= 4; n++ {
 		for _, task := range longScenarios() {
-			c := caseReport{ID: task.ID, Repeat: n, Group: "daily", Contract: fingerprint(task), Provider: r.Provider, Protocol: r.Protocol, Model: r.Model, Status: "completed", CacheMeasured: true, Measured: true, Turns: 3, Commands: 3, CommandsOK: 3, Restarted: task.Restart, DurationMillis: 1000}
+			c := caseReport{Runner: "synthetic", Admission: "same", ID: task.ID, Repeat: n, Group: "daily", Contract: fingerprint(task), Provider: r.Provider, Protocol: r.Protocol, Model: r.Model, Status: "completed", CacheMeasured: true, Measured: true, Turns: 3, Commands: 3, CommandsOK: 3, Restarted: task.Restart, DurationMillis: 1000}
 			for i := 1; i <= 3; i++ {
 				c.Checks = append(c.Checks, checkResult{fmt.Sprintf("turn %d fixture integrity", i), true}, checkResult{fmt.Sprintf("turn %d hidden CLI cases", i), true})
 			}
@@ -116,5 +116,17 @@ func TestLongDecisionIncludesAllCosts(t *testing.T) {
 	s.add(b.Cases[1])
 	if s.success != 1 || s.failedTokens != 1200 || s.total != 2400 || s.misses != 2160 {
 		t.Fatal("omitted failure cost")
+	}
+}
+
+func TestLongDecisionPrintsCostsWithoutPromotingMixedData(t *testing.T) {
+	a, b := decisionReport(false), decisionReport(true)
+	a.Cases[0].Runner = "initial"
+	b.Cases[0].Attempts[0].CacheMeasured = false
+	b.Cases[0].CacheMeasured = false
+	var output bytes.Buffer
+	err := compareLong(a, b, &output)
+	if err == nil || !strings.Contains(err.Error(), "missing provider counters") || !strings.Contains(output.String(), "same-build") || !strings.Contains(output.String(), "23/23") || strings.Contains(output.String(), "comparison passed") {
+		t.Fatal(err, output.String())
 	}
 }

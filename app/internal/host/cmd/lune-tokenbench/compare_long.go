@@ -53,8 +53,15 @@ func (r benchmarkReport) verifyCase(c caseReport, task scenario) error {
 		cached += u.InputTokensDetails.CachedTokens
 		total += u.TotalTokens
 	}
-	if turn != c.Turns || total != c.Usage.Total || input != c.Usage.Input || output != c.Usage.Output || cached != c.Usage.Cached || total > r.TokenBudget {
+	// Admission can stop a turn before it incurs any provider cost.
+	if turn != c.Turns && !(c.Status == "failed" && c.ErrorType == "max_tokens" && turn == c.Turns-1) {
+		return errors.New("turn without a usage record")
+	}
+	if total != c.Usage.Total || input != c.Usage.Input || output != c.Usage.Output || cached != c.Usage.Cached || total > r.TokenBudget {
 		return errors.New("attempts disagree with totals or exceed scenario budget")
+	}
+	if c.Pruned < 0 || c.Pruned > c.Compactions {
+		return errors.New("impossible pruning count")
 	}
 	if c.Status == "completed" {
 		if c.Turns != len(task.Turns) || c.CommandsOK < 0 || c.CommandsOK > c.Commands {
@@ -87,6 +94,8 @@ func (r benchmarkReport) verifyCase(c caseReport, task scenario) error {
 }
 
 type score struct {
+	unknown, postRequests                                         int
+	afterTokens                                                   int64
 	runs, success, requests, modelRetries, toolRetries, summaries int
 	misses, total, summaryTokens, failedTokens                    int64
 	durations, ttft                                               []int64
@@ -99,12 +108,20 @@ func (s *score) add(c caseReport) {
 	} else {
 		s.failedTokens += c.Usage.Total
 	}
-	s.misses += c.Usage.Input - c.Usage.Cached
 	s.total += c.Usage.Total
 	s.durations = append(s.durations, c.DurationMillis)
 	s.requests += len(c.Attempts)
 	s.toolRetries += c.ToolRetries
 	for _, a := range c.Attempts {
+		if a.Measured && a.CacheMeasured {
+			s.misses += a.Usage.InputTokens - a.Usage.InputTokensDetails.CachedTokens
+		} else {
+			s.unknown++
+		}
+		if a.Phase == "after-compaction" {
+			s.afterTokens += a.Usage.TotalTokens
+			s.postRequests++
+		}
 		if a.Attempt > 1 {
 			s.modelRetries++
 		}
@@ -122,30 +139,40 @@ func (s score) print(w io.Writer, group, strategy string) {
 	if len(s.ttft) > 0 {
 		ttft = fmt.Sprint(percentile95(s.ttft))
 	}
-	if s.success > 0 {
+	if s.success > 0 && s.unknown == 0 {
 		cost = fmt.Sprintf("%.1f", float64(s.misses)/float64(s.success))
 	}
-	fmt.Fprintf(w, "%s\t%s\t%d/%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\n",
-		group, strategy, s.success, s.runs, s.misses, cost, s.total, s.failedTokens, s.requests, s.modelRetries, s.toolRetries, s.summaries, s.summaryTokens, ttft, percentile95(s.durations))
+	fmt.Fprintf(w, "%s\t%s\t%d/%d\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%d\n",
+		group, strategy, s.success, s.runs, s.unknown, s.misses, cost, s.total, s.failedTokens, s.requests, s.modelRetries, s.toolRetries, s.summaries, s.summaryTokens, s.postRequests, s.afterTokens, ttft, percentile95(s.durations))
 }
 
 func compareLong(a, b benchmarkReport, out io.Writer) error {
 	tasks := longScenarios()
 	if !a.matches(b) || !a.Paired || a.Suite != "long" || a.Strategy != "baseline" || b.Strategy != "prune" || !a.Live || a.Protocol == "replay" ||
-		a.Repeats != repetitionsForDecision || len(a.Cases) != len(tasks)*a.Repeats || len(b.Cases) != len(a.Cases) || a.TokenBudget != caseBudget || a.TimeoutSeconds != int64(caseTimeout/time.Second) {
+		a.Repeats < 1 || a.Repeats > 20 || len(a.Cases) != len(tasks)*a.Repeats || len(b.Cases) != len(a.Cases) || a.TokenBudget != caseBudget || a.TimeoutSeconds != int64(caseTimeout/time.Second) {
 		return errors.New("decision requires four matched live pairs per built-in scenario")
 	}
 	groups := map[string]*[2]score{"daily": {}, "pressure": {}, "all": {}}
 	passes := make(map[string][2]int)
 	var failures []string
+	if a.Repeats != repetitionsForDecision {
+		failures = append(failures, "decision requires four live pairs per scenario")
+	}
+	mixed := false
 	for arm, r := range []benchmarkReport{a, b} {
 		for i, c := range r.Cases {
 			task := tasks[i%len(tasks)]
 			if c.Repeat != i/len(tasks)+1 {
 				return errors.New("missing or duplicated scenario repeat")
 			}
+			if c.ID != task.ID || c.Contract != fingerprint(task) || groups[c.Group] == nil || c.Group == "all" {
+				return errors.New("missing or different scenario")
+			}
+			if c.Runner == "" || c.Runner != a.Cases[0].Runner || c.Admission == "" || c.Admission != a.Cases[0].Admission {
+				mixed = true
+			}
 			if err := r.verifyCase(c, task); err != nil {
-				return fmt.Errorf("%s %s repeat %d: %w", r.Strategy, task.ID, c.Repeat, err)
+				failures = append(failures, fmt.Sprintf("%s %s repeat %d: %v", r.Strategy, task.ID, c.Repeat, err))
 			}
 			groups[c.Group][arm].add(c)
 			groups["all"][arm].add(c)
@@ -157,8 +184,27 @@ func compareLong(a, b benchmarkReport, out io.Writer) error {
 		}
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "group\tstrategy\tpass\tmiss\tmiss/pass\ttotal\tfailed-cost\trequests\tretries\ttool-retries\tsummaries\tsummary-cost\tttft-p95-ms\tp95-ms")
-	for _, group := range []string{"daily", "pressure", "all"} {
+	labels := []string{"daily", "pressure", "all"}
+	if mixed {
+		failures = append(failures, "inconsistent or missing runner and budget identity")
+		// A diagnostic subgroup must include all failures of the final
+		// paired build. It can never replace the preregistered full gate.
+		latest := a.Cases[len(a.Cases)-1]
+		var same [2]score
+		for i, x := range a.Cases {
+			y := b.Cases[i]
+			if x.Runner != "" && x.Runner == latest.Runner && y.Runner == x.Runner && x.Admission == latest.Admission && y.Admission == x.Admission {
+				same[0].add(x)
+				same[1].add(y)
+			}
+		}
+		if same[0].runs > 0 {
+			groups["same-build"] = &same
+			labels = append(labels, "same-build")
+		}
+	}
+	fmt.Fprintln(w, "group\tstrategy\tpass\tunknown\tknown-miss\tmiss/pass\tknown-total\tfailed-cost\trequests\tretries\ttool-retries\tsummaries\tsummary-cost\tpost\tpost-cost\tttft-p95-ms\tp95-ms")
+	for _, group := range labels {
 		pair := groups[group]
 		pair[0].print(w, group, a.Strategy)
 		pair[1].print(w, group, b.Strategy)
@@ -174,10 +220,12 @@ func compareLong(a, b benchmarkReport, out io.Writer) error {
 		}
 	}
 	before, after := groups["all"][0], groups["all"][1]
-	if before.success == 0 || after.success == 0 || before.misses <= 0 || 10*after.misses*int64(before.success) > 9*before.misses*int64(after.success) {
+	if before.unknown+after.unknown != 0 {
+		failures = append(failures, "cannot establish cost gate with missing provider counters")
+	} else if before.success == 0 || after.success == 0 || before.misses <= 0 || 10*after.misses*int64(before.success) > 9*before.misses*int64(after.success) {
 		failures = append(failures, "uncached input per success did not fall by 10%")
 	}
-	if after.total > before.total {
+	if before.unknown+after.unknown == 0 && after.total > before.total {
 		failures = append(failures, "total tokens increased")
 	}
 	if percentile95(after.durations)*100 > percentile95(before.durations)*105 {
