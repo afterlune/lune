@@ -831,7 +831,7 @@ func TestInterruptedSteeringDeduplicatesByExecution(t *testing.T) {
 }
 
 func TestSteeringRequiresCompatibleAuthority(t *testing.T) {
-	for _, change := range []string{"mode", "interaction", "model", "edit"} {
+	for _, change := range []string{"mode", "interaction", "model", "response", "edit"} {
 		t.Run(change, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -864,6 +864,8 @@ func TestSteeringRequiresCompatibleAuthority(t *testing.T) {
 				next.NoInteractiveDecisions = true
 			case "model":
 				next.Model = "another-model"
+			case "response":
+				next.ResponseText = &publicmodel.ResponseText{Format: publicmodel.ResponseTextFormat{Type: publicmodel.TextFormatJSONObject}}
 			}
 			sub, err := rt.SubmitTurn(ctx, next, SteerInput)
 			if change == "edit" {
@@ -897,6 +899,9 @@ func TestSteeringRequiresCompatibleAuthority(t *testing.T) {
 			}
 			if len(provider.seen) != 2 || !responseInputContainsUserText(provider.seen[1].Input, "separate") {
 				t.Fatal("lost queued input")
+			}
+			if change == "response" && (provider.seen[1].Text == nil || provider.seen[1].Text.Format.Type != publicmodel.TextFormatJSONObject) {
+				t.Fatal("lost requested output format")
 			}
 		})
 	}

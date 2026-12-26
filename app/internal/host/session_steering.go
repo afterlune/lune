@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -16,7 +17,8 @@ import (
 // silently discard the sender's authority, service identity or limits.
 func (c *Core) canSteer(parent, child storedTurnRequest) bool {
 	if parent.ModelBinding == "" || parent.ModelBinding != child.ModelBinding || parent.Settings.ModelProfile != child.Settings.ModelProfile ||
-		child.NoInteractiveDecisions && !parent.NoInteractiveDecisions || parent.Execution != child.Execution || parent.MaxToolRounds != child.MaxToolRounds {
+		child.NoInteractiveDecisions && !parent.NoInteractiveDecisions || parent.Execution != child.Execution || parent.MaxToolRounds != child.MaxToolRounds ||
+		child.EnforceBudget && !parent.EnforceBudget || child.ResponseText != nil && !reflect.DeepEqual(child.ResponseText, parent.ResponseText) {
 		return false
 	}
 	for key, value := range child.Extensions {
