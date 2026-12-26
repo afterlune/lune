@@ -83,8 +83,23 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 		}
 	} else {
 		prev := p.calls[p.step-1]
-		r, ok := req.Input.Items[len(req.Input.Items)-1].(model.InputFunctionCallOutput)
-		if !ok || r.CallID != prev.CallID || r.Output.Text == nil || strings.HasPrefix(*r.Output.Text, "Error:") {
+		items := req.Input.Items
+		if len(items) < 2 {
+			return nil, errors.New("missing replay exchange")
+		}
+		r, ok := items[len(items)-1].(model.InputFunctionCallOutput)
+		// Responses can rename a repeated ID on both sides of the pair.
+		// Verify the actual exchange presented to this provider.
+		call := items[len(items)-2]
+		if v, raw := call.(model.UnknownInputItem); raw {
+			decoded, err := model.DecodeInputItem(v.Raw)
+			if err != nil {
+				return nil, err
+			}
+			call = decoded
+		}
+		original, paired := call.(model.InputFunctionCall)
+		if !ok || !paired || original.Name != prev.Name || original.Arguments != prev.Arguments || r.CallID == "" || r.CallID != original.CallID || r.Output.Text == nil || strings.HasPrefix(*r.Output.Text, "Error:") {
 			return nil, fmt.Errorf("missing or failed replay %s", prev.Name)
 		}
 	}

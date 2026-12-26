@@ -104,6 +104,15 @@ func TestLongLiveAdapterWithLocalServer(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
+		ids := map[string]bool{}
+		for _, item := range req.Input.Items {
+			if c, ok := item.(model.InputFunctionCall); ok {
+				if ids[c.CallID] {
+					t.Error("duplicate ID in serialized replay")
+				}
+				ids[c.CallID] = true
+			}
+		}
 		body, _ := json.Marshal(req)
 		if strings.Contains(string(body), canary) || strings.Contains(string(body), "@transform") {
 			t.Error("host settings or hidden verifier sent to model")
