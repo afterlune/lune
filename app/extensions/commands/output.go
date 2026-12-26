@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -18,13 +19,7 @@ func cloneInfo(info publictool.CommandInfo) publictool.CommandInfo {
 }
 
 func owned(record Record, sessionID, executionID, agentID string) bool {
-	if record.Info.SessionID != sessionID {
-		return false
-	}
-	if record.Info.Background {
-		return true
-	}
-	return (executionID == "" || record.Info.ExecutionID == executionID) && (agentID == "" || record.Info.AgentID == agentID)
+	return record.Info.ReadableBy(sessionID, executionID, agentID)
 }
 
 func (m *Manager) Read(ctx context.Context, sessionID, id, executionID, agentID string, options publictool.CommandReadOptions) (publictool.CommandOutput, error) {
@@ -147,7 +142,7 @@ func output(record Record, cursor int64) (publictool.CommandOutput, error) {
 }
 
 func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]publictool.CommandInfo, error) {
-	records, err := m.store.ListCommands(ctx, sessionID, executionID)
+	records, err := m.store.CommandHeaders(ctx, storage.CommandQuery{SessionID: sessionID, ExecutionID: executionID})
 	if err != nil {
 		return nil, err
 	}
@@ -158,10 +153,21 @@ func (m *Manager) List(ctx context.Context, sessionID, executionID string) ([]pu
 		m.mu.Unlock()
 		if j != nil {
 			j.mu.Lock()
+			if !sameOwner(record, j.record.header()) {
+				j.mu.Unlock()
+				return nil, errors.New("command ownership changed during listing")
+			}
 			record.Info = cloneInfo(j.record.Info)
 			j.mu.Unlock()
-		} else if err := m.refreshDetached(ctx, &record); err != nil {
-			return nil, err
+		} else if record.Supervised && record.Info.Status.Active() && m.launcher != nil {
+			full, err := m.load(ctx, record)
+			if err != nil {
+				return nil, err
+			}
+			if err := m.refreshDetached(ctx, &full); err != nil {
+				return nil, err
+			}
+			record.Info = full.Info
 		}
 		result = append(result, record.Info)
 	}
@@ -188,14 +194,6 @@ func (m *Manager) HasReadable(ctx context.Context, sessionID, executionID, agent
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	records, err := m.store.ListCommands(ctx, sessionID, "")
-	if err != nil {
-		return false
-	}
-	for _, record := range records {
-		if owned(record, sessionID, executionID, agentID) {
-			return true
-		}
-	}
-	return false
+	found, err := m.store.HasReadableCommand(ctx, sessionID, executionID, agentID)
+	return err == nil && found
 }

@@ -40,45 +40,6 @@ func (s *Store) GetDocument(ctx context.Context, sessionID, namespace, key strin
 	}, true, nil
 }
 
-func (s *Store) ListDocuments(ctx context.Context, sessionID, namespace string) ([]storage.Document, error) {
-	if s == nil || s.db == nil {
-		return nil, errors.New("session store is not open")
-	}
-	if sessionID == "" || namespace == "" {
-		return nil, errors.New("session id and namespace are required")
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT doc_key, version, data, updated_at FROM session_documents
-		WHERE session_id = ? AND namespace = ?
-		ORDER BY doc_key
-	`, sessionID, namespace)
-	if err != nil {
-		return nil, fmt.Errorf("list documents %s: %w", namespace, err)
-	}
-	defer rows.Close()
-	var docs []storage.Document
-	for rows.Next() {
-		var key string
-		var version, updatedAt int64
-		var data []byte
-		if err := rows.Scan(&key, &version, &data, &updatedAt); err != nil {
-			return nil, fmt.Errorf("scan document %s: %w", namespace, err)
-		}
-		docs = append(docs, storage.Document{
-			SessionID: sessionID,
-			Namespace: namespace,
-			Key:       key,
-			Version:   version,
-			Data:      append(json.RawMessage(nil), data...),
-			UpdatedAt: time.Unix(0, updatedAt).UTC(),
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate documents %s: %w", namespace, err)
-	}
-	return docs, nil
-}
-
 func (s *Store) MutateDocument(
 	ctx context.Context,
 	sessionID, namespace, key, receiptKey string,
@@ -155,6 +116,12 @@ func mutateDocumentTx(ctx context.Context, tx *sql.Tx, sessionID, namespace, key
 	} else {
 		if !json.Valid(next.Data) {
 			return nil, false, errors.New("document data must be valid JSON")
+		}
+		if namespace == storage.CommandNamespace {
+			var h storage.CommandHeader
+			if err := json.Unmarshal(next.Data, &h); err != nil || !h.Valid(sessionID, key) {
+				return nil, false, errors.New("invalid command metadata")
+			}
 		}
 		nextVersion := int64(1)
 		if current != nil {

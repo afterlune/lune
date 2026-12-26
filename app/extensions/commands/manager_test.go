@@ -58,6 +58,32 @@ func (s *memoryStore) ListCommands(_ context.Context, sessionID, executionID str
 	}
 	return records, nil
 }
+func (s *memoryStore) CommandHeaders(ctx context.Context, q storage.CommandQuery) ([]storage.CommandHeader, error) {
+	rows, err := s.ListCommands(ctx, q.SessionID, q.ExecutionID)
+	if err != nil {
+		return nil, err
+	}
+	var out []storage.CommandHeader
+	for _, row := range rows {
+		if q.Matches(row.Info) {
+			out = append(out, row.header())
+		}
+	}
+	return out, nil
+}
+func (s *memoryStore) HasReadableCommand(ctx context.Context, session, execution, agent string) (bool, error) {
+	rows, err := s.ListCommands(ctx, session, "")
+	if err != nil {
+		return false, err
+	}
+	for _, r := range rows {
+		if r.Info.ReadableBy(session, execution, agent) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *memoryStore) InterruptCommands(ctx context.Context) error {
 	records, err := s.ListCommands(ctx, "", "")
 	if err != nil {
@@ -503,7 +529,7 @@ func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 	if err = h.Forget(); err != nil {
 		t.Fatal(err)
 	}
-	if err = m.attach(ctx, r); err != nil || m.HasJobs() {
+	if err = m.attach(ctx, r.header()); err != nil || m.HasJobs() {
 		t.Fatal("reopened a completed job", err)
 	}
 	if err = m.refreshDetached(ctx, &r); err != nil || r.Info.Status != publictool.CommandSucceeded {
@@ -518,7 +544,7 @@ func TestDetachedCommandSharesOutcomeAcrossLookups(t *testing.T) {
 func TestCommandDocumentVersionsFenceStaleObservers(t *testing.T) {
 	ctx := t.Context()
 	docs := memory.NewSessionStore()
-	s := NewDocumentStore(docs, "")
+	s := NewDocumentStore(docs)
 	r := Record{Info: publictool.CommandInfo{ID: "id", SessionID: "s", ExecutionID: "e", InvocationID: "inv", Status: publictool.CommandRunning}}
 	if err := s.SaveCommand(ctx, &r); err != nil {
 		t.Fatal(err)
@@ -551,7 +577,7 @@ func TestCommandDocumentVersionsFenceStaleObservers(t *testing.T) {
 	}
 	r.Info.Status = publictool.CommandRunning
 	reject(r)
-	if _, _, err := docs.MutateDocument(ctx, "s", DocumentNamespace, "id", "", func(*storage.Document) (*storage.Document, error) { return nil, nil }, nil); err != nil {
+	if _, _, err := docs.MutateDocument(ctx, "s", storage.CommandNamespace, "id", "", func(*storage.Document) (*storage.Document, error) { return nil, nil }, nil); err != nil {
 		t.Fatal(err)
 	}
 	reject(r)

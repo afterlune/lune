@@ -44,7 +44,7 @@ func commandRestart(t *testing.T, background bool) {
 	defer store.Close()
 	identity := tool.CallIdentity{SessionID: "s", ExecutionID: "e", AgentID: "lead", InvocationID: "inv"}
 	ctx := tool.WithCallIdentity(t.Context(), identity)
-	m, err := commands.New(ctx, commands.NewDocumentStore(store, ""), executor.SandboxedCommandExecutor{HelperPath: sandboxHelperForTest(t)}, tool.CommandOptions{WorkerRoot: filepath.Join(dir, "workers")}, nil)
+	m, err := commands.New(ctx, commands.NewDocumentStore(store), executor.SandboxedCommandExecutor{HelperPath: sandboxHelperForTest(t)}, tool.CommandOptions{WorkerRoot: filepath.Join(dir, "workers")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

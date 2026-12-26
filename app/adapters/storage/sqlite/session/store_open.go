@@ -226,6 +226,8 @@ func OpenWithDB(db *sql.DB) (*Store, error) {
 			updated_at INTEGER NOT NULL,
 			PRIMARY KEY (session_id, namespace, doc_key)
 		)`,
+		commandHeaderIndex,
+		commandOwnerIndex,
 		`CREATE TABLE IF NOT EXISTS session_document_receipts (
 			session_id TEXT NOT NULL,
 			namespace TEXT NOT NULL,

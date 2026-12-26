@@ -357,9 +357,9 @@ func New(cfg Config) (_ *Runtime, err error) {
 	if cfg.BuiltInTools == tools.BuiltInToolsAll {
 		var cmdStore commands.Store
 		if coreCfg.SessionStore != nil {
-			cmdStore = commands.NewDocumentStore(coreCfg.SessionStore, "")
+			cmdStore = commands.NewDocumentStore(coreCfg.SessionStore)
 		} else {
-			cmdStore = commands.NewDocumentStore(storageMemory.NewSessionStore(), "")
+			cmdStore = commands.NewDocumentStore(storageMemory.NewSessionStore())
 		}
 		if caps, ok := executor.(interface{ Capabilities() []ext.Capability }); ok && coreCfg.SessionStore != nil && coreCfg.StateDir != "" && slices.Contains(caps.Capabilities(), "worker") {
 			cfg.Commands.WorkerRoot = filepath.Join(coreCfg.StateDir, "command-workers")

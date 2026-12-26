@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	tool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -79,7 +80,7 @@ func (m *Manager) restore(ctx context.Context, session, execution string) error 
 	if m.launcher == nil || session == "" {
 		return nil
 	}
-	records, err := m.store.ListCommands(ctx, session, execution)
+	records, err := m.store.CommandHeaders(ctx, storage.CommandQuery{SessionID: session, ExecutionID: execution, ActiveOnly: true})
 	if err != nil {
 		return err
 	}
@@ -101,24 +102,23 @@ func (m *Manager) restore(ctx context.Context, session, execution string) error 
 	return nil
 }
 
-func (m *Manager) attach(ctx context.Context, r Record) error {
+func (m *Manager) attach(ctx context.Context, header storage.CommandHeader) error {
 	m.mu.Lock()
-	if m.jobs[r.Info.ID] != nil || m.closing {
+	if m.jobs[header.Info.ID] != nil || m.closing {
 		m.mu.Unlock()
 		return nil
 	}
 	// A previous follower can finish and remove its spool between the
 	// store listing and this lock. Never overwrite that receipt as lost.
-	latest, err := m.store.GetCommand(ctx, r.Info.SessionID, r.Info.ID)
-	if err != nil || !latest.Info.Status.Active() {
+	r, err := m.load(ctx, header)
+	if err != nil || !r.Info.Status.Active() {
 		m.mu.Unlock()
 		return err
 	}
-	if !latest.Supervised || !sameCommand(latest, r) {
+	if !r.Supervised {
 		m.mu.Unlock()
-		return errors.New("command ownership changed during recovery")
+		return errors.New("command has no worker")
 	}
-	r = latest
 	h, err := worker.Open(m.root, r.Info.ID, r.Info.InvocationID)
 	if err != nil {
 		m.mu.Unlock()
@@ -142,36 +142,33 @@ func (m *Manager) Recover(ctx context.Context, owner tool.CallIdentity, command 
 	if m == nil || owner.InvocationID == "" || owner.SessionID == "" || owner.ExecutionID == "" {
 		return zero, false, nil
 	}
-	records, err := m.store.ListCommands(ctx, owner.SessionID, owner.ExecutionID)
+	headers, err := m.store.CommandHeaders(ctx, storage.CommandQuery{SessionID: owner.SessionID, ExecutionID: owner.ExecutionID, InvocationID: owner.InvocationID})
+	if err != nil || len(headers) == 0 {
+		return zero, false, err
+	}
+	i := headers[0].Info
+	if len(headers) != 1 || i.SessionID != owner.SessionID || i.ExecutionID != owner.ExecutionID || i.InvocationID != owner.InvocationID || i.AgentID != owner.AgentID || i.Command != command {
+		return zero, false, errors.New("conflicting command owner or intent")
+	}
+	found, err := m.load(ctx, headers[0])
 	if err != nil {
 		return zero, false, err
 	}
-	var found *Record
-	for _, r := range records {
-		i := r.Info
-		if i.InvocationID != owner.InvocationID {
-			continue
-		}
-		if found != nil || i.SessionID != owner.SessionID || i.ExecutionID != owner.ExecutionID || i.AgentID != owner.AgentID || i.Command != command || r.Request.Command != command {
-			return zero, false, errors.New("conflicting command owner or intent")
-		}
-		found = &r
-	}
-	if found == nil {
-		return zero, false, nil
+	if found.Request.Command != command || found.Request.InvocationID != owner.InvocationID {
+		return zero, false, errors.New("conflicting command request")
 	}
 	if found.Info.Status.Active() {
 		if !found.Supervised || m.launcher == nil {
 			return zero, false, nil
 		}
-		if err := m.refreshDetached(ctx, found); err != nil {
+		if err := m.refreshDetached(ctx, &found); err != nil {
 			return zero, false, err
 		}
 	}
 	if found.Info.Status == tool.CommandInterrupted {
 		return zero, false, nil
 	}
-	page, err := output(*found, 0)
+	page, err := output(found, 0)
 	return page, err == nil, err
 }
 

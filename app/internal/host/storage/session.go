@@ -210,7 +210,6 @@ type DocumentMutation struct {
 // deduplication, and atomic runtime event emission for extensions.
 type DocumentStore interface {
 	GetDocument(ctx context.Context, sessionID, namespace, key string) (*Document, bool, error)
-	ListDocuments(ctx context.Context, sessionID, namespace string) ([]Document, error)
 	MutateDocument(
 		ctx context.Context,
 		sessionID, namespace, key, receiptKey string,
@@ -232,6 +231,7 @@ type SessionStore interface {
 	TokenBudgetStore
 	EventStore
 	DocumentStore
+	CommandIndex
 }
 
 const ChildrenNamespace = "core.children"

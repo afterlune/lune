@@ -38,22 +38,23 @@ type budgetEntry struct {
 
 // SessionStore is a thread-safe in-memory implementation of storage.SessionStore.
 type SessionStore struct {
-	mu          sync.Mutex
-	usage       map[string]*usageLog
-	checkpoints map[string]storage.Checkpoint
-	sessions    map[string]storage.Snapshot
-	docs        map[docKey]*storage.Document
-	docReceipts map[receiptKey]bool
-	resume      map[resumeKey]*resumeEntry
-	queue       map[string][]storage.QueuedTurn
-	records     map[string][]storage.ExecutionRecord
-	submissions map[submissionKey]submissionEntry
-	events      map[string][]storage.RuntimeEvent
-	eventSeq    int64
-	budgets     map[string]*budgetEntry
-	invocations map[invocationKey]storage.ToolInvocation
-	changes     map[commandKey]map[string]taskdiff.Entry
-	turnResults map[commandKey]storage.TurnResult
+	mu             sync.Mutex
+	usage          map[string]*usageLog
+	checkpoints    map[string]storage.Checkpoint
+	sessions       map[string]storage.Snapshot
+	docs           map[docKey]*storage.Document
+	commandHeaders map[docKey]storage.CommandHeader
+	docReceipts    map[receiptKey]bool
+	resume         map[resumeKey]*resumeEntry
+	queue          map[string][]storage.QueuedTurn
+	records        map[string][]storage.ExecutionRecord
+	submissions    map[submissionKey]submissionEntry
+	events         map[string][]storage.RuntimeEvent
+	eventSeq       int64
+	budgets        map[string]*budgetEntry
+	invocations    map[invocationKey]storage.ToolInvocation
+	changes        map[commandKey]map[string]taskdiff.Entry
+	turnResults    map[commandKey]storage.TurnResult
 }
 
 var _ storage.SessionStore = (*SessionStore)(nil)
@@ -61,20 +62,21 @@ var _ storage.SessionStore = (*SessionStore)(nil)
 // NewSessionStore creates a new empty in-memory SessionStore.
 func NewSessionStore() *SessionStore {
 	return &SessionStore{
-		usage:       make(map[string]*usageLog),
-		checkpoints: make(map[string]storage.Checkpoint),
-		sessions:    make(map[string]storage.Snapshot),
-		docs:        make(map[docKey]*storage.Document),
-		docReceipts: make(map[receiptKey]bool),
-		resume:      make(map[resumeKey]*resumeEntry),
-		queue:       make(map[string][]storage.QueuedTurn),
-		records:     make(map[string][]storage.ExecutionRecord),
-		submissions: make(map[submissionKey]submissionEntry),
-		events:      make(map[string][]storage.RuntimeEvent),
-		budgets:     make(map[string]*budgetEntry),
-		invocations: make(map[invocationKey]storage.ToolInvocation),
-		changes:     make(map[commandKey]map[string]taskdiff.Entry),
-		turnResults: make(map[commandKey]storage.TurnResult),
+		usage:          make(map[string]*usageLog),
+		checkpoints:    make(map[string]storage.Checkpoint),
+		sessions:       make(map[string]storage.Snapshot),
+		docs:           make(map[docKey]*storage.Document),
+		commandHeaders: make(map[docKey]storage.CommandHeader),
+		docReceipts:    make(map[receiptKey]bool),
+		resume:         make(map[resumeKey]*resumeEntry),
+		queue:          make(map[string][]storage.QueuedTurn),
+		records:        make(map[string][]storage.ExecutionRecord),
+		submissions:    make(map[submissionKey]submissionEntry),
+		events:         make(map[string][]storage.RuntimeEvent),
+		budgets:        make(map[string]*budgetEntry),
+		invocations:    make(map[invocationKey]storage.ToolInvocation),
+		changes:        make(map[commandKey]map[string]taskdiff.Entry),
+		turnResults:    make(map[commandKey]storage.TurnResult),
 	}
 }
 
@@ -230,6 +232,7 @@ func (s *SessionStore) deleteLocked(id string) {
 	for k := range s.docs {
 		if k.sessionID == id {
 			delete(s.docs, k)
+			delete(s.commandHeaders, k)
 		}
 	}
 	for k := range s.docReceipts {

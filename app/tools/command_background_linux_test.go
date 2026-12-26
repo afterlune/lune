@@ -14,54 +14,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	commandruntime "github.com/afterlune/lune/app/extensions/commands"
 	"github.com/afterlune/lune/app/extensions/sandbox/executor"
+	"github.com/afterlune/lune/app/internal/host/storage/memory"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
-
-type backgroundCommandStore struct {
-	mu      sync.Mutex
-	records map[string]commandruntime.Record
-}
-
-func (s *backgroundCommandStore) SaveCommand(_ context.Context, r *commandruntime.Record) error {
-	record := *r
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	record.Output = append([]byte(nil), record.Output...)
-	s.records[record.Info.SessionID+"/"+record.Info.ID] = record
-	return nil
-}
-
-func (s *backgroundCommandStore) GetCommand(_ context.Context, sessionID, id string) (commandruntime.Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	record, ok := s.records[sessionID+"/"+id]
-	if !ok {
-		return commandruntime.Record{}, os.ErrNotExist
-	}
-	record.Output = append([]byte(nil), record.Output...)
-	return record, nil
-}
-
-func (s *backgroundCommandStore) ListCommands(_ context.Context, sessionID, executionID string) ([]commandruntime.Record, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var records []commandruntime.Record
-	for _, record := range s.records {
-		if (sessionID == "" || record.Info.SessionID == sessionID) && (executionID == "" || record.Info.ExecutionID == executionID) {
-			record.Output = append([]byte(nil), record.Output...)
-			records = append(records, record)
-		}
-	}
-	return records, nil
-}
-
-func (s *backgroundCommandStore) InterruptCommands(context.Context) error { return nil }
 
 func TestBackgroundSandboxServiceSurvivesTaskAndIsReachable(t *testing.T) {
 	workspace := t.TempDir()
@@ -89,7 +49,7 @@ func main() {
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
 
-	store := &backgroundCommandStore{records: map[string]commandruntime.Record{}}
+	store := commandruntime.NewDocumentStore(memory.NewSessionStore())
 	manager, err := commandruntime.New(context.Background(), store, executor.SandboxedCommandExecutor{HelperPath: sandboxHelperForTest(t)}, publictool.CommandOptions{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +156,7 @@ func shellQuote(value string) string {
 }
 
 func TestCommandControlPermissionModes(t *testing.T) {
-	store := &backgroundCommandStore{records: map[string]commandruntime.Record{}}
+	store := commandruntime.NewDocumentStore(memory.NewSessionStore())
 	executor := commandExecutorFunc(func(ctx context.Context, _ publictool.CommandRequest) (publictool.CommandResult, error) {
 		<-ctx.Done()
 		return publictool.CommandResult{}, ctx.Err()

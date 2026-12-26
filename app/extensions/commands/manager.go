@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/commands/worker"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
@@ -32,7 +33,7 @@ type Record struct {
 type Store interface {
 	SaveCommand(context.Context, *Record) error
 	GetCommand(context.Context, string, string) (Record, error)
-	ListCommands(context.Context, string, string) ([]Record, error)
+	storage.CommandIndex
 	InterruptCommands(context.Context) error
 }
 
@@ -301,22 +302,26 @@ func (m *Manager) RequireIdle(ctx context.Context, session string) error {
 	if err := m.stopMatching(ctx, func(r Record) bool { return r.Info.SessionID == session && !r.Info.Status.Active() }); err != nil {
 		return err
 	}
-	records, err := m.store.ListCommands(ctx, session, "")
+	records, err := m.store.CommandHeaders(ctx, storage.CommandQuery{SessionID: session, ActiveOnly: true})
 	if err != nil {
 		return err
 	}
 	var ids []string
-	for _, r := range records {
-		if r.Info.SessionID != session {
+	for _, header := range records {
+		if header.Info.SessionID != session {
 			return errors.New("invalid command owner")
 		}
-		if !r.Info.Status.Active() {
-			continue
-		}
 		m.mu.Lock()
-		following := m.jobs[r.Info.ID] != nil
+		following := m.jobs[header.Info.ID] != nil
 		m.mu.Unlock()
-		if !following && r.Supervised && m.launcher != nil {
+		if !following && header.Supervised && m.launcher != nil {
+			r, err := m.load(ctx, header)
+			if err != nil {
+				return err
+			}
+			if !r.Info.Status.Active() {
+				continue
+			}
 			// A completed worker may still be waiting for its host to commit
 			// the terminal record. Fence a pending dispatch before deletion.
 			h, err := worker.Open(m.root, r.Info.ID, r.Info.InvocationID)
@@ -340,7 +345,7 @@ func (m *Manager) RequireIdle(ctx context.Context, session string) error {
 				continue
 			}
 		}
-		ids = append(ids, r.Info.ID)
+		ids = append(ids, header.Info.ID)
 	}
 	if len(ids) > 0 {
 		return fmt.Errorf("session has outstanding commands (%s). Stop running commands before retrying", strings.Join(ids, ", "))

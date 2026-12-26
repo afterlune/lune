@@ -71,11 +71,10 @@ func TestDocumentStoreCRUDReceiptsAndEvents(t *testing.T) {
 		t.Fatalf("update failed: doc=%+v changed=%v err=%v", doc3, changed3, err)
 	}
 
-	docs, err := store.ListDocuments(ctx, "s1", "lune.goal")
-	if err != nil || len(docs) != 1 || string(docs[0].Data) != `{"count":2}` {
-		t.Fatalf("list failed: docs=%+v err=%v", docs, err)
+	got, found, err := store.GetDocument(ctx, "s1", "lune.goal", "active")
+	if err != nil || !found || string(got.Data) != `{"count":2}` {
+		t.Fatal(got, err)
 	}
-
 	events, err := store.RuntimeEventsAfter(ctx, "s1", 0, 10)
 	if err != nil || len(events) != 1 {
 		t.Fatalf("expected 1 event, got %d err=%v", len(events), err)
@@ -85,8 +84,7 @@ func TestDocumentStoreCRUDReceiptsAndEvents(t *testing.T) {
 	if deleted, err := store.Delete(ctx, "ws", storage.SessionDeletion{ID: "s1"}); err != nil || !deleted {
 		t.Fatalf("delete session failed: deleted=%v err=%v", deleted, err)
 	}
-	docs, err = store.ListDocuments(ctx, "s1", "lune.goal")
-	if err != nil || len(docs) != 0 {
-		t.Fatalf("expected empty documents after session delete, got %+v err=%v", docs, err)
+	if _, found, err = store.GetDocument(ctx, "s1", "lune.goal", "active"); err != nil || found {
+		t.Fatal(found, err)
 	}
 }

@@ -40,8 +40,8 @@ func TestSessionAndDocumentStore(t *testing.T) {
 	if deleted, err := s.Delete(ctx, "ws", storage.SessionDeletion{ID: "s1"}); err != nil || !deleted {
 		t.Fatalf("delete failed: deleted=%v err=%v", deleted, err)
 	}
-	if docs, err := s.ListDocuments(ctx, "s1", "ext.test"); err != nil || len(docs) != 0 {
-		t.Fatalf("expected empty docs after delete, got %+v err=%v", docs, err)
+	if _, found, err := s.GetDocument(ctx, "s1", "ext.test", "k1"); err != nil || found {
+		t.Fatal(found, err)
 	}
 }
 

@@ -41,6 +41,12 @@ type CommandInfo struct {
 	ExitCode     *int          `json:"exit_code,omitempty"`
 }
 
+// ReadableBy permits session-wide access only for background services.
+// A host omitting execution and agent may inspect the whole session.
+func (i CommandInfo) ReadableBy(session, execution, agent string) bool {
+	return i.SessionID == session && (i.Background || (execution == "" || i.ExecutionID == execution) && (agent == "" || i.AgentID == agent))
+}
+
 // Cursor and NextCursor count process bytes, even when invalid UTF-8 is
 // replaced in Output. Clipped marks a model budget cut. Truncated means
 // some raw output was lost. Terminals return screen revisions instead.

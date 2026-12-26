@@ -45,20 +45,45 @@ func (s *SessionStore) GetDocument(_ context.Context, sessionID, namespace, key 
 	return cloneDoc(doc), true, nil
 }
 
-func (s *SessionStore) ListDocuments(_ context.Context, sessionID, namespace string) ([]storage.Document, error) {
-	if sessionID == "" || namespace == "" {
-		return nil, errors.New("session id and namespace are required")
+func (s *SessionStore) CommandHeaders(ctx context.Context, q storage.CommandQuery) ([]storage.CommandHeader, error) {
+	if q.SessionID == "" {
+		return nil, errors.New("command session is required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []storage.Document
-	for k, doc := range s.docs {
-		if k.sessionID == sessionID && k.namespace == namespace {
-			out = append(out, *cloneDoc(doc))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var out []storage.CommandHeader
+	for _, h := range s.commandHeaders {
+		if !q.Matches(h.Info) {
+			continue
+		}
+		if h.Info.ExitCode != nil {
+			code := *h.Info.ExitCode
+			h.Info.ExitCode = &code
+		}
+		out = append(out, h)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Info.ID < out[j].Info.ID })
+	return out, nil
+}
+
+func (s *SessionStore) HasReadableCommand(ctx context.Context, session, execution, agent string) (bool, error) {
+	if session == "" {
+		return false, errors.New("command session is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	for _, h := range s.commandHeaders {
+		if h.Info.ReadableBy(session, execution, agent) {
+			return true, nil
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out, nil
+	return false, nil
 }
 
 func (s *SessionStore) MutateDocument(
@@ -112,11 +137,19 @@ func (s *SessionStore) mutateDocumentLocked(sessionID, namespace, key, receipt s
 			return nil, false, errors.New("document event payload must be valid JSON")
 		}
 	}
+	if namespace == storage.CommandNamespace && stored != nil {
+		var h storage.CommandHeader
+		if err := json.Unmarshal(stored.Data, &h); err != nil || !h.Valid(sessionID, key) {
+			return nil, false, errors.New("invalid command metadata")
+		}
+		s.commandHeaders[dk] = h
+	}
 	if receipt != "" {
 		s.docReceipts[rk] = true
 	}
 	if stored == nil {
 		delete(s.docs, dk)
+		delete(s.commandHeaders, dk)
 	} else {
 		s.docs[dk] = cloneDoc(stored)
 	}

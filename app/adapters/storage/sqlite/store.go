@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/afterlune/lune/app/internal/filelock"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,10 +15,9 @@ import (
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/stateformat"
-	"github.com/afterlune/lune/app/extensions/commands"
+	"github.com/afterlune/lune/app/internal/filelock"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/storage"
-
 	_ "modernc.org/sqlite"
 )
 
@@ -124,11 +122,14 @@ type nonClosingSession struct {
 	coordinator storage.WorkspaceCoordinator
 }
 
-func (nonClosingSession) Close() error           { return nil }
+func (nonClosingSession) Close() error { return nil }
+
 func (nonClosingSession) Capabilities() []string { return []string{"durable", "shared"} }
+
 func (s nonClosingSession) AcquireWorkspaceUse(ctx context.Context, workspace string) (storage.WorkspaceUse, error) {
 	return s.coordinator.AcquireWorkspaceUse(ctx, workspace)
 }
+
 func (s nonClosingSession) TryAcquireWorkspaceRebind(ctx context.Context, workspace string) (storage.WorkspaceUse, error) {
 	return s.coordinator.TryAcquireWorkspaceRebind(ctx, workspace)
 }
@@ -186,6 +187,7 @@ type fileLease struct {
 }
 
 func (l *fileLease) SessionID() string { return l.sessionID }
+
 func (l *fileLease) Release(context.Context) error {
 	var err error
 	l.once.Do(func() {
@@ -223,21 +225,5 @@ func ReadAllSessionIndex(ctx context.Context, path string) ([]WorkspaceSessionIn
 // ActiveCommandSessions includes managed children. A completed turn can
 // leave a background service even when there is no queue or checkpoint.
 func (s *Store) ActiveCommandSessions(ctx context.Context, workspace string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT d.session_id FROM session_documents d
-        JOIN sessions s ON s.id=d.session_id WHERE s.workspace=? AND d.namespace=?
-        AND json_extract(CAST(d.data AS TEXT),'$.supervised')=1
-        AND json_extract(CAST(d.data AS TEXT),'$.info.status') IN ('running','stopping')`, workspace, commands.DocumentNamespace)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return s.sessionStore.ActiveCommandSessions(ctx, workspace)
 }

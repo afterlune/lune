@@ -256,7 +256,7 @@ func (m *Manager) Stop(ctx context.Context, sessionID, id, executionID, agentID 
 			return publictool.CommandOutput{}, errors.New("command does not belong to this owner")
 		}
 		if r.Supervised && r.Info.Status.Active() {
-			if err := m.attach(context.WithoutCancel(ctx), r); err != nil {
+			if err := m.attach(context.WithoutCancel(ctx), r.header()); err != nil {
 				return publictool.CommandOutput{}, err
 			}
 		}

@@ -44,7 +44,7 @@ func TestInteractiveTerminalRecovery(t *testing.T) {
 	owner := tool.CallIdentity{SessionID: "s", ExecutionID: "e", AgentID: "lead", InvocationID: "launch"}
 	ctx := tool.WithCallIdentity(t.Context(), owner)
 	executor := executor.SandboxedCommandExecutor{HelperPath: sandboxHelperForTest(t)}
-	m, err := commands.New(ctx, commands.NewDocumentStore(db, ""), executor, tool.CommandOptions{WorkerRoot: filepath.Join(dir, "workers")}, nil)
+	m, err := commands.New(ctx, commands.NewDocumentStore(db), executor, tool.CommandOptions{WorkerRoot: filepath.Join(dir, "workers")}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

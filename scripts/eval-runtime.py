@@ -12,7 +12,7 @@ CASES = {
     "internal/a2a": ["ExistingSessionPermissionCeiling","RepliesStayBoundToTheirWait","DurableTaskResumesQuestionAfterCoreRestart"],
     "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
     "extensions/mcp": ["UnconfirmedRemoteWrite", "RemoteDispatchEvidence"],
-    "extensions/commands": ["LostLaunchAcknowledgement", "WorkerSnapshotReadFailure", "CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
+    "extensions/commands": ["CommandMetadataQueries", "LostLaunchAcknowledgement", "WorkerSnapshotReadFailure", "CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
                             "DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
     "extensions/commands/worker": ["UnverifiedSnapshotRequiresLeaseLoss", "TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "adapters/model": ["PortableRejectsIncompleteBatches"],
@@ -75,7 +75,7 @@ def main():
     pattern = "^(" + "|".join(sorted(name for _, name in targets)) + ")$"
     flags = ["-run", pattern]
     if args.bench:
-        flags += ["-bench", "^Benchmark(SessionViewRefresh|ConversationWrites|TurnRecovery|CompactedSession|ContextCompaction|BatchEdit|RegistryDefinitions|BuiltinFileTools)$", "-benchtime=3x", "-benchmem"]
+        flags += ["-bench", "^Benchmark(CommandHistory|SessionViewRefresh|ConversationWrites|TurnRecovery|CompactedSession|ContextCompaction|BatchEdit|RegistryDefinitions|BuiltinFileTools)$", "-benchtime=3x", "-benchmem"]
     command = ["go", "test", "-count=1", "-json", *flags,
                *["./app/" + pkg for pkg in CASES]]
     passed = set()
@@ -101,6 +101,11 @@ def main():
                 print(json.dumps({"benchmark": name, **row}))
     regressions = []
     if args.bench:
+        for backend in ("memory", "sqlite"):
+            for operation in ("visibility", "list", "restore", "idle", "recover"):
+                key = f"BenchmarkCommandHistory/{backend}/{operation}"
+                if metrics.get(key, {}).get("B/op", float("inf")) > 1 << 20:
+                    regressions.append(key)
         for size in [5, 20]:
             key = f"BenchmarkBatchEdit/{size}"
             if metrics.get(key, {}).get("B/op", float("inf")) > 4_000_000:
