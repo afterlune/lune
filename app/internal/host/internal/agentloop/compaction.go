@@ -453,13 +453,16 @@ func planIntraTurnSplit(items []model.InputItem, userStart int, tailBudget int64
 	if userStart < 0 || userStart+2 >= len(items) {
 		return nil, nil, nil, false
 	}
-	openCalls := make(map[string]struct{})
+	start := userStart + 1
+	cuts, _, err := summaryCuts(items[start:], nil)
+	if err != nil {
+		return nil, nil, nil, false
+	}
 	var candidates []int
-	for i := userStart + 1; i < len(items); i++ {
-		if len(openCalls) == 0 && i > userStart+1 && !isToolOutputItem(items[i]) && !modelruntime.IsReasoningItem(items[i-1]) {
-			candidates = append(candidates, i)
+	for _, end := range cuts {
+		if start+end < len(items) {
+			candidates = append(candidates, start+end)
 		}
-		trackOpenCalls(items[i], openCalls)
 	}
 	if len(candidates) == 0 {
 		return nil, nil, nil, false
@@ -479,23 +482,6 @@ func planIntraTurnSplit(items []model.InputItem, userStart int, tailBudget int64
 		return nil, nil, nil, false
 	}
 	return preservePrefix, head, tail, true
-}
-
-func trackOpenCalls(item model.InputItem, openCalls map[string]struct{}) {
-	id, output := modelruntime.ToolBoundary(item)
-	if id == "" {
-		return
-	}
-	if output {
-		delete(openCalls, id)
-	} else {
-		openCalls[id] = struct{}{}
-	}
-}
-
-func isToolOutputItem(item model.InputItem) bool {
-	_, output := modelruntime.ToolBoundary(item)
-	return output
 }
 
 func rangeTokens(items []model.InputItem) int64 {

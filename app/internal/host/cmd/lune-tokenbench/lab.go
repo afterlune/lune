@@ -201,6 +201,10 @@ func collectEvents(ctx context.Context, client *core.Core, session string, c *ca
 					c.ToolFailures++
 				}
 			case core.EventContextCompaction:
+				if d := event.Compaction; d != nil && d.Stage == "failed" && c.ErrorType == "turn_failed" {
+					c.ErrorType = "compaction_failed"
+					c.CompactionFailure = d.FailureReason
+				}
 				if d := event.Compaction; d != nil && d.Stage == "completed" {
 					c.Compactions++
 					if d.Strategy == "prune" {

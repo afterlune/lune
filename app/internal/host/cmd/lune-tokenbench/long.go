@@ -263,7 +263,7 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 			c.Restarted = true
 		}
 		result, turnErr := host.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, NoInteractiveDecisions: true,
-			Execution: core.ExecutionOptions{MaxSteps: 20, TokenBudget: limit, ModelMaxAttempts: 1}})
+			Execution: core.ExecutionOptions{TokenBudget: limit, ModelMaxAttempts: 1}})
 		c.DurationMillis += time.Since(start).Milliseconds()
 		c.Turns++
 		turns[result.ExecutionID] = index + 1
@@ -373,7 +373,7 @@ func (s *longSuite) runNext(ctx context.Context, path string, task scenario, n i
 	if err = saveReport(path, s.report); err != nil {
 		return err
 	}
-	fmt.Printf("%s %d/%d %s status=%s failure=%s passed=%t turns=%d commands=%d requests=%d tokens=%d summaries=%d pruned=%d ms=%d\n", s.report.Strategy, n, s.report.Repeats, r.ID, r.Status, r.ErrorType, r.Status == "completed" && !failedCheck(r.Checks), r.Turns, r.Commands, r.RequestCount, r.Usage.Total, r.Compactions, r.Pruned, r.DurationMillis)
+	fmt.Printf("%s %d/%d %s status=%s failure=%s passed=%t turns=%d commands=%d requests=%d tokens=%d summaries=%d pruned=%d ms=%d\n", s.report.Strategy, n, s.report.Repeats, r.ID, r.Status, r.ErrorType, r.passed(), r.Turns, r.Commands, r.RequestCount, r.Usage.Total, r.PurposeUsage[string(core.UsagePurposeCompaction)].Requests, r.Pruned, r.DurationMillis)
 	if s.report.Live && (r.ErrorType == string(model.ErrorAuthentication) || r.ErrorType == string(model.ErrorQuota) || r.RequestCount == 0 || !r.Measured) {
 		return errors.New("live run stopped: unavailable provider or unverifiable usage; report retained")
 	}

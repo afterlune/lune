@@ -121,14 +121,16 @@ func CompactionFailureReason(err error) string {
 		return "could not save compacted context"
 	case strings.Contains(text, "empty summary"), strings.Contains(text, "summary is empty"):
 		return "model returned an empty summary"
-	case strings.Contains(text, "model response status is"):
+	case strings.Contains(text, "incomplete model response"), strings.Contains(text, "incomplete provider compaction"):
 		return "model returned an incomplete response"
 	case strings.Contains(text, "no response"):
 		return "model returned no response"
-	case strings.Contains(text, "structured compaction"), strings.Contains(text, "structured tool-result"):
+	case strings.Contains(text, "structured compaction"), strings.Contains(text, "structured tool-result"), strings.Contains(text, "unexpected result key"):
 		return "model returned an invalid summary"
 	case strings.Contains(text, "hard budget"), strings.Contains(text, "did not reduce"), strings.Contains(text, "above the"):
 		return "summary did not fit the context budget"
+	case strings.Contains(text, "single exchange exceeds summary budget"):
+		return "one tool exchange exceeds the summary budget"
 	case strings.Contains(text, "input-token budget"):
 		return "no input budget available"
 	case strings.Contains(text, "provider compaction"), strings.Contains(text, "compact response"):
