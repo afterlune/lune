@@ -96,7 +96,7 @@ func (m *Manager) Start(ctx context.Context, request publictool.CommandRequest, 
 		}
 		if errors.Is(startErr, publictool.ErrOutcomeUnknown) {
 			// The worker's durable claim outranks a missing launch acknowledgement.
-			if _, err := h.Takeover(); err != nil {
+			if _, err := h.Takeover(0); err != nil {
 				go m.follow(commandCtx, j, h)
 				return publictool.CommandOutput{}, startErr
 			}

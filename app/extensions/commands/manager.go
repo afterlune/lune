@@ -328,7 +328,7 @@ func (m *Manager) RequireIdle(ctx context.Context, session string) error {
 			if err != nil {
 				return err
 			}
-			snapshot, err := h.Takeover()
+			snapshot, err := h.Takeover(r.End)
 			switch {
 			case errors.Is(err, worker.ErrStarting):
 			case errors.Is(err, worker.ErrLost):

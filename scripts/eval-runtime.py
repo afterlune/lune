@@ -68,7 +68,7 @@ def main():
     if args.interaction:
         if sys.platform != "linux":
             parser.error("--interaction requires Linux with Bubblewrap and tmux")
-        CASES["tools"].append("InteractiveTerminalRecovery")
+        CASES["tools"].extend(["InteractiveTerminalRecovery", "CommandWorkerSurvivesHostExit", "BackgroundWorkerSurvivesTwoHostExits"])
         CASES["internal/app"].append("IsolatedCheckout")
     targets = {("github.com/afterlune/lune/app/" + pkg, "Test" + test)
                for pkg, names in CASES.items() for test in names}

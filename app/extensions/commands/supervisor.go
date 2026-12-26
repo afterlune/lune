@@ -22,6 +22,37 @@ func applySnapshot(r *Record, s worker.Snapshot) {
 	}
 }
 
+// The caller holds the job lock. Publish the same monotonic snapshot for
+// takeover, recovery and reads, even if the next poll has not run yet.
+func (j *job) observeWorker(h worker.Handle) {
+	if !j.record.Info.Status.Active() {
+		return
+	}
+	snap, err := h.Takeover(j.record.End)
+	changed := false
+	switch {
+	case errors.Is(err, worker.ErrLost):
+		j.record.Info.Status = tool.CommandInterrupted
+		j.record.Error = worker.ErrLost.Error()
+		j.record.Info.FinishedAt = time.Now()
+	case err != nil:
+		// Keep the last confirmed cursor, ownership and stop path. A
+		// transient error is an observation, never a terminal receipt.
+		changed = j.record.Error != tool.ErrObservationPending.Error()
+		j.record.Error = tool.ErrObservationPending.Error()
+	case j.record.End != snap.End || !snap.Status.Active() || j.record.Error != "":
+		applySnapshot(&j.record, snap)
+		if j.ctx.Err() != nil && snap.Status.Active() {
+			j.record.Info.Status = tool.CommandStopping
+		}
+		changed = true
+	}
+	if changed {
+		close(j.changed)
+		j.changed = make(chan struct{})
+	}
+}
+
 // follow never dispatches a command. It may be started repeatedly across
 // process restarts. Persist the terminal result before releasing the spool.
 func (m *Manager) follow(ctx context.Context, j *job, h worker.Handle) {
@@ -30,32 +61,8 @@ func (m *Manager) follow(ctx context.Context, j *job, h worker.Handle) {
 	defer tick.Stop()
 	stopping := ctx.Done()
 	for {
-		snap, err := h.Takeover()
 		j.mu.Lock()
-		changed := false
-		switch {
-		case errors.Is(err, worker.ErrLost):
-			j.record.Info.Status = tool.CommandInterrupted
-			j.record.Error = worker.ErrLost.Error()
-			j.record.Info.FinishedAt = time.Now()
-		case errors.Is(err, worker.ErrStarting):
-			// The worker has its lease but has not published a snapshot yet.
-		case err != nil:
-			// Keep the last confirmed cursor, ownership and stop path. A
-			// transient error is an observation, never a terminal receipt.
-			changed = j.record.Error != tool.ErrObservationPending.Error()
-			j.record.Error = tool.ErrObservationPending.Error()
-		case j.record.End != snap.End || !snap.Status.Active() || j.record.Error != "":
-			applySnapshot(&j.record, snap)
-			if j.ctx.Err() != nil && snap.Status.Active() {
-				j.record.Info.Status = tool.CommandStopping
-			}
-			changed = true
-		}
-		if changed {
-			close(j.changed)
-			j.changed = make(chan struct{})
-		}
+		j.observeWorker(h)
 		if !j.record.Info.Status.Active() {
 			m.finish(ctx, j)
 			return
@@ -129,8 +136,11 @@ func (m *Manager) attach(ctx context.Context, header storage.CommandHeader) erro
 	}
 	jobCtx, cancel := context.WithCancel(parent)
 	j := &job{ctx: jobCtx, cancel: cancel, record: r, changed: make(chan struct{}), done: make(chan struct{}), observerDone: make(chan struct{})}
+	j.mu.Lock()
 	m.jobs[r.Info.ID] = j
 	m.mu.Unlock()
+	j.observeWorker(h)
+	j.mu.Unlock()
 	go m.follow(jobCtx, j, h)
 	return nil
 }
@@ -149,12 +159,20 @@ func (m *Manager) Recover(ctx context.Context, owner tool.CallIdentity, command 
 	if len(headers) != 1 || i.SessionID != owner.SessionID || i.ExecutionID != owner.ExecutionID || i.InvocationID != owner.InvocationID || i.AgentID != owner.AgentID || i.Command != command {
 		return zero, false, errors.New("conflicting command owner or intent")
 	}
+	m.mu.Lock()
+	j := m.jobs[i.ID]
+	m.mu.Unlock()
+	if j != nil {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		if !sameOwner(headers[0], j.record.header()) {
+			return zero, false, errors.New("command ownership changed during recovery")
+		}
+		return recoveredPage(j.record, owner, command)
+	}
 	found, err := m.load(ctx, headers[0])
 	if err != nil {
 		return zero, false, err
-	}
-	if found.Request.Command != command || found.Request.InvocationID != owner.InvocationID {
-		return zero, false, errors.New("conflicting command request")
 	}
 	if found.Info.Status.Active() {
 		if !found.Supervised || m.launcher == nil {
@@ -164,8 +182,18 @@ func (m *Manager) Recover(ctx context.Context, owner tool.CallIdentity, command 
 			return zero, false, err
 		}
 	}
-	if found.Info.Status == tool.CommandInterrupted {
-		return zero, false, nil
+	return recoveredPage(found, owner, command)
+}
+
+func recoveredPage(found Record, owner tool.CallIdentity, command string) (tool.CommandOutput, bool, error) {
+	if found.Request.Command != command || found.Request.InvocationID != owner.InvocationID {
+		return tool.CommandOutput{}, false, errors.New("conflicting command request")
+	}
+	if found.Info.Status == tool.CommandInterrupted || found.Info.Status.Active() && !found.Supervised {
+		return tool.CommandOutput{}, false, nil
+	}
+	if found.Info.Status.Active() && found.Error != "" {
+		return tool.CommandOutput{}, false, tool.ErrObservationPending
 	}
 	page, err := output(found, 0)
 	return page, err == nil, err

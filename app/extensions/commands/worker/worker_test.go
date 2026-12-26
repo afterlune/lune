@@ -89,19 +89,22 @@ func TestTakeoverDuringWorkerHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if _, err := h.Takeover(); !errors.Is(err, ErrStarting) {
+	if _, err := h.Takeover(0); !errors.Is(err, ErrStarting) {
 		t.Fatal("unpublished claim was assumed lost", err)
 	}
 	if err := h.save(Snapshot{ID: h.id, Invocation: h.inv, Status: tool.CommandRunning}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Takeover(); err != nil {
+	if _, err := h.Takeover(1); !errors.Is(err, ErrUnverified) {
+		t.Fatal("accepted a regressing cursor", err)
+	}
+	if _, err := h.Takeover(0); err != nil {
 		t.Fatal(err)
 	}
 	if err := lock.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Takeover(); !errors.Is(err, ErrLost) {
+	if _, err := h.Takeover(0); !errors.Is(err, ErrLost) {
 		t.Fatal("lost lease accepted", err)
 	}
 }
@@ -127,14 +130,14 @@ func TestUnverifiedSnapshotRequiresLeaseLoss(t *testing.T) {
 		if err = h.save(s); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = h.Takeover(); !errors.Is(err, ErrUnverified) {
+		if _, err = h.Takeover(0); !errors.Is(err, ErrUnverified) {
 			t.Fatal("assumed a live worker was lost", err)
 		}
 	}
 	if err = lock.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = h.Takeover(); !errors.Is(err, ErrLost) {
+	if _, err = h.Takeover(0); !errors.Is(err, ErrLost) {
 		t.Fatal("lease loss not reconciled", err)
 	}
 }

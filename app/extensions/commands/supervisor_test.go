@@ -96,6 +96,16 @@ func TestWorkerSnapshotReadFailure(t *testing.T) {
 		out, err := m.Read(ctx, owner.SessionID, id, "", "", tool.CommandReadOptions{})
 		return err == nil && out.Command.Status.Active() && out.Error == ""
 	})
+	snapshot.End = 6
+	snapshot.Tail = []byte("before")
+	publish()
+	wait(func() bool {
+		page, found, err := m.Recover(ctx, owner, info.Command)
+		return err == nil && found && page.NextCursor == 6 && page.Output == "before"
+	})
+	if out, err := m.Read(ctx, owner.SessionID, id, "", "", tool.CommandReadOptions{Cursor: 6}); err != nil || out.NextCursor != 6 {
+		t.Fatal("unreadable recovery cursor", out.NextCursor, err)
+	}
 	if err := os.WriteFile(filepath.Join(jobDir, "state"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}

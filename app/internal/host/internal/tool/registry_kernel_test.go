@@ -181,6 +181,12 @@ func TestKernelRegistryOverrideSchemaMustBeDeclared(t *testing.T) {
 	}
 }
 
+type lookupStub struct{ kernelStubTool }
+
+func (k lookupStub) LookupInvocation(context.Context, json.RawMessage) (string, bool, error) {
+	return k.desc, true, nil
+}
+
 func TestKernelRegistryFallbackOwnerAndStreamRead(t *testing.T) {
 	defaultTool := kernelStubTool{
 		name:       "control",
@@ -191,7 +197,7 @@ func TestKernelRegistryFallbackOwnerAndStreamRead(t *testing.T) {
 		},
 	}
 	reg, err := NewRegistry(ToolRegistration{
-		Tool: defaultTool,
+		Tool: lookupStub{defaultTool},
 		Metadata: modelruntime.ToolMetadata{
 			Category:        modelruntime.ToolCategory{Name: "demo", Description: "Demo tools."},
 			PermissionClass: modelruntime.ToolPermissionWorkspaceRead,
@@ -207,7 +213,7 @@ func TestKernelRegistryFallbackOwnerAndStreamRead(t *testing.T) {
 	}
 
 	if err := reg.ReplaceGroupWithOverrides("ext", []ToolRegistration{{
-		Tool: kernelStubTool{name: "control", desc: "override control"},
+		Tool: lookupStub{kernelStubTool{name: "control", desc: "override control"}},
 		Metadata: modelruntime.ToolMetadata{
 			Category:        modelruntime.ToolCategory{Name: "ext", Description: "Ext tools."},
 			PermissionClass: modelruntime.ToolPermissionWorkspaceRead,
@@ -221,6 +227,11 @@ func TestKernelRegistryFallbackOwnerAndStreamRead(t *testing.T) {
 	}
 	if res := reg.Run(context.Background(), "control", json.RawMessage(`{"id":"new"}`)); res.Err != nil || res.Output != "override control" {
 		t.Fatalf("non-owned override run = %#v", res)
+	}
+	for raw, want := range map[string]string{`{"id":"owned-by-default"}`: "default control", `{"id":"new"}`: "override control"} {
+		if got, ok, err := reg.LookupInvocation(t.Context(), "control", json.RawMessage(raw)); err != nil || !ok || got != want {
+			t.Fatal("recovery selected a different owner", got, err)
+		}
 	}
 	if res := reg.Run(StreamReadContext(context.Background()), "control", json.RawMessage(`{}`)); !errors.Is(res.Err, ErrDeferStreamRead) {
 		t.Fatalf("expected ErrDeferStreamRead for non-stream-readable override, got %v", res.Err)

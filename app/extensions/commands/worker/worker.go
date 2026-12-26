@@ -98,12 +98,13 @@ var ErrStarting = errors.New("command worker is acquiring ownership")
 var ErrLost = errors.New("command worker has no confirmed outcome")
 var ErrUnverified = errors.New("command worker state unavailable while lease is held")
 
-func (h Handle) Read() (Snapshot, error) { return h.read(false) }
+func (h Handle) Read() (Snapshot, error) { return h.read(false, 0) }
 
-// Takeover fences a late start after the previous owner has lost its lease.
-func (h Handle) Takeover() (Snapshot, error) { return h.read(true) }
+// Takeover fences a late start after lease loss. Reject snapshots behind
+// an output cursor already published by this owner.
+func (h Handle) Takeover(minEnd int64) (Snapshot, error) { return h.read(true, minEnd) }
 
-func (h Handle) read(fence bool) (Snapshot, error) {
+func (h Handle) read(fence bool, minEnd int64) (Snapshot, error) {
 	var s Snapshot
 	l, err := h.lock()
 	if err == nil {
@@ -130,7 +131,7 @@ func (h Handle) read(fence bool) (Snapshot, error) {
 	if err != nil {
 		return s, err
 	}
-	valid := json.Unmarshal(data, &s) == nil && s.ID == h.id && s.Invocation == h.inv && s.End >= int64(len(s.Tail)) && len(s.Tail) <= OutputLimit
+	valid := json.Unmarshal(data, &s) == nil && s.ID == h.id && s.Invocation == h.inv && s.End >= minEnd && s.End >= int64(len(s.Tail)) && len(s.Tail) <= OutputLimit
 	switch s.Status {
 	case tool.CommandRunning:
 		if l != nil {
