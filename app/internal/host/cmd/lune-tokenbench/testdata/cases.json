@@ -1,10 +1,12 @@
 [
   {
     "id": "short-answer",
+    "responseMustContain": ["Done"],
     "input": "用简洁的中文说明 Go 的 context.Context 如何传播取消信号。"
   },
   {
     "id": "follow-up-context",
+    "responseMustContain": ["历史"],
     "history": [
       {"type":"message","role":"user","content":"本项目优先采用简单、轻量的 Go API。"},
       {"type":"message","role":"assistant","content":"明白，会优先保持接口精简。"},
@@ -15,10 +17,12 @@
   },
   {
     "id": "bounded-plan",
+    "responseMustContain": ["健康"],
     "input": "只给一个三步计划：如何为本地 Go 服务增加健康检查；不要写代码，也不要要求已经实现。"
   },
   {
     "id": "workspace-read",
+    "responseMustContain": ["API"],
     "files": {
       "notes.md": "Release notes\n- API stays backward compatible.\n- Token usage is measured per model request.\n- Cached input is reported separately.\n"
     },
@@ -36,6 +40,7 @@
   },
   {
     "id": "implementation-plan",
+    "responseMustContain": ["超时"],
     "input": "为给 JSON API 增加请求超时提供完整实施计划，列出接口、取消行为和测试；只规划，不实现。"
   }
 ]

@@ -292,7 +292,11 @@ func (c *Core) onToolEvent(event tool.ToolEvent) {
 	if event.Started {
 		kind = EventToolStarted
 	}
-	c.emitWithContext(event.Context, Event{Kind: kind, SessionID: event.SessionID, TaskID: event.TaskID, ExecutionID: event.ExecutionID, Tool: ToolCall{
+	var exitCode *int
+	if event.Details != nil && event.Details.Command != nil {
+		exitCode = event.Details.Command.Command.ExitCode
+	}
+	c.emitWithContext(event.Context, Event{Kind: kind, CommandExitCode: exitCode, SessionID: event.SessionID, TaskID: event.TaskID, ExecutionID: event.ExecutionID, Tool: ToolCall{
 		ExecutionID: event.ExecutionID, ID: event.CallID, InvocationID: event.InvocationID, AttemptID: event.AttemptID, AgentID: event.AgentID, Name: event.Name, Arguments: event.Arguments, Started: event.Started,
 		Details: event.Details, Duration: event.Duration, Recovered: event.Recovered, Failed: event.Failed, Canceled: event.Canceled,
 	}})

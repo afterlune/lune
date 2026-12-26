@@ -22,6 +22,9 @@ func runCLI(args []string) error {
 	switch args[0] {
 	case "run":
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
+		suite := flags.String("suite", "files", "files or long (six isolated Linux CLI projects)")
+		helper := flags.String("sandbox-helper", "", "path to the matching lune-sandbox helper for long tasks")
+		resume := flags.Bool("resume", false, "continue matching long reports without repeating started runs")
 		live := flags.Bool("live", false, "use configured model services (may incur charges; 100000 tokens and 10 minutes per task); default runs offline file tasks")
 		configPath := flags.String("config", "", "path to the project config.json")
 		casesPath := flags.String("cases", "", "synthetic JSON case file (defaults to the built-in cases)")
@@ -37,10 +40,24 @@ func runCLI(args []string) error {
 		if flags.NArg() != 0 {
 			return errors.New("unexpected benchmark arguments")
 		}
-		if !*live {
-			if *configPath != "" || *profile != "" || *casesPath != "" {
-				return errors.New("custom cases, profiles and model configs require --live")
+		if !*live && (*configPath != "" || *profile != "" || *casesPath != "") {
+			return errors.New("custom cases, profiles and model configs require --live")
+		}
+		if *suite == "long" {
+			if *casesPath != "" || *live && *configPath == "" {
+				return errors.New("long tasks use built-in projects and require an explicit --config when live")
 			}
+			ctx := context.Background()
+			runner, err := newLongSuite(ctx, *live, *configPath, *profile, *helper, *repeat)
+			if err != nil {
+				return err
+			}
+			return runner.execute(ctx, *outputPath, *resume)
+		}
+		if *suite != "files" || *helper != "" || *resume {
+			return errors.New("expected --suite files or --suite long; --resume and --sandbox-helper are for long tasks")
+		}
+		if !*live {
 			return runOffline(*outputPath, *repeat)
 		}
 		if *configPath == "" {

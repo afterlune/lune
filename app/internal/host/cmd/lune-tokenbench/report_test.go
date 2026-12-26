@@ -16,8 +16,8 @@ func TestCompareReportsRequiresLowerTokensNoLatencyOrRequestRegression(t *testin
 	dir := t.TempDir()
 	baselinePath := filepath.Join(dir, "baseline.json")
 	candidatePath := filepath.Join(dir, "candidate.json")
-	baseline := benchmarkReport{Version: 1, Profile: "test", Provider: "provider", Model: "model", CreatedAt: time.Now(), Cases: []caseReport{{
-		ID: "answer", Repeat: 1, Status: "completed", RequestCount: 2, Measured: true, DurationMillis: 100,
+	baseline := benchmarkReport{Version: reportVersion, Suite: "files", Live: true, Repeats: 1, Contract: "suite", Profile: "test", Provider: "provider", Model: "model", CreatedAt: time.Now(), Cases: []caseReport{{
+		ID: "answer", Contract: "answer", CacheMeasured: true, Repeat: 1, Status: "completed", RequestCount: 2, Measured: true, DurationMillis: 100,
 		Usage: core.UsageTotals{Requests: 2, Measured: 2, Total: 100}, Checks: []checkResult{{Description: "answer", Passed: true}},
 	}}}
 	candidate := baseline

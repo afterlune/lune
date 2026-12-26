@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+
+	"github.com/afterlune/lune/app/adapters/storage/sqlite"
+	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
+	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/model/cachewire"
+	"github.com/afterlune/lune/app/internal/host/storage"
+)
+
+// Deliberately exclude account, session, request and execution IDs, tool
+// arguments, raw responses, and provider error text from portable reports.
+type attemptReport struct {
+	Turn          int                `json:"turn"`
+	Phase         string             `json:"phase"`
+	Attempt       int                `json:"attempt"`
+	Failed        bool               `json:"failed,omitempty"`
+	Changes       []string           `json:"changes,omitempty"`
+	Prefix        cachewire.Prefix   `json:"prefix,omitzero"`
+	Usage         core.Usage         `json:"usage"`
+	Measured      bool               `json:"measured"`
+	CacheMeasured bool               `json:"cacheMeasured"`
+	Timing        core.RequestTiming `json:"timing,omitzero"`
+}
+
+func readJournal(ctx context.Context, stateDir string) (cacheSession, error) {
+	var result cacheSession
+	n := 0
+	err := session.ReadUsage(ctx, filepath.Join(stateDir, sqlite.DatabaseFile), func(raw json.RawMessage) error {
+		n++
+		return json.Unmarshal(raw, &result)
+	})
+	if err == nil && n != 1 {
+		return cacheSession{}, errors.New("expected exactly one benchmark session")
+	}
+	return result, err
+}
+
+// A rolling UI projection cannot identify every attempt across restarts.
+// Rebuild from the beginning each time, never summing a previous snapshot.
+func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error {
+	if len(j.Requests) != j.Totals.Requests {
+		return errors.New("missing usage attempts")
+	}
+	c.Attempts = nil
+	c.PurposeUsage = nil
+	c.CacheMeasured, c.Measured = len(j.Requests) > 0, len(j.Requests) > 0
+	seen := make(map[storage.UsageKey]bool)
+	var total, input, output, cached int64
+	for i, r := range j.Requests {
+		key := storage.UsageKey{ExecutionID: r.ExecutionID, AgentID: r.AgentID, RequestID: r.RequestID, Attempt: r.RequestAttempt}
+		if r.Request != i+1 || r.RequestID == "" || seen[key] || turns[r.ExecutionID] == 0 {
+			return errors.New("inconsistent usage attempt identity")
+		}
+		seen[key] = true
+		if r.Provider != c.Provider || r.Model != c.Model {
+			return errors.New("model changed during benchmark")
+		}
+		c.PurposeUsage.add(string(r.Purpose), r.Usage, r.Available)
+		_, reason := measuredCache(r)
+		measured := r.Available && r.EstimatedInputTokens == 0 && r.Usage.InputTokens > 0 && r.Usage.TotalTokens > 0
+		c.Attempts = append(c.Attempts, attemptReport{Turn: turns[r.ExecutionID], Phase: cachePhase(r), Attempt: r.RequestAttempt, Failed: r.Failed, Changes: r.RequestChanges, Prefix: r.Prefix, Usage: r.Usage, Measured: measured, CacheMeasured: reason == "", Timing: r.Timing})
+		c.Measured = c.Measured && measured
+		c.CacheMeasured = c.CacheMeasured && reason == ""
+		total += r.Usage.TotalTokens
+		input += r.Usage.InputTokens
+		output += r.Usage.OutputTokens
+		cached += r.Usage.InputTokensDetails.CachedTokens
+	}
+	u := j.Totals
+	if total != u.Total || input != u.Input || output != u.Output || cached != u.Cached {
+		return errors.New("usage journal and totals disagree")
+	}
+	u.Speed = core.GenerationMetrics{}
+	u.Speeds = nil
+	c.Usage, c.RequestCount, c.EstimatedInput = u, len(j.Requests), u.EstimatedInput
+	return nil
+}

@@ -134,7 +134,7 @@ func runOffline(output string, repeat int) error {
 	if err != nil {
 		return err
 	}
-	report := benchmarkReport{Version: 1, Profile: "offline", Model: "script", Protocol: "replay", Provider: "offline", CreatedAt: time.Now().UTC()}
+	report := benchmarkReport{Version: reportVersion, Suite: "files", Strategy: "baseline", Repeats: repeat, Contract: fingerprint([]any{string(defaultCases), len(editTasks())}), TimeoutSeconds: int64(caseTimeout / time.Second), Profile: "offline", Model: "script", Protocol: "replay", Provider: "offline", CreatedAt: time.Now().UTC()}
 	for n := 1; n <= repeat; n++ {
 		for _, task := range editTasks() {
 			test := task.benchmarkCase()

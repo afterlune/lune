@@ -2,6 +2,7 @@
 """Run the deterministic offline workload, including the scripted host providers."""
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -19,13 +20,13 @@ CASES = {
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
     "internal/bootstrap": ["CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
-    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks"],
+    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "EvaluationFileScope", "JudgeRejectsModifiedFixtures"],
     "internal/app": ["OneShotExistingSessionCeiling", "OneShotDoesNotDrainExistingQueue", "OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
-    "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits"],
+    "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits", "WireEvidenceIndependentOfLogging"],
     "internal/host/internal/contextengine": ["FitOutput"],
-    "internal/host/internal/agentloop": ["OnlyDeliveredBatchMayPublishObservations", "JoinedReceiptsAcrossExternalWait", "MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
+    "internal/host/internal/agentloop": ["OnlyDeliveredBatchMayPublishObservations", "SummaryTargetsReferToOneExchange", "SummaryCutsIgnoreUnrequestedRepeats", "SummaryRejectsUnrequestedOrIncompleteEvidence", "MeasuredInputFollowsOnlyMatchingHistory", "JoinedReceiptsAcrossExternalWait", "MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["QueuedReplacementCeiling", "DesktopSessionActions", "WSSConcurrentConflictingQuestionAnswersChooseOne",
                                  "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
@@ -37,7 +38,7 @@ CASES = {
               "ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "SteeringRequiresCompatibleAuthority", "IncompleteResponsePauses", "PresentationIsolation", "ConcurrentExternalWaits",
+        "CompactionAndRewindInvalidateMeasurementAcrossRestart", "ServerCompactionRejectsPartialCheckpoint", "SteeringRequiresCompatibleAuthority", "IncompleteResponsePauses", "PresentationIsolation", "ConcurrentExternalWaits",
         "VerifiedInvocationLookupCommitsWithoutDispatch", "UnacknowledgedInputRequiresRecovery", "FileObservationRepeatedCallID", "FileObservationRestart", "PrivateReceiptWireIsolation",
         "SessionIsolation", "RecoveryFailureReleasesSynchronousWaiter", "SessionSubscriptionsEndOnCoreShutdown", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
@@ -136,6 +137,17 @@ def main():
             binary = pathlib.Path(tmp) / "lune"
             for name, package in [("lune", "./app/cmd"), ("lune-sandbox", "./app/extensions/sandbox/cmd/lune-sandbox")]:
                 subprocess.run(["go", "build", "-o", str(binary.with_name(name)), package], cwd=root, check=True)
+            helper = binary.with_name("lune-sandbox")
+            subprocess.run(["go", "test", "-count=1", "-run", "^Test(LabIsolationAndOracle|LongLiveAdapterWithLocalServer)$",
+                            "./app/internal/host/cmd/lune-tokenbench"], check=True, cwd=root,
+                           env=dict(os.environ, LUNE_TEST_SANDBOX=str(helper)), stdout=sys.stderr)
+            long_report = pathlib.Path(tmp) / "long.json"
+            subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run", "--suite", "long",
+                            "--sandbox-helper", str(helper), "--out", str(long_report)],
+                           check=True, cwd=root, stdout=sys.stderr)
+            for task in json.loads(long_report.read_text())["cases"]:
+                print(json.dumps({"long_task": task["id"], "turns": task["turns"], "requests": task["requestCount"],
+                                  "commands": task["commands"], "compactions": task.get("compactions", 0)}))
             # The child shares stdout with this JSONL stream.
             sys.stdout.flush()
             subprocess.run([sys.executable, "scripts/eval-tui.py", str(binary)], cwd=root, check=True, timeout=120)

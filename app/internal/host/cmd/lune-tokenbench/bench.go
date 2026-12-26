@@ -13,14 +13,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	core "github.com/afterlune/lune/app/internal/host"
 	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
-	"github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/tools"
 )
 
@@ -81,14 +79,14 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 	if err := validateCases(cases); err != nil {
 		return err
 	}
-	configData, err := os.ReadFile(configPath)
+	configData, err := json.Marshal(project.ProjectConfig)
 	if err != nil {
 		return err
 	}
 	modelProfile := modelConfig.Models[profile]
 	protocol := modelConfig.Providers[modelProfile.Provider].Protocol
 	report := benchmarkReport{
-		Version: 1, Profile: profile, Provider: modelProfile.Provider, Protocol: protocol, Model: modelProfile.Model,
+		Version: reportVersion, Suite: "files", Strategy: "baseline", Live: true, Repeats: repeat, TokenBudget: caseBudget, TimeoutSeconds: int64(caseTimeout / time.Second), Contract: fingerprint([]any{cases, modelProfile, project.Runtime, modelConfig.Providers[modelProfile.Provider].BaseURL}), Profile: profile, Provider: modelProfile.Provider, Protocol: protocol, Model: modelProfile.Model,
 		CreatedAt: time.Now().UTC(),
 	}
 	for run := 1; run <= repeat; run++ {
@@ -105,13 +103,13 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 }
 
 func writeReport(outputPath string, report benchmarkReport) error {
-	encoded, err := json.MarshalIndent(report, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encode benchmark report: %w", err)
+	if err := saveReport(outputPath, report); err != nil {
+		return err
 	}
-	if err := os.WriteFile(outputPath, append(encoded, '\n'), 0600); err != nil {
-		return fmt.Errorf("write benchmark report: %w", err)
-	}
+	return summarizeReport(report)
+}
+
+func summarizeReport(report benchmarkReport) error {
 	passed := 0
 	for _, r := range report.Cases {
 		if r.Status == "completed" && r.ErrorType == "" && !failedCheck(r.Checks) {
@@ -130,6 +128,9 @@ func validateCases(cases []benchmarkCase) error {
 	for _, testCase := range cases {
 		if strings.TrimSpace(testCase.ID) == "" || strings.TrimSpace(testCase.Input) == "" {
 			return errors.New("every benchmark case needs an id and input")
+		}
+		if len(testCase.ResponseMustContain)+len(testCase.FilesExact)+len(testCase.FilesMustContain) == 0 {
+			return fmt.Errorf("case %q requires an objective check", testCase.ID)
 		}
 		if _, exists := seen[testCase.ID]; exists {
 			return fmt.Errorf("duplicate benchmark case id %q", testCase.ID)
@@ -172,18 +173,8 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 	if err := json.Unmarshal(configData, &project); err != nil {
 		return caseReport{}, fmt.Errorf("decode benchmark project config: %w", err)
 	}
-	for name, content := range testCase.Files {
-		path, err := safeRelativePath(name)
-		if err != nil {
-			return caseReport{}, err
-		}
-		fullPath := filepath.Join(workspace, path)
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0700); err != nil {
-			return caseReport{}, err
-		}
-		if err := os.WriteFile(fullPath, []byte(content), 0600); err != nil {
-			return caseReport{}, err
-		}
+	if err := installFiles(workspace, testCase.Files); err != nil {
+		return caseReport{}, err
 	}
 	// Synthetic cases may read and edit their temporary fixtures. Never
 	// provide a command executor, web tools or the user's session store.
@@ -192,39 +183,11 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		return caseReport{}, err
 	}
 	defer set.Close(context.Background())
-	var files []tool.Registration
-	for _, reg := range set.Registrations() {
-		switch reg.Metadata.PermissionClass {
-		case tool.PermissionWorkspaceRead, tool.PermissionWorkspaceWrite:
-			files = append(files, reg)
-		}
+	files, err := fixtureTools(set, workspace, false)
+	if err != nil {
+		return caseReport{}, err
 	}
-	// A retry is the next execution of the same tool on the same path
-	// after a failure. Never include arguments or file contents in the report.
-	var mu sync.Mutex
-	var calls, failures, retries int
-	failed := map[[2]string]bool{}
-	count := func(ctx context.Context, inv tool.ToolInvocation, next tool.ToolInvoker) tool.Result {
-		var args struct{ Path string }
-		_ = json.Unmarshal(inv.Arguments, &args)
-		key := [2]string{inv.Name, filepath.Clean(args.Path)}
-		mu.Lock()
-		calls++
-		if failed[key] {
-			retries++
-			delete(failed, key)
-		}
-		mu.Unlock()
-		result := next(ctx, inv)
-		if result.Err != nil {
-			mu.Lock()
-			failures++
-			failed[key] = true
-			mu.Unlock()
-		}
-		return result
-	}
-	client, err := core.New(core.Config{ToolInterceptors: []tool.Interceptor{count}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ModelProviders: providers, Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project,
+	client, err := core.New(core.Config{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ModelProviders: providers, Workspace: workspace, StateDir: stateDir, ProtocolAdapters: adapters, ProjectConfig: &project,
 		Tools: files, PermissionPolicy: set.PermissionPolicy(nil)})
 	if err != nil {
 		return caseReport{}, err
@@ -245,10 +208,10 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 	if err != nil {
 		return caseReport{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), caseTimeout)
 	defer cancel()
 	started := time.Now()
-	limit := int64(100_000)
+	limit := int64(caseBudget)
 	if protocol == "replay" {
 		limit = 0
 	}
@@ -275,14 +238,17 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		}
 		checks = append(checks, checkResult{Description: "task changes match original and final bytes", Passed: matches && !page.Unverified && page.Next == "" && page.ExecutionID == result.ExecutionID})
 	}
-	mu.Lock()
 	caseResult := caseReport{
-		ToolCalls: calls, ToolFailures: failures, ToolRetries: retries,
-		ID: testCase.ID, Status: string(result.Status), DurationMillis: duration.Milliseconds(),
+		ID: testCase.ID, Contract: fingerprint(testCase), Status: string(result.Status), DurationMillis: duration.Milliseconds(),
 		Usage: saved.TaskUsage, Protocol: protocol, Checks: checks,
 	}
-	mu.Unlock()
+	if err := collectEvents(context.Background(), client, session.ID, &caseResult); err != nil {
+		return caseReport{}, err
+	}
+	caseResult.CacheMeasured = len(saved.UsageRequests) > 0
 	for _, request := range saved.UsageRequests {
+		_, reason := measuredCache(request)
+		caseResult.CacheMeasured = caseResult.CacheMeasured && reason == ""
 		caseResult.PurposeUsage.add(string(request.Purpose), request.Usage, request.Available)
 	}
 	caseResult.Measured = saved.TaskUsage.Requests > 0 && saved.TaskUsage.Measured == saved.TaskUsage.Requests && len(saved.UsageRequests) == saved.TaskUsage.Requests

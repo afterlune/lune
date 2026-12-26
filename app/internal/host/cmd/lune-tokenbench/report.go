@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -14,16 +15,34 @@ import (
 )
 
 type benchmarkReport struct {
-	Version   int          `json:"version"`
-	Profile   string       `json:"profile"`
-	Provider  string       `json:"provider"`
-	Protocol  string       `json:"protocol"`
-	Model     string       `json:"model"`
-	CreatedAt time.Time    `json:"createdAt"`
-	Cases     []caseReport `json:"cases"`
+	Suite          string       `json:"suite"`
+	Strategy       string       `json:"strategy"`
+	Live           bool         `json:"live"`
+	Repeats        int          `json:"repeats"`
+	Contract       string       `json:"contract"`
+	Reasoning      string       `json:"reasoning"`
+	TokenBudget    int64        `json:"tokenBudget"`
+	TimeoutSeconds int64        `json:"timeoutSeconds"`
+	Version        int          `json:"version"`
+	Profile        string       `json:"profile"`
+	Provider       string       `json:"provider"`
+	Protocol       string       `json:"protocol"`
+	Model          string       `json:"model"`
+	CreatedAt      time.Time    `json:"createdAt"`
+	Cases          []caseReport `json:"cases"`
 }
 
 type caseReport struct {
+	Group          string           `json:"group,omitempty"`
+	Contract       string           `json:"contract"`
+	Turns          int              `json:"turns,omitempty"`
+	CacheMeasured  bool             `json:"cacheMeasured"`
+	Attempts       []attemptReport  `json:"attempts,omitempty"`
+	Restarted      bool             `json:"restarted,omitempty"`
+	Commands       int              `json:"commands,omitempty"`
+	CommandsOK     int              `json:"commandsOK,omitempty"`
+	Compactions    int              `json:"compactions,omitempty"`
+	Pruned         int              `json:"pruned,omitempty"`
 	ID             string           `json:"id"`
 	Repeat         int              `json:"repeat"`
 	Provider       string           `json:"provider"`
@@ -78,10 +97,10 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 	if err != nil {
 		return err
 	}
-	if baseline.Version != 1 || candidate.Version != 1 {
+	if baseline.Version != reportVersion || candidate.Version != reportVersion {
 		return errors.New("unsupported tokenbench report version")
 	}
-	if baseline.Profile != candidate.Profile || baseline.Provider != candidate.Provider || baseline.Protocol != candidate.Protocol || baseline.Model != candidate.Model {
+	if !baseline.matches(candidate) {
 		return errors.New("baseline and candidate must use the same profile, provider, and model")
 	}
 	baseCases, err := indexCases(baseline.Cases)
@@ -104,7 +123,7 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 		if !ok {
 			return fmt.Errorf("candidate report is missing case run %s", key)
 		}
-		if !before.Measured || !after.Measured {
+		if !before.Measured || !after.Measured || !before.CacheMeasured || !after.CacheMeasured {
 			return fmt.Errorf("case run %s lacks measured usage; estimated tokens cannot be compared", key)
 		}
 		if before.RequestCount != after.RequestCount && after.RequestCount > before.RequestCount {
@@ -113,8 +132,13 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 		if before.Status != "completed" || after.Status != "completed" || before.ErrorType != "" || after.ErrorType != "" {
 			return fmt.Errorf("case run %s changed task status (%s -> %s)", key, before.Status, after.Status)
 		}
-		if len(before.Checks) != len(after.Checks) {
+		if before.Contract == "" || before.Contract != after.Contract || len(before.Checks) == 0 || len(before.Checks) != len(after.Checks) {
 			return fmt.Errorf("case run %s changed objective checks", key)
+		}
+		for i, check := range before.Checks {
+			if check.Description != after.Checks[i].Description {
+				return fmt.Errorf("case run %s changed objective checks", key)
+			}
 		}
 		if failedCheck(before.Checks) {
 			return fmt.Errorf("baseline case run %s failed an objective check and cannot establish a quality baseline", key)
@@ -194,4 +218,42 @@ func percentile95(values []int64) int64 {
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
 	index := int(math.Ceil(float64(len(sorted))*0.95)) - 1
 	return sorted[index]
+}
+
+func (r benchmarkReport) matches(other benchmarkReport) bool {
+	return r.Version == reportVersion && other.Version == r.Version && r.Contract != "" && r.Contract == other.Contract &&
+		r.Suite == other.Suite && r.Live == other.Live && r.Repeats == other.Repeats &&
+		r.TokenBudget == other.TokenBudget && r.TimeoutSeconds == other.TimeoutSeconds &&
+		r.Profile == other.Profile && r.Provider == other.Provider && r.Protocol == other.Protocol &&
+		r.Model == other.Model && r.Reasoning == other.Reasoning
+}
+
+func saveReport(path string, r benchmarkReport) error {
+	dir := filepath.Dir(path)
+	file, err := os.CreateTemp(dir, ".lune-report-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	enc := json.NewEncoder(file)
+	enc.SetIndent("", "  ")
+	if err = enc.Encode(r); err == nil {
+		err = file.Sync()
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(file.Name(), path); err != nil {
+		return err
+	}
+	if r.Suite == "long" {
+		// A power loss must not undo an admitted run and bill it again.
+		d, err := os.Open(dir)
+		if err != nil {
+			return err
+		}
+		defer d.Close()
+		return d.Sync()
+	}
+	return nil
 }
