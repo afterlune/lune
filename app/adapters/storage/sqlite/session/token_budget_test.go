@@ -2,15 +2,28 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
+func commitTestMeasurement(ctx context.Context, store storage.UsageStore, session, execution string, id, tokens int64) error {
+	return store.CommitUsage(ctx, session, "ws", storage.UsageWrite{
+		Key: storage.UsageKey{ExecutionID: execution, RequestID: "test"}, ReservationID: id, ActualTokens: tokens,
+		Build: func(previous json.RawMessage, dup bool) (storage.UsageChange, error) {
+			return storage.UsageChange{Projection: previous, Record: json.RawMessage("{}"), Event: json.RawMessage("{}")}, nil
+		},
+	})
+}
+
 func TestExecutionTokenBudgetReconcilesAndPreservesUnknownReservations(t *testing.T) {
 	store, path := openTestStore(t)
 	ctx := context.Background()
+	if err := store.Create(ctx, Snapshot{ID: "session", Workspace: "ws", Data: json.RawMessage("{}")}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.SetExecutionTokenBudget(ctx, "session", "execution", 100); err != nil {
 		t.Fatal(err)
 	}
@@ -25,10 +38,10 @@ func TestExecutionTokenBudgetReconcilesAndPreservesUnknownReservations(t *testin
 	if _, allowed, err := store.ReserveExecutionTokens(ctx, "execution", 1, 1); err != nil || allowed {
 		t.Fatalf("reservation beyond shared cap allowed=%v, error=%v", allowed, err)
 	}
-	if err := store.SettleExecutionTokens(ctx, "execution", first.ID, 70); err != nil {
+	if err := commitTestMeasurement(ctx, store, "session", "execution", first.ID, 70); err != nil {
 		t.Fatalf("settle measured usage: %v", err)
 	}
-	if err := store.SettleExecutionTokens(ctx, "execution", first.ID, 70); err != nil {
+	if err := commitTestMeasurement(ctx, store, "session", "execution", first.ID, 70); err != nil {
 		t.Fatalf("repeat settlement: %v", err)
 	}
 	if err := store.Close(); err != nil {
@@ -115,6 +128,9 @@ func TestUnlimitedUsageCountsWhenBudgetIsRestored(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			s := completionStore(t, backend)
 			ctx := t.Context()
+			if err := s.Create(ctx, Snapshot{ID: "s", Workspace: "ws", Data: json.RawMessage("{}")}); err != nil {
+				t.Fatal(err)
+			}
 			set := func(n int64) {
 				t.Helper()
 				if err := s.SetExecutionTokenBudget(ctx, "s", "e", n); err != nil {
@@ -126,10 +142,10 @@ func TestUnlimitedUsageCountsWhenBudgetIsRestored(t *testing.T) {
 			if err != nil || !ok || first.ID == 0 || first.OutputLimit != 100 {
 				t.Fatal(first, ok, err)
 			}
-			if err := s.SettleExecutionTokens(ctx, "e", first.ID, 90); err != nil {
+			if err := commitTestMeasurement(ctx, s, "s", "e", first.ID, 90); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.SettleExecutionTokens(ctx, "e", first.ID, 10); err == nil {
+			if err := commitTestMeasurement(ctx, s, "s", "e", first.ID, 10); err == nil {
 				t.Fatal("conflicting settlement accepted")
 			}
 			set(100)

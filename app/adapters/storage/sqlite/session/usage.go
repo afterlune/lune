@@ -12,8 +12,8 @@ import (
 
 func (s *Store) CommitUsage(ctx context.Context, id, workspace string, w storage.UsageWrite) error {
 	k := w.Key
-	if k.RequestID == "" || w.Build == nil {
-		return errors.New("usage request identity and projection are required")
+	if err := w.Validate(); err != nil {
+		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -24,6 +24,27 @@ func (s *Store) CommitUsage(ctx context.Context, id, workspace string, w storage
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM usage_log WHERE session_id=? AND execution_id=? AND agent_id=? AND request_id=? AND attempt=?)`, id, k.ExecutionID, k.AgentID, k.RequestID, k.Attempt).Scan(&duplicate)
 	if err != nil {
 		return err
+	}
+	if w.ReservationID != 0 {
+		var actual sql.NullInt64
+		err = tx.QueryRowContext(ctx, `SELECT r.actual_tokens FROM execution_token_reservations r
+			JOIN execution_token_budgets b ON b.execution_id=r.execution_id
+			WHERE b.session_id=? AND r.execution_id=? AND r.id=?`, id, k.ExecutionID, w.ReservationID).Scan(&actual)
+		if errors.Is(err, sql.ErrNoRows) {
+			return storage.ErrCheckpointConflict
+		}
+		if err != nil {
+			return err
+		}
+		if duplicate != actual.Valid || duplicate && actual.Int64 != w.ActualTokens {
+			return storage.ErrCheckpointConflict
+		}
+		if !duplicate {
+			if err = checkChanged(tx.ExecContext(ctx, `UPDATE execution_token_reservations SET actual_tokens=?
+				WHERE id=? AND execution_id=? AND actual_tokens IS NULL`, w.ActualTokens, w.ReservationID, k.ExecutionID)); err != nil {
+				return err
+			}
+		}
 	}
 	var change storage.UsageChange
 	err = modifyFieldsTx(ctx, tx, id, workspace, usageFields, func(prev json.RawMessage) (json.RawMessage, error) {

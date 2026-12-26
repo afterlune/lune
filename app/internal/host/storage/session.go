@@ -392,7 +392,7 @@ type EventStore interface {
 }
 
 type TokenBudgetStore interface {
-	TokenLedger
+	ReserveExecutionTokens(ctx context.Context, executionID string, inputEstimate, requestedOutput int64) (TokenReservation, bool, error)
 	// ExecutionRequestCount counts reservations, including child requests,
 	// until the terminal receipt releases this execution's ledger.
 	ExecutionRequestCount(ctx context.Context, executionID string) (int, error)
@@ -424,20 +424,32 @@ type UsageChange struct {
 // Build receives only usage fields. A duplicate can read the existing
 // projection, but must never append a record or publish a second event.
 type UsageWrite struct {
-	Key   UsageKey
-	Build func(previous json.RawMessage, duplicate bool) (UsageChange, error)
+	Key UsageKey
+	// Set both fields only for a confirmed measurement on a reserved
+	// attempt. Commit the charge with the journal, projection and event.
+	ReservationID, ActualTokens int64
+	Build                       func(previous json.RawMessage, duplicate bool) (UsageChange, error)
 }
+
+func (w UsageWrite) Validate() error {
+	if w.Key.RequestID == "" || w.Build == nil {
+		return errors.New("usage request identity and projection are required")
+	}
+	if w.ReservationID == 0 && w.ActualTokens == 0 {
+		return nil
+	}
+	if w.Key.ExecutionID == "" || w.ReservationID <= 0 || w.ActualTokens <= 0 {
+		return errors.New("invalid usage settlement")
+	}
+	return nil
+}
+
 type UsageStore interface {
 	CommitUsage(ctx context.Context, id, workspace string, write UsageWrite) error
 }
 
 type EventReader interface {
 	RuntimeEventsAfter(ctx context.Context, sessionID string, cursor int64, limit int) ([]RuntimeEvent, error)
-}
-
-type TokenLedger interface {
-	ReserveExecutionTokens(ctx context.Context, executionID string, inputEstimate, requestedOutput int64) (TokenReservation, bool, error)
-	SettleExecutionTokens(ctx context.Context, executionID string, reservationID, actualTokens int64) error
 }
 
 type InvocationOutputStore interface {

@@ -157,7 +157,14 @@ func TestUsageNotificationFailureRollsBack(t *testing.T) {
 	if _, err := s.db.Exec("CREATE TRIGGER fail_notice BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT, 'notice rejected'); END"); err != nil {
 		t.Fatal(err)
 	}
-	w := storage.UsageWrite{Key: storage.UsageKey{RequestID: "r"}, Build: func(previous json.RawMessage, duplicate bool) (storage.UsageChange, error) {
+	if err := s.SetExecutionTokenBudget(ctx, "s", "e", 200); err != nil {
+		t.Fatal(err)
+	}
+	res, ok, err := s.ReserveExecutionTokens(ctx, "e", 50, 50)
+	if err != nil || !ok {
+		t.Fatal(err)
+	}
+	w := storage.UsageWrite{Key: storage.UsageKey{ExecutionID: "e", RequestID: "r"}, ReservationID: res.ID, ActualTokens: 20, Build: func(previous json.RawMessage, duplicate bool) (storage.UsageChange, error) {
 		if duplicate {
 			t.Fatal("failed transaction consumed key")
 		}
@@ -170,7 +177,7 @@ func TestUsageNotificationFailureRollsBack(t *testing.T) {
 	if err != nil || string(snap.Data) != "{}" {
 		t.Fatal(err, snap)
 	}
-	if records, err := s.RecoverySnapshot(ctx, "s"); err != nil || len(records.Usage) > 0 {
+	if records, err := s.RecoverySnapshot(ctx, "s"); err != nil || len(records.Usage) > 0 || records.Reservations["e"] != (storage.ReservationCounts{Reserved: 1}) {
 		t.Fatal(err, records)
 	}
 	if _, err := s.db.Exec("DROP TRIGGER fail_notice"); err != nil {
@@ -178,5 +185,8 @@ func TestUsageNotificationFailureRollsBack(t *testing.T) {
 	}
 	if err := s.CommitUsage(ctx, "s", "w", w); err != nil {
 		t.Fatal(err)
+	}
+	if records, err := s.RecoverySnapshot(ctx, "s"); err != nil || records.Reservations["e"] != (storage.ReservationCounts{Reserved: 1, Settled: 1, Tokens: 20}) {
+		t.Fatal(err, records.Reservations)
 	}
 }

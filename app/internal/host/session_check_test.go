@@ -31,7 +31,7 @@ func TestCheckAndRepairUsage(t *testing.T) {
 			if err := s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: data}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := saveUsage(ctx, s, "w", "s", UsageRecord{RequestID: "r", ExecutionID: "e", Usage: Usage{InputTokens: 7}}); err != nil {
+			if _, err := saveUsage(ctx, s, "w", "s", UsageRecord{RequestID: "r", ExecutionID: "e", Usage: Usage{InputTokens: 7}}, 0); err != nil {
 				t.Fatal(err)
 			}
 			snapshot := func() storage.RecoverySnapshot {

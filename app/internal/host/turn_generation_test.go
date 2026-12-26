@@ -26,11 +26,11 @@ func TestGenerationTiming(t *testing.T) {
 		response.Usage.OutputTokensDetails.ReasoningTokens = 100
 		return response, nil
 	}}
-	req := NewUsageTrackingRequester(inner, "lead", "p", "provider", "m")
+	req := &usageTrackingRequester{inner: inner, modelName: "m"}
 	req.now = clock.Now
-	req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
+	req.observe = func(ctx context.Context, _ usageObservation) {
 		got = modelruntime.UsageTimingFromContext(ctx)
-	})
+	}
 	if _, err := req.StreamResponse(context.Background(), model.ModelRequest{}, func(model.ModelStreamEvent) error { return nil }); err != nil {
 		t.Fatal(err)
 	}

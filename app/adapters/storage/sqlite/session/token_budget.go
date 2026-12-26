@@ -21,14 +21,14 @@ func (s *Store) SetExecutionTokenBudget(ctx context.Context, sessionID, executio
 	if sessionID == "" || executionID == "" || limit < 0 {
 		return errors.New("session id, execution id, and a non-negative token limit are required")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO execution_token_budgets(execution_id, session_id, token_limit, updated_at)
+	res, err := s.db.ExecContext(ctx, `INSERT INTO execution_token_budgets(execution_id, session_id, token_limit, updated_at)
 		VALUES(?, ?, ?, ?)
-		ON CONFLICT(execution_id) DO UPDATE SET session_id=excluded.session_id, token_limit=excluded.token_limit, updated_at=excluded.updated_at`,
+		ON CONFLICT(execution_id) DO UPDATE SET token_limit=excluded.token_limit, updated_at=excluded.updated_at WHERE session_id=excluded.session_id`,
 		executionID, sessionID, limit, time.Now().UnixNano())
 	if err != nil {
 		return fmt.Errorf("save execution token budget: %w", err)
 	}
-	return nil
+	return checkChanged(res, nil)
 }
 
 // ReserveExecutionTokens atomically reserves input plus output capacity. The
@@ -47,6 +47,9 @@ func (s *Store) ReserveExecutionTokens(ctx context.Context, executionID string, 
 	defer tx.Rollback()
 	var limit int64
 	if err := tx.QueryRowContext(ctx, `SELECT token_limit FROM execution_token_budgets WHERE execution_id = ?`, executionID).Scan(&limit); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return TokenReservation{}, false, storage.ErrNotFound
+		}
 		return TokenReservation{}, false, fmt.Errorf("load execution token budget: %w", err)
 	}
 	var spent, reserved int64
@@ -90,35 +93,4 @@ func (s *Store) ExecutionRequestCount(ctx context.Context, executionID string) (
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM execution_token_reservations WHERE execution_id=?`, executionID).Scan(&count)
 	return count, err
-}
-
-// SettleExecutionTokens replaces a request's reservation with measured usage.
-// Calling it repeatedly with the same value is safe.
-func (s *Store) SettleExecutionTokens(ctx context.Context, executionID string, reservationID, actualTokens int64) error {
-	if s == nil || s.db == nil {
-		return errors.New("session store is not open")
-	}
-	if executionID == "" || reservationID <= 0 || actualTokens < 0 {
-		return errors.New("execution id, reservation id, and non-negative actual usage are required")
-	}
-	result, err := s.db.ExecContext(ctx, `UPDATE execution_token_reservations SET actual_tokens = ?
-		WHERE id = ? AND execution_id = ? AND actual_tokens IS NULL`, actualTokens, reservationID, executionID)
-	if err != nil {
-		return fmt.Errorf("settle execution token reservation: %w", err)
-	}
-	updated, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("check token reservation settlement: %w", err)
-	}
-	if updated > 0 {
-		return nil
-	}
-	var existing sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT actual_tokens FROM execution_token_reservations WHERE id = ? AND execution_id = ?`, reservationID, executionID).Scan(&existing); err != nil {
-		return fmt.Errorf("read settled token reservation: %w", err)
-	}
-	if existing.Valid && existing.Int64 == actualTokens {
-		return nil
-	}
-	return errors.New("token reservation was already settled with a different usage value")
 }

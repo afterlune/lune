@@ -20,7 +20,7 @@ type turnContext struct {
 	limiter           *lune.Limiter
 	lastState         *agentloop.State
 	committedRevision uint64
-	requester         *UsageTrackingRequester
+	requester         *usageTrackingRequester
 	historyMu         sync.RWMutex
 	history           *model.ResponseInput // provider-specific model context
 	transcript        *model.ResponseInput

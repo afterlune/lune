@@ -20,14 +20,15 @@ func (r partialUsageRequester) StreamResponse(context.Context, model.ModelReques
 func TestFailedRequestUsagePreservesActualUsageWithoutEstimates(t *testing.T) {
 	for _, usage := range []model.ResponseUsage{{}, {InputTokens: 12}, {InputTokensDetails: model.TokenInputDetails{CachedTokens: 25}}} {
 		for _, stream := range []bool{false, true} {
-			tracked := NewUsageTrackingRequester(partialUsageRequester{response: &model.ModelResponse{Usage: usage}}, "lead", "profile", "provider", "model")
+			tracked := &usageTrackingRequester{inner: partialUsageRequester{response: &model.ModelResponse{Usage: usage}}, modelName: "model"}
 			observations := 0
-			tracked.SetAgentUsageObserver(func(actual model.ResponseUsage, _, _, _, _ string, estimate int64) {
+			tracked.observe = func(_ context.Context, o usageObservation) {
+				actual, estimate := o.usage, o.estimate
 				observations++
 				if actual != usage || estimate != 0 {
 					t.Fatalf("actual=%+v estimate=%d", actual, estimate)
 				}
-			})
+			}
 			request := model.ModelRequest{Input: model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("long enough to estimate input tokens")})}
 			if stream {
 				_, _ = tracked.StreamResponse(context.Background(), request, nil)

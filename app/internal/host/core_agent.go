@@ -16,9 +16,9 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 	if err != nil {
 		return nil, err
 	}
-	requester := NewUsageTrackingRequester(client, "lead", profileID, profile.Provider, profile.Model)
-	requester.SetMaxOutputTokens(profile.MaxOutputTokens)
-	usageObserver := func(ctx context.Context, usage publicmodel.ResponseUsage, agentID, profile, provider, modelName string, estimatedInputTokens int64) {
+	requester := &usageTrackingRequester{inner: client, modelName: profile.Model, maxOutputTokens: profile.MaxOutputTokens}
+	requester.observe = func(ctx context.Context, o usageObservation) {
+		agentID := "lead"
 		state := taskState
 		purpose := modelruntime.UsagePurposeFromContext(ctx)
 		if link := taskState.delegation; link != nil {
@@ -32,9 +32,8 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 				purpose = "subagent"
 			}
 		}
-		c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelName, estimatedInputTokens, purpose, modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
+		c.onAgentUsageForTask(state, o, agentID, profileID, profile.Provider, purpose, modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
 	}
-	requester.SetContextAgentUsageObserver(usageObserver)
 	compactor, _ := c.extensions.compactor.Get()
 	contextBuilder, _ := c.extensions.context.Get()
 	retryPolicy, _ := c.extensions.retry.Get()

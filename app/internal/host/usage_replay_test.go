@@ -28,7 +28,7 @@ func TestUsageRetryBeyondReadWindow(t *testing.T) {
 			}
 			for i := 0; i <= 202; i++ {
 				r := UsageRecord{ExecutionID: "execution", RequestID: fmt.Sprint(i % 202), RequestAttempt: 1, AgentID: "lead", Usage: Usage{InputTokens: 3}}
-				if _, err := saveUsage(ctx, s, "w", "s", r); err != nil {
+				if _, err := saveUsage(ctx, s, "w", "s", r, 0); err != nil {
 					t.Fatal(err)
 				}
 			}

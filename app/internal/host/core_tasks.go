@@ -320,10 +320,11 @@ func (c *Core) onAgentUsageContext(ctx context.Context, usage model.ResponseUsag
 	if !ok {
 		state = TaskState{SessionID: identity.SessionID, TaskID: identity.TaskID}
 	}
-	c.onAgentUsageForTask(state, usage, agentID, profile, provider, modelID, estimatedInputTokens, modelruntime.UsagePurposeFromContext(ctx), modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
+	c.onAgentUsageForTask(state, usageObservation{usage: usage, modelName: modelID, estimate: estimatedInputTokens}, agentID, profile, provider, modelruntime.UsagePurposeFromContext(ctx), modelruntime.RequestTraceFromContext(ctx), modelruntime.UsageTimingFromContext(ctx))
 }
 
-func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, agentID, profile, provider, modelID string, estimatedInputTokens int64, purpose UsagePurpose, trace modelruntime.RequestTrace, timing modelruntime.UsageTiming) {
+func (c *Core) onAgentUsageForTask(state TaskState, o usageObservation, agentID, profile, provider string, purpose UsagePurpose, trace modelruntime.RequestTrace, timing modelruntime.UsageTiming) {
+	usage := o.usage
 	totalTokens := usage.TotalTokens
 	if totalTokens <= 0 {
 		totalTokens = usage.InputTokens + usage.OutputTokens
@@ -354,13 +355,13 @@ func (c *Core) onAgentUsageForTask(state TaskState, usage model.ResponseUsage, a
 	record := UsageRecord{
 		TaskID: state.TaskID, ExecutionID: state.ExecutionID, AgentID: agentID,
 		RequestID: trace.ID, RequestAttempt: trace.Attempt, RequestChanges: trace.Changes,
-		ModelProfile: profile, Provider: provider, Model: modelID, Usage: value, Purpose: purpose,
-		ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, estimatedInputTokens),
+		ModelProfile: profile, Provider: provider, Model: o.modelName, Usage: value, Purpose: purpose,
+		ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(value.InputTokens, o.estimate),
 		Timing: measured,
 	}
 	// Retry only the idempotent usage transaction, never the provider request.
-	if _, err := saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record); err != nil {
-		if _, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record); err != nil {
+	if _, err := saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record, o.reservationID); err != nil {
+		if _, err = saveUsage(ctx, c.sessions, c.workspace, state.SessionID, record, o.reservationID); err != nil {
 			c.logger.Warn("persist token usage", "error", err)
 			return
 		}

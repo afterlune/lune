@@ -17,7 +17,7 @@ CASES = {
     "extensions/commands/worker": ["TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "adapters/model": ["PortableRejectsIncompleteBatches"],
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
-    "internal/bootstrap": ["CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure",
+    "internal/bootstrap": ["CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
     "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks"],
     "internal/app": ["OneShotExistingSessionCeiling", "OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
@@ -54,7 +54,7 @@ CASES = {
     "adapters/storage/sqlite/session": ["TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
-                                        "DeleteChecksWholeSet", "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
+                                        "UsageNotificationFailureRollsBack", "DeleteChecksWholeSet", "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],
 }
 

@@ -183,7 +183,9 @@ func (c *Core) run(ctx context.Context, queued storage.QueuedTurn, request store
 	} else if err := c.budgets.SetExecutionTokenBudget(ctx, sessionID, taskOptions.ExecutionID, taskOptions.Execution.TokenBudget); err != nil {
 		return reject(err)
 	}
-	ctx = WithTokenBudget(ctx, &executionTokenBudget{store: c.budgets, executionID: budgetID})
+	taskRuntime.requester.reserve = func(ctx context.Context, input, output int64) (storage.TokenReservation, bool, error) {
+		return c.budgets.ReserveExecutionTokens(ctx, budgetID, input, output)
+	}
 	if !resume {
 		if err := c.resetTaskUsage(ctx, sessionID); err != nil {
 			return reject(err)

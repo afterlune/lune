@@ -63,14 +63,14 @@ func TestUsageTrackingRequesterMeasuresRequestDuration(t *testing.T) {
 				}, nil
 			},
 		}
-		req := NewUsageTrackingRequester(inner, "lead", "p", "prov", "m")
+		req := &usageTrackingRequester{inner: inner, modelName: "m"}
 		req.now = clock.Now
 
 		var gotTiming modelruntime.UsageTiming
-		req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
+		req.observe = func(ctx context.Context, _ usageObservation) {
 			gotTiming = modelruntime.UsageTimingFromContext(ctx)
 			clock.Advance(10 * time.Second)
-		})
+		}
 
 		_, err := req.StreamResponse(context.Background(), model.ModelRequest{Model: "m"}, func(model.ModelStreamEvent) error { return nil })
 		if err != nil {
@@ -101,13 +101,13 @@ func TestUsageTrackingRequesterMeasuresRequestDuration(t *testing.T) {
 				}, nil
 			},
 		}
-		req := NewUsageTrackingRequester(inner, "lead/worker", "p", "prov", "m")
+		req := &usageTrackingRequester{inner: inner, modelName: "m"}
 		req.now = clock.Now
 
 		var gotTiming modelruntime.UsageTiming
-		req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
+		req.observe = func(ctx context.Context, _ usageObservation) {
 			gotTiming = modelruntime.UsageTimingFromContext(ctx)
-		})
+		}
 
 		_, err := req.StreamResponse(context.Background(), model.ModelRequest{Model: "m"}, func(model.ModelStreamEvent) error { return nil })
 		if err != nil {
@@ -130,13 +130,13 @@ func TestUsageTrackingRequesterMeasuresRequestDuration(t *testing.T) {
 				}, nil
 			},
 		}
-		req := NewUsageTrackingRequester(inner, "lead", "p", "prov", "m")
+		req := &usageTrackingRequester{inner: inner, modelName: "m"}
 		req.now = clock.Now
 
 		var gotTiming modelruntime.UsageTiming
-		req.SetContextAgentUsageObserver(func(ctx context.Context, _ model.ResponseUsage, _, _, _, _ string, _ int64) {
+		req.observe = func(ctx context.Context, _ usageObservation) {
 			gotTiming = modelruntime.UsageTimingFromContext(ctx)
-		})
+		}
 
 		_, err := req.CreateResponse(context.Background(), model.ModelRequest{Model: "m"})
 		if err != nil {

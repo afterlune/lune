@@ -1391,6 +1391,9 @@ func (s *SessionStore) SetExecutionTokenBudget(_ context.Context, sessionID, exe
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if b := s.budgets[executionID]; b != nil && b.sessionID != sessionID {
+		return storage.ErrCheckpointConflict
+	}
 	s.setBudgetLocked(sessionID, executionID, limit)
 	return nil
 }
@@ -1411,7 +1414,7 @@ func (s *SessionStore) ReserveExecutionTokens(_ context.Context, executionID str
 	defer s.mu.Unlock()
 	b, ok := s.budgets[executionID]
 	if !ok {
-		return storage.TokenReservation{OutputLimit: requestedOutput}, true, nil
+		return storage.TokenReservation{}, false, storage.ErrNotFound
 	}
 	out := requestedOutput
 	limited := false
@@ -1447,23 +1450,6 @@ func (s *SessionStore) ExecutionRequestCount(_ context.Context, executionID stri
 		return len(b.reserved), nil
 	}
 	return 0, nil
-}
-
-func (s *SessionStore) SettleExecutionTokens(_ context.Context, executionID string, reservationID, actualTokens int64) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	b := s.budgets[executionID]
-	if b == nil || actualTokens < 0 {
-		return errors.New("invalid token settlement")
-	}
-	if _, ok := b.reserved[reservationID]; !ok {
-		return errors.New("unknown token reservation")
-	}
-	if actual, ok := b.actual[reservationID]; ok && actual != actualTokens {
-		return errors.New("token reservation was already settled with a different usage value")
-	}
-	b.actual[reservationID] = actualTokens
-	return nil
 }
 
 func (s *SessionStore) StartToolInvocation(_ context.Context, invocation storage.ToolInvocation) (storage.ToolInvocation, bool, error) {

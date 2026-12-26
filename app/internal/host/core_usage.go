@@ -129,7 +129,7 @@ func (c *Core) recordUsageForAgent(ctx context.Context, id string, usage Usage, 
 		ContextWindow: contextWindow, EstimatedInputTokens: estimatedInputTokensIfMissing(usage.InputTokens, estimatedInputTokens),
 		AgentID: agentID, Purpose: purpose, ModelProfile: profile, Provider: provider, Model: modelID,
 	}
-	_, err := saveUsage(ctx, c.sessions, c.workspace, id, record)
+	_, err := saveUsage(ctx, c.sessions, c.workspace, id, record, 0)
 	return err
 }
 
@@ -202,7 +202,7 @@ func replayRequests(records []json.RawMessage, keys []storage.UsageKey) (usageVi
 	return view, nil
 }
 
-func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id string, record UsageRecord) (GenerationMetrics, error) {
+func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id string, record UsageRecord, reservationID int64) (GenerationMetrics, error) {
 	var speed GenerationMetrics
 	if record.RequestID == "" {
 		record.RequestID = rand.Text()
@@ -243,6 +243,9 @@ func saveUsage(ctx context.Context, store storage.UsageStore, workspace, id stri
 			})
 			return change, nil
 		}}
+	if reservationID != 0 {
+		write.ReservationID, write.ActualTokens = reservationID, record.Usage.TotalTokens
+	}
 	if err := store.CommitUsage(ctx, id, workspace, write); err != nil {
 		return GenerationMetrics{}, err
 	}

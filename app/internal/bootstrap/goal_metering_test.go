@@ -141,3 +141,69 @@ func TestGoalReactivationStartsFreshEmptyTurnCount(t *testing.T) {
 		t.Fatalf("reactivated goal=%+v", g)
 	}
 }
+
+func TestUsageSettlementDuringPause(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		for _, fault := range []string{"persistent", "transient", "lost acknowledgement"} {
+			t.Run(backend+"/"+fault, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+				defer cancel()
+				store := &usageFaultStore{SessionStore: memory.NewSessionStore(), fault: fault}
+				if backend == "sqlite" {
+					db, err := sqlite.Open(ctx, t.TempDir(), sqlite.Options{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer db.Close()
+					store.SessionStore = db.Session()
+				}
+				response := meteredGoalResponse("demo")
+				response.Output = []model.ResponseOutputItem{model.OutputFunctionCall{CallID: "pause", Name: "plan_pause", Arguments: "{}"}}
+				p := &planRuntimeProvider{responses: []*model.ModelResponse{response, completedText("ok")}}
+				rt := newPlanCodingRuntime(t, t.TempDir(), t.TempDir(), p, store, planPauseRegistration())
+				defer rt.Shutdown(context.Background())
+				id := mustCreatePlanSession(t, rt)
+				input, _ := core.NewTaskInput("demo")
+				r, err := rt.RunTask(ctx, core.TaskRequest{SessionID: id, Input: input})
+				if r.Status != core.TaskPaused || len(p.snapshotRequests()) != 1 || store.writes != 2 {
+					t.Fatal(r.Status, err, store.writes)
+				}
+				store.fault = ""
+				snap, err := store.RecoverySnapshot(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := storage.ReservationCounts{Reserved: 1}
+				if fault != "persistent" {
+					want.Settled = 1
+					want.Tokens = 12
+				}
+				if snap.Reservations[r.ExecutionID] != want || len(snap.Usage) != 1+want.Settled {
+					t.Fatalf("ledger=%v records=%d", snap.Reservations, len(snap.Usage))
+				}
+				if err = core.CheckSession(snap); err != nil {
+					t.Fatal(err)
+				}
+				if repair, err := core.RebuildUsage(snap); err != nil || repair != nil {
+					t.Fatal("unexpected repair", err)
+				}
+				sr, err := rt.OpenSessionRuntime(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer sr.Close(context.Background())
+				waits, err := sr.PendingExternalWaits(ctx)
+				if err != nil || len(waits) != 1 {
+					t.Fatal(err)
+				}
+				if err = sr.CompleteExternalWait(ctx, waits[0].ID, core.ExternalWaitResult{Output: "done"}); err != nil {
+					t.Fatal(err)
+				}
+				done, err := sr.WaitTurn(ctx, r.ExecutionID)
+				if err != nil || done.Status != core.TaskCompleted || len(p.snapshotRequests()) != 2 {
+					t.Fatal(done.Status, err)
+				}
+			})
+		}
+	}
+}

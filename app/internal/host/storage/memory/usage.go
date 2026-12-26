@@ -23,8 +23,8 @@ func (s *SessionStore) usageLocked(id string) *usageLog {
 }
 
 func (s *SessionStore) CommitUsage(ctx context.Context, id, workspace string, w storage.UsageWrite) error {
-	if w.Key.RequestID == "" || w.Build == nil {
-		return errors.New("usage request identity and projection are required")
+	if err := w.Validate(); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -33,6 +33,17 @@ func (s *SessionStore) CommitUsage(ctx context.Context, id, workspace string, w 
 	}
 	log := s.usageLocked(id)
 	dup := log.keys[w.Key]
+	var budget *budgetEntry
+	if w.ReservationID != 0 {
+		budget = s.budgets[w.Key.ExecutionID]
+		if budget == nil || budget.sessionID != id {
+			return storage.ErrCheckpointConflict
+		}
+		actual, settled := budget.actual[w.ReservationID]
+		if _, ok := budget.reserved[w.ReservationID]; !ok || settled != dup || dup && actual != w.ActualTokens {
+			return storage.ErrCheckpointConflict
+		}
+	}
 	var change storage.UsageChange
 	err := s.mutateSessionMapLocked(id, workspace, false, func(m map[string]json.RawMessage) error {
 		return mutateFieldsInMap(m, usageFieldGroup, func(prev json.RawMessage) (json.RawMessage, error) {
@@ -52,6 +63,9 @@ func (s *SessionStore) CommitUsage(ctx context.Context, id, workspace string, w 
 	})
 	if err != nil || dup {
 		return err
+	}
+	if budget != nil {
+		budget.actual[w.ReservationID] = w.ActualTokens
 	}
 	log.keys[w.Key] = true
 	log.ordered = append(log.ordered, w.Key)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	storageMemory "github.com/afterlune/lune/app/internal/host/storage/memory"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
@@ -126,7 +127,7 @@ func TestExecutionTokenBudgetPersistsAcrossPauseAndRecovery(t *testing.T) {
 			t.Fatalf("model request output cap = %v, want configured profile cap", request.MaxOutputTokens)
 		}
 	}
-	if _, ok, err := client.budgets.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
+	if _, ok, err := client.budgets.ReserveExecutionTokens(ctx, paused.ExecutionID, 1, 1); !errors.Is(err, storage.ErrNotFound) || ok {
 		t.Fatalf("terminal execution retained budget limit: ok=%v err=%v", ok, err)
 	}
 }
@@ -225,7 +226,7 @@ func TestDiscardPausedTaskClearsTokenBudget(t *testing.T) {
 	if discarded, err := runtime.DiscardPaused(ctx); err != nil || !discarded {
 		t.Fatalf("DiscardPaused = %v, error=%v", discarded, err)
 	}
-	if _, ok, err := client.budgets.ReserveExecutionTokens(ctx, paused.ExecutionID, 1_000_000_000, 1); err != nil || !ok {
+	if _, ok, err := client.budgets.ReserveExecutionTokens(ctx, paused.ExecutionID, 1, 1); !errors.Is(err, storage.ErrNotFound) || ok {
 		t.Fatalf("discarded task retained budget limit: ok=%v err=%v", ok, err)
 	}
 }
@@ -294,9 +295,12 @@ func TestConcurrentAgentsShareExecutionTokenReservations(t *testing.T) {
 		t.Fatal(err)
 	}
 	inner := &concurrentBudgetRequester{entered: make(chan struct{}, 2), release: make(chan struct{})}
-	requester := NewUsageTrackingRequester(inner, "worker", "profile", "provider", "model")
-	requester.SetMaxOutputTokens(50)
-	ctx := WithTokenBudget(context.Background(), &executionTokenBudget{store: store, executionID: "execution"})
+	requester := &usageTrackingRequester{inner: inner, modelName: "model"}
+	requester.maxOutputTokens = 50
+	requester.reserve = func(ctx context.Context, in, out int64) (storage.TokenReservation, bool, error) {
+		return store.ReserveExecutionTokens(ctx, "execution", in, out)
+	}
+	ctx := t.Context()
 	results := make(chan error, 2)
 	for range 2 {
 		go func() {

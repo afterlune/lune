@@ -7,6 +7,7 @@ import (
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -22,7 +23,7 @@ func (r *tokenBudgetProbeRequester) CreateResponse(_ context.Context, request mo
 }
 
 type tokenBudgetProbe struct {
-	reservation TokenBudgetReservation
+	reservation storage.TokenReservation
 	allowed     bool
 	reserveErr  error
 	reservedIn  int64
@@ -32,14 +33,15 @@ type tokenBudgetProbe struct {
 	settleCalls int
 }
 
-func (b *tokenBudgetProbe) Reserve(_ context.Context, input, output int64) (TokenBudgetReservation, bool, error) {
+func (b *tokenBudgetProbe) Reserve(_ context.Context, input, output int64) (storage.TokenReservation, bool, error) {
 	b.reservedIn, b.reservedOut = input, output
 	return b.reservation, b.allowed, b.reserveErr
 }
 
-func (b *tokenBudgetProbe) Settle(_ context.Context, id, actual int64) error {
-	b.settledID, b.settled, b.settleCalls = id, actual, b.settleCalls+1
-	return nil
+func (b *tokenBudgetProbe) observe(_ context.Context, o usageObservation) {
+	if o.reservationID != 0 {
+		b.settledID, b.settled, b.settleCalls = o.reservationID, o.usage.TotalTokens, b.settleCalls+1
+	}
 }
 
 func TestUsageTrackingRequesterCapsOutputAndPausesOnBudgetIncomplete(t *testing.T) {
@@ -47,11 +49,12 @@ func TestUsageTrackingRequesterCapsOutputAndPausesOnBudgetIncomplete(t *testing.
 		Status: "incomplete", IncompleteDetails: &model.IncompleteDetails{Reason: "max_output_tokens"},
 		Usage: model.ResponseUsage{InputTokens: 40, OutputTokens: 10, TotalTokens: 50},
 	}}
-	budget := &tokenBudgetProbe{reservation: TokenBudgetReservation{ID: 7, OutputLimit: 20, OutputWasLimited: true}, allowed: true}
-	tracked := NewUsageTrackingRequester(requester, "lead", "profile", "provider", "model")
-	tracked.SetMaxOutputTokens(1000)
+	budget := &tokenBudgetProbe{reservation: storage.TokenReservation{ID: 7, OutputLimit: 20, OutputWasLimited: true}, allowed: true}
+	tracked := &usageTrackingRequester{inner: requester, modelName: "model"}
+	tracked.maxOutputTokens = 1000
+	tracked.reserve, tracked.observe = budget.Reserve, budget.observe
 	request := model.ModelRequest{Input: model.NewResponseInputText("this is a request")}
-	response, err := tracked.CreateResponse(WithTokenBudget(context.Background(), budget), request)
+	response, err := tracked.CreateResponse(t.Context(), request)
 	if !errors.Is(err, modelruntime.ErrTokenBudgetExceeded) || response == nil {
 		t.Fatalf("CreateResponse = (%#v, %v), want incomplete response and token budget pause", response, err)
 	}
@@ -76,9 +79,10 @@ func TestUsageTrackingRequesterKeepsReservationWithoutCertainUsage(t *testing.T)
 		{name: "ambiguous outcome", response: &model.ModelResponse{Usage: model.ResponseUsage{TotalTokens: 3}}, err: errors.New("connection lost")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			budget := &tokenBudgetProbe{reservation: TokenBudgetReservation{ID: 9, OutputLimit: 10}, allowed: true}
-			tracked := NewUsageTrackingRequester(&tokenBudgetProbeRequester{response: test.response, err: test.err}, "lead", "profile", "provider", "model")
-			_, _ = tracked.CreateResponse(WithTokenBudget(context.Background(), budget), model.ModelRequest{Input: model.NewResponseInputText("call")})
+			budget := &tokenBudgetProbe{reservation: storage.TokenReservation{ID: 9, OutputLimit: 10}, allowed: true}
+			tracked := &usageTrackingRequester{inner: &tokenBudgetProbeRequester{response: test.response, err: test.err}, modelName: "model"}
+			tracked.reserve, tracked.observe = budget.Reserve, budget.observe
+			_, _ = tracked.CreateResponse(t.Context(), model.ModelRequest{Input: model.NewResponseInputText("call")})
 			if budget.settleCalls != 0 {
 				t.Fatalf("settled uncertain reservation %d times", budget.settleCalls)
 			}
