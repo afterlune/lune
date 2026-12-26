@@ -478,7 +478,7 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 	case "externalWait.complete":
 		var params struct {
 			SessionID   string                  `json:"sessionId"`
-			WaitID      string                  `json:"waitId"`
+			RequestID   string                  `json:"requestId"`
 			Output      string                  `json:"output,omitempty"`
 			ModelOutput *publicmodel.ToolOutput `json:"modelOutput,omitempty"`
 			Error       string                  `json:"error,omitempty"`
@@ -486,11 +486,11 @@ func (c *connection) dispatch(method string, raw json.RawMessage) (any, *rpcErro
 		if err := c.readParams(raw, &params); err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.WaitID) == "" {
-			return nil, &rpcError{Code: -32602, Message: "sessionId and waitId are required"}
+		if strings.TrimSpace(params.SessionID) == "" || strings.TrimSpace(params.RequestID) == "" {
+			return nil, &rpcError{Code: -32602, Message: "sessionId and requestId are required"}
 		}
 		return c.withRuntime(c.ctx, params.SessionID, func(runtime *core.SessionRuntime) (any, error) {
-			return map[string]bool{"completed": true}, runtime.CompleteExternalWaitWithPermissionLimit(c.ctx, params.WaitID, core.ExternalWaitResult{
+			return map[string]bool{"completed": true}, runtime.CompleteExternalWaitWithPermissionLimit(c.ctx, params.RequestID, core.ExternalWaitResult{
 				Output:      params.Output,
 				ModelOutput: params.ModelOutput,
 				Err:         params.Error,

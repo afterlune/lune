@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -142,7 +143,11 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 func RekeyForkState(state State, runID, executionID string) State {
 	state.RunID, state.ExecutionID = runID, executionID
 	state.Private = lune.PrivateState{}
-	state.BufferedPrivate = nil
+	state.PendingReceipts = maps.Clone(state.PendingReceipts)
+	for i, receipt := range state.PendingReceipts {
+		receipt.Private = lune.PrivateReceipt{}
+		state.PendingReceipts[i] = receipt
+	}
 	state.PromptCacheTurnState = ""
 	return state
 }

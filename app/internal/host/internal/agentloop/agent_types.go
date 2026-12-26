@@ -198,9 +198,8 @@ type State struct {
 	PendingSteeringInputs []SteeringInput `json:"pending_steering_inputs,omitempty"`
 	SteeringFinalizing    bool            `json:"pending_steering_finalizing,omitempty"`
 	lune.Batch[model.OutputFunctionCall]
-	Private             lune.PrivateState                     `json:"private,omitzero"`
-	BufferedPrivate     map[int]lune.PrivateReceipt           `json:"buffered_private,omitempty"`
-	PendingBatchOutputs map[int]model.InputFunctionCallOutput `json:"pending_batch_outputs,omitempty"`
+	Private         lune.PrivateState   `json:"private,omitzero"`
+	PendingReceipts map[int]ToolReceipt `json:"pending_receipts,omitempty"`
 	ApprovalState
 	ExternalWaitState
 	ContextState

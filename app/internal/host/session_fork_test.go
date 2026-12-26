@@ -84,6 +84,10 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		waits, err := client.PendingExternalWaits(ctx, fork.ID)
+		if err != nil || len(waits) != 1 || waits[0].ID == sourceQuestion.ID {
+			t.Fatal("fork wait identity", err)
+		}
 		reader := client.checkpoints.results
 		defer func() { client.checkpoints.results = reader }()
 		client.checkpoints.results = &afterWaitRead{TurnResultReader: reader, after: func() {
@@ -91,7 +95,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 				t.Fatalf("discard fork: %v", err)
 			}
 		}}
-		err = client.CompleteExternalWait(ctx, fork.ID, sourceQuestion.ID, ExternalWaitResult{Output: "late"})
+		err = client.CompleteExternalWait(ctx, fork.ID, waits[0].ID, ExternalWaitResult{Output: "late"})
 		if !errors.Is(err, storage.ErrCheckpointConflict) {
 			t.Fatalf("late reply: %v", err)
 		}
@@ -99,7 +103,7 @@ func TestForkPausedTaskClonesCheckpointAndDurableReceipts(t *testing.T) {
 			t.Fatalf("remaining replies: %d, %v", len(inputs), err)
 		}
 	})
-	answer, _ := json.Marshal(map[string]any{"wait_id": sourceQuestion.ID, "output": "yes"})
+	answer, _ := json.Marshal(map[string]any{"wait_id": sourceQuestion.WaitID, "output": "yes"})
 	cp, err := client.checkpoints.Load(ctx, sourceQuestion.RunID)
 	if err != nil {
 		t.Fatal(err)

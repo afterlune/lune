@@ -77,7 +77,7 @@ func TestTurnContextLifecycleAndCheckpoints(t *testing.T) {
 	if ph, err := r.PendingHistoryFor(ctx, "s1"); err != nil || ph == nil || len(ph.Items) != 1 {
 		t.Fatalf("PendingHistoryFor = %#v, %v", ph, err)
 	}
-	if pw, err := r.PendingExternalWaits(ctx, "s1"); err != nil || len(pw) != 1 || pw[0].ID != "c1" {
+	if pw, err := r.PendingExternalWaits(ctx, "s1"); err != nil || len(pw) != 1 || pw[0].ID != "exec-1:0" || pw[0].Wait.WaitID != "c1" {
 		t.Fatalf("PendingExternalWaits = %#v, %v", pw, err)
 	}
 	if loaded, err := r.CheckpointForSession(ctx, "s1"); err != nil || loaded.State.RunID != runID {

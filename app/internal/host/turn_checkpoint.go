@@ -161,10 +161,9 @@ func checkpointWaits(cp checkpointSummary) []storedExternalWait {
 	if len(state.PendingExternalWait.Metadata) > 0 {
 		w.Metadata = append(json.RawMessage(nil), state.PendingExternalWait.Metadata...)
 	}
-	id := w.WaitID
-	if id == "" {
-		id = cp.WaitID()
-	}
+	// A tool can reuse a correlation ID. A reply must address this exact
+	// checkpoint, including when its receipt was inherited by a fork.
+	id := fmt.Sprintf("%s:%d", state.ExecutionID, cp.Steps)
 	return []storedExternalWait{{
 		extensions:   state.Extensions,
 		Revision:     cp.Revision,

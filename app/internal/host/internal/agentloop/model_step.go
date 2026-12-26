@@ -18,7 +18,7 @@ func taskInstructions(goal string) string {
 func (a *Agent) failTask(state State, err error) (StepResult, error) {
 	state.TaskError = err.Error()
 	state.Private = lune.PrivateState{}
-	state.BufferedPrivate = nil
+	state.PendingReceipts = nil
 	return StepResult{State: state, Completed: true}, nil
 }
 
@@ -28,6 +28,6 @@ func (a *Agent) continueModel(state State) StepResult {
 
 func (a *Agent) finishAgent(state State) (StepResult, error) {
 	state.Private = lune.PrivateState{}
-	state.BufferedPrivate = nil
+	state.PendingReceipts = nil
 	return StepResult{State: state, Completed: true}, nil
 }

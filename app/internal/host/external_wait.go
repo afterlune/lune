@@ -15,6 +15,8 @@ import (
 // ExternalWaitInfo describes a durable tool suspension awaiting an external
 // webhook, async job result, or host-scheduled timer wakeup.
 type ExternalWaitInfo struct {
+	// ID addresses this suspension. WaitID is the tool's correlation key
+	// and can be reused by different calls.
 	ID           string          `json:"id"`
 	WaitID       string          `json:"waitId"`
 	RunID        string          `json:"runId,omitempty"`
@@ -115,7 +117,7 @@ func (r *SessionRuntime) PendingExternalWaits(ctx context.Context) ([]ExternalWa
 }
 
 // CompleteExternalWait records the completion payload for a suspended external wait
-// and schedules resumption of the owning session.
+// and schedules resumption of the owning session. Pass ExternalWaitInfo.ID.
 func (c *Core) CompleteExternalWait(ctx context.Context, sessionID, waitID string, result ExternalWaitResult) error {
 	return c.completeExternalWait(ctx, sessionID, waitID, result, "")
 }
@@ -141,10 +143,14 @@ func (c *Core) completeExternalWait(ctx context.Context, sessionID, waitID strin
 	}
 	_, _, err = c.recoverSession(ctx, sessionID, recoveryOptions{limit: limit, answer: func(cp checkpointSummary, _ PermissionMode, a *storage.ResumeAdmission) error {
 		for _, target := range checkpointWaits(cp) {
-			if target.ID != waitID && target.Wait.WaitID != waitID && target.CallID != waitID {
+			if target.ID != waitID {
 				continue
 			}
-			payload, err := json.Marshal(agentloop.ExternalWaitResponse{WaitID: target.ID, Output: result.Output, ModelOutput: converted, Err: result.Err})
+			key := target.Wait.WaitID
+			if key == "" {
+				key = target.CallID
+			}
+			payload, err := json.Marshal(agentloop.ExternalWaitResponse{WaitID: key, Output: result.Output, ModelOutput: converted, Err: result.Err})
 			if err != nil {
 				return err
 			}

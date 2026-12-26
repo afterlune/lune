@@ -160,7 +160,7 @@ func TestExternalWaitSuspendsAndResumesAcrossCoreRestart(t *testing.T) {
 		t.Fatalf("reopened wait ID = %q, want ci-build-99", pending[0].ExternalWait.WaitID)
 	}
 
-	if err := reopenedRT.CompleteExternalWait(context.Background(), "ci-build-99", ExternalWaitResult{
+	if err := reopenedRT.CompleteExternalWait(context.Background(), waitInfo.ID, ExternalWaitResult{
 		Output: `{"conclusion":"success"}`,
 	}); err != nil {
 		t.Fatalf("CompleteExternalWait: %v", err)
@@ -308,11 +308,11 @@ func TestExternalWaitFaultInjection(t *testing.T) {
 	}
 	waitInfo := waitForExternalWaitRequest(t, rt, events)
 	faultStore.failResumeInput.Store(true)
-	if err := rt.CompleteExternalWait(context.Background(), waitInfo.WaitID, ExternalWaitResult{Output: "ok"}); err == nil {
+	if err := rt.CompleteExternalWait(context.Background(), waitInfo.ID, ExternalWaitResult{Output: "ok"}); err == nil {
 		t.Fatal("expected injected AdmitResume error")
 	}
 	// Wait remains pending and retry succeeds.
-	if err := rt.CompleteExternalWait(context.Background(), waitInfo.WaitID, ExternalWaitResult{Output: "ok"}); err != nil {
+	if err := rt.CompleteExternalWait(context.Background(), waitInfo.ID, ExternalWaitResult{Output: "ok"}); err != nil {
 		t.Fatalf("CompleteExternalWait retry: %v", err)
 	}
 	res, err := rt.WaitTurn(context.Background(), sub.ExecutionID)

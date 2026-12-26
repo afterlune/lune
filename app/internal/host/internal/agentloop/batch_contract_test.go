@@ -2,6 +2,7 @@ package agentloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -82,7 +83,7 @@ func TestBatchDenialContract(t *testing.T) {
 				var state State
 				state.Execution.MaxConcurrency = limit
 				state.PendingCalls, state.PendingIndex = hostCalls, start
-				state.PendingBatchOutputs = map[int]model.InputFunctionCallOutput{2: {CallID: "joined", Output: model.NewToolOutputText("joined")}}
+				state.PendingReceipts = map[int]ToolReceipt{2: {CallID: "joined", Output: model.NewToolOutputText("joined")}}
 				state.PendingApproval = &PendingToolApproval{Tool: hostCalls[start].Name, CallID: denied}
 				state.ApprovalDecision = publictool.ApprovalDeny
 				step, err := agent.resumeBatch(t.Context(), state)
@@ -187,5 +188,61 @@ func TestRestoreReceiptsBeforeInstructionChecks(t *testing.T) {
 				t.Fatal("lost later result")
 			}
 		})
+	}
+}
+
+func TestJoinedReceiptsAcrossExternalWait(t *testing.T) {
+	ctx := t.Context()
+	lookup := func(_ context.Context, c model.OutputFunctionCall) (model.InputFunctionCallOutput, bool, error) {
+		if c.CallID == "first" || c.CallID == "last" {
+			return model.InputFunctionCallOutput{}, false, &publictool.SuspendError{WaitID: c.CallID, Metadata: json.RawMessage(`{"type":"wait"}`)}
+		}
+		return model.InputFunctionCallOutput{CallID: c.CallID, Output: model.NewToolOutputText("joined"), Private: lune.PrivateReceipt{Key: "private", Value: "version"}, TranscriptOnly: []model.ContentPart{model.InputText{Text: "local"}}}, true, nil
+	}
+	a, err := NewWithOptions(&scriptedRequester{}, streamRegistry(t), AgentOptions{SettledOutput: lookup})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s State
+	s.PendingCalls = []model.OutputFunctionCall{streamReadCall("first"), streamReadCall("middle"), streamReadCall("last")}
+	step, err := a.resumeBatch(ctx, s)
+	if err != nil || step.Wait != ExternalWaitContinuation || step.State.PendingExternalWait.WaitID != "first" {
+		t.Fatal("first receipt", err)
+	}
+	cloned, err := cloneState(step.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloned.PendingReceipts[2].Suspend.Metadata[0] = '!'
+	if step.State.PendingReceipts[2].Suspend.Metadata[0] == '!' {
+		t.Fatal("suspend metadata aliased")
+	}
+	rekeyed := RekeyForkState(step.State, "fork", "fork")
+	if rekeyed.PendingReceipts[1].Private.Key != "" || step.State.PendingReceipts[1].Private.Key == "" {
+		t.Fatal("private observations crossed a fork")
+	}
+	s, err = cloneJSON(step.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ExternalWaitResult = &ExternalWaitResponse{WaitID: "first", Output: "answer"}
+	step, err = a.resumeBatch(ctx, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step.Wait == "" {
+		step, err = a.executeTool(ctx, step.State)
+	}
+	if err != nil || step.Wait != ExternalWaitContinuation || step.State.PendingExternalWait.WaitID != "last" {
+		t.Fatal("second receipt", err)
+	}
+	s = step.State
+	if len(s.Transcript.Items) != 3 || !s.Transcript.Items[2].(model.InputMessage).DisplayOnly || len(s.History.Items) != 2 || s.Private.Values["private"] != "version" {
+		t.Fatal("joined receipt lost content")
+	}
+	s.ExternalWaitResult = &ExternalWaitResponse{WaitID: "last", Output: "answer"}
+	step, err = a.resumeBatch(ctx, s)
+	if err != nil || step.State.HasCalls() || len(step.State.History.Items) != 3 || len(step.State.PendingReceipts) != 0 {
+		t.Fatal("batch did not drain", err)
 	}
 }

@@ -28,7 +28,6 @@ func cloneState(state State) (State, error) {
 	}
 	clone := state
 	clone.Private = state.Private.Clone()
-	clone.BufferedPrivate = maps.Clone(state.BufferedPrivate)
 	clone.Origins = slices.Clone(state.Origins)
 	if state.ModelFailure != nil {
 		failure := *state.ModelFailure
@@ -48,24 +47,14 @@ func cloneState(state State) (State, error) {
 	clone.SelectedTools = cloneSelectedTools(state.SelectedTools)
 	clone.SeenCallIDs = maps.Clone(state.SeenCallIDs)
 	clone.PendingCalls = append([]model.OutputFunctionCall(nil), state.PendingCalls...)
-	if state.PendingBatchOutputs != nil {
-		clone.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput, len(state.PendingBatchOutputs))
-		for idx, out := range state.PendingBatchOutputs {
-			clonedOut := out
-			clonedOut.Output, err = modelruntime.CloneToolOutput(out.Output)
+	if state.PendingReceipts != nil {
+		clone.PendingReceipts = make(map[int]ToolReceipt, len(state.PendingReceipts))
+		for i, receipt := range state.PendingReceipts {
+			cloned, err := receipt.clone()
 			if err != nil {
-				return State{}, fmt.Errorf("clone pending batch output %d: %w", idx, err)
+				return State{}, fmt.Errorf("clone pending receipt %d: %w", i, err)
 			}
-			if len(out.TranscriptOnly) > 0 {
-				clonedTranscript, transcriptErr := modelruntime.CloneToolOutput(model.NewToolOutputParts(out.TranscriptOnly...))
-				if transcriptErr != nil {
-					return State{}, fmt.Errorf("clone pending batch transcript %d: %w", idx, transcriptErr)
-				}
-				clonedOut.TranscriptOnly = clonedTranscript.Parts
-			} else if out.TranscriptOnly != nil {
-				clonedOut.TranscriptOnly = []model.ContentPart{}
-			}
-			clone.PendingBatchOutputs[idx] = clonedOut
+			clone.PendingReceipts[i] = cloned
 		}
 	}
 	clone.VisibleTools = append([]string(nil), state.VisibleTools...)

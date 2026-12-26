@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/afterlune/lune"
+	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
@@ -22,36 +22,22 @@ var errToolNotStarted = errors.New("tool admission failed")
 // unknown-outcome tool invocation that is neither read-only nor declared idempotent.
 var ErrToolRecoveryRetryNotAllowed = errors.New("tool recovery retry is not allowed")
 
-type storedToolCallOutput struct {
-	Private        lune.PrivateReceipt      `json:"private,omitzero"`
-	CallID         string                   `json:"call_id"`
-	Output         model.ToolOutput         `json:"output"`
-	TranscriptOnly model.ToolOutput         `json:"transcript_only"`
-	Suspend        *publictool.SuspendError `json:"suspend,omitempty"`
-}
-
 func encodeToolCallOutput(output model.InputFunctionCallOutput) (json.RawMessage, error) {
-	transcript := model.NewToolOutputParts(output.TranscriptOnly...)
-	stored := storedToolCallOutput{Private: output.Private, CallID: output.CallID, Output: output.Output, TranscriptOnly: transcript}
-	data, err := json.Marshal(stored)
-	return json.RawMessage(data), err
+	return json.Marshal(agentloop.ReceiptFromOutput(output))
 }
 
 func encodeToolCallSuspend(callID string, suspend *publictool.SuspendError) (json.RawMessage, error) {
-	stored := storedToolCallOutput{CallID: callID, Suspend: suspend}
+	stored := agentloop.ToolReceipt{CallID: callID, Suspend: suspend}
 	data, err := json.Marshal(stored)
 	return json.RawMessage(data), err
 }
 
 func decodeStoredToolCall(data json.RawMessage) (model.InputFunctionCallOutput, *publictool.SuspendError, error) {
-	var stored storedToolCallOutput
+	var stored agentloop.ToolReceipt
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return model.InputFunctionCallOutput{}, nil, err
 	}
-	if stored.Suspend != nil {
-		return model.InputFunctionCallOutput{CallID: stored.CallID}, stored.Suspend, nil
-	}
-	return model.InputFunctionCallOutput{Private: stored.Private, CallID: stored.CallID, Output: stored.Output, TranscriptOnly: stored.TranscriptOnly.Parts}, nil, nil
+	return stored.Result(), stored.Suspend, nil
 }
 
 func toolIntent(identity publictool.CallIdentity, call model.OutputFunctionCall) storage.ToolInvocation {

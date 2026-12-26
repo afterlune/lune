@@ -424,7 +424,7 @@ func TestPreflightFailureIsolatedAcrossParallelCallsAndRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if restored.PendingBatchOutputs[1].Status != model.ToolCallSkipped {
+			if restored.PendingReceipts[1].Status != model.ToolCallSkipped {
 				t.Fatal("lost pending skip")
 			}
 			step, err = agent.executeTool(t.Context(), restored)
@@ -465,7 +465,7 @@ func TestPreflightErrorDoesNotHideNewInstructionsOrReplaceCompletedReads(t *test
 	var state State
 	state.VisibleTools = []string{"read_file"}
 	state.PendingCalls = []model.OutputFunctionCall{streamReadCall("ready"), streamReadCall("bad"), streamReadCall("done"), streamReadCall("rules")}
-	state.PendingBatchOutputs = map[int]model.InputFunctionCallOutput{2: {CallID: "done", Output: model.NewToolOutputText("already read")}}
+	state.PendingReceipts = map[int]ToolReceipt{2: {CallID: "done", Output: model.NewToolOutputText("already read")}}
 	step, err := agent.executeTool(t.Context(), state)
 	if err != nil {
 		t.Fatal(err)
@@ -492,7 +492,7 @@ func TestApprovalDenialSkipsRemainingCallsAndKeepsJoinedResults(t *testing.T) {
 	}
 	first := streamReadCall("denied")
 	cp := Checkpoint{StepResult: StepResult{Wait: ToolApprovalContinuation, State: State{
-		Batch: lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{first, streamReadCall("finished"), streamReadCall("later")}}, PendingBatchOutputs: map[int]model.InputFunctionCallOutput{1: {CallID: "finished", Output: model.NewToolOutputText("saved")}},
+		Batch: lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{first, streamReadCall("finished"), streamReadCall("later")}}, PendingReceipts: map[int]ToolReceipt{1: {CallID: "finished", Output: model.NewToolOutputText("saved")}},
 		ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: first.CallID, Tool: first.Name, Arguments: json.RawMessage(first.Arguments)}},
 	}}}
 	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalDeny})); err != nil {

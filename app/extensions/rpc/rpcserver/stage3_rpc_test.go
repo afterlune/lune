@@ -152,7 +152,10 @@ func TestRPCResponseTextAndExternalWaitComplete(t *testing.T) {
 		decodeResult(t, rpc.call(t, "runtime.pending", map[string]any{"sessionId": session.ID}), &pending)
 		for _, req := range pending {
 			if req.Kind == core.PendingExternalWaitRequest && req.ExternalWait != nil {
-				waitID = req.ExternalWait.WaitID
+				if req.ExternalWait.WaitID != "rpc-wait-1" {
+					t.Fatal("missing tool correlation ID")
+				}
+				waitID = req.ExternalWait.ID
 			}
 		}
 		if waitID != "" {
@@ -160,13 +163,17 @@ func TestRPCResponseTextAndExternalWaitComplete(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if waitID != "rpc-wait-1" {
-		t.Fatalf("pending external waitId = %q, want rpc-wait-1", waitID)
+	if waitID == "" || waitID == "rpc-wait-1" {
+		t.Fatal("missing host request identity")
+	}
+	stale := rpc.call(t, "externalWait.complete", map[string]any{"sessionId": session.ID, "requestId": "rpc-wait-1", "output": "stale"})
+	if stale.Error == nil {
+		t.Fatal("correlation ID must not complete an external wait")
 	}
 
 	completeReply := rpc.call(t, "externalWait.complete", map[string]any{
 		"sessionId": session.ID,
-		"waitId":    waitID,
+		"requestId": waitID,
 		"output":    "webhook delivered",
 	})
 	if completeReply.Error != nil {

@@ -157,8 +157,7 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		}
 		var reader *readStream
 		source := requester
-		state.PendingBatchOutputs = nil
-		state.BufferedPrivate = nil
+		state.PendingReceipts = nil
 		if streaming, ok := requester.(StreamingRequester); ok && a.canStreamReads(state) {
 			snapshot := state
 			snapshot.VisibleTools = visibleNames

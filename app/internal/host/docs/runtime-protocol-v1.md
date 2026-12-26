@@ -86,6 +86,7 @@ application bootstrap.
 | `turn.recover` | `sessionId`, optional `execution` | resumed turn submission |
 | `turn.discardPaused` | `sessionId` | whether the paused turn was discarded |
 | `approval.resolve` | `sessionId`, `id`, `decision` | resolution acknowledgement |
+| `externalWait.complete` | `sessionId`, `requestId`, optional `output`, `modelOutput`, `error` | Pass the current `externalWait.id` from `runtime.pending`. The tool's `waitId` is a reusable correlation key. |
 | `question.resolve` | `sessionId`, `answer` | resolution acknowledgement |
 | `interaction.resolve` | `sessionId`, `id`, `response` | resolution acknowledgement |
 | `toolRecovery.resolve` | `sessionId`, `invocationId`, `decision` (skip, retry when allowed, or resolve with nonempty text `output`) | resolution acknowledgement |

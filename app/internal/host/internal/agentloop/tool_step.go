@@ -38,12 +38,12 @@ func (state State) validateBatch() error {
 	if err := state.Batch.Validate(); err != nil {
 		return err
 	}
-	for i, out := range state.PendingBatchOutputs {
+	for i, out := range state.PendingReceipts {
 		if i < state.PendingIndex || i >= len(state.PendingCalls) || out.CallID != state.PendingCalls[i].CallID {
 			return errors.New("cached tool result does not match its pending call")
 		}
 	}
-	if _, ok := state.PendingBatchOutputs[state.PendingIndex]; ok && (state.ApprovalDecision != "" || state.ExternalWaitResult != nil) {
+	if _, ok := state.PendingReceipts[state.PendingIndex]; ok && (state.ApprovalDecision != "" || state.ExternalWaitResult != nil) {
 		return errors.New("cached result conflicts with pending reply")
 	}
 	if state.ApprovalDecision != "" && (!validDecision(state.ApprovalDecision) || !state.approvalMatchesCurrentCall()) {
@@ -74,12 +74,11 @@ func (a *Agent) resumeBatch(ctx context.Context, state State) (StepResult, error
 					}
 					continue
 				}
-				ensureTranscript(&state)
-				state = a.consumeCachedOutputs(ctx, state)
-				if i != state.PendingIndex || state.ApprovalDecision == publictool.ApprovalDeny || state.ExternalWaitResult != nil {
+				if i == state.PendingIndex && state.ApprovalDecision == publictool.ApprovalDeny {
 					return StepResult{}, errors.New("stored wait conflicts with checkpoint")
 				}
-				return a.waitForExternalSuspend(state, call, wait), nil
+				state.bufferReceipt(i, ToolReceipt{CallID: call.CallID, Suspend: wait})
+				continue
 			}
 			if err != nil {
 				return StepResult{}, err
@@ -94,7 +93,7 @@ func (a *Agent) resumeBatch(ctx context.Context, state State) (StepResult, error
 	}
 	// Publish the recovered prefix before admitting another tool. A recovered
 	// approval is consumed by its own result, never by the following call.
-	if _, done := state.PendingBatchOutputs[state.PendingIndex]; done && state.ExternalWaitResult == nil {
+	if _, done := state.PendingReceipts[state.PendingIndex]; done && state.ExternalWaitResult == nil {
 		ensureTranscript(&state)
 		return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
 	}
@@ -142,7 +141,7 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 	if state.ApprovalDecision == "" {
 		state = a.consumeCachedOutputs(ctx, state)
 	}
-	if state.PendingIndex == len(state.PendingCalls) {
+	if state.PendingIndex == len(state.PendingCalls) || state.PendingReceipts[state.PendingIndex].Suspend != nil {
 		return a.observeBatch(ctx, state)
 	}
 	if a.options.ProjectInstructionsForTool != nil {
@@ -164,7 +163,7 @@ func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 				state.skipCall(i, "New project instructions were loaded. Remaining calls were skipped. Reconsider the requested actions under the project instructions, then retry any tools that are still needed.")
 			}
 		}
-		if _, cached := state.PendingBatchOutputs[state.PendingIndex]; cached {
+		if _, cached := state.PendingReceipts[state.PendingIndex]; cached {
 			return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
 		}
 	}
@@ -301,7 +300,7 @@ func toolInvocationID(state State, callIndex int, call model.OutputFunctionCall)
 func (a *Agent) delegating(s State) bool {
 	// A streamed read prefix is committed before the next uncached call.
 	for s.PendingIndex >= 0 && s.PendingIndex < len(s.PendingCalls) && s.ApprovalDecision == "" {
-		if _, cached := s.PendingBatchOutputs[s.PendingIndex]; !cached {
+		if item, cached := s.PendingReceipts[s.PendingIndex]; !cached || item.Suspend != nil {
 			break
 		}
 		s.PendingIndex++
@@ -371,7 +370,7 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 	// preflight skip between independent calls does not serialize them.
 	var indices []int
 	for i := state.PendingIndex; i < len(state.PendingCalls); i++ {
-		if cached, ok := state.PendingBatchOutputs[i]; ok {
+		if cached, ok := state.PendingReceipts[i]; ok {
 			if cached.Status == model.ToolCallSkipped {
 				continue
 			}
@@ -398,15 +397,21 @@ func (a *Agent) executeParallelBatch(ctx context.Context, state State, mode stri
 	// Stage all joined siblings before observing the first failure. Draining
 	// stops at the gap and the checkpoint retains later successes.
 	var failure error
+	failureIndex := -1
 	for i, slot := range slots {
-		if slot.Err == nil {
-			state.bufferOutput(indices[i], slot.Output)
-		} else if failure == nil {
-			failure = slot.Err
+		index := indices[i]
+		var wait *publictool.SuspendError
+		switch {
+		case slot.Err == nil:
+			state.bufferOutput(index, slot.Output)
+		case errors.As(slot.Err, &wait):
+			state.bufferReceipt(index, ToolReceipt{CallID: state.PendingCalls[index].CallID, Suspend: wait})
+		case failure == nil:
+			failure, failureIndex = slot.Err, index
 		}
 	}
 	state = a.consumeCachedOutputs(ctx, state)
-	if failure != nil {
+	if failureIndex == state.PendingIndex {
 		transition, err := a.handleToolError(ctx, state, state.PendingCalls[state.PendingIndex], failure)
 		return transition, true, err
 	}
@@ -459,28 +464,23 @@ func (a *Agent) checkToolInstructions(ctx context.Context, state *State, call mo
 
 func (s *State) clearBatch() {
 	s.Batch = lune.Batch[model.OutputFunctionCall]{}
-	s.PendingBatchOutputs = nil
-	s.BufferedPrivate = nil
+	s.PendingReceipts = nil
 }
 
 func (s *State) recorded(i int, _ model.OutputFunctionCall) bool {
-	_, ok := s.PendingBatchOutputs[i]
+	_, ok := s.PendingReceipts[i]
 	return ok
 }
 
 func (s *State) bufferOutput(i int, out model.InputFunctionCallOutput) {
-	if s.PendingBatchOutputs == nil {
-		s.PendingBatchOutputs = make(map[int]model.InputFunctionCallOutput)
+	s.bufferReceipt(i, ReceiptFromOutput(out))
+}
+
+func (s *State) bufferReceipt(i int, receipt ToolReceipt) {
+	if s.PendingReceipts == nil {
+		s.PendingReceipts = make(map[int]ToolReceipt)
 	}
-	delete(s.BufferedPrivate, i)
-	if out.Private.Key != "" {
-		if s.BufferedPrivate == nil {
-			s.BufferedPrivate = make(map[int]lune.PrivateReceipt)
-		}
-		s.BufferedPrivate[i] = out.Private
-		out.Private = lune.PrivateReceipt{}
-	}
-	s.PendingBatchOutputs[i] = out
+	s.PendingReceipts[i] = receipt
 }
 
 func (s *State) skipCall(i int, reason string) {
@@ -497,13 +497,12 @@ func (a *Agent) appendToolOutput(state State, output model.InputFunctionCallOutp
 
 func (a *Agent) consumeCachedOutputs(ctx context.Context, state State) State {
 	state.Batch.Drain(func(i int, call model.OutputFunctionCall) bool {
-		output, ok := state.PendingBatchOutputs[i]
-		if !ok {
+		receipt, ok := state.PendingReceipts[i]
+		if !ok || receipt.Suspend != nil {
 			return false
 		}
-		output.Private = state.BufferedPrivate[i]
-		delete(state.BufferedPrivate, i)
-		delete(state.PendingBatchOutputs, i)
+		output := receipt.Result()
+		delete(state.PendingReceipts, i)
 		if output.Status == model.ToolCallSkipped && a.options.OnToolSkipped != nil && output.Output.Text != nil {
 			a.options.OnToolSkipped(ctx, state, call, *output.Output.Text)
 		}
@@ -663,6 +662,12 @@ func (a *Agent) recordToolOutput(state State, output model.InputFunctionCallOutp
 
 func (a *Agent) observeBatch(ctx context.Context, state State) (StepResult, error) {
 	if state.PendingIndex < len(state.PendingCalls) {
+		// Only the first as-yet unobserved call can accept a reply. Other
+		// waits stay in their original slots across the checkpoint.
+		if wait := state.PendingReceipts[state.PendingIndex].Suspend; wait != nil {
+			delete(state.PendingReceipts, state.PendingIndex)
+			return a.waitForExternalSuspend(state, state.PendingCalls[state.PendingIndex], wait), nil
+		}
 		return StepResult{State: state}, nil
 	}
 	if state.ReadStreak.Count == 3 {
