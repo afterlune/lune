@@ -1,4 +1,9 @@
 {
+  "Remove attachments": "移除附件",
+  "Keep attachments": "保留附件",
+  "Edit queued message": "编辑排队消息",
+  "This queued message changed. Copy your edits and reopen it.": "排队消息已被修改。请先复制你的改动，再重新打开编辑器。",
+  "Saving also cancels later queued messages.": "保存将同时取消之后的排队消息。",
   "Queued separately with {{mode}} permissions. The running task will not receive this message.": "消息已按 {{mode}} 权限独立排队，不会插入当前任务。",
   "Queued message saved with {{mode}} permissions.": "已按 {{mode}} 权限保存排队消息。",
   "Task changes": "任务变更",

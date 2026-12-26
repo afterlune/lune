@@ -1,0 +1,190 @@
+import { strict as assert } from 'node:assert'
+import { randomBytes } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+
+async function until(condition, name) {
+  const deadline = Date.now() + 8000
+  while (Date.now() < deadline) {
+    if (await condition()) return
+    await delay(25)
+  }
+  throw new Error(`Timed out waiting for ${name}`)
+}
+
+// Drive the built renderer through its real pairing and WebSocket transports.
+// Only the RPC peer and the timing of two callbacks are controlled here.
+export async function exerciseWorkbench(browser, serveAssets) {
+  const page = await browser.newPage({ viewport: { width: 1640, height: 1000 } })
+  page.setDefaultTimeout(8000)
+  const origin = 'http://127.0.0.1:23000'
+  const credential = Array.from(randomBytes(34), b => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('')
+  const id = w => w.repeat(32)
+  const items = ['A', 'B'].map(w => ({ id: id(w), path: '/fixture/' + w, name: 'ws ' + w, lastSessionId: w + '-1' }))
+  const session = name => ({ id: name, title: 'conversation ' + name, settings: { modelProfile: 'test', permissionMode: 'workspace' } })
+  const sessions = { A: [session('A-1'), session('A-2')], B: [session('B-1'), session('B-2')] }
+  const sockets = {}
+  const subscriptions = []
+  const submissions = []
+  const edits = []
+  const errors = []
+  let reject
+  let queued
+  let draft
+  page.on('pageerror', error => errors.push(error.message))
+  await serveAssets(page, origin)
+  await page.route(origin + '/_lune/**', route => {
+    const action = new URL(route.request().url()).pathname.slice(7)
+    const json = action === 'pair' ? { token: credential } : action === 'workspaces' ? { initial: id('A'), items } : {}
+    return route.fulfill({ json })
+  })
+  await page.routeWebSocket('**/runtime', socket => {
+    const w = socket.url().split('/workspaces/')[1][0]
+    sockets[w] = socket
+    socket.onMessage(raw => {
+      const { id, method, params: p } = JSON.parse(raw)
+      const find = () => sessions[w].find(item => item.id === p.sessionId)
+      const send = value => socket.send(JSON.stringify({ jsonrpc: '2.0', id, ...value }))
+      let result = {}
+      switch (method) {
+        case 'runtime.hello':
+          result = { protocolVersion: '1', capabilities: ['turn.attachments', 'turn.queuedInput', 'turn.replaceQueued', 'turn.cancelQueued'], permissionMode: 'workspace' }
+          break
+        case 'model.list':
+          result = [{ id: 'test', profile: 'test', model: 'test', provider: 'mock', supportsInputImages: true }]
+          break
+        case 'session.list':
+          result = sessions[w]
+          break
+        case 'session.get':
+          result = find()
+          break
+        case 'session.create':
+          result = session(w + '-' + (sessions[w].length + 1))
+          sessions[w].unshift(result)
+          break
+        case 'session.view': {
+          const state = p.sessionId === 'A-1'
+            ? { task: { status: 'running', executionId: 'main' }, queue: queued ? [queued] : [] }
+            : { task: { status: 'idle' }, queue: [] }
+          result = { session: find(), state, pending: [], cursor: 1, revision: 'r1', entries: [], replaceFrom: 0, nextOffset: 0, done: true }
+          break
+        }
+        case 'runtime.subscribe':
+          subscriptions.push(p.sessionId)
+          result = { subscriptionId: p.subscriptionId }
+          break
+        case 'turn.submit':
+          submissions.push(p)
+          result = { executionId: 'e-' + id, mode: p.mode, permissionMode: 'workspace' }
+          if (p.sessionId === 'A-1') {
+            if (!reject) {
+              reject = () => send({ error: { code: -32000, message: 'offline fixture' } })
+              return
+            }
+            queued = { queueId: 'q', executionId: result.executionId, position: 2, status: 'queued' }
+            draft = { input: 'server draft\nsecond line', attachmentNames: ['notes.md'], version: 'a'.repeat(64) }
+          }
+          break
+        case 'turn.queuedInput':
+          result = draft
+          break
+        case 'turn.replaceQueued':
+          edits.push(p)
+          draft = { ...draft, input: p.input, version: 'b'.repeat(64) }
+          result = { submission: { executionId: p.executionId, permissionMode: 'workspace' }, cancelledExecutionIds: [] }
+          break
+      }
+      send({ result })
+      if (method === 'runtime.subscribe') {
+        socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'runtime.event', params: {
+          subscriptionId: p.subscriptionId, event: { kind: 'runtime_replay_complete', sessionId: p.sessionId },
+        } }))
+      }
+    })
+  })
+
+  const composer = page.locator('.composer textarea:visible')
+  const files = page.locator('.attachment-list:visible li')
+  const choose = async name => {
+    const previous = subscriptions.length
+    const branch = page.locator(`[data-workspace-id="${id(name[0])}"]:visible`)
+    const toggle = branch.locator('.workspace-chevron')
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+    await branch.getByText('conversation ' + name, { exact: true }).click()
+    await until(() => subscriptions.slice(previous).includes(name), 'switch to ' + name)
+    await until(() => composer.isEnabled(), 'ready composer')
+  }
+  const reconnect = async (workspace, selected) => {
+    const previous = subscriptions.length
+    await sockets[workspace].close({ code: 1012, reason: 'fixture restart' })
+    await until(() => subscriptions.slice(previous).includes(selected), 'restore ' + selected)
+    await until(() => composer.isEnabled(), 'reconnected composer')
+  }
+  await page.goto(origin + '/#lune-pair=' + credential)
+  await until(() => subscriptions.includes('A-1') && subscriptions.includes('B-1'), 'initial subscriptions')
+  await composer.fill('draft A')
+  await page.evaluate(() => {
+    const original = FileReader.prototype.readAsDataURL
+    FileReader.prototype.readAsDataURL = function (file) {
+      window.finishFile = () => original.call(this, file)
+      FileReader.prototype.readAsDataURL = original
+    }
+  })
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('private fixture') })
+  await page.waitForFunction(() => typeof window.finishFile === 'function')
+  await choose('A-2')
+  await page.evaluate(() => window.finishFile())
+  assert.equal(await composer.inputValue(), '')
+  assert.equal(await files.count(), 0)
+  await composer.fill('message B')
+  await composer.press('Enter')
+  await until(() => submissions.length === 1, 'unrelated submission')
+  assert.equal(submissions[0].sessionId, 'A-2')
+  assert.equal(submissions[0].attachments, undefined)
+  await choose('A-1')
+  await files.getByText('notes.md').waitFor()
+  assert.equal(await composer.inputValue(), 'draft A')
+  await composer.press('Enter')
+  await until(() => !!reject, 'deferred submission')
+  await choose('A-2')
+  await composer.fill('keep my newer draft')
+  reject()
+  await choose('A-1')
+  await until(async () => await composer.inputValue() === 'draft A' && await files.count() === 1, 'restore failed submission')
+  await choose('A-2')
+  assert.equal(await composer.inputValue(), 'keep my newer draft')
+  assert.equal(await files.count(), 0)
+  assert.equal(await page.getByText('offline fixture', { exact: true }).filter({ visible: true }).count(), 0)
+  await choose('A-1')
+  await composer.press('Enter')
+  await until(() => submissions.length === 3, 'retry')
+  assert.deepEqual(submissions[2], submissions[1])
+  const row = page.locator('.queue-item-row:visible')
+  await row.waitFor()
+  await reconnect('A', 'A-1')
+  const editor = row.locator('textarea')
+  await row.getByText('Edit', { exact: true }).click()
+  assert.equal(await editor.inputValue(), draft.input)
+  await row.getByText('notes.md', { exact: true }).waitFor()
+  await editor.fill('updated')
+  await editor.press('Enter')
+  await until(() => edits.length === 1, 'queued edit')
+  assert.equal(edits[0].version, 'a'.repeat(64))
+  assert.equal(edits[0].attachments, undefined)
+  await row.getByText('Edit', { exact: true }).click()
+  await row.getByText('Remove attachments', { exact: true }).click()
+  await row.getByText('Save', { exact: true }).click()
+  await until(() => edits.length === 2, 'remove attachments')
+  assert.deepEqual(edits[1].attachments, [])
+  assert.equal(edits[1].version, 'b'.repeat(64))
+  await page.getByRole('button', { name: 'New conversation in ws B', exact: true }).click()
+  await until(() => subscriptions.includes('B-3'), 'one new session')
+  await reconnect('B', 'B-3')
+  assert.equal(sessions.B.length, 3)
+  await choose('A-2')
+  assert.equal(await composer.inputValue(), 'keep my newer draft')
+  await choose('A-1')
+  await reconnect('A', 'A-1')
+  assert.deepEqual(errors, [])
+  await page.close()
+}

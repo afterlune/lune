@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { _electron, firefox } from 'playwright'
+import { exerciseWorkbench } from './eval-workbench.mjs'
 
 const home = await mkdtemp(join(tmpdir(), 'lune-ui-'))
 const env = { HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home }
@@ -20,20 +21,22 @@ async function appearance(page, change) {
 async function web() {
   const browser = await firefox.launch({ env })
   try {
-    const page = await browser.newPage()
-    await page.route('**/*', async route => {
+    const serveAssets = (page, origin) => page.route('**/*', async route => {
       const url = new URL(route.request().url())
-      if (url.origin !== 'http://localhost') return route.abort()
+      if (url.origin !== origin) return route.abort()
       const path = resolve('dist', '.' + (url.pathname === '/' ? '/index.html' : url.pathname))
       if (!path.startsWith(resolve('dist') + '/')) return route.abort()
       try { await route.fulfill({ path }) }
       catch { await route.fulfill({ status: 404 }) }
     })
+    const page = await browser.newPage()
+    await serveAssets(page, 'http://localhost')
     await page.goto('http://localhost/')
     await appearance(page, true)
     await page.reload()
     await appearance(page, false)
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lune:ui-preferences')).theme), 'dark')
+    await exerciseWorkbench(browser, serveAssets)
   } finally { await browser.close() }
 }
 async function desktop() {

@@ -1,4 +1,9 @@
 {
+  "Remove attachments": "Remove attachments",
+  "Keep attachments": "Keep attachments",
+  "Edit queued message": "Edit queued message",
+  "This queued message changed. Copy your edits and reopen it.": "This queued message changed. Copy your edits and reopen it.",
+  "Saving also cancels later queued messages.": "Saving also cancels later queued messages.",
   "Queued separately with {{mode}} permissions. The running task will not receive this message.": "Queued separately with {{mode}} permissions. The running task will not receive this message.",
   "Queued message saved with {{mode}} permissions.": "Queued message saved with {{mode}} permissions.",
   "Task changes": "Task changes",

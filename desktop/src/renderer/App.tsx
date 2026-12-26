@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { loadSessionView, SessionSubscription, type StreamStatus, type ViewPage } from './session-subscription'
+import { SessionDrafts, draftScope, type QueuedInput } from './session-drafts'
 import { AnswerScroll } from './answer-scroll'
 import { createDesktopSettingsAPI, createRemoteOnlySettingsAPI } from './settings-api'
 import { formatCapacity, SettingsModal, type SettingsTab } from './settings-modal'
@@ -304,6 +305,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [applyingConfig, setApplyingConfig] = useState(false)
   const [webConfigReconnectPending, setWebConfigReconnectPending] = useState(false)
   const connectionEpochRef = useRef(0)
+  const connectionAttempt = useRef(0)
   const configSaveEpochRef = useRef(-1)
   const [harnessOpen, setHarnessOpen] = useState(false)
   const [harnessTab, setHarnessTab] = useState<HarnessTab>('files')
@@ -335,9 +337,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [latestExecutionId, setLatestExecutionId] = useState('')
   const [activity, setActivity] = useState<Activity[]>([])
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [editingQueueExecId, setEditingQueueExecId] = useState('')
-  const [queueEditDraft, setQueueEditDraft] = useState('')
-  const [draft, setDraft] = useState('')
+  const [localDrafts] = useState(() => new SessionDrafts())
+  const drafts = managed?.drafts ?? localDrafts
+  const scope = draftScope(connection, managed?.workspace.id ?? '')
+  const composer = useMemo(() => drafts.forSession(scope, activeSessionId), [drafts, scope, activeSessionId])
+  const draftState = useSyncExternalStore(composer.subscribe, composer.snapshot)
+  const { text: draft, attachments, edit: queueEdit } = draftState
+  const { setText: setDraft, setFiles: setAttachments } = composer
   const [cursorPos, setCursorPos] = useState(0)
   const [mentionItems, setMentionItems] = useState<MentionItem[]>([])
   const [mentionLoading, setMentionLoading] = useState(false)
@@ -360,7 +366,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const linkedSessionIdRef = useRef(linkedSessionId)
   const [capabilities, setCapabilities] = useState<string[]>([])
   const [planMode, setPlanMode] = useState(false)
-  const [attachments, setAttachments] = useState<Attachment[]>([])
   const [info, setInfo] = useState('')
   const [quick, setQuick] = useState(false)
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 680px)').matches)
@@ -384,6 +389,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [configReloadPending, setConfigReloadPending] = useState(false)
   const [busy, setBusy] = useState(false)
   const [working, setWorking] = useState(false)
+  const composerBusy = Boolean(working || draftState.sending || draftState.reading)
   const [actionError, setActionError] = useState('')
   const actionErrorRef = useRef(actionError)
   actionErrorRef.current = actionError
@@ -391,7 +397,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   const [initializedClientRevision, setInitializedClientRevision] = useState(0)
 
   const capabilitiesRef = useRef<string[]>([])
-  const submissionRetry = useRef<{ key: string; id: string; mode: string } | null>(null)
   const editResendRetry = useRef<{ key: string; id: string; historyDigest: string } | null>(null)
   const columnDrag = useRef<{ side: 'sidebar' | 'harness'; x: number; width: number } | null>(null)
   const clientRef = useRef<RuntimeClient | null>(null)
@@ -760,6 +765,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [])
 
   const activateConnection = useCallback(async (options: RuntimeConnection, retry = false) => {
+    const attempt = ++connectionAttempt.current
+    const superseded = () => attempt !== connectionAttempt.current || !componentActive.current
     if (!retry) autoReconnect.current = false
     if (reconnectTimer.current !== null) {
       window.clearTimeout(reconnectTimer.current)
@@ -771,7 +778,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     try {
       const previousClient = clientRef.current
       const preserveManagedSession = Boolean(
-        managedWorkspaceRef.current && connectionRef.current && connectionRef.current.mode === options.mode,
+        managedWorkspaceRef.current && connectionRef.current && connectionRef.current.mode === options.mode &&
+          options.mode !== 'local' && connectionRef.current.mode !== 'local' && connectionRef.current.url === options.url,
       )
       if (previousClient) {
         clientRef.current = null
@@ -779,14 +787,15 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         setClient(null)
         await previousClient.close().catch(() => undefined)
       }
+      if (superseded()) return
       candidate = await connectRuntime(options, retry)
       const hello = await candidate.request<{ protocolVersion?: string; capabilities?: string[]; permissionMode?: PermissionMode }>('runtime.hello', {
         clientName: desktop ? 'Lune Desktop' : 'Lune Web',
         clientVersion: '0.1.0',
       })
       if (hello?.protocolVersion !== '1') throw new Error(`Unsupported Core protocol version: ${hello?.protocolVersion ?? 'unknown'}`)
-      if (!autoReconnect.current && retry) {
-        await candidate.close()
+      if (superseded() || (!autoReconnect.current && retry)) {
+        if (!desktop || !superseded()) await candidate.close()
         return
       }
       capabilitiesRef.current = hello.capabilities ?? []
@@ -797,6 +806,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       }
       if (capabilitiesRef.current.includes('permission.manage')) {
         void candidate.request<{ mode?: PermissionMode; modes?: PermissionMode[] }>('permission.get').then((res) => {
+          if (clientRef.current !== candidate) return
           if (!capabilitiesRef.current.includes('session.permission') && res.mode && PERMISSION_MODES.includes(res.mode)) {
             setDefaultPermissionMode(res.mode)
             setPermissionMode(res.mode)
@@ -810,7 +820,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       clientRef.current = candidate
       const savedOptions = desktop && options.mode === 'remote' ? { ...options, token: '' } : options
       connectionRef.current = savedOptions
-      if (!preserveManagedSession) setActiveSession(null)
+      if (!preserveManagedSession) {
+        activeSessionRef.current = null
+        setActiveSession(null)
+        setActiveSessionId('')
+        setOptimistic([])
+      }
       setClient(candidate)
       setConnection(savedOptions)
       connectionEpochRef.current += 1
@@ -827,7 +842,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       if (desktop && options.mode === 'remote') setToken('')
       if (desktop) void reloadSavedConnections().catch(() => undefined)
     } catch (error) {
-      if (candidate) await candidate.close().catch(() => undefined)
+      if (candidate && (!desktop || !superseded())) await candidate.close().catch(() => undefined)
+      if (superseded()) return
       if (!desktop && autoRestoringRef.current) {
         clearWebConnection()
         setAutoRestoring(false)
@@ -883,10 +899,17 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     )
     return () => { active = false }
   }, [canBrowse, client])
-  const pendingDesktopSessionRef = useRef<{ workspace: string; sessionId: string } | null>(null)
-  const pendingDesktopNewSessionRef = useRef('')
-  const handledSessionReqSeqRef = useRef(0)
-  const handledNewSessionTokenRef = useRef(0)
+  const pendingDesktopSessionRef = useRef<{ workspace: string; sessionId: string | null } | null>(null)
+  const handledSessionRequest = useRef<ManagedWorkspace['sessionRequest']>(undefined)
+  const takeSessionRequest = useCallback(() => {
+    const request = managedRef.current?.sessionRequest
+    if (!request || handledSessionRequest.current === request) return
+    // Consume before issuing session.create. A dropped acknowledgement
+    // must never turn a reconnect into another creation request.
+    handledSessionRequest.current = request
+    managedRef.current?.onSessionRequestHandled?.(request)
+    return request
+  }, [])
   const onRememberSessionRef = useRef(managed?.onRememberSession)
   onRememberSessionRef.current = managed?.onRememberSession
   const onSyncSessionsRef = useRef(managed?.onSyncSessions)
@@ -987,6 +1010,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   }, [connection, activeSession, activeSessionId, desktop, workspaceId, reloadSavedConnections])
 
   const disconnect = useCallback(async () => {
+    connectionAttempt.current += 1
     autoReconnect.current = false
     if (reconnectTimer.current !== null) window.clearTimeout(reconnectTimer.current)
     reconnectTimer.current = null
@@ -1012,8 +1036,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     projection.current = undefined
     setTimeline([])
     setHistory([])
-    setAttachments([])
-    submissionRetry.current = null
+    drafts.forget(scope)
+    setOptimistic([])
     setPending([])
     setModelFailure(null)
     setRuntime(emptyRuntime)
@@ -1028,16 +1052,15 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     setLiveAgents([])
     setSelectedAgentId('')
     setLiveTools([])
-    setEditingQueueExecId('')
-    setQueueEditDraft('')
     setLatestExecutionId('')
     setSlashNotice('')
     setShowConnection(true)
     if (active) await active.close(true).catch(() => undefined)
     else if (window.luneDesktop) await window.luneDesktop.close(true).catch(() => undefined)
-  }, [streamStore])
+  }, [streamStore, drafts, scope])
 
   useEffect(() => () => {
+    connectionAttempt.current += 1
     autoReconnect.current = false
     if (reconnectTimer.current !== null) window.clearTimeout(reconnectTimer.current)
     reconnectTimer.current = null
@@ -1048,6 +1071,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
   useEffect(() => {
     if (!client) return
     return client.onNotification((notification) => {
+      if (clientRef.current !== client) return
       if (notification.method === 'runtime.connectionClosed') {
         clientRef.current = null
         subscriptionRef.current?.close()
@@ -1168,14 +1192,13 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         modelsRef.current = nextModels ?? []
         setModels(modelsRef.current)
         const managedNow = managedRef.current
-        const requestedManaged = managedNow?.requestedSession
-        const newTokenManaged = managedNow?.newSessionToken ?? 0
-
+        const requestedManaged = takeSessionRequest()
         const connNow = connectionRef.current
-        const forceNewDesktop = Boolean(
-          window.luneDesktop && connNow?.mode === 'local' && pendingDesktopNewSessionRef.current === connNow.workspace,
-        )
-        const forceNew = forceNewDesktop || newTokenManaged > 0
+        const pendingDesktopSession = window.luneDesktop && connNow?.mode === 'local' && pendingDesktopSessionRef.current?.workspace === connNow.workspace
+          ? pendingDesktopSessionRef.current
+          : null
+        if (pendingDesktopSession) pendingDesktopSessionRef.current = null
+        const forceNew = pendingDesktopSession?.sessionId === null || requestedManaged?.sessionId === null
 
         let linkedSession: SessionSummary | undefined
         const linkedSessionID = linkedSessionIdRef.current
@@ -1188,9 +1211,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           if (!linkedSession) setActionError(translateRef.current('Linked session was not found in this workspace'))
         }
 
-        const pendingDesktopSession = window.luneDesktop && connNow?.mode === 'local' && pendingDesktopSessionRef.current?.workspace === connNow.workspace
-          ? pendingDesktopSessionRef.current
-          : null
         const pendingDesktopSessionId = pendingDesktopSession?.sessionId ?? null
         const preservedManagedSessionID = managedWorkspaceRef.current && connectionRef.current
           ? activeSessionRef.current?.id
@@ -1232,10 +1252,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           target.searchParams.delete('sessionId')
           window.history.replaceState(window.history.state, '', target)
         }
-        if (requestedManaged) handledSessionReqSeqRef.current = requestedManaged.seq
-        if (newTokenManaged > 0) handledNewSessionTokenRef.current = newTokenManaged
-        if (forceNewDesktop) pendingDesktopNewSessionRef.current = ''
-        if (pendingDesktopSession && pendingDesktopSessionRef.current === pendingDesktopSession) pendingDesktopSessionRef.current = null
         initializedClient.current = targetClient
         if (initializationError.current) {
           if (actionErrorRef.current === initializationError.current) setActionError('')
@@ -1260,17 +1276,10 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (initializingClient.current === targetClient) initializingClient.current = null
       }
     })()
-  }, [client, initializationRetry])
+  }, [client, initializationRetry, takeSessionRequest])
 
   useEffect(() => {
-    const req = managed?.requestedSession
-    if (!req || !client || initializedClient.current !== client || req.seq <= handledSessionReqSeqRef.current) return
-    handledSessionReqSeqRef.current = req.seq
-    setActiveSessionId(req.sessionId)
-  }, [managed?.requestedSession, client, initializedClientRevision])
-
-  useEffect(() => {
-    if (!client || !activeSessionId) return
+    if (!client || !activeSessionId || initializedClient.current !== client) return
     const targetClient = client
     const sessionId = activeSessionId
     const cachedSession =
@@ -1302,8 +1311,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setLiveAgents([])
       setSelectedAgentId('')
       setLiveTools([])
-      setEditingQueueExecId('')
-      setQueueEditDraft('')
       setLatestExecutionId('')
       setActivity([])
       setSlashNotice('')
@@ -1577,7 +1584,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       subscription.close()
       if (subscriptionRef.current === subscription) subscriptionRef.current = null
     }
-  }, [client, activeSessionId, connection, applySessionView, reading, refreshModelList, streamStore])
+  }, [client, activeSessionId, initializedClientRevision, connection, applySessionView, reading, refreshModelList, streamStore])
 
   const stopScrollRaf = useCallback(() => {
     if (scrollRafRef.current !== null) {
@@ -1771,8 +1778,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       setActivity([])
       setLiveAgents([])
       setLiveTools([])
-      setEditingQueueExecId('')
-      setQueueEditDraft('')
       finishingExecution.current = undefined
       streamStore.clear()
       setLatestExecutionId('')
@@ -1784,23 +1789,24 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     finally { setWorking(false) }
   }
 
-  const newSessionToken = managed?.newSessionToken ?? 0
   useEffect(() => {
-    if (!newSessionToken || !client || initializedClient.current !== client || newSessionToken <= handledNewSessionTokenRef.current) return
-    handledNewSessionTokenRef.current = newSessionToken
-    void createSession()
-  })
+    if (!client || working || initializedClient.current !== client) return
+    const request = takeSessionRequest()
+    if (!request) return
+    if (request.sessionId === null) void createSession()
+    else setActiveSessionId(request.sessionId)
+  }, [client, initializedClientRevision, managed?.sessionRequest, takeSessionRequest, working])
 
   const streamBlocked = streamStatus !== 'ready' || subscriptionRef.current?.sessionId !== activeSessionId
   const requireLiveSession = () => {
     const sub = subscriptionRef.current
-    if (!sub?.ready || sub.sessionId !== activeSessionId || sub.client !== client) {
+    if (!sub?.ready || sub.sessionId !== activeSessionId || sub.client !== client || clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) {
       throw new Error(t('The connection was interrupted. Reconnect to continue.'))
     }
   }
 
   const sendMessage = async (steer = false, options?: { textOverride?: string; forcePlanMode?: boolean; restoreDraftOnError?: string }) => {
-    if (streamBlocked) return
+    if (streamBlocked || composerBusy || composer.snapshot().sending) return
     let text = (options?.textOverride !== undefined ? options.textOverride : draft).trim()
     let forcePlan = Boolean(options?.forcePlanMode)
     let steerMode = steer
@@ -1833,17 +1839,15 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     try { validateAttachments(attachments, Boolean(modelOption?.supportsInputImages)) } catch (error) { setActionError(errorMessage(error)); return }
     const plan = has('turn.plan') && (forcePlan || planMode) && !steerMode
     const requestedMode = steerMode ? 'steer_input' : taskIsRunning || taskIsQueued || taskIsPaused || runtime.queue.length > 0 ? 'queue_input' : 'start_if_idle'
-    const key = JSON.stringify([activeSessionId, text, attachments, plan, steerMode])
-    const existing = submissionRetry.current
+    const key = JSON.stringify([activeSessionId, text, attachments, plan, steerMode, sessionModelMissing ? selectedModel : ''])
+    const existing = draftState.retry
     const canRetry = existing?.key === key
     const submissionId = canRetry ? existing.id : crypto.randomUUID()
     const submissionMode = canRetry ? existing.mode : requestedMode
-    submissionRetry.current = { key, id: submissionId, mode: submissionMode }
+    composer.update({ text: '', attachments: [], retry: { key, id: submissionId, mode: submissionMode }, sending: true, error: undefined })
     reading.toBottom()
     setShowScrollBottom(false)
-    setWorking(true)
     setActionError('')
-    setDraft('')
     setOptimistic((items) => [...items, { id: submissionId, role: 'user', text, sessionId: activeSessionId,
       attachments: attachments.map(({ name, mediaType, data }) => ({ name, image: mediaType.startsWith('image/') ? `data:${mediaType};base64,${data}` : undefined })),
     }])
@@ -1854,6 +1858,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         if (title) {
           try {
             await client.request('session.setTitle', { sessionId: activeSessionId, title })
+            requireLiveSession()
             setActiveSession((prev) => {
               if (!prev || prev.id !== activeSessionId) return prev
               const updated = { ...prev, title }
@@ -1875,18 +1880,21 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         ...(attachments.length ? { attachments: attachments.map(({ name, mediaType, data }) => ({ name, mediaType, data })) } : {}),
       })
       setOptimistic((items) => items.map((item) => item.id === submissionId ? { ...item, executionId: submitted.executionId } : item))
-      if (submissionMode === 'steer_input' && submitted.mode === 'queue_input') {
-        setInfo(t('Queued separately with {{mode}} permissions. The running task will not receive this message.', { mode: submitted.permissionMode }))
+      composer.update({ retry: undefined })
+      if (clientRef.current === client && activeSessionIdRef.current === activeSessionId) {
+        if (submissionMode === 'steer_input' && submitted.mode === 'queue_input') {
+          setInfo(t('Queued separately with {{mode}} permissions. The running task will not receive this message.', { mode: submitted.permissionMode }))
+        }
+        void refreshSessionData(client, activeSessionId).catch((error) => composer.update({ error: errorMessage(error) }))
       }
-      submissionRetry.current = null
-      setAttachments([])
-      void refreshSessionData(client, activeSessionId).catch((error) => setActionError(errorMessage(error)))
     } catch (error) {
       setOptimistic((items) => items.filter((item) => item.id !== submissionId))
-      setDraft(restoreDraft ?? text)
-      if (/session_busy|task_paused/.test(errorMessage(error))) submissionRetry.current = null
-      setActionError(errorMessage(error))
-    } finally { setWorking(false) }
+      const message = errorMessage(error)
+      composer.update({
+        text: restoreDraft ?? draft, attachments, error: message,
+        ...(/session_busy|task_paused/.test(message) ? { retry: undefined } : {}),
+      })
+    } finally { composer.update({ sending: false }) }
   }
 
   const rewindAndSubmit = async (turns: number, nextText: string, historyAttachments: HistoryAttachment[] = [], confirmBusyWork = false) => {
@@ -1988,8 +1996,6 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         setOptimistic((items) => items.filter((item) => item.sessionId !== targetSessionId))
         setActivity([])
         setLatestExecutionId('')
-        setEditingQueueExecId('')
-        setQueueEditDraft('')
       }
 
       const preview = await client.request<{ removed: number; digest: string }>('session.rewindPreview', { sessionId: targetSessionId, turns })
@@ -2512,28 +2518,39 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     }
   })
 
-  const replaceQueued = (executionId: string, nextText: string) => void sessionAction(async () => {
-    if (streamBlocked) return
-    const trimmed = nextText.trim()
-    if (!client || !activeSessionId || !trimmed) return
-    const result = await client.request<{ submission?: { executionId?: string; permissionMode?: PermissionMode }; cancelledExecutionIds?: string[] }>('turn.replaceQueued', {
-      sessionId: activeSessionId,
-      executionId,
-      input: trimmed,
-    })
-    const cancelled = new Set(result.cancelledExecutionIds ?? [])
-    const nextExecId = result.submission?.executionId || executionId
-    if (result.submission?.permissionMode) setInfo(t('Queued message saved with {{mode}} permissions.', { mode: result.submission.permissionMode }))
-    setOptimistic((items) => {
-      const kept = items.filter((item) => !item.executionId || !cancelled.has(item.executionId))
-      const found = kept.some((item) => item.executionId === executionId)
-      if (found) {
-        return kept.map((item) => item.executionId === executionId ? { ...item, executionId: nextExecId, text: trimmed } : item)
+  const editQueued = (executionId: string) => void sessionAction(async () => {
+    if (!client || streamBlocked) return
+    const saved = await client.request<QueuedInput>('turn.queuedInput', { sessionId: activeSessionId, executionId })
+    if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
+    composer.update({ edit: { ...saved, executionId }, error: undefined })
+  })
+
+  const replaceQueued = () => void sessionAction(async () => {
+    if (!client || streamBlocked || !activeSessionId || !queueEdit) return
+    const { executionId, version, input, attachmentNames, clearAttachments } = queueEdit
+    const names = clearAttachments ? [] : attachmentNames ?? []
+    if (!input.trim() && !names.length) return
+    requireLiveSession()
+    const result = await client.request<{ submission: { permissionMode?: PermissionMode }; cancelledExecutionIds?: string[] }>('turn.replaceQueued', {
+      sessionId: activeSessionId, executionId, version, input, ...(clearAttachments ? { attachments: [] } : {}),
+    }).catch((error: unknown) => {
+      if (/queued_input_changed/.test(errorMessage(error))) {
+        throw new Error(t('This queued message changed. Copy your edits and reopen it.'))
       }
-      return [...kept, { id: nextExecId, role: 'user', text: trimmed, sessionId: activeSessionId, executionId: nextExecId }]
+      throw error
     })
-    setEditingQueueExecId('')
-    setQueueEditDraft('')
+    composer.update({ edit: undefined })
+    if (clientRef.current !== client || activeSessionIdRef.current !== activeSessionId) return
+    const cancelled = new Set(result.cancelledExecutionIds ?? [])
+    if (result.submission.permissionMode) setInfo(t('Queued message saved with {{mode}} permissions.', { mode: result.submission.permissionMode }))
+    setOptimistic((items) => {
+      const kept = items.filter((item) => item.sessionId !== activeSessionId || !item.executionId || !cancelled.has(item.executionId))
+      const patch = { text: input, attachments: names.map(name => ({ name })) }
+      if (kept.some((item) => item.sessionId === activeSessionId && item.executionId === executionId)) {
+        return kept.map((item) => item.sessionId === activeSessionId && item.executionId === executionId ? { ...item, ...patch } : item)
+      }
+      return [...kept, { ...patch, id: executionId, role: 'user', sessionId: activeSessionId, executionId }]
+    })
     await refreshSessionData(client, activeSessionId)
   })
 
@@ -2596,6 +2613,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
       await client.request('session.setTitle', { sessionId: targetId, title: value })
     } else if (kind === 'delete') {
       await client.request('session.delete', { sessionId: targetId })
+      drafts.forget(scope, targetId)
       clearCapturedReasoning(targetId)
       if (targetId === activeSessionId) {
         const next = (await client.request<SessionSummary[]>('session.list', { limit: 1 }))[0]
@@ -2895,21 +2913,27 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
     }
   }
 
-  const addFiles = (files: File[]) => void sessionAction(async () => {
-    if (!files.length) return
+  const attach = async (load: () => Promise<Attachment[]>) => {
+    if (!client || !activeSessionId || composerBusy || composer.snapshot().reading) return
+    composer.update({ reading: true, error: undefined })
+    try {
+      const files = await load()
+      const next = [...composer.snapshot().attachments, ...files]
+      validateAttachments(next, Boolean(modelOption?.supportsInputImages))
+      composer.setFiles(next)
+    } catch (error) {
+      composer.update({ error: errorMessage(error) })
+    } finally { composer.update({ reading: false }) }
+  }
+
+  const addFiles = (files: File[]) => void attach(async () => {
     if (files.length + attachments.length > 5) throw new Error('Attach up to five files.')
-    const next = [...attachments, ...await Promise.all(files.map(readAttachment))]
-    validateAttachments(next, Boolean(modelOption?.supportsInputImages))
-    setAttachments(next)
+    return Promise.all(files.map(readAttachment))
   })
 
-  const captureScreenshot = () => void sessionAction(async () => {
-    if (!window.luneDesktop) return
-    const screenshot = await window.luneDesktop.captureScreenshot()
-    if (!screenshot) return
-    const next = [...attachments, screenshot]
-    validateAttachments(next, Boolean(modelOption?.supportsInputImages))
-    setAttachments(next)
+  const captureScreenshot = () => void attach(async () => {
+    const screenshot = await window.luneDesktop?.captureScreenshot()
+    return screenshot ? [screenshot] : []
   })
 
   const resolvePending = async (method: string, params: unknown) => {
@@ -3868,7 +3892,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             return
           }
           closeDrawer()
-          pendingDesktopNewSessionRef.current = target.path
+          pendingDesktopSessionRef.current = { workspace: target.path, sessionId: null }
           setMode('local')
           setWorkspace(target.path)
           void activateConnection({ mode: 'local', workspace: target.path })
@@ -4145,38 +4169,50 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               <button type="button" className={cn(btnPlain, 'ml-auto min-h-[24px] px-2 text-[11.5px]')} disabled={working || streamBlocked} onClick={cancelAllPending}>{t('Cancel all')}</button>
             )}
           </div>
-          <ol className="composer-queue-list m-0 flex max-h-[120px] list-none flex-col gap-1 overflow-y-auto p-0">
+          <ol className="composer-queue-list m-0 flex max-h-[208px] list-none flex-col gap-1 overflow-y-auto p-0">
             {queuedItems.map((item, idx) => {
               const queuedMsg = optimistic.find((m) => m.sessionId === activeSessionId && m.executionId === item.executionId)
-              const isEditing = editingQueueExecId === item.executionId
+              const edit = queueEdit?.executionId === item.executionId ? queueEdit : undefined
               return (
                 <li key={item.executionId} className="queue-item-row flex items-center gap-2 rounded-[8px] border border-line-subtle bg-canvas px-2.5 py-1 text-[12.5px]">
-                  {isEditing ? (
+                  {edit ? (
                     <form
-                      className="queue-edit-form flex w-full items-center gap-1.5"
-                      onSubmit={(event) => {
-                        event.preventDefault()
-                        replaceQueued(item.executionId, queueEditDraft)
-                      }}
+                      className="queue-edit-form flex w-full min-w-0 flex-col gap-1.5"
+                      onSubmit={(event) => { event.preventDefault(); replaceQueued() }}
                     >
-                      <input
-                        type="text"
-                        className={cn(fieldInput, 'h-[28px] flex-1 px-2 text-[12.5px]')}
-                        value={queueEditDraft}
+                      <textarea
+                        className={cn(fieldInput, 'min-h-[42px] w-full resize-y px-2 text-[12.5px]')}
+                        rows={2}
+                        aria-label={t('Edit queued message')}
+                        value={edit.input}
                         disabled={working}
                         autoFocus
-                        onChange={(event) => setQueueEditDraft(event.target.value)}
+                        onChange={(event) => composer.update({ edit: { ...edit, input: event.target.value } })}
                         onKeyDown={(event) => {
                           if (isComposingKey(event.nativeEvent)) return
                           if (event.key === 'Escape') {
                             event.preventDefault()
-                            setEditingQueueExecId('')
-                            setQueueEditDraft('')
+                            composer.update({ edit: undefined })
+                          } else if (event.key === 'Enter' && !event.shiftKey) {
+                            event.preventDefault()
+                            event.currentTarget.form?.requestSubmit()
                           }
                         }}
                       />
-                      <button type="button" className={cn(btnPlain, 'min-h-[26px] text-[12px]')} disabled={working} onClick={() => { setEditingQueueExecId(''); setQueueEditDraft('') }}>{t('Cancel')}</button>
-                      <button type="submit" className={cn(btnPrimaryCompact, 'min-h-[26px] px-2.5 text-[12px]')} disabled={streamBlocked || working || !queueEditDraft.trim()}>{t('Save')}</button>
+                      {!!edit.attachmentNames?.length && (
+                        <div className="flex items-center gap-1.5 text-[12px]">
+                          <span className={cn('min-w-0 flex-1 truncate', edit.clearAttachments && 'line-through')} title={edit.attachmentNames.join(', ')}>{edit.attachmentNames.join(', ')}</span>
+                          <button type="button" className={btnPlain} disabled={working}
+                            onClick={() => composer.update({ edit: { ...edit, clearAttachments: !edit.clearAttachments } })}>
+                            {edit.clearAttachments ? t('Keep attachments') : t('Remove attachments')}
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-end gap-1.5">
+                        {idx < queuedItems.length - 1 && <small className="mr-auto text-ink-muted">{t('Saving also cancels later queued messages.')}</small>}
+                        <button type="button" className={btnPlain} disabled={working} onClick={() => composer.update({ edit: undefined })}>{t('Cancel')}</button>
+                        <button type="submit" className={btnPrimaryCompact} disabled={streamBlocked || working || (!edit.input.trim() && (edit.clearAttachments || !edit.attachmentNames?.length))}>{t('Save')}</button>
+                      </div>
                     </form>
                   ) : (
                     <>
@@ -4187,15 +4223,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                         <small className="queue-item-preview min-w-0 flex-1 truncate text-[12.5px] text-ink-muted">{t(item.status)}</small>
                       )}
                       <span className="queue-item-actions flex shrink-0 items-center gap-1">
-                        {has('turn.replaceQueued') && (
+                        {has('turn.replaceQueued') && has('turn.queuedInput') && (
                           <button
                             type="button"
                             className={cn(btnPlain, 'min-h-[24px] px-2 text-[11.5px]')}
-                            disabled={working}
-                            onClick={() => {
-                              setEditingQueueExecId(item.executionId)
-                              setQueueEditDraft(queuedMsg?.text || '')
-                            }}
+                            disabled={working || streamBlocked}
+                            onClick={() => editQueued(item.executionId)}
                           >
                             {t('Edit')}
                           </button>
@@ -4228,13 +4261,19 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             <button type="button" className="plan-active-exit ml-auto cursor-pointer border-0 bg-transparent text-[11.5px] font-medium text-ink underline" disabled={working} onClick={() => setPlanMode(false)}>{t('Exit Plan')}</button>
           </div>
         )}
+        {draftState.error && (
+          <div role="alert" className={cn('flex items-center gap-2', bannerError)}>
+            <span className="min-w-0 flex-1">{t(draftState.error)}</span>
+            <button type="button" className={btnSubtleIcon} onClick={() => composer.update({ error: undefined })} aria-label={t('Dismiss')}><X size={14} /></button>
+          </div>
+        )}
         {attachments.length > 0 && (
           <ul className="attachment-list m-0 flex list-none flex-wrap gap-1.5 p-0">
             {attachments.map((file, index) => (
               <li key={`${file.name}-${index}`} className="inline-flex items-center gap-1.5 rounded-[10px] border border-line bg-subtle px-2 py-1 text-[12px] text-ink">
                 {file.mediaType.startsWith('image/') && <img className="h-5 w-5 rounded object-cover" alt="" src={`data:${file.mediaType};base64,${file.data}`} />}
                 <span className="max-w-[160px] truncate">{file.name}</span>
-                <button className="cursor-pointer border-0 bg-transparent p-0 text-ink-muted hover:text-ink" aria-label={`Remove ${file.name}`} disabled={working} onClick={() => setAttachments((items) => items.filter((_, at) => at !== index))}>×</button>
+                <button className="cursor-pointer border-0 bg-transparent p-0 text-ink-muted hover:text-ink" aria-label={`Remove ${file.name}`} disabled={composerBusy} onClick={() => setAttachments((items) => items.filter((_, at) => at !== index))}>×</button>
               </li>
             ))}
           </ul>
@@ -4251,7 +4290,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           onClick={(event) => setCursorPos(event.currentTarget.selectionStart ?? 0)}
           onKeyUp={(event) => setCursorPos(event.currentTarget.selectionStart ?? 0)}
           onPaste={(event) => {
-            if (!has('turn.attachments') || working) return
+            if (!has('turn.attachments') || composerBusy) return
             const items = Array.from(event.clipboardData?.items ?? [])
             const itemFiles = items
               .filter((item) => item.kind === 'file')
@@ -4332,19 +4371,19 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           }}
           placeholder={t(runtime.queue.length || taskIsRunning ? 'Add a message to the queue…' : 'Message Lune, / for commands, @ for files…')}
           rows={2}
-          disabled={!client || !activeSession || working}
+          disabled={!client || !activeSession || working || draftState.sending}
         />
         <div className="composer-footer flex items-center justify-between gap-1.5 sm:gap-2">
           <div className="composer-options flex shrink-0 flex-nowrap items-center gap-1 sm:gap-1.5">
             {has('turn.attachments') && <>
-              <input type="file" ref={fileInput} hidden multiple accept=".txt,.md,.markdown,.csv,.png,.jpg,.jpeg" onChange={(event) => {
+              <input key={activeSessionId} type="file" ref={fileInput} hidden multiple accept=".txt,.md,.markdown,.csv,.png,.jpg,.jpeg" onChange={(event) => {
                 addFiles(Array.from(event.target.files ?? []))
                 event.target.value = ''
               }} />
               <button
                 type="button"
                 className="composer-icon-btn inline-grid h-[32px] w-[32px] cursor-pointer place-items-center rounded-full border-0 bg-muted text-ink transition-[background,color] duration-120 hover:not-disabled:bg-active disabled:cursor-not-allowed disabled:opacity-45"
-                disabled={working}
+                disabled={composerBusy}
                 onClick={() => fileInput.current?.click()}
                 aria-label={t('Attach')}
                 title={t('Attach')}
@@ -4355,7 +4394,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
                 <button
                   type="button"
                   className="composer-icon-btn inline-grid h-[32px] w-[32px] cursor-pointer place-items-center rounded-full border-0 bg-muted text-ink transition-[background,color] duration-120 hover:not-disabled:bg-active disabled:cursor-not-allowed disabled:opacity-45"
-                  disabled={working}
+                  disabled={composerBusy}
                   onClick={captureScreenshot}
                   aria-label="Screenshot"
                   title="Screenshot"
@@ -4517,7 +4556,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
               <button
                 type="button"
                 className={composerPillCls}
-                disabled={streamBlocked || working || configReloadPending || (!draft.trim() && !attachments.length) || connectionStatus !== 'connected'}
+                disabled={streamBlocked || composerBusy || configReloadPending || (!draft.trim() && !attachments.length) || connectionStatus !== 'connected'}
                 onClick={() => void sendMessage(true)}
               >
                 <CornerDownRight size={14} aria-hidden="true" /><span>{t('Add to running task')}</span>
@@ -4538,7 +4577,7 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
             <button
               type="button"
               className="send-button inline-grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-full border-0 bg-focal text-focal-fg transition-[background,opacity,transform] duration-120 hover:not-disabled:bg-focal-hover active:not-disabled:scale-[0.94] disabled:cursor-default disabled:opacity-35"
-              disabled={streamBlocked || !activeSession || (!draft.trim() && !attachments.length) || working || configReloadPending || connectionStatus !== 'connected'}
+              disabled={streamBlocked || !activeSession || (!draft.trim() && !attachments.length) || composerBusy || configReloadPending || connectionStatus !== 'connected'}
               onClick={() => void sendMessage()}
               aria-label={t('Send message')}
               title={t('Send message')}

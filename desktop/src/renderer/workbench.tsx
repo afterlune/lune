@@ -3,6 +3,7 @@ import { Folder, FolderOpen, KeyRound, Plus, Settings, ShieldAlert, X } from 'lu
 import type { WorkspaceSessionRecord } from '../shared/desktop-settings'
 import type { ThemePreference } from '../shared/theme'
 import App from './App'
+import { SessionDrafts } from './session-drafts'
 import { useTranslation } from 'react-i18next'
 import { useHostLanguage } from './language'
 import {
@@ -42,6 +43,8 @@ interface Directories { path: string; parent: string; directories: string[]; rec
 
 export type WorkspaceActivity = 'Needs attention' | 'Running' | 'Queued' | 'Paused' | ''
 
+type SessionRequest = { workspaceId: string; sessionId: string | null }
+
 export interface ManagedWorkspace {
   workspace: Workspace
   options: Extract<RuntimeConnection, { mode: 'loopback' | 'remote' }>
@@ -66,8 +69,9 @@ export interface ManagedWorkspace {
   onRememberSession?: (workspaceId: string, sessionId: string) => void
   onSyncSessions?: (workspaceId: string) => void
   onReportSessions?: (workspaceId: string, sessions: WorkspaceSessionRecord[]) => void
-  requestedSession?: { sessionId: string; seq: number } | null
-  newSessionToken?: number
+  drafts?: SessionDrafts
+  sessionRequest?: SessionRequest
+  onSessionRequestHandled?: (request: SessionRequest) => void
 }
 
 const selectionKey = 'lune:active-workspace'
@@ -121,8 +125,11 @@ function Workbench({ theme }: { theme: ThemePreference }) {
   const [defaultPath, setDefaultPath] = useState('')
   const [activity, setActivity] = useState<Record<string, WorkspaceActivity>>({})
   const [workspaceSessions, setWorkspaceSessions] = useState<Record<string, WorkspaceSessionRecord[]>>({})
-  const [requestedSession, setRequestedSession] = useState<{ workspaceId: string; sessionId: string; seq: number } | null>(null)
-  const [newSessionRequest, setNewSessionRequest] = useState<Record<string, number>>({})
+  const [drafts] = useState(() => new SessionDrafts())
+  const [sessionRequest, setSessionRequest] = useState<SessionRequest>()
+  const consumeSessionRequest = useCallback((request: SessionRequest) => {
+    setSessionRequest(current => current === request ? undefined : current)
+  }, [])
   const [picker, setPicker] = useState<{ openFilesAfter: boolean } | null>(null)
   const [focusFilesRequest, setFocusFilesRequest] = useState<{ id: string; seq: number } | null>(null)
   const [workspaceRevision, setWorkspaceRevision] = useState(0)
@@ -246,12 +253,12 @@ function Workbench({ theme }: { theme: ThemePreference }) {
 
   const selectWorkspaceSession = useCallback((workspaceId: string, sessionId: string) => {
     select(workspaceId)
-    setRequestedSession((prev) => ({ workspaceId, sessionId, seq: (prev?.seq ?? 0) + 1 }))
+    setSessionRequest({ workspaceId, sessionId })
   }, [select])
 
   const createWorkspaceSession = useCallback((workspaceId: string) => {
     select(workspaceId)
-    setNewSessionRequest((prev) => ({ ...prev, [workspaceId]: (prev[workspaceId] ?? 0) + 1 }))
+    setSessionRequest({ workspaceId, sessionId: null })
   }, [select])
 
   const rememberWorkspaceSession = useCallback((workspaceId: string, sessionId: string) => {
@@ -528,16 +535,15 @@ function Workbench({ theme }: { theme: ThemePreference }) {
             onRememberSession: rememberWorkspaceSession,
             onSyncSessions: syncWorkspaceSessions,
             onReportSessions: reportWorkspaceSessions,
-            requestedSession: requestedSession?.workspaceId === workspace.id
-              ? { sessionId: requestedSession.sessionId, seq: requestedSession.seq }
-              : null,
-            newSessionToken: newSessionRequest[workspace.id] ?? 0,
-          reconnectWorkspace: async () => {
-            await localRequest(credential, 'reload-workspace', { id: workspace.id })
-            setPairingError('')
-            await syncWorkspaces(credential, workspace.path)
-            setWorkspaceRevision((rev) => rev + 1)
-          },
+            drafts,
+            sessionRequest: sessionRequest?.workspaceId === workspace.id ? sessionRequest : undefined,
+            onSessionRequestHandled: consumeSessionRequest,
+            reconnectWorkspace: async () => {
+              await localRequest(credential, 'reload-workspace', { id: workspace.id })
+              setPairingError('')
+              await syncWorkspaces(credential, workspace.path)
+              setWorkspaceRevision((rev) => rev + 1)
+            },
             onConnectRemote: async (opts) => setRemoteOverride({ url: opts.url, token: opts.token, name: opts.name }),
             options: { mode: 'loopback', token: credential, url: `${wsScheme}://${location.host}/v1/workspaces/${workspace.id}/runtime` },
           }}

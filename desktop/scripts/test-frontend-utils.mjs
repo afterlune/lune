@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { draftScope, SessionDrafts } from '../src/renderer/session-drafts.ts'
 import { AnswerScroll } from '../src/renderer/answer-scroll.ts'
 import { StreamStore } from '../src/renderer/stream-store.ts'
 import { readLimitedResponseBody } from '../src/shared/response-body.ts'
@@ -804,4 +805,20 @@ test('reattach resumes a fully installed view and its durable event cursor', asy
   assert.deepEqual(views[1].entries.map(e => e.id), ['first', 'second'])
   sub.receive(joins[1].subscriptionId, { kind: 'runtime_replay_complete' })
   assert.equal(sub.ready, true)
+})
+
+test('draft ownership survives reconnects but not session deletion', () => {
+  const drafts = new SessionDrafts()
+  const local = { mode: 'local', workspace: '/workspace' }
+  const key = draftScope(local, '')
+  const a = drafts.forSession(key, 'same')
+  a.setText('original')
+  const remote = draftScope({ mode: 'remote', url: 'wss://example.invalid' }, '')
+  for (const other of [drafts.forSession(key, 'other'), drafts.forSession(remote, 'same'), drafts.forSession(draftScope(local, 'other'), 'same')]) {
+    assert.equal(other.snapshot().text, '')
+  }
+  assert.equal(drafts.forSession(draftScope({ ...local }, ''), 'same'), a)
+  drafts.forget(key, 'same')
+  a.setText('late result')
+  assert.equal(drafts.forSession(key, 'same').snapshot().text, '')
 })
