@@ -49,7 +49,7 @@ func TestSharedHistorySurvivesRollbackAndOwnerDeletion(t *testing.T) {
 		if err != nil || !bytes.Equal(v.Data, data) {
 			t.Fatalf("snapshot %s: %v", id, err)
 		}
-		if ok, err := s.Delete(ctx, id, "w"); !ok || err != nil {
+		if ok, err := s.Delete(ctx, "w", storage.SessionDeletion{ID: id}); !ok || err != nil {
 			t.Fatalf("delete: %v", err)
 		}
 		count(3)
@@ -200,7 +200,7 @@ func TestTranscriptForkSharesOnlyDisplayPages(t *testing.T) {
 	if err != nil || string(raw) != "[1,2]" || len(origins) != 1 {
 		t.Fatal("bad fork", err)
 	}
-	if _, err := s.Delete(ctx, "s", "w"); err != nil {
+	if _, err := s.Delete(ctx, "w", storage.SessionDeletion{ID: "s"}); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := s.Get(ctx, "fork", "w")

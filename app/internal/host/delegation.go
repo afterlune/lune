@@ -61,7 +61,7 @@ func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settin
 	}
 	// Reserve identity and quota together before creating the session. A replay
 	// always joins this execution, even across a crash between the two writes.
-	_, _, err = c.documents.MutateDocument(ctx, id.SessionID, childrenNamespace, "active", "", func(doc *storage.Document) (*storage.Document, error) {
+	_, _, err = c.documents.MutateDocument(ctx, id.SessionID, storage.ChildrenNamespace, storage.ActiveChildren, "", func(doc *storage.Document) (*storage.Document, error) {
 		links, err := decodeLinks(id.SessionID, doc)
 		if err != nil {
 			return nil, err
@@ -99,8 +99,6 @@ func (c *Core) RunChildTask(ctx context.Context, history json.RawMessage, settin
 	return result, err
 }
 
-const childrenNamespace = "core.children"
-
 func decodeLinks(parent string, doc *storage.Document) (map[string]delegation, error) {
 	links := map[string]delegation{}
 	if doc != nil {
@@ -117,7 +115,7 @@ func decodeLinks(parent string, doc *storage.Document) (map[string]delegation, e
 }
 
 func (c *Core) childLinks(ctx context.Context, parent string) (map[string]delegation, error) {
-	doc, _, err := c.documents.GetDocument(ctx, parent, childrenNamespace, "active")
+	doc, _, err := c.documents.GetDocument(ctx, parent, storage.ChildrenNamespace, storage.ActiveChildren)
 	if err != nil {
 		return nil, err
 	}
@@ -242,33 +240,13 @@ func (c *Core) cleanupTerminalChildren(ctx context.Context, parent string) error
 
 // The parent terminal receipt is the commit point. Keep completed siblings
 // available until then so takeover can collect their result without replay.
-func (c *Core) cleanupChildren(ctx context.Context, parent string) error {
-	links, err := c.childLinks(ctx, parent)
-	if err != nil || len(links) == 0 {
-		return err
-	}
-	return c.removeChildLinks(ctx, parent, links)
-}
 func (c *Core) removeChildLinks(ctx context.Context, parent string, links map[string]delegation) error {
 	for _, link := range links {
-		if _, err := c.linkedSession(ctx, link); errors.Is(err, storage.ErrNotFound) {
-			continue
-		} else if err != nil {
+		if err := c.removeSessionData(ctx, link.SessionID, &link); err != nil {
 			return err
-		}
-		for _, resource := range c.resources {
-			if err := resource.StopSession(ctx, link.SessionID); err != nil {
-				return err
-			}
-		}
-		if err := c.removeSessionData(ctx, link.SessionID); err != nil {
-			return err
-		}
-		if hub := c.removeEventHub(link.SessionID); hub != nil {
-			hub.close()
 		}
 	}
-	_, _, err := c.documents.MutateDocument(ctx, parent, childrenNamespace, "active", "", func(doc *storage.Document) (*storage.Document, error) {
+	_, _, err := c.documents.MutateDocument(ctx, parent, storage.ChildrenNamespace, storage.ActiveChildren, "", func(doc *storage.Document) (*storage.Document, error) {
 		current, err := decodeLinks(parent, doc)
 		if err != nil {
 			return nil, err

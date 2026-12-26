@@ -43,7 +43,7 @@ CASES = {
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
         "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",
         "ForkPausedTaskClonesCheckpointAndDurableReceipts", "SQLiteTurnPromotesCheckpointTail", "SessionRuntimeWaitTurnReturnsPausedThenResumedResult",
-        "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
+        "DeleteSessionTreeRollback", "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
         "StreamReadDurableBeforeModelCompletion", "CrashBeforeSecondToolApprovalReusesFirstCompletedTool",
         "ParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall",
         "UnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution",
@@ -54,7 +54,7 @@ CASES = {
     "adapters/storage/sqlite/session": ["TranscriptForkSharesOnlyDisplayPages", "ExecutionReadChecksBothStreams", "AtomicResumeAdmission", "AdmitToolApprovalAtomic",
                                         "TaskHeadersIgnoreConversationBodies", "SharedHistorySurvivesRollbackAndOwnerDeletion",
                                         "TimelineResumptionValidatesSessionAndPrefix",
-                                        "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
+                                        "DeleteChecksWholeSet", "CompletionRollback", "PausedForkRollback", "TaskChanges", "TaskChangesRollback", "TaskChangesBudget",
                                         "ExecutionTokenBudgetReservationsAreAtomicAcrossConcurrentBranches"],
 }
 

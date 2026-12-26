@@ -185,13 +185,43 @@ func (s *SessionStore) SetArchived(_ context.Context, id, workspace string, arch
 	return s.mutateSessionMapLocked(id, workspace, true, func(m map[string]json.RawMessage) error { m[storage.FieldArchived] = raw; return nil })
 }
 
-func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, error) {
+func (s *SessionStore) Delete(ctx context.Context, workspace string, targets ...storage.SessionDeletion) (bool, error) {
+	if workspace == "" || len(targets) == 0 {
+		return false, errors.New("workspace and deletion targets are required")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sn, ok := s.sessions[id]
-	if !ok || sn.Workspace != workspace {
-		return false, nil
+	seen := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		sn, ok := s.sessions[target.ID]
+		if !ok || sn.Workspace != workspace {
+			return false, nil
+		}
+		var meta storage.SnapshotMetadata
+		if err := json.Unmarshal(sn.Data, &meta); err != nil {
+			return false, err
+		}
+		var children []byte
+		if doc := s.docs[docKey{target.ID, storage.ChildrenNamespace, storage.ActiveChildren}]; doc != nil {
+			children = doc.Data
+		}
+		cp := s.checkpoints[storage.SessionRunID(target.ID)]
+		if seen[target.ID] || !target.Matches(meta.Delegation, children, cp.ExecutionID, cp.Revision) {
+			return false, storage.ErrCheckpointConflict
+		}
+		seen[target.ID] = true
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	for id := range seen {
+		s.deleteLocked(id)
+	}
+	return true, nil
+}
+
+func (s *SessionStore) deleteLocked(id string) {
+	delete(s.checkpoints, storage.SessionRunID(id))
 	delete(s.sessions, id)
 	delete(s.queue, id)
 	delete(s.records, id)
@@ -237,7 +267,6 @@ func (s *SessionStore) Delete(_ context.Context, id, workspace string) (bool, er
 			delete(s.turnResults, k)
 		}
 	}
-	return true, nil
 }
 
 func (s *SessionStore) UpdateHistory(ctx context.Context, id, workspace string, history json.RawMessage) error {

@@ -72,7 +72,7 @@ func TestTaskChanges(t *testing.T) {
 			if _, err := s.TaskChanges(ctx, "other", "e", "", 2); !errors.Is(err, storage.ErrNotFound) {
 				t.Fatal("wrong session", err)
 			}
-			if ok, err := s.Delete(ctx, "s", "ws"); err != nil || !ok {
+			if ok, err := s.Delete(ctx, "ws", storage.SessionDeletion{ID: "s"}); err != nil || !ok {
 				t.Fatal(err)
 			}
 			if _, err := s.TaskChanges(ctx, "s", "e", "", 1); !errors.Is(err, storage.ErrNotFound) {

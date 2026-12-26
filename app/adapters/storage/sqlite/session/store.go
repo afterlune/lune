@@ -161,76 +161,105 @@ func (s *Store) updateMetadata(ctx context.Context, id, workspace, key string, v
 	return nil
 }
 
-func (s *Store) Delete(ctx context.Context, id, workspace string) (bool, error) {
+func (s *Store) Delete(ctx context.Context, workspace string, targets ...storage.SessionDeletion) (bool, error) {
 	if s == nil || s.db == nil {
 		return false, errors.New("session store is not open")
 	}
-	if id == "" || workspace == "" {
-		return false, errors.New("session id and workspace are required")
+	if workspace == "" || len(targets) == 0 {
+		return false, errors.New("workspace and deletion targets are required")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return false, fmt.Errorf("begin session deletion: %w", err)
+		return false, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ? AND workspace = ?`, id, workspace)
-	if err != nil {
-		return false, fmt.Errorf("delete session %q: %w", id, err)
+	seen := make(map[string]bool, len(targets))
+	for _, target := range targets {
+		if seen[target.ID] {
+			return false, storage.ErrCheckpointConflict
+		}
+		seen[target.ID] = true
+		id := target.ID
+		run := storage.SessionRunID(id)
+		var delegation, children []byte
+		var execution string
+		var revision uint64
+		err := tx.QueryRowContext(ctx, `SELECT json_extract(CAST(s.data AS TEXT),'$.`+storage.FieldDelegation+`'), d.data,
+			coalesce(cp.execution_id,''),coalesce(cp.revision,0)
+			FROM sessions s
+			LEFT JOIN session_documents d ON d.session_id=s.id AND d.namespace=? AND d.doc_key=?
+			LEFT JOIN execution_checkpoints cp ON cp.run_id=? WHERE s.id=? AND s.workspace=?`,
+			storage.ChildrenNamespace, storage.ActiveChildren, run, id, workspace).Scan(&delegation, &children, &execution, &revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !target.Matches(delegation, children, execution, revision) {
+			return false, storage.ErrCheckpointConflict
+		}
+		if err := deleteSession(ctx, tx, id, workspace, run); err != nil {
+			return false, fmt.Errorf("delete session %q: %w", id, err)
+		}
 	}
-	deleted, err := result.RowsAffected()
-	if err != nil {
-		return false, fmt.Errorf("check session deletion: %w", err)
+	if err := tx.Commit(); err != nil {
+		return false, err
 	}
-	if deleted == 0 {
-		return false, nil
+	return true, nil
+}
+
+func deleteSession(ctx context.Context, tx *sql.Tx, id, workspace, run string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_checkpoints WHERE run_id=?`, run); err != nil {
+		return err
+	}
+	if err := checkpointHistory(run).remove(ctx, tx); err != nil {
+		return err
 	}
 	if err := sessionHistory(id).remove(ctx, tx); err != nil {
-		return false, err
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM task_changes WHERE session_id=?", id); err != nil {
-		return false, err
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM tool_invocations WHERE session_id=?", id); err != nil {
-		return false, fmt.Errorf("delete session invocations: %w", err)
+		return fmt.Errorf("delete session invocations: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM resume_inputs WHERE session_id=?", id); err != nil {
-		return false, fmt.Errorf("delete session replies: %w", err)
+		return fmt.Errorf("delete session replies: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_token_reservations WHERE execution_id IN
 		(SELECT execution_id FROM execution_token_budgets WHERE session_id = ?)`, id); err != nil {
-		return false, fmt.Errorf("delete token reservations for session %q: %w", id, err)
+		return fmt.Errorf("delete token reservations for session %q: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_token_budgets WHERE session_id = ?`, id); err != nil {
-		return false, fmt.Errorf("delete token budgets for session %q: %w", id, err)
+		return fmt.Errorf("delete token budgets for session %q: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM queued_turn_inputs WHERE session_id = ?`, id); err != nil {
-		return false, fmt.Errorf("delete queued turns for session %q: %w", id, err)
+		return fmt.Errorf("delete queued turns for session %q: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM usage_log WHERE session_id=?`, id); err != nil {
-		return false, err
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM execution_log WHERE session_id=?`, id); err != nil {
-		return false, err
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM runtime_events WHERE session_id = ?`, id); err != nil {
-		return false, fmt.Errorf("delete runtime events for session %q: %w", id, err)
+		return fmt.Errorf("delete runtime events for session %q: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM turn_results WHERE session_id = ?`, id); err != nil {
-		return false, fmt.Errorf("delete turn results for session %q: %w", id, err)
+		return fmt.Errorf("delete turn results for session %q: %w", id, err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM turn_submission_dedup WHERE session_id = ?`, id); err != nil {
-		return false, fmt.Errorf("delete turn submission records: %w", err)
+		return fmt.Errorf("delete turn submission records: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_document_receipts WHERE session_id=?`, id); err != nil {
-		return false, fmt.Errorf("delete session document receipts: %w", err)
+		return fmt.Errorf("delete session document receipts: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM session_documents WHERE session_id=?`, id); err != nil {
-		return false, fmt.Errorf("delete session documents: %w", err)
+		return fmt.Errorf("delete session documents: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit session deletion: %w", err)
-	}
-	return deleted > 0, nil
+	return checkChanged(tx.ExecContext(ctx, `DELETE FROM sessions WHERE id=? AND workspace=?`, id, workspace))
 }
 
 // UpdateHistory replaces the canonical conversation and discards any cached

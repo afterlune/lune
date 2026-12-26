@@ -339,7 +339,7 @@ func TestCompleteQueuedTurnAtomicallyPersistsConversationResultAndEvent(t *testi
 	if err != nil || !strings.Contains(string(snapshot.Data), `"text":"done"`) {
 		t.Fatalf("duplicate completion changed history: %+v,%v", snapshot, err)
 	}
-	if deleted, err := reopened.Delete(ctx, "session", "workspace"); err != nil || !deleted {
+	if deleted, err := reopened.Delete(ctx, "workspace", storage.SessionDeletion{ID: "session"}); err != nil || !deleted {
 		t.Fatalf("delete session = %t, error=%v", deleted, err)
 	}
 	if _, found, err := reopened.TurnResult(ctx, "session", "execution"); err != nil || found {
@@ -406,15 +406,15 @@ func TestDeleteIsWorkspaceScopedAndIdempotent(t *testing.T) {
 	if err := store.Create(ctx, Snapshot{ID: "one", Workspace: "workspace", Data: json.RawMessage(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
-	deleted, err := store.Delete(ctx, "one", "other")
+	deleted, err := store.Delete(ctx, "other", storage.SessionDeletion{ID: "one"})
 	if err != nil || deleted {
 		t.Fatalf("cross-workspace Delete = %v, %v", deleted, err)
 	}
-	deleted, err = store.Delete(ctx, "one", "workspace")
+	deleted, err = store.Delete(ctx, "workspace", storage.SessionDeletion{ID: "one"})
 	if err != nil || !deleted {
 		t.Fatalf("Delete = %v, %v", deleted, err)
 	}
-	deleted, err = store.Delete(ctx, "one", "workspace")
+	deleted, err = store.Delete(ctx, "workspace", storage.SessionDeletion{ID: "one"})
 	if err != nil || deleted {
 		t.Fatalf("repeat Delete = %v, %v", deleted, err)
 	}

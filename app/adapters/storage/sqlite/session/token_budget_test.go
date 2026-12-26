@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"testing"
+
+	"github.com/afterlune/lune/app/internal/host/storage"
 )
 
 func TestExecutionTokenBudgetReconcilesAndPreservesUnknownReservations(t *testing.T) {
@@ -93,7 +95,7 @@ func TestDeletingSessionClearsItsExecutionTokenLedgers(t *testing.T) {
 	if _, allowed, err := store.ReserveExecutionTokens(ctx, "execution-delete", 10, 20); err != nil || !allowed {
 		t.Fatalf("reserve before delete: allowed=%v, error=%v", allowed, err)
 	}
-	if deleted, err := store.Delete(ctx, "session-delete", "workspace"); err != nil || !deleted {
+	if deleted, err := store.Delete(ctx, "workspace", storage.SessionDeletion{ID: "session-delete"}); err != nil || !deleted {
 		t.Fatalf("Delete session: deleted=%v, error=%v", deleted, err)
 	}
 	var budgets, reservations int

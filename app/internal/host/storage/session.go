@@ -233,8 +233,24 @@ type SessionStore interface {
 	DocumentStore
 }
 
-// SessionData owns session content, metadata and usage. Delete releases all
-// session-owned rows including tool receipts, replies and token reservations.
+const ChildrenNamespace = "core.children"
+const ActiveChildren = "active"
+
+// SessionDeletion fences the relationship and checkpoint observed while the
+// owner checked for active work. Empty fields expect absent records.
+type SessionDeletion struct {
+	ID                   string
+	Delegation, Children json.RawMessage
+	ExecutionID          string
+	Revision             uint64
+}
+
+func (d SessionDeletion) Matches(delegation, children []byte, execution string, revision uint64) bool {
+	return d.ID != "" && d.ExecutionID == execution && d.Revision == revision && bytes.Equal(d.Delegation, delegation) && bytes.Equal(d.Children, children)
+}
+
+// SessionData owns session content, metadata and usage. Delete checks every
+// target and removes the entire set, including checkpoints, in one commit.
 type SessionData interface {
 	ViewReader
 	Close() error
@@ -243,7 +259,7 @@ type SessionData interface {
 	ReplaceDataIfUnchanged(ctx context.Context, id, workspace string, expected, replacement json.RawMessage) (bool, error)
 	UpdateTitle(ctx context.Context, id, workspace, title string) error
 	SetArchived(ctx context.Context, id, workspace string, archived bool) error
-	Delete(ctx context.Context, id, workspace string) (bool, error)
+	Delete(ctx context.Context, workspace string, targets ...SessionDeletion) (bool, error)
 	UpdateHistory(ctx context.Context, id, workspace string, history json.RawMessage) error
 	UpdateConversation(ctx context.Context, id, workspace string, history, modelContext json.RawMessage, contextKey string, agentContext json.RawMessage) error
 	Latest(ctx context.Context, workspace string) (*Snapshot, error)

@@ -37,7 +37,7 @@ func TestSessionAndDocumentStore(t *testing.T) {
 	if err != nil || changed {
 		t.Fatalf("expected idempotent no-op, got changed=%v err=%v", changed, err)
 	}
-	if deleted, err := s.Delete(ctx, "s1", "ws"); err != nil || !deleted {
+	if deleted, err := s.Delete(ctx, "ws", storage.SessionDeletion{ID: "s1"}); err != nil || !deleted {
 		t.Fatalf("delete failed: deleted=%v err=%v", deleted, err)
 	}
 	if docs, err := s.ListDocuments(ctx, "s1", "ext.test"); err != nil || len(docs) != 0 {

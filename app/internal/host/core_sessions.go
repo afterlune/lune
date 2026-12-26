@@ -216,27 +216,15 @@ func (c *Core) deleteSessionOwned(ctx context.Context, sessionID string) error {
 			return errors.New("cannot delete a session while queued work is starting")
 		}
 	}
-	// Remove the session row last so interrupted cleanup can be retried.
-	if saved, err := c.getSession(ctx, sessionID); err != nil {
-		return err
-	} else if saved.Delegation != nil {
-		return errManagedChild
-	}
-	if err := c.requireIdleResources(ctx, sessionID); err != nil {
-		return err
-	}
 	queuedTurns, err := c.queue.store.QueuedTurns(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	if err := c.removeSessionData(ctx, sessionID); err != nil {
+	if err := c.removeSessionData(ctx, sessionID, nil); err != nil {
 		return err
 	}
 	for _, queued := range queuedTurns {
 		c.resolveTurnWaiter(sessionID, queued.ExecutionID, errors.New("session was deleted before the turn started"))
-	}
-	if hub := c.removeEventHub(sessionID); hub != nil {
-		hub.close()
 	}
 	return nil
 }
@@ -422,20 +410,88 @@ func (c *Core) setSessionConversation(ctx context.Context, id string, transcript
 	return c.sessions.UpdateConversation(ctx, id, c.workspace, transcriptJSON, contextJSON, contextKeyToSave, agentContext)
 }
 
-func (c *Core) removeSessionData(ctx context.Context, sessionID string) error {
-	if err := c.cleanupChildren(ctx, sessionID); err != nil {
+// The root lease and inbox prevent new child admissions. Verify both sides
+// of each link, then fence the observed tree and checkpoints in one commit.
+// Only receipt-driven reclamation may stop a managed child's resources.
+func (c *Core) removeSessionData(ctx context.Context, root string, owner *delegation) error {
+	seen := make(map[string]bool)
+	var targets []storage.SessionDeletion
+	var visit func(string, *delegation) error
+	visit = func(id string, want *delegation) error {
+		if seen[id] {
+			return errManagedChild
+		}
+		seen[id] = true
+		saved, err := c.sessionHeader(ctx, id)
+		if want != nil && errors.Is(err, storage.ErrNotFound) {
+			// The parent reserves the link before creating the child.
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if (saved.Delegation == nil) != (want == nil) || want != nil && *saved.Delegation != *want {
+			return errManagedChild
+		}
+		target := storage.SessionDeletion{ID: id}
+		if want != nil {
+			if _, running, _ := c.sessionActivity(id); running {
+				return storage.ErrSessionInUse
+			}
+			target.Delegation, err = json.Marshal(want)
+			if err != nil {
+				return err
+			}
+		}
+		if owner != nil {
+			for _, resource := range c.resources {
+				if err := resource.StopSession(ctx, id); err != nil {
+					return err
+				}
+			}
+		}
+		if err := c.requireIdleResources(ctx, id); err != nil {
+			return err
+		}
+		cp, err := c.checkpoints.checkpointIdentity(ctx, id)
+		if err == nil {
+			target.ExecutionID, target.Revision = cp.ExecutionID, cp.Revision
+		} else if !errors.Is(err, storage.ErrCheckpointNotFound) {
+			return err
+		}
+		doc, _, err := c.documents.GetDocument(ctx, id, storage.ChildrenNamespace, storage.ActiveChildren)
+		if err != nil {
+			return err
+		}
+		if doc != nil {
+			target.Children = doc.Data
+			links, err := decodeLinks(id, doc)
+			if err != nil {
+				return err
+			}
+			for _, link := range links {
+				if err := visit(link.SessionID, &link); err != nil {
+					return err
+				}
+			}
+		}
+		targets = append(targets, target)
+		return nil
+	}
+	if err := visit(root, owner); err != nil || len(targets) == 0 {
 		return err
 	}
-	parentID := c.checkpoints.CheckpointID(sessionID)
-	if err := c.checkpoints.Delete(ctx, parentID); err != nil && !errors.Is(err, storage.ErrNotFound) {
-		return fmt.Errorf("delete task checkpoint for session %q: %w", sessionID, err)
-	}
-	deleted, err := c.sessions.Delete(ctx, sessionID, c.workspace)
+	deleted, err := c.sessions.Delete(ctx, c.workspace, targets...)
 	if err != nil {
 		return err
 	}
 	if !deleted {
-		return fmt.Errorf("session %q does not exist in workspace", sessionID)
+		return storage.ErrCheckpointConflict
+	}
+	for _, target := range targets {
+		if hub := c.removeEventHub(target.ID); hub != nil {
+			hub.close()
+		}
 	}
 	return nil
 }

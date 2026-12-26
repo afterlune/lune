@@ -149,7 +149,7 @@ func TestDeleteSessionReleasesExecutionResources(t *testing.T) {
 			if ok, err := s.PutResumeInput(ctx, storage.CheckpointRef{SessionID: "s", RunID: "run", ExecutionID: "e", Revision: 1}, input); err != nil || !ok {
 				t.Fatalf("save reply: %v", err)
 			}
-			if ok, err := s.Delete(ctx, "s", "ws"); err != nil || !ok {
+			if ok, err := s.Delete(ctx, "ws", storage.SessionDeletion{ID: "s"}); err != nil || !ok {
 				t.Fatalf("delete session: %v", err)
 			}
 			if inputs, err := s.ResumeInputs(ctx, "s", "run"); err != nil || len(inputs) != 0 {
@@ -531,11 +531,53 @@ func TestExecutionProjectionContract(t *testing.T) {
 			if _, err := storage.ProjectExecutions(append(records, records[0])); err == nil {
 				t.Fatal("out-of-order replay")
 			}
-			if _, err := s.Delete(ctx, "s", "ws"); err != nil {
+			if _, err := s.Delete(ctx, "ws", storage.SessionDeletion{ID: "s"}); err != nil {
 				t.Fatal(err)
 			}
 			if snap, err := s.RecoverySnapshot(ctx, "s"); !errors.Is(err, storage.ErrNotFound) || len(snap.Records) != 0 {
 				t.Fatal(records, err)
+			}
+		})
+	}
+}
+
+func TestDeleteChecksWholeSet(t *testing.T) {
+	for _, backend := range []string{"memory", "sqlite"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			a, b := storage.SessionDeletion{ID: "first"}, storage.SessionDeletion{ID: "second"}
+			for _, target := range []storage.SessionDeletion{a, b} {
+				if err := s.Create(ctx, storage.Snapshot{ID: target.ID, Workspace: "ws", Data: json.RawMessage("{}")}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cp := storage.Checkpoint{RunID: storage.SessionRunID(b.ID), ExecutionID: "new", Revision: 1, Payload: json.RawMessage("{}")}
+			if err := s.SaveCheckpoint(ctx, cp, nil); err != nil {
+				t.Fatal(err)
+			}
+			stale := func() {
+				t.Helper()
+				if ok, err := s.Delete(ctx, "ws", a, b); ok || !errors.Is(err, storage.ErrCheckpointConflict) {
+					t.Fatal("deleted stale set", ok, err)
+				}
+				if _, err := s.Get(ctx, a.ID, "ws"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stale()
+			b.ExecutionID, b.Revision = cp.ExecutionID, cp.Revision
+			children := json.RawMessage(`{"new":{}}`)
+			if _, _, err := s.MutateDocument(ctx, b.ID, storage.ChildrenNamespace, storage.ActiveChildren, "", func(*storage.Document) (*storage.Document, error) { return &storage.Document{Data: children}, nil }, nil); err != nil {
+				t.Fatal(err)
+			}
+			stale()
+			b.Children = children
+			if ok, err := s.Delete(ctx, "ws", a, b); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+			if _, err := s.LoadCheckpoint(ctx, cp.RunID); !errors.Is(err, storage.ErrCheckpointNotFound) {
+				t.Fatal(err)
 			}
 		})
 	}

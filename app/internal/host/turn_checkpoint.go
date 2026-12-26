@@ -198,19 +198,20 @@ func (r checkpointReader) checkReceipt(ctx context.Context, sessionID, execution
 	return nil
 }
 
+func (r checkpointReader) checkpointIdentity(ctx context.Context, id string) (storage.CheckpointRef, error) {
+	run := r.CheckpointID(id)
+	if db, ok := r.Store.(storage.ConversationStore); ok {
+		return db.CheckpointIdentity(ctx, run)
+	}
+	row, err := r.Store.LoadCheckpoint(ctx, run)
+	return storage.CheckpointRef{SessionID: id, RunID: run, ExecutionID: row.ExecutionID, Revision: row.Revision}, err
+}
+
 // Only the queue owner reclaims committed work. The observed revision is
 // carried through cleanup so a newer checkpoint can never be deleted.
 func (c *Core) cleanupTerminalRun(ctx context.Context, sessionID, expected string) error {
 	r := c.checkpoints
-	var cp storage.CheckpointRef
-	var err error
-	if db, ok := r.Store.(storage.ConversationStore); ok {
-		cp, err = db.CheckpointIdentity(ctx, r.CheckpointID(sessionID))
-	} else {
-		var row storage.Checkpoint
-		row, err = r.Store.LoadCheckpoint(ctx, r.CheckpointID(sessionID))
-		cp = storage.CheckpointRef{SessionID: sessionID, RunID: row.RunID, ExecutionID: row.ExecutionID, Revision: row.Revision}
-	}
+	cp, err := r.checkpointIdentity(ctx, sessionID)
 	if errors.Is(err, storage.ErrNotFound) {
 		return c.cleanupTerminalChildren(ctx, sessionID)
 	}

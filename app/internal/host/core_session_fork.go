@@ -67,7 +67,7 @@ func (c *Core) forkSessionOwned(ctx context.Context, sessionID string) (Session,
 	}
 	lease, err := c.acquireSessionLock(ctx, forked.ID)
 	if err != nil {
-		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(ctx), forked.ID, c.workspace)
+		_, cleanupErr := c.sessions.Delete(context.WithoutCancel(ctx), c.workspace, storage.SessionDeletion{ID: forked.ID})
 		return Session{}, errors.Join(err, cleanupErr)
 	}
 	defer lease.Close()

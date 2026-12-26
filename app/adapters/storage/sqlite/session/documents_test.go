@@ -82,7 +82,7 @@ func TestDocumentStoreCRUDReceiptsAndEvents(t *testing.T) {
 	}
 
 	// Session deletion cascades documents and receipts.
-	if deleted, err := store.Delete(ctx, "s1", "ws"); err != nil || !deleted {
+	if deleted, err := store.Delete(ctx, "ws", storage.SessionDeletion{ID: "s1"}); err != nil || !deleted {
 		t.Fatalf("delete session failed: deleted=%v err=%v", deleted, err)
 	}
 	docs, err = store.ListDocuments(ctx, "s1", "lune.goal")
