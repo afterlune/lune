@@ -686,7 +686,7 @@ func TestFileMentionAutocomplete(t *testing.T) {
 		{Command: "@internal/tui/tui.go", Description: "1.2 KB · modified"},
 		{Command: "@cmd/main.go", Description: "512 B"},
 	}
-	renderedPopup := renderAutocompletePopup(popupItems, 0, 80)
+	renderedPopup := renderAutocompletePopup(popupItems, 0, 80, maxVisibleAutocomplete)
 	if !strings.Contains(ansi.Strip(renderedPopup), "@internal/tui/tui.go") || !strings.Contains(renderedPopup, "modified") {
 		t.Errorf("expected popup to render file path and modified tag, got: %s", renderedPopup)
 	}

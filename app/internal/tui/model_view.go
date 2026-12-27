@@ -33,6 +33,10 @@ func (m *tuiModel) updateLayout() {
 	// - Working status band (blank spacer + working status line) while running
 	// - Popup / Question / Approval / Plan review / Recovery if open
 	gapHeight := 1
+	if m.activePlanReview != nil {
+		// Only plan review renders a second gap above the panel.
+		gapHeight++
+	}
 	composerBandHeight := m.input.composer.Height() + 2
 	footerHeight := 2
 
@@ -46,7 +50,7 @@ func (m *tuiModel) updateLayout() {
 	}
 
 	baseOccupied := gapHeight + composerBandHeight + footerHeight + queuedHeight + workingHeight
-	m.overlayMaxRows = max(0, m.height-baseOccupied-2)
+	m.overlayMaxRows = max(0, m.height-baseOccupied-1)
 	m.layoutReady = true
 	_, modalHeight := m.overlaySection(contentWidth)
 	occupied := baseOccupied + modalHeight
@@ -130,19 +134,21 @@ func (m *tuiModel) overlaySection(contentWidth int) (string, int) {
 			view = renderPlanReviewPanel(m.activePlanReview, contentWidth)
 		}
 	case m.input.autocompleteOpen && len(m.input.autocompleteItems) > 0:
-		// The popup sizes itself by its visible candidates plus the hint row,
-		// not by its rendered height.
-		return renderAutocompletePopup(m.input.autocompleteItems, m.input.autocompleteIndex, contentWidth),
-			min(len(m.input.autocompleteItems), maxVisibleAutocomplete) + 1
+		rows := maxVisibleAutocomplete
+		if m.layoutReady {
+			rows = min(rows, m.overlayMaxRows)
+		}
+		view = renderAutocompletePopup(m.input.autocompleteItems, m.input.autocompleteIndex, contentWidth, rows)
 	default:
 		return "", 0
 	}
 	if m.layoutReady {
 		view = fitOverlayHeight(view, m.overlayMaxRows)
 	}
-	// The extra row is the fixed hint slot above the panel, in addition to the
-	// composer gap accounted for by updateLayout.
-	return view, lipgloss.Height(view) + 1
+	if view == "" {
+		return "", 0
+	}
+	return view, lipgloss.Height(view)
 }
 
 func fitOverlayHeight(view string, maxRows int) string {

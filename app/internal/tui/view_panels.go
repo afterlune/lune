@@ -14,12 +14,12 @@ import (
 )
 
 // renderAutocompletePopup renders the floating slash command suggestions above the composer.
-func renderAutocompletePopup(items []AutocompleteItem, selected int, width int) string {
-	if len(items) == 0 {
+func renderAutocompletePopup(items []AutocompleteItem, selected, width, rowsAvailable int) string {
+	if len(items) == 0 || rowsAvailable <= 0 {
 		return ""
 	}
 	total := len(items)
-	visible := min(total, maxVisibleAutocomplete)
+	visible := min(total, rowsAvailable)
 
 	startIdx := 0
 	if total > visible {

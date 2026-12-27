@@ -12,7 +12,7 @@ func TestAutocompleteScrolling(t *testing.T) {
 	}
 
 	// When selected is 0: shows top 7 items.
-	rendered0 := renderAutocompletePopup(items, 0, 80)
+	rendered0 := renderAutocompletePopup(items, 0, 80, maxVisibleAutocomplete)
 	lines0 := strings.Split(rendered0, "\n")
 	if len(lines0) != maxVisibleAutocomplete {
 		t.Fatalf("Expected %d lines, got %d", maxVisibleAutocomplete, len(lines0))
@@ -22,7 +22,7 @@ func TestAutocompleteScrolling(t *testing.T) {
 	}
 
 	// When selected is 12 (middle): shows 7 items centered around 12.
-	rendered12 := renderAutocompletePopup(items, 12, 80)
+	rendered12 := renderAutocompletePopup(items, 12, 80, maxVisibleAutocomplete)
 	lines12 := strings.Split(rendered12, "\n")
 	if len(lines12) != maxVisibleAutocomplete {
 		t.Fatalf("Expected %d lines, got %d", maxVisibleAutocomplete, len(lines12))
@@ -38,7 +38,7 @@ func TestAutocompleteScrolling(t *testing.T) {
 	}
 
 	// When selected is 24 (last item): shows bottom 7 items.
-	rendered24 := renderAutocompletePopup(items, 24, 80)
+	rendered24 := renderAutocompletePopup(items, 24, 80, maxVisibleAutocomplete)
 	lines24 := strings.Split(rendered24, "\n")
 	if len(lines24) != maxVisibleAutocomplete {
 		t.Fatalf("Expected %d lines, got %d", maxVisibleAutocomplete, len(lines24))

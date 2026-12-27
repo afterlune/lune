@@ -302,6 +302,43 @@ func TestScrollPillAppearsBetweenPlanAndReviewOptions(t *testing.T) {
 	}
 }
 
+func TestOverlayKeepsComposerAnchored(t *testing.T) {
+	for _, height := range []int{10, 12, 32} {
+		m := newTUIModel(nil, nil, "overlay")
+		m.width, m.height = 96, height
+		m.input.composer.SetValue("/")
+		m.updateLayout()
+		x, y := m.composerMouseOffset()
+		check := func() {
+			t.Helper()
+			view := m.View()
+			if got := lipgloss.Height(view.Content); got != height {
+				t.Fatalf("overlay rendered %d rows in a %d-row terminal", got, height)
+			}
+			if cx, cy := m.composerMouseOffset(); cx != x || cy != y {
+				t.Fatalf("composer moved from %d,%d to %d,%d", x, y, cx, cy)
+			}
+			if view.Cursor != nil && view.Cursor.Y != y {
+				t.Fatal("cursor and composer hit area disagree")
+			}
+		}
+		check()
+		m.input.autocompleteOpen = true
+		m.input.autocompleteItems = filterCommands("/")
+		m.input.autocompleteIndex = len(m.input.autocompleteItems) - 1
+		m.updateLayout()
+		check()
+		if !strings.Contains(ansi.Strip(m.View().Content), "› /exit") {
+			t.Fatal("selected command is not visible")
+		}
+		m.openPermissionPicker()
+		check()
+		m.modals.close()
+		m.updateLayout()
+		check()
+	}
+}
+
 func TestAutocompleteFiltering(t *testing.T) {
 	items := filterCommands("/p")
 	if len(items) == 0 {

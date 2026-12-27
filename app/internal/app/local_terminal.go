@@ -19,7 +19,6 @@ import (
 	"github.com/afterlune/lune/app/internal/tui"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
-	"github.com/muesli/cancelreader"
 )
 
 func (w *webWorkspaces) projectFor(path string) (core.ProjectConfig, bool, error) {
@@ -98,8 +97,13 @@ func attachTerminal(path string, flags CLIFlags, notice string) error {
 		return err
 	}
 	defer term.Restore(os.Stdin.Fd(), state)
+	restoreOutput, err := prepareTerminalOutput(os.Stdout)
+	if err != nil {
+		return err
+	}
+	defer restoreOutput()
 	defer io.WriteString(os.Stdout, "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0m")
-	reader, err := cancelreader.NewReader(os.Stdin)
+	reader, err := newTerminalReader()
 	if err != nil {
 		return err
 	}
@@ -143,8 +147,8 @@ func attachTerminal(path string, flags CLIFlags, notice string) error {
 			}
 			return nil
 		}
-		// The service renders to a pipe and assumes the terminal driver
-		// maps LF to CRLF. MakeRaw disabled that mapping on the client.
+		// Bubble Tea expects LF to include a carriage return on Unix pipes.
+		// Its Windows renderer uses bare LF to move down in the same column.
 		if runtime.GOOS != "windows" && bytes.IndexByte(f.Data, '\n') >= 0 {
 			f.Data = bytes.ReplaceAll(f.Data, []byte("\n"), []byte("\r\n"))
 		}

@@ -39,12 +39,18 @@ func buildLuneExeForTest(t *testing.T) string {
 	return exePath
 }
 
-func startMockResponsesServer(t *testing.T) *httptest.Server {
+func startMockResponsesServer(t *testing.T, wantInput string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var reqBody map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&reqBody)
 		isStream, _ := reqBody["stream"].(bool)
+		if isStream {
+			input, err := json.Marshal(reqBody["input"])
+			if err != nil || !bytes.Contains(input, []byte(wantInput)) {
+				t.Error("console text did not reach the model intact")
+			}
+		}
 
 		replyText := "Verified `internal/tui/view.go:100` and `__init__.py` — rendering OK."
 		if !isStream {
@@ -159,7 +165,7 @@ func createMockWorkspaceWithServer(t *testing.T, serverURL string) string {
 
 func TestLuneExeOneShotStream(t *testing.T) {
 	exePath := buildLuneExeForTest(t)
-	srv := startMockResponsesServer(t)
+	srv := startMockResponsesServer(t, "Run one-shot verification")
 	defer srv.Close()
 	ws := createMockWorkspaceWithServer(t, srv.URL)
 
@@ -183,7 +189,7 @@ func TestLuneExeOneShotStream(t *testing.T) {
 
 func TestLuneExeCLIInteractive(t *testing.T) {
 	exePath := buildLuneExeForTest(t)
-	srv := startMockResponsesServer(t)
+	srv := startMockResponsesServer(t, "Hello from CLI")
 	defer srv.Close()
 	ws := createMockWorkspaceWithServer(t, srv.URL)
 
@@ -247,7 +253,8 @@ func waitForOutputSubstring(t *testing.T, out *safeBuffer, substr string, timeou
 
 func TestLuneExeTUIWithConPTY(t *testing.T) {
 	exePath := buildLuneExeForTest(t)
-	srv := startMockResponsesServer(t)
+	const typed, pasted = "abc中文测试", "粘贴𠀀🌙xyz"
+	srv := startMockResponsesServer(t, typed+pasted)
 	defer srv.Close()
 	ws := createMockWorkspaceWithServer(t, srv.URL)
 
@@ -259,6 +266,39 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 	_, waitForService := startTestLocalService(t, store, 2*time.Second)
 	defer waitForService()
 
+	runTUIConsole(t, exePath, ws, windows.Coord{X: 120, Y: 36}, func(inFile *os.File, output *safeBuffer, _ windows.Handle) {
+		// 1. Wait for the initial TUI prompt in the 120x36 ConPTY
+		waitForOutputSubstring(t, output, "›", 8*time.Second)
+
+		// 2. Open '?' keyboard shortcuts modal and close with Esc
+		_, _ = inFile.WriteString("?")
+		waitForOutputSubstring(t, output, "Keyboard Shortcuts", 5*time.Second)
+		_, _ = inFile.WriteString("\x1b")
+		time.Sleep(150 * time.Millisecond)
+
+		// 3. Run /status command in TUI (waits for the status table "Permissions:" row)
+		_, _ = inFile.WriteString("/status\r")
+		waitForOutputSubstring(t, output, "Permissions:", 5*time.Second)
+
+		// 4. Submit a real turn to the mock Responses SSE server and verify streamed markdown & inline code
+		_, _ = inFile.WriteString(typed)
+		_, _ = inFile.WriteString("\x1b[200~" + pasted + "\x1b[201~")
+		waitForOutputSubstring(t, output, "xyz", 5*time.Second)
+		_, _ = inFile.WriteString("\r")
+		waitForOutputSubstring(t, output, "internal/tui/view.go:100", 8*time.Second)
+		waitForOutputSubstring(t, output, "__init__.py", 5*time.Second)
+		waitForOutputSubstring(t, output, "rendering OK", 5*time.Second)
+
+		// Verify no UTF-8 replacement character corruption occurred anywhere in the ConPTY stream
+		if strings.ContainsRune(ansi.Strip(output.String()), '\ufffd') {
+			t.Errorf("detected UTF-8 replacement character (\\ufffd) in ConPTY TUI output")
+		}
+
+	})
+}
+
+func runTUIConsole(t *testing.T, exePath, ws string, size windows.Coord, interact func(*os.File, *safeBuffer, windows.Handle)) {
+	t.Helper()
 	// Create pipes for Windows PseudoConsole (ConPTY)
 	var ptyInRead, ptyInWrite windows.Handle
 	if err := windows.CreatePipe(&ptyInRead, &ptyInWrite, nil, 0); err != nil {
@@ -274,7 +314,6 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 	defer windows.CloseHandle(ptyOutWrite)
 
 	var hpc windows.Handle
-	size := windows.Coord{X: 120, Y: 36}
 	if err := windows.CreatePseudoConsole(size, ptyInRead, ptyOutWrite, 0, &hpc); err != nil {
 		windows.CloseHandle(ptyInWrite)
 		windows.CloseHandle(ptyOutRead)
@@ -349,31 +388,9 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 		}
 	}()
 
-	// 1. Wait for the initial TUI prompt in the 120x36 ConPTY
-	waitForOutputSubstring(t, &output, "›", 8*time.Second)
+	interact(inFile, &output, hpc)
 
-	// 2. Open '?' keyboard shortcuts modal and close with Esc
-	_, _ = inFile.WriteString("?")
-	waitForOutputSubstring(t, &output, "Keyboard Shortcuts", 5*time.Second)
-	_, _ = inFile.WriteString("\x1b")
-	time.Sleep(150 * time.Millisecond)
-
-	// 3. Run /status command in TUI (waits for the status table "Permissions:" row)
-	_, _ = inFile.WriteString("/status\r")
-	waitForOutputSubstring(t, &output, "Permissions:", 5*time.Second)
-
-	// 4. Submit a real turn to the mock Responses SSE server and verify streamed markdown & inline code
-	_, _ = inFile.WriteString("Check TUI rendering\r")
-	waitForOutputSubstring(t, &output, "internal/tui/view.go:100", 8*time.Second)
-	waitForOutputSubstring(t, &output, "__init__.py", 5*time.Second)
-	waitForOutputSubstring(t, &output, "rendering OK", 5*time.Second)
-
-	// Verify no UTF-8 replacement character corruption occurred anywhere in the ConPTY stream
-	if strings.ContainsRune(ansi.Strip(output.String()), '\ufffd') {
-		t.Errorf("detected UTF-8 replacement character (\\ufffd) in ConPTY TUI output")
-	}
-
-	// 5. Send Ctrl+C to exit TUI cleanly. If the mock turn is still
+	// Send Ctrl+C to exit TUI cleanly. If the mock turn is still
 	// finishing, the first Ctrl+C interrupts it instead of quitting; retry so
 	// the test is not sensitive to that race.
 	var waitRes uint32
