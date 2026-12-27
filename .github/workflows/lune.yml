@@ -26,7 +26,11 @@ jobs:
         run: go vet ./... ./app/...
       - if: runner.os == 'Windows'
         run: go vet -unsafeptr=false ./... ./app/...
-      - run: go test -trimpath -count=1 ./... ./app/...
+      - if: runner.os != 'Windows'
+        run: go test -trimpath -count=1 ./... ./app/...
+      - if: runner.os == 'Windows'
+        # Avoid overlapping several cold Go builds and AppContainer launches.
+        run: go test -p 2 -trimpath -count=1 ./... ./app/...
       - name: Race detector
         if: runner.os != 'Windows'
         run: go test -race -trimpath -count=1 ./... ./app/...
@@ -47,7 +51,9 @@ jobs:
           "$py" scripts/smoke-lune.py "$smoke_dir/lune$EXE_SUFFIX"
 
   interaction:
-    runs-on: ubuntu-24.04
+    # The isolation tests require unprivileged user namespaces. Keep the
+    # runner's security policy intact and test the actual sandbox up front.
+    runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -64,7 +70,8 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap tmux xvfb xauth x11-utils dbus-x11 at-spi2-core libgtk-3-0t64
+          sudo apt-get install -y bubblewrap tmux xvfb xauth x11-utils dbus-x11 at-spi2-core libgtk-3-0
+          bwrap --ro-bind / / --unshare-user --unshare-pid --unshare-net --die-with-parent /bin/true
       - name: Build the pinned companion from a cold module cache
         run: |
           export GOMODCACHE="$(mktemp -d)" GOWORK=off CGO_ENABLED=0

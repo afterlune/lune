@@ -153,7 +153,9 @@ func runFullAccessCommand(t *testing.T, workspace, helper, command string) Resul
 		t.Fatal(err)
 	}
 	ctx := WithPermissionMode(context.Background(), string(PermissionModeFullAccess))
-	return (CommandTool{Workspace: workspace, Executor: executor.SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, encoded)
+	// These integration probes start PowerShell and may compile the Go
+	// standard library with an empty build cache on Windows ARM runners.
+	return (CommandTool{Workspace: workspace, Timeout: 2 * time.Minute, Executor: executor.SandboxedCommandExecutor{HelperPath: helper}}).Run(ctx, encoded)
 }
 
 func tokenProbeValue(output string) string {

@@ -106,9 +106,13 @@ func TestResumeWorkspaceHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close(ctx)
+	canonicalDst, err := workspacefs.CanonicalPath(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
 	got, err := client.GetSession(ctx, saved.ID)
-	if err != nil || got.Title != "startup" || got.Workspace != dst || got.Settings.PermissionMode != "read-only" {
-		t.Fatal(got, err)
+	if err != nil || got.Title != "startup" || got.Workspace != canonicalDst || got.Settings.PermissionMode != "read-only" {
+		t.Fatalf("unexpected resumed session: title=%q workspace=%q want=%q mode=%q err=%v", got.Title, got.Workspace, canonicalDst, got.Settings.PermissionMode, err)
 	}
 	client, err = newCore(src)
 	if err != nil {

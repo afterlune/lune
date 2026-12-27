@@ -88,7 +88,8 @@ func TestAppContainerRestoresPathACLsAfterChildOutcomes(t *testing.T) {
 		{name: "cancelled", command: "Start-Sleep -Seconds 30", cancel: true, wantErr: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			// Allow for a cold PowerShell startup on hosted Windows runners.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			request := publictool.CommandRequest{
 				Command: scenario.command, Workspace: workspace,
@@ -105,6 +106,9 @@ func TestAppContainerRestoresPathACLsAfterChildOutcomes(t *testing.T) {
 				cancel()
 			}
 			err := <-result
+			if errors.Is(err, context.DeadlineExceeded) {
+				t.Fatal("sandbox command timed out before ACL verification")
+			}
 			if scenario.wantErr && err == nil {
 				t.Fatal("sandbox command succeeded; want a child error")
 			}
