@@ -449,8 +449,29 @@ test('draft snapshot, duplicate delivery and sequence gaps converge by stream id
   assert.equal(s.getSnapshot().text, '')
 })
 
-import { buildTimeline, projectTimeline, timelineMessages } from '../src/renderer/harness-types.ts'
+import { buildTimeline, projectTimeline, timelineMessages, toolFailed } from '../src/renderer/harness-types.ts'
 import { loadSessionView, SessionSubscription } from '../src/renderer/session-subscription.ts'
+
+test('live and replayed command failures agree even when transport succeeded', () => {
+  for (const [status, exit, failed] of [
+    ['succeeded', 0, false], ['running', undefined, false], ['failed', undefined, true],
+    ['timed_out', undefined, true], ['interrupted', undefined, true], ['cancelled', undefined, true],
+    [undefined, 7, true],
+  ]) {
+    assert.equal(toolFailed({ kind: 'tool_finished', commandStatus: status, commandExitCode: exit }), failed)
+    const output = JSON.stringify({ command: { status, exit_code: exit }, output: 'ok' })
+    const [round] = buildTimeline([
+      { id: 'a', item: { type: 'function_call', call_id: 'same', name: 'command' } },
+      { id: 'b', callEntryId: 'a', item: { type: 'function_call_output', call_id: 'same', output } },
+      { id: 'c', item: { type: 'function_call', call_id: 'same', name: 'read_file' } },
+      { id: 'd', callEntryId: 'c', item: { type: 'function_call_output', call_id: 'same', output } },
+    ])
+    assert.equal(Boolean(round.calls[0].failed), failed)
+    assert.equal(round.calls[0].exitCode, exit)
+    assert.equal(round.calls[1].failed, undefined)
+  }
+  assert.equal(toolFailed({ kind: 'tool_finished', tool: { canceled: true } }), true)
+})
 
 function fakeSession(load, onEvent) {
   const ids = [], statuses = [], events = [], views = [], removed = []

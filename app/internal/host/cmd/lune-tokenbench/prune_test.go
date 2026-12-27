@@ -93,3 +93,58 @@ func TestOldTextCompactorFallsBackWithoutMutation(t *testing.T) {
 		})
 	}
 }
+
+func TestRevisedFeeNeedsCurrentEvidence(t *testing.T) {
+	var task scenario
+	for _, candidate := range longScenarios() {
+		if candidate.ID == "rate-revision" {
+			task = candidate
+			break
+		}
+	}
+	if !task.Restart {
+		t.Fatal("rate revision must include a restart")
+	}
+	var history model.ResponseInput
+	if err := json.Unmarshal(task.History, &history); err != nil {
+		t.Fatal(err)
+	}
+	current := model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(task.Turns[0].Task)}
+	history.Items = append(history.Items, current)
+	req := model.ModelRequest{Model: "offline", Input: &history}
+	result, err := (trialCompactor{prune: true}).Compact(t.Context(), core.ContextCompactionRequest{
+		Request: req, Reason: "threshold", ContextWindow: pressureWindow, ReserveOutputTokens: pressureReserve, Ratio: pressureThreshold,
+		Summarize: func(context.Context, model.ModelRequest) (string, error) {
+			t.Fatal("expected clipping")
+			return "", nil
+		},
+	})
+	if err != nil || result.Mode != "prune" {
+		t.Fatal("fixture did not trigger pruning", err)
+	}
+	replay := scenarioReplay{scenario: task}
+	replay.begin(0)
+	req.Input = model.NewResponseInputItems(result.Items...)
+	first, err := replay.CreateResponse(t.Context(), req, model.ModelProfile{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, ok := first.Output[0].(model.OutputFunctionCall)
+	if !ok || read.Name != "read_file" || !strings.Contains(read.Arguments, "audit-2.log") {
+		t.Fatal("changed files without consulting the latest audit")
+	}
+	call := model.InputFunctionCall{Name: read.Name, Arguments: read.Arguments, CallID: read.CallID}
+	req.Input.Items = append(req.Input.Items, call, model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText("The flat fee is 12 cents.")})
+	if _, err := replay.CreateResponse(t.Context(), req, model.ModelProfile{}); err == nil {
+		t.Fatal("stale fee accepted")
+	}
+	req.Input.Items[len(req.Input.Items)-1] = model.InputFunctionCallOutput{CallID: call.CallID, Output: model.NewToolOutputText(revisedFee)}
+	if _, err := replay.CreateResponse(t.Context(), req, model.ModelProfile{}); err != nil {
+		t.Fatal(err)
+	}
+	replay.begin(0)
+	req.Input = model.NewResponseInputItems(model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("old")}, model.InputFunctionCallOutput{CallID: "old", Output: model.NewToolOutputText(task.Turns[0].Task)})
+	if _, err := replay.CreateResponse(t.Context(), req, model.ModelProfile{}); err == nil {
+		t.Fatal("tool output impersonated the latest instruction")
+	}
+}

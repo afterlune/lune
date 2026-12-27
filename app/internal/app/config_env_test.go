@@ -157,7 +157,7 @@ func TestInvalidTypedConfigFailsBeforeSecretMigration(t *testing.T) {
 	}
 	store := &observedProviderKeyring{testProviderKeyring: testProviderKeyring{available: true}}
 	var diagnostics strings.Builder
-	if _, err := prepareValidatedUserConfigWithKeyring(path, document, store, &diagnostics); err == nil || !strings.Contains(err.Error(), "maxParallelAgents") {
+	if _, err := fileProject(path, document, store, &diagnostics, false); err == nil || !strings.Contains(err.Error(), "maxParallelAgents") {
 		t.Fatalf("invalid runtime configuration was accepted: %v", err)
 	}
 	if store.calls != 0 || diagnostics.Len() != 0 {
@@ -180,14 +180,18 @@ func TestEnvironmentConfigMixesWithExistingKeyringAndPlaintextProviders(t *testi
 	t.Setenv(variable, "environment-secret")
 	document := []byte(`{"models":{"providers":{
 		"environment":{"protocol":"responses","apiKeyEnv":"` + variable + `"},
-		"existing":{"protocol":"responses","apiKeyKeyringRef":"existing-ref"},
-		"plaintext":{"protocol":"responses","apiKey":"plain-secret"}
+		"existing":{"protocol":"responses","baseURL":"https://existing.invalid","apiKeyKeyringRef":"existing-ref"},
+		"plaintext":{"protocol":"responses","baseURL":"https://plain.invalid","apiKey":"plain-secret"}
 	}}}`)
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, document, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := &testProviderKeyring{available: true, secrets: map[string][]byte{"existing-ref": []byte("keyring-secret")}}
+	existing, err := json.Marshal(providerSecret{Origin: "https://existing.invalid:443", Key: "keyring-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &testProviderKeyring{available: true, secrets: map[string][]byte{"existing-ref": existing}}
 	prepared, warning, err := prepareConfigWithCapturedWarning(t, path, document, store)
 	if err != nil || warning != "" {
 		t.Fatalf("prepare mixed sources: %v, warning=%q", err, warning)

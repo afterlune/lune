@@ -30,7 +30,6 @@ import (
 	"github.com/afterlune/lune/app/internal/ptyterm"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/slashcmd"
-	"github.com/afterlune/lune/app/internal/toolchains"
 )
 
 var errWebConfigRequired = errors.New("configure a model provider and default model in Settings before opening a workspace")
@@ -243,14 +242,9 @@ func (s *webWorkspaces) openLockedWithProject(path string, touch bool, override 
 		return webWorkspace{}, nil, lstatErr
 	}
 
-	var toolchainRoots []string
-	if stored, found, tcErr := s.store.LoadWorkspaceCommandToolchainPaths(canonical); tcErr == nil && found {
-		toolchainRoots = toolchains.AvailablePaths(stored)
-	} else {
-		toolchainRoots = toolchains.AutoDetectRoots()
-		if len(toolchainRoots) > 0 {
-			_ = s.store.SaveWorkspaceCommandToolchainPaths(canonical, toolchainRoots)
-		}
+	toolchainRoots, err := workspaceToolchainRoots(s.store, canonical)
+	if err != nil {
+		return webWorkspace{}, nil, err
 	}
 
 	helperPath := findSandboxHelper()

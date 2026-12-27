@@ -81,16 +81,12 @@ func (c *connection) startTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	if params.SourceSessionID == "" {
 		return nil, &rpcError{Code: -32602, Message: "sourceSessionId is required"}
 	}
-	source, err := c.server.core.GetSession(c.ctx, params.SourceSessionID)
-	if err != nil {
-		return nil, applicationError(err)
-	}
-	evidence, encoded, err := c.collectTaskDiagnosis(params.SourceSessionID, params.SourceExecutionID, source)
+	source, encoded, err := c.collectTaskDiagnosis(params.SourceSessionID, params.SourceExecutionID)
 	if err != nil {
 		return nil, applicationError(err)
 	}
 	digest := sha256.Sum256(encoded)
-	prompt := taskDiagnosisPrompt(encoded, evidence.SourceSessionID, evidence.SourceExecutionID)
+	prompt := taskDiagnosisPrompt(encoded, source.ID, params.SourceExecutionID)
 	metadata := core.AnalysisMetadata{
 		Kind: "diagnosis", SourceSessionID: source.ID, SourceExecutionID: params.SourceExecutionID,
 		EvidenceDigest: fmt.Sprintf("%x", digest),
@@ -130,14 +126,10 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	source, sourceErr := c.server.core.GetSession(c.ctx, metadata.SourceSessionID)
+	source, currentEvidence, sourceErr := c.collectTaskDiagnosis(metadata.SourceSessionID, metadata.SourceExecutionID)
 	sourceAvailable := sourceErr == nil
 	currentDigest := ""
 	if sourceAvailable {
-		_, currentEvidence, evidenceErr := c.collectTaskDiagnosis(metadata.SourceSessionID, metadata.SourceExecutionID, source)
-		if evidenceErr != nil {
-			return nil, applicationError(evidenceErr)
-		}
 		digest := sha256.Sum256(currentEvidence)
 		currentDigest = fmt.Sprintf("%x", digest)
 	} else if !errors.Is(sourceErr, core.ErrSessionNotFound) {
@@ -172,40 +164,38 @@ func (c *connection) getTaskDiagnosis(raw json.RawMessage) (any, *rpcError) {
 	}, nil
 }
 
-func (c *connection) collectTaskDiagnosis(sessionID, executionID string, source core.Session) (diagnosisEvidence, []byte, error) {
-	history, err := source.PortableTranscript()
-	if err != nil {
-		return diagnosisEvidence{}, nil, err
-	}
+func (c *connection) collectTaskDiagnosis(sessionID, executionID string) (core.Session, []byte, error) {
 	runtime, err := c.server.core.OpenSessionRuntimeReadOnly(c.ctx, sessionID)
 	if err != nil {
-		return diagnosisEvidence{}, nil, err
+		return core.Session{}, nil, err
 	}
 	defer runtime.Close(context.Background())
-	state, err := runtime.State(c.ctx)
+	// Use the same store revision for the transcript, task and pending
+	// decisions. Never attach a later event to that snapshot.
+	view, err := runtime.View(c.ctx)
 	if err != nil {
-		return diagnosisEvidence{}, nil, err
+		return core.Session{}, nil, err
 	}
-	pending, err := runtime.PendingRequests(c.ctx)
+	history, err := view.Session.PortableTranscript()
 	if err != nil {
-		return diagnosisEvidence{}, nil, err
+		return core.Session{}, nil, err
 	}
 	const eventWindow = 200
 	events, err := runtime.RecentRuntimeEvents(c.ctx, eventWindow)
 	if err != nil {
-		return diagnosisEvidence{}, nil, err
+		return core.Session{}, nil, err
 	}
 	var commands []core.CommandInfo
 	if c.server.commands != nil {
 		commands, err = c.server.commands.ListCommands(c.ctx, sessionID)
 		if err != nil {
-			return diagnosisEvidence{}, nil, err
+			return core.Session{}, nil, err
 		}
 	}
 
 	filteredEvents := make([]diagnosisEvent, 0, len(events))
 	for _, event := range events {
-		if executionID != "" && event.ExecutionID != executionID {
+		if event.Cursor > view.Cursor || executionID != "" && event.ExecutionID != executionID {
 			continue
 		}
 		switch event.Kind {
@@ -272,14 +262,14 @@ func (c *connection) collectTaskDiagnosis(sessionID, executionID string, source 
 		conversation = conversation[len(conversation)-12:]
 	}
 	evidence := diagnosisEvidence{
-		SourceSessionID: sessionID, SourceExecutionID: executionID, Runtime: state, Pending: pending,
+		SourceSessionID: sessionID, SourceExecutionID: executionID, Runtime: view.State, Pending: view.Pending,
 		RecentEvents: filteredEvents, CommandLogs: logs, Conversation: conversation,
 	}
 	if executionID != "" && len(filteredEvents) == 0 {
 		evidence.Omitted = fmt.Sprintf("No diagnostic events for the selected execution were found in the most recent %d session events.", eventWindow)
 	}
 	encoded, err := json.Marshal(evidence)
-	return evidence, encoded, err
+	return view.Session, encoded, err
 }
 
 func taskDiagnosisPrompt(evidence []byte, sessionID, executionID string) string {

@@ -31,13 +31,10 @@ func TestWindowsFullAccessPreservesCallerToken(t *testing.T) {
 	quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
 	command := fmt.Sprintf(`$env:%s = '1'; & %s '-test.run' '^TestWindowsFullAccessTokenProbe$'`, tokenProbeEnvironment, quote(testExecutable))
 	result := runFullAccessCommand(t, workspace, help, command)
-	if result.Err != nil {
-		t.Fatalf("full-access command failed: %v\n%s", result.Err, result.Output)
-	}
-	got := tokenProbeValue(result.Output)
+	got := tokenProbeValue(successfulCommandText(t, result))
 	want := currentTokenFingerprint(t)
 	if got == "" || got != want {
-		t.Fatalf("full-access token changed:\n got: %s\nwant: %s\noutput:\n%s", got, want, result.Output)
+		t.Fatal("full-access token probe missing or caller identity changed")
 	}
 }
 
@@ -90,12 +87,10 @@ func TestCommandTempFiles(t *testing.T) {
 		`New-Item -ItemType Directory -Force -Path $env:GOCACHE,$env:GOTMPDIR | Out-Null; `+
 		`& %s test ./...; exit $LASTEXITCODE`, quote(goExecutable), quote(goExecutable))
 	result := runFullAccessCommand(t, workspace, sandboxHelperForTest(t), command)
-	if result.Err != nil {
-		t.Fatalf("full-access command failed: %v\n%s", result.Err, result.Output)
-	}
+	output := successfulCommandText(t, result)
 	for _, expected := range []string{"cmd-ok", "compile version", "ok  \tfull-access-test"} {
-		if !strings.Contains(result.Output, expected) {
-			t.Fatalf("command output does not contain %q:\n%s", expected, result.Output)
+		if !strings.Contains(output, expected) {
+			t.Fatalf("command output does not contain %q", expected)
 		}
 	}
 }

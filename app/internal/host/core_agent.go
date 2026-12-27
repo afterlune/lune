@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/afterlune/lune/app/internal/host/internal/agentloop"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
@@ -98,7 +99,11 @@ func (c *Core) newTurnContext(setup *taskRunSetup, taskState TaskState) (*turnCo
 				Turns: event.Turns, Err: errorString(event.Error),
 			}
 			if event.Stage == "failed" {
-				details.FailureReason = publicmodel.CompactionFailureReason(event.Error)
+				if errors.Is(event.Error, modelruntime.ErrTokenBudgetExceeded) {
+					details.FailureReason = modelruntime.ErrTokenBudgetExceeded.Error()
+				} else {
+					details.FailureReason = publicmodel.CompactionFailureReason(event.Error)
+				}
 			}
 			c.emitWithContext(context.Background(), Event{Kind: EventContextCompaction, TaskID: taskState.TaskID, ExecutionID: taskState.ExecutionID, SessionID: taskState.SessionID,
 				Provider: profile.Provider, ModelProfile: profileID, Model: taskState.Model, Err: errorString(event.Error), Compaction: details})

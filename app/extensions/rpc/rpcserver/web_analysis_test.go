@@ -16,6 +16,7 @@ import (
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/ext"
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
 )
 
@@ -438,9 +439,22 @@ func TestTurnReplaceHistoryIsAtomicAndIdempotent(t *testing.T) {
 	}
 }
 
+type diagnosisTestStore struct {
+	*memory.SessionStore
+	afterView func()
+}
+
+func (s *diagnosisTestStore) ReadView(ctx context.Context, id, workspace, runID string, query storage.ViewQuery) (storage.ViewData, error) {
+	v, err := s.SessionStore.ReadView(ctx, id, workspace, runID, query)
+	if err == nil && s.afterView != nil {
+		s.afterView()
+	}
+	return v, err
+}
+
 func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 	ctx := t.Context()
-	store := memory.NewSessionStore()
+	store := &diagnosisTestStore{SessionStore: memory.NewSessionStore()}
 	defer store.Close()
 	cfg := workspaceFixtureConfig(&scriptedRPCProvider{})
 	cfg.Workspace, cfg.SessionStore = t.TempDir(), store
@@ -467,28 +481,49 @@ func TestDiagnosisEventWindowAndFromNow(t *testing.T) {
 		}
 		return cursor
 	}
+	collect := func(t *testing.T, id string) (diagnosisEvidence, []byte) {
+		t.Helper()
+		source, encoded, err := c.collectTaskDiagnosis(saved.ID, id)
+		var ev diagnosisEvidence
+		if err != nil || source.ID != saved.ID || json.Unmarshal(encoded, &ev) != nil {
+			t.Fatal("invalid diagnosis snapshot", err)
+		}
+		return ev, encoded
+	}
 	first := appendEvent(saved.ID, `{"kind":"task_finished","executionId":"target"}`)
 	for range 200 {
 		appendEvent("other", `{"kind":"task_started"}`)
 	}
 	appendEvent(saved.ID, `{"kind":"task_started","executionId":"newer"}`)
 	t.Run("interleaved", func(t *testing.T) {
-		ev, _, err := c.collectTaskDiagnosis(saved.ID, "target", saved)
-		if err != nil || len(ev.RecentEvents) != 1 || ev.RecentEvents[0].Cursor != first || ev.Omitted != "" {
-			t.Fatalf("wanted the target event, got %d events: %v", len(ev.RecentEvents), err)
+		ev, _ := collect(t, "target")
+		if len(ev.RecentEvents) != 1 || ev.RecentEvents[0].Cursor != first || ev.Omitted != "" {
+			t.Fatalf("wanted the target event, got %d events", len(ev.RecentEvents))
 		}
 	})
 	for range 199 {
 		appendEvent(saved.ID, `{"kind":"usage","executionId":"newer"}`)
 	}
 	t.Run("outside window", func(t *testing.T) {
-		ev, encoded, err := c.collectTaskDiagnosis(saved.ID, "target", saved)
-		if err != nil || len(ev.RecentEvents) != 0 || !strings.Contains(ev.Omitted, "200") || !strings.Contains(string(encoded), `"omitted"`) {
-			t.Fatalf("missing evidence window disclosure: %v", err)
+		ev, encoded := collect(t, "target")
+		if len(ev.RecentEvents) != 0 || !strings.Contains(ev.Omitted, "200") || !strings.Contains(string(encoded), `"omitted"`) {
+			t.Fatal("missing evidence window disclosure")
 		}
-		ev, _, err = c.collectTaskDiagnosis(saved.ID, "", saved)
-		if err != nil || ev.Omitted != "" || len(ev.RecentEvents) != 1 {
-			t.Fatalf("wrong unfiltered evidence: %v", err)
+		ev, _ = collect(t, "")
+		if ev.Omitted != "" || len(ev.RecentEvents) != 1 {
+			t.Fatal("wrong unfiltered evidence")
+		}
+	})
+	t.Run("snapshot excludes later events", func(t *testing.T) {
+		reads := 0
+		store.afterView = func() {
+			reads++
+			appendEvent(saved.ID, `{"kind":"task_finished","executionId":"late"}`)
+		}
+		defer func() { store.afterView = nil }()
+		ev, _ := collect(t, "late")
+		if reads != 1 || len(ev.RecentEvents) != 0 {
+			t.Fatalf("mixed revisions: views=%d events=%d", reads, len(ev.RecentEvents))
 		}
 	})
 	t.Run("from now skips old payloads", func(t *testing.T) {

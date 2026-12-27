@@ -17,19 +17,46 @@ func main() {
 
 func runCLI(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: lune-tokenbench run|compare|cache [options]")
+		return errors.New("usage: lune-tokenbench run|compare|cache|fixtures|check [options]")
 	}
 	switch args[0] {
+	case "chatgpt-stdio":
+		if len(args) != 1 {
+			return errors.New("chatgpt-stdio accepts no arguments")
+		}
+		return serveChatGPT(os.Stdin, os.Stdout)
+	case "fixtures":
+		if len(args) != 1 {
+			return errors.New("fixtures writes the portable tasks without solutions to stdout")
+		}
+		return exportFixtures(os.Stdout)
+	case "check":
+		flags := flag.NewFlagSet("check", flag.ContinueOnError)
+		id := flags.String("id", "", "fixture ID from fixtures")
+		workspace := flags.String("workspace", "", "directory containing the submission")
+		turn := flags.Int("turn", 1, "one-based turn number for staged projects")
+		helper := flags.String("sandbox-helper", "", "Linux sandbox helper for staged projects")
+		if err := flags.Parse(args[1:]); err != nil {
+			return err
+		}
+		if flags.NArg() != 0 || *workspace == "" || *id == "" || *turn < 1 {
+			return errors.New("usage: lune-tokenbench check --id ID --workspace DIR [--turn N --sandbox-helper PATH] (pipe an exact-answer task's response on stdin)")
+		}
+		return checkFixture(*id, *workspace, *turn, *helper, os.Stdin, os.Stdout)
 	case "run":
 		flags := flag.NewFlagSet("run", flag.ContinueOnError)
-		suite := flags.String("suite", "files", "files or long (six isolated Linux CLI projects)")
+		suite := flags.String("suite", "files", "files, projects (30 portable file tasks), or long (six isolated Linux CLI projects)")
 		helper := flags.String("sandbox-helper", "", "path to the matching lune-sandbox helper for long tasks")
 		paired := flags.Bool("paired", false, "run both long-task strategies in alternating order (twice as many runs); writes --out and a sibling .candidate.json")
 		resume := flags.Bool("resume", false, "continue matching long reports without repeating started runs")
 		live := flags.Bool("live", false, "use configured model services (may incur charges; 100000 tokens and 10 minutes per task); default runs offline file tasks")
-		configPath := flags.String("config", "", "path to the project config.json")
+		configPath := flags.String("config", "", "explicit benchmark config.json for live API-key runs")
+		scenarioID := flags.String("scenario", "", "only run this built-in long scenario (diagnosis only)")
+		auth := flags.String("auth", "", "chatgpt uses the native host login for a selected long scenario or the full paired suite")
+		oauthHelper := flags.String("oauth-helper", "", "absolute path of the native lune-tokenbench executable for --auth chatgpt")
+		pruneFirst := flags.Bool("prune-first", false, "begin a selected paired scenario with pruning")
 		casesPath := flags.String("cases", "", "synthetic JSON case file (defaults to the built-in cases)")
-		profile := flags.String("profile", "", "model profile to evaluate; defaults to config defaultModel")
+		profile := flags.String("profile", "", "model profile to evaluate; defaults to models.defaultProfile")
 		outputPath := flags.String("out", "tokenbench-report.json", "report output path")
 		repeat := flags.Int("repeat", 1, "runs per case")
 		if err := flags.Parse(args[1:]); err != nil {
@@ -44,28 +71,38 @@ func runCLI(args []string) error {
 		if !*live && (*configPath != "" || *profile != "" || *casesPath != "") {
 			return errors.New("custom cases, profiles and model configs require --live")
 		}
+		if *auth != "" || *oauthHelper != "" {
+			if *auth != "chatgpt" || *oauthHelper == "" || !*live || *suite != "long" || (*scenarioID == "" && !*paired) || *configPath != "" || *profile != "" {
+				return errors.New("ChatGPT requires --live --suite long --auth chatgpt --oauth-helper PATH with --scenario ID or --paired and without --config or --profile")
+			}
+		} else if *live && *configPath == "" {
+			return errors.New("--live requires an explicit --config path")
+		}
+		if *scenarioID != "" && *suite != "long" || *pruneFirst && (!*paired || *scenarioID == "") {
+			return errors.New("--scenario requires long tasks and --prune-first requires a selected paired task")
+		}
 		if *suite == "long" {
-			if *casesPath != "" || *live && *configPath == "" {
-				return errors.New("long tasks use built-in projects and require an explicit --config when live")
+			if *casesPath != "" {
+				return errors.New("long tasks use built-in projects")
 			}
 			ctx := context.Background()
-			runner, err := newLongSuite(ctx, *live, *configPath, *profile, *helper, *repeat)
+			runner, err := newLongSuite(ctx, longOptions{live: *live, config: *configPath, profile: *profile, helper: *helper, repeat: *repeat,
+				scenario: *scenarioID, oauthHelper: *oauthHelper, paired: *paired, pruneFirst: *pruneFirst})
 			if err != nil {
 				return err
 			}
-			runner.report.Paired = *paired
 			return runner.execute(ctx, *outputPath, *resume)
 		}
-		if *suite != "files" || *helper != "" || *resume || *paired {
-			return errors.New("expected --suite files or --suite long; --paired, --resume and --sandbox-helper are for long tasks")
+		if (*suite != "files" && *suite != "projects") || *helper != "" || *resume || *paired {
+			return errors.New("expected --suite files, projects or long; --paired, --resume and --sandbox-helper are for long tasks")
 		}
-		if !*live {
-			return runOffline(*outputPath, *repeat)
+		if *suite == "projects" && *casesPath != "" {
+			return errors.New("project tasks use the shared fixtures")
 		}
-		if *configPath == "" {
-			*configPath = "config.json"
+		if !*live && *suite == "files" {
+			return runOffline(*outputPath, *repeat, nil)
 		}
-		return runBenchmark(*configPath, *casesPath, *profile, *outputPath, *repeat)
+		return runBenchmark(*suite, *configPath, *casesPath, *profile, *outputPath, *repeat, nil)
 	case "cache":
 		flags := flag.NewFlagSet("cache", flag.ContinueOnError)
 		flags.Usage = func() {
@@ -100,6 +137,6 @@ func runCLI(args []string) error {
 		}
 		return compareReports(*baselinePath, *candidatePath, os.Stdout)
 	default:
-		return fmt.Errorf("unknown command %q; use run, compare or cache", args[0])
+		return fmt.Errorf("unknown command %q; use run, compare, cache, fixtures or check", args[0])
 	}
 }

@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/afterlune/lune/app/adapters/storage/sqlite/session"
+	"github.com/afterlune/lune/app/internal/host/internal/tool"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/storage/memory"
+	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
 func TestSessionRuntimeEventLogStoresSafeProjectionAndReplays(t *testing.T) {
@@ -191,5 +193,77 @@ func TestRecentRuntimeEventsBySession(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCommandOutcomeSurvivesEventProjection(t *testing.T) {
+	client := newProgrammaticCore(t, &scriptedHostProvider{})
+	ctx := t.Context()
+	saved, err := client.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := client.OpenSessionRuntimeReadOnly(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	exit := 7
+	for _, tc := range []struct {
+		status CommandStatus
+		code   *int
+		failed bool
+	}{
+		{CommandFailed, &exit, true}, {CommandInterrupted, nil, true}, {CommandCancelled, nil, true}, {CommandTimedOut, nil, true}, {CommandSucceeded, nil, false}, {CommandRunning, nil, false},
+	} {
+		details := publictool.ExecutionDetails{Command: &publictool.CommandOutput{Command: publictool.CommandInfo{Status: tc.status, ExitCode: tc.code}, Output: "private"}}
+		client.onToolEvent(tool.ToolEvent{Context: ctx, ExecutionID: "step", SessionID: saved.ID, Name: "command", AgentID: "child", Details: &details})
+		events, err := rt.RecentRuntimeEvents(ctx, 1)
+		if err != nil || len(events) != 1 {
+			t.Fatal("missing event", err)
+		}
+		ev := events[0]
+		if ev.AgentID != "child" || ev.CommandStatus != tc.status || ev.ToolFailed() != tc.failed || ev.Tool.Details != nil || (tc.code != nil && (ev.CommandExitCode == nil || *ev.CommandExitCode != exit)) {
+			t.Fatal("incorrect command projection", tc.status)
+		}
+	}
+}
+
+func TestRecoveredCommandRetainsExitEvidence(t *testing.T) {
+	c := newProgrammaticCore(t, &scriptedHostProvider{})
+	ctx := t.Context()
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntimeReadOnly(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	raw, err := encodeToolCallOutput(publicmodel.InputFunctionCallOutput{CallID: "call", Output: publicmodel.NewToolOutputText(`{"command":{"status":"failed","exit_code":17},"output":"private"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{storage.ToolInvocationCompleted, storage.ToolInvocationResolved, storage.ToolInvocationSkipped} {
+		row := storage.ToolInvocation{SessionID: saved.ID, Name: "command", Status: status, CallID: "call", InvocationID: "inv", Output: raw}
+		if _, err := c.replayToolCall(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		events, err := rt.RecentRuntimeEvents(ctx, 1)
+		if err != nil || len(events) != 1 {
+			t.Fatal("missing recovered event", err)
+		}
+		event := events[0]
+		if !event.Tool.Recovered || event.Tool.Details != nil {
+			t.Fatal("missing recovery marker or leaked private data")
+		}
+		if status == storage.ToolInvocationCompleted {
+			if !event.ToolFailed() || event.CommandExitCode == nil || *event.CommandExitCode != 17 {
+				t.Fatal("lost failed exit on receipt replay")
+			}
+		} else if event.CommandStatus != "" || event.CommandExitCode != nil {
+			t.Fatal("manual resolution reported a process exit")
+		}
 	}
 }

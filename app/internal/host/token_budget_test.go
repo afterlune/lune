@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -59,6 +60,88 @@ func (p *executionBudgetProvider) CreateResponse(_ context.Context, request publ
 
 func (p *executionBudgetProvider) StreamResponse(ctx context.Context, request publicmodel.ModelRequest, profile publicmodel.ModelProfile, _ func(publicmodel.ModelStreamEvent) error) (*publicmodel.ModelResponse, error) {
 	return p.CreateResponse(ctx, request, profile)
+}
+
+func TestCompactionBudgetPauseSurvivesRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{
+		hostTextResponse("prior work"), hostTextResponse("continued"),
+	}}
+	config := runtimeTestConfig(t.TempDir(), t.TempDir(), provider)
+	config.ModelRetryPolicy = &scriptedRetryPolicy{decide: func(ModelRetryInput) ModelRetryDecision {
+		t.Error("local budget denial sent to the provider retry policy")
+		return ModelRetryDecision{Action: ModelRetryFail}
+	}}
+	open := func() *Core {
+		t.Helper()
+		c, err := newTestCore(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close(context.Background()) })
+		return c
+	}
+	client := open()
+	history := publicmodel.NewResponseInputItems(
+		publicmodel.InputMessage{Role: publicmodel.RoleUser, Content: publicmodel.NewMessageText("prior task")},
+		publicmodel.InputMessage{Role: publicmodel.RoleAssistant, Content: publicmodel.NewMessageText(strings.Repeat("prior result ", 1100))},
+	)
+	session, err := client.CreateSession(ctx, mustJSON(t, history))
+	if err != nil {
+		t.Fatal(err)
+	}
+	window, reserve := int64(8192), int64(1024)
+	if err := client.SetSessionSettings(ctx, session.ID, SessionSettings{ContextWindow: &window, ReserveOutputTokens: &reserve, AutoCompact: boolPointer(true), AutoCompactThreshold: float64Pointer(0.4)}); err != nil {
+		t.Fatal(err)
+	}
+	input, err := NewTaskInput("finish the pending request")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := subscribeTestEvents(t, client, session.ID)
+	paused, err := client.RunTask(ctx, TaskRequest{SessionID: session.ID, Input: input, Execution: ExecutionOptions{TokenBudget: 1}})
+	if !errors.Is(err, ErrTaskPaused) || paused.Status != TaskPaused || paused.BudgetReason != BudgetMaxTokens || paused.ExecutionID == "" {
+		t.Fatalf("unfunded summary: status=%s budget=%s error=%v", paused.Status, paused.BudgetReason, err)
+	}
+	for {
+		select {
+		case e, ok := <-events:
+			if !ok || e.Kind == EventTaskFinished {
+				t.Fatal("missing budget denial event")
+			}
+			if e.Kind != EventContextCompaction || e.Compaction == nil || e.Compaction.Stage != "failed" {
+				continue
+			}
+			if e.Compaction.FailureReason != modelruntime.ErrTokenBudgetExceeded.Error() {
+				t.Fatal("budget denial lost in compaction event")
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		break
+	}
+	if err := client.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client = open()
+	still, err := client.ResumeTask(ctx, session.ID, ExecutionOptions{TokenBudget: 1})
+	if !errors.Is(err, ErrTaskPaused) || still.ExecutionID != paused.ExecutionID || still.BudgetReason != BudgetMaxTokens || provider.requests != 0 {
+		t.Fatal("unfunded recovery lost the pending execution or dispatched the summary")
+	}
+	done, err := client.ResumeTask(ctx, session.ID, ExecutionOptions{TokenBudget: 30000})
+	if err != nil || done.Status != TaskCompleted || done.ExecutionID != paused.ExecutionID {
+		t.Fatalf("funded recovery: status=%s error=%v", done.Status, err)
+	}
+	provider.mu.Lock()
+	defer provider.mu.Unlock()
+	if provider.requests != 2 || !strings.Contains(string(mustJSON(t, provider.seenRequests[0].Input)), "prior result") {
+		t.Fatalf("expected one summary of the preserved history and one main request, got %d requests", provider.requests)
+	}
+	main := string(mustJSON(t, provider.seenRequests[1].Input))
+	if !strings.Contains(main, "prior work") || strings.Count(main, "finish the pending request") != 1 {
+		t.Fatal("lost the summary or duplicated the pending instruction")
+	}
 }
 
 func TestExecutionTokenBudgetPersistsAcrossPauseAndRecovery(t *testing.T) {

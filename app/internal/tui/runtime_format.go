@@ -152,7 +152,7 @@ func isCommandToolName(toolName string) bool {
 
 func isCommandControlToolName(toolName string) bool {
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "command_status", "command_stop":
+	case "command_status", "command_stop", "command_input":
 		return true
 	default:
 		return false

@@ -199,17 +199,22 @@ func TestWorkspaceRootRebindDefersCloseUntilLeaseRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(workspace, workspace+"-old"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(workspace, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	next, err := openWorkspaceRoot(workspace)
+	defer release()
+	// An open directory handle can prevent renames on Windows. Bind a
+	// distinct root so this test exercises the lease independent of rename.
+	next, err := openWorkspaceRoot(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	identity.swapRoot(next)
+	current, releaseCurrent, err := identity.acquireRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseCurrent()
+	if current != next || acquired != oldRoot {
+		t.Fatal("rebind changed an existing lease or failed to publish the new root")
+	}
 	if _, err := acquired.Stat("."); err != nil {
 		t.Fatalf("old root closed while leased: %v", err)
 	}

@@ -87,21 +87,11 @@ func (manager *Manager) connectServer(ctx context.Context, name string, force bo
 		}
 	})
 	if err := manager.initializeServer(ctx, name, instance); err != nil {
-		if stdio, ok := client.(*stdioTransport); ok {
-			if stderrText := stdio.RecentStderr(); stderrText != "" {
-				manager.logger.Warn("MCP stdio initialize failed", "server", name, "stderr", stderrText, "error", err)
-			}
-		}
 		_ = client.Close()
 		return err
 	}
 	tools, err := manager.listTools(ctx, name, instance)
 	if err != nil {
-		if stdio, ok := client.(*stdioTransport); ok {
-			if stderrText := stdio.RecentStderr(); stderrText != "" {
-				manager.logger.Warn("MCP stdio tools/list failed", "server", name, "stderr", stderrText, "error", err)
-			}
-		}
 		_ = client.Close()
 		return err
 	}

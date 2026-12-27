@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/afterlune/lune/app/internal/host/model"
+	"github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/afterlune/lune/app/internal/modelruntime"
 )
 
@@ -16,25 +19,41 @@ import (
 type scenarioReplay struct {
 	scenario   scenario
 	turn, step int
+	answer     string
 	calls      []model.OutputFunctionCall
 }
 
 func (p *scenarioReplay) Name() string { return "offline" }
 
+func (p *scenarioReplay) add(name string, args map[string]any) {
+	raw, _ := json.Marshal(args)
+	p.calls = append(p.calls, model.OutputFunctionCall{CallID: fmt.Sprint(len(p.calls) + 1), Name: name, Arguments: string(raw)})
+}
+
+// The reference solution exercises actual reads, writes, verification reads
+// and host receipts. No answer key or expected delta enters a live request.
+func projectReplay(task benchmarkCase) *scenarioReplay {
+	replay := &scenarioReplay{scenario: scenario{ID: task.ID, Turns: []milestone{{Task: task.Input}}}, answer: task.ResponseExact}
+	for _, name := range slices.Sorted(maps.Keys(task.Files)) {
+		replay.add("read_file", map[string]any{"path": name})
+	}
+	for _, name := range slices.Sorted(maps.Keys(task.FilesExact)) {
+		replay.add("write_file", map[string]any{"path": name, "content": task.FilesExact[name]})
+		replay.add("read_file", map[string]any{"path": name})
+	}
+	return replay
+}
+
 func (p *scenarioReplay) begin(index int) {
 	p.turn, p.step, p.calls = index, 0, nil
-	add := func(name string, args map[string]any) {
-		raw, _ := json.Marshal(args)
-		p.calls = append(p.calls, model.OutputFunctionCall{CallID: fmt.Sprint(len(p.calls) + 1), Name: name, Arguments: string(raw)})
-	}
-	test := func() { add("command", map[string]any{"command": "go test ./...", "timeout_ms": 60000}) }
+	test := func() { p.add("command", map[string]any{"command": "go test ./...", "timeout_ms": 60000}) }
 	if p.scenario.ID == "durations" && index == 0 {
 		test()
 	}
 	write := func(name, content string) {
 		if content != "" {
-			add("read_file", map[string]any{"path": name})
-			add("write_file", map[string]any{"path": name, "content": content})
+			p.add("read_file", map[string]any{"path": name})
+			p.add("write_file", map[string]any{"path": name, "content": content})
 		}
 	}
 	step := p.scenario.Turns[index]
@@ -77,7 +96,35 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 		return respond("Reviewed the historical audits.\n" + strings.Join(contracts, "\n")), nil
 	}
 	if p.step == 0 {
-		encoded, _ := json.Marshal(req.Input)
+		// A tool can quote the task. Only user messages establish the latest instruction.
+		var latest string
+		for _, item := range req.Input.Items {
+			if message, ok := item.(model.InputMessage); ok && message.Role == model.RoleUser {
+				if message.Content.Text != nil {
+					latest = *message.Content.Text
+				} else {
+					latest = ""
+					for _, part := range message.Content.Parts {
+						if text, ok := part.(model.InputText); ok {
+							latest += text.Text
+						}
+					}
+				}
+			}
+		}
+		if !strings.Contains(latest, p.scenario.Turns[p.turn].Task) {
+			return nil, errors.New("latest user instruction missing from replay")
+		}
+		encoded, err := json.Marshal(req.Input)
+		if err != nil {
+			return nil, err
+		}
+		if p.scenario.ID == "rate-revision" && !strings.Contains(string(encoded), revisedFee) {
+			// A clipped audit may omit the decision in its middle. Re-read
+			// only the relevant source line and require evidence before editing.
+			read := model.OutputFunctionCall{CallID: "check_fee", Name: "read_file", Arguments: fmt.Sprintf(`{"path":"audit-2.log","start_line":%d,"limit":1}`, auditContractLine)}
+			p.calls = append([]model.OutputFunctionCall{read}, p.calls...)
+		}
 		if p.turn > 0 && !strings.Contains(string(encoded), fmt.Sprintf("verified step %d", p.turn)) {
 			return nil, errors.New("missing previous turn in replay")
 		}
@@ -102,8 +149,28 @@ func (p *scenarioReplay) CreateResponse(ctx context.Context, req model.ModelRequ
 		if !ok || !paired || original.Name != prev.Name || original.Arguments != prev.Arguments || r.CallID == "" || r.CallID != original.CallID || r.Output.Text == nil || strings.HasPrefix(*r.Output.Text, "Error:") {
 			return nil, fmt.Errorf("missing or failed replay %s", prev.Name)
 		}
+		if prev.CallID == "check_fee" && !strings.Contains(*r.Output.Text, revisedFee) {
+			return nil, errors.New("could not recover the latest fee from the audit")
+		}
+		if prev.Name == "command" {
+			var page tool.CommandOutput
+			if json.Unmarshal([]byte(*r.Output.Text), &page) != nil || page.Command.ExitCode == nil {
+				return nil, errors.New("missing command exit status in replay")
+			}
+			expectedFailure := p.scenario.ID == "durations" && p.turn == 0 && p.step == 1
+			if expectedFailure {
+				if *page.Command.ExitCode == 0 || page.Command.Status != tool.CommandFailed {
+					return nil, errors.New("expected an initial failing test")
+				}
+			} else if *page.Command.ExitCode != 0 || page.Command.Status != tool.CommandSucceeded {
+				return nil, errors.New("replay could not verify the change")
+			}
+		}
 	}
 	if p.step == len(p.calls) {
+		if p.answer != "" {
+			return respond(p.answer), nil
+		}
 		return respond(fmt.Sprintf("verified step %d", p.turn+1)), nil
 	}
 	p.step++

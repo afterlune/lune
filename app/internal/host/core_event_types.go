@@ -134,6 +134,12 @@ type ModelStreamEvent struct {
 	ToolArguments       string  `json:"toolArguments,omitempty"`
 }
 
+// ToolFailed reports an unsuccessful tool or command outcome. A nonzero
+// exit can be a valid tool response even when the command itself failed.
+func (e Event) ToolFailed() bool {
+	return e.Tool.Failed || e.Tool.Canceled || e.CommandStatus.Failed(e.CommandExitCode)
+}
+
 type ToolCall struct {
 	ExecutionID string                       `json:"executionId,omitempty"`
 	Details     *publictool.ExecutionDetails `json:"-"`

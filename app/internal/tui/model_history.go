@@ -150,9 +150,7 @@ func applyHistoricalToolOutput(entry *TranscriptEntry, outText string, commands 
 			if cmdOut.Command.Background {
 				entry.ToolBackground = true
 			}
-			if cmdOut.Command.Status == publictool.CommandFailed ||
-				cmdOut.Command.Status == publictool.CommandTimedOut ||
-				(cmdOut.Command.ExitCode != nil && *cmdOut.Command.ExitCode != 0) {
+			if cmdOut.Command.Status.Failed(cmdOut.Command.ExitCode) {
 				entry.ToolFailed = true
 			}
 			// Command text belongs to the call. Resolve later status/stop

@@ -102,6 +102,17 @@ func (l labRuntime) verify(ctx context.Context, root string, s scenario, turn in
 	if result.ExitCode == nil {
 		return nil, errors.New("hidden verifier did not start")
 	}
-	checks[1].Passed = err == nil && *result.ExitCode == 0 && !result.OutputTruncated && result.Output == m.Want
+	// Never copy compiler diagnostics, submitted output or expected bytes
+	// into reports. A successful command can still give the wrong answer.
+	switch {
+	case err != nil || *result.ExitCode != 0:
+		checks[1].Failure = "execution_failed"
+	case result.OutputTruncated:
+		checks[1].Failure = "output_truncated"
+	case result.Output != m.Want:
+		checks[1].Failure = "output_mismatch"
+	default:
+		checks[1].Passed = true
+	}
 	return checks, nil
 }

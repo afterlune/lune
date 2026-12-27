@@ -52,7 +52,7 @@ func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error 
 	c.PurposeUsage = nil
 	c.CacheMeasured, c.Measured = len(j.Requests) > 0, len(j.Requests) > 0
 	seen := make(map[storage.UsageKey]bool)
-	var total, input, output, cached int64
+	var total, input, output, cached, reasoning int64
 	for i, r := range j.Requests {
 		key := storage.UsageKey{ExecutionID: r.ExecutionID, AgentID: r.AgentID, RequestID: r.RequestID, Attempt: r.RequestAttempt}
 		if r.Request != i+1 || r.RequestID == "" || seen[key] || turns[r.ExecutionID] == 0 {
@@ -62,7 +62,7 @@ func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error 
 		if r.Provider != c.Provider || r.Model != c.Model {
 			return errors.New("model changed during benchmark")
 		}
-		c.PurposeUsage.add(string(r.Purpose), r.Usage, r.Available)
+		c.PurposeUsage.add(r)
 		_, reason := measuredCache(r)
 		measured := r.Available && r.EstimatedInputTokens == 0 && r.Usage.InputTokens > 0 && r.Usage.TotalTokens > 0
 		c.Attempts = append(c.Attempts, attemptReport{Turn: turns[r.ExecutionID], Phase: cachePhase(r), Attempt: r.RequestAttempt, Failed: r.Failed, Changes: r.RequestChanges, Prefix: r.Prefix, Usage: r.Usage, Measured: measured, CacheMeasured: reason == "", Timing: r.Timing})
@@ -71,10 +71,11 @@ func (c *caseReport) observeJournal(j cacheSession, turns map[string]int) error 
 		total += r.Usage.TotalTokens
 		input += r.Usage.InputTokens
 		output += r.Usage.OutputTokens
+		reasoning += r.Usage.OutputTokensDetails.ReasoningTokens
 		cached += r.Usage.InputTokensDetails.CachedTokens
 	}
 	u := j.Totals
-	if total != u.Total || input != u.Input || output != u.Output || cached != u.Cached {
+	if total != u.Total || input != u.Input || output != u.Output || cached != u.Cached || reasoning != u.Reasoning {
 		return errors.New("usage journal and totals disagree")
 	}
 	u.Speed = core.GenerationMetrics{}

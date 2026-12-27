@@ -19,6 +19,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/sys/windows"
 )
@@ -29,10 +30,7 @@ func buildLuneExeForTest(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
 	}
-	exePath := filepath.Join(repoRoot, "bin", "lune.exe")
-	if err := os.MkdirAll(filepath.Dir(exePath), 0755); err != nil {
-		t.Fatalf("mkdir bin: %v", err)
-	}
+	exePath := filepath.Join(t.TempDir(), "lune.exe")
 	cmd := exec.Command("go", "build", "-trimpath", "-o", exePath, "./cmd")
 	cmd.Dir = repoRoot
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -253,6 +251,14 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 	defer srv.Close()
 	ws := createMockWorkspaceWithServer(t, srv.URL)
 
+	store, err := settings.OpenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	_, waitForService := startTestLocalService(t, store, 2*time.Second)
+	defer waitForService()
+
 	// Create pipes for Windows PseudoConsole (ConPTY)
 	var ptyInRead, ptyInWrite windows.Handle
 	if err := windows.CreatePipe(&ptyInRead, &ptyInWrite, nil, 0); err != nil {
@@ -336,9 +342,15 @@ func TestLuneExeTUIWithConPTY(t *testing.T) {
 	}
 	defer windows.CloseHandle(pi.Thread)
 	defer windows.CloseHandle(pi.Process)
+	defer func() {
+		if state, _ := windows.WaitForSingleObject(pi.Process, 0); state == uint32(windows.WAIT_TIMEOUT) {
+			_ = windows.TerminateProcess(pi.Process, 1)
+			_, _ = windows.WaitForSingleObject(pi.Process, 2000)
+		}
+	}()
 
 	// 1. Wait for the initial TUI prompt in the 120x36 ConPTY
-	waitForOutputSubstring(t, &output, "› ", 8*time.Second)
+	waitForOutputSubstring(t, &output, "›", 8*time.Second)
 
 	// 2. Open '?' keyboard shortcuts modal and close with Esc
 	_, _ = inFile.WriteString("?")

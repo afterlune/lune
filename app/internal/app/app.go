@@ -80,6 +80,9 @@ func RunWithStreams(args []string, stdin *os.File, stdout, stderr io.Writer) err
 		}
 		workspace = cwd
 	}
+	if flags.ModelSource {
+		return printModelSource(workspace, flags.ModelProfile, stdout)
+	}
 	if flags.Rebind {
 		return runWorkspaceRebind(workspace, flags.SessionID, stdout, stderr)
 	}
@@ -215,7 +218,12 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		defer slog.SetDefault(previousLogger)
 	}
 
-	var client *bootstrap.Runtime
+	userStore, err := settings.OpenUser()
+	if err != nil {
+		return fmt.Errorf("open settings database: %w", err)
+	}
+	defer userStore.Close()
+	var config core.Config
 	var connections tui.ModelConnections
 	var catalog *terminalCatalog
 	var connectionNotice string
@@ -223,25 +231,21 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		if flags.PermissionMode == "" {
 			flags.PermissionMode = core.PermissionWorkspace
 		}
-		config, configErr := workspaceCoreConfig(workspace, stderr)
-		if configErr != nil {
-			return configErr
+		config, err = workspaceCoreConfig(userStore, workspace, stderr)
+		if err != nil {
+			return err
 		}
 		config.PermissionCeiling = flags.PermissionMode
-		client, err = startCore(config, findSandboxHelper(), flags.NoSandbox, stderr)
 	} else {
-		userStore, storeErr := settings.OpenUser()
-		if storeErr == nil {
-			defer userStore.Close()
-		}
 		manager := modelauth.New(userStore)
 		connections.Manager = manager
 		ctx := context.Background()
-		base, configErr := localBase(userStore, workspace, stderr)
+		base, configErr := localBase(userStore, workspace, stderr, false)
 		if configErr != nil {
 			return configErr
 		}
-		project, ready, configErr := withTerminalAccounts(ctx, manager, stderr, base)
+		catalog = newTerminalCatalog(userStore, manager, base.ProjectConfig)
+		project, ready, configErr := catalog.project(ctx, stderr)
 		if configErr != nil {
 			return configErr
 		}
@@ -254,7 +258,7 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 				return setupErr
 			}
 			connectionNotice = notice
-			project, ready, configErr = withTerminalAccounts(ctx, manager, stderr, base)
+			project, ready, configErr = catalog.project(ctx, stderr)
 			if configErr != nil {
 				return configErr
 			}
@@ -265,23 +269,18 @@ func runWorkspace(flags CLIFlags, workspace, effectivePrompt string, interactive
 		if sharedTerminal {
 			return attachTerminal(workspace, flags, connectionNotice)
 		}
-		if interactive {
-			catalog = newTerminalCatalog(userStore, manager, base)
-			catalog.apply(&project.Models)
-		}
-		var config core.Config
 		config, err = workspaceProjectCoreConfig(workspace, project, !isOneShot)
 		if err != nil {
 			return err
 		}
 		config.ProtocolAdapters = []model.ProtocolAdapter{manager.Adapter()}
-		client, err = startCore(config, findSandboxHelper(), flags.NoSandbox, stderr)
-		if interactive {
-			connections.Reload = func(ctx context.Context) error { return catalog.reload(ctx, client.Core) }
-		}
 	}
+	client, err := startCore(userStore, config, findSandboxHelper(), flags.NoSandbox, stderr)
 	if err != nil {
 		return err
+	}
+	if interactive {
+		connections.Reload = func(ctx context.Context) error { return catalog.reload(ctx, client.Core) }
 	}
 	defer func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -436,19 +435,43 @@ func newCore(workspace string, noSandbox ...bool) (*core.Core, error) {
 }
 
 func newCoreWithDiagnostics(workspace string, diagnostics io.Writer, noSandbox ...bool) (*bootstrap.Runtime, error) {
-	return openCore(workspace, diagnostics, len(noSandbox) > 0 && noSandbox[0], false)
-}
-
-func openCore(workspace string, diagnostics io.Writer, allowLocalCommand, exclusive bool) (*bootstrap.Runtime, error) {
-	config, err := workspaceCoreConfig(workspace, diagnostics)
+	store, err := settings.OpenUser()
+	if err != nil {
+		return nil, fmt.Errorf("open settings database: %w", err)
+	}
+	defer store.Close()
+	config, err := workspaceCoreConfig(store, workspace, diagnostics)
 	if err != nil {
 		return nil, err
 	}
-	config.ExclusiveState = exclusive
-	return startCore(config, findSandboxHelper(), allowLocalCommand, diagnostics)
+	return startCore(store, config, findSandboxHelper(), len(noSandbox) > 0 && noSandbox[0], diagnostics)
 }
 
-func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand bool, diagnostics io.Writer) (*bootstrap.Runtime, error) {
+// A failed read must not replace an explicit, possibly empty, set of grants
+// with auto-detected roots. Only initialize an unconfigured workspace.
+func workspaceToolchainRoots(store *settings.Store, workspace string) ([]string, error) {
+	stored, found, err := store.LoadWorkspaceCommandToolchainPaths(workspace)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return toolchains.AvailablePaths(stored), nil
+	}
+	roots, err := store.InitializeWorkspaceCommandToolchainPaths(workspace, toolchains.AutoDetectRoots())
+	if err != nil {
+		return nil, err
+	}
+	return toolchains.AvailablePaths(roots), nil
+}
+
+func startCore(store *settings.Store, config core.Config, sandboxHelperPath string, allowLocalCommand bool, diagnostics io.Writer) (*bootstrap.Runtime, error) {
+	if err := store.TouchWorkspace(config.Workspace); err != nil {
+		slog.Warn("record recent workspace", "workspace", config.Workspace, "error", err)
+	}
+	toolchainRoots, err := workspaceToolchainRoots(store, config.Workspace)
+	if err != nil {
+		return nil, err
+	}
 	adapters, err := modeladapters.WithOverrides(config.ProtocolAdapters)
 	if err != nil {
 		return nil, fmt.Errorf("initialize Lune: %w", err)
@@ -486,17 +509,6 @@ func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand b
 		}
 		config.Require["exec.command"] = append(config.Require["exec.command"], "sandbox-policy")
 	}
-	var toolchainRoots []string
-	if userStore, storeErr := settings.OpenUser(); storeErr == nil {
-		if stored, found, err := userStore.LoadWorkspaceCommandToolchainPaths(config.Workspace); err == nil && found {
-			toolchainRoots = toolchains.AvailablePaths(stored)
-		} else {
-			toolchainRoots = toolchains.AutoDetectRoots()
-		}
-		userStore.Close()
-	} else {
-		toolchainRoots = toolchains.AutoDetectRoots()
-	}
 	client, err := bootstrap.New(bootstrap.Config{
 		Config:                config,
 		CommandToolchainPaths: toolchainRoots,
@@ -513,12 +525,17 @@ func startCore(config core.Config, sandboxHelperPath string, allowLocalCommand b
 	return client, nil
 }
 
-func workspaceCoreConfig(workspace string, diagnostics io.Writer) (core.Config, error) {
-	projectConfig, _, err := loadUserProjectConfigWithDiagnostics(diagnostics)
+func workspaceCoreConfig(store *settings.Store, workspace string, diagnostics io.Writer) (core.Config, error) {
+	base, err := localBase(store, workspace, diagnostics, false)
 	if err != nil {
 		return core.Config{}, err
 	}
-	return workspaceProjectCoreConfig(workspace, projectConfig, false)
+	// A server must not implicitly expose the terminal's interactive logins.
+	if !terminalDefault(&base.Models) {
+		return core.Config{}, errors.New("no model provider is configured for this workspace")
+	}
+	newTerminalCatalog(store, nil, base.ProjectConfig).apply(&base.Models)
+	return workspaceProjectCoreConfig(workspace, base.ProjectConfig, false)
 }
 
 const progressNarrationInstructions = `During multi-step work, write 1-2 brief, factual sentences in the user's language before tool or command batches to state what you found and what you are about to do next. Skip narration for trivial single lookups or direct answers.`
@@ -547,25 +564,6 @@ func workspaceProjectCoreConfig(workspace string, projectConfig core.ProjectConf
 	if err != nil {
 		return core.Config{}, err
 	}
-	var toolchainRoots []string
-	userStore, storeErr := settings.OpenUser()
-	if storeErr == nil {
-		if err := userStore.TouchWorkspace(workspace); err != nil {
-			slog.Warn("record recent workspace", "workspace", workspace, "error", err)
-		}
-		if stored, found, err := userStore.LoadWorkspaceCommandToolchainPaths(workspace); err == nil && found {
-			toolchainRoots = toolchains.AvailablePaths(stored)
-		} else {
-			toolchainRoots = toolchains.AutoDetectRoots()
-			if len(toolchainRoots) > 0 {
-				_ = userStore.SaveWorkspaceCommandToolchainPaths(workspace, toolchainRoots)
-			}
-		}
-		defer userStore.Close()
-	} else {
-		toolchainRoots = toolchains.AutoDetectRoots()
-	}
-
 	return core.Config{
 		Workspace:            workspace,
 		StateDir:             stateDir,
@@ -582,27 +580,6 @@ func enableCoreIntegrations(client engram.MCPController, config core.Config, dia
 	if err := engram.EnsureEnabled(client, projectMCPServers(*config.ProjectConfig)); err != nil && diagnostics != nil {
 		fmt.Fprintln(diagnostics, "warning: Engram MCP could not be connected; continuing without automatic memory. Check `/mcp list` or retry with `/mcp enable engram`.")
 	}
-}
-
-func loadUserProjectConfigWithDiagnostics(diagnostics io.Writer) (core.ProjectConfig, string, error) {
-	configDirectory, err := settings.UserSettingsDirectory()
-	if err != nil {
-		return core.ProjectConfig{}, "", fmt.Errorf("find user configuration directory: %w", err)
-	}
-	configPath := filepath.Join(configDirectory, "config.json")
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return core.ProjectConfig{}, configPath, fmt.Errorf("read user config %s: %w; copy config.example.json there and edit it", configPath, err)
-	}
-	document, err := prepareValidatedUserConfig(configPath, data, diagnostics)
-	if err != nil {
-		return core.ProjectConfig{}, configPath, fmt.Errorf("prepare user config %s: %w", configPath, err)
-	}
-	var projectConfig core.ProjectConfig
-	if err := json.Unmarshal(document, &projectConfig); err != nil {
-		return core.ProjectConfig{}, configPath, fmt.Errorf("parse user config %s: %w", configPath, err)
-	}
-	return projectConfig, configPath, nil
 }
 
 func findSandboxHelper() string {

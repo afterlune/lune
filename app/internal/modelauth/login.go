@@ -357,6 +357,8 @@ func (m *Manager) revoke(ctx context.Context, c credential) error {
 	return m.readJSON(ctx, http.MethodPost, endpoint.String(), "application/x-www-form-urlencoded", strings.NewReader(form.Encode()), "", nil)
 }
 
+var errServiceUnreachable = errors.New("could not reach the authorization or model service")
+
 func (m *Manager) readJSON(ctx context.Context, method, endpoint, contentType string, body io.Reader, bearer string, result any) error {
 	request, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
@@ -373,7 +375,7 @@ func (m *Manager) readJSON(ctx context.Context, method, endpoint, contentType st
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("could not reach the authorization or model service")
+		return errServiceUnreachable
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

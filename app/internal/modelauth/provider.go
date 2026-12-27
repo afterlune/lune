@@ -95,6 +95,51 @@ func (m *Manager) Adapter() model.ProtocolAdapter {
 	}
 }
 
+// SelectedChatGPT verifies the single connected account and its selected
+// model against the service without changing the saved model selection.
+// Callers must keep the provider (including its account name) local.
+func (m *Manager) SelectedChatGPT(ctx context.Context) (model.Provider, model.ModelProfile, error) {
+	var account Account
+	accounts, err := m.Accounts(ctx)
+	if err != nil {
+		return nil, model.ModelProfile{}, errors.New("cannot read saved model connections")
+	}
+	for _, a := range accounts {
+		if a.Kind != ChatGPT || !a.Connected {
+			continue
+		}
+		if account.ID != "" {
+			return nil, model.ModelProfile{}, errors.New("ambiguous ChatGPT account selection")
+		}
+		account = a
+	}
+	if account.ID == "" || account.Selected == "" {
+		return nil, model.ModelProfile{}, errors.New("no selected ChatGPT login; connect with /login")
+	}
+	token, err := m.accessToken(ctx, account.ID, ChatGPT)
+	if err != nil {
+		return nil, model.ModelProfile{}, errors.New("ChatGPT authentication failed; reconnect with /login")
+	}
+	selected := credential{Account: account, Token: token}
+	account.Models, err = m.listModels(ctx, selected)
+	// A long benchmark reopens the host many times. Retry a lost catalog
+	// GET once, never an HTTP refusal, token exchange or model request.
+	if errors.Is(err, errServiceUnreachable) && ctx.Err() == nil {
+		account.Models, err = m.listModels(ctx, selected)
+	}
+	if err != nil {
+		return nil, model.ModelProfile{}, err
+	}
+	var catalog model.Config
+	m.Apply(&catalog, []Account{account}, false)
+	profile, ok := catalog.Profiles[catalog.DefaultProfile]
+	if !ok || profile.Unavailable || profile.Model != account.Selected {
+		return nil, model.ModelProfile{}, errors.New("selected ChatGPT model unavailable; select a listed model with /model")
+	}
+	p, err := m.Adapter().NewProvider(profile.Provider, catalog.Providers[profile.Provider])
+	return p, profile, err
+}
+
 type accountProvider struct {
 	manager  *Manager
 	name, id string

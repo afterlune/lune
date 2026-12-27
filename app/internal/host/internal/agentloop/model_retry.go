@@ -84,12 +84,14 @@ func (a *Agent) sendModel(ctx context.Context, state State, requester Requester,
 			response, err = requester.CreateResponse(attemptCtx, request)
 		}
 		cacheWire.LogUsage(attemptCtx, response)
+		// A budget denial requires a larger allowance. Provider retry
+		// policies must never spend another attempt on the same limit.
+		if errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
+			return response, err
+		}
 		// A provider can return valid-looking calls in a partial response.
 		// This is never eligible for automatic retry or for dispatch.
 		if response != nil && response.Status != "failed" && !response.Complete() && (err == nil || response.Status == "incomplete" || response.IncompleteDetails != nil) {
-			if errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
-				return response, err
-			}
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -244,6 +246,14 @@ func defaultRetryDecision(err error, attempt, maxAttempts int, streamStarted boo
 }
 
 func (a *Agent) failOrPauseModel(ctx context.Context, state State, err error) (StepResult, error) {
+	// Automatic summaries and main requests share the execution budget.
+	// Leave the checkpoint intact even when a compactor wrapped the error.
+	if errors.Is(err, modelruntime.ErrTokenBudgetExceeded) {
+		return StepResult{State: state, Wait: TokenBudgetContinuation}, nil
+	}
+	if ctx.Err() != nil {
+		return StepResult{}, err
+	}
 	var failure *attemptFailure
 	if errors.As(err, &failure) {
 		state.ModelFailure = &failure.failure

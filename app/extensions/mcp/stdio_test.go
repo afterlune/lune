@@ -352,7 +352,7 @@ func TestStdioDynamicToolsListChangedRefreshesRegistry(t *testing.T) {
 	t.Fatalf("tools did not refresh on notifications/tools/list_changed: %#v", registry.DefinitionsForCategory("mcp:dyn"))
 }
 
-func TestStdioStartupFailureIncludesStderr(t *testing.T) {
+func TestStdioStartupFailureKeepsStderrPrivate(t *testing.T) {
 	registry := testRegistry(t)
 	manager, err := NewManager(Options{
 		Workspace: t.TempDir(), StateDir: t.TempDir(), ReplaceTools: replaceTestTools(registry),
@@ -370,7 +370,12 @@ func TestStdioStartupFailureIncludesStderr(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected broken stdio server Enable to fail")
 	}
-	if !strings.Contains(err.Error(), "missing API token") {
-		t.Fatalf("error = %v, want stderr snippet 'missing API token'", err)
+	if !strings.Contains(err.Error(), "initialize MCP server") || strings.Contains(err.Error(), "missing API token") {
+		t.Fatal("expected a safe initialization error")
+	}
+	for _, status := range manager.List() {
+		if strings.Contains(status.LastError, "missing API token") {
+			t.Fatal("server status exposed child diagnostics")
+		}
 	}
 }

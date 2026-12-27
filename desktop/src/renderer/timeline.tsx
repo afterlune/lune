@@ -221,7 +221,7 @@ const TimelineHistory = memo(function TimelineHistory({
                       <span>{call.name}</span>
                       {call.failed && (
                         <span className="tool-failed-tag ml-auto rounded bg-danger-bg px-1.5 py-[1px] font-sans text-[11px] text-danger">
-                          {t('Failed')}
+                          {t('Failed')}{call.exitCode ? ` · ${call.exitCode}` : ''}
                         </span>
                       )}
                     </summary>

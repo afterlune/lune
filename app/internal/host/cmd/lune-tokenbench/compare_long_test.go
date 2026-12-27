@@ -17,18 +17,18 @@ func decisionReport(prune bool) benchmarkReport {
 	}
 	for n := 1; n <= 4; n++ {
 		for _, task := range longScenarios() {
-			c := caseReport{Runner: "synthetic", Admission: "same", ID: task.ID, Repeat: n, Group: "daily", Contract: fingerprint(task), Provider: r.Provider, Protocol: r.Protocol, Model: r.Model, Status: "completed", CacheMeasured: true, Measured: true, Turns: 3, Commands: 3, CommandsOK: 3, Restarted: task.Restart, DurationMillis: 1000}
+			c := caseReport{Runner: "synthetic", Admission: "same", ID: task.ID, Repeat: n, Group: "daily", Contract: fingerprint(task), Provider: r.Provider, Protocol: r.Protocol, Model: r.Model, Status: "completed", CacheMeasured: true, Measured: true, Turns: 3, Commands: 3, CommandsOK: 3, VerifiedTurns: 3, Restarted: task.Restart, DurationMillis: 1000}
 			for i := 1; i <= 3; i++ {
-				c.Checks = append(c.Checks, checkResult{fmt.Sprintf("turn %d fixture integrity", i), true}, checkResult{fmt.Sprintf("turn %d hidden CLI cases", i), true})
+				c.Checks = append(c.Checks, checkResult{Description: fmt.Sprintf("turn %d fixture integrity", i), Passed: true}, checkResult{Description: fmt.Sprintf("turn %d hidden CLI cases", i), Passed: true})
 			}
-			c.Checks = append(c.Checks, checkResult{"independent verification and successful command", true})
+			c.Checks = append(c.Checks, checkResult{Description: commandCheck, Passed: true})
 			if task.pressure() {
 				c.Group = "pressure"
 				c.Compactions = 1
 				if prune {
 					c.Pruned = 1
 				}
-				c.Checks = append(c.Checks, checkResult{"exercised assigned compaction strategy", true})
+				c.Checks = append(c.Checks, checkResult{Description: "exercised assigned compaction strategy", Passed: true})
 			}
 			setAttempts(&c, prune)
 			r.Cases = append(r.Cases, c)
@@ -64,6 +64,69 @@ func setAttempts(c *caseReport, prune bool) {
 	}
 }
 
+func TestDiagnosticBudgetPauseBeforeRestart(t *testing.T) {
+	tasks, err := selectedScenarios("rate-revision")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := tasks[0]
+	pair := func(prune bool) benchmarkReport {
+		r := decisionReport(prune)
+		r.Scenario, r.Repeats = task.ID, 1
+		for _, c := range r.Cases {
+			if c.ID == task.ID {
+				c.Diagnostics = []turnEvidence{{Turn: 1}, {Turn: 2, Reopened: true}, {Turn: 3}}
+				r.Cases = []caseReport{c}
+				return r
+			}
+		}
+		t.Fatal("missing rate-revision fixture")
+		return benchmarkReport{}
+	}
+	a, b := pair(false), pair(true)
+	c := &a.Cases[0]
+	c.Status, c.ErrorType, c.Turns, c.Restarted = "failed", string(core.BudgetMaxTokens), 1, false
+	c.Diagnostics = []turnEvidence{{Turn: 1, Status: string(core.TaskPaused), Main: 2}}
+	for i := range c.Attempts {
+		c.Attempts[i].Turn = 1
+	}
+	c.Checks = []checkResult{{Description: commandCheck, Passed: false}, {Description: "exercised assigned compaction strategy", Passed: true}}
+	var buf bytes.Buffer
+	if err := diagnosePair(a, b, &buf); err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"baseline #1 | passed=false | status=failed | tokens=1200", "turn 1 | paused | hidden=not_run", "prune #1 | passed=true"} {
+		if !strings.Contains(buf.String(), expected) {
+			t.Fatal("missing", expected)
+		}
+	}
+	full := a
+	full.Scenario = ""
+	if full.verifyCase(*c, task) == nil {
+		t.Fatal("first-turn pause qualified as restart coverage")
+	}
+	c.Restarted = true
+	if diagnosePair(a, b, &buf) == nil {
+		t.Fatal("credited a restart before turn two")
+	}
+	c.Restarted = false
+	c.Usage.Total++
+	if diagnosePair(a, b, &buf) == nil {
+		t.Fatal("accepted unreconciled usage for a paused turn")
+	}
+	c.Usage.Total--
+	measured := *c
+	c.Attempts, c.RequestCount, c.Usage = nil, 0, core.UsageTotals{}
+	if diagnosePair(a, b, &buf) == nil {
+		t.Fatal("credited a measured pause without any requests")
+	}
+	*c = measured
+	b.Cases[0].Diagnostics[1].Reopened = false
+	if diagnosePair(a, b, &buf) == nil {
+		t.Fatal("lost restart evidence on the second turn")
+	}
+}
+
 func TestLongDecisionIncludesAllCosts(t *testing.T) {
 	a, b := decisionReport(false), decisionReport(true)
 	// Both thresholds are inclusive. More requests are acceptable when the
@@ -89,6 +152,7 @@ func TestLongDecisionIncludesAllCosts(t *testing.T) {
 		{"changed-spec", func(r *benchmarkReport) { r.Cases[0].Contract = "other" }},
 		{"unverified", func(r *benchmarkReport) { r.Cases[0].Usage.Total++ }},
 		{"inactive", func(r *benchmarkReport) { r.Cases[2].Pruned = 0 }},
+		{"unverified-turn", func(r *benchmarkReport) { r.Cases[0].VerifiedTurns-- }},
 		{"restart", func(r *benchmarkReport) { r.Cases[5].Restarted = false }},
 		{"latency", func(r *benchmarkReport) {
 			for i := range r.Cases {

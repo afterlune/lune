@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,7 +23,7 @@ import (
 )
 
 const (
-	reportVersion     = 2
+	reportVersion     = 3
 	caseBudget        = 100_000
 	caseTimeout       = 10 * time.Minute
 	pressureWindow    = int64(16384)
@@ -30,8 +31,16 @@ const (
 	pressureThreshold = 0.8
 )
 
+type longOptions struct {
+	config, profile, helper, scenario, oauthHelper string
+	repeat                                         int
+	live, paired, pruneFirst                       bool
+}
+
 type longSuite struct {
-	runner string
+	oauthHelper string
+	login       loginInfo
+	runner      string
 	labRuntime
 	project core.ProjectConfig
 	report  benchmarkReport
@@ -45,21 +54,23 @@ func fingerprint(v any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
 
-// Host configurations also contain UI preferences, instructions and extension
-// state. Give the isolated host just the selected route and its context limits.
-func suiteProject(live bool, path, name string) (core.ProjectConfig, error) {
+// API-key runs use only the named route in the supplied file. Never
+// consult shared settings, a keyring, or another provider's environment.
+func benchmarkProject(path, name string) (core.ProjectConfig, error) {
 	p := core.DefaultProjectConfig()
-	if !live {
-		p.Models.Providers["offline"] = model.ProviderConfig{Protocol: model.ProtocolResponses}
-		p.Models.Profiles["offline"] = model.ModelProfile{Provider: "offline", Model: "script", ContextWindow: 1000000}
-		p.Models.DefaultProfile = "offline"
-		return p, nil
-	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return p, err
 	}
-	in := core.DefaultProjectConfig()
+	var in struct {
+		Runtime core.RuntimeConfig
+		Models  struct {
+			DefaultProfile string
+			Profiles       map[string]model.ModelProfile
+			Providers      map[string]json.RawMessage
+		}
+	}
+	in.Runtime = p.Runtime
 	if json.Unmarshal(b, &in) != nil {
 		return p, errors.New("invalid benchmark configuration")
 	}
@@ -70,13 +81,29 @@ func suiteProject(live bool, path, name string) (core.ProjectConfig, error) {
 	if !ok {
 		return p, errors.New("benchmark profile not configured")
 	}
-	provider, ok := in.Models.Providers[m.Provider]
-	if !ok || strings.TrimSpace(provider.APIKey) == "" {
-		return p, errors.New("the selected provider has no configured credential")
+	var selected struct {
+		model.ProviderConfig
+		APIKeyEnv, APIKeyEncrypted, APIKeyKeyringRef json.RawMessage
+	}
+	if json.Unmarshal(in.Models.Providers[m.Provider], &selected) != nil {
+		return p, errors.New("invalid or missing benchmark provider")
+	}
+	if selected.APIKeyEncrypted != nil || selected.APIKeyKeyringRef != nil {
+		return p, errors.New("isolated benchmarks require an explicit apiKey or apiKeyEnv instead of a saved login")
+	}
+	if selected.APIKeyEnv != nil {
+		var env string
+		if json.Unmarshal(selected.APIKeyEnv, &env) != nil || env == "" || env != strings.TrimSpace(env) || selected.APIKey != "" {
+			return p, errors.New("invalid or conflicting benchmark credential sources")
+		}
+		selected.APIKey = os.Getenv(env)
+		if strings.TrimSpace(selected.APIKey) == "" {
+			return p, errors.New("missing benchmark environment credential")
+		}
 	}
 	p.Models.DefaultProfile = name
 	p.Models.Profiles[name] = m
-	p.Models.Providers[m.Provider] = provider
+	p.Models.Providers[m.Provider] = selected.ProviderConfig
 	p.Runtime.ContextWindow = in.Runtime.ContextWindow
 	p.Runtime.AutoCompact = in.Runtime.AutoCompact
 	p.Runtime.AutoCompactThreshold = in.Runtime.AutoCompactThreshold
@@ -84,23 +111,69 @@ func suiteProject(live bool, path, name string) (core.ProjectConfig, error) {
 	return p, p.Validate()
 }
 
-func newLongSuite(ctx context.Context, live bool, config, profile, helper string, repeat int) (longSuite, error) {
-	project, err := suiteProject(live, config, profile)
+func selectedScenarios(id string) ([]scenario, error) {
+	tasks := longScenarios()
+	if id == "" {
+		return tasks, nil
+	}
+	for _, task := range tasks {
+		if task.ID == id {
+			return []scenario{task}, nil
+		}
+	}
+	return nil, errors.New("unknown long scenario")
+}
+
+func newLongSuite(ctx context.Context, opts longOptions) (longSuite, error) {
+	tasks, err := selectedScenarios(opts.scenario)
 	if err != nil {
 		return longSuite{}, err
 	}
-	lab, err := checkRuntime(ctx, helper)
+	live, profile := opts.live, opts.profile
+	var info loginInfo
+	project := core.DefaultProjectConfig()
+	if opts.oauthHelper != "" {
+		p, err := startLogin(ctx, opts.oauthHelper)
+		if err != nil {
+			return longSuite{}, err
+		}
+		info = p.info
+		if err := p.close(); err != nil {
+			return longSuite{}, err
+		}
+		project.Models.DefaultProfile = "chatgpt"
+		project.Models.Providers["chatgpt"] = model.ProviderConfig{Protocol: "terminal-account-responses"}
+		project.Models.Profiles["chatgpt"] = model.ModelProfile{Provider: "chatgpt", Model: info.Model, ContextWindow: info.Window, MaxOutputTokens: info.Output}
+	} else if live {
+		var err error
+		project, err = benchmarkProject(opts.config, profile)
+		if err != nil {
+			return longSuite{}, err
+		}
+		m := project.Models.Profiles[project.Models.DefaultProfile]
+		if strings.TrimSpace(project.Models.Providers[m.Provider].APIKey) == "" {
+			return longSuite{}, errors.New("the selected provider has no configured credential")
+		}
+	} else {
+		project.Models.Providers["offline"] = model.ProviderConfig{Protocol: model.ProtocolResponses}
+		project.Models.Profiles["offline"] = model.ModelProfile{Provider: "offline", Model: "script", ContextWindow: 1000000}
+		project.Models.DefaultProfile = "offline"
+	}
+	lab, err := checkRuntime(ctx, opts.helper)
 	if err != nil {
 		return longSuite{}, err
 	}
 	profile = project.Models.DefaultProfile
 	m := project.Models.Profiles[profile]
 	p := project.Models.Providers[m.Provider]
-	report := benchmarkReport{Version: reportVersion, Suite: "long", Strategy: "baseline", Live: live, Repeats: repeat, Profile: profile, Provider: m.Provider, Protocol: p.Protocol, Model: m.Model, TokenBudget: caseBudget, TimeoutSeconds: int64(caseTimeout / time.Second), CreatedAt: time.Now().UTC()}
+	if slices.ContainsFunc(tasks, scenario.pressure) && (p.ServerCompaction || m.ContextWindow > 0 && m.ContextWindow < pressureWindow) {
+		return longSuite{}, errors.New("pressure trials require local compaction and a sufficient model window")
+	}
+	report := benchmarkReport{Scenario: opts.scenario, PruneFirst: opts.pruneFirst, Paired: opts.paired, Version: reportVersion, Suite: "long", Strategy: "baseline", Live: live, Repeats: opts.repeat, Profile: profile, Provider: m.Provider, Protocol: p.Protocol, Model: m.Model, TokenBudget: caseBudget, TimeoutSeconds: int64(caseTimeout / time.Second), CreatedAt: time.Now().UTC()}
 	if !live {
 		report.Protocol = "replay"
 	}
-	report.Contract = fingerprint([]any{longScenarios(), project.Runtime, m, p.Protocol, p.BaseURL, p.ServerCompaction, pressureWindow, pressureReserve, pressureThreshold, caseBudget, caseTimeout})
+	report.Contract = fingerprint([]any{tasks, project.Runtime, m, p.Protocol, p.BaseURL, p.ServerCompaction, pressureWindow, pressureReserve, pressureThreshold, caseBudget, caseTimeout})
 	// A resumed report may span builds. Record the runner per trial so
 	// a mixed experiment cannot silently change the default.
 	exe, err := os.Executable()
@@ -116,13 +189,30 @@ func newLongSuite(ctx context.Context, live bool, config, profile, helper string
 	if _, err := io.Copy(digest, file); err != nil {
 		return longSuite{}, err
 	}
-	return longSuite{labRuntime: lab, project: project, report: report, runner: fmt.Sprintf("%x", digest.Sum(nil))}, nil
+	runner := fmt.Sprintf("%x", digest.Sum(nil))
+	if opts.oauthHelper != "" {
+		helper, err := os.Open(opts.oauthHelper)
+		if err != nil {
+			return longSuite{}, err
+		}
+		defer helper.Close()
+		if _, err := io.Copy(digest, helper); err != nil {
+			return longSuite{}, err
+		}
+		runner = fmt.Sprintf("%x", digest.Sum(nil))
+	}
+	if report.Scenario != "" || opts.oauthHelper != "" {
+		// Never pool runs from different logins or native helper builds.
+		report.Contract = fingerprint([]any{report.Contract, runner, info.Binding, opts.pruneFirst})
+	}
+	return longSuite{labRuntime: lab, project: project, report: report, runner: runner, oauthHelper: opts.oauthHelper, login: info}, nil
 }
 
 type labHost struct {
 	*core.Core
-	db  *sqlite.Store
-	set *tools.Toolset
+	db    *sqlite.Store
+	set   *tools.Toolset
+	login *loginProvider
 }
 
 func (h *labHost) close() error {
@@ -130,10 +220,14 @@ func (h *labHost) close() error {
 		return nil
 	}
 	ctx := context.Background()
-	return errors.Join(h.Core.Close(ctx), h.set.Close(ctx), h.db.Close())
+	err := errors.Join(h.Core.Close(ctx), h.set.Close(ctx), h.db.Close())
+	if h.login != nil {
+		err = errors.Join(err, h.login.close())
+	}
+	return err
 }
 
-func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay *scenarioReplay) (*labHost, error) {
+func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay *scenarioReplay, trace *trialTrace) (*labHost, error) {
 	db, err := sqlite.Open(ctx, state, sqlite.Options{Exclusive: true})
 	if err != nil {
 		return nil, err
@@ -151,8 +245,24 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 	}
 	cfg := core.Config{Logger: slog.New(slog.DiscardHandler), Workspace: e.workspace, StateDir: state, ProjectConfig: &s.project, Tools: available,
 		SessionStore: db.Session(), LeaseGuard: db, PermissionCeiling: core.PermissionWorkspace, PermissionPolicy: set.PermissionPolicy(nil), ProtocolAdapters: modeladapters.Adapters()}
-	if s.report.Paired {
+	if s.report.Paired || s.report.Scenario != "" {
 		cfg.ContextCompactor = trialCompactor{s.report.Strategy == "prune"}
+	}
+	var login *loginProvider
+	if s.oauthHelper != "" {
+		login, err = startLogin(ctx, s.oauthHelper)
+		if err == nil && login.info != s.login {
+			err = errors.New("ChatGPT identity changed during benchmark")
+		}
+		if err != nil {
+			if login != nil {
+				_ = login.close()
+			}
+			_ = set.Close(ctx)
+			_ = db.Close()
+			return nil, err
+		}
+		cfg.ModelProviders = map[string]model.Provider{login.Name(): login}
 	}
 	var client *core.Core
 	if !s.report.Live {
@@ -176,13 +286,19 @@ func (s longSuite) open(ctx context.Context, e labExecutor, state string, replay
 			return nil, nil
 		}}
 	}
+	if trace != nil {
+		trace.attach(&cfg, s.report.Provider)
+	}
 	client, err = core.New(cfg)
 	if err != nil {
+		if login != nil {
+			_ = login.close()
+		}
 		_ = set.Close(ctx)
 		_ = db.Close()
 		return nil, err
 	}
-	return &labHost{Core: client, db: db, set: set}, nil
+	return &labHost{Core: client, db: db, set: set, login: login}, nil
 }
 
 func (s longSuite) settings(task scenario) core.SessionSettings {
@@ -194,7 +310,7 @@ func (s longSuite) settings(task scenario) core.SessionSettings {
 	return settings
 }
 
-func (s longSuite) run(parent context.Context, task scenario, n int) (c caseReport, runErr error) {
+func (s longSuite) run(parent context.Context, task scenario, n int, admit func() error) (c caseReport, runErr error) {
 	c = caseReport{Runner: s.runner, ID: task.ID, Repeat: n, Provider: s.report.Provider, Protocol: s.report.Protocol, Model: s.report.Model, Status: "failed", Contract: fingerprint(task), Group: "daily"}
 	if s.report.Live {
 		c.Admission = "measured-prefix"
@@ -218,7 +334,11 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 	}
 	state := filepath.Join(dir, "state")
 	replay := &scenarioReplay{scenario: task}
-	host, err := s.open(ctx, e, state, replay)
+	var trace *trialTrace
+	if s.report.Scenario != "" || s.oauthHelper != "" {
+		trace = &trialTrace{live: s.report.Live}
+	}
+	host, err := s.open(ctx, e, state, replay, trace)
 	if err != nil {
 		return c, err
 	}
@@ -232,6 +352,11 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 		return c, err
 	}
 	if err := host.SetSessionSettings(ctx, session.ID, s.settings(task)); err != nil {
+		return c, err
+	}
+	// Initial setup can fail without sending a request. Reserve the attempt
+	// only once the host is ready, before any turn or summary can run.
+	if err := admit(); err != nil {
 		return c, err
 	}
 	turns := make(map[string]int)
@@ -253,18 +378,28 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 		}
 		start := time.Now()
 		if index == 1 && task.Restart {
-			if err := host.close(); err != nil {
+			err = host.close()
+			host = nil
+			if err != nil {
 				return c, err
 			}
-			host, err = s.open(ctx, e, state, replay)
+			host, err = s.open(ctx, e, state, replay, trace)
 			if err != nil {
 				return c, err
 			}
 			c.Restarted = true
 		}
+		if trace != nil {
+			c.Diagnostics = append(c.Diagnostics, turnEvidence{Turn: index + 1, Reopened: index == 1 && task.Restart})
+			trace.begin(&c.Diagnostics[index], step.Task)
+		}
 		result, turnErr := host.RunTask(ctx, core.TaskRequest{SessionID: session.ID, Input: input, NoInteractiveDecisions: true,
 			Execution: core.ExecutionOptions{TokenBudget: limit, ModelMaxAttempts: 1}})
-		c.DurationMillis += time.Since(start).Milliseconds()
+		elapsed := time.Since(start).Milliseconds()
+		c.DurationMillis += elapsed
+		if trace != nil {
+			trace.finish(elapsed, result.Status)
+		}
 		c.Turns++
 		turns[result.ExecutionID] = index + 1
 		journal, err := readJournal(context.Background(), state)
@@ -274,11 +409,34 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 		if err := c.observeJournal(journal, turns); err != nil {
 			return c, err
 		}
-		if turnErr != nil || result.Status != core.TaskCompleted {
+		if trace != nil {
+			for i, r := range journal.Requests {
+				if prefix, ok := trace.prefixes[r.RequestID]; ok {
+					c.Attempts[i].Prefix = prefix
+				}
+			}
+			if result.Status == core.TaskCompleted {
+				stored, getErr := host.GetSession(ctx, session.ID)
+				if getErr != nil {
+					return c, getErr
+				}
+				if err := trace.observeTranscript(stored, result.ExecutionID); err != nil {
+					return c, err
+				}
+			}
+		}
+		if turnErr != nil || result.Status != core.TaskCompleted || trace != nil && trace.blocked != nil {
 			c.ErrorType = "turn_failed"
 			if result.ModelFailure != nil {
 				c.ErrorType = string(result.ModelFailure.Category)
 				c.HTTPStatus = result.ModelFailure.StatusCode
+			}
+			if trace != nil && trace.blocked != nil {
+				c.HTTPStatus = trace.blocked.StatusCode
+				c.ErrorType = string(trace.blocked.Category)
+				if trace.blocked.Code == "unverified_usage" {
+					c.ErrorType = "unverified_or_exhausted_budget"
+				}
 			}
 			if result.BudgetReason != "" {
 				c.ErrorType = string(result.BudgetReason)
@@ -306,13 +464,13 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 			break
 		}
 	}
-	if err := collectEvents(context.Background(), host.Core, session.ID, &c); err != nil {
+	if err := collectEvents(context.Background(), host.Core, session.ID, &c, turns); err != nil {
 		return c, err
 	}
 	if c.ErrorType == "" {
 		c.Status = "completed"
 	}
-	c.Checks = append(c.Checks, checkResult{Description: "independent verification and successful command", Passed: c.Turns == len(task.Turns) && c.CommandsOK > 0})
+	c.Checks = append(c.Checks, checkResult{Description: commandCheck, Passed: c.Turns == len(task.Turns) && c.VerifiedTurns == c.Turns})
 	if task.pressure() {
 		c.Checks = append(c.Checks, checkResult{Description: "exercised assigned compaction strategy", Passed: c.Compactions > 0 && (c.Pruned > 0) == (s.report.Strategy == "prune")})
 	}
@@ -321,7 +479,7 @@ func (s longSuite) run(parent context.Context, task scenario, n int) (c caseRepo
 
 func (s *longSuite) prepareReport(path string, resume bool) error {
 	prev, err := readReport(path)
-	if os.IsNotExist(err) {
+	if os.IsNotExist(err) && !resume {
 		return nil
 	}
 	if err != nil {
@@ -336,7 +494,10 @@ func (s *longSuite) prepareReport(path string, resume bool) error {
 	if _, err = indexCases(prev.Cases); err != nil {
 		return err
 	}
-	cases := longScenarios()
+	cases, err := selectedScenarios(s.report.Scenario)
+	if err != nil {
+		return err
+	}
 	if len(prev.Cases) > len(cases)*s.report.Repeats {
 		return errors.New("long report has extra attempts")
 	}
@@ -346,8 +507,24 @@ func (s *longSuite) prepareReport(path string, resume bool) error {
 			return errors.New("long report has a missing or inconsistent run")
 		}
 	}
+	if s.report.Live {
+		for _, c := range prev.Cases {
+			if c.stopLive() {
+				return errors.New("resume blocked by unconfirmed or exhausted live attempt")
+			}
+		}
+	}
 	s.report = prev
 	return nil
+}
+
+func (r caseReport) stopLive() bool {
+	switch r.ErrorType {
+	case string(model.ErrorAuthentication), string(model.ErrorQuota), string(model.ErrorRateLimit), "unverified_or_exhausted_budget":
+		return true
+	}
+	return r.Status == "interrupted" || r.RequestCount == 0 || !r.Measured || r.Usage.Measured != r.RequestCount ||
+		r.Usage.Unconfirmed != 0 || r.Usage.Total <= 0 || r.Usage.Total >= caseBudget
 }
 
 func (s *longSuite) runNext(ctx context.Context, path string, task scenario, n int) error {
@@ -359,25 +536,63 @@ func (s *longSuite) runNext(ctx context.Context, path string, task scenario, n i
 			return nil
 		}
 	}
-	// Persist intent first. An interrupted attempt may have been billed.
 	index := len(s.report.Cases)
-	s.report.Cases = append(s.report.Cases, caseReport{ID: task.ID, Repeat: n, Contract: fingerprint(task), Status: "interrupted"})
-	if err := saveReport(path, s.report); err != nil {
-		return err
-	}
-	r, err := s.run(ctx, task, n)
+	r, err := s.run(ctx, task, n, func() error {
+		pending := s.report
+		pending.Cases = append(pending.Cases, caseReport{ID: task.ID, Repeat: n, Contract: fingerprint(task), Status: "interrupted"})
+		if err := saveReport(path, pending); err != nil {
+			return err
+		}
+		s.report = pending
+		return nil
+	})
 	if err != nil {
-		return err
+		if len(s.report.Cases) == index {
+			return err
+		}
+		// An admitted attempt may have been billed. Keep any settled
+		// turns but never dispatch this attempt again.
+		r.Status = "interrupted"
 	}
 	s.report.Cases[index] = r
-	if err = saveReport(path, s.report); err != nil {
-		return err
+	if saveErr := saveReport(path, s.report); err != nil || saveErr != nil {
+		return errors.Join(err, saveErr)
 	}
-	fmt.Printf("%s %d/%d %s status=%s failure=%s passed=%t turns=%d commands=%d requests=%d tokens=%d summaries=%d pruned=%d ms=%d\n", s.report.Strategy, n, s.report.Repeats, r.ID, r.Status, r.ErrorType, r.passed(), r.Turns, r.Commands, r.RequestCount, r.Usage.Total, r.PurposeUsage[string(core.UsagePurposeCompaction)].Requests, r.Pruned, r.DurationMillis)
-	if s.report.Live && (r.ErrorType == string(model.ErrorAuthentication) || r.ErrorType == string(model.ErrorQuota) || r.RequestCount == 0 || !r.Measured) {
+	total := "unknown"
+	if r.Measured {
+		total = fmt.Sprint(r.Usage.Total)
+	}
+	fmt.Printf("%s %d/%d %s status=%s failure=%s passed=%t turns=%d commands=%d requests=%d tokens=%s summaries=%d pruned=%d ms=%d\n", s.report.Strategy, n, s.report.Repeats, r.ID, r.Status, r.ErrorType, r.passed(), r.Turns, r.Commands, r.RequestCount, total, r.PurposeUsage[string(core.UsagePurposeCompaction)].Requests, r.Pruned, r.DurationMillis)
+	if s.report.Live && r.stopLive() {
 		return errors.New("live run stopped: unavailable provider or unverifiable usage; report retained")
 	}
 	return nil
+}
+
+// The two files are projections of one alternating execution. A missing
+// earlier slot is not evidence that it is safe to run it again.
+func checkPairPrefix(base, candidate benchmarkReport, scenarios int) error {
+	if base.CreatedAt.IsZero() || !base.CreatedAt.Equal(candidate.CreatedAt) {
+		return errors.New("paired reports must originate from the same run")
+	}
+	n, m := len(base.Cases), len(candidate.Cases)
+	if n == m {
+		return nil
+	}
+	pos := min(n, m)
+	pruneFirst := firstStrategy(pos/scenarios+1, pos%scenarios, base.PruneFirst) == 1
+	if n == m+1 && !pruneFirst || m == n+1 && pruneFirst {
+		return nil
+	}
+	return errors.New("paired reports do not form a contiguous execution prefix")
+}
+
+func firstStrategy(repeat, index int, pruneFirst bool) int {
+	offset := 0
+	if pruneFirst {
+		offset = 1
+	}
+	return (repeat - 1 + index + offset) % 2
 }
 
 func (s longSuite) execute(ctx context.Context, path string, resume bool) error {
@@ -399,10 +614,28 @@ func (s longSuite) execute(ctx context.Context, path string, resume bool) error 
 			return err
 		}
 	}
+	cases, err := selectedScenarios(s.report.Scenario)
+	if err != nil {
+		return err
+	}
+	if resume && len(runners) == 2 {
+		if err := checkPairPrefix(runners[0].report, runners[1].report, len(cases)); err != nil {
+			return err
+		}
+	}
+	// Persist the contract (scenario set, strategy, order, repetitions and
+	// budget) for both arms before any task is admitted.
+	if !resume {
+		for i, path := range paths {
+			if err := saveReport(path, runners[i].report); err != nil {
+				return err
+			}
+		}
+	}
 	for n := 1; n <= s.report.Repeats; n++ {
-		for index, task := range longScenarios() {
+		for index, task := range cases {
 			for j := range runners {
-				i := (n - 1 + index + j) % len(runners)
+				i := (firstStrategy(n, index, s.report.PruneFirst) + j) % len(runners)
 				if err := runners[i].runNext(ctx, paths[i], task, n); err != nil {
 					return err
 				}

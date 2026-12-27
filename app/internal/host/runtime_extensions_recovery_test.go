@@ -285,6 +285,9 @@ func (t *observedTool) LookupInvocation(ctx context.Context, _ json.RawMessage) 
 	if publictool.InvocationID(ctx) != "inv" || !t.observed {
 		return "", false, nil
 	}
+	if t.name == "command" {
+		return `{"command":{"status":"failed","exit_code":17}}`, true, nil
+	}
 	return "already completed", true, nil
 }
 
@@ -321,6 +324,39 @@ func TestVerifiedInvocationLookupCommitsWithoutDispatch(t *testing.T) {
 		out, found, err := c.settledOutput(ctx, call)
 		if err != nil || !found || out.Output.Text == nil || *out.Output.Text != "already completed" || op.calls.Load() != 0 {
 			t.Fatalf("lost result: %v %v", found, err)
+		}
+		op.observed = false
+	}
+}
+
+func TestVerifiedCommandLookupPublishesExitOnFirstReplay(t *testing.T) {
+	op := &observedTool{countedHostTool: &countedHostTool{name: "command", permissionClass: publictool.PermissionCommand}, observed: true}
+	reg := op.registration()
+	reg.Tool = op
+	c := newProgrammaticCore(t, &scriptedHostProvider{}, reg)
+	saved, err := c.CreateSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := publictool.CallIdentity{SessionID: saved.ID, RunID: c.checkpoints.CheckpointID(saved.ID), AgentID: "lead", ExecutionID: "exec", InvocationID: "inv"}
+	ctx := publictool.WithCallIdentity(t.Context(), who)
+	rt, err := c.OpenSessionRuntimeReadOnly(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(ctx)
+	call := publicmodel.OutputFunctionCall{CallID: "c", Name: op.name, Arguments: "{}"}
+	if _, created, err := c.invocations.StartToolInvocation(ctx, toolIntent(who, call)); !created || err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_, found, err := c.settledOutput(ctx, call)
+		if err != nil || !found || op.calls.Load() != 0 {
+			t.Fatal("lost or repeated command", err)
+		}
+		events, err := rt.RecentRuntimeEvents(ctx, 1)
+		if err != nil || len(events) != 1 || !events[0].Tool.Recovered || !events[0].ToolFailed() || events[0].CommandExitCode == nil || *events[0].CommandExitCode != 17 {
+			t.Fatal("missing recovered exit", err)
 		}
 		op.observed = false
 	}

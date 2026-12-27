@@ -84,7 +84,7 @@ func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall)
 			if err != nil {
 				return zero, false, fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
 			}
-			row.Output = encoded
+			row.Status, row.Output = storage.ToolInvocationCompleted, encoded
 			replayed, err := c.replayToolCall(ctx, row)
 			return replayed, err == nil, err
 		}
@@ -109,9 +109,24 @@ func (c *Core) replayToolCall(ctx context.Context, row storage.ToolInvocation) (
 	if wait != nil {
 		return model.InputFunctionCallOutput{}, wait
 	}
-	c.emitWithContext(ctx, Event{Kind: EventToolFinished, SessionID: row.SessionID, TaskID: publictool.CallIdentityFromContext(ctx).TaskID, ExecutionID: row.ExecutionID, Tool: ToolCall{
+	event := Event{Kind: EventToolFinished, SessionID: row.SessionID, TaskID: publictool.CallIdentityFromContext(ctx).TaskID, AgentID: row.AgentID, ExecutionID: row.ExecutionID, Tool: ToolCall{
 		ID: row.CallID, InvocationID: row.InvocationID, AgentID: row.AgentID, Name: row.Name, Arguments: append(json.RawMessage(nil), row.Arguments...), Recovered: true,
-	}})
+	}}
+	// Only a completed command page can attest to an exit. A host-supplied
+	// resolution is not execution evidence.
+	if row.Status == storage.ToolInvocationCompleted && output.Output.Text != nil {
+		switch row.Name {
+		case "command", "command_input", "command_status", "command_stop":
+			var page publictool.CommandOutput
+			if json.Unmarshal([]byte(*output.Output.Text), &page) == nil {
+				switch page.Command.Status {
+				case CommandRunning, CommandStopping, CommandSucceeded, CommandFailed, CommandCancelled, CommandTimedOut, CommandInterrupted:
+					event.CommandStatus, event.CommandExitCode = page.Command.Status, page.Command.ExitCode
+				}
+			}
+		}
+	}
+	c.emitWithContext(ctx, event)
 	return output, nil
 }
 

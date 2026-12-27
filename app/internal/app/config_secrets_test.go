@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"os"
@@ -179,8 +180,9 @@ func TestPrepareUserConfigMigratesKeysToLinuxSecretService(t *testing.T) {
 		t.Fatalf("stored keyring items = %d, want 1", len(store.secrets))
 	}
 	for _, secret := range store.secrets {
-		if string(secret) != "plain-secret" {
-			t.Fatalf("keyring secret = %q, want original API key", secret)
+		var saved providerSecret
+		if json.Unmarshal(secret, &saved) != nil || saved.Origin != "https://example.invalid:443" || saved.Key != "plain-secret" {
+			t.Fatal("keyring value was not bound to the original provider")
 		}
 	}
 
@@ -303,5 +305,63 @@ func TestPrepareUserConfigIgnoresEmptyKeys(t *testing.T) {
 	}
 	if hasPlaintextConfigSecrets(prepared) {
 		t.Fatal("an empty key must not count as a stored secret")
+	}
+}
+
+func TestProtectedProviderRejectsOriginChangeAndAcceptsReplacement(t *testing.T) {
+	if !settings.SecretsProtected() && runtime.GOOS != "linux" {
+		t.Skip("requires a protected config backend")
+	}
+	key, replacement := rand.Text(), rand.Text()
+	document := []byte(strings.Replace(plaintextConfigDocument, "plain-secret", key, 1))
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, document, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ring := &testProviderKeyring{available: true}
+	if _, err := fileProject(path, document, ring, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := strings.Replace(string(stored), "https://example.invalid", "https://EXAMPLE.invalid:443/new-path", 1)
+	if cfg, err := fileProject(path, []byte(same), ring, nil, true); err != nil || cfg.Models.Providers["host"].APIKey != key {
+		t.Fatal("same origin lost credential", err)
+	}
+	changed := strings.Replace(string(stored), "https://example.invalid", "https://other.invalid", 1)
+	if err := os.WriteFile(path, []byte(changed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, inspect := range []bool{true, false} {
+		if _, err := fileProject(path, []byte(changed), ring, nil, inspect); err == nil || !strings.Contains(err.Error(), "enter a new apiKey") || strings.Contains(err.Error(), key) {
+			t.Fatal("did not reject changed credential destination safely")
+		}
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != changed {
+		t.Fatal("failed lookup modified config")
+	}
+	edited := strings.Replace(changed, `"protocol":`, `"apiKey":"`+replacement+`","protocol":`, 1)
+	if err := os.WriteFile(path, []byte(edited), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := fileProject(path, []byte(edited), ring, nil, false); err != nil || cfg.Models.Providers["host"].APIKey != replacement {
+		t.Fatal("failed to replace stale credential", err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(saved), replacement) {
+		t.Fatal("replacement did not remain protected")
+	}
+	if cfg, err := fileProject(path, saved, ring, nil, true); err != nil || cfg.Models.Providers["host"].APIKey != replacement {
+		t.Fatal("replacement not usable after restart", err)
+	}
+}
+
+func TestUnboundProviderKeyIsRejected(t *testing.T) {
+	fields := map[string]json.RawMessage{"baseURL": json.RawMessage(`"https://example.invalid"`)}
+	old := rand.Text()
+	if err := restoreProviderKey(fields, []byte(old)); err == nil || strings.Contains(err.Error(), old) || fields["apiKey"] != nil {
+		t.Fatal("unbound key accepted or disclosed")
 	}
 }

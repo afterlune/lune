@@ -27,13 +27,16 @@ func (r benchmarkReport) verifyCase(c caseReport, task scenario) error {
 	if c.ID != task.ID || c.Group != group || c.Contract != fingerprint(task) || c.Provider != r.Provider || c.Protocol != r.Protocol || c.Model != r.Model {
 		return errors.New("different fixture, model, or objective")
 	}
-	if c.Status == "interrupted" || c.Turns < 1 || c.Turns > len(task.Turns) || c.DurationMillis <= 0 || c.Restarted != task.Restart {
+	// A diagnostic can stop before turn two, when the host reopens.
+	// The full decision still requires every scheduled restart.
+	wantRestart := task.Restart && (r.Scenario == "" || c.Turns > 1)
+	if c.Status == "interrupted" || c.Turns < 1 || c.Turns > len(task.Turns) || c.DurationMillis <= 0 || c.Restarted != wantRestart {
 		return errors.New("incomplete run or missing restart")
 	}
 	if task.pressure() && (c.Compactions < 1 || (r.Strategy == "prune") != (c.Pruned > 0)) || !task.pressure() && c.Compactions > 0 {
 		return errors.New("wrong compaction path")
 	}
-	if !c.Measured || !c.CacheMeasured || c.RequestCount != len(c.Attempts) || c.Usage.Requests != c.RequestCount || c.Usage.Measured != c.RequestCount || c.Usage.Unconfirmed != 0 || c.EstimatedInput != 0 {
+	if !c.Measured || !c.CacheMeasured || c.RequestCount < 1 || c.RequestCount != len(c.Attempts) || c.Usage.Requests != c.RequestCount || c.Usage.Measured != c.RequestCount || c.Usage.Unconfirmed != 0 || c.EstimatedInput != 0 {
 		return errors.New("incomplete or unmeasured usage")
 	}
 	var input, output, cached, total int64
@@ -64,7 +67,7 @@ func (r benchmarkReport) verifyCase(c caseReport, task scenario) error {
 		return errors.New("impossible pruning count")
 	}
 	if c.Status == "completed" {
-		if c.Turns != len(task.Turns) || c.CommandsOK < 0 || c.CommandsOK > c.Commands {
+		if c.Turns != len(task.Turns) || c.CommandsOK < 0 || c.CommandsOK > c.Commands || c.VerifiedTurns < 0 || c.VerifiedTurns > min(c.Turns, c.CommandsOK) {
 			return errors.New("invalid scenario result")
 		}
 		want := 2*c.Turns + 1
@@ -81,7 +84,7 @@ func (r benchmarkReport) verifyCase(c caseReport, task scenario) error {
 			}
 		}
 		command := c.Checks[2*c.Turns]
-		if command.Description != "independent verification and successful command" || command.Passed != (c.CommandsOK > 0) {
+		if command.Description != commandCheck || command.Passed != (c.VerifiedTurns == c.Turns) {
 			return errors.New("inconsistent command evidence")
 		}
 		if task.pressure() && (!c.Checks[want-1].Passed || c.Checks[want-1].Description != "exercised assigned compaction strategy") {
@@ -148,7 +151,7 @@ func (s score) print(w io.Writer, group, strategy string) {
 
 func compareLong(a, b benchmarkReport, out io.Writer) error {
 	tasks := longScenarios()
-	if !a.matches(b) || !a.Paired || a.Suite != "long" || a.Strategy != "baseline" || b.Strategy != "prune" || !a.Live || a.Protocol == "replay" ||
+	if a.Scenario != "" || b.Scenario != "" || !a.matches(b) || !a.Paired || a.Suite != "long" || a.Strategy != "baseline" || b.Strategy != "prune" || !a.Live || a.Protocol == "replay" ||
 		a.Repeats < 1 || a.Repeats > 20 || len(a.Cases) != len(tasks)*a.Repeats || len(b.Cases) != len(a.Cases) || a.TokenBudget != caseBudget || a.TimeoutSeconds != int64(caseTimeout/time.Second) {
 		return errors.New("decision requires four matched live pairs per built-in scenario")
 	}

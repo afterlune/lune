@@ -16,6 +16,21 @@ import (
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 )
 
+func successfulCommandText(t *testing.T, result Result) string {
+	t.Helper()
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	var page publictool.CommandOutput
+	if err := json.Unmarshal([]byte(result.Output), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.Command.Status != publictool.CommandSucceeded || page.Command.ExitCode == nil || *page.Command.ExitCode != 0 {
+		t.Fatalf("expected successful command, got %s", page.Command.Status)
+	}
+	return page.Output
+}
+
 func TestSandboxAppliesPlanPathGrantsAndFullAccessProfile(t *testing.T) {
 	workspace := t.TempDir()
 	approvedPath := t.TempDir()
@@ -44,19 +59,19 @@ func TestSandboxAppliesPlanPathGrantsAndFullAccessProfile(t *testing.T) {
 	approvedCommand := marshalCommand("Get-Content -LiteralPath '" + quote(approvedFile) + "'")
 	approvedContext := publictool.WithApprovedPathGrant(context.Background(), publictool.PathGrant{Path: approvedPath, Access: publictool.PathRead})
 	result := commandTool.Run(approvedContext, approvedCommand)
-	if result.Err != nil || strings.TrimSpace(result.Output) != "plan-approved" {
+	if strings.TrimSpace(successfulCommandText(t, result)) != "plan-approved" {
 		t.Fatalf("approved path result = %#v", result)
 	}
-	deniedCommand := marshalCommand("if (Test-Path -LiteralPath '" + quote(deniedFile) + "') { 'accessible' } else { 'blocked' }")
+	deniedCommand := marshalCommand("if (Test-Path -ErrorAction SilentlyContinue -LiteralPath '" + quote(deniedFile) + "') { 'accessible' } else { 'blocked' }")
 	result = commandTool.Run(context.Background(), deniedCommand)
-	if result.Err != nil || !strings.Contains(result.Output, "blocked") || strings.Contains(result.Output, "accessible") {
+	if strings.TrimSpace(successfulCommandText(t, result)) != "blocked" {
 		t.Fatalf("unapproved path result = %#v, want blocked", result)
 	}
 
 	fullAccessContext := WithPermissionMode(context.Background(), string(PermissionModeFullAccess))
 	profileCommand := json.RawMessage(`{"command":"if (Test-Path -LiteralPath $HOME) { Get-ChildItem -LiteralPath $HOME -ErrorAction Stop | Select-Object -First 1 | Out-Null; 'profile-accessible' } else { exit 8 }"}`)
 	result = commandTool.Run(fullAccessContext, profileCommand)
-	if result.Err != nil || strings.TrimSpace(result.Output) != "profile-accessible" {
+	if strings.TrimSpace(successfulCommandText(t, result)) != "profile-accessible" {
 		t.Fatalf("full-access profile result = %#v", result)
 	}
 }

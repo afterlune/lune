@@ -62,6 +62,10 @@ func TestIsolatedCheckout(t *testing.T) {
 	write(filepath.Join(tree, "existing"), "new\n")
 	write(filepath.Join(tree, "other"), "replace")
 	write(filepath.Join(tree, "added"), "created")
+	// The fixture requires an ordinary new file even under a restrictive umask.
+	if err := os.Chmod(filepath.Join(tree, "added"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	write("other", "external")
 	if err := runIsolation(diff, nil, &out); err != nil || !strings.Contains(out.String(), `conflict "other"`) || !strings.Contains(out.String(), `removed "dirty"`) {
 		t.Fatal(out.String(), err)
@@ -80,6 +84,15 @@ func TestIsolatedCheckout(t *testing.T) {
 	defer slave.Close()
 	for _, args := range [][]string{{"apply", id, "existing"}, {"apply", id, "added"}, {"discard", id}} {
 		if args[0] == "discard" {
+			// Publication honors the caller's umask. Compare equal permissions
+			// first, then introduce an explicit conflict below.
+			added, err := os.Stat("added")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(tree, "added"), added.Mode().Perm()); err != nil {
+				t.Fatal(err)
+			}
 			out.Reset()
 			if err := runIsolation(diff, nil, &out); err != nil || strings.Contains(out.String(), `"existing"`) || strings.Contains(out.String(), `"added"`) || !strings.Contains(out.String(), `conflict "other"`) {
 				t.Fatal(out.String(), err)
@@ -99,7 +112,7 @@ func TestIsolatedCheckout(t *testing.T) {
 			if err := runIsolation([]string{"apply", id, "existing"}, nil, &out); err == nil || !strings.Contains(err.Error(), "conflict") {
 				t.Fatal("lost baseline protection", err)
 			}
-			if err := os.Chmod("added", 0600); err != nil {
+			if err := os.Chmod("added", 0400); err != nil {
 				t.Fatal(err)
 			}
 			out.Reset()

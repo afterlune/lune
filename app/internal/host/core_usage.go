@@ -159,7 +159,7 @@ type usageView struct {
 
 func (saved *usageView) append(record *UsageRecord) GenerationMetrics {
 	var speed GenerationMetrics
-	agentID, usage := record.AgentID, record.Usage
+	agentID := record.AgentID
 	key := record.Provider + "\x00" + record.Model
 	record.Request = saved.SessionUsage.Requests + 1
 	saved.UsageRequests = append(saved.UsageRequests, *record)
@@ -179,20 +179,11 @@ func (saved *usageView) append(record *UsageRecord) GenerationMetrics {
 		agentTotals.Speeds[key] = speed
 		agentTotals.Speed = speed
 	}
-	if record.Failed && !record.Available {
-		agentTotals.Unconfirmed++
-		saved.TaskUsage.Unconfirmed++
-		saved.SessionUsage.Unconfirmed++
-	}
-	addUsage(&agentTotals, usage, record.Available)
-	estimatedInput := record.EstimatedInputTokens
-	agentTotals.EstimatedInput += estimatedInput
+	agentTotals.AddRequest(*record)
 	saved.AgentUsage[agentID] = agentTotals
-	addUsage(&saved.SessionUsage, usage, record.Available)
+	saved.SessionUsage.AddRequest(*record)
 	saved.TaskUsage.ExecutionID = record.ExecutionID
-	addUsage(&saved.TaskUsage, usage, record.Available)
-	saved.SessionUsage.EstimatedInput += estimatedInput
-	saved.TaskUsage.EstimatedInput += estimatedInput
+	saved.TaskUsage.AddRequest(*record)
 	return speed
 }
 
@@ -284,11 +275,18 @@ func estimatedInputTokensIfMissing(inputTokens, estimatedInputTokens int64) int6
 	return estimatedInputTokens
 }
 
-func addUsage(totals *UsageTotals, usage Usage, available bool) {
+// AddRequest accumulates one journal entry, including unconfirmed attempts
+// and estimates. The caller owns grouping, execution IDs and timing metrics.
+func (totals *UsageTotals) AddRequest(record UsageRecord) {
 	totals.Requests++
-	if !available {
+	totals.EstimatedInput += record.EstimatedInputTokens
+	if !record.Available {
+		if record.Failed {
+			totals.Unconfirmed++
+		}
 		return
 	}
+	usage := record.Usage
 	totals.Measured++
 	totals.Input += usage.InputTokens
 	totals.Output += usage.OutputTokens

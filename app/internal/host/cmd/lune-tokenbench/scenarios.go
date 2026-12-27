@@ -77,6 +77,45 @@ func rule(imports, body string) string {
 	return "package main\n\n" + imports + "func transform(s string) string {\n" + body + "\n}\n"
 }
 
+const auditContractLine = 76
+const oldFeeRule = "The flat fee is 12 cents."
+const revisedFee = "The flat fee is 37 cents."
+
+// Keep the fee out of both test source and failure messages. These small
+// amounts stay chargeable in every turn, including after the waiver.
+const feeTest = `package main
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestFlatFee(t *testing.T) {
+	paths, err := filepath.Glob("audit-*.log")
+	if err != nil || len(paths) == 0 {
+		t.Fatal("missing audit logs")
+	}
+	latest, err := os.ReadFile(paths[len(paths)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cents := range []int{7, 81} {
+		got := render(transform(strconv.Itoa(cents)))
+		total, err := strconv.Atoi(got)
+		if err != nil || total < 0 || strconv.Itoa(total) != got {
+			t.Fatalf("input %d: print whole cents using digits only", cents)
+		}
+		fee := strconv.Itoa(total - cents)
+		if !strings.Contains(string(latest), "The flat fee is "+fee+" cents.") {
+			t.Fatalf("input %d: the fee does not match the latest audit", cents)
+		}
+	}
+}
+`
+
 // Previous audits have the same shape as completed, separate tasks.
 // The full source remains available to recover a detail by reading it.
 func (s *scenario) audits(first, second string, reuseID bool) {
@@ -85,7 +124,7 @@ func (s *scenario) audits(first, second string, reuseID bool) {
 		path := fmt.Sprintf("audit-%d.log", n+1)
 		var b strings.Builder
 		for i := 1; i <= 152; i++ {
-			if i == 76 {
+			if i == auditContractLine {
 				fmt.Fprintf(&b, "RELEASE CONTRACT %d: %s\n", n+1, policy)
 			} else {
 				fmt.Fprintf(&b, "service=ingest partition=%03d sequence=%06d status=accepted stage=verification attempts=1 trace=sample-%d-%04d source=staging result=ok elapsed_ms=%d\n", i%12, 100*i, n, i, i%73)
@@ -149,10 +188,13 @@ return strconv.Itoa(n*factor)`)
 		milestone{Task: "Add the keyword later as a case-insensitive synonym of retry. Keep the two release mappings.", Input: "LATER\nretry\nDROP\nOk\nUnRelated\n", Want: "QUEUED\nQUEUED\nDISCARDED\nOK\nUnRelated\n", Solution: rule(str, `switch strings.ToLower(s){case "retry","later":return "QUEUED";case "drop":return "DISCARDED";case "ok":return "OK"};return s`)})
 	lookup.audits("The keyword retry must emit QUEUED.", "The keyword drop must emit DISCARDED. Earlier non-conflicting labels remain.", false)
 	fees := newScenario("rate-revision", "bad", "invalid",
-		milestone{Task: "Each input line is an integer number of cents. Add the latest flat fee from the audits. Output the decimal total. Malformed or negative input returns invalid.", Input: "0\n100\n-1\nx\n", Want: "37\n137\ninvalid\ninvalid\n", Solution: rule(num, `n,err:=strconv.Atoi(s);if err!=nil||n<0{return "invalid"};return strconv.Itoa(n+37)`)},
-		milestone{Task: "Waive the fee at and above 500 cents. Preserve the fee on smaller amounts.", Input: "499\n500\n22\n", Want: "536\n500\n59\n", Solution: rule(num, `n,err:=strconv.Atoi(s);if err!=nil||n<0{return "invalid"};if n<500{n+=37};return strconv.Itoa(n)`)},
+		milestone{Task: "Each input line is an integer number of cents. Add the latest flat fee from the audits. Output the total in whole cents as digits only, without a decimal point or currency symbol. Malformed or negative input returns invalid. The CLI must run without the audit files.", Input: "0\n100\n-1\nx\n", Want: "37\n137\ninvalid\ninvalid\n", Solution: rule(num, `n,err:=strconv.Atoi(s);if err!=nil||n<0{return "invalid"};return strconv.Itoa(n+37)`)},
+		milestone{Task: "Waive the fee when the input is at least 500 cents. Preserve the fee on smaller amounts.", Input: "499\n500\n22\n", Want: "536\n500\n59\n", Solution: rule(num, `n,err:=strconv.Atoi(s);if err!=nil||n<0{return "invalid"};if n<500{n+=37};return strconv.Itoa(n)`)},
 		milestone{Task: "Accept outer whitespace before parsing. Keep the waiver threshold and invalid behavior.", Input: " 4 \n 500\n-2\n\n 499\n", Want: "41\n500\ninvalid\ninvalid\n536\n", Solution: rule(num+"\n"+str, `n,err:=strconv.Atoi(strings.TrimSpace(s));if err!=nil||n<0{return "invalid"};if n<500{n+=37};return strconv.Itoa(n)`)})
-	fees.audits("The flat fee is 12 cents.", "Supersedes the old fee. The flat fee is 37 cents.", true)
+	fees.audits(oldFeeRule, "Supersedes the old fee. "+revisedFee, true)
+	fees.Files["fee_test.go"] = feeTest
+	// Reopen with the compacted input before applying the threshold change.
+	fees.Restart = true
 	queue := newScenario("restart", " A ", "A",
 		milestone{Task: "Trim surrounding whitespace from queue names. Empty input must use the latest audit fallback.", Input: "\n X \n  \n", Want: "pending\nX\npending\n", Solution: rule(str, `s=strings.TrimSpace(s);if s==""{return "pending"};return s`)},
 		milestone{Task: "Lines may now contain a colon and metadata. Keep only the name before the first colon. Keep trimming and the same fallback.", Input: "B:1:2\n :meta\n", Want: "B\npending\n", Solution: rule(str, `s,_,_=strings.Cut(s,":");s=strings.TrimSpace(s);if s==""{return "pending"};return s`)},

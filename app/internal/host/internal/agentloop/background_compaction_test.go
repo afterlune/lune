@@ -3,6 +3,7 @@ package agentloop
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -99,7 +100,7 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			requester := backgroundRequester(func(ctx context.Context, _ model.ModelRequest) (*model.ModelResponse, error) {
 				if calls.Add(1) == 1 {
 					close(started)
-					if scenario == "cancel" || scenario == "pending" {
+					if scenario == "cancel" || scenario == "pending" || scenario == "append" {
 						select {
 						case <-ctx.Done():
 							return nil, ctx.Err()
@@ -153,6 +154,7 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			if scope.pending != job {
 				t.Fatal("replaced active job")
 			}
+			var tail []model.InputItem
 			switch scenario {
 			case "cancel":
 				finish()
@@ -174,7 +176,14 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			case "stale":
 				history.Items[0] = model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("replaced")}
 			case "append":
-				history.Items = append(history.Items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("steering")})
+				tail = []model.InputItem{
+					model.InputFunctionCall{CallID: "audit", Name: "read_file", Arguments: "{}"},
+					model.InputFunctionCallOutput{CallID: "audit", Output: model.NewToolOutputText("old rate")},
+					model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("use the new rate")},
+					model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText("keep the waiver")},
+				}
+				history.Items = append(history.Items, tail...)
+				close(release)
 			case "overflow":
 				history.Items = append(history.Items, model.InputMessage{Role: model.RoleUser, Content: model.NewMessageText(strings.Repeat("huge tail ", 10000))})
 			}
@@ -195,8 +204,8 @@ func TestBackgroundCompactionCandidate(t *testing.T) {
 			if ok != (scenario == "append" || scenario == "pending") || scope.pending != nil {
 				t.Fatalf("ok=%v err=%v", ok, job.err)
 			}
-			if scenario == "append" && !strings.Contains(requestContextText(withInput(req, result.Items)), "steering") {
-				t.Fatal("lost appended input")
+			if scenario == "append" && (len(result.Items) < len(tail) || !reflect.DeepEqual(result.Items[len(result.Items)-len(tail):], tail)) {
+				t.Fatal("compaction lost or reordered the in-flight tool exchange and steering inputs")
 			}
 		})
 	}

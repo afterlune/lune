@@ -70,7 +70,11 @@ jobs:
           export GOMODCACHE="$(mktemp -d)" GOWORK=off CGO_ENABLED=0
           source_dir=$(sh scripts/engram-source.sh go "$(cat scripts/engram.version)")
           (cd "$source_dir" && go build -o "$RUNNER_TEMP/engram" ./cmd/engram)
-      - run: python3 scripts/eval-runtime.py --interaction
+      - name: Verify portable scenarios and isolated runtime behavior
+        run: |
+          python3 -B scripts/test_harness_matrix.py
+          python3 -B scripts/eval-runtime.py --matrix-out "$RUNNER_TEMP/lune-offline.json"
+          python3 -B scripts/harness_matrix.py compare "$RUNNER_TEMP/lune-offline.json"
       - working-directory: desktop
         run: |
           npm ci

@@ -121,6 +121,34 @@ func TestStorePersistsCommandToolchains(t *testing.T) {
 	}
 }
 
+func TestToolchainInitializationPreservesExplicitGrants(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ws := t.TempDir()
+	detected := []string{filepath.Join(ws, "go")}
+	check := func(want []string) {
+		t.Helper()
+		got, err := store.InitializeWorkspaceCommandToolchainPaths(ws, detected)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatal("wrong effective grants", got, err)
+		}
+		saved, ok, err := store.LoadWorkspaceCommandToolchainPaths(ws)
+		if err != nil || !ok || !reflect.DeepEqual(saved, want) {
+			t.Fatal("wrong saved grants", saved, err)
+		}
+	}
+	check(detected)
+	for _, want := range [][]string{{}, {filepath.Join(ws, "manual")}} {
+		if err := store.SaveWorkspaceCommandToolchainPaths(ws, want); err != nil {
+			t.Fatal(err)
+		}
+		check(want)
+	}
+}
+
 func TestStorePersistsWorkspacePermissionMode(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
 	if err != nil {

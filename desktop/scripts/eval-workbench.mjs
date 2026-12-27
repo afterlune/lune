@@ -66,7 +66,13 @@ export async function exerciseWorkbench(browser, serveAssets) {
           const state = p.sessionId === 'A-1'
             ? { task: { status: 'running', executionId: 'main' }, queue: queued ? [queued] : [] }
             : { task: { status: 'idle' }, queue: [] }
-          result = { session: find(), state, pending: [], cursor: 1, revision: 'r1', entries: [], replaceFrom: 0, nextOffset: 0, done: true }
+          const entries = p.sessionId === 'A-2' ? [
+            { id: 'prompt', item: { type: 'message', role: 'user', content: 'Run the check' } },
+            { id: 'run', item: { type: 'function_call', call_id: 'check', name: 'command', arguments: '{}' } },
+            { id: 'exit', callEntryId: 'run', item: { type: 'function_call_output', call_id: 'check',
+              output: JSON.stringify({ command: { status: 'failed', exit_code: 7 }, output: '' }) } },
+          ] : []
+          result = { session: find(), state, pending: [], cursor: 1, revision: 'r1', entries, replaceFrom: 0, nextOffset: entries.length, done: true }
           break
         }
         case 'runtime.subscribe':
@@ -133,6 +139,8 @@ export async function exerciseWorkbench(browser, serveAssets) {
   await page.locator('input[type=file]').first().setInputFiles({ name: 'notes.md', mimeType: 'text/markdown', buffer: Buffer.from('private fixture') })
   await page.waitForFunction(() => typeof window.finishFile === 'function')
   await choose('A-2')
+  const failure = page.locator('.tool-failed-tag').filter({ hasText: '7' })
+  await failure.waitFor({ state: 'attached' })
   await page.evaluate(() => window.finishFile())
   assert.equal(await composer.inputValue(), '')
   assert.equal(await files.count(), 0)
@@ -182,8 +190,10 @@ export async function exerciseWorkbench(browser, serveAssets) {
   await reconnect('B', 'B-3')
   assert.equal(sessions.B.length, 3)
   await choose('A-2')
+  await failure.waitFor({ state: 'attached' })
   assert.equal(await composer.inputValue(), 'keep my newer draft')
   await choose('A-1')
+  await failure.waitFor({ state: 'detached' })
   await reconnect('A', 'A-1')
   assert.deepEqual(errors, [])
   await page.close()

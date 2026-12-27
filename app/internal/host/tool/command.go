@@ -26,6 +26,12 @@ const (
 
 func (s CommandStatus) Active() bool { return s == CommandRunning || s == CommandStopping }
 
+// Failed includes processes that exited unsuccessfully even if the host
+// delivered the command result without a transport error.
+func (s CommandStatus) Failed(exit *int) bool {
+	return exit != nil && *exit != 0 || s == CommandFailed || s == CommandTimedOut || s == CommandCancelled || s == CommandInterrupted
+}
+
 type CommandInfo struct {
 	Command      string        `json:"command_text"`
 	ID           string        `json:"id"`

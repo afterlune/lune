@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/host/model"
 )
@@ -93,6 +94,19 @@ func TestExecutionResourceCleanupAfterDiscard(t *testing.T) {
 	}
 	if err = c.RestoreSessionResources(ctx, s.ID); err != nil || resource.calls.Load() != 0 {
 		t.Fatal("premature cleanup", err)
+	}
+	// Emulate a recovery drain that has already read the child links.
+	// A cancelled discard must not publish a receipt behind its back.
+	c.mu.RLock()
+	entry := c.tasks.lease(s.ID)
+	c.mu.RUnlock()
+	entry.transition.Lock()
+	bounded, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	discarded, discardErr := c.discardPaused(bounded, s.ID)
+	cancel()
+	entry.transition.Unlock()
+	if discarded || !errors.Is(discardErr, context.DeadlineExceeded) || resource.calls.Load() != 0 {
+		t.Fatal("discard raced recovery", discarded, discardErr)
 	}
 	if ok, err := c.discardPaused(ctx, s.ID); !errors.Is(err, errResourceBusy) || !ok {
 		t.Fatal(ok, err)

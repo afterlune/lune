@@ -154,17 +154,83 @@ func (e labExecutor) run(ctx context.Context, readOnly bool, command string) (to
 	return e.Execute(ctx, tool.CommandRequest{Workspace: e.workspace, Command: command, Sandbox: tool.SandboxPolicy{PermissionMode: "workspace", Workspace: e.workspace, ReadOnlyWorkspace: readOnly}})
 }
 
+const commandCheck = "successful command after the final edit in every turn"
+
+// A green command before an edit, or in a different execution, says
+// nothing about the submitted revision. Hidden cases still judge the bytes.
+type commandEvidence struct {
+	failed   map[[2]string]bool
+	verified map[string]bool
+}
+
+func (e commandEvidence) observe(c *caseReport, d *turnEvidence, event core.Event) {
+	t := event.Tool
+	if t.Recovered {
+		return
+	}
+	c.ToolCalls++
+	key := [2]string{event.ExecutionID, t.Name}
+	retry := e.failed[key]
+	if retry {
+		c.ToolRetries++
+	}
+	failed := event.ToolFailed()
+	switch t.Name {
+	case "write_file", "edit_file":
+		delete(e.verified, event.ExecutionID)
+	case "command":
+		c.Commands++
+		failed = failed || event.CommandExitCode == nil || event.CommandStatus.Active()
+		if failed {
+			delete(e.verified, event.ExecutionID)
+		} else {
+			e.verified[event.ExecutionID] = true
+			c.CommandsOK++
+		}
+	}
+	e.failed[key] = failed
+	if failed {
+		c.ToolFailures++
+	}
+	if d == nil {
+		return
+	}
+	d.ToolCalls++
+	if failed {
+		d.ToolFailures++
+	}
+	if retry {
+		d.ToolRetries++
+		if !failed {
+			d.SuccessfulRetries++
+		}
+	}
+	if t.Name == "command" {
+		d.Commands++
+		d.LastExit = event.CommandExitCode
+		if failed {
+			d.FailedCommands++
+		}
+	}
+}
+
 // Read the committed events rather than changing scheduling with an interceptor.
 // Re-attempts count the next invocation of a failed tool in the same execution.
-func collectEvents(ctx context.Context, client *core.Core, session string, c *caseReport) error {
+func collectEvents(ctx context.Context, client *core.Core, session string, c *caseReport, turns map[string]int) error {
 	var cursor int64
-	failed := map[[2]string]bool{}
+	evidence := commandEvidence{failed: map[[2]string]bool{}, verified: map[string]bool{}}
 	for {
 		events, err := client.RuntimeEventsAfter(ctx, session, cursor, 128)
 		if err != nil {
 			return err
 		}
 		if len(events) == 0 {
+			c.VerifiedTurns = len(evidence.verified)
+			for id, n := range turns {
+				if n > 0 && n <= len(c.Diagnostics) {
+					c.Diagnostics[n-1].Verified = evidence.verified[id]
+				}
+			}
 			return nil
 		}
 		for _, row := range events {
@@ -176,37 +242,28 @@ func collectEvents(ctx context.Context, client *core.Core, session string, c *ca
 			if err := json.Unmarshal(row.Payload, &event); err != nil {
 				return fmt.Errorf("decode runtime event: %w", err)
 			}
+			var turn *turnEvidence
+			if n := turns[event.ExecutionID]; n > 0 && n <= len(c.Diagnostics) {
+				turn = &c.Diagnostics[n-1]
+			}
 			switch event.Kind {
 			case core.EventToolFinished:
-				t := event.Tool
-				if t.Recovered {
-					continue
+				if turns != nil && turns[event.ExecutionID] == 0 {
+					return errors.New("tool event outside benchmark turns")
 				}
-				c.ToolCalls++
-				key := [2]string{event.ExecutionID, t.Name}
-				if failed[key] {
-					c.ToolRetries++
-				}
-				failed[key] = t.Failed || t.Canceled
-				if t.Name == "command" {
-					c.Commands++
-					if event.CommandExitCode != nil {
-						failed[key] = failed[key] || *event.CommandExitCode != 0
-						if !failed[key] {
-							c.CommandsOK++
-						}
-					}
-				}
-				if failed[key] {
-					c.ToolFailures++
-				}
+				evidence.observe(c, turn, event)
 			case core.EventContextCompaction:
-				if d := event.Compaction; d != nil && d.Stage == "failed" && c.ErrorType == "turn_failed" {
-					c.ErrorType = "compaction_failed"
+				if d := event.Compaction; d != nil && d.Stage == "failed" {
+					if c.ErrorType == "turn_failed" {
+						c.ErrorType = "compaction_failed"
+					}
 					c.CompactionFailure = d.FailureReason
 				}
 				if d := event.Compaction; d != nil && d.Stage == "completed" {
 					c.Compactions++
+					if turn != nil {
+						turn.Compactions = append(turn.Compactions, compactionEvidence{Strategy: d.Strategy, Before: d.BeforeTokens, After: d.AfterTokens})
+					}
 					if d.Strategy == "prune" {
 						c.Pruned++
 					}

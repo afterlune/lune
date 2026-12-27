@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/filelock"
 	core "github.com/afterlune/lune/app/internal/host"
@@ -31,7 +33,9 @@ func TestBenchmarkJournalDoesNotRollAt200(t *testing.T) {
 		r.RequestID = fmt.Sprint(i%100, "-", i/100)
 		r.Usage.TotalTokens = 110
 		r.Usage.OutputTokens = 10
+		r.Usage.OutputTokensDetails.ReasoningTokens = 2
 	}
+	s.Totals.Reasoning = 230 * 2
 	s.Totals.Total = 230 * 110
 	s.Totals.Output = 230 * 10
 	s.Requests[130].Purpose = core.UsagePurposeCompaction
@@ -44,10 +48,18 @@ func TestBenchmarkJournalDoesNotRollAt200(t *testing.T) {
 		if err := c.observeJournal(s, turns); err != nil {
 			t.Fatal(err)
 		}
+		if c.PurposeUsage["main"].Reasoning != 229*2 || c.PurposeUsage["compaction"].Reasoning != 2 {
+			t.Fatal("per-purpose reasoning tokens disagree with the journal")
+		}
 		if !c.CacheMeasured || c.RequestCount != 230 || c.Usage.Total != 230*110 || c.PurposeUsage["main"].Requests != 229 || len(c.Attempts) != 230 || c.Attempts[131].Phase != "after-compaction" {
 			t.Fatal("journal was truncated or double counted")
 		}
 	}
+	s.Totals.Reasoning--
+	if err := c.observeJournal(s, turns); err == nil {
+		t.Fatal("accepted inconsistent reasoning usage")
+	}
+	s.Totals.Reasoning++
 	s.Requests[139].RequestAttempt = 1
 	if err := c.observeJournal(s, turns); err == nil {
 		t.Fatal("accepted duplicate attempt")
@@ -81,6 +93,93 @@ func TestLongReportRestart(t *testing.T) {
 		if err := other.prepareReport(path, true); err == nil {
 			t.Fatal("mixed benchmark identities")
 		}
+	}
+	r.Cases[0].Status = "completed"
+	if err := saveReport(path, r); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := readReport(path)
+	if err != nil || len(saved.Cases) != 1 || saved.Cases[0].Status != "completed" {
+		t.Fatal("published report was not replaced", err)
+	}
+}
+
+func TestResumeRequiresWholePlan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "live.json")
+	s := longSuite{report: benchmarkReport{Version: reportVersion, Suite: "long", Paired: true, Strategy: "baseline", Live: true, Repeats: 4, CreatedAt: time.Now().UTC(), Contract: "frozen"}}
+	if err := s.execute(t.Context(), path, true); !os.IsNotExist(err) {
+		t.Fatal("resumed without existing report", err)
+	}
+	if err := saveReport(path, s.report); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.execute(t.Context(), path, true); !os.IsNotExist(err) {
+		t.Fatal("resumed without sibling report", err)
+	}
+	for _, pruneFirst := range []bool{false, true} {
+		a, b := s.report, s.report
+		a.PruneFirst, b.PruneFirst = pruneFirst, pruneFirst
+		b.Strategy = "prune"
+		for i := 0; i < 48; i++ {
+			if err := checkPairPrefix(a, b, 6); err != nil {
+				t.Fatal(i, err)
+			}
+			first := (i/12+i/2%6+i%2)%2 == 1
+			if first != pruneFirst {
+				b.Cases = append(b.Cases, caseReport{})
+			} else {
+				a.Cases = append(a.Cases, caseReport{})
+			}
+			if i%2 == 0 {
+				x, y := a, b
+				x.Cases, y.Cases = b.Cases, a.Cases
+				if checkPairPrefix(x, y, 6) == nil {
+					t.Fatal("wrong arm admitted", i)
+				}
+			}
+		}
+		b.Cases = b.Cases[:21]
+		if checkPairPrefix(a, b, 6) == nil {
+			t.Fatal("lost slots admitted")
+		}
+		a.Cases = a.Cases[:21]
+		b.CreatedAt = b.CreatedAt.Add(time.Second)
+		if checkPairPrefix(a, b, 6) == nil {
+			t.Fatal("mixed runs admitted")
+		}
+	}
+}
+
+func TestCommandEvidenceRequiresVerificationAfterEdits(t *testing.T) {
+	e := commandEvidence{failed: map[[2]string]bool{}, verified: map[string]bool{}}
+	var c caseReport
+	var d turnEvidence
+	ok, failed := 0, 1
+	command := func(id string, exit *int) core.Event {
+		return core.Event{ExecutionID: id, Tool: core.ToolCall{Name: "command"}, CommandExitCode: exit}
+	}
+	e.observe(&c, &d, command("first", &ok))
+	e.observe(&c, &d, command("second", &ok))
+	e.observe(&c, &d, core.Event{ExecutionID: "second", Tool: core.ToolCall{Name: "edit_file"}})
+	if !e.verified["first"] || e.verified["second"] {
+		t.Fatal("pre-edit result credited to a changed revision")
+	}
+	replay := command("second", &ok)
+	replay.Tool.Recovered = true
+	e.observe(&c, &d, replay)
+	if e.verified["second"] || c.Commands != 2 {
+		t.Fatal("replayed receipt double counted")
+	}
+	for _, exit := range []*int{&failed, nil} {
+		e.observe(&c, &d, command("second", &ok))
+		e.observe(&c, &d, command("second", exit))
+		if e.verified["second"] {
+			t.Fatal("failed or unconfirmed final command accepted")
+		}
+	}
+	e.observe(&c, &d, command("second", &ok))
+	if len(e.verified) != 2 || c.ToolFailures != 2 || c.ToolRetries != 2 || d.ToolFailures != 2 || d.ToolRetries != 2 || d.SuccessfulRetries != 2 || d.FailedCommands != 2 || d.LastExit == nil || *d.LastExit != 0 {
+		t.Fatal("incorrect retry evidence")
 	}
 }
 
@@ -141,14 +240,14 @@ func TestLongLiveAdapterWithLocalServer(t *testing.T) {
 	if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err := newLongSuite(t.Context(), true, path, "p", helper, 1)
+	s, err := newLongSuite(t.Context(), longOptions{live: true, config: path, profile: "p", helper: helper, repeat: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.run(t.Context(), sc, 1)
-	if err != nil {
+	if err := s.runNext(t.Context(), filepath.Join(t.TempDir(), "local.json"), sc, 1); err != nil {
 		t.Fatal(err)
 	}
+	got := s.report.Cases[0]
 	mu.Lock()
 	defer mu.Unlock()
 	if !got.Measured || !got.CacheMeasured || failedCheck(got.Checks) || got.Status != "completed" || got.Usage.Total != int64(110*requests) || got.Turns != 3 || got.CommandsOK != 3 || !got.Attempts[1].Prefix.Compared {
@@ -174,15 +273,131 @@ func TestLongReportExclusiveOwner(t *testing.T) {
 
 func TestLongCLIRequiresExplicitScope(t *testing.T) {
 	for _, args := range [][]string{
+		{"run", "--live"},
 		{"run", "--suite", "long", "--live"},
 		{"run", "--suite", "long", "--profile", "p"},
 		{"run", "--suite", "long", "--config", "unused"},
 		{"run", "--suite", "long", "--cases", "project", "--live", "--config", "unused"},
 		{"run", "--suite", "other"},
 		{"run", "--resume"},
+		{"run", "--scenario", "rate-revision"},
+		{"run", "--suite", "long", "--scenario", "invalid"},
+		{"run", "--suite", "long", "--paired", "--prune-first"},
+		{"run", "--suite", "long", "--scenario", "rate-revision", "--prune-first"},
+		{"run", "--suite", "long", "--live", "--auth", "chatgpt", "--oauth-helper", "helper"},
+		{"run", "--suite", "long", "--paired", "--live", "--auth", "chatgpt", "--oauth-helper", "helper", "--config", "unused"},
+		{"run", "--suite", "long", "--paired", "--live", "--auth", "chatgpt", "--oauth-helper", "helper", "--profile", "unused"},
+		{"run", "--suite", "long", "--paired", "--auth", "chatgpt", "--oauth-helper", "helper"},
+		{"run", "--suite", "long", "--scenario", "rate-revision", "--live", "--auth", "chatgpt"},
+		{"run", "--suite", "long", "--scenario", "rate-revision", "--live", "--auth", "chatgpt", "--oauth-helper", "helper", "--config", "unused"},
+		{"run", "--suite", "long", "--scenario", "rate-revision", "--live", "--auth", "chatgpt", "--oauth-helper", "helper", "--profile", "unused"},
+		{"run", "--suite", "long", "--scenario", "rate-revision", "--live", "--auth", "other", "--oauth-helper", "helper"},
+		{"run", "--suite", "long", "--scenario", "rate-revision", "--oauth-helper", "helper"},
 	} {
 		if err := runCLI(args); err == nil {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestBenchmarkIdentityIsExplicitAndIsolated(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	const env = "LUNE_TEST_BENCH_PROVIDER"
+	key := rand.Text()
+	t.Setenv(env, key)
+	write := func(credential string) {
+		t.Helper()
+		config := fmt.Sprintf(`{"models":{"providers":{"selected":{"protocol":"responses","baseURL":"https://example.invalid",%s},"other":{"apiKeyEnv":"UNRELATED_MISSING"}},"profiles":{"profile":{"provider":"selected","model":"mock"}},"defaultProfile":"profile"},"runtime":{"contextWindow":22222},"extensions":{"private":{}}}`, credential)
+		if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(fmt.Sprintf(`"apiKeyEnv":%q`, env))
+	cfg, err := benchmarkProject(path, "")
+	if err != nil || len(cfg.Models.Providers) != 1 || len(cfg.Extensions) != 0 || cfg.Runtime.ContextWindow != 22222 || cfg.Models.Providers["selected"].APIKey != key {
+		t.Fatal("benchmark projected the wrong configuration", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || strings.Contains(string(b), key) {
+		t.Fatal("benchmark wrote the resolved key")
+	}
+	for _, credential := range []string{fmt.Sprintf(`"apiKeyEnv":%q,"apiKey":%q`, env, key), `"apiKeyEncrypted":"unavailable"`, `"apiKeyKeyringRef":"unavailable"`, `"apiKeyEnv":null`} {
+		write(credential)
+		if _, err := benchmarkProject(path, "profile"); err == nil || strings.Contains(err.Error(), key) {
+			t.Fatal("accepted unavailable binding or disclosed key")
+		}
+	}
+	t.Setenv(env, "")
+	write(fmt.Sprintf(`"apiKeyEnv":%q`, env))
+	if _, err := benchmarkProject(path, "profile"); err == nil {
+		t.Fatal("missing key fell back to another identity")
+	}
+}
+
+func TestSelectedPairStopsOnProviderFailure(t *testing.T) {
+	helper := os.Getenv("LUNE_TEST_SANDBOX")
+	if helper == "" {
+		t.Skip("requires a locally built Linux sandbox helper")
+	}
+	for _, tt := range []struct {
+		status  int
+		failure string
+	}{
+		{401, "authentication"}, {429, "rate_limit"}, {200, "unverified_or_exhausted_budget"},
+	} {
+		t.Run(tt.failure, func(t *testing.T) {
+			var requests atomic.Int32
+			private := rand.Text()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if tt.status != 200 {
+					w.WriteHeader(tt.status)
+					fmt.Fprintf(w, `{"error":{"message":%q}}`, private)
+					return
+				}
+				body := fmt.Sprintf(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":%q}]}]}`, private)
+				if r.Header.Get("Accept") == "text/event-stream" {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":%s}\n\n", body)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			cfg := fmt.Sprintf(`{"models":{"providers":{"local":{"baseURL":%q,"protocol":"responses","apiKey":%q}},"profiles":{"p":{"provider":"local","model":"fixture","contextWindow":1000000}},"defaultProfile":"p"}}`, server.URL, private)
+			if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s, err := newLongSuite(t.Context(), longOptions{live: true, paired: true, config: path, profile: "p", repeat: 1, helper: helper, scenario: "rate-revision"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(dir, "pair.json")
+			if err := s.execute(t.Context(), out, false); err == nil {
+				t.Fatal("did not stop on provider failure")
+			} else if !strings.Contains(err.Error(), "live run stopped") {
+				t.Fatal(strings.ReplaceAll(err.Error(), private, "[redacted]"))
+			}
+			report, err := readReport(out)
+			if err != nil || len(report.Cases) != 1 {
+				t.Fatal("failed attempt was not saved", err)
+			}
+			c := report.Cases[0]
+			if c.ErrorType != tt.failure || !c.stopLive() || c.Measured || c.RequestCount != 1 || c.Turns != 1 || (tt.status != 200 && c.HTTPStatus != tt.status) {
+				t.Fatalf("failure=%s status=%s http=%d measured=%v requests=%d turns=%d", c.ErrorType, c.Status, c.HTTPStatus, c.Measured, c.RequestCount, c.Turns)
+			}
+			raw, _ := json.Marshal(report)
+			if strings.Contains(string(raw), private) {
+				t.Fatal("provider payload leaked")
+			}
+			if err := s.execute(t.Context(), out, true); err == nil || requests.Load() != 1 {
+				t.Fatal("repeated a potentially billed request")
+			}
+			if init, err := readReport(filepath.Join(dir, "pair.candidate.json")); err != nil || len(init.Cases) != 0 {
+				t.Fatal("second run started")
+			}
+		})
 	}
 }

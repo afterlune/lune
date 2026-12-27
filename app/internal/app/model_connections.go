@@ -7,41 +7,102 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelauth"
+	"github.com/afterlune/lune/app/internal/settings"
 )
 
-func terminalModelConfig(ctx context.Context, manager *modelauth.Manager, diagnostics io.Writer) (core.ProjectConfig, bool, error) {
-	base, err := terminalBaseConfig(diagnostics)
+func localBase(store *settings.Store, workspace string, diagnostics io.Writer, inspect bool) (settings.ResolvedProject, error) {
+	shared, configured, err := store.EffectiveWebConfig(workspace)
 	if err != nil {
-		return base, false, err
+		return settings.ResolvedProject{}, fmt.Errorf("load shared model settings: %w", err)
 	}
-	return withTerminalAccounts(ctx, manager, diagnostics, base)
+	if configured {
+		if !inspect {
+			err = shared.RequireCredentials()
+		}
+		return shared, err
+	}
+	dir, err := settings.UserSettingsDirectory()
+	if err != nil {
+		return settings.ResolvedProject{}, err
+	}
+	path := filepath.Join(dir, "config.json")
+	document, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return settings.ResolvedProject{ProjectConfig: core.DefaultProjectConfig()}, nil
+	}
+	if err != nil {
+		return settings.ResolvedProject{}, fmt.Errorf("read user config: %w", err)
+	}
+	base, err := fileProject(path, document, systemProviderKeyring{}, diagnostics, inspect)
+	if err != nil {
+		return settings.ResolvedProject{}, fmt.Errorf("prepare user config %s: %w", path, err)
+	}
+	return base, nil
 }
 
-func terminalBaseConfig(diagnostics io.Writer) (core.ProjectConfig, error) {
-	project, path, err := loadUserProjectConfigWithDiagnostics(diagnostics)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		project = unconfiguredTerminalProject()
-	case err != nil:
-		// A valid local document with an intentionally empty model catalog can
-		// still provide runtime settings for the models connected in the TUI.
-		raw, readErr := os.ReadFile(path)
-		empty := unconfiguredTerminalProject()
-		if readErr != nil || json.Unmarshal(raw, &empty) != nil ||
-			len(empty.Models.Providers) > 0 || len(empty.Models.Profiles) > 0 || empty.Models.DefaultProfile != "" {
-			return project, err
-		}
-		project = empty
+// The same catalog (including cached model IDs) is used when opening a local
+// workspace, loading it in the service, and explaining a selection.
+func (cat *terminalCatalog) project(ctx context.Context, diagnostics io.Writer) (core.ProjectConfig, bool, error) {
+	project, ready, err := withTerminalAccounts(ctx, cat.manager, diagnostics, cat.base)
+	if err == nil {
+		cat.apply(&project.Models)
 	}
+	return project, ready, err
+}
 
-	return project, nil
+func printModelSource(workspace, id string, w io.Writer) error {
+	store, err := settings.OpenUser()
+	if err != nil {
+		return fmt.Errorf("open settings database: %w", err)
+	}
+	defer store.Close()
+	base, err := localBase(store, workspace, nil, true)
+	if err != nil {
+		return err
+	}
+	catalog := newTerminalCatalog(store, modelauth.New(store), base.ProjectConfig)
+	project, _, err := catalog.project(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	if id == "" {
+		id = project.Models.DefaultProfile
+	}
+	profile, ok := project.Models.Profiles[id]
+	if !ok {
+		return errors.New("no matching model profile is configured")
+	}
+	provider, _ := settings.CatalogProvider(project.Models.Providers[profile.Provider])
+	source, configured := base.Sources.Providers[profile.Provider]
+	profileSource := base.Sources.Profiles[id]
+	if !configured {
+		source = settings.ProviderSource{Scope: "account", Credential: "account"}
+		profileSource = "account"
+	} else if profileSource == "" {
+		profileSource = "model cache"
+	}
+	// Never serialize the provider or an entire URL: paths and queries may
+	// contain credentials. Diagnostics only identify the service origin.
+	origin := ""
+	if u, err := url.Parse(provider.BaseURL); err == nil && u.Host != "" {
+		origin = u.Scheme + "://" + u.Host
+	}
+	if source.Credential == "environment" && strings.TrimSpace(provider.APIKey) == "" {
+		source.Credential = "missing environment variable"
+	}
+	return json.NewEncoder(w).Encode(map[string]string{
+		"profile": id, "profileSource": profileSource, "provider": profile.Provider, "providerSource": source.Scope,
+		"model": profile.Model, "protocol": provider.Protocol, "origin": origin, "credentialSource": source.Credential,
+	})
 }
 
 func withTerminalAccounts(ctx context.Context, manager *modelauth.Manager, diagnostics io.Writer, project core.ProjectConfig) (core.ProjectConfig, bool, error) {
@@ -86,19 +147,6 @@ func profileConfigured(catalog *model.Config, id string) bool {
 	if !ok {
 		return false
 	}
-	if strings.TrimSpace(provider.APIKey) != "" {
-		return true
-	}
-	// These shipped presets require credentials. Keyless custom endpoints
-	// continue to work as configured.
-	switch strings.TrimRight(provider.BaseURL, "/") {
-	case "https://api.openai.com/v1", "https://api.anthropic.com", "https://api.deepseek.com":
-		return false
-	default:
-		return true
-	}
-}
-
-func unconfiguredTerminalProject() core.ProjectConfig {
-	return core.DefaultProjectConfig()
+	_, ready := settings.CatalogProvider(provider)
+	return ready
 }

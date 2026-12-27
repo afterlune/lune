@@ -38,7 +38,7 @@ import {
 import { CommandPalette, type PaletteActionItem, type PaletteWorkspaceItem } from './command-palette'
 import { matchSlashCommands, parseSlashCommand, slashCommands } from './slash-commands'
 import {
-  buildTimeline, objectValue as object, projectTimeline, timelineMessages, type TimelineProjection,
+  buildTimeline, objectValue as object, projectTimeline, timelineMessages, toolFailed, type TimelineProjection,
   type Activity, type CommandInfo, type HarnessTab, type HistoryAttachment, type HistoryMessage, type LiveAgentRun,
   type LiveToolStep, type ModelFailure, type ModelOption, type OptimisticMessage, type Pending,
   type ReviewContext, type RuntimeEvent, type RuntimeState, type SessionSummary, type TaskDiagnosisContext, type TimelineEntry,
@@ -1521,6 +1521,8 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         streamStore.appendReasoning(event.stream?.delta ?? '')
       } else if (event.kind === 'tool_started' || event.kind === 'tool_finished') {
         const name = event.tool?.name ?? 'tool'
+        const failed = toolFailed(event)
+        const exit = event.commandExitCode
         const stepId = event.tool?.invocationId || event.tool?.id || `${event.taskId}-${name}`
         if (event.kind === 'tool_started') {
           const agent = event.tool?.agentId || event.agentId
@@ -1540,16 +1542,16 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           }
         } else {
           const durationMs = event.tool?.duration ? Math.round(event.tool.duration / 1_000_000) : undefined
-          setLiveTools((steps) => steps.map((s) => s.id === stepId ? { ...s, status: event.tool?.failed ? 'failed' : 'completed', durationMs } : s))
+          setLiveTools((steps) => steps.map((s) => s.id === stepId ? { ...s, status: failed ? 'failed' : 'completed', durationMs } : s))
           if (event.tool?.agentId && event.tool.agentId !== 'lead') {
             setLiveAgents((agents) => agents.map((a) => {
               if (a.id !== event.tool?.agentId) return a
               const prevTools = a.tools ?? []
-              const nextTools = prevTools.map((s) => s.id === stepId ? { ...s, status: (event.tool?.failed ? 'failed' : 'completed') as 'failed' | 'completed', durationMs } : s)
+              const nextTools = prevTools.map((s) => s.id === stepId ? { ...s, status: (failed ? 'failed' : 'completed') as 'failed' | 'completed', durationMs } : s)
               return {
                 ...a,
                 currentTool: a.currentTool === name ? undefined : a.currentTool,
-                activity: event.tool?.failed ? `Failed ${name}` : `Finished ${name}`,
+                activity: failed ? `Failed ${name}` : `Finished ${name}`,
                 tools: nextTools,
               }
             }))
@@ -1557,9 +1559,9 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
         }
         setActivity((items) => [{
           id: `${event.taskId}-${name}-${event.kind}-${Date.now()}`,
-          label: event.kind === 'tool_started' ? `Using ${name}` : `${name} finished`,
-          detail: event.tool?.failed ? 'The tool reported an error.' : undefined,
-          failed: event.tool?.failed,
+          label: event.kind === 'tool_started' ? `Using ${name}` : failed ? `Failed ${name}` : `${name} finished`,
+          detail: exit !== undefined && exit !== 0 ? `Exit code ${exit}` : failed ? 'The tool reported an error.' : undefined,
+          failed,
         }, ...items].slice(0, 5))
       } else if (['approval_required', 'approval_cancelled', 'external_wait_required', 'tool_recovery_required'].includes(event.kind)) {
         void refreshAll()

@@ -169,6 +169,13 @@ func TestServeHTTPSContextCancellationClosesWSSListener(t *testing.T) {
 	defer cancelServe()
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- serveHTTPSListener(serveCtx, service, listener, certificatePath, keyPath) }()
+	// Keep a second connection at the TLS handshake. It has not submitted
+	// an RPC and must not keep an authenticated client alive on shutdown.
+	incomplete, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer incomplete.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(certificate)
 	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}

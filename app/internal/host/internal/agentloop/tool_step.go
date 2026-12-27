@@ -599,7 +599,7 @@ func (a *Agent) observeRead(state *State, output model.InputFunctionCallOutput) 
 		switch call.Name {
 		case "command":
 			var page publictool.CommandOutput
-			failure = json.Unmarshal([]byte(text), &page) == nil && page.Command.Status == publictool.CommandFailed
+			failure = json.Unmarshal([]byte(text), &page) == nil && page.Command.Status.Failed(page.Command.ExitCode)
 		case "edit_file", "write_file":
 			failure = strings.HasPrefix(text, "Error: ")
 		}

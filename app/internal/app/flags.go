@@ -20,6 +20,7 @@ type CLIFlags struct {
 	Resume, ResumeAll, Rebind bool
 	Workspace                 string
 	ModelProfile              string
+	ModelSource               bool
 	PermissionMode            core.PermissionMode
 	SessionID                 string
 	PlanMode                  bool
@@ -93,6 +94,10 @@ func ParseFlags(args []string) (CLIFlags, error) {
 			continue
 		}
 
+		if arg == "--model-source" {
+			flags.ModelSource = true
+			continue
+		}
 		if arg == "--plan" {
 			flags.PlanMode = true
 			continue
@@ -202,6 +207,9 @@ func ParseFlags(args []string) (CLIFlags, error) {
 		promptParts = append(promptParts, arg)
 	}
 
+	if flags.ModelSource && (flags.Resume || flags.SessionID != "" || flags.A2AListen != "" || flags.ForceCLI || flags.ForceTUI || flags.PlanMode || flags.PermissionMode != "" || flags.NoSandbox || len(promptParts) > 0) {
+		return flags, errors.New("usage: lune --model-source [-C workspace] [-m profile]")
+	}
 	// Validate mutual exclusivity
 	if flags.ForceTUI && flags.ForceCLI {
 		return flags, errors.New("--tui and --cli cannot be used together")
@@ -260,6 +268,7 @@ Flags:
   -m, --model <profile>      Set model profile for session
   -p, --permission <mode>    Set permission mode: %s (unattended default capped at workspace)
   -s, --session <id|prefix>  Resume or open an existing session
+      --model-source         Show local model and credential sources as JSON without contacting the provider
       --prompt <text>        Instruction prompt (can also be passed as positional arguments)
       --plan                 Start in Plan mode (choose read-only permissions for enforced isolation)
       --no-sandbox           Disable OS sandbox and run commands directly

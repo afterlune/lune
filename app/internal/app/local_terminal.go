@@ -14,41 +14,28 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	workspacefs "github.com/afterlune/lune/app/extensions/workspace"
 	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/resume"
-	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/afterlune/lune/app/internal/tui"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/term"
 	"github.com/muesli/cancelreader"
 )
 
-func localBase(store *settings.Store, path string, diagnostics io.Writer) (core.ProjectConfig, error) {
-	if store != nil {
-		canonical, err := workspacefs.CanonicalPath(path)
-		if err != nil {
-			return core.ProjectConfig{}, err
-		}
-		if cfg, ok, err := store.EffectiveWebConfig(canonical); err != nil || ok {
-			return cfg, err
-		}
-	}
-	return terminalBaseConfig(diagnostics)
-}
 func (w *webWorkspaces) projectFor(path string) (core.ProjectConfig, bool, error) {
 	if w.accounts == nil {
-		return w.store.EffectiveWebConfig(path)
+		// An independent server has no access to local accounts or config.json.
+		cfg, ready, err := w.store.EffectiveWebConfig(path)
+		if err == nil && ready {
+			err = cfg.RequireCredentials()
+		}
+		return cfg.ProjectConfig, ready, err
 	}
-	base, err := localBase(w.store, path, w.diagnostics)
+	base, err := localBase(w.store, path, w.diagnostics, false)
 	if err != nil {
-		return base, false, err
+		return core.ProjectConfig{}, false, err
 	}
-	project, ready, err := withTerminalAccounts(context.Background(), w.accounts, w.diagnostics, base)
-	if err == nil {
-		newTerminalCatalog(w.store, w.accounts, base).apply(&project.Models)
-	}
-	return project, ready, err
+	return newTerminalCatalog(w.store, w.accounts, base.ProjectConfig).project(context.Background(), w.diagnostics)
 }
 
 type localSession struct {
@@ -203,12 +190,12 @@ func (s *localService) runTerminal(entry *webWorkspaceEntry, opts localSession, 
 		result.Error = err.Error()
 		return
 	}
-	base, err := localBase(w.store, entry.workspace.Path, w.diagnostics)
+	base, err := localBase(w.store, entry.workspace.Path, w.diagnostics, false)
 	if err != nil {
 		result.Error = err.Error()
 		return
 	}
-	catalog := newTerminalCatalog(w.store, w.accounts, base)
+	catalog := newTerminalCatalog(w.store, w.accounts, base.ProjectConfig)
 	reload := func(context.Context) error {
 		w.lifecycleMu.Lock()
 		defer w.lifecycleMu.Unlock()

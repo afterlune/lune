@@ -112,10 +112,13 @@ func buildBwrapArgs(selfPath string, request publictool.CommandRequest, paths re
 		return nil, fmt.Errorf("unsupported sandbox permission mode %q", policy.PermissionMode)
 	}
 
-	isolateRuntime := policy.IsolateHostRuntime || !policy.Network
-	runtimePaths := linuxRuntimeReadPaths(isolateRuntime)
+	// A read-only host bind already supplies the runtime, including usr-merge
+	// symlinks. Older Bubblewrap versions reject recreating /bin on top of it.
+	var runtimePaths []string
 	if policy.MinimalRuntime {
 		runtimePaths = []string{"/usr/bin", "/usr/lib", "/usr/lib64", "/bin", "/lib", "/lib64"}
+	} else if !policy.HostReadOnly {
+		runtimePaths = linuxRuntimeReadPaths(policy.IsolateHostRuntime || !policy.Network)
 	}
 	for _, runtimePath := range runtimePaths {
 		if strings.HasPrefix(runtimePath, "/dev/") {

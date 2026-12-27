@@ -11,28 +11,39 @@ import tempfile
 
 CASES = {
     "internal/a2a": ["ExistingSessionPermissionCeiling","RepliesStayBoundToTheirWait","DurableTaskResumesQuestionAfterCoreRestart"],
-    "internal/settings": ["SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews"],
-    "extensions/mcp": ["UnconfirmedRemoteWrite", "RemoteDispatchEvidence"],
+    "internal/modelruntime": ["EstimateRawPortableItems"],
+    "internal/modelauth": ["SelectedChatGPTRequiresOneAvailableSelection", "SelectedChatGPTRetriesOnlyLostCatalogRead"],
+    "internal/settings": ["ToolchainInitializationPreservesExplicitGrants", "SharedConfigReadsOneSnapshot", "ConcurrentConfigPreviews", "ProviderDefaultsRespectCredentialOrigin",
+                          "ProviderReadFailureDoesNotSendAnonymousRequests", "TestWebProviderUsesEffectiveCredentialSourceForOriginChange"],
+    "extensions/mcp": ["UnconfirmedRemoteWrite", "RemoteDispatchEvidence", "StdioExitBeforeInitialize", "StdioStartupFailureKeepsStderrPrivate", "StdioWriteFailureCompletesRequest"],
     "extensions/commands": ["CommandMetadataQueries", "LostLaunchAcknowledgement", "WorkerSnapshotReadFailure", "CommandUTF8Pages", "CommandModelOutputBudget", "ResumableCommandBudget",
                             "DetachedCommandSharesOutcomeAcrossLookups", "CommandDocumentVersionsFenceStaleObservers"],
     "extensions/commands/worker": ["UnverifiedSnapshotRequiresLeaseLoss", "TakeoverDuringWorkerHandshake", "LostWorkerRequiresReconciliation"],
     "adapters/model": ["PortableRejectsIncompleteBatches"],
     "adapters/model/responses": ["ResponsesReplayScopesReusedIDsToCompletedPairs", "ResponsesDoesNotRepairOverlappingCalls"],
     "adapters/model/integration_test": ["CoreDefaultAssemblyAndStartupOverrides"],
-    "internal/bootstrap": ["CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
+    "internal/bootstrap": ["SubagentReceipts", "RebindSessionReopensCodingToolsetAndClearsAuthorizations", "CrossServiceApprovalWithCeiling", "ReloadPreservesExplicitMCPServers", "GoalUsageWriteFailure", "UsageSettlementDuringPause",
                            "ReloadProjectConfigDefersSubagentUpdateWhileTaskRunning"],
-    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",
+    "internal/host/cmd/lune-tokenbench": ["OfflineTaskReplay", "PortableFixturesAndIndependentChecker", "TokenbenchCLIRegistersBuiltInProtocols", "ExactWorkspaceChecks", "CachePhasePreservesTailAndUnknown", "BenchmarkJournalDoesNotRollAt200", "LongReportRestart", "ResumeRequiresWholePlan", "EvaluationFileScope", "JudgeRejectsModifiedFixtures",
                                             "OldTextCompactorPreservesRecentEvidence", "OldTextCompactorFallsBackWithoutMutation",
-                                            "LongDecisionIncludesAllCosts", "LongDecisionPrintsCostsWithoutPromotingMixedData"],
-    "internal/app": ["OneShotExistingSessionCeiling", "OneShotDoesNotDrainExistingQueue", "OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
+                                            "BenchmarkIdentityIsExplicitAndIsolated", "RateRevisionContract", "RevisedFeeNeedsCurrentEvidence",
+                                            "CommandEvidenceRequiresVerificationAfterEdits","LongCLIRequiresExplicitScope",
+                                            "LoginProviderFraming", "LoginRejectsUnboundedRequests", "SelectedTrialStopsAtFirstUnmeasuredRequest",
+                                            "DiagnosticBudgetPauseBeforeRestart", "LongDecisionIncludesAllCosts", "LongDecisionPrintsCostsWithoutPromotingMixedData"],
+    "internal/app": ["ModelSourceAcrossEntrypoints", "MissingSharedCredentialDoesNotFallBack", "ModelSourceRejectsExecution",
+                     "UnboundProviderKeyIsRejected", "OneShotCommandStatusReflectsExit", "OneShotExistingSessionCeiling", "OneShotDoesNotDrainExistingQueue", "OfflineSessionCheck", "LocalServiceRetainsTurnUntilReconnect", "UnauthenticatedLocalRequestsNeverOpenWorkspace"],
     "extensions/workflow/goals": ["ContinuationCannotOverwriteConcurrentGoalChange",
                                  "ConcurrentBudgetEditReevaluatesCurrentActivation"],
     "internal/host/model/cachewire": ["TraceProviderWireShapes", "CacheCandidatesAreNotProviderHits", "WireEvidenceIndependentOfLogging"],
     "internal/host/internal/contextengine": ["FitOutput", "SummaryCutsIgnoreUnrequestedRepeats", "IntraTurnCompactionNeverSeparatesNativeContinuation", "PlanLocalCompactionRetainsRecentTurns"],
-    "internal/host/internal/agentloop": ["OnlyDeliveredBatchMayPublishObservations", "SummaryTargetsReferToOneExchange", "SummaryRejectsUnrequestedOrIncompleteEvidence", "MeasuredInputFollowsOnlyMatchingHistory", "BudgetUsesMeasuredPrefixAndRawSuffix", "JoinedReceiptsAcrossExternalWait", "MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
+    "internal/host/internal/agentloop": ["OnlyDeliveredBatchMayPublishObservations", "SummaryTargetsReferToOneExchange", "SummaryRejectsUnrequestedOrIncompleteEvidence",
+                                        "ParallelSummaryInAgentLoop", "ParallelSummaryPreservesOutputPositions", "ParallelSummaryReusedIDsAndMixedSizes",
+                                        "ParallelSummaryFragments", "ParallelSummaryFragmentFailure", "ParallelSummaryOversizedMember",
+                                        "ParallelSummaryBudgetBoundary", "ParallelSummaryCountsPriorHandoff", "ParallelSummaryFailureIsAtomic", "ParallelSummaryKeepsAtomicExchanges",
+                                        "MeasuredInputFollowsOnlyMatchingHistory", "BudgetUsesMeasuredPrefixAndRawSuffix", "JoinedReceiptsAcrossExternalWait", "MeasuredOutputCap", "RepeatReadHintOnceAndOnlyInModelContext", "BackgroundCompactionCandidate", "SummaryWireDeclarationsAndChoice", "ConversationCheckpointTransaction", "CacheTraceReportsBindingAndReasoningChanges",
                                         "DiscoveredToolsAndRequestPrefixSurviveNextTask"],
     "extensions/rpc/rpcserver": ["QueuedReplacementCeiling", "DesktopSessionActions", "WSSConcurrentConflictingQuestionAnswersChooseOne",
-                                 "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
+                                 "DiagnosisEventWindowAndFromNow", "RPCApprovalCeilingOnTakeover", "DeltaIncludesChangedToolLinksAndNarration", "ViewPageByteBudget"],
     "internal/taskdiff": ["Fold", "Limits", "VerifiedRestore"],
     "internal/tui": ["HostApprovalAlwaysRequiresCard", "TaskDiffViewer", "CacheCoverageDistinguishesUnknownFromZero"],
     "internal/cli": ["TaskDiffCLI"],
@@ -41,13 +52,13 @@ CASES = {
               "ReadFileReturnsBoundedMultimodalOutput", "EditAndWriteReturnActualChangesOnlyAfterSuccess",
               "LargeEditWithNonUniqueTextLeavesOriginal"],
     "internal/host": [
-        "MeasuredFloorPreventsUnfundedCall", "CompactionAndRewindInvalidateMeasurementAcrossRestart", "ServerCompactionRejectsPartialCheckpoint", "SteeringRequiresCompatibleAuthority", "IncompleteResponsePauses", "PresentationIsolation", "ConcurrentExternalWaits",
-        "VerifiedInvocationLookupCommitsWithoutDispatch", "UnacknowledgedInputRequiresRecovery", "FileObservationRepeatedCallID", "FileObservationRestart", "PrivateReceiptWireIsolation",
+        "CompactionBudgetPauseSurvivesRestart", "MeasuredFloorPreventsUnfundedCall", "CompactionAndRewindInvalidateMeasurementAcrossRestart", "ServerCompactionRejectsPartialCheckpoint", "SteeringRequiresCompatibleAuthority", "IncompleteResponsePauses", "PresentationIsolation", "ConcurrentExternalWaits",
+        "VerifiedCommandLookupPublishesExitOnFirstReplay", "VerifiedInvocationLookupCommitsWithoutDispatch", "UnacknowledgedInputRequiresRecovery", "FileObservationRepeatedCallID", "FileObservationRestart", "PrivateReceiptWireIsolation",
         "SessionIsolation", "RecoveryFailureReleasesSynchronousWaiter", "SessionSubscriptionsEndOnCoreShutdown", "RecoveryProjectionRequiresMatchingReceipts", "CheckAndRepairUsage", "InvalidBindingsAndShutdownPanic",
         "ReloadUsesFrozenHostBindings", "CoreConcurrentSessionsIsolationSmoke", "WorkingContextAcrossProfiles",
         "ShutdownPreservesActiveCheckpointAndQueuedTurns", "ApprovalCallerCeiling", "RecoveryReads", "ResumeLimitSurvivesLostAcknowledgement",
         "ForkPausedTaskClonesCheckpointAndDurableReceipts", "SQLiteTurnPromotesCheckpointTail", "SessionRuntimeWaitTurnReturnsPausedThenResumedResult",
-        "ExecutionResourceCleanupAfterDiscard", "DeleteSessionTreeRollback", "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
+        "CommandOutcomeSurvivesEventProjection", "RecoveredCommandRetainsExitEvidence", "ExecutionResourceCleanupAfterDiscard", "DeleteSessionTreeRollback", "SessionResourcesBlockDeleteAndRebind", "QueuedTurnFreezesProfileAndRefusesAccountChange", "UsageRetryBeyondReadWindow",
         "StreamReadDurableBeforeModelCompletion", "CrashBeforeSecondToolApprovalReusesFirstCompletedTool",
         "ParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall",
         "UnknownToolOutcomeCanBeSkippedAndReplayedWithoutExecution",
@@ -67,7 +78,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bench", action="store_true", help="check allocation and scaling budgets")
     parser.add_argument("--interaction", action="store_true", help="require Linux terminal recovery, isolated worktrees and real tmux TUI")
+    parser.add_argument("--matrix-out", type=pathlib.Path, help="write the 60-case offline harness report (includes --interaction)")
     args = parser.parse_args()
+    if args.matrix_out:
+        from harness_matrix import CONTROLS, offline_report, workload
+        if args.matrix_out.exists():
+            parser.error("use a new report path")
+        args.interaction = True
+        for _, _, package, test, _ in CONTROLS:
+            CASES.setdefault(package, []).append(test)
     root = pathlib.Path(__file__).resolve().parents[1]
     if args.interaction:
         if sys.platform != "linux":
@@ -136,24 +155,47 @@ def main():
                               "estimated_input": task.get("estimatedInput"),
                               "tokens": task["usage"]["total"] if task["measured"] else None,
                               "cached": task["usage"]["cached"] if task["measured"] else None}))
+        if args.matrix_out:
+            projects = pathlib.Path(tmp) / "projects.json"
+            subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run",
+                            "--suite", "projects", "--out", str(projects)],
+                           check=True, cwd=root, stdout=sys.stderr)
         if args.interaction:
-            binary = pathlib.Path(tmp) / "lune"
+            bundle = pathlib.Path(tmp) / "bin"
+            bundle.mkdir()
+            binary = bundle / "lune"
             for name, package in [("lune", "./app/cmd"), ("lune-sandbox", "./app/extensions/sandbox/cmd/lune-sandbox")]:
                 subprocess.run(["go", "build", "-o", str(binary.with_name(name)), package], cwd=root, check=True)
             helper = binary.with_name("lune-sandbox")
-            subprocess.run(["go", "test", "-count=1", "-run", "^Test(LabIsolationAndOracle|LongLiveAdapterWithLocalServer)$",
+            subprocess.run(["go", "test", "-count=1", "-run", "^Test(SingleCommandAuditSummary|LabIsolationAndOracle|RateRevisionPublicChecks|LongLiveAdapterWithLocalServer|OAuthSuiteAdmission|SelectedPairThroughNativeHelper|SelectedPairStopsOnProviderFailure)$",
                             "./app/internal/host/cmd/lune-tokenbench"], check=True, cwd=root,
                            env=dict(os.environ, LUNE_TEST_SANDBOX=str(helper)), stdout=sys.stderr)
             long_report = pathlib.Path(tmp) / "long.json"
             subprocess.run(["go", "run", "./app/internal/host/cmd/lune-tokenbench", "run", "--suite", "long",
-                            "--sandbox-helper", str(helper), "--out", str(long_report)],
+                            "--sandbox-helper", str(helper), "--paired", "--out", str(long_report)],
                            check=True, cwd=root, stdout=sys.stderr)
-            for task in json.loads(long_report.read_text())["cases"]:
-                print(json.dumps({"long_task": task["id"], "turns": task["turns"], "requests": task["requestCount"],
-                                  "commands": task["commands"], "compactions": task.get("compactions", 0)}))
+            for path in (long_report, long_report.with_suffix(".candidate.json")):
+                report = json.loads(path.read_text())
+                for task in report["cases"]:
+                    print(json.dumps({"long_task": task["id"], "strategy": report["strategy"],
+                                      "turns": task["turns"], "verified_turns": task.get("verifiedTurns", 0),
+                                      "requests": task["requestCount"], "restarted": task.get("restarted", False),
+                                      "commands": task["commands"], "compactions": task.get("compactions", 0)}))
             # The child shares stdout with this JSONL stream.
             sys.stdout.flush()
             subprocess.run([sys.executable, "scripts/eval-tui.py", str(binary)], cwd=root, check=True, timeout=120)
+            if args.matrix_out:
+                # Exercise the real binary with no access to a user's home or network.
+                from hashlib import sha256
+                build = sha256(binary.read_bytes()).hexdigest()
+                native = pathlib.Path(tmp) / "native.json"
+                subprocess.run([sys.executable, "-B", "scripts/eval-clients.py", "lune", "--bundle", str(bundle),
+                                "--build", build, "--out", str(native)], check=True, cwd=root)
+                summary = offline_report(workload(), passed, json.loads(projects.read_bytes()), json.loads(long_report.read_bytes()))
+                summary["build"] = build
+                with args.matrix_out.open("x", encoding="utf-8") as out:
+                    json.dump(summary, out, indent=2)
+                    out.write("\n")
     print(json.dumps({"passed": len(passed), "total": len(targets),
                       "case_seconds": round(sum(durations), 3), "benchmarks": len(metrics),
                       "allocation_regressions": regressions,

@@ -17,7 +17,6 @@ import (
 
 	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	core "github.com/afterlune/lune/app/internal/host"
-	projectconfig "github.com/afterlune/lune/app/internal/host/internal/config"
 	publicmodel "github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/tools"
 )
@@ -25,48 +24,45 @@ import (
 //go:embed testdata/cases.json
 var defaultCases []byte
 
+//go:embed testdata/projects.json
+var projectCases []byte
+
 type benchmarkCase struct {
 	ID                  string              `json:"id"`
 	Input               string              `json:"input"`
 	History             json.RawMessage     `json:"history,omitempty"`
 	Files               map[string]string   `json:"files,omitempty"`
+	ResponseExact       string              `json:"responseExact,omitempty"`
 	ResponseMustContain []string            `json:"responseMustContain,omitempty"`
-	FilesExact          map[string]string   `json:"filesExact,omitempty"`
+	FilesExact          map[string]string   `json:"filesExact"`
 	FilesMustContain    map[string][]string `json:"filesMustContain,omitempty"`
 }
 
-func runBenchmark(configPath, casesPath, profile, outputPath string, repeat int) error {
-	return runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath, repeat, nil)
-}
-
-func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string, repeat int, adapters []publicmodel.ProtocolAdapter) error {
-	project, err := projectconfig.Load(configPath)
-	if err != nil {
-		return err
-	}
-	modelConfig := project.ModelConfig()
-	if profile == "" {
-		profile = modelConfig.DefaultModel
-	}
-	if _, ok := modelConfig.Models[profile]; !ok {
-		return fmt.Errorf("model profile %q is not configured", profile)
-	}
-	adapters, err = modeladapters.WithOverrides(adapters)
-	if err != nil {
-		return err
-	}
-	casesData := defaultCases
-	if casesPath != "" {
-		casesData, err = os.ReadFile(casesPath)
+func runBenchmark(suite, configPath, casesPath, profile, outputPath string, repeat int, adapters []publicmodel.ProtocolAdapter) error {
+	var cases []benchmarkCase
+	if suite == "projects" {
+		var err error
+		cases, err = portableProjects()
 		if err != nil {
-			return fmt.Errorf("read benchmark cases: %w", err)
+			return err
+		}
+		if configPath == "" {
+			return runOffline(outputPath, repeat, cases)
+		}
+	} else {
+		casesData := defaultCases
+		if casesPath != "" {
+			data, err := os.ReadFile(casesPath)
+			if err != nil {
+				return fmt.Errorf("read benchmark cases: %w", err)
+			}
+			casesData = data
+		}
+		if err := json.Unmarshal(casesData, &cases); err != nil {
+			return fmt.Errorf("decode benchmark cases: %w", err)
 		}
 	}
-	var cases []benchmarkCase
-	if err := json.Unmarshal(casesData, &cases); err != nil {
-		return fmt.Errorf("decode benchmark cases: %w", err)
-	}
-	if casesPath == "" {
+	if suite == "files" && casesPath == "" {
 		for _, task := range editTasks() {
 			if !task.reject {
 				cases = append(cases, task.benchmarkCase())
@@ -79,14 +75,23 @@ func runBenchmarkWithAdapters(configPath, casesPath, profile, outputPath string,
 	if err := validateCases(cases); err != nil {
 		return err
 	}
-	configData, err := json.Marshal(project.ProjectConfig)
+	project, err := benchmarkProject(configPath, profile)
 	if err != nil {
 		return err
 	}
-	modelProfile := modelConfig.Models[profile]
-	protocol := modelConfig.Providers[modelProfile.Provider].Protocol
+	profile = project.Models.DefaultProfile
+	adapters, err = modeladapters.WithOverrides(adapters)
+	if err != nil {
+		return err
+	}
+	configData, err := json.Marshal(project)
+	if err != nil {
+		return err
+	}
+	modelProfile := project.Models.Profiles[profile]
+	protocol := project.Models.Providers[modelProfile.Provider].Protocol
 	report := benchmarkReport{
-		Version: reportVersion, Suite: "files", Strategy: "baseline", Live: true, Repeats: repeat, TokenBudget: caseBudget, TimeoutSeconds: int64(caseTimeout / time.Second), Contract: fingerprint([]any{cases, modelProfile, project.Runtime, modelConfig.Providers[modelProfile.Provider].BaseURL}), Profile: profile, Provider: modelProfile.Provider, Protocol: protocol, Model: modelProfile.Model,
+		Version: reportVersion, Suite: suite, Strategy: "baseline", Live: true, Repeats: repeat, TokenBudget: caseBudget, TimeoutSeconds: int64(caseTimeout / time.Second), Contract: fingerprint([]any{cases, modelProfile, project.Runtime, project.Models.Providers[modelProfile.Provider].BaseURL, project.Models.Providers[modelProfile.Provider].ServerCompaction}), Profile: profile, Provider: modelProfile.Provider, Protocol: protocol, Model: modelProfile.Model,
 		CreatedAt: time.Now().UTC(),
 	}
 	for run := 1; run <= repeat; run++ {
@@ -129,7 +134,7 @@ func validateCases(cases []benchmarkCase) error {
 		if strings.TrimSpace(testCase.ID) == "" || strings.TrimSpace(testCase.Input) == "" {
 			return errors.New("every benchmark case needs an id and input")
 		}
-		if len(testCase.ResponseMustContain)+len(testCase.FilesExact)+len(testCase.FilesMustContain) == 0 {
+		if testCase.ResponseExact == "" && len(testCase.ResponseMustContain)+len(testCase.FilesExact)+len(testCase.FilesMustContain) == 0 {
 			return fmt.Errorf("case %q requires an objective check", testCase.ID)
 		}
 		if _, exists := seen[testCase.ID]; exists {
@@ -230,11 +235,22 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		if err != nil {
 			return caseReport{}, err
 		}
-		before, after := testCase.Files["sample.go"], testCase.FilesExact["sample.go"]
-		matches := before == after && len(page.Files) == 0
-		if before != after && len(page.Files) == 1 {
-			f := page.Files[0]
-			matches = f.Path == "sample.go" && f.Kind == "modified" && f.BeforeHash == fmt.Sprintf("%x", sha256.Sum256([]byte(before))) && f.AfterHash == fmt.Sprintf("%x", sha256.Sum256([]byte(after)))
+		expected := map[string]string{}
+		for name, after := range testCase.FilesExact {
+			if before, exists := testCase.Files[name]; !exists || before != after {
+				expected[name] = after
+			}
+		}
+		matches := len(page.Files) == len(expected)
+		for _, f := range page.Files {
+			after, want := expected[f.Path]
+			beforeHash, kind := "", "created"
+			if before, exists := testCase.Files[f.Path]; exists {
+				beforeHash = fmt.Sprintf("%x", sha256.Sum256([]byte(before)))
+				kind = "modified"
+			}
+			matches = matches && want && f.Kind == kind && f.BeforeHash == beforeHash && f.AfterHash == fmt.Sprintf("%x", sha256.Sum256([]byte(after)))
+			delete(expected, f.Path)
 		}
 		checks = append(checks, checkResult{Description: "task changes match original and final bytes", Passed: matches && !page.Unverified && page.Next == "" && page.ExecutionID == result.ExecutionID})
 	}
@@ -242,14 +258,14 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		ID: testCase.ID, Contract: fingerprint(testCase), Status: string(result.Status), DurationMillis: duration.Milliseconds(),
 		Usage: saved.TaskUsage, Protocol: protocol, Checks: checks,
 	}
-	if err := collectEvents(context.Background(), client, session.ID, &caseResult); err != nil {
+	if err := collectEvents(context.Background(), client, session.ID, &caseResult, nil); err != nil {
 		return caseReport{}, err
 	}
 	caseResult.CacheMeasured = len(saved.UsageRequests) > 0
 	for _, request := range saved.UsageRequests {
 		_, reason := measuredCache(request)
 		caseResult.CacheMeasured = caseResult.CacheMeasured && reason == ""
-		caseResult.PurposeUsage.add(string(request.Purpose), request.Usage, request.Available)
+		caseResult.PurposeUsage.add(request)
 	}
 	caseResult.Measured = saved.TaskUsage.Requests > 0 && saved.TaskUsage.Measured == saved.TaskUsage.Requests && len(saved.UsageRequests) == saved.TaskUsage.Requests
 	caseResult.RequestCount = saved.TaskUsage.Requests
@@ -275,6 +291,9 @@ func safeRelativePath(value string) (string, error) {
 
 func evaluateCase(workspace string, testCase benchmarkCase, response string) []checkResult {
 	checks := make([]checkResult, 0, len(testCase.ResponseMustContain)+len(testCase.FilesMustContain))
+	if testCase.ResponseExact != "" {
+		checks = append(checks, checkResult{Description: "exact answer", Passed: strings.TrimSpace(response) == testCase.ResponseExact})
+	}
 	for i, expected := range testCase.ResponseMustContain {
 		checks = append(checks, checkResult{Description: fmt.Sprintf("response check %d", i+1), Passed: strings.Contains(response, expected)})
 	}
@@ -295,7 +314,7 @@ func evaluateCase(workspace string, testCase benchmarkCase, response string) []c
 			checks = append(checks, checkResult{Description: fmt.Sprintf("file check %d.%d", i+1, j+1), Passed: err == nil && strings.Contains(string(content), expected)})
 		}
 	}
-	if len(testCase.FilesExact) > 0 {
+	if testCase.FilesExact != nil {
 		// Exact cases describe the entire permitted delta. Preserve every other
 		// fixture and reject unexpected files or symlinks in the temporary tree.
 		expected := map[string]string{}
@@ -318,7 +337,8 @@ func evaluateCase(workspace string, testCase benchmarkCase, response string) []c
 				return err
 			}
 			want, exists := expected[rel]
-			if !exists || !entry.Type().IsRegular() {
+			info, statErr := entry.Info()
+			if !exists || statErr != nil || !info.Mode().IsRegular() || info.Size() != int64(len(want)) {
 				ok = false
 				return nil
 			}

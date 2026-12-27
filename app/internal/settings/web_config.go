@@ -630,10 +630,19 @@ func (s *Store) PrepareWebImport(rawJSON string) (WebConfigImport, error) {
 	}, nil
 }
 
-func (tx *configTx) resolvedWebConfigMap(scope string, doc map[string]any, pending map[string]webSecretValue) (map[string]any, error) {
+func (tx *configTx) resolvedWebConfigMap(scope string, doc map[string]any, pending map[string]webSecretValue, sources *ModelSources) (map[string]any, error) {
 	cat, err := parseWebCatalog(doc)
 	if err != nil {
 		return nil, err
+	}
+	layer := "shared"
+	if scope != "" {
+		layer = "workspace"
+	}
+	if sources != nil {
+		for name := range cat.profiles {
+			sources.Profiles[name] = layer
+		}
 	}
 	providers := make(map[string]map[string]any, len(cat.providers))
 	readSecret := func(name string) (string, bool, error) {
@@ -668,6 +677,16 @@ func (tx *configTx) resolvedWebConfigMap(scope string, doc map[string]any, pendi
 			} else {
 				item["apiKey"] = ""
 			}
+		}
+		if sources != nil {
+			env, _ := provider["apiKeyEnv"].(string)
+			source := ProviderSource{Scope: layer, Credential: "none", env: env}
+			if env != "" {
+				source.Credential = "environment"
+			} else if item["apiKey"] != "" {
+				source.Credential = "settings"
+			}
+			sources.Providers[name] = source
 		}
 		providers[name] = item
 	}
@@ -781,6 +800,12 @@ func validateMergedWebProject(merged map[string]any) (core.ProjectConfig, bool, 
 	return project, true, nil
 }
 
+func webProviderURL(fields map[string]any) string {
+	protocol, _ := fields["protocol"].(string)
+	base, _ := fields["baseURL"].(string)
+	return ProviderURL(protocol, base)
+}
+
 func (s *Store) SaveWebConfig(scope string, document map[string]any, importID string) error {
 	normalized, err := normalizeWebScope(scope)
 	if err != nil {
@@ -828,8 +853,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		if !hasRawKey {
 			imported := incomingCat.providers[name]
 			if ik, ok := imported["apiKey"]; ok {
-				source, _ := imported["baseURL"].(string)
-				destination, _ := clean["baseURL"].(string)
+				source, destination := webProviderURL(imported), webProviderURL(clean)
 				key, _ := ik.(string)
 				if key != "" && providerOriginsDiffer(source, destination) {
 					return errors.New(providerOriginCredentialError)
@@ -847,9 +871,9 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 			return err
 		}
 		if previous := oldCat.providers[name]; previous != nil {
-			oldBaseURL, _ := previous["baseURL"].(string)
+			oldBaseURL := webProviderURL(previous)
 			oldEnvName, _ := previous["apiKeyEnv"].(string)
-			newBaseURL, _ := clean["baseURL"].(string)
+			newBaseURL := webProviderURL(clean)
 			if providerOriginsDiffer(oldBaseURL, newBaseURL) && (hasSaved || oldEnvName != "") {
 				newCredential := hasRawKey
 				if hasEnv {
@@ -930,7 +954,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		}
 	}
 
-	candidate, err := tx.resolvedWebConfigMap(normalized, publicDoc, changes)
+	candidate, err := tx.resolvedWebConfigMap(normalized, publicDoc, changes, nil)
 	if err != nil {
 		return err
 	}
@@ -940,7 +964,7 @@ func (s *Store) SaveWebConfig(scope string, document map[string]any, importID st
 		if err != nil {
 			return err
 		}
-		globalResolved, err := tx.resolvedWebConfigMap("", globalDoc, nil)
+		globalResolved, err := tx.resolvedWebConfigMap("", globalDoc, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -1012,40 +1036,72 @@ func (s *Store) ResetWebWorkspaceConfig(scope string) error {
 	return tx.Commit()
 }
 
-func (s *Store) EffectiveWebConfig(workspace string) (core.ProjectConfig, bool, error) {
+// ModelSources identifies the winning layers without exposing credential values.
+// A workspace can override the provider of an inherited profile independently.
+type ModelSources struct {
+	Profiles  map[string]string
+	Providers map[string]ProviderSource
+}
+
+type ProviderSource struct {
+	Scope, Credential string
+	env               string
+}
+
+type ResolvedProject struct {
+	core.ProjectConfig `json:"-"`
+	Sources            ModelSources
+}
+
+// RequireCredentials lets the settings editor display and replace a missing
+// environment binding, while preventing execution as a keyless endpoint.
+func (p ResolvedProject) RequireCredentials() error {
+	for name, source := range p.Sources.Providers {
+		if source.env != "" && strings.TrimSpace(p.Models.Providers[name].APIKey) == "" {
+			return fmt.Errorf("provider %q: configured environment credential is missing or empty", name)
+		}
+	}
+	return nil
+}
+
+// EffectiveWebConfig resolves the documents, their origins and credentials
+// from the same SQLite snapshot, including when only providers are configured.
+func (s *Store) EffectiveWebConfig(workspace string) (ResolvedProject, bool, error) {
 	normalized, err := normalizeWebScope(workspace)
 	if err != nil {
-		return core.ProjectConfig{}, false, err
+		return ResolvedProject{}, false, err
 	}
 	tx, err := s.beginConfig()
 	if err != nil {
-		return core.ProjectConfig{}, false, err
+		return ResolvedProject{}, false, err
 	}
 	defer tx.close()
-	globalDoc, err := tx.webDocument("")
-	if err != nil {
-		return core.ProjectConfig{}, false, err
+	var result ResolvedProject
+	result.Sources = ModelSources{Profiles: map[string]string{}, Providers: map[string]ProviderSource{}}
+	read := func(scope string) (map[string]any, error) {
+		doc, err := tx.webDocument(scope)
+		if err != nil {
+			return nil, err
+		}
+		return tx.resolvedWebConfigMap(scope, doc, nil, &result.Sources)
 	}
-	globalResolved, err := tx.resolvedWebConfigMap("", globalDoc, nil)
+	merged, err := read("")
 	if err != nil {
-		return core.ProjectConfig{}, false, err
+		return ResolvedProject{}, false, err
 	}
-	merged := globalResolved
 	if normalized != "" {
-		localDoc, err := tx.webDocument(normalized)
+		local, err := read(normalized)
 		if err != nil {
-			return core.ProjectConfig{}, false, err
+			return ResolvedProject{}, false, err
 		}
-		localResolved, err := tx.resolvedWebConfigMap(normalized, localDoc, nil)
+		merged, err = mergeConfigMaps(merged, local)
 		if err != nil {
-			return core.ProjectConfig{}, false, err
-		}
-		merged, err = mergeConfigMaps(globalResolved, localResolved)
-		if err != nil {
-			return core.ProjectConfig{}, false, err
+			return ResolvedProject{}, false, err
 		}
 	}
-	return validateMergedWebProject(merged)
+	var ready bool
+	result.ProjectConfig, ready, err = validateMergedWebProject(merged)
+	return result, ready, err
 }
 
 func (s *Store) WebConnections() ([]WebConnection, error) {

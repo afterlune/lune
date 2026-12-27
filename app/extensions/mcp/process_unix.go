@@ -16,7 +16,7 @@ func configureMCPProcess(command *exec.Cmd) {
 	command.WaitDelay = time.Second
 }
 
-func terminateMCPProcess(ctx context.Context, command *exec.Cmd) error {
+func terminateMCPProcess(ctx context.Context, command *exec.Cmd, _ <-chan struct{}) error {
 	if command.Process == nil {
 		return os.ErrProcessDone
 	}

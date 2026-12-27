@@ -23,29 +23,7 @@ const (
 	stdioDrainTimeout = time.Second
 	stdioExitGrace    = 1500 * time.Millisecond
 	stdioCloseTimeout = 3 * time.Second
-	stdioStderrLimit  = 8 * 1024
 )
-
-type stderrBuffer struct {
-	mu  sync.Mutex
-	buf []byte
-}
-
-func (b *stderrBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf = append(b.buf, p...)
-	if len(b.buf) > stdioStderrLimit {
-		b.buf = append([]byte(nil), b.buf[len(b.buf)-stdioStderrLimit:]...)
-	}
-	return len(p), nil
-}
-
-func (b *stderrBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return strings.TrimSpace(string(b.buf))
-}
 
 type stdioResult struct {
 	data json.RawMessage
@@ -63,7 +41,6 @@ type stdioTransport struct {
 	cmd            *exec.Cmd
 	stdin          io.WriteCloser
 	stdout         io.ReadCloser
-	stderr         *stderrBuffer
 	mu             sync.Mutex
 	pending        map[uint64]chan stdioResult
 	terminalErr    error
@@ -82,12 +59,11 @@ type stdioTransport struct {
 }
 
 func startStdio(config ServerConfig, workspace string) (*stdioTransport, error) {
-	stderr := &stderrBuffer{}
+	// Child diagnostics can contain credentials. Leave Cmd.Stderr nil.
 	command := resolveStdioCommand(config.Command)
 	cmd := exec.Command(command, config.Args...)
 	cmd.Dir = workspace
 	cmd.Env = mergeEnvironment(mcpBaseEnvironment(config.InheritEnv), config.Env)
-	cmd.Stderr = stderr
 	configureMCPProcess(cmd)
 	stdout, output, err := os.Pipe()
 	if err != nil {
@@ -108,7 +84,7 @@ func startStdio(config ServerConfig, workspace string) (*stdioTransport, error) 
 	}
 	_ = output.Close()
 	client := &stdioTransport{
-		cmd: cmd, stdin: stdin, stdout: stdout, stderr: stderr,
+		cmd: cmd, stdin: stdin, stdout: stdout,
 		pending: make(map[uint64]chan stdioResult), writes: make(chan stdioWrite),
 		closed: make(chan struct{}), readerDone: make(chan struct{}), writerDone: make(chan struct{}),
 		processDone: make(chan struct{}), closeDone: make(chan struct{}),
@@ -134,13 +110,6 @@ func (client *stdioTransport) emitNotification(method string) {
 	if handler != nil && method != "" {
 		handler(method)
 	}
-}
-
-func (client *stdioTransport) RecentStderr() string {
-	if client == nil || client.stderr == nil {
-		return ""
-	}
-	return client.stderr.String()
 }
 
 func (client *stdioTransport) Alive() bool {
@@ -210,12 +179,6 @@ func (client *stdioTransport) readLoop() {
 	if scanner.Err() != nil {
 		err = fmt.Errorf("read MCP stdio output: %w", scanner.Err())
 	}
-	if stderrText := client.RecentStderr(); stderrText != "" {
-		if len(stderrText) > 512 {
-			stderrText = "..." + stderrText[len(stderrText)-512:]
-		}
-		err = fmt.Errorf("%w (stderr: %s)", err, stderrText)
-	}
 	client.stop(err)
 	go client.Close()
 }
@@ -267,14 +230,17 @@ func (client *stdioTransport) waitProcess() {
 }
 
 func (client *stdioTransport) Request(ctx context.Context, method string, params map[string]any, _ string, _ []headerBinding) (data json.RawMessage, err error) {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	var sent atomic.Bool
 	defer func() {
-		if err != nil && !sent.Load() {
+		if err == nil {
+			return
+		}
+		if !sent.Load() {
 			err = rejectedRequest{err}
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
-	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -377,7 +343,7 @@ func (client *stdioTransport) shutdown() {
 	if !waitUntil(client.processDone, time.Now().Add(stdioExitGrace)) {
 		forced = true
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
-		err := terminateMCPProcess(ctx, client.cmd)
+		err := terminateMCPProcess(ctx, client.cmd, client.processDone)
 		cancel()
 		if err != nil && !errors.Is(err, os.ErrProcessDone) {
 			client.closeErr = err

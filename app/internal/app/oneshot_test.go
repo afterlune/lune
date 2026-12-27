@@ -449,3 +449,25 @@ func TestRunOneShotWithSlowOutput(t *testing.T) {
 		t.Fatalf("received %d bytes, want %d", len(got), count*3+1)
 	}
 }
+
+func TestOneShotCommandStatusReflectsExit(t *testing.T) {
+	r := &oneShotTestRuntime{result: core.TurnResult{Status: core.TaskCompleted, Response: oneShotText("fixed")}, ready: make(chan struct{}), interrupted: make(chan struct{})}
+	close(r.ready)
+	code := 7
+	events := make(chan core.Event, 6)
+	for _, ev := range []core.Event{
+		{CommandExitCode: &code}, {CommandStatus: core.CommandTimedOut}, {CommandStatus: core.CommandRunning}, {CommandStatus: core.CommandSucceeded},
+	} {
+		ev.Kind, ev.ExecutionID, ev.Tool.Name = core.EventToolFinished, "exec", "command"
+		events <- ev
+	}
+	events <- core.Event{Kind: core.EventToolFinished, ExecutionID: "exec", Tool: core.ToolCall{Name: "write_file", Failed: true}}
+	events <- finishedEvent()
+	var stdout, stderr bytes.Buffer
+	if err := awaitOneShotTurn(t.Context(), r, "session", "exec", events, func() {}, &stdout, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.String() != "fixed\n" || stderr.String() != "• command (failed, exit 7)\n• command (failed)\n• command (running)\n• command (done)\n• write_file (failed)\n" {
+		t.Fatal("incorrect command feedback", stdout.String(), stderr.String())
+	}
+}

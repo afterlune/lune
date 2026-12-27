@@ -29,10 +29,6 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 	defer os.RemoveAll(home)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	dir, err := serviceDirectory()
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := settings.OpenUser()
 	if err != nil {
 		t.Fatal(err)
@@ -63,19 +59,7 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 	if err = store.SaveWebConfig("", doc, ""); err != nil {
 		t.Fatal(err)
 	}
-	key := rand.Text()
-	if err = os.WriteFile(filepath.Join(dir, "access"), []byte(key), 0600); err != nil {
-		t.Fatal(err)
-	}
-	spaces := &webWorkspaces{sharedState: true, token: key, store: store, accounts: modelauth.New(store), diagnostics: io.Discard}
-	svc := &localService{spaces: spaces}
-	listener, err := listenLocal(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	done := make(chan error, 1)
-	go func() { done <- svc.serve(listener, 500*time.Millisecond) }()
+	svc, waitForService := startTestLocalService(t, store, 500*time.Millisecond)
 	workspace := t.TempDir()
 	open := func() (io.ReadCloser, func(string, any) json.RawMessage) {
 		raw, _ := json.Marshal(localSession{Workspace: workspace})
@@ -185,14 +169,7 @@ func TestLocalServiceRetainsTurnUntilReconnect(t *testing.T) {
 	for _, term := range terminals {
 		term.Close()
 	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("service did not exit when idle")
-	}
+	waitForService()
 	if calls.Load() != 1 {
 		t.Fatal("provider called more than once")
 	}
@@ -206,6 +183,38 @@ func TestUnauthenticatedLocalRequestsNeverOpenWorkspace(t *testing.T) {
 		svc.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
+}
+
+func startTestLocalService(t *testing.T, store *settings.Store, idle time.Duration) (*localService, func()) {
+	t.Helper()
+	dir, err := serviceDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := rand.Text()
+	if err = os.WriteFile(filepath.Join(dir, "access"), []byte(key), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spaces := &webWorkspaces{sharedState: true, token: key, store: store, accounts: modelauth.New(store), diagnostics: io.Discard}
+	svc := &localService{spaces: spaces}
+	listener, err := listenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	done := make(chan error, 1)
+	go func() { done <- svc.serve(listener, idle) }()
+	return svc, func() {
+		t.Helper()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2*idle + 5*time.Second):
+			t.Fatal("service did not exit when idle")
 		}
 	}
 }

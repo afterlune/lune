@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -585,6 +586,13 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 
 	// Replace the workspace directory at the exact same path (keep old dir alive so inode cannot be reused).
 	oldMoved := filepath.Join(parent, "repo-old")
+	// Windows pins the directory against renaming for the lifetime of
+	// os.Root. Exercise rebind across restart there, and live rebind on Unix.
+	if runtime.GOOS == "windows" {
+		if err := rt.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Rename(ws, oldMoved); err != nil {
 		t.Fatal(err)
 	}
@@ -603,13 +611,15 @@ func TestRebindSessionReopensCodingToolsetAndClearsAuthorizations(t *testing.T) 
 		t.Fatalf("expected new workspace identity: old=%q new=%q err=%v", sess.WorkspaceIdentity, newID, err)
 	}
 
+	if runtime.GOOS == "windows" {
+		rt = open()
+	}
 	if staleRuntime, err := rt.OpenSessionRuntime(ctx, sess.ID); err != nil {
 		t.Fatalf("OpenSessionRuntime before rebind = %v, want inspection access", err)
 	} else {
 		_ = staleRuntime.Close(ctx)
 	}
 
-	// Rebind while Runtime stays open so the prepared workspace transaction MUST swap the pinned *os.Root.
 	rebound, err := rt.RebindSession(ctx, sess.ID)
 	if err != nil {
 		t.Fatalf("RebindSession: %v", err)

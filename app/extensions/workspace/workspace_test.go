@@ -3,7 +3,9 @@ package workspace
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -49,7 +51,16 @@ func TestStateDirIsDeterministicPureAndStableAcrossRecreate(t *testing.T) {
 	// Symlink resolves to the same StateDir.
 	link := filepath.Join(parent, "project-link")
 	if err := os.Symlink(dir, link); err != nil {
-		t.Fatalf("symlink unsupported: %v", err)
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
+		// An unprivileged Windows account can create a directory junction
+		// even when it cannot create a symbolic link.
+		cmd := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", "project-link", "My Project")
+		cmd.Dir = parent
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("create workspace junction: %v: %s", err, output)
+		}
 	}
 	fromLink, err := StateDir(link)
 	if err != nil {
@@ -114,6 +125,9 @@ func TestFilesystemIdentityStableAcrossWritesAndChangesOnRecreate(t *testing.T) 
 	if id1 != id2 {
 		t.Fatalf("identity changed after writing file: %q != %q", id1, id2)
 	}
+	if _, err := FilesystemIdentity(filepath.Join(dir, "file.txt")); err == nil {
+		t.Fatal("accepted a regular file as a workspace")
+	}
 
 	// Hold an old directory alive so the OS cannot immediately reuse its inode.
 	moved := filepath.Join(parent, "repo-old")
@@ -138,14 +152,15 @@ func TestFilesystemIdentityStableAcrossWritesAndChangesOnRecreate(t *testing.T) 
 }
 
 func TestFilesystemIdentityFailsWhenDirectoryCannotBeOpened(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory permission bits")
-	}
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if f, err := os.Open(dir); err == nil {
+		f.Close()
+		t.Skip("mode bits do not restrict directory access on this platform or account")
+	}
 	if _, err := FilesystemIdentity(dir); err == nil {
 		t.Fatal("FilesystemIdentity succeeded for an unreadable directory")
 	}

@@ -814,6 +814,11 @@ index 3333333..4444444 100644
 		t.Fatalf("expected diffModalOpen to be false after Esc")
 	}
 
+	// The source tree may be a Go module archive without a Git checkout.
+	m.workspace = t.TempDir()
+	if _, err := runWorkspaceGit(t.Context(), m.workspace, "init", "--quiet"); err != nil {
+		t.Fatal(err)
+	}
 	// 7. Test /diff command with non-existent path
 	mod, cmd := m.handleSlashCommand("/diff non-existent-path-abc.txt")
 	m = mod.(*tuiModel)

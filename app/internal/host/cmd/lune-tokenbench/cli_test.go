@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -114,4 +117,102 @@ func TestExactWorkspaceChecks(t *testing.T) {
 	put("keep", "before")
 	put("extra", "")
 	verify(false)
+}
+
+func TestPortableProjectReplay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.json")
+	if err := runCLI([]string{"run", "--suite", "projects", "--out", path}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := readReport(path)
+	if err != nil || r.Live || r.Suite != "projects" || len(r.Cases) != 30 {
+		t.Fatal("invalid offline project report", err)
+	}
+	for _, c := range r.Cases {
+		if !c.passed() || c.Measured || c.ToolCalls < 2 || c.RequestCount != c.ToolCalls+1 {
+			t.Fatal("invalid replay", c.ID)
+		}
+	}
+}
+
+func TestRateRevisionContract(t *testing.T) {
+	tasks, err := selectedScenarios("rate-revision")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := tasks[0]
+	want := []string{
+		"Work on this small Go CLI. Change only rules.go and format.go. Preserve the existing main program and tests. Run go test ./... to check your work each turn. Give a brief final answer. Each input line is an integer number of cents. Add the latest flat fee from the audits. Output the total in whole cents as digits only, without a decimal point or currency symbol. Malformed or negative input returns invalid. The CLI must run without the audit files.",
+		"Waive the fee when the input is at least 500 cents. Preserve the fee on smaller amounts.",
+		"Accept outer whitespace before parsing. Keep the waiver threshold and invalid behavior.",
+	}
+	if len(sc.Turns) != len(want) {
+		t.Fatal("unexpected number of fee milestones")
+	}
+	for i, step := range sc.Turns {
+		if step.Task != want[i] {
+			t.Errorf("rate-revision turn %d instruction changed", i+1)
+		}
+	}
+	for name, source := range sc.Files {
+		if strings.HasSuffix(name, ".go") && (strings.Contains(source, "37") || strings.Contains(source, "12")) {
+			t.Errorf("fee literal exposed outside the audits in %s", name)
+		}
+	}
+}
+
+func TestPortableFixturesAndIndependentChecker(t *testing.T) {
+	var output bytes.Buffer
+	if err := exportFixtures(&output); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"filesExact", "responseExact", "Solution", "Want", "Format"} {
+		if strings.Contains(output.String(), `"`+key+`":`) {
+			t.Fatal("answer key included in portable fixtures", key)
+		}
+	}
+	var exported struct{ Cases []fixture }
+	if err := json.Unmarshal(output.Bytes(), &exported); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	ids := map[string]bool{}
+	for _, f := range exported.Cases {
+		if ids[f.ID] || len(f.Turns) == 0 || f.Contract == "" {
+			t.Fatal("invalid task", f.ID)
+		}
+		ids[f.ID] = true
+		counts[f.Group]++
+	}
+	if len(ids) != 36 || counts["inspect"] != 10 || counts["fix"] != 10 || counts["feature"] != 10 || counts["long"] != 6 {
+		t.Fatal(counts)
+	}
+	projects, err := portableProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range projects {
+		t.Run(p.ID, func(t *testing.T) {
+			ws := t.TempDir()
+			if err := installFiles(ws, p.Files); err != nil {
+				t.Fatal(err)
+			}
+			check := func(answer string, want bool) {
+				t.Helper()
+				err := checkFixture(p.ID, ws, 1, "", strings.NewReader(answer), io.Discard)
+				if (err == nil) != want {
+					t.Fatal("unexpected acceptance", err)
+				}
+			}
+			check("forged success", false)
+			if err := installFiles(ws, p.FilesExact); err != nil {
+				t.Fatal(err)
+			}
+			check(p.ResponseExact, true)
+			if err := os.WriteFile(filepath.Join(ws, "unrelated"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			check(p.ResponseExact, false)
+		})
+	}
 }

@@ -68,7 +68,13 @@ func (s *Store) TestWebProvider(ctx context.Context, scope string, input Provide
 	}
 	protocol, baseURL, apiKey, apiKeyEnv := "", "", "", ""
 	if strings.TrimSpace(input.Provider) != "" {
-		protocol, baseURL, apiKey, apiKeyEnv, _ = s.resolveProviderForFetch(scope, input.Provider)
+		var err error
+		protocol, baseURL, apiKey, apiKeyEnv, err = s.resolveProviderForFetch(scope, input.Provider)
+		// A new draft may be tested before saving. A storage or decryption
+		// failure must never be treated as a new, unauthenticated provider.
+		if err != nil && !errors.Is(err, errProviderNotSaved) {
+			return nil, err
+		}
 	}
 	newAPIKey := input.APIKey != nil && input.APIKeyEnv == ""
 	newAPIKeyEnv := input.APIKeyEnv != "" && input.APIKeyEnv != apiKeyEnv
@@ -90,10 +96,12 @@ func (s *Store) TestWebProvider(ctx context.Context, scope string, input Provide
 			return nil, errors.New("invalid provider environment variable name")
 		}
 		value, ok := os.LookupEnv(input.APIKeyEnv)
-		if !ok || value == "" {
+		if !ok || strings.TrimSpace(value) == "" {
 			return nil, errors.New("provider environment variable is not set")
 		}
 		apiKey = value
+	} else if input.APIKey == nil && apiKeyEnv != "" && strings.TrimSpace(apiKey) == "" {
+		return nil, errors.New("provider environment variable is not set")
 	}
 	if len(apiKey) > 16*1024 {
 		return nil, errors.New("provider credential is too long")
@@ -101,8 +109,9 @@ func (s *Store) TestWebProvider(ctx context.Context, scope string, input Provide
 	if protocol != "responses" && protocol != "chat-completions" && protocol != "anthropic-messages" && protocol != "gemini-native" {
 		return nil, errors.New("unsupported provider protocol")
 	}
+	baseURL = ProviderURL(protocol, baseURL)
 	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.Fragment != "" {
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return nil, errors.New("use a valid HTTP or HTTPS provider URL without embedded credentials or a fragment")
 	}
 	client := providerHTTPClient()
@@ -118,7 +127,8 @@ func providerHTTPClient() *http.Client {
 	}
 }
 
-func providerOrigin(baseURL string) (string, bool) {
+// ProviderOrigin compares credential destinations by scheme, hostname and effective port.
+func ProviderOrigin(baseURL string) (string, bool) {
 	parsed, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || parsed.Host == "" || parsed.User != nil {
 		return "", false
@@ -143,14 +153,14 @@ func providerOrigin(baseURL string) (string, bool) {
 }
 
 func sameProviderOrigin(left, right string) bool {
-	leftOrigin, leftOK := providerOrigin(left)
-	rightOrigin, rightOK := providerOrigin(right)
+	leftOrigin, leftOK := ProviderOrigin(left)
+	rightOrigin, rightOK := ProviderOrigin(right)
 	return leftOK && rightOK && leftOrigin == rightOrigin
 }
 
 func providerOriginsDiffer(left, right string) bool {
-	leftOrigin, leftOK := providerOrigin(left)
-	rightOrigin, rightOK := providerOrigin(right)
+	leftOrigin, leftOK := ProviderOrigin(left)
+	rightOrigin, rightOK := ProviderOrigin(right)
 	if !leftOK || !rightOK {
 		return strings.TrimSpace(left) != strings.TrimSpace(right)
 	}
@@ -188,83 +198,33 @@ func candidateModelListURLs(protocol, baseURL string) []string {
 	return urls
 }
 
+var errProviderNotSaved = errors.New("provider is not saved in settings yet; save it first")
+
 func (s *Store) resolveProviderForFetch(scope, providerName string) (protocol, baseURL, apiKey, apiKeyEnv string, err error) {
 	name := strings.TrimSpace(providerName)
 	if name == "" {
 		return "", "", "", "", errors.New("provider name is required")
 	}
-	normalized, err := normalizeWebScope(scope)
+	project, _, err := s.EffectiveWebConfig(scope)
 	if err != nil {
 		return "", "", "", "", err
 	}
-	tx, err := s.beginConfig()
-	if err != nil {
-		return "", "", "", "", err
-	}
-	defer tx.close()
-	globalDoc, err := tx.webDocument("")
-	if err != nil {
-		return "", "", "", "", err
-	}
-	publicDoc := globalDoc
-	globalResolved, err := tx.resolvedWebConfigMap("", globalDoc, nil)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	merged := globalResolved
-	if normalized != "" {
-		localDoc, err := tx.webDocument(normalized)
-		if err != nil {
-			return "", "", "", "", err
-		}
-		publicDoc, err = mergeConfigMaps(globalDoc, localDoc)
-		if err != nil {
-			return "", "", "", "", err
-		}
-		localResolved, err := tx.resolvedWebConfigMap(normalized, localDoc, nil)
-		if err != nil {
-			return "", "", "", "", err
-		}
-		merged, err = mergeConfigMaps(globalResolved, localResolved)
-		if err != nil {
-			return "", "", "", "", err
-		}
-	}
-	publicCat, err := parseWebCatalog(publicDoc)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	cat, err := parseWebCatalog(merged)
-	if err != nil {
-		return "", "", "", "", err
-	}
-	entry, ok := cat.providers[name]
+	provider, ok := project.Models.Providers[name]
 	if !ok {
-		return "", "", "", "", fmt.Errorf("provider %q is not saved in SQLite settings yet; save it first", name)
+		return "", "", "", "", errProviderNotSaved
 	}
-	apiKeyEnv, _ = publicCat.providers[name]["apiKeyEnv"].(string)
-	protocol, _ = entry["protocol"].(string)
-	baseURL, _ = entry["baseURL"].(string)
-	apiKey, _ = entry["apiKey"].(string)
-	if strings.TrimSpace(baseURL) == "" {
-		return "", "", "", "", fmt.Errorf("provider %q has no baseURL", name)
-	}
-	return protocol, baseURL, apiKey, apiKeyEnv, nil
+	return provider.Protocol, ProviderURL(provider.Protocol, provider.BaseURL), provider.APIKey, project.Sources.Providers[name].env, nil
 }
 
 func (s *Store) FetchWebProviderModels(ctx context.Context, scope, providerName string) ([]ProviderModelInfo, error) {
-	protocol, baseURL, apiKey, _, err := s.resolveProviderForFetch(scope, providerName)
+	protocol, baseURL, apiKey, env, err := s.resolveProviderForFetch(scope, providerName)
 	if err != nil {
 		return nil, err
 	}
-	return fetchModelsFromEndpoint(ctx, providerHTTPClient(), protocol, baseURL, apiKey)
-}
-
-func redactSecret(text, secret string) string {
-	if secret == "" {
-		return text
+	if env != "" && strings.TrimSpace(apiKey) == "" {
+		return nil, errors.New("provider environment variable is not set")
 	}
-	return strings.ReplaceAll(text, secret, "[redacted]")
+	return fetchModelsFromEndpoint(ctx, providerHTTPClient(), protocol, baseURL, apiKey)
 }
 
 func fetchModelsFromEndpoint(ctx context.Context, client *http.Client, protocol, baseURL, apiKey string) ([]ProviderModelInfo, error) {
@@ -288,7 +248,7 @@ func fetchOrderedModels(ctx context.Context, client *http.Client, protocol, base
 		for {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 			if err != nil {
-				return nil, fmt.Errorf("invalid models URL: %s", redactSecret(err.Error(), apiKey))
+				return nil, errors.New("invalid provider model list URL")
 			}
 			req.Header.Set("Accept", "application/json")
 			if protocol == "anthropic-messages" {
@@ -306,8 +266,12 @@ func fetchOrderedModels(ctx context.Context, client *http.Client, protocol, base
 
 			resp, err := client.Do(req)
 			if err != nil {
-				lastErr = fmt.Errorf("request %s failed: %s", endpoint, redactSecret(err.Error(), apiKey))
-				if len(cursors) > 0 || ctx.Err() != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				// A transport error may include the full URL and pagination token.
+				lastErr = errors.New("provider model request failed")
+				if len(cursors) > 0 {
 					return nil, lastErr
 				}
 				break
@@ -318,15 +282,12 @@ func fetchOrderedModels(ctx context.Context, client *http.Client, protocol, base
 				return nil, errors.New("could not read complete provider model list")
 			}
 			if resp.StatusCode == http.StatusNotFound && idx+1 < len(urls) && len(cursors) == 0 {
-				lastErr = fmt.Errorf("HTTP %d from %s", resp.StatusCode, endpoint)
+				lastErr = fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
 				break
 			}
 			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				snippet := strings.TrimSpace(string(body))
-				if len(snippet) > 200 {
-					snippet = snippet[:200]
-				}
-				return nil, fmt.Errorf("provider returned HTTP %d: %s", resp.StatusCode, redactSecret(snippet, apiKey))
+				// Error bodies can echo credentials, including partial values.
+				return nil, fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
 			}
 
 			var parsed struct {

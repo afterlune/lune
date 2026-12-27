@@ -22,8 +22,36 @@ func (s *Store) LoadWorkspaceCommandToolchainPaths(workspace string) ([]string, 
 	if err != nil {
 		return nil, false, err
 	}
+	return s.loadToolchainPaths(key)
+}
+
+// InitializeWorkspaceCommandToolchainPaths returns the winning grants. Detection
+// may race an explicit save, including a deliberate empty grant set.
+func (s *Store) InitializeWorkspaceCommandToolchainPaths(workspace string, paths []string) ([]string, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("settings store is closed")
+	}
+	key, err := workspaceAuthorizationKey(workspace)
+	if err != nil {
+		return nil, err
+	}
+	if len(paths) > 0 {
+		data, err := json.Marshal(paths)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = s.db.Exec(`INSERT INTO command_toolchains(workspace_key,paths_json,updated_at)
+          VALUES(?,?,?) ON CONFLICT(workspace_key) DO NOTHING`, key, string(data), time.Now().UTC().UnixNano()); err != nil {
+			return nil, fmt.Errorf("initialize command toolchain paths: %w", err)
+		}
+	}
+	result, _, err := s.loadToolchainPaths(key)
+	return result, err
+}
+
+func (s *Store) loadToolchainPaths(key string) ([]string, bool, error) {
 	var encoded string
-	err = s.db.QueryRow(`SELECT paths_json FROM command_toolchains WHERE workspace_key = ?`, key).Scan(&encoded)
+	err := s.db.QueryRow(`SELECT paths_json FROM command_toolchains WHERE workspace_key = ?`, key).Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}

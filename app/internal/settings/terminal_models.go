@@ -6,9 +6,42 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
+	modeladapters "github.com/afterlune/lune/app/adapters/model"
 	"github.com/afterlune/lune/app/internal/host/model"
 )
+
+// ProviderURL applies the same endpoint default as the inference adapter.
+func ProviderURL(protocol, baseURL string) string {
+	if baseURL != "" {
+		return baseURL
+	}
+	for _, adapter := range modeladapters.Adapters() {
+		if adapter.Protocol == protocol {
+			return adapter.DefaultBaseURL
+		}
+	}
+	return ""
+}
+
+// CatalogProvider permits explicitly keyless custom services. The shipped
+// presets require credentials even if the URL was omitted.
+func CatalogProvider(p model.ProviderConfig) (model.ProviderConfig, bool) {
+	switch p.Protocol {
+	case model.ProtocolResponses, model.ProtocolAnthropicMessages, model.ProtocolChatCompletions, "gemini-native":
+	default:
+		return p, false
+	}
+	p.BaseURL = ProviderURL(p.Protocol, p.BaseURL)
+	if strings.TrimSpace(p.APIKey) == "" {
+		switch strings.TrimRight(p.BaseURL, "/") {
+		case "https://api.openai.com/v1", "https://api.anthropic.com", "https://api.deepseek.com", "https://generativelanguage.googleapis.com/v1beta":
+			return p, false
+		}
+	}
+	return p, p.BaseURL != ""
+}
 
 // Cache only supplier metadata, scoped to the endpoint and credential.
 func terminalCatalogKey(name string, p model.ProviderConfig) string {

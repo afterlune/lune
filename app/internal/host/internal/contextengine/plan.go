@@ -2,6 +2,8 @@ package contextengine
 
 import (
 	"errors"
+	"slices"
+	"sort"
 
 	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/modelruntime"
@@ -170,6 +172,149 @@ func hasToolOutputContent(output model.ToolOutput) bool {
 		}
 	}
 	return false
+}
+
+// SummaryView is a copy-on-write view for summary requests. Each extra cut
+// maps back to a boundary between outputs in the unmodified history.
+type SummaryView struct {
+	Items      []model.InputItem
+	Cuts       []int
+	sourceEnds map[int]int
+}
+
+// SourceEnd maps an exclusive cut back to the original snapshot.
+func (v SummaryView) SourceEnd(end int) int {
+	if original, ok := v.sourceEnds[end]; ok {
+		return original
+	}
+	return end
+}
+
+// Preflight validates tool exchanges before issuing a summary for an earlier
+// prefix. Ordinary messages are governed by Fit. A later handoff may reduce
+// available space further, so every actual request must still be checked.
+func (v *SummaryView) Preflight(start int, fits, fragmentable func(int, int) bool) error {
+	for i := 0; i < len(v.Cuts); i++ {
+		end := v.Cuts[i]
+		if end <= start {
+			continue
+		}
+		if _, output := modelruntime.ToolBoundary(v.Items[end-1]); output && !fits(start, end) {
+			if split := v.splitParallel(start, end); len(split) > 0 {
+				v.Cuts = slices.Replace(v.Cuts, i, i+1, split...)
+				i--
+				continue
+			}
+			if !fragmentable(start, end) {
+				return errSummaryExchange
+			}
+		}
+		start = end
+	}
+	return nil
+}
+
+// Fit selects a safe batch end. fits includes the running handoff only for
+// a span beginning at start. The next exchange can then be checked alone.
+// fragment may include a fitting prefix with the first slice of an
+// otherwise indivisible text result.
+func (v *SummaryView) Fit(start, end int, fits, fragment func(from, to int) bool) (int, error) {
+	for len(v.Cuts) > 0 && v.Cuts[0] <= start {
+		v.Cuts = v.Cuts[1:]
+	}
+	for {
+		next := sort.Search(len(v.Cuts), func(i int) bool {
+			return v.Cuts[i] > end || !fits(start, v.Cuts[i])
+		})
+		from := start
+		if next > 0 {
+			from = v.Cuts[next-1]
+		}
+		// Refine only a parallel group that cannot fit by itself. Do this
+		// before sending the prefix so it can travel with the first pair.
+		var split []int
+		if next < len(v.Cuts) && v.Cuts[next] <= end {
+			to := v.Cuts[next]
+			if to-from >= 2 && (next == 0 || !fits(from, to)) {
+				split = v.splitParallel(from, to)
+				if len(split) == 0 && fragment(from, to) {
+					return to, nil
+				}
+			}
+		}
+		if len(split) > 0 {
+			v.Cuts = slices.Replace(v.Cuts, next, next+1, split...)
+			continue
+		}
+		if next == 0 {
+			return 0, errSummaryExchange
+		}
+		// Prefer a whole turn. The leading instructions belong with
+		// the first user message and don't warrant a separate request.
+		if from < end {
+			first := start
+			for first < from {
+				msg, ok := v.Items[first].(model.InputMessage)
+				if !ok || msg.Role != model.RoleDeveloper && msg.Role != model.RoleSystem {
+					break
+				}
+				first++
+			}
+			for i := next - 1; i >= 0 && v.Cuts[i] > first; i-- {
+				if msg, ok := v.Items[v.Cuts[i]].(model.InputMessage); ok && msg.Role == model.RoleUser {
+					return v.Cuts[i], nil
+				}
+			}
+		}
+		return from, nil
+	}
+}
+
+var errSummaryExchange = errors.New("compaction: single exchange exceeds summary budget")
+
+// splitParallel refines a single span validated by SummaryCuts. Keep leading
+// reasoning with the first pair. Never split an opaque provider continuation
+// or move a call across a message, tool declaration or other item.
+func (v *SummaryView) splitParallel(start, end int) []int {
+	for start < end && modelruntime.IsReasoningItem(v.Items[start]) {
+		start++
+	}
+	n := (end - start) / 2
+	if n < 2 || start+2*n != end {
+		return nil
+	}
+	calls := make(map[string]model.InputItem, n)
+	for _, item := range v.Items[start : start+n] {
+		id := modelruntime.FunctionCallID(item)
+		if id == "" || calls[id] != nil {
+			return nil
+		}
+		calls[id] = item
+	}
+	// Retain receipt order, including when tools returned out of order.
+	pairs := make([]model.InputItem, 0, 2*n)
+	for _, item := range v.Items[start+n : end] {
+		out, ok := item.(model.InputFunctionCallOutput)
+		if !ok || calls[out.CallID] == nil {
+			return nil
+		}
+		pairs = append(pairs, calls[out.CallID], out)
+		delete(calls, out.CallID)
+	}
+	if v.sourceEnds == nil {
+		v.Items = slices.Clone(v.Items)
+		v.sourceEnds = make(map[int]int)
+	}
+	copy(v.Items[start:end], pairs)
+	cuts := make([]int, 0, n)
+	for i := 1; i <= n; i++ {
+		// In the view i pairs occupy 2*i items. In the source the same
+		// i results follow all n calls. The final cut remains unchanged.
+		cut := start + 2*i
+		v.sourceEnds[cut] = start + n + i
+		cuts = append(cuts, cut)
+	}
+	return cuts
 }
 
 // SummaryCuts lists safe batch ends and mandatory cuts where

@@ -2,11 +2,60 @@ package settings
 
 import (
 	"context"
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestProviderReadFailureDoesNotSendAnonymousRequests(t *testing.T) {
+	var calls atomic.Int32
+	replacement := rand.Text()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer "+replacement {
+			t.Error("unexpected provider credential")
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"example"}]}`))
+	}))
+	defer srv.Close()
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const name = "LUNE_TEST_ABSENT_ENV"
+	t.Setenv(name, "  ")
+	input := ProviderTestInput{Provider: "test", Protocol: "responses", BaseURL: srv.URL}
+	if err := store.SaveWebConfig("", map[string]any{"models": map[string]any{
+		"providers": map[string]any{"test": map[string]any{"protocol": input.Protocol, "baseURL": srv.URL, "apiKeyEnv": name}},
+	}}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.TestWebProvider(t.Context(), "", input); err == nil {
+		t.Fatal("tested a missing environment binding")
+	}
+	if _, err := store.FetchWebProviderModels(t.Context(), "", "test"); err == nil {
+		t.Fatal("fetched with a missing environment binding")
+	}
+	input.APIKey = &replacement
+	if _, err := store.TestWebProvider(t.Context(), "", input); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	input.APIKey = nil
+	if _, err := store.TestWebProvider(t.Context(), "", input); err == nil {
+		t.Fatal("ignored a failed store read")
+	}
+	if calls.Load() != 1 {
+		t.Fatal("only the explicit replacement may make a request")
+	}
+}
 
 func TestTestWebProviderUsesTransientCredentialsWithoutSaving(t *testing.T) {
 	secret := "test-transient-key"
@@ -210,5 +259,68 @@ func TestTestWebProviderUsesEffectiveCredentialSourceForOriginChange(t *testing.
 	})
 	if err != nil || len(models) != 1 || models[0].ID != "new" {
 		t.Fatalf("explicit new environment test = %#v, err=%v", models, err)
+	}
+}
+
+func TestProviderDefaultsRespectCredentialOrigin(t *testing.T) {
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	provider := map[string]any{"protocol": "chat-completions", "apiKey": rand.Text()}
+	doc := map[string]any{"models": map[string]any{"providers": map[string]any{"test": provider}}}
+	if err := store.SaveWebConfig("", doc, ""); err != nil {
+		t.Fatal(err)
+	}
+	_, url, _, _, err := store.resolveProviderForFetch("", "test")
+	if err != nil || url != "https://api.openai.com/v1" {
+		t.Fatal("test and inference endpoints differ", err)
+	}
+	delete(provider, "apiKey")
+	provider["protocol"] = "gemini-native"
+	if err := store.SaveWebConfig("", doc, ""); err == nil || err.Error() != providerOriginCredentialError {
+		t.Fatal("reused key across default endpoints", err)
+	}
+}
+
+func TestProviderReplacesRejectedCredential(t *testing.T) {
+	rejected, next := rand.Text(), rand.Text()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+next {
+			http.Error(w, strings.Repeat("x", 190)+rejected, http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"ok"}]}`))
+	}))
+	defer srv.Close()
+	store, err := Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	provider := map[string]any{"baseURL": srv.URL, "protocol": "responses", "apiKey": rejected}
+	doc := map[string]any{"models": map[string]any{"providers": map[string]any{"test": provider}}}
+	if err := store.SaveWebConfig("", doc, ""); err != nil {
+		t.Fatal(err)
+	}
+	checkRejected := func() {
+		t.Helper()
+		_, err := store.FetchWebProviderModels(t.Context(), "", "test")
+		if err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), rejected[:6]) {
+			t.Fatal("expected a redacted authentication failure")
+		}
+	}
+	checkRejected()
+	if _, err := store.TestWebProvider(t.Context(), "", ProviderTestInput{Provider: "test", APIKey: &next}); err != nil {
+		t.Fatal(err)
+	}
+	checkRejected()
+	provider["apiKey"] = next
+	if err := store.SaveWebConfig("", doc, ""); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := store.FetchWebProviderModels(t.Context(), "", "test"); err != nil || len(list) != 1 || list[0].ID != "ok" {
+		t.Fatal("replacement did not reach provider", err)
 	}
 }

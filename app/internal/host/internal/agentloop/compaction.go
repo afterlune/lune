@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/afterlune/lune/app/internal/host/internal/contextengine"
 	"github.com/afterlune/lune/app/internal/host/model"
@@ -595,6 +597,75 @@ func compactOptionUnsupported(err error) bool {
 	return strings.Contains(message, "context_management") || strings.Contains(message, "compact_threshold")
 }
 
+// A fragment is only a view for a summary request. Each request still has
+// one complete call/output pair. Never change the durable tool receipt.
+const fragmentRule = "\nThis tool output is one contiguous fragment of a larger result. Summarize only the evidence in this fragment. Preserve earlier progress in the handoff. Do not infer that the output is complete."
+
+func fragmentText(span []model.InputItem) (string, bool) {
+	for len(span) > 0 && modelruntime.IsReasoningItem(span[0]) {
+		span = span[1:]
+	}
+	if len(span) != 2 {
+		return "", false
+	}
+	out, ok := span[1].(model.InputFunctionCallOutput)
+	if !ok || out.CallID == "" || modelruntime.FunctionCallID(span[0]) != out.CallID ||
+		out.Status != "" && out.Status != "completed" || out.Output.Text == nil || len(out.Output.Parts) != 0 {
+		return "", false
+	}
+	text := *out.Output.Text
+	return text, text != "" && utf8.ValidString(text)
+}
+
+// buildSummaryRequest owns its input slice. Price the full wire input again
+// after every handoff, including the extra fragment instruction.
+func fitFragment(batch model.ModelRequest, remaining string, limit int64) (model.ModelRequest, string, bool) {
+	items := batch.Input.Items
+	last := len(items) - 1
+	directive := items[last].(model.InputMessage)
+	directive.Content = model.NewMessageText(*directive.Content.Text + fragmentRule)
+	items[last] = directive
+	if batch.PromptCache != nil {
+		batch.PromptCache.PrefixItems = 0
+	}
+	out := items[last-1].(model.InputFunctionCallOutput)
+	set := func(n int) {
+		out.Output = model.NewToolOutputText(remaining[:n])
+		items[last-1] = out
+	}
+	// Search by byte offset, rounding down to a complete rune. At most
+	// four bytes per estimated token are needed for the search window.
+	boundary := func(n int) int {
+		for n > 0 && n < len(remaining) && !utf8.RuneStart(remaining[n]) {
+			n--
+		}
+		return n
+	}
+	hi := len(remaining)
+	if limit < int64(hi) {
+		hi = min(hi, 4*int(limit))
+	}
+	n := sort.Search(hi+1, func(i int) bool {
+		set(boundary(i))
+		return modelruntime.EstimateInputTokens(batch) > limit
+	}) - 1
+	if n <= 0 {
+		return model.ModelRequest{}, remaining, false
+	}
+	n = boundary(n)
+	if n == 0 {
+		return model.ModelRequest{}, remaining, false
+	}
+	// Prefer whole lines when doing so still uses at least half the space.
+	if n < len(remaining) {
+		if newline := strings.LastIndexByte(remaining[:n], '\n') + 1; newline > n/2 {
+			n = newline
+		}
+	}
+	set(n)
+	return batch, remaining[n:], true
+}
+
 // summarizeBatches rolls the previous handoff into each subsequent batch.
 // Keep paired calls together. A batch asking about a reused ID must show
 // exactly one instance, including when its previous use was in the head.
@@ -612,75 +683,127 @@ func summarizeBatches(ctx context.Context, request model.ModelRequest, items []m
 		return compactionSummary{}, err
 	}
 	var carry []model.InputItem
+	view := contextengine.SummaryView{Items: items, Cuts: cuts}
 	merged := compactionSummary{ToolResults: map[string]string{}}
 	for start := 0; start < len(items); {
 		if err := ctx.Err(); err != nil {
 			return compactionSummary{}, err
 		}
-		build := func(end int) (model.ModelRequest, []string) {
+		build := func(from, end int) (model.ModelRequest, []string) {
+			first, through := view.SourceEnd(from), view.SourceEnd(end)
 			var keys []string
 			for _, target := range targets {
-				if target.Index >= end {
+				if target.Index < first {
+					continue
+				}
+				if target.Index >= through {
 					break
 				}
 				keys = append(keys, target.ID)
 			}
-			part := append(carry[:len(carry):len(carry)], items[start:end]...)
+			part := view.Items[from:end]
+			if from == start && len(carry) > 0 {
+				part = append(carry[:len(carry):len(carry)], part...)
+			}
 			return buildSummaryRequest(request, part, false, opts.ContextWindow, opts.ReserveOutputTokens, keys), keys
 		}
+		fits := func(from, to int) bool {
+			candidate, _ := build(from, to)
+			return modelruntime.EstimateInputTokens(candidate) <= limit
+		}
 		end := boundaries[0]
-		batch, keys := build(end)
-		if limit > 0 && modelruntime.EstimateInputTokens(batch) > limit {
-			// An optional prefix must never force another billed request.
+		batch, keys := build(start, end)
+		oversized := limit > 0 && modelruntime.EstimateInputTokens(batch) > limit
+		if start == 0 && limit > 0 && (oversized || len(boundaries) > 1) {
+			tools := request.Tools
 			request.Tools = nil
-			lo, hi := 0, len(cuts)
-			for lo < hi {
-				mid := (lo + hi) / 2
-				if cuts[mid] <= end {
-					candidate, _ := build(cuts[mid])
-					if modelruntime.EstimateInputTokens(candidate) <= limit {
-						lo = mid + 1
-						continue
-					}
+			err = view.Preflight(start, fits, func(from, to int) bool {
+				text, ok := fragmentText(view.Items[from:to])
+				if !ok {
+					return false
 				}
-				hi = mid
+				candidate, _ := build(from, to)
+				_, _, ok = fitFragment(candidate, text, limit)
+				return ok
+			})
+			request.Tools = tools
+			if err != nil {
+				return compactionSummary{}, err
 			}
-			if lo == 0 {
-				return compactionSummary{}, errors.New("compaction: single exchange exceeds summary budget")
+		}
+		var rest string
+		fragmented := false
+		if oversized {
+			request.Tools = nil
+			end, err = view.Fit(start, end, fits, func(from, to int) bool {
+				// A fragment owns a single result. Other selected results
+				// must finish in a separate, unambiguous batch.
+				if len(targets) > 0 && targets[0].Index < view.SourceEnd(from) {
+					return false
+				}
+				text, ok := fragmentText(view.Items[from:to])
+				if !ok {
+					return false
+				}
+				batch, keys = build(start, to)
+				batch, rest, fragmented = fitFragment(batch, text, limit)
+				return fragmented
+			})
+			if err != nil {
+				return compactionSummary{}, err
 			}
-			end = cuts[lo-1]
-			if end < boundaries[0] {
-				for i := lo - 1; i >= 0; i-- {
-					if msg, ok := items[cuts[i]].(model.InputMessage); ok && msg.Role == model.RoleUser {
-						end = cuts[i]
-						break
-					}
+			if !fragmented {
+				batch, keys = build(start, end)
+			}
+		}
+		var pieces []string
+		for {
+			if err := ctx.Err(); err != nil {
+				return compactionSummary{}, err
+			}
+			raw, err := send(ctx, batch)
+			if err != nil {
+				return compactionSummary{}, err
+			}
+			result, err := decodeCompactionSummary(raw, keys)
+			if err != nil {
+				return compactionSummary{}, err
+			}
+			merged.Handoff = result.Handoff
+			carry = []model.InputItem{model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\n" + result.Handoff)}}
+			if fragmented && len(keys) > 0 {
+				text := result.ToolResults[keys[0]]
+				if text == "" {
+					return compactionSummary{}, errors.New("missing tool result summary for fragment")
+				}
+				pieces = append(pieces, text)
+				if rest == "" {
+					result.ToolResults[keys[0]] = strings.Join(pieces, "\n")
 				}
 			}
-			batch, keys = build(end)
-		}
-		raw, err := send(ctx, batch)
-		if err != nil {
-			return compactionSummary{}, err
-		}
-		result, err := decodeCompactionSummary(raw, keys)
-		if err != nil {
-			return compactionSummary{}, err
-		}
-		merged.Handoff = result.Handoff
-		for _, target := range targets[:len(keys)] {
-			if text := result.ToolResults[target.ID]; text != "" {
-				merged.ToolResults[strconv.Itoa(target.Index)] = text
+			if rest != "" {
+				// Only replay the call for this fragment. Earlier messages
+				// and reasoning are already in the handoff.
+				part := append(carry, view.Items[end-2:end]...)
+				batch = buildSummaryRequest(request, part, false, opts.ContextWindow, opts.ReserveOutputTokens, keys)
+				var ok bool
+				batch, rest, ok = fitFragment(batch, rest, limit)
+				if !ok {
+					return compactionSummary{}, errors.New("compaction: single exchange exceeds summary budget")
+				}
+				continue
 			}
+			for _, target := range targets[:len(keys)] {
+				if text := result.ToolResults[target.ID]; text != "" {
+					merged.ToolResults[strconv.Itoa(target.Index)] = text
+				}
+			}
+			break
 		}
 		targets = targets[len(keys):]
-		carry = []model.InputItem{model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("Earlier conversation summary:\n" + result.Handoff)}}
 		start = end
 		if end == boundaries[0] {
 			boundaries = boundaries[1:]
-		}
-		for len(cuts) > 0 && cuts[0] <= end {
-			cuts = cuts[1:]
 		}
 	}
 	return merged, nil

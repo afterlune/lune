@@ -262,12 +262,6 @@ func (a *Agent) requestModel(ctx context.Context, stepID string, state State) (S
 		if serverCompactionRequested && (modelruntime.EstimateInputTokens(request) >= compactionThreshold || (state.LastRequest.InputTokens > 0 && state.LastRequest.InputTokens >= compactionThreshold)) {
 			a.notifyCompaction(ContextCompactionEvent{Stage: "failed", Mode: "server", BeforeTokens: modelruntime.EstimateInputTokens(request), Threshold: compactionThreshold, Error: responseErr})
 		}
-		if errors.Is(responseErr, modelruntime.ErrTokenBudgetExceeded) {
-			return StepResult{State: state, Wait: TokenBudgetContinuation}, nil
-		}
-		if ctx.Err() != nil {
-			return StepResult{}, responseErr
-		}
 		return a.failOrPauseModel(ctx, state, responseErr)
 	}
 	if streamToolErr != nil {

@@ -40,11 +40,6 @@ func EstimateInputTokens(request model.ModelRequest) int64 {
 func AddedInputBudget(items []model.InputItem) int64 {
 	e := tokenEstimator{reserveText: true}
 	for _, item := range items {
-		if raw, ok := item.(model.UnknownInputItem); ok {
-			if parsed, err := model.DecodeInputItem(raw.Raw); err == nil {
-				item = parsed
-			}
-		}
 		e.addInputItem(item)
 		// Allow for provider role and per-item framing.
 		e.tokens += 16
@@ -88,6 +83,13 @@ func (estimate *tokenEstimator) addJSON(value any) {
 }
 
 func (estimate *tokenEstimator) addInputItem(item model.InputItem) {
+	// Response history stores JSON to preserve provider fields. Count
+	// portable items identically before and after checkpoint decoding.
+	if raw, ok := item.(model.UnknownInputItem); ok {
+		if parsed, err := model.DecodeInputItem(raw.Raw); err == nil {
+			item = parsed
+		}
+	}
 	switch item := item.(type) {
 	case model.ProviderContext:
 		// The portable items already account for the visible text.
@@ -115,7 +117,6 @@ func (estimate *tokenEstimator) addInputItem(item model.InputItem) {
 		}
 	case model.InputAdditionalTools:
 		estimate.addJSON(item.Tools)
-		// Unknown items may contain image or other non-text payloads.
 	}
 }
 

@@ -73,6 +73,26 @@ func TestStdioReleasesCompletedRequests(t *testing.T) {
 	}
 }
 
+func TestStdioExitBeforeInitialize(t *testing.T) {
+	client, err := startStdio(ServerConfig{
+		Command: os.Args[0], Args: []string{"-test.run=^TestMCPStdioHelper$"},
+		Env: map[string]string{"LUNE_MCP_STDIO_HELPER": "1", "LUNE_MCP_STDIO_MODE": "fail_with_stderr"},
+	}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if !waitUntil(client.processDone, time.Now().Add(5*time.Second)) {
+		t.Fatal("helper did not exit")
+	}
+	_, err = client.Request(t.Context(), "initialize", nil, "", nil)
+	var rejected rejectedRequest
+	if !errors.As(err, &rejected) || strings.Contains(err.Error(), "missing API token") {
+		t.Fatal("startup rejection exposed child diagnostics or lost dispatch status")
+	}
+	assertNoPending(t, client)
+}
+
 func TestStdioFinalResponseSurvivesExit(t *testing.T) {
 	client := lifecycleStdio(t, map[string]string{})
 	data, err := client.Request(context.Background(), "test/final_exit", nil, "", nil)

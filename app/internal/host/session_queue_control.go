@@ -100,16 +100,26 @@ func (c *Core) beginTaskFinish(sessionID, executionID string) bool {
 	return c.tasks.byID[sessionID].beginFinish(executionID)
 }
 
-func (c *Core) discardPaused(ctx context.Context, sessionID string) (bool, error) {
+func (c *Core) discardPaused(ctx context.Context, sessionID string) (deleted bool, err error) {
+	entry, err := c.retainSession(ctx, sessionID, false, false)
+	if err != nil {
+		return false, err
+	}
+	defer c.sessionOps.Done()
+	defer func() {
+		err = errors.Join(err, c.releaseReference(context.WithoutCancel(ctx), sessionID, false, nil))
+	}()
 	leave, lockErr := c.queue.inboxes.enter(ctx, sessionID)
 	if lockErr != nil {
 		return false, lockErr
 	}
 	defer leave()
-	if err := c.beginOperation(); err != nil {
+	// Opening a session can start a recovery drain even for a paused row.
+	// Hold the same transition lock through the receipt and child cleanup.
+	if err := lockContext(ctx, &entry.transition); err != nil {
 		return false, err
 	}
-	defer c.sessionOps.Done()
+	defer entry.transition.Unlock()
 	if _, running, _ := c.sessionActivity(sessionID); running {
 		return false, errors.New("cannot discard a task while another task is running")
 	}

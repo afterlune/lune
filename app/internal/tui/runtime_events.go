@@ -615,24 +615,16 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		if strings.EqualFold(event.Tool.Name, "select_tool_category") {
 			return m, nil
 		}
-		agentID := strings.TrimSpace(event.AgentID)
-		if agentID != "" && agentID != "lead" {
-			errText := event.Err
-			if errText == "" && (event.Tool.Failed || event.Tool.Canceled || event.CommandStatus == core.CommandFailed || event.CommandStatus == core.CommandTimedOut) {
-				errText = "tool failed"
-			}
-			m.recordAgentToolFinished(agentID, event.Tool.Name, errText)
-			m.recordSubagentToolFinished(agentID, event.Tool.Name, event.Tool.Duration)
-			return m, nil
-		}
-		isFailed := event.Tool.Failed ||
-			event.Tool.Canceled ||
-			event.CommandStatus == core.CommandFailed ||
-			event.CommandStatus == core.CommandTimedOut ||
-			(event.CommandExitCode != nil && *event.CommandExitCode != 0)
+		isFailed := event.ToolFailed()
 		errText := event.Err
 		if errText == "" && isFailed {
 			errText = "tool failed"
+		}
+		agentID := strings.TrimSpace(event.AgentID)
+		if agentID != "" && agentID != "lead" {
+			m.recordAgentToolFinished(agentID, event.Tool.Name, errText)
+			m.recordSubagentToolFinished(agentID, event.Tool.Name, event.Tool.Duration)
+			return m, nil
 		}
 		delete(m.run.spinnerTools, event.Tool.ID)
 		m.view.invalidateLive()

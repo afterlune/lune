@@ -15,6 +15,8 @@ import (
 )
 
 type benchmarkReport struct {
+	Scenario       string       `json:"scenario,omitempty"`
+	PruneFirst     bool         `json:"pruneFirst,omitempty"`
 	Paired         bool         `json:"paired,omitempty"`
 	Suite          string       `json:"suite"`
 	Strategy       string       `json:"strategy"`
@@ -34,6 +36,7 @@ type benchmarkReport struct {
 }
 
 type caseReport struct {
+	Diagnostics       []turnEvidence   `json:"diagnostics,omitempty"`
 	CompactionFailure string           `json:"compactionFailure,omitempty"`
 	Runner            string           `json:"runner,omitempty"`
 	HTTPStatus        int              `json:"httpStatus,omitempty"`
@@ -45,6 +48,7 @@ type caseReport struct {
 	Attempts          []attemptReport  `json:"attempts,omitempty"`
 	Restarted         bool             `json:"restarted,omitempty"`
 	Commands          int              `json:"commands,omitempty"`
+	VerifiedTurns     int              `json:"verifiedTurns,omitempty"`
 	CommandsOK        int              `json:"commandsOK,omitempty"`
 	Compactions       int              `json:"compactions,omitempty"`
 	Pruned            int              `json:"pruned,omitempty"`
@@ -70,27 +74,18 @@ type caseReport struct {
 type checkResult struct {
 	Description string `json:"description"`
 	Passed      bool   `json:"passed"`
+	Failure     string `json:"failure,omitempty"`
 }
 
 type purposeUsage map[string]core.UsageTotals
 
-func (usage *purposeUsage) add(purpose string, value core.Usage, available bool) {
+func (usage *purposeUsage) add(record core.UsageRecord) {
 	if *usage == nil {
-		*usage = make(map[string]core.UsageTotals)
+		*usage = make(purposeUsage)
 	}
-	key := purpose
+	key := string(record.Purpose)
 	totals := (*usage)[key]
-	totals.Requests++
-	if available {
-		totals.Measured++
-		totals.Input += value.InputTokens
-		totals.Output += value.OutputTokens
-		totals.Total += value.TotalTokens
-		totals.CacheInput += value.CacheInput()
-		totals.Cached += value.InputTokensDetails.CachedTokens
-		totals.CacheCreation += value.InputTokensDetails.CacheCreationTokens
-		totals.CacheWrite += value.InputTokensDetails.CacheWriteTokens
-	}
+	totals.AddRequest(record)
 	(*usage)[key] = totals
 }
 
@@ -110,6 +105,9 @@ func compareReports(baselinePath, candidatePath string, output io.Writer) error 
 		return errors.New("baseline and candidate must share the same suite, fixtures, provider, model, settings and budget")
 	}
 	if baseline.Suite == "long" {
+		if baseline.Scenario != "" {
+			return diagnosePair(baseline, candidate, output)
+		}
 		return compareLong(baseline, candidate, output)
 	}
 	baseCases, err := indexCases(baseline.Cases)
@@ -231,7 +229,7 @@ func percentile95(values []int64) int64 {
 
 func (r benchmarkReport) matches(other benchmarkReport) bool {
 	return r.Version == reportVersion && other.Version == r.Version && r.Contract != "" && r.Contract == other.Contract &&
-		r.Suite == other.Suite && r.Paired == other.Paired && r.Live == other.Live && r.Repeats == other.Repeats &&
+		r.Scenario == other.Scenario && r.PruneFirst == other.PruneFirst && r.Suite == other.Suite && r.Paired == other.Paired && r.Live == other.Live && r.Repeats == other.Repeats &&
 		r.TokenBudget == other.TokenBudget && r.TimeoutSeconds == other.TimeoutSeconds &&
 		r.Profile == other.Profile && r.Provider == other.Provider && r.Protocol == other.Protocol &&
 		r.Model == other.Model && r.Reasoning == other.Reasoning
@@ -252,17 +250,9 @@ func saveReport(path string, r benchmarkReport) error {
 	if err = errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(file.Name(), path); err != nil {
-		return err
-	}
 	if r.Suite == "long" {
-		// A power loss must not undo an admitted run and bill it again.
-		d, err := os.Open(dir)
-		if err != nil {
-			return err
-		}
-		defer d.Close()
-		return d.Sync()
+		// Persist admission before a possibly billable request.
+		return publishLongReport(file.Name(), path)
 	}
-	return nil
+	return os.Rename(file.Name(), path)
 }

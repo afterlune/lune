@@ -83,6 +83,21 @@ func TestBuildBwrapArgsPlanAndProtectedPaths(t *testing.T) {
 	}
 }
 
+func TestHostReadOnlyUsesExistingRuntimeLinks(t *testing.T) {
+	ws := t.TempDir()
+	paths := resolvedSandboxPaths{Workspace: ws, TempDir: t.TempDir()}
+	req := publictool.CommandRequest{Workspace: ws, Command: "true", Sandbox: publictool.SandboxPolicy{
+		Workspace: ws, PermissionMode: "workspace", HostReadOnly: true, ReadOnlyWorkspace: true,
+	}}
+	args, err := buildBwrapArgs("/usr/bin/lune-sandbox", req, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasArgTriple(args, "--ro-bind", "/", "/") || !hasArgTriple(args, "--ro-bind", ws, ws) || slices.Contains(args, "--symlink") || !slices.Contains(args, "--unshare-net") {
+		t.Fatal("read-only host mounts must retain the workspace and network limits without recreating links", args)
+	}
+}
+
 func TestLinuxSandboxDiagnosticsNonEmpty(t *testing.T) {
 	diag := Diagnostics()
 	if diag.Backend == "" {

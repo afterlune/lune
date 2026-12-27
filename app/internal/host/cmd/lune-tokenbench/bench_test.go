@@ -119,7 +119,7 @@ func TestRunBenchmarkUsesMeasuredCoreUsageWithoutExternalProvider(t *testing.T) 
 			return benchHTTPProvider{name: name, baseURL: cfg.BaseURL}, nil
 		},
 	}}
-	if err := runBenchmarkWithAdapters(configPath, casesPath, "primary", reportPath, 1, adapters); err != nil {
+	if err := runBenchmark("files", configPath, casesPath, "primary", reportPath, 1, adapters); err != nil {
 		t.Fatalf("runBenchmark: %v", err)
 	}
 	data, err := os.ReadFile(reportPath)

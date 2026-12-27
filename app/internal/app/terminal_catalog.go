@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -30,22 +29,9 @@ type terminalCatalog struct {
 func newTerminalCatalog(store *settings.Store, manager *modelauth.Manager, base core.ProjectConfig) *terminalCatalog {
 	cat := &terminalCatalog{base: base, store: store, manager: manager, providers: map[string]model.ProviderConfig{}, models: map[string][]settings.ProviderModelInfo{}}
 	for name, p := range base.Models.Providers {
-		switch p.Protocol {
-		case "responses", "chat-completions", "anthropic-messages", "gemini-native":
-		default:
+		p, configured := settings.CatalogProvider(p)
+		if !configured {
 			continue
-		}
-		if p.Protocol == "gemini-native" && p.BaseURL == "" {
-			p.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
-		}
-		if p.BaseURL == "" {
-			continue
-		}
-		if p.APIKey == "" {
-			switch strings.TrimRight(p.BaseURL, "/") {
-			case "https://api.openai.com/v1", "https://api.anthropic.com", "https://api.deepseek.com", "https://generativelanguage.googleapis.com/v1beta":
-				continue
-			}
 		}
 		cat.providers[name] = p
 		cat.models[name] = store.CachedTerminalModels(name, p)
@@ -57,9 +43,7 @@ func (cat *terminalCatalog) apply(c *model.Config) {
 	for name, list := range cat.models {
 		p, ok := c.Providers[name]
 		source := cat.providers[name]
-		if p.Protocol == "gemini-native" && p.BaseURL == "" {
-			p.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
-		}
+		p, _ = settings.CatalogProvider(p)
 		if !ok || p.Protocol != source.Protocol || p.BaseURL != source.BaseURL || p.APIKey != source.APIKey {
 			continue
 		}
@@ -113,11 +97,10 @@ func (cat *terminalCatalog) apply(c *model.Config) {
 func (cat *terminalCatalog) reload(ctx context.Context, client *core.Core) error {
 	cat.mu.Lock()
 	defer cat.mu.Unlock()
-	project, _, err := withTerminalAccounts(ctx, cat.manager, nil, cat.base)
+	project, _, err := cat.project(ctx, nil)
 	if err != nil {
 		return err
 	}
-	cat.apply(&project.Models)
 	_, err = client.ReloadProjectConfig(ctx, project, hostPersonalInstructions(projectMCPServers(project), true))
 	return err
 }

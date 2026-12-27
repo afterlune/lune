@@ -124,7 +124,7 @@ func (p *replayProvider) lastRead() int {
 	return 3
 }
 
-func runOffline(output string, repeat int) error {
+func runOffline(output string, repeat int, projects []benchmarkCase) error {
 	profile := model.ModelProfile{Provider: "offline", Model: "script"}
 	project := core.DefaultProjectConfig()
 	project.Models.Providers = map[string]model.ProviderConfig{"offline": {Protocol: model.ProtocolResponses}}
@@ -135,7 +135,23 @@ func runOffline(output string, repeat int) error {
 		return err
 	}
 	report := benchmarkReport{Version: reportVersion, Suite: "files", Strategy: "baseline", Repeats: repeat, Contract: fingerprint([]any{string(defaultCases), len(editTasks())}), TimeoutSeconds: int64(caseTimeout / time.Second), Profile: "offline", Model: "script", Protocol: "replay", Provider: "offline", CreatedAt: time.Now().UTC()}
+	if len(projects) > 0 {
+		report.Suite = "projects"
+		report.Contract = fingerprint(projects)
+	}
 	for n := 1; n <= repeat; n++ {
+		if len(projects) > 0 {
+			for _, task := range projects {
+				provider := projectReplay(task)
+				r, err := runCase(data, profile, "offline", "replay", task, nil, map[string]model.Provider{provider.Name(): provider})
+				if err != nil {
+					return fmt.Errorf("replay %s: %w", task.ID, err)
+				}
+				r.Repeat = n
+				report.Cases = append(report.Cases, r)
+			}
+			continue
+		}
 		for _, task := range editTasks() {
 			test := task.benchmarkCase()
 			test.ResponseMustContain = []string{"verified"}

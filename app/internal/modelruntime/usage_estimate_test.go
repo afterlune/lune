@@ -8,6 +8,23 @@ import (
 	"github.com/afterlune/lune/app/internal/host/model"
 )
 
+func TestEstimateRawPortableItems(t *testing.T) {
+	for _, item := range []model.InputItem{
+		model.InputFunctionCall{CallID: "raw", Name: "write_file", Arguments: strings.Repeat("abc中", 1600)},
+		model.InputFunctionCallOutput{CallID: "raw", Output: model.NewToolOutputText("response")},
+		model.InputMessage{Role: model.RoleAssistant, Content: model.NewMessageText("response")},
+	} {
+		raw, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := model.UnknownInputItem{Raw: raw}
+		if n := EstimateInputItemTokens(item); n == 0 || n != EstimateInputItemTokens(other) || AddedInputBudget([]model.InputItem{item}) != AddedInputBudget([]model.InputItem{other}) {
+			t.Fatal("raw and typed costs differ")
+		}
+	}
+}
+
 func TestEstimateInputTokensCountsTextInstructionsAndToolSchemas(t *testing.T) {
 	base := model.ModelRequest{
 		Instructions: "Follow the project conventions.",

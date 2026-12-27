@@ -295,10 +295,9 @@ func serveHTTPSListener(ctx context.Context, service *rpcserver.Server, listener
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		connectionErr := service.Shutdown(shutdownCtx)
-		shutdownErr := server.Shutdown(shutdownCtx)
-		if shutdownErr != nil {
-			shutdownErr = errors.Join(shutdownErr, server.Close())
-		}
+		// All RPC work uses upgraded connections and was joined above.
+		// Remaining HTTP connections can still be waiting for a TLS header.
+		shutdownErr := server.Close()
 		serveErr := <-result
 		return errors.Join(connectionErr, shutdownErr, serveErr)
 	}

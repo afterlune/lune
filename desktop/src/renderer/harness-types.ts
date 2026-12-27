@@ -405,8 +405,18 @@ export interface HistoryAttachment {
   text?: string
 }
 
+function commandFailed(status: unknown, exit: unknown): boolean {
+  return (typeof exit === 'number' && exit !== 0) || status === 'failed' ||
+    status === 'cancelled' || status === 'timed_out' || status === 'interrupted'
+}
+
+export function toolFailed(event: RuntimeEvent): boolean {
+  return Boolean(event.tool?.failed || event.tool?.canceled || commandFailed(event.commandStatus, event.commandExitCode))
+}
+
 export interface ToolCallItem {
   callId: string
+  exitCode?: number
   name: string
   arguments: string
   output?: string
@@ -610,6 +620,17 @@ export function buildTimeline(history: ViewEntry[]): TimelineEntry[] {
         const text = contentText(item.output) || (typeof item.output === 'string' ? item.output : '[non-text output]')
         call.output = text
         if (item.is_error === true) call.failed = true
+        if (['command', 'command_status', 'command_stop', 'command_input'].includes(call.name)) {
+          // History stores a budgeted command page. Keep the original output
+          // visible even if the page was clipped before the JSON could be read.
+          try {
+            const command = objectValue(objectValue(JSON.parse(text)).command)
+            if (typeof command.exit_code === 'number') call.exitCode = command.exit_code
+            if (commandFailed(command.status, call.exitCode)) call.failed = true
+          } catch {
+            if (text.startsWith('Error: ')) call.failed = true
+          }
+        }
       }
     }
   }

@@ -10,9 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/afterlune/lune/app/internal/bootstrap"
-	core "github.com/afterlune/lune/app/internal/host"
 	"github.com/afterlune/lune/app/internal/settings"
 	"github.com/go-keyring/keyring"
 )
@@ -81,26 +81,61 @@ func prepareUserConfigWithKeyringAndDiagnostics(path string, document []byte, st
 	return persistPreparedUserConfig(path, preflight, store, diagnostics)
 }
 
-func prepareValidatedUserConfig(path string, document []byte, diagnostics io.Writer) ([]byte, error) {
-	return prepareValidatedUserConfigWithKeyring(path, document, systemProviderKeyring{}, diagnostics)
-}
-
-func prepareValidatedUserConfigWithKeyring(path string, document []byte, store providerKeyring, diagnostics io.Writer) ([]byte, error) {
+// Inspection uses exactly the execution preflight without migrating keys or
+// rewriting config.json. An empty catalog may still supply runtime settings
+// for a connected account.
+func fileProject(path string, document []byte, store providerKeyring, diagnostics io.Writer, inspect bool) (settings.ResolvedProject, error) {
+	var project settings.ResolvedProject
 	preflight, err := preflightUserConfig(document, store)
 	if err != nil {
-		return nil, err
+		return project, err
 	}
-	var projectConfig core.ProjectConfig
-	if err := json.Unmarshal(preflight.candidate, &projectConfig); err != nil {
-		return nil, fmt.Errorf("parse project config: %w", err)
+	if err := json.Unmarshal(preflight.candidate, &project.ProjectConfig); err != nil {
+		return project, fmt.Errorf("parse project config: %w", err)
 	}
-	if err := projectConfig.Validate(); err != nil {
-		return nil, fmt.Errorf("validate project config: %w", err)
+	if len(project.Models.Providers) != 0 || len(project.Models.Profiles) != 0 || project.Models.DefaultProfile != "" {
+		if err := project.Validate(); err != nil {
+			return project, fmt.Errorf("validate project config: %w", err)
+		}
 	}
-	if err := bootstrap.ValidateProjectExtensions(projectConfig); err != nil {
-		return nil, fmt.Errorf("validate project extensions: %w", err)
+	if err := bootstrap.ValidateProjectExtensions(project.ProjectConfig); err != nil {
+		return project, fmt.Errorf("validate project extensions: %w", err)
 	}
-	return persistPreparedUserConfig(path, preflight, store, diagnostics)
+	if !inspect {
+		_, err := persistPreparedUserConfig(path, preflight, store, diagnostics)
+		return project, err
+	}
+	var raw struct {
+		Models struct {
+			Providers map[string]struct {
+				APIKey, APIKeyEnv, APIKeyKeyringRef string
+				APIKeyEncrypted                     []byte
+			}
+		}
+	}
+	if err := json.Unmarshal(document, &raw); err != nil {
+		return project, err
+	}
+	project.Sources = settings.ModelSources{Profiles: map[string]string{}, Providers: map[string]settings.ProviderSource{}}
+	for id := range project.Models.Profiles {
+		project.Sources.Profiles[id] = "config.json"
+	}
+	for name := range project.Models.Providers {
+		fields := raw.Models.Providers[name]
+		credential := "none"
+		switch {
+		case fields.APIKey != "":
+			credential = "config.json"
+		case fields.APIKeyEnv != "":
+			credential = "environment"
+		case len(fields.APIKeyEncrypted) > 0:
+			credential = "encrypted file"
+		case fields.APIKeyKeyringRef != "":
+			credential = "keyring"
+		}
+		project.Sources.Providers[name] = settings.ProviderSource{Scope: "config.json", Credential: credential}
+	}
+	return project, nil
 }
 
 type userConfigPreflight struct {
@@ -175,6 +210,52 @@ func configProtectionHint() string {
 	return "use apiKeyEnv for environment-provided keys, or keep this file private"
 }
 
+// Keep the destination inside the protected value. A config edit can
+// change an endpoint without providing the authority to reuse its key.
+type providerSecret struct {
+	Origin string
+	Key    string
+}
+
+func fileOrigin(fields map[string]json.RawMessage) (string, error) {
+	var protocol, base string
+	if raw := fields["protocol"]; raw != nil && json.Unmarshal(raw, &protocol) != nil {
+		return "", errors.New("invalid provider protocol")
+	}
+	if raw := fields["baseURL"]; raw != nil && json.Unmarshal(raw, &base) != nil {
+		return "", errors.New("invalid provider URL")
+	}
+	origin, ok := settings.ProviderOrigin(settings.ProviderURL(protocol, base))
+	if !ok {
+		return "", errors.New("a valid provider URL is required to bind the credential")
+	}
+	return origin, nil
+}
+
+func bindProviderKey(fields map[string]json.RawMessage, key string) ([]byte, error) {
+	origin, err := fileOrigin(fields)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(key) == "" {
+		return nil, errors.New("provider credential cannot be blank")
+	}
+	return json.Marshal(providerSecret{Origin: origin, Key: key})
+}
+
+func restoreProviderKey(fields map[string]json.RawMessage, data []byte) error {
+	origin, err := fileOrigin(fields)
+	if err != nil {
+		return err
+	}
+	var saved providerSecret
+	if json.Unmarshal(data, &saved) != nil || saved.Origin != origin || strings.TrimSpace(saved.Key) == "" {
+		return errors.New("cannot verify the saved credential for this provider URL; enter a new apiKey or replace the saved credential with apiKeyEnv")
+	}
+	fields[configAPIKeyField], err = json.Marshal(saved.Key)
+	return err
+}
+
 // protectConfigSecrets removes plaintext provider keys when a secure store is
 // available. A failed Secret Service write leaves the original document intact
 // so startup can continue with the existing plaintext fallback and warning.
@@ -192,7 +273,11 @@ func protectConfigSecrets(document []byte, store providerKeyring) (configSecretP
 			if key == "" {
 				return false, nil
 			}
-			encrypted, err := settings.ProtectSecret(key)
+			bound, err := bindProviderKey(fields, key)
+			if err != nil {
+				return false, err
+			}
+			encrypted, err := settings.ProtectSecret(string(bound))
 			if err != nil {
 				return false, fmt.Errorf("encrypt apiKey: %w", err)
 			}
@@ -201,6 +286,7 @@ func protectConfigSecrets(document []byte, store providerKeyring) (configSecretP
 				return false, err
 			}
 			fields[configAPIKeyEncryptedField] = encoded
+			delete(fields, configAPIKeyKeyringRefField)
 			delete(fields, configAPIKeyField)
 			return true, nil
 		})
@@ -229,7 +315,11 @@ func protectConfigSecrets(document []byte, store providerKeyring) (configSecretP
 		if err != nil {
 			return false, fmt.Errorf("create keyring reference: %w", err)
 		}
-		if err := store.Set(configKeyringService, reference, []byte(key)); err != nil {
+		bound, err := bindProviderKey(fields, key)
+		if err != nil {
+			return false, err
+		}
+		if err := store.Set(configKeyringService, reference, bound); err != nil {
 			return false, fmt.Errorf("%w: %v", errConfigKeyringUnavailable, err)
 		}
 		createdRefs = append(createdRefs, reference)
@@ -248,6 +338,7 @@ func protectConfigSecrets(document []byte, store providerKeyring) (configSecretP
 			return false, err
 		}
 		fields[configAPIKeyKeyringRefField] = encoded
+		delete(fields, configAPIKeyEncryptedField)
 		delete(fields, configAPIKeyField)
 		return true, nil
 	})
@@ -302,34 +393,36 @@ func revealConfigSecrets(document []byte, store providerKeyring, environmentKeys
 			delete(fields, configAPIKeyEnvField)
 			return true, nil
 		}
-		changed := false
+		// An explicit replacement also repairs an unreadable or unbound entry.
+		if raw, ok := fields[configAPIKeyField]; ok {
+			var key string
+			if err := json.Unmarshal(raw, &key); err != nil {
+				return false, fmt.Errorf("read apiKey: %w", err)
+			}
+			if key != "" {
+				if strings.TrimSpace(key) == "" {
+					return false, errors.New("provider credential cannot be blank")
+				}
+				_, encrypted := fields[configAPIKeyEncryptedField]
+				_, reference := fields[configAPIKeyKeyringRefField]
+				delete(fields, configAPIKeyEncryptedField)
+				delete(fields, configAPIKeyKeyringRefField)
+				return encrypted || reference, nil
+			}
+		}
 		if raw, ok := fields[configAPIKeyEncryptedField]; ok {
 			var encrypted []byte
 			if err := json.Unmarshal(raw, &encrypted); err != nil {
 				return false, fmt.Errorf("read apiKeyEncrypted: %w", err)
 			}
-			key, err := settings.UnprotectSecret(encrypted)
+			data, err := settings.UnprotectSecret(encrypted)
 			if err != nil {
 				return false, fmt.Errorf("decrypt apiKey: %w", err)
 			}
-			encoded, err := json.Marshal(key)
-			if err != nil {
-				return false, err
-			}
-			fields[configAPIKeyField] = encoded
-			changed = true
+			delete(fields, configAPIKeyEncryptedField)
+			return true, restoreProviderKey(fields, []byte(data))
 		}
 		if raw, ok := fields[configAPIKeyKeyringRefField]; ok {
-			if plain, exists := fields[configAPIKeyField]; exists {
-				var key string
-				if err := json.Unmarshal(plain, &key); err != nil {
-					return false, fmt.Errorf("read apiKey: %w", err)
-				}
-				if key != "" {
-					delete(fields, configAPIKeyKeyringRefField)
-					return true, nil
-				}
-			}
 			var reference string
 			if err := json.Unmarshal(raw, &reference); err != nil {
 				return false, fmt.Errorf("read apiKeyKeyringRef: %w", err)
@@ -344,18 +437,10 @@ func revealConfigSecrets(document []byte, store providerKeyring, environmentKeys
 			if err != nil {
 				return false, fmt.Errorf("resolve apiKey from Linux Secret Service: %w", err)
 			}
-			if len(secret) == 0 {
-				return false, errors.New("resolve apiKey from Linux Secret Service: stored key is empty")
-			}
-			encoded, err := json.Marshal(string(secret))
-			if err != nil {
-				return false, err
-			}
-			fields[configAPIKeyField] = encoded
 			delete(fields, configAPIKeyKeyringRefField)
-			changed = true
+			return true, restoreProviderKey(fields, secret)
 		}
-		return changed, nil
+		return false, nil
 	})
 }
 

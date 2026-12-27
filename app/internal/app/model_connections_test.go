@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,7 +15,6 @@ import (
 func TestTerminalModelSetupAndExistingConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "legacy"))
 	t.Setenv("APPDATA", filepath.Join(home, "legacy"))
@@ -24,9 +22,14 @@ func TestTerminalModelSetupAndExistingConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	manager := modelauth.New(nil)
-	if _, ready, err := terminalModelConfig(ctx, manager, &bytes.Buffer{}); ready || err != nil {
+	store, err := settings.OpenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var stdout, stderr bytes.Buffer
+	service := webWorkspaces{store: store, accounts: modelauth.New(store), diagnostics: &stderr}
+	if _, ready, err := service.projectFor(home); ready || err != nil {
 		t.Fatalf("fresh install: ready=%v err=%v", ready, err)
 	}
 	stdin, err := os.CreateTemp(t.TempDir(), "empty")
@@ -34,7 +37,6 @@ func TestTerminalModelSetupAndExistingConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stdin.Close()
-	var stdout, stderr bytes.Buffer
 	err = RunWithStreams([]string{"first prompt"}, stdin, &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), "use /login") {
 		t.Fatalf("expected noninteractive setup guidance, got %v", err)
@@ -47,7 +49,7 @@ func TestTerminalModelSetupAndExistingConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte(template), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ready, err := terminalModelConfig(ctx, manager, &stderr); ready || err != nil {
+	if _, ready, err := service.projectFor(home); ready || err != nil {
 		t.Fatalf("empty template: ready=%v err=%v", ready, err)
 	}
 
@@ -56,7 +58,7 @@ func TestTerminalModelSetupAndExistingConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte(personal), 0600); err != nil {
 		t.Fatal(err)
 	}
-	project, ready, err := terminalModelConfig(ctx, manager, &stderr)
+	project, ready, err := service.projectFor(home)
 	if err != nil || !ready || project.Models.DefaultProfile != "default" ||
 		project.Models.Providers["preset"].APIKey != "fixture-api-key" {
 		t.Fatalf("existing configuration was not preserved: ready=%v err=%v", ready, err)
@@ -70,7 +72,7 @@ func TestTerminalModelSetupAndExistingConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{malformed"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := terminalModelConfig(ctx, manager, &stderr); err == nil || errors.Is(err, os.ErrNotExist) {
+	if _, _, err := service.projectFor(home); err == nil || errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("existing broken configuration should report a parse error: %v", err)
 	}
 }
