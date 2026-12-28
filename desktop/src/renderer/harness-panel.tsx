@@ -1474,7 +1474,7 @@ function ContextInspector({
   onChangePermissionMode?: (mode: string) => void
 }) {
   const { t } = useTranslation()
-  const selectedProfile = activeSession?.settings.modelProfile || models[0]?.profile || ''
+  const selectedProfile = activeSession?.settings.modelProfile || ''
   const modelOption = models.find((m) => m.profile === selectedProfile)
   const metrics = deriveSessionUsageMetrics({ session: activeSession, runtime, modelOption, liveContext })
   const contextLimit = metrics.contextWindow

@@ -151,13 +151,8 @@ func applyHistoricalToolOutput(entry *TranscriptEntry, outText string, commands 
 		if err := json.Unmarshal([]byte(outText), &cmdOut); err == nil &&
 			(cmdOut.Command.Command != "" || cmdOut.Command.Status != "" || cmdOut.Command.ID != "") {
 			entry.ToolOutput = cmdOut.Output
-			entry.ToolStatus = cmdOut.Command.Status
-			entry.ToolExitCode = cmdOut.Command.ExitCode
 			if cmdOut.Command.Background {
 				entry.ToolBackground = true
-			}
-			if cmdOut.Command.Status.Failed(cmdOut.Command.ExitCode) {
-				entry.ToolFailed = true
 			}
 			// Command text belongs to the call. Resolve later status/stop
 			// results from the same transcript, without querying live jobs.

@@ -188,7 +188,7 @@ export function deriveAgentSnapshots(params: {
   const leadReasoning = leadTotals?.reasoning ?? 0
   const leadTotal = leadTotals ? (leadTotals.total > 0 ? leadTotals.total : leadInput + leadOutput) : 0
   const leadCachePct = cachePercent(leadTotals)
-  const leadModelProfile = runtime.task.modelProfile || session?.settings.modelProfile || models[0]?.profile || ''
+  const leadModelProfile = runtime.task.modelProfile || session?.settings.modelProfile || ''
   const leadContextWindow =
     latestLeadReq?.context_window ||
     runtime.task.contextWindow ||

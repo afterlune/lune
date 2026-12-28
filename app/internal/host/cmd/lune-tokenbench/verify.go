@@ -64,8 +64,12 @@ func submission(root string, s scenario) (map[string]string, bool) {
 }
 
 func (l labRuntime) verify(ctx context.Context, root string, s scenario, turn int) ([]checkResult, error) {
-	m := s.Turns[turn]
 	files, valid := submission(root, s)
+	return l.verifySubmission(ctx, s, turn, files, valid)
+}
+
+func (l labRuntime) verifySubmission(ctx context.Context, s scenario, turn int, files map[string]string, valid bool) ([]checkResult, error) {
+	m := s.Turns[turn]
 	checks := []checkResult{{Description: fmt.Sprintf("turn %d fixture integrity", turn+1), Passed: valid}, {Description: fmt.Sprintf("turn %d hidden CLI cases", turn+1)}}
 	if !valid {
 		return checks, nil

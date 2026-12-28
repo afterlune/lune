@@ -151,12 +151,17 @@ func TestResumeRequiresWholePlan(t *testing.T) {
 }
 
 func TestCommandEvidenceRequiresVerificationAfterEdits(t *testing.T) {
-	e := commandEvidence{failed: map[[2]string]bool{}, verified: map[string]bool{}}
+	runs := newTestRuns(scenario{})
+	for _, id := range []string{"first", "second"} {
+		runs.submitted[id] = "rev"
+		runs.record(id, "test", "rev")
+	}
+	e := commandEvidence{tests: runs, failed: map[[2]string]bool{}, verified: map[string]bool{}}
 	var c caseReport
 	var d turnEvidence
 	ok, failed := 0, 1
 	command := func(id string, exit *int) core.Event {
-		return core.Event{ExecutionID: id, Tool: core.ToolCall{Name: "command"}, CommandExitCode: exit}
+		return core.Event{ExecutionID: id, Tool: core.ToolCall{Name: "command", InvocationID: "test"}, CommandExitCode: exit}
 	}
 	e.observe(&c, &d, command("first", &ok))
 	e.observe(&c, &d, command("second", &ok))
@@ -399,5 +404,48 @@ func TestSelectedPairStopsOnProviderFailure(t *testing.T) {
 				t.Fatal("second run started")
 			}
 		})
+	}
+}
+
+func TestVerificationBindsCommandToSubmittedRevision(t *testing.T) {
+	for _, cmd := range []string{"ls", "pwd", "go test ./... | cat", "echo go test ./...", "go test ./... || true", "go test ./...\ntrue"} {
+		if verificationCommand(cmd) {
+			t.Fatalf("accepted %q", cmd)
+		}
+	}
+	if !verificationCommand("go test ./...") || !verificationCommand("go test -count=1 ./...") {
+		t.Fatal("test not recognized")
+	}
+	task := longScenarios()[0]
+	root := t.TempDir()
+	if err := installFiles(root, task.Files); err != nil {
+		t.Fatal(err)
+	}
+	tests := newTestRuns(task)
+	first := tests.revision(root)
+	if first == "" {
+		t.Fatal("no revision")
+	}
+	tests.record("x", "test", first)
+	tests.submitted["x"] = first
+	tests.submitted["y"] = first
+	if !tests.verified("x", "test") || tests.verified("y", "test") || tests.verified("x", "pwd") {
+		t.Fatal("evidence crossed an invocation or execution")
+	}
+	if err := os.WriteFile(filepath.Join(root, "rules.go"), []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tests.submitted["x"] = tests.revision(root)
+	if tests.verified("x", "test") {
+		t.Fatal("stale revision was accepted")
+	}
+	evidence := commandEvidence{tests: tests, failed: map[[2]string]bool{}, verified: map[string]bool{}}
+	var c caseReport
+	exit := 0
+	for _, id := range []string{"test", "pwd", "ls"} {
+		evidence.observe(&c, nil, core.Event{ExecutionID: "x", Tool: core.ToolCall{Name: "command", InvocationID: id}, CommandExitCode: &exit})
+	}
+	if len(evidence.verified) != 0 || c.CommandsOK != 3 {
+		t.Fatal("successful commands conflated with verification")
 	}
 }

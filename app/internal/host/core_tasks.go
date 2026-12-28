@@ -303,9 +303,20 @@ func (c *Core) onToolEvent(event tool.ToolEvent) {
 		Details: event.Details, Duration: event.Duration, Recovered: event.Recovered, Failed: event.Failed, Canceled: event.Canceled,
 	}}
 	if !event.Started {
-		if pending, ok := event.Context.Value(toolFinishKey{}).(*Event); ok && pending.Tool.InvocationID == event.InvocationID {
-			*pending = e
-			return
+		if event.Context != nil {
+			if pending, ok := event.Context.Value(toolFinishKey{}).(*Event); ok && pending.Tool.InvocationID == event.InvocationID {
+				*pending = e
+				return
+			}
+		}
+		e.Tool.Failed = e.ToolFailed()
+		switch {
+		case event.Canceled || status == CommandCancelled:
+			e.Tool.Outcome = model.OutcomeCancelled
+		case e.Tool.Failed:
+			e.Tool.Outcome = model.OutcomeFailure
+		default:
+			e.Tool.Outcome = model.OutcomeSuccess
 		}
 	}
 	c.emitWithContext(event.Context, e)

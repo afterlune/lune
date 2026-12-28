@@ -25,7 +25,7 @@ func TestAgentUsageTotalsOutliveRecentRequestLimit(t *testing.T) {
 	}
 
 	usage := Usage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12, InputTokensDetails: TokenInputDetails{CachedTokens: 4}}
-	for request := 0; request < 205; request++ {
+	for request := 0; request < 351; request++ {
 		agentID := "lead"
 		if request%2 == 1 {
 			agentID = "research"
@@ -39,20 +39,33 @@ func TestAgentUsageTotalsOutliveRecentRequestLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)
 	}
-	if len(restored.UsageRequests) != 200 || restored.SessionUsage.Requests != 205 {
-		t.Fatalf("recent requests=%d session requests=%d, want 200 and 205", len(restored.UsageRequests), restored.SessionUsage.Requests)
+	if len(restored.UsageRequests) != 200 || restored.SessionUsage.Requests != 351 {
+		t.Fatalf("recent requests=%d session requests=%d, want 200 and 351", len(restored.UsageRequests), restored.SessionUsage.Requests)
 	}
-	if restored.TaskUsage.Requests != 205 || restored.TaskUsage.Total != 205*12 || restored.TaskUsage.Cached != 205*4 || restored.TaskUsage.CacheInput != 205*10 || restored.SessionUsage.CacheInput != 205*10 {
+	if restored.TaskUsage.Requests != 351 || restored.TaskUsage.Total != 351*12 || restored.TaskUsage.Cached != 351*4 || restored.TaskUsage.CacheInput != 351*10 || restored.SessionUsage.CacheInput != 351*10 {
 		t.Fatalf("task counters lost evicted requests: %+v", restored.TaskUsage)
 	}
-	if !restored.AgentUsageComplete || restored.AgentUsage["lead"].Requests != 103 || restored.AgentUsage["research"].Requests != 102 {
+	if !restored.AgentUsageComplete || restored.AgentUsage["lead"].Requests != 176 || restored.AgentUsage["research"].Requests != 175 {
 		t.Fatalf("agent usage totals = %#v complete=%v", restored.AgentUsage, restored.AgentUsageComplete)
 	}
-	for agentID, wantRequests := range map[string]int{"lead": 103, "research": 102} {
+	for agentID, wantRequests := range map[string]int{"lead": 176, "research": 175} {
 		totals := restored.AgentUsage[agentID]
 		if totals.Measured != wantRequests || totals.Input != int64(wantRequests*10) || totals.Output != int64(wantRequests*2) || totals.Cached != int64(wantRequests*4) {
 			t.Errorf("%s totals = %#v, want %d measured requests", agentID, totals, wantRequests)
 		}
+	}
+	runtime, err := client.OpenSessionRuntimeReadOnly(t.Context(), saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close(context.Background())
+	events, err := runtime.RecentRuntimeEvents(t.Context(), 1)
+	if err != nil || len(events) != 1 || events[0].UsageUpdate == nil {
+		t.Fatal("missing usage event", err)
+	}
+	update := events[0].UsageUpdate
+	if update.Record.Request != 351 || update.Session.Requests != 351 || update.Session.Total != restored.SessionUsage.Total || update.Task.Total != restored.TaskUsage.Total || update.Agent.Requests != 176 || restored.UsageRequests[0].Request != 152 {
+		t.Fatal("live totals do not agree with the persisted usage suffix")
 	}
 	if restored.UsageRequests[len(restored.UsageRequests)-1].Purpose != UsagePurposeMain {
 		t.Fatalf("usage purpose = %q, want %q", restored.UsageRequests[len(restored.UsageRequests)-1].Purpose, UsagePurposeMain)

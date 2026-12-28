@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	core "github.com/afterlune/lune/app/internal/host"
+	"github.com/afterlune/lune/app/internal/host/model"
 	publictool "github.com/afterlune/lune/app/internal/host/tool"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -206,7 +208,15 @@ func TestTranscriptFromHistoryUnwrapsCommandOutputJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	entries := transcriptFromHistory(history)
+	items, err := (core.Session{History: history}).Timeline()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry := transcriptEntries(items)[0]; entry.ToolFailed || entry.ToolExitCode != nil {
+		t.Fatal("text alone supplied an exit")
+	}
+	items[1].Outcome = model.ToolOutcome{Kind: model.OutcomeFailure, CommandStatus: string(publictool.CommandFailed), ExitCode: &exitTwo}
+	entries := transcriptEntries(items)
 	if len(entries) != 1 {
 		t.Fatalf("entries = %d, want 1", len(entries))
 	}
@@ -580,7 +590,12 @@ func TestManagedCommandHistoryWithoutEchoedCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := transcriptFromHistory(raw)
+	items, err := (core.Session{History: raw}).Timeline()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items[5].Outcome = model.ToolOutcome{Kind: model.OutcomeFailure, CommandStatus: string(publictool.CommandFailed), ExitCode: &exit}
+	entries := transcriptEntries(items)
 	if len(entries) != 3 {
 		t.Fatalf("entries=%d", len(entries))
 	}

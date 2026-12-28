@@ -554,11 +554,3 @@ func runCoreChatLoopWithOptions(client cliCore, reader *bufio.Reader, stdout, st
 		}
 	}
 }
-
-type cliToolEntry struct {
-	Name    string
-	Args    string
-	Command string
-	Output  string
-	CallID  string
-}

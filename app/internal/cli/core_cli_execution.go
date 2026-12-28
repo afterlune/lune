@@ -134,6 +134,10 @@ func awaitCoreExecution(ctx context.Context, runtime cliRuntime, workspace, exec
 					}, workspace)
 					_, _ = fmt.Fprintf(stderr, "• %s\n", summary)
 				}
+			case core.EventToolFinished, core.EventToolSkipped:
+				if event.Tool.Outcome != "" && event.Tool.Outcome != "succeeded" && !event.Tool.Recovered {
+					fmt.Fprintf(stderr, "• %s (%s)\n", cleanCLIInlineText(event.Tool.Name), cleanCLIInlineText(event.Tool.Outcome))
+				}
 			case core.EventModelRetry:
 				attempt := 1
 				if event.ModelFailure != nil && event.ModelFailure.Attempts > 0 {

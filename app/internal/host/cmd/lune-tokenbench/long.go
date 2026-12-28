@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	reportVersion     = 3
+	reportVersion     = 4
 	caseBudget        = 100_000
 	caseTimeout       = 10 * time.Minute
 	pressureWindow    = int64(16384)
@@ -332,6 +332,7 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 	if err := installFiles(e.workspace, task.Files); err != nil {
 		return c, err
 	}
+	e.tests = newTestRuns(task)
 	state := filepath.Join(dir, "state")
 	replay := &scenarioReplay{scenario: task}
 	var trace *trialTrace
@@ -450,7 +451,11 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 			c.ErrorType = "unverified_or_exhausted_budget"
 			break
 		}
-		checks, err := s.verify(ctx, e.workspace, task, index)
+		files, valid := submission(e.workspace, task)
+		if valid {
+			e.tests.submitted[result.ExecutionID] = fingerprint(files)
+		}
+		checks, err := s.verifySubmission(ctx, task, index, files, valid)
 		if err != nil {
 			if ctx.Err() != nil {
 				c.ErrorType = "timeout"
@@ -464,7 +469,7 @@ func (s longSuite) run(parent context.Context, task scenario, n int, admit func(
 			break
 		}
 	}
-	if err := collectEvents(context.Background(), host.Core, session.ID, &c, turns); err != nil {
+	if err := collectEvents(context.Background(), host.Core, session.ID, &c, turns, e.tests); err != nil {
 		return c, err
 	}
 	if c.ErrorType == "" {

@@ -303,3 +303,67 @@ func TestRecoveredCommandRetainsExitEvidence(t *testing.T) {
 		}
 	}
 }
+
+type failedRead struct{ *countedHostTool }
+
+func (r failedRead) Run(context.Context, json.RawMessage) publictool.Result {
+	return publictool.Result{Err: sql.ErrNoRows}
+}
+
+func TestFailedToolProjectionAfterReceiptCleanup(t *testing.T) {
+	ctx := t.Context()
+	read := failedRead{&countedHostTool{name: "fixture_read", permissionClass: publictool.PermissionWorkspaceRead}}
+	reg := read.registration()
+	reg.Tool = read
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostToolCallResponse("call", read.name, "{}"), hostTextResponse("done")}}
+	c := newProgrammaticCore(t, provider, reg)
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := c.RunTask(ctx, TaskRequest{SessionID: saved.ID, Input: mustSettingsTaskInput(t, "inspect")})
+	if err != nil || result.Status != TaskCompleted {
+		t.Fatal("turn", err, result.Status)
+	}
+	rt, err := c.OpenSessionRuntimeReadOnly(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	view, err := rt.View(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, entry := range view.Entries {
+		if entry.CallEntryID != "" {
+			if !entry.Outcome.Failed() || entry.Outcome.Kind != publicmodel.OutcomeFailure || entry.InvocationID == "" {
+				t.Fatal("missing failed result in timeline")
+			}
+			id = entry.InvocationID
+		}
+	}
+	if id == "" {
+		t.Fatal("missing output")
+	}
+	events, err := rt.RecentRuntimeEvents(ctx, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, e := range events {
+		if e.Kind == EventToolFinished && e.Tool.InvocationID == id {
+			count++
+			if !e.ToolFailed() || e.Tool.Outcome != publicmodel.OutcomeFailure {
+				t.Fatal("event disagrees with transcript")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatal("completion count", count)
+	}
+	wire, err := json.Marshal(provider.seenRequests[1])
+	if err != nil || strings.Contains(string(wire), `"outcome":`) {
+		t.Fatal("host outcome leaked into request", err)
+	}
+}

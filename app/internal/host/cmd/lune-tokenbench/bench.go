@@ -258,7 +258,7 @@ func runCase(configData []byte, profileConfig publicmodel.ModelProfile, profile,
 		ID: testCase.ID, Contract: fingerprint(testCase), Status: string(result.Status), DurationMillis: duration.Milliseconds(),
 		Usage: saved.TaskUsage, Protocol: protocol, Checks: checks,
 	}
-	if err := collectEvents(context.Background(), client, session.ID, &caseResult, nil); err != nil {
+	if err := collectEvents(context.Background(), client, session.ID, &caseResult, nil, nil); err != nil {
 		return caseReport{}, err
 	}
 	caseResult.CacheMeasured = len(saved.UsageRequests) > 0

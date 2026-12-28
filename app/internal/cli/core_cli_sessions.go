@@ -335,65 +335,41 @@ func handleCoreCLIDetail(client cliCore, runtime cliRuntime, sessionID, line str
 		return
 	}
 
-	var tools []cliToolEntry
-	if len(saved.History) > 0 && string(saved.History) != "null" {
-		var items []json.RawMessage
-		if json.Unmarshal(saved.History, &items) == nil {
-			for i, item := range items {
-				var val struct {
-					Type      string          `json:"type"`
-					Name      string          `json:"name"`
-					CallID    string          `json:"call_id"`
-					Arguments json.RawMessage `json:"arguments"`
-					Output    json.RawMessage `json:"output"`
-				}
-				if json.Unmarshal(item, &val) != nil {
-					continue
-				}
-				switch val.Type {
-				case "function_call", "custom_tool_call":
-					args := string(val.Arguments)
-					if len(args) > 0 && args[0] == '"' {
-						var unquoted string
-						if json.Unmarshal(val.Arguments, &unquoted) == nil {
-							args = unquoted
-						}
-					}
-					callID := val.CallID
-					if callID == "" {
-						callID = fmt.Sprintf("call-%d", i)
-					}
-					tools = append(tools, cliToolEntry{
-						Name:    val.Name,
-						Args:    args,
-						Command: val.Name + " " + args,
-						CallID:  callID,
-					})
-				case "function_call_output", "custom_tool_call_output":
-					outText := cliExtractToolOutputString(val.Output)
-					found := false
-					if val.CallID != "" {
-						for j := len(tools) - 1; j >= 0; j-- {
-							if tools[j].CallID == val.CallID {
-								tools[j].Output = outText
-								found = true
-								break
-							}
-						}
-					}
-					if !found && len(tools) > 0 {
-						for j := len(tools) - 1; j >= 0; j-- {
-							if tools[j].Output == "" {
-								tools[j].Output = outText
-								break
-							}
-						}
-					}
-				}
+	items, err := saved.Timeline()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: read timeline: %v\n", err)
+		return
+	}
+	type toolEntry struct {
+		command, output, outcome string
+		exit                     *int
+	}
+	var tools []toolEntry
+	byEntry := make(map[string]int)
+	for _, entry := range items {
+		var item struct {
+			Type, Name        string
+			Arguments, Output json.RawMessage
+		}
+		if err := json.Unmarshal(entry.Item, &item); err != nil {
+			continue
+		}
+		switch item.Type {
+		case "function_call", "custom_tool_call":
+			args := string(item.Arguments)
+			if len(item.Arguments) > 0 && item.Arguments[0] == '"' {
+				_ = json.Unmarshal(item.Arguments, &args)
+			}
+			byEntry[entry.ID] = len(tools)
+			tools = append(tools, toolEntry{command: strings.TrimSpace(item.Name + " " + args)})
+		case "function_call_output", "custom_tool_call_output":
+			if i, ok := byEntry[entry.CallEntryID]; ok {
+				tools[i].output = cliExtractToolOutputString(item.Output)
+				tools[i].outcome = entry.Outcome.Kind
+				tools[i].exit = entry.Outcome.ExitCode
 			}
 		}
 	}
-
 	if len(tools) == 0 {
 		fmt.Fprintln(stdout, "No tool executions")
 		return
@@ -411,16 +387,15 @@ func handleCoreCLIDetail(client cliCore, runtime cliRuntime, sessionID, line str
 	}
 
 	entry := tools[target]
-	cmdStr := entry.Command
-	if cmdStr == "" {
-		cmdStr = entry.Name
-		if entry.Args != "" {
-			cmdStr += " " + entry.Args
+	fmt.Fprintf(stdout, "--- Tool %d of %d: %s ---\n", target+1, len(tools), cleanCLIInlineText(entry.command))
+	if entry.outcome != "" {
+		fmt.Fprintf(stdout, "Outcome: %s", cleanCLIInlineText(entry.outcome))
+		if entry.exit != nil {
+			fmt.Fprintf(stdout, ", exit %d", *entry.exit)
 		}
+		fmt.Fprintln(stdout)
 	}
-
-	fmt.Fprintf(stdout, "--- Tool %d of %d: %s ---\n", target+1, len(tools), cleanCLIInlineText(cmdStr))
-	outTrimmed := strings.TrimSpace(entry.Output)
+	outTrimmed := strings.TrimSpace(entry.output)
 	if outTrimmed == "" {
 		fmt.Fprintln(stdout, "(no output)")
 	} else {

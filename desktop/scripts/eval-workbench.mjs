@@ -69,7 +69,7 @@ export async function exerciseWorkbench(browser, serveAssets) {
           const entries = p.sessionId === 'A-2' ? [
             { id: 'prompt', item: { type: 'message', role: 'user', content: 'Run the check' } },
             { id: 'run', item: { type: 'function_call', call_id: 'check', name: 'command', arguments: '{}' } },
-            { id: 'exit', callEntryId: 'run', item: { type: 'function_call_output', call_id: 'check',
+            { id: 'exit', callEntryId: 'run', outcome: { kind: 'failed', commandStatus: 'failed', exitCode: 7 }, item: { type: 'function_call_output', call_id: 'check',
               output: JSON.stringify({ command: { status: 'failed', exit_code: 7 }, output: '' }) } },
           ] : []
           result = { session: find(), state, pending: [], cursor: 1, revision: 'r1', entries, replaceFrom: 0, nextOffset: entries.length, done: true }

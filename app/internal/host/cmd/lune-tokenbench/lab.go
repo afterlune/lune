@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/afterlune/lune/app/extensions/sandbox/executor"
@@ -122,6 +123,7 @@ printf '%s' ready`)
 }
 
 type labExecutor struct {
+	tests *testRuns
 	labRuntime
 	workspace, cache string
 }
@@ -147,18 +149,71 @@ func (e labExecutor) Execute(ctx context.Context, req tool.CommandRequest) (tool
 	p.CacheDir = e.cache
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	return e.SandboxedCommandExecutor.Execute(ctx, req)
+	if e.tests == nil || req.InvocationID == "" || !verificationCommand(req.Command) {
+		return e.SandboxedCommandExecutor.Execute(ctx, req)
+	}
+	// Attribute the exact source revision, not shell output or a command
+	// containing a test-like substring. The independent judge has its own sandbox.
+	before := e.tests.revision(e.workspace)
+	result, err := e.SandboxedCommandExecutor.Execute(ctx, req)
+	if err == nil && result.ExitCode != nil && *result.ExitCode == 0 && before != "" && before == e.tests.revision(e.workspace) {
+		e.tests.record(tool.CallIdentityFromContext(ctx).ExecutionID, req.InvocationID, before)
+	}
+	return result, err
 }
 
 func (e labExecutor) run(ctx context.Context, readOnly bool, command string) (tool.CommandResult, error) {
 	return e.Execute(ctx, tool.CommandRequest{Workspace: e.workspace, Command: command, Sandbox: tool.SandboxPolicy{PermissionMode: "workspace", Workspace: e.workspace, ReadOnlyWorkspace: readOnly}})
 }
 
-const commandCheck = "successful command after the final edit in every turn"
+const commandCheck = "required test suite passed on the submitted revision in every turn"
+
+// This is the fixture's explicit verification contract, never a permission rule.
+// Shell pipelines, redirects and compound commands cannot attest to the test exit.
+func verificationCommand(command string) bool {
+	switch strings.TrimSpace(command) {
+	case "go test ./...", "go test -count=1 ./...":
+		return true
+	}
+	return false
+}
+
+type testRuns struct {
+	task      scenario
+	mu        sync.Mutex
+	tested    map[[2]string]string
+	submitted map[string]string
+}
+
+func newTestRuns(task scenario) *testRuns {
+	return &testRuns{task: task, tested: map[[2]string]string{}, submitted: map[string]string{}}
+}
+func (r *testRuns) revision(root string) string {
+	files, valid := submission(root, r.task)
+	if !valid {
+		return ""
+	}
+	return fingerprint(files)
+}
+func (r *testRuns) record(execution, invocation, revision string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tested[[2]string{execution, invocation}] = revision
+}
+func (r *testRuns) verified(execution, invocation string) bool {
+	if r == nil || execution == "" || invocation == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	revision := r.submitted[execution]
+	return revision != "" && r.tested[[2]string{execution, invocation}] == revision
+}
 
 // A green command before an edit, or in a different execution, says
 // nothing about the submitted revision. Hidden cases still judge the bytes.
 type commandEvidence struct {
+	tests    *testRuns
 	failed   map[[2]string]bool
 	verified map[string]bool
 }
@@ -177,14 +232,18 @@ func (e commandEvidence) observe(c *caseReport, d *turnEvidence, event core.Even
 	failed := event.ToolFailed()
 	switch t.Name {
 	case "write_file", "edit_file":
-		delete(e.verified, event.ExecutionID)
+		if !failed && !t.Skipped {
+			delete(e.verified, event.ExecutionID)
+		}
 	case "command":
 		c.Commands++
 		failed = failed || event.CommandExitCode == nil || event.CommandStatus.Active()
 		if failed {
 			delete(e.verified, event.ExecutionID)
 		} else {
-			e.verified[event.ExecutionID] = true
+			if e.tests.verified(event.ExecutionID, t.InvocationID) {
+				e.verified[event.ExecutionID] = true
+			}
 			c.CommandsOK++
 		}
 	}
@@ -216,9 +275,9 @@ func (e commandEvidence) observe(c *caseReport, d *turnEvidence, event core.Even
 
 // Read the committed events rather than changing scheduling with an interceptor.
 // Re-attempts count the next invocation of a failed tool in the same execution.
-func collectEvents(ctx context.Context, client *core.Core, session string, c *caseReport, turns map[string]int) error {
+func collectEvents(ctx context.Context, client *core.Core, session string, c *caseReport, turns map[string]int, tests *testRuns) error {
 	var cursor int64
-	evidence := commandEvidence{failed: map[[2]string]bool{}, verified: map[string]bool{}}
+	evidence := commandEvidence{tests: tests, failed: map[[2]string]bool{}, verified: map[string]bool{}}
 	for {
 		events, err := client.RuntimeEventsAfter(ctx, session, cursor, 128)
 		if err != nil {
