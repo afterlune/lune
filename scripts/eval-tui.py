@@ -1,10 +1,12 @@
 """Run the Linux TUI with its real service and an offline Responses fixture."""
+import base64
 import http.server
 import json
 import os
 from pathlib import Path
 import pty
 import runpy
+import select
 import sqlite3
 import subprocess
 import sys
@@ -46,6 +48,42 @@ def result(request, number):
     return json.loads(item["output"])
 
 
+def check_terminal_copy(binary, project, env):
+    # The service is headless. Only the attached client knows it is over SSH.
+    # Capture the OSC bytes in a private PTY, never the user's clipboard.
+    master, slave = pty.openpty()
+    marker = "Lune 剪贴板 123".encode()
+    expected = b"\x1b]52;c;" + base64.b64encode(marker) + b"\x07"
+
+    def receive(needle):
+        deadline = time.monotonic() + 5
+        data = bytearray()
+        while needle not in data:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([master], [], [], left)[0]:
+                raise RuntimeError("Missing terminal output in clipboard check")
+            data.extend(os.read(master, 65536))
+
+    try:
+        with subprocess.Popen([binary, "--tui"], cwd=project, env={**env, "SSH_CONNECTION": "fixture"},
+                              stdin=slave, stdout=slave, stderr=slave) as client:
+            try:
+                receive(b"fixture")
+                os.write(master, marker)
+                receive(b"123")
+                os.write(master, b"\x07\x03")  # Ctrl+G, Ctrl+C
+                receive(expected)
+            finally:
+                client.terminate()
+                try:
+                    client.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    client.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 def exercise(binary, root, server):
     settings = root / ".lune"
     settings.mkdir()
@@ -82,6 +120,7 @@ def exercise(binary, root, server):
     with subprocess.Popen([binary, "__local-service"], cwd=project, env=env) as service:
         try:
             wait(lambda: (settings / "local" / "service.sock").exists())
+            check_terminal_copy(binary, project, env)
             tmux("new-session", "-d", "-x", "105", "-y", "36", str(binary), "--tui", "-p", "full-access")
             visible("fixture")
             send("verify first session")

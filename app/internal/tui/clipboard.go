@@ -1,79 +1,78 @@
 package tui
 
 import (
-	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/atotto/clipboard"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func sanitizeClipboardText(text string) string {
 	return strings.ReplaceAll(text, "\x00", "")
 }
 
-func writeClipboardTextWith(text string, writeAll func(string) error) (string, error) {
-	text = sanitizeClipboardText(text)
-	return text, writeAll(text)
+// WriteClipboard runs in the process attached to the user's terminal.
+// Over SSH, a working native clipboard can belong to the wrong computer.
+func WriteClipboard(out io.Writer, text string) (viaTerminal bool, err error) {
+	remote := os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" || os.Getenv("SSH_CLIENT") != ""
+	return writeClipboardWith(clipboard.WriteAll, out, remote, text)
+}
+
+func writeClipboardWith(native func(string) error, out io.Writer, remote bool, text string) (bool, error) {
+	if !remote {
+		err := native(text)
+		if err == nil || out == nil {
+			return false, err
+		}
+	}
+	if out == nil {
+		return false, errors.New("terminal clipboard unavailable")
+	}
+	seq := ansi.SetSystemClipboard(text)
+	n, err := io.WriteString(out, seq)
+	if err == nil && n != len(seq) {
+		err = io.ErrShortWrite
+	}
+	return err == nil, err
+}
+
+// A shared TUI may only forward text to the client that selected it.
+func clipboardWriter(out io.Writer, forward func(string) error) func(string) (bool, error) {
+	if forward != nil {
+		return func(text string) (bool, error) { return true, forward(text) }
+	}
+	return func(text string) (bool, error) { return WriteClipboard(out, text) }
 }
 
 func (m *tuiModel) copyTextToClipboard(text string) tea.Cmd {
-	return m.copyTextToClipboardAs(text, func(count int) string {
-		if m.input.copiedViaTerminal {
-			return fmt.Sprintf("Copied %d chars to terminal clipboard", count)
-		}
-		return fmt.Sprintf("Copied %d chars to host clipboard", count)
-	})
-}
-
-// writeClipboard prefers the host clipboard bridge and falls back to an OSC 52
-// escape sequence so copying works on terminals without xclip/xsel/wl-copy.
-func (m *tuiModel) writeClipboard(text string) error {
-	native := m.input.clipboardWriter
-	if native == nil {
-		native = clipboard.WriteAll
-	}
-	return m.writeClipboardWith(native, text)
-}
-
-// writeClipboardWith runs the host clipboard bridge and falls back to OSC 52.
-func (m *tuiModel) writeClipboardWith(native func(string) error, text string) error {
-	m.input.copiedViaTerminal = false
-	nativeErr := native(text)
-	if nativeErr == nil {
-		return nil
-	}
-	if err := m.terminalTitle.WriteRaw(osc52Sequence(text)); err != nil {
-		return nativeErr
-	}
-	m.input.copiedViaTerminal = true
-	return nil
-}
-
-// osc52Sequence encodes text as an OSC 52 clipboard write.
-func osc52Sequence(text string) string {
-	return "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07"
+	return m.copyTextToClipboardAs(text, func(count int) string { return fmt.Sprintf("Copied %d chars to host clipboard", count) })
 }
 
 func (m *tuiModel) copyTextToClipboardAs(text string, successMessage func(int) string) tea.Cmd {
-	writeAll := m.input.clipboardWriter
-	if writeAll == nil {
-		writeAll = m.writeClipboard
-	}
-	return m.copyTextToClipboardUsing(text, successMessage, writeAll)
-}
-
-func (m *tuiModel) copyTextToClipboardUsing(text string, successMessage func(int) string, writeAll func(string) error) tea.Cmd {
-	if text == "" {
+	cleaned := sanitizeClipboardText(text)
+	if cleaned == "" {
 		return nil
 	}
-	cleaned, err := writeClipboardTextWith(text, writeAll)
+	var viaTerminal bool
+	var err error
+	if m.input.clipboardWriter == nil {
+		err = errors.New("clipboard output unavailable")
+	} else {
+		viaTerminal, err = m.input.clipboardWriter(cleaned)
+	}
 	m.input.copyFeedbackError = err != nil
 	if err != nil {
 		m.input.copyFeedback = "Copy failed: " + err.Error()
+	} else if viaTerminal {
+		// OSC 52 is one-way. A successful write cannot confirm a paste.
+		m.input.copyFeedback = fmt.Sprintf("Sent %d chars to terminal for copying", utf8.RuneCountInString(cleaned))
 	} else {
 		m.input.copyFeedback = successMessage(utf8.RuneCountInString(cleaned))
 	}

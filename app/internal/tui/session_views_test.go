@@ -514,7 +514,7 @@ func TestSessionsModalDeleteAndDropCommand(t *testing.T) {
 
 func TestToolPagerModalInteractions(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-tool-pager")
-	m.input.clipboardWriter = func(string) error { return nil }
+	m.input.clipboardWriter = func(string) (bool, error) { return false, nil }
 	m.width = 100
 	m.height = 30
 	m.updateLayout()
@@ -745,7 +745,7 @@ index 3333333..4444444 100644
 
 	// 2. Setup model with diff files
 	m := newTUIModel(nil, nil, "test-sess")
-	m.input.clipboardWriter = func(string) error { return nil }
+	m.input.clipboardWriter = func(string) (bool, error) { return false, nil }
 	m.width = 100
 	m.height = 30
 	m.modals.diff.open = true

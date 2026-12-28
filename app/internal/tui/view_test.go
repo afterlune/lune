@@ -752,7 +752,7 @@ func TestMouseDragSelectionAndCopy(t *testing.T) {
 	m := &tuiModel{
 		viewport: newTUIModel(nil, nil, "test-sess").viewport,
 	}
-	m.input.clipboardWriter = func(string) error { return nil }
+	m.input.clipboardWriter = func(string) (bool, error) { return false, nil }
 	m.width = 80
 	m.height = 24
 	m.viewport.SetWidth(80)
@@ -810,9 +810,9 @@ func TestMouseScrollSelectionAcrossPagesAndCopy(t *testing.T) {
 		viewport: newTUIModel(nil, nil, "test-sess").viewport,
 	}
 	var copiedText string
-	m.input.clipboardWriter = func(s string) error {
+	m.input.clipboardWriter = func(s string) (bool, error) {
 		copiedText = s
-		return nil
+		return false, nil
 	}
 	m.width = 80
 	m.height = 24
@@ -887,7 +887,7 @@ func TestMouseDragToEdgeAutoScroll(t *testing.T) {
 	m := &tuiModel{
 		viewport: newTUIModel(nil, nil, "test-sess").viewport,
 	}
-	m.input.clipboardWriter = func(string) error { return nil }
+	m.input.clipboardWriter = func(string) (bool, error) { return false, nil }
 	m.width = 80
 	m.height = 24
 	m.viewport.SetWidth(80)
@@ -918,7 +918,7 @@ func TestMouseDragToEdgeAutoScroll(t *testing.T) {
 
 func TestComposerMouseDragSelectionAndCopy(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
-	m.input.clipboardWriter = func(string) error { return nil }
+	m.input.clipboardWriter = func(string) (bool, error) { return false, nil }
 	m.width = 80
 	m.height = 24
 	m.input.composer.SetValue("copy me")
@@ -1006,7 +1006,7 @@ func TestComposerMouseSelectionAcrossLinesAndSoftWrap(t *testing.T) {
 
 func TestComposerKeyboardSelectionAndCtrlCPrecedence(t *testing.T) {
 	m := newTUIModel(nil, nil, "test-sess")
-	m.input.clipboardWriter = func(string) error { return nil }
+	m.input.clipboardWriter = func(string) (bool, error) { return false, nil }
 	m.input.composer.SetValue("hello")
 	m.input.composer.CursorStart()
 	for range 2 {
@@ -2064,9 +2064,9 @@ func TestWorkingStatusBandHasVerticalBreathingRoomAndKeepsCopyFeedback(t *testin
 func TestMouseSelectionAndCopyOnWorkingStatusLine(t *testing.T) {
 	m := newTUIModel(nil, nil, "working-line-copy")
 	var copied string
-	m.input.clipboardWriter = func(s string) error {
+	m.input.clipboardWriter = func(s string) (bool, error) {
 		copied = s
-		return nil
+		return false, nil
 	}
 	m.width, m.height = 80, 24
 	m.run.processing = true
@@ -2135,9 +2135,9 @@ func TestMouseSelectionAndCopyOnWorkingStatusLine(t *testing.T) {
 func TestMouseSelectionWhileRunningRestoresWindowedTail(t *testing.T) {
 	m := newTUIModel(nil, nil, "running-windowed-copy")
 	var copied string
-	m.input.clipboardWriter = func(s string) error {
+	m.input.clipboardWriter = func(s string) (bool, error) {
 		copied = s
-		return nil
+		return false, nil
 	}
 	m.width, m.height = 80, 20
 	m.run.processing = true

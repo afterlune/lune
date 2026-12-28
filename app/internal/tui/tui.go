@@ -39,6 +39,8 @@ type ToolchainController interface {
 
 // LaunchOptions configures initial TUI session settings.
 type LaunchOptions struct {
+	// CopyToClient forwards user-selected text to the attached terminal client.
+	CopyToClient          func(string) error
 	TerminalContext       context.Context
 	Size                  tea.WindowSizeMsg
 	Resizes               <-chan tea.WindowSizeMsg
@@ -173,6 +175,11 @@ func RunWithOptions(client *core.Core, opts LaunchOptions) error {
 	model.commands = opts.Commands
 	model.toolchains = opts.Toolchains
 	model.terminalTitle = terminalTitle
+	var terminalOutput io.Writer
+	if terminalTitle != nil {
+		terminalOutput = out
+	}
+	model.input.clipboardWriter = clipboardWriter(terminalOutput, opts.CopyToClient)
 	model.modelConnections = opts.ModelConnections
 	defer func() {
 		if model.connectionScreen != nil {

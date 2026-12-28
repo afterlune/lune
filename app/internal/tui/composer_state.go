@@ -49,10 +49,7 @@ type composerState struct {
 	copyFeedback          string
 	copyFeedbackError     bool
 	copyFeedbackExpiresAt time.Time
-	// copiedViaTerminal records that the last copy used an OSC 52 terminal
-	// clipboard write instead of a host clipboard bridge.
-	copiedViaTerminal bool
-	clipboardWriter   func(string) error
+	clipboardWriter       func(string) (bool, error)
 }
 
 // scannerFor returns the workspace file scanner, creating it on first use.

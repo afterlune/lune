@@ -46,11 +46,12 @@ type localSession struct {
 }
 
 type terminalFrame struct {
-	Data   []byte             `json:"data,omitempty"`
-	Resize *tea.WindowSizeMsg `json:"resize,omitempty"`
-	Switch *resume.Switch     `json:"switch,omitempty"`
-	Error  string             `json:"error,omitempty"`
-	Done   bool               `json:"done,omitempty"`
+	Clipboard string             `json:"clipboard,omitempty"`
+	Data      []byte             `json:"data,omitempty"`
+	Resize    *tea.WindowSizeMsg `json:"resize,omitempty"`
+	Switch    *resume.Switch     `json:"switch,omitempty"`
+	Error     string             `json:"error,omitempty"`
+	Done      bool               `json:"done,omitempty"`
 }
 
 type terminalStream struct {
@@ -147,6 +148,12 @@ func attachTerminal(path string, flags CLIFlags, notice string) error {
 			}
 			return nil
 		}
+		if f.Clipboard != "" {
+			if _, err := tui.WriteClipboard(os.Stdout, f.Clipboard); err != nil {
+				return err
+			}
+			continue
+		}
 		// Bubble Tea expects LF to include a carriage return on Unix pipes.
 		// Its Windows renderer uses bare LF to move down in the same column.
 		if runtime.GOOS != "windows" && bytes.IndexByte(f.Data, '\n') >= 0 {
@@ -214,6 +221,7 @@ func (s *localService) runTerminal(entry *webWorkspaceEntry, opts localSession, 
 	}()
 	defer func() { cancel(); <-finished }()
 	err = tui.RunWithOptions(entry.core, tui.LaunchOptions{
+		CopyToClient:    func(text string) error { return output.send(terminalFrame{Clipboard: text}) },
 		TerminalContext: ctx, Size: opts.Size, ColorProfile: opts.Profile, Resizes: sizes,
 		MCP: entry.mcp, Commands: entry.mcp, Toolchains: entry.mcp, SpinnerVerbs: userSpinnerVerbs(),
 		ModelConnections:      tui.ModelConnections{Manager: w.accounts, Reload: reload, Refreshed: refreshed},
