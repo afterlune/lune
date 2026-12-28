@@ -1533,6 +1533,12 @@ export default function App({ initialTheme, managed, pairingError, onThemeChange
           failed,
         }, ...items].slice(0, 5))
       } else if (['approval_required', 'approval_cancelled', 'external_wait_required', 'tool_recovery_required'].includes(event.kind)) {
+        if (event.kind === 'external_wait_required' && event.tool?.invocationId) {
+          const waiting = (step: LiveToolStep): LiveToolStep => step.id === event.tool?.invocationId
+            ? { ...step, status: 'waiting', outcome: 'waiting' } : step
+          setLiveTools(steps => steps.map(waiting))
+          setLiveAgents(agents => agents.map(a => a.id === event.agentId ? { ...a, tools: a.tools?.map(waiting) } : a))
+        }
         void refreshAll()
       } else if (event.kind === 'config_reloaded') {
         refreshModelList(targetClient)

@@ -128,7 +128,7 @@ func (a *Agent) StartWithTranscript(ctx context.Context, runID string, history, 
 	ctx, finish := WithCompactionScope(ctx)
 	defer finish()
 	a.options.Logger.InfoContext(ctx, "agent execution", "execution_id", state.ExecutionID, "steps", 0)
-	s, err := a.session(runID, store, options)
+	s, err := a.session(ctx, runID, store, options)
 	if err != nil {
 		return Result{}, err
 	}

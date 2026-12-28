@@ -32,6 +32,7 @@ const (
 	ToolInvocationRunning   = "running"
 	ToolInvocationUnknown   = "unknown"
 	ToolInvocationRetry     = "retry"
+	ToolInvocationWaiting   = "waiting"
 	ToolInvocationCompleted = "completed"
 	ToolInvocationResolved  = "resolved"
 	ToolInvocationSkipped   = "skipped"
@@ -400,7 +401,32 @@ type TokenBudgetStore interface {
 	SetExecutionTokenBudget(ctx context.Context, sessionID, executionID string, limit int64) error
 }
 
+func ValidInvocationOutput(status string, output, event json.RawMessage) bool {
+	if !json.Valid(output) {
+		return false
+	}
+	switch status {
+	case ToolInvocationWaiting:
+		return len(event) == 0
+	case ToolInvocationCompleted, ToolInvocationSkipped:
+		return json.Valid(event)
+	}
+	return false
+}
+
+// ToolReply ties the final receipt to the original invocation. ResumeInput
+// addresses a checkpoint wait and may carry a different owner after a fork.
+type ToolReply struct {
+	InvocationID            string
+	Previous, Output, Event json.RawMessage
+}
+
+func (r ToolReply) Valid() bool {
+	return r.InvocationID != "" && json.Valid(r.Previous) && json.Valid(r.Output) && json.Valid(r.Event)
+}
+
 type InvocationStore interface {
+	SaveToolReplyCheckpoint(context.Context, Checkpoint, *ConversationDelta, ResumeInput, ToolReply) error
 	TaskChanges(ctx context.Context, sessionID, executionID, after string, limit int) (taskdiff.Page, error)
 	InvocationOutputStore
 	StartToolInvocation(ctx context.Context, invocation ToolInvocation) (ToolInvocation, bool, error)

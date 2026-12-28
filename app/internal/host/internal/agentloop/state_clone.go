@@ -86,9 +86,6 @@ func cloneState(state State) (State, error) {
 		}
 		clone.PendingExternalWait = &waitCopy
 	}
-	if clone.ExternalWaitResult, err = cloneExternalWaitResponse(state.ExternalWaitResult); err != nil {
-		return State{}, fmt.Errorf("clone external wait result: %w", err)
-	}
 	if state.PendingApproval != nil {
 		approval := *state.PendingApproval
 		approval.Arguments = append(json.RawMessage(nil), state.PendingApproval.Arguments...)
@@ -169,19 +166,4 @@ func cloneResponseText(src *model.ResponseText) *model.ResponseText {
 		copyValue.Format.Strict = &strict
 	}
 	return &copyValue
-}
-
-func cloneExternalWaitResponse(src *ExternalWaitResponse) (*ExternalWaitResponse, error) {
-	if src == nil {
-		return nil, nil
-	}
-	copyValue := *src
-	if src.ModelOutput != nil {
-		outCopy, err := modelruntime.CloneToolOutput(*src.ModelOutput)
-		if err != nil {
-			return nil, fmt.Errorf("clone external wait output: %w", err)
-		}
-		copyValue.ModelOutput = &outCopy
-	}
-	return &copyValue, nil
 }

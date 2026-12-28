@@ -275,12 +275,19 @@ func TestRecoveredCommandRetainsExitEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		live, unsub := c.eventHub(saved.ID).subscribeLive()
+		defer unsub()
 		before, _ := rt.LatestRuntimeEventCursor(ctx)
 		for range 2 {
 			out, err := c.replayToolCall(ctx, got)
 			if err != nil || out.Outcome.Kind != kind {
 				t.Fatal(err, out.Outcome.Kind)
 			}
+		}
+		select {
+		case e := <-live:
+			t.Fatalf("replay republished %s", e.Kind)
+		default:
 		}
 		after, _ := rt.LatestRuntimeEventCursor(ctx)
 		if before != after {

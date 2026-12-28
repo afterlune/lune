@@ -46,15 +46,16 @@ type CompactionRequester interface {
 // PendingExternalWait describes a suspended tool call awaiting an external event,
 // webhook, async job completion, or scheduled timer wakeup.
 type PendingExternalWait struct {
-	WaitID    string          `json:"wait_id"`
-	CallID    string          `json:"call_id"`
-	AgentID   string          `json:"agent_id,omitempty"`
-	Tool      string          `json:"tool"`
-	Kind      string          `json:"kind,omitempty"`
-	Reason    string          `json:"reason,omitempty"`
-	ResumeAt  *time.Time      `json:"resume_at,omitempty"`
-	Metadata  json.RawMessage `json:"metadata,omitempty"`
-	PauseTurn bool            `json:"pause_turn,omitempty"`
+	ToolInvocationID string          `json:"tool_invocation_id,omitempty"`
+	WaitID           string          `json:"wait_id"`
+	CallID           string          `json:"call_id"`
+	AgentID          string          `json:"agent_id,omitempty"`
+	Tool             string          `json:"tool"`
+	Kind             string          `json:"kind,omitempty"`
+	Reason           string          `json:"reason,omitempty"`
+	ResumeAt         *time.Time      `json:"resume_at,omitempty"`
+	Metadata         json.RawMessage `json:"metadata,omitempty"`
+	PauseTurn        bool            `json:"pause_turn,omitempty"`
 }
 
 // ExternalWaitResponse is the durable continuation payload supplied when
@@ -211,8 +212,7 @@ type ApprovalState struct {
 }
 
 type ExternalWaitState struct {
-	PendingExternalWait *PendingExternalWait  `json:"pending_external_wait,omitempty"`
-	ExternalWaitResult  *ExternalWaitResponse `json:"external_wait_result,omitempty"`
+	PendingExternalWait *PendingExternalWait `json:"pending_external_wait,omitempty"`
 }
 
 type ContextState struct {

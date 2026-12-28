@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -54,10 +55,22 @@ func checkChanged(result sql.Result, err error) error {
 }
 
 func (s *Store) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput) error {
-	return s.saveCheckpoint(ctx, cp, consume, nil)
+	return s.saveCheckpoint(ctx, cp, consume, nil, nil)
 }
 
-func (s *Store) saveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput, d *storage.ConversationDelta) error {
+func (s *Store) SaveToolReplyCheckpoint(ctx context.Context, cp storage.Checkpoint, d *storage.ConversationDelta, consume storage.ResumeInput, finish storage.ToolReply) error {
+	if !finish.Valid() {
+		return storage.ErrCheckpointConflict
+	}
+	return s.saveCheckpoint(ctx, cp, &consume, d, &finish)
+}
+
+func (s *Store) saveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput, d *storage.ConversationDelta, finish *storage.ToolReply) error {
+	if d != nil {
+		if err := validateDelta(cp, *d, consume); err != nil {
+			return err
+		}
+	}
 	if cp.RunID == "" || cp.ExecutionID == "" || cp.Revision == 0 || cp.Revision == 1 && cp.PreviousExecutionID != "" {
 		return storage.ErrCheckpointConflict
 	}
@@ -91,6 +104,17 @@ func (s *Store) saveCheckpoint(ctx context.Context, cp storage.Checkpoint, consu
 		err = checkChanged(tx.ExecContext(ctx, "UPDATE resume_inputs SET consumed=1,payload=X'' WHERE session_id=? AND run_id=? AND invocation_id=? AND call_id=? AND consumed=0 AND payload=?", consume.SessionID, cp.RunID, consume.InvocationID, consume.CallID, consume.Payload))
 		if err != nil {
 			return err
+		}
+		if finish != nil {
+			now := time.Now()
+			if err = checkChanged(tx.ExecContext(ctx, `UPDATE tool_invocations SET status=?,output=?,updated_at=?
+ WHERE session_id=? AND run_id=? AND execution_id=? AND invocation_id=? AND output=? AND status=?`,
+				storage.ToolInvocationCompleted, []byte(finish.Output), now.UnixNano(), consume.SessionID, cp.RunID, cp.ExecutionID, finish.InvocationID, []byte(finish.Previous), storage.ToolInvocationWaiting)); err != nil {
+				return err
+			}
+			if _, err = appendRuntimeEventTx(ctx, tx, consume.SessionID, finish.Event, now); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()

@@ -675,6 +675,18 @@ func (m *tuiModel) processRuntimeEventNoRefresh(event core.Event) (tea.Model, te
 		}
 
 	case core.EventExternalWaitRequired:
+		if event.Tool.InvocationID != "" && event.Tool.Outcome == "waiting" {
+			for i := len(m.entries) - 1; i >= 0; i-- {
+				entry := &m.entries[i]
+				if entry.Kind == KindTool && entry.matchesTool(event) && entry.ToolRunning {
+					delete(m.run.spinnerTools, event.Tool.ID)
+					entry.ToolRunning = false
+					entry.ToolOutcome = event.Tool.Outcome
+					m.view.invalidateEntry(i)
+					break
+				}
+			}
+		}
 		if event.ExternalWait == nil || event.ExternalWait.Kind != askuser.WaitKind {
 			return m, nil
 		}

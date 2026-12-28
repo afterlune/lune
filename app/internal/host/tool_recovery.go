@@ -63,7 +63,7 @@ func (c *Core) settledOutput(ctx context.Context, call model.OutputFunctionCall)
 	switch row.Status {
 	case storage.ToolInvocationRetry:
 		return zero, false, nil
-	case storage.ToolInvocationCompleted, storage.ToolInvocationResolved, storage.ToolInvocationSkipped:
+	case storage.ToolInvocationWaiting, storage.ToolInvocationCompleted, storage.ToolInvocationResolved, storage.ToolInvocationSkipped:
 		output, err := c.replayToolCall(ctx, row)
 		return output, err == nil, err
 	case storage.ToolInvocationRunning:
@@ -98,10 +98,6 @@ func (c *Core) replayToolCall(ctx context.Context, row storage.ToolInvocation) (
 	if wait != nil {
 		return model.InputFunctionCallOutput{}, wait
 	}
-	// The durable finish was committed with the receipt. Replaying the
-	// checkpoint can refresh a connected observer but cannot append a second finish.
-	event := finishEvent(ctx, row, output.Outcome, true)
-	c.publishLiveEvent(safeEventProjection(event))
 	return output, nil
 }
 
@@ -156,7 +152,7 @@ func (c *Core) executeToolCall(ctx context.Context, call model.OutputFunctionCal
 		return run(attemptCtx)
 	}
 	switch record.Status {
-	case storage.ToolInvocationCompleted, storage.ToolInvocationSkipped, storage.ToolInvocationResolved:
+	case storage.ToolInvocationWaiting, storage.ToolInvocationCompleted, storage.ToolInvocationSkipped, storage.ToolInvocationResolved:
 		return c.replayToolCall(ctx, record)
 	case storage.ToolInvocationRetry:
 		if !c.canRetryToolInvocation(ctx, call.Name, arguments) {
@@ -249,7 +245,14 @@ func (c *Core) commitToolResult(ctx context.Context, row storage.ToolInvocation,
 	receipt.Suspend = suspend
 	encoded, err := json.Marshal(receipt)
 	if err == nil {
-		err = c.invocations.SaveToolInvocationOutput(context.WithoutCancel(ctx), row.RunID, row.InvocationID, storage.ToolInvocationCompleted, encoded, write, mustMarshalEvent(event))
+		status := storage.ToolInvocationCompleted
+		var payload json.RawMessage
+		if suspend != nil {
+			status = storage.ToolInvocationWaiting
+		} else {
+			payload = mustMarshalEvent(event)
+		}
+		err = c.invocations.SaveToolInvocationOutput(context.WithoutCancel(ctx), row.RunID, row.InvocationID, status, encoded, write, payload)
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrToolInvocationPersistence, err)
@@ -427,4 +430,31 @@ func (c *Core) lookupInvocation(ctx context.Context, row storage.ToolInvocation)
 		outcome = text.Command.Outcome(outcome.Kind)
 	}
 	return model.InputFunctionCallOutput{Outcome: outcome, CallID: row.CallID, Output: model.NewToolOutputText(text.Output)}, true, nil
+}
+
+func (c *Core) commitExternalToolReply(ctx context.Context, cp storage.Checkpoint, delta *storage.ConversationDelta, reply storage.ResumeInput, answer agentloop.ToolAnswer) error {
+	id, receipt, w := answer.InvocationID, answer.Receipt, answer.Wait
+	row, err := c.invocations.GetToolInvocationForSession(ctx, reply.SessionID, id)
+	if err != nil {
+		return err
+	}
+	intent := toolIntent(publictool.CallIdentity{SessionID: reply.SessionID, RunID: cp.RunID, ExecutionID: cp.ExecutionID, InvocationID: id, AgentID: w.AgentID}, answer.Call)
+	if row.Status != storage.ToolInvocationWaiting || !row.Matches(intent) {
+		return storage.ErrCheckpointConflict
+	}
+	_, wait, err := decodeStoredToolCall(row.Output)
+	if err != nil || wait == nil || wait.WaitID != w.WaitID {
+		return storage.ErrCheckpointConflict
+	}
+	out, err := json.Marshal(receipt)
+	if err != nil {
+		return err
+	}
+	event := finishEvent(ctx, row, receipt.Outcome, false)
+	change := storage.ToolReply{InvocationID: id, Previous: row.Output, Output: out, Event: mustMarshalEvent(event)}
+	if err := c.invocations.SaveToolReplyCheckpoint(ctx, cp, delta, reply, change); err != nil {
+		return err
+	}
+	c.notifyEventHub(reply.SessionID)
+	return nil
 }

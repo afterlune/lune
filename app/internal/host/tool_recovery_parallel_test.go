@@ -198,7 +198,6 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 		})
 	})
 
-	events := subscribeTestEvents(t, reopened, saved.ID)
 	if err := reopenedRT.ResolveToolRecovery(context.Background(), recoveries[0].InvocationID, ToolRecoveryResolution{Decision: ToolRecoveryRetry}); err != nil {
 		t.Fatalf("ResolveToolRecovery: %v", err)
 	}
@@ -231,21 +230,19 @@ func TestParallelToolRecoveryReusesCompletedSiblingAndRetriesInterruptedCall(t *
 		t.Fatalf("expected stable idempotency key %q, got %q and %q", recoveries[0].InvocationID, firstID.IdempotencyKey, secondID.IdempotencyKey)
 	}
 
-	deadline := time.After(5 * time.Second)
-	for {
-		select {
-		case ev, ok := <-events:
-			if !ok {
-				t.Fatal("event stream closed before recovered sibling")
-			}
-			if ev.Kind == EventToolFinished && ev.Tool.ID == "call_fast" && ev.Tool.Recovered {
-				goto recovered
-			}
-		case <-deadline:
-			t.Fatal("expected EventToolFinished with Recovered=true for completed sibling call_fast")
+	events, err := reopenedRT.RecentRuntimeEvents(t.Context(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fastFinished int
+	for _, ev := range events {
+		if ev.Kind == EventToolFinished && ev.Tool.ID == "call_fast" {
+			fastFinished++
 		}
 	}
-recovered:
+	if fastFinished != 1 {
+		t.Fatalf("expected a single durable completion for fast sibling, got %d", fastFinished)
+	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
 	if len(provider.seenRequests) < 2 {

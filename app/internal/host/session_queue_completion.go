@@ -235,13 +235,17 @@ func buildWaitEvents(sessionID, taskID, executionID string, approvals []Approval
 	}
 	for _, item := range externalWaits {
 		copied := cloneExternalWaitInfo(item)
+		var call ToolCall
+		if copied.ToolInvocationID != "" {
+			call = ToolCall{InvocationID: copied.ToolInvocationID, ID: copied.ToolCallID, Name: copied.Tool, AgentID: copied.AgentID, Outcome: model.OutcomeWaiting}
+		}
 		events = append(events, Event{
 			Kind:         EventExternalWaitRequired,
 			SessionID:    sessionID,
 			TaskID:       taskID,
 			ExecutionID:  executionID,
 			AgentID:      copied.AgentID,
-			ExternalWait: &copied,
+			ExternalWait: &copied, Tool: call,
 		})
 	}
 	return events

@@ -175,10 +175,7 @@ func (s *Store) ClaimToolInvocationRetry(ctx context.Context, runID, invocationI
 }
 
 func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write, event json.RawMessage) error {
-	if status != ToolInvocationCompleted && status != ToolInvocationSkipped {
-		return fmt.Errorf("unsupported completed tool invocation status %q", status)
-	}
-	if !json.Valid(output) || !json.Valid(event) {
+	if !storage.ValidInvocationOutput(status, output, event) {
 		return errors.New("invalid invocation receipt or event")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -201,6 +198,9 @@ func (s *Store) SaveToolInvocationOutput(ctx context.Context, runID, invocationI
 		if err := saveTaskChange(ctx, tx, sessionID, executionID, *write); err != nil {
 			return err
 		}
+	}
+	if status == storage.ToolInvocationWaiting {
+		return tx.Commit()
 	}
 	if _, err = appendRuntimeEventTx(ctx, tx, sessionID, event, now); err != nil {
 		return err

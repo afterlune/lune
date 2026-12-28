@@ -160,6 +160,10 @@ func (s *Store) CheckpointIdentity(ctx context.Context, run string) (storage.Che
 }
 
 func (s *Store) SaveConversationCheckpoint(ctx context.Context, cp storage.Checkpoint, d storage.ConversationDelta, reply *storage.ResumeInput) error {
+	return s.saveCheckpoint(ctx, cp, reply, &d, nil)
+}
+
+func validateDelta(cp storage.Checkpoint, d storage.ConversationDelta, reply *storage.ResumeInput) error {
 	var envelope struct {
 		Revision uint64
 		State    struct {
@@ -179,7 +183,7 @@ func (s *Store) SaveConversationCheckpoint(ctx context.Context, cp storage.Check
 	if d.SessionID == "" || cp.RunID != storage.SessionRunID(d.SessionID) || reply != nil && reply.SessionID != d.SessionID {
 		return storage.ErrCheckpointConflict
 	}
-	return s.saveCheckpoint(ctx, cp, reply, &d)
+	return nil
 }
 
 func storeDelta(ctx context.Context, tx *sql.Tx, cp storage.Checkpoint, d storage.ConversationDelta) error {

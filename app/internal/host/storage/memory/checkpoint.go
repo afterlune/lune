@@ -3,6 +3,7 @@ package memory
 import (
 	"bytes"
 	"context"
+	"time"
 
 	"github.com/afterlune/lune/app/internal/host/storage"
 )
@@ -19,6 +20,17 @@ func (s *SessionStore) LoadCheckpoint(ctx context.Context, id string) (storage.C
 }
 
 func (s *SessionStore) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput) error {
+	return s.saveCheckpoint(ctx, cp, consume, nil)
+}
+
+func (s *SessionStore) SaveToolReplyCheckpoint(ctx context.Context, cp storage.Checkpoint, d *storage.ConversationDelta, reply storage.ResumeInput, finish storage.ToolReply) error {
+	if d != nil || !finish.Valid() {
+		return storage.ErrCheckpointConflict
+	}
+	return s.saveCheckpoint(ctx, cp, &reply, &finish)
+}
+
+func (s *SessionStore) saveCheckpoint(ctx context.Context, cp storage.Checkpoint, consume *storage.ResumeInput, finish *storage.ToolReply) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -32,6 +44,16 @@ func (s *SessionStore) SaveCheckpoint(ctx context.Context, cp storage.Checkpoint
 		reply := s.resume[resumeKey{consume.SessionID, cp.RunID, consume.InvocationID, consume.CallID}]
 		if consume.RunID != cp.RunID || reply == nil || reply.consumed || !bytes.Equal(reply.input.Payload, consume.Payload) {
 			return storage.ErrCheckpointConflict
+		}
+		if finish != nil {
+			key := invocationKey{cp.RunID, finish.InvocationID}
+			row, ok := s.invocations[key]
+			if !ok || row.SessionID != consume.SessionID || row.ExecutionID != cp.ExecutionID || !bytes.Equal(row.Output, finish.Previous) || row.Status != storage.ToolInvocationWaiting {
+				return storage.ErrCheckpointConflict
+			}
+			row.Status, row.Output, row.UpdatedAt = storage.ToolInvocationCompleted, cloneRaw(finish.Output), time.Now()
+			s.invocations[key] = row
+			s.appendEventLocked(row.SessionID, finish.Event, row.UpdatedAt)
 		}
 		reply.consumed = true
 		reply.input.Payload = nil

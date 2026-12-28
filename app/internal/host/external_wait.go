@@ -15,6 +15,9 @@ import (
 // ExternalWaitInfo describes a durable tool suspension awaiting an external
 // webhook, async job result, or host-scheduled timer wakeup.
 type ExternalWaitInfo struct {
+	// Tool identity is separate from the checkpoint reply address below.
+	ToolInvocationID string `json:"toolInvocationId,omitempty"`
+	ToolCallID       string `json:"toolCallId,omitempty"`
 	// ID addresses this suspension. WaitID is the tool's correlation key
 	// and can be reused by different calls.
 	ID           string          `json:"id"`
@@ -50,7 +53,7 @@ func externalWaitInfoFromPending(item storedExternalWait) ExternalWaitInfo {
 		metadataCopy = append(json.RawMessage(nil), item.Wait.Metadata...)
 	}
 	return ExternalWaitInfo{
-		ID:           item.ID,
+		ID: item.ID, ToolInvocationID: item.Wait.ToolInvocationID, ToolCallID: item.Wait.CallID,
 		WaitID:       item.Wait.WaitID,
 		RunID:        item.RunID,
 		InvocationID: item.InvocationID,

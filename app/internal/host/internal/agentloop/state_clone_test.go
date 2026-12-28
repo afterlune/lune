@@ -30,14 +30,8 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 			Tool:     "wait_tool",
 			ResumeAt: &resumeAt,
 			Metadata: json.RawMessage(`{"step":1}`),
-		},
-			ExternalWaitResult: &ExternalWaitResponse{
-				WaitID: "w1",
-				ModelOutput: func() *model.ToolOutput {
-					out := model.NewToolOutputParts(model.InputText{Text: "done"})
-					return &out
-				}(),
-			}},
+		}},
+		PendingReceipts: map[int]ToolReceipt{0: {CallID: "c1", Output: model.NewToolOutputParts(model.InputText{Text: "done"})}},
 		ContextState: ContextState{History: *model.NewResponseInputItems(
 			model.InputMessage{Role: model.RoleUser, Content: model.NewMessageContentParts(
 				model.UnknownContentPart{Raw: json.RawMessage(`{"type":"future_input","payload":{"value":1}}`)},
@@ -94,7 +88,7 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	clone.AllowedTools[0] = "changed"
 	*clone.PendingExternalWait.ResumeAt = clone.PendingExternalWait.ResumeAt.Add(time.Hour)
 	clone.PendingExternalWait.Metadata[2] = 'X'
-	clone.ExternalWaitResult.ModelOutput.Parts[0] = model.InputText{Text: "changed"}
+	clone.PendingReceipts[0].Output.Parts[0] = model.InputText{Text: "changed"}
 
 	if state.History.Items[0].(model.InputMessage).Content.Parts[0].(model.UnknownContentPart).Raw[30] == 'x' || state.History.Items[0].(model.InputMessage).Content.Parts[1].(model.OutputText).Annotations[0][9] == 'x' {
 		t.Error("input message content was shared with the clone")
@@ -120,7 +114,7 @@ func TestCloneStateDeepCopiesMutableData(t *testing.T) {
 	if !state.PendingExternalWait.ResumeAt.Equal(resumeAt) || string(state.PendingExternalWait.Metadata) != `{"step":1}` {
 		t.Error("pending external wait was shared with the clone")
 	}
-	if state.ExternalWaitResult.ModelOutput.Parts[0].(model.InputText).Text != "done" {
+	if state.PendingReceipts[0].Output.Parts[0].(model.InputText).Text != "done" {
 		t.Error("external wait result was shared with the clone")
 	}
 }

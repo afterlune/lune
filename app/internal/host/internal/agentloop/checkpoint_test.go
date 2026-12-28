@@ -34,7 +34,7 @@ func conversation(t testing.TB, n int) *conversationFixture {
 	t.Cleanup(func() { db.Close() })
 	s := db.Session()
 	f := &conversationFixture{db: db, store: s}
-	f.writer = SessionCheckpoints(Checkpoints{Store: s}, "s")
+	f.writer = SessionCheckpoints(Checkpoints{Store: s}, "s", nil)
 	state := &f.cp.State
 	state.RunID = storage.SessionRunID("s")
 	state.ExecutionID = "e"

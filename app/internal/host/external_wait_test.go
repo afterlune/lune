@@ -121,6 +121,18 @@ func TestExternalWaitSuspendsAndResumesAcrossCoreRestart(t *testing.T) {
 	}
 
 	waitInfo := waitForExternalWaitRequest(t, rt, events)
+	if waitInfo.ToolCallID != "call-wait-1" || waitInfo.ToolInvocationID == "" {
+		t.Fatal("missing original invocation")
+	}
+	first, err := rt.RecentRuntimeEvents(t.Context(), 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range first {
+		if e.Kind == EventToolFinished {
+			t.Fatal("premature finish")
+		}
+	}
 	if waitInfo.WaitID != "ci-build-99" || waitInfo.Kind != "webhook" || waitInfo.Tool != "await_ci" {
 		t.Fatalf("unexpected waitInfo = %#v", waitInfo)
 	}
@@ -171,6 +183,32 @@ func TestExternalWaitSuspendsAndResumesAcrossCoreRestart(t *testing.T) {
 	}
 	if waitTool.calls.Load() != 1 {
 		t.Fatalf("waitTool re-ran after restart: calls=%d, want 1", waitTool.calls.Load())
+	}
+	view, err := reopenedRT.View(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var invocation string
+	for _, e := range view.Entries {
+		if e.CallEntryID != "" && e.Outcome.Kind == publicmodel.OutcomeSuccess {
+			invocation = e.InvocationID
+		}
+	}
+	history, err := reopenedRT.RecentRuntimeEvents(t.Context(), 100)
+	if err != nil || invocation != waitInfo.ToolInvocationID {
+		t.Fatal("missing tool outcome", err)
+	}
+	count := 0
+	for _, ev := range history {
+		if ev.Kind == EventToolFinished && ev.Tool.InvocationID == invocation {
+			count++
+			if ev.Tool.Outcome != publicmodel.OutcomeSuccess {
+				t.Error("wrong final outcome", ev.Tool.Outcome)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatalf("got %d finishes", count)
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
@@ -334,5 +372,60 @@ func TestBuildWaitEventsIncludesMixedSecondaryWaits(t *testing.T) {
 	}
 	if events[0].Kind != EventApprovalRequired || events[1].Kind != EventExternalWaitRequired {
 		t.Fatalf("event kinds = [%s, %s], want approval, external_wait", events[0].Kind, events[1].Kind)
+	}
+}
+
+func TestExternalWaitFailureSettlesOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	wait := &externalWaitHostTool{name: "wait_ci", waitID: "ci"}
+	provider := &scriptedHostProvider{responses: []*publicmodel.ModelResponse{hostToolCallResponse("call", "wait_ci", "{}"), hostTextResponse("CI failed")}}
+	c := newProgrammaticCore(t, provider, wait.registration())
+	saved, err := c.CreateSession(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := c.OpenSessionRuntime(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close(context.Background())
+	stream := subscribeTestEvents(t, c, saved.ID)
+	sub, err := rt.SubmitTurn(ctx, TurnRequest{Input: mustSettingsTaskInput(t, "test")}, StartIfIdle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := waitForExternalWaitRequest(t, rt, stream)
+	if err := rt.CompleteExternalWait(ctx, pending.ID, ExternalWaitResult{Err: "private diagnostic"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.WaitTurn(ctx, sub.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := rt.View(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := rt.RecentRuntimeEvents(ctx, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failed, finished int
+	for _, entry := range view.Entries {
+		if entry.Outcome.Failed() && entry.InvocationID == pending.ToolInvocationID {
+			failed++
+		}
+	}
+	for _, e := range events {
+		if e.Kind == EventToolFinished {
+			raw, _ := json.Marshal(e)
+			if !e.ToolFailed() || e.Tool.InvocationID != pending.ToolInvocationID || strings.Contains(string(raw), "private diagnostic") {
+				t.Fatal("invalid failure event")
+			}
+			finished++
+		}
+	}
+	if failed != 1 || finished != 1 || wait.calls.Load() != 1 {
+		t.Fatal("expected one failure", failed, finished, wait.calls.Load())
 	}
 }

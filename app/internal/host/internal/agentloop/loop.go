@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/afterlune/lune"
+	"github.com/afterlune/lune/app/internal/host/model"
 	"github.com/afterlune/lune/app/internal/host/storage"
 	"github.com/afterlune/lune/app/internal/host/tool"
 )
@@ -34,7 +35,7 @@ type Options struct {
 	Limiter            *lune.Limiter
 }
 
-func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Session[State], error) {
+func (a *Agent) session(ctx context.Context, id string, store Checkpoints, opts Options) (*lune.Session[State], error) {
 	// Only the batch loaded by Continue can have receipts ahead of its checkpoint.
 	var restoring bool
 	var reader *executionReader
@@ -45,7 +46,7 @@ func (a *Agent) session(id string, store Checkpoints, opts Options) (*lune.Sessi
 	return (lune.Loop[State]{ID: id,
 		Checkpoints: store, Limiter: opts.Limiter, MaxSteps: a.options.Execution.MaxSteps,
 		ModelTimeout: a.options.Execution.ModelTimeout, ToolTimeout: a.options.Execution.ToolTimeout,
-		Delegating: a.delegating, ApplyReply: a.applyReply,
+		Delegating: a.delegating, ApplyReply: func(cp *Checkpoint, data []byte) error { return a.applyReply(ctx, cp, data) },
 		Restore: func(s *State) {
 			restoring = s.HasCalls()
 			reader.restore(s)
@@ -76,7 +77,7 @@ func (a *Agent) Recover(ctx context.Context, id string, reply *storage.ResumeInp
 	defer a.options.CacheWire.LogSummary(context.WithoutCancel(ctx), a.options.Logger)
 	ctx, finish := WithCompactionScope(ctx)
 	defer finish()
-	s, err := a.session(id, store, options)
+	s, err := a.session(ctx, id, store, options)
 	if err != nil {
 		return Result{}, err
 	}
@@ -111,7 +112,7 @@ func validDecision(d tool.ApprovalDecision) bool {
 	return d == tool.ApprovalAllowOnce || d == tool.ApprovalAllowSession || d == tool.ApprovalDeny
 }
 
-func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
+func (a *Agent) applyReply(ctx context.Context, cp *Checkpoint, data []byte) error {
 	s := &cp.State
 	switch cp.Wait {
 	case ToolApprovalContinuation:
@@ -149,7 +150,14 @@ func (a *Agent) applyReply(cp *Checkpoint, data []byte) error {
 			// A finalization hook parked the turn without a tool call.
 			s.PendingExternalWait = nil
 		} else {
-			s.ExternalWaitResult = &answer
+			if _, exists := s.PendingReceipts[s.PendingIndex]; exists {
+				return errors.New("external wait already has a result")
+			}
+			kind := model.OutcomeSuccess
+			if answer.Err != "" {
+				kind = model.OutcomeFailure
+			}
+			s.bufferReceipt(s.PendingIndex, ToolReceipt{CallID: w.CallID, Outcome: model.ToolOutcome{Kind: kind}, Output: a.formatExternalWaitOutput(ctx, &answer)})
 		}
 	default:
 		return errors.New("unknown execution wait")

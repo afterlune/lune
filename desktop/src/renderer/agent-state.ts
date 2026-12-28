@@ -1,6 +1,6 @@
 import type {
   LiveAgentRun,
-  LiveAgentToolStep,
+  LiveToolStep,
   ModelOption,
   RuntimeState,
   SessionSummary,
@@ -27,7 +27,7 @@ export interface AgentSnapshot {
   model?: string
   currentTool?: string
   toolCount: number
-  tools: LiveAgentToolStep[]
+  tools: LiveToolStep[]
   startedAt?: number
   durationMs?: number
   error?: string

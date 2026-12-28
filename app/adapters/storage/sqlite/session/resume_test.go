@@ -102,3 +102,77 @@ func TestAtomicResumeAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestToolReplyAtomicSettlement(t *testing.T) {
+	for _, backend := range []string{"sqlite", "memory"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			s := completionStore(t, backend)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := storage.SessionRunID("s")
+			empty := json.RawMessage("{}")
+			check(s.Create(ctx, storage.Snapshot{ID: "s", Workspace: "w", Data: empty}))
+			cp := storage.Checkpoint{RunID: run, ExecutionID: "e", Revision: 1, Payload: json.RawMessage(`{"Wait":"external","WaitOwner":"parent","Steps":4}`)}
+			check(s.SaveCheckpoint(ctx, cp, nil))
+			inv := storage.ToolInvocation{RunID: run, ExecutionID: "e", SessionID: "s", InvocationID: "original", CallID: "call", AgentID: "lead", Name: "wait", Arguments: empty}
+			_, _, err := s.StartToolInvocation(ctx, inv)
+			check(err)
+			initial := json.RawMessage(`{"suspend":{"wait_id":"job"}}`)
+			check(s.SaveToolInvocationOutput(ctx, run, inv.InvocationID, storage.ToolInvocationWaiting, initial, nil, nil))
+			reply := storage.ResumeInput{RunID: run, SessionID: "s", InvocationID: "parent", CallID: "parent:4", Payload: json.RawMessage(`{"wait_id":"job"}`)}
+			_, err = s.PutResumeInput(ctx, storage.CheckpointRef{SessionID: "s", RunID: run, ExecutionID: "e", Revision: 1}, reply)
+			check(err)
+			cp.Revision++
+			cp.Payload = empty
+			finish := storage.ToolReply{InvocationID: inv.InvocationID, Previous: initial, Output: json.RawMessage(`{"output":"ok"}`), Event: json.RawMessage(`{"kind":"tool_finished"}`)}
+			unchanged := func() {
+				got, err := s.LoadCheckpoint(ctx, run)
+				check(err)
+				answers, err := s.ResumeInputs(ctx, "s", run)
+				check(err)
+				row, err := s.GetToolInvocationForSession(ctx, "s", inv.InvocationID)
+				check(err)
+				seq, err := s.LatestRuntimeEventCursor(ctx, "s")
+				check(err)
+				if got.Revision != 1 || len(answers) != 1 || row.Status != storage.ToolInvocationWaiting || seq != 0 {
+					t.Fatal("partial tool reply commit")
+				}
+			}
+			unchanged()
+			wrong := finish
+			wrong.Previous = empty
+			if err = s.SaveToolReplyCheckpoint(ctx, cp, nil, reply, wrong); err == nil {
+				t.Fatal("stale receipt accepted")
+			}
+			unchanged()
+			if db, ok := s.(*Store); ok {
+				_, err = db.db.Exec("CREATE TRIGGER fail_event BEFORE INSERT ON runtime_events BEGIN SELECT RAISE(ABORT,'injected'); END")
+				check(err)
+				if err = s.SaveToolReplyCheckpoint(ctx, cp, nil, reply, finish); err == nil {
+					t.Fatal("lost finish event")
+				}
+				unchanged()
+				_, err = db.db.Exec("DROP TRIGGER fail_event")
+				check(err)
+			}
+			check(s.SaveToolReplyCheckpoint(ctx, cp, nil, reply, finish))
+			if err = s.SaveToolReplyCheckpoint(ctx, cp, nil, reply, finish); err == nil {
+				t.Fatal("duplicate answer accepted")
+			}
+			row, err := s.GetToolInvocationForSession(ctx, "s", inv.InvocationID)
+			check(err)
+			events, err := s.RecentRuntimeEvents(ctx, "s", 5)
+			check(err)
+			answers, err := s.ResumeInputs(ctx, "s", run)
+			check(err)
+			if len(events) != 1 || len(answers) != 0 || row.Status != storage.ToolInvocationCompleted || string(row.Output) != string(finish.Output) {
+				t.Fatal("answer did not settle exactly once")
+			}
+		})
+	}
+}

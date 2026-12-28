@@ -225,7 +225,7 @@ func TestJoinedReceiptsAcrossExternalWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.ExternalWaitResult = &ExternalWaitResponse{WaitID: "first", Output: "answer"}
+	s.bufferReceipt(s.PendingIndex, ToolReceipt{CallID: "first", Outcome: model.ToolOutcome{Kind: model.OutcomeSuccess}, Output: model.NewToolOutputText("answer")})
 	step, err = a.resumeBatch(ctx, s)
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +240,7 @@ func TestJoinedReceiptsAcrossExternalWait(t *testing.T) {
 	if len(s.Transcript.Items) != 3 || !s.Transcript.Items[2].(model.InputMessage).DisplayOnly || len(s.History.Items) != 2 || s.Private.Values["private"] != "version" {
 		t.Fatal("joined receipt lost content")
 	}
-	s.ExternalWaitResult = &ExternalWaitResponse{WaitID: "last", Output: "answer"}
+	s.bufferReceipt(s.PendingIndex, ToolReceipt{CallID: "last", Outcome: model.ToolOutcome{Kind: model.OutcomeSuccess}, Output: model.NewToolOutputText("answer")})
 	step, err = a.resumeBatch(ctx, s)
 	if err != nil || step.State.HasCalls() || len(step.State.History.Items) != 3 || len(step.State.PendingReceipts) != 0 {
 		t.Fatal("batch did not drain", err)

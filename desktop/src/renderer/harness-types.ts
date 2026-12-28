@@ -262,14 +262,6 @@ export interface RuntimeEvent {
   }
 }
 
-export interface LiveAgentToolStep {
-  id: string
-  name: string
-  status: 'running' | 'completed' | 'failed'
-  durationMs?: number
-  detail?: string
-}
-
 export interface LiveAgentRun {
   id: string
   name: string
@@ -279,7 +271,7 @@ export interface LiveAgentRun {
   activity?: string
   currentTool?: string
   toolCount: number
-  tools?: LiveAgentToolStep[]
+  tools?: LiveToolStep[]
   startedAt: number
   durationMs?: number
   error?: string
@@ -302,7 +294,7 @@ export interface LiveToolStep {
   outcome?: string
   id: string
   name: string
-  status: 'running' | 'completed' | 'failed'
+  status: 'running' | 'waiting' | 'completed' | 'failed'
   detail?: string
   durationMs?: number
 }

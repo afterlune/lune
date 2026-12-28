@@ -43,8 +43,14 @@ func (state State) validateBatch() error {
 			return errors.New("cached tool result does not match its pending call")
 		}
 	}
-	if _, ok := state.PendingReceipts[state.PendingIndex]; ok && (state.ApprovalDecision != "" || state.ExternalWaitResult != nil) {
+	if _, ok := state.PendingReceipts[state.PendingIndex]; ok && state.ApprovalDecision != "" {
 		return errors.New("cached result conflicts with pending reply")
+	}
+	if w := state.PendingExternalWait; w != nil && state.HasCalls() {
+		r, ok := state.PendingReceipts[state.PendingIndex]
+		if !ok || r.Suspend != nil || !state.matchesExternalWait(w.WaitID) {
+			return errors.New("external wait resume lost its originating tool call")
+		}
 	}
 	if state.ApprovalDecision != "" && (!validDecision(state.ApprovalDecision) || !state.approvalMatchesCurrentCall()) {
 		return errors.New("approval does not match the pending tool call")
@@ -64,16 +70,6 @@ func (a *Agent) resumeBatch(ctx context.Context, state State) (StepResult, error
 			out, ok, err := lookup(toolCtx, call)
 			var wait *publictool.SuspendError
 			if errors.As(err, &wait) {
-				if i == state.PendingIndex && state.ExternalWaitResult != nil {
-					waitID := wait.WaitID
-					if waitID == "" {
-						waitID = call.CallID
-					}
-					if state.ExternalWaitResult.WaitID != waitID {
-						return StepResult{}, errors.New("external reply conflicts with stored wait")
-					}
-					continue
-				}
 				if i == state.PendingIndex && state.ApprovalDecision == publictool.ApprovalDeny {
 					return StepResult{}, errors.New("stored wait conflicts with checkpoint")
 				}
@@ -84,7 +80,7 @@ func (a *Agent) resumeBatch(ctx context.Context, state State) (StepResult, error
 				return StepResult{}, err
 			}
 			if ok {
-				if out.CallID != call.CallID || i == state.PendingIndex && (state.ApprovalDecision == publictool.ApprovalDeny || state.ExternalWaitResult != nil) {
+				if out.CallID != call.CallID || i == state.PendingIndex && state.ApprovalDecision == publictool.ApprovalDeny {
 					return StepResult{}, errors.New("stored tool result conflicts with checkpoint")
 				}
 				state.bufferOutput(i, out)
@@ -93,7 +89,7 @@ func (a *Agent) resumeBatch(ctx context.Context, state State) (StepResult, error
 	}
 	// Publish the recovered prefix before admitting another tool. A recovered
 	// approval is consumed by its own result, never by the following call.
-	if _, done := state.PendingReceipts[state.PendingIndex]; done && state.ExternalWaitResult == nil {
+	if _, done := state.PendingReceipts[state.PendingIndex]; done {
 		ensureTranscript(&state)
 		return a.observeBatch(ctx, a.consumeCachedOutputs(ctx, state))
 	}
@@ -109,24 +105,6 @@ func (a *Agent) executeTool(ctx context.Context, state State) (StepResult, error
 
 func (a *Agent) runTools(ctx context.Context, state State) (StepResult, error) {
 	ensureTranscript(&state)
-	if state.ExternalWaitResult != nil {
-		if !state.matchesExternalWait(state.ExternalWaitResult.WaitID) || state.PendingIndex >= len(state.PendingCalls) {
-			return StepResult{}, errors.New("external wait resume lost its originating tool call")
-		}
-		call := state.PendingCalls[state.PendingIndex]
-		output := model.InputFunctionCallOutput{
-			CallID: call.CallID,
-			Output: a.formatExternalWaitOutput(ctx, state.ExternalWaitResult),
-		}
-		output.Outcome.Kind = model.OutcomeSuccess
-		if state.ExternalWaitResult.Err != "" {
-			output.Outcome.Kind = model.OutcomeFailure
-		}
-		state.ExternalWaitState = ExternalWaitState{}
-
-		state = a.appendToolOutput(state, output)
-		return a.observeBatch(ctx, state)
-	}
 	if state.PendingIndex == len(state.PendingCalls) && len(state.PendingCalls) > 0 {
 		state.ToolRounds++
 		state.clearBatch()
@@ -510,6 +488,7 @@ func (a *Agent) consumeCachedOutputs(ctx context.Context, state State) State {
 		}
 		output := receipt.Result()
 		delete(state.PendingReceipts, i)
+		state.PendingExternalWait = nil
 		if output.Status == model.ToolCallSkipped && a.options.OnToolSkipped != nil && output.Output.Text != nil {
 			a.options.OnToolSkipped(ctx, state, call, *output.Output.Text)
 		}
@@ -535,17 +514,18 @@ func (a *Agent) waitForExternalSuspend(state State, call model.OutputFunctionCal
 	}
 	state.ApprovalState = ApprovalState{}
 	state.PendingExternalWait = &PendingExternalWait{
-		WaitID:    waitID,
-		CallID:    call.CallID,
-		AgentID:   state.AgentID,
-		Tool:      call.Name,
-		Kind:      suspendErr.Kind,
-		Reason:    suspendErr.Reason,
-		ResumeAt:  resumeAtCopy,
-		Metadata:  metadataCopy,
-		PauseTurn: suspendErr.PauseTurn,
+		ToolInvocationID: toolInvocationID(state, state.PendingIndex, call),
+		WaitID:           waitID,
+		CallID:           call.CallID,
+		AgentID:          state.AgentID,
+		Tool:             call.Name,
+		Kind:             suspendErr.Kind,
+		Reason:           suspendErr.Reason,
+		ResumeAt:         resumeAtCopy,
+		Metadata:         metadataCopy,
+		PauseTurn:        suspendErr.PauseTurn,
 	}
-	state.ExternalWaitResult = nil
+
 	return StepResult{State: state, Wait: ExternalWaitContinuation}
 }
 

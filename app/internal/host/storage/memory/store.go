@@ -1552,7 +1552,7 @@ func (s *SessionStore) ClaimToolInvocationRetry(_ context.Context, runID, invoca
 func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invocationID, status string, output json.RawMessage, write *taskdiff.Write, event json.RawMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !json.Valid(output) || !json.Valid(event) || (status != storage.ToolInvocationCompleted && status != storage.ToolInvocationSkipped) {
+	if !storage.ValidInvocationOutput(status, output, event) {
 		return errors.New("invalid invocation receipt or event")
 	}
 	k := invocationKey{runID, invocationID}
@@ -1572,7 +1572,9 @@ func (s *SessionStore) SaveToolInvocationOutput(_ context.Context, runID, invoca
 	inv.Status = status
 	inv.Output = cloneRaw(output)
 	inv.UpdatedAt = time.Now()
-	s.appendEventLocked(inv.SessionID, event, inv.UpdatedAt)
+	if status != storage.ToolInvocationWaiting {
+		s.appendEventLocked(inv.SessionID, event, inv.UpdatedAt)
+	}
 	s.invocations[k] = inv
 	return nil
 }

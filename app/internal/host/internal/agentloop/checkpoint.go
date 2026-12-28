@@ -25,20 +25,52 @@ func (s *State) markCommitted() {
 	}
 }
 
-// SessionCheckpoints selects the conversation writer only for stores
-// that can load full checkpoints and promote their pages on completion.
-func SessionCheckpoints(writer Checkpoints, session string) Checkpoints {
-	if db, ok := writer.Store.(storage.ConversationStore); ok {
-		writer.Write = func(ctx context.Context, record storage.Checkpoint, cp Checkpoint, reply *storage.ResumeInput) error {
-			return writeConversation(ctx, db, session, record, cp, reply)
+type ToolAnswer struct {
+	InvocationID string
+	Call         model.OutputFunctionCall
+	Wait         PendingExternalWait
+	Receipt      ToolReceipt
+}
+
+type CommitAnswer func(context.Context, storage.Checkpoint, *storage.ConversationDelta, storage.ResumeInput, ToolAnswer) error
+
+// SessionCheckpoints keeps answer consumption, tool settlement and history
+// advancement on one conditional write. Finalization waits have no call.
+func SessionCheckpoints(writer Checkpoints, session string, finish CommitAnswer) Checkpoints {
+	db, paged := writer.Store.(storage.ConversationStore)
+	writer.Write = func(ctx context.Context, record storage.Checkpoint, cp Checkpoint, reply *storage.ResumeInput) error {
+		var d *storage.ConversationDelta
+		var err error
+		if paged {
+			d, err = packConversation(session, &record, cp)
+		} else {
+			record.Payload, err = json.Marshal(cp)
 		}
+		if err != nil {
+			return err
+		}
+		if w := cp.State.PendingExternalWait; reply != nil && w != nil && w.Tool != "" {
+			i := cp.State.PendingIndex
+			r, found := cp.State.PendingReceipts[i]
+			if finish == nil || !found || r.CallID != w.CallID || !cp.State.matchesExternalWait(w.WaitID) {
+				return storage.ErrCheckpointConflict
+			}
+			id := toolInvocationID(cp.State, i, cp.State.PendingCalls[i])
+			if id != w.ToolInvocationID {
+				return storage.ErrCheckpointConflict
+			}
+			return finish(ctx, record, d, *reply, ToolAnswer{InvocationID: id, Call: cp.State.PendingCalls[i], Wait: *w, Receipt: r})
+		}
+		if paged {
+			return db.SaveConversationCheckpoint(ctx, record, *d, reply)
+		}
+		return writer.Store.SaveCheckpoint(ctx, record, reply)
 	}
 	return writer
 }
 
-// writeConversation leaves the live checkpoint intact. Only the serialized
-// envelope has empty lists, which the store expands on a complete read.
-func writeConversation(ctx context.Context, db storage.ConversationStore, session string, record storage.Checkpoint, cp Checkpoint, reply *storage.ResumeInput) error {
+// Only the serialized envelope has empty lists. The live checkpoint stays intact.
+func packConversation(session string, record *storage.Checkpoint, cp Checkpoint) (*storage.ConversationDelta, error) {
 	s := &cp.State
 	d := storage.ConversationDelta{SessionID: session, Prefix: s.prefix}
 	suffix := func(input *model.ResponseInput, keep int) (json.RawMessage, error) {
@@ -51,19 +83,19 @@ func writeConversation(ctx context.Context, db storage.ConversationStore, sessio
 	}
 	var err error
 	if d.Transcript, err = suffix(&s.Transcript, d.Prefix.Transcript.Count-s.transcriptBase.Count); err != nil {
-		return err
+		return nil, err
 	}
 	if d.Context, err = suffix(&s.History, d.Prefix.Context.Count); err != nil {
-		return err
+		return nil, err
 	}
 	start := sort.Search(len(s.Origins), func(i int) bool { return s.Origins[i].Start >= d.Prefix.Transcript.Count })
 	d.Origins = s.Origins[start:]
 	s.Origins = nil
 	record.Payload, err = json.Marshal(cp)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return db.SaveConversationCheckpoint(ctx, record, d, reply)
+	return &d, nil
 }
 
 // One reader belongs to one loop drive. Restore runs after the kernel

@@ -307,7 +307,7 @@ func TestSkippedBatchConsumesApproval(t *testing.T) {
 				Batch:         lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{call}},
 				ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: call.CallID, Tool: call.Name, Arguments: json.RawMessage(call.Arguments)}},
 			}}}
-			if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: decision})); err != nil {
+			if err := a.applyReply(t.Context(), &cp, mustMarshal(t, ToolApprovalResponse{Decision: decision})); err != nil {
 				t.Fatal(err)
 			}
 			step, err := a.executeTool(ctx, cp.State)
@@ -332,7 +332,7 @@ func TestApprovalIsBoundToPendingCall(t *testing.T) {
 		Batch:         lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{call}},
 		ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: "old", Tool: call.Name}},
 	}}}
-	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})); err == nil {
+	if err := a.applyReply(t.Context(), &cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalAllowOnce})); err == nil {
 		t.Fatal("accepted reply for another call")
 	}
 	s := cp.State
@@ -495,7 +495,7 @@ func TestApprovalDenialSkipsRemainingCallsAndKeepsJoinedResults(t *testing.T) {
 		Batch: lune.Batch[model.OutputFunctionCall]{PendingCalls: []model.OutputFunctionCall{first, streamReadCall("finished"), streamReadCall("later")}}, PendingReceipts: map[int]ToolReceipt{1: {CallID: "finished", Output: model.NewToolOutputText("saved")}},
 		ApprovalState: ApprovalState{PendingApproval: &PendingToolApproval{CallID: first.CallID, Tool: first.Name, Arguments: json.RawMessage(first.Arguments)}},
 	}}}
-	if err := a.applyReply(&cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalDeny})); err != nil {
+	if err := a.applyReply(t.Context(), &cp, mustMarshal(t, ToolApprovalResponse{Decision: publictool.ApprovalDeny})); err != nil {
 		t.Fatal(err)
 	}
 	result, err := a.executeTool(t.Context(), cp.State)
